@@ -11,7 +11,8 @@ import subprocess
 from . import reference, slots
 from .capture import (SCALAR_ROWS, TYPES, called_queries, element_bytes, leaves, limited_queries, loop_budgets,
                       nested_entry, nested_field, nested_queries, query_bound, record_positions, search_parameter,
-                      slice_tables, slices_unchanged, value_positions, walk_parameter, walk_parameters)
+                      slice_tables, slices_unchanged, stored_references, value_positions, walk_parameter,
+                      walk_parameters)
 from .contracts import read_contracts, render, return_value
 from .layout import Reader, aggregate_loops, audit_layout, describe, layout, skip_body
 
@@ -1538,6 +1539,61 @@ def inner_tables(record, ordinal, start, components, nodes, tokens):
     return found
 
 
+def referenced_fields(capture, record, ordinal, start, components, nodes, tokens):
+    """Rebuild the fields read through a reference that the parent stores."""
+    field = nodes[record["fields"][ordinal]]
+    ref = components[field["type_id"]]
+    if (tuple(ref[k] for k in ("kind", "size", "storage")) != (7, 4, 0) or ref["flags"] not in (0, 4)
+            or not capture["functions"][0]["results"]):
+        raise ValueError("invalid stored reference")
+    item = components[ref["element"]]
+    decl = nodes[item["declaration"]]
+    root = bool(decl["flags"] & (1 << 43))
+    if (item["kind"] != 8 or item["flags"] or item["storage"] or decl["kind"] != 5 or decl["type_id"] != item["id"]
+            or decl["first"] != item["first"]):
+        raise ValueError("invalid record behind a stored reference")
+    uses = {n["id"]: n for n in nodes.values() if n["kind"] == 21 and n["symbol"] == field["id"]}
+    borrows = {n["id"] for n in nodes.values() if n["kind"] == 18 and n["integer"] == 23 and n["left"] in uses}
+    reads = [n for n in nodes.values() if n["kind"] == 21 and n["left"] in borrows]
+    parents = [nodes[n["left"]] for n in uses.values()]
+    if (any(n["type_id"] != ref["id"] for n in uses.values())
+            or any(n["kind"] != 18 or n["integer"] != 23 or n["type_id"] != record["element"] for n in parents)
+            or any(nodes[b]["type_id"] != item["id"] for b in borrows)
+            or {nodes[b]["left"] for b in borrows} != set(uses) or {n["left"] for n in reads} != borrows):
+        raise ValueError("invalid read through a stored reference")
+    if any(n["kind"] == 36 and nodes[n["left"]]["kind"] != 17 for n in nodes.values()):
+        raise ValueError("assignment beside a stored reference")
+    found = []
+    offset = position = 0
+    at = item["first"]
+    while at != -1:
+        node = nodes[at]
+        outer = components[node["type_id"]]
+        if root:
+            offset += -offset % component_alignment(outer, nodes)
+        if node["kind"] != 6 or node["integer"] != (4 * position if root else offset) or outer["size"] <= 0:
+            raise ValueError("invalid field layout behind a stored reference")
+        mine = [n for n in reads if n["symbol"] == at]
+        if mine:
+            ty = outer["id"]
+            info = {"ordinal": len(record["fields"]) + position, "offset": offset, "type": ty,
+                    "name": f"{tokens[field['token']]}.{tokens[node['token']]}", "through": ordinal,
+                    "reference": {"id": ref["id"], "offset": start}}
+            if any(n["type_id"] != ty for n in mine):
+                raise ValueError("invalid read through a stored reference")
+            if ty not in TYPES:
+                info["table"] = table_layout(at, nodes, tokens, components)
+            elif outer["size"] != {1: 1, 4: 4, 6: 1, 8: 4, 5: 8, 9: 8}.get(ty):
+                raise ValueError("unsupported projected field width")
+            found.append(info)
+        offset += outer["size"]
+        position += 1
+        at = node["next"]
+    if not found or len(found) != len({n["symbol"] for n in reads}):
+        raise ValueError("invalid read through a stored reference")
+    return found
+
+
 def projected_fields(capture, record, stored=None):
     """Check all field extents and rebuild the ordered set of member reads."""
     if record["declaration"] == -1:
@@ -1558,11 +1614,17 @@ def projected_fields(capture, record, stored=None):
     widest = 4
     current = decl["first"]
     views = array_views(capture, nodes, components)
-    used = {n["symbol"] for n in nodes.values() if n["kind"] == 21}
+    followed = {n["id"] for n in nodes.values() if n["kind"] == 21 and nodes[n["left"]]["kind"] == 18
+                and nodes[nodes[n["left"]]["left"]]["kind"] == 21}
+    # The record behind a stored reference may have the type of a parameter.
+    used = {n["symbol"] for n in nodes.values() if n["kind"] == 21 and n["id"] not in followed}
     through = {nodes[n["left"]]["symbol"] for n in nodes.values()
                if n["kind"] == 21 and nodes[n["left"]]["kind"] == 21} & set(record["fields"])
     if len(through) > 1 or through and "keyed" not in capture["functions"][0]:
         raise ValueError("unsupported tables of embedded records")
+    referenced = {nodes[nodes[nodes[i]["left"]]["left"]]["symbol"] for i in followed} & set(record["fields"])
+    if len(referenced) + len(through) > 1 or referenced and stored is not None:
+        raise ValueError("unsupported fields behind stored references")
     flat = []
     for i, (field, size) in enumerate(zip(record["fields"], record["sizes"], strict=True)):
         node = nodes[field]
@@ -1581,6 +1643,10 @@ def projected_fields(capture, record, stored=None):
             if components[node["type_id"]]["size"] != size:
                 raise ValueError("invalid embedded record")
             flat = inner_tables(record, i, offset, components, nodes, tokens)
+        elif field in referenced:
+            if components[node["type_id"]]["size"] != size:
+                raise ValueError("invalid stored reference")
+            flat = referenced_fields(capture, record, i, offset, components, nodes, tokens)
         elif field in used:
             ty = node["type_id"]
             info = {"ordinal": i, "offset": offset, "type": ty, "name": tokens[node["token"]]}
@@ -2075,6 +2141,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                 or "position" in writer):
             raise ValueError("invalid output buffer argument")
         params = [12, *(12 if t == writer.get("slice_id") else t for t in params[1:])]
+    records = []
     if projected:
         records = [projected, *projected.get("others", [])]
         positions = record_positions(root)
@@ -2352,6 +2419,8 @@ def audit_inputs(kernel, signature, capture, function, target):
                     raise ValueError("unsupported writable table argument")
             addresses[i] = next_table
             next_table += 1 + int(table["mode"] == "dynamic")
+    inner_pointers = {position: next_table + i for i, position in enumerate(stored_references(records))}
+    next_table += len(inner_pointers)
     images = target.get("static_views", []) if target else []
     view_result = root["results"] in ([12], [root.get("slice_result", -1)])
     # A predicate may get its text through projected fields or directly
@@ -2383,7 +2452,7 @@ def audit_inputs(kernel, signature, capture, function, target):
         value = "Semantics_3a_blank"
         if trace is not None:
             value = f"(Semantics_3a_put {nat(trace, 8191)} (Semantics_3a_bit (.True, ())) {value})"
-        cells = constructor("Wasm_3a_Unknown")
+        cells = inner = constructor("Wasm_3a_Unknown")
         for i, field in reversed(list(enumerate(observed, first))):
             table = field.get("table")
             tag = ("buffer" if emission and emission["code"] == field["ordinal"] else
@@ -2436,10 +2505,18 @@ def audit_inputs(kernel, signature, capture, function, target):
             else:
                 kind = {1: "Flag", 4: "Full32", 8: "Full32", 6: "Small", 5: "Long", 9: "Long"}[field["type"]]
                 slot = constructor("Wasm_3a_" + kind, f"x{i}")
-            if not mutable:
+            if "reference" in field:
+                if mutable:
+                    raise ValueError("stored reference in a written record")
+                inner = constructor("Wasm_3a_Cell", offset, slot, inner)
+            elif not mutable:
                 cells = constructor("Wasm_3a_Cell", offset, slot, cells)
             else:
                 cells = constructor("Wasm_3a_Entry", offset, ordinal, slot, cells)
+        if position in inner_pointers and target is not None:
+            start, = {f["reference"]["offset"] for f in observed if "reference" in f}
+            cells = constructor("Wasm_3a_Cell", nat(start, 8191),
+                                constructor("Wasm_3a_Record", f"x{inner_pointers[position]}", nat(0), inner), cells)
         if embedded[position]:
             key = nat(embedded[position]["ordinal"], 8191)
             value = f"(Semantics_3a_put {key} {value} Semantics_3a_blank)"
@@ -2685,6 +2762,7 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                    else f"x{i}" for i, t in enumerate(params)]
         pointers = (sum(t == 12 or i >= len(fields) and t in slices for i, t in enumerate(params)) + sum(1 + int(t["mode"] == "dynamic") for t in tables.values())
                     + int(bool(signature.get("reference") or signature.get("offset_ref") or signature.get("word_cell"))) + len(records)
+                    + len(stored_references(records))
                     + (2 if signature.get("link") == "cells" else 0)
                     + len(wasm.get("static_views", [])) + int(wasm.get("result_abi") == "indirect"))
         actuals += [f"x{count+i}" for i in range(pointers)]
@@ -2931,7 +3009,7 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False):
         source = (folder / "Capture.bend").read_text()
         audit_tree(kernel, source, capture["functions"])
         if not slices_unchanged(capture["functions"][0], source):
-            raise ValueError("unsupported slice parameter beside a write")
+            raise ValueError("unsupported slice or stored reference beside a write")
         if scope is not None:
             contracts = read_contracts(folder / "contracts.json", capture)
             if contracts.scope != {k: v for k, v in scope.items() if k != "path"}:
