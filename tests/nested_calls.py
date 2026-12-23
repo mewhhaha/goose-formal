@@ -90,6 +90,9 @@ def fixture(goosew):
         "no_cutoff": ("expected a recursion depth cutoff",) * 2,
         "other_cutoff": ("expected a recursion depth cutoff",) * 2,
         "both_tests": ("expected a recursion depth cutoff",) * 2,
+        "only_inside": (None, "expected nested calls in the walk and outside it"),
+        "only_before": (None, "expected nested calls in the walk and outside it"),
+        "first_link": (None, "nested call in the first link of the walk"),
         "two_answers": ("expected the same answer from every guard", None),
     }
     for name, (reason, message) in refused.items():

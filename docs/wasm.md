@@ -1033,8 +1033,8 @@ The function must return a `bool` and take one table record followed by
 at least two `i64` arguments. The cutoff must compare the last argument
 with a literal of at most 1024, on its own or in an `||`. Two or more
 recursive calls must pass the same record, at least one of them in the
-loop. The others can come before or after it, also in the test of an
-`if`.
+loop and at least one outside it. The latter can come before or after
+the loop, also in the test of an `if`.
 
 The [step lemmas](../src/NestStep.bend) cover one iteration with an
 unknown result for the nested call. The [tail lemmas](../src/NestTail.bend)

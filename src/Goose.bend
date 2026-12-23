@@ -212,6 +212,8 @@ def short_fold(fuel: Nat, +owner: Nat, +cursor: Nat, +acc: Nat, +tmp: Nat,
 # Keep the actual call frame and arguments. Only recursive edges in the
 # current body use the preceding approximation. A nested Ranked query
 # owns its own edges. An unexpanded marker cannot execute.
+# A walk of an inlined callee gets the links of this query as well. If its
+# own table has more rows, a long walk faults instead of answering.
 def plug(e: Expr, +links: Nat, +child: Expr) -> Expr:
   match e:
     case Recur{}:

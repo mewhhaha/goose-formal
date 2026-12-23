@@ -4232,7 +4232,8 @@ fn emit_nested(c: Context, decl: Node, start: i64, close: i64, work: Work&, out:
     let k = work.ordinal;
     if work.locals != pos + 1 - params { reject(ir, decl, "expected plain locals before the walk"); }
     // A call before the walk shares the schedule of the calls below it.
-    let shared = if work.edges > 0 { "+" } else { "" };
+    let before = work.edges;
+    let shared = if before > 0 { "+" } else { "" };
     out.append(str("def nested", k, "(plan: S.Schedule, +v0: S.Value"));
     nested_values(1, pos + 1, true, out);
     out.append(str(") -> S.Value:\n  match plan:\n    case S.Query{S.Visit{", shared, "sub,rest}}:\n    "));
@@ -4242,6 +4243,7 @@ fn emit_nested(c: Context, decl: Node, start: i64, close: i64, work: Work&, out:
     }
     out.append("S.bind(");
     expr(c, decl.right, work, out);
+    if work.edges != before { reject(ir, decl, "nested call in the first link of the walk"); }
     out.append(str(", +v", pos, " => nested", k, "(rest, v0"));
     nested_values(1, pos + 1, false, out);
     out.append("))");
@@ -4283,8 +4285,9 @@ fn emit_nested(c: Context, decl: Node, start: i64, close: i64, work: Work&, out:
     out.append(", i))");
     for i in guards { out.push(')'); }
     out.append(",\n    ");
+    let inside = work.edges - before;
     emit_result(active, test.next, work, out);
-    if work.edges < 2 { reject(ir, test, "expected nested calls around the walk"); }
+    if inside == 0 || work.edges == inside { reject(ir, test, "expected nested calls in the walk and outside it"); }
     out.append(")\n    case _: S.Fault{}\n\n");
     out.append(heading);
     out.append(str("  nested", k, "(S.schedule(S.paced(S.visits(S.member(v0, ", field, "n)), ", work.limit,

@@ -959,7 +959,9 @@ of a given symbol in an expression. It calls itself for up to three
 operands, each behind a test of its link, and then for every child in a
 list. It answers yes for a missing node or past a depth of 24, so a yes
 can also mean that the search gave up. The
-[law](examples/tables/heap_sym/LAWS.bend) covers every input. The
+[law](examples/tables/heap_sym/LAWS.bend) covers every input but allows
+only 26 nested calls. A negative depth can need more, and the law then
+promises no answer. The
 [condition](examples/tables/heap_sym/conditions.json) asks for a
 nonnegative depth, a negative or valid node and finite lists of
 children.

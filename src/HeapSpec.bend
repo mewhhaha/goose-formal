@@ -13,7 +13,7 @@ type Place is Data:
 def is_kind(row: List<&2,Nat>, k: Nat) -> Bool:
   Nat.is_eq(D.wide(S.cell(row,2n)),k)
 
-# Literals and local calls hold no name.
+# Literals and empty nodes hold no name.
 def plain(+row: List<&2,Nat>) -> Bool:
   Bool.or(Bool.or(Bool.or(Bool.or(Bool.or(is_kind(row,12n),is_kind(row,13n)),is_kind(row,14n)),is_kind(row,15n)),is_kind(row,16n)),is_kind(row,47n))
 
