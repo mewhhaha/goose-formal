@@ -576,11 +576,16 @@ the word agreed with the flag before the call.
 `set_cell` in the same file computes the word, the group and both masks
 from the cell. A branch may bind immutable scalars and const rows. Each
 is evaluated at its declaration and ends with the branch. The law fixes
-the bit that changes in each array. It still does not say whether the
-summary was correct before the call.
+the bit that changes in each array. A second law, `scannable`, assumes
+the [bitmap condition](contracts.md#bitmap-scans) of the three scans and
+shows that both final arrays satisfy it, for any later cursor. Each
+summary bit then still says whether its word is nonzero, including in a
+partial last group. The [proof](../src/BitmapChange.bend) also shows
+that the condition fails if either update leaves the summary stale. It
+does not relate the words to the `live` flags of the rows.
 
-The laws state both final arrays. `erase` clears the summary bit only
-if the updated word is zero. They do not relate the caller's `bit` and
+The laws of the other functions state both final arrays. `erase` clears
+the summary bit only if the updated word is zero. They do not relate the caller's `bit` and
 `group_bit` to the index or prove that the summary was correct before
 the call. The [checks](../tests/pair_writes.py) redirect the second store,
 test the word before its update and compare all of memory at runtime.

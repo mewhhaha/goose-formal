@@ -196,5 +196,40 @@ export function cellMasks(name, call, memory, signature) {
     }
   }
   assert(updates && same && faults);
-  console.log(`${name} passed ${updates} updates, ${same} unchanged flags and ${faults} bound faults.`);
+
+  // From empty tables, every call leaves each summary bit equal to whether
+  // its word is nonzero. The last group is partial.
+  const n = 66, m = 2, live = new Set();
+  body.fill(0, words, words + 8 * n);
+  body.fill(0, groups, groups + 8 * m);
+  body.fill(0, cells, cells + stride * count);
+  for (const [field, data, length] of [[at.words, words, n], [at.groups, groups, m], [at.cells, cells, count]]) {
+    body.fill(0, owner + field.offset, owner + field.offset + 24);
+    body.writeUInt32LE(data, owner + field.offset);
+    body.writeUInt32LE(length, owner + field.offset + 4);
+  }
+  body.writeBigInt64LE(0n, owner + at.clock.offset);
+  let seed = 1, cleared = 0;
+  for (let turn = 0; turn < 4000; ++turn) {
+    seed = Math.imul(seed, 48271) >>> 0;
+    // Few distinct words, so that many of them lose their last bit.
+    const word = [0, 1, 63, 64, 65][(seed >>> 8) % 5], cell = 64 * word + [0, 7, 63][(seed >>> 16) % 3];
+    if (cell >= count) continue;
+    const on = seed >>> 31;
+    call(owner, BigInt(cell), on);
+    if (on) live.add(cell); else live.delete(cell);
+    for (let g = 0; g < m; ++g) {
+      let expected = 0n;
+      for (let k = 0; k < 64 && 64 * g + k < n; ++k) {
+        let bits = 0n;
+        for (const c of live) if (Math.floor(c / 64) === 64 * g + k) bits |= 1n << BigInt(c % 64);
+        assert.equal(body.readBigUInt64LE(words + 8 * (64 * g + k)), bits);
+        if (bits) expected |= 1n << BigInt(k);
+      }
+      assert.equal(body.readBigUInt64LE(groups + 8 * g), expected);
+    }
+    if (!on && body.readBigUInt64LE(words + 8 * word) === 0n) ++cleared;
+  }
+  assert(cleared);
+  console.log(`${name} passed ${updates} updates, ${same} unchanged flags, ${faults} bound faults and a sequence with an exact summary.`);
 }

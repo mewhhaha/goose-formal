@@ -1,8 +1,11 @@
 import Base
 import ./LAWS.bend as L
+import ./BitmapChange.bend as C
 import ./Bits.bend as B
 import ./LiveCell.bend as V
 import ./PairWrites.bend as P
+import ./Model.bend as Model
+import ./Revision.bend as R
 import ./Safety.bend as Safety
 import ./Semantics.bend as S
 import ./Token.bend as T
@@ -18,6 +21,10 @@ def checks(+a: Bool, +b: Bool, +c: Bool, +d: Bool,
     case True{} True{}: ({==},({==},P.both(c,d,ok)))
     case True{} False{}: Empty.absurd(Checks(True{},False{},c,d),T.yes(S.bit(False{}),ok))
     case False{} +b: Empty.absurd(Checks(False{},b,c,d),T.yes(S.bit(False{}),ok))
+
+def second(a: Bool, b: Bool, c: Bool, d: Bool, all: Checks(a,b,c,d)) -> {b == True{} : Bool}:
+  (_,(ok,_)) = all
+  ok
 
 # A masked index always fits the six bits of a shift count.
 def count(+k: Nat) ->
@@ -79,6 +86,26 @@ def L.set_cell(xs,ys,cs,clock,cell,live,ok):
   +j = P.group(i)
   closed(xs,ys,cs,clock,k,live,
     checks(Nat.is_lt(k,S.rows(cs)),Nat.is_lt(i,S.rows(xs)),Nat.is_lt(j,S.rows(ys)),S.safe(S.Plus{},63n,clock,1n),ok))
+
+def L.scannable(xs,ys,cs,clock,cell,live,after,ok,valid):
+  +xs = xs
+  +ys = ys
+  +cs = cs
+  +clock = clock
+  +cell = cell
+  +live = live
+  +after = after
+  +ok = ok
+  +k = S.bits64(cell)
+  +i = P.group(k)
+  +j = P.group(i)
+  %Equal.sym(S.Value,Model.run(xs,ys,cs,clock,cell,live),S.Good{L.final(xs,ys,cs,clock,k,live)},L.set_cell(xs,ys,cs,clock,cell,live,ok)) :
+    {C.scanned(_,after) == S.bit(True{}) : S.Value}
+  C.outcome(V.differs(Bool.not(Nat.is_eq(V.flag(cs,k),0n)),live),live,xs,ys,after,i,k,
+    V.rest(V.marked(cs,k,live),S.sum(64n,clock,1n)),V.rest(cs,clock),
+    R.bound(S.bitmap_valid(xs,ys,after),valid),
+    second(Nat.is_lt(k,S.rows(cs)),Nat.is_lt(i,S.rows(xs)),Nat.is_lt(j,S.rows(ys)),S.safe(S.Plus{},63n,clock,1n),
+      checks(Nat.is_lt(k,S.rows(cs)),Nat.is_lt(i,S.rows(xs)),Nat.is_lt(j,S.rows(ys)),S.safe(S.Plus{},63n,clock,1n),ok)))
 
 def Safety.total(xs,ys,cs,clock,cell,live,ok):
   +xs = xs
