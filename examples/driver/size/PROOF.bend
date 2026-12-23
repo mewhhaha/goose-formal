@@ -2,10 +2,12 @@ import Base
 import ./Semantics.bend as S
 import ./Goose.bend as G
 import ./Capture.bend as C
+import ./Contracts.bend as K
 import ./Model.bend as Model
 import ./DecimalScan.bend as D
 import ./DecimalSource.bend as Source
 import ./LAWS.bend as Laws
+import ./Requires.bend as Requires
 import ./Safety.bend as Safety
 import ./Refine.bend as Refine
 import ./Signed.bend as Z
@@ -156,3 +158,67 @@ def Safety.total(xs,allowed):
 
 def Safety.satisfiable():
   (Nil{},{==})
+
+# The reader starts at zero, which its condition admits. Its body stays
+# open, so that only the call around it is evaluated.
+def reader(e: G.Expr, +body: G.Expr) -> G.Expr:
+  match e:
+    case G.Block{G.Let{a,x,G.Let{b,G.Call{f,G.Let{c,y,G.Let{d,z,inner}}},rest}}}:
+      G.Block{G.Let{a,x,G.Let{b,G.Call{f,G.Let{c,y,G.Let{d,z,body}}},rest}}}
+    case _: G.Abort{}
+
+def around_call(n: Nat, e: G.Expr, +body: G.Expr) -> G.Expr:
+  match n e:
+    case 0n G.Let{a,G.Call{f,G.Let{b,x,inner}},rest}: G.Let{a,G.Call{f,G.Let{b,x,reader(inner,body)}},rest}
+    case 1n+k G.Block{x}: G.Block{around_call(k,x,body)}
+    case 1n+k G.Let{a,x,y}: G.Let{a,x,around_call(k,y,body)}
+    case 1n+k G.If{c,x,y}: G.If{c,x,around_call(k,y,body)}
+    case _ _: G.Abort{}
+
+def read_at(e: G.Expr) -> G.Expr:
+  match e:
+    case G.Block{G.Let{a,x,G.Let{b,G.Call{f,G.Let{c,y,G.Let{d,z,inner}}},rest}}}: inner
+    case _: G.Abort{}
+
+def read_in(n: Nat, e: G.Expr) -> G.Expr:
+  match n e:
+    case 0n G.Let{a,G.Call{f,G.Let{b,x,inner}},rest}: read_at(inner)
+    case 1n+k G.Block{x}: read_in(k,x)
+    case 1n+k G.Let{a,x,y}: read_in(k,y)
+    case 1n+k G.If{c,x,y}: read_in(k,y)
+    case _ _: G.Abort{}
+
+def checked(+body: G.Expr) -> G.Expr:
+  G.If{G.Binary{S.SignedGe{},G.Name{7n},G.Integer{0n}},body,G.Abort{}}
+
+def admitted(+body: G.Expr, +xs: List<&2,Nat>, +p: S.Policy) ->
+  {G.execute(around_call(9n,C.tree(),checked(body)),C.inputs(xs),p) == G.execute(around_call(9n,C.tree(),body),C.inputs(xs),p) : S.Value}:
+  {==}
+
+def body(+xs: List<&2,Nat>) -> G.Expr:
+  read_in(9n,G.prepare(C.tree(),C.inputs(xs)))
+
+def plain(+xs: List<&2,Nat>) -> {around_call(9n,C.tree(),body(xs)) == G.prepare(C.tree(),C.inputs(xs)) : G.Expr}:
+  {==}
+
+def enforced(+xs: List<&2,Nat>) ->
+  {around_call(9n,C.tree(),checked(body(xs))) == G.prepare(K.enforce(C.tree(),Requires.rules()),C.inputs(xs)) : G.Expr}:
+  {==}
+
+def prepared(+e: G.Expr, +env: G.Env, +p: S.Policy) -> {G.eval(e,env,p) == G.execute(G.prepare(e,env),env,p) : S.Value}:
+  {==}
+
+# Two trees agree when their prepared forms differ only in that body.
+def joined(+e: G.Expr, +f: G.Expr, +env: G.Env, +p: S.Policy, +left: G.Expr, +right: G.Expr,
+           one: {left == G.prepare(e,env) : G.Expr}, two: {right == G.prepare(f,env) : G.Expr},
+           same: {G.execute(left,env,p) == G.execute(right,env,p) : S.Value}) ->
+  {G.eval(e,env,p) == G.eval(f,env,p) : S.Value}:
+  %Equal.sym(S.Value,G.eval(e,env,p),G.execute(G.prepare(e,env),env,p),prepared(e,env,p)) : {_ == G.eval(f,env,p) : S.Value}
+  %Equal.sym(S.Value,G.eval(f,env,p),G.execute(G.prepare(f,env),env,p),prepared(f,env,p)) : {G.execute(G.prepare(e,env),env,p) == _ : S.Value}
+  %one : {G.execute(_,env,p) == G.execute(G.prepare(f,env),env,p) : S.Value}
+  %two : {G.execute(left,env,p) == G.execute(_,env,p) : S.Value}
+  same
+
+def Safety.calls(xs,allowed):
+  joined(K.enforce(C.tree(),Requires.rules()),C.tree(),C.inputs(xs),S.Exact{},
+    around_call(9n,C.tree(),checked(body(xs))),around_call(9n,C.tree(),body(xs)),enforced(xs),plain(xs),admitted(body(xs),xs,S.Exact{}))
