@@ -1178,7 +1178,10 @@ that needs more rounds than its limit traps, and so does a loop without a
 limit. A wrong limit therefore can only lose an answer.
 
 A called function can have limits of its own. The loops of other callees
-run under the rules for [other loops](#loops), as before.
+run under the rules for [other loops](#loops), as before. The compiler can
+copy a small callee into its caller. The capture therefore also lists the
+calls of functions with loops, and a copied loop is treated in the same
+way as it would be in the callee.
 The [examples](../tests/loop_limits.py) run compiled nested, sequential
 and called loops and check that a limit with one round too few faults.
 

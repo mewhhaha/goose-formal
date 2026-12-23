@@ -1550,15 +1550,25 @@ def decode(ir, captured, source, indices, module):
     if rounds:
         meta["rounds"] = rounds
     if any("loops" in f for f in functions):
-        # Compare the nesting here for a clear message. A loop that gets
-        # another loop's limit or none can only lose an answer.
-        expect(compiled_shape(bodies[main].code) == source_shape(functions[0].get("loops", [])),
+        # A function without a body of its own here was copied into its callers.
+        # Compare the nesting for a clear message. A loop that gets another
+        # loop's limit or none can only lose an answer.
+        copied = {}
+        for f in reversed(functions[1:]):
+            i = indices.get(f["root"])
+            if i is not None and i not in bodies:
+                nesting = (source_shape(f["loops"], copied) if f.get("loops") else
+                           compiled_shape(sequence(module.body(i)[0], lambda _: 0)))
+                if nesting:
+                    copied[f["root"]] = nesting
+        expect(compiled_shape(bodies[main].code) == source_shape(functions[0].get("loops", []), copied),
                "the compiled loops differ from the loops in the source")
-        looping = [(indices[f["root"]], f) for f in functions[1:] if f.get("loops")]
-        expect(all(i in bodies and compiled_shape(bodies[i].code) == source_shape(f["loops"]) for i, f in looping),
+        looping = [(indices[f["root"]], f) for f in functions[1:] if f.get("loops") and f["root"] not in copied]
+        expect(all(i in bodies and compiled_shape(bodies[i].code) == source_shape(f["loops"], copied) for i, f in looping),
                "the compiled loops of a callee differ from the loops in the source")
         meta["loops"] = {"width": local_width(bodies[main].code),
-                         "callees": [[i, f["root"], local_width(bodies[i].code)] for i, f in looping]}
+                         "callees": [[i, f["root"], local_width(bodies[i].code)] for i, f in looping],
+                         "copied": [[root, len(nesting)] for root, nesting in copied.items()]}
     if meta["calls"]:
         meta["index_encoding"] = "uleb2"
     return Target(meta, bodies)

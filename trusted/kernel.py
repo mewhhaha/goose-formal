@@ -1981,10 +1981,15 @@ def audit_inputs(kernel, signature, capture, function, target):
         if (set(rounds.values()) - {65} or root.get("rounds", 65) != 65 or len(set(listed)) != len(listed)
                 or [named.get(i) for i in listed] != [n for n in rounds if n in named.values()]):
             raise ValueError("loops over integers differ from the source")
-        # Bind the limits of each callee to its own compiled function.
-        looping = [[fn["function"], fn["root"]] for fn in capture["functions"][1:] if fn.get("loops")]
-        limited = target.get("loops", {"callees": []})
+        # Bind the limits of each callee to its own compiled function, unless
+        # the compiler copied it into its callers.
+        limited = target.get("loops", {"callees": [], "copied": []})
+        copied = dict(limited["copied"])
+        looping = [[fn["function"], fn["root"]] for fn in capture["functions"][1:]
+                   if fn.get("loops") and fn["root"] not in copied]
         if (("loops" in target) != any("loops" in fn for fn in capture["functions"])
+                or not set(copied) <= {fn["root"] for fn in capture["functions"][1:]}
+                or any(type(n) is not int or n < 1 for n in copied.values())
                 or [[named.get(i), f] for i, f, _ in limited["callees"]] != looping):
             raise ValueError("loop limits differ from the source")
         entry = nested_entry(capture["functions"])

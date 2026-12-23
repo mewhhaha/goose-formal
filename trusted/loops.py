@@ -1,8 +1,10 @@
 """Limits for the loops of a read-only query and of the functions it calls.
 
-The capture lists the loops of each function in source order:
+The capture lists the loops of each function in source order. It also lists the
+calls of functions with loops, because the compiler can copy a small function
+into its caller:
 
-    "loops": [{"limit": LIMIT, "loops": [...]}, ...]
+    "loops": [{"limit": LIMIT, "loops": [...]}, {"callee": ROOT}, ...]
 
 A limit depends only on the inputs. It is one of
     ["rows", slot, field]   one more than the rows of a table in a record
@@ -72,11 +74,15 @@ def loop_limits(functions, observed, lengths):
         require(isinstance(items, list) and depth < DEPTH, "invalid list of loops")
         out = []
         for item in items:
+            if isinstance(item, dict) and set(item) == {"callee"}:
+                require(item["callee"] in roots, "unknown callee")
+                out.append(("callee", item["callee"]))
+                continue
             require(isinstance(item, dict) and set(item) == {"limit", "loops"}, "invalid loop")
             out.append((limit(item["limit"], own), tree(item["loops"], own, depth + 1)))
         return out
 
-    callees = {}
+    callees, roots = {}, [f["root"] for f in functions[1:]]
     for f in functions[1:]:
         if f.get("loops"):
             shared = (f.get("projected") and root.get("projected") and f["slots"]
@@ -87,9 +93,18 @@ def loop_limits(functions, observed, lengths):
     return tree(root.get("loops", []), None), callees
 
 
-def source_shape(loops):
-    """The nesting of the loops in the evidence of a function."""
-    return [source_shape(item["loops"]) for item in loops]
+def source_shape(loops, copied):
+    """The nesting of the loops in the evidence of a function.
+
+    `copied` holds the loops of each callee that is copied into its callers.
+    """
+    out = []
+    for item in loops:
+        if "callee" in item:
+            out += copied.get(item["callee"], [])
+        else:
+            out.append(source_shape(item["loops"], copied))
+    return out
 
 
 def compiled_shape(code):
@@ -126,6 +141,8 @@ def write_limits(target, limits, callees, *, call, number, plus):
     """Write the last three arguments of W.looped: the width, W.Trips and W.Callees.
 
     `target` binds the compiled functions to the callees in the evidence.
+    It also counts the loops of each callee that was copied into its callers.
+    Such a loop has the limit of the callee, or is kept if there is none.
     `call(name, *args)` builds a constructor of Wasm.bend or a function of
     Semantics.bend, `number(n, term)` the sum of a literal and a term or
     None, and `plus` the sum of two terms.
@@ -142,8 +159,18 @@ def write_limits(target, limits, callees, *, call, number, plus):
         if not items:
             return call("W.NoTrips")
         (count, inside), *rest = items
+        if count == "callee":
+            if inside not in copied:
+                return trips(rest)
+            if inside in callees:
+                return trips([*callees[inside], *rest])
+            out = trips(rest)
+            for _ in range(copied[inside]):
+                out = call("W.Kept", out)
+            return out
         return call("W.Trip", limit(count), trips(inside), trips(rest))
 
+    copied = dict(target["copied"])
     listed = call("W.NoCallee")
     for index, root, locals_ in reversed(target["callees"]):
         group = call("W.Groups", number(index & 127, None), number(index >> 7, None))

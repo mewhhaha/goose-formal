@@ -4541,10 +4541,12 @@ def nested_loops(code: Code, ls: Locals, m: Nat, outer: Nat, inner: Nat, ids: Li
   observe(nested_within(budgeted(code,outer,inner,ids),start,m,allowance(code)))
 
 # The limits of all loops in one body, in the order of the code. `inside`
-# holds the loops of this loop's body and `rest` the loops after it.
+# holds the loops of this loop's body and `rest` the loops after it. A kept
+# loop has no limit here and runs under the rules for loops in a callee.
 type Trips is Data:
   NoTrips{}
   Trip{count: Nat, inside: Trips, rest: Trips}
+  Kept{rest: Trips}
 
 # The number of locals and the limits of some direct or indirect callees.
 type Callees is Data:
@@ -4555,16 +4557,24 @@ def trip_count(trips: Trips) -> Nat:
   match trips:
     case NoTrips{}: 0n
     case Trip{n,inside,rest}: n
+    case Kept{rest}: 0n
 
 def trips_inside(trips: Trips) -> Trips:
   match trips:
     case NoTrips{}: NoTrips{}
     case Trip{n,inside,rest}: inside
+    case Kept{rest}: NoTrips{}
 
 def trips_after(trips: Trips) -> Trips:
   match trips:
     case NoTrips{}: NoTrips{}
     case Trip{n,inside,rest}: rest
+    case Kept{rest}: rest
+
+def is_kept(trips: Trips) -> Bool:
+  match trips:
+    case Kept{rest}: True{}
+    case _: False{}
 
 # The limits that are left behind the loops of a piece of code. A call has
 # its own limits.
@@ -4637,7 +4647,9 @@ def with_trips(c: Code, +width: Nat, +trips: Trips, +callees: Callees) -> Code:
     case End{}: End{}
     case Step{op,t}: Step{op,with_trips(t,width,trips,callees)}
     case Block{+b,t}: Block{with_trips(b,width,trips,callees),with_trips(t,width,trips_left(b,trips),callees)}
-    case Loop{+b,t}: all_rounds(b,trip_count(trips),width,with_trips(b,width,trips_inside(trips),callees))
+    case Loop{+b,t}:
+      Bool.pick(Code,is_kept(trips),Loop{b,with_trips(t,width,trips_after(trips),callees)},
+        all_rounds(b,trip_count(trips),width,with_trips(b,width,trips_inside(trips),callees)))
     case Call{+i,n,+b,t}:
       Call{i,n,Bool.pick(Code,has_trips(i,callees),with_trips(b,callee_width(i,callees),callee_trips(i,callees),callees),b),
         with_trips(t,width,trips,callees)}

@@ -40,7 +40,11 @@ def compiled(goosew, source):
 def trips(*items):
     """Limits as nested pairs of a count and the loops inside."""
     out = "W.NoTrips{}"
-    for count, inside in reversed(items):
+    for item in reversed(items):
+        if item == "kept":
+            out = f"W.Kept{{{out}}}"
+            continue
+        count, inside = item
         out = f"W.Trip{{{count}n, {trips(*inside)}, {out}}}"
     return out
 
@@ -103,6 +107,11 @@ def fixture(goosew):
         ("shifts", words(7, 9), trips((6, [])), "S.word(16n)"),
         ("shifts", words(7, 9), trips((5, [])), fault),
         ("alike", ints([3, 3], [1, 3]), trips((3, []), (3, [])), yes),
+        # A kept loop runs under the rules for loops in a callee.
+        ("alike", ints([3, 3], [1, 3]), trips("kept", "kept"), yes),
+        ("alike", ints([3, 3], [1, 4]), trips((3, []), "kept"), no),
+        ("alike", ints([3, 3], [1, 3]), trips("kept", (2, [])), fault),
+        ("alike", ints([3, 3], [1, 3]), trips("kept"), fault),
         ("apart", ints([3, 4, 5], [2, 1, 5]), (trips(), mostly((4, []))), no),
         ("apart", ints([1, 2, 5], [9, 1, 2]), (trips(), mostly((4, []))), yes),
         ("apart", ints([3, 4, 5], [2, 1, 5]), (trips(), mostly((3, []))), fault),
@@ -140,7 +149,20 @@ def evidence():
     limits = [(("rows", 1), [(("sum", ("bytes", 4), ("literal", 65)), [])])]
     assert check(root, callee) == (limits, {2: [(("rows", 1), [])]})
     assert check({k: v for k, v in root.items() if k != "loops"}) is None
-    assert loops.source_shape(root["loops"]) == [[[]]]
+    assert loops.source_shape(root["loops"], {}) == [[[]]]
+
+    # The compiler copies one callee into the root. It has limits of its own
+    # or keeps its loops.
+    calling = {**root, "loops": [{"callee": 2}, *root["loops"], {"callee": 3}]}
+    other = {"root": 3, "slots": [4]}
+    assert loops.source_shape(calling["loops"], {2: [[]], 3: [[[]], []]}) == [[], [[]], [[]], []]
+    write = lambda *copied: loops.write_limits(
+        {"width": 7, "callees": [], "copied": copied}, *check(calling, callee, other),
+        call=lambda name, *args: f"{name}({','.join(args)})", number=lambda n, term: f"{n}" + (f"+{term}" if term else ""),
+        plus=lambda a, b: f"{a}+{b}")
+    main = "W.Trip(1+S.rows(input1),W.Trip(1+S.count(input4)+65,W.NoTrips(),W.NoTrips()),"
+    assert write() == ("7", main + "W.NoTrips())", "W.NoCallee()")
+    assert write([2, 1], [3, 2])[1] == ("W.Trip(1+S.rows(input1),W.NoTrips()," + main + "W.Kept(W.Kept(W.NoTrips()))))")
 
     def refuse(change, where=0):
         functions = copy.deepcopy([root, callee])
@@ -167,12 +189,13 @@ def evidence():
     refuse(limit(deep))
     refuse(lambda f: f["loops"][0].pop("loops"))
     refuse(lambda f: f["loops"][0].update(bound=1))
+    refuse(lambda f: f["loops"].append({"callee": 4}))
     refuse(lambda f: f.update(loops={}))
     refuse(lambda f: f.update(projected={"id": 41}), where=1)
     for key in ("rounds", "fold", "writer"):
         refuse(lambda f: f.update({key: {"id": 1}}))
         refuse(lambda f: f.update({key: {"id": 1}}), where=1)
-    print("Refused 25 lists of loop limits")
+    print("Refused 26 lists of loop limits")
 
 
 if __name__ == "__main__":
