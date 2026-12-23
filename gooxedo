@@ -65,7 +65,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "DeclFrame.bend", "DeclCheck.bend", "DeclLoop.bend",
                      "ScanPatch.bend",
                      "ScanMachine.bend",
-                     "ScanFlags.bend",
+                     "ScanFlags.bend", "ScanRegion.bend",
                      "ScanEdge.bend",
                      "CacheRound.bend",
                      "CacheSource.bend", "CacheFrame.bend",

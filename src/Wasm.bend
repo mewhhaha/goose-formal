@@ -1747,10 +1747,19 @@ def replace_slice(change: Slot, offset: Nat, ordinal: Nat, value: Slot, rest: Sl
       Entry{offset,ordinal,Header{h,Rows{ptr,stride,SliceAt{pos,columns},S.replaced(xs,i,k,x)}},rest}
     case _ _: Unknown{}
 
+# A Small operand is one byte. A byte array has no other column kind, so
+# a flag of a record row cannot receive an arbitrary byte this way.
+def byte_change(columns: Slot, +at: Nat, +value: Nat, +i: Nat) -> Slot:
+  match columns:
+    case Column{off,key,Byte{},Unknown{}}:
+      Bool.pick(Slot,Nat.is_eq(off,at),Changed{i,key,value},Unknown{})
+    case _: Unknown{}
+
 def slice_change(v: Slot, width: Nat, at: Nat, i: Nat, layout: Slot) -> Slot:
   match v width:
     case Long{x} 8n: select_column(layout,at,8n,x,i)
     case value 4n: edit32(value,layout,at,i)
+    case Small{x} 1n: byte_change(layout,at,x,i)
     case _ _: Unknown{}
 
 def changed_slice(+changed: Slot, fields: Slot, +key: Nat) -> Slot:
@@ -1901,6 +1910,11 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
           edit_store(edit32(v,cols,Nat.add(at,off),i),sp,xs,top,data,ls,s)
         case Editing{sp,fields}:
           slice_store(cols,Nat.add(at,off),4n,v,i,sp,fields,ls,s)
+        case _: Trap{}
+    case StoreByte{} Push{v,Push{Existing{i,RowData{stride,cols},at},s}}:
+      match state:
+        case Editing{sp,fields}:
+          slice_store(cols,at,1n,v,i,sp,fields,ls,s)
         case _: Trap{}
     case Store32{offset} s:
       scalar_store(4n,offset,s,ls,state)
