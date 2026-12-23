@@ -1,6 +1,6 @@
 import Base
 import ./Bounds.bend as A
-import ./DecimalMachine.bend as E
+import ./DecimalTrip.bend as E
 import ./DecimalScan.bend as D
 import ./Semantics.bend as S
 import ./Signed.bend as Z
@@ -13,6 +13,9 @@ def turn(+k: Nat, +p: S.Policy, +xs: S.Value, +start: S.Value, +v: S.Value, +n: 
   S.choose(t,
     S.seq(d,S.choose(D.over(p,n,d),D.out(S.word(0n),False{},v),S.seq(g,S.seq(m,D.trip(k,p,xs,start,m,g))))),
     D.finish(p,start,v,n))
+
+def exits(+start: Nat, +v: Nat, +n: Nat) -> S.Value:
+  E.leaving(start,v,E.out(n,True{},v),E.out(0n,False{},v))
 
 def leave(+b: Bool, +n: Nat, +v: Nat) ->
   {S.choose(S.bit(Bool.not(b)),E.out(n,True{},v),E.out(0n,False{},v)) ==
@@ -38,21 +41,21 @@ def ranked(+safe: Bool, +n: Nat, +q: Nat) ->
     case False{}: {==}
 
 def divided(+v: Nat, +n: Nat, +j: Nat, +m: Nat, +tail: S.Value) ->
-  {E.division(v,n,E.quota(j),tail) ==
+  {E.division(n,E.quota(j),E.out(0n,False{},v),tail) ==
    S.choose(D.over(S.Modulo{m},S.word(n),S.word(j)),D.out(S.word(0n),False{},S.word(v)),tail) : S.Value}:
   +safe = S.div_safe(E.quota(j),10n)
   +q = S.quotient(E.quota(j),10n)
   %Equal.sym(S.Value,S.right(S.SignedGt{},S.Exact{},n,S.checked(safe,q)),
       S.choose(S.bit(safe),S.bit(Cmp.is_gt(Z.compare(n,q))),S.Fault{}),ranked(safe,n,q)) :
-    {E.division(v,n,E.quota(j),tail) == S.choose(_,D.out(S.word(0n),False{},S.word(v)),tail) : S.Value}
+    {E.division(n,E.quota(j),E.out(0n,False{},v),tail) == S.choose(_,D.out(S.word(0n),False{},S.word(v)),tail) : S.Value}
   chosen(safe,Z.compare(n,q),E.out(0n,False{},v),tail)
 
 # The three loads and the tests between them, on their orderings.
-def path(+signed: Cmp, +at: Cmp, +low: Cmp, +top: Cmp, +stop: S.Value, tail: S.Value) -> S.Value:
+def path(+signed: Cmp, +at: Cmp, +got: Cmp, +low: Cmp, +top: Cmp, +stop: S.Value, tail: S.Value) -> S.Value:
   S.choose(S.bit(Cmp.is_ge(signed)),stop,
-    S.choose(S.bit(Cmp.is_ge(at)),S.Fault{},S.choose(S.bit(Cmp.is_lt(at)),S.choose(S.bit(Cmp.is_lt(low)),stop,
-      S.choose(S.bit(Cmp.is_ge(at)),S.Fault{},S.choose(S.bit(Cmp.is_lt(at)),S.choose(S.bit(Cmp.is_gt(top)),stop,
-        S.choose(S.bit(Cmp.is_ge(at)),S.Fault{},S.choose(S.bit(Cmp.is_lt(at)),tail,S.Fault{}))),S.Fault{}))),S.Fault{})))
+    S.choose(S.bit(Cmp.is_ge(at)),S.Fault{},S.choose(S.bit(Cmp.is_lt(got)),S.choose(S.bit(Cmp.is_lt(low)),stop,
+      S.choose(S.bit(Cmp.is_ge(at)),S.Fault{},S.choose(S.bit(Cmp.is_lt(got)),S.choose(S.bit(Cmp.is_gt(top)),stop,
+        S.choose(S.bit(Cmp.is_ge(at)),S.Fault{},S.choose(S.bit(Cmp.is_lt(got)),tail,S.Fault{}))),S.Fault{}))),S.Fault{})))
 
 def test(+m: Nat, signed: Cmp, +b: S.Value) -> S.Value:
   +p : S.Policy = S.Modulo{m}
@@ -80,7 +83,7 @@ def ten(+j: Nat, top: {Cmp.is_gt(Nat.cmp(j,9n)) == False{} : Bool}) -> Digit(Nat
         Unit{})
 
 def fetched(+xs: List<&2,Nat>, +i: Nat) ->
-  {S.within(Nat.is_lt(i,S.count(xs)),S.fetch(xs,i)) == S.within(Nat.is_lt(i,S.count(xs)),S.word(W.byte(xs,i))) : S.Value}:
+  {S.fetch(xs,i) == S.within(Nat.is_lt(i,S.count(xs)),S.word(W.byte(xs,i))) : S.Value}:
   match xs i:
     case Nil{} 0n: {==}
     case Nil{} 1n+j: {==}
@@ -141,15 +144,15 @@ def source(+k: Nat, +xs: S.Value, +start: Nat, +v: Nat, +n: Nat, +b: Nat, +m: Na
   turn(k,S.Modulo{m},xs,S.word(start),S.word(v),S.word(n),t,S.widen_unsigned(S.word(S.difference(8n,b,48n))))
 
 def accepted(+k: Nat, +xs: S.Value, +start: Nat, +v: Nat, +n: Nat, +b: Nat, +m: Nat, digit: Digit(b)) ->
-  {E.division(v,n,E.quota(E.digit(b)),next(k,xs,start,v,n,b,m)) == source(k,xs,start,v,n,b,m,S.bit(True{})) : S.Value}:
+  {E.division(n,E.quota(E.digit(b)),E.out(0n,False{},v),next(k,xs,start,v,n,b,m)) == source(k,xs,start,v,n,b,m,S.bit(True{})) : S.Value}:
   +tail = next(k,xs,start,v,n,b,m)
   %Equal.sym(S.Value,S.widen_unsigned(S.word(S.difference(8n,b,48n))),S.word(E.digit(b)),digit) :
-    {E.division(v,n,E.quota(E.digit(b)),tail) ==
+    {E.division(n,E.quota(E.digit(b)),E.out(0n,False{},v),tail) ==
       turn(k,S.Modulo{m},xs,S.word(start),S.word(v),S.word(n),S.bit(True{}),_) : S.Value}
   divided(v,n,E.digit(b),m,tail)
 
 def Read(+k: Nat, +xs: S.Value, +start: Nat, +v: Nat, +n: Nat, +b: Nat, +m: Nat, +low: Cmp, +top: Cmp) -> Type:
-  {path(LT{},LT{},low,top,E.leaving(start,v,n),E.division(v,n,E.quota(E.digit(b)),next(k,xs,start,v,n,b,m))) ==
+  {path(LT{},LT{},LT{},low,top,exits(start,v,n),E.division(n,E.quota(E.digit(b)),E.out(0n,False{},v),next(k,xs,start,v,n,b,m))) ==
     source(k,xs,start,v,n,b,m,verdict(m,low,top)) : S.Value}
 
 def tested(+k: Nat, +xs: S.Value, +start: Nat, +v: Nat, +n: Nat, +b: Nat, +m: Nat, +low: Cmp, +top: Cmp,
@@ -167,39 +170,33 @@ def body(+k: Nat, +xs: S.Value, +start: Nat, +v: Nat, +n: Nat, +m: Nat, signed: 
   +p : S.Policy = S.Modulo{m}
   turn(k,p,xs,S.word(start),S.word(v),S.word(n),test(m,signed,b),S.widen_unsigned(S.binary(S.WrapSub{8n},p,b,S.word(48n))))
 
-def bound(+k: Nat, +xs: S.Value, +start: Nat, +v: Nat, +n: Nat, +b: Nat, +m: Nat, +signed: Cmp, +at: Cmp) ->
-  {path(signed,at,Nat.cmp(b,48n),Nat.cmp(b,57n),E.leaving(start,v,n),
-      E.division(v,n,E.quota(E.digit(b)),next(k,xs,start,v,n,b,m))) ==
-    body(k,xs,start,v,n,m,signed,S.within(Cmp.is_lt(at),S.word(b))) : S.Value}:
-  match signed at:
-    case EQ{} _: leave(Nat.is_eq(v,start),n,v)
-    case GT{} _: leave(Nat.is_eq(v,start),n,v)
-    case LT{} EQ{}: {==}
-    case LT{} GT{}: {==}
-    case LT{} LT{}: tested(k,xs,start,v,n,b,m,Nat.cmp(b,48n),Nat.cmp(b,57n),{==},{==})
+def bound(+k: Nat, +xs: S.Value, +start: Nat, +v: Nat, +n: Nat, +b: Nat, +m: Nat, +signed: Cmp, +at: Cmp, +got: Cmp) ->
+  {path(signed,at,got,Nat.cmp(b,48n),Nat.cmp(b,57n),exits(start,v,n),
+      E.division(n,E.quota(E.digit(b)),E.out(0n,False{},v),next(k,xs,start,v,n,b,m))) ==
+    body(k,xs,start,v,n,m,signed,S.within(Cmp.is_lt(at),S.within(Cmp.is_lt(got),S.word(b)))) : S.Value}:
+  match signed at got:
+    case EQ{} _ _: leave(Nat.is_eq(v,start),n,v)
+    case GT{} _ _: leave(Nat.is_eq(v,start),n,v)
+    case LT{} EQ{} _: {==}
+    case LT{} GT{} _: {==}
+    case LT{} LT{} EQ{}: {==}
+    case LT{} LT{} GT{}: {==}
+    case LT{} LT{} LT{}: tested(k,xs,start,v,n,b,m,Nat.cmp(b,48n),Nat.cmp(b,57n),{==},{==})
+
+# A text is the front of a list of bytes, or all of it.
+def front(+len: Nat, +xs: List<&2,Nat>) -> S.Value:
+  S.Good{S.View{0n,len,xs}}
 
 # One compiled trip is one source trip, for any position and value.
-def agree(+k: Nat, +xs: List<&2,Nat>, +start: Nat, +v: Nat, +n: Nat, +m: Nat) ->
-  {E.branch(S.count(xs),W.byte(xs,v),start,v,n,next(k,S.view(xs),start,v,n,W.byte(xs,v),m)) ==
-    D.trip(1n+k,S.Modulo{m},S.view(xs),S.word(start),S.word(v),S.word(n)) : S.Value}:
-  +inside = Nat.is_lt(v,S.count(xs))
+def agree(+k: Nat, +len: Nat, +xs: List<&2,Nat>, +start: Nat, +v: Nat, +n: Nat, +m: Nat) ->
+  {E.branch(len,S.count(xs),W.byte(xs,v),v,n,exits(start,v,n),E.out(0n,False{},v),
+      next(k,front(len,xs),start,v,n,W.byte(xs,v),m)) ==
+    D.trip(1n+k,S.Modulo{m},front(len,xs),S.word(start),S.word(v),S.word(n)) : S.Value}:
   +b = W.byte(xs,v)
-  +signed = Z.compare(v,S.count(xs))
-  %Equal.sym(S.Value,S.within(inside,S.fetch(xs,v)),S.within(inside,S.word(b)),fetched(xs,v)) :
-    {E.branch(S.count(xs),b,start,v,n,next(k,S.view(xs),start,v,n,b,m)) == body(k,S.view(xs),start,v,n,m,signed,_) : S.Value}
-  bound(k,S.view(xs),start,v,n,b,m,signed,Nat.cmp(v,S.count(xs)))
-
-# Rebind the locals after each trip. Only the older temporaries differ.
-def walk(+k: Nat, +xs: List<&2,Nat>, +ptr: Nat, +record: Nat, +old: Nat, +start: Nat, +v: Nat, +n: Nat, +ls: W.Locals, +m: Nat, +limit: Nat) ->
-  {E.attempt(k,xs,ptr,record,old,start,v,n,ls,m,limit) ==
-    D.trip(1n+k,S.Modulo{m},S.view(xs),S.word(start),S.word(v),S.word(n)) : S.Value}:
-  match k:
-    case 0n:
-      %agree(0n,xs,start,v,n,m) : {E.attempt(0n,xs,ptr,record,old,start,v,n,ls,m,limit) == _ : S.Value}
-      E.stop(xs,ptr,record,old,start,v,n,ls,m,limit)
-    case 1n+ +i:
-      +b = W.byte(xs,v)
-      %agree(1n+i,xs,start,v,n,m) : {E.attempt(1n+i,xs,ptr,record,old,start,v,n,ls,m,limit) == _ : S.Value}
-      %walk(i,xs,ptr,record,old,start,E.moved(v),E.grown(n,E.digit(b)),E.advance(xs,ptr,record,old,start,v,n,ls),m,limit) :
-        {E.attempt(1n+i,xs,ptr,record,old,start,v,n,ls,m,limit) == E.branch(S.count(xs),b,start,v,n,_) : S.Value}
-      E.step(i,xs,ptr,record,old,start,v,n,ls,m,limit)
+  +text = front(len,xs)
+  +signed = Z.compare(v,len)
+  +tail = next(k,text,start,v,n,b,m)
+  %Equal.sym(S.Value,S.fetch(xs,v),S.within(Nat.is_lt(v,S.count(xs)),S.word(b)),fetched(xs,v)) :
+    {E.branch(len,S.count(xs),b,v,n,exits(start,v,n),E.out(0n,False{},v),tail) ==
+      body(k,text,start,v,n,m,signed,S.within(Nat.is_lt(v,len),_)) : S.Value}
+  bound(k,text,start,v,n,b,m,signed,Nat.cmp(v,len),Nat.cmp(v,S.count(xs)))

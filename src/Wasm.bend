@@ -987,6 +987,12 @@ def zeros(n: Nat) -> List<&2,Nat>:
     case 1n+k:
       0n <> zeros(k)
 
+def lone_word(fields: Slot) -> Bool:
+  match fields:
+    case Unknown{}: True{}
+    case Cell{0n, Long{old}, Unknown{}}: True{}
+    case _: False{}
+
 def store64(stack: Stack, ls: Locals, state: State) -> Flow:
   match stack state:
     case Push{Power{bits},Push{NewCell{at,cols,index},s}} st:
@@ -1004,6 +1010,11 @@ def store64(stack: Stack, ls: Locals, state: State) -> Flow:
       Run{ls, s, Returning{base, SetAt{8n, v, out}, scratch, top}}
     case Push{v, Push{Frame{+at}, s}} Returning{base, out, mem, +top}:
       Fork{room(at, 8n, top), Run{ls, s, Returning{base, out, SetAt{at, v, mem}, top}}, Trap{}}
+    # A frame that holds one i64 local lent to a callee. The word must
+    # fill the frame, so no other field can overlap it.
+    case Push{Long{x}, Push{Frame{at}, s}} Copying{sp, +top, fields}:
+      only = Bool.and(Nat.is_eq(at,0n),Bool.and(Nat.is_eq(top,8n),lone_word(fields)))
+      Fork{only, Run{ls, s, Copying{sp, top, Cell{0n, Long{x}, Unknown{}}}}, Trap{}}
     case Push{Long{next}, Push{Position{}, s}} Returning{Borrowed{sp, xs, old}, out, mem, top}:
       Run{ls, s, Returning{Borrowed{sp, xs, next}, out, mem, top}}
     case Push{Long{next}, Push{Position{}, s}} Borrowed{sp, xs, old}:

@@ -612,6 +612,32 @@ fn cell_name(c: Context, id: i64) -> bool {
     return n.kind == N_NAME && n.symbol == p.symbol && n.ty == p.ty && n.coerced < 0;
 }
 
+// The binding of the mutable i64 local whose address a direct call receives.
+// The callee holds the only reference, so its last value comes back after it.
+fn lent_local(c: Context, id: i64) -> i64 {
+    let ir = c.ir;
+    if word_cell(ir, c.function) >= 0 || id < 0 { return -1; }
+    let n = ir.nodes[id];
+    if n.kind != N_UNARY || n.integer != 49 || !word_reference(ir, n.ty) || n.left < 0 ||
+       n.symbol >= 0 || n.coerced >= 0 { return -1; }
+    let name = ir.nodes[n.left];
+    if name.kind != N_NAME || name.symbol < 0 || name.ty != I64 || name.coerced >= 0 { return -1; }
+    let decl = ir.symbols[name.symbol].declaration;
+    if decl < 0 || ir.nodes[decl].kind != N_VARIABLE || (ir.nodes[decl].flags & F_VAR) == 0 { return -1; }
+    return latest(c.bindings, name.symbol);
+}
+
+// The argument that lends a local to a call, or -1.
+fn lent_argument(c: Context, id: i64) -> i64 {
+    let ir = c.ir;
+    if !effect_call(ir, id) { return -1; }
+    let f = ir.nodes[ir.symbols[ir.nodes[id].symbol].declaration];
+    let at = word_cell(ir, f);
+    var arg = ir.nodes[id].first;
+    for i in at { if arg >= 0 { arg = ir.nodes[arg].next; } }
+    return if at >= 0 && lent_local(c, arg) >= 0 { arg } else { -1 };
+}
+
 fn cell_update(c: Context, n: Node, work: Work&, out: u8[>..]&) {
     let ir = c.ir;
     if n.ty != 0 || n.coerced >= 0 || n.symbol >= 0 || n.right < 0 || ir.nodes[n.right].ty != I64 {
@@ -1497,7 +1523,8 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             if !allow_effect && append_field(ir, id) >= 0 {
                 reject(ir, n, "table mutation in a scalar expression");
             }
-            if mutates && (!allow_effect || (c.cell < 0 && !(work.revising && edit_slot(ir, f) == 0))) {
+            if mutates && (!allow_effect || (c.cell < 0 && lent_argument(c, id) < 0 &&
+                                              !(work.revising && edit_slot(ir, f) == 0))) {
                 reject(ir, n, "effectful call outside tail position");
             }
             if !allow_effect && returns_receiver(ir, f) {
@@ -1563,8 +1590,9 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                      byte_slice(ir.types[ir.nodes[arg_id].ty])) { reject(ir, n, "argument conversion"); }
                 if arg_id != n.first { out.append(", "); }
                 if shared_cell == position {
-                    if !cell_name(c, arg_id) { reject(ir, n, "expected reborrow of the i64 cursor"); }
-                    out.append(str("v", c.cell));
+                    let lent = lent_local(c, arg_id);
+                    if lent < 0 && !cell_name(c, arg_id) { reject(ir, n, "expected reborrow of the i64 cursor"); }
+                    out.append(str("v", if lent >= 0 { lent } else { c.cell }));
                 } else if mutates && shared_cell < 0 && !edits(ir, f) && arg_id == n.first {
                     if ir.nodes[arg_id].kind != N_NAME || ir.nodes[arg_id].symbol != ir.nodes[c.function.first].symbol {
                         reject(ir, n, "expected reborrow of the exclusive reference");
@@ -5700,17 +5728,23 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
                 while bindings.len > saved { bindings.pop(); }
                 out.append(",\n    ");
             }
-        } else if n.kind == N_VARIABLE && (n.flags & F_MULTI) != 0 && word_cell(ir, f) >= 0 && effect_call(ir, n.right) {
+        } else if n.kind == N_VARIABLE && (n.flags & F_MULTI) != 0 && effect_call(ir, n.right) &&
+                  (word_cell(ir, f) >= 0 || lent_argument(c, n.right) >= 0) {
             // The callee returns its results with the new cursor. Later
             // statements see the new cursor and never the old one.
             let a, b = pair_bindings(ir, n);
+            let lent = if word_cell(ir, f) >= 0 { -1 } else { lent_argument(c, n.right) };
             let outcome = bindings.len;
             out.append("S.bind(");
             expr(c, n.right, work, out, true);
             bindings.push(Binding { -1, ir.nodes[n.right].ty });
-            cell = bindings.len;
-            out.append(str(", +v", outcome, " => S.bind(S.second(v", outcome, "), +v", cell, " => "));
-            bindings.push(Binding { -1, parameter(ir, f, word_cell(ir, f)).ty });
+            out.append(str(", +v", outcome, " => S.bind(S.second(v", outcome, "), +v", bindings.len, " => "));
+            if lent >= 0 {
+                bindings.push(Binding { ir.nodes[ir.nodes[lent].left].symbol, I64 });
+            } else {
+                cell = bindings.len;
+                bindings.push(Binding { -1, parameter(ir, f, word_cell(ir, f)).ty });
+            }
             let results = bindings.len;
             out.append(str("S.bind(S.first(v", outcome, "), +v", results, " => "));
             bindings.push(Binding { -1, ir.nodes[n.right].ty });

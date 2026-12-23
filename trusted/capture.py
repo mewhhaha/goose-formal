@@ -4547,6 +4547,33 @@ class Projection:
         params = chain(self.nodes, row(self.nodes, symbol["node"])["first"])
         return any(p["type_id"] == caller["word_cell"][1] for p in params)
 
+    def lent_local(self, fn, call, scope):
+        """The mutable i64 local whose address a direct call receives, if any.
+
+        The callee must hold the call's only reference, so the local has no
+        other access until the result and its final value come back.
+        """
+        if "word_cell" in self.functions[fn["id"]] or call["kind"] != 20 or call["first"] == -1:
+            return None
+        cells = [a for a in chain(self.nodes, call["first"])
+                 if row(self.types, a["type_id"])["kind"] == 7]
+        if len(cells) != 1 or cells[0]["kind"] != 18:
+            return None
+        arg, ty = cells[0], row(self.types, cells[0]["type_id"])
+        name = row(self.nodes, arg["left"])
+        if arg["integer"] != 49 or ty["element"] != 5 or name["kind"] != 17 or name["symbol"] not in scope:
+            return None
+        binding = self.bindings[name["symbol"]]
+        decl = row(self.nodes, binding["node"])
+        require(ty["flags"] == ty["storage"] == 0 and ty["size"] == 4 and name["type_id"] == decl["type_id"] == 5
+                and decl["kind"] == 10 and decl["flags"] & 1 and binding["owner"] == fn["id"]
+                and binding["type"] == "i64"
+                and arg["symbol"] == -1 and all(n["coerced_type"] == n["captures"] == -1 for n in (arg, name)),
+                "expected an exclusive borrow of a mutable i64 local")
+        self.record(arg)
+        self.record(name)
+        return binding["slot"]
+
     def cell_update(self, action, scope, slot):
         token = self.record(action)
         rhs = row(self.nodes, action["right"])
@@ -4559,6 +4586,25 @@ class Projection:
             self.arithmetic = True
             value = f"G.Compute{{S.{op}{{}}, False{{}}, {previous}, {value}}}"
         return slot, previous, value
+
+    def forward_span(self, target, args, scope):
+        """Bound a callee's trips by the caller's slice.
+
+        A subslice is never longer than its base. The bound only limits how
+        long execution may run, and running out of trips is a fault.
+        """
+        if "word_cell" not in target or "span" not in target:
+            return
+        arg = args[target["slots"].index(target["span"])]
+        if arg["kind"] == 23:
+            arg = row(self.nodes, arg["left"])
+        require(arg["kind"] == 17 and arg["type_id"] == 12 and arg["symbol"] in scope, "expected a direct byte slice")
+        binding = self.bindings[arg["symbol"]]
+        entry = self.functions[binding["owner"]]
+        require(binding["slot"] in entry["slots"] and entry.setdefault("span", binding["slot"]) == binding["slot"],
+                "conflicting slice traversal bounds")
+        walk_parameter(entry)
+        entry["traversal"] = True
 
     def cursor_bound(self, fn, test, scope):
         """The slice parameter in the leading cursor < bytes.len test."""
@@ -4795,7 +4841,8 @@ class Projection:
         effect = (caller["reference"] is not None and source["first"] != -1 and
                   row(self.nodes, source["first"])["type_id"] == caller["reference"]["id"]
                   or self.cell_call(caller, source))
-        value = self.call(source, scope, types, effect=effect)
+        lent = None if effect else self.lent_local(fn, source, scope)
+        value = self.call(source, scope, types, effect=effect or lent is not None, lent=lent)
         # A synthetic slot retains the call result, so projections never
         # duplicate the evaluation of either argument or callee.
         temp = len(self.bindings)
@@ -4803,8 +4850,8 @@ class Projection:
                                        "type": "pair", "node": decl["id"]}
         a, b = [self.bind(fn, n, 48, scope) for n in parts]
         prefix = [f"G.Let{{{temp}n, {value},"]
-        if effect:
-            cell = cell_slot(caller) if "word_cell" in caller else caller["slots"][0]
+        if effect or lent is not None:
+            cell = lent if lent is not None else cell_slot(caller) if "word_cell" in caller else caller["slots"][0]
             prefix.extend([f"G.Let{{{cell}n, G.Second{{G.Name{{{temp}n}}}},",
                            f"G.Let{{{temp}n, G.First{{G.Name{{{temp}n}}}},"])
         return prefix + [f"G.Let{{{a}n, G.First{{G.Name{{{temp}n}}}},",
@@ -4868,7 +4915,7 @@ class Projection:
         return "G.Return{" + result + "}"
 
     def call(self, n, scope, results=None, effect=False, forward=None, emission=None, tail=False, recursive=None,
-             paired=False, output=False, prior=None):
+             paired=False, output=False, prior=None, lent=None):
         symbol = row(self.symbols, n["symbol"])
         args = list(chain(self.nodes, n["first"]))
         if symbol["flags"] & 64:
@@ -4955,6 +5002,8 @@ class Projection:
                     "append must reborrow the same table owner")
             root = caller["id"]
             self.append_counts[root] = self.append_counts.get(root, 0) + target.get("append_count", 1)
+        require(lent is None or "word_cell" in target, "expected a callee that updates the local")
+        self.forward_span(target, args, scope)
         values = []
         cell = target["word_cell"][0] if "word_cell" in target else None
         borrowed = [] if cell is not None else borrows(target)
@@ -4986,8 +5035,8 @@ class Projection:
             values.append(f"G.Name{{{slot}n}}")
         for pos, a in enumerate(args[len(borrowed):], len(borrowed)):
             if pos == cell:
-                slot = self.cell_name(a["id"], scope)
-                require(slot is not None, "expected a reborrow of the i64 cursor")
+                slot = self.cell_name(a["id"], scope) if lent is None else lent
+                require(slot is not None and (lent is None or a["kind"] == 18), "expected a reborrow of the i64 cursor")
                 values.append(f"G.Name{{{slot}n}}")
             elif a["kind"] == 23 and integer_slice(row(self.types, a["type_id"])):
                 params = list(chain(self.nodes, fn["first"]))

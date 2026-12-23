@@ -32,3 +32,18 @@ def drop(n: Nat, xs: List<&2,Nat>) -> List<&2,Nat>:
     case 0n _: xs
     case 1n+i Nil{}: Nil{}
     case 1n+i x <> rest: drop(i,rest)
+
+# Text that must consist of digits only, with the same range check. The
+# value read so far is returned even where the text goes on.
+def result(+n: Nat, +ok: Bool, +all: Bool) -> S.Atom:
+  S.Pair{S.Word{Bool.pick(Nat,ok,n,0n)},S.Bit{Bool.and(ok,all)}}
+
+def whole(xs: List<&2,Nat>, +n: Nat, +some: Bool) -> S.Atom:
+  match xs:
+    case Nil{}:
+      result(n,some,True{})
+    case +x <> rest:
+      +next = append(n,x)
+      Bool.pick(S.Atom,digit(x),
+        Bool.pick(S.Atom,Z.high(63n,next),result(0n,False{},False{}),whole(rest,next,True{})),
+        result(n,some,False{}))

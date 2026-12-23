@@ -40,3 +40,10 @@ def trip(fuel: Nat, +p: S.Policy, +xs: S.Value, +start: S.Value, +v: S.Value, +n
   match fuel:
     case 0n: S.Fault{}
     case 1n+k: step(p,xs,start,v,n,trip(k,p,xs,start,moved(p,v),grown(p,n,digit(p,xs,v))))
+
+# A caller that requires the reader to stop exactly at the end.
+def close(+p: S.Policy, +len: S.Value, +r: S.Value) -> S.Value:
+  +n = S.first(S.first(r))
+  +ok = S.second(S.first(r))
+  S.seq(r,S.seq(S.second(r),S.seq(S.first(r),S.seq(n,S.seq(ok,
+    S.apply(~S.pair,n,S.binary(S.And{},p,ok,S.binary(S.Eq{},p,S.second(r),len))))))))

@@ -1,22 +1,13 @@
 import Base
-import ./Semantics.bend as S
-import ./Signed.bend as Z
-import ./Bits.bend as B
-import ./Wasm.bend as W
-import ./Target.bend as T
 import ./Backedge.bend as Edge
+import ./DecimalAgreement.bend as A
+import ./DecimalScan.bend as D
+import ./DecimalTrip.bend as E
+import ./Semantics.bend as S
+import ./Target.bend as T
+import ./Wasm.bend as W
 
-# The compiled reader keeps its cursor in memory. Local 3 holds the
-# starting position, 4 the value, 5 the length and 8 the data address.
-def cell(v: Nat) -> W.Slot:
-  W.Entry{0n,0n,W.Long{v},W.Position{}}
-
-def ready(+xs: List<&2,Nat>, +ptr: Nat, record: Nat, +old: Nat, start: Nat, n: Nat, +ls: W.Locals) -> W.Locals:
-  W.SetAt{8n,W.Pointer{ptr,xs},W.SetAt{7n,W.get(ls,7n),W.SetAt{6n,W.get(ls,6n),
-    W.SetAt{5n,W.Long{S.count(xs)},W.SetAt{4n,W.Long{n},W.SetAt{3n,W.Long{start},
-    W.SetAt{2n,W.get(ls,2n),W.SetAt{1n,W.Mutable{record,0n,cell(old)},
-    W.SetAt{0n,W.DirectSlice{ptr,S.count(xs),xs},ls}}}}}}}}}
-
+# The reader's own code, called with a reference to the cursor.
 def after(code: W.Code) -> W.Code:
   match code:
     case W.Step{i,tail}: after(tail)
@@ -34,56 +25,33 @@ def last(code: W.Code) -> W.Code:
 def finish(f: W.Flow, +m: Nat, +limit: Nat) -> S.Value:
   W.observe(W.limited(last(T.code()),W.leave(W.limited(after(T.code()),W.leave(f),m,limit)),m,limit))
 
-def attempt(+k: Nat, +xs: List<&2,Nat>, +ptr: Nat, +record: Nat, +old: Nat, +start: Nat, +v: Nat, +n: Nat, +ls: W.Locals, +m: Nat, +limit: Nat) -> S.Value:
+def attempt(+k: Nat, +xs: List<&2,Nat>, +ptr: Nat, +home: E.Home, +start: Nat, +v: Nat, +n: Nat, +ls: W.Locals, +m: Nat, +limit: Nat) -> S.Value:
   +ops = Edge.body(T.code())
-  finish(W.rounds(k,ops,W.scheduled(k,ops,ready(xs,ptr,record,old,start,n,ls),W.Editing{W.Saved{},cell(v)},m),m),m,limit)
+  finish(W.rounds(k,ops,W.scheduled(k,ops,E.ready(xs,ptr,home,start,n,ls),E.holding(home,v),m),m),m,limit)
 
-# The low byte of the 32-bit difference, as the masked digit.
-def digit(+b: Nat) -> Nat:
-  B.low(8n,S.difference(32n,b,48n))
-
-def quota(+d: Nat) -> Nat:
-  S.bound_result(S.Minus{},64n,False{},63n,d)
-
-def grown(n: Nat, d: Nat) -> Nat:
-  S.sum(64n,S.multiply(64n,n,10n),d)
-
-def moved(v: Nat) -> Nat:
-  S.sum(64n,v,1n)
-
-def out(n: Nat, ok: Bool, v: Nat) -> S.Value:
-  S.Good{S.Pair{S.Pair{S.Word{n},S.Bit{ok}},S.Word{v}}}
-
-def leaving(+start: Nat, +v: Nat, n: Nat) -> S.Value:
-  S.choose(S.bit(Nat.is_ne(v,start)),out(n,True{},v),out(0n,False{},v))
-
-# Each load repeats its unsigned bound before using the address.
-def load(+v: Nat, +n: Nat, tail: S.Value) -> S.Value:
-  S.choose(S.bit(Nat.is_ge(v,n)),S.Fault{},S.choose(S.bit(Nat.is_lt(v,n)),tail,S.Fault{}))
-
-def division(+v: Nat, +n: Nat, +q: Nat, tail: S.Value) -> S.Value:
-  S.choose(S.bit(S.div_safe(q,10n)),
-    S.choose(S.bit(Cmp.is_le(Z.compare(n,S.quotient(q,10n)))),tail,out(0n,False{},v)),S.Fault{})
-
-def branch(+len: Nat, +b: Nat, +start: Nat, +v: Nat, +n: Nat, tail: S.Value) -> S.Value:
-  +leave = leaving(start,v,n)
-  S.choose(S.bit(Cmp.is_ge(Z.compare(v,len))),leave,
-    load(v,len,S.choose(S.bit(Nat.is_lt(b,48n)),leave,
-      load(v,len,S.choose(S.bit(Nat.is_gt(b,57n)),leave,
-        load(v,len,division(v,n,quota(digit(b)),tail)))))))
+def trip(+xs: List<&2,Nat>, +start: Nat, +v: Nat, +n: Nat, tail: S.Value) -> S.Value:
+  E.branch(S.count(xs),S.count(xs),W.byte(xs,v),v,n,A.exits(start,v,n),E.out(0n,False{},v),tail)
 
 def stop(+xs: List<&2,Nat>, +ptr: Nat, +record: Nat, +old: Nat, +start: Nat, +v: Nat, +n: Nat, +ls: W.Locals, +m: Nat, +limit: Nat) ->
-  {attempt(0n,xs,ptr,record,old,start,v,n,ls,m,limit) == branch(S.count(xs),W.byte(xs,v),start,v,n,S.Fault{}) : S.Value}:
+  {attempt(0n,xs,ptr,E.Shared{record,old},start,v,n,ls,m,limit) == trip(xs,start,v,n,S.Fault{}) : S.Value}:
   {==}
-
-# The locals at the backedge. Later reads use only their newest values.
-def advance(+xs: List<&2,Nat>, +ptr: Nat, +record: Nat, +old: Nat, +start: Nat, +v: Nat, +n: Nat, +ls: W.Locals) -> W.Locals:
-  +d = digit(W.byte(xs,v))
-  W.SetAt{6n,W.Long{moved(v)},W.SetAt{9n,W.Mutable{record,0n,cell(old)},W.SetAt{4n,W.Long{grown(n,d)},
-    W.SetAt{6n,W.Long{d},W.SetAt{6n,W.Long{v},W.SetAt{6n,W.Long{v},W.SetAt{6n,W.Long{v},
-      ready(xs,ptr,record,old,start,n,ls)}}}}}}}
 
 def step(+k: Nat, +xs: List<&2,Nat>, +ptr: Nat, +record: Nat, +old: Nat, +start: Nat, +v: Nat, +n: Nat, +ls: W.Locals, +m: Nat, +limit: Nat) ->
-  {attempt(1n+k,xs,ptr,record,old,start,v,n,ls,m,limit) == branch(S.count(xs),W.byte(xs,v),start,v,n,
-    attempt(k,xs,ptr,record,old,start,moved(v),grown(n,digit(W.byte(xs,v))),advance(xs,ptr,record,old,start,v,n,ls),m,limit)) : S.Value}:
+  {attempt(1n+k,xs,ptr,E.Shared{record,old},start,v,n,ls,m,limit) == trip(xs,start,v,n,
+    attempt(k,xs,ptr,E.Shared{record,old},start,E.moved(v),E.grown(n,E.digit(W.byte(xs,v))),
+      E.advance(xs,ptr,E.Shared{record,old},start,v,n,ls),m,limit)) : S.Value}:
   {==}
+
+# Rebind the locals after each trip. Only the older temporaries differ.
+def walk(+k: Nat, +xs: List<&2,Nat>, +ptr: Nat, +record: Nat, +old: Nat, +start: Nat, +v: Nat, +n: Nat, +ls: W.Locals, +m: Nat, +limit: Nat) ->
+  {attempt(k,xs,ptr,E.Shared{record,old},start,v,n,ls,m,limit) ==
+    D.trip(1n+k,S.Modulo{m},S.view(xs),S.word(start),S.word(v),S.word(n)) : S.Value}:
+  match k:
+    case 0n:
+      %A.agree(0n,S.count(xs),xs,start,v,n,m) : {attempt(0n,xs,ptr,E.Shared{record,old},start,v,n,ls,m,limit) == _ : S.Value}
+      stop(xs,ptr,record,old,start,v,n,ls,m,limit)
+    case 1n+ +i:
+      %A.agree(1n+i,S.count(xs),xs,start,v,n,m) : {attempt(1n+i,xs,ptr,E.Shared{record,old},start,v,n,ls,m,limit) == _ : S.Value}
+      %walk(i,xs,ptr,record,old,start,E.moved(v),E.grown(n,E.digit(W.byte(xs,v))),E.advance(xs,ptr,E.Shared{record,old},start,v,n,ls),m,limit) :
+        {attempt(1n+i,xs,ptr,E.Shared{record,old},start,v,n,ls,m,limit) == trip(xs,start,v,n,_) : S.Value}
+      step(i,xs,ptr,record,old,start,v,n,ls,m,limit)
