@@ -823,14 +823,6 @@
   ],
   "wasm": [
     {
-      "declarations": 1116,
-      "kernel_sha256": "8c4a60d8a50f402b90341955a885db810600332b8a1092e6333fcffe925185f9",
-      "files": {
-        "Wasm.bend": "a52ced29ba8340bacbdeab8427ccf5df907efae39e7efd5a615e3cf94efe12bc",
-        "Encode.bend": "66553ff7c298eb04a06b692421a22582e4291610d4d56608ee79ad4930e449a4"
-      }
-    },
-    {
       "declarations": 1122,
       "kernel_sha256": "43fcad181e5b53ef3c17a1a8a832a5b42223e4e0fe71033148ff5869dae36046",
       "files": {
@@ -2270,16 +2262,6 @@
         "Memory.bend": "5f8d6a16d4975a812a018c1b8a8b45c9e2016426f7aa9ee0e3abf16778a0b40d",
         "Bounds.bend": "ae5b5726f285bd2270f878c2183df78345b2096ba3adf197f9f987364d265326",
         "Refine.bend": "afab54809426f2b7163cd5ccf33cb0d2f70c530dce54128f8cf4f2d1ac19e4f2"
-      }
-    },
-    {
-      "declarations": 373,
-      "kernel_sha256": "dedfde97dd3a64cdf845de069d81e589c49fcb421857cc935d10dffc49a97fbe",
-      "files": {
-        "Store.bend": "15aa02526b6d6e4697b22c6bda50f71ba53573c4669d94e31f0c8ca77dcf5506",
-        "Memory.bend": "5f8d6a16d4975a812a018c1b8a8b45c9e2016426f7aa9ee0e3abf16778a0b40d",
-        "Bounds.bend": "ae5b5726f285bd2270f878c2183df78345b2096ba3adf197f9f987364d265326",
-        "Refine.bend": "cd10d422ef6924d624c2e89f2da1fccce5c7a185c8eaf6db1343c9a749d595d0"
       }
     },
     {
