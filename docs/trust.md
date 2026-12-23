@@ -665,6 +665,35 @@ separation: the records, their table headers and all live payloads must
 occupy disjoint regions. `checkStores` in
 [receiver.mjs](../tools/receiver.mjs) checks those ranges before a call.
 
+### Writing consecutive instructions
+
+[`cg_wire_advance`](../examples/events/advance/LAWS.bend) and
+[`cg_sp_node_ptr`](../examples/events/node/LAWS.bend) write a fixed
+sequence of instructions through one code generator record. Some callees
+receive the whole record and may add an event, such as `cg_get`. Others
+receive only its code buffer, such as `wa_const`. Each event holds the
+code length at its own call, so the law fixes the order of the calls.
+
+The result is the caller's record with the final code and events. The
+kernel finds the parameter a call writes from the captured declarations,
+wherever it stands in the argument list. It rejects a call whose
+destination is another record or field, a changed field list and a changed
+callee role. Loops, branches, returned values and writes to other fields
+are outside this model, and so is a caller that writes a second record.
+
+In the Wasm model a call that takes the record runs on the record, and one
+that takes the buffer runs on the buffer alone, including the bytes the
+optimized caller has already written itself. The buffer goes back into
+the record before the next call. The model assumes what the caller of the
+function must provide: the record, its table headers and the live code and
+events are disjoint, and both tables have room for the whole sequence.
+Growth is not modeled. The receipt lists both assumptions.
+
+[Runtime tests](../tests/emission_calls.mjs) compare the real memory with
+independently encoded instructions and events. The [rejection
+tests](../tests/emission_calls.py) change operands, opcodes, destinations
+and the order of calls.
+
 ### Updating one of several records
 
 The [record transfer examples](../examples/record_transfer) have more
@@ -979,6 +1008,15 @@ that both edges forward the parameter itself. The kernel check fixes the
 arity of three at both call sites, the `i64` and `bool` parameter types,
 and the absence of nested queries. `Wasm.mode_query` uses the bounds of an
 ordinary recursive table query, because the mode does not limit the path.
+
+### Callers of a recursive query
+
+A caller lists the loops inside its callees (`leaves`), the recursions it
+calls (`nested`), its own loops over a table (`cursors`) and other called
+functions without a loop (`wrappers`). The kernel compares these lists
+with laws about each callee's code. A missing or misplaced index is an
+error. The linker replaces the leaves first and the recursions after
+them, each with a budget taken from the current tables.
 
 ## Versions and provenance
 

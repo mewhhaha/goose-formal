@@ -158,7 +158,37 @@ the position has moved by four. Its [law](../examples/cache/get/u64/LAWS.bend)
 states this case.
 
 A second reference parameter, a wrapping or narrower update, and a call
-that passes anything except the parameter itself are rejected.
+that passes anything except the parameter itself are rejected. The one
+exception is a caller that owns the position. It can lend a mutable i64
+local, as `driver_number` does with `let n, ok = cache_parse_uint(text, &pos)`,
+and the model then carries on from the word that the callee left there.
+Both extractors accept this only in a `let` with two results.
+
+`cache_parse_uint` walks the position across the text in a loop. The
+loop must be bounded by `pos < text.len`. The model gives it one trip
+per byte plus one, and running out of trips is a fault, so the proof has
+to show that the position grows. The [law](../examples/cache/parse/LAWS.bend)
+says what every exit leaves behind. Text without a digit at the position,
+and a number above 2^63 - 1, both return zero and `false`, and the
+position stops at the first digit that does not fit. The condition is a
+nonnegative position. The [law for `driver_number`](../examples/driver/number/LAWS.bend)
+needs no condition: the result is `true` only if the digits are the whole text.
+
+`driver_size` cuts an optional `K`, `M`, `G` or `T` and an optional `B`,
+in either case, off the end of a size and gives the rest to `driver_number` as a checked
+subslice. Its [law](../examples/driver/size/LAWS.bend) allows at most 18
+digits and rejects any size of 2^63 or more. The condition is a
+nonnegative length. The model counts the reader's trips from the
+subslice, so its proof first shows that exact and wrapping arithmetic
+agree on where the subslice ends.
+
+A loop may also advance by whole blocks, as in `cache_sp_bytes`:
+`while pos <= limit` reads eight bytes at fixed offsets and adds eight,
+and a second loop reads what is left. Both loops run under the same trip
+limit, one trip per byte of the slice plus one. The
+[law](../examples/cache/bytes/LAWS.bend) says that the function absorbs the
+length, then each full block as a little-endian word, and then one more
+word only if bytes are left. The condition is a nonnegative length.
 
 ## Signed arithmetic
 
@@ -603,6 +633,24 @@ reads the type of a symbol after two walks over the nodes. If a chain
 of links gives the row, prefer `guarded-rows`, which leaves the rows
 outside the chain unrestricted.
 
+### Lists of children
+
+[`validation_contains_binding`](../examples/tables/nested/conditions.json)
+walks a list of children and calls itself for each one.
+
+```json
+["child-lists", ["field", "p", "nodes"], "first", "next", ["left", "right", "third"]]
+```
+
+`child-lists` checks every row of the table. The path from the `first`
+column along `next` must reach a negative link after visiting only valid
+rows, each at most once. Every column in the last list must be negative
+or name a row. All of these must be different i32 columns, and the last
+list may be empty.
+
+This does not make the table a tree. Two rows can share a child, and a
+row can be its own descendant. The function has to limit its own depth.
+
 ### Paths in either direction
 
 The [type resolution contract](../examples/tables/resolve/conditions.json)
@@ -843,6 +891,35 @@ proofs=examples/memo/image_fields
   --contracts "$proofs/conditions.json"
 ```
 
+### Ranked fixed storage
+
+The [storage contract](../examples/memo/fixed_storage/conditions.json)
+follows the search of `cc_fixed_storage`. It differs from the image contract
+in two ways. An open or owning array never needs its element, and a tuple's
+fields are part of the path.
+
+```json
+["ranked-storage", ["field", "p", "types"], ["field", "p", "nodes"], "type_id",
+  ["containers", "kind", 8, 9, "declaration"], ["links", "first", "next", "type_id"],
+  ["bit-set", "flags", 19], ["arrays", 5, "array_kind", 1, 2, "count", "element"],
+  ["tuple", 13, "first"], ["fixed", 0]]
+```
+
+A negative or out-of-range key is allowed and answers true. Every other
+key must fit a nonnegative signed i32. A fixed array (mode 0) and a limited
+array (mode 2) with a nonnegative count need a valid element. Structs and
+enums start at their declaration and tuples at their own `first` link. The
+link and type budgets are those of the ranked layout, and `next` is followed
+even when the padding bit skips a child. The condition ignores cached
+answers and also checks the siblings after a child without fixed storage.
+
+The [rule](../src/StorageRule.bend) gives the answer and the final type
+table, including the cache writes of every child. The
+[graph proof](../src/StorageGraph.bend) shows that the rank survives those
+writes. The array element and the first field share one descent, so the
+optimized body has a single [link theorem](../src/StorageCode.bend) for both
+recursive calls.
+
 ### Relative field layout
 
 [`cc_relative_fields`](../examples/memo/relative_fields/conditions.json)
@@ -982,6 +1059,19 @@ child and a terminal byte array. They check that the child's word changes
 from 2 to 34 on a miss, that a stale hit at 18 survives, and that the
 parent's different answer does not affect either outcome.
 
+### A condition on every step of a walk
+
+`["along", key, table, test, check, step]` starts at an i64 parameter.
+While `test` holds for the key, `check` must hold too, and the key moves
+to `step`. All three may read observed tables at the key, so a walk can
+alternate between two tables. The number of rows in `table` bounds the
+steps. A key that still passes `test` after one more than that many
+steps makes the condition a fault, so a cycle is never accepted.
+[`cg_frame_owner`](../examples/memo/frame_owner/conditions.json) uses it
+to ask for a callee's entry condition at each type on its path, and
+[`cg_record_image`](../examples/memo/record_image/conditions.json) does the
+same for its recursion. The [tests](../tests/frame_owner.py) alter all six arguments.
+
 ### A cursor that waits for a cache write
 
 `cg_frame_owner` asks `cg_byte_record` about each struct before it loads
@@ -1000,8 +1090,21 @@ are nodes. The linker unrolls the query with a fresh budget of the same
 size. The [kernel audit](../trusted/kernel.py) requires both loops and
 the query's original index. A budget that runs out is always a trap.
 
-This projection has no entry condition or general proof yet. The
-[walk test](../tests/receiver_walk.py) evaluates nine tables in the
+The [proof](../examples/memo/frame_owner) covers every pair of tables.
+Its [rule](../src/FrameOwner.bend) follows the tail of each struct and
+asks the query about every type on the way. The entry condition walks
+the same chain with [`along`](#a-condition-on-every-step-of-a-walk). Each
+struct meets the query's own condition, and its tail is negative or a
+valid node. The condition allows for the last struct's missing tail only
+if the node table has a row to spare.
+
+The [machine proof](../src/FrameOwnerMachine.bend) never opens the body
+of the query. It takes the [proof of the call](../src/ByteCallEntry.bend)
+as a flag and a new type table, and [resumes the caller](../src/ByteCallFlow.bend)
+with them. The source proof also leaves the callee closed, which keeps
+the check in the independent kernel under two minutes.
+
+The [walk test](../tests/receiver_walk.py) evaluates nine tables in the
 model, the captured source and the decoded instructions. It compares the
 answer and every cell of both tables. Changed variants must fail when
 they lose a write, keep a stale cursor, store another memo or read a tail
@@ -1046,8 +1149,25 @@ aggregate queries above. The kernel audit requires one direct call to the
 function itself, outside every loop. A cycle uses up the depth and is a
 trap.
 
-There is no entry condition or general proof yet. The
-[recursion test](../tests/record_image.py) compares 16 tables in all
+The [proof](../examples/memo/record_image) covers every pair of tables.
+Its [rule](../src/RecordImage.bend) asks the byte-record query, reads
+the cache, and then lets the type of the tail decide. An array and an
+enum give an answer of their own. Any other type is asked in turn, with
+the tables that the first query left. The entry condition walks the same
+chain with [`along`](#a-condition-on-every-step-of-a-walk), and each
+record on it meets the condition of `cg_byte_record`. It asks for a valid
+tail even where a cached answer would stop first, so it is sufficient,
+not necessary.
+
+The machine proof cuts one [level](../src/RecordImageCode.bend) of the
+optimized body into four parts and keeps the byte-record query, the
+setter and the next level as open callees. [One level](../src/RecordImageTurn.bend)
+is one step of the rule, and [induction](../src/RecordImageRun.bend) on
+the depth gives the whole call. Three ways to miss the cache leave
+different registers, and so do three ways to look up a kind. The proof
+names these cases and takes them all through the call.
+
+The [recursion test](../tests/record_image.py) also compares 16 tables in all
 three interpreters. Changed variants must fail when they lose a child's
 write, recur on the wrong key, store another memo, read the tail of a
 cached answer or skip the enum's own answer.
@@ -1075,10 +1195,31 @@ d=examples/receiver_walk
 ./gooxedo batch "$d/tail.goose" "$d/tail-plan.json" --wasm -O2 --complete --check-calls
 ```
 
-The source projection of `cg_image_owner`, `cg_region_value` and
-`cg_named_array_mode` now succeeds. Their optimized code calls the
-recursive function from another function, and the linker does not accept
-that binding yet.
+The [last function](../examples/receiver_walk/tail.goose) of that file
+asks this query about two rows, and asks the second question only after
+a no. Its [laws](../examples/receiver_walk/either/LAWS.bend) say that the
+second call reads the table that the first one returned. The
+[machine proof](../src/MarkTwiceMachine.bend) reuses the proof of the
+recursion for each call. The two calls get the same number of rounds,
+because no call changes the number of rows.
+
+`cg_image_owner`, `cg_region_value` and `cg_named_array_mode` call the
+recursion of `cg_record_image` in the same way. The linker binds the byte
+loop inside the recursion first and then the recursion itself, so the
+caller holds the same code that the proof of `cg_record_image` is about.
+The last two also walk the frame owners. The
+[caller test](../tests/image_callers.py) runs each function on the tables
+of the record-image test in the model, the checked source and the linked
+Wasm. It rejects changed bindings, instructions and source evidence.
+These three functions have no proof for every input yet.
+
+```sh
+for f in cg_image_owner cg_region_value cg_named_array_mode; do
+  goals=$(./gooxedo goals "$src/main.goose" $f \
+    --module "$src/codegen.goose" --wasm -O2 | tail -n 1)
+  python3 tests/image_callers.py "$goals"
+done
+```
 
 To check the scan, both callers, their callees and the image queries
 that share these helpers, run
@@ -1639,9 +1780,12 @@ a parameter or a JSON array with the operation first.
 | `["bitmap", data, summary, after]` | [Consistent bitmap arrays and a valid signed cursor](#bitmap-scans) |
 | `["earlier", table, column]` | Every signed link is negative or points to a strictly earlier row |
 | `["rows-within", table, column, target]` | [Every signed link](#rows-in-a-second-table) is negative or names a row of the target table |
+| `["child-lists", table, first, next, [column, ...]]` | Every row has a finite list of children, and each other child is negative or a row |
+| `["along", key, table, test, check, step]` | [Each step of a walk](#a-condition-on-every-step-of-a-walk) that starts at the key meets `check` while `test` holds |
 | `["acyclic", table, column, start, test]` | [The selected path](#paths-in-either-direction) stays in bounds and never repeats |
 | `["follow", table, column, start, test]` | Signed i64 endpoint for a [row test](#paths-in-either-direction). A missing row or a continuing cycle faults. |
 | `["ranked-layout", types, nodes, key, containers, links, padding]` | Bounded [recursive field and type paths](#ranked-layouts), independent of memo contents. |
+| `["ranked-storage", types, nodes, key, containers, links, padding, arrays, tuple, fixed]` | [Fixed-storage search](#ranked-fixed-storage) through array elements and fields, stopping at open arrays. |
 | `["ranked-region", types, nodes, key, containers, links, padding, arrays, tuple, memo]` | [Recursive widths](#ranked-region-widths) with the layout and image ranks and an i32 cache bound. |
 | `["ranked-storage", types, nodes, key, containers, links, padding, arrays, tuple, fixed]` | Bounded [paths through closed arrays, records and tuples](#relative-field-layout) with i32 keys. An open array ends its path. |
 | `["signed<", x, y]` and `signed<=`, `signed>`, `signed>=` | Signed comparisons of two i32 or two i64 expressions. One operand may be a small literal. |

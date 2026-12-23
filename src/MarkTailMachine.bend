@@ -20,14 +20,16 @@ def call_site(c: W.Code) -> Nat:
     case _: 0n
 
 def linked(child: W.Code, visits: Nat) -> W.Code:
-  W.relink_as(T.code(),T.recursion(),2n,child,visits)
+  W.relink_as(T.descent_body(),T.descent_index(),2n,child,visits)
 
 def before() -> W.Code:
-  +whole = C.body(T.code())
+  +whole = C.body(T.descent_body())
   C.take(call_site(whole),whole,W.End{})
 
 def owner(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, r: Nat, d: Nat, h: Nat, e: Nat, a: Nat) -> W.Slot:
-  W.get(T.inputs(xs,ys,0n,r,d,h,e,a),0n)
+  +width : W.Slot = W.Column{8n,1n,W.Word{},W.Unknown{}}
+  W.Record{r,0n,W.Cell{0n,W.Header{h,W.Rows{d,16n,W.ReadOnly{width},xs}},
+    W.Cell{4n,W.Header{a,W.Rows{e,16n,W.Column{0n,0n,W.Word{},width},ys}},W.Unknown{}}}}
 
 def state(ys: List<&2,List<&2,Nat>>) -> W.State:
   W.Revising{W.Saved{},ys,0n,W.Unknown{}}
@@ -70,21 +72,27 @@ def resumed(f: W.Flow, +ls: W.Locals) -> {F.path(W.resume(f,ls)) == bind(finish(
     case W.Exited{a,b}: {==}
     case W.Trap{}: {==}
 
-# The last block leaves its answer in local two on every path.
+# The last block leaves its answer in one local on every path.
+def read(+k: Nat, f: W.Flow, +m: Nat) -> W.Flow:
+  finish(W.exec(W.Step{W.Get{k},W.End{}},W.leave(f),m))
+
+def reads(+k: Nat, +f: W.Flow, +m: Nat) -> {read(k,f,m) == read(k,F.path(f),m) : W.Flow}:
+  +g = F.path(f)
+  +tail : W.Code = W.Step{W.Get{k},W.End{}}
+  %Equal.sym(W.Flow,F.path(W.exec(tail,W.leave(g),m)),F.path(W.exec(tail,F.path(W.leave(g)),m)),F.through(tail,W.leave(g),m)) : {read(k,f,m) == project(_) : W.Flow}
+  %F.leaving(f) : {read(k,f,m) == project(F.path(W.exec(tail,_,m))) : W.Flow}
+  %F.through(tail,W.leave(f),m) : {read(k,f,m) == project(_) : W.Flow}
+  {==}
+
 def out(f: W.Flow, +m: Nat) -> W.Flow:
-  finish(W.exec(W.Step{W.Get{2n},W.End{}},W.leave(f),m))
+  read(2n,f,m)
+
+def answered(+f: W.Flow, +m: Nat) -> {out(f,m) == out(F.path(f),m) : W.Flow}:
+  reads(2n,f,m)
 
 def after(child: W.Code, visits: Nat) -> W.Code:
   +whole = C.body(linked(child,visits))
   C.after(call_site(whole),whole)
-
-def answered(+f: W.Flow, +m: Nat) -> {out(f,m) == out(F.path(f),m) : W.Flow}:
-  +g = F.path(f)
-  +tail : W.Code = W.Step{W.Get{2n},W.End{}}
-  %Equal.sym(W.Flow,F.path(W.exec(tail,W.leave(g),m)),F.path(W.exec(tail,F.path(W.leave(g)),m)),F.through(tail,W.leave(g),m)) : {out(f,m) == project(_) : W.Flow}
-  %F.leaving(f) : {out(f,m) == project(F.path(W.exec(tail,_,m))) : W.Flow}
-  %F.through(tail,W.leave(f),m) : {out(f,m) == project(_) : W.Flow}
-  {==}
 
 # Run the code before the call, keep the path it takes, then go on.
 def split(+root: Bool, +child: W.Code, +visits: Nat, +p: W.Slot, +ys: List<&2,List<&2,Nat>>, +j: Nat, +m: Nat) ->
@@ -102,13 +110,13 @@ def split(+root: Bool, +child: W.Code, +visits: Nat, +p: W.Slot, +ys: List<&2,Li
   {==}
 
 # Registers live at the call, from the last write back.
-def saved(root: Bool, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, r: Nat, +d: Nat, +h: Nat, +e: Nat, +a: Nat, +j: Nat) -> W.Locals:
+def saved(root: Bool, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +o: List<&2,List<&2,Nat>>, r: Nat, +d: Nat, +h: Nat, +e: Nat, +a: Nat, +j: Nat) -> W.Locals:
   +key : W.Slot = W.Column{8n,1n,W.Word{},W.Unknown{}}
   +nodes : W.Slot = W.Rows{d,16n,W.ReadOnly{key},xs}
-  +types : W.Slot = W.Rows{e,16n,W.Column{0n,0n,W.Word{},key},ys}
+  +types : W.Slot = W.Rows{e,16n,W.Column{0n,0n,W.Word{},key},o}
   +links : W.Slot = W.Header{h,nodes}
   +marks : W.Slot = W.Header{a,types}
-  +p = owner(xs,ys,r,d,h,e,a)
+  +p = owner(xs,o,r,d,h,e,a)
   +node = K.cell(ys,j,0n)
   W.SetAt{7n,W.Long{j},W.SetAt{3n,p,W.SetAt{6n,W.Long{K.cell(xs,node,1n)},W.SetAt{7n,nodes,W.SetAt{3n,links,
     W.SetAt{6n,W.Long{node},W.SetAt{7n,W.Long{j},W.SetAt{6n,types,W.SetAt{5n,marks,
@@ -124,7 +132,7 @@ def choice(child: W.Code, visits: Nat) -> W.Code:
   C.take(1n,after(child,visits),W.End{})
 
 def storing() -> W.Code:
-  +whole = C.body(T.code())
+  +whole = C.body(T.descent_body())
   C.after(1n+call_site(whole),whole)
 
 def bound(r: K.Reply, ls: W.Locals) -> {bind(end(r),ls) == into(r,ls) : W.Flow}:
@@ -149,22 +157,22 @@ def returns(+f: W.Flow, +ls: W.Locals, +r: K.Reply, +m: Nat, ok: {finish(f) == e
     {F.path(W.leave(_)) == F.path(W.leave(F.path(back))) : W.Flow}
   F.leaving(back)
 
-def ready(+root: Bool, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +r: Nat, +d: Nat, +h: Nat, +e: Nat, +a: Nat,
+def ready(+root: Bool, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +o: List<&2,List<&2,Nat>>, +r: Nat, +d: Nat, +h: Nat, +e: Nat, +a: Nat,
           +j: Nat, second: Bool) -> W.Flow:
-  W.Run{saved(root,xs,ys,r,d,h,e,a,j),W.Push{W.Flag{second},W.EmptyStack{}},state(ys)}
+  W.Run{saved(root,xs,ys,o,r,d,h,e,a,j),W.Push{W.Flag{second},W.EmptyStack{}},state(ys)}
 
-def called(+root: Bool, +child: W.Code, +visits: Nat, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +r: Nat, +d: Nat, +h: Nat,
+def called(+root: Bool, +child: W.Code, +visits: Nat, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +o: List<&2,List<&2,Nat>>, +r: Nat, +d: Nat, +h: Nat,
            +e: Nat, +a: Nat, +j: Nat, +m: Nat, +second: Bool, +reply: K.Reply,
-           ok: {finish(W.exec(child,start(False{},owner(xs,ys,r,d,h,e,a),ys,K.cell(xs,K.cell(ys,j,0n),1n)),m)) == end(reply) : W.Flow}) ->
-  {F.path(W.exec(choice(child,visits),ready(root,xs,ys,r,d,h,e,a,j,second),m)) ==
-   into(Bool.pick(K.Reply,second,K.Found{True{},ys},reply),saved(root,xs,ys,r,d,h,e,a,j)) : W.Flow}:
+           ok: {finish(W.exec(child,start(False{},owner(xs,o,r,d,h,e,a),ys,K.cell(xs,K.cell(ys,j,0n),1n)),m)) == end(reply) : W.Flow}) ->
+  {F.path(W.exec(choice(child,visits),ready(root,xs,ys,o,r,d,h,e,a,j,second),m)) ==
+   into(Bool.pick(K.Reply,second,K.Found{True{},ys},reply),saved(root,xs,ys,o,r,d,h,e,a,j)) : W.Flow}:
   match root second:
     case True{} True{}: {==}
     case False{} True{}: {==}
-    case True{} False{}: returns(W.exec(child,start(False{},owner(xs,ys,r,d,h,e,a),ys,K.cell(xs,K.cell(ys,j,0n),1n)),m),
-      saved(True{},xs,ys,r,d,h,e,a,j),reply,m,ok)
-    case False{} False{}: returns(W.exec(child,start(False{},owner(xs,ys,r,d,h,e,a),ys,K.cell(xs,K.cell(ys,j,0n),1n)),m),
-      saved(False{},xs,ys,r,d,h,e,a,j),reply,m,ok)
+    case True{} False{}: returns(W.exec(child,start(False{},owner(xs,o,r,d,h,e,a),ys,K.cell(xs,K.cell(ys,j,0n),1n)),m),
+      saved(True{},xs,ys,o,r,d,h,e,a,j),reply,m,ok)
+    case False{} False{}: returns(W.exec(child,start(False{},owner(xs,o,r,d,h,e,a),ys,K.cell(xs,K.cell(ys,j,0n),1n)),m),
+      saved(False{},xs,ys,o,r,d,h,e,a,j),reply,m,ok)
 
 # The answer goes into the row that the caller read at the start.
 def stored(+b: Cmp, r: K.Reply, j: Nat) -> W.Flow:
@@ -186,25 +194,25 @@ def guarded(b: Cmp, x: W.Flow) -> {project(guard(b,x)) == guard(b,project(x)) : 
     case EQ{}: {==}
     case GT{}: {==}
 
-def closing(+root: Bool, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +r: Nat, +d: Nat, +h: Nat, +e: Nat, +a: Nat, +j: Nat, +v: Bool) -> W.Locals:
+def closing(+root: Bool, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +o: List<&2,List<&2,Nat>>, +r: Nat, +d: Nat, +h: Nat, +e: Nat, +a: Nat, +j: Nat, +v: Bool) -> W.Locals:
   +row : W.Slot = W.Column{0n,0n,W.Word{},W.Column{8n,1n,W.Word{},W.Unknown{}}}
-  +types : W.Slot = W.Rows{e,16n,row,ys}
+  +types : W.Slot = W.Rows{e,16n,row,o}
   +marks : W.Slot = W.Header{a,types}
-  +first : W.Locals = W.SetAt{6n,W.Long{1n},W.SetAt{5n,W.Flag{v},saved(root,xs,ys,r,d,h,e,a,j)}}
+  +first : W.Locals = W.SetAt{6n,W.Long{1n},W.SetAt{5n,W.Flag{v},saved(root,xs,ys,o,r,d,h,e,a,j)}}
   W.SetAt{2n,W.Flag{v},W.SetAt{4n,W.Flag{v},W.SetAt{3n,W.Existing{j,W.RowData{16n,row},8n},W.SetAt{8n,types,W.SetAt{3n,marks,
     Bool.pick(W.Locals,v,W.SetAt{6n,W.Long{2n},first},first)}}}}}
 
-def store(+root: Bool, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +r: Nat, +d: Nat, +h: Nat, +e: Nat, +a: Nat, +j: Nat, +m: Nat, +reply: K.Reply) ->
-  {out(W.exec(storing(),into(reply,saved(root,xs,ys,r,d,h,e,a,j)),m),m) == stored(Nat.cmp(j,S.rows(ys)),reply,j) : W.Flow}:
+def store(+root: Bool, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +o: List<&2,List<&2,Nat>>, +r: Nat, +d: Nat, +h: Nat, +e: Nat, +a: Nat, +j: Nat, +m: Nat, +reply: K.Reply) ->
+  {out(W.exec(storing(),into(reply,saved(root,xs,ys,o,r,d,h,e,a,j)),m),m) == stored(Nat.cmp(j,S.rows(o)),reply,j) : W.Flow}:
   match root reply:
-    case _ K.Failed{}: Equal.sym(W.Flow,stored(Nat.cmp(j,S.rows(ys)),K.Failed{},j),W.Trap{},nothing(Nat.cmp(j,S.rows(ys))))
-    case True{} K.Found{True{},zs}: guarded(Nat.cmp(j,S.rows(ys)),W.Run{closing(True{},xs,ys,r,d,h,e,a,j,True{}),W.Push{W.Flag{True{}},W.EmptyStack{}},
+    case _ K.Failed{}: Equal.sym(W.Flow,stored(Nat.cmp(j,S.rows(o)),K.Failed{},j),W.Trap{},nothing(Nat.cmp(j,S.rows(o))))
+    case True{} K.Found{True{},zs}: guarded(Nat.cmp(j,S.rows(o)),W.Run{closing(True{},xs,ys,o,r,d,h,e,a,j,True{}),W.Push{W.Flag{True{}},W.EmptyStack{}},
       state(S.replaced(zs,j,1n,K.code(True{})))})
-    case True{} K.Found{False{},zs}: guarded(Nat.cmp(j,S.rows(ys)),W.Run{closing(True{},xs,ys,r,d,h,e,a,j,False{}),W.Push{W.Flag{False{}},W.EmptyStack{}},
+    case True{} K.Found{False{},zs}: guarded(Nat.cmp(j,S.rows(o)),W.Run{closing(True{},xs,ys,o,r,d,h,e,a,j,False{}),W.Push{W.Flag{False{}},W.EmptyStack{}},
       state(S.replaced(zs,j,1n,K.code(False{})))})
-    case False{} K.Found{True{},zs}: guarded(Nat.cmp(j,S.rows(ys)),W.Run{closing(False{},xs,ys,r,d,h,e,a,j,True{}),W.Push{W.Flag{True{}},W.EmptyStack{}},
+    case False{} K.Found{True{},zs}: guarded(Nat.cmp(j,S.rows(o)),W.Run{closing(False{},xs,ys,o,r,d,h,e,a,j,True{}),W.Push{W.Flag{True{}},W.EmptyStack{}},
       state(S.replaced(zs,j,1n,K.code(True{})))})
-    case False{} K.Found{False{},zs}: guarded(Nat.cmp(j,S.rows(ys)),W.Run{closing(False{},xs,ys,r,d,h,e,a,j,False{}),W.Push{W.Flag{False{}},W.EmptyStack{}},
+    case False{} K.Found{False{},zs}: guarded(Nat.cmp(j,S.rows(o)),W.Run{closing(False{},xs,ys,o,r,d,h,e,a,j,False{}),W.Push{W.Flag{False{}},W.EmptyStack{}},
       state(S.replaced(zs,j,1n,K.code(False{})))})
 
 # Every path through the code before the call.
@@ -212,28 +220,28 @@ def head(+b: Cmp, fresh: Cmp, first: Cmp, a: Cmp, hit: W.Flow, none: W.Flow, go:
   guard(b,Bool.pick(W.Flow,Cmp.is_eq(fresh),Bool.pick(W.Flow,Cmp.is_lt(b),Bool.pick(W.Flow,Cmp.is_ge(first),
     guard(a,go),guard(b,none)),W.Trap{}),hit))
 
-def found(+root: Bool, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +r: Nat, +d: Nat, +h: Nat, +e: Nat, +a: Nat, +j: Nat) -> W.Flow:
+def found(+root: Bool, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +o: List<&2,List<&2,Nat>>, +r: Nat, +d: Nat, +h: Nat, +e: Nat, +a: Nat, +j: Nat) -> W.Flow:
   +row : W.Slot = W.Column{0n,0n,W.Word{},W.Column{8n,1n,W.Word{},W.Unknown{}}}
-  +types : W.Slot = W.Rows{e,16n,row,ys}
+  +types : W.Slot = W.Rows{e,16n,row,o}
   +marks : W.Slot = W.Header{a,types}
-  +p = owner(xs,ys,r,d,h,e,a)
+  +p = owner(xs,o,r,d,h,e,a)
   W.Jump{0n,W.SetAt{2n,W.Flag{Cmp.is_eq(Nat.cmp(K.cell(ys,j,1n),2n))},W.SetAt{6n,W.Long{K.cell(ys,j,1n)},W.SetAt{6n,types,W.SetAt{5n,marks,args(root,p,j)}}}},state(ys)}
 
-def absent(+root: Bool, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +r: Nat, +d: Nat, +h: Nat, +e: Nat, +a: Nat, +j: Nat) -> W.Flow:
+def absent(+root: Bool, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +o: List<&2,List<&2,Nat>>, +r: Nat, +d: Nat, +h: Nat, +e: Nat, +a: Nat, +j: Nat) -> W.Flow:
   +row : W.Slot = W.Column{0n,0n,W.Word{},W.Column{8n,1n,W.Word{},W.Unknown{}}}
-  +types : W.Slot = W.Rows{e,16n,row,ys}
+  +types : W.Slot = W.Rows{e,16n,row,o}
   +marks : W.Slot = W.Header{a,types}
-  +p = owner(xs,ys,r,d,h,e,a)
+  +p = owner(xs,o,r,d,h,e,a)
   W.Jump{0n,W.SetAt{2n,W.Flag{True{}},W.SetAt{3n,W.Flag{True{}},W.SetAt{7n,W.Long{2n},W.SetAt{5n,W.Existing{j,W.RowData{16n,row},8n},W.SetAt{9n,types,W.SetAt{5n,marks,W.SetAt{8n,W.Long{2n},W.SetAt{8n,W.Long{1n},W.SetAt{7n,W.Long{j},W.SetAt{5n,p,W.SetAt{6n,W.Long{K.cell(ys,j,0n)},W.SetAt{7n,W.Long{j},W.SetAt{6n,types,W.SetAt{5n,marks,W.SetAt{6n,W.Long{K.cell(ys,j,1n)},W.SetAt{6n,types,W.SetAt{5n,marks,args(root,p,j)}}}}}}}}}}}}}}}}},
     state(S.replaced(ys,j,1n,2n))}
 
 def next(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +j: Nat) -> Nat:
   K.cell(xs,K.cell(ys,j,0n),1n)
 
-def entered(+root: Bool, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +r: Nat, +d: Nat, +h: Nat, +e: Nat, +a: Nat, +j: Nat, +m: Nat) ->
-  {F.path(W.exec(before(),start(root,owner(xs,ys,r,d,h,e,a),ys,j),m)) ==
-   head(Nat.cmp(j,S.rows(ys)),Nat.cmp(K.cell(ys,j,1n),0n),Z.compare(K.cell(ys,j,0n),0n),Nat.cmp(K.cell(ys,j,0n),S.rows(xs)),
-     found(root,xs,ys,r,d,h,e,a,j),absent(root,xs,ys,r,d,h,e,a,j),ready(root,xs,ys,r,d,h,e,a,j,Cmp.is_lt(Z.compare(next(xs,ys,j),0n)))) : W.Flow}:
+def entered(+root: Bool, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +o: List<&2,List<&2,Nat>>, +r: Nat, +d: Nat, +h: Nat, +e: Nat, +a: Nat, +j: Nat, +m: Nat) ->
+  {F.path(W.exec(before(),start(root,owner(xs,o,r,d,h,e,a),ys,j),m)) ==
+   head(Nat.cmp(j,S.rows(o)),Nat.cmp(K.cell(ys,j,1n),0n),Z.compare(K.cell(ys,j,0n),0n),Nat.cmp(K.cell(ys,j,0n),S.rows(xs)),
+     found(root,xs,ys,o,r,d,h,e,a,j),absent(root,xs,ys,o,r,d,h,e,a,j),ready(root,xs,ys,o,r,d,h,e,a,j,Cmp.is_lt(Z.compare(next(xs,ys,j),0n)))) : W.Flow}:
   match root:
     case True{}: {==}
     case False{}: {==}
@@ -272,18 +280,18 @@ def finished(b: Cmp, fresh: Cmp, first: Cmp, a: Cmp, second: Bool, hit: K.Reply,
     case LT{} EQ{} GT{} GT{}: {==}
 
 # The call and the write after it, for a call whose result is already known.
-def caller(+root: Bool, +child: W.Code, +visits: Nat, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +r: Nat, +d: Nat, +h: Nat,
+def caller(+root: Bool, +child: W.Code, +visits: Nat, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +o: List<&2,List<&2,Nat>>, +r: Nat, +d: Nat, +h: Nat,
            +e: Nat, +a: Nat, +j: Nat, +m: Nat, +second: Bool, +reply: K.Reply,
-           ok: {finish(W.exec(child,start(False{},owner(xs,ys,r,d,h,e,a),ys,next(xs,ys,j)),m)) == end(reply) : W.Flow}) ->
-  {out(W.exec(after(child,visits),ready(root,xs,ys,r,d,h,e,a,j,second),m),m) ==
-   stored(Nat.cmp(j,S.rows(ys)),Bool.pick(K.Reply,second,K.Found{True{},ys},reply),j) : W.Flow}:
-  +entry = ready(root,xs,ys,r,d,h,e,a,j,second)
+           ok: {finish(W.exec(child,start(False{},owner(xs,o,r,d,h,e,a),ys,next(xs,ys,j)),m)) == end(reply) : W.Flow}) ->
+  {out(W.exec(after(child,visits),ready(root,xs,ys,o,r,d,h,e,a,j,second),m),m) ==
+   stored(Nat.cmp(j,S.rows(o)),Bool.pick(K.Reply,second,K.Found{True{},ys},reply),j) : W.Flow}:
+  +entry = ready(root,xs,ys,o,r,d,h,e,a,j,second)
   +first = W.exec(choice(child,visits),entry,m)
   +rest = storing()
   +whole = out(W.exec(after(child,visits),entry,m),m)
   +answer = Bool.pick(K.Reply,second,K.Found{True{},ys},reply)
-  %store(root,xs,ys,r,d,h,e,a,j,m,answer) : {whole == _ : W.Flow}
-  %called(root,child,visits,xs,ys,r,d,h,e,a,j,m,second,reply,ok) : {whole == out(W.exec(rest,_,m),m) : W.Flow}
+  %store(root,xs,ys,o,r,d,h,e,a,j,m,answer) : {whole == _ : W.Flow}
+  %called(root,child,visits,xs,ys,o,r,d,h,e,a,j,m,second,reply,ok) : {whole == out(W.exec(rest,_,m),m) : W.Flow}
   %Equal.sym(W.Flow,out(W.exec(rest,F.path(first),m),m),out(F.path(W.exec(rest,F.path(first),m)),m),answered(W.exec(rest,F.path(first),m),m)) :
     {whole == _ : W.Flow}
   %F.through(rest,first,m) : {whole == out(_,m) : W.Flow}
@@ -291,35 +299,38 @@ def caller(+root: Bool, +child: W.Code, +visits: Nat, +xs: List<&2,List<&2,Nat>>
   %J.compose(J.prefix(choice(child,visits)),rest,entry,m) : {whole == out(_,m) : W.Flow}
   {==}
 
-def round(+root: Bool, +child: W.Code, +visits: Nat, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +r: Nat, +d: Nat, +h: Nat,
-          +e: Nat, +a: Nat, +j: Nat, +m: Nat, +reply: K.Reply,
-          ok: {finish(W.exec(child,start(False{},owner(xs,ys,r,d,h,e,a),ys,next(xs,ys,j)),m)) == end(reply) : W.Flow}) ->
-  {finish(W.exec(linked(child,visits),start(root,owner(xs,ys,r,d,h,e,a),ys,j),m)) ==
+def round(+root: Bool, +child: W.Code, +visits: Nat, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +o: List<&2,List<&2,Nat>>, +r: Nat, +d: Nat, +h: Nat,
+          +e: Nat, +a: Nat, +j: Nat, +m: Nat, +reply: K.Reply, +same: {S.rows(o) == S.rows(ys) : Nat},
+          ok: {finish(W.exec(child,start(False{},owner(xs,o,r,d,h,e,a),ys,next(xs,ys,j)),m)) == end(reply) : W.Flow}) ->
+  {finish(W.exec(linked(child,visits),start(root,owner(xs,o,r,d,h,e,a),ys,j),m)) ==
    end(K.round(Nat.is_lt(j,S.rows(ys)),Nat.is_eq(K.cell(ys,j,1n),0n),K.Found{Nat.is_eq(K.cell(ys,j,1n),2n),ys},
      Cmp.is_lt(Z.compare(K.cell(ys,j,0n),0n)),K.cached(True{},ys,j),Nat.is_lt(K.cell(ys,j,0n),S.rows(xs)),
      Cmp.is_lt(Z.compare(next(xs,ys,j),0n)),K.Found{True{},ys},reply,j)) : W.Flow}:
-  +whole = finish(W.exec(linked(child,visits),start(root,owner(xs,ys,r,d,h,e,a),ys,j),m))
-  +b = Nat.cmp(j,S.rows(ys))
+  +whole = finish(W.exec(linked(child,visits),start(root,owner(xs,o,r,d,h,e,a),ys,j),m))
+  +b = Nat.cmp(j,S.rows(o))
   +fresh = Nat.cmp(K.cell(ys,j,1n),0n)
   +first = Z.compare(K.cell(ys,j,0n),0n)
   +inner = Nat.cmp(K.cell(ys,j,0n),S.rows(xs))
   +second = Cmp.is_lt(Z.compare(next(xs,ys,j),0n))
   +hit : K.Reply = K.Found{Nat.is_eq(K.cell(ys,j,1n),2n),ys}
   +none = K.cached(True{},ys,j)
+  %same : {whole == end(K.round(Nat.is_lt(j,_),Nat.is_eq(K.cell(ys,j,1n),0n),hit,Cmp.is_lt(first),none,Cmp.is_lt(inner),second,K.Found{True{},ys},reply,j)) : W.Flow}
   %finished(b,fresh,first,inner,second,hit,none,K.Found{True{},ys},reply,j) : {whole == _ : W.Flow}
-  %caller(root,child,visits,xs,ys,r,d,h,e,a,j,m,second,reply,ok) : {whole == head(b,fresh,first,inner,end(hit),end(none),_) : W.Flow}
-  %continued(child,visits,m,b,fresh,first,inner,found(root,xs,ys,r,d,h,e,a,j),absent(root,xs,ys,r,d,h,e,a,j),
-    ready(root,xs,ys,r,d,h,e,a,j,second)) : {whole == _ : W.Flow}
-  %entered(root,xs,ys,r,d,h,e,a,j,m) : {whole == out(W.exec(after(child,visits),_,m),m) : W.Flow}
-  split(root,child,visits,owner(xs,ys,r,d,h,e,a),ys,j,m)
+  %caller(root,child,visits,xs,ys,o,r,d,h,e,a,j,m,second,reply,ok) : {whole == head(b,fresh,first,inner,end(hit),end(none),_) : W.Flow}
+  %continued(child,visits,m,b,fresh,first,inner,found(root,xs,ys,o,r,d,h,e,a,j),absent(root,xs,ys,o,r,d,h,e,a,j),
+    ready(root,xs,ys,o,r,d,h,e,a,j,second)) : {whole == _ : W.Flow}
+  %entered(root,xs,ys,o,r,d,h,e,a,j,m) : {whole == out(W.exec(after(child,visits),_,m),m) : W.Flow}
+  split(root,child,visits,owner(xs,o,r,d,h,e,a),ys,j,m)
 
-def deep(n: Nat, +root: Bool, +visits: Nat, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +r: Nat, +d: Nat, +h: Nat,
-         +e: Nat, +a: Nat, +j: Nat, +m: Nat) ->
-  {finish(W.exec(W.descend(n,visits,T.recursion(),T.code()),start(root,owner(xs,ys,r,d,h,e,a),ys,j),m)) == end(K.search(n,xs,ys,j)) : W.Flow}:
+# The record still names the rows of its first visit, o. A call can have
+# replaced them by ys, which has as many rows.
+def deep(n: Nat, +root: Bool, +visits: Nat, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +o: List<&2,List<&2,Nat>>, +r: Nat, +d: Nat, +h: Nat,
+         +e: Nat, +a: Nat, +j: Nat, +m: Nat, +same: {S.rows(o) == S.rows(ys) : Nat}) ->
+  {finish(W.exec(W.descend(n,visits,T.descent_index(),T.descent_body()),start(root,owner(xs,o,r,d,h,e,a),ys,j),m)) == end(K.search(n,xs,ys,j)) : W.Flow}:
   match n:
     case 0n: {==}
-    case 1n+ +k: round(root,W.descend(k,visits,T.recursion(),T.code()),visits,xs,ys,r,d,h,e,a,j,m,K.search(k,xs,ys,next(xs,ys,j)),
-      deep(k,False{},visits,xs,ys,r,d,h,e,a,next(xs,ys,j),m))
+    case 1n+ +k: round(root,W.descend(k,visits,T.descent_index(),T.descent_body()),visits,xs,ys,o,r,d,h,e,a,j,m,K.search(k,xs,ys,next(xs,ys,j)),same,
+      deep(k,False{},visits,xs,ys,o,r,d,h,e,a,next(xs,ys,j),m,same))
 
 def observe(f: W.Flow, key: Nat, record: S.Value) -> S.Value:
   match f:
@@ -340,15 +351,3 @@ def outcome(r: K.Reply, xs: List<&2,List<&2,Nat>>, ys: List<&2,List<&2,Nat>>) ->
   match r:
     case K.Failed{}: {==}
     case K.Found{b,zs}: {==}
-
-def machine(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat, +r: Nat, +d: Nat, +h: Nat, +e: Nat, +a: Nat, +m: Nat) ->
-  {W.recursive(T.code(),T.inputs(xs,ys,i,r,d,h,e,a),m,T.recursion(),ys,1n,S.Good{K.owner(xs,ys)},xs) ==
-   K.value(xs,K.result(xs,ys,i)) : S.Value}:
-  +n : Nat = 1n+S.rows(ys)
-  +k : Nat = 1n+S.rows(xs)
-  +flow = W.exec(W.descend(n,k,T.recursion(),T.code()),start(True{},owner(xs,ys,r,d,h,e,a),ys,i),m)
-  +input : S.Value = S.Good{K.owner(xs,ys)}
-  +reply = K.result(xs,ys,i)
-  %outcome(reply,xs,ys) : {W.revision_result(flow,1n,input) == _ : S.Value}
-  %deep(n,True{},k,xs,ys,r,d,h,e,a,i,m) : {W.revision_result(flow,1n,input) == observe(_,1n,input) : S.Value}
-  shown(flow,1n,input)

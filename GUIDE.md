@@ -359,11 +359,12 @@ s=../goose-to-wasm/selfhost
 ### Long sequences of writer calls
 
 The [fixed writer examples](examples/emission/fixed) check the compiler's
-allocator, floating conversion, header publication and prefix mapping
-body writers. Each source law preserves an arbitrary existing prefix
+allocator, floating conversion, header publication, prefix mapping and
+address resolver body writers. Each source law preserves an arbitrary existing prefix
 and specifies the bytes appended by each call. The allocator emits
 72 bytes for 32-bit addresses and 73 for 64-bit addresses. The float
-writer emits 114 bytes. These laws describe the emitted instructions.
+writer emits 114 bytes. The resolver emits 130 or 131 bytes, with a
+different page mask and shift for each address size. These laws describe the emitted instructions.
 Correctness of the arithmetic when those instructions run is a separate
 obligation.
 
@@ -377,7 +378,9 @@ For this source proof, `PROOF.bend` imports `./WriterTrace.bend`. The
 `narrow()` and, for writers with a Boolean width flag, `wide()`.
 Use `Nil{}` when a call emits nothing. The current proof handles a
 sequence of direct calls on the leading output buffer with fixed loop
-bounds in the callees. It requires at least one such loop and no
+bounds in the callees. Constant locals may come first, including ones
+chosen by the width flag. The bytes and constants of each mode are then
+checked at every call. It requires at least one such loop and no
 input-dependent traversal. [Bend checks](src/FixedWriter.bend) each
 intermediate buffer, the whole captured call tree, and the same tree
 with any callee conditions inserted. Full replay regenerates the proof.
@@ -407,11 +410,11 @@ minimum. The meaning of `format` on an `i64` is `signed_digits` in
 [Semantics](src/Semantics.bend). It is part of the source semantics, not
 something these proofs derive.
 
-The plan also covers three small callers: a prefix with a number, the
-name of a type, and a cache field.
+Both also have [proofs of their compiled code](docs/wasm.md#decimal-writers),
+for a buffer with enough free space.
 
-These are source proofs. The plan does not claim anything about the
-compiled code.
+A separate plan covers three small callers: a prefix with a number, the
+name of a type, and a cache field. These three are source proofs only.
 
 ```sh
 s=../goose-to-wasm/selfhost
@@ -913,9 +916,47 @@ The statements after the loop may be immutable locals and guards with
 a single return. They see the cursor where the loop stopped. Both laws
 hold for every table and start, including a missing row or a cycle.
 
+[`check_resolve_component`](examples/checker/resolve-component) stops
+at a match with a `break`, then writes to a table. It looks for the
+first field with the name of a component symbol. On a match it binds
+the symbol to the field, copies the type and clears the mutable flag of
+a constant field. The [law](examples/checker/resolve-component/LAWS.bend)
+gives the answer and the complete program afterwards, so no other row
+or column can change. It holds for every input, including those that
+fault. The [entry condition](examples/checker/resolve-component/conditions.json)
+rules out faults. For an owner of a structure type with a declaration,
+the chain of fields must be acyclic and every token must have a valid
+span, even if another check ends the call before the search.
+
+After such a loop the function may assign i32, u32 and i64 columns of
+one table, either directly or in a guard with no `else`. An i64 column
+also accepts an i32 value or `&=` with a complemented mask.
+
+[`validation_contains_binding`](examples/tables/nested) calls itself for
+every sibling in a list of children, then for three more children in
+its final `return`. It looks for a variable with a given symbol and
+stops at nested functions and imports. The
+[law](examples/tables/nested/LAWS.bend) covers every table, row, symbol
+and depth, but it allows only 130 nested calls. A negative depth can
+need more, and the law then promises no answer.
+The function cuts off its own depth above 128. That bounds the nesting,
+but a cycle of siblings can still run forever. The
+[condition](examples/tables/nested/conditions.json) therefore asks for a
+nonnegative depth and finite lists of children, and a
+[separate proof](src/NestTotal.bend) shows that every such call answers.
+
+[`validation_fresh_local`](examples/tables/fresh) checks a name's symbol
+and type, then starts that search from another node. Its
+[law](examples/tables/fresh/LAWS.bend) covers every input, and a missing
+row is a fault. The [condition](examples/tables/fresh/conditions.json)
+asks for the expression's row, an optional owner and finite lists of
+children. Only a name needs its symbol and type rows.
+It also proves that this call, and every recursive call below it,
+meets the [condition of the search](src/NestGuard.bend).
+
 ### Check the iteration limit
 
-Except for the last two, the table walks above include a `cutoff` law. With the stated
+Except for the last five, the table walks above include a `cutoff` law. With the stated
 input conditions, any finite run that returns a value agrees with the
 verified result. Once the number of visits exceeds the number of rows,
 all larger budgets also agree. The [counting proof](src/PathBound.bend)
@@ -2818,7 +2859,7 @@ A leading record projection supports `bool`, `u8`, `i64` and
 Read-only projections also support `i32` and `u32` fields. A record can
 hold a dynamic array of packed records, a reference to one or a const
 slice of them. Lookups use an `i32` or `i64` index and support `bool`, `u8`,
-`i16`, `i32`, `u32`, `i64` and `u64` fields of the rows.
+`i16`, `u16`, `i32`, `u32`, `i64` and `u64` fields of the rows.
 A read-only local may borrow a row with an explicit `const T&` type or
 copy it with an inferred `let`. Its fields can be read throughout the
 binding's scope. A Wasm proof of a copy also requires the backend to

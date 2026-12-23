@@ -1,0 +1,7 @@
+[
+  {"function":"cg_wire_advance","requires":["&&",["<",["+",23,["len",["field","f","code"]]],2147483648],["fits-i32","cursor"]]},
+  {"function":"cg_get","requires":["&&",["fits-i32",["len",["field","f","code"]]],["fits-i32","slot"]]},
+  {"function":"cg_set","requires":["&&",["fits-i32",["len",["field","f","code"]]],["fits-i32","slot"]]},
+  {"function":"cg_record","requires":["&&",["fits-i32",["len",["field","f","code"]]],["&&",["fits-i32","operand"],["<","opcode",256]]]},
+  {"function":"wb_slice_s","requires":["<",["+",9,"at"],["len","out"]]}
+]

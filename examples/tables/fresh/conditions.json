@@ -1,0 +1,16 @@
+[
+  {"function": "validation_fresh_local", "requires":
+    ["&&", ["<", "expression", ["len", ["field", "p", "nodes"]]],
+      ["&&", ["&&", ["||", ["negative", "owner"], ["<", "owner", ["len", ["field", "p", "nodes"]]]],
+                    ["child-lists", ["field", "p", "nodes"], "first", "next", ["left", "right", "third"]]],
+        ["||", ["||", ["!=", ["widen", ["cell", ["field", "p", "nodes"], "expression", "kind"]], 17],
+                      ["negative", ["cell", ["field", "p", "nodes"], "expression", "symbol"]]],
+          ["&&", ["<", ["widen", ["cell", ["field", "p", "nodes"], "expression", "symbol"]], ["len", ["field", "p", "symbols"]]],
+            ["||", ["negative", ["cell", ["field", "p", "symbols"], ["cell", ["field", "p", "nodes"], "expression", "symbol"], "type_id"]],
+              ["<", ["cell", ["field", "p", "symbols"], ["cell", ["field", "p", "nodes"], "expression", "symbol"], "type_id"],
+                    ["len", ["field", "p", "types"]]]]]]]]},
+  {"function": "validation_contains_binding", "requires":
+    ["&&", ["!", ["negative", "depth"]],
+      ["&&", ["||", ["negative", "node"], ["<", "node", ["len", ["field", "p", "nodes"]]]],
+        ["child-lists", ["field", "p", "nodes"], "first", "next", ["left", "right", "third"]]]]}
+]
