@@ -25,6 +25,9 @@ def revisions(env, head, parents, compiler):
     elif env["GITHUB_EVENT_NAME"] == "push":
         if env["GITHUB_REF"] != "refs/heads/main" or head != commits["CHANGE_HEAD"]:
             raise ValueError("expected pushed main commit")
+    elif env["GITHUB_EVENT_NAME"] in ("schedule", "workflow_dispatch"):
+        if env["GITHUB_REF"] != "refs/heads/main" or {head, commits["CHANGE_HEAD"]} != {commits["BASE"]}:
+            raise ValueError("expected current main commit")
     else:
         raise ValueError("unexpected event")
     return commits

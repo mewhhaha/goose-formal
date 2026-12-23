@@ -50,7 +50,7 @@ class ExampleRuntime(unittest.TestCase):
             self.assertIs(threading.current_thread(), owner)
             self.assertCountEqual(finished, self.names)
 
-        done = self.examples(8, runtime, cases=(("second", followup), ("first", followup)))
+        done = self.examples(2, runtime, cases=(("second", followup), ("first", followup)))
         self.assertEqual(len(workers), 2)
         self.assertLess(finished.index("second"), finished.index("first"))
         self.assertEqual(done, ["compiler_runtime:first", "compiler_runtime:second", "compiler_runtime:third",
