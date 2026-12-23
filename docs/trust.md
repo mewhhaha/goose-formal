@@ -78,6 +78,31 @@ The [replay check](../trusted/kernel.py) reconstructs that list directly
 from the module. Calls, frame limits and peak scratch space still have
 separate proofs. Fixed byte reservations can reach 8,191 bytes. The
 interpreter checks actual writes against the reserved space.
+
+The encoder writes operands as the proof gives them. A group above 127
+can join the next opcode to its number, and a missing sign byte can turn
+a constant negative. The byte lists still match while a Wasm engine
+reads another program. The replay check therefore follows the proved
+code term and requires a literal operand inside the range that the
+encoder writes faithfully. It rejects computed operands and unknown
+instructions with operands. A new instruction needs its range in the
+`OPERANDS` table.
+
+A call in the proof also carries the body that the interpreter runs. The
+replay check requires the list of calls and callees in the receipt and
+compares each body with the module.
+
+Three rules of the decoder protect assumptions of the interpreter, and
+the replay check repeats them. Only the page resolver may return early.
+A recursive call stands for its own function, and one nested query
+cannot call another. A body that reads the forwarding list needs global
+11 to start at zero. Outside a writer the receipt must also set
+`empty_channels`.
+
+These checks rely on the interpreter fingerprints and on the interpreter
+itself. Receipts before format 8 have no fingerprints. Pass `--require-
+current` to refuse them.
+
 A successful encoding alone says nothing about which bytes the
 function will write when it runs.
 
@@ -218,6 +243,101 @@ must be below 65,536 pages. The two fixed arrays used by
 segments. The [capacity proof](../tests/grow_record.bend) excludes a
 successful result with too few slots. Page growth, pool exhaustion and
 host abort are addressed separately in [reserved growth](manifest.md#reserved-growth).
+
+### Enlarging arrays inside a record
+
+[check_root_index](../examples/checker/root-index/LAWS.bend) enlarges one
+of two i32 arrays embedded in `Checker` with `resize(length, -1)` and
+then stores one element. The [source projection](../trusted/capture.py)
+accepts only that builtin, an i64 length and the literal fill -1 on a
+member of the exclusive receiver. Its [meaning](../src/Semantics.bend)
+is a new table with the old rows followed by the missing copies. A
+length of 2^32 or more and a request that does not enlarge the array
+both fault. Every observed field has to be an i32 array that the body
+enlarges or stores into, and at least one has to be enlarged.
+
+The [interpreter](../src/Wasm.bend) reads the length, the pool pointer and
+the cursor through the header of the selected array. A fill loop runs the
+quoted body once for each missing element and once more for the exit test.
+Each pass must store one element at the cursor plus its counter times the
+stride, and may change only the counter and two temporaries, which start
+unknown. The loop bound and the cursor may not be kept in those locals.
+The cursor and then the length are published. The checks of the pool
+floor, the free space and the mapped memory, the loop and the new cursor
+must all concern the same array, its current length, its stride and the
+number of stored elements. A cursor read before an
+earlier enlargement is therefore refused. From the space check until the
+length is published only the headers and elements of other arrays can be
+read. Any other access to the record traps. The shrinking branch of the builtin always traps.
+
+This assumes that the receiver, both payloads and their pools are
+pairwise disjoint, that each array owns its pool and that the cursor is
+the end of its last element, at or above the pool floor. The rest of the
+reservation must hold every new element of its own array and lie within
+current memory of fewer than 65536 pages. Header alias tags and global 11 are zero.
+Exhaustion and page growth remain in the
+[reserved growth model](manifest.md#reserved-growth).
+
+[life_par_sr_set](../examples/lifetimes/source-roots/LAWS.bend) and
+[life_par_ss_set](../examples/lifetimes/source-sets/LAWS.bend) call one
+helper, `life_paged_set`, with references to two arrays of the same record.
+The projections read the body of such a helper in place of the call, with
+each array parameter naming the field that was passed. They accept only a
+void helper that does not return early, and the fields must be distinct
+members of the exclusive receiver. The [receipt evidence](../trusted/capture.py)
+lists every inlined helper, and the [syntax check](../trusted/syntax.py)
+reads its source as well. The compiler inlines the same helper at -O2.
+
+The directory is stored into but not enlarged, so its header and rows
+are compared at the end as well. The [interpreter](../src/Wasm.bend) can
+also read an element through the header of its array and then sees every
+earlier store and enlargement. These two bodies read their page number
+before any store.
+
+Both laws state the whole record after the store. The stored key reads
+back its value, and every other key reads as it did before. The entry
+condition asks that the key is not negative, its page has a directory
+entry, the value fits i32, the pool has fewer than 2^31 slots and an
+existing page has its slot in the pool. For a key in another page,
+`others` also asks that the slot of that key is in the pool and is not the
+written one. The compiler keeps whole pages of 1024 slots, which gives
+this, but that invariant is not proved.
+[Tests](../tests/paged_writer.py) reject changed keys, slots, lengths,
+fills and fields in the real source and Wasm.
+
+### Searching a list and appending one row
+
+[check_add_root](../examples/checker/root-add/LAWS.bend) follows the list
+of a key through `roots`, returns at the first row with the same root and
+kind, and otherwise appends one row and publishes its index as the new
+head. The [source projection](../trusted/capture.py) accepts one search
+shape: a `while` over a nonnegative i64 cursor whose body reads one row,
+tests i32 columns for equality with a bare return, and moves the cursor to
+an i32 link column of the same row. The [meaning](../src/Semantics.bend)
+faults if the cursor passes the table or the search needs more than one
+visit beyond the number of rows. The append accepts only the `push` builtin with a complete
+record constructor on a member of the exclusive receiver.
+
+The [interpreter](../src/Wasm.bend) runs a loop that starts by leaving on
+a negative cursor as such a search. Counted loops are refused. Neither it nor a function it calls may write
+memory, and each pass may assign only temporaries, which start unknown.
+The visits are limited to one more than the rows of the linked table,
+which is named in the receipt's signature. A search that would need more
+visits traps. Global 1, the arena cursor, must have its entry value after
+each step.
+
+The new row is built in the function's stack frame. Every column must be a
+four-byte integer. The cells must be stored in order without a gap and the
+frame must hold the whole row. The
+append then needs a space check for one stride, one copy of the complete
+row to the cursor, the new cursor and the new length, in that order and on
+the same array. The frame must still be reserved at the copy and released
+at the end. The [rejection test](../tests/root_append.py) runs changed bodies
+through the interpreter and compares each result.
+
+The assumptions of [enlarged arrays](#enlarging-arrays-inside-a-record)
+apply to all three tables. The frame must also be disjoint from the
+receiver, the payloads and the pools.
 
 ### Compiler event recording
 
@@ -514,6 +634,91 @@ addition of 256 fits and feeds the same word operation. The three
 field-update proofs concern the behavior of these compiler routines.
 They make no claim about the strength of the hash.
 
+### Updating several records
+
+A procedure can also write more than one of its record parameters, as in
+the [node flag](../examples/codegen/scan-node-flag/LAWS.bend) and
+[symbol flag](../examples/codegen/scan-symbol-flag/LAWS.bend) updates.
+The signature lists the zero-based written parameters in `stores`. The
+result pairs their final projections in parameter order, so it also
+states which records a path leaves unchanged. Early returns yield the
+records at that point. Later statements are repeated after each branch
+that can return or that writes several records.
+
+The [bounds sink](../examples/optimizer/bound_proven/LAWS.bend) stores a
+node index into an `i64` slice of one record or flags the node in the
+other. The element of an integer slice is its own row, at column zero.
+Only a full slice of the sink leaves both the slice and the node alone
+and requests a serial pass.
+
+The kernel rebuilds the list's roles from the archive. Each assignment
+must reach its field or row through a parameter of the record it
+changes. All record parameters must refer to different structs. A callee
+that itself writes several records, a loop in the function's own body, an
+append and a byte table are outside this model.
+
+In the Wasm model each written record has a separate state, and every
+pointer carries the number of its record. A load, store or address
+calculation runs with only that state. Reading or writing one record
+through the pointer of another traps. This relies on the callers'
+separation: the records, their table headers and all live payloads must
+occupy disjoint regions. `checkStores` in
+[receiver.mjs](../tools/receiver.mjs) checks those ranges before a call.
+
+### Writing consecutive instructions
+
+[`cg_wire_advance`](../examples/events/advance/LAWS.bend) and
+[`cg_sp_node_ptr`](../examples/events/node/LAWS.bend) write a fixed
+sequence of instructions through one code generator record. Some callees
+receive the whole record and may add an event, such as `cg_get`. Others
+receive only its code buffer, such as `wa_const`. Each event holds the
+code length at its own call, so the law fixes the order of the calls.
+
+The result is the caller's record with the final code and events. The
+kernel finds the parameter a call writes from the captured declarations,
+wherever it stands in the argument list. It rejects a call whose
+destination is another record or field, a changed field list and a changed
+callee role. Loops, branches, returned values and writes to other fields
+are outside this model, and so is a caller that writes a second record.
+
+In the Wasm model a call that takes the record runs on the record, and one
+that takes the buffer runs on the buffer alone, including the bytes the
+optimized caller has already written itself. The buffer goes back into
+the record before the next call. The model assumes what the caller of the
+function must provide: the record, its table headers and the live code and
+events are disjoint, and both tables have room for the whole sequence.
+Growth is not modeled. The receipt lists both assumptions.
+
+[Runtime tests](../tests/emission_calls.mjs) compare the real memory with
+independently encoded instructions and events. The [rejection
+tests](../tests/emission_calls.py) change operands, opcodes, destinations
+and the order of calls.
+
+### Passing a growing array
+
+A parameter such as `const u8[>..]&` or `Row[>..]&` holds the address of
+the array's 24-byte header, not of its elements. Both projections treat it
+as a borrowed record whose only field is that array, at offset zero. The
+rules for a [table inside a borrowed record](#saved-indices-and-table-updates)
+then cover its length, its element reads and its header loads.
+
+[`life_set_kept`](../examples/lifetimes/kept/LAWS.bend) is the first
+example. The kernel rebuilds this one-field record from the archived
+reference and array types and rejects any other size, offset or element
+type. The array may only be read or passed on to a helper that reads it.
+A void function that starts with a `u8[>..]&` still treats it as an output
+buffer, and pushes, stores and resizes through an array parameter are not
+covered here. The model assumes a valid header and live elements, as it
+does for an array stored in a record. When the function also writes to a
+record, that record must not overlap the header or the elements. Goose
+does not enforce this: `f(rows[0], rows, i)` compiles, but it is outside
+the proof. The receipt lists the assumption.
+
+The [rejection tests](../tests/array_argument.py) change the evidence, the
+initial state and the compiled code. The [runtime
+tests](../tests/array_argument.mjs) compare the real function with an
+independent reference on empty and long arrays and on sets out of range.
+
 ### Updating one of several records
 
 The [record transfer examples](../examples/record_transfer) have more
@@ -523,8 +728,8 @@ that selection, also when a caller changes argument order. The receiver
 index in the signature is zero-based. Only that Wasm parameter gets a
 mutable record. The kernel checks the input bindings against the
 captured projection. The result law describes the destination's observed
-fields. A second output or a call reusing the destination as another
-argument is outside this model.
+fields. A call reusing the destination as another argument is outside
+this model.
 
 In the [early return example](../examples/guarded_edits/edits.goose),
 a local holds the old value of a destination field. The first store
@@ -541,6 +746,25 @@ form with three helpers and two loops. The published record cannot hold
 an observed table. A call to such a query is accepted only as the whole
 returned value of a caller that publishes into the same record. Using
 the answer inside a condition is outside this model.
+
+A void function on one exclusive record can fill a spare row of an i64
+table, or append one, and then increment the count held by the same
+record. The write must be the last action and use a generic helper with
+the exact body that [slots.py](../trusted/slots.py) checks against the
+source, the checked nodes and the archived rows. A guard before it may
+pass the record to a read-only Boolean search. The write is the only
+effect and comes last, so the answer refers to the table and count that
+the function received. `W.run_extension` gives the search the current
+fields and does not model such a call once a row was written. The result
+is the final record.
+Another helper body, a second write, or a table or count that differs
+from the searched one is rejected.
+The [nonnegative symbols](../examples/optimizer/add-nonneg/LAWS.bend)
+proof shows that the key ends up in the active prefix once the guard
+passes, and that every earlier entry stays unchanged. The caller must
+keep the table, its header, the allocator metadata and the record in
+disjoint storage. Its entry condition admits only a count between zero
+and the table length, unless the key is negative or the set is full.
 
 The external caller must supply live, correctly typed records with
 disjoint storage. After replay, `checkRecordOutput` in
@@ -689,13 +913,27 @@ state change.
 The [table examples](../examples/table_roles) also cover a loop in a
 callee. For `visit_from`, the cursor follows `nodes` and a hit revises
 `types`. Each call maps the cursor's record parameter back to the
-actual argument. The checker rejects conflicting bounds. The kernel
+actual argument. The kernel
 checks the loop bound and the writable table separately in the Wasm
 theorem. The [loop proof](../src/VisitMachine.bend) covers a taken
 back edge, the branch to the hit, the negative sentinel, and exhaustion.
 The [source proof](../src/VisitSource.bend) shows why the acyclic entry
 condition suffices and why a nonmatching self-link exhausts every
 finite budget. A cycle can run forever in the raw Wasm.
+
+A read-only caller can search several tables. The capture lists every
+table that bounds a search, as an argument slot and a field. With more
+than one, the theorem uses `W.walk_tables`. It gives each loop one
+visit per row, plus a final test, of the last table that the loop body
+reads through a record that stays in one local. That read loads the next
+link. A loop without such a table gets 10 visits. This choice cannot
+make a wrong result provable, since a loop that runs out of visits
+traps. With a budget from the wrong table, the caller is still
+captured but its theorem is false and has no proof. The [two-table caller](../examples/table_budgets/budgets.goose)
+passes the endpoint in one table to a search in another. Its
+[Wasm proof](../src/TableWalksMachine.bend) covers tables of unrelated
+lengths, cycles in either one, and both exits of each loop. Check it
+and its rejected changes with `python3 tests/table_budgets.py`.
 
 ```sh
 ./gooxedo batch examples/table_roles/roles.goose \
@@ -787,6 +1025,24 @@ Only a caller that establishes it can use the conditional success theorem.
 The optimized execution equality compares the projected final receiver
 as well as the Boolean, including image and size updates on a clone miss.
 
+### Recursive queries with a mode argument
+
+`cc_relative_fields` passes a third, Boolean argument unchanged to its
+array call and to the call in its field loop. The projection requires
+that both edges forward the parameter itself. The kernel check fixes the
+arity of three at both call sites, the `i64` and `bool` parameter types,
+and the absence of nested queries. `Wasm.mode_query` uses the bounds of an
+ordinary recursive table query, because the mode does not limit the path.
+
+### Callers of a recursive query
+
+A caller lists the loops inside its callees (`leaves`), the recursions it
+calls (`nested`), its own loops over a table (`cursors`) and other called
+functions without a loop (`wrappers`). The kernel compares these lists
+with laws about each callee's code. A missing or misplaced index is an
+error. The linker replaces the leaves first and the recursions after
+them, each with a budget taken from the current tables.
+
 ## Versions and provenance
 
 The checkpoint used goose-to-wasm `2ac92981326333b71a1e6b3c911c69171c149cca`,
@@ -801,11 +1057,14 @@ and checkpoints may save work but never substitute for kernel acceptance.
 * Format 8 adds interpreter fingerprints. Detached certificates version 1 require format 8.
 
 The [reference inventory](../trusted/reference.json) retains earlier
-reviewed profiles. As of the inlined parser proof it has 33 source, 48 Wasm,
-18 contract and 44 store profiles. Review changes using
-`python3 -m trusted.reference` before adding an entry. Preserve earlier
-entries for historical replay. To select a specific historical semantics,
-check the actual profile hashes as well as the format number.
+reviewed profiles of the source, contract and store groups. It holds only
+the current Wasm profile. Earlier Wasm interpreters ran some counted loops
+in a separate state without checking that every instruction in the loop
+could be repeated there. A receipt that uses one of them needs a new proof.
+Review changes using `python3 -m trusted.reference` before adding an
+entry. Preserve earlier entries for historical replay unless a flaw in
+them lets a proof describe other behavior. To select a specific historical
+semantics, check the actual profile hashes as well as the format number.
 
 Full replay followed by detached checking passed on the 188-function
 checkpoint's `lex_hex` (checkout `875208b`, source profile `af78cfd8…`)

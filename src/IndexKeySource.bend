@@ -11,6 +11,7 @@ import ./VisitAgreement.bend as V
 import ./WideCast.bend as L
 import ./WideCastDecision.bend as N
 import ./IndexKey.bend as K
+import ./Unwrap.bend as U
 
 def program(xs: List<&2,List<&2,Nat>>, ys: List<&2,List<&2,Nat>>, zs: List<&2,List<&2,Nat>>) -> S.Value:
   S.put(4n,S.table(xs),S.put(5n,S.table(ys),S.put(11n,S.table(zs),S.blank())))
@@ -70,32 +71,11 @@ def casts(n: Nat, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: L
       N.read(Z.compare(i,0n),Nat.is_lt(i,S.rows(xs)),xs,ys,i,
         +v => M.walk3(k,program(xs,ys,zs),S.word(original),v),L.scan(k,xs,ys,j),casts(k,xs,ys,zs,original,j))
 
-def taken(+a: Bool, +b: Bool, +i: Nat, +x: S.Value, +y: S.Value, ok: {x == y : S.Value}) ->
-  {S.choose(S.choose(S.bit(a),S.bit(b),S.bit(False{})),x,S.word(i)) == Bool.pick(S.Value,Bool.and(a,b),y,S.word(i)) : S.Value}:
-  match a b:
-    case False{} _: {==}
-    case True{} False{}: {==}
-    case True{} True{}: ok
-
-def deref(+sign: Cmp, +inside: Bool, +kind: Nat, +op: Nat, +left: Nat, +i: Nat, f: @+v:S.Value -> S.Value, +out: S.Value, ok: {f(S.word(D.wide(left))) == out : S.Value}) ->
-  {S.choose(S.binary(S.And{},S.Exact{},S.binary(S.And{},S.Exact{},S.bit(Cmp.is_ge(sign)),
-      S.binary(S.Eq{},S.Exact{},S.widen32(S.within(inside,S.word(kind))),S.word(18n))),
-      S.binary(S.Eq{},S.Exact{},S.within(inside,S.word(op)),S.word(23n))),
-    S.bind(S.widen32(S.within(inside,S.word(left))),f),S.word(i)) ==
-   Bool.pick(S.Value,Cmp.is_lt(sign),S.word(i),S.within(inside,
-     Bool.pick(S.Value,Bool.and(Nat.is_eq(D.wide(kind),18n),Nat.is_eq(op,23n)),out,S.word(i)))) : S.Value}:
-  match sign inside:
-    case LT{} _: {==}
-    case EQ{} False{}: {==}
-    case GT{} False{}: {==}
-    case EQ{} True{}: taken(Nat.is_eq(D.wide(kind),18n),Nat.is_eq(op,23n),i,f(S.word(D.wide(left))),out,ok)
-    case GT{} True{}: taken(Nat.is_eq(D.wide(kind),18n),Nat.is_eq(op,23n),i,f(S.word(D.wide(left))),out,ok)
-
 def derefs(n: Nat, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<&2,List<&2,Nat>>, +original: Nat, +i: Nat) ->
   {M.walk1(n,program(xs,ys,zs),S.word(original),S.word(i)) == K.unwrap(n,xs,i) : S.Value}:
   match n:
     case 0n: {==}
     case 1n+ +k:
       +j = L.link(xs,i)
-      deref(Z.compare(i,0n),Nat.is_lt(i,S.rows(xs)),D.value(xs,i,2n),D.value(xs,i,0n),D.value(xs,i,7n),i,
+      U.visit(Z.compare(i,0n),Nat.is_lt(i,S.rows(xs)),D.value(xs,i,2n),D.value(xs,i,0n),D.value(xs,i,7n),i,
         +v => M.walk1(k,program(xs,ys,zs),S.word(original),v),K.unwrap(k,xs,j),derefs(k,xs,ys,zs,original,j))

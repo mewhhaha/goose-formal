@@ -13,6 +13,11 @@ repeats the whole gate on main without using any cache.
 Opening, reopening or updating a draft, or converting a PR to draft,
 runs **Draft feedback (no proofs)**. It checks the prospective merge
 parents, runs the readiness unit tests and generates the two matrices.
+It also compares the conditions on every call between planned functions
+with [check_calls.py](../tools/check_calls.py), if main has saved a compiler
+build for the current pins. Readiness makes the same comparison before any
+shard starts. It gives no proof credit. Run it locally in about 12 seconds
+with `python3 tools/check_calls.py`, or add names to see only those callers.
 It publishes no tools or receipts. **PR verification policy** deliberately
 fails on drafts. A successful feedback job cannot authorize a merge.
 
@@ -135,6 +140,30 @@ digest, which pins the real tools, so hosted and local tool digests differ.
 A wrong record could last until the next successful nightly run. Treat a
 nightly failure as a failure on main. If the nightly rejects a proof that
 main accepted, also change `ci_memo.py` or delete the `memo-main` caches.
+
+## Local gate
+
+`python3 tools/local_gate.py` runs this complete gate without GitHub. It
+uses the same shards and final checks through `tools/ci_gate.py`, on a
+private checkout of the current commit, then prints a summary with the
+tested tree for the PR. Merge main first, since the result counts only for
+that exact tree on that base. `--quick` stops after the checks without proofs.
+
+Other machines can run the same command with `--join`. Each takes the next
+shard that nobody has claimed. The example shards come last, because they
+prove the functions of the compiler shards again with byte-identical inputs
+and then only look up those verdicts. A claim expires after 45 minutes. The
+first machine waits for all shards and runs the final checks. `--status`
+lists the shards, and `--shards NAME` repeats a failed one.
+
+It looks up verdicts under the rules above, from a folder that several
+authors can share (`GOOXEDO_GATE`). Each stage adds one pack there, named
+by its digest. A seal detects damage. It can't detect a forged record, so
+only trusted authors may write to the folder. The nightly run doesn't read it.
+
+A PR that merged on a local run gets its first full check without reuse at
+night. If that fails, the workflow opens the issue **The nightly proof run on
+main failed**, and closes it after the next pass. Fix that before other work.
 
 ## Serial reproduction
 

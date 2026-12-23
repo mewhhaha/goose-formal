@@ -1,0 +1,143 @@
+"""Check how the local gate shares verdicts and picks its quick checks."""
+
+import io
+from pathlib import Path
+import sys
+import tarfile
+import tempfile
+import threading
+from types import SimpleNamespace
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools import ci_memo, local_gate
+from trusted.kernel import digest
+
+KEY = "a" * 64
+
+
+class SharedVerdicts(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.work = Path(temp.name)
+        self.shared, self.records = self.work / "shared", self.work / "records"
+        self.records.mkdir()
+        self.data = ci_memo.pack(KEY, 0, ci_memo.VERDICT, b"", b"book", Path("/here"))
+
+    def store(self, name):
+        return self.work / name / "store"
+
+    def pull(self, name):
+        self.store(name).parent.mkdir(exist_ok=True)
+        return local_gate.pull(self.shared, self.store(name))
+
+    def test_round_trip_reads_each_pack_once(self):
+        (self.records / KEY).write_bytes(self.data)
+        self.pull("author")
+        local_gate.push(self.shared, self.records, self.store("author"))
+        self.assertEqual(self.pull("reader"), 1)
+        self.assertEqual((self.store("reader") / KEY).read_bytes(), self.data)
+        self.assertEqual(ci_memo.lookup([self.store("reader")], KEY, Path("/there"))[3], b"book")
+        self.assertEqual(self.pull("reader"), 0)
+        self.assertEqual(self.pull("author"), 0)
+
+    def add(self, members, name=None):
+        data = io.BytesIO()
+        with tarfile.open(fileobj=data, mode="w") as pack:
+            for item, content in members:
+                info = tarfile.TarInfo(item)
+                info.size = len(content)
+                pack.addfile(info, io.BytesIO(content))
+        self.shared.mkdir(exist_ok=True)
+        (self.shared / f"{name or digest(data.getvalue())}.tar").write_bytes(data.getvalue())
+
+    def test_incomplete_and_damaged_packs_are_skipped(self):
+        self.add([(KEY, self.data)], name="b" * 64)
+        self.assertEqual(self.pull("reader"), 0)
+        self.add([("c" * 64, self.data)])  # The seal belongs to another key.
+        self.add([(KEY, self.data[:-1])])
+        self.assertEqual(self.pull("reader"), 0)
+        self.assertEqual(list(self.store("reader").iterdir()), [])
+
+    def test_unexpected_names_never_leave_the_store(self):
+        self.add([("../../outside", self.data), ("/tmp/" + KEY, self.data), (KEY, self.data)])
+        self.assertEqual(self.pull("reader"), 1)
+        self.assertEqual([p.name for p in self.store("reader").iterdir()], [KEY])
+        self.assertFalse((self.work / "outside").exists())
+
+
+class Results(unittest.TestCase):
+    def test_results_need_a_complete_copy(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work) / "results"
+            self.assertEqual(list(local_gate.find(folder, "compiler-1.")), [])
+            name = local_gate.publish(folder, "compiler-1.", b"result")
+            self.assertEqual(list(local_gate.find(folder, "compiler-1.")), [b"result"])
+            self.assertEqual(list(local_gate.find(folder, "compiler-1")), [])
+            (folder / name).write_bytes(b"resul")
+            self.assertEqual(list(local_gate.find(folder, "compiler-1.")), [])
+
+
+class Machines(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.results = Path(temp.name)
+
+    def machine(self, token, stop=False):
+        gate = object.__new__(local_gate.Gate)
+        gate.args, gate.results, gate.token = SimpleNamespace(stop=stop, jobs=1), self.results, token
+        gate.settle, gate.here, gate.lock = 0, 0, threading.Lock()
+        gate.lanes = {"compiler": ["compiler-1", "compiler-2"], "regression": ["regression-core", "regression-examples-1"]}
+        gate.done = []
+
+        def shard(name):
+            gate.done.append(name)
+            local_gate.publish(self.results, f"{name}.", name.encode())
+            gate.here += 1
+
+        gate.shard = shard
+        return gate
+
+    def test_one_machine_runs_everything_with_examples_last(self):
+        gate = self.machine("a")
+        self.assertTrue(gate.share_work())
+        self.assertEqual(gate.done, ["regression-core", "compiler-1", "compiler-2", "regression-examples-1"])
+        self.assertEqual(list((self.results / "claims").iterdir()), [])
+
+    def test_a_claimed_shard_is_left_alone_and_examples_wait(self):
+        first, second = self.machine("a"), self.machine("b")
+        self.assertEqual([first.next()[0], second.next()[0], first.next()[0]],
+                         ["regression-core", "compiler-1", "compiler-2"])
+        self.assertEqual(second.next(), (None, True))
+        for name in ("compiler-1", "compiler-2"):
+            first.shard(name)
+        self.assertEqual(second.next(), ("regression-examples-1", True))
+
+    def test_an_abandoned_claim_expires(self):
+        self.assertTrue(self.machine("a").claim("compiler-1"))
+        self.assertFalse(self.machine("b").claim("compiler-1"))
+        (self.results / "claims/compiler-1.a").write_text("0")
+        self.assertTrue(self.machine("b").claim("compiler-1"))
+
+    def test_a_failure_ends_the_work_and_is_reported(self):
+        gate = self.machine("a")
+        (self.results / "compiler-1.failed.log").write_text("wrong proof")
+        self.assertFalse(gate.share_work())
+        self.assertNotIn("compiler-1", gate.done)
+        self.assertIn("regression-examples-1", gate.done)
+
+
+class QuickChecks(unittest.TestCase):
+    def test_same_list_as_the_hosted_gate(self):
+        names = local_gate.quick_tests(ROOT)
+        self.assertIn("tests/ci_memo.py", names)
+        self.assertIn("tests/local_gate.py", names)
+        self.assertEqual(len(names), len(set(names)))
+        self.assertTrue(all((ROOT / name).is_file() for name in names))
+
+
+if __name__ == "__main__":
+    unittest.main()

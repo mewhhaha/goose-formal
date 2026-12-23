@@ -169,6 +169,22 @@ def concat(xs: List<&2, Nat>, ys: List<&2, Nat>) -> List<&2, Nat>:
     case a <> tail:
       a <> concat(tail, ys)
 
+# The whole buffer. Nothing written leaves the prefix as it was.
+def joined(xs: List<&2, Nat>, ys: List<&2, Nat>) -> List<&2, Nat>:
+  match ys:
+    case Nil{}:
+      xs
+    case y <> more:
+      concat(xs, y <> more)
+
+# Close a buffer for writing. A later length or append sees one list.
+def settle(out: Value) -> Value:
+  match out:
+    case Good{Buffer{xs, ys}}:
+      Good{Buffer{joined(xs, ys), Nil{}}}
+    case _:
+      Fault{}
+
 def within(ok: Bool, result: Value) -> Value:
   match ok:
     case True{}:
@@ -245,6 +261,12 @@ def shr_signed(value: Atom, count: Atom) -> Value:
   match value count:
     case Word{x} Word{n}:
       word(signed_shift(x,n))
+    # Shifting 2^k - 1 right by n leaves 2^(k - n) - 1, or zero. The
+    # pattern for k = 64 is -1, which an arithmetic shift preserves.
+    case Limit{False{},k} Word{n}:
+      +n = n
+      +k = k
+      within(Bool.and(Nat.is_lt(n,64n),Nat.is_lt(k,64n)),Good{Limit{False{},Nat.sub(k,n)}})
     case Limit{sign,k} Word{n}: shifted_flags(B.endpoint(sign,k),n)
     case Power{k} Word{n}: shifted_flags(B.unit64(k),n)
     case Flags{bits} Word{n}: shifted_flags(bits,n)
@@ -281,10 +303,19 @@ def push_row(out: Atom, item: Atom) -> Value:
     case Table{xs} PendingRow{cells}: table(extend_cells(xs,cells))
     case _ _: Fault{}
 
+# The compact form of -1 as a 32-bit word. Other words that are only known
+# bit by bit are not stored.
+def all_set(n: Nat, bits: List<&2,Bool>) -> Bool:
+  match n bits:
+    case 0n Nil{}: True{}
+    case 1n+k True{} <> rest: all_set(k,rest)
+    case _ _: False{}
+
 def row_cell(value: Atom, rest: Atom) -> Value:
   match value rest:
     case Word{x} PendingRow{xs}: Good{PendingRow{Scalar{x} <> xs}}
     case Limit{False{},width} PendingRow{xs}: Good{PendingRow{Ones{width} <> xs}}
+    case Flags{bits} PendingRow{xs}: within(all_set(32n,bits),Good{PendingRow{Ones{32n} <> xs}})
     case _ _: Fault{}
 
 # Columns are declaration ordinals checked by the projection. A short
@@ -340,6 +371,37 @@ def repeated_rows(n: Nat, +row: List<&2,Nat>) -> List<&2,List<&2,Nat>>:
   match n:
     case 0n: Nil{}
     case 1n+k: row <> repeated_rows(k,row)
+
+# Build equal rows from delayed cells. The cells stay unevaluated while
+# the count is symbolic, so a -1 fill never expands to a unary literal.
+def repeated_cells(n: Nat, +cells: List<&2,Cell>) -> List<&2,List<&2,Nat>>:
+  match n:
+    case 0n: Nil{}
+    case 1n+k: materialize(cells) <> repeated_cells(k,cells)
+
+# Rows added by an enlargement follow every existing row. They stay a
+# separate suffix until published so no old cell needs to be inspected.
+def join_rows(xs: List<&2,List<&2,Nat>>, ys: List<&2,List<&2,Nat>>) -> List<&2,List<&2,Nat>>:
+  match xs:
+    case Nil{}: ys
+    case h <> t: h <> join_rows(t,ys)
+
+# An array length is a u32. Both a longer request and one that does not
+# enlarge the array are outside this effect. The latter would discard
+# rows or do nothing, and the callers test the old length beforehand.
+def enlarges(+n: Nat, +target: Nat) -> Bool:
+  Bool.and(Bool.not(Z.high(32n,target)),Nat.is_lt(n,target))
+
+# A negative i64 target has its high bits set and is rejected as well.
+def resize_rows(+xs: List<&2,List<&2,Nat>>, +target: Nat, +cells: List<&2,Cell>) -> Value:
+  +n = rows(xs)
+  within(enlarges(n,target),
+    table(join_rows(xs,repeated_cells(shortfall(n,target),cells))))
+
+def resize(array: Atom, change: Atom) -> Value:
+  match array change:
+    case Table{xs} Pair{Word{target},PendingRow{cells}}: resize_rows(xs,target,cells)
+    case _ _: Fault{}
 
 def grow_record(array: Value, target: Value, row: List<&2,Nat>) -> Value:
   match array target:
@@ -646,8 +708,10 @@ def checked_signed(policy: Policy, k: Nat, +v: Value) -> Value:
 
 # Signed narrowing preserves either a nonnegative magnitude or a
 # negative word whose low 32 bits sign-extend back to the input.
+# The compact limits are -2^k and 2^k - 1.
 def fits32(v: Value) -> Bool:
   match v:
+    case Good{Limit{sign,k}}: Nat.is_lt(k,32n)
     case Good{Word{+x}}:
       Bool.or(Bool.not(Z.high(31n,x)),Nat.is_eq(B.extend(31n,32n,B.low(32n,x)),x))
     case _:
@@ -770,6 +834,13 @@ def passes(n: Nat, +child: Schedule) -> Schedule:
   match n:
     case 0n: Exhausted{}
     case 1n+i: Visit{child,passes(i,child)}
+
+# A literal limit, read past the rows of a table. The answer is the limit.
+# A proof over any table then keeps a large limit closed.
+def paced(links: Nat, limit: Nat) -> Nat:
+  match links:
+    case 0n: limit
+    case 1n+k: paced(k,limit)
 
 def schedule(depth: Nat, +links: Nat) -> Schedule:
   match depth:
@@ -1066,6 +1137,31 @@ def check_path(start: Value, table: Value, key: Nat, narrow: Bool, gate: Gate) -
     case _ _:
       Fault{}
 
+def optional_link(+i: Nat, limit: Nat) -> Bool:
+  Bool.or(Cmp.is_lt(Z.compare(i,0n)),Nat.is_lt(i,limit))
+
+# Every row owns a list of child rows and may name more children. Each
+# list must end at a negative link and each child must be a row. All the
+# links are i32 columns. Children of different rows may coincide.
+def named_children(others: List<&2,Nat>, +row: List<&2,Nat>, +limit: Nat) -> Bool:
+  match others:
+    case Nil{}: True{}
+    case key <> more:
+      Bool.and(optional_link(link(True{},cell(row,key)),limit),named_children(more,row,limit))
+
+def child_rows(left: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +first: Nat, +next: Nat,
+               +others: List<&2,Nat>) -> Bool:
+  match left:
+    case Nil{}: True{}
+    case +row <> more:
+      Bool.and(Bool.and(acyclic(1n+rows(xs),xs,next,True{},Always{},Nil{},link(True{},cell(row,first))),
+        named_children(others,row,rows(xs))),child_rows(more,xs,first,next,others))
+
+def child_lists(table: Value, first: Nat, next: Nat, others: List<&2,Nat>) -> Value:
+  match table:
+    case Good{Table{+xs}}: bit(child_rows(xs,xs,first,next,others))
+    case _: Fault{}
+
 # Follow a single chain to a negative sentinel. Each visited row
 # must also address an existing row in the second table. The budget
 # includes the terminal test. A cycle cannot reach it in any budget.
@@ -1085,9 +1181,6 @@ def linked(n: Nat, +xs: List<&2,List<&2,Nat>>, +key: Nat, +narrow: Bool,
 type CheckChild is Data:
   DirectChild{}
   ViaChild{gate: Gate, column: Nat, narrow: Bool}
-
-def optional_link(+i: Nat, limit: Nat) -> Bool:
-  Bool.or(Cmp.is_lt(Z.compare(i,0n)),Nat.is_lt(i,limit))
 
 def indirect(test: CheckChild, +xs: List<&2,List<&2,Nat>>, +i: Nat) -> Bool:
   match test:
@@ -1152,6 +1245,40 @@ def search(start: Value, wanted: Value, table: Value, key: Nat, narrow: Bool,
       check_path(word(i),table,key,narrow,NotEqual{column,small,x})
     case _ _:
       Fault{}
+
+# Conjunction of equalities between columns of one row and fixed i32
+# values. Every value is a normalized 32-bit pattern, like the cells.
+def selects(+row: List<&2,Nat>, test: Atom) -> Bool:
+  match test:
+    case Pair{Pair{Word{column},Word{value}},rest}:
+      Bool.and(Nat.is_eq(cell(row,column),value),selects(row,rest))
+    case _: True{}
+
+def selector(test: Atom) -> Bool:
+  match test:
+    case Pair{Pair{Word{column},Word{value}},rest}: selector(rest)
+    case Bit{True{}}: True{}
+    case _: False{}
+
+# Follow signed i32 links from an i64 cursor. A negative cursor ends the
+# list. A cursor past the table and a list longer than the table fault.
+def in_list(fuel: Nat, +xs: List<&2,List<&2,Nat>>, +key: Nat, +test: Atom, +at: Nat) -> Value:
+  match fuel:
+    case 0n: Fault{}
+    case 1n+n:
+      +row = row_at(xs,at)
+      choose(bit(Cmp.is_lt(Z.compare(at,0n))),bit(False{}),
+        choose(bit(Nat.is_lt(at,rows(xs))),
+          choose(bit(selects(row,test)),bit(True{}),in_list(n,xs,key,test,B.extend(31n,32n,cell(row,key)))),
+          Fault{}))
+
+def listed(table: Atom, probe: Atom) -> Value:
+  match table probe:
+    case Table{+xs} Pair{Pair{Word{key},Word{at}},+test}:
+      within(selector(test),in_list(1n+rows(xs),xs,key,test,at))
+    case Table{xs} Pair{Pair{Word{key},Limit{True{},k}},test}:
+      within(selector(test),bit(False{}))
+    case _ _: Fault{}
 
 def member(record: Value, ordinal: Nat) -> Value:
   match record:
@@ -2338,3 +2465,41 @@ def clone_entry(shape: Layout,arrays: Arrays,tuple: Nat,first: Nat,owner: Nat,gr
       bit(clone(schedule(clone_budget(rows(ys)),1n+rows(xs)),shape,arrays,tuple,first,owner,growing,
         False{},xs,ys,start,d))
     case _ _ _: Fault{}
+
+# A storage query follows the element of a closed array: a fixed array,
+# or a limited one with a count. An open array ends the path, so a record
+# may own a growing array of its own type.
+def storage_edge(arrays: Arrays,fixed: Nat,+row: List<&2,Nat>,child: @+v: Value -> Bool,fields: Bool) -> Bool:
+  match arrays:
+    case Elements{k,tag,m,_,b,n,key}:
+      +mode = cell(row,m)
+      open = Bool.not(Bool.or(Nat.is_eq(mode,fixed),
+        Bool.and(Nat.is_eq(mode,b),Cmp.is_ge(Z.compare(cell(row,n),0n)))))
+      Bool.pick(Bool,Nat.is_eq(cell(row,k),tag),Bool.or(open,child(word(cell(row,key)))),fields)
+
+# Every reachable child is out of range or a rankable row with an i32 key.
+# Records, variants and tuples all skip padding. A direct child and the
+# field scan share one budget, as in the query itself. The rank ignores
+# the cache, so it is conservative for a query that starts with a hit.
+def storage(plan: Schedule,+shape: Layout,+arrays: Arrays,+tuple: Nat,+first: Nat,+fixed: Nat,
+            +xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,start: Value) -> Bool:
+  match plan start:
+    case Query{Visit{+sub,+tail}} Good{Word{+i}}:
+      +row = row_at(ys,i)
+      +outside = Bool.or(Cmp.is_lt(Z.compare(i,0n)),Cmp.is_ge(Z.compare(i,rows(ys))))
+      Bool.or(outside,Bool.and(Bool.not(Z.high(31n,i)),storage_edge(arrays,fixed,row,
+        +key => storage(sub,shape,arrays,tuple,first,fixed,xs,ys,key),
+        storage(Visit{sub,tail},shape,arrays,tuple,first,fixed,xs,ys,region_head(shape,tuple,first,xs,row)))))
+    case Visit{sub,rest} Good{Word{+i}}:
+      layout_links(shape,xs,i,
+        +key => storage(sub,shape,arrays,tuple,first,fixed,xs,ys,key),
+        +j => storage(rest,shape,arrays,tuple,first,fixed,xs,ys,j))
+    case Visit{_,_} Good{Limit{True{},0n}}: True{}
+    case _ _: False{}
+
+def ranked_storage(shape: Layout,arrays: Arrays,tuple: Nat,first: Nat,fixed: Nat,
+                   nodes: Value,types: Value,start: Value) -> Value:
+  match nodes types:
+    case Good{Table{+xs}} Good{Table{+ys}}:
+      bit(storage(schedule(1n+rows(ys),1n+rows(xs)),shape,arrays,tuple,first,fixed,xs,ys,start))
+    case _ _: Fault{}

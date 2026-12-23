@@ -8,34 +8,17 @@ import ./Model.bend as M
 import ./WideCast.bend as L
 import ./IndexKey.bend as K
 import ./IndexKeySource.bend as P
+import ./Unwrap.bend as U
 
-# Both loops return a word or a fault. A binding of the result then
-# has the same meaning as the continuation in the specification.
-def Shape(v: S.Value) -> Type:
-  match v:
-    case S.Fault{}: Unit
-    case S.Good{S.Word{_}}: Unit
-    case _: Empty
-
-def pick(b: Bool, +x: S.Value, +y: S.Value, p: Shape(x), q: Shape(y)) -> Shape(Bool.pick(S.Value,b,x,y)):
-  match b:
-    case True{}: p
-    case False{}: q
-
-def within(b: Bool, +x: S.Value, p: Shape(x)) -> Shape(S.within(b,x)):
-  match b:
-    case True{}: p
-    case False{}: Unit{}
-
-def decided(+dn: Bool, +sn: Bool, +di: Bool, +si: Bool, +a: Bool, +b: Bool, +w: Bool, +i: Nat, +v: S.Value, p: Shape(v)) ->
-  Shape(L.decide(dn,sn,di,si,a,b,w,i,v)):
+def decided(+dn: Bool, +sn: Bool, +di: Bool, +si: Bool, +a: Bool, +b: Bool, +w: Bool, +i: Nat, +v: S.Value, p: U.Shape(v)) ->
+  U.Shape(L.decide(dn,sn,di,si,a,b,w,i,v)):
   +x3 = Bool.pick(S.Value,Bool.and(b,w),v,S.word(i))
   +x2 = S.within(si,x3)
   +x1 = Bool.pick(S.Value,a,x2,S.word(i))
-  pick(Bool.or(dn,sn),S.word(i),S.within(di,x1),Unit{},within(di,x1,pick(a,x2,S.word(i),
-    within(si,x3,pick(Bool.and(b,w),v,S.word(i),p,Unit{})),Unit{})))
+  U.pick(Bool.or(dn,sn),S.word(i),S.within(di,x1),Unit{},U.within(di,x1,U.pick(a,x2,S.word(i),
+    U.within(si,x3,U.pick(Bool.and(b,w),v,S.word(i),p,Unit{})),Unit{})))
 
-def cast(n: Nat, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat) -> Shape(L.scan(n,xs,ys,i)):
+def cast(n: Nat, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat) -> U.Shape(L.scan(n,xs,ys,i)):
   match n:
     case 0n: Unit{}
     case 1n+ +k:
@@ -48,41 +31,11 @@ def cast(n: Nat, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat
       +inner = S.within(Nat.is_lt(j,S.rows(xs)),v)
       +go = Bool.and(Nat.is_eq(D.wide(D.value(xs,i,2n)),45n),Bool.not(Cmp.is_lt(Z.compare32(D.value(xs,i,7n),0n))))
       +row = Bool.pick(S.Value,go,inner,S.word(i))
-      pick(Cmp.is_lt(Z.compare(i,0n)),S.word(i),S.within(Nat.is_lt(i,S.rows(xs)),row),Unit{},
-        within(Nat.is_lt(i,S.rows(xs)),row,pick(go,inner,S.word(i),within(Nat.is_lt(j,S.rows(xs)),v,
+      U.pick(Cmp.is_lt(Z.compare(i,0n)),S.word(i),S.within(Nat.is_lt(i,S.rows(xs)),row),Unit{},
+        U.within(Nat.is_lt(i,S.rows(xs)),row,U.pick(go,inner,S.word(i),U.within(Nat.is_lt(j,S.rows(xs)),v,
           decided(Cmp.is_lt(Z.compare32(dst,0n)),Cmp.is_lt(Z.compare32(src,0n)),
             Nat.is_lt(d,S.rows(ys)),Nat.is_lt(s,S.rows(ys)),Nat.is_eq(D.value(ys,d,0n),3n),Nat.is_eq(D.value(ys,s,0n),3n),
             L.cast(ys,d,s),i,L.scan(k,xs,ys,j),cast(k,xs,ys,j))),Unit{})))
-
-def deref(n: Nat, +xs: List<&2,List<&2,Nat>>, +i: Nat) -> Shape(K.unwrap(n,xs,i)):
-  match n:
-    case 0n: Unit{}
-    case 1n+ +k:
-      +go = Bool.and(Nat.is_eq(D.wide(D.value(xs,i,2n)),18n),Nat.is_eq(D.value(xs,i,0n),23n))
-      +v = K.unwrap(k,xs,L.link(xs,i))
-      +row = Bool.pick(S.Value,go,v,S.word(i))
-      pick(Cmp.is_lt(Z.compare(i,0n)),S.word(i),S.within(Nat.is_lt(i,S.rows(xs)),row),Unit{},
-        within(Nat.is_lt(i,S.rows(xs)),row,pick(go,v,S.word(i),deref(k,xs,L.link(xs,i)),Unit{})))
-
-def bound(v: S.Value, f: @+v:S.Value -> S.Value, g: @+i:Nat -> S.Value, p: Shape(v),
-          ok: @+i:Nat -> {f(S.word(i)) == g(i) : S.Value}) -> {S.bind(v,f) == K.then(v,g) : S.Value}:
-  match v:
-    case S.Fault{}: {==}
-    case S.Good{S.Word{i}}: ok(i)
-    case S.Good{S.Bit{_}}: match p:
-    case S.Good{S.Limit{_,_}}: match p:
-    case S.Good{S.Power{_}}: match p:
-    case S.Good{S.Flags{_}}: match p:
-    case S.Good{S.Int{_,_}}: match p:
-    case S.Good{S.Float{_,_}}: match p:
-    case S.Good{S.View{_,_,_}}: match p:
-    case S.Good{S.Pair{_,_}}: match p:
-    case S.Good{S.Buffer{_,_}}: match p:
-    case S.Good{S.Table{_}}: match p:
-    case S.Good{S.Row{_}}: match p:
-    case S.Good{S.PendingRow{_}}: match p:
-    case S.Good{S.EmptyRecord{}}: match p:
-    case S.Good{S.Field{_,_,_}}: match p:
 
 def missed(b: S.Value) -> S.Value:
   S.bind(S.update(S.boundary(True{},0n),b,41n),+v => S.apply(~S.pair,S.bit(False{}),v))
@@ -311,7 +264,7 @@ def inner(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<&2,L
     {row(S.bit(safe),S.bind(_,+v => leaf(xs,ys,zs,fs,a,b,c,S.word(s),v)),xs,b,c,a,j) == goal : S.Value}
   tests(Nat.is_eq(D.wide(D.value(xs,j,2n)),17n),Nat.is_eq(D.wide(D.value(xs,j,2n)),21n),Z.compare32(sym,0n),Z.compare32(D.value(xs,j,7n),0n),
     safe,K.hit(s,S.boundary(True{},0n),S.bit(False{})),walk,out,K.miss(b,c),
-    bound(K.unwrap(k,xs,t),+v => leaf(xs,ys,zs,fs,a,b,c,S.word(s),v),+u => K.base(xs,ys,zs,fs,b,c,s,u),deref(k,xs,t),
+    U.bound(K.unwrap(k,xs,t),+v => leaf(xs,ys,zs,fs,a,b,c,S.word(s),v),+u => K.base(xs,ys,zs,fs,b,c,s,u),U.deref(k,xs,t),
       +u => leaves(xs,ys,zs,fs,a,b,c,s,u)))
 
 def keyed(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<&2,List<&2,Nat>>, +fs: List<&2,List<&2,Nat>>,
@@ -336,7 +289,7 @@ def joined(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<&2,
            +a: Nat, +b: Nat, +c: Bool, +i: Nat) ->
   {S.bind(L.scan(S.visits(S.table(xs)),xs,ys,i),+v => tail(xs,ys,zs,fs,a,b,c,v)) == K.result(xs,ys,zs,fs,b,c,i) : S.Value}:
   +n = S.visits(S.table(xs))
-  bound(L.scan(n,xs,ys,i),+v => tail(xs,ys,zs,fs,a,b,c,v),+j => K.key(xs,ys,zs,fs,b,c,j),cast(n,xs,ys,i),
+  U.bound(L.scan(n,xs,ys,i),+v => tail(xs,ys,zs,fs,a,b,c,v),+j => K.key(xs,ys,zs,fs,b,c,j),cast(n,xs,ys,i),
     +j => keyed(xs,ys,zs,fs,a,b,c,j))
 
 def agreement(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<&2,List<&2,Nat>>, +fs: List<&2,List<&2,Nat>>,

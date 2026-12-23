@@ -1,0 +1,63 @@
+"""Capture cached recursive searches and refuse near misses.
+
+Each edited copy is a valid program. Both the capture and the extractor
+have to refuse it, because their loop result carries only the answer and
+the receiver.
+"""
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+
+from trusted import capture
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = Path(__file__).with_suffix(".goose")
+PLAIN = [(", deep: bool)", ")"), ("t.element, deep)", "t.element)"), ("n.type_id, deep)", "n.type_id)")]
+# Declare the cursor one block out, where a later statement can read it.
+OUTER = lambda state: [("        var field = t.first;\n", "        let zero: i64 = 0;\n"), (state, state + "\n    var field = t.first;")]
+SEARCH, FOLD = "    var res = true;", "    var result: i64 = 0;"
+ACCEPTED = [("fixed", []), ("fixed", PLAIN), ("width", []),
+            ("width", [("        }\n    }\n    save", "        }\n        if result > 1 { result = 2; }\n    }\n    save")])]
+REFUSED = [
+    ("fixed", OUTER(SEARCH), "loop cursor outlives its loop"),
+    ("fixed", [*OUTER(SEARCH), ("return res;", "return res || field == 1;")], "loop cursor outlives its loop"),
+    ("width", [*OUTER(FOLD), ("return result;", "return field;")], "loop cursor outlives its loop"),
+    ("width", [("        }\n    }\n    save", "        }\n        if field < 0 { result = 2; }\n    }\n    save")],
+     "loop cursor outlives its loop"),
+    ("fixed", [("t.element, deep)", "t.element, !deep)")], "changed recursive search mode"),
+    ("fixed", [("n.type_id, deep)", "n.type_id, !deep)")], "changed recursive search mode"),
+    ("fixed", [("res = false; break;", "res = deep; break;")], "expected a literal search result"),
+    ("fixed", [("res = false; break;", "res = false; continue;")], "expected an assignment and a break on a hit"),
+    ("fixed", [("field = n.next;\n        }", "field = n.next;\n        }\n        while field >= 0 { field = 0 - 1; }")], None),
+    ("fixed", [("while field >= 0", "while false && field >= 0")], None),
+]
+
+
+def edited(name, changes):
+    before, head, text = SOURCE.read_text().partition(f"recursive fn {name}(")
+    text, end, after = text.partition("\n}\n")
+    for old, new in changes:
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    return before + head + text + end + after
+
+
+def check(goosew):
+    for name, changes, *reason in [*ACCEPTED, *REFUSED]:
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "search.goose"
+            path.write_text(edited(name, changes))
+            ir = json.loads(subprocess.check_output([goosew, "--library", "--check", "--dump-ir", path]))
+            words = {t["id"]: t["text"] for t in ir["tokens"]}
+            root, = (n["id"] for n in ir["nodes"] if n["kind"] == 3 and words[n["token"]] == name)
+            model = subprocess.run([ROOT / "gooxedo", "model", "--library", path, name], capture_output=True, text=True)
+            try:
+                capture.capture_root(ir, root)
+            except ValueError as error:
+                assert reason and (reason[0] or "") in str(error), (name, changes, str(error))
+                assert model.returncode, (name, changes, "accepted by the extractor")
+            else:
+                assert not reason, (name, changes, "accepted by the capture")
+                assert not model.returncode, model.stderr
+    print("Captured", len(ACCEPTED), "cached searches and refused", len(REFUSED), "edited copies")

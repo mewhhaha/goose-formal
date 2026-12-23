@@ -164,6 +164,9 @@ def mutations(folder, receipt, capture):
 def check(folder):
     receipt = json.loads((folder / "receipt.json").read_bytes())
     capture = receipt["function"] == "cg_scan_capture_edge"
+    assert not any("table length is unchanged" in a.lower() for a in receipt["assumptions"])
+    assert any("The slice length is unchanged." in a and "the table with any appended row" in a
+               for a in receipt["assumptions"])
     source(folder, capture)
     signature(folder, receipt, 1 if capture else 3)
     if not capture:

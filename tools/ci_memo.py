@@ -7,7 +7,7 @@ covers the arguments, tools, relevant settings and the closed set of source
 files. Anything it doesn't recognize goes to the real tool.
 
 The nightly gate installs no store to read, so it checks everything again
-and its records replace the store. Local commands never use this file.
+and its records replace the store. Outside CI only the local gate uses it.
 """
 
 from hashlib import sha256

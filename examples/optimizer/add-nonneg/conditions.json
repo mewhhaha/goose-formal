@@ -1,0 +1,11 @@
+[
+  {"function": "opt_add_nonneg", "requires":
+    ["if", ["||", ["signed<", "sym", 0], ["signed>=", ["field", "bs", "nlen"], 32]], true,
+      ["if", ["signed<", ["field", "bs", "nlen"], 0], false,
+        ["signed<=", ["field", "bs", "nlen"], ["len", ["field", "bs", "nonneg"]]]]]},
+  {"function": "opt_has_nonneg", "requires":
+    ["&&", ["sub-safe", ["field", "bs", "nlen"], 1],
+           ["if", ["signed<", ["i64.sub", ["field", "bs", "nlen"], 1], 0],
+                  true, ["<", ["i64.sub", ["field", "bs", "nlen"], 1],
+                             ["len", ["field", "bs", "nonneg"]]]]]}
+]

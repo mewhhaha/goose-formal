@@ -12,7 +12,7 @@ from .capture import projected_records
 
 BINARY = {"&&": "And", "||": "Or", "==": "Eq", "!=": "Ne",
           "<": "Lt", "<=": "Le", ">": "Gt", ">=": "Ge"}
-SCALAR_DOMAINS = {1: "bit", 3: "i16", 4: "i32", 5: "i64", 6: "word", 8: "word", 9: "word"}
+SCALAR_DOMAINS = {1: "bit", 3: "i16", 4: "i32", 5: "i64", 6: "word", 7: "word", 8: "word", 9: "word"}
 MODULES = {"G": "Goose", "S": "Semantics", "K": "Contracts"}
 
 
@@ -66,11 +66,13 @@ def ranked_layout(expr, args):
                 "expected a distinct signed depth parameter")
         expr = expr[:4] + expr[5:9]
     region = expr[0] == "ranked-region"
-    image = clone or region or expr[0] == "ranked-image"
-    require(len(expr) == 7 + image + 2 * region,
+    storage = expr[0] == "ranked-storage"
+    image = clone or region or storage or expr[0] == "ranked-image"
+    require(len(expr) == 7 + image + 2 * (region or storage),
             f"{expr[0]} expects types, nodes, key, containers, links and padding" +
             (", followed by an array rule" if image else "") +
-            (", tuple and width cache" if region else ""))
+            (", tuple and width cache" if region else "") +
+            (", tuple and fixed mode" if storage else ""))
     _, types, nodes, key, tags, links, pad = expr[:7]
     ty, ts = condition(types, args)
     ny, ns = condition(nodes, args)
@@ -120,6 +122,17 @@ def ranked_layout(expr, args):
                     cache[3], column(types, cache[4], True))
             return "bit", ("G.RankedRegion", *ts[1:], ns[2], args[key][1], shape, arrays,
                            product[1], column(types, product[2], False), memo)
+        if storage:
+            product, fixed = expr[8:]
+            require(isinstance(product, list) and len(product) == 3 and product[0] == "tuple"
+                    and type(product[1]) is int and 0 <= product[1] <= 8191
+                    and len({*tags[2:4], rule[1], product[1]}) == 4,
+                    "expected tuple with a separate kind tag and a first column")
+            require(isinstance(fixed, list) and len(fixed) == 2 and fixed[0] == "fixed"
+                    and type(fixed[1]) is int and 0 <= fixed[1] <= 8191 and fixed[1] not in rule[3:5],
+                    "expected a distinct fixed array mode")
+            return "bit", ("G.RankedStorage", *ts[1:], ns[2], args[key][1], shape, arrays,
+                           product[1], column(types, product[2], False), fixed[1])
         if clone:
             require(isinstance(items, list) and len(items) == 3 and items[0] == "tuple"
                     and type(items[1]) is int and 0 <= items[1] <= 8191
@@ -195,7 +208,7 @@ def condition(expr, args):
     op = expr[0]
     if op == "counted-prefix":
         return counted_prefix(expr, args)
-    if op in ("ranked-layout", "ranked-image", "ranked-region", "ranked-clone"):
+    if op in ("ranked-layout", "ranked-image", "ranked-region", "ranked-clone", "ranked-storage"):
         return ranked_layout(expr, args)
     if op == "mask":
         require(len(expr) == 4 and type(expr[1]) is int and expr[1] in (8, 16, 32, 64),
@@ -241,6 +254,20 @@ def condition(expr, args):
         kind, test = condition(predicate, args)
         require(kind == "bit", "with-key expects a Boolean condition")
         return "bit", ("G.Let", args[name][1], selected, test)
+    if op == "along":
+        # Visit the keys of a cross-table chain, with the i64 parameter
+        # rebound to each. The table bounds the number of visits, plus one
+        # final test. Exhaustion is a fault, so a cycle is never accepted.
+        require(len(expr) == 6 and type(expr[1]) is str and expr[1] in args
+                and args[expr[1]][0] == "i64", "along expects an i64 key parameter")
+        _, name, table, test, predicate, step = expr
+        kind, bound = condition(table, args)
+        require(kind == "table" and bound[0] == "G.Member", "along expects an observed table")
+        (test_kind, test), (kind, predicate), (step_kind, step) = (condition(e, args) for e in (test, predicate, step))
+        require(test_kind == kind == "bit", "along expects two Boolean conditions")
+        require(step_kind == "i64", "along expects an i64 successor")
+        return "bit", ("G.Walk", *bound[1:], args[name][1], test, ("G.Not", predicate),
+                       ("G.Boolean", ("False",)), step, ("G.Boolean", ("True",)))
     if op == "after-i32-store":
         require(len(expr) == 6, "after-i32-store expects table, index, column, value and condition")
         domain, table = condition(expr[1], args)
@@ -267,6 +294,19 @@ def condition(expr, args):
         hi, right = link_column(args, expr[1], expr[3])
         require(left == right == ("True",), "valid-views expects two signed i32 columns")
         return "bit", ("G.ValidViews", *table[1:], lo, hi, data[2])
+    if op == "child-lists":
+        require(len(expr) == 5 and isinstance(expr[4], list),
+                "child-lists expects a table, first and next columns and a list of other child columns")
+        domain, table = condition(expr[1], args)
+        require(domain == "table" and table[0] == "G.Member", "child-lists expects an observed table")
+        links = [link_column(args, expr[1], key) for key in (*expr[2:4], *expr[4])]
+        require(all(narrow == ("True",) for _, narrow in links), "child-lists expects i32 link columns")
+        first, following, *more = [ordinal for ordinal, _ in links]
+        require(len({first, following, *more}) == len(links), "child-lists expects distinct columns")
+        others = ("Nil",)
+        for ordinal in reversed(more):
+            others = ("Con", ordinal, others)
+        return "bit", ("G.ChildLists", *table[1:], first, following, others)
     if op in ("earlier", "rows-within", "acyclic", "follow", "linked-rows", "guarded-rows", "search-via"):
         arity = {"earlier": 3, "rows-within": 4, "linked-rows": 6, "guarded-rows": 7, "search-via": 7}.get(op, 5)
         require(len(expr) == arity, f"wrong operand count for {op}")
@@ -473,9 +513,10 @@ def describe(expr):
     if not isinstance(expr, list):
         return json.dumps(expr)
     op = expr[0]
-    operands = [describe(e) for e in expr[1:]]
+    operands = [describe(e) for e in expr[1:4 if op == "child-lists" else None]]
     if op in ("u64.ctz", "u64.shl", "u64.shr", "ranked-layout", "ranked-image", "containers",
               "bitmap", "links", "arrays", "ranked-region", "tuple", "width-cache", "ranked-clone", "owners",
+              "ranked-storage", "fixed",
               "counted-prefix", "guarded-rows", "search-via", "via"):
         return f"{op}({', '.join(operands)})"
     if op in ("add-safe", "sub-safe", "mul-safe", "div-safe", "i64.add", "i64.sub", "i64.mul", "i64.div", "i64.rem", "u64.div", "u64.rem", "i64.shr", "i64.and"):
@@ -494,6 +535,9 @@ def describe(expr):
     if op == "with-key":
         key, selected, test = operands
         return f"(let {key} = {selected} in {test})"
+    if op == "along":
+        key, tab, test, check, following = operands
+        return f"along({key} = {following} while {test}, at most {tab}: {check})"
     if op == "after-i32-store":
         tab, index, field, value, check = operands
         return f"after({tab}[{index}].{field} = i32({value}), {check})"
@@ -504,6 +548,8 @@ def describe(expr):
     if op == "valid-views":
         tab, lo, hi, data = operands
         return f"valid_views({tab}.{lo}, {tab}.{hi}, {data})"
+    if op == "child-lists":
+        return f"child_lists({operands[0]}.{operands[1]}, {operands[2]}, [{', '.join(expr[4])}])"
     if op == "earlier":
         return f"earlier({operands[0]}.{operands[1]})"
     if op == "rows-within":

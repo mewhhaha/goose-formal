@@ -14,6 +14,7 @@ import ./IndexKey.bend as K
 import ./IndexKeyModel.bend as Model
 import ./IndexKeyTranslation.bend as T
 import ./IndexKeySafety.bend as P
+import ./IndexKeyCalls.bend as N
 
 def translation(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<&2,List<&2,Nat>>, +fs: List<&2,List<&2,Nat>>,
                 +a: Nat, +b: Nat, +c: Bool, +i: Nat) ->
@@ -57,3 +58,15 @@ def example(w: (&i: Nat -> {S.bit(U.valid(1n,[],[],i)) == S.bit(True{}) : S.Valu
 
 def Safety.satisfiable():
   example(U.empty())
+
+# The first conjunct of the entry condition is the first call's own.
+def first(+x: Bool, +y: Bool, ok: {S.choose(S.bit(x),S.bit(y),S.bit(False{})) == S.bit(True{}) : S.Value}) -> {S.bit(x) == S.bit(True{}) : S.Value}:
+  match x:
+    case True{}: {==}
+    case False{}: ok
+
+def Safety.calls(xs,ys,zs,fs,a,b,c,i,ok):
+  +xs = xs
+  +ys = ys
+  +i = i
+  N.calls(xs,ys,zs,fs,a,b,c,i,first(U.valid(S.visits(S.table(xs)),xs,ys,i),S.targets(zs,1n,False{},S.rows(ys)),ok))

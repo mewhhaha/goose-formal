@@ -1,0 +1,10 @@
+[
+  {"function":"opt_bound_proven","requires":
+    ["if", ["field","sink","serial"],
+      ["<", "node", ["len",["field","p","nodes"]]],
+      ["||",
+        ["signed>=", ["field","sink","used"], ["len",["field","sink","proofs"]]],
+        ["&&",
+          ["<", ["field","sink","used"], ["len",["field","sink","proofs"]]],
+          ["add-safe", ["field","sink","used"], 1]]]]}
+]
