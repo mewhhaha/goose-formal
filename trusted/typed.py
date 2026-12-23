@@ -464,10 +464,9 @@ class Types:
     def settled(self, n, wanted):
         """Compare the type of a computed value with its own or the wanted one."""
         numeric = wanted is not None and self.integer(wanted)
+        own = self.own(n)
         if numeric and self.flexible(n) and not self.literal(n):
             own = wanted
-        else:
-            own = self.own(n)
         require(n["type_id"] == own, f"type {n['type_id']} where type {own} follows from the parts")
 
     def fixed_arms(self, n):
@@ -501,6 +500,8 @@ class Types:
         if op in SHIFTS:
             wanted = expected if self.flexible(n) and not self.literal(n) else None
             count = row(self.nodes, n["right"])
+            # A named count may decide the type of a shifted literal.
+            require(not self.flexible(n) or not self.named(count), "unsupported use of a named constant")
             require(self.integer(ty) and self.left(n, wanted) == ty
                     and self.integer(self.right(n, ty if self.literal(count) else None)), "wrong operands of a shift")
             self.settled(n, expected)

@@ -306,45 +306,51 @@ def joint_type_changes(audit):
     reject("wrong declared type", *variable(limit, typed.I32))
 
 
-def width_changes(audit):
-    """Try every choice of integer types for the parts of each small function."""
+def combinations(audit, root):
+    """Give the parts of a small function every choice of integer types in turn."""
     nodes, choices = audit.nodes, (typed.I32, typed.I64, typed.U8)
+    inside = [nodes[i] for i in sorted(reachable(nodes, [nodes[root]["right"]]))]
+    variables = {n["symbol"] for n in inside if n["kind"] in (10, 48)}
+    arrays = {audit.types[t["id"]]["element"]: t["id"] for t in audit.types
+              if t["kind"] == 5 and t["array_kind"] == typed.FIXED and t["count"] == 2}
+    # A variable and its uses change together, and so does a list with its elements.
+    groups = [[n for n in inside if n["symbol"] == s and n["kind"] in (10, 17, 48)] + [audit.symbols[s]]
+              for s in variables]
+    named = {id(n) for group in groups for n in group}
+    groups += [[n] for n in inside if n["kind"] in (18, 19, 22, 27, 46) and id(n) not in named]
+    groups = [g for g in groups if g[0]["type_id"] in (*choices, 8) or audit.types[g[0]["type_id"]]["kind"] == 5]
+    blocks = [n for n in inside if n["kind"] in (11, 12) and typed.I32 <= n["type_id"] <= typed.U64]
+    lists = [n for n in inside if n["kind"] in (24, 25)]
+    before = [(n, n["type_id"]) for n in (*inside, *(x for g in groups for x in g))]
+    right = tuple(g[0]["type_id"] for g in groups)
+    options = [tuple(arrays.get(t, -1) for t in choices) if audit.types[ty]["kind"] == 5
+               else tuple({*choices, ty}) for ty in right]
+    for types in itertools.product(*options):
+        for inner in choices:
+            if types == right:
+                continue
+            for group, ty in zip(groups, types):
+                for n in group:
+                    n["type_id"] = ty
+            for n in blocks:
+                n["type_id"] = inner
+            for n in lists:
+                n["type_id"] = arrays.get(inner, -1)
+            yield types, inner
+    for n, ty in before:
+        n["type_id"] = ty
+
+
+def width_changes(audit):
+    """Accept only the compiler's choice of types for each small function."""
     tried = 0
     for root, (name, *_) in audit.functions.items():
-        if spelling(audit, nodes[root]) == "labels":
+        if spelling(audit, audit.nodes[root]) == "labels":
             break
-        inside = [nodes[i] for i in sorted(reachable(nodes, [nodes[root]["right"]]))]
-        variables = {n["symbol"] for n in inside if n["kind"] in (10, 48)}
-        arrays = {audit.types[t["id"]]["element"]: t["id"] for t in audit.types
-                  if t["kind"] == 5 and t["array_kind"] == typed.FIXED and t["count"] == 2}
-        # A variable and its uses change together, and so does a list with its elements.
-        groups = [[n for n in inside if n["symbol"] == s and n["kind"] in (10, 17, 48)] + [audit.symbols[s]]
-                  for s in variables]
-        named = {id(n) for group in groups for n in group}
-        groups += [[n] for n in inside if n["kind"] in (18, 19, 22, 27, 46) and id(n) not in named]
-        groups = [g for g in groups if g[0]["type_id"] in (*choices, 8) or audit.types[g[0]["type_id"]]["kind"] == 5]
-        blocks = [n for n in inside if n["kind"] in (11, 12) and typed.I32 <= n["type_id"] <= typed.U64]
-        lists = [n for n in inside if n["kind"] in (24, 25)]
-        before = [(n, n["type_id"]) for n in (*inside, *(x for g in groups for x in g))]
-        right = tuple(g[0]["type_id"] for g in groups)
-        options = [tuple(arrays.get(t, -1) for t in choices) if audit.types[ty]["kind"] == 5
-                   else tuple({*choices, ty}) for ty in right]
         assert not rejected(typed.Types(audit).body, root), name
-        for types in itertools.product(*options):
-            for inner in choices:
-                if types == right:
-                    continue
-                for group, ty in zip(groups, types):
-                    for n in group:
-                        n["type_id"] = ty
-                for n in blocks:
-                    n["type_id"] = inner
-                for n in lists:
-                    n["type_id"] = arrays.get(inner, -1)
-                assert rejected(typed.Types(audit).body, root), (name, types, inner)
-                tried += 1
-        for n, ty in before:
-            n["type_id"] = ty
+        for change in combinations(audit, root):
+            assert rejected(typed.Types(audit).body, root), (name, change)
+            tried += 1
         assert not rejected(typed.Types(audit).body, root), name
     return tried
 
@@ -352,9 +358,14 @@ def width_changes(audit):
 def unsupported_forms(audit):
     """The compiler's choice of a type here has more conditions than the rules know."""
     bodies.collect(audit)
+    tried = 0
     for root, (name, *_) in audit.functions.items():
         if not audit.nodes[root]["flags"] & bodies.GENERIC and spelling(audit, audit.nodes[root]) != "overloaded":
             assert rejected(typed.Types(audit).body, root), name
+            for change in combinations(audit, root):
+                assert rejected(typed.Types(audit).body, root), (name, change)
+                tried += 1
+    return tried
 
 
 def identity_changes(audit):

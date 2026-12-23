@@ -1,6 +1,7 @@
 // Valid functions that the type check must refuse. A wrong type could pass
 // for each of them, because the rules do not follow the compiler this far.
 struct P { x: i64 }
+struct Q { u: i32 }
 let G = 7;
 fn overloaded(a: i64, b: i64) -> i64 { return 1; }
 fn overloaded<T, U>(a: T, b: U) -> i64 { return 2; }
@@ -24,3 +25,11 @@ fn constant_bound(a: i32) -> i64 { var t = 0; for i in a..G { t += i * i; } retu
 fn constant_arm(c: bool, a: i32) -> i64 { let x = if c { a } else { G }; return x * x; }
 fn overload(a: i64, b: i32) -> i64 { return overloaded(a, b); }
 fn literal_argument() -> i64 { return twice(200); }
+fn constant_count() -> i32 { let x: i32 = (1 << G) >> 20; return x; }
+fn returned_count() -> i32 { return (1 << G) >> 20; }
+fn added_count(a: i32) -> i32 { return a + ((1 << G) >> 20); }
+fn listed_count(a: i32) -> i32 { let x = [a, (1 << G) >> 20]; return x[1]; }
+fn declared_quotient() -> i32 { let x: i32 = 5 / 2; return x; }
+fn shifted_quotient() -> i32 { let x: i32 = ((5 / 1) << 40) >> 20; return x; }
+fn listed_quotient(a: i32) -> i32 { let x = [a, 5 / 2]; return x[1]; }
+fn stored_quotient() -> i32 { let r = Q { u: ((5 / 1) << 40) >> 20 }; return r.u; }
