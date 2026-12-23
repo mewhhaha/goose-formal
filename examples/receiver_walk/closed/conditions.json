@@ -1,0 +1,5 @@
+[
+  {"function":"closed","requires":["&&",["&&",["earlier",["field","p","types"],"key"],["earlier",["field","p","nodes"],"width"]],["&&",["<=",["len",["field","p","types"]],["len",["field","p","nodes"]]],["<","id",["len",["field","p","types"]]]]]},
+  {"function":"remember","requires":["<","id",["len",["field","p","types"]]]},
+  {"function":"put","requires":["<","id",["len",["field","p","types"]]]}
+]

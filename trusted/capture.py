@@ -234,9 +234,41 @@ def walk_parameter(function):
     raise ValueError("IR capture: walk bound is not a projected table")
 
 
+def field_queries(functions):
+    """Loops run by a query on each visit or level of the caller.
+
+    The caller is a receiver walk or a single chain of recursive calls.
+    The queries share its receiver and link table, but each invocation
+    starts with a fresh traversal budget.
+    """
+    root = functions[0]
+    layout, keys = root.get("projected"), root.get("revision")
+    require(layout and not layout.get("others") and len(layout["observed"]) == 2 and keys is not None
+            and root["params"] == [layout["id"], 5] and root["results"] == [1]
+            and root.get("walk") and root["walk"][0] == root["slots"][0] and root["walk"][1] != keys
+            and not any(k in f for f in functions for k in ("fold", "descent", "guarded_scan"))
+            and ("receiver_walk" in root) != ("descent_query" in root)
+            and not any(k in f for f in functions[1:] for k in ("receiver_walk", "descent_query")),
+            "expected one receiver walk or descent over a pair of tables")
+    links = root["walk"][1]
+    require({keys, links} == {f["ordinal"] for f in layout["observed"] if "table" in f},
+            "expected distinct key and link tables")
+    if plan := root.get("descent_query"):
+        require(plan["keys"] == keys and plan["links"] == links and root["slots"] == [0, 1],
+                "recursive query must use the caller's tables")
+    nested = [f for f in functions[1:] if "walk" in f]
+    for f in nested:
+        require(f["params"] == [layout["id"], 5] and f["projected"]["id"] == layout["id"]
+                and f["results"] == [1] and f.get("revision") == keys and f["walk"] == [f["slots"][0], links],
+                "nested query receiver or traversal mismatch")
+    return nested
+
+
 def nested_queries(functions):
     """The caller and recursive queries must share one fixed pair of tables."""
     root = functions[0]
+    if "receiver_walk" in root or "descent_query" in root:
+        return field_queries(functions)
     nested = [f for f in functions[1:] if "fold" in f or "descent" in f]
     depth = "depth" in root.get("fold", {})
     aggregate = "branches" in root.get("fold", {})
@@ -349,18 +381,19 @@ class Capture:
                 entry = self.record_input(self.projected, 0)
                 if self.results:
                     if bound is not None:
-                        if self.evidence["functions"][0].get("fold"):
+                        if any(k in self.evidence["functions"][0] for k in ("fold", "descent_query")):
                             if nested_queries(self.evidence["functions"]):
                                 code = (f"W.embedded({prefix}code(), {prefix}queries(), "
                                         f"1n+S.rows(p{i}), 1n+S.rows(p{bound}))")
                                 args = f"{code}, {prefix}inputs({vals}), m"
-                                if "depth" in self.evidence["functions"][0]["fold"]:
+                                if "depth" in self.evidence["functions"][0].get("fold", {}):
                                     return (f"W.depth_query({args}, {prefix}recursion(), "
                                             f"p{i}, {self.revision}n, {entry}, p{bound})")
                             return (f"W.recursive({args}, {prefix}recursion(), "
                                     f"p{i}, {self.revision}n, {entry}, p{bound})")
                         if nested_queries(self.evidence["functions"]):
-                            if any(f.get("guarded_scan") for f in self.evidence["functions"]):
+                            if any("guarded_scan" in f or "receiver_walk" in f
+                                   for f in self.evidence["functions"]):
                                 program = (f"W.embedded({prefix}code(), {prefix}queries(), "
                                            f"1n+S.rows(p{i}), 1n+S.rows(p{bound}))")
                                 return (f"W.walk_framed({program}, {prefix}inputs({vals}), m, "
@@ -1705,6 +1738,9 @@ class Projection:
                 # Early hits precede the first write, but must return the
                 # original receiver through the same ABI as a cache miss.
                 self.revising.add(key)
+                if fn["flags"] & 16 and entry["params"] == [projected["id"], 5] and results == [1]:
+                    if plan := self.descent_query(fn, statements):
+                        entry["descent_query"] = plan
             if (projected and fn["flags"] & 16 and key not in self.revising
                     and entry["params"] == [projected["id"], 5] and results == [1]
                     and len(statements) >= 4 and statements[0]["kind"] == 10
@@ -1736,6 +1772,21 @@ class Projection:
                     and plan["links"] != plan["keys"], "expected two recursive search edges")
             tree = (f"G.Ranked{{{entry['slots'][0]}n, {plan['keys']}n, "
                     f"{plan['links']}n, {tree}}}")
+        if "descent_query" in entry:
+            # Every level enters one row of the revised table. The nested
+            # field loops keep the link table's own budget.
+            plan = entry["descent_query"]
+            if "walk" not in entry:
+                # Without a nested loop, the child's link names the table.
+                others = [f["ordinal"] for f in projected["observed"]
+                          if "table" in f and f["ordinal"] != entry["revision"]]
+                require(len(others) == 1, "expected one link table")
+                entry["walk"] = [entry["slots"][0], others[0]]
+            require("fold" not in entry and "descent" not in entry and tree.count("G.Recur{}") == 1
+                    and entry.get("walk", [None])[0] == entry["slots"][0] and entry["walk"][1] != entry["revision"],
+                    "expected one recursive edge between separate key and link tables")
+            plan.update(keys=entry["revision"], links=entry["walk"][1])
+            tree = f"G.Ranked{{{entry['slots'][0]}n, {plan['keys']}n, {plan['links']}n, {tree}}}"
         if "fold" in entry:
             require(entry["fold"]["links"] != entry["revision"], "recursive fold cannot mutate its links")
             index = entry["index"]
@@ -2927,7 +2978,20 @@ class Projection:
         t = self.record(n)
         require(n["coerced_type"] == n["captures"] == -1, "unexpected query conversion")
         if n["kind"] == 20:
-            return self.call(n, scope, forward=(fn, None), paired=True)
+            plan = self.functions[fn["id"]].get("descent_query")
+            if n["symbol"] == fn["symbol"]:
+                require(plan and plan["target"] == n["id"], "recursive call graph")
+                return self.call(n, scope, recursive=fn)
+            arg = self.query_argument(fn, n)
+            if arg is None:
+                return self.call(n, scope, forward=(fn, None), paired=True)
+            # The callee sees the receiver returned by its final argument.
+            prefixes = []
+            answer = self.query_value(fn, arg, scope, prefixes)
+            result = self.call(n, scope, forward=(fn, None), paired=True, answer=answer)
+            for step in reversed(prefixes):
+                result = f"{step} {result}}}"
+            return result
         require(n["kind"] in (18, 19) and n["type_id"] == 1 and n["integer"] == t["kind"],
                 "expected a Boolean receiver query")
         prefixes = []
@@ -2964,6 +3028,39 @@ class Projection:
         for step in reversed(prefixes):
             result = f"{step} {result}}}"
         return result
+
+    def query_argument(self, fn, call):
+        """The final argument, if it updates the caller's receiver.
+
+        The other arguments are locals or literals. Their values cannot
+        depend on when that update runs.
+        """
+        if call["kind"] != 20 or call["first"] < 0:
+            return None
+        args = list(chain(self.nodes, call["first"]))
+        if len(args) < 2 or not self.changes_receiver(fn, args[-1]):
+            return None
+        require(args[0]["kind"] == 17 and args[0]["symbol"] == row(self.nodes, fn["first"])["symbol"]
+                and all(a["kind"] in (12, 17) and a["type_id"] == 5 and a["coerced_type"] == -1 for a in args[1:-1])
+                and args[-1]["type_id"] == 1 and args[-1]["coerced_type"] == -1,
+                "expected a local or literal before a nested receiver query")
+        return args[-1]
+
+    def descent_query(self, fn, statements):
+        """Match return set(p, id, .., test || fn(p, child)) in a recursive query."""
+        last = statements[-1]
+        if last["kind"] != 33 or last["first"] < 0:
+            return None
+        arg = self.query_argument(fn, row(self.nodes, last["first"]))
+        if arg is None or arg["kind"] != 19 or row(self.tokens, arg["token"])["text"] != "||":
+            return None
+        child = row(self.nodes, arg["right"])
+        if child["kind"] != 20 or child["symbol"] != fn["symbol"]:
+            return None
+        args = list(chain(self.nodes, child["first"]))
+        require(len(args) == 2 and args[1]["kind"] == 17 and args[1]["type_id"] in (4, 5),
+                "expected a local child key")
+        return {"target": child["id"]}
 
     def query_value(self, fn, item, scope, prefixes):
         value = self.query(fn, item, scope)
@@ -4697,6 +4794,9 @@ class Projection:
             return (f"G.Let{{{slot}n, {seed}, G.Walk{{{root}n, {field}n, {slot}n, "
                     f"{test}, {stop}, {found}, {step}, {finish}}}}}")
         require(body, "expected a table link")
+        if (len(body) == 2 and body[0]["kind"] == 27 and body[0]["left"] >= 0
+                and self.changes_receiver(fn, get(body[0]["left"]))):
+            return self.receiver_walk(fn, decl, body, last, results, scope, slot, seed, test)
         stop, found = "G.Boolean{False{}}", "G.Abort{}"
         if len(body) > 1:
             stop, found = self.walk_exit(fn, body[:-1], results, scope)
@@ -4744,6 +4844,72 @@ class Projection:
         finish = self.walk_finish(fn, rest, results, scope)
         return (f"G.Let{{{slot}n, {seed}, G.Walk{{{root}n, {field}n, {slot}n, "
                 f"{test}, {stop}, {found}, {step}, {finish}}}}}")
+
+    def receiver_walk(self, fn, decl, body, last, results, outer, slot, seed, test):
+        """A walk whose exit test can revise the receiver before each step.
+
+        Its state is (cursor, receiver). The test, the exit and the step all
+        start from the same state. The latter two name the query's result and
+        continue with the receiver it returned. Every copy of the query has
+        the same value, so a visit observes one update. An exit on the last
+        permitted visit needs no additional step.
+        """
+        get = lambda i: row(self.nodes, i)
+        entry = self.functions[fn["id"]]
+        owner = entry["slots"][0]
+        guard, change = body
+        self.record(guard)
+        require(fn["id"] in self.revising and "descent" not in entry and "fold" not in entry
+                and guard["type_id"] == 0 and guard["third"] == guard["captures"] == guard["coerced_type"] == -1
+                and get(guard["left"])["type_id"] == 1, "expected one query and an early return")
+        branch = get(guard["right"])
+        self.record(branch)
+        actions = list(chain(self.nodes, branch["first"]))
+        require(branch["kind"] == 11 and branch["next"] == -1 and len(actions) == 1 and actions[0]["kind"] == 33,
+                "expected a direct return from the walk")
+        query = self.query(fn, get(guard["left"]), outer)
+        found = self.returned(fn, actions[0], results, outer)
+        updated, step = self.local_assign(change, outer)
+        link = get(change["right"])
+        require(updated == slot and change["integer"] == 36 and link["kind"] == 21,
+                "expected the next cursor from a table column")
+        index = get(link["left"])
+        _, table = self.row_index(index, outer)
+        key = get(index["right"])
+        if key["kind"] == 21:
+            # cursor -> row -> link -> cursor, through two tables of the
+            # same receiver. Bound the walk by the table of links. Each
+            # one determines the cursor of the following visit.
+            index = get(key["left"])
+            _, source = self.row_index(index, outer)
+            require(source is not table, "expected a link through a second table")
+            key = get(index["right"])
+        require(index["kind"] == 22 and key["kind"] == 17 and key["symbol"] == decl["symbol"],
+                "expected a load indexed by the cursor")
+        root, field = self.walk_table(entry, table)
+        require(root == owner and not table.get("revise"), "expected immutable links on the receiver")
+        finish = self.returned(fn, last, results, outer)
+        slots = []
+        for n in (change, guard):
+            require(-1 - n["id"] not in self.bindings, "shared stateful walk")
+            slots.append(len(self.bindings))
+            self.bindings[-1 - n["id"]] = {"slot": slots[-1], "type": "effect", "owner": fn["id"],
+                                             "name": None, "node": n["id"]}
+        state, answer = slots
+        pair = f"G.Name{{{state}n}}"
+
+        def bind(tree):
+            return (f"G.Let{{{slot}n, G.First{{{pair}}}, "
+                    f"G.Let{{{owner}n, G.Second{{{pair}}}, {tree}}}}}")
+
+        def after(tree):
+            return bind(f"G.Let{{{answer}n, G.Share{{{query}}}, "
+                        f"G.Let{{{owner}n, G.Second{{G.Name{{{answer}n}}}}, {tree}}}}}")
+
+        entry["receiver_walk"] = {"loop": decl["next"], "cursor": slot, "state": state, "answer": answer}
+        step = after(f"G.Pair{{{step}, G.Name{{{owner}n}}}}")
+        return (f"G.Let{{{state}n, G.Pair{{{seed}, G.Name{{{owner}n}}}}, G.Walk{{{root}n, {field}n, {state}n, "
+                f"{bind(test)}, {bind(f'G.First{{{query}}}')}, {after(found)}, {step}, {bind(finish)}}}}}")
 
     def scan_exit(self, fn, guard, results, scope):
         """One pure guard followed by a single terminal return."""
@@ -5195,7 +5361,8 @@ class Projection:
             name = f"G.Name{{{slot}n}}"
             pair = f"G.Pair{{{first}, G.First{{{name}}}}}"
             return f"G.Let{{{slot}n, {outcome}, G.Return{{G.Pair{{{pair}, G.Second{{{name}}}}}}}}}"
-        if last["kind"] != 20 and results == actual and self.changes_receiver(fn, last):
+        if (results == actual and self.changes_receiver(fn, last)
+                and (last["kind"] != 20 or self.query_argument(fn, last) is not None)):
             self.scalar_exits.add(fn["id"])
             return "G.Return{" + self.query(fn, last, scope) + "}"
         if (entry.get("projected") and results == actual and last["kind"] == 20
@@ -5223,7 +5390,7 @@ class Projection:
         return "G.Return{" + result + "}"
 
     def call(self, n, scope, results=None, effect=False, forward=None, emission=None, tail=False, recursive=None,
-             paired=False, output=False, prior=None):
+             paired=False, output=False, prior=None, answer=None):
         symbol = row(self.symbols, n["symbol"])
         args = list(chain(self.nodes, n["first"]))
         if symbol["flags"] & 64:
@@ -5353,6 +5520,8 @@ class Projection:
                 slot = self.cell_name(a["id"], scope)
                 require(slot is not None, "expected a reborrow of the i64 cursor")
                 values.append(f"G.Name{{{slot}n}}")
+            elif answer is not None and pos == len(args) - 1:
+                values.append(answer)
             elif a["kind"] == 23 and integer_slice(row(self.types, a["type_id"])):
                 params = list(chain(self.nodes, fn["first"]))
                 require(pos < len(params), "unexpected integer slice argument")

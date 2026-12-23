@@ -3255,6 +3255,9 @@ def read_prefix(ops: Code) -> Nat:
 
 def resume_locals(body: Code, ls: Locals) -> Locals:
   match body:
+    # The copies made by an inlined type query are above local eight.
+    case Step{Get{i},Step{Set{j},Step{Get{k},Step{Set{r},Step{ReadAliases{},ops}}}}}:
+      prefix(14n,ls)
     # A row iterator refreshes its header before comparing two
     # counters. This prefix also covers the owner and copy address.
     case Step{Get{i},Step{Small32{off},Step{Add32{},ops}}}:
@@ -3392,6 +3395,10 @@ def bounded(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Na
       rounds(limit,Step{Get{i},Step{Const64{mask},rest}},Jump{0n,ls,state},m)
     case Step{Get{i},Step{False32{},Step{LtS32{},rest}}}:
       rounds(limit,Step{Get{i},Step{False32{},Step{LtS32{},rest}}},Jump{0n,ls,state},m)
+    # An inlined type query copies the receiver and cursor first. The
+    # caller can store another cursor before taking the backedge.
+    case Step{Get{i},Step{Set{j},Step{Get{k},Step{Set{r},Step{ReadAliases{},rest}}}}}:
+      rounds(limit,Step{Get{i},Step{Set{j},Step{Get{k},Step{Set{r},Step{ReadAliases{},rest}}}}},Jump{0n,ls,state},m)
     case Block{Step{Get{i},tail},rest}:
       rounds(limit,Block{Step{Get{i},tail},rest},Jump{0n,ls,state},m)
     case other:

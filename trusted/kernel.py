@@ -89,9 +89,18 @@ def audit_encoding(kernel, module, target, callee=None):
 def audit_queries(kernel, target, callees):
     """Bind each recursive leaf and both budgets independently of the quote generator."""
     nested = target.get("nested", [])
+    descent = target.get("descent", False)
+    if descent and (descent is not True or target.get("recursive") is not True or "cursor" in target or "scan" in target
+                    or target["results"] != ["bool"] or len(target["parameters"]) != 2):
+        raise ValueError("invalid recursive receiver query binding")
     if not nested:
         if "nested" in target:
             raise ValueError("empty nested query binding")
+        if "cursor" in target:
+            raise ValueError("receiver walk without a nested query")
+        # Another query would need a loop budget of its own.
+        if descent and not all(callee.get("runtime") for callee in callees.values()):
+            raise ValueError("unbound query in a recursive receiver query")
         return {}
     if (target.get("index_encoding") != "uleb2"
             or "scratch_bytes" in target or target.get("result_abi")
@@ -101,16 +110,27 @@ def audit_queries(kernel, target, callees):
     indices = []
     counts = {}
     lines = set(kernel.splitlines())
+    cursor = target.get("cursor", False)
+    if cursor and (cursor is not True or "recursive" in target or "scan" in target or target["results"] != ["bool"]):
+        raise ValueError("invalid receiver walk binding")
+    looping = cursor or descent
     for i in nested:
         callee = callees.get(i)
         if (not callee or callee.get("runtime") or callee.get("result_abi")
                 or callee["parameters"] != (target["parameters"][:2] if target.get("recursive") else target["parameters"])
                 or len(callee["parameters"]) != 2
-                or callee["parameters"][1] != "i64" or callee["results"] not in (["bool"], ["i64"])):
+                or callee["parameters"][1] != "i64" or callee["results"] not in (["bool"], ["i64"])
+                or looping and callee["results"] != ["bool"]):
             raise ValueError("invalid nested recursive signature")
-        counts[i] = 2 if callee["results"] == ["bool"] else 1
+        counts[i] = 0 if looping else 2 if callee["results"] == ["bool"] else 1
         index = constructor("Wasm_3a_Groups", nat(i & 127), nat(i >> 7))
         indices.append(index)
+        if looping:
+            # looping ignores callees. The query needs a loop of its own.
+            if (f"Target_3a_field__loop{i} : {{(Wasm_3a_looping Target_3a_callee{i}) == (.True, ()) : Bool}} ="
+                    not in lines):
+                raise ValueError("missing nested field loop")
+            continue
         if (f"\nTarget_3a_target{i} : Wasm_3a_Immediate =\n  {index}\n" not in kernel or
                 f"\nTarget_3a_return{i} : Wasm_3a_Code =\n  (.Wasm_3a_End, ())\n" not in kernel):
             raise ValueError("nested back-reference differs from the original function")
@@ -120,9 +140,12 @@ def audit_queries(kernel, target, callees):
         if counts[i] == 2 and (f"Target_3a_direct{i} : {{(Encode_3a_direct__child Target_3a_callee{i} "
                               f"+Target_3a_target{i}) == (.True, ()) : Bool}} =") not in lines:
             raise ValueError("missing nested direct self call")
+    if cursor and ("Target_3a_cursor__loop : {(Wasm_3a_looping Target_3a_code) == (.True, ()) : Bool} ="
+                   not in lines):
+        raise ValueError("missing receiver walk loop")
     if (f"\nTarget_3a_queries : (List -.Q2 -Wasm_3a_Immediate) =\n  {vector(indices)}\n" not in kernel):
         raise ValueError("nested query indices differ from the execution binding")
-    if target.get("recursive"):
+    if target.get("recursive") and not descent:
         # The aggregate makes one call to each nested query. In preorder
         # this contributes the entry followed by that query's own leaves.
         if (target["results"] not in (["i64"], ["bool"]) or sorted(counts.values()) != [1, 2]
@@ -157,9 +180,10 @@ def audit_links(kernel, module, target):
     remaining = dict.fromkeys(nested, 0)
     if recursive:
         search = target["results"] == ["bool"]
-        depth = bool(nested) and search
+        descent = target.get("descent", False)
+        depth = bool(nested) and search and not descent
         arity = 3 if depth else 2
-        expected = 4 if depth else 3 if nested else 2 if search else 1
+        expected = 1 if descent else 4 if depth else 3 if nested else 2 if search else 1
         if (recursive is not True or target.get("index_encoding") != "uleb2"
                 or type(main) is not int or not 0 <= main < 16384
                 or len(target["parameters"]) != arity or target["parameters"][1:] != ["i64"] * (arity - 1)
@@ -167,7 +191,7 @@ def audit_links(kernel, module, target):
                 or target.get("result_abi") or "scratch_bytes" in target
                 or target["calls"].count([main, arity]) != expected):
             raise ValueError("invalid recursive function binding")
-        if nested:
+        if nested and not descent:
             aggregate_loops(module[target["instruction_offset"]:target["end_offset"]], main, require_array=depth)
         # This leaf stands only for the current function. Its real bytes
         # are checked by audit_encoding on the root. W.recursive gets
@@ -178,7 +202,9 @@ def audit_links(kernel, module, target):
         if depth:
             theorem = ("Target_3a_backedge : {(Encode_3a_depth__edge Target_3a_code +Target_3a_recursion) "
                        "== (.True, ()) : Bool} =")
-        if theorem not in kernel.splitlines():
+        # The single call of a descent is outside every loop. Only the
+        # direct theorem below applies to it.
+        if not descent and theorem not in kernel.splitlines():
             raise ValueError("missing direct field-loop self call")
         direct = "depth" if depth else "direct"
         if search and (f"Target_3a_direct : {{(Encode_3a_{direct}__child Target_3a_code +Target_3a_recursion) "
@@ -797,8 +823,17 @@ def audit_inputs(kernel, signature, capture, function, target):
                 raise ValueError("nested query differs from captured declaration")
         fold = root.get("fold")
         search = root.get("descent")
-        if ("recursive" in target) != (fold is not None or search is not None):
+        descent = root.get("descent_query")
+        if (("recursive" in target) != (fold is not None or search is not None or descent is not None)
+                or ("descent" in target) != (descent is not None)):
             raise ValueError("recursive binding does not match the source traversal")
+        if descent is not None and (target["recursive"] is not True or target["descent"] is not True
+                or fold is not None or search is not None or not projected or revision != descent["keys"]
+                or root.get("walk") != [0, descent["links"]] or descent["keys"] == descent["links"]
+                or type(descent["target"]) is not int or root["params"] != [projected["id"], 5]
+                or root["slots"] != [0, 1] or root["results"] != [1] or target["results"] != ["bool"]
+                or target["calls"].count([target["function_index"], 2]) != 1):
+            raise ValueError("wrong recursive query receiver, key or traversal")
         depth = fold is not None and "depth" in fold
         if fold is not None and queries:
             branches = fold.get("branches", [])
@@ -1436,7 +1471,7 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                         code = (f"(Wasm_3a_embedded {code} +Target_3a_queries "
                                 f"+(.Succ, ((Semantics_3a_rows x{index}), ())) "
                                 f"+(.Succ, ((Semantics_3a_rows x{walk}), ())))")
-                    if wasm.get("nested") and wasm["results"] == ["bool"]:
+                    if wasm.get("nested") and wasm["results"] == ["bool"] and "descent" not in wasm:
                         runner = (f"(Wasm_3a_depth__query {code} {slots} x{m} Target_3a_recursion "
                                   f"+x{index} {key} {entry} x{walk})")
                     else:
@@ -1445,7 +1480,7 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                 elif wasm.get("nested"):
                     if walk is None or walk == index:
                         raise ValueError("missing independent nested traversal bound")
-                    if "scan" in wasm:
+                    if "scan" in wasm or "cursor" in wasm:
                         # The recursive queries and the caller have
                         # independent iteration budgets. The former use
                         # both table lengths, the latter only the links.
