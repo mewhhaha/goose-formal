@@ -776,17 +776,22 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             output = ("The result pairs the scalar answer with the receiver projected onto the entire updated table. "
                       if captured.results else "The result is the receiver projected onto the entire updated table. ")
             separation = "The exclusive receiver, table header, payload and scratch are disjoint. "
+            length = "The table length is unchanged. "
             if captured.slice_edit:
                 separation = ("The exclusive receiver, live slice payload and scratch are disjoint. "
                               "The packed slice descriptor stays fixed. ")
                 output = "The result includes the updated slice rows and all projected scalar fields. "
+                if captured.edit_append is not None:
+                    output = ("The result includes the updated slice rows, the table with any appended row "
+                              "and all projected scalar fields. ")
+                    length = "The slice length is unchanged. "
             elif len(captured.fields) > 1:
                 separation = ("The receiver, dynamic headers, live payloads and scratch are pairwise disjoint. "
                               f"Only field {captured.revision} is writable. All other observed fields are preserved. ")
                 output = ("The result pairs the answer with the complete projected receiver. "
                           if captured.results else "The result is the complete projected receiver. ")
             receipt["assumptions"].append(
-                separation + output + "The table length is unchanged. Earlier stores are visible to later loads.")
+                separation + output + length + "Earlier stores are visible to later loads.")
         elif captured.resized:
             receipt["assumptions"].append(
                 "The exclusive receiver embeds each enlarged array header. The receiver, payloads and pools are "
