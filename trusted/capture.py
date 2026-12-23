@@ -2800,6 +2800,7 @@ class Projection:
             if n["kind"] == 36:
                 before = len(self.edits.get(receiver, set()))
                 action = self.edit_action(n, scope, receiver)
+                require(row(self.nodes, n["left"])["symbol"] in entry["projected"]["fields"], "expected a scalar field update")
                 ordinal = entry["projected"]["fields"].index(row(self.nodes, n["left"])["symbol"])
                 require("table" not in next(f for f in entry["projected"]["observed"] if f["ordinal"] == ordinal),
                         "expected a scalar field update")

@@ -697,8 +697,9 @@ The result is the caller's record with the final code and events. The
 kernel finds the parameter a call writes from the captured declarations,
 wherever it stands in the argument list. It rejects a call whose
 destination is another record or field, a changed field list and a changed
-callee role. Loops, branches, returned values and writes to other fields
-are outside this model, and so is a caller that writes a second record.
+callee role. Loops and a caller that writes a second record are outside this
+model. Branches, returned numbers and other fields have
+[a rule of their own](#procedures-on-one-record).
 
 In the Wasm model a call that takes the record runs on the record, and one
 that takes the buffer runs on the buffer alone, including the bytes the
@@ -712,6 +713,45 @@ Growth is not modeled. The receipt lists both assumptions.
 independently encoded instructions and events. The [rejection
 tests](../tests/emission_calls.py) change operands, opcodes, destinations
 and the order of calls.
+
+### Procedures on one record
+
+[`cg_end`](../examples/events/end/LAWS.bend) writes the end of a block and
+drops the innermost label. Such a function takes one exclusive record and
+runs its statements in order. A statement may be a call that writes code,
+a push or a pop of an i64 table, an update of a scalar field, an
+immutable i64 name or a branch. The function may return early, and it may
+return one number. Its value is the record that it leaves. Loops, a second
+record, a mutable name and an assignment to a table element are refused.
+Both readers of the checked IR apply the rule on their own.
+
+The compiled body holds several parts of the record at once: the code
+buffer, a table that grows, one that loses a row, or the scalar fields.
+`run_procedure` in [Wasm.bend](../src/Wasm.bend) opens one of them at a
+time and puts it back before the next. A plan beside the quoted code says
+where the parts change and which part each callee borrows. The plan is not
+trusted. The runner faults when an instruction touches memory outside the
+open part, so a wrong plan makes the execution law false. It also faults
+
+- when a pointer to a row is used as a pointer to the record, in a store or
+  as an argument;
+- when a branch or the end of a block would lose an operand;
+- when the scratch pointer moves while a table loses a row;
+- when a call needs more scratch bytes than the receipt states.
+
+The free bytes, the free rows of each table and the scratch bytes are
+assumptions, and the receipt lists them. The kernel checks that they
+concern only the fields that can grow. It derives the popped tables and
+the written fields from the captured statements. The free rows may exceed
+what one run needs, because the count adds up branches that exclude each
+other. Growth is not modeled.
+
+[Runtime tests](../tests/procedures.mjs) reserve exactly what the receipt
+states and compare the whole page. The [other tests](../tests/procedures.py)
+compile edited sources that both readers must refuse, change the audited
+evidence and single instructions, and run
+[compiled bodies with wrong plans](../tests/ProcedureCases.bend) beside
+the same bodies with an honest plan.
 
 ### Passing a growing array
 

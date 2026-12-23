@@ -1493,6 +1493,9 @@ def compiler_runtime(name, folder):
     elif name in ("cg_wire_advance", "cg_sp_node_ptr"):
         import emission_calls
         emission_calls.check(folder)
+    elif name == "cg_end":
+        import procedures
+        procedures.check(folder)
     elif name in decimal_compiled.CASES:
         decimal_compiled.check(folder)
     elif name in list_links.CASES:
@@ -4164,6 +4167,9 @@ def writer_checks(work):
     after_walk.fixture(GOOSEW)
     import cached_search
     cached_search.check(GOOSEW)
+    import procedures
+    procedures.sources(GOOSEW)
+    procedures.bodies()
     import resolve_component
     resolve_component.fixture(GOOSEW)
     import nested_calls
