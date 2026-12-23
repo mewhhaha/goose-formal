@@ -31,6 +31,7 @@ type Expr is Data:
   ValidViews{record: Nat, field: Nat, lo: Nat, hi: Nat, bytes: Nat}
   Reaches{record: Nat, field: Nat, routes: List<&2,S.Route>, last: Nat, start: Nat, depth: Maybe<&2,Nat>}
   Ends{record: Nat, field: Nat, routes: List<&2,S.Route>, start: Nat}
+  ValidRuns{record: Nat, field: Nat, first: Nat, count: Nat, target: Nat}
   RankedLayout{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout}
   RankedRegion{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, memo: S.WidthMemo}
   RankedClone{record: Nat, types: Nat, nodes: Nat, key: Nat, depth: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, owner: Nat, growing: Nat}
@@ -76,6 +77,7 @@ type Expr is Data:
   RankedTree{record: Nat, keys: Nat, links: Nat, body: Expr}
   DepthTree{record: Nat, keys: Nat, links: Nat, body: Expr}
   Deep{record: Nat, links: Nat, limit: Nat, body: Expr}
+  Rounds{limit: Nat, body: Expr}
   Expanded{body: Expr}
   Ranked{record: Nat, keys: Nat, links: Nat, body: Expr}
   Limited{last: Nat, depth: Nat, body: Expr}
@@ -299,6 +301,9 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.reaches(lookup(env,record),field,routes,last,lookup(env,start),level(env,depth))
     case Ends{record, field, routes, start}:
       S.ends(lookup(env,record),field,routes,lookup(env,start))
+    case ValidRuns{record, field, first, count, target}:
+      +x = lookup(env,record)
+      S.valid_runs(S.member(x,field),first,count,S.member(x,target))
     case RankedLayout{record, types, nodes, key, shape}:
       +owner = lookup(env,record)
       S.ranked_layout(shape,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
@@ -346,6 +351,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case DepthTree{record,keys,links,body}:
       S.Fault{}
     case Deep{record,links,limit,body}:
+      S.Fault{}
+    case Rounds{limit,body}:
       S.Fault{}
     case Expanded{body}:
       execute(body,env,policy)
@@ -544,6 +551,8 @@ def expands(e: Expr, +fixed: Bool, +tables: Bool) -> Bool:
     case DepthTree{record,keys,links,body}:
       True{}
     case Deep{record,links,limit,body}:
+      True{}
+    case Rounds{limit,body}:
       True{}
     case Ranked{record,keys,links,body}:
       True{}
@@ -789,6 +798,11 @@ def unfold(+n: Nat, +scoped: Bool, e: Expr, +env: Env) -> Expr:
       Expanded{descend(S.allowed(last,lookup(env,Nat.sub(depth,1n))),0n,unfold(n,scoped,body,env))}
     case _ LimitedRows{record,table,body}:
       Expanded{descend(S.visits(S.member(lookup(env,record),table)),0n,unfold(n,scoped,body,env))}
+    # A loop over integers with a literal limit. Recur starts the next
+    # round with the current values of its locals. The body has no table
+    # traversal of its own.
+    case _ Rounds{limit,body}:
+      descend(limit,0n,body)
     case 0n Ranked{_,_,_,_}:
       Abort{}
     case 1n+ +k Ranked{record,keys,links,+body}:

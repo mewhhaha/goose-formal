@@ -717,6 +717,9 @@ def execute_simulation(e, env, m):
       refl(S.reaches(G.lookup(env,record),field,routes,last,G.lookup(env,start),G.level(env,depth)))
     case G.Ends{record, field, routes, start}:
       refl(S.ends(G.lookup(env,record),field,routes,G.lookup(env,start)))
+    case G.ValidRuns{record, field, first, count, target}:
+      +x = G.lookup(env,record)
+      refl(S.valid_runs(S.member(x,field),first,count,S.member(x,target)))
     case G.RankedLayout{record, types, nodes, key, shape}:
       +owner = G.lookup(env,record)
       refl(S.ranked_layout(shape,S.member(owner,nodes),S.member(owner,types),G.lookup(env,key)))
@@ -763,6 +766,8 @@ def execute_simulation(e, env, m):
     case G.DepthTree{record,keys,links,body}:
       Unit{}
     case G.Deep{record,links,limit,body}:
+      Unit{}
+    case G.Rounds{limit,body}:
       Unit{}
     case G.Expanded{body}:
       execute_simulation(body,env,m)

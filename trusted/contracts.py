@@ -336,6 +336,16 @@ def condition(expr, args):
         return "bit", ("G.ValidViews", *table[1:], lo, hi, data[2])
     if op in ("visits", "ends"):
         return visits(expr, args)
+    if op == "valid-runs":
+        require(len(expr) == 5, "valid-runs expects a table, first and count columns and a target table")
+        tables = [condition(e, args) for e in (expr[1], expr[4])]
+        require(all(domain == "table" and table[0] == "G.Member" for domain, table in tables)
+                and tables[0][1][1] == tables[1][1][1],
+                "valid-runs expects two observed tables of the same record")
+        first, count = [link_column(args, expr[1], key) for key in expr[2:4]]
+        require(first[1] == count[1] == ("True",) and first[0] != count[0],
+                "valid-runs expects two distinct signed i32 columns")
+        return "bit", ("G.ValidRuns", *tables[0][1][1:], first[0], count[0], tables[1][1][2])
     if op == "child-lists":
         require(len(expr) == 5 and isinstance(expr[4], list),
                 "child-lists expects a table, first and next columns and a list of other child columns")
@@ -596,6 +606,8 @@ def describe(expr):
     if op == "valid-views":
         tab, lo, hi, data = operands
         return f"valid_views({tab}.{lo}, {tab}.{hi}, {data})"
+    if op == "valid-runs":
+        return f"valid_runs({operands[0]}.{operands[1]}, {operands[0]}.{operands[2]}, {operands[3]})"
     if op == "child-lists":
         return f"child_lists({operands[0]}.{operands[1]}, {operands[2]}, [{', '.join(expr[4])}])"
     if op == "earlier":

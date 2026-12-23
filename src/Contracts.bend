@@ -74,6 +74,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Reaches{record,field,routes,last,start,depth}
     case G.Ends{record, field, routes, start}:
       G.Ends{record,field,routes,start}
+    case G.ValidRuns{record, field, first, count, target}:
+      G.ValidRuns{record,field,first,count,target}
     case G.RankedLayout{record, types, nodes, key, shape}:
       G.RankedLayout{record,types,nodes,key,shape}
     case G.RankedRegion{record,types,nodes,key,shape,arrays,tuple,first,memo}:
@@ -117,6 +119,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.DepthTree{record,keys,links,enforce(body,rules)}
     case G.Deep{record,links,limit,body}:
       G.Deep{record,links,limit,enforce(body,rules)}
+    case G.Rounds{limit,body}:
+      G.Rounds{limit,enforce(body,rules)}
     case G.Expanded{body}:
       G.Expanded{enforce(body,rules)}
     case G.Ranked{record,keys,links,body}:
