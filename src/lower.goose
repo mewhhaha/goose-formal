@@ -1812,8 +1812,8 @@ fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = 
     check_row(ir, row);
     let mark = n.integer == 32 && field.ty == U32 && ir.nodes[row.right].kind == N_NAME;
     if n.symbol >= 0 || n.right < 0 || (!mark && (n.integer != 36 || ir.nodes[n.right].ty != field.ty)) ||
-       (field.ty != I32 && field.ty != U32 && field.ty != I64) || field.coerced >= 0 || row.third >= 0 {
-        reject(ir, n, "expected an i32, u32 or i64 column assignment");
+       (field.ty != BOOL && field.ty != I32 && field.ty != U32 && field.ty != I64) || field.coerced >= 0 || row.third >= 0 {
+        reject(ir, n, "expected a bool, i32, u32 or i64 column assignment");
     }
     let base = ir.nodes[row.left];
     let slot, key = table_member(c, base, work);
@@ -1831,6 +1831,10 @@ fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = 
         out.append("S.binary(S.BitOr{32n}, S.Exact{}, ");
         expr(c, n.left, work, out);
         out.append(str(", S.power(", bit, "n))"));
+    } else if field.ty == BOOL {
+        out.append("S.choose(");
+        expr(c, n.right, work, out);
+        out.append(", S.word(1n), S.word(0n))");
     } else {
         expr(c, n.right, work, out);
     }

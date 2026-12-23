@@ -502,7 +502,16 @@ def element_stores(field, outer, ty, nodes, tokens, record, owners):
     return found
 
 
-def table_layout(field, nodes, tokens, types, writable=False, revision=False, record_owner=None, owners=()):
+def stores_column(action, field, nodes):
+    """Test whether an assignment changes one column of the given table."""
+    member = nodes[action["left"]]
+    index = nodes[member["left"]] if member["kind"] == 21 else member
+    ref = nodes[index["left"]] if member["kind"] == 21 and index["kind"] == 22 else index
+    header = nodes[ref["left"]] if ref is not index and ref["kind"] == 18 else ref
+    return header is not index and header["kind"] == 21 and header["symbol"] == field
+
+
+def table_layout(field, nodes, tokens, types, writable=False, revision=False, record_owner=None, owners=(), keyed=False):
     """Derive stride, offsets and column ordinals from archived declarations."""
     outer = types[nodes[field]["type_id"]]
     if writable and (outer["kind"] != 7 or outer["flags"]):
@@ -648,6 +657,10 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
         locals_ = {n["symbol"] for n in nodes.values() if n["kind"] == 10 and n["flags"] & 1}
         stores = [n for n in nodes.values() if n["kind"] == 36
                   and not (nodes[n["left"]]["kind"] == 17 and nodes[n["left"]]["symbol"] in locals_)]
+        if keyed:
+            # Other tables and scalars of the record change too. Each table
+            # checks the stores that go through its own field.
+            stores = [n for n in stores if stores_column(n, field, nodes)]
         changed = False
         for action in stores:
             member = nodes[action["left"]]
@@ -662,12 +675,12 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             base = nodes[index["left"]]
             header = nodes[base["left"]] if base["kind"] == 18 else base
             plain = (action["integer"] == 36 and tokens[action["token"]] == "="
-                     and member["type_id"] == nodes[action["right"]]["type_id"] in (4, 5, 8))
+                     and member["type_id"] == nodes[action["right"]]["type_id"] in ((1, 4, 5, 8) if keyed else (4, 5, 8)))
             if (action["symbol"] != -1 or member["kind"] != 21 or member["symbol"] not in fields
                     or not (plain or flag_store(action, member, index, nodes, tokens))
                     or index["kind"] != 22 or header["kind"] != 21 or header["symbol"] != field):
                 raise ValueError("invalid existing-row assignment")
-            if mode == "mutable" and (not record_owner or not receiver_member(header, nodes, record_owner, owners)):
+            if (keyed or mode == "mutable") and (not record_owner or not receiver_member(header, nodes, record_owner, owners)):
                 raise ValueError("invalid slice receiver")
             changed = True
         if not changed:
@@ -752,7 +765,7 @@ def projected_fields(capture, record):
                         if param["kind"] != 4 or param["type_id"] != record["id"]:
                             raise ValueError("invalid slice parameter")
                         owners.add(param["symbol"])
-                info["table"] = table_layout(field, nodes, tokens, components, writable, revision, record, owners)
+                info["table"] = table_layout(field, nodes, tokens, components, writable, revision, record, owners, keyed)
                 if size != components[ty]["size"]:
                     raise ValueError("inconsistent table field size")
             elif size != {1: 1, 4: 4, 6: 1, 8: 4, 5: 8, 9: 8}.get(ty):
@@ -897,7 +910,6 @@ def audit_inputs(kernel, signature, capture, function, target):
             if (len(records) != 1 or records[0]["name"].startswith("const ")
                     or keyed != [f["ordinal"] for f in tables if f["table"].get("revise")]
                     or any(f["table"]["mode"] != "inline" or f["table"].get("append") for f in tables)
-                    or any(f["table"]["row"] not in (4, 5, 8, 9) for f in tables if f["table"].get("revise"))
                     or any(t not in TYPES or t == 12 for t in params[len(fields):])):
                 raise ValueError("invalid layout for an update of several tables")
         if link:

@@ -1625,6 +1625,7 @@ def slice_change(v: Slot, width: Nat, at: Nat, i: Nat, layout: Slot) -> Slot:
   match v width:
     case Long{x} 8n: select_column(layout,at,8n,x,i)
     case value 4n: edit32(value,layout,at,i)
+    case Flag{b} 1n: select_column(layout,at,1n,Bool.pick(Nat,b,1n,0n),i)
     case _ _: Unknown{}
 
 def changed_slice(+changed: Slot, fields: Slot, +key: Nat) -> Slot:
@@ -1757,6 +1758,11 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
         case Editing{sp,+fields}:
           load_field(slice_cell(fields,cols,i,at),True{},ls,s,Editing{sp,fields})
         case _: Trap{}
+    case Load8{} Push{Existing{i,RowData{stride,cols},at},s}:
+      match state:
+        case Editing{sp,+fields}:
+          load_field(slice_cell(fields,cols,i,at),False{},ls,s,Editing{sp,fields})
+        case _: Trap{}
     case Store64{} Push{Long{v},Push{Existing{i,RowData{stride,cols},at},s}}:
       match state:
         case Revising{sp,xs,top,data}:
@@ -1770,6 +1776,11 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
           edit_store(edit32(v,cols,Nat.add(at,off),i),sp,xs,top,data,ls,s)
         case Editing{sp,fields}:
           slice_store(cols,Nat.add(at,off),4n,v,i,sp,fields,ls,s)
+        case _: Trap{}
+    case StoreByte{} Push{v,Push{Existing{i,RowData{stride,cols},at},s}}:
+      match state:
+        case Editing{sp,fields}:
+          slice_store(cols,at,1n,v,i,sp,fields,ls,s)
         case _: Trap{}
     case Store32{offset} s:
       scalar_store(4n,offset,s,ls,state)

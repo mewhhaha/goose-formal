@@ -553,7 +553,7 @@ The kernel audit checks each element assignment against the declared
 field, the exclusive receiver, the operator and the element type. The
 listed ordinals must be exactly the arrays with such an assignment.
 The result is the whole projected record. The arrays are embedded
-`[>..]` fields with integer elements, and their lengths stay fixed. Receipts
+`[>..]` fields of integers or records, and their lengths stay fixed. Receipts
 assume that the receiver, the payloads and scratch are pairwise disjoint.
 
 `release` also stores a scalar and holds `const Key&` from a third array
@@ -561,6 +561,14 @@ of the record. Capture binds that row once, before the stores. A snapshot
 agrees with the source only while the row cannot change, so the capture
 rejects a mutable binding and a borrow from any array the function
 or its callees write. Appends are not supported in these functions. The interpreter reads the held row from the initial keys.
+
+[`set_live`](../examples/bitmap/live/live.goose) also stores a `bool` in
+a column of a record row. Rows hold integers, so the source model writes
+1 or 0 and compares the old byte with zero. The interpreter accepts a
+one-byte store of a Boolean only at a one-byte column of a listed array.
+The law covers the early return, which leaves the record unchanged when
+the flag already has the requested value. It says nothing about whether
+the word agreed with the flag before the call.
 
 The laws state both final arrays. `erase` clears the summary bit only
 if the updated word is zero. They do not relate the caller's `bit` and

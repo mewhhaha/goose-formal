@@ -627,6 +627,7 @@ class Projection:
         self.local_rows = {}
         self.live_rows = {}
         self.borrowed_rows = []
+        self.flag_columns = False
         self.constants = {}
         self.output_globals = {}
         self.globals = {}
@@ -1620,11 +1621,10 @@ class Projection:
                 # the source only while no store can reach its table.
                 held = {f"G.Member{{{output}n, {f['ordinal']}n}}" for f in tables if f["ordinal"] not in keys}
                 require(set(self.borrowed_rows) <= held, "a row is borrowed from a table that changes")
-                if inline and (None in edited or len(keys) > 1 or scalar or self.borrowed_rows):
+                if inline and (None in edited or len(keys) > 1 or scalar or self.borrowed_rows
+                               or self.flag_columns):
                     # Every store names its table by the header's offset, so
                     # several tables and scalar fields can change together.
-                    require(all(f["table"]["row"] in (4, 5, 8, 9) for f in tables if f["ordinal"] in keys),
-                            "expected integer rows in every table that changes")
                     entry["keyed"] = sorted(keys)
                 else:
                     require(len(keys) == 1, "expected one exclusive fixed-length table")
@@ -1664,7 +1664,8 @@ class Projection:
                 entry["descent"] = {"loop": statements[-2]["id"], "targets": [],
                                     "row": statements[0]["symbol"]}
             tree = self.statements(fn, statements, results, scope, prefixes)
-        require(not self.borrowed_rows or "keyed" in entry, "expected fixed-length tables beside a borrowed row")
+        require(not (self.borrowed_rows or self.flag_columns) or "keyed" in entry,
+                "expected fixed-length embedded tables")
         if key in self.revising or "revision" in entry:
             # Observations are shared across reborrows. Only an assignment
             # or a checked call determines which field the function writes.
@@ -2485,10 +2486,10 @@ class Projection:
         index = row(self.nodes, field["left"])
         value = row(self.nodes, action["right"])
         mark = action["integer"] == 32 and token["text"] == "|=" and field["type_id"] == 8
-        plain = action["integer"] == 36 and token["text"] == "=" and field["type_id"] == value["type_id"] in (4, 5, 8)
+        plain = action["integer"] == 36 and token["text"] == "=" and field["type_id"] == value["type_id"] in (1, 4, 5, 8)
         require(slot in self.editable and action["symbol"] == -1 and (plain or mark)
                 and field["coerced_type"] == field["captures"] == -1
-                and index["third"] == -1, "expected an i32, u32 or i64 column assignment")
+                and index["third"] == -1, "expected a bool, i32, u32 or i64 column assignment")
         base, table = self.row_index(index, scope)
         owner = row(self.nodes, index["left"])
         if owner["kind"] == 18:
@@ -2509,6 +2510,10 @@ class Projection:
             rhs = f"G.Binary{{S.BitOr{{32n}}, {old}, {self.flag_mask(value)}}}"
         else:
             rhs = self.term(value["id"], scope)
+        if field["type_id"] == 1:
+            # Rows hold integers. A bool is stored as the byte 1 or 0.
+            self.flag_columns = True
+            rhs = f"G.If{{{rhs}, G.Integer{{1n}}, G.Integer{{0n}}}}"
         change = f"G.Pair{{{i}, G.Pair{{G.Integer{{{column}n}}, {rhs}}}}}"
         return f"G.Update{{{slot}n, {key}n, G.Revise{{{base}, {change}}}}}"
 

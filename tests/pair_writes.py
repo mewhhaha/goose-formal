@@ -21,6 +21,9 @@ CHANGES = {
                 ("read another column of the key", "41086a2d0000", "41046a2d0000"),
                 ("clear the summary early", "4200520d00", "4200510d00"),
                 ("leave the last index unchanged", "2106200221072006", "2106200121072006")],
+    "set_live": [("write the flag to the next column", "41086a2107", "41096a2107"),
+                 ("return when the flag differs", "2006470d00", "2006460d00"),
+                 ("advance the clock twice", "42017c2109", "42027c2109")],
 }
 # A borrow is a snapshot in both models. That is only right while nothing
 # in the function can write the row, directly or through a call.
@@ -32,20 +35,23 @@ REJECTED = {
                "a row is borrowed from a table that changes"),
     "grown": (HELD + "m.keys.push(Key { 1, 2, false }); if key.global { m.last = cell; }", "expected a void action"),
     "unwritten": (HELD + "if key.global { m.last = cell; }", "expected one exclusive fixed-length table"),
-    "records": ("m.keys[cell].root = 3; m.last = cell;", "expected integer rows in every table that changes"),
 }
 
 
 def verify():
-    source = ROOT / "examples/bitmap/pair"
+    for example in ("pair", "live"):
+        prove(ROOT / "examples/bitmap" / example / f"{example}.goose")
+    unsupported(ROOT / "examples/bitmap/pair/pair.goose")
+
+
+def prove(source):
     output = subprocess.check_output(
-        [ROOT / "gooxedo", "batch", source / "pair.goose", source / "plan.json", "--wasm", "-O2",
+        [ROOT / "gooxedo", "batch", source, source.parent / "plan.json", "--wasm", "-O2",
          "--complete", "--check-calls"], text=True)
     module = Path(output.splitlines()[-1])
     subprocess.run([ROOT / "gooxedo", "replay", module, "--require-current", "--check-calls"], check=True)
     for row in json.loads(module.read_bytes())["functions"]:
         check(module.parent / f"function-{row['root']}")
-    unsupported(source / "pair.goose")
 
 
 def unsupported(source):
@@ -72,7 +78,7 @@ def check(folder):
     receipt = json.loads((folder / "receipt.json").read_bytes())
     name = receipt["function"]
     signature = receipt["signature"]
-    assert signature["keyed"] == [0, 1] and "revision" not in signature
+    assert signature["keyed"] == [0, 1, *([2] if name == "set_live" else [])] and "revision" not in signature
     subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
 
     ir, root, body = checked_rows(folder)
@@ -81,6 +87,14 @@ def check(folder):
     changes = []
     for store in [n for n in nodes.values() if n["kind"] == 36]:
         index = nodes[store["left"]]
+        if index["kind"] == 21 and nodes[index["left"]]["kind"] == 22:
+            # A column of a record row. The flag cannot come from an integer.
+            column, index = index, nodes[index["left"]]
+            table = nodes[index["left"]]
+            changes.extend([(store, "integer", 32), (store, "symbol", root), (store, "right", index["right"]),
+                            (column, "type_id", 5), (column, "symbol", fields[0]), (index, "third", index["right"]),
+                            (index, "type_id", 5), (table, "symbol", fields[0]), (table, "type_id", 9)])
+            continue
         if index["kind"] == 21:
             changes.extend([(index, "symbol", fields[2]), (store, "integer", 38)])
             continue
@@ -103,7 +117,7 @@ def check(folder):
     path = folder / "capture.json"
     original = path.read_bytes()
     try:
-        for keyed in ([0], [1], [1, 0], [0, 1, 2], [0, 0, 1], [False, True], [], None):
+        for keyed in ([0], [1], [1, 0], [0, 1, 2, 3], [0, 2], [0, 0, 1], [False, True], [], None):
             changed, claim = copy.deepcopy((evidence, signature))
             changed["functions"][0]["keyed"] = claim["keyed"] = keyed
             path.write_text(json.dumps(changed))
