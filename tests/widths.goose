@@ -1,7 +1,6 @@
 // Each function computes one value whose width must follow from its parts.
 fn arms(c: bool, a: i32) -> i64 { let x = if c { a } else { a }; return x * x; }
 fn literal_arms(c: bool) -> i64 { let x = if c { 200 } else { 100 }; return x + x; }
-fn mixed_arms(c: bool, a: i32, n: i64) -> i64 { let x = if c { a } else { 1 << n }; return x; }
 fn braces(a: i32) -> i64 { let x = { a }; return x * x; }
 fn difference(c: bool) -> i64 { return (if c { 1 } else { 0 }) - 1; }
 fn shifted(c: bool, a: i32) -> i64 { return (if c { a } else { a }) << 20; }
@@ -25,6 +24,6 @@ fn stored(p: Pair&) -> i64 { let list = [p]; list[0].x = 5; return p.x; }
 fn chosen(a: i32) -> i32 { return a; }
 fn chosen(a: i64) -> i64 { return a * a; }
 fn twice<T>(a: T) -> T { return a + a; }
-fn calls(a: u8) -> i64 { return chosen(5) + twice(200) + twice(a) + chosen(a as i32); }
+fn calls(a: u8) -> i64 { return chosen(5) + twice(a) + twice(a as i32) + chosen(a as i32); }
 let first = 1;
 let second = 2;

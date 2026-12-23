@@ -14,6 +14,7 @@ GOOSEW = os.environ["GOOSEW"]
 SOURCE = ROOT / "tests/bodies.goose"
 TYPED = ROOT / "tests/typed.goose"
 WIDTHS = ROOT / "tests/widths.goose"
+UNSUPPORTED = ROOT / "tests/unsupported.goose"
 LINKS = "left", "right", "third", "first", "next"
 # A selection of the flags. The results of the checker's own analyses are not compared.
 FLAGS = 0, 1, 2, 5, 9, 10, 11, 14, 23, 24, 29, 30, 34, 39, 41, 47
@@ -348,6 +349,14 @@ def width_changes(audit):
     return tried
 
 
+def unsupported_forms(audit):
+    """The compiler's choice of a type here has more conditions than the rules know."""
+    bodies.collect(audit)
+    for root, (name, *_) in audit.functions.items():
+        if not audit.nodes[root]["flags"] & bodies.GENERIC and spelling(audit, audit.nodes[root]) != "overloaded":
+            assert rejected(typed.Types(audit).body, root), name
+
+
 def identity_changes(audit):
     """Exchange fields, records, copies, overloads and global variables."""
     nodes, symbols = audit.nodes, audit.symbols
@@ -406,7 +415,8 @@ def identity_changes(audit):
     # Choose the function or copy for another width.
     for name, reason in (("chosen", "ambiguous call"), ("twice", "wrong copy")):
         one, two = (n for n in nodes if n["kind"] == 20 and n["type_id"] != -1 and spelling(audit, n) == name)
-        reject(reason, (one, {k: two[k] for k in ("symbol", "type_id")}))
+        for call, other in ((one, two), (two, one)):
+            reject(reason, (call, {k: other[k] for k in ("symbol", "type_id")}))
     # Initialize global variables in another order.
     one, two = audit.globals(0)
     module = next(n for n in nodes if n["next"] == one["id"])
@@ -454,6 +464,7 @@ def main():
     types = type_changes(audit)
     audit = audited(*load(WIDTHS))
     widths = width_changes(audit)
+    unsupported_forms(audited(*load(UNSUPPORTED)))
     identity_changes(audit)
     ir, files = load()
     audit = audited(ir, files)

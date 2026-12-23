@@ -24,7 +24,7 @@ SHIFTS = {43, 44}
 LOGIC = {52, 53}
 # Assignment operators and the binary operators that they stand for.
 UPDATES = {26: 21, 27: 22, 28: 23, 29: 24, 30: 25, 31: 49, 32: 50, 33: 51, 34: 21, 35: 22, 45: 43, 46: 44}
-# Division and comparison of constants do not occur in a converted place.
+# Division of literals is refused, because it may count as a literal or not.
 FOLDED = {21: operator.add, 22: operator.sub, 23: operator.mul, 43: operator.lshift, 44: operator.rshift,
           49: operator.and_, 50: operator.or_, 51: operator.xor}
 
@@ -357,7 +357,9 @@ class Types:
     #
     # The type of an operator depends on the operands and not on the place
     # where its result goes. Only literals, and operators and conditionals
-    # that hold nothing else, take the type that their place asks for.
+    # that hold nothing else, take the type that their place asks for. Where
+    # the compiler's choice depends on more than that, the rules refuse the
+    # program, because they could accept a wrong type as well.
 
     def literal(self, n):
         """Whether an expression consists of integer literals."""
@@ -394,6 +396,7 @@ class Types:
 
     def compute(self, n):
         kind, op = n["kind"], n["integer"]
+        require(kind not in (24, 25), "unsupported place of an array")
         if kind == 12:
             return U64 if n["flags"] & UNSIGNED else I64
         if kind == 13:
@@ -401,21 +404,52 @@ class Types:
         if kind == 18 and op in (22, 48) or kind == 19 and op in SHIFTS:
             return self.own(row(self.nodes, n["left"]))
         if kind == 19 and op in ARITHMETIC | BITS:
+            require(op in FOLDED or not all(self.literal(row(self.nodes, n[k])) for k in ("left", "right")),
+                    "unsupported division of literals")
             return self.common([row(self.nodes, n[k]) for k in ("left", "right")], self.flexible)
         if kind == 27:
             arms = self.arms(n)
             if arms and all(self.number(a["type_id"]) for a in arms):
-                return self.common(arms, lambda a: self.literal(a) or a["kind"] == 27 and self.flexible(a))
+                require(self.alike(arms), "unsupported branches of a conditional")
+                return self.common(arms, self.flexible)
             types = {a["type_id"] for a in arms}
             return types.pop() if len(types) == 1 else n["type_id"]
         return n["type_id"]
 
     def common(self, values, skip):
         """The widest type of the values. Flexible ones do not count beside others."""
-        types = {self.own(n) for n in values if not skip(n)} or {self.own(n) for n in values}
+        fixed = [n for n in values if not skip(n)]
+        types = {self.own(n) for n in fixed or values}
         wide = [a for a in types if all(self.holds(a, b) for b in types)]
         require(len(wide) == 1, "values without a common type")
-        return wide[0]
+        [ty] = wide
+        # A named constant may adapt like a literal, or not.
+        require(len(types) == 1 or not any(map(self.named, fixed)), "unsupported use of a named constant")
+        for n in values:
+            if fixed and skip(n) and self.literal(n) and self.integer(ty):
+                low, high = self.bounds(ty)
+                value = self.value(n)
+                require(value is not None and low <= value <= high, "literal beside a narrower type")
+        return ty
+
+    def alike(self, values):
+        """Whether no shift of a literal stands beside a value of another type."""
+        fixed = {self.own(n) for n in values if not self.flexible(n)}
+        shifts = {self.own(n) for n in values if self.flexible(n) and not self.literal(n)}
+        return not (fixed and shifts) or fixed == shifts
+
+    def named(self, n):
+        """Whether a value is computed from literals and constants without a written type."""
+        n = self.tail(n["id"])
+        if n["kind"] == 17:
+            decl = row(self.nodes, row(self.symbols, n["symbol"])["node"])
+            return self.value(n) is not None and decl["left"] == -1
+        if n["kind"] == 19 and n["integer"] in SHIFTS:
+            return self.named(row(self.nodes, n["left"]))
+        if n["kind"] == 27:
+            return any(map(self.named, self.arms(n)))
+        parts = [row(self.nodes, n[k]) for k in ("left", "right") if n[k] != -1]
+        return n["kind"] in (18, 19) and all(self.named(p) or self.literal(p) for p in parts) and not self.literal(n)
 
     def holds(self, wide, narrow):
         """Whether each value of one numeric type has the same value in another."""
@@ -525,18 +559,23 @@ class Types:
         given = row(self.nodes, n["left"])["first"] != -1
         origin = decl["origin"] if decl["origin"] != -1 else decl["id"]
         others = [d for d in self.declared_as[name] if d["id"] != origin]
+        if not others and decl["origin"] == -1:
+            # Nothing to choose. The arguments are checked with the call.
+            return
         args = args[:self.audit.written.get(n["id"], len(args))]
         found = self.fit(row(self.nodes, origin), args, given)
         require(found, f"arguments of {name} do not fit")
         for other in others:
             score = self.fit(other, args, given)
-            require(score is None or score[0] < found[0], f"ambiguous call of {name}")
+            require(score is None or found[0] == len(args) > score[0], f"ambiguous call of {name}")
         if decl["origin"] == -1:
             return
         here = self.arguments
         wanted = self.signature(decl)
         self.arguments = here
         if not given:
+            # A parameter that only a literal gives its type has special rules.
+            require(all(found[2].values()), f"unsupported type argument of {name}")
             require(found[1] == wanted, f"call of the wrong copy of {name}")
         for param, source, arg in zip(self.list(decl["first"]), self.list(row(self.nodes, origin)["first"]), args):
             if param["type_id"] != source["type_id"] and not wanted:
@@ -585,10 +624,11 @@ class Types:
                 if t["kind"] != 8 or self.text(row(self.nodes, t["declaration"])) != name:
                     return None
                 exact += 1
+        strong = dict(found)
         for name in names:
             found[name] = found[name] or weak.get(name)
         # A type argument that no parameter mentions must be written.
-        return None if None in found.values() and not given else (exact, found)
+        return None if None in found.values() and not given else (exact, found, strong)
 
     def receiver(self, n, args, count, growing=True):
         """The array that a builtin works on. Mutation needs an exclusive one."""
@@ -705,11 +745,13 @@ class Types:
         require(ty["kind"] == 5, "wrong type of an array")
         wanted = row(self.types, expected) if expected is not None else None
         if not (wanted and wanted["kind"] in (5, 6) and wanted["element"] == ty["element"]):
-            # The first element that is not a literal decides.
-            first = next((x for x in items if not self.literal(x)), items[0] if items else None)
-            require(first and ty["element"] == self.own(first), "wrong element type of an array")
+            first = items[0] if items else None
+            require(first and (not self.literal(first) or all(map(self.literal, items))),
+                    "unsupported elements of an array")
+            require(ty["element"] == self.own(first), "wrong element type of an array")
             self.inferred(first)
         for item in items:
+            require(self.tail(item["id"])["kind"] not in (24, 25), "unsupported place of an array")
             self.goes(item["id"], ty["element"], "element")
         return ty
 
@@ -744,6 +786,7 @@ class Types:
         ty = n["type_id"]
         require(ty != -1 or self.leaves(n), "missing type of a conditional")
         for arm in arms:
+            require(self.tail(arm["id"])["kind"] not in (24, 25), "unsupported place of an array")
             if ty in (VOID, -1):
                 self.check(arm)
             else:
@@ -766,6 +809,7 @@ class Types:
         # The checker may also call a block void if it ends with a jump out of a loop.
         jump = items and items[-1]["kind"] in (34, 35) and n["type_id"] == VOID
         require((n["type_id"] == -1) == self.leaves(n) or jump, "wrong type of a block")
+        require(self.tail(n["id"])["kind"] not in (24, 25), "unsupported place of an array")
         if n["type_id"] not in (VOID, -1, expected):
             self.settled(n, expected)
         for i, item in enumerate(items):
@@ -857,6 +901,7 @@ class Types:
         if source["kind"] == 46:
             low, high = self.operands(source)
             [binding] = bindings
+            require(self.alike([low, high]), "unsupported range")
             ty = binding["type_id"]
             self.declared(binding, ty)
             require(self.integer(ty) and ty == source["type_id"] == self.common([low, high], self.flexible)
