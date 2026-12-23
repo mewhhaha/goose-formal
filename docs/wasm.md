@@ -261,6 +261,11 @@ interpreter delays a 64-bit left shift until its consumer distinguishes
 a word operation from construction of a packed slice. A packed slice
 still requires the exact count 32.
 
+A 32-bit left shift of a known small word or of a comparison result gives
+the shifted bits directly, with the count taken modulo 32. The optimizer
+emits this when it selects a two-bit memo code and moves it into place,
+as in [the prefix query](../examples/memo/prefix_frame).
+
 [Runtime checks](../tests/wasm.mjs) rotate strings of binary digits
 independently of the modeled operations. Each optimization level passed
 2,412 right rotations and 8,908 left rotations, including every single
