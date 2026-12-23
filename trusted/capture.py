@@ -4796,7 +4796,8 @@ class Projection:
         require(body, "expected a table link")
         if (len(body) == 2 and body[0]["kind"] == 27 and body[0]["left"] >= 0
                 and self.changes_receiver(fn, get(body[0]["left"]))):
-            return self.receiver_walk(fn, decl, body, last, results, scope, slot, seed, test)
+            require(len(rest) == 1, "expected a final return after a receiver walk")
+            return self.receiver_walk(fn, decl, body, rest[0], results, scope, slot, seed, test)
         stop, found = "G.Boolean{False{}}", "G.Abort{}"
         if len(body) > 1:
             stop, found = self.walk_exit(fn, body[:-1], results, scope)
