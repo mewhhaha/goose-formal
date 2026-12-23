@@ -89,6 +89,7 @@ def exact(t: W.Slot) -> {t == slot(kind(t),t) : W.Slot}:
     case W.Batch{_,_}: {==}
     case W.SavedLength{_,_}: {==}
     case W.Published{_,_,_,_}: {==}
+    case W.Owned{_,_}: {==}
     case W.PublishedBase{_,_}: {==}
     case W.SavedOffset{_,_}: {==}
     case W.SavedScale{_,_}: {==}
