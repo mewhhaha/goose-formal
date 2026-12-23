@@ -4589,6 +4589,7 @@ def beside(record: State, f: Flow) -> Flow:
   match f:
     case Run{ls,s,others}: Run{ls,s,Stores{record,others}}
     case Jump{d,ls,others}: Jump{d,ls,Stores{record,others}}
+    case Exited{x,others}: Exited{x,Stores{record,others}}
     case Fork{b,yes,no}:
       +record = record
       Fork{b,beside(record,yes),beside(record,no)}
@@ -4616,6 +4617,7 @@ def shared_result(f: Flow) -> Flow:
   match f:
     case Run{ls,s,Plain{sp}}: Run{ls,s,Plain{sp}}
     case Jump{d,ls,Plain{sp}}: Jump{d,ls,Plain{sp}}
+    case Exited{x,Plain{sp}}: Exited{x,Plain{sp}}
     case Fork{b,yes,no}: Fork{b,shared_result(yes),shared_result(no)}
     case _: Trap{}
 

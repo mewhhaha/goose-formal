@@ -3883,6 +3883,7 @@ def core_checks(work):
     layout_updates.verify()
     table_roles.verify()
     record_transfer.verify(work, GOOSEW)
+    scan_flags.examples()
     scan_flags.unsupported(work, GOOSEW)
     defaults.verify()
 

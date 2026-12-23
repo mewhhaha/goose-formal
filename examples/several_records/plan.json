@@ -1,0 +1,6 @@
+[
+  {"function":"mark","proofs":"mark"},
+  {"function":"finish","proofs":"finish"},
+  {"function":"first","contracts":"first.json","returns":["cell",["field","table","rows"],"i","first"]},
+  {"function":"second","contracts":"second.json","returns":["cell",["field","table","rows"],"i","second"]}
+]

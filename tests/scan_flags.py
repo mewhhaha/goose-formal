@@ -119,6 +119,29 @@ def check(folder):
                 "branches" if symbols else "words", isolated=True)
 
 
+def examples():
+    """The array readers keep the address resolver out of line, so these proofs cover its return."""
+    root = Path(__file__).resolve().parents[1]
+    source = root / "examples/several_records"
+    output = subprocess.check_output(
+        [root / "gooxedo", "batch", source / "records.goose", source / "plan.json", "--wasm", "-O2",
+         "--complete", "--check-calls"], text=True)
+    module = Path(output.splitlines()[-1])
+    subprocess.run([root / "gooxedo", "replay", module, "--require-current", "--check-calls"], check=True)
+    cases = {
+        "mark": [("write the log twice", "2001101021", "2000101021"), ("store another value", "42032103", "42042103")],
+        "finish": [("lose the early return", "0c010b", "0c000b"), ("read another field", "41086a", "41006a"),
+                   ("write the log on return", "2001101021032003101020043703000c", "2000101021032003101020043703000c")],
+    }
+    for row in json.loads(module.read_bytes())["functions"]:
+        folder = module.parent / f"function-{row['root']}"
+        receipt = json.loads((folder / "receipt.json").read_bytes())
+        if receipt["function"] in cases:
+            assert receipt["signature"]["stores"] == [0, 1]
+            assert "W.ReturnOne{}" in (folder / "Target.bend").read_text()
+            reject_wasm(folder, receipt, cases[receipt["function"]], "execution")
+
+
 def unsupported(work, compiler):
     """These sources type-check, but their records cannot be told apart or are not both returned."""
     bad = work / "stores.goose"
