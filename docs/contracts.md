@@ -634,6 +634,113 @@ view to its own formal parameter. The audit follows the parameter into
 the callee to identify element reads. A length test alone only observes
 the header.
 
+### Recursion with a depth limit
+
+A query on a record, a row and a depth may call itself when its first
+statement tests `node < 0 || depth > K`, as in the [literal tree check](../examples/checker/literal-tree).
+Each nested call must pass `depth + 1`. The capture reads `K` from the
+test. It allows `K + 2` calls on a path, whatever the depth at entry, so
+that the call past the limit can return early. An entry at a positive
+depth has calls to spare. A call beyond that number faults, and the
+totality theorem has to show that none is needed. This also covers a
+guard that does not return. A query with a
+negative depth would recurse for longer, and the [condition](../examples/checker/literal-tree/conditions.json)
+excludes it.
+
+```json
+["visits", ["field", "p", "nodes"], "node", "depth", 64, [
+  [["||", ["==", "kind", 18], ["==", "kind", 19]], ["left", ["field", "p", "nodes"]]],
+  [["==", "kind", 19], ["right", ["field", "p", "nodes"]]],
+  [["==", "kind", 17], ["symbol", ["field", "p", "symbols"]], ["node", ["field", "p", "nodes"]], ["right", ["field", "p", "nodes"]]]
+]]
+```
+
+This condition follows the links from the row `node`, for `65 - depth`
+routes at most. A depth past the limit, or a negative one, asks only for
+the start row, so the condition also requires `depth >= 0`. Every index on the way must be negative, which ends the
+route, or select a row. Each route starts with a [row test](#paths-in-either-direction)
+and lists its steps. A step names a signed link of the current row and
+the table that it enters. All tables belong to one record. A route that
+ends in the first table goes on from that row with every route again. In
+the example, a name leads to its symbol, then to the declaration, then to
+the declared value.
+
+The condition says nothing about rows that the routes do not reach, nor
+about a column in a row whose test fails. Other nodes keep offsets and
+tokens in the same columns, so a condition on whole columns would be
+false for real programs. It allows cycles, because the limit ends them.
+The nodes need not hold a tree. The last route may ask for a row
+that the query no longer reads.
+
+The [constant tree check](../examples/checker/float-constant-tree)
+also asks for the numeric type of a name between its own calls. A name
+that fails those tests continues with the statements after its `if`, so
+the capture holds a second copy of them, with its own recursive calls.
+An immutable local that those statements declare has the same slot in
+both copies. A mutable one or a copied row is rejected. The extractor also rejects a nested `if` that ends in such a test
+when another statement follows it in the same block.
+[Shared lemmas](../src/DepthCall.bend) cover the Wasm of a function that
+calls itself and answers with a boolean.
+
+A caller without a depth can enter such a query at zero. The
+[literal operand check](../examples/checker/literal-scalar) starts both
+queries this way, and its condition writes `0` in place of the depth
+parameter. No other number is accepted there. The caller lists the
+condition of each query and proves it for its own arguments.
+A query with a depth limit can also call another one, or itself, at any
+depth. The number of calls does not depend on the depth, so the source
+and Wasm models give the inner query the same number everywhere.
+
+A step may end in `"required"`, as in `["left", ["field", "p", "nodes"], "required"]`.
+Its link must then select a row. Without the word, a negative link ends
+the route. A query needs this if it reads the row without a test for a
+negative index.
+
+### Recursion bounded by the rows
+
+A query on a record and a row has no depth. It may still call itself
+when its first statement tests `node < 0` and its second one binds
+the row at `node` to an immutable local, as in the
+[check for closed control flow](../examples/checker/bottom). The capture
+then allows one call more than the table has rows. A path that visits no
+row twice never needs more, and the last call is the one that returns at
+a negative index. A call beyond that number faults.
+
+```json
+["ends", ["field", "p", "nodes"], "node", [
+  [["==", "kind", 11], ["last", ["field", "p", "nodes"]]],
+  [["==", "kind", 27], ["right", ["field", "p", "nodes"]]],
+  [["==", "kind", 27], ["third", ["field", "p", "nodes"]]],
+  [["==", "kind", 20], ["symbol", ["field", "p", "symbols"]]]
+]]
+```
+
+This condition uses the same routes as the one above, but it is stricter.
+Every path from the row `node` must end, so a cycle that the routes can
+reach makes it false. Two paths may meet, and the rows that no route
+reaches may hold anything. A route can be followed more often than the
+query does. Here the first one also covers a block that a jump can leave
+early, for which the query answers without a call.
+
+A query of this kind needs no handwritten proof when its condition is a
+single `ends`, it calls only itself and the plan gives no expected
+result. With `"auto": true` in the plan
+or `--auto`, the [recursive proof generator](../proof_recursion.py)
+writes the laws for all levels of calls by induction on their number:
+
+```sh
+./gooxedo verify "$src/main.goose" cg_replayable \
+  --module "$src/codegen.goose" --wasm -O2 --auto \
+  --contracts examples/codegen/recursive/replayable.json
+```
+
+It proves definedness and compilation, as for other automatic proofs.
+[Recursion.bend](../src/Recursion.bend) holds the lemmas on replies and
+routes that every such proof uses. The generator runs outside the trusted
+part. When it finds no proof, for example because the condition leaves
+out a link that the query follows, it names the tests on the way to the
+fault it could not exclude.
+
 ### Descending links
 
 The [scope lookup](../examples/tables/ancestors/lin.json) uses
@@ -728,6 +835,20 @@ accepts an empty table with `first = -1`. Every visited row must lead
 eventually to a negative sentinel. The selector `"while-link-nonnegative"`
 models a different loop that reads the first row before testing its
 signed i32 successor. It requires a valid starting row.
+
+The table can also be a parameter of its own, such as the
+`const LifeKill[:]` slice in [`life_field_killed`](../examples/row_slices/killed/killed.json).
+Name the parameter instead of a field.
+
+```json
+["acyclic", "kills", "next", "first", true]
+```
+
+A path through a slice only accepts the test `true`. The condition
+follows the link with one test for each row and a final one, so a path
+that repeats a row runs out of tests and never gives true. It is an
+error rather than false, so negating the condition doesn't admit it
+either. The other conditions on links still expect the table of a record.
 
 Use `linked-rows` when following a chain also requires a lookup in a
 second table. For example, [the lifetime checker](../examples/lifetimes/has-class)
@@ -1065,6 +1186,33 @@ Those wider cases only describe Wasm execution. The changed-write
 tests re-encode two well-typed substitutions and require BendTT to
 reject the corresponding execution proofs. This group covers the width
 query and its callees. It leaves the frame-size callers open.
+
+### Ranked prefix queries
+
+The [variable prefix contract](../examples/memo/prefix_frame/conditions.json)
+adds the recursive calls of `cc_variable_prefix_frame` to the layout and
+image ranks. It takes the same arguments as `ranked-image`.
+
+```json
+["ranked-prefix", ["field", "p", "types"], ["field", "p", "nodes"], "id",
+  ["containers", "kind", 8, 9, "declaration"], ["links", "first", "next", "type_id"],
+  ["bit-set", "flags", 19], ["arrays", 5, "array_kind", 1, 2, "count", "element"]]
+```
+
+A negative or past-end key is always admitted at the entry. Any other key
+needs a ranked layout and a ranked image path. A struct or enum also needs
+a nonnegative declaration, and each unpadded member must meet the same
+requirements on a shorter type path. A member may be negative, but not past
+the end, because its size is read first. The condition checks every member, also
+those after the one that ends the scan. It does not read the memo
+columns, so it assumes nothing about whether cached answers are fresh.
+
+On a miss the [rule](../src/PrefixRule.bend) answers true only for a
+type of size class two whose declaration is not a root. One member must
+then be either of size class one without being an image, or have a
+variable prefix itself. Each query reads the table returned by the one
+before it. The answer goes to bits 14 and 15 of the memo word. The
+[laws](../examples/memo/prefix_frame/LAWS.bend) state the cases.
 
 ### Guarded field scans
 
@@ -1584,12 +1732,10 @@ reaches frame size.
 
 The [step check](../tests/guarded_steps.py) decodes the instructions
 from the same optimized module. BendTT checks the loop bytes and direct
-call bindings for the flat and tail loops, then the full body encoding
-and self-call for the prefix loop. The extra table columns come from
-checked declarations with their original offsets and integer widths.
-In the flat and tail steps the resolver comes from the linked image
-query. Other selected bodies remain code parameters. Their execution
-premises use the current interpreter's `W.iteration`, including its
+call bindings for the flat and tail loops. The extra table columns come
+from checked declarations with their original offsets and integer
+widths. The resolver comes from the linked image query. Other selected
+bodies remain code parameters. Their execution premises use the current interpreter's `W.iteration`, including its
 restrictions on nested loops and scratch allocation. A future callee
 proof must satisfy those premises for the same receiver and execution
 mode.
@@ -1604,21 +1750,9 @@ mode.
   Padding skips both calls. Width runs only after a successful fixed
   storage check, using its returned table. The recursive tail selection
   and the later relative-field queries still need separate proofs.
-* The [prefix loop](../tests/guarded_steps/PrefixTrace.bend) uses the
-  full 1,543-byte body to bind the self-call and link the nested queries.
-  It proves the size call on the current table and carries its writes
-  into the selected image and recursive calls. Their results remain
-  conditional. Induction on the visit budget tracks the live locals,
-  cursor, result flag and current table through backedges and both exits. A continuing child must preserve the table length.
 
-The [prefix setter check](../tests/guarded_steps/PrefixBoundary.bend)
-records an independent obstacle. Standard Wasm publishes the selected
-pair at bit 14. The current interpreter sees a small constant as the
-shift count, and stops on the emitted shift for either Boolean result.
-The check records that stop on the actual linked setter. Completing the
-proof needs checked instruction support as well as recursive call and
-entry proofs. No interpreter changes or additional admitted cases are
-part of the step checks.
+The variable-prefix scan has no step check, because
+[its whole function](../examples/memo/prefix_frame/LAWS.bend) is proved.
 
 ## Specify the return value
 
@@ -1852,6 +1986,8 @@ a parameter or a JSON array with the operation first.
 | `["with-key", key, cell, predicate]` | Read an observed i64 column indexed by the i64 parameter `key`, then [rebind that parameter](#guarded-field-scans) only inside the Boolean predicate |
 | `["linear-table", slots, rows]` | The [slot array](../examples/tables/probe) has a power-of-two length below 2^63, contains a zero, and every entry is a nonnegative i32 no larger than the row count |
 | `["bitmap", data, summary, after]` | [Consistent bitmap arrays and a valid signed cursor](#bitmap-scans) |
+| `["visits", table, start, depth, last, routes]` | [Every row on the routes](#recursion-with-a-depth-limit) from a start row exists, down to the last depth. The depth is a parameter or `0` |
+| `["ends", table, start, routes]` | [Every path on the routes](#recursion-bounded-by-the-rows) from a start row finds its rows and comes to an end |
 | `["earlier", table, column]` | Every signed link is negative or points to a strictly earlier row |
 | `["below", table, column, limit]` | Every signed entry of the column is negative or smaller than the i64 limit. The limit counts as unsigned, so a negative one allows every entry. See the [hash index](../examples/tables/type-index) |
 | `["rows-within", table, column, target]` | [Every signed link](#rows-in-a-second-table) is negative or names a row of the target table |
@@ -1861,6 +1997,7 @@ a parameter or a JSON array with the operation first.
 | `["acyclic", table, column, start, test]` | [The selected path](#paths-in-either-direction) stays in bounds and never repeats |
 | `["follow", table, column, start, test]` | Signed i64 endpoint for a [row test](#paths-in-either-direction). A missing row or a continuing cycle faults. |
 | `["ranked-layout", types, nodes, key, containers, links, padding]` | Bounded [recursive field and type paths](#ranked-layouts), independent of memo contents. |
+| `["ranked-prefix", types, nodes, key, containers, links, padding, arrays]` | [Recursive member paths](#ranked-prefix-queries) with the layout and image ranks of each member. |
 | `["ranked-storage", types, nodes, key, containers, links, padding, arrays, tuple, fixed]` | [Fixed-storage search](#ranked-fixed-storage) through array elements and fields, stopping at open arrays. |
 | `["ranked-region", types, nodes, key, containers, links, padding, arrays, tuple, memo]` | [Recursive widths](#ranked-region-widths) with the layout and image ranks and an i32 cache bound. |
 | `["ranked-storage", types, nodes, key, containers, links, padding, arrays, tuple, fixed]` | Bounded [paths through closed arrays, records and tuples](#relative-field-layout) with i32 keys. An open array ends its path. |

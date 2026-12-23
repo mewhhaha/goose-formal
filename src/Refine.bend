@@ -726,6 +726,10 @@ def execute_simulation(e, env, m):
     case G.ValidViews{record, field, lo, hi, bytes}:
       +x = G.lookup(env,record)
       refl(S.valid_views(S.member(x,field),lo,hi,S.member(x,bytes)))
+    case G.Reaches{record, field, routes, last, start, depth}:
+      refl(S.reaches(G.lookup(env,record),field,routes,last,G.lookup(env,start),G.level(env,depth)))
+    case G.Ends{record, field, routes, start}:
+      refl(S.ends(G.lookup(env,record),field,routes,G.lookup(env,start)))
     case G.ValidRuns{record, field, first, count, target}:
       +x = G.lookup(env,record)
       refl(S.valid_runs(S.member(x,field),first,count,S.member(x,target)))
@@ -741,6 +745,9 @@ def execute_simulation(e, env, m):
     case G.RankedStorage{record,types,nodes,key,shape,arrays,tuple,first,fixed}:
       +owner = G.lookup(env,record)
       refl(S.ranked_storage(shape,arrays,tuple,first,fixed,S.member(owner,nodes),S.member(owner,types),G.lookup(env,key)))
+    case G.RankedPrefix{record,types,nodes,key,shape,arrays}:
+      +owner = G.lookup(env,record)
+      refl(S.prefix_entry(shape,arrays,S.member(owner,nodes),S.member(owner,types),G.lookup(env,key)))
     case G.RankedImage{record, types, nodes, key, shape,arrays}:
       +owner = G.lookup(env,record)
       refl(S.ranked_image(shape,arrays,S.member(owner,nodes),S.member(owner,types),G.lookup(env,key)))
@@ -783,6 +790,10 @@ def execute_simulation(e, env, m):
     case G.Expanded{body}:
       execute_simulation(body,env,m)
     case G.Ranked{record,keys,links,body}:
+      Unit{}
+    case G.Limited{last,depth,body}:
+      Unit{}
+    case G.LimitedRows{record,table,body}:
       Unit{}
     case G.Recur{}:
       Unit{}

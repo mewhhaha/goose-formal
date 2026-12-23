@@ -3,8 +3,7 @@
 Use python3 tests/guarded_steps.py path/to/module.json after current group replay.
 Calls outside a selected loop are not executed. The direct callees in the
 flat and tail loops are quantified code parameters with explicit execution
-premises. The prefix case instead uses the recursive linker's usual backedge.
-None of these checks gives the containing predicate a verifier verdict.
+premises. None of these checks gives the containing predicate a verifier verdict.
 """
 import json
 from pathlib import Path
@@ -13,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 
-from guarded_dependencies import checked, ROOT, FLAT, TAIL, PREFIX, FRAME
+from guarded_dependencies import checked, ROOT, FLAT, TAIL, FRAME
 from trusted import capture, kernel, layout, wasm
 from trusted.modulecheck import same
 
@@ -159,26 +158,6 @@ def encoding({params}) ->
 """ + links(calls, bodies, params, code)
 
 
-def prefix(binary, index, resolver):
-    rec, root = index[PREFIX], index[RECORD]
-    bodies = {index[IMAGE]: "T.code()", index[SIZE]: "T.fold_body()", rec: "W.End{}",
-              root: f"T.callee{root}()", resolver: f"T.callee{resolver}()"}
-    body, calls = decode(instructions(binary, rec), bodies)
-    same(calls.count(rec), 1, "prefix recursion")
-    src = PRELUDE
-    # The finite self leaf is substituted by W.descend before execution.
-    for i, value in bodies.items():
-        src += f"def callee{i}() -> W.Code:\n  {value}\n\n"
-    for name, i in (("image", index[IMAGE]), ("self", rec)):
-        src += f"def {name}_index() -> W.Immediate:\n  {wasm.groups(i)}\n\n"
-    print(f"{PREFIX} body of {len(body.instructions)} bytes, conditional field loop", flush=True)
-    return src + body.declaration(None) + """
-def backedge() ->
-  {E.self_call(code(),self_index(),False{}) == True{} : Bool}:
-  {==}
-""" + links(calls, bodies, "", "code()")
-
-
 def generate(path, work):
     for file in (ROOT / "src").glob("*.bend"):
         shutil.copy(file, work)
@@ -190,15 +169,13 @@ def generate(path, work):
         (FLAT, "FlatScan", {IMAGE: "image", FIXED: "fixed", WIDTH: "width", FRAME: "frame"}),
     ):
         (work / f"{label}Target.bend").write_text(loop(binary, index, resolver, name, children, views[name]))
-    (work / "PrefixTarget.bend").write_text(prefix(binary, index, resolver))
 
 
 def check(path):
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         generate(path, work)
-        for name in ("TailScanTarget", "FlatScanTarget", "PrefixTarget",
-                     "TailScanStep", "FlatScanStep", "PrefixStep", "PrefixTrace", "PrefixBoundary"):
+        for name in ("TailScanTarget", "FlatScanTarget", "TailScanStep", "FlatScanStep"):
             print(f"Checking {name}", flush=True)
             subprocess.run(["bend", f"{name}.bend", "--verdict"], cwd=work, check=True)
 

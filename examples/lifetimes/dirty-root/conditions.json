@@ -1,0 +1,3 @@
+[
+  {"function": "life_mark_dirty_groot", "requires": ["&&", ["<", "root", ["len", ["field", "l", "roots"]]], ["fits-i32", "root"]]}
+]

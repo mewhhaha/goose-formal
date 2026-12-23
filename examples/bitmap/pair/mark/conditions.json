@@ -1,0 +1,5 @@
+[
+  {"function": "mark", "requires":
+    ["&&", ["<", "word", ["len", ["field", "m", "words"]]],
+     ["<", ["i64.shr", "word", 6], ["len", ["field", "m", "groups"]]]]}
+]

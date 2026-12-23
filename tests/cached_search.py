@@ -14,13 +14,26 @@ from trusted import capture
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = Path(__file__).with_suffix(".goose")
 PLAIN = [(", deep: bool)", ")"), ("t.element, deep)", "t.element)"), ("n.type_id, deep)", "n.type_id)")]
+ARRAY = """    else if t.kind == 5 { res = t.element >= 0 && fixed(p, t.element, deep); }\n"""
+LOOP = """    else {
+        var field = t.first;
+        while field >= 0 {
+            let n: const Node& = p.nodes[field];
+            if n.flags == 0 && !fixed(p, n.type_id, deep) { res = false; break; }
+            field = n.next;
+        }
+    }
+"""
+FIELDS = [(ARRAY, ""), ("n.type_id, deep)", "n.type_id)"), (", deep: bool)", ")")]
 # Declare the cursor one block out, where a later statement can read it.
 OUTER = lambda state: [("        var field = t.first;\n", "        let zero: i64 = 0;\n"), (state, state + "\n    var field = t.first;")]
 SEARCH, FOLD = "    var res = true;", "    var result: i64 = 0;"
-ACCEPTED = [("fixed", []), ("fixed", PLAIN), ("width", []),
+ACCEPTED = [("fixed", []), ("fixed", PLAIN), ("fixed", FIELDS), ("width", []),
             ("width", [("        }\n    }\n    save", "        }\n        if result > 1 { result = 2; }\n    }\n    save")])]
 REFUSED = [
     ("fixed", OUTER(SEARCH), "loop cursor outlives its loop"),
+    ("fixed", [*FIELDS, *OUTER(SEARCH)], "loop cursor outlives its loop"),
+    ("fixed", [(LOOP, "")], "expected a recursive field loop"),
     ("fixed", [*OUTER(SEARCH), ("return res;", "return res || field == 1;")], "loop cursor outlives its loop"),
     ("width", [*OUTER(FOLD), ("return result;", "return field;")], "loop cursor outlives its loop"),
     ("width", [("        }\n    }\n    save", "        }\n        if field < 0 { result = 2; }\n    }\n    save")],

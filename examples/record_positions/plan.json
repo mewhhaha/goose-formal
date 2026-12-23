@@ -1,0 +1,7 @@
+[
+  {"function":"total","proofs":"total"},
+  {"function":"note","proofs":"note"},
+  {"function":"relay","proofs":"relay"},
+  {"function":"both","proofs":"both"},
+  {"function":"settle","proofs":"settle"}
+]

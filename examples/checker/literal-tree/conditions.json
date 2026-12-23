@@ -1,0 +1,11 @@
+[
+  {
+    "function": "check_literal_tree",
+    "params": "Program&,i64,i64",
+    "requires": ["&&", ["signed>=", "depth", 0], ["visits", ["field", "p", "nodes"], "node", "depth", 64, [
+      [["||", ["==", "kind", 18], ["==", "kind", 19]], ["left", ["field", "p", "nodes"]]],
+      [["==", "kind", 19], ["right", ["field", "p", "nodes"]]],
+      [["==", "kind", 17], ["symbol", ["field", "p", "symbols"]], ["node", ["field", "p", "nodes"]], ["right", ["field", "p", "nodes"]]]
+    ]]]
+  }
+]

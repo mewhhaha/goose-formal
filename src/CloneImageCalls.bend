@@ -1,6 +1,5 @@
 import Base
 import ./BINDINGS.bend as N
-import ./Capture.bend as T
 import ./Contracts.bend as K
 import ./Goose.bend as G
 import ./ImageCallFrame.bend as A
@@ -28,7 +27,7 @@ import ./SizePlan.bend as P
 # The outer query expands the two nested trees before entering its own
 # recursion. They keep every guard, at the callee's argument slots.
 def checked(depth: Nat,links: Nat) -> G.Expr:
-  G.resolve(K.guard(Q.rules(),2n,K.enforce(T.body2(),Q.rules())),depth,links)
+  G.resolve(K.guard(Q.rules(),N.type_index(),K.enforce(N.classify(),Q.rules())),depth,links)
 
 def gate(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) -> S.Value:
   E.either(E.guard(i,ys),S.binary(S.And{},S.Exact{},S.bit(M.allowed(xs,ys,i)),S.bit(O.allowed(xs,ys,i))))
@@ -116,13 +115,12 @@ def pass(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+body: S.
   %Equal.sym(Bool,V.allowed(xs,ys,i),True{},ok) : {S.choose(S.bit(_),body,S.Fault{}) == body : S.Value}
   {==}
 
-def source(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+env: G.Env,
-           negative: {X.outside(i,ys) == False{} : Bool},safe: {H.call(xs,ys,i) == True{} : Bool}) ->
+def guarded(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+env: G.Env,
+            +ok: {V.allowed(xs,ys,i) == True{} : Bool}) ->
   {G.execute(checked(1n+S.rows(ys),1n+S.rows(xs)),F.input(xs,ys,i,env),S.Exact{}) ==
    X.result(S.Exact{},xs,ys,i) : S.Value}:
   +d : Nat = 1n+S.rows(ys)
   +n : Nat = 1n+S.rows(xs)
-  +ok = allowed(xs,ys,i,negative,safe)
   +e = F.input(xs,ys,i,env)
   +p : S.Policy = S.Exact{}
   +body = G.execute(program(W.tree(d,n),J.code(d,n)),e,p)
@@ -130,3 +128,9 @@ def source(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+env: G
   +goal = X.result(p,xs,ys,i)
   Equal.trans(S.Value,G.execute(checked(d,n),e,p),guarded,goal,resolved(d,n,xs,ys,i,env),
     Equal.trans(S.Value,guarded,body,goal,pass(xs,ys,i,body,ok),run(xs,ys,i,env,ok)))
+
+def source(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+env: G.Env,
+           negative: {X.outside(i,ys) == False{} : Bool},safe: {H.call(xs,ys,i) == True{} : Bool}) ->
+  {G.execute(checked(1n+S.rows(ys),1n+S.rows(xs)),F.input(xs,ys,i,env),S.Exact{}) ==
+   X.result(S.Exact{},xs,ys,i) : S.Value}:
+  guarded(xs,ys,i,env,allowed(xs,ys,i,negative,safe))

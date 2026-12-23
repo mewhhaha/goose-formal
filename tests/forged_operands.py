@@ -94,6 +94,8 @@ def faithful():
     for bits in (0, 6, 7, 63):
         yield "Boundary64", (True, bits), [66, *sleb(-(1 << bits))]
         yield "Boundary64", (False, bits), [66, *sleb((1 << bits) - 1)]
+    for raw in ([0], [127, 128, 255], [16, 133, 128, 0, 26]):
+        yield "Unentered", (raw,), raw
     for groups, width in (([], 1), ([63], 1), ([64], 2), ([127] * 4, 5), ([127] * 4 + [7], 5),
                           ([0] * 4 + [8], 5), ([127] * 4 + [15], 5)):
         yield "Literal32", (groups,), [65, *sleb(value(groups, 32), width)]
@@ -133,6 +135,7 @@ OUTSIDE = [
     ("Const64", (128,)), ("Small32", (256,)), ("Power64", (63,)), ("Boundary64", (True, 64)),
     ("EmptyView", (0, 0, 128)), ("StaticView", (0, 128, 0, 1)), ("StaticView", (0, 0, 0, 4096)),
     ("Literal32", ([0] * 6,)), ("Literal32", ([128],)), ("Negative32", ([0] * 4, 0)), ("Negative32", ([128], 0)),
+    ("Unentered", ([],)), ("Unentered", ([65, 256],)),
     ("Magnitude64", ([0] * 9 + [2],)), ("Magnitude64", ([0] * 11,)), ("Magnitude64", ([128],)),
 ]
 
@@ -150,7 +153,7 @@ def quote(x):
         return constructor(str(x))
     if type(x) is tuple:
         return constructor("Wasm_3a_Groups", *map(nat, x))
-    return vector(map(nat, x)) if type(x) is list else nat(x, 4096)
+    return vector(nat(n, 4096) for n in x) if type(x) is list else nat(x, 4096)
 
 
 END = constructor("Wasm_3a_End")

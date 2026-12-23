@@ -142,6 +142,9 @@ def type_pair() -> Nat:
 def classify() -> G.Expr:
   C.body2()
 
+def type_index() -> Nat:
+  2n
+
 def model(xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,i: Nat) -> S.Value:
   M.callee1(S.put(4n,S.table(xs),S.put(5n,S.table(ys),S.blank())),S.word64(i))
 

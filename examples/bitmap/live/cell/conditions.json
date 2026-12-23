@@ -1,0 +1,7 @@
+[
+  {"function": "set_cell", "requires":
+    ["&&", ["<", "cell", ["len", ["field", "l", "cells"]]],
+     ["&&", ["<", ["i64.shr", "cell", 6], ["len", ["field", "l", "words"]]],
+      ["&&", ["<", ["i64.shr", ["i64.shr", "cell", 6], 6], ["len", ["field", "l", "groups"]]],
+       ["add-safe", ["field", "l", "clock"], 1]]]]}
+]

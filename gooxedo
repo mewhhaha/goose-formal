@@ -18,6 +18,7 @@ from threading import Lock
 import checkpoints
 import proof_machine
 import proof_paths
+import proof_recursion
 import proof_search
 import proof_writers
 from tools import ci_timing, extractor
@@ -82,7 +83,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "SpongeWhole.bend", "SpongeEntire.bend",
                      "SuffixMachine.bend", "SuffixLaw.bend", "ByteWord.bend", "WordMachine.bend", "CacheInline.bend",
                      "HashWords.bend",
-                     "HashFrame.bend",
+                     "HashFrame.bend", "PairWrites.bend", "LiveCell.bend", "BitmapChange.bend", "IdleGrowth.bend", "SlotBits.bend", "IslandCount.bend", "DirtyList.bend",
                      "FieldAgreement.bend", "QueryAgreement.bend",
                      "SizeClass.bend", "SizePlan.bend", "SizeVisit.bend", "SizeMemo.bend", "SizeRoot.bend",
                      "SizeStart.bend", "SizeDecision.bend", "SizeQuery.bend", "SizeSource.bend", "SizeFrame.bend",
@@ -166,6 +167,14 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "StageDispatch.bend", "StageEntry.bend", "StageExecution.bend", "StageFrame.bend",
                      "StageMachine.bend", "StageModel.bend", "StageOutput.bend", "StageRefine.bend",
                      "StageRule.bend", "StageSource.bend", "StageTotal.bend",
+                     "PrefixAgree.bend", "PrefixCache.bend", "PrefixCases.bend", "PrefixCode.bend",
+                     "PrefixDecide.bend", "PrefixEntry.bend", "PrefixExecution.bend", "PrefixFlow.bend",
+                     "PrefixFrame.bend", "PrefixGraph.bend", "PrefixLeft.bend", "PrefixLookup.bend",
+                     "PrefixLoop.bend", "PrefixMember.bend", "PrefixNested.bend", "PrefixOpen.bend",
+                     "PrefixProbe.bend", "PrefixPublish.bend", "PrefixQuery.bend", "PrefixRecord.bend",
+                     "PrefixRight.bend", "PrefixRoute.bend", "PrefixRule.bend", "PrefixSource.bend",
+                     "PrefixStable.bend", "PrefixStart.bend", "PrefixStep.bend", "PrefixStore.bend",
+                     "PrefixTotal.bend", "PrefixVisit.bend", "PrefixWasm.bend",
                      "RelativeAdvance.bend", "RelativeAgree.bend", "RelativeArray.bend", "RelativeBranch.bend",
                      "RelativeCache.bend", "RelativeCases.bend", "RelativeCode.bend", "RelativeDispatch.bend",
                      "RelativeEnter.bend", "RelativeEntry.bend", "RelativeExecution.bend", "RelativeFetch.bend",
@@ -226,6 +235,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "SlotAppend.bend", "SlotSource.bend", "SlotRows.bend", "SlotSafety.bend", "SlotCalls.bend", "SlotLaws.bend", "SlotMachine.bend",
                      "LastMark.bend", "MarkSearch.bend", "MarkMachine.bend",
                      "NumericRange.bend", "NumericWalk.bend", "NumericForm.bend", "NumericModel.bend", "NumericChoice.bend",
+                     "LiteralTree.bend", "LiteralResult.bend", "LiteralCall.bend", "LiteralScalar.bend", "FloatTreeCall.bend", "Visits.bend", "BottomTree.bend", "BottomResult.bend", "DepthCall.bend", "Recursion.bend", "FloatTree.bend", "FloatTreeResult.bend", "NumericWord.bend",
                      "CallResult.bend", "NumericBound.bend", "NumericState.bend", "NumericLoop.bend", "NumericMachine.bend",
                      "NumericBranches.bend", "NumericResult.bend", "FloatCast.bend", "FloatSource.bend",
                      "ArrayCalls.bend", "ArrayCompare.bend", "ArrayFrame.bend", "ArrayGuard.bend",
@@ -267,7 +277,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "Backedge.bend", "Shortfall.bend", "Iteration.bend", "Identifier.bend", "Hash.bend", "Bucket.bend", "Mix.bend",
                      "Ring.bend", "ProbeTable.bend", "ProbeStep.bend", "ProbeSource.bend",
                      "Probing.bend", "ProbeExact.bend", "ProbeResult.bend",
-                     "TypeHash.bend", "BucketIndex.bend", "Links.bend", "Chains.bend",
+                     "TypeHash.bend", "BucketIndex.bend", "Links.bend", "SliceChain.bend", "Chains.bend",
                      "PathComplete.bend", "PathBound.bend", "PathLoop.bend", "WalkFinish.bend", "NodeWalk.bend", "NodeMachine.bend", "PathSource.bend",
                      "PathBranch.bend", "PathMachine.bend", "Token.bend", "TokenMachine.bend",
                      "ByteMatch.bend", "SelectedFlow.bend", "StaticCompare.bend", "StaticViews.bend", "RecordCompare.bend", "OptionChain.bend", "OptionSource.bend",
@@ -486,6 +496,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                           **({"row_argument": captured.row_argument} if captured.row_argument else {}),
                           **({"integer_slices": captured.evidence["functions"][0]["integer_slices"]}
                              if captured.integer_slices else {}),
+                          **({"row_slices": captured.row_slices} if captured.row_slices else {}),
                           **({"globals": captured.globals} if captured.globals else {}),
                           **({"writer": captured.writer} if captured.writer else {}),
                           **({"output": True} if captured.output else {}),
@@ -494,6 +505,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                           **({"emission": captured.emission} if captured.emission else {}),
                           **({"link": captured.link} if captured.link else {}),
                           **({"revision": captured.revision} if captured.revision is not None else {}),
+                          **({"keyed": captured.keyed} if captured.keyed is not None else {}),
                           **({"stores": captured.stores} if captured.stores else {}),
                           **({"resized": captured.resized} if captured.resized else {}),
                           **({"lists": captured.lists} if captured.lists is not None else {}),
@@ -595,7 +607,9 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
     # statement is unchanged and is checked independently in the kernel.
     proof = (proofs / "PROOF.bend") if proofs is not None else None
     manual = proof and proof.is_file() and re.search(r"^def\s+translation\s*\(", proof.read_text(), re.M)
-    modules = captured.modules(manual_translation=bool(manual))
+    # A recursive query has a generated proof by induction on its calls.
+    recursive = (proofs is None or proofs.is_file()) and proof_recursion.eligible(captured)
+    modules = captured.modules(manual_translation=bool(manual) or recursive)
     if version >= 6:
         modules["CheckedRows.json"] = captured.rows_json()
     kinds = {n["kind"] for n in captured.evidence["nodes"]}
@@ -621,7 +635,7 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
             shutil.copyfile(proofs / "CALLS.bend", folder / "CALLS.bend")
     post = receipt.get("returns")
     expected = render(return_value(post, captured.evidence)) if post is not None else None
-    split = generate and proof_paths.eligible(captured, contracts)
+    split = generate and (recursive or proof_paths.eligible(captured, contracts))
     if target is not None:
         quoted, wasm = target
         (folder / "Module.wasm").write_bytes(wasm)
@@ -673,8 +687,12 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
             modules["Verify.bend"] = "import ./Product.bend as Product\n" + modules["Verify.bend"]
     if split:
         try:
-            proof, backend = proof_paths.propose(bend, run, ROOT / "src", modules, captured,
-                                                 contracts, expected, supplied_laws)
+            if recursive:
+                proof, backend = proof_recursion.propose(bend, run, ROOT / "src", modules, model.decode(), captured,
+                                                         contracts, expected, supplied_laws)
+            else:
+                proof, backend = proof_paths.propose(bend, run, ROOT / "src", modules, captured,
+                                                     contracts, expected, supplied_laws)
         except proof_paths.Unsupported as error:
             if not draft:
                 raise
@@ -797,7 +815,8 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             "and successful allocation of the appended bytes is possible.")
     for i, layout in enumerate(captured.records):
         description = described(layout)
-        position = "leading" if not i else f"parameter {i + 1}"
+        place = captured.record_positions[i]
+        position = "leading" if not place else f"parameter {place + 1}"
         receipt["assumptions"].append(
             f"The {position} {layout['name']} reference is live, stable and correctly typed "
             f"throughout the call. Its projected inputs in declaration order are {description or 'empty'}.")
@@ -845,6 +864,26 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                           if captured.results else "The result is the complete projected receiver. ")
             receipt["assumptions"].append(
                 separation + output + length + "Earlier stores are visible to later loads.")
+        elif captured.keyed is not None:
+            names = " and ".join(f["name"] for f in captured.fields if f["ordinal"] in captured.keyed)
+            pushed = " and ".join(f["name"] for f in captured.fields if f.get("table", {}).get("push"))
+            growth = "Table lengths are unchanged. "
+            if pushed and receipt["wasm"].get("push_arena"):
+                growth = (f"{pushed} has an exclusive arena. Its cursor starts at the end of the last row, at or "
+                          "above the arena floor. One more row fits before the arena control block and within current "
+                          "memory of fewer than 65536 pages. That row and the control block are writable and disjoint "
+                          "from each other and everything above. A call can append one element in that row. "
+                          "No table moves and all other lengths are unchanged. ")
+            elif pushed:
+                growth = (f"On entry the capacity of {pushed} exceeds the length. The row after the last one is free, "
+                          "writable, within linear memory and disjoint from everything above and from the free row of "
+                          "any other array. A call can append one element there. "
+                          "No table moves and all other lengths are unchanged. ")
+            receipt["assumptions"].append(
+                "The exclusive receiver, dynamic headers, live table payloads and scratch are pairwise disjoint. "
+                f"The writable tables are {names}. Every other observed table is preserved. {growth}"
+                "The result is the complete projected receiver. "
+                "Earlier stores are visible to later loads.")
         elif captured.resized:
             receipt["assumptions"].append(
                 "The exclusive receiver embeds each enlarged array header. The receiver, payloads and pools are "
@@ -885,7 +924,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "are pairwise disjoint. The table header is disjoint from the payload and endpoints. "
                 "The result pairs the complete table with the final endpoint values in declaration order.")
         elif captured.stores:
-            names = ", ".join(str(i + 1) for i in captured.stores)
+            names = ", ".join(str(captured.record_positions[i] + 1) for i in captured.stores)
             receipt["assumptions"].append(
                 f"Record parameters {names} are exclusive. Their fields, table headers and table contents are "
                 "pairwise disjoint and disjoint from every other input. Table lengths are unchanged. "
@@ -893,9 +932,10 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "including records that a path leaves unchanged.")
         elif (not captured.results or captured.receiver is not None) and len(captured.records) > 1:
             if captured.receiver is None:
-                writable, = [i for i, r in enumerate(captured.records, 1) if not r["name"].startswith("const ")]
+                writable, = [i for i, r in enumerate(captured.records) if not r["name"].startswith("const ")]
             else:
-                writable = captured.receiver + 1
+                writable = captured.receiver
+            writable = captured.record_positions[writable] + 1
             receipt["assumptions"].append(
                 f"Record parameter {writable} is writable and disjoint from every other input, "
                 "including the headers and contents of any observed tables. "
@@ -942,6 +982,10 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             receipt["assumptions"].append(
                 "Each immutable integer slice is in linear memory with base + stride * length <= 2^32. "
                 "Each row holds one in-range bit pattern in column zero, with stride 4 for i32 or 8 for i64.")
+        if captured.row_slices:
+            receipt["assumptions"].append(
+                "Each immutable record slice is in linear memory with base + stride * length <= 2^32. "
+                "Rows are packed, and each observed column holds an in-range bit pattern at its offset.")
         if captured.writer and captured.writer.get("growth"):
             receipt["assumptions"].append(
                 "The exclusive 24-byte array header has no extension and global 11 is zero. "

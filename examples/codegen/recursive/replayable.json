@@ -1,0 +1,11 @@
+[
+  {
+    "function": "cg_replayable",
+    "params": "Program&,i64",
+    "requires": ["ends", ["field", "p", "nodes"], "node", [
+      [["||", ["==", "kind", 21], ["==", "kind", 18]], ["left", ["field", "p", "nodes"]]],
+      [["==", "kind", 22], ["left", ["field", "p", "nodes"]]],
+      [["==", "kind", 22], ["right", ["field", "p", "nodes"]]]
+    ]]
+  }
+]
