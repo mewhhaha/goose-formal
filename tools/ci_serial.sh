@@ -10,7 +10,8 @@ check_fixed_writers() {
     local work fixed
     mkdir -p build
     work=$(mktemp -d build/writers-XXXXXXXX)
-    time_stage writers-generate ./gooxedo batch "$SELFHOST/main.goose" examples/emission/fixed/plan.json \
+    # Four of these at once come close to the 16 GB of a hosted runner.
+    GOOXEDO_JOBS=3 time_stage writers-generate ./gooxedo batch "$SELFHOST/main.goose" examples/emission/fixed/plan.json \
         --coverage "$SELFHOST" | tee "$work/fixed.log"
     fixed=$(tail -n 1 "$work/fixed.log")
     time_stage writers-replay ./gooxedo replay "$fixed" --require-current

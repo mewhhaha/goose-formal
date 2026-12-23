@@ -20,7 +20,7 @@ import proof_machine
 import proof_paths
 import proof_search
 import proof_writers
-from tools import ci_timing, extractor
+from tools import ci_timing, extractor, workers
 from trusted import bend as elaborator, modulecheck, syntax
 from trusted.capture import Selector, capture_root, described, replay_rows
 from trusted.contracts import describe, read_contracts, render, return_value, unique_keys
@@ -280,7 +280,7 @@ FORMAT = 8
 KERNEL_INIT = Lock()
 
 
-def independent(fn, items):
+def independent(fn, items, *, shared=False):
     """Run isolated proof jobs, preserving request order and propagating failures."""
     jobs = int(os.environ.get("GOOXEDO_JOBS", "1"))
     if jobs < 1:
@@ -288,11 +288,8 @@ def independent(fn, items):
     if jobs == 1:
         yield from map(fn, items)
         return
-    pool = ThreadPoolExecutor(max_workers=jobs)
-    try:
-        yield from pool.map(fn, items)
-    finally:
-        pool.shutdown(wait=True, cancel_futures=True)
+    # Only threads share KERNEL_INIT, which guards Bend's first kernel build.
+    yield from workers.ordered(fn, items, jobs, shared=shared or not os.environ.get("BENDTT"))
 
 
 def run(*args, data=None, cwd=None, env=None):
@@ -1186,6 +1183,7 @@ def reproduce(receipt, request, extraction):
         # hashed the saved book independently. Require the exact same
         # proof bytes and all other artifacts before accepting either.
         compare(receipt, fresh, "recompiled receipt")
+        return fresh
 
 
 def report_reference(receipts):
@@ -1223,8 +1221,9 @@ def replay_module(path, archive, kernel_only, current, check_calls, plan=None, *
                                  library="--library" in archive["flags"],
                                  hosted_pages=modulecheck.hosted_pages(archive["flags"]))
         jobs = zip(records, requests, extracted, strict=True)
-        for _ in independent(lambda job: reproduce(*job), jobs):
-            pass
+        replayed = independent(lambda job: reproduce(*job), jobs)
+        # A forked worker completes its own copy of the receipt. Return that one.
+        extracted = [(*job[:3], fresh) for job, fresh in zip(extracted, replayed, strict=True)]
     if check_calls or check_group:
         print(*modulecheck.call_obligations(path.parent, rebuilt, group=check_group), sep="\n")
     report_reference(records)
@@ -1326,7 +1325,7 @@ def verify_batch(requests, extractions, archive, progress, wasm, tree, complete,
         request, extraction = job
         return verify(*extraction, request.proofs, request.contracts, archive, progress)
 
-    for result in independent(verify_one, zip(requests, extractions, strict=True)):
+    for result in independent(verify_one, zip(requests, extractions, strict=True), shared=progress is not None):
         report(*result)
     if archive:
         return index_batch(archive, wasm, tree, complete, check_calls, check_group)
