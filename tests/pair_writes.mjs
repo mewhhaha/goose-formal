@@ -131,6 +131,8 @@ export function liveCell(name, call, memory, signature) {
       }
     }
   }
+  body.writeUInt8(2, cells + 8);
+  assert.throws(() => checkReceiver(receipt, memory, owner), /invalid boolean in cells.live/);
   assert(updates && same && faults);
   console.log(`${name} passed ${updates} updates, ${same} unchanged flags and ${faults} bound faults.`);
 }

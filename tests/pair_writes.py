@@ -117,9 +117,14 @@ def check(folder):
     path = folder / "capture.json"
     original = path.read_bytes()
     try:
-        for keyed in ([0], [1], [1, 0], [0, 1, 2, 3], [0, 2], [0, 0, 1], [False, True], [], None):
+        for keyed in ([0], [1], [1, 0], [0, 1, 2, 3], [0, 2], *([[0, 1]] if name == "set_live" else []), [0, 0, 1], [False, True], [], None):
             changed, claim = copy.deepcopy((evidence, signature))
             changed["functions"][0]["keyed"] = claim["keyed"] = keyed
+            # Clear the matching write role too, so no other table disagrees.
+            for layout in (changed["functions"][0]["projected"], claim["projected"]):
+                for field in layout["observed"]:
+                    if "table" in field and field["ordinal"] not in (keyed or []):
+                        field["table"].pop("revise", None)
             path.write_text(json.dumps(changed))
             try:
                 kernel.audit(folder, receipt["wasm"], claim, name, receipt.get("contracts"))
@@ -127,6 +132,27 @@ def check(folder):
                 assert "differs from proof signature" not in str(error), error
             else:
                 raise AssertionError(f"accepted writable tables {keyed}")
+
+        # Stores that no table recognizes must fail, not go unseen.
+        stores = [n for n in evidence["nodes"] if n["kind"] == 36]
+        columns = [n for n in stores if nodes[n["left"]]["kind"] == 21 and nodes[nodes[n["left"]]["left"]]["kind"] == 22]
+        table = next(iter(columns), None) or next(n for n in stores if nodes[n["left"]]["kind"] == 22)
+        element = nodes[nodes[table["left"]]["left"] if columns else table["left"]]
+        loose = next(n for n in evidence["nodes"] if n["kind"] == 17)
+        fresh = max(n["id"] for n in evidence["nodes"]) + 1
+        whole = element["type_id"] if columns else 1000
+        for label, target in (("whole row", element | {"type_id": whole}),
+                              ("slice", element | {"third": element["right"]}),
+                              ("local row", nodes[element["left"]] | {"left": loose["id"]})):
+            changed = copy.deepcopy(evidence)
+            changed["nodes"] += [target | {"id": fresh}, table | {"id": fresh + 1, "left": fresh}]
+            path.write_text(json.dumps(changed))
+            try:
+                kernel.audit(folder, receipt["wasm"], signature, name, receipt.get("contracts"))
+            except ValueError as error:
+                print("Rejected a store through a", label, "-", error)
+            else:
+                raise AssertionError(f"accepted a store through a {label}")
     finally:
         path.write_bytes(original)
     try:

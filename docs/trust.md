@@ -550,7 +550,8 @@ array it names. A store through one header therefore cannot change
 the other array, even when the payloads or indices coincide.
 
 The kernel audit checks each element assignment against the declared
-field, the exclusive receiver, the operator and the element type. The
+field, the exclusive receiver, the operator and the element type. It
+classifies every assignment itself and rejects any other form, so the
 listed ordinals must be exactly the arrays with such an assignment.
 The result is the whole projected record. The arrays are embedded
 `[>..]` fields of integers or records, and their lengths stay fixed. Receipts
@@ -566,6 +567,8 @@ or its callees write. Appends are not supported in these functions. The interpre
 a column of a record row. Rows hold integers, so the source model writes
 1 or 0 and compares the old byte with zero. The interpreter accepts a
 one-byte store of a Boolean only at a one-byte column of a listed array.
+Incoming Boolean columns must hold 0 or 1, as elsewhere, because the
+compiled code compares whole bytes. `checkReceiver` checks this.
 The law covers the early return, which leaves the record unchanged when
 the flag already has the requested value. It says nothing about whether
 the word agreed with the flag before the call.

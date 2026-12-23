@@ -63,6 +63,13 @@ function checkTables(projected, receiver, revised, view, region, addresses) {
     check(Number.isInteger(table.stride) && table.stride > 0, `invalid stride for ${name}`);
     // Never wrap row counts or products to 32 bits during the checks.
     region(`${name} payload`, data, rows * table.stride);
+    // The proofs read a Boolean column as zero or nonzero. The compiled
+    // code may compare the whole byte.
+    for (const column of table.columns.filter(c => c.type === 1)) {
+      for (let at = data + column.offset, end = data + rows * table.stride; at < end; at += table.stride) {
+        check(view.getUint8(at) < 2, `invalid boolean in ${name}.${column.name}`);
+      }
+    }
     tables.push({name, writable, header, data, rows, stride: table.stride});
   }
   return tables;

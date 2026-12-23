@@ -626,8 +626,8 @@ class Projection:
         self.bindings = {}
         self.local_rows = {}
         self.live_rows = {}
-        self.borrowed_rows = []
-        self.flag_columns = False
+        self.borrowed_rows = {}
+        self.flag_columns = set()
         self.constants = {}
         self.output_globals = {}
         self.globals = {}
@@ -1077,7 +1077,7 @@ class Projection:
         slot = self.bind(fn, n, 10, scope, info)
         self.local_rows[n["symbol"]] = (table, borrowed)
         if update:
-            self.borrowed_rows.append(tab)
+            self.borrowed_rows.setdefault(fn["id"], []).append(tab)
         if borrowed and fn["id"] in self.revising:
             # Check the borrow at its declaration. Retain the evaluated
             # index, not a row snapshot or an expression to evaluate again.
@@ -1620,9 +1620,10 @@ class Projection:
                 # A borrowed row is read once, at its binding. This matches
                 # the source only while no store can reach its table.
                 held = {f"G.Member{{{output}n, {f['ordinal']}n}}" for f in tables if f["ordinal"] not in keys}
-                require(set(self.borrowed_rows) <= held, "a row is borrowed from a table that changes")
-                if inline and (None in edited or len(keys) > 1 or scalar or self.borrowed_rows
-                               or self.flag_columns):
+                borrowed = self.borrowed_rows.get(key, [])
+                require(set(borrowed) <= held, "a row is borrowed from a table that changes")
+                if inline and (None in edited or len(keys) > 1 or scalar or borrowed
+                               or output in self.flag_columns):
                     # Every store names its table by the header's offset, so
                     # several tables and scalar fields can change together.
                     entry["keyed"] = sorted(keys)
@@ -1664,7 +1665,7 @@ class Projection:
                 entry["descent"] = {"loop": statements[-2]["id"], "targets": [],
                                     "row": statements[0]["symbol"]}
             tree = self.statements(fn, statements, results, scope, prefixes)
-        require(not (self.borrowed_rows or self.flag_columns) or "keyed" in entry,
+        require(not (key in self.borrowed_rows or self.flag_columns & set(slots)) or "keyed" in entry,
                 "expected fixed-length embedded tables")
         if key in self.revising or "revision" in entry:
             # Observations are shared across reborrows. Only an assignment
@@ -2512,7 +2513,7 @@ class Projection:
             rhs = self.term(value["id"], scope)
         if field["type_id"] == 1:
             # Rows hold integers. A bool is stored as the byte 1 or 0.
-            self.flag_columns = True
+            self.flag_columns.add(slot)
             rhs = f"G.If{{{rhs}, G.Integer{{1n}}, G.Integer{{0n}}}}"
         change = f"G.Pair{{{i}, G.Pair{{G.Integer{{{column}n}}, {rhs}}}}}"
         return f"G.Update{{{slot}n, {key}n, G.Revise{{{base}, {change}}}}}"

@@ -473,6 +473,8 @@ def receiver_member(member, nodes, record, owners):
     if member["kind"] != 21 or member["symbol"] not in record["fields"]:
         return False
     access = nodes[member["left"]]
+    if access["left"] not in nodes:
+        return False
     name = nodes[access["left"]]
     return (access["kind"] == 18 and access["integer"] == 23 and access["type_id"] == record["element"]
             and name["kind"] == 17 and name["symbol"] in owners and name["type_id"] == record["id"]
@@ -509,6 +511,37 @@ def stores_column(action, field, nodes):
     ref = nodes[index["left"]] if member["kind"] == 21 and index["kind"] == 22 else index
     header = nodes[ref["left"]] if ref is not index and ref["kind"] == 18 else ref
     return header is not index and header["kind"] == 21 and header["symbol"] == field
+
+
+def changed_tables(capture, record, nodes):
+    """Classify every assignment and return the tables of the record that change.
+
+    The tables with a store are found here without the captured list. An
+    assignment of any other form is an error, never something to skip.
+    """
+    owners = set()
+    for fn in capture["functions"]:
+        param = nodes.get(nodes[fn["root"]]["first"], {})
+        if param.get("kind") == 4 and param["type_id"] == record["id"]:
+            owners.add(param["symbol"])
+    locals_ = {n["symbol"] for n in nodes.values() if n["kind"] == 10 and n["flags"] & 1}
+    changed = set()
+    for action in nodes.values():
+        if action["kind"] != 36:
+            continue
+        target = nodes[action["left"]]
+        if target["kind"] == 17 and target["symbol"] in locals_:
+            continue
+        if receiver_member(target, nodes, record, owners) and target["type_id"] in TYPES:
+            continue
+        index = nodes[target["left"]] if target["kind"] == 21 else target
+        header = nodes[index["left"]] if index["kind"] == 22 and index["third"] == -1 else index
+        if header is index or not receiver_member(header, nodes, record, owners):
+            raise ValueError("unrecognized assignment beside several tables")
+        if target is index and index["type_id"] not in TYPES:
+            raise ValueError("cannot replace a whole row")
+        changed.add(record["fields"].index(header["symbol"]))
+    return sorted(changed)
 
 
 def table_layout(field, nodes, tokens, types, writable=False, revision=False, record_owner=None, owners=(), keyed=False):
@@ -766,6 +799,10 @@ def projected_fields(capture, record):
                             raise ValueError("invalid slice parameter")
                         owners.add(param["symbol"])
                 info["table"] = table_layout(field, nodes, tokens, components, writable, revision, record, owners, keyed)
+                # List updates check their own stores and table roles.
+                if (not entry.get("link") and not info["table"].keys() & {"revise", "append"}
+                        and any(n["kind"] == 36 and stores_column(n, field, nodes) for n in nodes.values())):
+                    raise ValueError("unlisted existing-row assignment")
                 if size != components[ty]["size"]:
                     raise ValueError("inconsistent table field size")
             elif size != {1: 1, 4: 4, 6: 1, 8: 4, 5: 8, 9: 8}.get(ty):
@@ -909,6 +946,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             tables = [f for f in fields if "table" in f]
             if (len(records) != 1 or records[0]["name"].startswith("const ")
                     or keyed != [f["ordinal"] for f in tables if f["table"].get("revise")]
+                    or keyed != changed_tables(capture, projected, {n["id"]: n for n in capture["nodes"]})
                     or any(f["table"]["mode"] != "inline" or f["table"].get("append") for f in tables)
                     or any(t not in TYPES or t == 12 for t in params[len(fields):])):
                 raise ValueError("invalid layout for an update of several tables")
