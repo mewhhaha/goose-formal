@@ -2488,9 +2488,15 @@ class Projection:
         return f"G.Update{{{slot}n, {key}n, {value}}}"
 
     def generic_helper(self, call):
-        """A void instance of a template whose leading argument is a field."""
+        """A template instance called with a table field, a borrowed count and an item."""
         decl = row(self.symbols, call["symbol"])["node"]
         if decl < 0 or call["first"] < 0 or row(self.nodes, call["first"])["kind"] != 21:
+            return False
+        borrow = row(self.nodes, call["first"])["next"]
+        if borrow < 0 or row(self.nodes, borrow)["kind"] != 18 or row(self.nodes, borrow)["integer"] != 49:
+            return False
+        item = row(self.nodes, borrow)["next"]
+        if item < 0 or row(self.nodes, item)["next"] != -1:
             return False
         origin = row(self.nodes, decl)["origin"]
         return origin >= 0 and bool(row(self.nodes, origin)["flags"] & 128)

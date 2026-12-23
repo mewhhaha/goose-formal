@@ -4264,7 +4264,7 @@ def frozen(fields: Slot, +xs: List<&2,List<&2,Nat>>) -> Slot:
     case _: Unknown{}
 
 # A linked predicate may borrow the receiver while the table and the
-# arena are untouched. Run its whole body with its own loop budget. It
+# arena are untouched. It sees the current fields. Run its whole body with its own loop budget. It
 # contains no store, and observe checks the stack pointer it restores.
 def extend_call(body: Code, arity: Nat, stack: Stack, state: State, ls: Locals, m: Nat, normal: Flow) -> Flow:
   match arity stack state:

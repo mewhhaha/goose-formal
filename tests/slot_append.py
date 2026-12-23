@@ -14,6 +14,7 @@ from trusted import capture, kernel
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = """struct Set { rows: i64[>..]&, used: i64, other: i64[>..]&, count: i64 }
+struct Out { code: u8[>..]&, used: i64 }
 
 inline fn put<T>(arr: T[>..]&, len: i64&, item: T) {
     if len < arr.len { arr[len] = item; } else { arr.push(item); }
@@ -58,6 +59,8 @@ fn stale_read(s: Set&, x: i64) {
     if seen { return; }
     put(s.rows, s.used, x);
 }
+fn relayed<T>(out: u8[>..]&, v: T) { out.push(v as u8); }
+fn emit(w: Out&, op: i64) { if op == 3 { return; } relayed(w.code, op); relayed(w.code, op); }
 fn no_write(s: Set&, x: i64) { if x < 0 || s.used >= 32 || has(s, x) { return; } s.used = x; }
 fn constant(s: Set&, x: i64) { if x < 0 || s.used >= 32 || has(s, x) { return; } put(s.rows, s.used, 7); }
 """
@@ -84,7 +87,10 @@ def unsupported(compiler):
         roots = {ir["tokens"][n["token"]]["text"]: n["id"] for n in ir["nodes"] if n["kind"] == 3 and n["origin"] < 0}
         plan = capture.capture_root(ir, roots["add"]).extension
         assert (plan["table"], plan["count"]) == (0, 1), plan
-        subprocess.run([ROOT / "gooxedo", "model", source, "add", "--library"], check=True, stdout=subprocess.DEVNULL)
+        # A generic byte writer is an ordinary emission, not a slot write.
+        assert not capture.capture_root(ir, roots["emit"]).extension
+        for name in ("add", "emit"):
+            subprocess.run([ROOT / "gooxedo", "model", source, name, "--library"], check=True, stdout=subprocess.DEVNULL)
         for name, why in UNSUPPORTED.items():
             try:
                 capture.capture_root(ir, roots[name])
@@ -134,6 +140,11 @@ def changed_receipts(folder, receipt):
         case = Path(shutil.copytree(folder, Path(work) / "proof"))
         path = case / "capture.json"
         evidence = json.loads(path.read_bytes())
+        def audit(changed):
+            kernel.audit(case, receipt["wasm"], changed, receipt["function"], receipt.get("contracts"))
+
+        path.write_text(json.dumps(evidence))
+        audit(signature)
         for wrong in cases:
             for both in (False, True):
                 changed = {**signature, "extension": wrong}
@@ -145,7 +156,7 @@ def changed_receipts(folder, receipt):
                         del function["extension"]
                 path.write_text(json.dumps(evidence))
                 try:
-                    kernel.audit(case, receipt["wasm"], changed, receipt["function"], receipt.get("contracts"))
+                    audit(changed)
                 except (ValueError, KeyError, TypeError):
                     pass
                 else:

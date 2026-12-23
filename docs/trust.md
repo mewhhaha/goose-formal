@@ -507,9 +507,11 @@ table, or append one, and then increment the count held by the same
 record. The write must be the last action and use a generic helper with
 the exact body that [slots.py](../trusted/slots.py) checks against the
 source, the checked nodes and the archived rows. A guard before it may
-pass the record to a read-only Boolean search. Its answer always refers
-to the table and count that the function received, because a call after
-either write traps in `W.run_extension`. The result is the final record.
+pass the record to a read-only Boolean search. The write is the only
+effect and comes last, so the answer refers to the table and count that
+the function received. `W.run_extension` gives the search the current
+fields and does not model such a call once a row was written. The result
+is the final record.
 Another helper body, a second write, or a table or count that differs
 from the searched one is rejected.
 The [nonnegative symbols](../examples/optimizer/add-nonneg/LAWS.bend)
