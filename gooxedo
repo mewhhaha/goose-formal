@@ -686,12 +686,16 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
         if scan:
             shutil.copyfile(ROOT / "src/Loop.bend", folder / "Loop.bend")
         backend = proof_search.backend(captured, quoted) if generate and not split else None
-        external = split or backend is not None or (not generate and (proofs / "BACKEND.bend").is_file())
+        # The path search relates an error report to the source on its own.
+        derived = not generate and captured.report is not None and not (proofs / "BACKEND.bend").is_file()
+        external = split or derived or backend is not None or (not generate and (proofs / "BACKEND.bend").is_file())
         modules["Target.bend"], finish = quoted.modules(captured, external)
         imports = "import ./Target.bend as Target\n"
         if external:
             if backend is not None:
                 modules["BACKEND.bend"] = backend
+            elif derived:
+                modules["BACKEND.bend"] = proof_paths.backend(bend, run, ROOT / "src", modules, captured, quoted.metadata)
             elif not generate:
                 shutil.copyfile(proofs / "BACKEND.bend", folder / "BACKEND.bend")
             imports += "import ./BACKEND.bend as Backend\n"
