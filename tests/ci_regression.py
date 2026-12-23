@@ -19,7 +19,7 @@ from trusted.contracts import unique_keys
 GROUPS = {
     "regression-core": (check.core_checks, check.final_checks),
     "regression-arithmetic": (check.arithmetic_checks,),
-    "regression-library": (check.library_checks,),
+    "regression-library": (check.library_checks, check.wasm_functions),
     "regression-frontend": (check.frontend_suite, check.writer_checks,
                             check.compiler_reads, check.growth, check.interner, check.moved_loads),
     "regression-rows": (check.row_push,),
