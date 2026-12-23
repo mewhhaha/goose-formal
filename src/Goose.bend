@@ -39,6 +39,9 @@ type Expr is Data:
   Follow{record: Nat, field: Nat, key: Nat, narrow: Bool, gate: S.Gate, start: Expr}
   Walk{record: Nat, field: Nat, slot: Nat, test: Expr, stop: Expr, found: Expr, step: Expr, finish: Expr}
   Span{source: Nat, slot: Nat, stop: Expr, found: Expr, finish: Expr}
+  # A loop over a byte slice that can update several locals. Its body
+  # continues through Recur after rebinding them, or leaves the function.
+  Across{source: Nat, body: Expr}
   Endpoint{left: Expr, right: Expr}
   Limit{view: Expr, sum: Expr}
   Slice{slice: Expr, bounds: Expr}
@@ -276,6 +279,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.Fault{}
     case Span{source,slot,stop,found,finish}:
       S.Fault{}
+    case Across{source,body}:
+      S.Fault{}
     case Step{out, state, body, rest}:
       S.resume(execute(body,env,policy),
         +a => +b => execute(rest,Bind{state,b,Bind{out,a,env}},policy))
@@ -465,6 +470,8 @@ def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
     case Walk{record, field, slot, test, stop, found, step, finish}:
       True{}
     case Span{source,slot,stop,found,finish}:
+      True{}
+    case Across{source,body}:
       True{}
     case Loop{limit, out, state, body}:
       Bool.or(fixed,needs_expansion(body,fixed))
@@ -686,6 +693,10 @@ def expand(e: Expr, +env: Env) -> Expr:
       gate : Expr = Binary{S.SignedLt{},Name{slot},Length{Name{source}}}
       step : Expr = Compute{S.Plus{},False{},Name{slot},Integer{1n}}
       Let{slot,Integer{0n},walk(fuel,slot,gate,expand(stop,env),expand(found,env),step,expand(finish,env))}
+    # One visit for each byte and a last one for the failing test. The
+    # body holds no other loop, so an unexpanded one there cannot run.
+    case Across{source,body}:
+      descend(S.visits(lookup(env,source)),0n,body)
     case Loop{limit, out, state, body}:
       copies(limit,out,state,expand(body,env),Abort{})
     case RankedTree{record,keys,links,body}:

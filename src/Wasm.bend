@@ -2043,6 +2043,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Small{B.low(8n, x)}, s}, state}
     case And32{} Push{LowMask{}, Push{Full32{x}, s}}:
       Run{ls, Push{Half{B.low(16n, x)}, s}, state}
+    # Two loaded bytes are subtracted at 32 bits. The later mask keeps
+    # the low byte, so a borrow stays visible until then.
+    case Sub32{} Push{Small{b}, Push{Small{a}, s}}:
+      Run{ls, Push{Full32{S.difference(32n,a,b)}, s}, state}
     case Sub32{} Push{Full32{b}, Push{Small{a}, s}}:
       Run{ls, Push{Full32{S.difference(32n,a,b)}, s}, state}
     case Shl32{} Push{Full32{n}, Push{Full32{x}, s}}:
@@ -3215,6 +3219,9 @@ def resume_locals(body: Code, ls: Locals) -> Locals:
       prefix(9n,ls)
     case Step{Get{i},Step{Large32{size},Call{index,2n,resolver,tail}}}:
       prefix(8n,ls)
+    # An i64 cursor is reloaded before any temporary is read.
+    case Step{Get{i},Step{Small32{size},Call{index,2n,resolver,tail}}}:
+      prefix(9n,ls)
     # After inlining a walk, the owner used by the first load can be
     # outside the low locals. Backedge.prefix_preserves covers any size.
     case Step{Get{i},Step{Const64{0n},Step{LtS64{},Step{BrIf{1n},Block{Step{Get{+j},body},tail}}}}}:
@@ -3337,6 +3344,9 @@ def bounded(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Na
     # Preserve the whole instruction sequence and charge every backedge.
     case Step{Get{i},Step{Large32{size},Call{index,2n,resolver,tail}}}:
       rounds(limit,Step{Get{i},Step{Large32{size},Call{index,2n,resolver,tail}}},Jump{0n,ls,state},m)
+    # The same for a loop that starts by loading its i64 cursor.
+    case Step{Get{i},Step{Small32{size},Call{index,2n,resolver,tail}}}:
+      rounds(limit,Step{Get{i},Step{Small32{size},Call{index,2n,resolver,tail}}},Jump{0n,ls,state},m)
     case Step{Get{i},Step{Const64{mask},rest}}:
       rounds(limit,Step{Get{i},Step{Const64{mask},rest}},Jump{0n,ls,state},m)
     case Step{Get{i},Step{False32{},Step{LtS32{},rest}}}:
@@ -3461,6 +3471,7 @@ def run_span(code: Code, locals: Locals, m: Nat, source: Slot) -> S.Value:
   match source:
     case Packed{ptr,n,data}: run_with(code,locals,m,1n+n)
     case Rows{ptr,stride,cols,xs}: run_with(code,locals,m,1n+S.rows(xs))
+    case DirectSlice{ptr,n,data}: run_with(code,locals,m,1n+n)
     case _: S.Fault{}
 
 def direct_slice(first: Slot, ls: Locals) -> Locals:

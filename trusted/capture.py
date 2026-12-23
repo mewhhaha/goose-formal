@@ -3652,7 +3652,11 @@ class Projection:
                 prefixes.append(f"G.Let{{{slot}n, {value},")
             elif n["kind"] == 10 and n["flags"] & (1 << 23):
                 prefixes.extend(self.unpack(fn, n, scope))
-            elif n["kind"] == 10 and n["flags"] & 1 and self.loop_seed(n):
+            elif n["kind"] == 28 and "word_cell" in self.functions[fn["id"]]:
+                require(not nested, "loop in returning guard")
+                return self.cursor_loop(fn, n, [*pending, statements[-1]], results, scope)
+            elif (n["kind"] == 10 and n["flags"] & 1 and "word_cell" not in self.functions[fn["id"]]
+                  and self.loop_seed(n)):
                 if nested and len(statements) == 4 and statements[1] is n and statements[2]["kind"] == 29:
                     return self.counted_link(fn, statements, results, scope)
                 require(not nested, "loop in returning guard")
@@ -4556,6 +4560,75 @@ class Projection:
             value = f"G.Compute{{S.{op}{{}}, False{{}}, {previous}, {value}}}"
         return slot, previous, value
 
+    def cursor_bound(self, fn, test, scope):
+        """The slice parameter in the leading cursor < bytes.len test."""
+        while test["kind"] == 19 and test["integer"] == 52:
+            test = row(self.nodes, test["left"])
+        require(test["kind"] == 19 and test["integer"] == 39 and self.record(test)["text"] == "<",
+                "expected a leading bound on the cursor")
+        entry = self.functions[fn["id"]]
+        length = row(self.nodes, test["right"])
+        require(self.term(test["left"], scope) == f"G.Name{{{cell_slot(entry)}n}}" and length["kind"] == 20,
+                "expected the shared cursor below a slice length")
+        sources = [slot for slot, ty in zip(entry["slots"], entry["params"]) if ty == 12
+                   and self.term(length["id"], scope) == f"G.Length{{G.Name{{{slot}n}}}}"]
+        require(len(sources) == 1 and entry.setdefault("span", sources[0]) == sources[0],
+                "expected a direct byte slice parameter")
+        walk_parameter(entry)
+        return sources[0]
+
+    def cursor_loop(self, fn, loop, after, results, scope):
+        """A while loop that advances the shared cursor and other locals.
+
+        The slice length only supplies the number of trips. The test, every
+        statement and the exits remain ordinary expressions, evaluated in
+        source order. Falling off the body reaches Recur with the updated
+        locals in scope. Running out of trips faults.
+        """
+        body, guard = (row(self.nodes, loop[k]) for k in ("right", "left"))
+        require(self.record(loop)["text"] == "while" and self.record(body)["text"] == "{" and body["kind"] == 11
+                and loop["type_id"] == body["type_id"] == 0 and guard["type_id"] == 1 and body["next"] == -1
+                and all(n["coerced_type"] == n["captures"] == -1 for n in (loop, body))
+                and loop["first"] == loop["third"] == loop["symbol"] == -1 and loop["next"] == after[0]["id"],
+                "expected a while loop over the shared cursor")
+        source = self.cursor_bound(fn, guard, scope)
+        test = self.term(guard["id"], scope)
+        inner = scope.copy()
+        steps = []
+        for n in chain(self.nodes, body["first"]):
+            self.record(n)
+            if n["kind"] == 10:
+                require(not n["flags"] & (1 | 1 << 23) and row(self.nodes, n["right"])["type_id"] == n["type_id"],
+                        "expected an immutable loop local")
+                value = self.term(n["right"], inner)
+                steps.append(f"G.Let{{{self.bind(fn, n, 10, inner)}n, {value},")
+            elif n["kind"] == 27:
+                block = row(self.nodes, n["right"])
+                self.record(block)
+                require(n["third"] == -1 and n["type_id"] == 0 and block["kind"] == 11
+                        and row(self.nodes, n["left"])["type_id"] == 1, "expected an early return in a cursor loop")
+                early = self.nested_return(fn, list(chain(self.nodes, block["first"])), results, inner)
+                steps.append(f"G.If{{{self.term(n['left'], inner)}, G.Block{{{early}}},")
+            else:
+                require(n["kind"] == 36, "unsupported statement in a cursor loop")
+                slot, _, value = self.update(n, inner)
+                steps.append(f"G.Let{{{slot}n, {value},")
+        again = "G.Recur{}"
+        for step in reversed(steps):
+            again = f"{step}\n    {again}}}"
+        finish = self.nested_return(fn, after, results, scope)
+        self.functions[fn["id"]]["traversal"] = next(iter(self.functions.values()))["traversal"] = True
+        self.memory = self.arithmetic = True
+        return f"G.Across{{{source}n, G.If{{{test},\n    {again},\n    {finish}}}}}"
+
+    def nested_return(self, fn, statements, results, scope):
+        require(statements and statements[-1]["kind"] == 33, "expected a return")
+        prefixes = []
+        tree = self.statements(fn, statements, results, scope.copy(), prefixes, nested=True)
+        for step in reversed(prefixes):
+            tree = f"{step}\n    {tree}}}"
+        return tree
+
     def update(self, action, scope, context=None):
         if (slot := self.cell_name(action["left"], scope)) is not None:
             return self.cell_update(action, scope, slot)
@@ -5334,6 +5407,12 @@ class Projection:
             if n["aux"] == ty == row(nodes, n["left"])["type_id"] == row(nodes, n["right"])["type_id"]:
                 return f"G.Binary{{S.BitOr{{{TYPES[ty][3]}n}}, {term(n['left'])}, {term(n['right'])}}}"
             return self.join(n, scope)
+        if k == 19 and t["text"] == "-" and ty == 6:
+            # Compiled code masks the i32 difference back to one byte.
+            require(sym == -1 and t["kind"] == n["integer"] == 22 and n["aux"] == 6
+                    and all(row(nodes, n[side])["type_id"] == 6 for side in ("left", "right")),
+                    "expected a u8 difference")
+            return f"G.Binary{{S.WrapSub{{8n}}, {term(n['left'])}, {term(n['right'])}}}"
         if k == 19 and t["text"] in ("+", "-") and ty in (8, 9):
             add = t["text"] == "+"
             other = row(nodes, n["right"])["type_id"]

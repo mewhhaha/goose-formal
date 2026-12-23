@@ -79,6 +79,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
         enforce(step,rules),enforce(finish,rules)}
     case G.Span{source,slot,stop,found,finish}:
       G.Span{source,slot,enforce(stop,rules),enforce(found,rules),enforce(finish,rules)}
+    case G.Across{source,body}:
+      G.Across{source,enforce(body,rules)}
     case G.Each{src, item, ix, acc, body, finish}:
       G.Each{src,item,ix,acc,enforce(body,rules),enforce(finish,rules)}
     case G.GrowRecord{array,target,bytes}:
