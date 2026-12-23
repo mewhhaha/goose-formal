@@ -1177,9 +1177,9 @@ six record and two null defaults. The audit checks the copies and positions.
 Proving evaluation of a supplied expression still requires the body check.
 
 These are IR occurrences, so copies of a source expression can count
-more than once. The check starts from the nodes present in the dump.
-It does not establish that the compiler preserved every body expression.
-It checks the shape of admitted conversions, including 11 optional
+more than once. These checks start from the nodes present in the dump,
+so an expression that the compiler dropped would not be counted. The
+[body comparison](#body-expressions) covers that case. It checks the shape of admitted conversions, including 11 optional
 parameter reference narrowings. The separate [non-null path
 check](#non-null-paths) tests the conditions for these uses. Bounds,
 argument values and overload selection remain separate work.
@@ -1189,6 +1189,41 @@ The checker reports 10,867 builtin names, 441 external calls and 113
 untyped calls separately. It also distinguishes 6,140 array methods
 and 941 untyped accesses from typed field references and indices.
 No execution claim follows from these counts.
+
+### Body expressions
+
+`--bodies` parses every function body from the source bytes with a
+[separate parser](../trusted/bodies.py) and walks the result together
+with the checked tree. All 2,803 bodies and 47 specialized copies match:
+
+| Compared | Count |
+|---|---:|
+| Expressions and statements | 574,566 |
+| Written types | 13,251 |
+| Added dereferences and references | 64,223 and 5,762 |
+| Added record fields and default arguments | 9,620 and 1,452 |
+| Added returns at the end of procedures | 596 |
+| Records with fields out of declaration order | 12 |
+| Dropped statements after an endless loop | 8 |
+| Folded complements of a literal | 4 |
+| Comparisons of byte views through a generated loop | 17 |
+
+Each source expression needs exactly one node at its position, with the
+same operator, literal, number of operands and order. Nodes that the
+checker adds are accepted only in the forms in the table. A node may
+not be used twice, keep an extra child or carry an unknown flag.
+
+[The test](../tests/bodies.py) changes the kind, token, payload, flags
+and links of each node in a small program one at a time, and changes the
+source under an unchanged tree. All of these are rejected except the
+flag that marks a proven bound, which is a claim of the checker.
+
+The parser, the list of accepted additions and the meaning of each node
+kind are trusted. The comparison does not show that types, coercions,
+overloads and names are resolved correctly. The dump keeps only the
+digits in front of the point of a floating literal, so its bits are not
+compared. Syntax that the selfhost does not use, such as `match` and
+`defer`, is refused.
 
 ### Lexer and parser
 

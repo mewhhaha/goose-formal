@@ -4090,6 +4090,7 @@ def frontend_suite(work):
     import_checks(work)
     lexer_checks(work)
     binding_checks(work)
+    run("python3", ROOT / "tests/bodies.py")
     cast_checks(work)
     tree_checks(work)
 

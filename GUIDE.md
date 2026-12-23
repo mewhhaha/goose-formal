@@ -2333,6 +2333,20 @@ signed extremes and runs of up to 257 invalid tokens. [Mutations](tests/cursor.p
 substitute a callee of the same type, a branch depth, an equality test
 and field offsets. Each altered module still validates as Wasm.
 
+### Body expressions
+
+```sh
+./gooxedo frontend --source "$src/main.goose" --tree "$src" --bodies
+```
+
+The [body checker](trusted/bodies.py) parses each function body from the
+source bytes and compares every expression with its node in the checked
+tree, including order, operators and literals. It fails on a missing,
+moved, repeated or added node. The compiler's own additions, such as
+dereferences and default arguments, are accepted only in listed forms.
+This is a comparison in Python, without a Bend proof. See the
+[counts and limits](docs/manifest.md#body-expressions).
+
 ### Module resolution
 
 ```sh
