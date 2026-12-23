@@ -643,7 +643,8 @@ class Target:
                         and not capture.writer and not (capture.link and index == 0) and (capture.revision is None or capture.slice_edit)
                         and capture.receiver in (None, index) and (not capture.stores or index in capture.stores)
                         and not layout["name"].startswith("const "))
-            cells = "W.Unknown{}"
+            cells = inner = "W.Unknown{}"
+            stored = None
             order = list(enumerate(leaves(layout), first))
             if capture.evidence["functions"][0].get("guarded_push"):
                 # The machine starts from the reserved table of the first cell.
@@ -680,10 +681,16 @@ class Target:
                     tag = {1: "Flag", 4: "Full32", 8: "Full32", 6: "Small", 5: "Long", 9: "Long"}[field["type"]]
                     value = f"S.bits64(p{i})" if capture.masked_field(field) else f"p{i}"
                     slot = f"W.{tag}{{{value}}}"
-                if not writable:
+                if "reference" in field:
+                    stored = field["reference"]["offset"]
+                    inner = f"W.Cell{{{field['offset']}n, {slot}, {inner}}}"
+                elif not writable:
                     cells = f"W.Cell{{{field['offset']}n, {slot}, {cells}}}"
                 else:
                     cells = f"W.Entry{{{field['offset']}n, {field['ordinal']}n, {slot}, {cells}}}"
+            if stored is not None:
+                expect(not writable, "stored reference in a written record")
+                cells = f"W.Cell{{{stored}n, W.Record{{inner{index}, 0n, {inner}}}, {cells}}}"
             shape = "Mutable" if writable else "Record"
             base = capture.record_pointers[index]
             address = f"W.{shape}{{{base}, 0n, {cells}}}"

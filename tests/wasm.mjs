@@ -11,6 +11,7 @@ import { floatValue } from "./float_value.mjs";
 import { literalTree } from "./literal_tree.mjs";
 import { bottomCheck } from "./bottom.mjs";
 import { recursiveQueries, recursiveQuery } from "./recursive.mjs";
+import { floatLiteralTree } from "./float_literal_tree.mjs";
 import { floatTree } from "./float_tree.mjs";
 import { literalScalar } from "./literal_scalar.mjs";
 import { rowSearches, rowSearch } from "./row_search.mjs";
@@ -18,6 +19,7 @@ import { constantBound } from "./constant_bound.mjs";
 import { spans, compareSlices } from "./span.mjs";
 import { rowSlices } from "./row_slices.mjs";
 import { classOrdinal } from "./record_slices.mjs";
+import { decodeRoot } from "./stored_records.mjs";
 import { namespaceAliases } from "./ns_alias.mjs";
 import { resolveComponent } from "./resolve_component.mjs";
 import { nestedCalls } from "./nested_calls.mjs";
@@ -35,7 +37,7 @@ import { chooseRecord, scanFlags, storeByte } from "./scan_flags.mjs";
 import { fallsThrough, runBranches } from "./fall_through.mjs";
 import { placed, recordPositions } from "./record_positions.mjs";
 import { scanRegion } from "./scan_region.mjs";
-import { byteCursor } from "./byte_cursor.mjs";
+import { byteCursor, cursorMatch } from "./byte_cursor.mjs";
 import { cacheRound, typeHash } from "./cache_round.mjs";
 import { cellMasks, dirtyList, idleGrowth, innerRead, islandCount, liveCell, pairWrites } from "./pair_writes.mjs";
 import { decimal } from "./decimal_text.mjs";
@@ -1078,6 +1080,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   console.log(name, "passed", count, "field and symbol selections and", faults, "faults");
 } else if (name === "life_isl_enc_cls_ord") {
   classOrdinal(name, call, programTables);
+} else if (name === "life_isl_can_decode_root") {
+  decodeRoot(name, call, programTables);
 } else if (name === "life_field_killed") {
   rowSlices(name, call, instance.exports);
 } else if (spans.includes(name)) {
@@ -1094,6 +1098,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   bottomCheck(call, programTables);
 } else if (name === "check_float_constant_tree") {
   floatTree(call, programTables);
+} else if (name === "check_float_literal_tree") {
+  floatLiteralTree(call, programTables);
 } else if (name === "check_literal_scalar") {
   literalScalar(call, programTables);
 } else if (rowSearches.includes(name)) {
@@ -3917,6 +3923,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   console.log(`${name} passed ${admitted} checked casts and ${outside} Wasm-only truncations.`);
 } else if (/^cache_get_(u8|u32|i32|u64)$/.test(name)) {
   byteCursor(name, call, instance.exports.memory);
+} else if (name === "cache_expect") {
+  cursorMatch(name, call, instance.exports.memory);
 } else if (["cache_parse_uint", "driver_number", "driver_size"].includes(name)) {
   decimal(name, call, instance.exports.memory);
 } else if (["cache_sip_round", "cache_sp_i64", "cache_sp_u8", "cache_sp_bytes"].includes(name)) {

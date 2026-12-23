@@ -1209,6 +1209,7 @@ def compiler_runtime(name, folder):
     import lookahead
     import branch_walks
     import record_slices
+    import stored_records
     import row_search
     import row_slices
     import span
@@ -1251,6 +1252,8 @@ def compiler_runtime(name, folder):
         row_slices.check(folder)
     elif name in record_slices.NAMES:
         record_slices.check(folder)
+    elif name in stored_records.NAMES:
+        stored_records.check(folder)
     elif name in row_search.CHANGES:
         row_search.check(folder)
     elif name in branch_walks.NAMES:
@@ -1308,6 +1311,9 @@ def compiler_runtime(name, folder):
     elif name == "check_float_constant_tree":
         import float_tree
         float_tree.check(folder)
+    elif name == "check_float_literal_tree":
+        import float_literal_tree
+        float_literal_tree.check(folder)
     elif name == "check_literal_scalar":
         import literal_scalar
         literal_scalar.check(folder)
@@ -1424,6 +1430,9 @@ def compiler_runtime(name, folder):
     elif name.startswith("cache_get_"):
         import byte_cursor
         byte_cursor.check(folder)
+    elif name == "cache_expect":
+        import byte_cursor
+        byte_cursor.match(folder)
     elif name in ("cache_parse_uint", "driver_number", "driver_size"):
         import decimal_text
         decimal_text.check(folder)
@@ -4099,6 +4108,7 @@ def core_checks(work):
     import root_writer
     import condition_effects
     import defaults
+    import binary
     import forged_operands
     import linkage
     import private_loops
@@ -4109,6 +4119,7 @@ def core_checks(work):
     forged_operands.check(work)
     linkage.check(work, GOOSEW)
     field_order.check()
+    binary.check(work, GOOSEW)
     private_loops.verify()
     select = work / "select"
     shutil.copytree(ROOT / "examples/select", select)

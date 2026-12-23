@@ -1,0 +1,28 @@
+[
+  {
+    "function": "check_float_literal_tree",
+    "params": "Program&,i64,i64",
+    "requires": ["&&", ["signed>=", "depth", 0], ["visits", ["field", "p", "nodes"], "node", "depth", 64, [
+      [["||", ["==", "kind", 18], ["==", "kind", 19]], ["left", ["field", "p", "nodes"]]],
+      [["==", "kind", 19], ["right", ["field", "p", "nodes"]]],
+      [["==", "kind", 17], ["symbol", ["field", "p", "symbols"]], ["node", ["field", "p", "nodes"]], ["right", ["field", "p", "nodes"]]],
+      [["||", ["==", "kind", 17], ["==", "kind", 19]], ["type_id", ["field", "p", "types"]]],
+      [["==", "kind", 11], ["last", ["field", "p", "nodes"]]],
+      [["==", "kind", 27], ["right", ["field", "p", "nodes"]]],
+      [["==", "kind", 27], ["third", ["field", "p", "nodes"]]],
+      [["==", "kind", 19], ["left", ["field", "p", "nodes"], "required"], ["type_id", ["field", "p", "types"]]],
+      [["==", "kind", 19], ["right", ["field", "p", "nodes"], "required"], ["type_id", ["field", "p", "types"]]]
+    ]]]
+  },
+  {
+    "function": "check_literal_tree",
+    "params": "Program&,i64,i64",
+    "requires": ["&&", ["signed>=", "depth", 0], ["visits", ["field", "p", "nodes"], "node", "depth", 64, [
+      [["||", ["==", "kind", 18], ["==", "kind", 19]], ["left", ["field", "p", "nodes"]]],
+      [["==", "kind", 19], ["right", ["field", "p", "nodes"]]],
+      [["==", "kind", 17], ["symbol", ["field", "p", "symbols"]], ["node", ["field", "p", "nodes"]], ["right", ["field", "p", "nodes"]]]
+    ]]]
+  },
+  {"function": "check_numeric_value_type", "requires":
+    ["||", ["signed<=", "ty", 11], ["<", "ty", ["len", ["field", "p", "types"]]]]}
+]

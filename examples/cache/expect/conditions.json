@@ -1,0 +1,5 @@
+[
+  {"function": "cache_expect", "requires":
+    ["&&", ["&&", ["signed>=", "pos", 0], ["signed>=", ["len", "literal"], 0]],
+      ["add-safe", "pos", ["len", "literal"]]]}
+]
