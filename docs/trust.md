@@ -560,9 +560,40 @@ use the comparison width from the checked operation and keep the low
 [examples](../examples/word_ops/words.goose) cover -3, -1 and the lowest
 i32. Their checks reject a changed constant and the opposite comparison.
 A zero-extended operand compared as i64 is outside the Wasm rules, so
-that proof fails too. For `>=`, the capture sign extends the
-operand instead. The other orderings remain unsupported.
+that proof fails too. The orderings `<`, `>` and `<=` compare signed i32
+values with the same constant. For `>=`, the capture sign extends the
+operand instead, and only the constants its rule covers are accepted.
 An i32 function can also return a negated literal, with the same low word.
+
+### Narrow and mixed-width integers
+
+The [integer examples](../examples/integers/integers.goose) cover
+operations on operands narrower than i64 and between two widths. Both
+captures accept a form only when the checked types of its operands and
+its result match the table.
+
+| Source | Meaning | Wasm |
+| --- | --- | --- |
+| `a + b` on u8 | Sum modulo 2^8 | `i32.add`, then a mask with 255 |
+| `-a` on i32 | Zero minus the operand, a fault on overflow | `i32.sub` |
+| `~a` on u8, u16 and i32 | Complement of the bits of that width | `i32.xor` with −1, then a mask for u8 and u16 |
+| `a \| b`, `a ^ b` on i32, `a ^ b` on i64, `a & b` on u16 | Bitwise result at that width | The same instruction |
+| `a << n`, `a >> n` on i32 | Constant count from 0 to 31. The right shift copies the sign | `i32.shl`, `i32.shr_s` |
+| `a + b`, `a - b` on i64 and u8 | The byte is zero extended, then checked as i64 | `i64.extend_i32_u`, then the i64 instruction |
+| `==`, `!=` and orderings on i8, i16, u16 and mixed widths | Each operand is extended by its own sign rule | An extension of each operand, then one comparison |
+| `as` between integers | The value, or a fault when the target cannot hold it | A wrap or an extension, without a check |
+| `as!` between integers | The low bits of the sign extended operand | A wrap or an extension |
+
+An optimized build does not test a checked cast or a checked sum, so those
+functions need a contract that excludes the failing inputs. The proof
+then covers only inputs that satisfy it. A [separate lemma](../src/NarrowSum.bend)
+shows that the low byte of a 32-bit sum is the 8-bit sum.
+
+[The test](../tests/integers.py) compares each compiled function with
+exact integers around every type boundary, changes the types and
+operators in the checked IR, and edits the compiled bytes. Every edit is
+valid Wasm and must fail in the execution proof. i32 multiplication, u8
+shifts and results of type i8 or i16 remain unsupported.
 
 ### Conversions between f32 and f64
 

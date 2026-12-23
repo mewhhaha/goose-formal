@@ -470,6 +470,10 @@ def condition(expr, args):
         check = op.endswith("-safe")
         math = "S.Plus" if op in ("add-safe", "i64.add") else "S.Minus"
         return ("bit" if check else "i64"), ("G.Compute", (math,), ("True" if check else "False",), *terms)
+    if op == "signed":
+        # Only an argument is known to fit its width. A sum of magnitudes may not.
+        require(kinds == ["word"] and type(expr[1]) is str, "signed expects an unsigned argument")
+        return "i64", *terms
     if op == "defined":
         # A checked expression that overflows has no value, and then the
         # comparison has none either. The condition is not met.
@@ -477,7 +481,8 @@ def condition(expr, args):
         return "bit", ("G.Binary", ("S.Eq",), *terms, *terms)
     if op in ("i32.add", "i32.sub"):
         require(len(kinds) == 2 and "i32" in kinds
-                and all(kind == "i32" or type(arg) is int and arg >= 0 for kind, arg in zip(kinds, expr[1:])),
+                and all(kind == "i32" or type(arg) is int and 0 <= arg < 1 << 31
+                        for kind, arg in zip(kinds, expr[1:])),
                 f"{op} expects two signed i32 operands")
         return "i32", ("G.Compute32", ("S.Plus" if op == "i32.add" else "S.Minus",), *terms)
     if op in ("signed<", "signed<=", "signed>", "signed>=") and len(kinds) == 2:
@@ -536,7 +541,7 @@ def describe(expr):
     operands = [describe(e) for e in expr[1:4 if op == "child-lists" else None]]
     if op in ("u64.ctz", "u64.shl", "u64.shr", "ranked-layout", "ranked-image", "containers",
               "bitmap", "links", "arrays", "ranked-region", "tuple", "width-cache", "ranked-clone", "owners",
-              "ranked-storage", "fixed", "i32", "defined",
+              "ranked-storage", "fixed", "i32", "defined", "signed",
               "counted-prefix", "guarded-rows", "search-via", "via"):
         return f"{op}({', '.join(operands)})"
     if op in ("add-safe", "sub-safe", "mul-safe", "div-safe", "i64.add", "i64.sub", "i64.mul", "i64.div", "i64.rem", "u64.div", "u64.rem", "i64.shr", "i64.and",

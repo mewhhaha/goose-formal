@@ -1,6 +1,7 @@
 import Base
 import ./Bits.bend as B
 import ./ByteWord.bend as Y
+import ./CheckedCast.bend as V
 import ./Complement.bend as C
 import ./LAWS.bend as L
 import ./Model.bend as Model
@@ -41,16 +42,10 @@ def guard(+i: Nat, +b: Nat, +up: Bool) -> S.Value:
   +sum = plus(i,b)
   S.choose(S.bit(up),S.binary(S.Eq{},S.Exact{},sum,sum),S.bit(True{}))
 
-def accept(ok: Bool, +n: Nat, allowed: T.Active(S.binary(S.Eq{},S.Exact{},S.checked(ok,n),S.checked(ok,n)))) ->
-  {S.checked(ok,n) == S.word(n) : S.Value}:
-  match ok:
-    case True{}: {==}
-    case False{}: match allowed:
-
 def decide(+i: Nat, +b: Nat, s: Bool, fit: {B.low(32n,i) == i : Nat}, allowed: T.Active(guard(i,b,Bool.not(s)))) ->
   {plus(i,Bool.pick(Nat,Bool.not(s),b,0n)) == S.word(Bool.pick(Nat,Bool.not(s),S.sum(32n,i,b),i)) : S.Value}:
   match s:
-    case False{}: accept(S.safe(S.Plus{},31n,i,b),S.sum(32n,i,b),allowed)
+    case False{}: V.defined(S.safe(S.Plus{},31n,i,b),S.sum(32n,i,b),allowed)
     case True{}:
       %Equal.sym(Nat,S.sum(32n,i,0n),i,K.unchanged(32n,i,fit)) : {S.word(_) == S.word(i) : S.Value}
       {==}

@@ -1,0 +1,83 @@
+// Compare the compiled integer examples with independent BigInt results.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { expose } from "./expose.mjs";
+
+const dir = process.argv[2];
+const { function: name, wasm } = JSON.parse(readFileSync(join(dir, "receipt.json")));
+const module = new WebAssembly.Module(expose(readFileSync(join(dir, "Module.wasm")), wasm.function_index));
+const imports = {};
+for (const item of WebAssembly.Module.imports(module)) {
+  assert.equal(item.kind, "function");
+  (imports[item.module] ??= {})[item.name] = () => assert.fail("an integer example called the runtime");
+}
+const { x: call } = new WebAssembly.Instance(module, imports).exports;
+
+const signed = bits => ({
+  low: -(1n << BigInt(bits - 1)), high: (1n << BigInt(bits - 1)) - 1n, wrap: x => BigInt.asIntN(bits, x),
+});
+const unsigned = bits => ({ low: 0n, high: (1n << BigInt(bits)) - 1n, wrap: x => BigInt.asUintN(bits, x) });
+const [i8, i16, i32, i64] = [8, 16, 32, 64].map(signed);
+const [u8, u16, u32, u64] = [8, 16, 32, 64].map(unsigned);
+const bool = { low: 0n, high: 1n, wrap: BigInt };
+
+// Parameter types, result type and exact result. "checked" results outside
+// the type are excluded by the contract, so the test skips them.
+const functions = {
+  add_u8: [[u8, u8], u8, (a, b) => a + b],
+  add_letter: [[u8], u8, a => a + 32n],
+  negate_i32: [[i32], i32, a => -a, "checked"],
+  flip_i32: [[i32], i32, a => ~a],
+  sign_i32: [[i32], i32, a => (a < 0n ? -1n : 0n)],
+  shift_i32: [[i32], i32, a => a * 16n],
+  or_i32: [[i32, i32], i32, (a, b) => a | b],
+  xor_i32: [[i32, i32], i32, (a, b) => a ^ b],
+  xor_i64: [[i64, i64], i64, (a, b) => a ^ b],
+  and_u16: [[u16, u16], u16, (a, b) => a & b],
+  flip_u8: [[u8], u8, a => 255n - a],
+  flip_u16: [[u16], u16, a => 65535n - a],
+  add_mixed: [[i64, u8], i64, (a, b) => a + b, "checked"],
+  sub_mixed: [[i64, u8], i64, (a, b) => a - b, "checked"],
+  wide_bits: [[i32], u64, a => a],
+  wrap_i32: [[i64], i32, a => a],
+  from_i8: [[i8], i64, a => a],
+  from_u16: [[u16], i32, a => a],
+  from_u64: [[u64], i32, a => a, "checked"],
+  to_u64: [[i32], u64, a => a, "checked"],
+  to_u32: [[i32], u32, a => a, "checked"],
+  same_i8: [[i8, i8], bool, (a, b) => a === b],
+  is_two: [[i8], bool, a => a === 2n],
+  same_i16: [[i16, i16], bool, (a, b) => a === b],
+  below_i16: [[i16, i16], bool, (a, b) => a < b],
+  reach_i16: [[i16, i16], bool, (a, b) => a >= b],
+  negative_i16: [[i16], bool, a => a < 0n],
+  other_u16: [[u16, u16], bool, (a, b) => a !== b],
+  below_u16: [[u16, u16], bool, (a, b) => a < b],
+  above_mixed: [[i16, i64], bool, (a, b) => a > b],
+  below_mixed: [[i32, i64], bool, (a, b) => a < b],
+  equal_mixed: [[i64, u16], bool, (a, b) => a === b],
+  at_most_minus: [[i32], bool, a => a <= -2n],
+  below_minus: [[i32], bool, a => a < -2147483648n],
+  above_minus: [[i32], bool, a => a > -70000n],
+};
+
+const [types, result, exact, checked] = functions[name];
+const interesting = [];
+for (const at of [0n, 2n, 32n, 1n << 7n, 1n << 8n, 1n << 15n, 1n << 16n, 1n << 31n, 1n << 32n, 1n << 63n, 1n << 64n, 70000n])
+  for (const near of [-2n, -1n, 0n, 1n]) interesting.push(at + near, -at + near);
+const values = types.map(t => [...new Set(interesting)].filter(x => x >= t.low && x <= t.high));
+let count = 0;
+for (const a of values[0]) {
+  for (const b of values[1] ?? [undefined]) {
+    const args = b === undefined ? [a] : [a, b];
+    const answer = BigInt(exact(...args));
+    if (checked && (answer < result.low || answer > result.high)) continue;
+    const passed = args.map((x, i) => (types[i] === i64 || types[i] === u64 ? BigInt.asIntN(64, x) : Number(x)));
+    assert.equal(result.wrap(BigInt(call(...passed))), result.wrap(answer), `${name}(${args})`);
+    count++;
+  }
+}
+assert(count > 2);
+console.log(`${name}: ${count} results match`);

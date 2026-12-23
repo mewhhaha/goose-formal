@@ -2,6 +2,7 @@ import Base
 import ./Bits.bend as B
 import ./Narrowing.bend as N
 import ./Semantics.bend as S
+import ./Signed.bend as Z
 import ./Token.bend as T
 
 # An entry condition that evaluates an expression and finds that its
@@ -14,6 +15,23 @@ def same(+x: Nat) -> Bool:
 
 def accept(ok: Bool, +x: Nat, allowed: T.Active(S.bit(ok))) ->
   {S.within(ok,S.word(x)) == S.word(x) : S.Value}:
+  match ok:
+    case True{}: {==}
+    case False{}: match allowed:
+
+def kept(ok: Bool, +v: S.Value, allowed: T.Active(S.bit(ok))) -> {S.within(ok,v) == v : S.Value}:
+  match ok:
+    case True{}: {==}
+    case False{}: match allowed:
+
+def exact(ok: Bool, +n: Nat, allowed: T.Active(S.bit(ok))) -> {S.checked(ok,n) == S.word(n) : S.Value}:
+  match ok:
+    case True{}: {==}
+    case False{}: match allowed:
+
+# A comparison of an expression with itself fails only on overflow.
+def defined(ok: Bool, +n: Nat, allowed: T.Active(S.binary(S.Eq{},S.Exact{},S.checked(ok,n),S.checked(ok,n)))) ->
+  {S.checked(ok,n) == S.word(n) : S.Value}:
   match ok:
     case True{}: {==}
     case False{}: match allowed:
@@ -64,3 +82,9 @@ def negated(+base: Nat, +c: Nat, +k: Nat,
   {S.cast32(S.Exact{},offset(base,less(less(S.word(0n),c),k))) ==
     S.word(total(base,S.difference(32n,S.difference(32n,0n,c),k))) : S.Value}:
   twice(S.safe(S.Minus{},31n,0n,c),base,S.difference(32n,0n,c),k,allowed)
+
+def positive(sign: Bool, +x: Nat, allowed: T.Active(S.bit(Cmp.is_ge(Z.order(sign,False{},x,0n))))) ->
+  T.Active(S.bit(Bool.not(sign))):
+  match sign:
+    case True{}: match allowed:
+    case False{}: Unit{}
