@@ -263,6 +263,8 @@
   {"function": "cache_sp_i64", "module": "cache.goose", "proofs": "cache/word"},
   {"function": "cache_sp_bytes", "module": "cache.goose", "proofs": "cache/bytes", "contracts": "cache/bytes/conditions.json"},
   {"function": "cache_sp_u8", "module": "cache.goose", "proofs": "cache/byte", "contracts": "cache/byte/conditions.json"},
+  {"function": "cache_expect", "module": "cache.goose", "proofs": "cache/expect",
+   "contracts": "cache/expect/conditions.json"},
   {"function": "cache_get_u8", "module": "cache.goose", "proofs": "cache/get/u8",
    "contracts": "cache/get/u8/conditions.json"},
   {"function": "cache_get_u32", "module": "cache.goose", "proofs": "cache/get/u32",

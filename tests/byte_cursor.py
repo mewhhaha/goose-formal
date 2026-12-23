@@ -52,6 +52,41 @@ def check(folder):
         ], isolated=True)
 
 
+def match(folder):
+    """Check the literal comparison at a cursor, whose slice ends at a computed word."""
+    receipt = json.loads((folder / "receipt.json").read_bytes())
+    subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
+    ir, root, _ = checked_rows(folder)
+    nodes = ir["nodes"]
+    window, = [n for n in nodes.values() if n["kind"] == 23]
+    end, start = nodes[window["third"]], nodes[window["right"]]
+    step, = [n for n in nodes.values() if n["kind"] == 36]
+    cell = nodes[step["left"]]
+    reference = ir["types"][cell["type_id"]]
+    reject_ir(ir, root, [
+        (end, "integer", 50), (end, "type_id", 8), (nodes[end["left"]], "type_id", 8),
+        (nodes[end["right"]], "type_id", 8), (start, "type_id", 8), (window, "type_id", 541),
+        (step, "integer", 33), (step, "type_id", 5), (cell, "type_id", 5),
+        (reference, "flags", 1), (reference, "size", 8), (reference, "element", 9),
+    ])
+    reject_wasm(folder, receipt, [
+        ("strict end test", "2000422088570d00", "2000422088530d00"),
+        ("window end", "20024220887c2109", "20024220887d2109"),
+        ("window start", "2007a72008a76aad", "2007a72009a76aad"),
+        ("dropped slice check", "56720440", "56710440"),
+        ("length test", "510d0041002104", "520d0041002104"),
+    ], goal="entry", isolated=True)
+    # The exits run the rest of the function, so one trip covers them too.
+    reject_wasm(folder, receipt, [
+        ("byte equality", "460d0041002104", "470d0041002104"),
+        ("skipped byte", "200942017c2109", "200942027c2109"),
+        ("other byte index", "2008a72007a76a", "2008a7200aa76a"),
+        ("cursor moved back", "20024220887c2107", "20024220887d2107"),
+        ("reported mismatch", "20040d0041002103", "20040d0041012103"),
+        ("lost result", "410121030c000b20030b", "410021030c000b20030b"),
+    ], goal="step", isolated=True)
+
+
 PROGRAMS = """fn small(pos: i64&, x: i16) -> i16 { pos = 1; return x; }
 fn leaf(pos: i64&, x: i32) -> i32 { pos = 1; return x; }
 fn exact(pos: i64&, x: i32) -> i32 { return leaf(pos, x); }

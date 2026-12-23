@@ -1135,6 +1135,11 @@ caller must supply a cell disjoint from the slice. The
 [runtime test](../tests/byte_cursor.mjs) reads each input again through a
 `DataView`, with unaligned cells and inputs, and compares all bytes around both.
 
+[`cache_expect`](../examples/cache/expect/BACKEND.bend) compares a slice at
+that word with a second slice in an inlined loop, then stores the moved
+word. Each exit of the loop runs the rest of the function, so the theorem
+for one trip already ends in the function's two results.
+
 In [`cache_parse_uint`](../examples/cache/parse/BACKEND.bend) the word also
 drives a loop. The evaluator allows one trip per byte of the slice plus
 one, and faults if the loop needs more. [`driver_number`](../examples/driver/number/BACKEND.bend)

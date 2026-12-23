@@ -215,7 +215,8 @@ def condition(expr, args):
         # The bit pattern equals an i32 only at that width, and the ordered
         # comparisons read it only on the right.
         require(op in ("==", "!=", "signed<", "signed<=", "signed>", "signed>=") and len(expr) == 3
-                and expr[1][:1] != literal and condition(expr[1], args)[0] == "i32",
+                and (not isinstance(expr[1], list) or expr[1][:1] != literal)
+                and condition(expr[1], args)[0] == "i32",
                 "an i32 literal must be the right operand of a comparison with an i32")
     if op == "counted-prefix":
         return counted_prefix(expr, args)

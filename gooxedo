@@ -80,7 +80,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "SpongeBytes.bend", "SpongeMix.bend", "SpongeRound.bend", "SpongeTrip.bend", "SpongeFollow.bend",
                      "SpongeStart.bend", "SpongeStore.bend", "SpongePrepare.bend", "SpongeLast.bend", "SpongeFold.bend",
                      "SpongeWhole.bend", "SpongeEntire.bend",
-                     "SuffixMachine.bend", "SuffixLaw.bend", "ByteWord.bend", "CheckedCast.bend", "Conversion.bend", "SignMask.bend", "NarrowSum.bend", "WordMachine.bend", "CacheInline.bend",
+                     "SuffixMachine.bend", "SuffixLaw.bend", "ByteWord.bend", "CursorMatch.bend", "CursorMatchMachine.bend", "CheckedCast.bend", "Conversion.bend", "SignMask.bend", "NarrowSum.bend", "WordMachine.bend", "CacheInline.bend",
                      "HashWords.bend",
                      "HashFrame.bend",
                      "FieldAgreement.bend", "QueryAgreement.bend",
