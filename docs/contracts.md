@@ -803,7 +803,7 @@ It can therefore reject a table on which the search would succeed.
 | Rule | [RelativeRule](../src/RelativeRule.bend) states the answer and the revised rows. Each question has its own pair of memo bits |
 | Model and source | [RelativeAgree](../src/RelativeAgree.bend) and [RelativeSource](../src/RelativeSource.bend) equate both with the rule |
 | Calls and totality | [RelativeSource](../src/RelativeSource.bend) also covers the checked calls, and [RelativeTotal](../src/RelativeTotal.bend) shows that an admitted query answers |
-| Rows | [RelativeStable](../src/RelativeStable.bend) shows that a query changes no cell outside the two memo columns |
+| Rows | [RelativeStable](../src/RelativeStable.bend) shows that a query changes no cell outside the two memo columns. This is a library lemma, not a receipt law |
 | Wasm | [RelativeStart](../src/RelativeStart.bend) and [RelativeAdvance](../src/RelativeAdvance.bend) follow the field loop, and [RelativeExecution](../src/RelativeExecution.bend) the whole query by induction on nested calls |
 
 `Target.execution` holds for every pair of tables, key, question, header

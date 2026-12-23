@@ -7,7 +7,6 @@ import ./MemoRows.bend as M
 import ./RelativeCode.bend as C
 import ./RelativeProbe.bend as K
 import ./RelativeRule.bend as Q
-import ./SelectedFlow.bend as F
 import ./Semantics.bend as S
 import ./SizeReturn.bend as R
 import ./TwoBits.bend as U

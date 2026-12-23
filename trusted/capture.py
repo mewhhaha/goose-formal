@@ -1593,6 +1593,7 @@ class Projection:
             tree = (f"G.Ranked{{{entry['slots'][0]}n, {plan['keys']}n, "
                     f"{plan['links']}n, {tree}}}")
         if "fold" in entry:
+            require("links" in entry["fold"], "expected a recursive field loop after the child query")
             require(entry["fold"]["links"] != entry["revision"], "recursive fold cannot mutate its links")
             index = entry["index"]
             rank = "Ranked"
@@ -2692,6 +2693,21 @@ class Projection:
             arms.append(action)
         return arms
 
+    def dead_cursor(self, loop, symbol):
+        """A fold returns its accumulator, so no later code may read the cursor."""
+        get = lambda i: row(self.nodes, i)
+        block = [n["id"] for n in chain(self.nodes, self.bindings[symbol]["node"])]
+        require(loop["id"] in block, "expected the loop cursor in the block of its loop")
+        work, seen = [loop["next"]], set()
+        while work:
+            at = work.pop()
+            if at == -1 or at in seen:
+                continue
+            seen.add(at)
+            n = get(at)
+            require(n["symbol"] != symbol, "loop cursor is read after its loop")
+            work.extend(n[k] for k in ("left", "right", "third", "first", "next"))
+
     def field_fold(self, fn, loop, scope):
         """One link, optional stateful child query, one carried local."""
         entry = self.functions[fn["id"]]
@@ -2747,6 +2763,7 @@ class Projection:
         outer = {self.bindings[s]["slot"] for s in scope if self.bindings[s]["type"] == "i64"}
         require(cursor != accumulator and {cursor, accumulator} <= outer,
                 "expected separate signed cursor and accumulator")
+        self.dead_cursor(loop, get(advance["left"])["symbol"])
         # Save the recursive pair before shadowing either input. Evaluation
         # of the rest of the caller never inherits the child's local slots.
         child_bindings = []
@@ -2820,6 +2837,7 @@ class Projection:
                 and link["kind"] == 21 and get(link["left"])["kind"] == 18
                 and get(get(link["left"])["left"])["symbol"] == decl["symbol"],
                 "expected the successor of the borrowed row")
+        self.dead_cursor(loop, cursor["symbol"])
         # Two effect slots, one for the flag and one for the saved step.
         flag, step = len(self.bindings), len(self.bindings) + 1
         for at, node in ((flag, stop), (step, guard)):

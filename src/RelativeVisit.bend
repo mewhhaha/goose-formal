@@ -1,5 +1,4 @@
 import Base
-import ./Capture.bend as T
 import ./Goose.bend as G
 import ./ImageTypeRule.bend as X
 import ./RegionCacheSource.bend as Y

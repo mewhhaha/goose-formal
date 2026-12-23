@@ -8,7 +8,6 @@ import ./ImageTypeRule.bend as X
 import ./RelativeRule.bend as Q
 import ./RelativeStable.bend as F
 import ./SizeClass.bend as D
-import ./StorageRule.bend as R
 
 # Includes faults and every memo write made by nested queries. The mode
 # asks about any owner when false and about the value itself when true.

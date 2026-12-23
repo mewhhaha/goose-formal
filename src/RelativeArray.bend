@@ -53,9 +53,6 @@ def split(+child: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<
          push(child,N.ready(R.owner(a,xs),i,ls),ys,W.get(ls,0n),m)))) : W.Flow}:
   {==}
 
-def reach(child: W.Code,p: W.Slot,key: Nat,o: W.Slot,+ls: W.Locals,ys: List<&2,List<&2,Nat>>,+m: Nat) -> W.Flow:
-  close(W.exec(store(),T.invoke(child,p,key,o,ls,ys,m),m),m)
-
 def raw(child: W.Code,p: W.Slot,key: Nat,o: W.Slot,+ls: W.Locals,ys: List<&2,List<&2,Nat>>,+m: Nat) -> W.Flow:
   close(W.exec(J.first(J.DirectCall{I.recursion(),3n,child},store()),W.push(o,ls,W.Push{W.Long{key},W.Push{p,W.EmptyStack{}}},R.state(ys)),m),m)
 

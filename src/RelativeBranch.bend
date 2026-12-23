@@ -96,11 +96,6 @@ def limited(+a: Bool,+b: Bool,+c: Bool) ->
     case False{} True{}: {==}
     case False{} False{}: {==}
 
-def together(+a: Bool,+b: Bool) -> {F.both(S.bit(a),S.bit(b)) == S.bit(Bool.and(a,b)) : S.Value}:
-  match a:
-    case True{}: {==}
-    case False{}: {==}
-
 def linked(+a: Bool,+own: Bool,+c: Cmp) ->
   {F.both(S.bit(a),F.either(S.invert(S.bit(own)),S.bit(Cmp.is_lt(c)))) ==
    S.bit(Bool.and(a,Bool.or(Bool.not(own),Bool.not(Cmp.is_ge(c))))) : S.Value}:

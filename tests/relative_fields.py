@@ -5,14 +5,18 @@ directory from a full -O2 proof.
 """
 import copy
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+import tempfile
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from changes import checked_rows, reject_ir, reject_wasm
 from recursive_wasm import reject
+from tools import extractor
 from trusted import capture, contracts, kernel, layout, syntax
 
 NAME = "cc_relative_fields"
@@ -224,7 +228,7 @@ def conditions(folder, source):
     contracts.parse_contracts(json.dumps(rules).encode(), source)
     for j, value, why in ((8, ["tuple", 9, "first"], "separate kind tag"), (8, ["tuple", 5, "first"], "separate kind tag"),
                           (9, ["fixed", 1], "distinct fixed"), (9, ["fixed", 2], "distinct fixed"),
-                          (3, "self_only", "")):
+                          (3, "self_only", "signed i64 key parameter")):
         changed = copy.deepcopy(rules)
         entry, = (r["requires"] for r in changed if r["function"] == NAME)
         entry[j] = value
@@ -275,7 +279,48 @@ def search(folder):
         except ValueError:
             continue
         raise AssertionError(f"accepted changed source {new}")
-    print("Rejected", len(edits), "changes to the source search")
+    print("Rejected", len(edits), "edits that leave the checked rows behind")
+
+
+def variants(record):
+    """Compile valid programs that the search projection must refuse."""
+    path = Path(record["module"])
+    text = path.read_text()
+    begin = text.index("recursive fn cc_relative_fields(")
+    end = text.index("recursive fn cc_fixed_storage(", begin)
+    head = text[text.index("        var field = -1;", begin):text.index("        while field >= 0", begin)]
+    loop = text[text.index("        while field >= 0", begin):text.index("    cc_memo_set_bool(p, type_id, shift, res)", begin)]
+    loop = loop[:loop.rindex("    }")]
+    outer = ("    var res = false;\n", "    var res = false; var field = t.first;\n")
+    late = ((head, "        let extra = 0;\n"), outer)
+    tail = "    cc_memo_set_bool(p, type_id, shift, res);\n    return res;"
+    cases = (
+        ("cursor stored after the loop", (*late, (tail, tail.replace("res", "field == 1"))),
+         "cursor in the block of its loop", "cursor outlives its loop"),
+        ("cursor saved after the loop", (*late, (tail, "    let at = field;\n" + tail.replace("res", "(at < 0)"))),
+         "cursor in the block of its loop", "cursor outlives its loop"),
+        ("missing field loop", ((loop, "        res = field >= 0;\n"),),
+         "expected a recursive field loop", "recursive call graph"),
+    )
+    compiler = os.environ.get("GOOSEW") or shutil.which("goosew")
+    with tempfile.TemporaryDirectory() as work:
+        (Path(work) / "native").symlink_to(path.parent.parent / "native")
+        for j, (label, changes, trusted, model) in enumerate(cases):
+            body = text[begin:end]
+            for old, new in changes:
+                assert body.count(old) == 1, (label, old)
+                body = body.replace(old, new)
+            folder = Path(work) / str(j)
+            shutil.copytree(path.parent, folder)
+            (folder / path.name).write_text(text[:begin] + body + text[end:])
+            raw = subprocess.check_output([compiler, *record["flags"], folder / Path(record["source"]).name])
+            ir = json.loads(raw)
+            module, = (i for i, s in enumerate(ir["sources"]) if Path(s).name == path.name)
+            chosen = capture.select(ir, NAME, None, module)["id"]
+            reject(trusted, capture.capture_root, ir, chosen)
+            result = subprocess.run([*extractor.command(len(raw)), NAME, str(chosen)], input=raw, capture_output=True)
+            assert result.returncode and model in (result.stdout + result.stderr).decode(), (label, result)
+    print("Rejected", len(cases), "compiled programs that keep the cursor or drop the loop")
 
 
 def execution(folder, record):
@@ -309,6 +354,7 @@ def check(path):
     source, raw, book = json.loads(read("capture.json")), read("Module.wasm"), read("Proof.bendtt").decode()
     assert {"total", "certified", "execution", "compiled"} <= record["checks"].keys()
     search(folder)
+    variants(record)
     conditions(folder, source)
     links(record, source, raw, book, contracts.read_contracts(folder / "contracts.json", source))
     runtime(folder, raw, record["wasm"], book)

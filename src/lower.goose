@@ -3116,6 +3116,15 @@ recursive fn mentions(ir: IR, id: i64, symbol: i64) -> bool {
            mentions(ir, n.third, symbol) || mentions(ir, n.first, symbol) || mentions(ir, n.next, symbol);
 }
 
+// The fold keeps only its accumulator, so its cursor must end with it.
+fn dead_cursor(ir: IR, id: i64, symbol: i64) {
+    var at = ir.symbols[symbol].declaration;
+    while at >= 0 && at != id { at = ir.nodes[at].next; }
+    if at != id || mentions(ir, ir.nodes[id].next, symbol) {
+        reject(ir, ir.nodes[id], "the loop cursor outlives its loop");
+    }
+}
+
 // One loop over a borrowed link row. A hit assigns a literal and breaks.
 // The traversal only reports whether it stopped, and the assignment is
 // applied once, to the flag as it was before the loop.
@@ -3143,6 +3152,7 @@ fn search_slots(ir: IR, f: Node, bs: const Binding[:], id: i64, work: Work&, out
        !counter(current, bs[pos].symbol, bs[pos].ty) || !counter(acc, bs[value].symbol, BOOL) {
         reject(ir, scan, "expected a cursor and one break after a recursive hit");
     }
+    dead_cursor(ir, id, current.symbol);
     let result = ir.nodes[next_required(ir, ir.symbols[acc.symbol].declaration, N_VARIABLE, acc)];
     if (result.flags & (F_VAR | F_MULTI)) != F_VAR || row.symbol < 0 || row.right < 0 || row.coerced >= 0 ||
        (row.flags & (F_VAR | F_MULTI)) != 0 || row.ty != ir.nodes[row.right].ty || row_value(ir, ir.nodes[row.right]) < 0 {
@@ -3470,6 +3480,7 @@ fn fold_slots(ir: IR, f: Node, bs: const Binding[:], id: i64, work: Work&, out: 
        row.symbol < 0 || row_value(ir, ir.nodes[row.right]) < 0 || row.ty != ir.nodes[row.right].ty {
         reject(ir, iteration, "expected signed cursor, independent accumulator and child result");
     }
+    dead_cursor(ir, id, current.symbol);
     work.fold = id;
     work.acc = acc.symbol;
     work.cursor = current.symbol;

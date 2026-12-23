@@ -1,5 +1,4 @@
 import Base
-import ./Bits.bend as B
 import ./CloneStable.bend as H
 import ./CodeJoin.bend as J
 import ./CodeSplit.bend as A

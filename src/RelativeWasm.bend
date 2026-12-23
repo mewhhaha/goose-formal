@@ -5,7 +5,6 @@ import ./ImageTypeRule.bend as X
 import ./RelativeCode.bend as C
 import ./RelativeExecution.bend as E
 import ./RelativeLoop.bend as U
-import ./RelativeProbe.bend as K
 import ./RelativeRule.bend as Q
 import ./RelativeSource.bend as O
 import ./Semantics.bend as S

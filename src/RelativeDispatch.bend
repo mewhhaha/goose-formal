@@ -16,7 +16,6 @@ import ./Signed.bend as Z
 import ./SizeClass.bend as D
 import ./SizeReturn.bend as R
 import ./StorageRule.bend as K
-import ./StorageSlot.bend as L
 import ./Wasm.bend as W
 
 # The array arm jumps over the field scan before the last two labels.

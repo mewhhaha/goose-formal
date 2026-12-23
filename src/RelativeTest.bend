@@ -1,5 +1,4 @@
 import Base
-import ./CodeJoin.bend as J
 import ./CodeSplit.bend as A
 import ./ImageTypeRule.bend as X
 import ./RelativeCode.bend as C
