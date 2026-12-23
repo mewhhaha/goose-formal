@@ -399,7 +399,8 @@ def execute(args, gate):
     if args.join:
         return gate.share_work(), "shards"
     passed = (gate.quick() and gate.run("smoke", ["make", "wasm"])
-              and gate.run("flat_memory", ["python3", "tests/flat_memory.py"]))
+              and gate.run("flat_memory", ["python3", "tests/flat_memory.py"])
+              and gate.run("byte_machine", ["python3", "tests/byte_machine.py"]))
     if not passed and args.stop:
         return False, None
     if not gate.share_work():

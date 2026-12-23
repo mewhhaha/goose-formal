@@ -22,7 +22,7 @@ import proof_recursion
 import proof_search
 import proof_writers
 from tools import ci_timing, extractor
-from trusted import bend as elaborator, modulecheck, syntax
+from trusted import bend as elaborator, byte_machine, modulecheck, syntax
 from trusted.capture import Selector, capture_root, described, replay_rows
 from trusted.contracts import describe, read_contracts, render, return_value, unique_keys
 from trusted.kernel import VERDICT, audit, digest, kernel_check, kernel_path
@@ -1738,6 +1738,53 @@ def replay(path, kernel_only, current, check_calls=False, checkout=None, *, chec
     print(f"Full replay passed for {receipt['function']} ({', '.join(receipt['claims'])})")
 
 
+def bytes_check(paths):
+    """Prove each receipt's result on bytes and list what isn't covered."""
+    receipts = []
+    for path in paths:
+        members = sorted(path.parent.glob("function-*/receipt.json")) if path.name == "module.json" else [path]
+        if not members:
+            raise ValueError(f"no functions in {path}")
+        receipts += members
+    bend, _ = identify("bend", "version", "bend 2.0.41")
+    kernel = kernel_path()
+
+    def check_one(path):
+        record = json.loads(path.read_text())
+        if "wasm" not in record:
+            raise ValueError(f"bytes requires a Wasm receipt, got {path}")
+        name = record["function"]
+        compare(record["artifacts_sha256"], hashes(path.parent, record["wasm"], record["format"], "contracts" in record),
+                "artifact")
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            try:
+                byte_machine.assemble(ROOT / "src", path.parent, folder, record)
+            except byte_machine.Unsupported as reason:
+                return name, str(reason)
+            proof = folder / "Proof.bendtt"
+            elaborate(folder, bend, kernel, proof, False, None, None, f"bytes of {name}")
+            audit(folder, record["wasm"], record["signature"], name, record.get("contracts"), record.get("returns"),
+                  pin=True)
+            if not re.search(r"^Bytes_3a_on__bytes :", proof.read_text(), re.M):
+                raise ValueError(f"missing theorem about bytes for {name}")
+        return name, None
+
+    missing = Counter()
+    proved = 0
+    for name, reason in independent(check_one, receipts):
+        print(f"{name}: " + (f"not covered, {reason}" if reason else "proved on bytes"), flush=True)
+        if reason:
+            missing[reason] += 1
+        else:
+            proved += 1
+    print(f"Proved {proved} of {len(receipts)} functions on bytes of memory")
+    for reason, count in missing.most_common():
+        print(f"  {count} without {reason}")
+    if not proved:
+        raise ValueError("no function is covered")
+
+
 def frontend_proof(label, source, libraries, report):
     bend, report["bend"] = identify("bend", "version", "bend 2.0.41")
     BUILD.mkdir(exist_ok=True)
@@ -1868,6 +1915,8 @@ def main():
     cmd = sub.add_parser("predicate", help="prove source-to-IR agreement for an archived Boolean predicate")
     cmd.add_argument("receipt", type=Path)
     cmd.add_argument("--wasm", action="store_true", help="compose the predicate proof with Wasm execution")
+    cmd = sub.add_parser("bytes", help="prove that archived Wasm functions give the same result on bytes of memory")
+    cmd.add_argument("receipts", type=Path, nargs="+", help="Wasm receipts, or module receipts for all their functions")
     args = parser.parse_args()
     if args.command == "compiler":
         compiler_check(args.checkout.resolve(), args.program, args.O, args.resume, args.all_planned, args.self_compile)
@@ -2120,6 +2169,9 @@ def main():
                 print("The source and Wasm projections are trusted. These models are separate from body replay.")
             else:
                 print("These structural checks do not prove execution or replay body proofs.")
+        return
+    if args.command == "bytes":
+        bytes_check([path.resolve() for path in args.receipts])
         return
     if args.command == "predicate":
         from trusted import predicate
