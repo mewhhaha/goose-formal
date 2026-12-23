@@ -29,6 +29,10 @@ CHANGES = {
     "set_cell": [("mask the wrong index in the summary", "42012006423f83868421082003", "42012001423f83868421082003"),
                  ("shift the first mask by half a word", "2001423f83862107", "2001421f83862107"),
                  ("take the word from a wider shift", "2001420687", "2001420787")],
+    "hold": [("read the other table of the embedded record", "590d002000100d41046a", "590d002000100d41006a"),
+             ("use only negative slots", "2105024020054200530d00", "2105024020054200590d00"),
+             ("store the symbol over an address", "41206a2104", "41046a2104"),
+             ("set instead of clear", "2006427f85832105", "2006427f85842105")],
     "reserve": [("skip the words growth one word early", "2001550d01", "2001590d01"),
                 ("skip the groups growth one word early", "590d01", "550d01"),
                 ("clear instead of set", "200284210a", "200283210a")],
@@ -73,7 +77,8 @@ REJECTED = {
 def verify():
     # The time goes to the checkers, which are separate processes.
     with ThreadPoolExecutor() as pool:
-        list(pool.map(prove, [ROOT / "examples/bitmap" / name / f"{name}.goose" for name in ("pair", "live", "grow")]))
+        list(pool.map(prove, [ROOT / "examples/bitmap" / name / f"{name}.goose" for name in ("pair", "live", "grow", "nested")]))
+    inner_unsupported()
     unsupported(ROOT / "examples/bitmap/pair/pair.goose")
 
 
@@ -134,9 +139,110 @@ def quotes(folder):
     print("Rejected raw quotes that leave their block")
 
 
+INNER = """
+struct Fixed { depths: const i64[>..]&, slots: const i32[>..]&, own: i64[>..]&, size: i64 }
+struct Other { slots: const i32[>..]& }
+root struct Holders { fixed: Fixed, other: Other, bits: u64[>..], last: i64 }
+"""
+INNER_REJECTED = {
+    "stored": ("h.fixed.own[key] = 1; h.bits[key] = 0;", "expected one exclusive fixed-length table|expected a borrowed const table|expected implicit dereference"),
+    "writable": ("h.last = h.fixed.own[key]; h.bits[key] = 0;", "expected a borrowed const table"),
+    "scalar": ("h.last = h.fixed.size; h.bits[key] = 0;", "expected implicit dereference"),
+    "both": ("h.last = h.fixed.depths[key] + (h.other.slots[key] as i64); h.bits[key] = 0;", "tables of two embedded records"),
+    "read_only": ("h.last = h.fixed.depths[key];", None),
+}
+
+
+def inner_unsupported():
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "inner.goose"
+        path.write_text(INNER + "".join(
+            f"fn {name}(h: Holders&, key: i64) {{ {body} }}\n" for name, (body, _) in INNER_REJECTED.items()))
+        raw = json.loads(subprocess.check_output(
+            [os.environ["GOOSEW"], "--library", "-O2", "--check", "--dump-ir", path]))
+    ir = {k: {n["id"]: n for n in raw[k]} for k in capture.TABLES}
+    ir["pointer_bytes"], ir["sources"] = raw["pointer_bytes"], raw["sources"]
+    for name, (_, expected) in INNER_REJECTED.items():
+        try:
+            capture.capture_root(ir, capture.select(raw, name)["id"])
+        except ValueError as error:
+            assert expected is None or re.search(expected, str(error)), (name, error)
+        else:
+            raise AssertionError(f"accepted {name}")
+    print("Rejected", len(INNER_REJECTED), "uses of embedded records")
+
+
+def check_inner(folder, receipt):
+    """The slot table is read through a record stored in the updated one."""
+    signature = receipt["signature"]
+    assert signature["keyed"] == [1]
+    subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
+    ir, root, body = checked_rows(folder)
+    nodes = ir["nodes"]
+    fields = body.records[0]["fields"]
+    reads = [n for n in nodes.values() if n["kind"] == 21 and nodes[n["left"]]["kind"] == 21]
+    assert len(reads) == 2
+    changes = []
+    for access in reads:
+        holder = nodes[access["left"]]
+        field = nodes[access["symbol"]]
+        depths = nodes[ir["types"][holder["type_id"]]["first"]]
+        changes.extend([(access, "symbol", depths["id"]), (access, "type_id", depths["type_id"]), (access, "symbol", fields[1]),
+                        (holder, "symbol", fields[1]), (holder, "type_id", 5), (field, "integer", 0),
+                        (ir["types"][access["type_id"]], "flags", 0)])
+    reject_ir(ir, root, changes)
+
+    path = folder / "capture.json"
+    original = path.read_bytes()
+
+    def shift(field):
+        field["offset"] -= 4
+
+    def rename(field):
+        field["ordinal"] -= 1
+
+    def outer(field):
+        field["through"] = 1
+
+    def loose(field):
+        del field["through"]
+
+    try:
+        for change in (shift, rename, outer, loose):
+            evidence, claim = json.loads(original), copy.deepcopy(signature)
+            for layout in (evidence["functions"][0]["projected"], claim["projected"]):
+                change(next(f for f in layout["observed"] if "through" in f))
+            path.write_text(json.dumps(evidence))
+            try:
+                kernel.audit(folder, receipt["wasm"], claim, "hold", receipt.get("contracts"))
+            except ValueError as error:
+                assert "differs from proof signature" not in str(error), error
+            else:
+                raise AssertionError(f"accepted evidence after {change.__name__}")
+        # A store through the borrowed table must not go unseen.
+        evidence = json.loads(original)
+        store = next(n for n in evidence["nodes"] if n["kind"] == 36 and nodes[n["left"]]["kind"] == 22)
+        element = next(n for n in evidence["nodes"] if n["kind"] == 22 and nodes[n["left"]]["type_id"] == reads[0]["type_id"]
+                       or n["kind"] == 22 and n["type_id"] == 4)
+        fresh = max(nodes) + 1
+        evidence["nodes"].append(store | {"id": fresh, "left": element["id"]})
+        path.write_text(json.dumps(evidence))
+        try:
+            kernel.audit(folder, receipt["wasm"], signature, "hold", receipt.get("contracts"))
+        except ValueError as error:
+            print("Rejected a store through the borrowed table -", error)
+        else:
+            raise AssertionError("accepted a store through the borrowed table")
+    finally:
+        path.write_bytes(original)
+    reject_wasm(folder, receipt, CHANGES["hold"], "Target.execution", isolated=True)
+
+
 def check(folder):
     receipt = json.loads((folder / "receipt.json").read_bytes())
     name = receipt["function"]
+    if name == "hold":
+        return check_inner(folder, receipt)
     signature = receipt["signature"]
     assert signature["keyed"] == [0, 1, *([2] if name.startswith("set_") else [])] and "revision" not in signature
     subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)

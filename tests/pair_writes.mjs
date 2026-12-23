@@ -272,3 +272,51 @@ export function idleGrowth(name, call, memory, signature) {
   assert(updates);
   console.log(`${name} passed ${updates} updates without growth.`);
 }
+
+// The slot table is found through an address stored inside the receiver.
+// Another table of the same embedded record must not be read.
+export function innerRead(name, call, memory, signature) {
+  const body = Buffer.from(memory.buffer);
+  const {projected, keyed} = signature;
+  assert.deepEqual(keyed, [1]);
+  const at = Object.fromEntries(projected.observed.map(f => [f.name, f]));
+  const owner = 256, headers = 1024, bits = 4096, slots = 8192, mask = 0xffffffffffffffffn;
+  const receipt = {signature, wasm: {}};
+  const saved = Buffer.from(body);
+  const values = [0, 5, 63, 64, 127, 128, -1, -(2 ** 31), 2 ** 31 - 1];
+  let updates = 0, kept = 0, faults = 0;
+  for (const n of [1, 2]) for (const m of [0, 1, values.length]) {
+    for (const symbol of [-1n, 1n << 32n, ...values.map((_, i) => BigInt(i))]) for (const live of [0, 1]) for (const old of [0n, 1n << 5n, mask]) {
+      body.set(saved);
+      body.fill(0x5a, owner - 8, owner + projected.bytes + 8);
+      body.fill(0xa5, bits - 8, slots + 64);
+      body.fill(0, headers, headers + 24);
+      body.writeUInt32LE(slots, headers);
+      body.writeUInt32LE(m, headers + 4);
+      body.writeUInt32LE(headers, owner + at["fixed.slots"].offset);
+      body.fill(0, owner + at.bits.offset, owner + at.bits.offset + 24);
+      body.writeUInt32LE(bits, owner + at.bits.offset);
+      body.writeUInt32LE(n, owner + at.bits.offset + 4);
+      for (let k = 0; k < n; ++k) body.writeBigUInt64LE(old, bits + 8 * k);
+      for (let k = 0; k < m; ++k) body.writeInt32LE(values[k], slots + 4 * k);
+      const slot = symbol >= 0n && symbol < BigInt(m) ? values[Number(symbol)] : -1;
+      if (slot >= 64 * n) {
+        assert.throws(() => call(owner, symbol, live), /unreachable|unexpected import call/);
+        ++faults;
+        continue;
+      }
+      const expected = Buffer.from(body);
+      expected.writeBigInt64LE(symbol, owner + at.last.offset);
+      if (slot >= 0) {
+        const bit = 1n << BigInt(slot % 64);
+        expected.writeBigUInt64LE(live ? old | bit : old & (mask ^ bit), bits + 8 * Math.floor(slot / 64));
+        ++updates;
+      } else ++kept;
+      checkReceiver(receipt, memory, owner, {addresses: {bits, "fixed.slots": slots}});
+      assert.equal(call(owner, symbol, live), undefined);
+      assert(body.equals(expected));
+    }
+  }
+  assert(updates && kept && faults);
+  console.log(`${name} passed ${updates} updates, ${kept} calls without a slot and ${faults} bound faults.`);
+}

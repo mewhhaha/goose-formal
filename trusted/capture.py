@@ -641,6 +641,7 @@ class Projection:
         self.read_tables = set()
         self.edits = {}
         self.idle_loops = 0
+        self.inner_tables = False
         self.revising = set()
         self.signed_ranges = set()
         self.scalar_exits = set()
@@ -891,6 +892,8 @@ class Projection:
         token = self.record(n)
         require(n["kind"] == 21 and n["coerced_type"] == -1, "expected field access")
         deref = row(self.nodes, n["left"])
+        if indexed and deref["kind"] == 21:
+            return self.inner_table(n, deref, scope)
         self.record(deref)
         require(deref["kind"] == 18 and deref["integer"] == 23
                 and deref["coerced_type"] == -1, "expected implicit dereference")
@@ -929,6 +932,53 @@ class Projection:
                 return f"G.Member{{{slot}n, {ordinal}n}}", (present or info)["table"]
         require(not indexed, "expected a record table")
         return slot, ordinal, "observed" in ref
+
+    def inner_table(self, n, holder, scope):
+        """Read a borrowed table through a record stored in the updated one.
+
+        The parent stays flat. The key of an inner field follows all of the
+        parent's own keys and its address is relative to the parent.
+        """
+        name = self.record(holder)
+        deref = row(self.nodes, holder["left"])
+        self.record(deref)
+        require(deref["kind"] == 18 and deref["integer"] == 23 and deref["coerced_type"] == -1
+                and holder["coerced_type"] == holder["captures"] == -1, "expected implicit dereference")
+        slot, parent = self.ref_name(row(self.nodes, deref["left"]), scope)
+        field = row(self.nodes, holder["symbol"])
+        require("observed" in parent and slot in self.editable and row(self.types, parent["id"])["flags"] == 0,
+                "expected an embedded record of an updated one")
+        require(deref["type_id"] == parent["element"] and field["id"] in parent["fields"]
+                and self.record(field)["text"] == name["text"]
+                and field["type_id"] == holder["type_id"], "field does not belong to reference")
+        item = row(self.types, holder["type_id"])
+        decl, fields, _, offsets, size, _ = self.record_layout(item)
+        self.record(decl)
+        self.components[item["id"]] = item
+        for inner in fields:
+            self.components[inner["type_id"]] = row(self.types, inner["type_id"])
+        ordinal = parent["fields"].index(field["id"])
+        ids = [f["id"] for f in fields]
+        require(not decl["flags"] & (1 << 43) and item["id"] != parent["element"]
+                and size == parent["sizes"][ordinal] and n["symbol"] in ids, "invalid embedded record")
+        position = ids.index(n["symbol"])
+        column = fields[position]
+        ty = column["type_id"]
+        outer = row(self.types, ty)
+        require(n["type_id"] == ty and self.record(column)["text"] == self.record(n)["text"]
+                and outer["kind"] == 7 and outer["flags"] == 4, "expected a borrowed const table")
+        require(all(f.get("through", ordinal) == ordinal for f in parent["observed"]),
+                "tables of two embedded records")
+        start = (parent["frame_offsets"][ordinal] if "frame_offsets" in parent else field["integer"])
+        info = {"ordinal": len(parent["fields"]) + position, "type": ty, "through": ordinal,
+                "name": f"{name['text']}.{self.record(n)['text']}", "offset": start + offsets[position]}
+        present = next((f for f in parent["observed"] if f["ordinal"] == info["ordinal"]), None)
+        if not present:
+            present = info | {"table": self.table_layout(ty)}
+            parent["observed"].append(present)
+            parent["observed"].sort(key=lambda f: f["ordinal"])
+        self.inner_tables = True
+        return f"G.Member{{{slot}n, {info['ordinal']}n}}", present["table"]
 
     def table_layout(self, ty):
         outer = row(self.types, ty)
@@ -1616,7 +1666,7 @@ class Projection:
                 tables = [f for f in observed if "table" in f]
                 keys = edited - {None}
                 require(len(references) == 1 and keys, "expected one exclusive fixed-length table")
-                inline = all(f["table"]["mode"] == "inline" for f in tables)
+                inline = all(f["table"]["mode"] == "inline" for f in tables if "through" not in f)
                 scalar = any(f["table"]["row"] in TYPES for f in tables if f["ordinal"] in keys)
                 # A borrowed row is read once, at its binding. This matches
                 # the source only while no store can reach its table.
@@ -1624,7 +1674,7 @@ class Projection:
                 borrowed = self.borrowed_rows.get(key, [])
                 require(set(borrowed) <= held, "a row is borrowed from a table that changes")
                 if inline and (None in edited or len(keys) > 1 or scalar or borrowed
-                               or self.idle_loops or output in self.flag_columns):
+                               or self.idle_loops or self.inner_tables or output in self.flag_columns):
                     # Every store names its table by the header's offset, so
                     # several tables and scalar fields can change together.
                     entry["keyed"] = sorted(keys)
@@ -1670,7 +1720,7 @@ class Projection:
             tree = self.statements(fn, statements, results, scope, prefixes)
         require(not self.idle_loops or key == next(iter(self.functions)) and "idle_loops" in entry,
                 "a growth loop needs the entry condition of the checked function")
-        require(not (key in self.borrowed_rows or self.flag_columns & set(slots)) or "keyed" in entry,
+        require(not (key in self.borrowed_rows or self.flag_columns & set(slots) or self.inner_tables) or "keyed" in entry,
                 "expected fixed-length embedded tables")
         if key in self.revising or "revision" in entry:
             # Observations are shared across reborrows. Only an assignment

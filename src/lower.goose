@@ -470,10 +470,22 @@ fn refreshes(ir: IR, id: i64) -> bool {
     return true;
 }
 
+fn field_count(ir: IR, ty: i64) -> i64 {
+    var count = 0;
+    var id = ir.types[ty].first;
+    while id >= 0 { count += 1; id = ir.nodes[id].next; }
+    return count;
+}
+
 fn member(c: Context, n: Node, work: Work&, table: bool = false) -> i64, i64 {
     let ir = c.ir;
     if n.kind != N_MEMBER || c.function.first < 0 || n.left < 0 { reject(ir, n, "expected record member"); }
-    let base = ir.nodes[n.left];
+    var base = ir.nodes[n.left];
+    // A field of a record stored in the parent. Its key follows the
+    // parent's own fields, so both kinds share one flat record.
+    let inner = table && base.kind == N_MEMBER && base.coerced < 0 && base.left >= 0 && edits(ir, c.function);
+    let holder = base.ty;
+    if inner { base = ir.nodes[base.left]; }
     if base.kind != N_UNARY || base.integer != 23 || base.coerced >= 0 || base.left < 0 {
         reject(ir, n, "expected dereferenced record");
     }
@@ -481,6 +493,22 @@ fn member(c: Context, n: Node, work: Work&, table: bool = false) -> i64, i64 {
     let slot = record_local(c, arg);
     if base.ty != ir.types[arg.ty].element { reject(ir, base, "wrong record type"); }
     var ordinal = 0;
+    if inner {
+        if ir.types[holder].kind != 8 { reject(ir, n, "expected a field of an embedded record"); }
+        ordinal = field_count(ir, base.ty);
+        var at = ir.types[holder].first;
+        while at >= 0 {
+            if n.symbol == at {
+                if row_type(ir, n.ty) < 0 || n.ty != ir.nodes[at].ty { reject(ir, n, "unsupported embedded table"); }
+                work.fields.push(-2 - at);
+                work.memory = true;
+                return slot, ordinal;
+            }
+            ordinal += 1;
+            at = ir.nodes[at].next;
+        }
+        reject(ir, n, "field outside the embedded record");
+    }
     var id = ir.types[base.ty].first;
     while id >= 0 {
         let field = ir.nodes[id];
@@ -5775,6 +5803,26 @@ recursive fn record_inputs(ir: IR, ty: i64, fields: const i64[:], byte_field: i6
         }
         id = field.next;
         ordinal += 1;
+    }
+    id = ir.types[ty].first;
+    while id >= 0 {
+        let holder = ir.nodes[id];
+        var inner = if ir.types[holder.ty].kind == 8 { ir.types[holder.ty].first } else { -1 };
+        var key = ordinal;
+        while inner >= 0 {
+            var used = false;
+            for referenced in fields { if referenced == -2 - inner { used = true; } }
+            if used {
+                if i != 0 { out.append(", "); }
+                out.append(str("+p", i, ": List<&2, List<&2, Nat>>"));
+                args.append(str("S.put(", key, "n, S.table(p", i, "), "));
+                i += 1;
+                close += 1;
+            }
+            key += 1;
+            inner = ir.nodes[inner].next;
+        }
+        id = holder.next;
     }
     args.append("S.blank()");
     for k in close { args.push(')'); }

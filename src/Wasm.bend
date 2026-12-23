@@ -755,6 +755,9 @@ def scalar(v: Slot) -> S.Value:
     # The run keeps an embedded header fixed. Only its rows can change.
     case Inline{Rows{ptr,stride,cols,xs}}:
       S.table(xs)
+    # A borrowed table in the record has no store. Neither has its address.
+    case Header{h,Rows{ptr,stride,cols,xs}}:
+      S.table(xs)
     case Limit{True{}, 0n}:
       S.boundary(True{}, 0n)
     case Long{n}:

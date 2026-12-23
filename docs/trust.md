@@ -591,6 +591,21 @@ the summary bit only if the updated word is zero. They do not relate the caller'
 the call. The [checks](../tests/pair_writes.py) redirect the second store,
 test the word before its update and compare all of memory at runtime.
 
+#### Tables of an embedded record
+
+[`hold`](../examples/bitmap/nested/nested.goose) finds the bit to change in
+a table that it reads through `h.fixed.slots`. `fixed` is a record stored
+inside `Holders` and `slots` is a `const` reference to an array elsewhere.
+The proof keeps `Holders` as one flat record. The key of an inner field
+follows all of the parent's own keys, and its byte offset is relative to
+the parent. The audit rebuilds both from the two declarations.
+
+Only `const` references to arrays are accepted, from a single embedded
+record. They are inputs and the function cannot store through them.
+Receipts assume that such an array does not overlap any array that the
+function writes. `checkReceiver` checks this for the arguments of a call.
+Conditions name the field as `["field", "h", "fixed.slots"]`.
+
 #### Growth loops that must not run
 
 [`reserve`](../examples/bitmap/grow/grow.goose) starts with two loops that

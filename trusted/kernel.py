@@ -807,6 +807,43 @@ def embedded_record(capture, parent, ordinal, components, nodes, tokens):
     return {**saved, "observed": observed}
 
 
+def inner_tables(record, ordinal, start, components, nodes, tokens):
+    """Rebuild the const tables read through a record stored in the parent."""
+    field = nodes[record["fields"][ordinal]]
+    item = components[field["type_id"]]
+    decl = nodes[item["declaration"]]
+    if (item["flags"] or item["storage"] or decl["kind"] != 5 or decl["type_id"] != item["id"]
+            or decl["first"] != item["first"] or decl["flags"] & (1 << 43) or item["id"] == record["element"]
+            or record["name"].startswith("const ")):
+        raise ValueError("invalid embedded record")
+    found = []
+    offset = position = 0
+    at = item["first"]
+    while at != -1:
+        node = nodes[at]
+        outer = components[node["type_id"]]
+        if node["kind"] != 6 or node["integer"] != offset or outer["size"] <= 0:
+            raise ValueError("invalid embedded field layout")
+        reads = [n for n in nodes.values() if n["kind"] == 21 and n["symbol"] == at]
+        if reads:
+            if (any(nodes[n["left"]]["kind"] != 21 or nodes[n["left"]]["symbol"] != field["id"]
+                    or n["type_id"] != outer["id"] for n in reads)
+                    or outer["kind"] != 7 or outer["flags"] != 4 or outer["size"] != 4
+                    or any(n["kind"] == 36 and stores_column(n, at, nodes) for n in nodes.values())):
+                raise ValueError("expected reads of a borrowed const table")
+            found.append({"ordinal": len(record["fields"]) + position, "offset": start + offset,
+                          "type": outer["id"], "name": f"{tokens[field['token']]}.{tokens[node['token']]}",
+                          "through": ordinal, "table": table_layout(at, nodes, tokens, components)})
+        offset += outer["size"]
+        position += 1
+        at = node["next"]
+    uses = [n for n in nodes.values() if n["kind"] == 21 and n["symbol"] == field["id"]]
+    inner = {n["left"] for n in nodes.values() if n["kind"] == 21}
+    if offset != item["size"] or not found or any(n["id"] not in inner for n in uses):
+        raise ValueError("invalid read of an embedded record")
+    return found
+
+
 def projected_fields(capture, record):
     """Check all field extents and rebuild the ordered set of member reads."""
     nodes = {n["id"]: n for n in capture["nodes"]}
@@ -823,6 +860,11 @@ def projected_fields(capture, record):
     widest = 4
     current = decl["first"]
     used = {n["symbol"] for n in nodes.values() if n["kind"] == 21}
+    through = {nodes[n["left"]]["symbol"] for n in nodes.values()
+               if n["kind"] == 21 and nodes[n["left"]]["kind"] == 21} & set(record["fields"])
+    if len(through) > 1 or through and "keyed" not in capture["functions"][0]:
+        raise ValueError("unsupported tables of embedded records")
+    flat = []
     for i, (field, size) in enumerate(zip(record["fields"], record["sizes"], strict=True)):
         node = nodes[field]
         if (node["kind"] != 6 or field != current or node["integer"] != (i * 4 if root else offset)
@@ -836,7 +878,11 @@ def projected_fields(capture, record):
             offset += -offset % align
             widest = max(widest, align)
             offsets.append(offset)
-        if field in used:
+        if field in through:
+            if components[node["type_id"]]["size"] != size:
+                raise ValueError("invalid embedded record")
+            flat = inner_tables(record, i, offset, components, nodes, tokens)
+        elif field in used:
             ty = node["type_id"]
             info = {"ordinal": i, "offset": offset, "type": ty, "name": tokens[node["token"]]}
             if ty not in TYPES and components[ty]["kind"] == 8:
@@ -872,9 +918,9 @@ def projected_fields(capture, record):
         offset += -offset % widest
         if offsets != record["frame_offsets"]:
             raise ValueError("inconsistent root frame offsets")
-    if current != -1 or offset != record["bytes"] or expected != record["observed"]:
+    if current != -1 or offset != record["bytes"] or expected + flat != record["observed"]:
         raise ValueError("inconsistent projected record fields")
-    return expected
+    return expected + flat
 
 
 def audit_inputs(kernel, signature, capture, function, target):
@@ -1009,7 +1055,8 @@ def audit_inputs(kernel, signature, capture, function, target):
             if (len(records) != 1 or records[0]["name"].startswith("const ")
                     or keyed != [f["ordinal"] for f in tables if f["table"].get("revise")]
                     or keyed != changed_tables(capture, projected, {n["id"]: n for n in capture["nodes"]})
-                    or any(f["table"]["mode"] != "inline" or f["table"].get("append") for f in tables)
+                    or any(f["table"]["mode"] != ("dynamic" if "through" in f else "inline")
+                           or f["table"].get("append") for f in tables)
                     or any(t not in TYPES or t == 12 for t in params[len(fields):])):
                 raise ValueError("invalid layout for an update of several tables")
         if link:
