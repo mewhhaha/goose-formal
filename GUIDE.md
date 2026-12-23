@@ -1115,6 +1115,9 @@ cover 22,139 expression rewrites per build. At `-O2` they also match
 the bodies, renamed locals and jumps in 14,295 inline copies before
 caller-specific rewrites. Full pass preservation remains open.
 
+With the same checkout, run `./gooxedo hoists ../goose-to-wasm/selfhost` to
+[check every array load the compiler moves out of a loop](docs/passes.md#array-loads-moved-out-of-loops).
+
 - [Returning a saved append index](examples/row_push) covers both node
   constructors, `life_new_set` and `cg_local`. The laws specify the saved
   result and the entire updated table. Each Wasm body requires one
