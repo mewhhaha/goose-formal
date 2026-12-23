@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 
 // Records passed by value arrive as the address of a whole record. These
 // layouts are written out here, independently of the captured ones.
-const names = ["weight", "first", "level", "heavy", "same",
+const names = ["weight", "tail", "first", "level", "heavy", "same",
                "life_place_holds", "life_is_global_bound", "check_constant_fits"];
 const words = [0n, 1n, 2n, -1n, 127n, 128n, -128n, -129n, 255n, 256n, 32767n, 32768n, -32768n, -32769n, 65535n, 65536n,
                (1n << 31n) - 1n, 1n << 31n, -(1n << 31n), -(1n << 31n) - 1n, (1n << 32n) - 1n, 1n << 32n,
@@ -32,7 +32,7 @@ export function recordValues(name, call, memory) {
   };
   bytes.fill(0x67, a, 9000);
 
-  if (["weight", "first", "level", "heavy", "same"].includes(name)) {
+  if (["weight", "tail", "first", "level", "heavy", "same"].includes(name)) {
     const item = (at, on, row, weight) => {
       bytes[at] = on;
       bytes.writeBigInt64LE(row, at + 1);
@@ -48,6 +48,7 @@ export function recordValues(name, call, memory) {
     for (const on of [0, 1]) for (const x of words) for (const y of [0n, 5n, -1n]) {
       bytes.writeBigInt64LE(y, t + 4);
       if (name === "weight") { item(a, on, 3n, x); check([a, y], on ? x : y); }
+      if (name === "tail") { item(a, on, 3n, x); check([y, a], on ? x : y); }
       if (name === "first") { item(a, on, 3n, x); check([a, t], on ? x : y); }
       if (name === "same") {
         for (const [r, w] of [[y, x], [y, x + 1n], [y + 1n, x]]) {

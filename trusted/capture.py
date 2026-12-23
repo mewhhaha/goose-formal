@@ -2065,7 +2065,7 @@ class Projection:
             desc = references[positions.index(i)] if i in positions else None
             if cells and i in (1, 2):
                 desc = {"name": "i64&"}
-            if (i == 1 and len(params) == 2 and projected and len(references) == 1
+            if (i == 1 and i not in positions and len(params) == 2 and projected and len(references) == 1
                     and not self.functions and results == [5] and row(self.types, p["type_id"])["kind"] == 8):
                 record = row(self.types, p["type_id"])
                 decl = row(self.nodes, record["declaration"])

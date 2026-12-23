@@ -8,6 +8,10 @@ fn weight(it: Item, extra: i64) -> i64 {
     return if it.on { it.weight } else { extra };
 }
 
+fn tail(extra: i64, it: Item) -> i64 {
+    return if it.on { it.weight } else { extra };
+}
+
 // The value stands before the reference here and behind it below.
 fn first(it: Item, t: const Table&) -> i64 {
     return if it.on { it.weight } else { t.base };

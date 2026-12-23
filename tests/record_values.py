@@ -14,9 +14,10 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "examples/record_values"
 WASM = {
     "weight": [("read another field", "200041096a", "200041016a")],
-    "first": [("read the other record", "20011011", "20001011"), ("read another field", "200041096a", "200041016a")],
+    "tail": [("read another field", "200141096a", "200141016a")],
+    "first": [("read the other record", "20011012", "20001012"), ("read another field", "200041096a", "200041016a")],
     "level": [("test the table", "20012d0000", "20002d0000"), ("compare with zero", "2e0100410146", "2e0100410046")],
-    "heavy": [("read another column", "101141026a", "101141006a"), ("read another field", "200141096a", "200141016a")],
+    "heavy": [("read another column", "101241026a", "101241006a"), ("read another field", "200141096a", "200141016a")],
     "same": [("compare a record with itself", "200141016a", "200041016a")],
 }
 
@@ -53,8 +54,11 @@ def archives(folder, receipt):
         reject("differs from how it is passed", audit(renamed))
         reject("", audit(relinked))
         reject("", audit(renamed, both=False))
-    for key in ("stores", "revision", "keyed", "writer", "receiver", "link", "a new kind of update"):
+    for key in ("stores", "revision", "keyed", "writer", "receiver", "link"):
         reject("", audit(lambda record, cap: cap["functions"][0].update({key: []})))
+    # Evidence that the kernel does not know is refused beside a value.
+    reject("beside a record passed by value",
+           audit(lambda record, cap: cap["functions"][0].update({"a new kind of update": []})))
     # The kernel also looks at the functions that this one calls.
     reject("beside a record passed by value",
            audit(lambda record, cap: cap["functions"].append({**copy.deepcopy(cap["functions"][0]), "stores": [0]})))
@@ -79,7 +83,7 @@ def verify():
             archives(folder, receipt)
             name = receipt["function"]
             # The law is named by its module when the proof sits in another file.
-            reject_wasm(folder, receipt, WASM[name], "execution" if name in ("weight", "first") else "Target.execution")
+            reject_wasm(folder, receipt, WASM[name], "execution" if name in ("weight", "tail", "first") else "Target.execution")
     subprocess.run([ROOT / "gooxedo", "replay", module, "--require-current", "--check-calls"], check=True)
 
 
@@ -94,7 +98,7 @@ fn set(s: State&, w: i64) -> bool { s.current = w; return true; }
 fn late(s: State&, it: Item) -> bool { return set(s, it.weight); }
 fn copied(it: Item) -> Item { return it; }
 fn weight(it: Item, extra: i64) -> i64 { return if it.on { it.weight } else { extra }; }
-fn handed(it: Item, extra: i64) -> i64 { return weight(it, extra) + 0; }
+fn handed(it: Item, extra: i64) -> i64 { return weight(it, extra); }
 """)
     ir = json.loads(subprocess.check_output([compiler, "--library", "-O2", "--check", "--dump-ir", bad]))
 
@@ -102,11 +106,17 @@ fn handed(it: Item, extra: i64) -> i64 { return weight(it, extra) + 0; }
         found, = [n["id"] for n in ir["nodes"] if n["kind"] == 3 and ir["tokens"][n["token"]]["text"] == name
                   and ir["sources"][ir["tokens"][n["token"]]["source"]] == str(bad)]
         return found
-    for name in ("put", "keep", "late", "copied"):
-        reject("", lambda: capture.capture_root(ir, root(name)))
+    for name, why in (("put", "expected no writes beside a record passed by value"), ("keep", ""), ("late", ""), ("copied", "")):
+        reject(why, lambda: capture.capture_root(ir, root(name)))
         run = subprocess.run([ROOT / "gooxedo", "goals", bad, name, "--module", bad, "--wasm", "-O2"], capture_output=True, text=True)
         assert run.returncode == 1 and "Traceback" not in run.stderr, (name, run.stderr)
-    print("rejected writes and results beside a record passed by value")
+    # The machine copies a value that is handed on. No rule covers the copy.
+    capture.capture_root(ir, root("handed"))
+    for flags in ([], ["--wasm", "-O2"]):
+        run = subprocess.run([ROOT / "gooxedo", "verify", bad, "handed", "--module", bad, "--auto", *flags], capture_output=True, text=True)
+        assert run.returncode == bool(flags) and "Traceback" not in run.stderr, run.stderr
+    assert "Target" in run.stderr, run.stderr
+    print("rejected writes, results and copies beside a record passed by value")
 
 
 def conditions(work):
