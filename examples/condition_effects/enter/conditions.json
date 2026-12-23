@@ -1,0 +1,6 @@
+[
+  {"function":"enter","requires":["&&",["<","id",["len",["field","p","types"]]],["<",["cell",["field","p","types"],"id","key"],["len",["field","p","types"]]]]},
+  {"function":"mark","requires":["<","id",["len",["field","p","types"]]]},
+  {"function":"put","requires":["<","id",["len",["field","p","types"]]]},
+  {"function":"link","requires":["<","id",["len",["field","p","types"]]]}
+]

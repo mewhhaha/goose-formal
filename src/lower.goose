@@ -165,7 +165,10 @@ fn writes_parameter(ir: IR, f: Node, symbol: i64) -> bool {
             todo.push(ReceiverPath { n.first, path.receiver });
         } else if n.kind == N_IF || n.kind == N_WHILE {
             todo.push(ReceiverPath { n.right, path.receiver });
-            if n.kind == N_IF { todo.push(ReceiverPath { n.third, path.receiver }); }
+            if n.kind == N_IF {
+                if path.receiver == ir.nodes[f.first].symbol && updating_query(ir, f, n.left) { return true; }
+                todo.push(ReceiverPath { n.third, path.receiver });
+            }
         } else if n.kind == N_ASSIGN {
             var base = n.left;
             while base >= 0 {
@@ -773,10 +776,19 @@ fn candidate_receiver(ir: IR, f: Node) -> bool {
 }
 
 fn returns_receiver(ir: IR, f: Node, start: i64 = -1) -> bool {
-    if !candidate_receiver(ir, f) { return false; }
+    return candidate_receiver(ir, f) && reaches_setter(ir, f, if start >= 0 { start } else { f.right });
+}
+
+// A condition can update the first record in a function without a result.
+fn updating_query(ir: IR, f: Node, id: i64) -> bool {
+    return id >= 0 && f.first >= 0 && projected(ir, ir.nodes[f.first].ty) &&
+           ir.types[ir.nodes[f.first].ty].flags == 0 && reaches_setter(ir, f, id);
+}
+
+fn reaches_setter(ir: IR, f: Node, start: i64) -> bool {
     var todo: ReceiverPath[>..] = [];
     var seen: i64[>..] = [];
-    todo.push(ReceiverPath { if start >= 0 { start } else { f.right }, ir.nodes[f.first].symbol });
+    todo.push(ReceiverPath { start, ir.nodes[f.first].symbol });
     while todo.len > 0 {
         let path = todo[todo.len - 1];
         todo.pop();
@@ -832,7 +844,7 @@ fn query_argument(ir: IR, f: Node, id: i64) -> i64 {
     var last = ir.nodes[id].first;
     if last < 0 { return -1; }
     while ir.nodes[last].next >= 0 { last = ir.nodes[last].next; }
-    if last == ir.nodes[id].first || !returns_receiver(ir, f, last) { return -1; }
+    if last == ir.nodes[id].first || !updating_query(ir, f, last) { return -1; }
     var at = ir.nodes[ir.nodes[id].first].next;
     while at != last {
         let arg = ir.nodes[at];
@@ -1948,7 +1960,7 @@ recursive fn query_body(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, id: i64, 
     let owner = ir.nodes[f.first];
     let n = ir.nodes[id];
     let live = latest(c.bindings, owner.symbol);
-    if !returns_receiver(ir, f, id) {
+    if !updating_query(ir, f, id) {
         out.append("S.apply(~S.pair, "); expr(c, id, work, out); out.append(str(", v", live, ")"));
         return;
     }
@@ -1978,7 +1990,7 @@ recursive fn query_body(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, id: i64, 
     }
     let saved = bs.len;
     let short = n.kind == N_BINARY && (n.integer == 52 || n.integer == 53);
-    let bind_left = !short || returns_receiver(ir, f, n.left);
+    let bind_left = !short || updating_query(ir, f, n.left);
     var left = -1;
     if bind_left {
         out.append("S.chain(");
@@ -2001,7 +2013,7 @@ recursive fn query_body(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, id: i64, 
     } else {
         if n.integer < 37 || n.integer > 42 { reject(ir, n, "expected query comparison"); }
         var right = -1;
-        if returns_receiver(ir, f, n.right) {
+        if updating_query(ir, f, n.right) {
             out.append("S.chain(");
             query_body(ir, f, cell, bs, n.right, work, out);
             right = open_answer(bs, owner, out);
@@ -2867,6 +2879,7 @@ recursive fn action_record(c: Context, id: i64) -> i64 {
     let n = ir.nodes[id];
     if n.kind == N_RETURN || n.kind == N_VARIABLE { return SEVERAL; }
     if n.kind == N_IF {
+        if updating_query(ir, c.function, n.left) { return SEVERAL; }
         let yes = action_record(c, n.right);
         let no = action_record(c, n.third);
         if yes == -1 || yes == no { return no; }
@@ -2946,8 +2959,18 @@ recursive fn store_actions(ir: IR, f: Node, bs: Binding[>..]&, id: i64, code: u8
        ir.nodes[n.right].kind != N_BLOCK || (n.third >= 0 && ir.nodes[n.third].kind != N_BLOCK && ir.nodes[n.third].kind != N_IF) {
         reject(ir, n, "expected a branch over several records");
     }
-    out.append("S.choose(");
-    expr(Context { ir, bs, f, 0 }, n.left, work, out);
+    // Bind the answer and the updated record before either branch.
+    let guarded = updating_query(ir, f, n.left);
+    if guarded {
+        out.append("S.chain(");
+        emit_query(Context { ir, bs, f, 0 }, n.left, work, out);
+        let answer = bs.len;
+        bs.push(Binding { -1, -1 });
+        out.append(str(", +v", answer, " => S.bind(S.second(v", answer, "), +v0 => S.choose(S.first(v", answer, ")"));
+    } else {
+        out.append("S.choose(");
+        expr(Context { ir, bs, f, 0 }, n.left, work, out);
+    }
     let saved = code.len;
     var start = from;
     var end = to;
@@ -2966,6 +2989,7 @@ recursive fn store_actions(ir: IR, f: Node, bs: Binding[>..]&, id: i64, code: u8
     store_actions(ir, f, bs, if n.third >= 0 && ir.nodes[n.third].kind == N_BLOCK { ir.nodes[n.third].first } else { n.third }, code, start, end, done, work, out);
     code.resize(saved, 0);
     out.push(')');
+    if guarded { bs.pop(); out.append("))"); }
 }
 
 // Locals are immutable Bend values. Each assignment introduces
