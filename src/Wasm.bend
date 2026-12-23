@@ -39,6 +39,8 @@ type Instr is Data:
   Store32{offset: Nat}
   StoreByte{}
   DeadCall{index: Immediate}
+  # An unaligned load without a rule below. Running it is a fault.
+  Unread{offset: Nat}
   WriteBytes{index: Immediate}
   Pages{}
   Grow{}
@@ -929,6 +931,12 @@ def frame(state: State) -> Slot:
     case _:
       Unknown{}
 
+# An address in the current frame, or one past its last byte.
+def allocated(end: Nat, frame: Slot) -> Bool:
+  match frame:
+    case Frame{top}: Nat.is_le(end,top)
+    case _: False{}
+
 # The frame size determines the scratch slot for the current row.
 # Keep it fixed from the first column store through the copy.
 def can_resize(image: Slot) -> Bool:
@@ -1083,6 +1091,12 @@ def zeros(n: Nat) -> List<&2,Nat>:
     case 1n+k:
       0n <> zeros(k)
 
+def lone_word(fields: Slot) -> Bool:
+  match fields:
+    case Unknown{}: True{}
+    case Cell{0n, Long{old}, Unknown{}}: True{}
+    case _: False{}
+
 def store64(stack: Stack, ls: Locals, state: State) -> Flow:
   match stack state:
     case Push{Power{bits},Push{NewCell{at,cols,index},s}} st:
@@ -1100,6 +1114,11 @@ def store64(stack: Stack, ls: Locals, state: State) -> Flow:
       Run{ls, s, Returning{base, SetAt{8n, v, out}, scratch, top}}
     case Push{v, Push{Frame{+at}, s}} Returning{base, out, mem, +top}:
       Fork{room(at, 8n, top), Run{ls, s, Returning{base, out, SetAt{at, v, mem}, top}}, Trap{}}
+    # A frame that holds one i64 local lent to a callee. The word must
+    # fill the frame, so no other field can overlap it.
+    case Push{Long{x}, Push{Frame{at}, s}} Copying{sp, +top, fields}:
+      only = Bool.and(Nat.is_eq(at,0n),Bool.and(Nat.is_eq(top,8n),lone_word(fields)))
+      Fork{only, Run{ls, s, Copying{sp, top, Cell{0n, Long{x}, Unknown{}}}}, Trap{}}
     case Push{Long{next}, Push{Position{}, s}} Returning{Borrowed{sp, xs, old}, out, mem, top}:
       Run{ls, s, Returning{Borrowed{sp, xs, next}, out, mem, top}}
     case Push{Long{next}, Push{Position{}, s}} Borrowed{sp, xs, old}:
@@ -1971,6 +1990,12 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls,Push{Flag{Nat.is_eq(x,0n)},s},state}
     case Select{} Push{Flag{b}, Push{no, Push{yes,+s}}}:
       Fork{b,Run{ls,Push{yes,s},state},Run{ls,Push{no,s},state}}
+    # A saved i64 argument is already the unsigned representative.
+    # Keep the quotient in the same form so a digit loop can repeat.
+    case DivU64{} Push{Long{+y}, Push{Wide{x},s}}:
+      Fork{Nat.is_eq(y,0n),Trap{},Run{ls,Push{Wide{Nat.div(x,y)},s},state}}
+    case RemU64{} Push{Long{+y}, Push{Wide{x},s}}:
+      Fork{Nat.is_eq(y,0n),Trap{},Run{ls,Push{Long{Nat.mod(x,y)},s},state}}
     case DivU64{} Push{Long{+y}, Push{Long{x},s}}:
       Fork{Nat.is_eq(y,0n),Trap{},Run{ls,Push{Long{S.unsigned_result(False{},x,y)},s},state}}
     case RemU64{} Push{Long{+y}, Push{Long{x},s}}:
@@ -2047,6 +2072,23 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     case Add32{} Push{Small{n}, Push{Frame{at}, s}}:
       +end = Nat.add(at, n)
       Fork{Nat.is_le(end, budget), Run{ls, Push{Frame{end}, s}, state}, Trap{}}
+    # A computed index must stay inside the frame that is already
+    # allocated. It does not need the budget for a new frame.
+    case Add32{} Push{Offset{n}, Push{Frame{at}, s}}:
+      +end = Nat.add(at, n)
+      +state = state
+      Fork{allocated(end,frame(state)), Run{ls, Push{Frame{end}, s}, state}, Trap{}}
+    # Text can be written from the end of a frame array to its front.
+    # Stores and copies check that an address is in the frame. The final
+    # difference of two addresses is the byte count.
+    case Sub32{} Push{Flag{True{}}, Push{Frame{1n+at}, s}}:
+      Run{ls, Push{Frame{at}, s}, state}
+    case Sub32{} Push{Frame{+b}, Push{Frame{+a}, s}}:
+      Fork{Nat.is_le(b,a), Run{ls, Push{Offset{Nat.sub(a,b)}, s}, state}, Trap{}}
+    case Add32{} Push{Small{n}, Push{Offset{x}, s}}:
+      Run{ls, Push{Offset{Nat.add(n,x)}, s}, state}
+    case StoreByte{} Push{Offset{x}, Push{Frame{at}, s}}:
+      write_bytes(Parcel{[B.low(8n,B.low(32n,x))]}, Frame{at}, ls, s, state)
     case Lt32{} Push{Frame{b}, Push{Frame{a}, s}}:
       Run{ls, Push{Flag{Nat.is_lt(a, b)}, s}, state}
     case Gt32{} Push{Ceiling{}, Push{Frame{at}, s}}:
@@ -2089,6 +2131,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Flag{Nat.is_eq(a,b)}, s}, state}
     case Ne64{} Push{Long{b}, Push{Wide{a}, s}}:
       Run{ls, Push{Flag{Nat.is_ne(a,b)}, s}, state}
+    case Le64{} Push{Long{b}, Push{Wide{a}, s}}:
+      Run{ls, Push{Flag{Nat.is_le(a,b)}, s}, state}
     case Ge64{} Push{Long{b}, Push{Wide{a}, s}}:
       Run{ls, Push{Flag{Nat.is_ge(a,b)}, s}, state}
     case Eq64{} Push{Limit{True{},63n}, Push{Limit{low,63n},s}}:
@@ -2170,6 +2214,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Small{B.low(8n, x)}, s}, state}
     case And32{} Push{LowMask{}, Push{Full32{x}, s}}:
       Run{ls, Push{Half{B.low(16n, x)}, s}, state}
+    # Two loaded bytes are subtracted at 32 bits. The later mask keeps
+    # the low byte, so a borrow stays visible until then.
+    case Sub32{} Push{Small{b}, Push{Small{a}, s}}:
+      Run{ls, Push{Full32{S.difference(32n,a,b)}, s}, state}
     case Sub32{} Push{Full32{b}, Push{Small{a}, s}}:
       Run{ls, Push{Full32{S.difference(32n,a,b)}, s}, state}
     case Shl32{} Push{Full32{n}, Push{Full32{x}, s}}:
@@ -2204,6 +2252,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Full32{B.high(16n, x)}, s}, state}
     case Shr32{} Push{Offset{24n}, Push{Full32{x}, s}}:
       Run{ls, Push{Full32{B.high(24n, x)}, s}, state}
+    # Shifting 2^k - 1 right by n leaves 2^(k - n) - 1, or zero. The
+    # pattern for k = 64 is -1, which an arithmetic shift preserves.
+    case ShrS64{} Push{Long{n}, Push{Limit{False{},+k}, s}}:
+      Fork{Nat.is_lt(k,64n), Run{ls, Push{Limit{False{},Nat.sub(k,B.low(6n,n))}, s}, state}, Trap{}}
     case ShrS64{} Push{Long{n}, Push{Wide{x}, s}}:
       Run{ls, Push{Wide{S.signed_shift(x,B.low(6n,n))}, s}, state}
     case Wrap64{} Push{Octet{x}, s}:
@@ -2377,6 +2429,11 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Flag{Nat.is_ge(i, n)}, s}, state}
     case Ge64{} Push{Length{n}, Push{Index{i, limit}, s}}:
       Run{ls, Push{Flag{Nat.is_ge(i, n)}, s}, state}
+    # The packed length of a slice is a u32, extended with zeros.
+    case GeS64{} Push{Length{n}, Push{Long{i}, s}}:
+      Run{ls, Push{Flag{Cmp.is_ge(Z.compare(i,n))}, s}, state}
+    case Ge64{} Push{Length{n}, Push{Long{i}, s}}:
+      Run{ls, Push{Flag{Nat.is_ge(i,n)}, s}, state}
     case Gt64{} Push{Length{n}, Push{Long{i}, s}}:
       Run{ls, Push{Flag{greater(i, n)}, s}, state}
     case LtS64{} Push{Power{bits}, Push{Long{v}, s}}:
@@ -2511,6 +2568,12 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Long{S.bound_result(S.Plus{},64n,negative,bits,b)}, s}, state}
     case Sub64{} Push{Long{b}, Push{Limit{negative,bits}, s}}:
       Run{ls, Push{Long{S.bound_result(S.Minus{},64n,negative,bits,b)}, s}, state}
+    case Sub64{} Push{Wide{b}, Push{Long{a}, s}}:
+      Run{ls, Push{Wide{S.difference(64n,a,b)}, s}, state}
+    case Eqz64{} Push{Wide{x}, s}:
+      Run{ls, Push{Flag{Nat.is_eq(x,0n)}, s}, state}
+    case Add64{} Push{Wide{b}, Push{Long{a}, s}}:
+      Run{ls, Push{Wide{S.sum(64n,a,b)}, s}, state}
     case Add64{} Push{Long{b}, Push{Wide{a}, s}}:
       Run{ls, Push{Wide{S.sum(64n,a,b)}, s}, state}
     case Add64{} Push{SavedLength{by,i}, Push{Long{pos}, s}}:
@@ -2987,6 +3050,8 @@ def result(stack: Stack) -> S.Value:
     case Push{Region{base, at, size, data}, EmptyStack{}}:
       S.Good{S.View{at, size, data}}
     # The second declared result is at the top of the operand stack.
+    case Push{Flag{b}, Push{Shifted64{x,n}, EmptyStack{}}}:
+      S.Good{S.Pair{S.Word{shifted_value(x,n)},S.Bit{b}}}
     case Push{Long{b}, Push{Long{a}, EmptyStack{}}}:
       S.Good{S.Pair{S.Word{a},S.Word{b}}}
     case Push{Long{i}, Push{view, EmptyStack{}}}:
@@ -3360,8 +3425,32 @@ def read_prefix(ops: Code) -> Nat:
     case Call{_,_,_,tail}: read_prefix(tail)
     case _: 9n
 
+# A loop that joins several loads keeps the length and the data address
+# above its temporaries. Find the highest local that a trip reads.
+def highest(ops: Code, +top: Nat) -> Nat:
+  match ops:
+    case Step{Get{+i},tail}: highest(tail,Bool.pick(Nat,Nat.is_lt(top,i),i,top))
+    case Step{_,tail}: highest(tail,top)
+    case Call{_,_,_,tail}: highest(tail,top)
+    case Block{_,tail}: highest(tail,top)
+    case IfVoid{_,tail}: highest(tail,top)
+    case _: top
+
+# A loop that folds each byte into an accumulator reads it before the
+# bounds check of the load.
+def folding(ops: Code, +n: Nat) -> Nat:
+  match ops:
+    case Step{BrIf{1n},Step{Get{a},Step{Get{i},Step{Get{j},Step{Ge64{},rest}}}}}: 1n+highest(rest,n)
+    case _: n
+
 def resume_locals(body: Code, ls: Locals) -> Locals:
   match body:
+    # A traversal by whole blocks compares its cursor with the last start
+    # of a block.
+    case Step{Get{i},Step{Get{+j},Step{GtS64{},Step{BrIf{1n},+ops}}}}:
+      +ls = ls
+      Bool.pick(Locals,Nat.is_lt(j,9n),window(Step{Get{i},Step{Get{j},Step{GtS64{},Step{BrIf{1n},ops}}}},ls),
+        prefix(1n+highest(ops,j),ls))
     # The copies made by an inlined type query are above local eight.
     case Step{Get{i},Step{Set{j},Step{Get{k},Step{Set{r},Step{ReadAliases{},ops}}}}}:
       prefix(14n,ls)
@@ -3371,11 +3460,14 @@ def resume_locals(body: Code, ls: Locals) -> Locals:
       prefix(12n,ls)
     case Step{Get{+i},Step{Get{+j},Step{GeS64{},ops}}}:
       # A second slice bound can occupy the local after the limit.
-      prefix(counted_prefix(i,1n+j),ls)
+      prefix(folding(ops,counted_prefix(i,1n+j)),ls)
     case Step{Get{i},Step{False32{},Step{LtS32{},ops}}}:
       prefix(9n,ls)
     case Step{Get{i},Step{Large32{size},Call{index,2n,resolver,tail}}}:
       prefix(8n,ls)
+    # An i64 cursor is reloaded before any temporary is read.
+    case Step{Get{i},Step{Small32{size},Call{index,2n,resolver,tail}}}:
+      prefix(9n,ls)
     # After inlining a walk, the owner used by the first load can be
     # outside the low locals. Backedge.prefix_preserves covers any size.
     case Step{Get{i},Step{Const64{0n},Step{LtS64{},Step{BrIf{1n},Block{Step{Get{+j},body},tail}}}}}:
@@ -3390,6 +3482,13 @@ def resume_locals(body: Code, ls: Locals) -> Locals:
       prefix(9n,ls)
     case Step{Get{i},Step{Const64{0n},Step{LeS64{},ops}}}:
       prefix(9n,ls)
+    # The signed form keeps the store address and the rest of the value.
+    case Step{Get{+i},Step{True32{},Step{Sub32{},ops}}}:
+      prefix(12n,ls)
+    # A digit loop tests its remaining value. Every other local it
+    # carries, such as the position and the array base, is lower.
+    case Step{Get{+i},Step{Const64{0n},Step{Le64{},ops}}}:
+      prefix(1n+i,ls)
     case Step{Get{i},Step{Get{+j},Step{Ge64{},Step{BrIf{1n},
          Step{Get{+base},Step{Get{k},Step{Wrap64{},ops}}}}}}}:
       prefix(counted_prefix(j,base),ls)
@@ -3456,6 +3555,11 @@ def signed_rounds(bound: Slot, body: Code, ls: Locals, state: State, first: Flow
     case Long{n}: rounds(limit,body,Jump{0n,ls,state},m)
     case _: loop_result(body,ls,state,first)
 
+def block_rounds(low: Bool, bound: Nat, body: Code, +ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
+  match low:
+    case True{}: loop_result(body,ls,state,first)
+    case False{}: signed_rounds(get(ls,bound),body,ls,state,first,m,limit)
+
 # With the alias head (global 11) clear the inner br_if exits both
 # loops and the block. The function returns its original address.
 def empty_resolver(body: Code) -> Bool:
@@ -3463,18 +3567,19 @@ def empty_resolver(body: Code) -> Bool:
     case Block{Loop{Step{ReadAliases{},Step{Set{2n},Loop{Step{Get{2n},Step{Eqz32{},Step{BrIf{2n},rest}}},End{}}}},End{}},Step{Get{0n},End{}}}: True{}
     case _: False{}
 
-# This is the emitted counted byte initializer. After n iterations
+# These are the emitted counted byte initializers. After n iterations
 # the counter equals n, the last store address is base+n-1, and
 # the value temporary still contains zero. Only the empty alias path
-# through the pointer resolver can reach the stores here.
-def fill_repeat(ls: Locals,ok: Bool,i: Slot,limit: Slot,value: Slot,address: Slot,state: State) -> Flow:
-  match ok i limit value address state:
-    case True{} Flag{False{}} Offset{11n} Flag{False{}} Frame{+base}
-         Writing{sp,buf,ys,n,pos,cap,Area{+top,mem,Unknown{}}}:
-      +last : Nat = 10n+base
-      done : Locals = SetAt{11n,Offset{11n},SetAt{13n,Flag{False{}},SetAt{12n,Frame{last},ls}}}
-      area : Workspace = Area{top,put_bytes(zeros(11n),base,mem),Unknown{}}
-      Fork{Nat.is_lt(last,top),Jump{0n,done,Writing{sp,buf,ys,n,pos,cap,area}},Trap{}}
+# through the pointer resolver can reach the stores here. The indices
+# name the counter, store address and value temporary of each loop.
+def fill_repeat(+counter: Nat,+address: Nat,+temporary: Nat,ls: Locals,ok: Bool,i: Slot,limit: Slot,value: Slot,start: Slot,state: State) -> Flow:
+  match ok i limit value start state:
+    case True{} Flag{False{}} Offset{1n+(+n)} Flag{False{}} Frame{+base}
+         Writing{sp,buf,ys,len,pos,cap,Area{+top,mem,Unknown{}}}:
+      +last : Nat = Nat.add(n,base)
+      done : Locals = SetAt{counter,Offset{1n+n},SetAt{temporary,Flag{False{}},SetAt{address,Frame{last},ls}}}
+      area : Workspace = Area{top,put_bytes(zeros(1n+n),base,mem),Unknown{}}
+      Fork{Nat.is_lt(last,top),Jump{0n,done,Writing{sp,buf,ys,len,pos,cap,area}},Trap{}}
     case _ _ _ _ _ _: Trap{}
 
 def bounded(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
@@ -3485,12 +3590,23 @@ def bounded(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Na
          Step{Get{13n},Step{StoreByte{},Step{Get{11n},Step{True32{},Step{Add32{},
          Step{Set{11n},Step{Br{0n},End{}}}}}}}}}}}}}}}}}}}}}}}:
       +ls = ls
-      fill_repeat(ls,empty_resolver(resolver1),get(ls,11n),get(ls,9n),get(ls,10n),get(ls,8n),state)
+      fill_repeat(11n,12n,13n,ls,empty_resolver(resolver1),get(ls,11n),get(ls,9n),get(ls,10n),get(ls,8n),state)
+    case Step{Get{8n},Step{Get{6n},Step{Ge32{},Step{BrIf{1n},Step{Get{5n},
+         Step{Get{8n},Step{True32{},Step{Mul32{},Step{Add32{},Step{Set{9n},
+         Step{Get{7n},Step{Set{10n},Step{Get{9n},Step{True32{},Call{index1,2n,resolver1,
+         Step{Get{10n},Step{StoreByte{},Step{Get{8n},Step{True32{},Step{Add32{},
+         Step{Set{8n},Step{Br{0n},End{}}}}}}}}}}}}}}}}}}}}}}}:
+      +ls = ls
+      fill_repeat(8n,9n,10n,ls,empty_resolver(resolver1),get(ls,8n),get(ls,6n),get(ls,7n),get(ls,5n),state)
     # A signed range may start away from zero or have a negative
     # bound. Use the actual table budget and execute both comparisons.
     case Step{Get{i},Step{Get{+j},Step{GeS64{},ops}}}:
       +ls = ls
       signed_rounds(get(ls,j),Step{Get{i},Step{Get{j},Step{GeS64{},ops}}},ls,state,first,m,limit)
+    # A traversal by whole blocks keeps its last start above the low
+    # locals, as in resume_locals.
+    case Step{Get{i},Step{Get{+j},Step{GtS64{},Step{BrIf{1n},ops}}}}:
+      block_rounds(Nat.is_lt(j,9n),j,Step{Get{i},Step{Get{j},Step{GtS64{},Step{BrIf{1n},ops}}}},ls,state,first,m,limit)
     case Step{Get{+i},Step{Get{+j},Step{Ge64{},ops}}}:
       +ls = ls
       counted(get(ls,j),i,get(ls,i),Step{Get{i},Step{Get{j},Step{Ge64{},ops}}},ls,state,m)
@@ -3498,6 +3614,17 @@ def bounded(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Na
     # Preserve the whole instruction sequence and charge every backedge.
     case Step{Get{i},Step{Large32{size},Call{index,2n,resolver,tail}}}:
       rounds(limit,Step{Get{i},Step{Large32{size},Call{index,2n,resolver,tail}}},Jump{0n,ls,state},m)
+    # The same for a loop that starts by loading its i64 cursor.
+    case Step{Get{i},Step{Small32{size},Call{index,2n,resolver,tail}}}:
+      rounds(limit,Step{Get{i},Step{Small32{size},Call{index,2n,resolver,tail}}},Jump{0n,ls,state},m)
+    # An unsigned word has at most twenty decimal digits, and the
+    # last turn only leaves the loop. The usual ten rounds are raised
+    # to those 21. Any further backedge traps.
+    case Step{Get{i},Step{Const64{0n},Step{Le64{},rest}}}:
+      rounds(Nat.add(limit,11n),Step{Get{i},Step{Const64{0n},Step{Le64{},rest}}},Jump{0n,ls,state},m)
+    # The signed form stores before it tests, so 20 rounds would do.
+    case Step{Get{i},Step{True32{},Step{Sub32{},rest}}}:
+      rounds(Nat.add(limit,11n),Step{Get{i},Step{True32{},Step{Sub32{},rest}}},Jump{0n,ls,state},m)
     case Step{Get{i},Step{Const64{mask},rest}}:
       rounds(limit,Step{Get{i},Step{Const64{mask},rest}},Jump{0n,ls,state},m)
     case Step{Get{i},Step{False32{},Step{LtS32{},rest}}}:
@@ -3627,6 +3754,7 @@ def run_span(code: Code, locals: Locals, m: Nat, source: Slot) -> S.Value:
   match source:
     case Packed{ptr,n,data}: run_with(code,locals,m,1n+n)
     case Rows{ptr,stride,cols,xs}: run_with(code,locals,m,1n+S.rows(xs))
+    case DirectSlice{ptr,n,data}: run_with(code,locals,m,1n+n)
     case _: S.Fault{}
 
 def direct_slice(first: Slot, ls: Locals) -> Locals:
