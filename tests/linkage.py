@@ -242,7 +242,7 @@ def check(work, compiler):
         # Each helper is known by its code. Two failures may differ only in
         # their messages.
         helpers = [i for i in range(len(code)) if i != start and i + original.imported not in indices.values()]
-        assert len(helpers) == result["helpers"]
+        assert len(helpers) == len(result["helpers"])
         for i in helpers:
             rejected("a changed runtime helper", inserted(i, b"\x01"), "unknown runtime helper")
         failures = [i for i in helpers if original.body(i + original.imported)[1] == (b"\x7f", b"")]
@@ -252,6 +252,42 @@ def check(work, compiler):
         rejected("the same failure twice", code, "two copies of one runtime helper")
         code[failures[0]] = b"\x00\x0b"
         rejected("a failure that returns", code, "unknown runtime helper")
+        # The host reads each message from memory, at an address it takes as unsigned.
+        text = bodies(original)[failures[0]]
+        r = Reader(text[2:])
+        address, length = r.u32(), text[2 + r.i + 1]
+        assert text[:2] == b"\x00\x41" and address >= 64 and text[2 + r.i] == 0x41 and 8 < length < 64
+
+        def segment(at, content):
+            base = leb(at)
+            if base[-1] & 0x40:  # The constant is signed.
+                base = base[:-1] + bytes([base[-1] | 0x80, 0])
+            return lambda old: leb(old[0] + 1) + old[1:] + b"\x00\x41" + base + b"\x0b" + leb(len(content)) + content
+
+        rejected("a message overwritten in part", bodies(original), "not in one data segment",
+                 {11: segment(address + 2, b"EVIL")})
+        message = next(data[address - base:address - base + length] for base, data in original.active_segments()
+                       if base <= address < base + len(data))
+        code = bodies(original)
+        code[failures[0]] = b"\x00\x41\x40" + text[2 + r.i:]
+        rejected("a negative address", code, "negative address", {11: segment(64, message)})
+        # Without operands this import still validates before unreachable.
+        found = {field: signature for module, field, signature in original.function_imports if module == b"goose"}
+        assert found[b"newline"] == (b"", b"")
+
+        def retyped(old):
+            typed = old[old.index(b"\x05goose\x07newline\x00") + 15:][:1]
+            at = old.index(b"\x05goose\x05abort\x00") + 13
+            return old[:at] + typed + old[at + 1:]
+
+        rejected("an abort without a message", bodies(original), "unknown runtime helper", {2: retyped})
+        if "$forward" in result["helpers"] or "$resolve" in result["helpers"]:
+            # The last global is the list of moved regions.
+            rejected("an initial list of moved regions", bodies(original), "must start at zero",
+                     {6: lambda old: old[:-2] + b"\x08\x0b"})
+        for names in (b"\x0cgoose.worker", b"\x0dgoose.reserve"):
+            rejected("a second name of the start wrapper", bodies(original), "unknown export of runtime helper",
+                     {7: lambda old: leb(old[0] + 1) + old[1:] + names + b"\x00" + leb(start + original.imported)})
         code = bodies(original)
         code[start] = retarget(code[start], {roots["main"][0]: roots["other"][0]})
         rejected("another function started as main", code, "start wrapper")

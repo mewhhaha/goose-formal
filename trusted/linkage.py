@@ -298,7 +298,8 @@ def check(ir, binary, indices, optimization):
             own = {row(ir["tokens"], decl["token"])["text"]} if decl["flags"] & EXPORT else set()
             expect(exported == own, f"{label(index)} is exported as {sorted(exported) or 'nothing'}")
         else:
-            expect(exported <= {"_start", "goose.reserve", "goose.worker"}, f"unknown export of runtime helper {index}")
+            allowed = {"_start"} if index == wrappers[0] else {"goose.reserve", "goose.worker"}
+            expect(exported <= allowed, f"unknown export of runtime helper {index}")
     total = runtime = 0
     for index, body in actual.items():
         calls = [i for i in body if i in explained]
@@ -325,4 +326,4 @@ def check(ir, binary, indices, optimization):
     # helpers.py reads instructions with direct_calls above.
     from . import helpers
     known = helpers.check(binary, [i for i in actual if i not in names and i != wrappers[0]])
-    return {"functions": len(indices), "calls": total, "runtime_calls": runtime, "helpers": len(known)}
+    return {"functions": len(indices), "calls": total, "runtime_calls": runtime, "helpers": sorted(known.values())}

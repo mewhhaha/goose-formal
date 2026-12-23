@@ -1273,9 +1273,10 @@ body proof covers what a function does.
 Each [runtime helper](../trusted/helpers.py) must have known code. The
 compiler emits the same code in every module, apart from function indices
 and message addresses. The checker names the callees and quotes the
-messages, then compares a digest. It knows 16 helpers, and one more shape
-for every way to fail. No helper may occur twice. The compiler has 27 at
-both levels. This identifies a helper and does not prove what it does.
+messages from the initial data, then compares a digest. It knows 20
+helpers, and one more shape for every way to fail. No helper may occur
+twice. The lists of moved regions and mapped pages that helpers read must
+start empty. The compiler has 27 helpers at both levels. This identifies a helper and does not prove what it does.
 Which failure a call reports, or which helper with the same signature it
 uses, is only checked where a body proof runs that call.
 
@@ -1298,10 +1299,11 @@ calls to the runtime's own imports or externs that become instructions. A module
 valid programs. At `-O0` the compiler can repeat, move or drop a call, for
 example when it converts an array argument element by element. A helper
 can call a source function in programs with threads or function values. Of
-the 1,507 compiler fixtures and examples that build as libraries, 283 are
-rejected at `-O0` and 258 at `-O2`. Most of these have a helper that the
-compiler made for that program, for example to convert an array for a
-function value.
+the 1,507 compiler fixtures and examples that build as libraries, 142 are
+rejected at `-O0` and 112 at `-O2`. Of these 63 and 104 have an unknown
+helper. The compiler made it for that program, for example to convert an
+array for a function value, or it belongs to a rare feature such as a
+slice pool.
 
 ### Integer conversions
 
