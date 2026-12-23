@@ -726,6 +726,9 @@ def loaded32(value: Slot) -> Slot:
       Output{h, xs, n, image}
     case Header{ptr, packed}:
       Header{ptr, packed}
+    # A stored reference holds the address of a read-only record.
+    case Record{ptr, at, fields}:
+      Record{ptr, at, fields}
     case Full32{v}:
       Full32{v}
     case Inline{Rows{ptr,stride,SliceAt{key,Column{0n,0n,width,Append{Spare{False{}}}}},xs}}:

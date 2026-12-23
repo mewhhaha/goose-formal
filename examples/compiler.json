@@ -207,6 +207,7 @@
   {"function": "coro_scope_is_inside", "module": "checker.goose", "proofs": "tables/ancestors", "contracts": "tables/ancestors/coro.json"},
   {"function": "life_field_killed", "module": "checker_lifetimes.goose", "proofs": "row_slices/killed", "contracts": "row_slices/killed/killed.json"},
   {"function": "life_isl_enc_cls_ord", "module": "checker_lifetimes.goose", "proofs": "slice_queries/class_ordinal", "contracts": "slice_queries/class_ordinal/conditions.json"},
+  {"function": "life_isl_can_decode_root", "module": "checker_lifetimes.goose", "contracts": "stored_records/can_decode/conditions.json", "auto": true},
   {"function": "operation_array_operand", "module": "checker_operations.goose", "proofs": "row_push/array_operand", "contracts": "row_push/array_operand/conditions.json"},
   {"function": "operation_field_operand", "module": "checker_operations.goose", "proofs": "row_push/field_operand", "contracts": "row_push/field_operand/conditions.json"},
   {"function": "operation_value_type", "module": "checker_operations.goose", "proofs": "tables/resolve", "contracts": "tables/resolve/conditions.json"},

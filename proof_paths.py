@@ -36,6 +36,20 @@ def replace(t, pivot, value):
     return Term(t.name, tuple(replace(a, pivot, value) for a in t.args))
 
 
+def full_width(t):
+    """Drop a truncation to the width that a literal's bits already have.
+
+    Source and machine then test a parameter against the same term. Both
+    sides are closed, so the kernel sees them as equal.
+    """
+    if not t.args or t.name == "#":
+        return t
+    t = Term(t.name, tuple(map(full_width, t.args)))
+    if t.name == "Bits_3a_truncate" and t.args[1].name == "Bits_3a_expand" and t.args[0] == t.args[1].args[1]:
+        return t.args[1]
+    return t
+
+
 def abstract(prefix):
     return Term("$" + prefix)
 
@@ -117,7 +131,7 @@ class Search:
 
     def simplify(self, t):
         if t not in self.reduced:
-            self.reduced[t] = self.book.quote(self.book.unquote(t))
+            self.reduced[t] = full_width(self.book.quote(self.book.unquote(t)))
         return self.reduced[t]
 
     def pivot(self, data):
@@ -693,14 +707,15 @@ import ./Assume.bend as U
 
 def propose(bend, run, source, modules, capture, contracts, expected, supplied_laws=False):
     book = inspect(bend, run, source, modules, expected)
-    # BendTT represents naturals and lists as nested constructor pairs.
+    # BendTT represents naturals and lists as nested constructor pairs, so an
+    # offset of a few thousand bytes in a record takes as many frames.
     # The recursion limit is shared by all threads. Keep another search
     # from restoring it during reduction. Bend and BendTT run outside
     # this section and can check different functions concurrently.
     with _reduction_lock:
         limit = sys.getrecursionlimit()
         try:
-            sys.setrecursionlimit(max(limit, 8000))
+            sys.setrecursionlimit(max(limit, 40000))
             return proof(book, capture, contracts, expected, "Target.bend" in modules, supplied_laws)
         except RecursionError as exc:
             raise Unsupported("branch search reached the recursion limit") from exc
