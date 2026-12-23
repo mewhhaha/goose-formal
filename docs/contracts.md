@@ -1027,6 +1027,33 @@ tests re-encode two well-typed substitutions and require BendTT to
 reject the corresponding execution proofs. This group covers the width
 query and its callees. It leaves the frame-size callers open.
 
+### Ranked prefix queries
+
+The [variable prefix contract](../examples/memo/prefix_frame/conditions.json)
+adds the recursive calls of `cc_variable_prefix_frame` to the layout and
+image ranks. It takes the same arguments as `ranked-image`.
+
+```json
+["ranked-prefix", ["field", "p", "types"], ["field", "p", "nodes"], "id",
+  ["containers", "kind", 8, 9, "declaration"], ["links", "first", "next", "type_id"],
+  ["bit-set", "flags", 19], ["arrays", 5, "array_kind", 1, 2, "count", "element"]]
+```
+
+A negative or past-end key is always admitted at the entry. Any other key
+needs a ranked layout and a ranked image path. A struct or enum also needs
+a nonnegative declaration, and each unpadded member must meet the same
+requirements on a shorter type path. A member may be negative, but not past
+the end, because its size is read first. The condition checks every member, also
+those after the one that ends the scan. It does not read the memo
+columns, so it assumes nothing about whether cached answers are fresh.
+
+On a miss the [rule](../src/PrefixRule.bend) answers true only for a
+type of size class two whose declaration is not a root. One member must
+then be either of size class one without being an image, or have a
+variable prefix itself. Each query reads the table returned by the one
+before it. The answer goes to bits 14 and 15 of the memo word. The
+[laws](../examples/memo/prefix_frame/LAWS.bend) state the cases.
+
 ### Guarded field scans
 
 `cc_self_relative_image` returns false without writing for a negative or
@@ -1545,12 +1572,10 @@ reaches frame size.
 
 The [step check](../tests/guarded_steps.py) decodes the instructions
 from the same optimized module. BendTT checks the loop bytes and direct
-call bindings for the flat and tail loops, then the full body encoding
-and self-call for the prefix loop. The extra table columns come from
-checked declarations with their original offsets and integer widths.
-In the flat and tail steps the resolver comes from the linked image
-query. Other selected bodies remain code parameters. Their execution
-premises use the current interpreter's `W.iteration`, including its
+call bindings for the flat and tail loops. The extra table columns come
+from checked declarations with their original offsets and integer
+widths. The resolver comes from the linked image query. Other selected
+bodies remain code parameters. Their execution premises use the current interpreter's `W.iteration`, including its
 restrictions on nested loops and scratch allocation. A future callee
 proof must satisfy those premises for the same receiver and execution
 mode.
@@ -1565,21 +1590,9 @@ mode.
   Padding skips both calls. Width runs only after a successful fixed
   storage check, using its returned table. The recursive tail selection
   and the later relative-field queries still need separate proofs.
-* The [prefix loop](../tests/guarded_steps/PrefixTrace.bend) uses the
-  full 1,543-byte body to bind the self-call and link the nested queries.
-  It proves the size call on the current table and carries its writes
-  into the selected image and recursive calls. Their results remain
-  conditional. Induction on the visit budget tracks the live locals,
-  cursor, result flag and current table through backedges and both exits. A continuing child must preserve the table length.
 
-The [prefix setter check](../tests/guarded_steps/PrefixBoundary.bend)
-records an independent obstacle. Standard Wasm publishes the selected
-pair at bit 14. The current interpreter sees a small constant as the
-shift count, and stops on the emitted shift for either Boolean result.
-The check records that stop on the actual linked setter. Completing the
-proof needs checked instruction support as well as recursive call and
-entry proofs. No interpreter changes or additional admitted cases are
-part of the step checks.
+The variable-prefix scan has no step check, because
+[its whole function](../examples/memo/prefix_frame/LAWS.bend) is proved.
 
 ## Specify the return value
 
@@ -1821,6 +1834,7 @@ a parameter or a JSON array with the operation first.
 | `["acyclic", table, column, start, test]` | [The selected path](#paths-in-either-direction) stays in bounds and never repeats |
 | `["follow", table, column, start, test]` | Signed i64 endpoint for a [row test](#paths-in-either-direction). A missing row or a continuing cycle faults. |
 | `["ranked-layout", types, nodes, key, containers, links, padding]` | Bounded [recursive field and type paths](#ranked-layouts), independent of memo contents. |
+| `["ranked-prefix", types, nodes, key, containers, links, padding, arrays]` | [Recursive member paths](#ranked-prefix-queries) with the layout and image ranks of each member. |
 | `["ranked-storage", types, nodes, key, containers, links, padding, arrays, tuple, fixed]` | [Fixed-storage search](#ranked-fixed-storage) through array elements and fields, stopping at open arrays. |
 | `["ranked-region", types, nodes, key, containers, links, padding, arrays, tuple, memo]` | [Recursive widths](#ranked-region-widths) with the layout and image ranks and an i32 cache bound. |
 | `["ranked-storage", types, nodes, key, containers, links, padding, arrays, tuple, fixed]` | Bounded [paths through closed arrays, records and tuples](#relative-field-layout) with i32 keys. An open array ends its path. |

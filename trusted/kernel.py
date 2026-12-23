@@ -380,8 +380,12 @@ def audit_queries(kernel, target, callees):
     if target.get("recursive") and not descent:
         # The aggregate makes one call to each nested query. In preorder
         # this contributes the entry followed by that query's own leaves.
+        # A field search without an array edge can repeat a whole query.
+        search = target["calls"].count([target["function_index"], 2]) == 1
         if (target["results"] not in (["i64"], ["bool"]) or sorted(counts.values()) != [1, 2]
-                or any(target["calls"].count([i, 2]) != count + 1 for i, count in counts.items())):
+                or search and target["results"] != ["bool"]
+                or any(calls % (count + 1) or not calls or not search and calls != count + 1
+                       for i, count in counts.items() for calls in [target["calls"].count([i, 2])])):
             raise ValueError("invalid recursive aggregate query binding")
     return counts
 
@@ -413,7 +417,10 @@ def audit_links(kernel, module, target, functions=None):
     if recursive:
         search = target["results"] == ["bool"]
         descent = target.get("descent", False)
-        depth = bool(nested) and search and not descent
+        # Without a depth, a field search that makes nested queries has no
+        # other recursive edge.
+        lone = bool(nested) and search and not descent and len(target["parameters"]) == 2
+        depth = bool(nested) and search and not lone and not descent
         # A cached search without nested queries can carry a Boolean mode.
         wide = depth or search and not nested and not descent and target["parameters"][2:] == ["bool"]
         nest = search and not nested and not descent and not wide and len(target["parameters"]) > 2
@@ -421,7 +428,7 @@ def audit_links(kernel, module, target, functions=None):
         # The source traversal fixes the number of nested calls. It is
         # compared with the capture separately, before this check.
         expected = (max(2, target["calls"].count([main, arity])) if nest else
-                    1 if descent else 4 if depth else 3 if nested else 2 if search else 1)
+                    1 if lone or descent else 4 if depth else 3 if nested else 2 if search else 1)
         if (recursive is not True or target.get("index_encoding") != "uleb2"
                 or type(main) is not int or not 0 <= main < 16384
                 or len(target["parameters"]) != arity or target["parameters"][1:] != ["i64", *(["bool"] if wide and not depth else ["i64"] * (arity - 2))]
@@ -430,7 +437,8 @@ def audit_links(kernel, module, target, functions=None):
                 or target["calls"].count([main, arity]) != expected):
             raise ValueError("invalid recursive function binding")
         if nested and not descent:
-            aggregate_loops(module[target["instruction_offset"]:target["end_offset"]], main, require_array=depth)
+            aggregate_loops(module[target["instruction_offset"]:target["end_offset"]], main, require_array=depth,
+                            loops=1 if lone else 3)
         # This leaf stands only for the current function. Its real bytes
         # are checked by audit_encoding on the root. W.recursive gets
         # exactly the same two digits, even when the child is never reached.
@@ -451,7 +459,7 @@ def audit_links(kernel, module, target, functions=None):
         direct = "depth" if wide else "direct"
         leaf = (f"{site}+{nat(arity)} +(.True, ()) +(.False, ()))" if nest else
                 f"(Encode_3a_{direct}__child Target_3a_code +Target_3a_recursion)")
-        if search and f"Target_3a_direct : {{{leaf} == (.True, ()) : Bool}} =" not in kernel.splitlines():
+        if search and not lone and f"Target_3a_direct : {{{leaf} == (.True, ()) : Bool}} =" not in kernel.splitlines():
             raise ValueError("missing direct non-loop self call")
         if (f"\nTarget_3a_recursion : Wasm_3a_Immediate =\n  {index}\n" not in kernel or
                 f"\nTarget_3a_callee{main} : Wasm_3a_Code =\n  (.Wasm_3a_End, ())\n" not in kernel):
@@ -1495,7 +1503,8 @@ def audit_inputs(kernel, signature, capture, function, target):
                 or target["calls"].count([target["function_index"], 2]) != 1):
             raise ValueError("wrong recursive query receiver, key or traversal")
         depth = fold is not None and "depth" in fold
-        if fold is not None and queries:
+        found = fold is not None and "stop" in fold
+        if fold is not None and queries and not found:
             branches = fold.get("branches", [])
             targets = {b["target"] for b in branches}
             if (len(branches) != 3 or len({b["loop"] for b in branches}) != 3 or len(targets) != 3
@@ -1518,8 +1527,8 @@ def audit_inputs(kernel, signature, capture, function, target):
                 or root["slots"] != [0, 1] or root["results"] != [1] or target["results"] != ["bool"]):
             raise ValueError("wrong recursive search receiver, key or traversal")
         # A cached search has one array query and one field query. It can
-        # pass a Boolean mode through both edges.
-        found = fold is not None and "stop" in fold
+        # pass a Boolean mode through both edges. A search with nested
+        # queries has the field query alone.
         extra = [5] if depth else [1] if found and len(root["params"]) == 3 else []
         if fold is not None and (target["recursive"] is not True or not projected or revision is None
                 or root.get("walk") != [0, fold["links"]] or revision == fold["links"]
@@ -1528,8 +1537,9 @@ def audit_inputs(kernel, signature, capture, function, target):
                 or root["results"] != ([1] if depth or found else [5])
                 or target["results"] != (["bool"] if depth or found else ["i64"])):
             raise ValueError("wrong recursive receiver, key or traversal")
-        if found and (queries or len({fold["loop"], fold["direct"], fold["target"], fold["stop"]}) != 4
-                or target["calls"].count([target["function_index"], len(root["params"])]) != 2):
+        if found and (("direct" in fold) == bool(queries)
+                or len({fold[k] for k in ("loop", "direct", "target", "stop") if k in fold}) != 4 - bool(queries)
+                or target["calls"].count([target["function_index"], len(root["params"])]) != 2 - bool(queries)):
             raise ValueError("recursive search differs from the source traversal")
     slice_edit = False
     resized = root.get("resized")
@@ -2203,7 +2213,7 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                         code = (f"(Wasm_3a_embedded {code} +Target_3a_queries "
                                 f"+(.Succ, ((Semantics_3a_rows x{index}), ())) "
                                 f"+(.Succ, ((Semantics_3a_rows x{walk}), ())))")
-                    if wasm.get("nested") and wasm["results"] == ["bool"] and "descent" not in wasm:
+                    if wasm.get("nested") and wasm["results"] == ["bool"] and count - len(tables) == 2:
                         runner = (f"(Wasm_3a_depth__query {code} {slots} x{m} Target_3a_recursion "
                                   f"+x{index} {key} {entry} x{walk})")
                     else:

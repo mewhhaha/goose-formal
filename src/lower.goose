@@ -18,7 +18,7 @@ struct BreakScan {
 root struct Work {
     constants: i64[>..], lifting: bool = false,
     scans: BreakScan[>..], depth: i64 = -1, indexed_child: i64 = -1,
-    finding: bool = false, outer: Binding = Binding { -1, -1 },
+    finding: bool = false, querying: bool = false, outer: Binding = Binding { -1, -1 },
     lending: i64 = -1,
     ordinal: i64 = 0, row_push: bool = false, memory: bool = false, arithmetic: bool = false,
     revising: bool = false, stages: i64 = 0, counted_link: bool = false, guard_literal: i64 = -1,
@@ -5165,6 +5165,30 @@ recursive fn mentions(ir: IR, id: i64, symbol: i64) -> bool {
            mentions(ir, n.third, symbol) || mentions(ir, n.first, symbol) || mentions(ir, n.next, symbol);
 }
 
+// Without an array child, the row borrowed at the query key is the only
+// place that names the key table.
+fn searched_table(c: Context, work: Work&) -> i64 {
+    let ir = c.ir;
+    let owner = ir.nodes[c.function.first];
+    var keys = -1;
+    for b in c.bindings {
+        if b.symbol < 0 { continue; }
+        let local = ir.symbols[b.symbol].declaration;
+        if local < 0 || ir.nodes[local].kind != N_VARIABLE || ir.nodes[local].right < 0 { continue; }
+        let ref = row_value(ir, ir.nodes[ir.nodes[local].right]);
+        if ref < 0 { continue; }
+        let row = ir.nodes[ref];
+        let slot, table = table_member(c, ir.nodes[row.left], work);
+        if keys >= 0 || slot != latest(c.bindings, owner.symbol) ||
+           !counter(ir.nodes[row.right], ir.nodes[owner.next].symbol) {
+            reject(ir, row, "expected one row borrowed at the query key");
+        }
+        keys = table;
+    }
+    if keys < 0 { reject(ir, c.function, "expected a row borrowed at the query key"); }
+    return keys;
+}
+
 // A fold returns only its accumulator and receiver. Its cursor has to live
 // in the block of the loop, unused by the rest of that block, or a later
 // read would see the value from before the loop.
@@ -5194,7 +5218,9 @@ fn search_slots(ir: IR, f: Node, bs: const Binding[:], id: i64, work: Work&, out
     let link = ir.nodes[next_required(ir, advance.right, N_MEMBER, advance)];
     let pos = latest(bs, current.symbol);
     let value = latest(bs, acc.symbol);
-    if work.scans.len != 0 || work.keys < 0 || scan.next >= 0 || scan.ty != 0 || scan.coerced >= 0 ||
+    if work.keys < 0 { work.keys = searched_table(Context { ir, bs, f, -1 }, work); }
+    else { work.querying = true; }
+    if work.scans.len != 0 || scan.next >= 0 || scan.ty != 0 || scan.coerced >= 0 ||
        body.coerced >= 0 || branch.left < 0 || branch.ty != 0 || branch.third >= 0 || branch.coerced >= 0 ||
        set.integer != 36 || set.ty != 0 || set.coerced >= 0 || bit.ty != BOOL || bit.coerced >= 0 ||
        stop.next >= 0 || stop.symbol != id || stop.ty != 0 ||
@@ -5217,12 +5243,17 @@ fn search_slots(ir: IR, f: Node, bs: const Binding[:], id: i64, work: Work&, out
     }
     work.links = links;
     // Find the child under an optional filter and an optional negation.
+    // Other queries on the same receiver can decide the search before it.
     let cond = ir.nodes[branch.left];
     if cond.kind != N_BINARY || cond.integer != 52 || cond.right < 0 || returns_receiver(ir, f, cond.left) {
         reject(ir, cond, "expected a read-only filter before the child query");
     }
-    let hit = ir.nodes[cond.right];
-    let child = next_required(ir, if hit.kind == N_UNARY && hit.integer == 47 { hit.left } else { cond.right }, N_CALL, cond);
+    var last = cond.right;
+    if ir.nodes[last].kind == N_BINARY && ir.nodes[last].integer == 53 && ir.nodes[last].right >= 0 {
+        last = ir.nodes[last].right;
+    }
+    let hit = ir.nodes[last];
+    let child = next_required(ir, if hit.kind == N_UNARY && hit.integer == 47 { hit.left } else { last }, N_CALL, cond);
     let key = scan_child(ir, f, ir.nodes[child], -1);
     for part in 2 {
         let column = if part == 0 { key } else { link };
@@ -5255,7 +5286,7 @@ fn emit_search(ir: IR, index: i64, start: i64, body_start: i64, work: Work&, out
     let f = ir.nodes[index];
     let owner = ir.nodes[f.first];
     if work.shared.len != 0 || work.scans.len != 1 || work.keys < 0 || work.links < 0 || work.fold >= 0 {
-        reject(ir, f, "expected an array query and one field search");
+        reject(ir, f, "expected one field search after any array query");
     }
     let scan = work.scans[0];
     let param = ir.nodes[owner.next].next;
@@ -5301,7 +5332,9 @@ fn emit_search(ir: IR, index: i64, start: i64, body_start: i64, work: Work&, out
     let next = local_assignment(Context { ir, bs, f, -1 }, ir.nodes[scan.advance], -1, work, out);
     if next.symbol != scan.cursor.symbol { reject(ir, ir.nodes[scan.advance], "unexpected cursor"); }
     out.append(")))))\n\n");
-    out.append(str("def start", k, "(+v0: S.Value, +v1: S.Value", more, ", ", direct, ", visit", k,
+    out.append(str("def start", k, "(+v0: S.Value, +v1: S.Value", more));
+    if work.querying { out.append(str(", ", direct)); }
+    out.append(str(", visit", k,
                    ": @+r: S.Value -> @+i: S.Value -> ", if closure.len > 0 { "@+t: S.Value -> " } else { "" }, "S.Value) -> S.Value:\n"));
     out.append(entry);
     let rest = if closure.len > 0 { ",S.Fault{}" } else { "" };
@@ -5309,7 +5342,9 @@ fn emit_search(ir: IR, index: i64, start: i64, body_start: i64, work: Work&, out
     out.append(str("\n\ndef ", name, "(plan: S.Schedule, +v0: S.Value, +v1: S.Value", more, signature, ") -> S.Value:\n",
                    "  match plan:\n    case S.Exhausted{}: S.Fault{}\n    case S.NoChild{}: S.Fault{}\n",
                    "    case S.Query{S.Visit{+sub,+tail}}:\n",
-                   "      start", k, "(v0,v1", mode, into, name, "(sub,r,i", given, rest, "),"));
+                   "      start", k, "(v0,v1", mode));
+    if work.querying { out.append(str(into, name, "(sub,r,i", given, rest, ")")); }
+    out.append(",");
     out.append(str(if closure.len > 0 { "+r => +i => +t => " } else { "+r => +i => " }, name, "(S.Visit{sub,tail},r,i", mode,
                    if closure.len > 0 { ",t" } else { "" }, "))\n",
                    "    case S.Visit{sub,rest}:\n",
@@ -8094,8 +8129,10 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
         let n = ir.nodes[id];
         let setters = work.revising && n.kind == N_IF && setter_arm(ir, n.right) &&
                       (n.third < 0 || setter_arm(ir, n.third));
+        // A guard can enclose the field search of a recursive query.
+        let search = work.finding && !nested && n.kind == N_IF && choice_loop(ir, id);
         var test = -1;
-        if work.revising && n.kind == N_IF && (setters || n.third < 0) && returns_receiver(ir, f, n.left) {
+        if work.revising && n.kind == N_IF && (setters || n.third < 0) && !search && returns_receiver(ir, f, n.left) {
             out.append("S.chain(");
             emit_query(Context { ir, bindings, f, cell }, n.left, work, out);
             test = open_answer(bindings, ir.nodes[f.first], out);
@@ -8159,7 +8196,7 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
             close += 2;
         } else if field >= 0 && n.kind == N_ASSIGN && n.left >= 0 && ir.nodes[n.left].kind == N_MEMBER {
             close += write_column(ir, f, bindings, n, -1, field, work, out);
-        } else if n.kind == N_IF && n.third >= 0 {
+        } else if n.kind == N_IF && (n.third >= 0 || search) {
             let carry = work.revising && returns_receiver(ir, f, id);
             if carry { out.append("S.chain("); } else { out.append("S.bind("); }
             let next = local_choice(ir, f, cell, bindings, id, work, out, true, true, carry);

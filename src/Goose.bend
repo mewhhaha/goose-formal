@@ -34,6 +34,7 @@ type Expr is Data:
   RankedRegion{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, memo: S.WidthMemo}
   RankedClone{record: Nat, types: Nat, nodes: Nat, key: Nat, depth: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, owner: Nat, growing: Nat}
   RankedStorage{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, fixed: Nat}
+  RankedPrefix{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays}
   RankedImage{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays}
   SearchVia{record: Nat, field: Nat, key: Nat, narrow: Bool, target: Nat, other: Nat, column: Nat, small: Bool, wanted: Nat, start: Expr}
   Search{record: Nat, field: Nat, key: Nat, narrow: Bool, column: Nat, small: Bool, wanted: Nat, start: Expr}
@@ -302,6 +303,9 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case RankedStorage{record,types,nodes,key,shape,arrays,tuple,first,fixed}:
       +owner = lookup(env,record)
       S.ranked_storage(shape,arrays,tuple,first,fixed,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
+    case RankedPrefix{record,types,nodes,key,shape,arrays}:
+      +owner = lookup(env,record)
+      S.prefix_entry(shape,arrays,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
     case RankedImage{record, types, nodes, key, shape,arrays}:
       +owner = lookup(env,record)
       S.ranked_image(shape,arrays,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
@@ -691,6 +695,8 @@ def resolve(e: Expr, +depth: Nat, +links: Nat) -> Expr:
       Share{resolve(value,depth,links)}
     case Call{index,frame}:
       Call{index,resolve(frame,depth,links)}
+    case ShortFold{owner,cursor,acc,tmp,gate,step}:
+      ShortFold{owner,cursor,acc,tmp,gate,resolve(step,depth,links)}
     case other:
       other
 

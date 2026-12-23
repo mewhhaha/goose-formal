@@ -291,6 +291,7 @@
   {"function": "cc_memo_get2", "module": "codegen_c_storage.goose", "proofs": "memo/cc", "contracts": "memo/cc/conditions.json"},
   {"function": "cc_needs_clone", "module": "codegen_c.goose", "proofs": "memo/needs_clone", "contracts": "memo/needs_clone/conditions.json"},
   {"function": "cc_image_type", "module": "codegen_c_storage.goose", "proofs": "memo/image_type", "contracts": "memo/image_type/conditions.json"},
+  {"function": "cc_variable_prefix_frame", "module": "codegen_c_storage.goose", "proofs": "memo/prefix_frame", "contracts": "memo/prefix_frame/conditions.json"},
   {"function": "cc_variable_enum_image", "module": "codegen_c_storage.goose", "proofs": "memo/variable_enum_image", "contracts": "memo/variable_enum_image/conditions.json"},
   {"function": "cc_region_width", "module": "codegen_c_storage.goose", "proofs": "memo/region_width", "contracts": "memo/region_width/conditions.json"},
   {"function": "cc_self_relative_image", "module": "codegen_c_storage.goose", "proofs": "memo/self_relative_image", "contracts": "memo/self_relative_image/conditions.json"},

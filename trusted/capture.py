@@ -312,12 +312,13 @@ def nested_queries(functions):
     nested = [f for f in functions[1:] if "fold" in f or "descent" in f]
     depth = "depth" in root.get("fold", {})
     aggregate = "branches" in root.get("fold", {})
+    found = "stop" in root.get("fold", {})
     require(depth == ("array" in root.get("fold", {})) and (not depth or aggregate),
             "expected a direct array site only in a depth query")
     if not nested and not aggregate:
         return []
     layout = root.get("projected")
-    require(("fold" not in root or aggregate) and "descent" not in root and layout and not layout.get("others")
+    require(("fold" not in root or aggregate or found) and "descent" not in root and layout and not layout.get("others")
             and len(layout["observed"]) == 2 and "revision" in root and root["results"] in ([1], [5])
             and root["params"] == [layout["id"], 5] + ([5] if depth else [])
             and root.get("walk") and root["walk"][0] == 0,
@@ -337,6 +338,10 @@ def nested_queries(functions):
                 and len({b["target"] for b in plan["branches"]}) == 3
                 and len(nested) == 2 and sum("fold" in f for f in nested) == 1,
                 "expected three field folds and two nested queries")
+    elif found:
+        require(root["results"] == [1] and root["fold"]["links"] == links and "direct" not in root["fold"]
+                and len(nested) == 2 and sum("fold" in f for f in nested) == 1,
+                "expected one field search and two nested queries")
     for f in nested:
         require(f["params"] == [layout["id"], 5] and f["projected"]["id"] == layout["id"]
                 and f.get("walk") == [f["slots"][0], links] and ("fold" in f) != ("descent" in f),
@@ -2088,6 +2093,8 @@ class Projection:
                 self.aggregate_root(fn, statements, entry)
                 nested_queries(list(self.functions.values()))
                 folds = {"fold0a()": "fields", "fold0b()": "items", "fold0c()": "variants"}
+            elif "stop" in entry["fold"] and nested_queries(list(self.functions.values())):
+                rank = "RankedTree"
             region = tree
             for call, param in folds.items():
                 require(tree.count(call) == 1, "expected exactly one occurrence of each field traversal")
@@ -4159,17 +4166,17 @@ class Projection:
     def search_fold(self, fn, loop, scope, test, items):
         """A search of the fields that breaks on its first recursive hit.
 
-        The guard returns (hit, receiver). The next link is read through
+        An array query can precede it, and the guard can make other queries
+        before the recursive one. The guard returns (hit, receiver). The next link is read through
         that receiver, and only on a miss. The assignment before the break
         is a Boolean literal, so apply it once to the flag after the loop.
         """
         get = lambda i: row(self.nodes, i)
         entry = self.functions[fn["id"]]
         owner = entry["slots"][0]
-        plan = entry.get("fold", {})
-        require("direct" in plan and "loop" not in plan and loop["next"] == -1
-                and [i["kind"] for i in items] == [10, 27, 36],
-                "expected one recursive field search after the array query")
+        plan = entry.setdefault("fold", {})
+        require("loop" not in plan and loop["next"] == -1 and [i["kind"] for i in items] == [10, 27, 36],
+                "expected one recursive field search")
         decl, guard, advance = items
         cursor = get(get(loop["left"])["left"])
         inner = scope.copy()
@@ -4609,8 +4616,8 @@ class Projection:
                         require(result in (None, slot), "expected one outer branch result")
                         result = slot
                     if nested:
-                        require("branches" in self.functions[fn["id"]].get("fold", {}),
-                                "expected a nested aggregate choice")
+                        require({"branches", "stop"} & self.functions[fn["id"]].get("fold", {}).keys(),
+                                "expected a nested aggregate choice or field search")
                         self.save_result(fn, item, slot, f"G.Share{{{value}}}", prefixes)
                         continue
                 prefixes.append(f"G.Let{{{slot}n, {value},")
@@ -5326,7 +5333,8 @@ class Projection:
                   and n["id"] == statements[-3]["id"]):
                 slot, value = self.depth_choice(fn, statements, scope)
                 self.save_result(fn, n, slot, f"G.Share{{{value}}}", prefixes)
-            elif n["kind"] == 27 and n["third"] >= 0:
+            elif n["kind"] == 27 and (n["third"] >= 0 or not nested and fn["flags"] & 16 and results == [1]
+                                      and fn["id"] in self.revising and self.choice_loop(n)):
                 carry = self.changes_receiver(fn, n)
                 slot, value = self.local_choice(n, scope, fn, linked=True, carry=carry)
                 if carry:

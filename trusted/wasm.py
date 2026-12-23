@@ -791,9 +791,11 @@ def backedge():
         nest = "nest" in capture.evidence["functions"][0]
         # A cached search has a direct edge and a loop edge like an
         # uncached one, and may carry one more argument.
+        # Nested queries can take the place of the direct edge.
         found = "stop" in fold
         wide = depth or found and len(capture.evidence["functions"][0]["params"]) == 3
-        if self.metadata.get("recursive") and (capture.predicate or depth or found or "descent" in self.metadata):
+        if self.metadata.get("recursive") and (capture.predicate or depth or "direct" in fold
+                                               or "descent" in self.metadata):
             recursion += """law direct:
   {E.direct_child(code(),recursion()) == True{} : Bool}
 
@@ -1149,6 +1151,16 @@ def decode(ir, captured, source, indices, module):
                and fn["slots"] == [0, 1, 2] and fn.get("walk") == [0, recursive["links"]]
                and fn.get("revision") is not None and fn["revision"] != recursive["links"]
                and recursive.get("depth") == 2 and "result_abi" not in meta, "invalid depth query ABI")
+    elif found:
+        fn = functions[0]
+        expect(fn["params"][:2] == [fn["projected"]["id"], 5] and fn["params"][2:] in ([], [1])
+               and fn["results"] == [1] and fn["slots"] == list(range(len(fn["params"])))
+               and fn.get("walk") == [0, recursive["links"]]
+               and fn.get("revision") is not None and fn["revision"] != recursive["links"]
+               and ("direct" in recursive) != bool(nested_queries(functions))
+               and len({recursive[k] for k in ("loop", "direct", "target", "stop") if k in recursive})
+               == 3 + ("direct" in recursive)
+               and "result_abi" not in meta, "invalid cached search ABI")
     elif descent:
         fn = functions[0]
         expect(fn["params"] == [fn["projected"]["id"], 5] and fn["results"] == [1]
@@ -1366,7 +1378,8 @@ def decode(ir, captured, source, indices, module):
                "expected the source's recursive calls without scratch allocation")
         meta["recursive"] = True
     elif recursive:
-        expected = 4 if depth else 3 if aggregate else 2 if search or found else 1
+        direct = search or "direct" in recursive
+        expected = 4 if depth else 3 if aggregate else 2 if direct else 1
         if descent:
             # A call in a loop would need the link table's budget as well.
             expect("W.Loop{" not in bodies[main].code, "unexpected loop in a recursive receiver query")
@@ -1374,16 +1387,21 @@ def decode(ir, captured, source, indices, module):
         expect(meta["calls"].count([main, len(functions[0]["params"])]) == expected and "scratch_bytes" not in meta,
                "expected four direct recursive calls without scratch allocation" if depth else
                "expected three direct recursive calls without scratch allocation" if aggregate else
-               "expected two direct recursive calls without scratch allocation" if search or found else
+               "expected two direct recursive calls without scratch allocation" if direct else
                "expected one direct recursive call without scratch allocation")
         meta["recursive"] = True
     if nested:
-        expect(nested.keys() <= bodies.keys() and "scratch_bytes" not in meta and (not recursive or aggregate or descent)
+        expect(nested.keys() <= bodies.keys() and "scratch_bytes" not in meta
+               and (not recursive or aggregate or found or descent)
                and not meta.get("result_abi"), "unbound nested recursive query")
         if aggregate:
             expect(all(meta["calls"].count([i, 2]) == count + 1 for i, count in nested.items()),
                    "expected one entry per nested recursive query")
             aggregate_loops(bodies[main].instructions, main, require_array=depth)
+        if found:
+            expect(all(meta["calls"].count([i, 2]) % (count + 1) == 0 for i, count in nested.items()),
+                   "expected complete nested recursive queries")
+            aggregate_loops(bodies[main].instructions, main, require_array=False, loops=1)
         meta["nested"] = list(nested)
         recursions, walks = called_queries(functions)
         if recursions:

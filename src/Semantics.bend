@@ -2535,3 +2535,37 @@ def ranked_storage(shape: Layout,arrays: Arrays,tuple: Nat,first: Nat,fixed: Nat
     case Good{Table{+xs}} Good{Table{+ys}}:
       bit(storage(schedule(1n+rows(ys),1n+rows(xs)),shape,arrays,tuple,first,fixed,xs,ys,start))
     case _ _: Fault{}
+
+# A frame prefix query calls the size and image queries on every member,
+# and reads the declaration of any record or variant with a cached size
+# of two. A cached size can be stale, so require that declaration even
+# when no miss could produce it. A key past the table is only valid at
+# the root, because the size query does not accept it.
+def declared(shape: Layout,+row: List<&2,Nat>) -> Bool:
+  match shape:
+    case Columns{k,a,b,d,_,_,_,_,_}:
+      +kind = cell(row,k)
+      Bool.or(Bool.not(Bool.or(Nat.is_eq(kind,a),Nat.is_eq(kind,b))),Cmp.is_ge(Z.compare(cell(row,d),0n)))
+
+def prefix(plan: Schedule,+shape: Layout,+arrays: Arrays,
+           +xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,start: Value) -> Bool:
+  match plan start:
+    case Query{fields} Good{Word{+i}}:
+      +row = row_at(ys,i)
+      +layout_ok = layout(schedule(1n+rows(ys),1n+rows(xs)),shape,xs,ys,word(i))
+      +image_ok = image(schedule(1n+rows(ys),2n+rows(xs)),shape,arrays,xs,ys,word(i))
+      Bool.and(layout_ok,Bool.or(Cmp.is_lt(Z.compare(i,0n)),Bool.and(image_ok,
+        Bool.and(declared(shape,row),prefix(fields,shape,arrays,xs,ys,layout_head(shape,xs,row))))))
+    case Visit{sub,rest} Good{Word{+i}}:
+      layout_links(shape,xs,i,+k => prefix(sub,shape,arrays,xs,ys,k),+j => prefix(rest,shape,arrays,xs,ys,j))
+    case Visit{_,_} Good{Limit{True{},0n}}: True{}
+    case _ _: False{}
+
+def prefix_allowed(+shape: Layout,+arrays: Arrays,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) -> Bool:
+  Bool.or(Bool.or(Cmp.is_lt(Z.compare(i,0n)),Cmp.is_ge(Z.compare(i,rows(ys)))),
+    prefix(schedule(1n+rows(ys),1n+rows(xs)),shape,arrays,xs,ys,word(i)))
+
+def prefix_entry(shape: Layout,arrays: Arrays,nodes: Value,types: Value,start: Value) -> Value:
+  match nodes types start:
+    case Good{Table{xs}} Good{Table{ys}} Good{Word{i}}: bit(prefix_allowed(shape,arrays,xs,ys,i))
+    case _ _ _: Fault{}

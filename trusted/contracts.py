@@ -67,7 +67,7 @@ def ranked_layout(expr, args):
         expr = expr[:4] + expr[5:9]
     region = expr[0] == "ranked-region"
     storage = expr[0] == "ranked-storage"
-    image = clone or region or storage or expr[0] == "ranked-image"
+    image = clone or region or storage or expr[0] in ("ranked-image", "ranked-prefix")
     require(len(expr) == 7 + image + 2 * (region or storage),
             f"{expr[0]} expects types, nodes, key, containers, links and padding" +
             (", followed by an array rule" if image else "") +
@@ -142,7 +142,8 @@ def ranked_layout(expr, args):
                     and len(set(modes[1:] + rule[3:5])) == 4, "expected two distinct owner modes")
             return "bit", ("G.RankedClone", *ts[1:], ns[2], args[key][1], args[depth][1], shape, arrays,
                            items[1], column(types, items[2], False), *modes[1:])
-        return "bit", ("G.RankedImage", *ts[1:], ns[2], args[key][1], shape, arrays)
+        label = "G.RankedPrefix" if expr[0] == "ranked-prefix" else "G.RankedImage"
+        return "bit", (label, *ts[1:], ns[2], args[key][1], shape, arrays)
     return "bit", ("G.RankedLayout", *ts[1:], ns[2], args[key][1], shape)
 
 
@@ -208,7 +209,7 @@ def condition(expr, args):
     op = expr[0]
     if op == "counted-prefix":
         return counted_prefix(expr, args)
-    if op in ("ranked-layout", "ranked-image", "ranked-region", "ranked-clone", "ranked-storage"):
+    if op in ("ranked-layout", "ranked-image", "ranked-region", "ranked-clone", "ranked-storage", "ranked-prefix"):
         return ranked_layout(expr, args)
     if op == "mask":
         require(len(expr) == 4 and type(expr[1]) is int and expr[1] in (8, 16, 32, 64),
@@ -526,7 +527,7 @@ def describe(expr):
     operands = [describe(e) for e in expr[1:4 if op == "child-lists" else None]]
     if op in ("u64.ctz", "u64.shl", "u64.shr", "ranked-layout", "ranked-image", "containers",
               "bitmap", "links", "arrays", "ranked-region", "tuple", "width-cache", "ranked-clone", "owners",
-              "ranked-storage", "fixed",
+              "ranked-storage", "ranked-prefix", "fixed",
               "counted-prefix", "guarded-rows", "search-via", "via"):
         return f"{op}({', '.join(operands)})"
     if op in ("add-safe", "sub-safe", "mul-safe", "div-safe", "i64.add", "i64.sub", "i64.mul", "i64.div", "i64.rem", "u64.div", "u64.rem", "i64.shr", "i64.and"):
