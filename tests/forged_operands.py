@@ -271,6 +271,7 @@ def forge(work, name, source, attack, answer):
     cli = module_from_spec(spec_from_loader(loader.name, loader))
     sys.modules[loader.name] = cli  # Dataclasses look up their module.
     loader.exec_module(cli)
+    cli.BUILD = work
     model, capture, (quoted, module), record = cli.extract(path, "f", 2)
     binary, index = layout(module), quoted.metadata["function_index"]
     exports = {name: i for i, names in binary.exports.items() for name in names}

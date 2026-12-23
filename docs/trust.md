@@ -96,11 +96,12 @@ Three rules of the decoder protect assumptions of the interpreter, and
 the replay check repeats them. Only the page resolver may return early.
 A recursive call stands for its own function, and one nested query
 cannot call another. A body that reads the forwarding list needs global
-11 to start at zero, and outside a writer the receipt must state that
-assumption.
+11 to start at zero. Outside a writer the receipt must also set
+`empty_channels`.
 
-These checks rely on the interpreter fingerprints. Receipts before
-format 8 have none. Pass `--require-current` to refuse them.
+These checks rely on the interpreter fingerprints and on the interpreter
+itself. Receipts before format 8 have no fingerprints. Pass `--require-
+current` to refuse them.
 
 A successful encoding alone says nothing about which bytes the
 function will write when it runs.
