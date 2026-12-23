@@ -1035,10 +1035,10 @@ class Projection:
                 reader = self.functions[self.bindings[row(self.nodes, deref["left"])["symbol"]]["owner"]]
                 query = (reader is not root and reader["results"] == [1] and len(root["slots"]) > 0
                          and root["slots"][0] in self.editable)
-                self.guard_reads |= query
-                require(root["results"] or root.get("guarded_push") or root.get("emission") or root.get("link")
-                        or slot in self.editable or slot in self.read_tables or query or "lists" in root,
-                        "table access in an update")
+                allowed = bool(root["results"] or root.get("guarded_push") or root.get("emission") or root.get("link")
+                               or slot in self.editable or slot in self.read_tables or "lists" in root)
+                require(allowed or query, "table access in an update")
+                self.guard_reads |= not allowed
                 if not present:
                     info["table"] = self.table_layout(ty)
             else:
@@ -1736,6 +1736,7 @@ class Projection:
             require(not entry["index"], "nested update of several records")
             entry["stores"] = stores
             tree = self.store_body(fn, statements, scope, entry, references)
+            require(not self.guard_reads, "table read by a guard outside a slot write")
         elif projected and not results:
             require(statements, "empty record body")
             writable = [i for i, r in enumerate(references) if row(self.types, r["id"])["flags"] == 0]
