@@ -86,22 +86,22 @@ def counted(+r: S.Value) -> S.Value:
 def finished(+row: S.Value, +r: S.Value) -> S.Value:
   S.apply(~S.pair,row,r)
 
-def recorded(+checked: Bool, +r: S.Value, +id: S.Value) -> S.Value:
-  S.bind(S.length(S.member(r,8n)),+row => S.chain(store(r,6n,probe(checked,r,S.apply(~S.narrow,S.word(64n),id)),row),+r =>
+def recorded(+checked: Bool, +r: S.Value, +id: S.Value, +key: S.Value) -> S.Value:
+  S.bind(S.length(S.member(r,8n)),+row => S.chain(store(r,6n,probe(checked,r,key),row),+r =>
     S.chain(append(r,id),+r => S.chain(counted(r),+r => finished(row,r)))))
 
-def inserted(+checked: Bool, +r: S.Value, +id: S.Value) -> S.Value:
-  S.chain(S.choose(crowded(r),rebuilt(checked,r),r),+r => recorded(checked,r,id))
+def inserted(+checked: Bool, +r: S.Value, +id: S.Value, +key: S.Value) -> S.Value:
+  S.chain(S.choose(crowded(r),rebuilt(checked,r),r),+r => recorded(checked,r,id,key))
 
 def known(+entry: S.Value, +r: S.Value, new: S.Value) -> S.Value:
   S.choose(S.binary(S.Ne{},S.Exact{},entry,S.word(0n)),
     finished(S.widen32(S.calculate_at(31n,S.Minus{},False{},S.Exact{},entry,S.word(1n))),r),new)
 
-def hashed(+checked: Bool, +r: S.Value, +id: S.Value) -> S.Value:
+def hashed(+checked: Bool, +r: S.Value, +id: S.Value, +key: S.Value) -> S.Value:
   S.choose(S.binary(S.SignedGt{},S.Exact{},S.length(S.member(r,6n)),S.word(0n)),
-    S.bind(S.apply(~S.column,S.member(r,6n),S.apply(~S.pair,probe(checked,r,S.apply(~S.narrow,S.word(64n),id)),S.word(0n))),
-      +entry => known(entry,r,inserted(checked,r,id))),
-    inserted(checked,r,id))
+    S.bind(S.apply(~S.column,S.member(r,6n),S.apply(~S.pair,probe(checked,r,key),S.word(0n))),
+      +entry => known(entry,r,inserted(checked,r,id,key))),
+    inserted(checked,r,id,key))
 
 def placed(+r: S.Value, +id: S.Value) -> S.Value:
   S.bind(S.length(S.member(r,8n)),+row => S.chain(store(r,7n,id,row),+r => S.chain(append(r,id),+r => finished(row,r))))
@@ -117,5 +117,6 @@ def indexed(+r: S.Value, +id: S.Value) -> S.Value:
     S.bind(S.apply(~S.column,S.member(r,7n),S.apply(~S.pair,id,S.word(0n))),+entry => known(entry,r,placed(r,id))),
     reach(r,id,+size => S.chain(larger(r,7n,size),+r => placed(r,id))))
 
-def whole(+checked: Bool, +r: S.Value, +id: S.Value) -> S.Value:
-  S.seq(r,S.seq(id,S.choose(S.binary(S.SignedGe{},S.Exact{},id,S.word(0n)),indexed(r,id),hashed(checked,r,id))))
+# The search takes the id through a conversion that keeps every word.
+def whole(+checked: Bool, +r: S.Value, +id: S.Value, +key: S.Value) -> S.Value:
+  S.seq(r,S.seq(id,S.choose(S.binary(S.SignedGe{},S.Exact{},id,S.word(0n)),indexed(r,id),hashed(checked,r,id,key))))

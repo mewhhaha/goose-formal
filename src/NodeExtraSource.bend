@@ -94,7 +94,7 @@ def record(+r: S.Value, +id: S.Value) -> S.Value:
   S.bind(S.length(S.member(r,8n)),+row => S.chain(M.store(r,6n,Model.fn21108(r,key(id)),row),+r =>
     S.chain(M.append(r,id),+r => S.chain(M.counted(r),+r => M.finished(row,r)))))
 
-def recorded(+r: S.Value, +id: S.Value) -> {record(r,id) == M.recorded(False{},r,id) : S.Value}:
+def recorded(+r: S.Value, +id: S.Value) -> {record(r,id) == M.recorded(False{},r,id,key(id)) : S.Value}:
   %searched(r,key(id)) : {record(r,id) == S.bind(S.length(S.member(r,8n)),+row => S.chain(M.store(r,6n,_,row),+r =>
     S.chain(M.append(r,id),+r => S.chain(M.counted(r),+r => M.finished(row,r))))) : S.Value}
   {==}
@@ -102,17 +102,17 @@ def recorded(+r: S.Value, +id: S.Value) -> {record(r,id) == M.recorded(False{},r
 def insert(+r: S.Value, +id: S.Value) -> S.Value:
   S.chain(S.choose(M.crowded(r),rebuild(r,id),r),+r => record(r,id))
 
-def inserted(+r: S.Value, +id: S.Value) -> {insert(r,id) == M.inserted(False{},r,id) : S.Value}:
+def inserted(+r: S.Value, +id: S.Value) -> {insert(r,id) == M.inserted(False{},r,id,key(id)) : S.Value}:
   turned(S.choose(M.crowded(r),rebuild(r,id),r),S.choose(M.crowded(r),M.rebuilt(False{},r),r),
-    +r => record(r,id),+r => M.recorded(False{},r,id),picked(M.crowded(r),rebuild(r,id),M.rebuilt(False{},r),r,rebuilt(r,id)),
+    +r => record(r,id),+r => M.recorded(False{},r,id,key(id)),picked(M.crowded(r),rebuild(r,id),M.rebuilt(False{},r),r,rebuilt(r,id)),
     +a => recorded(S.Good{a},id))
 
 # The generated model is the unchecked program.
-def modelled(+r: S.Value, +id: S.Value) -> {Model.fn21221(r,id) == M.whole(False{},r,id) : S.Value}:
+def modelled(+r: S.Value, +id: S.Value) -> {Model.fn21221(r,id) == M.whole(False{},r,id,key(id)) : S.Value}:
   +ge = S.binary(S.SignedGe{},S.Exact{},id,S.word(0n))
   +gt = S.binary(S.SignedGt{},S.Exact{},S.length(S.member(r,6n)),S.word(0n))
   %searched(r,key(id)) : {Model.fn21221(r,id) == S.seq(r,S.seq(id,S.choose(ge,M.indexed(r,id),S.choose(gt,
-    S.bind(S.apply(~S.column,S.member(r,6n),S.apply(~S.pair,_,S.word(0n))),+entry => M.known(entry,r,M.inserted(False{},r,id))),M.inserted(False{},r,id))))) : S.Value}
+    S.bind(S.apply(~S.column,S.member(r,6n),S.apply(~S.pair,_,S.word(0n))),+entry => M.known(entry,r,M.inserted(False{},r,id,key(id)))),M.inserted(False{},r,id,key(id)))))) : S.Value}
   %inserted(r,id) : {Model.fn21221(r,id) == S.seq(r,S.seq(id,S.choose(ge,M.indexed(r,id),S.choose(gt,
     S.bind(S.apply(~S.column,S.member(r,6n),S.apply(~S.pair,Model.fn21108(r,key(id)),S.word(0n))),+entry => M.known(entry,r,_)),_)))) : S.Value}
   {==}

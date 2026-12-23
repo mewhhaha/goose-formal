@@ -837,10 +837,11 @@ def unfold(+n: Nat, +scoped: Bool, e: Expr, +env: Env) -> Expr:
         walk(fuel,slot,unfold(1n+k,scoped,test,env),unfold(1n+k,scoped,stop,env),unfold(1n+k,scoped,found,env),unfold(1n+k,scoped,step,env),unfold(1n+k,scoped,finish,env)))
     case 0n Passes{_,_,_,_,_,_,_}:
       Abort{}
-    # The step names the record of its own visit, so size it there.
+    # The step names the record of its own visit. If it walks one of the
+    # tables of that record, size it there.
     case 1n+ +k Passes{+record, extent, field, +slot, +test, +step, +next}:
       +fuel = S.visits(S.member(lookup(env,extent),field))
-      Bool.pick(Expr,Bool.or(expands(test,False{},False{}),Bool.or(expands(step,False{},False{}),expands(next,False{},False{}))),
+      Bool.pick(Expr,Bool.or(expands(test,False{},False{}),Bool.or(expands(step,False{},True{}),expands(next,False{},False{}))),
         unfold(k,True{},passes(fuel,record,slot,test,step,next),env),
         passes(fuel,record,slot,unfold(1n+k,scoped,test,env),unfold(1n+k,scoped,step,env),unfold(1n+k,scoped,next,env)))
     # The rows linked at the first visit bound the visits, also when the
