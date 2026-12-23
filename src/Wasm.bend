@@ -4848,7 +4848,8 @@ def run_resizes(+code: Code, +ls: Locals, m: Nat) -> S.Value:
 # A function can also search a list threaded through one of the arrays,
 # append a row to it and pass the receiver on. The new row is staged in
 # the frame, in declaration order, and copied to the cursor as a whole.
-# The slot for global 1 holds the only frame while it is allocated.
+# The state slot for global 1 holds the only frame while it is allocated.
+# Global 1 itself never changes here, so list_step keeps it out of the state.
 def cell_count(cells: List<&2,S.Cell>) -> Nat:
   match cells:
     case Nil{}: 0n
@@ -4879,6 +4880,20 @@ def stride_of(value: Slot) -> Nat:
     case Inline{Rows{ptr,stride,Growable{key,cols},xs}}: stride
     case _: 0n
 
+# Consecutive i32 stores fill a row only if every column is an i32 at
+# its own place in declaration order.
+def dword_columns(cols: Slot, +n: Nat, count: Nat) -> Bool:
+  match cols:
+    case Column{at,key,Dword{},more}:
+      Bool.and(Bool.and(Nat.is_eq(at,Nat.mul(4n,n)),Nat.is_eq(key,n)),dword_columns(more,1n+n,count))
+    case Unknown{}: Nat.is_eq(n,count)
+    case _: False{}
+
+def filled_by(value: Slot, count: Nat) -> Bool:
+  match value:
+    case Inline{Rows{ptr,stride,Growable{key,cols},xs}}: dword_columns(cols,0n,count)
+    case _: False{}
+
 # Copy exactly one complete row to the current cursor of the array that
 # it belongs to, after the free space there was checked for one row.
 def copy_draft(draft: Slot, +key: Nat, +at: Nat, +size: Nat, fields: Slot, ls: Locals, s: Stack) -> Flow:
@@ -4886,16 +4901,19 @@ def copy_draft(draft: Slot, +key: Nat, +at: Nat, +size: Nat, fields: Slot, ls: L
     case Enlarge{Draft{top,+cells}} Cell{+owner,Enlarge{Room{agreed,length,count}},+rest}:
       array = field(rest,key)
       +n = S.rows(rows_in(array))
-      full = Bool.and(Nat.is_eq(size,stride_of(field(rest,key))),Nat.is_eq(size,Nat.mul(4n,cell_count(cells))))
+      +width = cell_count(cells)
+      whole = Bool.and(Nat.is_eq(size,stride_of(field(rest,key))),Nat.is_eq(size,Nat.mul(4n,width)))
+      full = Bool.and(whole,filled_by(field(rest,key),width))
       current = Bool.and(agreed,Bool.and(Nat.is_eq(at,n),Bool.and(Nat.is_eq(length,n),Nat.is_eq(count,1n))))
       Fork{Bool.and(Nat.is_eq(key,owner),full),
         Run{ls,s,Editing{Enlarge{Draft{top,Nil{}}},Cell{owner,Enlarge{Copied{current,cells,False{}}},rest}}},Trap{}}
     case _ _: Trap{}
 
 # A load after an update reads the current rows. Rows never move, so the
-# address stays valid, and an array can only get longer.
+# address stays valid, and an array can only get longer. An i32 load of
+# a column with another width is unknown.
 def current_field(value: Slot, i: Nat, cols: Slot, at: Nat, sp: Slot, fields: Slot, ls: Locals, s: Stack) -> Flow:
-  push(field(project(cols,S.row_at(rows_in(value),i)),at),ls,s,Editing{sp,fields})
+  push(loaded32(field(project(cols,S.row_at(rows_in(value),i)),at)),ls,s,Editing{sp,fields})
 
 def list_step(+inst: Instr, +stack: Stack, +ls: Locals, +sp: Slot, +fields: Slot, m: Nat, budget: Nat) -> Flow:
   match inst stack:
@@ -4904,6 +4922,10 @@ def list_step(+inst: Instr, +stack: Stack, +ls: Locals, +sp: Slot, +fields: Slot
         case Saved{}: Run{ls,Push{Frame{0n},s},Editing{Saved{},fields}}
         case _: Trap{}
     case WriteFrame{} Push{Frame{at},s}: open_frame(sp,at,budget,fields,ls,s)
+    # Global 1 always holds its value from the entry.
+    case ReadSP{} s: Run{ls,Push{Saved{},s},Editing{sp,fields}}
+    case WriteSP{} Push{Saved{},s}: Run{ls,s,Editing{sp,fields}}
+    case WriteSP{} s: Trap{}
     case Load32{off} Push{Existing{i,RowData{stride,Growable{+key,cols}},at},s}:
       current_field(field(fields,key),i,cols,Nat.add(at,off),sp,fields,ls,s)
     case Store32{off} Push{v,Push{Frame{at},s}}:

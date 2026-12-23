@@ -261,23 +261,25 @@ head. The [source projection](../trusted/capture.py) accepts one search
 shape: a `while` over a nonnegative i64 cursor whose body reads one row,
 tests i32 columns for equality with a bare return, and moves the cursor to
 an i32 link column of the same row. The [meaning](../src/Semantics.bend)
-faults if the cursor passes the table or the search visits more rows than
-the table has. The append accepts only the `push` builtin with a complete
+faults if the cursor passes the table or the search needs more than one
+visit beyond the number of rows. The append accepts only the `push` builtin with a complete
 record constructor on a member of the exclusive receiver.
 
 The [interpreter](../src/Wasm.bend) runs a loop that has no fill in
-progress as such a search. It may not write memory or call a function, and
-each pass may assign only temporaries, which start unknown. The visits are
-limited to one more than the rows of the linked table, which is named in
-the receipt's signature. A search that would need more visits traps.
+progress as such a search. Neither it nor a function it calls may write
+memory, and each pass may assign only temporaries, which start unknown.
+The visits are limited to one more than the rows of the linked table,
+which is named in the receipt's signature. A search that would need more
+visits traps. Global 1, the arena cursor, must keep its value throughout.
 
-The new row is built in the function's stack frame. The cells must be
-stored in order without a gap and the frame must hold the whole row. The
+The new row is built in the function's stack frame. Every column must be a
+four-byte integer. The cells must be stored in order without a gap and the
+frame must hold the whole row. The
 append then needs a space check for one stride, one copy of the complete
 row to the cursor, the new cursor and the new length, in that order and on
 the same array. The frame must still be reserved at the copy and released
-at the end. The [rejection test](../tests/root_append.py) runs 28 bodies
-through the interpreter, 26 of them changed.
+at the end. The [rejection test](../tests/root_append.py) runs changed bodies
+through the interpreter and compares each result.
 
 The assumptions of [enlarged arrays](#enlarging-arrays-inside-a-record)
 apply to all three tables. The frame must also be disjoint from the

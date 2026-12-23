@@ -71,6 +71,7 @@ def check_bodies(folder, record):
     known, new = (0, 5, 0), (0, 8, 0)
     copy = "2009411010fd172005411010fd174110fc0a0000"
     visit = "ac210c0c000b0b"
+    entry = body[:8].hex()
     cases = [
         ("a known root", change(), known, kept),
         ("a new root", change(), new, fresh),
@@ -109,6 +110,14 @@ def check_bodies(folder, record):
         ("the row in another array", change(
             ("418c016a411810fd17411810fd172107", "41a4016a411810fd17411810fd172107")), new, None),
         ("a frame kept at the end", change(("10ea030b200424000b", "10ea030b0b")), new, None),
+        # Global 1 is the arena cursor. It must keep its value and cannot
+        # stand for the frame in global 0. Local 14 is unused.
+        ("the frame restored through global 1", change(
+            (entry, "2301210e" + entry), ("10ea030b200424000b", "10ea030b200e24010b")), new, None),
+        ("another row staged behind global 1", change((copy, "2301210e20042400200441106a2400" + "".join(
+            "2004" + (f"41{at:02x}6a" if at else "") + "2002a7360200" for at in (0, 4, 8, 12)) + "200e2401" + copy)),
+         new, receiver([*ROOTS, [8, 8, 8, 8]], [3], SYMBOLS)),
+        ("a search that clears global 1", change((visit, "ac210c410024010c000b0b")), new, None),
     ]
     arities = dict(target["calls"])
     links = record["signature"]["lists"]
@@ -120,6 +129,20 @@ def check_bodies(folder, record):
         terms += [re.sub(r"\bcallee(\d+)\(\)", r"Target.callee\1()", quoted),
                   f"def answer{i}() -> S.Value:\n"
                   f"  W.run_lists(code{i}(),Target.inputs({arguments(*args)},0n,0n,0n,0n),64n,{links}n)\n"]
+    # The instructions must also fit the columns. Give the unchanged body
+    # a table with the same stride but other widths.
+    inputs = (folder / "Target.bend").read_text().split("law linkage:")[0]
+    inputs = inputs[inputs.index("def inputs("):]
+    columns = "".join(f"W.Column{{{4 * i}n, {i}n, W.Dword{{}}, " for i in range(4))
+    assert inputs.count(columns) == 1
+    for name, wrong, args in (("an i64 and two i16 columns", ((0, "Word"), (8, "Dword"), (12, "Halfword"), (14, "Halfword")), (1, 8, 0)),
+                              ("a u8 column", ((0, "Dword"), (4, "Dword"), (8, "Byte"), (12, "Dword")), known)):
+        i = len(cases)
+        other = "".join(f"W.Column{{{at}n, {j}n, W.{width}{{}}, " for j, (at, width) in enumerate(wrong))
+        terms += [inputs.replace("def inputs(", f"def inputs{i}(").replace(columns, other),
+                  f"def answer{i}() -> S.Value:\n"
+                  f"  W.run_lists(Target.code(),inputs{i}({arguments(*args)},0n,0n,0n,0n),64n,{links}n)\n"]
+        cases.append((name, body, args, None))
     with tempfile.TemporaryDirectory() as work:
         case = Path(work) / "proof"
         shutil.copytree(folder, case)
@@ -162,6 +185,7 @@ def check_sources(folder):
     change(nodes[both["left"]], ("integer", 38))
     change(nodes[test["right"]], ("first", step["id"]))
     change(step, ("integer", 37), ("left", nodes[limit["left"]]["left"]), ("right", nodes[step["right"]]["left"]))
+    change(nodes[step["left"]], ("kind", 21), ("type_id", 4))
     change(nodes[nodes[step["right"]]["left"]], ("symbol", nodes[nodes[both["left"]]["left"]]["symbol"]))
     change(push, ("symbol", nodes[after["right"]]["symbol"]), ("first", record["id"]), ("third", root))
     change(record, ("type_id", 4), ("kind", 11))

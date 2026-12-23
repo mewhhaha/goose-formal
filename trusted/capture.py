@@ -2890,11 +2890,13 @@ class Projection:
         for column, value in reversed(fields(guard["left"])):
             probe = f"G.Pair{{G.Pair{{G.Integer{{{column}n}}, {value}}}, {probe}}}"
         self.record(step)
-        self.record(get(step["left"]))
+        moved = get(step["left"])
+        self.record(moved)
         widened = get(step["right"])
         self.record(widened)
         link = get(widened["left"])
-        require(step["integer"] == 36 and self.record(step)["text"] == "=" and get(step["left"])["symbol"] == cursor["symbol"]
+        require(step["integer"] == 36 and self.record(step)["text"] == "=" and moved["kind"] == 17
+                and moved["type_id"] == 5 and moved["symbol"] == cursor["symbol"] and plain(moved)
                 and step["symbol"] == -1 and widened["kind"] == 45 and widened["type_id"] == 5
                 and link["kind"] == 21 and link["type_id"] == 4 and get(get(link["left"])["left"])["symbol"] == view["symbol"],
                 "expected the next row of the list")

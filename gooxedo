@@ -796,8 +796,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             if captured.lists is not None:
                 receipt["assumptions"].append(
                     "The function may also append one row that it builds in its own stack frame. The frame is "
-                    "disjoint from the receiver, payloads and pools and holds the whole row. A list search visits "
-                    "at most one more row than the linked table has.")
+                    "disjoint from the receiver, payloads and pools.")
         elif captured.link == "chain":
             receipt["assumptions"].append(
                 "The exclusive receiver, table header, payload and scratch are disjoint. "
