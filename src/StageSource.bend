@@ -2,20 +2,17 @@ import Base
 import ./BINDINGS.bend as N
 import ./Goose.bend as G
 import ./GuardFrame.bend as A
-import ./GuardRule.bend as F
 import ./ImageTypeCapture.bend as Scope
 import ./ImageTypeFrame.bend as I
 import ./ImageTypeRule.bend as X
 import ./ImageTypeSource.bend as Y
 import ./LayoutSource.bend as L
 import ./QueryAgreement.bend as Q
-import ./Refine.bend as E
 import ./RunFrame.bend as R
 import ./RunRule.bend as U
 import ./Semantics.bend as S
 import ./SizeClass.bend as D
 import ./SizePlan.bend as P
-import ./SizePolicy.bend as V
 import ./StageCapture.bend as C
 import ./StageDispatch.bend as B
 import ./StageRule.bend as Rule
@@ -41,10 +38,6 @@ def sized(+env: G.Env,+v: S.Value) ->
 
 def running(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
   {G.expand(C.self(N.run()),C.base(xs,ys,i)) == C.self(nested(xs,ys)) : G.Expr}:
-  {==}
-
-def called(+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+code: G.Expr) ->
-  {G.execute(C.self(code),C.base(xs,ys,i),p) == G.execute(code,R.input(xs,ys,i,C.base(xs,ys,i)),p) : S.Value}:
   {==}
 
 # Enter the frame while the nested tree is opaque.

@@ -1,5 +1,4 @@
 import Base
-import ./CloneStable.bend as Stable
 import ./GuardPublish.bend as Pub
 import ./GuardScanCode.bend as C
 import ./GuardScanLimit.bend as Q

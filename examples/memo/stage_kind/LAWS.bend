@@ -3,7 +3,6 @@ import ./Goose.bend as G
 import ./Capture.bend as C
 import ./Requires.bend as Q
 import ./Semantics.bend as S
-import ./Signed.bend as Z
 import ./Model.bend as M
 import ./ImageTypeRule.bend as X
 import ./RunRule.bend as R

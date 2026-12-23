@@ -9,7 +9,6 @@ import ./GuardRule.bend as F
 import ./GuardTotal.bend as H
 import ./ImageTypeRule.bend as X
 import ./ImageTypeTotal.bend as T
-import ./Requires.bend as Q
 import ./RunDispatch.bend as D
 import ./RunRule.bend as R
 import ./Semantics.bend as S

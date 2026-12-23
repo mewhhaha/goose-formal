@@ -1,11 +1,9 @@
 import Base
-import ./CodeSplit.bend as A
 import ./ImageTypeRule.bend as X
 import ./GuardPublish.bend as Pub
 import ./RunMachineCode.bend as M
 import ./SelectedFlow.bend as F
 import ./Semantics.bend as S
-import ./Signed.bend as Z
 import ./SizeClass.bend as D
 import ./SizeExit.bend as E
 import ./SizeLoad.bend as H

@@ -1003,21 +1003,23 @@ of break, wrong memo read and stale setter flag.
 ### The remaining decoded caller in #159
 
 [`cc_stage_kind`](../examples/memo/stage_kind/conditions.json) is in the
-compiler plan. It answers 1 for a grow or grow-shrink array whose
-element has size class 0 and holds no pointer into itself, 2 for a value
-image and 0 otherwise. The laws cover every key, table size and memo
-state. The entry condition is the one the stage test below spells out
+compiler plan. It answers 1 for a grow or grow-shrink array whose element
+has size class 0, 2 for a value image and 0 otherwise. A grow array, but
+not a grow-shrink one, also answers 0 when `cc_self_run` finds that its
+element can point into itself. The laws cover every key, table size and
+memo state. The entry condition is the one the stage test below spells out
 from the existing call contracts.
 
 | Step | Proof |
 | --- | --- |
 | Rule | [StageRule](../src/StageRule.bend) states the answer and the revised rows |
 | Model and source | [StageModel](../src/StageModel.bend) and [StageSource](../src/StageSource.bend) equate both with the rule |
-| Calls and totality | [StageCalls](../src/StageCalls.bend) and [StageTotal](../src/StageTotal.bend) discharge all four call conditions on the returned rows |
+| Calls and totality | [StageCalls](../src/StageCalls.bend) and [StageTotal](../src/StageTotal.bend) discharge the self, scan and image conditions at entry and the size condition on the returned rows |
 | Linked caller | [StageCode](../src/StageCode.bend) rebuilds the code around its three calls and bounds the scratch frame |
 | Wasm | [StageChoice](../src/StageChoice.bend) follows every branch and [StageExecution](../src/StageExecution.bend) replaces each call by its reply |
 
-`Target.execution` holds at any depth, visit count and memory modulus.
+`Target.execution` holds for every pair of tables, key, header layout and
+memory modulus. The row counts fix its depth and visit budgets.
 `tests/check.py` rejects changed selections, keys, bindings, conditions
 and re-encoded branches on each member receipt. It also runs 31 cases
 twice and fourteen altered copies.

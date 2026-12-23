@@ -86,5 +86,6 @@ def Safety.total(xs,ys,id,ok):
   +id = id
   T.answer(xs,M.run(xs,ys,id),L.succeeds(xs,ys,id,ok))
 
+# A grow array of integers reaches every check in front of a call.
 def Safety.satisfiable():
-  ([],[[3n]],0n,{==})
+  ([],[[3n],[5n,0n,0n,0n,0n,0n,0n,0n,0n,3n]],1n,{==})

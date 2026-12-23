@@ -1,7 +1,6 @@
 import Base
 import ./BINDINGS.bend as N
 import ./GuardModel.bend as A
-import ./ImageTypeExpr.bend as E
 import ./ImageTypeRule.bend as X
 import ./ImageTypeSource.bend as I
 import ./Model.bend as M

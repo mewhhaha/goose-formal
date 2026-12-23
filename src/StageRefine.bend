@@ -1,5 +1,4 @@
 import Base
-import ./BINDINGS.bend as N
 import ./Goose.bend as G
 import ./GuardFrame.bend as A
 import ./GuardRule.bend as F

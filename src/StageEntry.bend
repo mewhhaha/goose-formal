@@ -1,5 +1,4 @@
 import Base
-import ./BINDINGS.bend as N
 import ./Goose.bend as G
 import ./GuardEntry.bend as E
 import ./ImageTypeCache.bend as K
@@ -46,11 +45,6 @@ def one(xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,i: Nat) -> S.Value:
 
 def three(xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,i: Nat) -> S.Value:
   G.execute(image(Q.entry()),C.input(xs,ys,i),S.Exact{})
-
-def split(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
-  {G.execute(Q.entry(),C.input(xs,ys,i),S.Exact{}) ==
-   columns(X.guard(i,ys),Nat.is_lt(i,S.rows(ys)),S.row_at(ys,i),one(xs,ys,i),three(xs,ys,i),C.input(xs,ys,i)) : S.Value}:
-  {==}
 
 def nested(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
   {one(xs,ys,i) == R.require(xs,ys,i) : S.Value}:

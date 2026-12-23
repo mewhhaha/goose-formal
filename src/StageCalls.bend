@@ -1,6 +1,5 @@
 import Base
 import ./BINDINGS.bend as N
-import ./Capture.bend as T
 import ./CheckedSize.bend as J
 import ./Contracts.bend as K
 import ./Goose.bend as G
@@ -12,7 +11,6 @@ import ./ImageGuard.bend as V
 import ./ImageTypeCapture.bend as Scope
 import ./ImageTypeFrame.bend as M
 import ./ImageTypeRule.bend as X
-import ./ImageTypeTotal.bend as L
 import ./Refine.bend as Z
 import ./Requires.bend as Q
 import ./RunFrame.bend as R
@@ -27,7 +25,6 @@ import ./StageCapture.bend as C
 import ./StageDispatch.bend as B
 import ./StageEntry.bend as O
 import ./StageFrame.bend as W
-import ./StageRefine.bend as Refine
 import ./StageRule.bend as Rule
 
 # Every inserted check stays in the prepared tree. Each is discharged

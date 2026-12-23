@@ -2,7 +2,6 @@ import Base
 import ./BINDINGS.bend as N
 import ./Goose.bend as G
 import ./Semantics.bend as S
-import ./GuardFrame.bend as A
 import ./RunFrame.bend as R
 import ./ImageTypeExpr.bend as E
 import ./ImageTypeFrame.bend as F
