@@ -9,7 +9,7 @@ from itertools import product
 from pathlib import Path
 import re
 
-from .capture import byte_view, called_queries, chain, leaves, nested_entry, nested_queries, projected_records, row
+from .capture import packed_bytes, called_queries, chain, leaves, nested_entry, nested_queries, projected_records, row
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
                      initialized_output, output_imports, saves_page_mark, scan_binding)
 from .obligations import offset_cases
@@ -620,7 +620,7 @@ class Target:
                         columns = f"W.SliceAt{{{field['offset']}n, {columns}}}"
                     elif capture.revision is not None and field["ordinal"] != capture.revision:
                         columns = f"W.ReadOnly{{{columns}}}"
-                    if byte_view(table):
+                    if packed_bytes(table):
                         params[i] = "+" + params[i]
                         slot = f"W.Packed{{data{i}, S.count(p{i}), p{i}}}"
                     else:
@@ -1122,7 +1122,7 @@ def decode(ir, captured, source, indices, module):
            or captured.results in ([i, 1] for i in range(2, 12)), "unsupported result signature")
     functions = captured.evidence["functions"]
     returned_slice = captured.returns_view and len(captured.results) == 1 and not captured.product
-    buffers = captured.parameters.count(12) + sum(byte_view(t) for t in captured.tables.values())
+    buffers = captured.parameters.count(12) + sum(packed_bytes(t) for t in captured.tables.values())
     reader, meta = locate(ir, functions[0], source, indices, module)
     main = meta["function_index"]
     search = functions[0].get("descent")

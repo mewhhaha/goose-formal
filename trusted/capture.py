@@ -87,7 +87,7 @@ def byte_view(t):
             and t["size"] == 8 and (t["array_kind"], t["flags"]) in ((0, 4), (5, 0), (5, 4)))
 
 
-def byte_view(table):
+def packed_bytes(table):
     """A byte array is read as one view. A stored byte makes each byte a row."""
     return table.get("row") == 6 and not table.get("revise")
 
@@ -475,7 +475,7 @@ class Capture:
         record = "S.blank()" if self.trace is None else f"S.put({self.trace}n, S.bit(True{{}}), S.blank())"
         for i, field in reversed(list(enumerate(leaves(layout), first))):
             tag = ("buffer" if self.emission and self.emission["code"] == field["ordinal"] else
-                   "view" if byte_view(field.get("table", {})) else
+                   "view" if packed_bytes(field.get("table", {})) else
                    "table" if "table" in field else "bit" if field["type"] == 1 else "word")
             record = f"S.put({field['ordinal']}n, S.{tag}(p{i}), {record})"
         if inner := nested_field(layout):
@@ -767,7 +767,7 @@ class Capture:
         if ty not in TYPES:
             for field in self.fields:
                 if field["type"] == ty and "table" in field:
-                    return "List<&2, Nat>" if byte_view(field["table"]) else "List<&2, List<&2, Nat>>"
+                    return "List<&2, Nat>" if packed_bytes(field["table"]) else "List<&2, List<&2, Nat>>"
         return "List<&2, Nat>" if ty == 12 and self.memory else TYPES[ty][1]
 
     def modules(self, *, manual_translation=False):
@@ -999,9 +999,11 @@ class Projection:
         raise ValueError("IR capture: unsupported root component")
 
     def record_parameter(self, ty):
-        """A plain record behind a reference. A text cursor is only supported as the first parameter."""
+        """A record or a shared growing array. A text cursor is only supported as the first parameter."""
         ref = row(self.types, ty)
         item = row(self.types, ref["element"]) if ref["kind"] == 7 else ref
+        if ref["kind"] == 7 and ref["flags"] == 4 and item["kind"] == 5 and item["element"] != 6:
+            return True
         return (ref["kind"] == 7 and item["kind"] == 8
                 and (ref["flags"] != 0 or row(self.nodes, item["declaration"])["flags"] & (1 << 43)
                      or [f["type_id"] for f in chain(self.nodes, item["first"])] != [12, 5]))
@@ -3153,7 +3155,7 @@ class Projection:
         for i in entry["stores"]:
             for field in references[i]["observed"]:
                 if table := field.get("table"):
-                    require(table["mode"] in ("dynamic", "mutable") and not byte_view(table) and not table.get("append"),
+                    require(table["mode"] in ("dynamic", "mutable") and not packed_bytes(table) and not table.get("append"),
                             "unsupported table in a writable record")
         return tree
 
