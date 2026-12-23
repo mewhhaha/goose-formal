@@ -567,8 +567,30 @@ instruction boundaries. The full counted initializer loop still lacks
 an execution proof. Both source projections stop at the initializer.
 Connecting it, the mutable locals and the suffix append to the full
 target execution still requires a writer rule. This check adds no compiler receipt.
-Signed `cc_number`, including the signed minimum, and the 20 dependent
-callers remain separate obligations.
+
+#### Signed decimal output
+
+[The signed test](../tests/signed_decimal.py) selects `cc_number` (root
+641126, Wasm 2581) from the pinned checked IR and statistics. Use the
+default coverage archive above (the directory containing `module.json`)
+and the compiler profile module from the same pin.
+
+```sh
+python3 tests/signed_decimal.py path/to/default-coverage --page-wasm path/to/compiler/Module.wasm
+```
+
+[Node](../tests/signed_decimal.mjs) checks the actual appended bytes
+against `BigInt.toString(10)` on both profiles. The 117 inputs include
+zero, both i64 endpoints, their neighbors and both signs around decimal
+width changes. Each runs with both an empty prefix and a 17-byte prefix
+in a contiguous buffer with space for 20 more bytes. The test checks
+the length, cursor, prefix and memory outside the released frame.
+Two control modules must emit `1` for zero and `+9223372036854775808`
+for the signed minimum, respectively.
+
+This is a finite output test. A general formatting proof, the signed
+writer's loop and negative fallback correspondence, buffer growth and
+the 20 dependent callers remain open.
 
 ## Optimizer overflow checks
 
