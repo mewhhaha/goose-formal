@@ -238,6 +238,7 @@
   {"function": "cache_rotl64", "module": "cache.goose", "proofs": "cache/rotl64"},
   {"function": "cache_sip_round", "module": "cache.goose", "proofs": "cache/round"},
   {"function": "cache_sp_i64", "module": "cache.goose", "proofs": "cache/word"},
+  {"function": "cache_sp_bytes", "module": "cache.goose", "proofs": "cache/bytes", "contracts": "cache/bytes/conditions.json"},
   {"function": "cache_sp_u8", "module": "cache.goose", "proofs": "cache/byte", "contracts": "cache/byte/conditions.json"},
   {"function": "cache_get_u8", "module": "cache.goose", "proofs": "cache/get/u8",
    "contracts": "cache/get/u8/conditions.json"},
