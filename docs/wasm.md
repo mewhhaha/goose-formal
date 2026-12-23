@@ -991,6 +991,30 @@ the last copied row and the bytes outside the frame. The
 [mutation checks](../tests/ns_alias.py) cover the copy width, kind,
 flag, token, scope, next link, interned key and both byte-loop bounds.
 
+### Writes after a search
+
+[`check_resolve_component`](../examples/checker/resolve-component/LAWS.bend)
+calls the same comparison in a loop, then writes to the symbol table.
+A walk that ends with a `break` runs in
+[`search_framed`](../src/Wasm.bend). Each call in the loop gets its own
+counted byte loops and a view of the record without the table that the
+function can change. A callee that reads that table traps, so the proof
+cannot rely on rows from before a write. Its body may not store to
+memory. The caller keeps its locals and its revised rows.
+
+Rows can name tokens of any length. The source evaluator therefore
+[sizes the byte loop again](../src/Goose.bend) in the scope of each
+visit. An earlier version used the length at the first cursor, which
+faulted if a later field had a longer name.
+
+The [machine lemmas](../src/ResolveMachine.bend) cover the code before
+the loop, one visit, and the writes after the exit. The
+[induction](../src/ResolveSteps.bend) joins them and also covers a chain
+that runs out of visits. [Native checks](../tests/resolve_component.mjs)
+predict every byte of memory after each call. The
+[mutation checks](../tests/resolve_component.py) change the exit, the
+compared token, each written column and both flags.
+
 ## Integer reads
 
 `make words` checks the compiled integer readers against a

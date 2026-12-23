@@ -468,6 +468,18 @@ def flag_store(action, member, index, nodes, tokens):
                     for key in ("first", "next", "third", "symbol", "captures", "coerced_type")))
 
 
+def flag_clear(action, member, index, nodes, tokens):
+    """Reconstruct a masked read/modify/write on an i64 column."""
+    if (action["integer"] != 31 or tokens[action["token"]] != "&=" or member["type_id"] != 5
+            or nodes[index["right"]]["kind"] != 17):
+        return False
+    mask = nodes[action["right"]]
+    return (mask["kind"] == 18 and mask["integer"] == 48 and tokens[mask["token"]] == "~"
+            and mask["type_id"] == 5 and nodes[mask["left"]]["type_id"] == 5
+            and all(mask[key] == -1 for key in ("right", "third", "first", "next", "aux", "symbol",
+                                                "captures", "coerced_type")))
+
+
 def receiver_member(member, nodes, record, owners):
     """Trace a direct field of the exclusive record, including a reborrow."""
     if member["kind"] != 21 or member["symbol"] not in record["fields"]:
@@ -631,10 +643,14 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
                 continue
             base = nodes[index["left"]]
             header = nodes[base["left"]] if base["kind"] == 18 else base
+            # An i32 value may be stored in an i64 column. The capture
+            # makes this sign extension explicit.
+            types_ = member["type_id"], nodes[action["right"]]["type_id"]
             plain = (action["integer"] == 36 and tokens[action["token"]] == "="
-                     and member["type_id"] == nodes[action["right"]]["type_id"] in (4, 5, 8))
+                     and types_ in ((4, 4), (5, 5), (8, 8), (5, 4)))
             if (action["symbol"] != -1 or member["kind"] != 21 or member["symbol"] not in fields
-                    or not (plain or flag_store(action, member, index, nodes, tokens))
+                    or not (plain or flag_store(action, member, index, nodes, tokens)
+                            or flag_clear(action, member, index, nodes, tokens))
                     or index["kind"] != 22 or header["kind"] != 21 or header["symbol"] != field):
                 raise ValueError("invalid existing-row assignment")
             if mode == "mutable" and (not record_owner or not receiver_member(header, nodes, record_owner, owners)):
@@ -1193,7 +1209,7 @@ def copied_load_statement():
             f"(Records_3a_read x0 (Records_3a_absolute +x1 +x2 x3)) x0 x6 x5 {after}) : Wasm_3a_Flow}}")
 
 
-def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=None):
+def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=None, breaks=False):
     """Match the whole theorem, including quantifiers and all premises.
 
     Reconstruct the expected BendTT terms from the checked signature, without
@@ -1359,7 +1375,10 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                         runner = (f"(Wasm_3a_nested__queries Target_3a_code {slots} x{m} Target_3a_queries "
                                   f"+x{index} {key} {entry} +x{walk})")
                 elif walk is not None:
-                    runner = f"(Wasm_3a_walk__framed Target_3a_code {slots} x{m} x{index} {key} {entry} x{walk})"
+                    # A walk that ends with a break has its own runner for
+                    # borrowed predicate calls and the writes after the loop.
+                    run = "search__framed" if breaks else "walk__framed"
+                    runner = f"(Wasm_3a_{run} Target_3a_code {slots} x{m} x{index} {key} {entry} x{walk})"
                 elif signature["results"]:
                     runner = f"(Wasm_3a_run__framed Target_3a_code {slots} x{m} x{index} {key} {entry})"
                 else:
@@ -1437,7 +1456,8 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False):
                 raise ValueError("unexpected return expression in BendTT")
     checks = (exact_checks(kernel, signature, target, contracts, post,
                            walk_parameter(capture["functions"][0]),
-                           search_parameter(capture["functions"][0])) if signature else {})
+                           search_parameter(capture["functions"][0]),
+                           capture["functions"][0].get("search", False)) if signature else {})
     if pin:
         checks["interpreters"] = reference.audit(folder, kernel, target is not None, scope is not None)
     if "\nMask_3a_signed__zero :" in kernel:

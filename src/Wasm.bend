@@ -3642,6 +3642,53 @@ def walk_framed(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>, ke
   start : Flow = Run{ls,EmptyStack{},Revising{Saved{},table,0n,Unknown{}}}
   revision_result(limited_in(ops,start,m,1n+S.rows(links),allowance(ops)),key,record)
 
+# A predicate evaluated below a walk that later writes one table. Keep
+# only the borrowed tables in its view of the record. A read through
+# the exclusive table has no field and traps, so the callee can never
+# observe the rows that were current when the walk started.
+def borrowed(fields: Slot) -> Slot:
+  match fields:
+    case Cell{at,Header{h,Rows{d,stride,ReadOnly{cols},xs}},rest}:
+      Cell{at,Header{h,Rows{d,stride,cols,xs}},borrowed(rest)}
+    case Cell{at,Header{h,Packed{d,n,xs}},rest}: Cell{at,Header{h,Packed{d,n,xs}},borrowed(rest)}
+    case Cell{at,_,rest}: borrowed(rest)
+    case _: Unknown{}
+
+# As in predicate_call, the complete quoted callee runs with its own
+# counted loops. It cannot write, so the revised rows are unchanged.
+def framed_call(body: Code, arity: Nat, stack: Stack, state: State, ls: Locals, m: Nat, normal: Flow) -> Flow:
+  match arity stack state:
+    case 3n Push{Long{j},Push{Long{i},Push{Record{ptr,0n,fields},EmptyStack{}}}} Revising{Saved{},rows,0n,Unknown{}}:
+      +body = body
+      +ls = ls
+      args : Locals = SetAt{2n,Long{j},SetAt{1n,Long{i},SetAt{0n,Record{ptr,0n,borrowed(fields)},shared(ls)}}}
+      Bool.pick(Flow,reads_only(body),
+        return_bit(run_with(body,args,m,10n),ls,Revising{Saved{},rows,0n,Unknown{}}),Trap{})
+    case _ _ _: normal
+
+def framed_iteration(body: Code, ls: Locals, state: State, m: Nat) -> Flow:
+  dispatch(~advance_step,~nested,~framed_call,body,Run{ls,EmptyStack{},state},m,0n,0n,0n)
+
+def framed_step(n: Nat, body: Code, ls: Locals, state: State, m: Nat) -> Flow:
+  match n:
+    case 0n: framed_iteration(body,ls,state,m)
+    case 1n+_: framed_iteration(body,ls,state,m)
+
+def framed_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
+  match body:
+    case Step{Get{i},Step{False32{},Step{LtS32{},rest}}}:
+      rounds_by(~framed_step,limit,Step{Get{i},Step{False32{},Step{LtS32{},rest}}},Jump{0n,ls,state},m)
+    case other: bounded(other,ls,state,first,m,limit)
+
+# A cursor walk can stop at a row and write after the loop. Every
+# predicate in the loop reads only borrowed tables.
+def search_framed(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>, key: Nat, record: S.Value,
+                  links: List<&2,List<&2,Nat>>) -> S.Value:
+  +ops = code
+  +limit : Nat = 1n+S.rows(links)
+  start : Flow = Run{ls,EmptyStack{},Revising{Saved{},table,0n,Unknown{}}}
+  revision_result(machine(~framed_loop,ops,start,m,limit,limit,allowance(ops)),key,record)
+
 def run_framed(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>, key: Nat, record: S.Value) -> S.Value:
   +xs = table
   walk_framed(code,ls,m,xs,key,record,xs)

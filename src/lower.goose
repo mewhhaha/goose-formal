@@ -539,7 +539,43 @@ fn stateful(ir: IR, f: Node) -> bool {
 // exits before a write. A predicate can reborrow the first record on
 // just one branch. A specified start limits the scan to that subtree.
 // expr still checks each actual argument when emitting the program.
-struct ReceiverPath { statement: i64, receiver: i64 }
+struct ReceiverPath { statement: i64, receiver: i64, owner: i64 = -1 }
+
+// An assignment to a column of a table in the given record.
+fn receiver_column(ir: IR, n: Node, receiver: i64) -> bool {
+    if !column_assignment(ir, n) { return false; }
+    var base = ir.nodes[ir.nodes[ir.nodes[n.left].left].left];
+    while (base.kind == N_UNARY || base.kind == N_MEMBER || base.kind == N_INDEX) && base.left >= 0 {
+        base = ir.nodes[base.left];
+    }
+    return base.kind == N_NAME && base.symbol == receiver;
+}
+
+// A plain write, or a guard with nothing but writes in its block.
+fn finish_write(ir: IR, n: Node, receiver: i64) -> bool {
+    if n.kind != N_IF || n.third >= 0 || n.right < 0 { return receiver_column(ir, n, receiver); }
+    var item = ir.nodes[n.right].first;
+    if item < 0 { return false; }
+    while item >= 0 {
+        if !receiver_column(ir, ir.nodes[item], receiver) { return false; }
+        item = ir.nodes[item].next;
+    }
+    return true;
+}
+
+// Whether a top-level loop is followed by a write to the receiver. This
+// selects the return convention. edit() checks each write and its table.
+fn writes_after_walk(ir: IR, f: Node) -> bool {
+    var after = false;
+    var id = ir.nodes[f.right].first;
+    while id >= 0 {
+        let n = ir.nodes[id];
+        if after && finish_write(ir, n, ir.nodes[f.first].symbol) { return true; }
+        if n.kind == N_WHILE { after = true; }
+        id = n.next;
+    }
+    return false;
+}
 
 fn candidate_receiver(ir: IR, f: Node) -> bool {
     if f.first < 0 || f.left < 0 || f.right < 0 || ir.nodes[f.left].next >= 0 { return false; }
@@ -552,7 +588,7 @@ fn returns_receiver(ir: IR, f: Node, start: i64 = -1) -> bool {
     if !candidate_receiver(ir, f) { return false; }
     var todo: ReceiverPath[>..] = [];
     var seen: i64[>..] = [];
-    todo.push(ReceiverPath { if start >= 0 { start } else { f.right }, ir.nodes[f.first].symbol });
+    todo.push(ReceiverPath { if start >= 0 { start } else { f.right }, ir.nodes[f.first].symbol, ir.symbols[f.symbol].declaration });
     while todo.len > 0 {
         let path = todo[todo.len - 1];
         todo.pop();
@@ -566,17 +602,18 @@ fn returns_receiver(ir: IR, f: Node, start: i64 = -1) -> bool {
         if n.kind == N_BLOCK {
             var member = n.first;
             while member >= 0 {
-                todo.push(ReceiverPath { member, path.receiver });
+                todo.push(ReceiverPath { member, path.receiver, path.owner });
                 member = ir.nodes[member].next;
             }
         } else if n.kind == N_IF || n.kind == N_BINARY || n.kind == N_UNARY {
-            todo.push(ReceiverPath { n.left, path.receiver });
-            if n.kind != N_UNARY { todo.push(ReceiverPath { n.right, path.receiver }); }
-            if n.kind == N_IF { todo.push(ReceiverPath { n.third, path.receiver }); }
+            todo.push(ReceiverPath { n.left, path.receiver, path.owner });
+            if n.kind != N_UNARY { todo.push(ReceiverPath { n.right, path.receiver, path.owner }); }
+            if n.kind == N_IF { todo.push(ReceiverPath { n.third, path.receiver, path.owner }); }
         } else if n.kind == N_VARIABLE || n.kind == N_ASSIGN || n.kind == N_WHILE {
-            todo.push(ReceiverPath { n.right, path.receiver });
+            if receiver_column(ir, n, path.receiver) && writes_after_walk(ir, ir.nodes[path.owner]) { return true; }
+            todo.push(ReceiverPath { n.right, path.receiver, path.owner });
         } else if n.kind == N_RETURN && n.first >= 0 && ir.nodes[n.first].next < 0 {
-            todo.push(ReceiverPath { n.first, path.receiver });
+            todo.push(ReceiverPath { n.first, path.receiver, path.owner });
         } else if n.kind == N_CALL {
             if n.symbol < 0 || n.first < 0 || ir.nodes[n.first].kind != N_NAME ||
                ir.nodes[n.first].symbol != path.receiver { continue; }
@@ -586,7 +623,7 @@ fn returns_receiver(ir: IR, f: Node, start: i64 = -1) -> bool {
             if callee.kind != N_FUNCTION || callee.right < 0 || callee.first < 0 { continue; }
             if callee.left < 0 { return true; }
             if candidate_receiver(ir, callee) {
-                todo.push(ReceiverPath { callee.right, ir.nodes[callee.first].symbol });
+                todo.push(ReceiverPath { callee.right, ir.nodes[callee.first].symbol, target });
             }
         }
     }
@@ -1718,7 +1755,10 @@ fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = 
     let row = ir.nodes[field.left];
     check_row(ir, row);
     let mark = n.integer == 32 && field.ty == U32 && ir.nodes[row.right].kind == N_NAME;
-    if n.symbol >= 0 || n.right < 0 || (!mark && (n.integer != 36 || ir.nodes[n.right].ty != field.ty)) ||
+    let clear = n.integer == 31 && field.ty == I64 && ir.nodes[row.right].kind == N_NAME && n.right >= 0 &&
+                ir.nodes[n.right].kind == N_UNARY && ir.nodes[n.right].integer == 48 && ir.nodes[n.right].ty == I64;
+    let widen = n.integer == 36 && field.ty == I64 && n.right >= 0 && ir.nodes[n.right].ty == I32;
+    if n.symbol >= 0 || n.right < 0 || (!mark && !clear && !widen && (n.integer != 36 || ir.nodes[n.right].ty != field.ty)) ||
        (field.ty != I32 && field.ty != U32 && field.ty != I64) || field.coerced >= 0 || row.third >= 0 {
         reject(ir, n, "expected an i32, u32 or i64 column assignment");
     }
@@ -1738,8 +1778,21 @@ fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = 
         out.append("S.binary(S.BitOr{32n}, S.Exact{}, ");
         expr(c, n.left, work, out);
         out.append(str(", S.power(", bit, "n))"));
+    } else if clear {
+        let mask = ir.nodes[n.right];
+        if mask.coerced >= 0 || mask.symbol >= 0 || mask.left < 0 || ir.nodes[mask.left].ty != I64 ||
+           mask.right >= 0 || mask.third >= 0 || mask.first >= 0 || mask.aux >= 0 {
+            reject(ir, mask, "expected a complemented word mask");
+        }
+        out.append("S.binary(S.AndNot64{}, S.Exact{}, ");
+        expr(c, n.left, work, out);
+        out.append(", ");
+        expr(c, mask.left, work, out);
+        out.push(')');
     } else {
+        if widen { out.append("S.widen32("); }
         expr(c, n.right, work, out);
+        if widen { out.push(')'); }
     }
     out.append(str("))), v", slot, ", ", key, "n)"));
 }
@@ -1867,7 +1920,7 @@ fn emit_walk_exit(c: Context, first: i64, outer: i64, work: Work&, out: u8[>..]&
                 reject(ir, item, "expected a walk exit test");
             }
             at = ir.nodes[item.right].first;
-            if at >= 0 && ir.nodes[at].kind == N_RETURN {
+            if at >= 0 && (ir.nodes[at].kind == N_RETURN || ir.nodes[at].kind == N_BREAK) {
                 expr(inner, item.left, work, out);
                 answer = at;
                 break;
@@ -2050,6 +2103,32 @@ fn emit_word_scan(c: Context, decl: Node, start: i64, close: i64, work: Work&, o
 // In either form the table length is only an unrolling budget.
 // The answer or the guarded returns after a walk see the cursor at its
 // exit. Bind each local once, on the path that reaches it.
+// Each write sees the receiver left by the one before it. The last one
+// is the result, so a single write is not bound to a name.
+fn emit_writes(c: Context, first: i64, receiver: i64, work: Work&, out: u8[>..]&, single: bool = false) {
+    let ir = c.ir;
+    let owner = ir.nodes[c.function.first];
+    var locals: Binding[>..] = [];
+    locals.append(c.bindings);
+    var live = receiver;
+    var closers = 0;
+    var at = first;
+    while at >= 0 {
+        let item = ir.nodes[at];
+        let last = single || item.next < 0;
+        if item.ty != 0 || item.coerced >= 0 { reject(ir, item, "expected a void table write"); }
+        if !last { out.append("S.chain("); }
+        edit_column(Context { ir, locals, c.function, -1 }, item, work, out, live);
+        if last { break; }
+        live = locals.len;
+        out.append(str(", +v", live, " => "));
+        locals.push(Binding { owner.symbol, owner.ty });
+        closers += 1;
+        at = item.next;
+    }
+    for i in closers { out.push(')'); }
+}
+
 fn emit_walk_finish(c: Context, first: i64, work: Work&, out: u8[>..]&) {
     let ir = c.ir;
     var locals: Binding[>..] = [];
@@ -2060,8 +2139,24 @@ fn emit_walk_finish(c: Context, first: i64, work: Work&, out: u8[>..]&) {
     while at >= 0 && ir.nodes[at].kind != N_RETURN && fuel > 0 {
         let item = ir.nodes[at];
         let inner = Context { ir, locals, c.function, -1 };
-        if work.revising { reject(ir, item, "expected a read-only continuation after a walk"); }
-        if item.kind == N_VARIABLE {
+        let owner = ir.nodes[c.function.first];
+        if finish_write(ir, item, owner.symbol) {
+            if !work.revising { reject(ir, item, "expected a write to the exclusive receiver after a walk"); }
+            let live = latest(locals, owner.symbol);
+            out.append("S.chain(");
+            if item.kind == N_IF {
+                if item.ty != 0 || item.coerced >= 0 || item.left < 0 || ir.nodes[item.left].ty != BOOL {
+                    reject(ir, item, "expected a boolean guard on a table write");
+                }
+                out.append("S.choose(");
+                expr(inner, item.left, work, out);
+                out.append(", ");
+                emit_writes(inner, ir.nodes[item.right].first, live, work, out);
+                out.append(str(", v", live, ")"));
+            } else { emit_writes(inner, at, live, work, out, true); }
+            out.append(str(", +v", locals.len, " => "));
+            locals.push(Binding { owner.symbol, owner.ty });
+        } else if item.kind == N_VARIABLE {
             if item.right < 0 || item.symbol < 0 || (item.flags & (F_VAR | F_MULTI)) != 0 ||
                item.ty != ir.nodes[item.right].ty { reject(ir, item, "expected an immutable local after a walk"); }
             out.append("S.bind(");
@@ -2296,7 +2391,13 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
                 out.push(')');
             } else { expr(active, first.left, work, out); }
             out.append(", ");
-            emit_result(active, answer, work, out);
+            if answer >= 0 && ir.nodes[answer].kind == N_BREAK {
+                // A break continues with the statements after the loop.
+                if ir.nodes[answer].symbol != decl.next || ir.nodes[answer].next >= 0 || probe {
+                    reject(ir, ir.nodes[answer], "expected a break from the current walk");
+                }
+                emit_walk_finish(active, test.next, work, out);
+            } else { emit_result(active, answer, work, out); }
             out.append(", ");
         }
         out.append("S.bind(");

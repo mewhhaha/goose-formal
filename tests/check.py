@@ -1273,6 +1273,9 @@ def compiler_runtime(name, folder):
     elif name == "parse_find_ns_alias":
         import ns_alias
         ns_alias.check(folder)
+    elif name == "check_resolve_component":
+        import resolve_component
+        resolve_component.check(folder)
     elif name == "cc_region_width":
         import region_capture
         import region_conditions
@@ -3962,6 +3965,8 @@ def writer_checks(work):
     writers(work)
     import after_walk
     after_walk.fixture(GOOSEW)
+    import resolve_component
+    resolve_component.fixture(GOOSEW)
     checked_casts(work)
     import list_links
     list_links.fixture(work)

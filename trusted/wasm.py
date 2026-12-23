@@ -203,7 +203,9 @@ def instruction(r, op, images=None, byte_result=False):
             return "Count64{}" if n == 32 else f"Const64{{{n}n}}"
         if 128 <= n < 8192:
             return f"Extended64{{{groups(n)}}}"
-        if images and images.empty_views and 8192 <= n < 1 << 20:
+        # A constant used directly by i64.and is a mask, not an address.
+        mask = n & (n - 1) == 0 and r.data[r.i:r.i+1] == b"\x83"
+        if images and images.empty_views and 8192 <= n < 1 << 20 and not mask:
             return f"EmptyView{{{n & 127}n, {n >> 7 & 127}n, {n >> 14}n}}"
         if images and images.views is not None and 1 <= n >> 32 <= (4095 if images.streams else 48):
             address, width = n & 0xFFFFFFFF, n >> 32

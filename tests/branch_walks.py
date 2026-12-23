@@ -14,8 +14,11 @@ from changes import checked_rows, reject_ir, reject_wasm
 NAMES = {"life_storage_path", "check_function_cutoff", "opt_unwrap_wide_cast", "life_reached", "life_for_path", "validation_zero_layout", "cg_scalar_only_import", "life_frame_for"}
 
 
-def check_examples(folder, cases, model=False):
-    """Check both entry and actual capture, including rejected inputs. Optionally add the extracted model."""
+def check_examples(folder, cases, model=False, evaluate=False):
+    """Check both entry and actual capture, including rejected inputs. Optionally add the extracted model.
+
+    An answer is a normal form, or with evaluate a closed Bend term.
+    """
     with tempfile.TemporaryDirectory() as work:
         case = Path(work) / "proof"
         shutil.copytree(folder, case)
@@ -30,13 +33,17 @@ def check_examples(folder, cases, model=False):
             checks.append(("allow", "G.eval(R.entry(),C.inputs({args}),S.Exact{{}})"))
         else:
             assert all(allowed is True for _, allowed, _ in cases)
-        for i, (args, _, _) in enumerate(cases):
+        for i, (args, _, answer) in enumerate(cases):
+            if evaluate:
+                terms.append(f"\ndef expected{i}() -> S.Value:\n  {answer}")
             for name, expr in checks:
                 terms.append(f"\ndef {name}{i}() -> S.Value:\n  {expr.format(args=args)}")
         (case / "Cases.bend").write_text("\n".join(terms) + "\n")
         subprocess.run(["bend", "Cases.bend", "-o", "Cases.bendtt"], check=True, cwd=case)
         book = ClosedBook((case / "Cases.bendtt").read_text())
         for i, (args, allowed, answer) in enumerate(cases):
+            if evaluate:
+                answer = book.quote(book.invoke(f"expected{i}", ())).pretty()
             for name, _ in checks:
                 expected = allowed if name == "allow" else answer
                 if isinstance(expected, bool):

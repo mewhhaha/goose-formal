@@ -675,9 +675,13 @@ def expand(e: Expr, +env: Env) -> Expr:
       Chain{record,field,key,narrow,gate,expand(start,env)}
     case Follow{record, field, key, narrow, gate, start}:
       Follow{record,field,key,narrow,gate,expand(start,env)}
-    case Walk{record, field, slot, test, stop, found, step, finish}:
-      fuel = S.visits(S.member(lookup(env,record),field))
-      walk(fuel,slot,expand(test,env),expand(stop,env),expand(found,env),expand(step,env),expand(finish,env))
+    case Walk{record, field, +slot, +test, +stop, +found, +step, +finish}:
+      +fuel = S.visits(S.member(lookup(env,record),field))
+      # A callee in the exit test can traverse a view that depends on the
+      # cursor. Size it again in the scope of each visit, as for Ranked.
+      Bool.pick(Expr,Bool.or(needs_expansion(stop,False{}),needs_expansion(found,False{})),
+        rank_scopes(walk(fuel,slot,test,stop,found,step,finish),env),
+        walk(fuel,slot,expand(test,env),expand(stop,env),expand(found,env),expand(step,env),expand(finish,env)))
     # A signed half-open range over an immutable slice parameter.
     # The extent bounds the expansion. The signed guard, individual
     # loads and checked increment are still ordinary expressions.

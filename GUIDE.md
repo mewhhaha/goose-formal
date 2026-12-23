@@ -877,9 +877,24 @@ The statements after the loop may be immutable locals and guards with
 a single return. They see the cursor where the loop stopped. Both laws
 hold for every table and start, including a missing row or a cycle.
 
+[`check_resolve_component`](examples/checker/resolve-component) stops
+at a match with a `break`, then writes to a table. It looks for the
+first field with the name of a component symbol. On a match it binds
+the symbol to the field, copies the type and clears the mutable flag of
+a constant field. The [law](examples/checker/resolve-component/LAWS.bend)
+gives the answer and the complete program afterwards, so no other row
+or column can change. It holds for every input, including those that
+fault. The [entry condition](examples/checker/resolve-component/conditions.json)
+rules out faults. If the search runs at all, the chain of fields must
+be acyclic and every token must have a valid span.
+
+After such a loop the function may assign i32, u32 and i64 columns of
+one table, either directly or in a guard with no `else`. An i64 column
+also accepts an i32 value or `&=` with a complemented mask.
+
 ### Check the iteration limit
 
-Except for the last two, the table walks above include a `cutoff` law. With the stated
+Except for the last three, the table walks above include a `cutoff` law. With the stated
 input conditions, any finite run that returns a value agrees with the
 verified result. Once the number of visits exceeds the number of rows,
 all larger budgets also agree. The [counting proof](src/PathBound.bend)
