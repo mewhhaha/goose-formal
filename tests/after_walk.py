@@ -3,11 +3,64 @@ import json
 from pathlib import Path
 import subprocess
 
+from trusted import capture
+
 from branch_walks import check_examples
 from changes import checked_rows, reject_ir, reject_wasm
 
 
+ROOT = Path(__file__).resolve().parents[1]
 NAMES = {"cc_cursor_symbol", "validation_array_type"}
+
+
+def fixture(goosew):
+    """Compare the captured tree with the extracted model where no compiler example covers the shape."""
+    source = Path(__file__).with_suffix(".goose")
+    good = lambda n: f"S.Good{{S.Word{{{n}n}}}}"
+    cases = {
+        # Rows are kind, next, flag and value.
+        "several_breaks": [
+            ("[],[],Z.mask(64n)", good(7)),
+            ("[],[],0n", "S.Fault{}"),
+            ("[[0n,0n,5n,0n]],[[0n,0n,0n,1n]],0n", good(0)),
+            ("[[0n,0n,5n,0n]],[[0n,0n,0n,4n]],0n", good(5)),
+            ("[[0n,0n,5n,0n]],[],0n", "S.Fault{}"),
+            ("[[0n,0n,6n,0n]],[],0n", good(9)),
+            ("[[0n,1n,0n,0n],[0n,0n,3n,1n]],[[0n,0n,0n,8n],[0n,0n,0n,2n]],0n", good(3)),
+            ("[[0n,0n,3n,2n],[0n,0n,0n,0n],[0n,0n,3n,1n]],[[0n],[0n],[0n,0n,0n,1n]],0n", good(2)),
+            ("[[0n,Z.mask(64n),0n,0n]],[],0n", good(7)),
+            ("[[0n,0n,0n,0n]],[],0n", "S.Fault{}"),  # cycle
+        ],
+        "final_row": [  # only the first table is an input
+            ("[],Z.mask(64n)", "S.Fault{}"),
+            ("[[0n,1n,1n,0n],[0n,6n,4n,1n]],0n", good(6)),
+            ("[[0n,1n,1n,0n],[0n,6n,4n,2n]],0n", good(4)),
+            ("[[0n,5n,1n,0n]],0n", "S.Fault{}"),
+        ],
+    }
+    for name, rows in cases.items():
+        out = subprocess.check_output([ROOT / "gooxedo", "goals", "--library", source, name],
+                                      text=True, stderr=subprocess.DEVNULL)
+        check_examples(Path(out.splitlines()[-1]), [(args, True, answer) for args, answer in rows], model=True)
+    ir = json.loads(subprocess.check_output([goosew, "--library", "--check", "--dump-ir", source]))
+    words = {t["id"]: t["text"] for t in ir["tokens"]}
+    roots = {words[n["token"]]: n["id"] for n in ir["nodes"] if n["kind"] == 3}
+    refused = {
+        "mutable_local": "expected an immutable local after a",
+        "changed_cursor": "expected an immutable local after a",
+        "nested_guard": "expected a single return in a guard after a",
+        "second_loop": "expected an immutable local after a",
+    }
+    for name, reason in refused.items():
+        try:
+            capture.capture_root(ir, roots[name])
+        except ValueError as exc:
+            assert reason in str(exc), exc
+        else:
+            raise AssertionError(f"captured {name}")
+        model = subprocess.run([ROOT / "gooxedo", "model", "--library", source, name], capture_output=True, text=True)
+        assert model.returncode and "after a walk" in model.stderr, model
+    print("Capture and extractor refused", len(refused), "other continuations")
 
 
 def source_changes(ir, root):
@@ -25,6 +78,7 @@ def source_changes(ir, root):
     assert guard["kind"] == 27 and last["kind"] == answer["kind"] == 33 and len(uses) >= 3
     changes = [(n, "symbol", -1) for n in uses]
     changes += [(guard, "third", guard["right"]), (guard, "type_id", 1), (guard, "next", -1),
+                (guard, "coerced_type", 1), (guard, "captures", 1), (nodes[guard["right"]], "next", last["id"]),
                 (nodes[guard["right"]], "kind", 27), (answer, "next", last["id"]),
                 (last, "kind", 34), (loop, "third", guard["right"]), (decl, "flags", decl["flags"] ^ 1),
                 (cursor, "symbol", root)]

@@ -879,7 +879,7 @@ hold for every table and start, including a missing row or a cycle.
 
 ### Check the iteration limit
 
-The eight table walks above include a `cutoff` law. With the stated
+Except for the last two, the table walks above include a `cutoff` law. With the stated
 input conditions, any finite run that returns a value agrees with the
 verified result. Once the number of visits exceeds the number of rows,
 all larger budgets also agree. The [counting proof](src/PathBound.bend)

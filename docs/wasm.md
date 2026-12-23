@@ -1752,7 +1752,8 @@ the loop budget, regardless of how many frames there are.
 executing after the loop. Each failed loop test leaves a different set
 of cached table registers. The `stop` and `step` equalities run the
 code after the loop from each of those states, so the final reads use
-the cursor in local 3 and check its bounds again.
+the cursor in local 3. The symbol lookup checks its bounds again. The
+array type walk only does so for its first kind test.
 [WalkFinish](../src/WalkFinish.bend) relates the captured continuation
 to the extracted model.
 

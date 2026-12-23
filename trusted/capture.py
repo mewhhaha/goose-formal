@@ -4129,7 +4129,9 @@ class Projection:
         for item in rest[:-1]:
             if item["kind"] == 27:
                 branch = row(self.nodes, item["right"])
-                require(item["third"] == -1 and branch["first"] >= 0, "expected a returning guard after a table walk")
+                require(item["third"] == item["coerced_type"] == item["captures"] == -1
+                        and branch["next"] == -1 and branch["first"] >= 0,
+                        "expected a returning guard after a table walk")
                 answer = row(self.nodes, branch["first"])
                 require(answer["kind"] == 33 and answer["next"] == -1,
                         "expected a single return in a guard after a table walk")

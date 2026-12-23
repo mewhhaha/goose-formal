@@ -3942,6 +3942,8 @@ def library_checks(work):
 
 def writer_checks(work):
     writers(work)
+    import after_walk
+    after_walk.fixture(GOOSEW)
     checked_casts(work)
     import list_links
     list_links.fixture(work)
