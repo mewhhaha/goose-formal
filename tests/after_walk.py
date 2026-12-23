@@ -100,15 +100,25 @@ def fixture(goosew):
             raise AssertionError(f"captured {name}")
         model = subprocess.run([ROOT / "gooxedo", "model", "--library", source, name], capture_output=True, text=True)
         assert model.returncode and "after a walk" in model.stderr, model
-    try:
-        capture.capture_root(ir, roots["calls_itself"])
-    except ValueError as exc:
-        assert "loop in returning guard" in str(exc), exc
-    else:
-        raise AssertionError("captured a walk in a block of a recursive function")
-    model = subprocess.run([ROOT / "gooxedo", "model", "--library", source, "calls_itself"], capture_output=True, text=True)
-    assert model.returncode and "Traceback" not in model.stderr, model
-    print("Capture and extractor refused", len(refused), "other continuations")
+    # Both refuse a walk in a block of a recursive function. A name that a
+    # later loop needs again is refused by the extractor alone. A loop
+    # whose visits would be counted in another table is refused by the capture.
+    limits = {
+        "calls_itself": "loop in returning guard",
+        "breaks_twice": "loop after a walk with several exits",
+        "walks_inside": None,
+        "scans_words": None,
+    }
+    for name, reason in limits.items():
+        try:
+            capture.capture_root(ir, roots[name])
+        except ValueError as exc:
+            assert reason is not None and reason in str(exc), exc
+        else:
+            assert reason is None, f"captured {name}"
+        model = subprocess.run([ROOT / "gooxedo", "model", "--library", source, name], capture_output=True, text=True)
+        assert model.returncode and "Traceback" not in model.stderr, (name, model)
+    print("Capture and extractor refused", len(refused) + len(limits), "other continuations")
 
 
 def source_changes(ir, root):

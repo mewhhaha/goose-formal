@@ -4238,7 +4238,7 @@ fn emit_word_scan(c: Context, decl: Node, start: i64, close: i64, work: Work&, o
     let selected = scan_node(ir, hit.right, N_BLOCK);
     let found = scan_node(ir, selected.first, N_VARIABLE);
     let exhausted = scan_node(ir, done.right, N_BLOCK);
-    if c.cell >= 0 || work.ordinal != 0 || work.revising ||
+    if c.cell >= 0 || work.ordinal != 0 || work.walks > 0 || work.revising ||
        ir.nodes[c.function.left].ty != I64 || ir.nodes[c.function.left].next >= 0 ||
        decl.ty != U64 || decl.symbol < 0 || (decl.flags & (F_VAR | F_MULTI)) != F_VAR ||
        decl.right < 0 || ir.nodes[decl.right].ty != U64 || loop_node.ty != 0 ||
@@ -4330,7 +4330,6 @@ fn emit_writes(c: Context, first: i64, receiver: i64, work: Work&, out: u8[>..]&
     for i in closers { out.push(')'); }
 }
 
-//
 // A walk in a block can also fall off the end of that block. A mark for
 // `resume` then stands for the statements that follow. `fill_walk`
 // replaces it, because those statements can hold another walk.
@@ -4540,6 +4539,8 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
     helper.append("walk");
     if work.ordinal != 0 { helper.append(str(work.ordinal)); }
     // Walks on different paths need different names.
+    // The helper of an inner walk is only written for one of them.
+    if work.walks > 0 && work.inner_walk >= 0 { reject(ir, item, "expected no walk after a nested walk"); }
     if work.walks > 0 { helper.append(str("_", work.walks)); }
     work.walks++;
     out.append(str(", +v", pos, " => ", helper, "(S.visits("));
@@ -9363,7 +9364,7 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
             emit_counted_link(c, first, id, start, work, out);
             return;
         } else if nested && !work.revising && field < 0 && cell < 0 && n.kind == N_VARIABLE && n.next >= 0 &&
-                  ir.nodes[n.next].kind == N_WHILE && record_parameters(ir, f) > 0 && !work.deep {
+                  ir.nodes[n.next].kind == N_WHILE && record_parameters(ir, f) > 0 && (f.flags & 16) == 0 {
             var back = at;
             if rest >= 0 {
                 back = work.resumes.len;

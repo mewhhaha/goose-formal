@@ -6936,6 +6936,8 @@ class Projection:
         source = (self.walk_slice(entry, get(index["left"])) if any(s["table"] is table for s in self.row_slices.values())
                   else self.walk_table(entry, table))
         finish = self.walk_finish(fn, rest, results, outer, after)
+        # A walk or fold in this body would get its number of visits from this table.
+        require(not re.search(r"G\.(Walk|Fold|ShortFold)\{", finish), "loop after a walk with several exits")
         visit = self.loop_visit(fn, loop, body, outer.copy(), results, finish, {slot})
         if type(source) is int:
             return f"G.Let{{{slot}n, {seed}, G.Across{{{source}n, G.If{{{test}, {visit}, {finish}}}}}}}"
