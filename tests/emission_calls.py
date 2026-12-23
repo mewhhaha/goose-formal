@@ -103,7 +103,8 @@ def audited(folder, receipt):
     for at, key, value, why in [
         (plain, "kind", "events", "wrong destination"), (plain, "function", 0, "invalid call"),
         (plain, "function", calls[logged]["function"], "wrong destination"),
-        (logged, "kind", "bytes", "wrong destination"), (logged, "fields", [0, 1, 2], "wrong destination"),
+        (logged, "kind", "bytes", "wrong destination"), (logged, "fields", [1, 2], "wrong destination"),
+        (logged, "fields", calls[logged]["fields"][::-1], "wrong destination"),
         (logged, "function", calls[plain]["function"], "wrong destination"),
     ]:
         changed = copy.deepcopy(evidence)
@@ -124,13 +125,21 @@ def audited(folder, receipt):
     event = next(i for i, s in enumerate(sites) if s["kind"] == "events")
     other = next(i for i, s in enumerate(sites) if s["kind"] != "events")
     for at, key, value in [(event, "fields", [0, 4, 9, 115]), (event, "room", 12), (event, "kind", "bytes"),
-                           (other, "room", 0), (other, "room", 12), (other, "kind", "events")]:
+                           (other, "room", 0), (other, "room", 13), (other, "kind", "events")]:
         changed = copy.deepcopy(target)
         changed["emission_sites"][at][key] = value
         reject("wrong callee role", lambda: audit(evidence, changed))
-    for key, value in [("spare_bytes", 11 * len(calls) + 1), ("spare_bytes", len(calls) - 1), ("emission_sites", []),
+    for key, value in [("spare_bytes", 12 * len(calls) + 1), ("spare_bytes", len(calls) - 1), ("emission_sites", []),
                        ("emission_sites", sites[::-1]), ("spare_lengths", [1]), ("reserved_local_bytes", 8)]:
         reject("invalid reservation", lambda: audit(evidence, {**target, key: value}))
+    # One callee may use fewer fields, emit a lone opcode, or add an opcode
+    # to its constant. The site must still agree with one of the calls.
+    changed, shorter = copy.deepcopy(evidence), copy.deepcopy(target)
+    item, site = changed["functions"][0]["emission"]["calls"][logged], shorter["emission_sites"][event]
+    item["fields"], site["fields"], site["room"] = item["fields"][:3], site["fields"][:3], 1
+    shorter["emission_sites"][other]["room"] = 12
+    audit(changed, shorter)
+    reject("wrong callee role", lambda: audit(evidence, shorter))
     print("Rejected changed roles, fields and reservations")
 
 

@@ -931,7 +931,10 @@ def audit_emission_calls(capture, root, emission, groups, fields, target):
         if type(i) is not int or not 0 < i < len(fns) or fns[i]["index"] != i or fns[i]["results"]:
             raise ValueError("invalid call in an instruction sequence")
         if kind == "events":
-            valid = (set(item) == {"function", "kind", "fields"} and item["fields"] == sorted(observed)
+            # A callee may use fewer fields than the whole sequence.
+            valid = (set(item) == {"function", "kind", "fields"}
+                     and item["fields"] == [k for k in sorted(observed) if k in item["fields"]]
+                     and {code, events} <= set(item["fields"])
                      and fns[i].get("projected", {}).get("id") == root["projected"]["id"]
                      and fns[i]["params"] == [root["projected"]["id"], 5])
         else:
@@ -945,8 +948,11 @@ def audit_emission_calls(capture, root, emission, groups, fields, target):
     if target is None:
         return
     sites = target.get("emission_sites")
-    offsets = [observed[k]["offset"] for k in sorted(observed)]
-    if (type(target.get("spare_bytes")) is not int or not len(calls) <= target["spare_bytes"] <= 11 * len(calls)
+    lent = [[observed[k]["offset"] for k in item["fields"]] for item in calls if item["kind"] == "events"]
+    # An event writer ends in an opcode or an instruction. A byte writer
+    # may add one opcode to a constant of at most 11 bytes.
+    rooms = {"events": (1, 11), "bytes": range(1, 13), "constant": (11, 12)}
+    if (type(target.get("spare_bytes")) is not int or not len(calls) <= target["spare_bytes"] <= 12 * len(calls)
             or any(k in target for k in ("spare_lengths", "reserved_local_bytes"))
             or not isinstance(sites, list) or not 0 < len(sites) <= len(calls)
             or any(type(site.get("function")) is not int or type(site.get("room")) is not int for site in sites)
@@ -956,8 +962,8 @@ def audit_emission_calls(capture, root, emission, groups, fields, target):
         kind = site.get("kind")
         if (kind not in {item["kind"] for item in calls} or site["function"] < 0
                 or set(site) != {"function", "kind", "room"} | ({"fields"} if kind == "events" else set())
-                or kind == "events" and site["fields"] != offsets
-                or not (1 <= site["room"] <= 11 if kind == "bytes" else site["room"] == 11)):
+                or kind == "events" and site["fields"] not in lent
+                or site["room"] not in rooms[kind]):
             raise ValueError("wrong callee role in an instruction sequence")
 
 
