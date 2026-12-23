@@ -1330,17 +1330,22 @@ def compiler_runtime(name, folder):
     elif name == "cg_byte_record":
         import byte_record
         byte_record.check(folder)
-        # cg_frame_owner calls this predicate from a loop of its own. It has
-        # no complete proof, so replay its generated goals on fixed tables.
+        # Two callers have no complete proof, so replay their generated goals
+        # on fixed tables. One queries this predicate in a loop of its own
+        # and the other before a recursive call.
         import receiver_walk
-        def goals(source):
-            output = run(CLI, "goals", source / "main.goose", receiver_walk.NAME,
+        import record_image
+
+        def goals(source, function):
+            output = run(CLI, "goals", source / "main.goose", function,
                          "--module", source / "codegen.goose", "--wasm", "-O2")
             return output.decode().splitlines()[-1]
 
-        receiver_walk.check(goals(SELFHOST))
+        receiver_walk.check(goals(SELFHOST, receiver_walk.NAME))
         with tempfile.TemporaryDirectory() as work:
-            receiver_walk.check_guarded(goals(receiver_walk.guarded_source(SELFHOST, Path(work))))
+            guarded = receiver_walk.guarded_source(SELFHOST, Path(work))
+            receiver_walk.check_guarded(goals(guarded, receiver_walk.NAME))
+        record_image.check(goals(SELFHOST, record_image.NAME))
     elif name == "opt_pool_path":
         import record_transfer
         record_transfer.pool_path(folder)

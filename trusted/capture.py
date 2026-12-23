@@ -200,11 +200,12 @@ def walk_parameter(function):
     raise ValueError("IR capture: walk bound is not a projected table")
 
 
-def cursor_queries(functions):
-    """Loops run by a query on each visit of the caller's receiver walk.
+def field_queries(functions):
+    """Loops run by a query on each visit or level of the caller.
 
-    They share the receiver and the link table with the caller, but each
-    invocation starts with a fresh traversal budget.
+    The caller is a receiver walk or a single chain of recursive calls.
+    The queries share its receiver and link table, but each invocation
+    starts with a fresh traversal budget.
     """
     root = functions[0]
     layout, keys = root.get("projected"), root.get("revision")
@@ -212,11 +213,15 @@ def cursor_queries(functions):
             and root["params"] == [layout["id"], 5] and root["results"] == [1]
             and root.get("walk") and root["walk"][0] == root["slots"][0] and root["walk"][1] != keys
             and not any(k in f for f in functions for k in ("fold", "descent", "guarded_scan"))
-            and not any("receiver_walk" in f for f in functions[1:]),
-            "expected one receiver walk over a pair of tables")
+            and ("receiver_walk" in root) != ("descent_query" in root)
+            and not any(k in f for f in functions[1:] for k in ("receiver_walk", "descent_query")),
+            "expected one receiver walk or descent over a pair of tables")
     links = root["walk"][1]
     require({keys, links} == {f["ordinal"] for f in layout["observed"] if "table" in f},
             "expected distinct key and link tables")
+    if plan := root.get("descent_query"):
+        require(plan["keys"] == keys and plan["links"] == links and root["slots"] == [0, 1],
+                "recursive query must use the caller's tables")
     nested = [f for f in functions[1:] if "walk" in f]
     for f in nested:
         require(f["params"] == [layout["id"], 5] and f["projected"]["id"] == layout["id"]
@@ -228,8 +233,8 @@ def cursor_queries(functions):
 def nested_queries(functions):
     """The caller and recursive queries must share one fixed pair of tables."""
     root = functions[0]
-    if "receiver_walk" in root:
-        return cursor_queries(functions)
+    if "receiver_walk" in root or "descent_query" in root:
+        return field_queries(functions)
     nested = [f for f in functions[1:] if "fold" in f or "descent" in f]
     depth = "depth" in root.get("fold", {})
     aggregate = "branches" in root.get("fold", {})
@@ -325,12 +330,12 @@ class Capture:
                 entry = self.record_input(self.projected, 0)
                 if self.results:
                     if bound is not None:
-                        if self.evidence["functions"][0].get("fold"):
+                        if any(k in self.evidence["functions"][0] for k in ("fold", "descent_query")):
                             if nested_queries(self.evidence["functions"]):
                                 code = (f"W.embedded({prefix}code(), {prefix}queries(), "
                                         f"1n+S.rows(p{i}), 1n+S.rows(p{bound}))")
                                 args = f"{code}, {prefix}inputs({vals}), m"
-                                if "depth" in self.evidence["functions"][0]["fold"]:
+                                if "depth" in self.evidence["functions"][0].get("fold", {}):
                                     return (f"W.depth_query({args}, {prefix}recursion(), "
                                             f"p{i}, {self.revision}n, {entry}, p{bound})")
                             return (f"W.recursive({args}, {prefix}recursion(), "
@@ -1589,6 +1594,9 @@ class Projection:
                 # Early hits precede the first write, but must return the
                 # original receiver through the same ABI as a cache miss.
                 self.revising.add(key)
+                if fn["flags"] & 16 and entry["params"] == [projected["id"], 5] and results == [1]:
+                    if plan := self.descent_query(fn, statements):
+                        entry["descent_query"] = plan
             if (projected and fn["flags"] & 16 and key not in self.revising
                     and entry["params"] == [projected["id"], 5] and results == [1]
                     and len(statements) >= 4 and statements[0]["kind"] == 10
@@ -1619,6 +1627,15 @@ class Projection:
                     and plan["links"] != plan["keys"], "expected two recursive search edges")
             tree = (f"G.Ranked{{{entry['slots'][0]}n, {plan['keys']}n, "
                     f"{plan['links']}n, {tree}}}")
+        if "descent_query" in entry:
+            # Every level enters one row of the revised table. The nested
+            # field loops keep the link table's own budget.
+            plan = entry["descent_query"]
+            require("fold" not in entry and "descent" not in entry and tree.count("G.Recur{}") == 1
+                    and entry.get("walk", [None])[0] == entry["slots"][0] and entry["walk"][1] != entry["revision"],
+                    "expected one recursive edge between separate key and link tables")
+            plan.update(keys=entry["revision"], links=entry["walk"][1])
+            tree = f"G.Ranked{{{entry['slots'][0]}n, {plan['keys']}n, {plan['links']}n, {tree}}}"
         if "fold" in entry:
             require(entry["fold"]["links"] != entry["revision"], "recursive fold cannot mutate its links")
             index = entry["index"]
@@ -2652,7 +2669,20 @@ class Projection:
         t = self.record(n)
         require(n["coerced_type"] == n["captures"] == -1, "unexpected query conversion")
         if n["kind"] == 20:
-            return self.call(n, scope, forward=(fn, None), paired=True)
+            plan = self.functions[fn["id"]].get("descent_query")
+            if n["symbol"] == fn["symbol"]:
+                require(plan and plan["target"] == n["id"], "recursive call graph")
+                return self.call(n, scope, recursive=fn)
+            arg = self.query_argument(fn, n)
+            if arg is None:
+                return self.call(n, scope, forward=(fn, None), paired=True)
+            # The callee sees the receiver returned by its final argument.
+            prefixes = []
+            answer = self.query_value(fn, arg, scope, prefixes)
+            result = self.call(n, scope, forward=(fn, None), paired=True, answer=answer)
+            for step in reversed(prefixes):
+                result = f"{step} {result}}}"
+            return result
         require(n["kind"] in (18, 19) and n["type_id"] == 1 and n["integer"] == t["kind"],
                 "expected a Boolean receiver query")
         prefixes = []
@@ -2689,6 +2719,39 @@ class Projection:
         for step in reversed(prefixes):
             result = f"{step} {result}}}"
         return result
+
+    def query_argument(self, fn, call):
+        """The final argument, if it updates the caller's receiver.
+
+        The other arguments are locals or literals. Their values cannot
+        depend on when that update runs.
+        """
+        if call["kind"] != 20 or call["first"] < 0:
+            return None
+        args = list(chain(self.nodes, call["first"]))
+        if len(args) < 2 or not self.changes_receiver(fn, args[-1]):
+            return None
+        require(args[0]["kind"] == 17 and args[0]["symbol"] == row(self.nodes, fn["first"])["symbol"]
+                and all(a["kind"] in (12, 17) and a["type_id"] == 5 and a["coerced_type"] == -1 for a in args[1:-1])
+                and args[-1]["type_id"] == 1 and args[-1]["coerced_type"] == -1,
+                "expected a local or literal before a nested receiver query")
+        return args[-1]
+
+    def descent_query(self, fn, statements):
+        """Match return set(p, id, .., test || fn(p, child)) in a recursive query."""
+        last = statements[-1]
+        if last["kind"] != 33 or last["first"] < 0:
+            return None
+        arg = self.query_argument(fn, row(self.nodes, last["first"]))
+        if arg is None or arg["kind"] != 19 or row(self.tokens, arg["token"])["text"] != "||":
+            return None
+        child = row(self.nodes, arg["right"])
+        if child["kind"] != 20 or child["symbol"] != fn["symbol"]:
+            return None
+        args = list(chain(self.nodes, child["first"]))
+        require(len(args) == 2 and args[1]["kind"] == 17 and args[1]["type_id"] in (4, 5),
+                "expected a local child key")
+        return {"target": child["id"]}
 
     def query_value(self, fn, item, scope, prefixes):
         value = self.query(fn, item, scope)
@@ -4797,7 +4860,8 @@ class Projection:
             name = f"G.Name{{{slot}n}}"
             pair = f"G.Pair{{{first}, G.First{{{name}}}}}"
             return f"G.Let{{{slot}n, {outcome}, G.Return{{G.Pair{{{pair}, G.Second{{{name}}}}}}}}}"
-        if last["kind"] != 20 and results == actual and self.changes_receiver(fn, last):
+        if (results == actual and self.changes_receiver(fn, last)
+                and (last["kind"] != 20 or self.query_argument(fn, last) is not None)):
             self.scalar_exits.add(fn["id"])
             return "G.Return{" + self.query(fn, last, scope) + "}"
         if (entry.get("projected") and results == actual and last["kind"] == 20
@@ -4823,7 +4887,7 @@ class Projection:
         return "G.Return{" + result + "}"
 
     def call(self, n, scope, results=None, effect=False, forward=None, emission=None, tail=False, recursive=None,
-             paired=False, output=False, prior=None):
+             paired=False, output=False, prior=None, answer=None):
         symbol = row(self.symbols, n["symbol"])
         args = list(chain(self.nodes, n["first"]))
         if symbol["flags"] & 64:
@@ -4939,7 +5003,9 @@ class Projection:
                 owner["traversal"] = True
             values.append(f"G.Name{{{slot}n}}")
         for pos, a in enumerate(args[len(borrowed):], len(borrowed)):
-            if a["kind"] == 23 and integer_slice(row(self.types, a["type_id"])):
+            if answer is not None and pos == len(args) - 1:
+                values.append(answer)
+            elif a["kind"] == 23 and integer_slice(row(self.types, a["type_id"])):
                 params = list(chain(self.nodes, fn["first"]))
                 require(pos < len(params), "unexpected integer slice argument")
                 values.append(self.integer_view(a, scope, params[pos]))

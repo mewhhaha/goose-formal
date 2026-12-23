@@ -21,6 +21,9 @@ root struct Work {
     indexed: IndexedFold[>..], keys: i64 = -1, links: i64 = -1,
     search: i64 = -1, edges: i64 = 0, child_row: i64 = -1,
     row_argument: i64 = -1, byte_field: i64 = -1,
+    // The self call inside a setter's argument, and an argument whose
+    // answer is already bound to a local.
+    nested_child: i64 = -1, answered: i64 = -1, answer: i64 = -1,
     pending: i64[>..], fields: i64[>..],
     flags: i64[>..], shared: i64[>..]
 }
@@ -599,6 +602,51 @@ fn revised_call(ir: IR, id: i64) -> bool {
     if call.kind != N_CALL || call.symbol < 0 { return false; }
     let target = ir.symbols[call.symbol].declaration;
     return target >= 0 && returns_receiver(ir, ir.nodes[target]);
+}
+
+// The final argument of a call can itself update the receiver. The other
+// arguments must not depend on when that update runs.
+fn query_argument(ir: IR, f: Node, id: i64) -> i64 {
+    if id < 0 || ir.nodes[id].kind != N_CALL { return -1; }
+    var last = ir.nodes[id].first;
+    if last < 0 { return -1; }
+    while ir.nodes[last].next >= 0 { last = ir.nodes[last].next; }
+    if last == ir.nodes[id].first || !returns_receiver(ir, f, last) { return -1; }
+    var at = ir.nodes[ir.nodes[id].first].next;
+    while at != last {
+        let arg = ir.nodes[at];
+        if arg.coerced >= 0 || arg.ty != I64 || (arg.kind != N_NAME && arg.kind != N_INTEGER) {
+            reject(ir, arg, "expected a local or literal before a nested receiver query");
+        }
+        at = arg.next;
+    }
+    return last;
+}
+
+// Find return f(.., key, a || f(.., child)) at the end of a recursive query.
+fn nested_child(ir: IR, f: Node) -> i64 {
+    if (f.flags & 16) == 0 || f.right < 0 { return -1; }
+    var id = ir.nodes[f.right].first;
+    while id >= 0 && ir.nodes[id].next >= 0 { id = ir.nodes[id].next; }
+    if id < 0 || ir.nodes[id].kind != N_RETURN { return -1; }
+    let arg = query_argument(ir, f, ir.nodes[id].first);
+    if arg < 0 || ir.nodes[arg].kind != N_BINARY || ir.nodes[arg].integer != 53 { return -1; }
+    let child = ir.nodes[arg].right;
+    if child < 0 || ir.nodes[child].kind != N_CALL || ir.nodes[child].symbol != f.symbol { return -1; }
+    return child;
+}
+
+fn local_init(ir: IR, f: Node, name: Node) -> i64 {
+    if name.kind != N_NAME || name.coerced >= 0 || (name.ty != I64 && name.ty != I32) { return -1; }
+    var id = ir.nodes[f.right].first;
+    while id >= 0 {
+        let item = ir.nodes[id];
+        if item.kind == N_VARIABLE && item.symbol == name.symbol && (item.flags & (F_VAR | F_MULTI)) == 0 {
+            return item.right;
+        }
+        id = item.next;
+    }
+    return -1;
 }
 
 fn revised_init(ir: IR, item: Node) -> bool {
@@ -1403,8 +1451,11 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             if (f.left < 0 && n.ty != 0) || (f.left >= 0 && ir.nodes[f.left].next < 0 && ir.nodes[f.left].ty != n.ty) {
                 reject(ir, n, "call result conversion");
             }
-            let recursive_edge = (work.search >= 0 || work.depth >= 0) && n.symbol == c.function.symbol;
-            if recursive_edge && work.depth >= 0 {
+            let recursive_edge = (work.search >= 0 || work.depth >= 0 || work.nested_child == id) &&
+                                 n.symbol == c.function.symbol;
+            if recursive_edge && work.nested_child == id {
+                if !same_receiver(c, n) { reject(ir, n, "expected direct recursion on the same receiver"); }
+            } else if recursive_edge && work.depth >= 0 {
                 if id != work.indexed_child { direct_scan(c, n, work); }
             } else if recursive_edge {
                 if !same_receiver(c, n) || ir.nodes[n.first].next < 0 ||
@@ -1443,7 +1494,8 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                     out.append(", S.length(v0)), ");
                 }
             }
-            if recursive_edge { out.append("child("); }
+            if recursive_edge && work.nested_child == id { out.append(str("query", work.ordinal, "(n, ")); }
+            else if recursive_edge { out.append("child("); }
             else { out.append(str("fn", s.declaration, "(")); }
             var arg_id = n.first;
             var param_id = f.first;
@@ -1457,7 +1509,10 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                    !(formal.flags == 4 && formal.array_kind == 5 && byte_slice(formal) &&
                      byte_slice(ir.types[ir.nodes[arg_id].ty])) { reject(ir, n, "argument conversion"); }
                 if arg_id != n.first { out.append(", "); }
-                if mutates && !edits(ir, f) && arg_id == n.first {
+                if arg_id == work.answered {
+                    if widen || ir.nodes[arg_id].coerced >= 0 { reject(ir, n, "argument conversion"); }
+                    out.append(str("S.first(v", work.answer, ")"));
+                } else if mutates && !edits(ir, f) && arg_id == n.first {
                     if ir.nodes[arg_id].kind != N_NAME || ir.nodes[arg_id].symbol != ir.nodes[c.function.first].symbol {
                         reject(ir, n, "expected reborrow of the exclusive reference");
                     }
@@ -1540,7 +1595,21 @@ recursive fn query_body(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, id: i64, 
         return;
     }
     if n.kind == N_CALL && same_receiver(c, n) && (n.ty == BOOL || n.ty == I64) && revised_call(ir, id) {
-        expr(c, id, work, out, true);
+        let arg = query_argument(ir, f, id);
+        if arg < 0 {
+            expr(c, id, work, out, true);
+            return;
+        }
+        // Finish the argument before the call, then pass its receiver.
+        let first = bs.len;
+        out.append("S.chain(");
+        query_body(ir, f, cell, bs, arg, work, out);
+        let answer = open_answer(bs, owner, out);
+        work.answered = arg;
+        work.answer = answer;
+        expr(Context { ir, bs, f, cell }, id, work, out, true);
+        work.answered = -1;
+        while bs.len > first { bs.pop(); out.push(')'); }
         return;
     }
     if n.ty != BOOL || n.coerced >= 0 || n.symbol >= 0 || n.left < 0 ||
@@ -1622,7 +1691,8 @@ fn emit_result(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     let second = ir.nodes[ret.first].next;
     if (expected.next >= 0) != (second >= 0) { reject(ir, ret, "result count differs"); }
     if expected.ty == BYTES { work.memory = true; }
-    if work.revising && ir.nodes[ret.first].kind != N_CALL && returns_receiver(ir, c.function, ret.first) {
+    if work.revising && returns_receiver(ir, c.function, ret.first) &&
+       (ir.nodes[ret.first].kind != N_CALL || query_argument(ir, c.function, ret.first) >= 0) {
         if second >= 0 || ir.nodes[ret.first].ty != expected.ty { reject(ir, ret, "expected query result"); }
         emit_query(c, ret.first, work, out);
         return;
@@ -3434,6 +3504,46 @@ fn emit_ranked(ir: IR, index: i64, start: i64, body_start: i64, work: Work&, out
                    links, "n))), v0, v1, S.Fault{})"));
 }
 
+// The child's key follows a row link and a node link from the current key.
+// Each level enters one row of the key table, so its length bounds the
+// depth. The caller writes its own answer after the child returns.
+fn emit_descent(ir: IR, index: i64, start: i64, body_start: i64, work: Work&, out: u8[>..]&) {
+    let f = ir.nodes[index];
+    let receiver = ir.nodes[f.first];
+    let key = ir.nodes[receiver.next];
+    let call = ir.nodes[work.nested_child];
+    let bs: Binding[2] = [Binding { receiver.symbol, receiver.ty }, Binding { key.symbol, key.ty }];
+    let c = Context { ir, bs, f, -1 };
+    let arg = if ir.nodes[call.first].next >= 0 { local_init(ir, f, ir.nodes[ir.nodes[call.first].next]) } else { -1 };
+    if arg < 0 || ir.nodes[arg].kind != N_MEMBER || ir.nodes[arg].left < 0 ||
+       ir.nodes[ir.nodes[arg].left].kind != N_INDEX { reject(ir, call, "expected a child key from a table link"); }
+    let link = ir.nodes[ir.nodes[arg].left];
+    check_row(ir, link);
+    let step = local_init(ir, f, ir.nodes[link.right]);
+    if step < 0 || ir.nodes[step].kind != N_MEMBER || ir.nodes[step].left < 0 ||
+       ir.nodes[ir.nodes[step].left].kind != N_INDEX { reject(ir, call, "expected a link from the current row"); }
+    let row = ir.nodes[ir.nodes[step].left];
+    check_row(ir, row);
+    let slot, links = table_member(c, ir.nodes[link.left], work);
+    let from, keys = table_member(c, ir.nodes[row.left], work);
+    if slot != 0 || from != 0 || links == keys || !counter(ir.nodes[row.right], key.symbol) {
+        reject(ir, call, "expected separate key and link tables");
+    }
+    var entry: u8[>..] = [];
+    entry.append(out[body_start..]);
+    out.resize(start, 0);
+    let name = str("query", work.ordinal);
+    out.append(str("def ", name, "(depth: Nat, +v0: S.Value, +v1: S.Value"));
+    flag_args(work.shared, true, true, out);
+    out.append(") -> S.Value:\n  match depth:\n    case 0n:\n      S.Fault{}\n    case 1n+n:\n    ");
+    out.append(entry);
+    out.append(str("\n\ndef fn", index, "(+v0: S.Value, +v1: S.Value"));
+    flag_args(work.shared, true, true, out);
+    out.append(str(") -> S.Value:\n  ", name, "(S.visits(S.member(v0, ", keys, "n)), v0, v1"));
+    flag_args(work.shared, true, false, out);
+    out.push(')');
+}
+
 // An iteration first commits the child's returned owner. In particular
 // the successor read is evaluated against that owner, even on a branch
 // where the child's value failed to improve the accumulator.
@@ -4325,6 +4435,10 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
             item = at.next;
         }
     }
+    if cell < 0 && work.revising && bindings.len == 2 && bindings[1].ty == I64 && projected(ir, bindings[0].ty) &&
+       f.left >= 0 && ir.nodes[f.left].ty == BOOL && ir.nodes[f.left].next < 0 {
+        work.nested_child = nested_child(ir, f);
+    }
     if link_mode(ir, f) != 0 {
         if work.ordinal != 0 { reject(ir, f, "nested table link"); }
         if link_mode(ir, f) == 3 {
@@ -4462,6 +4576,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         emit_statements(ir, index, id, bindings, cell, start, false, work, out);
     }
     if work.fold >= 0 { emit_ranked(ir, index, start, body_start, work, out); }
+    if work.nested_child >= 0 { emit_descent(ir, index, start, body_start, work, out); }
     work.lifting = false;
     if work.depth >= 0 {
         emit_break_scans(ir, index, start, body_start, work, out);

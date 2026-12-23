@@ -917,6 +917,40 @@ goals=$(./gooxedo goals "$src/main.goose" cg_frame_owner \
 python3 tests/receiver_walk.py "$goals"
 ```
 
+### A recursive query inside a cache write
+
+`cg_record_image` caches the answer for a record after asking about its
+tail. The last argument of its final `cg_memo_set` holds that question,
+and the question can write other rows. The model and the captured source
+finish the argument first. They then call the setter with the receiver
+and answer from its result. The other arguments must be locals or
+literals, so their values do not depend on this order.
+
+Each level of the recursion enters one row of the type table, which
+bounds the depth. `cg_byte_record` runs once per level and starts its own
+field loop with a budget from the node table. The Wasm statement links
+that loop first and then the recursive call, in the same way as the
+aggregate queries above. The kernel audit requires one direct call to the
+function itself, outside every loop. A cycle uses up the depth and is a
+trap.
+
+There is no entry condition or general proof yet. The
+[recursion test](../tests/record_image.py) compares 16 tables in all
+three interpreters. Changed variants must fail when they lose a child's
+write, recur on the wrong key, store another memo, read the tail of a
+cached answer or skip the enum's own answer.
+
+```sh
+goals=$(./gooxedo goals "$src/main.goose" cg_record_image \
+  --module "$src/codegen.goose" --wasm -O2 | tail -n 1)
+python3 tests/record_image.py "$goals"
+```
+
+The source projection of `cg_image_owner`, `cg_region_value` and
+`cg_named_array_mode` now succeeds. Their optimized code calls the
+recursive function from another function, and the linker does not accept
+that binding yet.
+
 To check the scan, both callers, their callees and the image queries
 that share these helpers, run
 

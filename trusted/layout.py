@@ -400,6 +400,8 @@ def audit_layout(module, target, functions):
         expect("scan" not in target, "unexpected guarded scan binding")
     expect(("cursor" in target) == (bool(target.get("nested")) and "receiver_walk" in functions[0]),
            "receiver walk differs from captured declaration")
+    expect(("descent" in target) == ("descent_query" in functions[0]),
+           "recursive receiver query differs from captured declaration")
     output = functions[0].get("output", False)
     if functions[0].get("output_globals"):
         expect(output and target.get("output_globals") == initialized_output(parsed, functions[0]),
