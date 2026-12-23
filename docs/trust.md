@@ -610,9 +610,12 @@ follows all of the parent's own keys, and its byte offset is relative to
 the parent. The audit rebuilds both from the two declarations.
 
 Only `const` references to arrays are accepted, from a single embedded
-record. They are inputs and the function cannot store through them.
-Receipts assume that such an array does not overlap any array that the
-function writes. `checkReceiver` checks this for the arguments of a call.
+record, and the function has no store through them. Goose itself permits
+a caller to make such a reference point at an array that the function
+writes. The model would then miss the write. Receipts therefore assume
+that these arrays and their headers overlap neither the receiver nor any
+array that the function writes, and each caller has to establish it.
+`checkReceiver` checks it for the arguments of a call.
 Conditions name the field as `["field", "h", "fixed.slots"]`.
 
 #### Growth loops that must not run
@@ -635,11 +638,15 @@ The decoder gives meaning to the compiled loop up to its first exit branch.
 The rest of the body is quoted as raw bytes in one `Unentered`
 instruction, which traps when executed. The encoding theorem compares
 these bytes but not their structure. The audit of the exported proof
-therefore scans each quote again and requires whole instructions that end
-exactly where the loop body ends. Otherwise a quote could close its block
-and hide live code. The audit also requires as many quotes as the source
+therefore scans each quote again and requires whole instructions that
+never leave their block. Otherwise a quote could close its block and
+hide live code. The audit also requires as many quotes as the source
 has growth loops, and none in any other function. A push anywhere else
 in the update is rejected.
+
+This scan covers quotes only. `replay --kernel-only` still trusts that
+the instruction operands in the proof are in the decoder's range. A full
+replay compiles and decodes the module again and does not rely on that.
 
 ### Editing a column without appending
 

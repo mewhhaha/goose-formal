@@ -485,6 +485,7 @@ fn member(c: Context, n: Node, work: Work&, table: bool = false) -> i64, i64 {
     // parent's own fields, so both kinds share one flat record.
     let inner = table && base.kind == N_MEMBER && base.coerced < 0 && base.left >= 0 && edits(ir, c.function);
     let holder = base.ty;
+    let outer = base.symbol;
     if inner { base = ir.nodes[base.left]; }
     if base.kind != N_UNARY || base.integer != 23 || base.coerced >= 0 || base.left < 0 {
         reject(ir, n, "expected dereferenced record");
@@ -500,7 +501,7 @@ fn member(c: Context, n: Node, work: Work&, table: bool = false) -> i64, i64 {
         while at >= 0 {
             if n.symbol == at {
                 if row_type(ir, n.ty) < 0 || n.ty != ir.nodes[at].ty { reject(ir, n, "unsupported embedded table"); }
-                work.fields.push(-2 - at);
+                work.fields.push(-2 - at - outer * ir.nodes.len);
                 work.memory = true;
                 return slot, ordinal;
             }
@@ -5819,11 +5820,12 @@ recursive fn record_inputs(ir: IR, ty: i64, fields: const i64[:], byte_field: i6
         var key = ordinal;
         while inner >= 0 {
             var used = false;
-            for referenced in fields { if referenced == -2 - inner { used = true; } }
+            for referenced in fields { if referenced == -2 - inner - id * ir.nodes.len { used = true; } }
             if used {
                 if i != 0 { out.append(", "); }
-                out.append(str("+p", i, ": List<&2, List<&2, Nat>>"));
-                args.append(str("S.put(", key, "n, S.table(p", i, "), "));
+                let bytes = row_type(ir, ir.nodes[inner].ty) == U8;
+                out.append(str("+p", i, if bytes { ": List<&2, Nat>" } else { ": List<&2, List<&2, Nat>>" }));
+                args.append(str("S.put(", key, if bytes { "n, S.view(p" } else { "n, S.table(p" }, i, "), "));
                 i += 1;
                 close += 1;
             }

@@ -772,7 +772,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         elif captured.keyed is not None:
             names = " and ".join(f["name"] for f in captured.fields if f["ordinal"] in captured.keyed)
             receipt["assumptions"].append(
-                "The exclusive receiver, each live table payload and scratch are pairwise disjoint. "
+                "The exclusive receiver, dynamic headers, live table payloads and scratch are pairwise disjoint. "
                 f"The writable tables are {names}. Every other observed table is preserved. Table lengths "
                 "are unchanged. The result is the complete projected receiver. "
                 "Earlier stores are visible to later loads.")

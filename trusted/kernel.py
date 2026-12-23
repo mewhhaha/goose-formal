@@ -537,10 +537,10 @@ def element_stores(field, outer, ty, nodes, tokens, record, owners):
 
 
 def stores_column(action, field, nodes):
-    """Test whether an assignment changes one column of the given table."""
+    """Test whether an assignment changes a column or an element of the given table."""
     member = nodes[action["left"]]
     index = nodes[member["left"]] if member["kind"] == 21 else member
-    ref = nodes[index["left"]] if member["kind"] == 21 and index["kind"] == 22 else index
+    ref = nodes[index["left"]] if index["kind"] == 22 else index
     header = nodes[ref["left"]] if ref is not index and ref["kind"] == 18 else ref
     return header is not index and header["kind"] == 21 and header["symbol"] == field
 

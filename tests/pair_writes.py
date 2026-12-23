@@ -155,7 +155,7 @@ INNER_REJECTED = {
     "writable": ("h.last = h.fixed.own[key]; h.bits[key] = 0;", "expected a borrowed const table"),
     "scalar": ("h.last = h.fixed.size; h.bits[key] = 0;", "expected implicit dereference"),
     "both": ("h.last = h.fixed.depths[key] + (h.other.slots[key] as i64); h.bits[key] = 0;", "tables of two embedded records"),
-    "read_only": ("h.last = h.fixed.depths[key];", None),
+    "read_only": ("h.last = h.fixed.depths[key];", "expected one exclusive fixed-length table"),
 }
 
 
@@ -172,7 +172,7 @@ def inner_unsupported():
         try:
             capture.capture_root(ir, capture.select(raw, name)["id"])
         except ValueError as error:
-            assert expected is None or re.search(expected, str(error)), (name, error)
+            assert re.search(expected, str(error)), (name, error)
         else:
             raise AssertionError(f"accepted {name}")
     print("Rejected", len(INNER_REJECTED), "uses of embedded records")
@@ -236,7 +236,7 @@ def check_inner(folder, receipt):
         try:
             kernel.audit(folder, receipt["wasm"], signature, "hold", receipt.get("contracts"))
         except ValueError as error:
-            print("Rejected a store through the borrowed table -", error)
+            assert "expected reads of a borrowed const table" in str(error), error
         else:
             raise AssertionError("accepted a store through the borrowed table")
     finally:
