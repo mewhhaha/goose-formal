@@ -2061,7 +2061,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         if hi.ty == I32 {
             out.append("S.widen32("); expr(c, n.third, work, out); out.push(')');
         } else if hi.kind == N_BINARY && hi.integer == 21 && hi.aux == I64 &&
-           ir.nodes[hi.left].ty == I64 && ir.nodes[hi.right].ty == I64 {
+           ir.nodes[hi.left].ty == I64 && ir.nodes[hi.right].ty == I64 && !signed_range(ir, c.function) {
             // Only here can a successful slice check also bound this sum.
             emit_sum(c, hi, work, out);
         } else {

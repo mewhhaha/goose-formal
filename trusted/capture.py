@@ -8932,7 +8932,8 @@ class Projection:
             low = "G.Integer{0n}" if n["right"] == -1 else endpoint(row(nodes, n["right"]))
             hi = row(nodes, n["third"])
             token = self.record(hi)
-            if hi["type_id"] == 5 and hi["kind"] == 19 and token["text"] == "+":
+            if (hi["type_id"] == 5 and hi["kind"] == 19 and token["text"] == "+"
+                    and not any(self.bindings[s]["owner"] in self.signed_ranges for s in scope)):
                 require(hi["integer"] == token["kind"] and hi["symbol"] == -1
                         and hi["coerced_type"] == hi["captures"] == -1
                         and all(row(nodes, hi[side])["type_id"] == 5 for side in ("left", "right")),
