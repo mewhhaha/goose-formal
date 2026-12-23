@@ -188,39 +188,40 @@ cover both representations of the input.
   sign bit and low bits. It works for any sign bit weight above the slice
   length, including 2^63 for valid i64 lengths.
 
-### Try the native wtime extractor on Linux x86-64
+### How the extractor is built
 
-Keep the compiler being proved at `2ac92981326333b71a1e6b3c911c69171c149cca`
-and use its matching `GOOSEW` and `SELFHOST`. Select the extractor for
-both proof generation and replay.
+On Linux x86-64, Goosew compiles the extractor to Wasm and wtime-aot
+compiles that module to a native executable. Every command builds it on
+demand, so there is nothing to select. The build takes about a second,
+plus a download of about 7 MB the first time.
 
-```sh
-export GOOXEDO_EXTRACTOR=wtime
-make extractor
-make wasm
-# Use the receipt path printed by make wasm.
-./gooxedo replay path/to/receipt.json --require-current
-make compare-extractors
-```
+[The build script](tools/wtime-extractor.sh) uses the Linux releases of
+[Goosew v2026.6-18](https://github.com/mewhhaha/goose-to-wasm/releases/tag/v2026.6-18)
+and [wtime v0.18.39](https://github.com/mewhhaha/wtime/releases/tag/v0.18.39).
+It checks pinned SHA-256 digests for both archives and both tools, then
+writes `build/extract-wtime.wasm` and `build/extract-wtime`.
 
-[The build script](tools/wtime-extractor.sh) downloads the Linux releases
-of [Goosew v2026.6-12](https://github.com/mewhhaha/goose-to-wasm/releases/tag/v2026.6-12)
-and [wtime v0.18.20](https://github.com/mewhhaha/wtime/releases/tag/v0.18.20)
-with curl. It checks pinned SHA-256 digests for both archives and both
-tools. The release Goosew compiles `src/main.goose` to `build/extract-wtime.wasm`.
-`wtime-aot --backend x64` produces `build/extract-wtime`. This path requires
-[space for sparse Memory64 regions](https://github.com/mewhhaha/goose-to-wasm/blob/v2026.6-12/host/wtime-aot/README.md#rebuild-the-compiler-inside-wtime-aot)
-with a 256 GiB virtual maximum. The standalone host bounds stdin with
-`--output-limit`. We set it to the checked IR byte length for each invocation
-because the compiler dump exceeds its 256 MiB default.
+These pins build our tools only. The compiler being proved stays at
+`2ac92981326333b71a1e6b3c911c69171c149cca`. Use its matching `GOOSEW`
+and `SELFHOST`. Updating the tool pins does not move that target.
 
-`make compare-extractors` builds both extractors and compares the planned
-compiler models, single-name selection and a rejection. Run the normal
-proof gates separately. The compiler bootstrap and fixed-point check,
-Node-hosted Wasm self-build, Clang oracles and BendTT kernel stay in place.
-Unset `GOOXEDO_EXTRACTOR` to use the default Clang build. Each receipt
+Two settings let the extractor read a full compiler dump of about 275 MB.
+
+- `--wasm-fixed-regions` is required. Without it, programs built by
+  Goosew v2026.6-18 read zeros for most of a large stdin input. The
+  layout needs a 256 GiB virtual address range, which stays sparse.
+- `--output-limit` is set to the size of each checked input, because the
+  host counts stdin against its 256 MiB default.
+
+Other platforms build the extractor with Goosew's C output and Clang.
+Select that build on Linux with `GOOXEDO_EXTRACTOR=clang`. Each receipt
 records its extractor digest, so switching builds requires fresh receipts
 for full replay.
+
+`make compare-extractors` builds both and compares every planned compiler
+model, single-name selection and a rejection. CI runs it on every full
+proof gate. The compiler bootstrap, Node-hosted Wasm checks, Clang oracles
+and BendTT kernel do not use this pipeline.
 
 ## Prove a byte reader
 

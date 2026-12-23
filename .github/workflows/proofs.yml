@@ -68,7 +68,7 @@ jobs:
         run: bash tools/ci_bootstrap.sh
       - name: Build the extractor and check a real Wasm proof
         run: |
-          python3 tools/ci_timing.py extractor make build/extract CC="$CC"
+          python3 tools/ci_timing.py extractor make build/extract-wtime
           python3 tools/ci_timing.py smoke make wasm
       - name: Bind this toolchain to the tested trees
         id: bundle

@@ -1012,11 +1012,11 @@ python3 tests/stage_kind.py "$dir/module.json" --checkout "$SELFHOST/.." \
 ```
 
 For an extractor comparison, generate the ordinary group above separately
-with the default Clang extractor and with `GOOXEDO_EXTRACTOR=wtime`.
-Record each manifest SHA-256 when generated. The wtime survey requires
+with the default wtime extractor and with `GOOXEDO_EXTRACTOR=clang`.
+Record each manifest SHA-256 when generated. The Clang survey requires
 `--replay` for a module. Supplying only raw IR, statistics and Wasm can
 show projections but gives no receipt credit. The following opt-in test
-checks mixed inputs, default receipt reporting, current wtime group replay
+checks mixed inputs, default receipt reporting, current Clang group replay
 and both stage checks. The stage witnesses give no whole-caller receipt.
 
 ```sh

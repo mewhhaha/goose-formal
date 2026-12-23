@@ -2,7 +2,7 @@
 
 The opt-in [wire advance test](../tests/wire_advance.py) checks part of
 [#104](https://github.com/mewhhaha/goose-formal/issues/104) on Goosew
-`2ac9298`. Use the normal pinned tools and `build/extract`, a default
+`2ac9298`. Use the normal pinned tools and `make extractor`, a default
 `-O2` coverage archive, its independently recorded manifest hash and
 the compiler-profile module (32,768 maximum pages).
 
