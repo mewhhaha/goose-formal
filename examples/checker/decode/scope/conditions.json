@@ -1,0 +1,9 @@
+[
+  {
+    "function": "wchk_decode_scope",
+    "requires": ["if", ["==", "sc_enc", ["i32", -1]], true,
+      ["if", ["==", "sc_enc", ["i32", -2]], ["fits-i32", "fn_scope"],
+        ["if", ["signed>=", "sc_enc", 0], true,
+          ["fits-i32", ["i64.add", "scope_base", ["widen", ["i32.sub", ["i32.sub", 0, "sc_enc"], 3]]]]]]]
+  }
+]

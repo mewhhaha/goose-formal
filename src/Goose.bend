@@ -123,7 +123,10 @@ type Expr is Data:
   Ordered{operand: Expr}
   WrapI8{operand: Expr}
   WrapI16{operand: Expr}
+  Widen8{operand: Expr}
   Widen16{operand: Expr}
+  # A checked i64 conversion to a signed integer of 1+top bits.
+  CastInt{top: Nat, operand: Expr}
   Cast32{operand: Expr}
   Widen32{operand: Expr}
   CheckedSigned{positive_bits: Nat, operand: Expr}
@@ -526,6 +529,10 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.wrap_i8(execute(x, env, policy))
     case WrapI16{x}:
       S.wrap_i16(execute(x, env, policy))
+    case Widen8{x}:
+      S.widen8(execute(x, env, policy))
+    case CastInt{k, x}:
+      S.cast_int(policy,k,execute(x, env, policy))
     case Widen16{x}:
       S.widen16(execute(x, env, policy))
     case Cast32{x}:
@@ -690,6 +697,10 @@ def expands(e: Expr, +fixed: Bool, +tables: Bool) -> Bool:
     case WrapI8{operand}:
       expands(operand,fixed,tables)
     case WrapI16{operand}:
+      expands(operand,fixed,tables)
+    case Widen8{operand}:
+      expands(operand,fixed,tables)
+    case CastInt{k, operand}:
       expands(operand,fixed,tables)
     case Widen16{operand}:
       expands(operand,fixed,tables)
@@ -961,6 +972,10 @@ def unfold(+n: Nat, +scoped: Bool, e: Expr, +env: Env) -> Expr:
       WrapI8{unfold(n,scoped,operand,env)}
     case _ WrapI16{operand}:
       WrapI16{unfold(n,scoped,operand,env)}
+    case _ Widen8{operand}:
+      Widen8{unfold(n,scoped,operand,env)}
+    case _ CastInt{k, operand}:
+      CastInt{k, unfold(n,scoped,operand,env)}
     case _ Widen16{operand}:
       Widen16{unfold(n,scoped,operand,env)}
     case _ Cast32{operand}:

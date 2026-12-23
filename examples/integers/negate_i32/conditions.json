@@ -1,0 +1,1 @@
+[{"function": "negate_i32", "requires": ["defined", ["i32.sub", 0, "a"]]}]

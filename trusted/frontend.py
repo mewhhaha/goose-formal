@@ -9,9 +9,10 @@ import json
 import subprocess
 from pathlib import Path
 
-from . import abi, arguments, detached, modulecheck, syntax
+from . import abi, arguments, detached, linkage, modulecheck, syntax
 from .capture import TYPES, chain, row
 from .kernel import contract_nat, digest
+from .layout import layout, ordinary_indices
 
 
 def require(ok, message):
@@ -452,8 +453,9 @@ class Interfaces:
 
 
 def check(raw, tree, archive=None, layouts=None, wasm=None, growth=False, projections=None,
-          bodies=False):
+          bodies=False, optimization=None):
     """Check current source bytes. Never count an interface as a body proof."""
+    require(wasm is None or optimization in (0, 1, 2), "library bytes need their optimization level")
     ir = json.loads(raw)
     paths = [Path(p) for p in ir["sources"]]
     require(len(paths) == len(set(paths)), "duplicate source path")
@@ -499,6 +501,10 @@ def check(raw, tree, archive=None, layouts=None, wasm=None, growth=False, projec
     if wasm is not None:
         report["wasm_sha256"] = digest(wasm)
         report["wasm"] = wasm_interfaces(audit, wasm, archive, growth)
+        binary = layout(wasm)
+        linked = linkage.check(ir, binary, ordinary_indices(ir["nodes"], ir["symbols"], binary), optimization)
+        audit.counts["linked_bodies"] = linked["functions"]
+        audit.counts["linked_calls"] = linked["calls"]
     for module, inputs in (projections or {}).values():
         if getattr(module, "WASM", False):
             require(wasm is not None, "Wasm projection needs library bytes")
@@ -527,7 +533,8 @@ def saved(path, layouts=None, check_wasm=False, growth=False, projections=None, 
         require(archive["wasm"], "receipt has no Wasm module")
         wasm = (path.parent / "Module.wasm").read_bytes()
         require(digest(wasm) == archive["wasm_sha256"], "changed Wasm module")
-    return check(raw, tree, archive, layouts, wasm, growth, projections, bodies)
+    return check(raw, tree, archive, layouts, wasm, growth, projections, bodies,
+                 archive.get("optimization"))
 
 
 def layout_proofs(layouts):
@@ -588,8 +595,6 @@ def wasm_slot(ty):
 
 
 def wasm_interfaces(audit, wasm, archive, growth=False):
-    from .layout import layout, ordinary_indices
-
     validation = subprocess.run(
         ["node", "-e", "if (!WebAssembly.validate(require('node:fs').readFileSync(0))) process.exit(1)"],
         input=wasm)

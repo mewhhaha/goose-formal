@@ -1978,6 +1978,10 @@ a parameter or a JSON array with the operation first.
 | `["ordered", x]` | An f64 is not a NaN. Finite values and infinities are ordered |
 | `["+", a, b]` | Addition of natural magnitudes without truncation |
 | `["add-safe", x, y]`, `["sub-safe", x, y]`, `["mul-safe", x, y]` | Whether the mathematical signed result is representable in i64 |
+| `["signed", x]` | An unsigned argument read as a signed i64. A `u8`, `u16` or `u32` keeps its value. Use it for the unsigned operand of an i64 sum, as in `["add-safe", a, ["signed", b]]` |
+| `["i32", n]` | A negative i32 constant, from −2^31 to −1. It is allowed only on the right of `==`, `!=` or a signed comparison whose left operand is an i32 |
+| `["i32.add", x, y]`, `["i32.sub", x, y]` | Signed i32 sum or difference, checked for overflow under the exact policy. One operand may be a nonnegative literal |
+| `["defined", x]` | A checked i32 or i64 expression has a value, so nothing in it overflows. For example, `["defined", ["i32.sub", 0, "a"]]` excludes the i32 that cannot be negated |
 | `["div-safe", x, y]` | Whether y is nonzero and the operands avoid −2^63 divided by −1 |
 | `["i64.div", x, y]` | Signed quotient truncated toward zero, checked under both arithmetic policies |
 | `["i64.rem", x, y]` | Nonnegative remainder less than the magnitude of the nonzero divisor |
@@ -2014,8 +2018,8 @@ a parameter or a JSON array with the operation first.
 | `["ranked-storage", types, nodes, key, containers, links, padding, arrays, tuple, fixed]` | Bounded [paths through closed arrays, records and tuples](#relative-field-layout) with i32 keys. An open array ends its path. |
 | `["signed<", x, y]` and `signed<=`, `signed>`, `signed>=` | Signed comparisons of two i32 or two i64 expressions. One operand may be a small literal. |
 | `["field", "p", "name"]` | Observed scalar or table member of a record parameter |
-| `["cell", table, index, "column"]` | Read an observed column (`value` for integer elements, including a `const i32[:]` parameter) at an i32 or i64 index. An i32 index is sign-extended. |
-| `["len", xs]` | Length of a byte slice, a `const i32[:]` slice or a table, usable as i64 in signed comparisons |
+| `["cell", table, index, "column"]` | Read an observed column (`value` for scalar elements) of a table field or a [slice parameter](trust.md#read-only-slices-of-records) at an i32 or i64 index. An i32 index is sign-extended. |
+| `["len", xs]` | Length of a byte slice, another slice parameter or a table, usable as i64 in signed comparisons |
 | `["data", r]`, `["position", r]` | Slice and position of a cursor reference |
 
 Ordinary comparisons use the natural magnitudes of integer bit patterns.

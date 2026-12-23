@@ -1205,6 +1205,7 @@ def compiler_runtime(name, folder):
     import list_links
     import lookahead
     import branch_walks
+    import record_slices
     import row_search
     import row_slices
     import span
@@ -1234,6 +1235,9 @@ def compiler_runtime(name, folder):
     elif name == "life_set_kept":
         import array_argument
         array_argument.check(folder)
+    elif name == "cc_zero_initializer":
+        import record_output
+        record_output.check(folder)
     elif name in control_words.NAMES:
         control_words.check(folder)
     elif name == "cg_ws_pack_hflags":
@@ -1242,6 +1246,8 @@ def compiler_runtime(name, folder):
         span.check(folder)
     elif name in row_slices.NAMES:
         row_slices.check(folder)
+    elif name in record_slices.NAMES:
+        record_slices.check(folder)
     elif name in row_search.CHANGES:
         row_search.check(folder)
     elif name in branch_walks.NAMES:
@@ -1526,6 +1532,15 @@ def word_operators():
     directory = ROOT / "examples/word_ops"
     for folder in batch(directory / "words.goose", directory / "plan.json").values():
         word_ops.check(folder)
+
+
+def narrow_integers():
+    import integers
+    directory = ROOT / "examples/integers"
+    folders = batch(directory / "integers.goose", directory / "plan.json")
+    integers.conditions(folders["or_i32"])
+    for folder in folders.values():
+        integers.check(folder)
 
 
 # Each extra check consumes one compiler receipt. Keep serial order here and
@@ -3106,6 +3121,8 @@ def gate_checks(work):
 
 
 def module_checks(work):
+    import linkage
+    linkage.check_receipts(work, lambda *args: run(CLI, *args))
     # Two indistinguishable implementations still need distinct bindings.
     # Prove both under one build, including the private function.
     source = work / "two.goose"
@@ -3506,12 +3523,32 @@ fn copy(s: const State&, i: i64) -> Leaf { return s.rows[i]; }
     scalar.write_text("export fn identity(x: i64) -> i64 { return x; }\n")
     raw = run(GOOSEW, "--library", "-O2", "--check", "--dump-ir", scalar)
     try:
-        frontend.check(raw, None, wasm=binary.read_bytes())
+        frontend.check(raw, None, wasm=binary.read_bytes(), optimization=2)
     except ValueError as error:
         if "Wasm signature mismatch" not in str(error):
             raise
     else:
         raise AssertionError("different Wasm parameter and result widths accepted")
+    # Both signatures agree here. Only the call shows the other function.
+    text = """recursive fn up(n: i64) -> i64 { if n > 9 { return n; } return 1 + up(n + 1); }
+recursive fn down(n: i64) -> i64 { if n < 1 { return n; } return 1 + down(n - 1); }
+export fn move(n: i64) -> i64 { return up(n); }
+"""
+    scalar.write_text(text.replace("return up(n)", "return down(n)"))
+    run(GOOSEW, "--library", "-O2", scalar, "-o", binary)
+    raw = run(GOOSEW, "--library", "-O2", "--check", "--dump-ir", scalar)
+    checked = frontend.check(raw, None, wasm=binary.read_bytes(), optimization=2)["checks"]
+    if checked["linked_bodies"] != 3 or checked["linked_calls"] != 3:
+        raise AssertionError(checked)
+    scalar.write_text(text)
+    raw = run(GOOSEW, "--library", "-O2", "--check", "--dump-ir", scalar)
+    try:
+        frontend.check(raw, None, wasm=binary.read_bytes(), optimization=2)
+    except ValueError as error:
+        if "move at line 3 calls down at line 2, which its source cannot reach" not in str(error):
+            raise
+    else:
+        raise AssertionError("call of another function accepted")
     print("Frontend rejected incorrect declarations, layouts, references, indexing, calls and Wasm widths")
 
 
@@ -4050,11 +4087,13 @@ def core_checks(work):
     import condition_effects
     import defaults
     import forged_operands
+    import linkage
     import private_loops
     wasm_immediates.check(work)
     wasm_control.check(work)
     wasm_rules.check(work)
     forged_operands.check(work)
+    linkage.check(work, GOOSEW)
     private_loops.verify()
     select = work / "select"
     shutil.copytree(ROOT / "examples/select", select)
@@ -4100,7 +4139,8 @@ def core_checks(work):
 
 
 ARITHMETIC_CHECKS = (decimal_writer, unsigned_division, signed_products, decimal_digits, signed_division,
-                     bitmap_scans, local_updates, word_operators, signed_index, signed_math, automatic_conditions)
+                     bitmap_scans, local_updates, word_operators, narrow_integers, signed_index, signed_math,
+                     automatic_conditions)
 
 
 def arithmetic_check(name, work):
@@ -4108,7 +4148,7 @@ def arithmetic_check(name, work):
     os.environ["GOOXEDO_JOBS"] = "1"
     with phase("arithmetic", case=f"arithmetic_checks:{name}"):
         check = globals()[name]
-        check() if check is word_operators else check(work)
+        check() if check in (word_operators, narrow_integers) else check(work)
 
 
 def arithmetic_checks(work):
@@ -4120,7 +4160,7 @@ def arithmetic_checks(work):
     if jobs == 1:
         for check in ARITHMETIC_CHECKS:
             with phase("arithmetic", case=f"arithmetic_checks:{check.__name__}"):
-                check() if check is word_operators else check(work)
+                check() if check in (word_operators, narrow_integers) else check(work)
         return
     from concurrent.futures import ProcessPoolExecutor
     from multiprocessing import get_context
@@ -4179,6 +4219,8 @@ def writer_checks(work):
     after_walk.fixture(GOOSEW)
     import cached_search
     cached_search.check(GOOSEW)
+    import record_output
+    record_output.shapes(GOOSEW)
     import resolve_component
     resolve_component.fixture(GOOSEW)
     import nested_calls
