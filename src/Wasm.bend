@@ -3347,6 +3347,11 @@ def signed_rounds(bound: Slot, body: Code, ls: Locals, state: State, first: Flow
     case Long{n}: rounds(limit,body,Jump{0n,ls,state},m)
     case _: loop_result(body,ls,state,first)
 
+def block_rounds(low: Bool, bound: Nat, body: Code, +ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
+  match low:
+    case True{}: loop_result(body,ls,state,first)
+    case False{}: signed_rounds(get(ls,bound),body,ls,state,first,m,limit)
+
 # With the alias head (global 11) clear the inner br_if exits both
 # loops and the block. The function returns its original address.
 def empty_resolver(body: Code) -> Bool:
@@ -3382,6 +3387,10 @@ def bounded(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Na
     case Step{Get{i},Step{Get{+j},Step{GeS64{},ops}}}:
       +ls = ls
       signed_rounds(get(ls,j),Step{Get{i},Step{Get{j},Step{GeS64{},ops}}},ls,state,first,m,limit)
+    # A traversal by whole blocks keeps its last start above the low
+    # locals, as in resume_locals.
+    case Step{Get{i},Step{Get{+j},Step{GtS64{},Step{BrIf{1n},ops}}}}:
+      block_rounds(Nat.is_lt(j,9n),j,Step{Get{i},Step{Get{j},Step{GtS64{},Step{BrIf{1n},ops}}}},ls,state,first,m,limit)
     case Step{Get{+i},Step{Get{+j},Step{Ge64{},ops}}}:
       +ls = ls
       counted(get(ls,j),i,get(ls,i),Step{Get{i},Step{Get{j},Step{Ge64{},ops}}},ls,state,m)
