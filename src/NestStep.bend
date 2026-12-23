@@ -6,6 +6,7 @@ import ./Wasm.bend as W
 import ./NestCode.bend as C
 import ./NestFrame.bend as H
 import ./NestFlow.bend as N
+import ./NestReply.bend as R
 import ./SelectedFlow.bend as F
 import ./NestSpec.bend as L
 
@@ -52,37 +53,6 @@ def hit(+a: H.ABI, +xs: List<&2,List<&2,Nat>>,+i: Nat,+x: Nat,+d: Nat,+c: Nat,+r
     case H.Memory{e,q,h,more} H.Opened{data,header,True{},base}: {==}
     case H.Memory{e,q,h,more} H.Opened{data,header,False{},base}: {==}
 
-# The answer of a call, on top of the caller's own locals.
-def resumed(+f: W.Flow, +ls: W.Locals) -> {F.path(W.resume(f,ls)) == W.resume(H.finish(f),ls) : W.Flow}:
-  match f:
-    case W.Fork{True{},l,r}: resumed(l,ls)
-    case W.Fork{False{},l,r}: resumed(r,ls)
-    case W.Run{a,b,c}: {==}
-    case W.Jump{a,b,c}: {==}
-    case W.Exited{a,b}: {==}
-    case W.Trap{}: {==}
-
-def bound(r: Maybe<&2,Bool>, +ls: W.Locals) -> {W.resume(H.end(r),ls) == H.answer(ls,r) : W.Flow}:
-  match r:
-    case None{}: {==}
-    case Some{b}: {==}
-
-def call(+f: W.Flow, +ls: W.Locals, +r: Maybe<&2,Bool>, ok: {H.finish(f) == H.end(r) : W.Flow}) ->
-  {F.path(W.resume(f,ls)) == H.answer(ls,r) : W.Flow}:
-  %bound(r,ls) : {F.path(W.resume(f,ls)) == _ : W.Flow}
-  %ok : {F.path(W.resume(f,ls)) == W.resume(_,ls) : W.Flow}
-  resumed(f,ls)
-
-def settled(+ls: W.Locals, r: Maybe<&2,Bool>) -> {F.path(H.answer(ls,r)) == H.answer(ls,r) : W.Flow}:
-  match r:
-    case None{}: {==}
-    case Some{b}: {==}
-
-def call_path(+f: W.Flow, +ls: W.Locals, +r: Maybe<&2,Bool>, ok: {H.finish(f) == H.end(r) : W.Flow}) ->
-  {F.path(W.resume(f,ls)) == F.path(H.answer(ls,r)) : W.Flow}:
-  %Equal.sym(W.Flow,F.path(H.answer(ls,r)),H.answer(ls,r),settled(ls,r)) : {F.path(W.resume(f,ls)) == _ : W.Flow}
-  call(f,ls,r,ok)
-
 def moved(+child: W.Code, +next: W.Code, +ls: W.Locals, +m: Nat, r: Maybe<&2,Bool>) -> W.Flow:
   match r:
     case None{}: W.Trap{}
@@ -102,4 +72,4 @@ def after_is(+child: W.Code, +next: W.Code, +f: W.Flow, +ls: W.Locals, +m: Nat, 
   +g = H.answer(ls,r)
   N.exec(C.move(child,next),W.leave(W.nested_exec(C.call_rest(),W.resume(f,ls),m)),W.leave(W.nested_exec(C.call_rest(),g,m)),m,
     N.leave(W.nested_exec(C.call_rest(),W.resume(f,ls),m),W.nested_exec(C.call_rest(),g,m),
-      N.exec(C.call_rest(),W.resume(f,ls),g,m,call_path(f,ls,r,ok))))
+      N.exec(C.call_rest(),W.resume(f,ls),g,m,R.call_path(f,ls,r,ok))))

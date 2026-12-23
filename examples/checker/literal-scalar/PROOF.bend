@@ -33,11 +33,18 @@ def code(k: Nat) -> G.Expr:
 def push(v: S.Value,e: G.Env) -> G.Env:
   G.Bind{9n,v,e}
 
-def trace(raw: Bool,n: Nat,+e: G.Env,v: S.Value,p: S.Policy) -> S.Value:
+# A tree that unrolls one call also enters the walk of the type query, which
+# holds no call of its own. None is the type query of the function itself.
+def inside(c: Maybe<&2,G.Expr>,w: G.Expr) -> G.Expr:
+  match c:
+    case None{}: w
+    case Some{x}: G.plug(w,0n,x)
+
+def trace(raw: Bool,c: Maybe<&2,G.Expr>,n: Nat,+e: G.Env,v: S.Value,p: S.Policy) -> S.Value:
   match raw:
     case True{}:
       w = G.walk(n,9n,code(0n),code(1n),code(2n),code(3n),code(4n))
-      G.execute(w,push(v,e),p)
+      G.execute(inside(c,w),push(v,e),p)
     case False{}: M.scan2(n,G.lookup(e,5n),G.lookup(e,6n),G.lookup(e,7n),S.word(2n),G.lookup(e,8n),v)
 
 def policy(raw: Bool,p: S.Policy) -> S.Policy:
@@ -51,25 +58,27 @@ def table(e: G.Env) -> S.Value:
 def width(e: G.Env) -> S.Value:
   S.member(G.lookup(e,7n),2n)
 
-def step(+raw: Bool,+k: Nat,+e: G.Env,+v: S.Value,+p: S.Policy) ->
-  {trace(raw,1n+k,e,v,p) ==
-   NR.turn(table(e),G.lookup(e,6n),width(e),G.lookup(e,8n),v,policy(raw,p),trace(raw,k,push(v,e),NR.step(v,policy(raw,p)),p)) : S.Value}:
-  match raw:
-    case True{}: {==}
-    case False{}: {==}
+def step(+raw: Bool,+c: Maybe<&2,G.Expr>,+k: Nat,+e: G.Env,+v: S.Value,+p: S.Policy) ->
+  {trace(raw,c,1n+k,e,v,p) ==
+   NR.turn(table(e),G.lookup(e,6n),width(e),G.lookup(e,8n),v,policy(raw,p),trace(raw,c,k,push(v,e),NR.step(v,policy(raw,p)),p)) : S.Value}:
+  match raw c:
+    case True{} None{}: {==}
+    case True{} Some{x}: {==}
+    case False{} _: {==}
 
-def walk(+n: Nat,+raw: Bool,+e: G.Env,+v: S.Value,+p: S.Policy) ->
-  {trace(raw,n,e,v,p) == NR.run(n,table(e),G.lookup(e,6n),width(e),G.lookup(e,8n),v,policy(raw,p)) : S.Value}:
+def walk(+n: Nat,+raw: Bool,+c: Maybe<&2,G.Expr>,+e: G.Env,+v: S.Value,+p: S.Policy) ->
+  {trace(raw,c,n,e,v,p) == NR.run(n,table(e),G.lookup(e,6n),width(e),G.lookup(e,8n),v,policy(raw,p)) : S.Value}:
   match n:
     case 0n:
-      match raw:
-        case True{}: {==}
-        case False{}: {==}
+      match raw c:
+        case True{} None{}: {==}
+        case True{} Some{x}: {==}
+        case False{} _: {==}
     case 1n+ +k:
       +q = policy(raw,p)
-      ih = walk(k,raw,push(v,e),NR.step(v,q),p)
-      %ih : {trace(raw,1n+k,e,v,p) == NR.turn(table(e),G.lookup(e,6n),width(e),G.lookup(e,8n),v,q,_) : S.Value}
-      step(raw,k,e,v,p)
+      ih = walk(k,raw,c,push(v,e),NR.step(v,q),p)
+      %ih : {trace(raw,c,1n+k,e,v,p) == NR.turn(table(e),G.lookup(e,6n),width(e),G.lookup(e,8n),v,q,_) : S.Value}
+      step(raw,c,k,e,v,p)
 
 # The parts of the query before its loop.
 def lookups(+r: S.Value,+id: S.Value,+e: G.Env,+p: S.Policy) -> G.Env:
@@ -208,7 +217,7 @@ def number_plain(+k: Nat,+p: S.Policy,+r: S.Value,+i: S.Value,+d: S.Value,+e: G.
   +z = S.widen32(L.column(r,s,8n))
   +id = L.child(v,10n)
   +u = L.row(r,5n,id)
-  %walk(S.visits(S.member(r,5n)),True{},lookups(r,id,g,p),F.first(u,p),p) :
+  %walk(S.visits(S.member(r,5n)),True{},Some{G.descend(k,0n,number_body(False{},r))},lookups(r,id,g,p),F.first(u,p),p) :
     {number(False{},1n+k,p,r,i,d,e) == F.turned(False{},p,r,i,d,S.seq(r,S.seq(id,L.guard(False{},F.known(p,r,id),F.tests(p,id,u,_)))),number(False{},k,p,r,z,t,g),number(False{},k,p,r,x,t,g),number(False{},k,p,r,y,t,g),number(False{},k,p,r,x,t,f),number(False{},k,p,r,y,t,f)) : S.Value}
   {==}
 
@@ -224,7 +233,7 @@ def number_ruled(+k: Nat,+r: S.Value,+i: S.Value,+d: S.Value,+e: G.Env) -> Numbe
   +z = S.widen32(L.column(r,s,8n))
   +id = L.child(v,10n)
   +u = L.row(r,5n,id)
-  %walk(S.visits(S.member(r,5n)),True{},lookups(r,id,g,p),F.first(u,p),p) :
+  %walk(S.visits(S.member(r,5n)),True{},Some{G.descend(k,0n,number_body(True{},r))},lookups(r,id,g,p),F.first(u,p),p) :
     {number(True{},1n+k,p,r,i,d,e) == F.turned(True{},p,r,i,d,S.seq(r,S.seq(id,L.guard(True{},F.known(p,r,id),F.tests(p,id,u,_)))),number(True{},k,p,r,z,t,g),number(True{},k,p,r,x,t,g),number(True{},k,p,r,y,t,g),number(True{},k,p,r,x,t,f),number(True{},k,p,r,y,t,f)) : S.Value}
   {==}
 
@@ -278,7 +287,7 @@ def number_model(n: Nat,+r: S.Value,+i: S.Value,+d: S.Value) ->
       %number_model(k,r,x,t) : {M.deep1(1n+k,r,i,d) == F.turn(p,r,i,d,q,F.walk(k,p,r,z,t),_,F.walk(k,p,r,y,t),_,F.walk(k,p,r,y,t)) : S.Value}
       %number_model(k,r,y,t) : {M.deep1(1n+k,r,i,d) == F.turn(p,r,i,d,q,F.walk(k,p,r,z,t),M.deep1(k,r,x,t),_,M.deep1(k,r,x,t),_) : S.Value}
       %number_model(k,r,z,t) : {M.deep1(1n+k,r,i,d) == F.turn(p,r,i,d,q,_,M.deep1(k,r,x,t),M.deep1(k,r,y,t),M.deep1(k,r,x,t),M.deep1(k,r,y,t)) : S.Value}
-      %walk(S.visits(S.member(r,5n)),False{},lookups(r,id,G.EmptyEnv{},p),F.first(u,p),p) :
+      %walk(S.visits(S.member(r,5n)),False{},None{},lookups(r,id,G.EmptyEnv{},p),F.first(u,p),p) :
         {M.deep1(1n+k,r,i,d) == F.turn(p,r,i,d,S.seq(r,S.seq(id,F.tests(p,id,u,_))),M.deep1(k,r,z,t),M.deep1(k,r,x,t),M.deep1(k,r,y,t),M.deep1(k,r,x,t),M.deep1(k,r,y,t)) : S.Value}
       {==}
 
@@ -296,7 +305,7 @@ def kind(+on: Bool,+p: S.Policy,+r: S.Value,+i: S.Value) -> S.Value:
   +id = T.typed(r,i)
   +u = L.row(r,5n,id)
   S.seq(r,S.seq(id,L.guard(on,F.known(p,r,id),
-    F.tests(p,id,u,trace(True{},S.visits(S.member(r,5n)),lookups(r,id,start(r,i),p),F.first(u,p),p)))))
+    F.tests(p,id,u,trace(True{},None{},S.visits(S.member(r,5n)),lookups(r,id,start(r,i),p),F.first(u,p),p)))))
 
 def after(+on: Bool,+p: S.Policy,+r: S.Value,+i: S.Value) -> G.Env:
   G.Bind{10n,kind(on,p,r,i),start(r,i)}
@@ -322,7 +331,7 @@ def sourced(+on: Bool,+q: S.Policy,+r: S.Value,+i: S.Value) ->
   +a = source(on,p,r,i)
   %literal_raw(on,n,q,r,i,d,e) : {a == T.value(on,p,r,i,_,numbers(on,n,p,r,i,d)) : S.Value}
   %number_raw(on,n,q,r,i,d,e) : {a == T.value(on,p,r,i,literal(on,n,p,r,i,d,e),_) : S.Value}
-  %walk(S.visits(S.member(r,5n)),True{},lookups(r,id,start(r,i),p),F.first(u,p),p) :
+  %walk(S.visits(S.member(r,5n)),True{},None{},lookups(r,id,start(r,i),p),F.first(u,p),p) :
     {a == S.choose(T.viewed(on,p,r,i),S.bit(True{}),T.decided(p,S.seq(r,S.seq(id,L.guard(on,F.known(p,r,id),F.tests(p,id,u,_)))),
       literal(on,n,p,r,i,d,e),number(on,n,p,r,i,d,e))) : S.Value}
   shape(on,q,r,i)
@@ -337,7 +346,7 @@ def modelled(+r: S.Value,+i: S.Value) -> {M.fn111899(r,i) == S.seq(r,S.seq(i,ans
   +a = M.fn111899(r,i)
   %literal_model(n,r,i,d) : {a == S.seq(r,S.seq(i,T.value(False{},p,r,i,_,numbers(False{},n,p,r,i,d)))) : S.Value}
   %number_model(n,r,i,d) : {a == S.seq(r,S.seq(i,T.value(False{},p,r,i,M.deep4(n,r,i,d),_))) : S.Value}
-  %walk(S.visits(S.member(r,5n)),False{},lookups(r,id,G.EmptyEnv{},p),F.first(u,p),p) :
+  %walk(S.visits(S.member(r,5n)),False{},None{},lookups(r,id,G.EmptyEnv{},p),F.first(u,p),p) :
     {a == S.seq(r,S.seq(i,S.choose(T.viewed(False{},p,r,i),S.bit(True{}),T.decided(p,S.seq(r,S.seq(id,F.tests(p,id,u,_))),M.deep4(n,r,i,d),M.deep1(n,r,i,d))))) : S.Value}
   {==}
 

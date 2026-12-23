@@ -812,12 +812,12 @@
     },
     {
       "declarations": 515,
-      "kernel_sha256": "fc69de7e2105b86131df156bfb43971853007188c010bbeae7bba53f3610a1ca",
+      "kernel_sha256": "e2258e86f7115a65d133c12468dd3fc0269c12c24366ce59135a2648afe06c8c",
       "files": {
         "Signed.bend": "4b1d9643dee650025e2bbccee2deee82d706e9dcd22198d7c714f3b9ae0c5c2b",
         "Bits.bend": "04f1f5fb13c6626c3a555a0ef137763abceacc335a13035ec1fedfd89b6db312",
         "Semantics.bend": "c675b73189ade44e565c65d30082fc71963c94d163a638f08ddd82b1a32d8576",
-        "Goose.bend": "e1f68ebb30854510ce106598ad0c86ee33ed178ea34849caf943337f77b9859c"
+        "Goose.bend": "d81ed6f1b31261888d4863b9ffbf5a3022185f12163c0d4e744f348fceb033c6"
       }
     }
   ],
