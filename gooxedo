@@ -63,7 +63,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "CacheSteps.bend",
                      "CacheInline.bend",
                      "HashWords.bend",
-                     "HashFrame.bend",
+                     "HashFrame.bend", "PairWrites.bend",
                      "FieldAgreement.bend", "QueryAgreement.bend",
                      "SizeClass.bend", "SizePlan.bend", "SizeVisit.bend", "SizeMemo.bend", "SizeRoot.bend",
                      "SizeStart.bend", "SizeDecision.bend", "SizeQuery.bend", "SizeSource.bend", "SizeFrame.bend",
@@ -437,6 +437,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                           **({"emission": captured.emission} if captured.emission else {}),
                           **({"link": captured.link} if captured.link else {}),
                           **({"revision": captured.revision} if captured.revision is not None else {}),
+                          **({"keyed": captured.keyed} if captured.keyed is not None else {}),
                           **({"receiver": captured.receiver} if captured.receiver is not None else {}),
                           **({"projected": captured.projected} if captured.projected else {}),
                           **({"product": captured.product} if captured.product else {})},
@@ -768,6 +769,13 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                           if captured.results else "The result is the complete projected receiver. ")
             receipt["assumptions"].append(
                 separation + output + "The table length is unchanged. Earlier stores are visible to later loads.")
+        elif captured.keyed is not None:
+            names = " and ".join(f["name"] for f in captured.fields if f["ordinal"] in captured.keyed)
+            receipt["assumptions"].append(
+                "The exclusive receiver, each live table payload and scratch are pairwise disjoint. "
+                f"The writable tables are {names}. Every other observed table is preserved. Table lengths "
+                "are unchanged. The result is the complete projected receiver. "
+                "Earlier stores are visible to later loads.")
         elif captured.link == "chain":
             receipt["assumptions"].append(
                 "The exclusive receiver, table header, payload and scratch are disjoint. "

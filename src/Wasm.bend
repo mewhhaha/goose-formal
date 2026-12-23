@@ -750,6 +750,9 @@ def scalar(v: Slot) -> S.Value:
   match v:
     case Rows{ptr,stride,SliceAt{offset,cols},xs}:
       S.table(xs)
+    # The run keeps an embedded header fixed. Only its rows can change.
+    case Inline{Rows{ptr,stride,cols,xs}}:
+      S.table(xs)
     case Limit{True{}, 0n}:
       S.boundary(True{}, 0n)
     case Long{n}:
@@ -1045,6 +1048,8 @@ def current_cell(descriptor: Slot, i: Nat, at: Nat) -> Slot:
   match descriptor:
     case Rows{ptr,stride,SliceAt{offset,cols},xs}:
       field(project(cols,S.row_at(xs,i)),at)
+    case Inline{Rows{ptr,stride,SliceAt{offset,cols},xs}}:
+      field(project(cols,S.row_at(xs,i)),at)
     case _: Unknown{}
 
 def slice_cell(fields: Slot, columns: Slot, i: Nat, at: Nat) -> Slot:
@@ -1072,6 +1077,8 @@ def load32(offset: Nat, address: Slot, state: State) -> Slot:
       loaded32(field(fields,at))
     case 0n Mutable{ptr, at, initial} Editing{sp, fields}:
       loaded32(field(fields,at))
+    case 20n Mutable{ptr, +at, initial} Editing{sp, +fields}:
+      tag_or_field(field(fields, at), field(fields, Nat.add(at, 20n)))
     case 20n Record{ptr, +at, +fields} _:
       tag_or_field(field(fields, at), field(fields, Nat.add(at, 20n)))
     case +i Record{ptr,+at,+fields} st:
@@ -1610,6 +1617,8 @@ def replace_slice(change: Slot, offset: Nat, ordinal: Nat, value: Slot, rest: Sl
   match change value:
     case Changed{i,k,x} Rows{ptr,stride,SliceAt{pos,columns},xs}:
       Entry{offset,ordinal,Rows{ptr,stride,SliceAt{pos,columns},S.replaced(xs,i,k,x)},rest}
+    case Changed{i,k,x} Inline{Rows{ptr,stride,SliceAt{pos,columns},xs}}:
+      Entry{offset,ordinal,Inline{Rows{ptr,stride,SliceAt{pos,columns},S.replaced(xs,i,k,x)}},rest}
     case _ _: Unknown{}
 
 def slice_change(v: Slot, width: Nat, at: Nat, i: Nat, layout: Slot) -> Slot:

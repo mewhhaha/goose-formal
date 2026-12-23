@@ -479,6 +479,29 @@ def receiver_member(member, nodes, record, owners):
             and member["type_id"] == nodes[member["symbol"]]["type_id"])
 
 
+def element_stores(field, outer, ty, nodes, tokens, record, owners):
+    """Check every assignment to an element of one integer table."""
+    found = False
+    for action in nodes.values():
+        if action["kind"] != 36:
+            continue
+        index = nodes[action["left"]]
+        if index["kind"] != 22:
+            continue
+        ref = nodes[index["left"]]
+        header = nodes[ref["left"]] if ref["kind"] == 18 else ref
+        if header["kind"] != 21 or header["symbol"] != field:
+            continue
+        op = (tokens[action["token"]], action["integer"])
+        if (action["symbol"] != -1 or index["type_id"] != ty or index["third"] != -1
+                or nodes[action["right"]]["type_id"] != ty or header["type_id"] != outer["id"]
+                or op not in ((("=", 36), ("|=", 32), ("&=", 31)) if ty in (5, 9) else (("=", 36),))
+                or ref is not header or not receiver_member(header, nodes, record, owners)):
+            raise ValueError("invalid existing-element assignment")
+        found = True
+    return found
+
+
 def table_layout(field, nodes, tokens, types, writable=False, revision=False, record_owner=None, owners=()):
     """Derive stride, offsets and column ordinals from archived declarations."""
     outer = types[nodes[field]["type_id"]]
@@ -541,7 +564,14 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
                 raise ValueError("unsupported scalar row write")
             return {"mode": mode, "row": ty, "stride": stride, "fields": [], "append": True,
                     "columns": [{"ordinal": 0, "offset": 0, "type": ty, "name": "value"}]}
-        return {"mode": mode, "row": ty, "stride": stride, "fields": [], "columns": columns}
+        layout = {"mode": mode, "row": ty, "stride": stride, "fields": [], "columns": columns}
+        if element_stores(field, outer, ty, nodes, tokens, record_owner, owners):
+            if not revision or mode != "inline" or not columns:
+                raise ValueError("expected an exclusive embedded integer table")
+            layout["revise"] = True
+        elif revision:
+            raise ValueError("missing existing-element assignment")
+        return layout
     decl = nodes[record["declaration"]]
     if (record["kind"] != 8 or record["flags"] or decl["kind"] != 5
             or decl["flags"] & (1 << 43) or decl["type_id"] != record["id"]
@@ -709,11 +739,14 @@ def projected_fields(capture, record):
                 info["record"] = embedded_record(capture, record, i, components, nodes, tokens)
             elif ty not in TYPES:
                 writable = capture["functions"][0].get("link") == "chain"
-                revision = capture["functions"][0].get("revision") == i
+                entry = capture["functions"][0]
+                keyed = i in entry.get("keyed", [])
+                revision = entry.get("revision") == i or keyed
                 owners = set()
-                if revision and components[ty]["kind"] == 6:
+                if keyed or revision and components[ty]["kind"] == 6:
                     for fn in capture["functions"]:
-                        if fn.get("revision") != i or fn.get("projected", {}).get("id") != record["id"]:
+                        if (fn.get("revision") != i and i not in fn.get("keyed", [])
+                                or fn.get("projected", {}).get("id") != record["id"]):
                             continue
                         param = nodes[nodes[fn["root"]]["first"]]
                         if param["kind"] != 4 or param["type_id"] != record["id"]:
@@ -801,6 +834,12 @@ def audit_inputs(kernel, signature, capture, function, target):
                 or root["results"] != ([1] if depth else [5])
                 or target["results"] != (["bool"] if depth else ["i64"])):
             raise ValueError("wrong recursive receiver, key or traversal")
+    keyed = root.get("keyed")
+    if "keyed" in root and (type(keyed) is not list or not keyed or any(type(k) is not int for k in keyed)
+                            or keyed != sorted(set(keyed)) or not projected or root["results"]
+                            or link or revision is not None or receiver is not None
+                            or any(k in root for k in ("guarded_push", "emission", "row_argument", "walk"))):
+        raise ValueError("invalid update of several tables")
     slice_edit = False
     if revision is not None and (type(revision) is not int or not projected or root["results"] not in ([], [1], [5])
                                  or link or ("walk" in root and not root["results"])
@@ -853,6 +892,14 @@ def audit_inputs(kernel, signature, capture, function, target):
                     or any(f.get("table", {}).get("append") for f in fields)
                     or any(t not in TYPES or t == 12 for t in params[len(fields):])):
                 raise ValueError("invalid existing-row layout")
+        if keyed is not None:
+            tables = [f for f in fields if "table" in f]
+            if (len(records) != 1 or records[0]["name"].startswith("const ")
+                    or keyed != [f["ordinal"] for f in tables if f["table"].get("revise")]
+                    or any(f["table"]["mode"] != "inline" or f["table"].get("append") for f in tables)
+                    or any(f["table"]["row"] not in (4, 5, 8, 9) for f in tables if f["table"].get("revise"))
+                    or any(t not in TYPES or t == 12 for t in params[len(fields):])):
+                raise ValueError("invalid layout for an update of several tables")
         if link:
             table = fields[0].get("table", {}) if fields else {}
             if (len(groups[0][1]) != 1 or not table or root["params"][-1] != 5
@@ -926,7 +973,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             or signature.get("output") is not streams or signature.get("offset_ref") != offset_ref
             or signature.get("emission") != root.get("emission")
             or signature.get("link") != link
-            or signature.get("revision") != revision
+            or signature.get("revision") != revision or signature.get("keyed") != keyed
             or signature.get("receiver") != receiver or type(signature.get("receiver")) is not type(receiver)
             or signature.get("reference") != ref or signature["memory"] != memory
             or signature.get("product") != root.get("product")):
@@ -1001,7 +1048,8 @@ def audit_inputs(kernel, signature, capture, function, target):
             raise ValueError("invalid conditional append target")
     for i, field in enumerate(fields):
         if table := field.get("table"):
-            if not root["results"] and not root.get("guarded_push") and not emission and not link and revision is None:
+            if (not root["results"] and not root.get("guarded_push") and not emission and not link
+                    and revision is None and keyed is None):
                 # The sole output is a scalar record. An observed table
                 # may only occur on a different, read-only record.
                 output = receiver if receiver is not None else writable[0]
@@ -1076,7 +1124,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                     if count > 1:
                         columns = constructor("Wasm_3a_Batch", nat(count), columns)
                     columns = constructor("Wasm_3a_Reserved", columns)
-                elif slice_edit:
+                elif slice_edit or field["ordinal"] in (keyed or ()):
                     columns = constructor("Wasm_3a_SliceAt", nat(field["offset"], 8191), columns)
                 elif revision is not None and field["ordinal"] != revision:
                     columns = constructor("Wasm_3a_ReadOnly", columns)

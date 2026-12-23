@@ -1762,7 +1762,45 @@ fn emit_scan(c: Context, decl: Node, scan: Node, work: Work&, out: u8[>..]&) {
 fn column_assignment(ir: IR, n: Node) -> bool {
     if n.kind != N_ASSIGN || n.left < 0 { return false; }
     let target = ir.nodes[n.left];
-    return target.kind == N_MEMBER && target.left >= 0 && ir.nodes[target.left].kind == N_INDEX;
+    return cell_assignment(ir, n) ||
+           target.kind == N_MEMBER && target.left >= 0 && ir.nodes[target.left].kind == N_INDEX;
+}
+
+fn cell_assignment(ir: IR, n: Node) -> bool {
+    return n.kind == N_ASSIGN && n.left >= 0 && ir.nodes[n.left].kind == N_INDEX && scalar_element(ir.nodes[n.left].ty);
+}
+
+// An element of an embedded integer table. Compound assignments read
+// the current element at the same index before replacing it.
+fn edit_cell(c: Context, n: Node, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let row = ir.nodes[n.left];
+    let base = ir.nodes[row.left];
+    let compound = (n.integer == 32 || n.integer == 31) && (row.ty == I64 || row.ty == U64);
+    if n.symbol >= 0 || n.right < 0 || ir.nodes[n.right].ty != row.ty || (n.integer != 36 && !compound) ||
+       row.coerced >= 0 || row.third >= 0 || base.kind != N_MEMBER || row_type(ir, base.ty) != row.ty ||
+       (ir.nodes[row.right].ty != I64 && ir.nodes[row.right].ty != I32) {
+        reject(ir, n, "expected an existing scalar element assignment");
+    }
+    let slot, key = table_member(c, base, work);
+    if slot != c.cell || ir.types[base.ty].flags != 0 { reject(ir, base, "write outside exclusive table"); }
+    out.append(str("S.update(S.apply(~S.revise, S.member(v", slot, ", ", key, "n), S.apply(~S.pair, "));
+    if ir.nodes[row.right].ty == I32 { out.append("S.widen32("); }
+    expr(c, row.right, work, out);
+    if ir.nodes[row.right].ty == I32 { out.push(')'); }
+    out.append(", S.apply(~S.pair, S.word(0n), ");
+    if compound {
+        let value = ir.nodes[n.right];
+        let clear = n.integer == 31 && value.kind == N_UNARY && value.integer == 48 && value.left >= 0;
+        out.append(if n.integer == 32 { "S.binary(S.BitOr{64n}, S.Exact{}, " }
+                   else if clear { "S.binary(S.AndNot64{}, S.Exact{}, " }
+                   else { "S.binary(S.BitAnd{64n}, S.Exact{}, " });
+        expr(c, n.left, work, out);
+        out.append(", ");
+        expr(c, if clear { value.left } else { n.right }, work, out);
+        out.push(')');
+    } else { expr(c, n.right, work, out); }
+    out.append(str("))), v", slot, ", ", key, "n)"));
 }
 
 // The record and table stay at the same address. An update to an
@@ -1853,6 +1891,8 @@ recursive fn edit(c: Context, id: i64, work: Work&, out: u8[>..]&) {
         if inner >= 0 { out.append("S.update("); }
         expr(c, id, work, out, true);
         if inner >= 0 { out.append(str(", v", c.cell, ", ", inner, "n)")); }
+    } else if cell_assignment(ir, n) {
+        edit_cell(c, n, work, out);
     } else if column_assignment(ir, n) {
         edit_column(c, n, work, out);
     } else if n.kind == N_ASSIGN && n.left >= 0 && ir.nodes[n.left].kind == N_MEMBER {
@@ -4071,6 +4111,9 @@ fn computed_edits(ir: IR, f: Node, first: i64, bs: Binding[>..]&, cell: i64,
         if n.kind != N_VARIABLE { leading = false; }
         id = n.next;
     }
+    // The checker wraps a final guarded update in a return.
+    let last = ir.nodes[id];
+    if id != first && last.kind == N_RETURN && last.first >= 0 && ir.nodes[last.first].kind == N_IF { compute = true; }
     if !compute { return false; }
     out.append("  ");
     var close = bs.len;

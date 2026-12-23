@@ -605,7 +605,7 @@ class Target:
                         if count := self.metadata.get("reserved_rows"):
                             columns = f"W.Batch{{{count}n, {columns}}}"
                         columns = f"W.Reserved{{{columns}}}"
-                    elif capture.slice_edit:
+                    elif capture.slice_edit or field["ordinal"] in (capture.keyed or ()):
                         columns = f"W.SliceAt{{{field['offset']}n, {columns}}}"
                     elif capture.revision is not None and field["ordinal"] != capture.revision:
                         columns = f"W.ReadOnly{{{columns}}}"

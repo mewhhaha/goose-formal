@@ -539,6 +539,29 @@ other fields. Its automatic proofs cover two updates in a row and an
 update before an early return. The [checks](../tests/hash_type.py) change
 the field, offsets and layout in turn.
 
+### Updating several arrays of one record
+
+[`mark` and `erase`](../examples/bitmap/pair/pair.goose) change a word
+and the bit that summarizes it in a second array. The capture lists the
+ordinals of the writable arrays as `keyed`. The interpreter tags each
+of them with the offset of its header. A row address carries that tag,
+and every load or store resolves it against the current rows of the
+array it names. A store through one header therefore cannot change
+the other array, even when the payloads or indices coincide.
+
+The kernel audit checks each element assignment against the declared
+field, the exclusive receiver, the operator and the element type. The
+listed ordinals must be exactly the arrays with such an assignment.
+The result is the whole projected record. The arrays are embedded
+`[>..]` fields with integer elements, and their lengths stay fixed. Receipts
+assume that the receiver, the payloads and scratch are pairwise disjoint.
+
+The laws state both final arrays. `erase` clears the summary bit only
+if the updated word is zero. They do not relate the caller's `bit` and
+`group_bit` to the index or prove that the summary was correct before
+the call. The [checks](../tests/pair_writes.py) redirect the second store,
+test the word before its update and compare all of memory at runtime.
+
 ### Editing a column without appending
 
 The [layout cache example](../examples/memo/prepare) checks a mutable

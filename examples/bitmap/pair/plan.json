@@ -1,0 +1,4 @@
+[
+  {"function": "mark", "proofs": "mark", "contracts": "mark/conditions.json"},
+  {"function": "erase", "proofs": "erase", "contracts": "erase/conditions.json"}
+]

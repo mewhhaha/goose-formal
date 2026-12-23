@@ -459,6 +459,11 @@ class Capture:
             for f in self.fields)
 
     @property
+    def keyed(self):
+        """Ordinals of the tables that may change beside other fields."""
+        return self.evidence["functions"][0].get("keyed")
+
+    @property
     def embedded(self):
         return next((f for f in map(nested_field, self.records) if f), None)
 
@@ -1604,9 +1609,17 @@ class Projection:
                 edited = self.edits.get(output, set())
                 tables = [f for f in observed if "table" in f]
                 keys = edited - {None}
-                require(len(references) == 1 and len(keys) == 1, "expected one exclusive fixed-length table")
-                entry["revision"], = keys
-                if None in edited or any(f["table"]["mode"] == "mutable" for f in tables):
+                require(len(references) == 1 and keys, "expected one exclusive fixed-length table")
+                inline = all(f["table"]["mode"] == "inline" for f in tables)
+                scalar = any(f["table"]["row"] in TYPES for f in tables if f["ordinal"] in keys)
+                if inline and (None in edited or len(keys) > 1 or scalar):
+                    # Every store names its table by the header's offset, so
+                    # several tables and scalar fields can change together.
+                    entry["keyed"] = sorted(keys)
+                else:
+                    require(len(keys) == 1, "expected one exclusive fixed-length table")
+                    entry["revision"], = keys
+                if "revision" in entry and (None in edited or any(f["table"]["mode"] == "mutable" for f in tables)):
                     require(len(tables) == 1 and tables[0]["table"]["mode"] == "mutable",
                             "scalar edits require a single writable record slice")
         elif writer and (buf["element"] != 6 or
@@ -2406,14 +2419,15 @@ class Projection:
             inner = None
             if args[owner]["kind"] == 18:
                 actual, inner, _ = self.embedded_record(args[owner], scope)
-                require(callee.get("revision") is None, "expected scalar updates of an embedded record")
+                require(callee.get("revision") is None and "keyed" not in callee,
+                        "expected scalar updates of an embedded record")
             else:
                 actual, _ = self.ref_name(args[owner], scope)
             require(actual == slot, "update must reborrow the same receiver")
             for i, arg in enumerate(args[:len(projected_records(callee))]):
                 require(i == owner or self.ref_name(arg, scope)[0] != actual,
                         "update aliases another argument")
-            self.edits.setdefault(slot, set()).add(callee.get("revision"))
+            self.edits.setdefault(slot, set()).update(callee.get("keyed", []) + [callee.get("revision")])
             if inner is not None:
                 # Put the callee's record back. The parent keeps every other field.
                 return f"G.Update{{{slot}n, {inner}n, {call}}}"
@@ -2422,6 +2436,8 @@ class Projection:
         field = row(self.nodes, n["left"])
         if field["kind"] == 21 and row(self.nodes, field["left"])["kind"] == 22:
             return self.edit_column(n, token, field, scope, slot)
+        if field["kind"] == 22:
+            return self.edit_cell(n, token, field, scope, slot)
         base, key, projected = self.member(field, scope)
         require(base == slot and projected, "expected an exclusive record member")
         self.edits.setdefault(slot, set()).add(None)
@@ -2478,6 +2494,38 @@ class Projection:
         else:
             rhs = self.term(value["id"], scope)
         change = f"G.Pair{{{i}, G.Pair{{G.Integer{{{column}n}}, {rhs}}}}}"
+        return f"G.Update{{{slot}n, {key}n, G.Revise{{{base}, {change}}}}}"
+
+    def edit_cell(self, action, token, index, scope, slot):
+        """Replace one existing element of a scalar table in the exclusive record."""
+        value = row(self.nodes, action["right"])
+        ty = index["type_id"]
+        op = {("=", 36): "=", ("|=", 32): "BitOr", ("&=", 31): "BitAnd"}.get((token["text"], action["integer"]))
+        require(slot in self.editable and action["symbol"] == -1 and op is not None
+                and value["type_id"] == ty in ((5, 9) if op != "=" else (4, 5, 8, 9))
+                and index["coerced_type"] == index["captures"] == index["third"] == -1,
+                "expected an existing scalar element assignment")
+        base, table = self.row_index(index, scope, scalar=True)
+        owner = row(self.nodes, index["left"])
+        access = row(self.nodes, owner["left"])
+        receiver, ref = self.ref_name(row(self.nodes, access["left"]), scope)
+        key = ref["fields"].index(owner["symbol"])
+        require(receiver == slot and base == f"G.Member{{{slot}n, {key}n}}" and table["mode"] == "inline"
+                and row(self.types, owner["type_id"])["flags"] == 0, "write outside exclusive table")
+        self.edits.setdefault(slot, set()).add(key)
+        table["revise"] = True
+        table["columns"] = [{"name": "value", "type": ty, "offset": 0, "ordinal": 0}]
+        i = self.row_key(index, scope)
+        rhs = self.term(value["id"], scope)
+        if op != "=":
+            # The element is read and written at one index. The expression
+            # is pure, so evaluating it again selects the same element.
+            old = f"G.Column{{{base}, G.Pair{{{i}, G.Integer{{0n}}}}}}"
+            if op == "BitAnd" and value["kind"] == 18 and value["integer"] == 48 and not self.separate_masks:
+                rhs = f"G.Binary{{S.AndNot64{{}}, {old}, {self.term(value['left'], scope)}}}"
+            else:
+                rhs = f"G.Binary{{S.{op}{{64n}}, {old}, {rhs}}}"
+        change = f"G.Pair{{{i}, G.Pair{{G.Integer{{0n}}, {rhs}}}}}"
         return f"G.Update{{{slot}n, {key}n, G.Revise{{{base}, {change}}}}}"
 
     def packed_value(self, value, ty, constructors, active):
@@ -4788,7 +4836,7 @@ class Projection:
                 and (results == [5] or (results == [1] and fn["id"] in self.revising))):
             result = self.term(last["id"], scope, forward=(fn, None), tail=True)
             target = self.functions.get(row(self.symbols, last["symbol"])["node"], {})
-            if "append_field" in target or "revision" in target:
+            if "append_field" in target or "revision" in target or "keyed" in target:
                 return f"G.Return{{{result}}}"
             parts = [result]
         else:
