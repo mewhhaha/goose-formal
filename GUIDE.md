@@ -972,9 +972,19 @@ that each search meets its own condition. See
 [a walk inside a walk](docs/wasm.md#a-walk-inside-a-walk) for the bounds
 on both loops.
 
+[`check_in_defer_body`](examples/tables/defer_body) tells whether a
+`return` would leave the body of a `defer`. It looks at the open loops
+from the last one down. For each `defer` among them it compares the
+defer's function with the current function and with every function around
+that. The [law](examples/tables/defer_body/LAWS.bend) covers every table,
+count and starting function. The
+[condition](examples/tables/defer_body/conditions.json) asks for a valid
+node in each open loop, and for a chain of enclosing functions that ends
+and stays inside the tables.
+
 ### Check the iteration limit
 
-Except for the last seven, the table walks above include a `cutoff` law. With the stated
+Except for the last eight, the table walks above include a `cutoff` law. With the stated
 input conditions, any finite run that returns a value agrees with the
 verified result. Once the number of visits exceeds the number of rows,
 all larger budgets also agree. The [counting proof](src/PathBound.bend)
