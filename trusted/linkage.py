@@ -13,7 +13,8 @@ start wrapper does. It runs the global initializers and then main.
 This walks each body with its own opcode table and does not use the
 instruction reader in wasm.py. It rejects every encoding outside the
 table, since a skipped byte could hide a call. Calls to runtime helpers
-and to the compiler's own imports are counted but not matched.
+and to the compiler's own imports are counted but not matched. The code
+of each helper must be one that helpers.py knows.
 """
 
 from collections import Counter
@@ -65,10 +66,10 @@ VALUES = {0x7f, 0x7e, 0x7d, 0x7c}
 BULK_OPERANDS = {**dict.fromkeys(range(8), 0), 10: 2, 11: 1}
 
 
-def direct_calls(code, start, end, sites=False):
+def direct_calls(code, start, end, starts=None):
     """List the targets of all call instructions between two offsets.
 
-    With sites, list each target with the offsets of its operand.
+    Also append the offset of every instruction to starts, if given.
     """
     calls = []
     i = start
@@ -87,6 +88,8 @@ def direct_calls(code, start, end, sites=False):
         return sum((x & 127) << 7 * n for n, x in enumerate(code[first:i]))
 
     while i < end:
+        if starts is not None:
+            starts.append(i)
         op = code[i]
         operands = OPERANDS[op]
         i += 1
@@ -104,9 +107,7 @@ def direct_calls(code, start, end, sites=False):
             skip()
             expect(single in VALUES or single == 0x40 or code[i - 1] < 0x40, "block type is outside the call check")
         elif operands == DIRECT:
-            at = i
-            target = u32()
-            calls.append((at, i, target) if sites else target)
+            calls.append(u32())
         elif operands == BYTES4:
             i += 4
         elif operands == BYTES8:
@@ -297,7 +298,8 @@ def check(ir, binary, indices, optimization):
             own = {row(ir["tokens"], decl["token"])["text"]} if decl["flags"] & EXPORT else set()
             expect(exported == own, f"{label(index)} is exported as {sorted(exported) or 'nothing'}")
         else:
-            expect(exported <= {"_start", "goose.reserve", "goose.worker"}, f"unknown export of runtime helper {index}")
+            allowed = {"_start"} if index == wrappers[0] else {"goose.reserve", "goose.worker"}
+            expect(exported <= allowed, f"unknown export of runtime helper {index}")
     total = runtime = 0
     for index, body in actual.items():
         calls = [i for i in body if i in explained]
@@ -321,4 +323,7 @@ def check(ir, binary, indices, optimization):
                 expect(Counter(calls) == Counter(initial), "the start wrapper differs from the global initializers")
             else:
                 bounded("the start wrapper", calls, set(initial).union(*(limit.get(i, ()) for i in initial)))
-    return {"functions": len(indices), "calls": total, "runtime_calls": runtime}
+    # helpers.py reads instructions with direct_calls above.
+    from . import helpers
+    known = helpers.check(binary, [i for i in actual if i not in names and i != wrappers[0]])
+    return {"functions": len(indices), "calls": total, "runtime_calls": runtime, "helpers": sorted(known.values())}

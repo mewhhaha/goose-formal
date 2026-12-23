@@ -1,5 +1,6 @@
 // Run type_index_sync on real memory. Compare every byte of the pages with
-// the documented update: the record, all headers, rows and pools.
+// the documented update: the record, all headers, rows and pools. With the
+// folder of type_find, look up a type behind each update as well.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -17,6 +18,7 @@ const imports = {};
 for (const {module: namespace, name} of WebAssembly.Module.imports(module)) {
   (imports[namespace] ??= {})[name] = () => { throw Error(name); };
 }
+const find = signature.results.length === 1;
 const stop = new Error("aborted");
 imports.goose.abort = () => { throw stop; };
 const api = new WebAssembly.Instance(module, imports).exports;
@@ -27,6 +29,7 @@ const record = 111, heads = 1024, tails = 1056, rows = 1088, types = 4097, links
 const frame = base + 1000000 & ~15;
 api.s.value = frame;
 api.l.value = frame + 4096;
+let runs = 0;
 const count = {unchanged: 0, rebuilt: 0, extended: 0, collisions: 0, traps: 0};
 
 const u64 = x => BigInt.asUintN(64, x);
@@ -96,7 +99,16 @@ function setup(t, a, b, n) {
   return last;
 }
 
+// The arguments behind the record, for a type that is present or absent.
+const wanted = (t, i) => {
+  const [kind, element, length, declaration, flags] = i % 3 && t.length ? t[i % t.length] : type(9999 + i);
+  return [kind, element, length, declaration, flags].map(x => BigInt.asIntN(64, x));
+};
+const call = ([kind, element, length, declaration, flags]) =>
+  find ? api.x(base + record, kind, element, length, flags, declaration) : api.x(base + record);
+
 function run(t, a, b, n) {
+  const key = wanted(t, runs++);
   const pools = setup(t, a, b, n);
   const expected = Buffer.from(page);
   if (n !== t.length) {
@@ -119,7 +131,10 @@ function run(t, a, b, n) {
   }
   expected.set(page);
   page.set(actual);
-  assert.equal(api.x(base + record), undefined);
+  if (find && a.length === 0) {
+    assert.throws(() => call(key), error => error === stop);
+    api.s.value = frame;
+  } else assert.equal(call(key), find ? BigInt.asIntN(64, a[slot(hash(key), a.length)][0]) : undefined);
   assert.equal(api.s.value, frame);
   assert.equal(api.a.value, 0);
   const scratch = frame - base;
@@ -166,7 +181,7 @@ run(some(1024), ...linked(some(1024), 1024, 1000), 1000);
 function trap(t, a, b, n, change) {
   setup(t, a, b, n);
   change?.();
-  assert.throws(() => api.x(base + record), error => error === stop);
+  assert.throws(() => call(type(1)), error => error === stop);
   api.s.value = frame;
   count.traps++;
 }
@@ -209,4 +224,4 @@ for (const [label, change] of bad) {
     }), RangeError);
   }
 }
-console.log("Compared type_index_sync", JSON.stringify(count));
+console.log("Compared", wasm.name, JSON.stringify(count));

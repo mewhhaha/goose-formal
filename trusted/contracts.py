@@ -283,7 +283,8 @@ def condition(expr, args):
         # The bit pattern equals an i32 only at that width, and the ordered
         # comparisons read it only on the right.
         require(op in ("==", "!=", "signed<", "signed<=", "signed>", "signed>=") and len(expr) == 3
-                and expr[1][:1] != literal and condition(expr[1], args)[0] == "i32",
+                and (not isinstance(expr[1], list) or expr[1][:1] != literal)
+                and condition(expr[1], args)[0] == "i32",
                 "an i32 literal must be the right operand of a comparison with an i32")
     if op == "counted-prefix":
         return counted_prefix(expr, args)
@@ -847,7 +848,8 @@ def read_contracts(path, capture):
 def parse_contracts(raw, capture):
     requests = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_keys)
     require(isinstance(requests, list) and requests, "expected a nonempty list")
-    slots = {s["slot"]: s for s in capture["symbols"].values()}
+    # A callee with a frame of its own can repeat the slots of its caller.
+    slots = {(s["owner"], s["slot"]): s for s in capture["symbols"].values()}
     selected = {}
     conditions = {}
     results = {}
@@ -860,7 +862,7 @@ def parse_contracts(raw, capture):
         for fn in capture["functions"]:
             if rule["function"] != fn["function"]:
                 continue
-            params = [slots[i] for i in fn["slots"]]
+            params = [slots[fn["root"], i] for i in fn["slots"]]
             if "params" in rule:
                 labels = [p.strip() for p in rule["params"].split(",")] if rule["params"].strip() else []
                 if labels != [p["type"] for p in params]:

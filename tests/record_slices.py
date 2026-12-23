@@ -40,7 +40,7 @@ READS = set("""
     CursorPrefix ZeroBytes CursorSuffix SignedText Each Step Pair First Second From32 Ctz64 From64 To32 To64
     Demote Promote Ordered WrapI8 WrapI16 Widen16 Cast32 Widen32 CheckedSigned Reinterpret Call CastU64
     WrapU64 Not Compute32 Compute Binary If Let Return Block Share
-    Below ShortCells Trail Widen8 CastInt
+    Below ShortCells Trail Widen8 CastInt FloatBytes
 """.split())
 
 
@@ -124,7 +124,7 @@ def evidence(folder, receipt):
 def layouts():
     """Evaluate the source and the model of functions that mix slices and records."""
     maximum = "Z.mask(64n)"
-    none = "S.magnitude([125n,127n,127n,127n,15n])"  # 2^32 - 3, the pattern of an i32
+    none = "S.literal32([125n,127n,127n,127n,15n])"  # 2^32 - 3, the pattern of an i32
     goals = {
         "flagged": [("3n,4n,[],0n", "4n"), ("3n,4n,[[0n],[1n]],0n", "7n"), ("3n,4n,[[0n],[1n]],1n", "3n"),
                     # Any other byte than zero counts as true.
@@ -148,7 +148,7 @@ def writers():
     roots = {ir["tokens"][n["token"]]["text"]: n["id"] for n in ir["nodes"] if n["kind"] == 3}
     names = ("stored", "stored_after", "updated", "relayed", "text_stored", "lent", "lent_after")
     for name in names:
-        refuse(name, lambda: capture.capture_root(ir, roots[name]), "unsupported slice parameter beside a write")
+        refuse(name, lambda: capture.capture_root(ir, roots[name]), "beside a write")
     refuse("delegated", lambda: capture.capture_root(ir, roots["delegated"]), "IR capture: ")
     for name in (*names, "delegated"):
         run = subprocess.run([ROOT / "gooxedo", "goals", SOURCE, name], capture_output=True, text=True)

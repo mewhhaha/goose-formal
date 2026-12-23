@@ -145,8 +145,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.ShortFold{owner,cursor,acc,tmp,enforce(gate,rules),enforce(step,rules)}
     case G.Fold{owner,cursor,acc,tmp,gate,step}:
       G.Fold{owner,cursor,acc,tmp,enforce(gate,rules),enforce(step,rules)}
-    case G.Relay{owner,field,cursor,tmp,gate,step}:
-      G.Relay{owner,field,cursor,tmp,enforce(gate,rules),enforce(step,rules)}
+    case G.Relay{owner,source,field,cursor,tmp,gate,step}:
+      G.Relay{owner,source,field,cursor,tmp,enforce(gate,rules),enforce(step,rules)}
     case G.Step{out, state, body, rest}:
       G.Step{out,state,enforce(body,rules),enforce(rest,rules)}
     case G.SignedShr{x,y}:

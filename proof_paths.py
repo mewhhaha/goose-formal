@@ -36,6 +36,20 @@ def replace(t, pivot, value):
     return Term(t.name, tuple(replace(a, pivot, value) for a in t.args))
 
 
+def full_width(t):
+    """Drop a truncation to the width that a literal's bits already have.
+
+    Source and machine then test a parameter against the same term. Both
+    sides are closed, so the kernel sees them as equal.
+    """
+    if not t.args or t.name == "#":
+        return t
+    t = Term(t.name, tuple(map(full_width, t.args)))
+    if t.name == "Bits_3a_truncate" and t.args[1].name == "Bits_3a_expand" and t.args[0] == t.args[1].args[1]:
+        return t.args[1]
+    return t
+
+
 def abstract(prefix):
     return Term("$" + prefix)
 
@@ -117,7 +131,7 @@ class Search:
 
     def simplify(self, t):
         if t not in self.reduced:
-            self.reduced[t] = self.book.quote(self.book.unquote(t))
+            self.reduced[t] = full_width(self.book.quote(self.book.unquote(t)))
         return self.reduced[t]
 
     def pivot(self, data):
@@ -387,6 +401,15 @@ class Search:
                         and mask.args[2] == Term("#", (63,))):
                     yield t, f"Trailing.count({mask.args[1].pretty()})"
 
+    def same_owner(self, data):
+        # An error report names the record it was given. Compare that
+        # address with itself once, for all paths.
+        for t in dict.fromkeys(t for value in data for t in terms(value)):
+            if (t.name == "Cmp.is__eq" and t.args[0].name == "Nat.cmp"
+                    and t.args[0].args[0] == t.args[0].args[1] and t.args[0].args[0].name.startswith("$")):
+                name = t.args[0].args[0].pretty()
+                yield t, f"Equal.sym(Bool, Nat.is_eq({name}, {name}), True{{}}, T.equal({name}))"
+
     def obligation(self, goal, *data):
         try:
             if lemma := self.decimal(data):
@@ -394,6 +417,12 @@ class Search:
             if goal == "L.returns" and (lemma := self.product_limit(*data)):
                 return lemma
             steps = []
+            if goal == "Target.execution":
+                for before, lemma in self.same_owner(data):
+                    self.used_guards.add("owner")
+                    motive = self.statement([self.render(replace(t, before, abstract("_"))) for t in data])
+                    steps.append(f"%{lemma} : {motive}")
+                    data = tuple(self.simplify(replace(t, before, Term(".True"))) for t in data)
             while count := next(self.masked_counts(data), None):
                 before, lemma = count
                 self.used_guards.add("shift")
@@ -489,6 +518,8 @@ import ./Capture.bend as C
 
 def eligible(capture, contracts):
     """Keep the specialized arithmetic lemmas for simple guarded reads."""
+    if capture.report is not None:
+        return not (contracts and contracts.calls and not contracts.entry)
     if (
         not (capture.tables or capture.arithmetic
              or any("G.CheckedSigned{6n," in d or "G.Ctz64{" in d for d in capture.definitions))
@@ -549,7 +580,7 @@ def inspect(bend, run, source, modules, expected):
         return Book((dest / "Inspect.bendtt").read_text())
 
 
-def proof(book, capture, contracts, expected, target, supplied_laws=False):
+def proof(book, capture, contracts, expected, target, supplied_laws=False, wasm=None):
     params = {f"p{i}": capture.param_type(i) for i in range(len(capture.parameters))}
     names = list(params)
     args = ", ".join(names)
@@ -656,17 +687,26 @@ import ./Assume.bend as U
     if target:
         # Execution is unconditional. Even on excluded rows, both
         # machines must agree, including agreement on a fault.
-        vs = [*names, *capture.record_pointers, *capture.table_pointers]
+        reporter = wasm.get("report")
+        images = [f"image{i}" for i, _ in enumerate(wasm.get("static_views", []))] if reporter is not None else []
+        views = [f"ptr{i}" for i, t in enumerate(capture.parameters) if t == 12] if reporter is not None else []
+        vs = [*names, *views, *capture.record_pointers, *capture.table_pointers, *images]
         ps = [*vs, "m"]
         machine = Search(book, {**dict.fromkeys(ps, "Nat"), **params}, "part", predicate=capture.predicate)
         modulus = abstract("m")
         locals_ = book.invoke("Target_3a_inputs", tuple(map(abstract, vs)))
         code = book.invoke("Target_3a_code", ())
-        compiled = book.invoke("Wasm_3a_run", (code, locals_, modulus))
+        if reporter is None:
+            compiled = book.invoke("Wasm_3a_run", (code, locals_, modulus))
+        else:
+            index = book.unquote(Term("#", (reporter,)))
+            compiled = book.invoke("Wasm_3a_run__reported", (code, locals_, modulus, index))
         source_value = evaluate(tree, wrap("Semantics_3a_Modulo", modulus))
         term = machine.obligation("Target.execution", book.quote(compiled), book.quote(source_value))
         duplicate = "".join(f"  +{n} = {n}\n" for n in ps)
         start = IMPORTS + "import ./Wasm.bend as W\nimport ./Target.bend as Target\n"
+        if "owner" in machine.used_guards:
+            start += "import ./Tables.bend as T\n"
         if "shift" in machine.used_guards:
             start += "import ./Trailing.bend as Trailing\n"
         if "decimal" in machine.used_guards:
@@ -691,17 +731,18 @@ import ./Assume.bend as U
     return "\n\n".join(script) + "\n", backend
 
 
-def propose(bend, run, source, modules, capture, contracts, expected, supplied_laws=False):
+def propose(bend, run, source, modules, capture, contracts, expected, supplied_laws=False, wasm=None):
     book = inspect(bend, run, source, modules, expected)
-    # BendTT represents naturals and lists as nested constructor pairs.
+    # BendTT represents naturals and lists as nested constructor pairs, so an
+    # offset of a few thousand bytes in a record takes as many frames.
     # The recursion limit is shared by all threads. Keep another search
     # from restoring it during reduction. Bend and BendTT run outside
     # this section and can check different functions concurrently.
     with _reduction_lock:
         limit = sys.getrecursionlimit()
         try:
-            sys.setrecursionlimit(max(limit, 8000))
-            return proof(book, capture, contracts, expected, "Target.bend" in modules, supplied_laws)
+            sys.setrecursionlimit(max(limit, 40000))
+            return proof(book, capture, contracts, expected, "Target.bend" in modules, supplied_laws, wasm)
         except RecursionError as exc:
             raise Unsupported("branch search reached the recursion limit") from exc
         except (IndexError, KeyError, StopIteration, Neutral) as exc:

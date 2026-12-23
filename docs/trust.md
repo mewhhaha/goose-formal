@@ -385,6 +385,27 @@ two of at least 1024, for `table`, and `rows` needs one row for every type.
 These lengths belong to the program, not to the profile, so `checkReceiver`
 takes the largest ones as `lengths` and checks the ranges before a call.
 
+### Calling a rebuild
+
+A function that returns one i64 may call such a rebuild on its own exclusive
+record, as [`type_find`](../examples/tables/type-find) does. Its receipt
+carries the same `rebuild` roles. The kernel requires exactly one function
+with loops among the captured ones, the same roles in every caller, and no
+other update in a caller. The law speaks about the answer together with the
+record that the rebuild leaves behind.
+
+The interpreter runs the caller with `W.run_rebuilt` and the callee alone,
+with `W.run_index`, on the record that the caller holds. The caller may load
+but not store. After the call only its i64 values and the address of the
+record remain. Every header, row and row address in its locals becomes
+unknown, so a body that uses one of them later has no result, and its operand
+stack has to be empty at the call. This does not cover the locals of an outer
+caller or operands below an enclosing block. Those addresses still give
+the right result, because every load through one reads the length or the row
+that the record has now, as memory does while the arrays stay in place. The
+receipt assumes that they do. In the source, too, a row borrowed before the
+call is the row at that index in the current table.
+
 ### Updating a record at every row of a list
 
 [check_copy_roots](../examples/checker/root-copy/LAWS.bend) follows a list
@@ -411,6 +432,38 @@ The interpreter also compares a head that is the constant -1 with a head
 that a call returned. The [rejection test](../tests/root_copy.py) runs changed
 bodies through the interpreter and compares each result with a separate
 model of the function.
+
+### Pushing numbers to an array beside a record
+
+[cg_result_types](../examples/codegen/result-types/LAWS.bend) reads a
+`Program&` and pushes to an `i64[>..]&` in a later parameter. The array is
+the only field of its own exclusive reference, and every other record is
+read-only and of a different type. The source projection accepts a push of
+an i64, or of an i32 that is sign-extended, at any point of an update. It
+also accepts a `while` over a nonnegative i64 cursor whose body pushes one
+number and then moves the cursor to an i32 link of a table in another
+record. The [meaning](../src/Goose.bend) evaluates the number before the
+cursor moves. A visit to an index outside the table faults, and so does one
+visit more than the table has rows.
+
+The interpreter mode `run_collect` in [Wasm.bend](../src/Wasm.bend) follows
+one push at a time. It checks the free space for exactly one element of
+eight bytes, stores that element at the old end, and then moves the cursor
+of the pool and the length by one. A store anywhere else, a second store, a
+store of another width and a missing length all have no result. A walk
+cannot begin, and a visit or the function cannot end, while a push is open.
+No stack frame can be opened in this mode. A loop has to start by leaving on
+a negative cursor and each visit has to end by continuing or leaving it.
+After the loop, the cursor and every other local that the loop assigned are
+unknown.
+
+The array owns its pool. Its header, elements and pool are pairwise
+disjoint and disjoint from the program record, its table headers and its
+rows. The pool cursor starts at the end of the last element. The remaining
+reservation holds every pushed element, one for each row of the list, and is
+within current memory of fewer than 65536 pages. The header alias tag is
+zero. The [rejection test](../tests/number_list.py) runs changed bodies
+through the interpreter and compares each result.
 
 ### Compiler event recording
 
@@ -587,6 +640,9 @@ record, disjoint from the owner, table, arena metadata and reserved
 row. The caller supplies canonical scalar bit patterns in declaration
 order. These are ABI assumptions. The abstract input is a list of
 field values. Only the declared ordinals are observed.
+
+A record that is only read may be shared. Its address may be the one of
+another parameter or of a table row, and the function must not write.
 
 The [source projection](../trusted/capture.py) checks that the push
 uses the second parameter itself and that its record type matches the
@@ -939,9 +995,9 @@ an observed table. A call to such a query is accepted only as the whole
 returned value of a caller that publishes into the same record. Using
 the answer inside a condition is outside this model.
 
-A void function on one exclusive record can fill a spare row of an i64
-table, or append one, and then increment the count held by the same
-record. The write must be the last action and use a generic helper with
+A void function on one exclusive record can fill a spare row of a table,
+or append one, and then increment the count held by the same record. The
+table holds i64 values or records of i64 and Boolean columns. The write must be the last action and use a generic helper with
 the exact body that [slots.py](../trusted/slots.py) checks against the
 source, the checked nodes and the archived rows. A guard before it may
 pass the record to a read-only Boolean search. The write is the only
@@ -958,6 +1014,17 @@ keep the table, its header, the allocator metadata and the record in
 disjoint storage. Its entry condition admits only a count between zero
 and the table length, unless the key is negative or the set is full.
 
+Instead of calling a search, the function can loop over the rows from
+zero to the count and return at the first match. The loop must read the
+table that the write changes, have no other effect and come before the
+write. `W.run_extension` runs it on the incoming record with one visit
+for each row and one more for the exit test, and forgets every local
+that the loop assigns. A write to a record table must give every column
+a parameter or a literal. The runner copies all columns to a spare row
+one by one, as the source assignment does. The
+[guard proof](../examples/optimizer/add-guard/LAWS.bend) shows that a
+matching guard is in the active prefix afterwards.
+
 The external caller must supply live, correctly typed records with
 disjoint storage. After replay, `checkRecordOutput` in
 [receiver.mjs](../tools/receiver.mjs) takes the receipt, Wasm memory,
@@ -966,6 +1033,13 @@ the caller. It checks the destination, bounds and overlap immediately
 before the call. It supports ordinary records and requires unshared
 memory. It cannot establish ownership, prevent later writes or check
 the source entry condition.
+
+A Boolean query that publishes into one record can also compare text
+from the module's data image, as `opt_len_target_into` does with `len`.
+The proof keeps those bytes fixed, so they must stay apart from the
+published record and from every input. `checkRecordOutput` includes them
+in its overlap check. The assumption that no earlier write changed the
+literal remains with the caller.
 
 The [optimizer path proof](../examples/records/pool_path) reads two
 columns of `Program.symbols` and updates `OptBoundState`. The entry
@@ -1121,6 +1195,25 @@ that these arrays and their headers overlap neither the receiver nor any
 array that the function writes, and each caller has to establish it.
 `checkReceiver` checks it for the arguments of a call.
 Conditions name the field as `["field", "h", "fixed.slots"]`.
+
+#### Fields behind a stored reference
+
+[`life_isl_can_decode_root`](../examples/stored_records/can_decode/conditions.json)
+reads `l.isl.ord_to_glob`, where `isl` is a reference that `Lifetimes`
+stores. The model stays one flat record, with the same keys as for an
+embedded record. The byte offset of such a field is relative to the
+inner record, and its `reference` entry gives the offset of the pointer in
+the parent. The kernel rebuilds both layouts from the archived
+declarations. In Wasm, a load of the pointer has to come before any read of
+the inner record, whose address is a parameter of its own in the theorem.
+
+The caller has to supply a parent whose stored pointer holds the address
+of a live inner record. The two records may overlap or share arrays,
+because the function and its callees must not write anything. Headers and
+rows of the observed arrays have to be live too. The capture and the audit
+refuse a write, an `i64&` parameter, a second stored reference in the same
+parent and a reference from the inner record to a third one.
+Conditions name the field as `["field", "l", "isl.ord_to_glob"]`.
 
 #### Growth loops that must not run
 

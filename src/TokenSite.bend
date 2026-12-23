@@ -35,6 +35,7 @@ def row(+r: L.Allocation) -> Nat:
     case L.FirstTag{rest,row}: 10n
     case L.NextTag{rest,row}: 11n
     case L.LastTag{rest,row}: 11n
+    case L.Edited{rest,fields,steps,head,table,node}: 6n
     case L.Flat{site}: Bool.pick(Nat,Nat.is_eq(L.out(L.Flat{site}),3n),4n,5n)
 
 def field(r: L.Allocation, offset: Nat, to: Nat, tail: W.Code) -> W.Code:

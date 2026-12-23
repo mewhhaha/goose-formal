@@ -122,9 +122,9 @@ def reject_wasm(folder, record, cases, goal="Target.execution", callee=None, *, 
     def quote(raw):
         byte_result = record["signature"]["results"] in ([6], [7], [8])
         images = None
-        if views or flags or record["signature"].get("writer") or "streams" in target:
+        if views or flags or record["signature"].get("writer") or "streams" in target or "report" in target:
             images = wasm.Static(flags, set(), views, set() if target.get("static_views") else None,
-                                 target.get("streams"))
+                                 target.get("streams"), "report" in target)
         code = wasm.Body.read(Reader(raw), arities.get, [], images, byte_result, loops, pushes).declaration(index)
         # A called recursion quotes its own call by the index alone.
         return code if index is None else code.replace(f"n, callee{index}(),", f"n, return{index}(),")

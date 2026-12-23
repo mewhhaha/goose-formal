@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import traceback
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1196,9 +1197,12 @@ def different_comparison(work, folder):
 def compiler_runtime(name, folder):
     import after_walk
     import bitmap
+    import buffer_writers
     import control_words
     import decimal_compiled
     import events
+    import field_writers
+    import region_call
     import grow32
     import integer_slices
     import keywords
@@ -1206,6 +1210,7 @@ def compiler_runtime(name, folder):
     import lookahead
     import branch_walks
     import record_slices
+    import stored_records
     import row_search
     import row_slices
     import span
@@ -1248,6 +1253,8 @@ def compiler_runtime(name, folder):
         row_slices.check(folder)
     elif name in record_slices.NAMES:
         record_slices.check(folder)
+    elif name in stored_records.NAMES:
+        stored_records.check(folder)
     elif name in row_search.CHANGES:
         row_search.check(folder)
     elif name in branch_walks.NAMES:
@@ -1333,6 +1340,9 @@ def compiler_runtime(name, folder):
     elif name == "check_copy_roots":
         import root_copy
         root_copy.check(folder)
+    elif name == "cg_result_types":
+        import number_list
+        number_list.check(folder)
     elif name in ("life_par_sr_set", "life_par_ss_set"):
         import paged_writer
         paged_writer.check(folder)
@@ -1356,6 +1366,9 @@ def compiler_runtime(name, folder):
     elif name in ("life_find", "life_effect_recursive"):
         import nested_scans
         nested_scans.check(folder)
+    elif name == "cg_heap_expr_mentions_sym":
+        import heap_search
+        heap_search.check(folder)
     elif name == "check_in_defer_body":
         import defer_body
         defer_body.check(folder)
@@ -1427,6 +1440,9 @@ def compiler_runtime(name, folder):
     elif name.startswith("cache_get_"):
         import byte_cursor
         byte_cursor.check(folder)
+    elif name == "cache_expect":
+        import byte_cursor
+        byte_cursor.match(folder)
     elif name in ("cache_parse_uint", "driver_number", "driver_size"):
         import decimal_text
         decimal_text.check(folder)
@@ -1454,6 +1470,9 @@ def compiler_runtime(name, folder):
     elif name == "type_index_sync":
         import type_index
         type_index.check(folder)
+    elif name == "type_find":
+        import type_find
+        type_find.check(folder)
     elif name in ("cg_scan_edge", "cg_scan_capture_edge"):
         import scan_edge
         scan_edge.check(folder)
@@ -1497,12 +1516,21 @@ def compiler_runtime(name, folder):
     elif name == "opt_array_path_into":
         import record_answers
         record_answers.array_path(folder)
+    elif name == "opt_len_target_into":
+        import record_answers
+        record_answers.len_target(folder)
     elif name == "opt_sym_const_ub":
         import constant_bound
         constant_bound.check(folder, GOOSEW)
     elif name == "opt_add_nonneg":
         import slot_append
         slot_append.check(folder, GOOSEW)
+    elif name == "opt_add_guard_raw":
+        import guard_append
+        guard_append.check(folder, GOOSEW)
+    elif name == "opt_add_len_eq_raw":
+        import length_append
+        length_append.check(folder)
     elif name in ("check_place_root", "check_reference_kind", "append_child"):
         node_walks.check(folder)
     elif name in ("operation_field_operand", "operation_array_operand"):
@@ -1522,6 +1550,12 @@ def compiler_runtime(name, folder):
         emission_calls.check(folder)
     elif name in decimal_compiled.CASES:
         decimal_compiled.check(folder)
+    elif name in buffer_writers.CASES:
+        buffer_writers.check(folder)
+    elif name in field_writers.CASES:
+        field_writers.check(folder)
+    elif name in region_call.CASES:
+        region_call.check(folder)
     elif name in list_links.CASES:
         list_links.check(folder)
     elif name in grow32.NAMES:
@@ -1606,19 +1640,25 @@ def compiler_examples(work, only=None):
     def runtime(item):
         name, folder = item
         case = f"compiler_runtime:{name}"
-        with phase("example-runtime", case=case):
-            compiler_runtime(name, folder)
+        try:
+            with phase("example-runtime", case=case):
+                compiler_runtime(name, folder)
+        except Exception:
+            traceback.print_exc()
+            raise
         return case
 
+    from tools import workers
+    # Name every failed oracle, not only the first one.
+    guarded = workers.attempt(runtime, Exception)
     if jobs > 1:
-        from concurrent.futures import ThreadPoolExecutor
         # Each oracle has a distinct verified folder and uses private copies
-        # for mutations. Limit concurrent Node/Bend processes on CI runners.
+        # for mutations. Most of it is Python, so threads would use one core.
         # Consume in plan order and join all workers before the shared cases.
-        with ThreadPoolExecutor(max_workers=min(jobs, 4)) as pool:
-            done = list(pool.map(runtime, folders.items()))
+        outcomes = workers.ordered(guarded, folders.items(), min(jobs, 4))
     else:
-        done = [runtime(item) for item in folders.items()]
+        outcomes = map(guarded, folders.items())
+    done = list(workers.settled(outcomes, AssertionError))
     for name, check, *args in COMPILER_CASES:
         if only is None or name in only:
             case = f"{check.__name__}:{name}"
@@ -3132,6 +3172,7 @@ def gate_checks(work):
 def module_checks(work):
     import linkage
     linkage.check_receipts(work, lambda *args: run(CLI, *args))
+    linkage.check_swap(work)
     # Two indistinguishable implementations still need distinct bindings.
     # Prove both under one build, including the private function.
     source = work / "two.goose"
@@ -4090,6 +4131,7 @@ def core_checks(work):
     import table_budgets
     import fall_through
     import record_positions
+    import record_values
     import record_transfer
     import scan_flags
     import hash_type
@@ -4098,14 +4140,18 @@ def core_checks(work):
     import root_writer
     import condition_effects
     import defaults
+    import binary
     import forged_operands
     import linkage
     import private_loops
+    import field_order
     wasm_immediates.check(work)
     wasm_control.check(work)
     wasm_rules.check(work)
     forged_operands.check(work)
     linkage.check(work, GOOSEW)
+    field_order.check()
+    binary.check(work, GOOSEW)
     private_loops.verify()
     select = work / "select"
     shutil.copytree(ROOT / "examples/select", select)
@@ -4144,6 +4190,9 @@ def core_checks(work):
     fall_through.refused(work, GOOSEW)
     record_positions.verify()
     record_positions.positions(work, GOOSEW)
+    record_values.verify()
+    record_values.unsupported(work, GOOSEW)
+    record_values.conditions(work)
     hash_type.embedded()
     pair_writes.verify()
     record_answers.verify(work, GOOSEW)
@@ -4231,6 +4280,8 @@ def writer_checks(work):
     writers(work)
     import after_walk
     after_walk.fixture(GOOSEW)
+    import number_list
+    number_list.fixture(GOOSEW)
     import cached_search
     cached_search.check(GOOSEW)
     import record_output

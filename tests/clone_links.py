@@ -33,10 +33,12 @@ def statements(receipt, source, proof, rules):
     """Bind depth, the two inner budgets and the outer tables at every theorem."""
     bound = capture.walk_parameter(source["functions"][0])
 
-    def audit(book):
-        return kernel.exact_checks(book, receipt["signature"], receipt["wasm"], rules, None, bound)
+    def audit(book, depth=True):
+        return kernel.exact_checks(book, receipt["signature"], receipt["wasm"], rules, None, bound, depth=depth)
 
     checked = audit(proof)
+    # A flag beside the key is a depth only if the captured source says so.
+    reject("unexpected Target_3a_execution statement", audit, proof, False)
     for name in ("execution", "compiled", "certified"):
         label = "certified" if name == "certified" else f"Target_3a_{name}"
         expected = f"{label} : {checked[name]} ="

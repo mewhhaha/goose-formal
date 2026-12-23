@@ -1,11 +1,13 @@
 """Read the integer function ABI and code extents from a Wasm v1 module.
 
-This reader is shared by compilation and saved-proof replay. It trusts
-Wasm validation and only interprets sections needed for the bindings.
+This reader is shared by compilation and saved-proof replay. It only
+interprets sections needed for the bindings. binary.py reads each module
+a second time, and both must agree.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
+from . import binary
 from .capture import TYPES, borrows, parameter_name, row
 
 
@@ -100,6 +102,8 @@ class Layout:
     function_imports: tuple = ()
     memories: bytes = b""
     has_start: bool = False
+    checked: binary.Module | None = None
+    valid: set = field(default_factory=set)
 
     def page_limits(self):
         r = Reader(self.memories)
@@ -165,6 +169,9 @@ class Layout:
         expect(type(index) is int, "invalid function index")
         rank = index - self.imported
         expect(0 <= rank < len(self.bodies), "missing defined function")
+        if index not in self.valid:
+            binary.validate(self.checked, index)
+            self.valid.add(index)
         base, offset, length = self.bodies[rank]
         body = Reader(self.code[offset:offset + length], base)
         groups = []
@@ -225,10 +232,13 @@ def layout(module):
         code.i += length
         expect(code.i <= len(code.data), "incomplete code body")
     code.done()
-    return Layout(count, [signatures[i] for i in indices], exported, code.data, bodies,
-                  sections[11].data if 11 in sections else b"",
-                  sections[6].data if 6 in sections else b"", tuple(function_imports),
-                  sections[5].data if 5 in sections else b"", 8 in sections)
+    result = Layout(count, [signatures[i] for i in indices], exported, code.data, bodies,
+                    sections[11].data if 11 in sections else b"",
+                    sections[6].data if 6 in sections else b"", tuple(function_imports),
+                    sections[5].data if 5 in sections else b"", 8 in sections)
+    result.checked = binary.read(module)
+    binary.compare(result.checked, result)
+    return result
 
 
 def ordinary_indices(nodes, symbols, binary):
@@ -464,6 +474,17 @@ def audit_layout(module, target, functions):
         if output:
             expect(not target.get("calls") and not target.get("callees"), "unexpected output helper")
     traced = "trace" in functions[0]
+    reported = "report" in functions[0]
+    if reported:
+        # The name of the reporter is only known to the checked IR. Bind the
+        # index to a defined function with its signature that is not quoted.
+        index = target.get("report")
+        reader, actual, _ = parsed.body(index)
+        expect(actual == (b"\x7f\x7e\x7e", b"") and index not in
+               [e["function_index"] for e in [target, *target.get("callees", [])]],
+               "error reporter differs from the module")
+    else:
+        expect("report" not in target, "unexpected error reporter")
     if output or traced:
         expect(target.get("streams") == output_imports(parsed), "output import mapping differs from the module")
     else:
@@ -473,11 +494,13 @@ def audit_layout(module, target, functions):
         tag = (fn["results"] == [5] and fn.get("projected") and not fn.get("emission")
                and not fn.get("link") and not fn.get("product"))
         beside = bool(fn.get("projected")) and "position" in (fn.get("writer") or {})
-        expect((output or traced or tag or beside
+        deferred = bool((fn.get("writer") or {}).get("deferred"))
+        fragment = "sequence" in fn.get("emission", {}) or deferred
+        expect((output or traced or reported or tag or beside or fragment
                 or fn["results"] in ([1], [12], [fn.get("slice_result", -1)]))
-               and (not fn.get("writer") or beside)
+               and (not fn.get("writer") or beside or deferred)
                and not fn.get("reference") and fn.get("revision") is None
-               and image == parsed.image(image["address"], len(image["bytes"]), output=output or traced),
+               and image == parsed.image(image["address"], len(image["bytes"]), output=output or traced or reported),
                "saved byte view differs from the module data section")
     for image in target.get("growth_images", []):
         expect(functions[0].get("writer", {}).get("record") and
