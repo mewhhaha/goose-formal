@@ -693,10 +693,11 @@ def expand(e: Expr, +env: Env) -> Expr:
       gate : Expr = Binary{S.SignedLt{},Name{slot},Length{Name{source}}}
       step : Expr = Compute{S.Plus{},False{},Name{slot},Integer{1n}}
       Let{slot,Integer{0n},walk(fuel,slot,gate,expand(stop,env),expand(found,env),step,expand(finish,env))}
-    # One visit for each byte and a last one for the failing test. The
-    # body holds no other loop, so an unexpanded one there cannot run.
+    # One visit for each byte and a last one for the failing test. A
+    # later loop in the body keeps its own trips, so seal its expansion
+    # against the edges of this one.
     case Across{source,body}:
-      descend(S.visits(lookup(env,source)),0n,body)
+      Expanded{descend(S.visits(lookup(env,source)),0n,expand(body,env))}
     case Loop{limit, out, state, body}:
       copies(limit,out,state,expand(body,env),Abort{})
     case RankedTree{record,keys,links,body}:

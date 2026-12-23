@@ -182,7 +182,9 @@ def walk_parameter(function):
     """Find the projected table or direct slice supplying a terminal walk's budget."""
     if "span" in function:
         slot = function["span"]
-        require(type(slot) is int and slot in function["slots"] and not projected_records(function)
+        records = projected_records(function)
+        require(type(slot) is int and slot in function["slots"]
+                and (not records or len(records) == 1 and not function["results"] and slot != function["slots"][0])
                 and not function.get("writer") and not function.get("reference") and "walk" not in function,
                 "invalid slice traversal binding")
         pos = function["slots"].index(slot)
@@ -619,6 +621,9 @@ class Projection:
         self.definitions = []
         self.append_counts = {}
         self.memory = False
+        # A block loop checks each byte before it loads it, so its bytes
+        # are joined by separate shifts and ORs.
+        self.separate = False
         self.arithmetic = False
 
     def record(self, n):
@@ -1541,7 +1546,11 @@ class Projection:
                 self.editable.add(output)
             else:
                 self.read_tables.update(slot for slot in slots[:len(references)] if slot != output)
-            for n in self.edit_prefix(fn, statements, scope, output, prefixes):
+            blocks = any(n["kind"] == 28 for n in statements)
+            if blocks:
+                self.separate = True
+                tree = self.block_updates(fn, statements, scope, output)
+            for n in [] if blocks else self.edit_prefix(fn, statements, scope, output, prefixes):
                 if n["kind"] == 33:
                     self.record(n)
                     actions = list(chain(self.nodes, n["first"]))
@@ -2283,6 +2292,88 @@ class Projection:
                 local, value = slot, self.edit_action(n, scope, slot)
             prefixes.append(f"G.Let{{{local}n, {value},")
         return statements[-1:]
+
+    def block_updates(self, fn, statements, scope, slot):
+        """Record updates, scalar locals and byte loops in source order.
+
+        Each statement continues into the ones after it. A guard has to be
+        the last statement, so that no statement follows both of its paths.
+        """
+        if not statements:
+            return f"G.Name{{{slot}n}}"
+        n, *rest = statements
+        self.record(n)
+        if n["kind"] == 28:
+            return self.block_loop(fn, n, rest, scope, slot)
+        if n["kind"] == 33:
+            actions = list(chain(self.nodes, n["first"]))
+            require(not rest and n["symbol"] == fn["symbol"] and len(actions) == 1, "expected a final record action")
+            return self.block_updates(fn, actions, scope, slot)
+        if n["kind"] == 27:
+            block = row(self.nodes, n["right"])
+            self.record(block)
+            require(not rest and n["type_id"] == block["type_id"] == 0
+                    and n["third"] == n["coerced_type"] == n["captures"] == -1
+                    and block["kind"] == 11 and block["coerced_type"] == block["captures"] == -1
+                    and row(self.nodes, n["left"])["type_id"] == 1, "expected a final guard")
+            guard = self.term(n["left"], scope)
+            inner = list(chain(self.nodes, block["first"]))
+            require(inner, "empty record branch")
+            return f"G.If{{{guard},\n    {self.block_updates(fn, inner, scope.copy(), slot)}, G.Name{{{slot}n}}}}"
+        if n["kind"] == 10:
+            require(rest and n["type_id"] in TYPES and n["type_id"] != 12 and not n["flags"] & (1 << 23)
+                    and row(self.nodes, n["right"])["type_id"] == n["type_id"],
+                    "expected an unconverted scalar binding before the store")
+            value = self.term(n["right"], scope)
+            local = self.bind(fn, n, 10, scope, mutable=bool(n["flags"] & 1))
+        elif n["kind"] == 36 and row(self.nodes, n["left"])["kind"] == 17:
+            local, value = self.local_assign(n, scope)
+        else:
+            local, value = slot, self.edit_action(n, scope, slot)
+            if not rest:
+                return value
+        return f"G.Let{{{local}n, {value},\n    {self.block_updates(fn, rest, scope, slot)}}}"
+
+    def block_loop(self, fn, loop, rest, scope, slot):
+        """A while loop that changes only scalar locals between record updates.
+
+        The length of the only byte slice limits the trips. The test and all
+        assignments remain ordinary expressions. Running out of trips faults.
+        """
+        body, guard = (row(self.nodes, loop[k]) for k in ("right", "left"))
+        require(self.record(loop)["text"] == "while" and self.record(body)["text"] == "{" and body["kind"] == 11
+                and loop["type_id"] == body["type_id"] == 0 and guard["type_id"] == 1 and body["next"] == -1
+                and all(n["coerced_type"] == n["captures"] == -1 for n in (loop, body))
+                and loop["first"] == loop["third"] == loop["symbol"] == -1
+                and loop["next"] == (rest[0]["id"] if rest else -1), "expected a while loop over scalar locals")
+        entry = self.functions[fn["id"]]
+        source, = [s for s, ty in zip(entry["slots"], entry["params"]) if ty == 12] or [None]
+        require(source is not None and entry.setdefault("span", source) == source, "expected one byte slice")
+        walk_parameter(entry)
+        entry["cursor_span"] = True
+        test = self.term(guard["id"], scope)
+        inner = scope.copy()
+        steps = []
+        for n in chain(self.nodes, body["first"]):
+            self.record(n)
+            if n["kind"] == 10:
+                require(not n["flags"] & (1 | 1 << 23) and n["type_id"] in TYPES and n["type_id"] != 12
+                        and row(self.nodes, n["right"])["type_id"] == n["type_id"], "expected an immutable loop local")
+                value = self.term(n["right"], inner)
+                steps.append(f"G.Let{{{self.bind(fn, n, 10, inner)}n, {value},")
+            else:
+                require(n["kind"] == 36 and row(self.nodes, n["left"])["kind"] == 17,
+                        "unsupported statement in a block loop")
+                local, value = self.local_assign(n, inner)
+                steps.append(f"G.Let{{{local}n, {value},")
+        require(steps, "empty loop body")
+        again = "G.Recur{}"
+        for step in reversed(steps):
+            again = f"{step}\n    {again}}}"
+        finish = self.block_updates(fn, rest, scope, slot)
+        entry["traversal"] = next(iter(self.functions.values()))["traversal"] = True
+        self.memory = self.arithmetic = True
+        return f"G.Across{{{source}n, G.If{{{test},\n    {again},\n    {finish}}}}}"
 
     def edit_block(self, actions, scope, slot):
         require(actions, "empty record branch")
@@ -3338,6 +3429,8 @@ class Projection:
         op = {("^=", 33): "BitXor", ("*=", 28): "Multiply", ("|=", 32): "BitOr"}.get(
             (token["text"], n["integer"]))
         ty = lhs["type_id"]
+        if ty == 9 and (token["text"], n["integer"]) == ("+=", 26):
+            op = "WrapAdd"
         signed = {("+=", 26): "Plus", ("-=", 27): "Minus"}.get((token["text"], n["integer"]))
         if ty == 5 and signed:
             self.arithmetic = True
@@ -5451,7 +5544,7 @@ class Projection:
             return f"G.Binary{{S.{op}{{32n}}, {term(n['left'])}, {self.flag_mask(row(nodes, n['right']))}}}"
         if k == 19 and t["text"] == "|" and ty in (5, 6, 7, 8, 9):
             require(sym == -1 and n["integer"] == t["kind"], "expected built-in bitwise OR")
-            if self.gathered(n):
+            if not self.separate and self.gathered(n):
                 shifted = row(nodes, n["right"])
                 bits = row(nodes, shifted["right"])["integer"]
                 return f"G.Binary{{S.Join{{{bits}n, True{{}}}}, {term(n['left'])}, {term(shifted['left'])}}}"

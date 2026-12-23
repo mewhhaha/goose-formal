@@ -1259,7 +1259,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.append(str("S.binary(S.", op, "{", 8 << (n.ty - U8), "n}, S.Exact{}, "));
         expr(c, n.left, work, out); out.append(", ");
         expr(c, n.right, work, out); out.push(')');
-    } else if n.kind == N_BINARY && n.integer == 50 && gathered(ir, n) > 0 {
+    } else if n.kind == N_BINARY && n.integer == 50 && !edits(ir, c.function) && gathered(ir, n) > 0 {
         // The low operand is below the shift, so the OR never carries.
         let high = ir.nodes[n.right];
         out.append(str("S.binary(S.Join{", ir.nodes[high.right].integer, "n, True{}}, S.Exact{}, "));
@@ -2935,6 +2935,8 @@ fn local_assignment(c: Context, n: Node, condition: i64, work: Work&, out: u8[>.
     } else {
         if lhs.ty == I64 && n.integer == 32 {
             out.append(str("S.binary(S.BitOr{64n}, S.Exact{}, v", prev, ", "));
+        } else if lhs.ty == U64 && n.integer == 26 {
+            out.append(str("S.binary(S.WrapAdd{64n}, S.Exact{}, v", prev, ", "));
         } else if lhs.ty < U8 || lhs.ty > U64 || (n.integer != 33 && n.integer != 28 && n.integer != 32) {
             reject(ir, n, "unsupported compound assignment");
         } else {
@@ -4331,6 +4333,156 @@ fn computed_edits(ir: IR, f: Node, first: i64, bs: Binding[>..]&, cell: i64,
     return true;
 }
 
+// The only byte slice of a record update. Its length limits the trips of
+// every loop in the body. Running out of trips is a fault.
+fn block_source(ir: IR, f: Node) -> i64 {
+    var id = f.first;
+    var at = 0;
+    var found = -1;
+    while id >= 0 {
+        if ir.nodes[id].ty == BYTES {
+            if found >= 0 { reject(ir, f, "expected one byte slice"); }
+            found = at;
+        }
+        id = ir.nodes[id].next;
+        at += 1;
+    }
+    if found < 0 { reject(ir, f, "expected a byte slice beside the record"); }
+    return found;
+}
+
+fn has_block_loop(ir: IR, first: i64) -> bool {
+    var id = first;
+    while id >= 0 {
+        if ir.nodes[id].kind == N_WHILE { return true; }
+        id = ir.nodes[id].next;
+    }
+    return false;
+}
+
+// Put text before the pending end of a definition.
+fn prepend(text: const u8[:], rest: u8[>..]&) {
+    var joined: u8[>..] = [];
+    joined.append(text);
+    joined.append(rest[..]);
+    rest.resize(0, 0);
+    rest.append(joined[..]);
+}
+
+// Record updates, scalar locals and byte loops in source order. Every
+// statement continues into the ones after it, so a guard must come last.
+// A loop changes scalar locals only. Its helper receives every live value
+// and contains the later statements. The helper is written before the
+// definition that calls it: out holds the definition in progress, ending
+// holds what is left of it, and callers holds the finished text after it.
+fn emit_blocks(ir: IR, f: Node, first: i64, bs: Binding[>..]&, cell: i64, start: i64, work: Work&,
+               ending: u8[>..]&, out: u8[>..]&) {
+    let source = block_source(ir, f);
+    var callers: u8[>..] = [];
+    var id = first;
+    while id >= 0 {
+        let n = ir.nodes[id];
+        if n.kind == N_WHILE {
+            if n.ty != 0 || n.coerced >= 0 || n.left < 0 || ir.nodes[n.left].ty != BOOL || n.third >= 0 ||
+               n.right < 0 || ir.nodes[n.right].kind != N_BLOCK || ir.nodes[n.right].first < 0 {
+                reject(ir, n, "expected a loop over scalar locals");
+            }
+            let width = bs.len;
+            out.append(str("loop", id, "(S.visits(v", source, ")"));
+            for i in width { out.append(str(", v", i)); }
+            flag_args(work.shared, true, false, out);
+            out.push(')');
+            out.append(ending[..]);
+            prepend(out[start..], callers);
+            ending.resize(0, 0);
+            ending.append(")\n\n");
+            out.resize(start, 0);
+            out.append(str("def loop", id, "(fuel: Nat"));
+            loop_signature(work.shared, width, out, true);
+            out.append("  match fuel:\n    case 0n:\n      S.Fault{}\n    case 1n+n:\n      S.choose(");
+            expr(Context { ir, bs, f, cell }, n.left, work, out);
+            out.append(",\n    ");
+            var item = ir.nodes[n.right].first;
+            while item >= 0 {
+                let action = ir.nodes[item];
+                let here = Context { ir, bs, f, cell };
+                var next = Binding { -1, -1 };
+                out.append("S.bind(");
+                if action.kind == N_VARIABLE {
+                    if action.right < 0 || action.symbol < 0 || (action.flags & (F_VAR | F_MULTI)) != 0 ||
+                       action.ty != ir.nodes[action.right].ty || action.ty < BOOL || action.ty > U64 {
+                        reject(ir, action, "expected an immutable loop local");
+                    }
+                    expr(here, action.right, work, out);
+                    next = Binding { action.symbol, action.ty };
+                } else { next = local_assignment(here, action, -1, work, out); }
+                out.append(str(", +v", bs.len, " =>\n    "));
+                bs.push(next);
+                item = action.next;
+            }
+            out.append(str("loop", id, "(n"));
+            for i in width {
+                let slot = if i == cell { i } else { latest(bs, bs[i].symbol) };
+                out.append(str(", v", slot));
+            }
+            flag_args(work.shared, true, false, out);
+            out.push(')');
+            for i in bs.len - width { out.push(')'); }
+            out.append(",\n    ");
+            bs.resize(width, Binding { -1, -1 });
+            if n.next < 0 { out.append(str("v", cell)); }
+            id = n.next;
+            continue;
+        }
+        let c = Context { ir, bs, f, cell };
+        if n.kind == N_RETURN {
+            if n.symbol != f.symbol || n.next >= 0 || n.first < 0 || ir.nodes[n.first].next >= 0 {
+                reject(ir, n, "expected a final action");
+            }
+            id = n.first;
+            continue;
+        }
+        if n.kind == N_IF {
+            if n.next >= 0 || n.left < 0 || ir.nodes[n.left].ty != BOOL || n.third >= 0 || n.ty != 0 ||
+               n.coerced >= 0 || n.right < 0 || ir.nodes[n.right].kind != N_BLOCK || ir.nodes[n.right].first < 0 {
+                reject(ir, n, "expected a final guard");
+            }
+            out.append("S.choose(");
+            expr(c, n.left, work, out);
+            out.append(",\n    ");
+            prepend(str(", v", cell, ")"), ending);
+            id = ir.nodes[n.right].first;
+            continue;
+        }
+        if n.kind == N_VARIABLE || (n.kind == N_ASSIGN && n.left >= 0 && ir.nodes[n.left].kind == N_NAME) {
+            if n.next < 0 { reject(ir, n, "expected a statement after a local"); }
+            out.append("S.bind(");
+            var next = Binding { -1, -1 };
+            if n.kind == N_VARIABLE {
+                if n.right < 0 || n.symbol < 0 || n.ty != ir.nodes[n.right].ty ||
+                   (n.flags & F_MULTI) != 0 || n.ty < BOOL || n.ty > U64 {
+                    reject(ir, n, "expected a scalar initializer");
+                }
+                expr(c, n.right, work, out);
+                next = Binding { n.symbol, n.ty };
+            } else { next = local_assignment(c, n, -1, work, out); }
+            out.append(str(", +v", bs.len, " =>\n    "));
+            bs.push(next);
+            prepend(")", ending);
+        } else if n.next < 0 {
+            edit(c, id, work, out);
+        } else {
+            out.append(if effect_call(ir, id) { "S.chain(" } else { "S.bind(" });
+            edit(c, id, work, out);
+            out.append(str(", +v", cell, " =>\n    "));
+            prepend(")", ending);
+        }
+        id = n.next;
+    }
+    out.append(ending[..]);
+    out.append(callers[..]);
+}
+
 // Bind the output of a long series of dependent scalar updates at
 // explicit boundaries. A proof can check each stage independently.
 // No arguments or local variables besides the receiver cross a boundary.
@@ -4568,6 +4720,17 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     if edits(ir, f) {
         if id < 0 { reject(ir, f, "empty record body"); }
         if emit_guarded_push(Context { ir, bindings, f, -1 }, id, work, out) { return; }
+        if has_block_loop(ir, id) {
+            if cell != 0 || bindings.len < 2 || projected(ir, bindings[1].ty) { reject(ir, f, "expected one record"); }
+            work.memory = true;
+            out.append("  ");
+            for i in bindings.len { out.append(str("S.seq(v", i, ", ")); }
+            var closing: u8[>..] = [];
+            for i in bindings.len { closing.push(')'); }
+            closing.append("\n\n");
+            emit_blocks(ir, f, id, bindings, cell, start, work, closing, out);
+            return;
+        }
         if cell == 0 && edit_stages(ir, f, index, id, bindings, start, work, out) { return; }
         if computed_edits(ir, f, id, bindings, cell, work, out) { return; }
         if bindings.len > 1 && projected(ir, bindings[1].ty) {

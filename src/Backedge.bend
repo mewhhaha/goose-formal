@@ -107,14 +107,14 @@ def read_preserves(counter,base,ops,ls,i):
 law range_preserves:
   for +i: Nat
   for +j: Nat
-  for ops: W.Code
+  for +ops: W.Code
   for +ls: W.Locals
   for +key: Nat
   {W.get(W.resume_locals(W.Step{W.Get{i},W.Step{W.Get{j},W.Step{W.GeS64{},ops}}},ls),key) ==
    W.get(ls,key) : W.Slot}
 
 def range_preserves(i,j,ops,ls,key):
-  prefix_preserves(W.counted_prefix(i,1n+j),ls,key)
+  prefix_preserves(W.folding(ops,W.counted_prefix(i,1n+j)),ls,key)
 
 law header_preserves:
   for i: Nat

@@ -3227,15 +3227,39 @@ def read_prefix(ops: Code) -> Nat:
     case Call{_,_,_,tail}: read_prefix(tail)
     case _: 9n
 
+# A loop that joins several loads keeps the length and the data address
+# above its temporaries. Find the highest local that a trip reads.
+def highest(ops: Code, +top: Nat) -> Nat:
+  match ops:
+    case Step{Get{+i},tail}: highest(tail,Bool.pick(Nat,Nat.is_lt(top,i),i,top))
+    case Step{_,tail}: highest(tail,top)
+    case Call{_,_,_,tail}: highest(tail,top)
+    case Block{_,tail}: highest(tail,top)
+    case IfVoid{_,tail}: highest(tail,top)
+    case _: top
+
+# A loop that folds each byte into an accumulator reads it before the
+# bounds check of the load.
+def folding(ops: Code, +n: Nat) -> Nat:
+  match ops:
+    case Step{BrIf{1n},Step{Get{a},Step{Get{i},Step{Get{j},Step{Ge64{},rest}}}}}: 1n+highest(rest,n)
+    case _: n
+
 def resume_locals(body: Code, ls: Locals) -> Locals:
   match body:
+    # A traversal by whole blocks compares its cursor with the last start
+    # of a block.
+    case Step{Get{i},Step{Get{+j},Step{GtS64{},Step{BrIf{1n},+ops}}}}:
+      +ls = ls
+      Bool.pick(Locals,Nat.is_lt(j,9n),window(Step{Get{i},Step{Get{j},Step{GtS64{},Step{BrIf{1n},ops}}}},ls),
+        prefix(1n+highest(ops,j),ls))
     # A row iterator refreshes its header before comparing two
     # counters. This prefix also covers the owner and copy address.
     case Step{Get{i},Step{Small32{off},Step{Add32{},ops}}}:
       prefix(12n,ls)
     case Step{Get{+i},Step{Get{+j},Step{GeS64{},ops}}}:
       # A second slice bound can occupy the local after the limit.
-      prefix(counted_prefix(i,1n+j),ls)
+      prefix(folding(ops,counted_prefix(i,1n+j)),ls)
     case Step{Get{i},Step{False32{},Step{LtS32{},ops}}}:
       prefix(9n,ls)
     case Step{Get{i},Step{Large32{size},Call{index,2n,resolver,tail}}}:
