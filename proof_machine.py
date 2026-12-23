@@ -242,7 +242,8 @@ def proof(bend, folder, target, capture):
     if not capture.writer or not capture.writer.get("fixed"):
         raise ValueError("machine trace needs a fixed writer")
     prologue, chunks, epilogue = split(target)
-    budget = re.search(r"\{E\.scratch\(code\(\)\) == (\d+n) : Nat\}", target)
+    # Sizes from 256 bytes are written as two LEB groups.
+    budget = re.search(r"\{E\.scratch\(code\(\)\) == (\d+n|W\.number\(W\.Groups\{\d+n, \d+n\}\)) : Nat\}", target)
     if not budget:
         raise ValueError("fixed writer needs a checked frame reservation")
     budget = budget[1]

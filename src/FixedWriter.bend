@@ -23,44 +23,44 @@ def done(+flag: Bool, +v: S.Atom, after: @+v:S.Value -> S.Value, +out: S.Value,
     case True{}: ok
     case False{}: ok
 
-def run(+call: G.Expr,+rest: G.Expr,+env: G.Env,+v: S.Atom,+out: S.Value,
+def run(+slot: Nat,+call: G.Expr,+rest: G.Expr,+env: G.Env,+v: S.Atom,+out: S.Value,
         value: {G.execute(call,env,S.Exact{}) == S.Good{v} : S.Value},
-        next: {G.execute(rest,G.Bind{0n,S.Good{v},env},S.Exact{}) == out : S.Value}) ->
-  {G.execute(G.Let{0n,call,rest},env,S.Exact{}) == out : S.Value}:
+        next: {G.execute(rest,G.Bind{slot,S.Good{v},env},S.Exact{}) == out : S.Value}) ->
+  {G.execute(G.Let{slot,call,rest},env,S.Exact{}) == out : S.Value}:
   %Equal.sym(S.Value,G.execute(call,env,S.Exact{}),S.Good{v},value) :
-    {S.stage(G.replaces(0n,call),_,+z => G.execute(rest,G.Bind{0n,z,env},S.Exact{})) == out : S.Value}
-  done(G.replaces(0n,call),v,+z => G.execute(rest,G.Bind{0n,z,env},S.Exact{}),out,next)
+    {S.stage(G.replaces(slot,call),_,+z => G.execute(rest,G.Bind{slot,z,env},S.Exact{})) == out : S.Value}
+  done(G.replaces(slot,call),v,+z => G.execute(rest,G.Bind{slot,z,env},S.Exact{}),out,next)
 
 # A fixed unrolling bound is independent of the sizing environment.
 # Prove this once for each tail, so expansion does not repeatedly scan
 # all later calls. The execution environment still records every write.
-def static_part(+e: G.Expr,+call: G.Expr,+rest: G.Expr,
-                form: {e == G.Let{0n,call,rest} : G.Expr},
+def static_part(+slot: Nat,+e: G.Expr,+call: G.Expr,+rest: G.Expr,
+                form: {e == G.Let{slot,call,rest} : G.Expr},
                 first: {G.needs_expansion(call,False{}) == False{} : Bool},
                 tail: {G.needs_expansion(rest,False{}) == False{} : Bool}) ->
   {G.needs_expansion(e,False{}) == False{} : Bool}:
-  %Equal.sym(G.Expr,e,G.Let{0n,call,rest},form) : {G.needs_expansion(_,False{}) == False{} : Bool}
+  %Equal.sym(G.Expr,e,G.Let{slot,call,rest},form) : {G.needs_expansion(_,False{}) == False{} : Bool}
   %Equal.sym(Bool,G.needs_expansion(call,False{}),False{},first) :
     {Bool.or(_,G.needs_expansion(rest,False{})) == False{} : Bool}
   tail
 
-# Check a single expanded call and connect its result to the next
-# evaluation, with the old environment under the fresh output binding.
-def advance(+e: G.Expr,+call: G.Expr,+rest: G.Expr,+base: G.Env,+env: G.Env,
+# Check a single expanded call or setup value and connect its result to the next
+# evaluation, with the old environment under the fresh binding.
+def advance(+slot: Nat,+e: G.Expr,+call: G.Expr,+rest: G.Expr,+base: G.Env,+env: G.Env,
             +v: S.Atom,+after: G.Env,+answer: S.Value,
-            form: {e == G.Let{0n,call,rest} : G.Expr},
-            binding: {after == G.Bind{0n,S.Good{v},env} : G.Env},
+            form: {e == G.Let{slot,call,rest} : G.Expr},
+            binding: {after == G.Bind{slot,S.Good{v},env} : G.Env},
             fixed: {G.needs_expansion(rest,False{}) == False{} : Bool},
             value: {G.execute(G.expand(call,base),env,S.Exact{}) == S.Good{v} : S.Value},
             tail: {G.execute(G.expand(rest,base),after,S.Exact{}) == answer : S.Value}) ->
   {G.execute(G.expand(e,base),env,S.Exact{}) == answer : S.Value}:
-  %Equal.sym(G.Expr,e,G.Let{0n,call,rest},form) :
+  %Equal.sym(G.Expr,e,G.Let{slot,call,rest},form) :
     {G.execute(G.expand(_,base),env,S.Exact{}) == answer : S.Value}
   +head = G.expand(call,base)
   %Equal.sym(Bool,G.needs_expansion(rest,False{}),False{},fixed) :
-    {G.execute(G.Let{0n,head,Bool.pick(G.Expr,_,
-         G.expand(rest,G.extend_scope(0n,head,base)),G.expand(rest,base))},env,S.Exact{}) == answer : S.Value}
-  run(head,G.expand(rest,base),env,v,answer,value,
+    {G.execute(G.Let{slot,head,Bool.pick(G.Expr,_,
+         G.expand(rest,G.extend_scope(slot,head,base)),G.expand(rest,base))},env,S.Exact{}) == answer : S.Value}
+  run(slot,head,G.expand(rest,base),env,v,answer,value,
     %binding : {G.execute(G.expand(rest,base),_,S.Exact{}) == answer : S.Value}
     tail)
 

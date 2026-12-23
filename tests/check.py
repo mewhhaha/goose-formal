@@ -82,9 +82,6 @@ def batch(source, plan, only=None):
             raise ValueError("expected a nonempty ordered subset of the batch")
         for name in only:
             cmd.extend(["--only", name])
-    # Keep the original IR and statistics for the decimal initializer.
-    if plan == COMPILER_PLAN and any(r["function"] == "cc_word_byte" for r in requests):
-        cmd.extend(["--coverage", source.parent])
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode:
         raise AssertionError(result.stdout + result.stderr)
@@ -1200,6 +1197,7 @@ def compiler_runtime(name, folder):
     import after_walk
     import bitmap
     import control_words
+    import decimal_compiled
     import events
     import grow32
     import integer_slices
@@ -1270,7 +1268,8 @@ def compiler_runtime(name, folder):
     elif name in ("wb_signed_op", "wb_i32", "wb_i64", "wa_const", "wa_add", "cg_const_integer", "cg_scale_index"):
         import signed_ops
         signed_ops.check(folder)
-    elif name in ("cg_allocator_body", "cg_float_wrap_body", "cg_header_publish_body", "cg_prefix_mapping_body"):
+    elif name in ("cg_allocator_body", "cg_float_wrap_body", "cg_header_publish_body", "cg_prefix_mapping_body",
+                  "cg_resolver_body"):
         import fixed_writers
         fixed_writers.check(folder)
     elif name in ("wb_slice_s", "wb_slice_u"):
@@ -1309,6 +1308,15 @@ def compiler_runtime(name, folder):
     elif name == "parse_find_ns_alias":
         import ns_alias
         ns_alias.check(folder)
+    elif name == "check_resolve_component":
+        import resolve_component
+        resolve_component.check(folder)
+    elif name == "validation_contains_binding":
+        import nested_calls
+        nested_calls.check(folder)
+    elif name == "validation_fresh_local":
+        import nested_entry
+        nested_entry.check(folder)
     elif name == "cc_region_width":
         import region_capture
         import region_conditions
@@ -1330,6 +1338,9 @@ def compiler_runtime(name, folder):
         import run_reference
         guard_links.check(folder)
         run_reference.check(folder)
+    elif name == "cc_fixed_storage":
+        import fixed_storage
+        fixed_storage.check(folder)
     elif name == "cc_stage_kind":
         import stage_kind
         stage_kind.check_member(folder)
@@ -1369,7 +1380,10 @@ def compiler_runtime(name, folder):
     elif name.startswith("cache_get_"):
         import byte_cursor
         byte_cursor.check(folder)
-    elif name in ("cache_sip_round", "cache_sp_i64", "cache_sp_u8"):
+    elif name in ("cache_parse_uint", "driver_number", "driver_size"):
+        import decimal_text
+        decimal_text.check(folder)
+    elif name in ("cache_sip_round", "cache_sp_i64", "cache_sp_u8", "cache_sp_bytes"):
         import cache_round
         cache_round.check(folder)
     elif name in ("cg_scan_node_flag", "cg_scan_symbol_flag"):
@@ -1387,12 +1401,24 @@ def compiler_runtime(name, folder):
     elif name in ("cg_scan_edge", "cg_scan_capture_edge"):
         import scan_edge
         scan_edge.check(folder)
+    elif name == "cg_frame_owner":
+        import frame_owner
+        frame_owner.check(folder)
+    elif name == "cg_record_image":
+        import record_image_proof
+        record_image_proof.check(folder)
+        # Run the functions that call this recursion on fixed tables.
+        import image_callers
+        for caller in image_callers.CALLERS:
+            output = run(CLI, "goals", SELFHOST / "main.goose", caller,
+                         "--module", SELFHOST / "codegen.goose", "--wasm", "-O2")
+            image_callers.check(output.decode().splitlines()[-1])
     elif name == "cg_byte_record":
         import byte_record
         byte_record.check(folder)
-        # Two callers have no complete proof, so replay their generated goals
-        # on fixed tables. One queries this predicate in a loop of its own
-        # and the other before a recursive call.
+        # Replay the generated goals of two callers on fixed tables. One
+        # queries this predicate in a loop of its own and has a general
+        # proof too. The other asks before a recursive call.
         import receiver_walk
         import record_image
 
@@ -1435,6 +1461,11 @@ def compiler_runtime(name, folder):
         word_ops.check(folder)
     elif name in events.CASES:
         events.check(folder)
+    elif name in ("cg_wire_advance", "cg_sp_node_ptr"):
+        import emission_calls
+        emission_calls.check(folder)
+    elif name in decimal_compiled.CASES:
+        decimal_compiled.check(folder)
     elif name in list_links.CASES:
         list_links.check(folder)
     elif name in grow32.NAMES:
@@ -1447,12 +1478,6 @@ def compiler_runtime(name, folder):
         keywords.check(folder)
     else:
         run("node", ROOT / "tests/wasm.mjs", folder)
-
-    # Reuse a checked codegen_c.goose module once per batch. The
-    # separate cc_u64 fragment checks do not add a certified root.
-    if name == "cc_word_byte":
-        import decimal_loop
-        decimal_loop.check(folder / "Module.wasm", selfhost=SELFHOST)
 
 
 def word_operators():
@@ -2192,6 +2217,27 @@ fn copied(t: const Table&, id: i64) -> bool {
     for level in ("-O0", "-O2"):
         folder = verify(path, "accepts", "--auto", "--wasm", level)
         run(CLI, "replay", folder / "receipt.json", "--kernel-only")
+    # A u16 column is zero extended, also from a row copied to the frame.
+    rows = work / "halfword.goose"
+    rows.write_text("""struct Token { start: i32, end: i32, source: u16, kind: u8, flags: u8 }
+struct Program { text: i64, tokens: Token[>..] }
+fn guarded(p: const Program&, token: i64) -> u16 {
+    if token < 0 || token >= p.tokens.len { return 0; }
+    return p.tokens[token].source;
+}
+fn copied(p: const Program&, token: i64) -> i64 {
+    let t = p.tokens[token];
+    return t.source as i64;
+}
+""")
+    conditions = work / "halfword.json"
+    conditions.write_text(json.dumps([{"function": "copied", "requires":
+                                       ["<", "token", ["len", ["field", "p", "tokens"]]]}]))
+    folder = verify(rows, "copied", "--auto", "--contracts", conditions, "--wasm", "-O2")
+    target = (folder / "Target.bend").read_text()
+    assert "W.LoadU16{}" in target and "W.Copy{}" in target
+    run(CLI, "replay", folder / "receipt.json", "--kernel-only")
+    verify(rows, "guarded", "--auto", "--wasm", "-O2")
     print("Guarded rows passed. Missing, late and unrelated bounds checks were rejected")
 
 
@@ -3958,9 +4004,11 @@ def core_checks(work):
     import root_writer
     import defaults
     import forged_operands
+    import private_loops
     wasm_immediates.check(work)
     wasm_control.check(work)
     forged_operands.check(work)
+    private_loops.verify()
     select = work / "select"
     shutil.copytree(ROOT / "examples/select", select)
     mistranslation(work, verify(select / "select.goose", "select", select))
@@ -3979,6 +4027,10 @@ def core_checks(work):
     compact_masks(work)
     import fixed_writers
     fixed_writers.check_constants(work)
+    import conditional_pair
+    updates = work / "conditional-pair"
+    updates.mkdir()
+    conditional_pair.check(updates)
     layout_flags.verify()
     receiver_queries.verify()
     layout_choices.verify()
@@ -4076,6 +4128,12 @@ def writer_checks(work):
     after_walk.fixture(GOOSEW)
     import cached_search
     cached_search.check(GOOSEW)
+    import resolve_component
+    resolve_component.fixture(GOOSEW)
+    import nested_calls
+    nested_calls.fixture(GOOSEW)
+    import nested_entry
+    nested_entry.fixture()
     checked_casts(work)
     import list_links
     list_links.fixture(work)

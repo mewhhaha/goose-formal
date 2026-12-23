@@ -1,0 +1,6 @@
+[
+  {
+    "function": "cache_sp_bytes",
+    "requires": ["signed>=", ["len", "data"], 0]
+  }
+]

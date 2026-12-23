@@ -16,6 +16,8 @@ def read(width: W.Width, bytes: List<&2, Nat>) -> W.Slot:
       W.Small{x}
     case W.Halfword{} a <> b <> rest:
       W.Signed16{E.decode([a,b])}
+    case W.Unsigned16{} a <> b <> rest:
+      W.Half{E.decode([a,b])}
     case W.Dword{} a <> b <> c <> d <> rest:
       W.Full32{E.decode([a,b,c,d])}
     case W.Word{} a <> b <> c <> d <> e <> f <> g <> h <> rest:
@@ -27,6 +29,8 @@ def instruction(width: W.Width) -> W.Instr:
   match width:
     case W.Halfword{}:
       W.LoadS16{}
+    case W.Unsigned16{}:
+      W.LoadU16{}
     case W.Dword{}:
       W.Load32{0n}
     case W.Word{}:
@@ -68,6 +72,8 @@ def load(+width: W.Width, base: Nat, +at: Nat, +cells: W.Slot,
     case W.Byte{}:
       {==}
     case W.Halfword{}:
+      {==}
+    case W.Unsigned16{}:
       {==}
     case W.Dword{}:
       {==}

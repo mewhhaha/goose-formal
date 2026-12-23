@@ -5,7 +5,6 @@ import ./Goose.bend as G
 import ./ListLinks.bend as L
 import ./MarkTail.bend as K
 import ./MemoRows.bend as M
-import ./Model.bend as Model
 import ./Refine.bend as F
 import ./Requires.bend as E
 import ./Semantics.bend as S
@@ -226,59 +225,173 @@ def turn(+checked: Bool, +p: S.Policy, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,
   front(b,p,old,node,K.owner(xs,ys),set(checked,j,p,record(xs,ys),S.bit(True{})),
     +v => follow(load(xs,v),p,K.value(xs,empty),tail,checked,j))
 
-def model(n: Nat, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +j: Nat) ->
-  {Model.query0(n,record(xs,ys),S.word(j)) == K.value(xs,K.search(n,xs,ys,j)) : S.Value}:
+# The recursion is the captured function itself, or the first call that
+# another function makes. A checked call tests its condition first.
+def recursion(t: G.Expr) -> G.Expr:
+  match t:
+    case G.Block{G.Ranked{r,k,l,x}}: G.Ranked{r,k,l,x}
+    case G.Block{G.Return{G.Let{_,G.Share{G.Call{_,G.Let{_,_,G.Let{_,_,G.Block{x}}}}},_}}}: x
+    case G.Block{G.Return{G.Let{_,G.Share{G.Call{_,G.Let{_,_,G.Let{_,_,G.If{_,G.Block{x},_}}}}},_}}}: x
+    case _: G.Abort{}
+
+def level(t: G.Expr) -> G.Expr:
+  match t:
+    case G.Ranked{_,_,_,x}: x
+    case _: G.Abort{}
+
+def whole(checked: Bool) -> G.Expr:
+  Bool.pick(G.Expr,checked,Q.enforce(C.tree(),E.rules()),C.tree())
+
+def tree(checked: Bool) -> G.Expr:
+  level(recursion(whole(checked)))
+
+# The symbols of one captured copy are numbered from its receiver.
+def receiver(t: G.Expr) -> Nat:
+  match t:
+    case G.Ranked{r,_,_,_}: r
+    case _: 0n
+
+def slot(k: Nat) -> Nat:
+  Nat.add(k,receiver(recursion(C.tree())))
+
+# Inside another function the recursive call has to meet the entry
+# condition of the recursion again. The condition is part of the text.
+def gated(t: G.Expr) -> Bool:
+  match t:
+    case G.Let{_,_,G.If{_,_,G.Let{_,_,G.If{_,_,G.Let{_,_,G.Return{G.Let{_,G.Share{G.If{_,_,G.Call{_,G.Let{_,_,G.Let{_,_,G.If{_,_,_}}}}}},_}}}}}}}: True{}
+    case _: False{}
+
+def allowed(p: S.Policy, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, v: S.Value) -> S.Value:
+  +p = p
+  +size = S.word(S.rows(ys))
+  S.binary(S.And{},p,S.binary(S.And{},p,S.bit(S.descending(ys,0n,0n,False{})),S.bit(S.descending(xs,0n,1n,False{}))),
+    S.binary(S.And{},p,S.binary(S.Le{},p,size,S.word(S.rows(xs))),S.binary(S.Lt{},p,v,size)))
+
+def gate(g: Bool, p: S.Policy, xs: List<&2,List<&2,Nat>>, ys: List<&2,List<&2,Nat>>, v: S.Value, +x: S.Value) -> S.Value:
+  Bool.pick(S.Value,g,S.choose(allowed(p,xs,ys,v),x,S.Fault{}),x)
+
+def fits(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, i: Nat) -> Bool:
+  Bool.and(Bool.and(S.descending(ys,0n,0n,False{}),S.descending(xs,0n,1n,False{})),
+    Bool.and(Nat.is_le(S.rows(ys),S.rows(xs)),Nat.is_lt(i,S.rows(ys))))
+
+def limited(g: Bool, ok: Bool, r: K.Reply) -> K.Reply:
+  Bool.pick(K.Reply,Bool.or(Bool.not(g),ok),r,K.Failed{})
+
+# The search with that test in front of every recursive call.
+def asked(n: Nat, +g: Bool, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat) -> K.Reply:
+  match n:
+    case 0n: K.Failed{}
+    case 1n+k:
+      +old = K.cell(ys,i,1n)
+      +node = K.cell(ys,i,0n)
+      +next = K.cell(xs,node,1n)
+      K.round(Nat.is_lt(i,S.rows(ys)),Nat.is_eq(old,0n),K.Found{Nat.is_eq(old,2n),ys},Cmp.is_lt(Z.compare(node,0n)),K.cached(True{},ys,i),
+        Nat.is_lt(node,S.rows(xs)),Cmp.is_lt(Z.compare(next,0n)),K.Found{True{},ys},limited(g,fits(xs,ys,next),asked(k,g,xs,ys,next)),i)
+
+def free(n: Nat, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat) -> {asked(n,False{},xs,ys,i) == K.search(n,xs,ys,i) : K.Reply}:
   match n:
     case 0n: {==}
     case 1n+ +k:
-      +next = K.cell(xs,K.cell(ys,j,0n),1n)
-      turn(False{},S.Exact{},xs,ys,j,+v => Model.query0(k,record(xs,ys),v),K.search(k,xs,ys,next),
-        model(k,xs,ys,next),kept(k,xs,ys,next))
+      +old = K.cell(ys,i,1n)
+      +node = K.cell(ys,i,0n)
+      +next = K.cell(xs,node,1n)
+      %free(k,xs,ys,next) : {asked(1n+k,False{},xs,ys,i) == K.round(Nat.is_lt(i,S.rows(ys)),Nat.is_eq(old,0n),K.Found{Nat.is_eq(old,2n),ys},
+        Cmp.is_lt(Z.compare(node,0n)),K.cached(True{},ys,i),Nat.is_lt(node,S.rows(xs)),Cmp.is_lt(Z.compare(next,0n)),K.Found{True{},ys},_,i) : K.Reply}
+      {==}
 
-def tree(checked: Bool) -> G.Expr:
-  A.find(Bool.pick(G.Expr,checked,Q.enforce(C.tree(),E.rules()),C.tree()))
+def bounded(+g: Bool, +ok: Bool, +r: K.Reply, +size: Nat, sized: Sized(r,size)) -> Sized(limited(g,ok,r),size):
+  match g ok:
+    case False{} _: sized
+    case True{} True{}: sized
+    case True{} False{}: Unit{}
+
+def held(n: Nat, +g: Bool, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +j: Nat) -> Sized(asked(n,g,xs,ys,j),S.rows(ys)):
+  match n:
+    case 0n: Unit{}
+    case 1n+ +k:
+      +old = K.cell(ys,j,1n)
+      +node = K.cell(ys,j,0n)
+      +next = K.cell(xs,node,1n)
+      +size = S.rows(ys)
+      rounded(Nat.is_lt(j,size),Nat.is_eq(old,0n),K.Found{Nat.is_eq(old,2n),ys},Cmp.is_lt(Z.compare(node,0n)),
+        K.cached(True{},ys,j),Nat.is_lt(node,S.rows(xs)),Cmp.is_lt(Z.compare(next,0n)),K.Found{True{},ys},
+        limited(g,fits(xs,ys,next),asked(k,g,xs,ys,next)),j,size,{==},published(K.Found{True{},ys},j,size,{==}),{==},
+        bounded(g,fits(xs,ys,next),asked(k,g,xs,ys,next),size,held(k,g,xs,ys,next)))
+
+def tested(+p: S.Policy, +a: Bool, +b: Bool, +c: Bool, +d: Bool, +xs: List<&2,List<&2,Nat>>, +r: K.Reply) ->
+  {S.choose(S.binary(S.And{},p,S.binary(S.And{},p,S.bit(a),S.bit(b)),S.binary(S.And{},p,S.bit(c),S.bit(d))),K.value(xs,r),S.Fault{}) ==
+   K.value(xs,limited(True{},Bool.and(Bool.and(a,b),Bool.and(c,d)),r)) : S.Value}:
+  match p a b c d:
+    case S.Exact{} True{} True{} True{} True{}: {==}
+    case S.Exact{} True{} True{} True{} False{}: {==}
+    case S.Exact{} True{} True{} False{} _: {==}
+    case S.Exact{} True{} False{} _ _: {==}
+    case S.Exact{} False{} _ _ _: {==}
+    case S.Modulo{_} True{} True{} True{} True{}: {==}
+    case S.Modulo{_} True{} True{} True{} False{}: {==}
+    case S.Modulo{_} True{} True{} False{} _: {==}
+    case S.Modulo{_} True{} False{} _ _: {==}
+    case S.Modulo{_} False{} _ _ _: {==}
+
+def sized(+p: S.Policy, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat) ->
+  {allowed(p,xs,ys,S.word(i)) == S.binary(S.And{},p,S.binary(S.And{},p,S.bit(S.descending(ys,0n,0n,False{})),S.bit(S.descending(xs,0n,1n,False{}))),
+    S.binary(S.And{},p,S.bit(Nat.is_le(S.rows(ys),S.rows(xs))),S.bit(Nat.is_lt(i,S.rows(ys))))) : S.Value}:
+  match p:
+    case S.Exact{}: {==}
+    case S.Modulo{_}: {==}
+
+def gates(+g: Bool, +p: S.Policy, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat, +x: S.Value, +r: K.Reply,
+          same: {x == K.value(xs,r) : S.Value}) ->
+  {gate(g,p,xs,ys,S.word(i),x) == K.value(xs,limited(g,fits(xs,ys,i),r)) : S.Value}:
+  match g:
+    case False{}: same
+    case True{}:
+      %Equal.sym(S.Value,x,K.value(xs,r),same) : {gate(True{},p,xs,ys,S.word(i),_) == K.value(xs,limited(True{},fits(xs,ys,i),r)) : S.Value}
+      +a = S.descending(ys,0n,0n,False{})
+      +b = S.descending(xs,0n,1n,False{})
+      +c = Nat.is_le(S.rows(ys),S.rows(xs))
+      +d = Nat.is_lt(i,S.rows(ys))
+      %Equal.sym(S.Value,allowed(p,xs,ys,S.word(i)),S.binary(S.And{},p,S.binary(S.And{},p,S.bit(a),S.bit(b)),S.binary(S.And{},p,S.bit(c),S.bit(d))),
+          sized(p,xs,ys,i)) : {S.choose(_,K.value(xs,r),S.Fault{}) == K.value(xs,limited(True{},fits(xs,ys,i),r)) : S.Value}
+      tested(p,a,b,c,d,xs,r)
 
 def scope(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, j: S.Value, env: G.Env) -> G.Env:
-  G.Bind{1n,j,G.Bind{0n,record(xs,ys),env}}
+  G.Bind{slot(1n),j,G.Bind{slot(0n),record(xs,ys),env}}
 
 # Every column read so far is still bound when the call is made.
 def frame(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +j: Nat, +v: S.Value, +env: G.Env) -> G.Env:
   +b = Nat.is_lt(j,S.rows(ys))
-  scope(xs,ys,v,G.Bind{11n,v,G.Bind{3n,S.within(b,S.word(K.cell(ys,j,0n))),
-    G.Bind{2n,S.within(b,S.word(K.cell(ys,j,1n))),scope(xs,ys,S.word(j),env)}}})
+  scope(xs,ys,v,G.Bind{slot(11n),v,G.Bind{slot(3n),S.within(b,S.word(K.cell(ys,j,0n))),
+    G.Bind{slot(2n),S.within(b,S.word(K.cell(ys,j,1n))),scope(xs,ys,S.word(j),env)}}})
 
 def run(n: Nat, links: Nat, checked: Bool, +env: G.Env, +p: S.Policy) -> S.Value:
   G.execute(G.descend(n,links,tree(checked)),env,p)
 
+def next(+k: Nat, +links: Nat, +checked: Bool, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +j: Nat, +env: G.Env, +p: S.Policy, +v: S.Value) -> S.Value:
+  S.seq(v,gate(gated(tree(checked)),p,xs,ys,v,run(k,links,checked,frame(xs,ys,j,v,env),p)))
+
 def expand(+k: Nat, +links: Nat, +checked: Bool, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +j: Nat, +env: G.Env, +p: S.Policy) ->
   {run(1n+k,links,checked,scope(xs,ys,S.word(j),env),p) ==
-   visit(checked,p,xs,ys,j,+v => S.seq(v,run(k,links,checked,frame(xs,ys,j,v,env),p))) : S.Value}:
+   visit(checked,p,xs,ys,j,+v => next(k,links,checked,xs,ys,j,env,p,v)) : S.Value}:
   match checked:
     case True{}: {==}
     case False{}: {==}
 
 def calls(n: Nat, +links: Nat, +checked: Bool, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +j: Nat, +env: G.Env, +p: S.Policy) ->
-  {run(n,links,checked,scope(xs,ys,S.word(j),env),p) == K.value(xs,K.search(n,xs,ys,j)) : S.Value}:
+  {run(n,links,checked,scope(xs,ys,S.word(j),env),p) == K.value(xs,asked(n,gated(tree(checked)),xs,ys,j)) : S.Value}:
   match n:
     case 0n: {==}
     case 1n+ +k:
-      +next = K.cell(xs,K.cell(ys,j,0n),1n)
+      +g = gated(tree(checked))
+      +i = K.cell(xs,K.cell(ys,j,0n),1n)
+      +r = asked(k,g,xs,ys,i)
+      +fit = fits(xs,ys,i)
       Equal.trans(S.Value,run(1n+k,links,checked,scope(xs,ys,S.word(j),env),p),
-        visit(checked,p,xs,ys,j,+v => S.seq(v,run(k,links,checked,frame(xs,ys,j,v,env),p))),K.value(xs,K.search(1n+k,xs,ys,j)),
+        visit(checked,p,xs,ys,j,+v => next(k,links,checked,xs,ys,j,env,p,v)),K.value(xs,asked(1n+k,g,xs,ys,j)),
         expand(k,links,checked,xs,ys,j,env,p),
-        turn(checked,p,xs,ys,j,+v => S.seq(v,run(k,links,checked,frame(xs,ys,j,v,env),p)),K.search(k,xs,ys,next),
-          calls(k,links,checked,xs,ys,next,
-            G.Bind{11n,S.word(next),G.Bind{3n,S.within(Nat.is_lt(j,S.rows(ys)),S.word(K.cell(ys,j,0n))),
-              G.Bind{2n,S.within(Nat.is_lt(j,S.rows(ys)),S.word(K.cell(ys,j,1n))),scope(xs,ys,S.word(j),env)}}},p),
-          kept(k,xs,ys,next)))
-
-def effect(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat) ->
-  {Model.run(xs,ys,i) == K.value(xs,K.result(xs,ys,i)) : S.Value}:
-  model(1n+S.rows(ys),xs,ys,i)
-
-def source(+checked: Bool, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat, +p: S.Policy) ->
-  {G.eval(Bool.pick(G.Expr,checked,Q.enforce(C.tree(),E.rules()),C.tree()),C.inputs(xs,ys,i),p) ==
-   K.value(xs,K.result(xs,ys,i)) : S.Value}:
-  match checked:
-    case True{}: calls(1n+S.rows(ys),1n+S.rows(xs),True{},xs,ys,i,G.EmptyEnv{},p)
-    case False{}: calls(1n+S.rows(ys),1n+S.rows(xs),False{},xs,ys,i,G.EmptyEnv{},p)
+        turn(checked,p,xs,ys,j,+v => next(k,links,checked,xs,ys,j,env,p,v),limited(g,fit,r),
+          gates(g,p,xs,ys,i,run(k,links,checked,frame(xs,ys,j,S.word(i),env),p),r,
+            calls(k,links,checked,xs,ys,i,
+              G.Bind{slot(11n),S.word(i),G.Bind{slot(3n),S.within(Nat.is_lt(j,S.rows(ys)),S.word(K.cell(ys,j,0n))),
+                G.Bind{slot(2n),S.within(Nat.is_lt(j,S.rows(ys)),S.word(K.cell(ys,j,1n))),scope(xs,ys,S.word(j),env)}}},p)),
+          bounded(g,fit,r,S.rows(ys),held(k,g,xs,ys,i))))
