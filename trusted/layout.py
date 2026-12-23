@@ -434,7 +434,8 @@ def audit_layout(module, target, functions):
         fn = functions[0]
         tag = (fn["results"] == [5] and fn.get("projected") and not fn.get("emission")
                and not fn.get("link") and not fn.get("product"))
-        expect((output or traced or tag or fn["results"] in ([1], [12], [fn.get("slice_result", -1)]))
+        fragment = "sequence" in fn.get("emission", {})
+        expect((output or traced or tag or fragment or fn["results"] in ([1], [12], [fn.get("slice_result", -1)]))
                and not fn.get("writer") and not fn.get("reference") and fn.get("revision") is None
                and image == parsed.image(image["address"], len(image["bytes"]), output=output or traced),
                "saved byte view differs from the module data section")

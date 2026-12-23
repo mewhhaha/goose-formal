@@ -21,6 +21,7 @@ root struct Work {
     finding: bool = false, outer: Binding = Binding { -1, -1 },
     lending: i64 = -1,
     ordinal: i64 = 0, row_push: bool = false, memory: bool = false, arithmetic: bool = false,
+    field_writer: bool = false,
     revising: bool = false, stages: i64 = 0, counted_link: bool = false, guard_literal: i64 = -1,
     guarded_scan: bool = false, fold: i64 = -1, cursor: i64 = -1, acc: i64 = -1,
     indexed: IndexedFold[>..], keys: i64 = -1, links: i64 = -1,
@@ -6854,8 +6855,8 @@ fn emit_field_pair(c: Context, id: i64, early: bool, ordinal: i64, work: Work&, 
         if b.ty != 0 { reject(ir, b, "unexpected writer result"); }
         out.append("S.bind(");
         emit_field_call(c, id, true, work, out);
-        out.append(", +prefix => ");
-        emit_field_call(c, a.next, true, work, out, true);
+        out.append(str(", +v", c.bindings.len, " => "));
+        emit_field_call(c, a.next, true, work, out, c.bindings.len);
         out.push(')');
         next = b.next;
     }
@@ -6997,6 +6998,7 @@ fn emit_record_writer(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bool {
     let ir = c.ir;
     let first = ir.nodes[id];
     if emit_field_choice(c, first, work, out) || emit_guarded_pairs(c, id, work, out) { return true; }
+    if emit_field_writer(c, id, work, out) { return true; }
     let saved = first.kind == N_VARIABLE;
     let action = if saved { first.next } else { id };
     if action < 0 || ir.nodes[action].next < 0 { return false; }
@@ -7053,7 +7055,115 @@ fn emit_record_writer(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bool {
     return true;
 }
 
-fn emit_field_call(c: Context, id: i64, bytes: bool, work: Work&, out: u8[>..]&, prior: bool = false) {
+// Every write of a void function goes through one byte field of its
+// record. Find the first call in source order and look at its target.
+fn field_sequence(ir: IR, start: i64) -> bool {
+    var id = start;
+    while id >= 0 {
+        let n = ir.nodes[id];
+        if n.kind == N_IF && n.right >= 0 {
+            let inner = ir.nodes[n.right].first;
+            if n.third < 0 && inner >= 0 && ir.nodes[inner].kind == N_RETURN { id = n.next; }
+            else { id = inner; }
+        } else if n.kind == N_RETURN {
+            id = n.first;
+        } else {
+            if n.kind != N_CALL || n.symbol < 0 || n.first < 0 || (ir.symbols[n.symbol].flags & S_BUILTIN) != 0 {
+                return false;
+            }
+            let target = ir.nodes[n.first];
+            return target.kind == N_MEMBER && buffer_type(ir, target.ty);
+        }
+    }
+    return false;
+}
+
+fn field_return(ir: IR, first: i64) -> bool {
+    var id = first;
+    while id >= 0 && ir.nodes[id].next >= 0 { id = ir.nodes[id].next; }
+    return id >= 0 && ir.nodes[id].kind == N_RETURN && ir.nodes[id].first < 0;
+}
+
+// Thread the field through calls and conditions in source order. Only
+// an arm in tail position can return.
+recursive fn field_actions(c: Context, id: i64, cell: i64, tail: bool, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    if id < 0 { out.append(str("v", cell)); return; }
+    let n = ir.nodes[id];
+    if n.ty != 0 || n.coerced >= 0 { reject(ir, n, "unexpected field writer result"); }
+    let next = cell + 1;
+    if n.kind == N_RETURN {
+        if !tail || n.next >= 0 || n.symbol != c.function.symbol ||
+           (n.first >= 0 && (ir.nodes[n.first].kind != N_IF || ir.nodes[n.first].next >= 0)) {
+            reject(ir, n, "expected a final return of the same writer");
+        }
+        field_actions(c, n.first, cell, true, work, out);
+        return;
+    }
+    if n.kind == N_CALL {
+        if n.next >= 0 { out.append("S.chain("); }
+        emit_field_call(c, id, true, work, out, cell);
+        if n.next >= 0 {
+            out.append(str(", +v", next, " => "));
+            field_actions(c, n.next, next, tail, work, out);
+            out.push(')');
+        }
+        return;
+    }
+    if n.kind != N_IF || n.left < 0 || ir.nodes[n.left].ty != BOOL || n.right < 0 ||
+       ir.nodes[n.right].kind != N_BLOCK || (n.third >= 0 && ir.nodes[n.third].kind != N_BLOCK) {
+        reject(ir, n, "expected a field writer call");
+    }
+    let yes = ir.nodes[n.right].first;
+    if n.third < 0 && field_return(ir, yes) {
+        if !tail { reject(ir, n, "return below an enclosing condition"); }
+        out.append("S.choose(");
+        expr(c, n.left, work, out);
+        out.append(", ");
+        field_actions(c, yes, cell, true, work, out);
+        out.append(", ");
+        field_actions(c, n.next, cell, true, work, out);
+        out.push(')');
+        return;
+    }
+    let last = tail && n.next < 0;
+    if n.next >= 0 { out.append("S.bind("); }
+    out.append("S.choose(");
+    expr(c, n.left, work, out);
+    out.append(", ");
+    field_actions(c, yes, cell, last, work, out);
+    out.append(", ");
+    field_actions(c, if n.third >= 0 { ir.nodes[n.third].first } else { -1 }, cell, last, work, out);
+    out.push(')');
+    if n.next >= 0 {
+        out.append(str(", +v", next, " => "));
+        field_actions(c, n.next, next, tail, work, out);
+        out.push(')');
+    }
+}
+
+fn emit_field_writer(c: Context, start: i64, work: Work&, out: u8[>..]&) -> bool {
+    let ir = c.ir;
+    if c.function.left >= 0 || ir.types[ir.nodes[c.function.first].ty].flags != 0 ||
+       !field_sequence(ir, start) { return false; }
+    work.field_writer = true;
+    // Find the field before the first condition reads the record.
+    var id = start;
+    while ir.nodes[id].kind != N_CALL {
+        let n = ir.nodes[id];
+        let inner = if n.kind == N_IF { ir.nodes[n.right].first } else { n.first };
+        id = if n.kind == N_IF && n.third < 0 && ir.nodes[inner].kind == N_RETURN { n.next } else { inner };
+    }
+    let cell = c.bindings.len;
+    let base, ordinal = member(c, ir.nodes[ir.nodes[id].first], work, true);
+    if base != 0 { reject(ir, ir.nodes[id], "wrong receiver for a field writer"); }
+    out.append(str("  S.chain(S.member(v0, ", ordinal, "n), +v", cell, " => "));
+    field_actions(c, start, cell, true, work, out);
+    out.append(")\n\n");
+    return true;
+}
+
+fn emit_field_call(c: Context, id: i64, bytes: bool, work: Work&, out: u8[>..]&, prior: i64 = -1) {
     let ir = c.ir;
     let n = ir.nodes[id];
     if n.kind != N_CALL || n.left < 0 || n.symbol < 0 || n.first < 0 || n.coerced >= 0 ||
@@ -7075,7 +7185,7 @@ fn emit_field_call(c: Context, id: i64, bytes: bool, work: Work&, out: u8[>..]&,
         let symbol = ir.nodes[n.first].symbol;
         if work.byte_field >= 0 && work.byte_field != symbol { reject(ir, n, "different output field"); }
         work.byte_field = symbol;
-        if prior { out.append("prefix"); }
+        if prior >= 0 { out.append(str("v", prior)); }
         else { out.append(str("S.member(v0, ", ordinal, "n)")); }
     } else {
         if record_local(c, ir.nodes[n.first]) != 0 { reject(ir, n, "different table owner"); }
@@ -7084,9 +7194,13 @@ fn emit_field_call(c: Context, id: i64, bytes: bool, work: Work&, out: u8[>..]&,
     var arg = ir.nodes[n.first].next;
     var param = ir.nodes[f.first].next;
     while arg >= 0 && param >= 0 {
-        if ir.nodes[arg].ty != I64 || ir.nodes[param].ty != I64 { reject(ir, n, "expected i64 writer operand"); }
+        let ty = ir.nodes[arg].ty;
+        if ty != ir.nodes[param].ty || (ty != I64 && !(bytes && ty >= 0 && byte_slice(ir.types[ty]))) {
+            reject(ir, n, "expected i64 writer operand");
+        }
         out.append(", ");
-        expr(c, arg, work, out);
+        let compact = ir.nodes[arg].kind == N_INTEGER && wrapped_input(ir, f, ir.nodes[param]);
+        expr(c, arg, work, out, false, false, -1, compact);
         arg = ir.nodes[arg].next;
         param = ir.nodes[param].next;
     }
@@ -8128,9 +8242,10 @@ fn lower(ir: IR, target: i64, selected: const u8[:], out: u8[>..]&) {
 // Parameter order follows the declaration, including when different
 // callees use different subsets of the fields. An embedded record
 // contributes its own fields in place. The trace of the outer record is
-// one more field after the declared ones.
+// one more field after the declared ones. Signed arithmetic of a field
+// writer reads an i64 field as its 64-bit pattern.
 recursive fn record_inputs(ir: IR, ty: i64, fields: const i64[:], byte_field: i64, memory: bool,
-                           first: i64, out: u8[>..]&, args: u8[>..]&, trace: i64 = -1) -> i64 {
+                           first: i64, out: u8[>..]&, args: u8[>..]&, trace: i64 = -1, masked: bool = false) -> i64 {
     var i = first;
     if ir.types[ty].kind == 5 {
         if i != 0 { out.append(", "); }
@@ -8149,7 +8264,7 @@ recursive fn record_inputs(ir: IR, ty: i64, fields: const i64[:], byte_field: i6
         if used {
             args.append(str("S.put(", ordinal, "n, "));
             if ir.types[field.ty].kind == 8 {
-                i = record_inputs(ir, field.ty, fields, byte_field, memory, i, out, args);
+                i = record_inputs(ir, field.ty, fields, byte_field, memory, i, out, args, -1, masked);
             } else {
                 if i != 0 { out.append(", "); }
                 let row = row_type(ir, field.ty);
@@ -8158,7 +8273,8 @@ recursive fn record_inputs(ir: IR, ty: i64, fields: const i64[:], byte_field: i6
                            else { bend_type(field.ty, memory) };
                 out.append(str("+p", i, ": ", kind));
                 let convert = if id == byte_field { "buffer" } else if row == U8 { "view" } else if row >= 0 { "table" }
-                              else if field.ty == BOOL { "bit" } else { "word" };
+                              else if field.ty == BOOL { "bit" }
+                              else if masked && (field.ty == I64 || field.ty == U64) { "word64" } else { "word" };
                 args.append(str("S.", convert, "(p", i, ")"));
                 i += 1;
             }
@@ -8184,6 +8300,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
     var aliases: u8[>..] = [];
     var memory = false;
     var arithmetic = false;
+    var field_writer = false;
     var row_argument = -1;
     var byte_field = -1;
     var sequence = false;
@@ -8208,7 +8325,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
         defs[index].start = bodies.len;
         emit_function(ir, index, work, bodies);
         stages = work.stages;
-        if index == root { row_argument = work.row_argument; byte_field = work.byte_field; sequence = work.sequence; trace = work.trace; }
+        if index == root { row_argument = work.row_argument; byte_field = work.byte_field; sequence = work.sequence; trace = work.trace; field_writer = work.field_writer; }
         if work.row_push { imports_rows = true; }
         defs[index].end = bodies.len;
         if work.memory { memory = true; }
@@ -8236,7 +8353,8 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
         let ty = ir.nodes[id].ty;
         if id != f.first { args.append(", "); }
         if projected(ir, ty) && !writer(ir, f) {
-            i = record_inputs(ir, ir.types[ty].element, fields, byte_field, memory, i, out, args, trace);
+            i = record_inputs(ir, ir.types[ty].element, fields, byte_field, memory, i, out, args, trace,
+                              arithmetic && field_writer);
             id = ir.nodes[id].next;
             continue;
         }

@@ -1194,6 +1194,7 @@ def compiler_runtime(name, folder):
     import control_words
     import decimal_compiled
     import events
+    import field_writers
     import grow32
     import integer_slices
     import keywords
@@ -1464,6 +1465,8 @@ def compiler_runtime(name, folder):
         emission_calls.check(folder)
     elif name in decimal_compiled.CASES:
         decimal_compiled.check(folder)
+    elif name in field_writers.CASES:
+        field_writers.check(folder)
     elif name in list_links.CASES:
         list_links.check(folder)
     elif name in grow32.NAMES:

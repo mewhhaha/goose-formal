@@ -1751,6 +1751,22 @@ def audit_inputs(kernel, signature, capture, function, target):
             raise ValueError("invalid output field choice")
     elif emission and "calls" in emission:
         audit_emission_calls(capture, root, emission, groups, fields, target)
+    elif emission and "sequence" in emission:
+        # Every call receives the one referenced byte array. The kernel
+        # checks the reservation where the machine is applied below.
+        base = len(fields) - 1
+        if (set(emission) != {"allocates", "code", "sequence"} or emission["allocates"] is not False
+                or type(emission["sequence"]) is not int or emission["sequence"] < len(root["params"])
+                or len(groups) != 1 or root["results"] or any(t not in TYPES for t in root["params"][1:])
+                or [f["ordinal"] for f in fields if "table" in f] != [emission["code"]]
+                or any(f["table"]["mode"] != "dynamic" or f["table"]["row"] != 6 or f["table"].get("append")
+                       for f in fields if "table" in f)
+                or target is not None and (
+                    type(target.get("spare_bytes")) is not int or not 0 <= target["spare_bytes"] <= 8191
+                    or any(type(i) is not int or not base < i < len(params) or params[i] != 12
+                           for i in target.get("spare_lengths", []))
+                    or any(k in target for k in ("reserved_row_bytes", "reserved_local_bytes", "static_data")))):
+            raise ValueError("invalid record field writer")
     elif emission:
         local = emission.get("locals")
         observed = {f["ordinal"]: f["table"] for f in fields if "table" in f}
@@ -1801,7 +1817,8 @@ def audit_inputs(kernel, signature, capture, function, target):
            and not root.get("product")
            and params.count(12) + sum(f.get("table", {}).get("row") == 6 for f in fields) == 1)
     if images and (flags or ref or writer or revision is not None
-                   or not (streams or trace is not None or view_result or predicate or tag)):
+                   or not (streams or trace is not None or view_result or predicate or tag
+                           or emission and "sequence" in emission)):
         raise ValueError("expected a read-only predicate, i64 tag or byte view without global flags")
     for image in (target or {}).get("output_globals", []):
         a = image["address"]
@@ -1825,6 +1842,11 @@ def audit_inputs(kernel, signature, capture, function, target):
             tag = ("buffer" if emission and emission["code"] == field["ordinal"] else
                    "view" if table and table["row"] == 6 else
                    "table" if table else "bit" if field["type"] == 1 else "word")
+            # An i64 field of a sequence of appends is its 64-bit pattern.
+            masked = bool(field["type"] in (5, 9) and capture.get("signed_arithmetic")
+                          and emission and "sequence" in emission)
+            if masked:
+                tag = "word64"
             ordinal = nat(field["ordinal"], 8191)
             offset = nat(field["offset"], 8191)
             arg = f"+x{i}" if tag == "view" else f"x{i}"
@@ -1874,7 +1896,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                     slot = constructor("Wasm_3a_Inline", slot)
             else:
                 kind = {1: "Flag", 4: "Full32", 8: "Full32", 6: "Small", 5: "Long", 9: "Long"}[field["type"]]
-                slot = constructor("Wasm_3a_" + kind, f"x{i}")
+                slot = constructor("Wasm_3a_" + kind, f"(Semantics_3a_bits64 x{i})" if masked else f"x{i}")
             if not mutable:
                 cells = constructor("Wasm_3a_Cell", offset, slot, cells)
             else:
@@ -2153,7 +2175,13 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                 raise ValueError("missing independent search bounds")
             runner = f"(Wasm_3a_search Target_3a_code {slots} x{m} Target_3a_recursion x{search} x{walk})"
         elif emission := signature.get("emission"):
-            if "pair" in emission:
+            if "sequence" in emission:
+                room = contract_nat(wasm["spare_bytes"])
+                for j, pos in enumerate(wasm.get("spare_lengths", [])):
+                    count = f"(Semantics_3a_count x{pos})"
+                    room = f"(Nat.add {room} {count})" if j or wasm["spare_bytes"] else count
+                runner = f"(Wasm_3a_field__writer +Target_3a_code +{slots} +x{m} +{room})"
+            elif "pair" in emission:
                 runner = f"(Wasm_3a_field__pairs +Target_3a_code {slots} x{m})"
             elif "branches" in emission:
                 runner = f"(Wasm_3a_field__const +Target_3a_code {slots} x{m})"
