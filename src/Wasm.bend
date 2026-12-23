@@ -1431,6 +1431,8 @@ def load16(address: Slot, state: State) -> Slot:
       loaded16(field(fields,at))
     case Mutable{ptr, at, initial} Editing{sp, fields}:
       loaded16(field(fields,at))
+    case Existing{i,RowData{stride,cols},at} Editing{sp,fields}:
+      loaded16(slice_cell(fields,cols,i,at))
     case _ _:
       Unknown{}
 
@@ -1753,6 +1755,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       push(load16(address,state), ls, s, state)
     case Load32{offset} Push{address, s}:
       push(load32(offset, address, state), ls, s, state)
+    case Add32{} Push{Flag{True{}},Push{Existing{i,cols,0n},s}}:
+      Run{ls,Push{Existing{i,cols,1n},s},state}
     case Add32{} Push{Small{at},Push{Existing{i,cols,0n},s}}:
       Run{ls,Push{Existing{i,cols,at},s},state}
     case Load64{} Push{Existing{i,RowData{stride,cols},at},s}:
@@ -2354,6 +2358,11 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       copied(at, False{}, ls, s, state)
     case Load64{} Push{Frame{at}, s}:
       copied(at, True{}, ls, s, state)
+    case Load8{} Push{Existing{i,RowData{stride,cols},at},s}:
+      match state:
+        case Editing{sp,+fields}:
+          load_field(slice_cell(fields,cols,i,at),False{},ls,s,Editing{sp,fields})
+        case _: Trap{}
     case Load8{} Push{Record{ptr, at, fields}, s}:
       load_field(field(fields, at), False{}, ls, s, state)
     case Load64{} Push{Record{ptr, at, fields}, s}:
@@ -4562,6 +4571,7 @@ def keep_owner(k: Nat, value: Slot) -> Slot:
     case Large{n}: Large{n}
     case Full32{n}: Full32{n}
     case Pattern{bits}: Pattern{bits}
+    case Signed16{bits}: Signed16{bits}
     case Offset{n}: Offset{n}
     case Long{n}: Long{n}
     case Limit{sign,bits}: Limit{sign,bits}

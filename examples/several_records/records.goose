@@ -22,3 +22,11 @@ struct Row { first: i64, second: i64 }
 struct Table { rows: Row[>..]& }
 fn first(table: const Table&, i: i64) -> i64 { return table.rows[i].first; }
 fn second(table: const Table&, i: i64) -> i64 { return table.rows[i].second; }
+
+// A written record can also hold the table that a branch reads.
+struct Item { on: bool, value: i64 }
+struct Items { items: Item[>..]&, used: i64 }
+fn choose(log: Log&, state: Items&, i: i64) {
+    if state.items[i].on { log.last = 1; } else if log.full { state.used = 1; }
+    state.items[i].value = 2;
+}

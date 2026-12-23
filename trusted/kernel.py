@@ -891,7 +891,8 @@ def audit_inputs(kernel, signature, capture, function, target):
         writable = [i for i, layout in enumerate(records) if not layout["name"].startswith("const ")]
         if receiver is not None and (len(writable) < 2 or receiver not in writable):
             raise ValueError("invalid output record index")
-        if stores and (not set(stores) <= set(writable) or len({r["id"] for r in records}) != len(records)):
+        if stores and (not set(stores) <= set(writable)
+                       or any(len({r[key] for r in records}) != len(records) for key in ("id", "element"))):
             raise ValueError("invalid written record index")
         if (ref or writer or not memory or params[:len(records)] != [r["id"] for r in records]
                 or not root["results"] and receiver is None and not stores and len(writable) != (2 if link == "list" else 1)

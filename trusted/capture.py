@@ -2280,8 +2280,8 @@ class Projection:
     def edit_owners(self, statements, references, slots):
         """Suggest the written records. Each update still has to prove it uses its own slot."""
         candidates = [i for i, r in enumerate(references) if row(self.types, r["id"])["flags"] == 0]
-        # Two parameters of one type would need to be told apart in the archive.
-        if len(candidates) < 2 or len({r["id"] for r in references}) != len(references):
+        # Two references to one struct would share their observed fields.
+        if len(candidates) < 2 or len({r["element"] for r in references}) != len(references):
             return candidates[:1]
         owners = self.written_slots(statements)
         return [i for i in candidates if slots[i] in owners]
@@ -2393,6 +2393,9 @@ class Projection:
                 arms.append(rest)
                 continue
             block = row(self.nodes, n[key])
+            if key == "third" and block["kind"] == 27 and block["next"] == -1:
+                arms.append(self.store_actions(fn, [block], scope, owned, rest, result))
+                continue
             self.record(block)
             require(block["kind"] == 11 and block["coerced_type"] == block["captures"] == block["next"] == -1,
                     "expected a record block")

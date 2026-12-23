@@ -1940,7 +1940,7 @@ recursive fn store_actions(ir: IR, f: Node, bs: Binding[>..]&, id: i64, code: u8
         return;
     }
     if n.ty != 0 || n.coerced >= 0 || n.kind != N_IF || n.left < 0 || n.right < 0 || ir.nodes[n.left].ty != BOOL ||
-       ir.nodes[n.right].kind != N_BLOCK || (n.third >= 0 && ir.nodes[n.third].kind != N_BLOCK) {
+       ir.nodes[n.right].kind != N_BLOCK || (n.third >= 0 && ir.nodes[n.third].kind != N_BLOCK && ir.nodes[n.third].kind != N_IF) {
         reject(ir, n, "expected a branch over several records");
     }
     out.append("S.choose(");
@@ -1960,7 +1960,7 @@ recursive fn store_actions(ir: IR, f: Node, bs: Binding[>..]&, id: i64, code: u8
     out.append(", ");
     store_actions(ir, f, bs, ir.nodes[n.right].first, code, start, end, done, work, out);
     out.append(", ");
-    store_actions(ir, f, bs, if n.third >= 0 { ir.nodes[n.third].first } else { -1 }, code, start, end, done, work, out);
+    store_actions(ir, f, bs, if n.third >= 0 && ir.nodes[n.third].kind == N_BLOCK { ir.nodes[n.third].first } else { n.third }, code, start, end, done, work, out);
     code.resize(saved, 0);
     out.push(')');
 }

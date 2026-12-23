@@ -487,7 +487,7 @@ that can return or that writes several records.
 
 The kernel rebuilds the list's roles from the archive. Each assignment
 must reach its field or row through a parameter of the record it
-changes. The written records must have different types. A callee that
+changes. All record parameters must refer to different structs. A callee that
 itself writes several records, a loop, an append and a byte table are
 outside this model.
 

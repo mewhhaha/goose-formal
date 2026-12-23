@@ -120,7 +120,7 @@ def check(folder):
 
 
 def examples():
-    """The array readers keep the address resolver out of line, so these proofs cover its return."""
+    """The array readers of mark and finish keep the address resolver out of line, so those proofs cover its return."""
     root = Path(__file__).resolve().parents[1]
     source = root / "examples/several_records"
     output = subprocess.check_output(
@@ -129,17 +129,20 @@ def examples():
     module = Path(output.splitlines()[-1])
     subprocess.run([root / "gooxedo", "replay", module, "--require-current", "--check-calls"], check=True)
     cases = {
-        "mark": [("write the log twice", "2001101021", "2000101021"), ("store another value", "42032103", "42042103")],
+        "mark": [("write the log twice", "2001101121", "2000101121"), ("store another value", "42032103", "42042103")],
         "finish": [("lose the early return", "0c010b", "0c000b"), ("read another field", "41086a", "41006a"),
-                   ("write the log on return", "2001101021032003101020043703000c", "2000101021032003101020043703000c")],
+                   ("write the log on return", "2001101121032003101120043703000c", "2000101121032003101120043703000c")],
+        "choose": [("skip the flagged case", "450d00200010", "450d01200010"),
+                   ("write the wrong column", "6a41016a21", "6a41006a21"), ("store another value", "42022104", "42032104")],
     }
     for row in json.loads(module.read_bytes())["functions"]:
         folder = module.parent / f"function-{row['root']}"
         receipt = json.loads((folder / "receipt.json").read_bytes())
         if receipt["function"] in cases:
             assert receipt["signature"]["stores"] == [0, 1]
-            assert "W.ReturnOne{}" in (folder / "Target.bend").read_text()
-            reject_wasm(folder, receipt, cases[receipt["function"]], "execution")
+            assert receipt["function"] == "choose" or "W.ReturnOne{}" in (folder / "Target.bend").read_text()
+            reject_wasm(folder, receipt, cases[receipt["function"]],
+                        "Target.execution" if receipt["function"] == "choose" else "execution")
 
 
 def unsupported(work, compiler):
@@ -147,7 +150,7 @@ def unsupported(work, compiler):
     bad = work / "stores.goose"
     bad.write_text("""struct Log { last: i64, full: bool }
 struct State { current: i64, extra: i64 }
-struct Row { value: i64 }
+struct Row { on: bool, value: i64 }
 struct Rows { rows: Row[:], used: i64 }
 fn same(a: State&, b: State&) { a.current = 1; b.current = 2; }
 fn put(log: Log&, state: State&) { log.last = 1; state.current = 2; }
@@ -156,6 +159,9 @@ fn once(log: Log&, state: State&, c: bool) { if c { let x = state.extra; state.c
 fn stops(log: Log&, state: State&, c: bool) { if c { let x = log.last; state.current = x; return; } log.last = 4; }
 fn compound(log: Log&, state: State&) { log.last += 1; state.current -= 2; }
 fn merge(t: Rows&, i: i64, m: i64) { t.rows[i].value |= m; }
+fn otherwise(log: Log&, state: State&, a: bool, b: bool) { if a { log.last = 1; } else if b { state.current = 2; } log.full = b; }
+fn column(log: Log&, t: Rows&, i: i64) { if t.rows[i].on { log.last = 1; } t.used = 2; }
+fn copied(log: Log&, t: Rows&, old: const Rows&) { log.last = old.used; t.used = 1; }
 fn nested(log: Log&, state: State&) { put(log,state); }
 fn looped(log: Log&, state: State&) { for i in 0..3 { log.last = i; } state.current = 2; }
 fn local(log: Log&, state: State&) { var x = 1; x = 2; log.last = x; state.current = x; }
@@ -167,7 +173,7 @@ fn local(log: Log&, state: State&) { var x = 1; x = 2; log.last = x; state.curre
         return node["id"]
     # The checked model covers both the projection and the extractor. No laws are needed.
     cli = Path(__file__).resolve().parents[1] / "gooxedo"
-    for name in ("put", "inner", "once", "stops", "compound", "merge"):
+    for name in ("put", "inner", "once", "stops", "compound", "merge", "otherwise", "column"):
         body = capture.capture_root(ir, root(name))
         assert body.stores == ([0, 1] if name != "merge" else [])
         evidence = body.evidence
@@ -176,7 +182,7 @@ fn local(log: Log&, state: State&) { var x = 1; x = 2; log.last = x; state.curre
             kernel.projected_fields(evidence, body.projected)
         else:
             kernel.stored_fields(evidence)
-    for name, why in (("same", "expected one writable record"), ("nested", "nested update of several records"),
+    for name, why in (("same", "expected one writable record"), ("copied", "expected one writable record"), ("nested", "nested update of several records"),
                       ("looped", "expected a record update"), ("local", "expected an unconverted immutable scalar")):
         reject(why, lambda: capture.capture_root(ir, root(name)))
     print("rejected unsupported writes to several records")
