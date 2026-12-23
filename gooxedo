@@ -218,7 +218,10 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "ClassQuery.bend", "ClassFields.bend", "ClassSound.bend", "ClassWarm.bend",
                      "ClassAgreement.bend",
                      "RootNumber.bend", "Enlarge.bend", "RootTables.bend", "RootMachine.bend", "RootKeys.bend",
-                     "RootLists.bend", "RootStore.bend", "SourceMap.bend", "PagedMap.bend", "PagedMachine.bend",
+                     "RootLists.bend", "RootStore.bend", "RootRules.bend", "RootAdd.bend", "RootCopy.bend",
+                     "RootWalk.bend", "RootTree.bend", "RootEnter.bend", "RootPath.bend", "RootShare.bend",
+                     "RootRound.bend", "RootPlain.bend", "RootGuard.bend", "RootOuter.bend",
+                     "SourceMap.bend", "PagedMap.bend", "PagedMachine.bend",
                      "PagedLaws.bend", "PagedEntry.bend",
                      "KeyHash.bend", "KeyTranslation.bend", "KeySource.bend", "KeyValue.bend",
                      "KeyLoop.bend", "KeyWindow.bend", "KeyMachine.bend",
@@ -250,7 +253,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "SignedConst.bend", "SignedConstMachine.bend",
                      "SignedAddress.bend", "SignedAddressMachine.bend", "Scale.bend", "Product.bend", "LeafStamp.bend",
                      "BitmapMask.bend", "BitmapSummary.bend", "BitmapMath.bend", "BitmapSource.bend",
-                     "IntervalSpec.bend", "IntervalModel.bend", "IntervalSource.bend", "IntervalTotal.bend", "IntervalAnswer.bend", "IntervalGuard.bend", "IntervalCode.bend", "IntervalFrame.bend", "IntervalWasm.bend", "EffectSpec.bend", "EffectModel.bend", "EffectSource.bend", "EffectAnswer.bend", "EffectTotal.bend", "EffectGuard.bend", "EffectCode.bend", "EffectFrame.bend", "EffectInner.bend", "EffectOuter.bend", "EffectWasm.bend", "NestSpec.bend", "NestModel.bend", "NestSource.bend", "NestAnswer.bend", "NestTotal.bend", "NestCode.bend", "NestFrame.bend", "NestFlow.bend",
+                     "IntervalSpec.bend", "IntervalModel.bend", "IntervalSource.bend", "IntervalTotal.bend", "IntervalAnswer.bend", "IntervalGuard.bend", "IntervalCode.bend", "IntervalFrame.bend", "IntervalWasm.bend", "DeferSpec.bend", "DeferModel.bend", "DeferSource.bend", "DeferTotal.bend", "DeferCode.bend", "DeferFrame.bend", "DeferInner.bend", "DeferOuter.bend", "DeferWasm.bend", "EffectSpec.bend", "EffectModel.bend", "EffectSource.bend", "EffectAnswer.bend", "EffectTotal.bend", "EffectGuard.bend", "EffectCode.bend", "EffectFrame.bend", "EffectInner.bend", "EffectOuter.bend", "EffectWasm.bend", "NestSpec.bend", "NestModel.bend", "NestSource.bend", "NestAnswer.bend", "NestTotal.bend", "NestCode.bend", "NestFrame.bend", "NestFlow.bend",
                      "FreshModel.bend", "FreshSource.bend", "FreshMachine.bend",
                      "NestStep.bend", "NestTail.bend", "NestEnter.bend", "NestWasm.bend", "NestGuard.bend",
                      "BitmapSpec.bend", "BitmapSafety.bend", "BitmapWasm.bend", "BitmapPrefix.bend", "BitmapAgreement.bend", "BitmapWrap.bend", "BitmapModulo.bend",
@@ -893,8 +896,8 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "its own array and is within current memory of fewer than 65536 pages. Header alias tags are zero.")
             if captured.lists is not None:
                 receipt["assumptions"].append(
-                    "The function may also append one row that it builds in its own stack frame. The frame is "
-                    "disjoint from the receiver, payloads and pools.")
+                    "The function may also append rows. Each is built in a stack frame that is released before "
+                    "the next one. Every frame is disjoint from the receiver, payloads and pools.")
         elif captured.rebuild:
             keys = [f["ordinal"] for f in captured.fields]
             extent, table, rows = (keys.index(captured.rebuild[k]) for k in ("extent", "table", "rows"))
@@ -1808,6 +1811,7 @@ def main():
     cmd.add_argument("--json", action="store_true", help="include input hashes and counts")
     cmd.add_argument("--wasm", action="store_true", help="check the Wasm signature for each non-generic declaration")
     cmd.add_argument("-O", type=int, choices=(0, 1, 2), help="optimization level for --source (default 2)")
+    cmd.add_argument("--bodies", action="store_true", help="compare every expression of every body with its checked node and check its type")
     cmd.add_argument("--prove-abi", action="store_true", help="prove Wasm slot agreement in Bend (implies --wasm)")
     cmd.add_argument("--prove-cursor", action="store_true", help="check the parser cursor call chain and its stores")
     cmd.add_argument("--prove-precedence", action="store_true", help="check binary operator grouping and the Wasm precedence lookup")
@@ -1916,7 +1920,8 @@ def main():
         if args.receipt:
             if args.tree or args.O is not None:
                 parser.error("--receipt uses the original coverage scope and optimization")
-            result = frontend.saved(args.receipt.resolve(), layouts, args.wasm, args.prove_growth, projections)
+            result = frontend.saved(args.receipt.resolve(), layouts, args.wasm, args.prove_growth, projections,
+                                    args.bodies)
             if projections:
                 level = json.loads(args.receipt.read_bytes())["optimization"]
         else:
@@ -1925,7 +1930,8 @@ def main():
             options, _, raw = checked_ir(goosew, source, level)
             wasm = compile_library(goosew, options, source) if args.wasm else None
             result = frontend.check(raw, args.tree.resolve() if args.tree else None, layouts=layouts,
-                                    wasm=wasm, growth=args.prove_growth, projections=projections)
+                                    wasm=wasm, growth=args.prove_growth, projections=projections,
+                                    bodies=args.bodies)
         if args.prove_modules and not args.receipt and result["source"] != str(source):
             raise ValueError("module root mismatch")
         for label, (model, inputs) in projections.items():
@@ -1982,6 +1988,11 @@ def main():
             print(f"Checked {counts['functions']} function signatures across {counts['files']} source files.")
             print(f"Checked {counts.get('records', 0)} records and {counts.get('dependency_records', 0)} "
                   f"imported records with {counts.get('fields', 0)} fields in total.")
+            if args.bodies:
+                bodies = result["bodies"]
+                print(f"Matched {bodies['expressions']} expressions and statements in {bodies['functions']} bodies "
+                      f"and {bodies['copies']} specialized copies, and {bodies['globals']} global variables.")
+                print(f"Checked the types of {result['types']['typed']} nodes in {result['types']['functions']} bodies.")
             print(f"Checked {counts.get('parameter_uses', 0)} parameter uses, {counts.get('field_uses', 0)} "
                   f"field uses and {counts.get('indices', 0)} array or slice indices.")
             print(f"Checked {counts.get('direct_calls', 0)} direct and {counts.get('specialized_calls', 0)} "

@@ -74,6 +74,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Bitmap{record,data,summary,after}
     case G.ValidViews{record, field, lo, hi, bytes}:
       G.ValidViews{record,field,lo,hi,bytes}
+    case G.ShortCells{record, field, key}:
+      G.ShortCells{record,field,key}
     case G.Reaches{record, field, routes, last, start, depth}:
       G.Reaches{record,field,routes,last,start,depth}
     case G.Ends{record, field, routes, start}:
@@ -143,6 +145,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.ShortFold{owner,cursor,acc,tmp,enforce(gate,rules),enforce(step,rules)}
     case G.Fold{owner,cursor,acc,tmp,gate,step}:
       G.Fold{owner,cursor,acc,tmp,enforce(gate,rules),enforce(step,rules)}
+    case G.Relay{owner,field,cursor,tmp,gate,step}:
+      G.Relay{owner,field,cursor,tmp,enforce(gate,rules),enforce(step,rules)}
     case G.Step{out, state, body, rest}:
       G.Step{out,state,enforce(body,rules),enforce(rest,rules)}
     case G.SignedShr{x,y}:

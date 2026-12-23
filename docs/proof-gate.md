@@ -143,15 +143,21 @@ main accepted, also change `ci_memo.py` or delete the `memo-main` caches.
 
 ## Local gate
 
-`python3 tools/local_gate.py` runs this complete gate on one machine. It
-uses the same shards and final checks through `tools/ci_gate.py`, then prints
-a summary with the tested tree for the PR. Merge main first and commit, since
-the result counts only for that exact tree on that base. `--quick` stops
-after the checks without proofs, and `--resume` keeps the stages that already
-passed on the same tree.
+`python3 tools/local_gate.py` runs this complete gate without GitHub. It
+uses the same shards and final checks through `tools/ci_gate.py`, on a
+private checkout of the current commit, then prints a summary with the
+tested tree for the PR. Merge main first, since the result counts only for
+that exact tree on that base. `--quick` stops after the checks without proofs.
+
+Other machines can run the same command with `--join`. Each takes the next
+shard that nobody has claimed. The example shards come last, because they
+prove the functions of the compiler shards again with byte-identical inputs
+and then only look up those verdicts. A claim expires after 45 minutes. The
+first machine waits for all shards and runs the final checks. `--status`
+lists the shards, and `--shards NAME` repeats a failed one.
 
 It looks up verdicts under the rules above, from a folder that several
-authors can share (`GOOXEDO_VERDICTS`). Each stage adds one pack there, named
+authors can share (`GOOXEDO_GATE`). Each stage adds one pack there, named
 by its digest. A seal detects damage. It can't detect a forged record, so
 only trusted authors may write to the folder. The nightly run doesn't read it.
 

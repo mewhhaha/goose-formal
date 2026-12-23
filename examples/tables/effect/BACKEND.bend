@@ -12,18 +12,26 @@ import ./EffectCode.bend as K
 import ./EffectFrame.bend as P
 import ./EffectWasm.bend as X
 
-# The function starts on an empty stack. Its code stays a name, so that
-# neither side runs it.
-def started(+code: W.Code, +c: P.Tables, +place: Nat, +frame: Nat, +m: Nat, +outer: Nat, +inner: Nat, +ids: List<&2,W.Immediate>) ->
-  {W.observe(W.nested_exec(W.budgeted(code,outer,inner,ids),P.run(X.params(c,place,frame)),m)) == W.nested_loops(code,X.params(c,place,frame),m,outer,inner,ids) : S.Value}:
+def bare(+code: W.Code, +c: P.Tables, +place: Nat, +frame: Nat, +m: Nat, +outer: Nat, +inner: Nat, +ids: List<&2,W.Immediate>) ->
+  {W.observe(W.nested_exec(W.budgeted(code,outer,inner,ids),P.run(X.params(c,place,frame)),m)) ==
+   W.observe(W.nested_exec(W.budgeted(code,outer,inner,ids),W.Run{X.params(c,place,frame),W.EmptyStack{},W.prepare(X.params(c,place,frame),W.initial(W.get(X.params(c,place,frame),0n)))},m)) : S.Value}:
   match c:
     case P.Tables{r,d0,d1,d2,d3,d4,roots,sets,xs,cs,frames}: {==}
 
+# The function starts on an empty stack. Its code stays a name, so that
+# neither side runs it.
+def started(+code: W.Code, +c: P.Tables, +place: Nat, +frame: Nat, +m: Nat, +outer: Nat, +inner: Nat, +ids: List<&2,W.Immediate>,
+            small: {W.scratch() == W.allowance(code) : Nat}) ->
+  {W.observe(W.nested_exec(W.budgeted(code,outer,inner,ids),P.run(X.params(c,place,frame)),m)) == W.nested_loops(code,X.params(c,place,frame),m,outer,inner,ids) : S.Value}:
+  %small : {W.observe(W.nested_exec(W.budgeted(code,outer,inner,ids),P.run(X.params(c,place,frame)),m)) ==
+    W.observe(W.nested_within(W.budgeted(code,outer,inner,ids),W.Run{X.params(c,place,frame),W.EmptyStack{},W.prepare(X.params(c,place,frame),W.initial(W.get(X.params(c,place,frame),0n)))},m,_)) : S.Value}
+  bare(code,c,place,frame,m,outer,inner,ids)
+
 # Two spellings of the same linked code give the same answer.
 def relinked(+code: W.Code, +a: W.Code, +c: P.Tables, +place: Nat, +frame: Nat, +m: Nat, +outer: Nat, +inner: Nat, +ids: List<&2,W.Immediate>, +answer: S.Value,
-             same: {a == W.budgeted(code,outer,inner,ids) : W.Code}, ok: {W.observe(W.nested_exec(a,P.run(X.params(c,place,frame)),m)) == answer : S.Value}) ->
+             small: {W.scratch() == W.allowance(code) : Nat}, same: {a == W.budgeted(code,outer,inner,ids) : W.Code}, ok: {W.observe(W.nested_exec(a,P.run(X.params(c,place,frame)),m)) == answer : S.Value}) ->
   {W.nested_loops(code,X.params(c,place,frame),m,outer,inner,ids) == answer : S.Value}:
-  %started(code,c,place,frame,m,outer,inner,ids) : {_ == answer : S.Value}
+  %started(code,c,place,frame,m,outer,inner,ids,small) : {_ == answer : S.Value}
   %same : {W.observe(W.nested_exec(_,P.run(X.params(c,place,frame)),m)) == answer : S.Value}
   ok
 
@@ -33,7 +41,7 @@ def rounds(+n: Nat, +same: {65n == n : Nat}, +c: P.Tables, +place: Nat, +frame: 
    E.value(E.walk(outer,inner,n,S.Modulo{m},P.roots(c),P.sets(c),P.alternatives(c),P.cells(c),P.frames(c),place,frame)) : S.Value}:
   relinked(T.code(),X.code(outer,inner,W.budgeted(B.quote(),n,0n,[])),c,place,frame,m,outer,inner,K.ids(),
     E.value(E.walk(outer,inner,n,S.Modulo{m},P.roots(c),P.sets(c),P.alternatives(c),P.cells(c),P.frames(c),place,frame)),
-    K.linked(outer,inner,n,same),X.answers(outer,inner,n,c,place,frame,m))
+    {==},K.linked(outer,inner,n,same),X.answers(outer,inner,n,c,place,frame,m))
 
 # The statement of the goal, with the visits of both loops still names.
 def named(+n: Nat, +same: {65n == n : Nat}, +roots: List<&2,List<&2,Nat>>, +sets: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +cs: List<&2,List<&2,Nat>>,

@@ -1048,6 +1048,23 @@ def below(limit: Value, table: Value, key: Nat, narrow: Bool) -> Value:
     case _ _:
       Fault{}
 
+# Every cell of an i32 column is a 32-bit pattern. This holds for each
+# table in memory, but a list of naturals can also hold larger cells.
+def short_column(xs: List<&2,List<&2,Nat>>, +key: Nat) -> Bool:
+  match xs:
+    case Nil{}:
+      True{}
+    case row <> more:
+      +x = link(True{},cell(row,key))
+      Bool.and(Nat.is_eq(link(True{},B.low(32n,x)),x),short_column(more,key))
+
+def short_cells(table: Value, key: Nat) -> Value:
+  match table:
+    case Good{Table{xs}}:
+      bit(short_column(xs,key))
+    case _:
+      Fault{}
+
 # A link may name any row of the target, in either direction. Only a
 # negative link has no row.
 def targets(xs: List<&2,List<&2,Nat>>, +key: Nat, +narrow: Bool, +limit: Nat) -> Bool:
@@ -2170,6 +2187,11 @@ def boundary_action(op: Op,low: Bool,k: Nat,v: Atom) -> Value:
         case Word{64n}: bit(B.fits_below(63n,6n,B.endpoint(low,k)))
         case value: Bool.pick(Value,low,against_zero(Good{value},SignedLt{},k),Fault{})
     case BitAnd{width}: combine(Good{v},BitAnd{width},B.endpoint(low,k))
+    # The literal can also be the value that a call returned.
+    case Eq{}:
+      match v:
+        case Word{x}: Bool.pick(Value,low,bit(negative_equal(k,x)),Fault{})
+        case _: Fault{}
     case other:
       match low:
         case True{}: against_zero(Good{v},other,k)

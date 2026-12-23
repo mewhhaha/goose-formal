@@ -2570,8 +2570,9 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Scaled{i, n}, s}, state}
     case Mul32{} Push{Large{n}, Push{Offset{i}, s}}:
       Run{ls, Push{Scaled{i, n}, s}, state}
-    case Shl32{} Push{Small{n}, Push{Offset{i}, s}}:
-      Run{ls, Push{Scaled{i, Z.weight(n)}, s}, state}
+    # Wasm reduces the count modulo 32. Larger counts have no rule.
+    case Shl32{} Push{Small{+n}, Push{Offset{i}, s}}:
+      push(Bool.pick(Slot,Nat.is_lt(n,32n),Scaled{i, Z.weight(n)},Unknown{}),ls,s,state)
     case Shl32{} Push{Flag{True{}}, Push{Offset{i}, s}}:
       Run{ls, Push{Scaled{i, 2n}, s}, state}
     case Add32{} Push{Scaled{i, n}, Push{RowBase{base, stride, columns, rows}, s}}:
@@ -4165,6 +4166,36 @@ def unroll(n: Nat, +body: Code) -> Code:
     case 0n: exhausted()
     case 1n+n: rewind(body,unroll(n,body))
 
+# A loop with several backedges, such as one that a continue leaves early.
+# Each copy keeps the loop label as a block of its own, so a branch to the
+# label starts the next copy and an outward branch crosses the original
+# number of labels. The body must end with an unconditional br 0. It never
+# falls out of the loop, and the code behind the loop is unreachable.
+def returns(c: Code) -> Bool:
+  match c:
+    case End{}: False{}
+    case Step{Br{0n},End{}}: True{}
+    case Step{op,tail}: returns(tail)
+    case Block{body,tail}: returns(tail)
+    case Loop{body,tail}: returns(tail)
+    case Call{i,n,body,tail}: returns(tail)
+    case IfVoid{yes,tail}: returns(tail)
+    case IfElse{yes,no,tail}: returns(tail)
+    case If32{yes,no,tail}: returns(tail)
+    case If64{yes,no,tail}: returns(tail)
+
+def restarts(n: Nat, +body: Code) -> Code:
+  match n:
+    case 0n: exhausted()
+    case 1n+n: Block{body,Loop{End{},restarts(n,body)}}
+
+def copies(n: Nat, +body: Code) -> Code:
+  Bool.pick(Code,returns(body),restarts(n,body),exhausted())
+
+# The copies of a loop body, already budgeted, for either kind of loop.
+def loop_copies(b: Code, +visits: Nat, +body: Code, tail: Code) -> Code:
+  Bool.pick(Code,single_edge(b,0n),Block{unroll(visits,body),tail},copies(visits,body))
+
 def relink_as(c: Code, +target: Immediate, +arity: Nat, +child: Code, +visits: Nat) -> Code:
   match c:
     case End{}: End{}
@@ -4276,10 +4307,14 @@ def revisit(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Na
     case End{}: relinked(first)
     case other: bounded(other,ls,state,first,m,limit)
 
+# The budget is the largest frame that the code may allocate.
+def nested_within(code: Code, f: Flow, m: Nat, budget: Nat) -> Flow:
+  machine(~revisit,code,f,m,10n,10n,budget)
+
 # The function cuts off its own depth argument. Every nested call, in the
 # loop or in a tail expression, gets a fresh budget for its own loop.
 def nested_exec(code: Code, f: Flow, m: Nat) -> Flow:
-  machine(~revisit,code,f,m,10n,10n,scratch())
+  nested_within(code,f,m,scratch())
 
 def nested_calls(code: Code, ls: Locals, m: Nat, target: Immediate, +arity: Nat, limit: Nat,
                  +links: List<&2,List<&2,Nat>>) -> S.Value:
@@ -4336,8 +4371,7 @@ def budgeted(c: Code, +outer: Nat, +inner: Nat, +ids: List<&2,Immediate>) -> Cod
     case Step{op,t}: Step{op,budgeted(t,outer,inner,ids)}
     case Block{b,t}: Block{budgeted(b,outer,inner,ids),budgeted(t,outer,inner,ids)}
     case Loop{+b,t}:
-      Block{Bool.pick(Code,single_edge(b,0n),unroll(outer,budgeted(b,inner,0n,ids)),exhausted()),
-        budgeted(t,outer,inner,ids)}
+      loop_copies(b,outer,budgeted(b,inner,0n,ids),budgeted(t,outer,inner,ids))
     case Call{+i,n,+b,t}:
       Call{i,n,Bool.pick(Code,listed(i,ids),budgeted(b,65n,0n,ids),b),budgeted(t,outer,inner,ids)}
     case IfVoid{b,t}: IfVoid{budgeted(b,outer,inner,ids),budgeted(t,outer,inner,ids)}
@@ -4349,9 +4383,10 @@ def budgeted(c: Code, +outer: Nat, +inner: Nat, +ids: List<&2,Immediate>) -> Cod
       If64{budgeted(x,outer,inner,ids),budgeted(y,outer,inner,ids),budgeted(t,outer,inner,ids)}
 
 def nested_loops(code: Code, ls: Locals, m: Nat, outer: Nat, inner: Nat, ids: List<&2,Immediate>) -> S.Value:
+  +code = code
   +ls = ls
   start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
-  observe(nested_exec(budgeted(code,outer,inner,ids),start,m))
+  observe(nested_within(budgeted(code,outer,inner,ids),start,m,allowance(code)))
 
 def recursive(code: Code, ls: Locals, m: Nat, target: Immediate, table: List<&2,List<&2,Nat>>,
               key: Nat, record: S.Value, links: List<&2,List<&2,Nat>>) -> S.Value:
@@ -5683,6 +5718,9 @@ def list_step(+inst: Instr, +stack: Stack, +ls: Locals, +sp: Slot, +fields: Slot
       current_field(field(fields,key),i,cols,Nat.add(at,off),sp,fields,ls,s)
     case Store32{off} Push{v,Push{Frame{at},s}}:
       staged(sp,Nat.add(at,off),stored_cell(v),fields,ls,s)
+    # A head that is still the constant -1, before a head from a table.
+    case Ne64{} Push{Long{b},Push{Limit{True{},bits},s}}:
+      Run{ls,Push{Flag{Bool.not(S.negative_equal(bits,b))},s},Editing{sp,fields}}
     # One more row than the current length.
     case Add32{} Push{Flag{True{}},Push{Full32{n},s}}: Run{ls,Push{Enlarge{Count{1n+n}},s},Editing{sp,fields}}
     case Gt64{} Push{Enlarge{Space64{key,width,at}},Push{Long{w},s}}:
@@ -5873,9 +5911,94 @@ def list_visits(+body: Code, ls: Locals, +state: State, first: Flow, m: Nat, lin
 def list_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, links: Nat) -> Flow:
   list_visits(body,ls,state,first,m,links)
 
+# A walk of the same list can also change the receiver at every row. A
+# visit starts from the current receiver with the locals assigned in the
+# loop unknown, and hands its receiver and cursor to the next one.
+type Round is Data:
+  Rest{fields: Slot}
+  Again{cursor: Slot, fields: Slot}
+  Astray{}
+
+def again(cursor: Slot, fields: Slot) -> Round:
+  match cursor:
+    case Extended{x}: Again{Long{x},fields}
+    case Long{x}: Again{Long{x},fields}
+    case _: Astray{}
+
+# No visit may keep a frame or leave space reserved, so each one starts
+# with the whole scratch area and only the arrays of the record.
+def round_of(f: Flow, +cursor: Nat) -> Round:
+  match f:
+    case Fork{b,yes,no}: Bool.pick(Round,b,round_of(yes,cursor),round_of(no,cursor))
+    case Jump{0n,ls,Editing{Saved{},Entry{off,key,value,rest}}}: again(get(ls,cursor),Entry{off,key,value,rest})
+    case Jump{1n,ls,Editing{Saved{},Entry{off,key,value,rest}}}: Rest{Entry{off,key,value,rest}}
+    case _: Astray{}
+
+def take_round(body: Code, +cursor: Nat, at: Slot, ls: Locals, fields: Slot, m: Nat, +links: Nat) -> Round:
+  start : Flow = Run{SetAt{cursor,at,ls},EmptyStack{},Editing{Saved{},fields}}
+  round_of(dispatch(~list_advance,~list_loop,~receiver_call,body,start,m,links,links,scratch()),cursor)
+
+def round_cursor(round: Round) -> Slot:
+  match round:
+    case Again{at,fields}: at
+    case _: Unknown{}
+
+def round_fields(round: Round) -> Slot:
+  match round:
+    case Again{at,fields}: fields
+    case _: Unknown{}
+
+def after_round(round: Round, later: S.Value) -> S.Value:
+  match round:
+    case Rest{fields}: enlarged_fields(fields)
+    case Again{at,fields}: later
+    case Astray{}: S.Fault{}
+
+def relay(fuel: Nat, +body: Code, +cursor: Nat, at: Slot, +ls: Locals, fields: Slot, +m: Nat, +links: Nat) -> S.Value:
+  match fuel:
+    case 0n: S.Fault{}
+    case 1n+n:
+      +round = take_round(body,cursor,at,ls,fields,m,links)
+      after_round(round,relay(n,body,cursor,round_cursor(round),ls,round_fields(round),m,links))
+
+def past_loop(cells: Slot, ls: Locals) -> Flow:
+  match cells:
+    case Unknown{}: Trap{}
+    case fields: Jump{0n,ls,Editing{Saved{},fields}}
+
+def relay_result(+value: S.Value, ls: Locals, fields: Slot) -> Flow:
+  Fork{completes(value),past_loop(with_result(fields,value),ls),Trap{}}
+
+# The rows at the first visit bound the walk, also when it adds rows.
+def list_rounds(+body: Code, ls: Locals, +state: State, first: Flow, m: Nat, +links: Nat) -> Flow:
+  match body state:
+    case Step{Get{+cursor},Step{Const64{0n},Step{LtS64{},Step{BrIf{1n},tail}}}} Editing{Saved{},+fields}:
+      +ls = ls
+      +scope = forget(body,cursor,ls)
+      +turn : Code = Step{Get{cursor},Step{Const64{0n},Step{LtS64{},Step{BrIf{1n},tail}}}}
+      fuel : Nat = 1n+S.rows(rows_in(field(fields,links)))
+      relay_result(relay(fuel,turn,cursor,get(ls,cursor),scope,fields,m,links),SetAt{cursor,Unknown{},scope},fields)
+    case _ _: Trap{}
+
+# Only a loop that starts with a cursor test and changes the state walks
+# the list this way. Every other loop keeps its own rule.
+def relays(+body: Code) -> Bool:
+  match body:
+    case Step{Get{cursor},Step{Const64{0n},Step{LtS64{},Step{BrIf{1n},tail}}}}: Bool.not(reads_only(tail))
+    case _: False{}
+
+def walk_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, links: Nat) -> Flow:
+  +body = body
+  +ls = ls
+  +state = state
+  +first = first
+  +m = m
+  +links = links
+  Bool.pick(Flow,relays(body),list_rounds(body,ls,state,first,m,links),list_loop(body,ls,state,first,m,links))
+
 def run_lists(+code: Code, +ls: Locals, m: Nat, +links: Nat) -> S.Value:
   start : Flow = Run{ls,EmptyStack{},initial(get(ls,0n))}
-  observe_enlarged(dispatch(~list_advance,~list_loop,~receiver_call,code,start,m,links,links,allowance(code)))
+  observe_enlarged(dispatch(~list_advance,~walk_loop,~receiver_call,code,start,m,links,links,allowance(code)))
 
 # Constant-fill loops use the ordinary instruction evaluator, including
 # both linked resolver helpers. The enclosing blocks are discharged

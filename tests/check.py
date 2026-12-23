@@ -1318,6 +1318,9 @@ def compiler_runtime(name, folder):
     elif name == "check_add_root":
         import root_append
         root_append.check(folder)
+    elif name == "check_copy_roots":
+        import root_copy
+        root_copy.check(folder)
     elif name in ("life_par_sr_set", "life_par_ss_set"):
         import paged_writer
         paged_writer.check(folder)
@@ -1341,6 +1344,9 @@ def compiler_runtime(name, folder):
     elif name in ("life_find", "life_effect_recursive"):
         import nested_scans
         nested_scans.check(folder)
+    elif name == "check_in_defer_body":
+        import defer_body
+        defer_body.check(folder)
     elif name == "cc_region_width":
         import region_capture
         import region_conditions
@@ -4026,6 +4032,7 @@ def changed_store(work, folder):
 def core_checks(work):
     import wasm_immediates
     import wasm_control
+    import wasm_rules
     import layout_flags
     import receiver_queries
     import layout_choices
@@ -4046,6 +4053,7 @@ def core_checks(work):
     import private_loops
     wasm_immediates.check(work)
     wasm_control.check(work)
+    wasm_rules.check(work)
     forged_operands.check(work)
     private_loops.verify()
     select = work / "select"
@@ -4134,6 +4142,7 @@ def frontend_suite(work):
     import_checks(work)
     lexer_checks(work)
     binding_checks(work)
+    run("python3", ROOT / "tests/bodies.py")
     cast_checks(work)
     tree_checks(work)
 

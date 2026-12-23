@@ -385,6 +385,33 @@ two of at least 1024, for `table`, and `rows` needs one row for every type.
 These lengths belong to the program, not to the profile, so `checkReceiver`
 takes the largest ones as `lengths` and checks the ranges before a call.
 
+### Updating a record at every row of a list
+
+[check_copy_roots](../examples/checker/root-copy/LAWS.bend) follows a list
+in `roots` and calls `check_add_root` at each row, which can append to the
+same table. The source projection accepts a `while` over a nonnegative
+i64 cursor, with an optional second condition. Its body binds scalars from
+the row, moves the cursor to an i32 link column of that row, and ends with
+one update of the exclusive receiver that does not read the cursor. The
+[meaning](../src/Goose.bend) reads the scalars and the link before the
+update and passes the updated receiver to the next visit. It faults after
+one visit more than the table had rows when the loop began. Code
+after the loop cannot read the cursor, because the walk does not return it.
+
+The interpreter uses the matching rule for a loop that starts by leaving
+on a negative cursor and also writes memory or calls a function that does.
+Each visit starts from the receiver that the last one left, with every
+local that the loop assigns unknown except the cursor. A visit has to end
+by continuing the loop or by leaving it, without a stack frame. Leaving it
+in another way, or running out of visits, has no result. After the loop,
+the cursor and the other assigned locals are unknown. Global 1 follows the
+same rule as in a search.
+
+The interpreter also compares a head that is the constant -1 with a head
+that a call returned. The [rejection test](../tests/root_copy.py) runs changed
+bodies through the interpreter and compares each result with a separate
+model of the function.
+
 ### Compiler event recording
 
 The [event proofs](../examples/events.json) use a live, exclusive

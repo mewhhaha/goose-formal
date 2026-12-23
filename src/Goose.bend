@@ -30,6 +30,7 @@ type Expr is Data:
   ChildLists{record: Nat, field: Nat, first: Nat, next: Nat, others: List<&2,Nat>}
   Bitmap{record: Nat, data: Nat, summary: Nat, after: Nat}
   ValidViews{record: Nat, field: Nat, lo: Nat, hi: Nat, bytes: Nat}
+  ShortCells{record: Nat, field: Nat, key: Nat}
   Reaches{record: Nat, field: Nat, routes: List<&2,S.Route>, last: Nat, start: Nat, depth: Maybe<&2,Nat>}
   Ends{record: Nat, field: Nat, routes: List<&2,S.Route>, start: Nat}
   ValidRuns{record: Nat, field: Nat, first: Nat, count: Nat, target: Nat}
@@ -94,6 +95,7 @@ type Expr is Data:
   Recur{}
   ShortFold{owner: Nat, cursor: Nat, acc: Nat, tmp: Nat, gate: Expr, step: Expr}
   Fold{owner: Nat, cursor: Nat, acc: Nat, tmp: Nat, gate: Expr, step: Expr}
+  Relay{owner: Nat, field: Nat, cursor: Nat, tmp: Nat, gate: Expr, step: Expr}
   ScratchByte{byte: Nat, padding: Nat}
   CursorPrefix{result: Nat}
   ZeroBytes{count: Nat}
@@ -209,6 +211,19 @@ def fold(fuel: Nat, +owner: Nat, +cursor: Nat, +acc: Nat, +tmp: Nat,
         Let{owner,Second{First{Name{tmp}}},fold(n,owner,cursor,acc,tmp,gate,step)}}}},
         Pair{Name{acc},Name{owner}}}
 
+# A list walk that hands the updated receiver to the next visit. A step
+# returns (receiver, next). The row and the link are read before the
+# update. Exhaustion is a fault.
+def relay(fuel: Nat, +owner: Nat, +cursor: Nat, +tmp: Nat, +gate: Expr, +step: Expr) -> Expr:
+  match fuel:
+    case 0n:
+      Abort{}
+    case 1n+n:
+      If{gate,Let{tmp,step,
+        Let{cursor,Second{Name{tmp}},
+        Let{owner,First{Name{tmp}},relay(n,owner,cursor,tmp,gate,step)}}},
+        Name{owner}}
+
 # A search breaks on the first true result. Return the exact receiver
 # of that child without charging another visit or loading a successor.
 def short_fold(fuel: Nat, +owner: Nat, +cursor: Nat, +acc: Nat, +tmp: Nat,
@@ -317,6 +332,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case ValidViews{record, field, lo, hi, bytes}:
       +x = lookup(env,record)
       S.valid_views(S.member(x,field),lo,hi,S.member(x,bytes))
+    case ShortCells{record, field, key}:
+      S.short_cells(S.member(lookup(env,record),field),key)
     case Reaches{record, field, routes, last, start, depth}:
       S.reaches(lookup(env,record),field,routes,last,lookup(env,start),level(env,depth))
     case Ends{record, field, routes, start}:
@@ -392,6 +409,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case ShortFold{owner,cursor,acc,tmp,gate,step}:
       S.Fault{}
     case Fold{owner,cursor,acc,tmp,gate,step}:
+      S.Fault{}
+    case Relay{owner,field,cursor,tmp,gate,step}:
       S.Fault{}
     case Each{src, item, index, acc, body, finish}:
       S.Fault{}
@@ -593,6 +612,8 @@ def expands(e: Expr, +fixed: Bool, +tables: Bool) -> Bool:
     case LimitedRows{record,table,body}:
       True{}
     case Each{src, item, index, acc, body, finish}:
+      True{}
+    case Relay{owner,field,cursor,tmp,gate,step}:
       True{}
     case Update{symbol, ordinal, value}:
       expands(value,fixed,tables)
@@ -806,6 +827,11 @@ def unfold(+n: Nat, +scoped: Bool, e: Expr, +env: Env) -> Expr:
       Bool.pick(Expr,Bool.or(expands(test,False{},False{}),Bool.or(expands(step,False{},False{}),expands(next,False{},False{}))),
         unfold(k,True{},passes(fuel,record,slot,test,step,next),env),
         passes(fuel,record,slot,unfold(1n+k,scoped,test,env),unfold(1n+k,scoped,step,env),unfold(1n+k,scoped,next,env)))
+    # The rows linked at the first visit bound the visits, also when the
+    # updates append to that table.
+    case _ Relay{+owner,field,cursor,tmp,gate,step}:
+      fuel = S.visits(S.member(lookup(env,owner),field))
+      relay(fuel,owner,cursor,tmp,unfold(n,scoped,gate,env),unfold(n,scoped,step,env))
     # A signed half-open range over an immutable slice parameter.
     # The extent bounds the expansion. The signed guard, individual
     # loads and checked increment are still ordinary expressions.

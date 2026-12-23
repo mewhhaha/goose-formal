@@ -2165,11 +2165,11 @@ class Projection:
                 entry["receiver"] = self.edit_owner(fn, statements, writable, record_slots(entry))
             output = record_slots(entry)[record_output(entry)]
             # A loop beside a byte slice reads that slice. Without one it walks linked rows.
-            looping = any(n["kind"] == 28 for n in statements)
+            looping = any(n["kind"] == 28 for n in self.actions(statements))
             blocks = looping and 12 in entry["params"]
             if len(references) == 1:
                 self.editable.add(output)
-                if looping and not blocks and any(n["kind"] == 28 and not self.only_pushes(n) for n in statements):
+                if looping and not blocks and any(n["kind"] == 28 and not self.only_pushes(n) for n in self.actions(statements)):
                     entry["lists"] = []
             else:
                 self.read_tables.update(slot for slot in record_slots(entry) if slot != output)
@@ -3166,7 +3166,7 @@ class Projection:
                                                "captures", "coerced_type")), "expected a bare return")
         if not actions:
             return f"G.Name{{{slot}n}}"
-        return self.edit_block(actions, scope, slot)
+        return self.edit_block(actions, scope.copy(), slot)
 
     def edit_prefix(self, fn, statements, scope, slot, prefixes):
         """Place the remaining actions on the fall-through path of each guard."""
@@ -3192,7 +3192,7 @@ class Projection:
                 guard = self.term(n["left"], scope)
                 prefixes.append(f"G.If{{{guard}, {done},")
                 continue
-            elif n["kind"] == 28 and not self.only_pushes(n):
+            elif n["kind"] == 28 and self.searches(n):
                 # A trailing search only moves its cursors. Another one can also return.
                 if row(self.nodes, row(self.nodes, n["right"])["first"])["kind"] == 36:
                     prefixes.extend(self.trailing_search(fn, n, scope, slot))
@@ -3442,7 +3442,7 @@ class Projection:
     def edit_block(self, actions, scope, slot):
         """Thread the record through a branch. Its locals end with the branch."""
         require(actions, "empty record branch")
-        scope = scope.copy()
+        outer, scope = scope, scope.copy()
         parts = []
         own = set()
         for n in actions:
@@ -3459,6 +3459,8 @@ class Projection:
         body = self.edit_action(actions[-1], scope, slot)
         for prefix in reversed(parts):
             body = f"{prefix} {body}}}"
+        # A list walk ends the use of its cursor in the outer blocks too.
+        outer &= scope
         return body
 
     def edit_local(self, n, scope, slot):
@@ -3916,6 +3918,8 @@ class Projection:
             return f"G.If{{{guard}, {yes}, {no}}}"
         if n["kind"] == 28 and self.only_pushes(n):
             return self.idle_growth(n, scope, slot)
+        if n["kind"] == 28 and self.follows_list(n):
+            return self.list_relay(self.active_function(scope), n, token, scope, slot)
         if n["kind"] in (28, 29):
             return self.record_loop(n, scope, slot)
         if n["kind"] == 20 and (self.builtin(n, "clear") or self.builtin(n, "resize")
@@ -4313,6 +4317,96 @@ class Projection:
         lists = self.functions[fn["id"]]["lists"]
         lists.append(ordinal)
         return f"G.Linked{{{table}, G.Pair{{G.Pair{{G.Integer{{{key}n}}, {at}}}, {probe}}}}}"
+
+    def actions(self, statements):
+        """The statements of a record body. The last one can be the operand of a return."""
+        for n in statements:
+            yield from chain(self.nodes, n["first"]) if n["kind"] == 33 else (n,)
+
+    def searches(self, loop):
+        """Whether a list walk returns from the function in place of an update."""
+        last = list(chain(self.nodes, row(self.nodes, loop["right"])["first"]))[-1:]
+        return bool(last) and last[0]["kind"] == 36
+
+    def follows_list(self, loop):
+        """Whether a loop stops at a negative cursor, as a list walk does."""
+        test = row(self.nodes, loop["left"])
+        if test["kind"] == 19 and test["integer"] == 52:
+            test = row(self.nodes, test["left"])
+        return test["kind"] == 19 and test["integer"] == 42
+
+    def list_relay(self, fn, loop, token, scope, slot):
+        """Update the receiver at every row of a list, which one of its arrays links.
+
+        A visit reads the row, moves the cursor and then runs one update, so
+        the update may append to the array that holds the list.
+        """
+        get = lambda i: row(self.nodes, i)
+        plain = lambda n: n["next"] == n["coerced_type"] == n["captures"] == -1
+        require(token["text"] == "while" and loop["third"] == loop["symbol"] == -1
+                and slot in self.editable and "lists" in self.functions[fn["id"]], "expected a list walk")
+        test, body = get(loop["left"]), get(loop["right"])
+        self.record(body)
+        require(test["type_id"] == 1 and body["kind"] == 11 and plain(body), "expected a list walk")
+        first = test
+        if test["kind"] == 19 and test["integer"] == 52:
+            first = get(test["left"])
+        cursor = get(first["left"])
+        require(first["kind"] == 19 and cursor["kind"] == 17 and cursor["type_id"] == 5 and plain({**cursor, "next": -1})
+                and cursor["symbol"] in scope and self.bindings[cursor["symbol"]]["owner"] == fn["id"]
+                and get(self.bindings[cursor["symbol"]]["node"])["flags"] & 1, "expected a mutable i64 cursor")
+        at = self.term(cursor["id"], scope)
+        require(self.term(first["id"], scope) == f"G.Binary{{S.SignedGe{{}}, {at}, G.Integer{{0n}}}}",
+                "expected a nonnegative cursor test")
+        gate = self.term(test["id"], scope)
+        inner, lets, statements = scope.copy(), [], list(chain(self.nodes, body["first"]))
+        while statements and statements[0]["kind"] == 10:
+            n = statements.pop(0)
+            if row(self.types, n["type_id"])["kind"] == 8:
+                lets.append(self.bind_row(fn, n, inner))
+                continue
+            self.record(n)
+            require(n["type_id"] in TYPES and not n["flags"] & (1 << 23 | 1)
+                    and get(n["right"])["type_id"] == n["type_id"], "expected an unconverted immutable scalar")
+            value = self.term(n["right"], inner)
+            lets.append((self.bind(fn, n, 10, inner), value))
+        require(len(statements) == 2 and statements[0]["kind"] == 36, "expected the next row and one update")
+        step, action = statements
+        moved, link = get(step["left"]), get(step["right"])
+        self.record(moved)
+        if link["kind"] == 45:
+            require(link["type_id"] == 5, "expected a signed cursor")
+            following = self.term(link["id"], inner)
+            link = get(link["left"])
+        else:
+            following = f"G.Widen32{{{self.term(link['id'], inner)}}}"
+        require(step["integer"] == 36 and self.record(step)["text"] == "=" and step["type_id"] == 0
+                and step["symbol"] == step["coerced_type"] == step["captures"] == -1
+                and moved["kind"] == 17 and moved["type_id"] == 5 and moved["symbol"] == cursor["symbol"] and plain(moved)
+                and link["kind"] == 21 and link["type_id"] == 4, "expected the next row of the list")
+        # The link belongs to the row at the cursor, directly or as a copy.
+        holder = get(link["left"])
+        if holder["kind"] == 17:
+            require(holder["symbol"] in inner and get(self.bindings[holder["symbol"]]["node"])["flags"] & 1 == 0
+                    and holder["symbol"] in self.local_rows, "expected a copied row")
+            holder = get(get(self.bindings[holder["symbol"]]["node"])["right"])
+        require(holder["kind"] == 22 and get(holder["right"])["symbol"] == cursor["symbol"], "expected the row at the cursor")
+        table, layout = self.row_index(holder, inner)
+        ordinal = next(f["ordinal"] for f in self.functions[next(iter(self.functions))]["projected"]["observed"]
+                       if f.get("table") is layout)
+        require(table == f"G.Member{{{slot}n, {ordinal}n}}", "expected a list in the exclusive record")
+        self.observe_column(link, layout)
+        # The update runs after the cursor moved. It must not read it.
+        inner.remove(cursor["symbol"])
+        change = f"G.Pair{{{self.edit_action(action, inner, slot)}, {following}}}"
+        # The walk does not hand back the cursor, so later code cannot read it.
+        scope.remove(cursor["symbol"])
+        for local, value in reversed(lets):
+            change = f"G.Let{{{local}n, {value}, {change}}}"
+        self.functions[fn["id"]]["lists"].append(ordinal)
+        next(iter(self.functions.values()))["traversal"] = True
+        pair = len(self.bindings)
+        return f"G.Relay{{{slot}n, {ordinal}n, {self.bindings[cursor['symbol']]['slot']}n, {pair}n, {gate}, {change}}}"
 
     def edit_element(self, action, token, index, scope, slot):
         """Assign one i32 element of an array that this function also enlarges."""

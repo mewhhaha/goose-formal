@@ -1274,6 +1274,15 @@ to ask for a callee's entry condition at each type on its path, and
 [`cg_record_image`](../examples/memo/record_image/conditions.json) does the
 same for its recursion. The [tests](../tests/frame_owner.py) alter all six arguments.
 
+A seventh argument, `["along", key, table, test, check, step, start]`,
+starts the walk at an i64 expression instead of a parameter. The key is
+then a new name that only this walk can use. It must differ from every
+parameter and every enclosing key. A bare number such as `0` has no
+width of its own, so it cannot be the start.
+[`check_in_defer_body`](../examples/tables/defer_body/conditions.json)
+uses one such walk for the entries of an inline table, from the count in
+a record field minus one, and another for the enclosing functions.
+
 ### A cursor that waits for a cache write
 
 `cg_frame_owner` asks `cg_byte_record` about each struct before it loads
@@ -1990,10 +1999,12 @@ a parameter or a JSON array with the operation first.
 | `["ends", table, start, routes]` | [Every path on the routes](#recursion-bounded-by-the-rows) from a start row finds its rows and comes to an end |
 | `["earlier", table, column]` | Every signed link is negative or points to a strictly earlier row |
 | `["below", table, column, limit]` | Every signed entry of the column is negative or smaller than the i64 limit. The limit counts as unsigned, so a negative one allows every entry. See the [hash index](../examples/tables/type-index) |
+| `["short-cells", table, column]` | Every cell of the signed i32 column is a 32-bit pattern. Tables in memory always satisfy this |
 | `["rows-within", table, column, target]` | [Every signed link](#rows-in-a-second-table) is negative or names a row of the target table |
 | `["valid-runs", table, first, count, target]` | Each row names an empty run or a [run of rows](#runs-of-rows) inside the target table |
 | `["child-lists", table, first, next, [column, ...]]` | Every row has a finite list of children, and each other child is negative or a row |
 | `["along", key, table, test, check, step]` | [Each step of a walk](#a-condition-on-every-step-of-a-walk) that starts at the key meets `check` while `test` holds |
+| `["along", key, table, test, check, step, start]` | The same for a new key that [starts at an i64 expression](#a-condition-on-every-step-of-a-walk) |
 | `["acyclic", table, column, start, test]` | [The selected path](#paths-in-either-direction) stays in bounds and never repeats |
 | `["follow", table, column, start, test]` | Signed i64 endpoint for a [row test](#paths-in-either-direction). A missing row or a continuing cycle faults. |
 | `["ranked-layout", types, nodes, key, containers, links, padding]` | Bounded [recursive field and type paths](#ranked-layouts), independent of memo contents. |
