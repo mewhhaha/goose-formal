@@ -97,5 +97,31 @@ its rejection paths with
 PYTHONPATH=.:tests python3 tests/root_writer.py "$PROOF"
 ```
 
-where `PROOF` is the printed proof directory. The callers that also append
-to `roots` remain open in #215.
+where `PROOF` is the printed proof directory.
+
+## Adding a root
+
+[The proof of `check_add_root`](../examples/checker/root-add/LAWS.bend)
+composes the head lookup, the search of the key's list, the append to
+`roots` and this writer. [RootStore](../src/RootStore.bend) states the
+result. A root and kind that the list already holds leave all three tables
+unchanged. Otherwise `roots` gains one row with the key, the root, the
+kind and the old head (or -1) as its link, and that row becomes the head
+of the key's list. Every older row keeps its cells.
+
+The [entry condition](../examples/checker/root-add/conditions.json)
+requires a value, root and kind that fit i32, links that go to earlier
+rows, and a head that is negative or names a row. The number of roots must
+fit i32. The selected head table needs the same bounds as in the writer's
+condition. [CALLS](../examples/checker/root-add/CALLS.bend) proves that the
+conditions of `check_root_head` and `check_root_index` hold at both calls.
+The tables that `check_add_root` returns are not yet shown to
+satisfy the condition again, which the callers with loops need. Verify
+the member and its rejection paths with
+
+```sh
+./gooxedo verify "$GOOSE/selfhost/main.goose" check_add_root examples/checker/root-add \
+  --contracts examples/checker/root-add/conditions.json \
+  --module "$GOOSE/selfhost/checker.goose" --wasm -O2
+PYTHONPATH=.:tests python3 tests/root_append.py "$PROOF"
+```

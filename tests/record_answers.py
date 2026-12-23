@@ -33,6 +33,10 @@ fn alias(a: Key&) -> bool { a.field = 0; return copy(a, a); }
 fn ignored(k: Key&, id: i64) -> i64 { if find(k, id) { return k.symbol; } return 0; }
 fn other(a: Key&, b: Key&, id: i64) -> bool { a.field = 0; return find(b, id); }
 """
+# Each guard repeats the statements after it, so the text doubles 25 times.
+UNSUPPORTED += "fn many(k: Key&, id: i64) -> bool {" + " if id == 0 { k.symbol = id; }" * 25 + " return id >= 0; }\n"
+# One early return repeats nothing, however long the statements after it are.
+UNSUPPORTED += "fn long(k: Key&, id: i64) -> bool { if id < 0 { return false; }" + " k.symbol = id;" * 500 + " return true; }\n"
 
 
 def changed_receipts(folder, receipt):
@@ -116,6 +120,7 @@ def unsupported(work, compiler):
         ("alias", "update aliases another argument", "publication must reborrow only the returned record"),
         ("ignored", "call effect mismatch", "record publication outside a tail call"),
         ("other", "update must reborrow the same receiver", "publication must reborrow only the returned record"),
+        ("many", "too many paths in a Boolean query", "too many paths in a Boolean query"),
     ]:
         root, = [n for n in ir["nodes"] if n["kind"] == 3 and ir["tokens"][n["token"]]["text"] == name]
         try:
@@ -127,7 +132,11 @@ def unsupported(work, compiler):
         # The extractor enforces the same rules without the capture.
         run = subprocess.run([ROOT / "gooxedo", "model", source, name, "--library"], capture_output=True, text=True)
         assert run.returncode and reason in run.stderr, (name, run)
-    print("Both projections rejected four unsupported publications")
+    root, = [n for n in ir["nodes"] if n["kind"] == 3 and ir["tokens"][n["token"]]["text"] == "long"]
+    assert len(capture.capture_root(ir, root["id"]).modules()["Capture.bend"]) > 16384
+    model = subprocess.check_output([ROOT / "gooxedo", "model", source, "long", "--library"], text=True)
+    assert len(model) > 16384
+    print("Both projections rejected five unsupported publications")
 
 
 def weakened(folder):
@@ -175,6 +184,25 @@ def index_key(folder):
         ("store the field over the symbol", "4187026a410810fd172107", "41ff016a410810fd172107"),
         ("publish into the program", "200241900210fd1741ff016a410810fd172105427f210a",
          "200041900210fd1741ff016a410810fd172105427f210a"),
+    ], "reached")
+
+
+def array_path(folder):
+    receipt = json.loads((folder / "receipt.json").read_bytes())
+    body = source_changes(folder)
+    assert body.receiver == 2 and [f["name"] for f in body.records[2]["observed"]] == ["path_sym", "path_field", "path_imm"]
+    changed_receipts(folder, receipt)
+    subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
+    reject_wasm(folder, receipt, [
+        ("publish the member as the base", "2005ac210920074108", "2006ac210920074108"),
+    ], "published")
+    reject_wasm(folder, receipt, [
+        ("ignore a direct write", "4106714100460541000b2108", "4104714100460541000b2108"),
+        ("treat a global symbol as constant", "420a834200", "4208834200"),
+        ("treat a mutable symbol as constant", "420a834200", "4202834200"),
+        ("report a missing path as found", "370300410021040c000b20040b", "370300410121040c000b20040b"),
+        ("publish into the program", "200241900210fd1741e5016a410810fd1721072006ac210c",
+         "200041900210fd1741e5016a410810fd1721072006ac210c"),
     ], "reached")
 
 

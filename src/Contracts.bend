@@ -78,6 +78,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.RankedRegion{record,types,nodes,key,shape,arrays,tuple,first,memo}
     case G.RankedClone{record,types,nodes,key,depth,shape,arrays,tuple,first,fixed,growing}:
       G.RankedClone{record,types,nodes,key,depth,shape,arrays,tuple,first,fixed,growing}
+    case G.RankedStorage{record,types,nodes,key,shape,arrays,tuple,first,fixed}:
+      G.RankedStorage{record,types,nodes,key,shape,arrays,tuple,first,fixed}
     case G.RankedImage{record, types, nodes, key, shape,arrays}:
       G.RankedImage{record,types,nodes,key,shape,arrays}
     case G.Walk{record, field, slot, test, stop, found, step, finish}:
@@ -191,6 +193,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Resize{enforce(x, rules), enforce(y, rules)}
     case G.Clear{x}:
       G.Clear{enforce(x, rules)}
+    case G.Linked{x, y}:
+      G.Linked{enforce(x, rules), enforce(y, rules)}
     case G.Push{x, y}:
       G.Push{enforce(x, rules), enforce(y, rules)}
     case G.StoreByte{x, y}:

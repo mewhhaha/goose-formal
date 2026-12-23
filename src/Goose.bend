@@ -32,6 +32,7 @@ type Expr is Data:
   RankedLayout{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout}
   RankedRegion{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, memo: S.WidthMemo}
   RankedClone{record: Nat, types: Nat, nodes: Nat, key: Nat, depth: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, owner: Nat, growing: Nat}
+  RankedStorage{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, fixed: Nat}
   RankedImage{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays}
   SearchVia{record: Nat, field: Nat, key: Nat, narrow: Bool, target: Nat, other: Nat, column: Nat, small: Bool, wanted: Nat, start: Expr}
   Search{record: Nat, field: Nat, key: Nat, narrow: Bool, column: Nat, small: Bool, wanted: Nat, start: Expr}
@@ -64,6 +65,8 @@ type Expr is Data:
   Revise{table: Expr, change: Expr}
   Resize{table: Expr, change: Expr}
   Clear{table: Expr}
+  # Whether a list threaded through a table has a row with given columns.
+  Linked{table: Expr, probe: Expr}
   Push{buffer: Expr, byte: Expr}
   StoreByte{buffer: Expr, change: Expr}
   Unsigned{operand: Expr}
@@ -299,6 +302,9 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case RankedClone{record,types,nodes,key,depth,shape,arrays,tuple,first,fixed,growing}:
       +owner = lookup(env,record)
       S.clone_entry(shape,arrays,tuple,first,fixed,growing,S.member(owner,nodes),S.member(owner,types),lookup(env,key),lookup(env,depth))
+    case RankedStorage{record,types,nodes,key,shape,arrays,tuple,first,fixed}:
+      +owner = lookup(env,record)
+      S.ranked_storage(shape,arrays,tuple,first,fixed,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
     case RankedImage{record, types, nodes, key, shape,arrays}:
       +owner = lookup(env,record)
       S.ranked_image(shape,arrays,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
@@ -411,6 +417,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.apply(~S.resize, execute(x, env, policy), execute(y, env, policy))
     case Clear{x}:
       S.clear(execute(x, env, policy))
+    case Linked{x, y}:
+      S.apply(~S.listed, execute(x, env, policy), execute(y, env, policy))
     case Push{x, y}:
       S.apply(~S.push, execute(x, env, policy), execute(y, env, policy))
     case StoreByte{x, y}:
@@ -558,6 +566,8 @@ def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
       Bool.or(needs_expansion(x,fixed),needs_expansion(y,fixed))
     case Clear{x}:
       needs_expansion(x,fixed)
+    case Linked{x, y}:
+      Bool.or(needs_expansion(x,fixed),needs_expansion(y,fixed))
     case Push{buffer, byte}:
       Bool.or(needs_expansion(buffer,fixed),needs_expansion(byte,fixed))
     case StoreByte{buffer, change}:
@@ -800,6 +810,8 @@ def expand(e: Expr, +env: Env) -> Expr:
       Resize{expand(x,env), expand(y,env)}
     case Clear{x}:
       Clear{expand(x,env)}
+    case Linked{x, y}:
+      Linked{expand(x,env), expand(y,env)}
     case Push{buffer, byte}:
       Push{expand(buffer,env), expand(byte,env)}
     case StoreByte{buffer, change}:

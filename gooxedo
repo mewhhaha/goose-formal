@@ -57,6 +57,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "DeclFrame.bend", "DeclCheck.bend", "DeclLoop.bend",
                      "ScanPatch.bend",
                      "ScanMachine.bend",
+                     "ScanFlags.bend",
                      "ScanEdge.bend",
                      "CacheRound.bend",
                      "CacheSource.bend", "CacheFrame.bend",
@@ -149,6 +150,14 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "StageDispatch.bend", "StageEntry.bend", "StageExecution.bend", "StageFrame.bend",
                      "StageMachine.bend", "StageModel.bend", "StageOutput.bend", "StageRefine.bend",
                      "StageRule.bend", "StageSource.bend", "StageTotal.bend",
+                     "StorageGraph.bend", "StorageRule.bend", "StorageSlot.bend", "StorageStable.bend",
+                     "RelativeAdvance.bend", "RelativeAgree.bend", "RelativeArray.bend", "RelativeBranch.bend",
+                     "RelativeCache.bend", "RelativeCases.bend", "RelativeCode.bend", "RelativeDispatch.bend",
+                     "RelativeEnter.bend", "RelativeEntry.bend", "RelativeExecution.bend", "RelativeFetch.bend",
+                     "RelativeFields.bend", "RelativeFrame.bend", "RelativeKind.bend", "RelativeLoop.bend",
+                     "RelativeProbe.bend", "RelativeQuery.bend", "RelativeRule.bend", "RelativeSource.bend",
+                     "RelativeStable.bend", "RelativeStart.bend", "RelativeStore.bend", "RelativeTest.bend",
+                     "RelativeTotal.bend", "RelativeVisit.bend", "RelativeWasm.bend",
                      "GuardedSource.bend", "GuardedPath.bend", "NamespaceSource.bend", "RecordSelfSource.bend",
                      "SliceParamSource.bend",
                      "GuardedMachine.bend",
@@ -163,7 +172,11 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "ReachedSource.bend", "ReachedMachine.bend",
                      "WideCast.bend", "WideCastDecision.bend", "WideCastSource.bend", "WideCastMachine.bend",
                      "IndexKey.bend", "IndexKeyChoice.bend", "IndexKeyMachine.bend", "IndexKeyMember.bend",
-                     "IndexKeySource.bend", "IndexKeyModel.bend", "IndexKeyTranslation.bend", "IndexKeySafety.bend",
+                     "IndexKeySource.bend", "IndexKeyModel.bend", "IndexKeyTranslation.bend", "IndexKeySafety.bend", "IndexKeyCalls.bend",
+                     "Unwrap.bend", "UnwrapCalls.bend", "TableWalks.bend", "TableWalksSource.bend", "TableWalksMachine.bend", "TableWalksSafety.bend",
+                     "ConstantBound.bend", "ConstantBoundSource.bend", "ConstantBoundMachine.bend", "ConstantBoundSafety.bend",
+                     "ArrayPath.bend", "ArrayPathChoice.bend", "ArrayPathMachine.bend",
+                     "ArrayPathModel.bend", "ArrayPathTranslation.bend", "ArrayPathSafety.bend", "ArrayPathCalls.bend",
                      "FunctionCutoffSource.bend", "FunctionCutoffMachine.bend",
                      "NSName.bend", "TokenRanges.bend", "NSAliasSource.bend",
                      "NameExecution.bend",
@@ -172,7 +185,9 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "ClassInvariant.bend",
                      "ClassQuery.bend", "ClassFields.bend", "ClassSound.bend", "ClassWarm.bend",
                      "ClassAgreement.bend",
-                     "RootNumber.bend", "Enlarge.bend", "RootTables.bend",
+                     "RootNumber.bend", "Enlarge.bend", "RootTables.bend", "RootMachine.bend", "RootKeys.bend",
+                     "RootLists.bend", "RootStore.bend", "SourceMap.bend", "PagedMap.bend", "PagedMachine.bend",
+                     "PagedLaws.bend", "PagedEntry.bend",
                      "KeyHash.bend", "KeyTranslation.bend", "KeySource.bend", "KeyValue.bend",
                      "KeyLoop.bend", "KeyWindow.bend", "KeyMachine.bend",
                      "RowMatch.bend", "RowRange.bend", "RowBound.bend", "RowChoice.bend",
@@ -185,6 +200,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "SpanWindow.bend", "SpanWords.bend", "SpanState.bend", "SpanFlow.bend",
                      "SpanMachine.bend", "SpanRun.bend", "SpanAgreement.bend",
                      "DownSweep.bend", "DownBound.bend", "DownSearch.bend", "DownMachine.bend",
+                     "SlotAppend.bend", "SlotSource.bend", "SlotRows.bend", "SlotSafety.bend", "SlotCalls.bend", "SlotLaws.bend", "SlotMachine.bend",
                      "LastMark.bend", "MarkSearch.bend", "MarkMachine.bend",
                      "NumericRange.bend", "NumericWalk.bend", "NumericForm.bend", "NumericModel.bend", "NumericChoice.bend",
                      "CallResult.bend", "NumericBound.bend", "NumericState.bend", "NumericLoop.bend", "NumericMachine.bend",
@@ -451,12 +467,15 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                           **({"emission": captured.emission} if captured.emission else {}),
                           **({"link": captured.link} if captured.link else {}),
                           **({"revision": captured.revision} if captured.revision is not None else {}),
+                          **({"stores": captured.stores} if captured.stores else {}),
                           **({"resized": captured.resized} if captured.resized else {}),
+                          **({"lists": captured.lists} if captured.lists is not None else {}),
                           **({"edit_append": captured.edit_append} if captured.edit_append is not None else {}),
                           **({"trace": captured.trace} if captured.trace is not None else {}),
                           **({"rewrites": captured.rewrites} if captured.rewrites else {}),
                           **({"rebuild": captured.rebuild} if captured.rebuild else {}),
                           **({"receiver": captured.receiver} if captured.receiver is not None else {}),
+                          **({"extension": captured.extension} if captured.extension else {}),
                           **({"projected": captured.projected} if captured.projected else {}),
                           **({"product": captured.product} if captured.product else {})},
         }))
@@ -781,17 +800,22 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             output = ("The result pairs the scalar answer with the receiver projected onto the entire updated table. "
                       if captured.results else "The result is the receiver projected onto the entire updated table. ")
             separation = "The exclusive receiver, table header, payload and scratch are disjoint. "
+            length = "The table length is unchanged. "
             if captured.slice_edit:
                 separation = ("The exclusive receiver, live slice payload and scratch are disjoint. "
                               "The packed slice descriptor stays fixed. ")
                 output = "The result includes the updated slice rows and all projected scalar fields. "
+                if captured.edit_append is not None:
+                    output = ("The result includes the updated slice rows, the table with any appended row "
+                              "and all projected scalar fields. ")
+                    length = "The slice length is unchanged. "
             elif len(captured.fields) > 1:
                 separation = ("The receiver, dynamic headers, live payloads and scratch are pairwise disjoint. "
                               f"Only field {captured.revision} is writable. All other observed fields are preserved. ")
                 output = ("The result pairs the answer with the complete projected receiver. "
                           if captured.results else "The result is the complete projected receiver. ")
             receipt["assumptions"].append(
-                separation + output + "The table length is unchanged. Earlier stores are visible to later loads.")
+                separation + output + length + "Earlier stores are visible to later loads.")
         elif captured.resized:
             receipt["assumptions"].append(
                 "The exclusive receiver embeds each enlarged array header. The receiver, payloads and pools are "
@@ -799,6 +823,10 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "Each array owns its pool, whose cursor is the end of its last element. "
                 "The cursor is at or above the pool floor. The remaining reservation holds every new element of "
                 "its own array and is within current memory of fewer than 65536 pages. Header alias tags are zero.")
+            if captured.lists is not None:
+                receipt["assumptions"].append(
+                    "The function may also append one row that it builds in its own stack frame. The frame is "
+                    "disjoint from the receiver, payloads and pools.")
         elif captured.rebuild:
             keys = [f["ordinal"] for f in captured.fields]
             extent, table, rows = (keys.index(captured.rebuild[k]) for k in ("extent", "table", "rows"))
@@ -827,6 +855,13 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 f"{endpoints} Endpoint storage, receiver, table data, allocator metadata and scratch "
                 "are pairwise disjoint. The table header is disjoint from the payload and endpoints. "
                 "The result pairs the complete table with the final endpoint values in declaration order.")
+        elif captured.stores:
+            names = ", ".join(str(i + 1) for i in captured.stores)
+            receipt["assumptions"].append(
+                f"Record parameters {names} are exclusive. Their fields, table headers and table contents are "
+                "pairwise disjoint and disjoint from every other input. Table lengths are unchanged. "
+                "The result pairs the final projections of these records in parameter order, "
+                "including records that a path leaves unchanged.")
         elif (not captured.results or captured.receiver is not None) and len(captured.records) > 1:
             if captured.receiver is None:
                 writable, = [i for i, r in enumerate(captured.records, 1) if not r["name"].startswith("const ")]
@@ -845,6 +880,10 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             receipt["assumptions"].append(
                 "The exclusive record stores disjoint array references. Only its append destination "
                 "can change. The result is that table after evaluating the guard.")
+        elif captured.extension:
+            receipt["assumptions"].append(
+                "The record is exclusive. Its fields, the table header and rows, allocator metadata and "
+                "scratch are pairwise disjoint. The result is the final table and scalar fields.")
         elif not captured.results:
             receipt["assumptions"].append(
                 "The referenced record is exclusive and disjoint from all other inputs. "
@@ -1754,8 +1793,8 @@ def main():
         result["proof_sha256"] = digest(proof.read_bytes())
         path = folder / "hoists.json"
         path.write_text(json.dumps(result, indent=2) + "\n")
-        for name, run in result["runs"].items():
-            print(f"{name} checked {run['loads']} moved loads and {run['uses']} accesses that use them.")
+        for name, stats in result["runs"].items():
+            print(f"{name} checked {stats['loads']} moved loads and {stats['uses']} accesses that use them.")
         print("This assumes checked lifetimes and disjoint data regions. The emitted instructions are not checked here.")
         print(path)
         return

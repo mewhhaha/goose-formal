@@ -1290,6 +1290,17 @@ def compiler_runtime(name, folder):
     elif name == "check_root_index":
         import root_writer
         root_writer.check(folder)
+    elif name == "check_add_root":
+        import root_append
+        root_append.check(folder)
+    elif name in ("life_par_sr_set", "life_par_ss_set"):
+        import paged_writer
+        paged_writer.check(folder)
+    elif name == "life_par_set_wl_r2s":
+        import array_helpers
+        import source_map
+        source_map.check(folder)
+        array_helpers.check()
     elif name == "parse_find_ns_alias":
         import ns_alias
         ns_alias.check(folder)
@@ -1317,6 +1328,9 @@ def compiler_runtime(name, folder):
     elif name == "cc_stage_kind":
         import stage_kind
         stage_kind.check_member(folder)
+    elif name == "cc_relative_fields":
+        import relative_fields
+        relative_fields.check(folder)
     elif name == "cc_self_run":
         import guard_links
         import guarded_layout
@@ -1353,6 +1367,12 @@ def compiler_runtime(name, folder):
     elif name in ("cache_sip_round", "cache_sp_i64", "cache_sp_u8"):
         import cache_round
         cache_round.check(folder)
+    elif name in ("cg_scan_node_flag", "cg_scan_symbol_flag"):
+        import scan_flags
+        scan_flags.check(folder)
+    elif name == "opt_bound_proven":
+        import scan_flags
+        scan_flags.proven(folder)
     elif name == "life_fpw_hash_type":
         import hash_type
         hash_type.check(folder)
@@ -1393,6 +1413,15 @@ def compiler_runtime(name, folder):
     elif name == "opt_index_key_into":
         import record_answers
         record_answers.index_key(folder)
+    elif name == "opt_array_path_into":
+        import record_answers
+        record_answers.array_path(folder)
+    elif name == "opt_sym_const_ub":
+        import constant_bound
+        constant_bound.check(folder, GOOSEW)
+    elif name == "opt_add_nonneg":
+        import slot_append
+        slot_append.check(folder, GOOSEW)
     elif name in ("check_place_root", "check_reference_kind", "append_child"):
         node_walks.check(folder)
     elif name in ("operation_field_operand", "operation_array_operand"):
@@ -3919,9 +3948,12 @@ def core_checks(work):
     import layout_updates
     import table_roles
     import marked_walk
+    import table_budgets
     import record_transfer
+    import scan_flags
     import hash_type
     import record_answers
+    import root_writer
     import defaults
     wasm_immediates.check(work)
     wasm_control.check(work)
@@ -3949,9 +3981,14 @@ def core_checks(work):
     layout_updates.verify()
     table_roles.verify()
     marked_walk.verify()
+    table_budgets.verify(GOOSEW)
     record_transfer.verify(work, GOOSEW)
+    scan_flags.examples()
+    scan_flags.unsupported(work, GOOSEW)
     hash_type.embedded()
     record_answers.verify(work, GOOSEW)
+    root_writer.names(work, GOOSEW)
+    root_writer.continued(work)
     defaults.verify()
 
 
@@ -4032,6 +4069,8 @@ def writer_checks(work):
     writers(work)
     import after_walk
     after_walk.fixture(GOOSEW)
+    import cached_search
+    cached_search.check(GOOSEW)
     checked_casts(work)
     import list_links
     list_links.fixture(work)

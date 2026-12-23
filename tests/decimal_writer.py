@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -90,7 +91,7 @@ def check(work):
             assert result.returncode and "L.emit" in result.stderr, (name, result.stderr[-900:])
         else:
             result = run("model", path, function)
-            assert result.returncode and "extract failed" in result.stderr, (name, result.stderr[-900:])
+            assert result.returncode and re.search(r"extract\S* failed", result.stderr), (name, result.stderr[-900:])
             # The capture rejects the program without help from the extractor.
             goosew = os.environ.get("GOOSEW", "goosew")
             ir = json.loads(subprocess.run([goosew, "--check", "--dump-ir", path],

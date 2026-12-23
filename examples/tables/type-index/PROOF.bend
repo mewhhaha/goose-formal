@@ -127,14 +127,20 @@ def hashed(+policy: S.Policy, +k: S.Value, +e: S.Value, +c: S.Value, +f: S.Value
         +d => round(policy,S.magnitude([3n,7n,116n,28n,7n,118n,67n,50n,20n]),k,+h => round(policy,h,e,+h => round(policy,h,c,+h => round(policy,h,f,+h => round(policy,h,d,+h => folded(policy,h)))))),
         +d => rounds(policy,k,e,c,f,raw,d,env))
 
+def framed(+x: G.Expr) -> G.Expr:
+  G.Call{2n,G.Let{14n,G.Name{0n},G.Let{15n,G.Name{13n},x}}}
+
+def bounded(+x: G.Expr) -> G.Expr:
+  G.If{G.Binary{S.Lt{},G.Name{15n},G.Length{G.Member{14n,5n}}},x,G.Abort{}}
+
 # The precondition of type_hash_of over its own parameters.
 def known(guard: Bool) -> G.Expr:
   match guard:
     case False{}: C.body2()
-    case True{}: G.If{G.Binary{S.Lt{},G.Name{15n},G.Length{G.Member{14n,5n}}},C.body2(),G.Abort{}}
+    case True{}: bounded(C.body2())
 
 def call(+guard: Bool) -> G.Expr:
-  G.Call{2n,G.Let{14n,G.Name{0n},G.Let{15n,G.Name{13n},known(guard)}}}
+  framed(known(guard))
 
 def given(rest: G.Expr) -> G.Expr:
   G.Call{2n,G.Let{14n,G.Name{0n},G.Let{15n,G.Name{13n},G.Block{G.Let{16n,G.Index{G.Member{14n,5n},G.Name{15n}},
@@ -270,17 +276,60 @@ def digest(+policy: S.Policy, +t: S.Value) -> S.Value:
   S.seq(S.member(t,0n),S.seq(S.member(t,1n),S.seq(S.member(t,2n),S.seq(S.member(t,5n),S.seq(S.member(t,3n),
     I.identity(policy,S.member(t,0n),S.member(t,1n),S.member(t,2n),S.member(t,5n),S.member(t,3n)))))))
 
+def kept(+test: S.Value, +x: S.Value, +y: S.Value, +same: {x == y : S.Value}, +held: {S.choose(test,x,S.Fault{}) == x : S.Value}) ->
+  {S.choose(test,y,S.Fault{}) == y : S.Value}:
+  %same : {S.choose(test,_,S.Fault{}) == _ : S.Value}
+  held
+
+def digested(+policy: S.Policy, +t: S.Value) -> {S.seq(t,digest(policy,t)) == I.key(policy,t) : S.Value}:
+  {==}
+
+def read_key(+policy: S.Policy, +r: S.Value, +i: S.Value) ->
+  {S.seq(r,S.seq(i,I.key(policy,S.apply(~S.index,S.member(r,5n),i)))) == I.hash(policy,r,i) : S.Value}:
+  {==}
+
+# Keep the values and the body opaque. The kernel would otherwise unfold
+# the whole hash on both sides.
+def checked_row(+policy: S.Policy, +r: S.Value, +i: S.Value, +e: S.Value, same: {S.seq(r,S.seq(i,e)) == I.hash(policy,r,i) : S.Value}) ->
+  {S.seq(r,S.seq(i,S.choose(S.binary(S.Lt{},policy,i,S.length(S.member(r,5n))),e,S.Fault{}))) == I.hash(policy,r,i) : S.Value}:
+  +t = S.apply(~S.index,S.member(r,5n),i)
+  +test = S.binary(S.Lt{},policy,i,S.length(S.member(r,5n)))
+  %read_key(policy,r,i) : {S.seq(r,S.seq(i,S.choose(test,e,S.Fault{}))) == _ : S.Value}
+  +plain : {S.seq(r,S.seq(i,e)) == S.seq(r,S.seq(i,I.key(policy,t))) : S.Value} =
+    Equal.trans(S.Value,S.seq(r,S.seq(i,e)),I.hash(policy,r,i),S.seq(r,S.seq(i,I.key(policy,t))),same,
+      Equal.sym(S.Value,S.seq(r,S.seq(i,I.key(policy,t))),I.hash(policy,r,i),read_key(policy,r,i)))
+  guarded_row(r,i,test,e,I.key(policy,t),plain,
+    kept(test,S.seq(t,digest(policy,t)),I.key(policy,t),digested(policy,t),limited(policy,S.member(r,5n),i,digest(policy,t))))
+
+def inner(+x: G.Expr, +policy: S.Policy, +env: G.Env) -> S.Value:
+  G.execute(x,G.Bind{15n,G.lookup(env,13n),G.Bind{14n,G.lookup(env,0n),env}},policy)
+
+def plain_frame(+x: G.Expr, +policy: S.Policy, +env: G.Env) ->
+  {G.execute(framed(x),env,policy) == S.seq(G.lookup(env,0n),S.seq(G.lookup(env,13n),inner(x,policy,env))) : S.Value}:
+  {==}
+
+def bounded_frame(+x: G.Expr, +policy: S.Policy, +env: G.Env) ->
+  {S.seq(G.lookup(env,0n),S.seq(G.lookup(env,13n),S.choose(S.binary(S.Lt{},policy,G.lookup(env,13n),S.length(S.member(G.lookup(env,0n),5n))),
+     inner(x,policy,env),S.Fault{}))) == G.execute(framed(bounded(x)),env,policy) : S.Value}:
+  {==}
+
+# The body of the callee is an argument here, so it stays folded.
+def bounded_row(+x: G.Expr, +policy: S.Policy, +env: G.Env,
+                same: {G.execute(framed(x),env,policy) == I.hash(policy,G.lookup(env,0n),G.lookup(env,13n)) : S.Value}) ->
+  {G.execute(framed(bounded(x)),env,policy) == I.hash(policy,G.lookup(env,0n),G.lookup(env,13n)) : S.Value}:
+  +r = G.lookup(env,0n)
+  +i = G.lookup(env,13n)
+  +opened : {S.seq(r,S.seq(i,inner(x,policy,env))) == I.hash(policy,r,i) : S.Value} =
+    Equal.trans(S.Value,S.seq(r,S.seq(i,inner(x,policy,env))),G.execute(framed(x),env,policy),I.hash(policy,r,i),
+      Equal.sym(S.Value,G.execute(framed(x),env,policy),S.seq(r,S.seq(i,inner(x,policy,env))),plain_frame(x,policy,env)),same)
+  %bounded_frame(x,policy,env) : {_ == I.hash(policy,r,i) : S.Value}
+  checked_row(policy,r,i,inner(x,policy,env),opened)
+
 def row(guard: Bool, +policy: S.Policy, +env: G.Env) ->
   {G.execute(call(guard),env,policy) == I.hash(policy,G.lookup(env,0n),G.lookup(env,13n)) : S.Value}:
   match guard:
     case False{}: plain_row(policy,env)
-    case True{}:
-      +r = G.lookup(env,0n)
-      +i = G.lookup(env,13n)
-      +t = S.apply(~S.index,S.member(r,5n),i)
-      guarded_row(r,i,S.binary(S.Lt{},policy,i,S.length(S.member(r,5n))),
-        G.execute(C.body2(),G.Bind{15n,i,G.Bind{14n,r,env}},policy),I.key(policy,t),plain_row(policy,env),
-        limited(policy,S.member(r,5n),i,digest(policy,t)))
+    case True{}: bounded_row(C.body2(),policy,env,plain_row(policy,env))
 
 def small() -> G.Expr:
   G.Binary{S.SignedLt{},G.Name{1n},G.Binary{S.SignedMul{False{}},G.Integer{2n},G.Length{G.Member{0n,5n}}}}

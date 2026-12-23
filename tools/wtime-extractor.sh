@@ -47,6 +47,8 @@ test "$("$goosew" --version)" = 'goose-to-wasm v2026.6-18 (Goose v2026.6)'
 # sparse address space and does not set the compiler module's profile.
 "$goosew" --no-daemon --stdlib "$tmp/$seed/bin/stdlib" src/main.goose \
     --target wasm-direct -O2 --wasm-memory64 --wasm-max-pages 4194304 --wasm-fixed-regions -o "$tmp/extract.wasm"
-"$tmp/wtime-aot" "$tmp/extract.wasm" --backend x64 -o "$tmp/extract"
+# CI builds this once and runs it on other machines. By default wtime-aot
+# targets the build machine's CPU, and an older one then refuses to start.
+"$tmp/wtime-aot" "$tmp/extract.wasm" --backend x64 --target-cpu x86-64-v2 -o "$tmp/extract"
 mv -f "$tmp/extract.wasm" build/extract-wtime.wasm
 mv -f "$tmp/extract" build/extract-wtime

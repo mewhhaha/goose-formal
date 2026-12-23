@@ -31,7 +31,8 @@ fails on drafts. A successful feedback job cannot authorize a merge.
    Readiness, all nine compiler and eleven regression shards, Compiler,
    Regression and PR verification policy. Only draft feedback should be
    skipped, along with the main-only **Already proven**. Missing, skipped, cancelled or failed proof jobs cannot count.
-   Never combine jobs or artifacts across runs or attempts.
+   Never combine jobs or shard results across runs or attempts. Recorded
+   verdicts for identical inputs are the one exception, described below.
 4. Immediately before merging, recheck the live PR state, latest event,
    revisions and results. If anything changed, stop and require fresh
    evidence. After merging, check the push. **Already proven** either names
@@ -96,12 +97,44 @@ Both final jobs derive their expected assignments from the checked plan.
   and so does a push that finds no tool builds saved by main for its pins.
 * Each matrix entry emits a distinct digest through an Actions job output.
   Both final jobs require the exact output and artifact sets for the current
-  attempt. Partial reruns cannot borrow any results from earlier attempts.
+  attempt. Partial reruns cannot borrow shard results from earlier attempts.
   If transfer fails, use a fresh full run or the serial reproduction below.
 
 Job outputs and artifacts depend on the workflow code in the proposed
 tree. Review changes to that code independently. A run provides no
 certification of unproved declarations or of an unreviewed workflow.
+
+## Reused verdicts
+
+PR runs and pushes to main reuse a Bend or BendTT verdict when all of its
+inputs are byte-identical to an earlier check. Everything else in the gate
+still runs, including compilation, extraction, receipt audits, runtime
+oracles and mutation checks. In these runs full replay regenerates every
+book's inputs, but an unchanged elaboration or kernel check is looked up.
+**The nightly run on main reads no recorded verdicts** and checks every proof
+from scratch. Start the workflow by hand on main for the same full check.
+
+[ci_memo.py](../tools/ci_memo.py) puts launchers in front of the verified
+tools. A key covers the arguments, both tool binaries, the Bend library,
+stack settings, the entry file, all transitive local imports and the names
+of the Bend files beside them. A kernel key covers the kernel and the exact
+book. Foreign imports, packages, missing files and other commands always
+run, as does anything reached through a symbolic link or outside the entry
+directory. A rejection is recorded only with a specific failing goal.
+Crashes, kills, stack overflows and unknown failures are never recorded. A
+failed job keeps only its successful verdicts. Each record is sealed with
+its own key and exit code.
+
+Records from main are readable by all branches. A PR's own records are
+visible only to that PR until it merges. Then main adds the records that
+the PR run which proved its tree made or used. Some may come from an earlier
+push to the same PR with the same workflow and launcher. The nightly records
+replace the store.
+Changing `ci_memo.py` starts an empty store. Receipts name the launcher's
+digest, which pins the real tools, so hosted and local tool digests differ.
+A wrong record could last until the next successful nightly run. Treat a
+nightly failure as a failure on main. If the nightly rejects a proof that
+main accepted, also change `ci_memo.py` or delete the `memo-main` caches.
 
 ## Serial reproduction
 
