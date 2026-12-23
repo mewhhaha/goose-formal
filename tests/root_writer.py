@@ -55,6 +55,11 @@ def check_enlargements(folder, record):
                              "2007ad42047e210e2003280208280200200ea76a2100")
 
     abort = "20003f004110744b0440418607108318000b"
+    def hide(code):
+        return enlarge(4, ("210c2004210d200c410410fd17200d360200200b41016a210b",
+                           "210c2004210d200c410410fd17200d360200" + code +
+                           "200b210b4100210c4100210d200b41016a210b", 1))
+
     checked = enlarge(4, ("56720440418607108218000b", "56720440418607108218000b" + abort, 1))
     four = enlarge(4)
     entry = bytes.fromhex("200041a4016a2103")
@@ -72,6 +77,10 @@ def check_enlargements(folder, record):
          four + bytes.fromhex("20092100") +
          enlarge(6, ("2009200b4102746a210c2004210d200c410410fd17200d360200",
                      "2009210c2000200b4102746a2004210d200d360200", 1)), None),
+        # Hide an assignment below copies of the counter and the bound.
+        *((f"hidden change of {name}", hide(code), None) for name, code in [
+            ("the fill value", "20072104"), ("the length", "2005210620072107"),
+            ("the header", "2000210320072107"), ("the bound", "20052107")]),
         ("early memory check", request(4) + bytes.fromhex(abort) + four, None),
         ("second memory check", request(4) + checked, heads([*old, MINUS, MINUS], [7])),
         ("memory check of another request", request(60) + checked, None),

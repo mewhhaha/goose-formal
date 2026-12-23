@@ -4412,6 +4412,8 @@ def enlarge_step(+inst: Instr, +stack: Stack, +ls: Locals, +sp: Slot, +fields: S
       existing(stride,n,i,RowData{stride,Growable{key,cols}},S.rows(rows),ls,s,Editing{sp,fields})
     case Store32{off} Push{v,Push{Existing{i,RowData{stride,Growable{key,cols}},at},s}}:
       assign_row(edit32(v,cols,Nat.add(at,off),i),fields,key,sp,ls,s)
+    # A view of static data that is not listed would be an unknown value.
+    case StaticView{low,mid,high,width} s: Trap{}
     case i s: step_with(i,s,ls,Editing{sp,fields},m,budget)
 
 def enlarge_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
@@ -4426,13 +4428,16 @@ type FillStep is Data:
 
 # A visit assigns the two temporaries behind the counter and then the
 # counter. They are unknown on entry, so a visit cannot depend on values
-# left by an earlier one. No other local may change on the back edge.
+# left by an earlier one. No other local may change on the back edge. The
+# unknown temporary below the counter marks where the visit started. No
+# instruction can put an unknown value into a local, so a visit cannot
+# hide an assignment behind a copy of the counter.
 def fill_result(f: Flow) -> FillStep:
   match f:
     case Fork{b,l,r}: Bool.pick(FillStep,b,fill_result(l),fill_result(r))
-    case Jump{1n,SetAt{i,Enlarge{Here{0n}},SetAt{c,Enlarge{FillBound{}},ls}},
+    case Jump{1n,SetAt{i,Enlarge{Here{0n}},SetAt{t,Unknown{},ls}},
               Editing{Saved{},Enlarge{Filled{key,w,Nil{}}}}}: StopFill{}
-    case Jump{0n,SetAt{+i,Enlarge{Next{left}},SetAt{y,v,SetAt{x,a,SetAt{+j,Enlarge{Here{old}},SetAt{c,Enlarge{FillBound{}},ls}}}}},
+    case Jump{0n,SetAt{+i,Enlarge{Next{left}},SetAt{y,v,SetAt{x,a,SetAt{+j,Enlarge{Here{old}},SetAt{t,Unknown{},ls}}}}},
               Editing{Saved{},Enlarge{Filled{key,w,cell <> Nil{}}}}}:
       temps = Bool.and(Nat.is_eq(x,1n+j),Nat.is_eq(y,2n+j))
       Bool.pick(FillStep,Bool.and(Nat.is_eq(i,j),temps),FillOne{cell},BadFill{})
@@ -4483,7 +4488,7 @@ def filled(current: Bool, +rows: S.Value, +i: Nat, ls: Locals, key: Nat, fields:
 def fill_array(owner: Slot, body: Code, +i: Nat, c: Nat, b: Nat, +count: Nat, +key: Nat, at: Nat, agreed: Bool, length: Nat, size: Nat, +ls: Locals, fields: Slot, m: Nat) -> Flow:
   match owner:
     case Inline{Rows{ptr,+stride,cols,+xs}}:
-      frame : Locals = SetAt{c,Enlarge{FillBound{}},SetAt{b,Enlarge{FillBase{key,stride}},SetAt{2n+i,Unknown{},SetAt{1n+i,Unknown{},ls}}}}
+      frame : Locals = SetAt{2n+i,Unknown{},SetAt{1n+i,Unknown{},SetAt{c,Enlarge{FillBound{}},SetAt{b,Enlarge{FillBase{key,stride}},ls}}}}
       current = Bool.and(agreed,Bool.and(Nat.is_eq(at,S.rows(xs)),Bool.and(Nat.is_eq(length,S.rows(xs)),Nat.is_eq(size,count))))
       filled(current,fill_steps(count,body,i,frame,key,stride,m),i,ls,key,fields)
     case _: Trap{}

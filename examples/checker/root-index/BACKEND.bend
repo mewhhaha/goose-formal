@@ -30,7 +30,7 @@ def scratch(side: Bool) -> Nat:
 def frame(+side: Bool, +n: Nat, +t: Nat, +saved: W.Locals) -> W.Locals:
   +k = S.shortfall(n,B.low(32n,t))
   +at = offset(side)
-  W.SetAt{7n,W.Enlarge{W.FillBound{}},W.SetAt{9n,W.Enlarge{W.FillBase{at,4n}},W.SetAt{13n,W.Unknown{},W.SetAt{12n,W.Unknown{},W.SetAt{11n,W.Flag{False{}},
+  W.SetAt{13n,W.Unknown{},W.SetAt{12n,W.Unknown{},W.SetAt{7n,W.Enlarge{W.FillBound{}},W.SetAt{9n,W.Enlarge{W.FillBase{at,4n}},W.SetAt{11n,W.Flag{False{}},
   W.SetAt{10n,W.Enlarge{W.NewEdge{at,n,k}},W.SetAt{9n,W.Enlarge{W.Edge{at,4n,n}},W.SetAt{8n,W.Enlarge{W.Arena{at}},
   W.SetAt{scratch(side),W.Enlarge{W.MissingBytes{k,4n}},W.SetAt{7n,W.Enlarge{W.Missing{k}},
   W.SetAt{6n,W.Offset{t},W.SetAt{5n,W.Full32{n},W.SetAt{4n,W.AllOnes32{},saved}}}}}}}}}}}}}
