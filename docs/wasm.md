@@ -1087,6 +1087,29 @@ both compiler bodies. It checks the complete memory page outside
 scratch and requires the proof to reject changed IR and re-encoded
 Wasm bodies.
 
+## Appending beside a mutable slice
+
+[`W.run_append`](../src/Wasm.bend) covers a record that owns one growing
+array and one fixed mutable slice. It keeps the record fields and the
+array's reservation in two separate states. An address computed from the
+receiver or the slice can only reach the first. The [reserved
+row](#record-tables) can only reach the second. The array accepts one
+complete row per path and then its new length. Any other store into it
+fails.
+
+The [prescan edge writers](../examples/codegen/scan-edge) choose between
+the two effects with a worker flag. A worker records a patch and leaves
+the array alone. The main thread appends an edge and leaves the patches,
+the counters and the overflow flag alone. An edge is either one
+narrowed `i32` of four bytes or a [24-byte record](../examples/codegen/scan-capture-edge)
+copied from the frame. The capture edge ends with a default cursor of -1.
+
+The entry reserves the row. A caller cannot nest this effect yet, since
+that needs a reservation for every call. [Live tests](../tests/scan_edge.mjs)
+compare the whole page for arrays with no spare row, one spare row and
+the last row in use. Without space the body aborts before it changes
+the record or either array.
+
 ## Returning a record
 
 [`reader`](../examples/reader_init) either returns two i64 values or

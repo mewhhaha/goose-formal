@@ -542,6 +542,15 @@ this condition only in a worker with a nonnegative node. The proof
 covers all tag bits and shows the emitted bit pattern. Unpacking that
 pattern as a lossless pair would need separate tag and index bounds.
 
+The two [edge writers](../examples/codegen/scan-edge) add a growing array
+to this record. The kernel derives the appended field from the captured
+push and requires it to differ from the revised slice. The Wasm theorem
+assumes that the array header, live and spare rows, allocator, receiver
+and patches are disjoint, and that one row is reserved. `checkReceiver`
+checks these ranges and reports the spare rows as `capacity`. The host
+must make sure that it is at least one when the worker flag is off. The
+condition there also requires that the symbol fits `i32`.
+
 The [two-table example](../examples/table_roles/roles.goose) reads
 `nodes` and edits `types`. Both have the same row type. The kernel
 checks the store path, both header bindings and the table used for the

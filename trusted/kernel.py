@@ -537,7 +537,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
                 raise ValueError("inconsistent integer table element")
             columns = [{"ordinal": 0, "offset": 0, "type": ty, "name": "value"}]
         if append:
-            if ty != 5:
+            if ty not in (4, 5):
                 raise ValueError("unsupported scalar row write")
             return {"mode": mode, "row": ty, "stride": stride, "fields": [], "append": True,
                     "columns": [{"ordinal": 0, "offset": 0, "type": ty, "name": "value"}]}
@@ -773,6 +773,9 @@ def audit_inputs(kernel, signature, capture, function, target):
                 or target["results"] != (["bool"] if depth else ["i64"])):
             raise ValueError("wrong recursive receiver, key or traversal")
     slice_edit = False
+    appended = [root["edit_append"]] if "edit_append" in root else []
+    if any("edit_append" in f for f in capture["functions"][1:]):
+        raise ValueError("nested append without a row reservation")
     if revision is not None and (type(revision) is not int or not projected or root["results"] not in ([], [1], [5])
                                  or link or ("walk" in root and not root["results"])
                                  or any(k in root for k in ("guarded_push", "emission", "row_argument"))):
@@ -810,10 +813,14 @@ def audit_inputs(kernel, signature, capture, function, target):
         if revision is not None:
             writes = [f["ordinal"] for f in fields if f.get("table", {}).get("revise")]
             slice_edit = any(f.get("table", {}).get("mode") == "mutable" for f in fields)
-            if slice_edit and (root["results"] or sum("table" in f for f in fields) != 1):
+            if appended and (type(appended[0]) is not int or not slice_edit or appended == [revision]
+                             or "append_count" in root
+                             or any(f["table"]["mode"] != "dynamic" for f in fields if f["ordinal"] in appended)):
+                raise ValueError("invalid append beside a mutable slice")
+            if slice_edit and (root["results"] or sum("table" in f for f in fields) != 1 + ("edit_append" in root)):
                 raise ValueError("invalid mutable slice profile")
             if (len(records) != 1 or records[0]["name"].startswith("const ") or writes != [revision]
-                    or any(f.get("table", {}).get("append") for f in fields)
+                    or [f["ordinal"] for f in fields if f.get("table", {}).get("append")] != appended
                     or any(t not in TYPES or t == 12 for t in params[len(fields):])):
                 raise ValueError("invalid existing-row layout")
         if link:
@@ -890,6 +897,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             or signature.get("emission") != root.get("emission")
             or signature.get("link") != link
             or signature.get("revision") != revision
+            or signature.get("edit_append") != root.get("edit_append")
             or signature.get("receiver") != receiver or type(signature.get("receiver")) is not type(receiver)
             or signature.get("reference") != ref or signature["memory"] != memory
             or signature.get("product") != root.get("product")):
@@ -1314,7 +1322,9 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             observed = signature["projected"]["observed"]
             if walk is not None and (walk not in tables or not signature["results"]):
                 raise ValueError("invalid loop bound in receiver update")
-            if any(f.get("table", {}).get("mode") == "mutable" for f in observed):
+            if signature.get("edit_append") is not None:
+                runner = f"(Wasm_3a_run__append +Target_3a_code +{slots} x{m})"
+            elif any(f.get("table", {}).get("mode") == "mutable" for f in observed):
                 runner = f"(Wasm_3a_run Target_3a_code {slots} x{m})"
             elif len(observed) > 1:
                 # Bind the original receiver independently of Target.inputs.

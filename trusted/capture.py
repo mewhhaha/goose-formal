@@ -292,6 +292,8 @@ class Capture:
         if keys is not None:
             require(bound is not None and keys != bound, "expected independent type and field budgets")
             return f"W.search({args}, {prefix}recursion(), p{keys}, p{bound})"
+        if self.edit_append is not None:
+            return f"W.run_append({args})"
         if self.revision is not None and not self.slice_edit:
             if len(self.fields) > 1:
                 i, = [i for i, f in enumerate(self.fields) if f["ordinal"] == self.revision]
@@ -425,6 +427,10 @@ class Capture:
         return self.revision is not None and any(
             f["ordinal"] == self.revision and f.get("table", {}).get("mode") == "mutable"
             for f in self.fields)
+
+    @property
+    def edit_append(self):
+        return self.evidence["functions"][0].get("edit_append")
 
     @property
     def record_pointers(self):
@@ -597,6 +603,7 @@ class Projection:
         self.editable = set()
         self.read_tables = set()
         self.edits = {}
+        self.pushes = {}
         self.revising = set()
         self.signed_ranges = set()
         self.scalar_exits = set()
@@ -1531,6 +1538,13 @@ class Projection:
                 edited = self.edits.get(output, set())
                 tables = [f for f in observed if "table" in f]
                 keys = edited - {None}
+                if output in self.pushes:
+                    # The arena row and the fixed slice are disjoint. Only the
+                    # entry reserves storage, so a caller cannot nest this effect.
+                    require(not entry["index"] and self.pushes[output] not in keys,
+                            "expected a push to a separate table in the entry")
+                    entry["edit_append"] = self.pushes[output]
+                    tables = [f for f in tables if f["ordinal"] != self.pushes[output]]
                 require(len(references) == 1 and len(keys) == 1, "expected one exclusive fixed-length table")
                 entry["revision"], = keys
                 if None in edited or any(f["table"]["mode"] == "mutable" for f in tables):
@@ -1573,10 +1587,11 @@ class Projection:
             # or a checked call determines which field the function writes.
             changed = [f["ordinal"] for f in projected["observed"] if f.get("table", {}).get("revise")]
             if any(f.get("table", {}).get("mode") == "mutable" for f in projected["observed"]):
-                require(not results and sum("table" in f for f in projected["observed"]) == 1,
+                require(not results and sum("table" in f for f in projected["observed"]) == 1 + ("edit_append" in entry),
                         "expected a single mutable record slice and a void result")
             require(changed == [entry.get("revision")] and "append_field" not in entry
-                    and not any(f.get("table", {}).get("append") for f in projected["observed"]),
+                    and [f["ordinal"] for f in projected["observed"] if f.get("table", {}).get("append")]
+                    == [entry[k] for k in ("edit_append",) if k in entry],
                     "expected one revised receiver table")
         for prefix in reversed(prefixes):
             tree = f"{prefix}\n    {tree}}}"
@@ -1647,7 +1662,7 @@ class Projection:
         if value["kind"] == 12 and value["type_id"] == ty and value["integer"] == 0:
             require(token["text"] == "0", "expected zero initializer")
             return "G.Integer{0n}"
-        if value["kind"] == 17 and ty == value["type_id"] == 5 and not default:
+        if value["kind"] in (17, 21) and ty == value["type_id"] == 5 and not default:
             return self.term(value["id"], scope)
         if value["kind"] == 18 and ty in (4, 5):
             one = row(self.nodes, value["left"])
@@ -1685,6 +1700,13 @@ class Projection:
             return f"G.Name{{{entry['slots'][1]}n}}"
         if table["row"] == 5:
             require(item["kind"] == 17, "expected i64 name for scalar push")
+            return "G.RowCell{" + self.term(item["id"], scope) + ", G.EmptyRow{}}"
+        if table["row"] == 4:
+            source = row(self.nodes, item["left"]) if item["kind"] == 45 else item
+            require(item["kind"] == 45 and self.record(item)["text"] == "as" and not item["flags"] & 512
+                    and source["kind"] == 17 and source["type_id"] == 5
+                    and source["coerced_type"] == source["captures"] == -1,
+                    "expected a checked i32 conversion of an i64 name in push")
             return "G.RowCell{" + self.term(item["id"], scope) + ", G.EmptyRow{}}"
         require(table["fields"] and item["kind"] == 26 and self.record(item)["text"] == "{",
                 "expected a record constructor in push")
@@ -1898,6 +1920,17 @@ class Projection:
         require(ret["symbol"] == fn["symbol"] and test["type_id"] == 0 and test["third"] == -1
                 and row(self.nodes, test["left"])["type_id"] == 1, "wrong conditional append guard")
         guard = self.term(test["left"], scope)
+        receiver, item, tab, table = self.push_target(call, scope)
+        require(table["fields"], "expected a mutable dynamic record array")
+        payload = self.push_item(item, table, scope, entry)
+        entry["append_field"] = entry["projected"]["fields"].index(receiver["symbol"])
+        table["append"] = True
+        for part in chain(self.nodes, item["first"]):
+            self.observe_column(part, table)
+        return f"G.If{{{guard}, G.PushRow{{{tab}, {payload}}}, {tab}}}"
+
+    def push_target(self, call, scope):
+        """Resolve the builtin and its receiver. The returned reference is unused."""
         label = row(self.nodes, call["left"])
         sym = row(self.symbols, call["symbol"])
         args = list(chain(self.nodes, call["first"]))
@@ -1908,15 +1941,10 @@ class Projection:
         receiver, item = args
         tab, table = self.member(receiver, scope, indexed=True)
         result = row(self.types, call["type_id"])
-        require(table["mode"] == "dynamic" and table["fields"] and row(self.types, receiver["type_id"])["flags"] == 0
+        require(table["mode"] == "dynamic" and row(self.types, receiver["type_id"])["flags"] == 0
                 and result["kind"] == 7 and result["element"] == table["row"] and result["flags"] == 0,
-                "expected a mutable dynamic record array")
-        payload = self.push_item(item, table, scope, entry)
-        entry["append_field"] = entry["projected"]["fields"].index(receiver["symbol"])
-        table["append"] = True
-        for part in chain(self.nodes, item["first"]):
-            self.observe_column(part, table)
-        return f"G.If{{{guard}, G.PushRow{{{tab}, {payload}}}, {tab}}}"
+                "expected a mutable dynamic array")
+        return receiver, item, tab, table
 
     def push_return(self, fn, statements, scope):
         """Return the saved index and the updated table as a single outcome."""
@@ -2309,7 +2337,27 @@ class Projection:
         require(len(chosen) == 1, "expected one writable record")
         return chosen[0]
 
+    def edit_push(self, call, scope, slot):
+        """Append to one dynamic table and keep every other field of the record."""
+        require(slot in self.editable and call["coerced_type"] == call["captures"] == -1
+                and self.record(call)["text"] == "push", "expected a push to the edited record")
+        receiver, item, tab, table = self.push_target(call, scope)
+        entry = self.functions[self.bindings[row(self.nodes, row(self.nodes, receiver["left"])["left"])["symbol"]]["owner"]]
+        key = entry["projected"]["fields"].index(receiver["symbol"])
+        require(tab == f"G.Member{{{slot}n, {key}n}}" and "row_argument" not in entry
+                and self.pushes.setdefault(slot, key) == key, "expected pushes to one table of the edited record")
+        payload = self.push_item(item, table, scope, entry)
+        table["append"] = True
+        if table["fields"]:
+            for part in chain(self.nodes, item["first"]):
+                self.observe_column(part, table)
+        else:
+            table["columns"] = [{"name": "value", "type": table["row"], "offset": 0, "ordinal": 0}]
+        return f"G.Update{{{slot}n, {key}n, G.PushRow{{{tab}, {payload}}}}}"
+
     def edit_action(self, n, scope, slot):
+        if n["kind"] == 20 and n["symbol"] >= 0 and row(self.symbols, n["symbol"])["flags"] == 65:
+            return self.edit_push(n, scope, slot)
         token = self.record(n)
         require(n["type_id"] == 0 and n["coerced_type"] == n["captures"] == -1,
                 "expected a void action")

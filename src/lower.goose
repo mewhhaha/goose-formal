@@ -1744,11 +1744,26 @@ fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = 
     out.append(str("))), v", slot, ", ", key, "n)"));
 }
 
+// Append one row to a dynamic table of the record being updated. The
+// other fields, including a fixed slice, keep their current values.
+fn edit_push(c: Context, call: Node, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let element = push_element(ir, call);
+    let receiver = ir.nodes[call.first];
+    let slot, key = member(c, receiver, work, true);
+    if slot != c.cell { reject(ir, receiver, "push to a different record"); }
+    work.row_push = true;
+    out.append(str("S.update(S.apply(~S.push_row, S.member(v", slot, ", ", key, "n), "));
+    push_item(c, receiver.next, element, work, out);
+    out.append(str("), v", slot, ", ", key, "n)"));
+}
+
 // Each action consumes one version and returns its successor. Guarded
 // branches that skip a write return the incoming version unchanged.
 recursive fn edit(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     let ir = c.ir;
     let n = ir.nodes[id];
+    if push_builtin(ir, n) { edit_push(c, n, work, out); return; }
     if n.ty != 0 || n.coerced >= 0 { reject(ir, n, "expected a void record action"); }
     if n.kind == N_IF && n.left >= 0 && ir.nodes[n.left].ty == BOOL && n.right >= 0 {
         out.append("S.choose(");
@@ -4657,6 +4672,12 @@ fn emit_field_call(c: Context, id: i64, bytes: bool, work: Work&, out: u8[>..]&,
     out.push(')');
 }
 
+// A checked conversion of an i64 local, as in out.push(symbol as i32).
+fn narrowed_name(ir: IR, n: Node) -> bool {
+    return n.kind == N_CAST && (n.flags & F_WRAPPING_CAST) == 0 && n.ty == I32 && n.left >= 0 &&
+           ir.nodes[n.left].kind == N_NAME && ir.nodes[n.left].ty == I64;
+}
+
 // The checker expands omitted fields and orders the explicit initializers
 // by declaration. Accept only pure scalar inputs so ordering is immaterial.
 fn push_item(c: Context, item_id: i64, element: i64, work: Work&, out: u8[>..]&) {
@@ -4665,7 +4686,7 @@ fn push_item(c: Context, item_id: i64, element: i64, work: Work&, out: u8[>..]&)
     if item.ty != element || item.coerced >= 0 || item.next >= 0 {
         reject(ir, item, "expected one unconverted table element");
     }
-    if element == I64 && item.kind == N_NAME {
+    if (element == I64 && item.kind == N_NAME) || (element == I32 && narrowed_name(ir, item)) {
         out.append("R.cons(");
         expr(c, item_id, work, out);
         out.append(", R.empty())");
@@ -4708,7 +4729,8 @@ fn push_item(c: Context, item_id: i64, element: i64, work: Work&, out: u8[>..]&)
             expr(c, value.left, work, out);
             out.append("))");
         } else if (part.ty == I64 || part.ty == I32 || part.ty == U8) && value.ty == part.ty &&
-                  ((value.kind == N_INTEGER && value.integer == 0) || (value.kind == N_NAME && part.ty == I64) ||
+                  ((value.kind == N_INTEGER && value.integer == 0) ||
+                   ((value.kind == N_NAME || value.kind == N_MEMBER) && part.ty == I64) ||
                    (value.kind == N_CAST && part.ty == I32 &&
                     (value.flags & F_WRAPPING_CAST) == 0 && value.left >= 0 &&
                     (ir.nodes[value.left].kind == N_NAME || ir.nodes[value.left].kind == N_CALL) &&
@@ -4725,6 +4747,22 @@ fn push_item(c: Context, item_id: i64, element: i64, work: Work&, out: u8[>..]&)
     for i in count { out.push(')'); }
 }
 
+// Check a push whose returned reference is discarded. The caller still
+// has to establish which record owns the receiver.
+fn push_element(ir: IR, call: Node) -> i64 {
+    if call.left < 0 || ir.nodes[call.left].kind != N_NAME ||
+       ir.nodes[call.left].symbol != call.symbol || call.first < 0 || call.ty < 0 ||
+       call.coerced >= 0 || (call.flags & F_DISPATCH) != 0 { reject(ir, call, "expected a single push"); }
+    let receiver = ir.nodes[call.first];
+    let element = row_type(ir, receiver.ty);
+    let result = ir.types[call.ty];
+    if element < 0 || receiver.next < 0 || receiver.coerced >= 0 || ir.types[receiver.ty].flags != 0 ||
+       result.kind != 7 || result.element != element || result.flags != 0 {
+        reject(ir, receiver, "expected a mutable dynamic table");
+    }
+    return element;
+}
+
 // A terminal conditional push discards the reference returned by push.
 // The observable result is the receiver table on both paths.
 fn emit_guarded_push(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bool {
@@ -4738,16 +4776,9 @@ fn emit_guarded_push(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bool {
     if arm.kind != N_BLOCK || arm.first < 0 { return false; }
     let call = ir.nodes[arm.first];
     if !push_builtin(ir, call) { return false; }
-    if call.next >= 0 || call.left < 0 || ir.nodes[call.left].kind != N_NAME ||
-       ir.nodes[call.left].symbol != call.symbol || call.first < 0 || call.ty < 0 ||
-       call.coerced >= 0 || (call.flags & F_DISPATCH) != 0 { reject(ir, call, "expected a single push"); }
+    if call.next >= 0 { reject(ir, call, "expected a single push"); }
+    let element = push_element(ir, call);
     let receiver = ir.nodes[call.first];
-    let element = row_type(ir, receiver.ty);
-    let result = ir.types[call.ty];
-    if element < 0 || receiver.next < 0 || receiver.coerced >= 0 || ir.types[receiver.ty].flags != 0 ||
-       result.kind != 7 || result.element != element || result.flags != 0 {
-        reject(ir, receiver, "expected a mutable dynamic table");
-    }
     let slot, ordinal = member(c, receiver, work, true);
     if slot != 0 || ir.types[ir.nodes[c.function.first].ty].flags != 0 {
         reject(ir, receiver, "expected an exclusive leading record");

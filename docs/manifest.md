@@ -468,6 +468,10 @@ The original M8 set has 482 outstanding declarations.
   writes, exhaustion, and the nonworker path. Active writes
   require a valid slice index and a safe increment. Separate runtime
   checks exercised invalid indices.
+* `cg_scan_edge` and `cg_scan_capture_edge` joined later. A worker records
+  a patch and the main thread appends one edge to a growing array. The
+  group of four passed with its three captured call pairs. The numbers
+  below predate them.
 
 All 280 captured call pairs passed (172 unconditional, 82 matching
 preconditions and 26 specialization calls). The 264 runtime cases,
