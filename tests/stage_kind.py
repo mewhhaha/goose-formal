@@ -209,12 +209,21 @@ def runtime(raw, target, book, path):
                    text=True, timeout=120, check=True)
 
 
+def audit_class_one(terms):
+    # Pin the answer and the entire returned table independently of the input.
+    assert {"stored__size", "stored__replies", "stored__calls"} <= terms.keys()
+    rows = f"(stored__rows {kernel.nat(18)})"
+    expected = f"stage__class__one : (witness +{rows} +{kernel.nat(1)} +{kernel.nat(0)} +{rows}) ="
+    modulecheck.same(terms["stage__class__one"].splitlines()[0], expected, "class-one result and rows")
+
+
 def audit(cap, targets, profiles, paths, work, files, rules):
     book = (work / "Proof.bendtt").read_text()
     sig = {k: getattr(cap, k) for k in ("parameters", "results", "memory", "reference",
                                        "globals", "writer", "projected", "revision")}
     kernel.audit_tree(book, cap.modules()["Capture.bend"], cap.evidence["functions"])
     terms = reference.declarations(book)
+    audit_class_one(terms)
     assert {"linked", "recheck", "miss", "grow", "shrink", "cached", "image", "missing",
             "cut", "reread", "changed", "stale",
             "kind__locals", "grow__locals", "link__scan", "forwarded", "delivered",

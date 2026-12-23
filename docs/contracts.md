@@ -1042,11 +1042,16 @@ transports ranked layout to the selected element after a false reply.
 [StageKind](../tests/StageKind.bend) proves the linked branch structure
 for arbitrary budgets. For a live caller row and a false self reply,
 `recheck` connects the entry's selected layout condition to the size
-gate at slots 14 and 15 on the returned table. Seven concrete witnesses
+gate at slots 14 and 15 on the returned table. Eight concrete witnesses
 compare the extracted model, the captured IR and the IR with call
 checks enabled. Each compares both the result and the updated receiver.
 The empty table, two-row grow and two-row cached image witnesses also
 check the complete framed Wasm result.
+
+In `stage_class_one`, a grow array at key 1 selects an integer at key 0
+with nonzero storage. Its memo flags 18 encode a false self reply and
+size class 1, matching the direct size rule. The caller returns 0 with
+both rows unchanged. This witness covers the functional result only.
 
 `cut` isolates the `If32` after `cc_self_run` in the linked branch.
 Given the input locals, a live row and a resumed false reply, `reread`

@@ -21,6 +21,8 @@ import ./GuardScanCode.bend as B
 import ./GuardIteration.bend as I
 import ./GuardScanExecution.bend as E
 import ./GuardRule.bend as R
+import ./RunRule.bend as Run
+import ./ImageTypeRule.bend as X
 import ./GuardPublish.bend as Pub
 import ./SizeProbe.bend as Probe
 import ./SizeCode.bend as Z
@@ -61,6 +63,38 @@ def hot() -> List<&2,Nat>:
   S.set_cell([3n],25n,32n)
 
 def cached() -> witness([hot(),array(3n,0n)],1n,0n,[hot(),array(3n,0n)]):
+  ({==},{==},{==},{==})
+
+# A stored integer at key 0. Tag 0 identifies this row. Flags 18
+# encode false for self-image (01 at shift 4) and class 1 (10 at shift 0).
+def stored(flags: Nat) -> List<&2,Nat>:
+  S.set_cell(S.set_cell([3n],10n,1n),25n,flags)
+
+def stored_rows(flags: Nat) -> List<&2,List<&2,Nat>>:
+  [stored(flags),array(3n,0n)]
+
+# The stored integer's own size rule agrees with its memo.
+def stored_size() ->
+  {D.choose([],stored(18n)) == D.Direct{D.Class1{}} : D.Decision} &
+  {D.lookup(stored_rows(18n),0n) == Some{D.Class1{}} : Maybe<&2,D.Class>}:
+  ({==},{==})
+
+# Check both replies on the same input, including the returned rows.
+def stored_replies() ->
+  {Run.run(S.Exact{},[],stored_rows(18n),1n) == X.Flagged{False{},stored_rows(18n)} : X.Reply} &
+  {D.result(S.Exact{},[],stored_rows(18n),0n) ==
+   D.value([],D.Sized{D.Class1{},stored_rows(18n)}) : S.Value}:
+  ({==},{==})
+
+def stored_calls() ->
+  {M.callee1(S.Good{D.record([],stored_rows(18n))},S.word(1n)) ==
+   X.value([],X.Flagged{False{},stored_rows(18n)}) : S.Value} &
+  {M.callee2(S.Good{D.record([],stored_rows(18n))},S.word(0n)) ==
+   D.value([],D.Sized{D.Class1{},stored_rows(18n)}) : S.Value}:
+  ({==},{==})
+
+# False self and a nonzero size give zero, with both input rows intact.
+def stage_class_one() -> witness(stored_rows(18n),1n,0n,stored_rows(18n)):
   ({==},{==},{==},{==})
 
 def image() -> witness([array(1n,0n)],0n,2n,[S.set_cell(array(1n,0n),25n,8n)]):
