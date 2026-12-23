@@ -1244,7 +1244,8 @@ def compile_library(goosew, options, source):
 def check_entry(raw, wasm, tree, level, archive=None, previous=None):
     from trusted import entry, frontend
     inputs = {}
-    report = frontend.check(raw, tree, archive=archive, wasm=wasm, projections={"entry": (entry, inputs)})
+    report = frontend.check(raw, tree, archive=archive, wasm=wasm, projections={"entry": (entry, inputs)},
+                            optimization=level)
     del raw
     compare(modulecheck.SELFHOST_PAGES, inputs["max_pages"], "hosted memory limit")
     folder, proof = frontend_proof("entry", entry.proofs(inputs["shapes"]), entry.LIBRARIES, report)
@@ -1592,7 +1593,7 @@ def replay_projection(path, saved, label, model):
     wasm = compile_library(goosew, options, source) if getattr(model, "WASM", False) else None
     inputs = {}
     tree = Path(saved["tree"]).resolve() if saved["tree"] else None
-    report = frontend.check(raw, tree, wasm=wasm, projections={label: (model, inputs)})
+    report = frontend.check(raw, tree, wasm=wasm, projections={label: (model, inputs)}, optimization=level)
     proof = path.parent / "Proof.bendtt"
     frontend.compare_projection(saved, frontend.projection_receipt(model.FORMAT, inputs, report, level, proof))
     model.audit(inputs["shapes"], proof)
@@ -1856,7 +1857,8 @@ def main():
             options, _, raw = checked_ir(goosew, source, level)
             wasm = compile_library(goosew, options, source) if args.wasm else None
             result = frontend.check(raw, args.tree.resolve() if args.tree else None, layouts=layouts,
-                                    wasm=wasm, growth=args.prove_growth, projections=projections)
+                                    wasm=wasm, growth=args.prove_growth, projections=projections,
+                                    optimization=level)
         if args.prove_modules and not args.receipt and result["source"] != str(source):
             raise ValueError("module root mismatch")
         for label, (model, inputs) in projections.items():
@@ -1926,6 +1928,7 @@ def main():
             if args.wasm:
                 print(f"Matched {counts.get('wasm_signatures', 0)} Wasm signatures and "
                       f"{counts.get('wasm_specializations', 0)} specializations.")
+                print(f"Matched {counts['linked_calls']} calls between {counts['linked_bodies']} function bodies.")
             if args.prove_abi:
                 print(f"Bend proved {counts['abi_proofs']} distinct signature comparisons.")
                 print(result["abi"])

@@ -1241,11 +1241,40 @@ The check derives indices in the pinned compiler's collection order
 from checked, reachable, non-generic, non-extern function nodes. It
 does not consult `Stats.json`. It also compares the indices in a saved
 module receipt when supplied. This relies on the IR flags, order and
-the Wasm section reader. A private body with a matching signature
-could still implement the wrong behavior. Captures, alternate aggregate
+the Wasm section reader. The [next check](#calls-between-functions)
+looks for private functions in the wrong place. Captures, alternate aggregate
 return conventions and Wasm64 are outside this profile. Each build
 also has 44 imports, 175 ordinary bodies outside the selected tree
 and 28 additional bodies outside this signature comparison.
+
+### Calls between functions
+
+`--wasm` and every module or coverage receipt also [compare the direct
+calls](../trusted/linkage.py) of all function bodies with the checked
+source, whether or not a proof covers them. The checker walks each body
+with its own opcode table. At `-O0` a body must call the source functions
+and host imports in source order. It matched all 34,507 calls of the
+3,021 selfhost functions. At `-O1` and `-O2` inlining moves calls to other
+bodies. There a body may call only what its source can reach. That holds
+for all 25,092 remaining calls at `-O2`. Each build takes about two seconds.
+
+The 3,021 functions form 97,597 pairs with equal signatures. At `-O0` the
+check notices an exchange of any pair with at least one caller, even if
+all calls are updated to match. The other 22 pairs have no callers. At
+`-O2` it misses 2,156 pairs that involve 769 functions, and another 4,876
+pairs have no callers after inlining. This counts exchanges of two
+functions, not longer cycles. A body proof still compares the function
+with its own source.
+
+[The tests](../tests/linkage.py) redirect calls and exchange private
+functions in modules that still validate and pass the signature and
+export checks. Calls to the 28 runtime helpers and to the imports of the
+module `goose` are not matched. A module with an indirect call is
+rejected. So are some valid programs, mostly at `-O0`, where the compiler
+repeats, moves or drops a call. Examples are an array argument that is
+converted element by element, a call in unreachable code and a default
+field value of a pool allocation. In the compiler's 1,312 fixtures and
+examples that build as libraries, this affects 66 at `-O0` and 2 at `-O2`.
 
 ### Integer conversions
 

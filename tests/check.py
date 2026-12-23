@@ -3061,6 +3061,8 @@ def gate_checks(work):
 
 
 def module_checks(work):
+    import linkage
+    linkage.check_receipts(work, lambda *args: run(CLI, *args))
     # Two indistinguishable implementations still need distinct bindings.
     # Prove both under one build, including the private function.
     source = work / "two.goose"
@@ -3459,7 +3461,7 @@ fn copy(s: const State&, i: i64) -> Leaf { return s.rows[i]; }
     scalar.write_text("export fn identity(x: i64) -> i64 { return x; }\n")
     raw = run(GOOSEW, "--library", "-O2", "--check", "--dump-ir", scalar)
     try:
-        frontend.check(raw, None, wasm=binary.read_bytes())
+        frontend.check(raw, None, wasm=binary.read_bytes(), optimization=2)
     except ValueError as error:
         if "Wasm signature mismatch" not in str(error):
             raise
@@ -4000,10 +4002,12 @@ def core_checks(work):
     import condition_effects
     import defaults
     import forged_operands
+    import linkage
     import private_loops
     wasm_immediates.check(work)
     wasm_control.check(work)
     forged_operands.check(work)
+    linkage.check(work, GOOSEW)
     private_loops.verify()
     select = work / "select"
     shutil.copytree(ROOT / "examples/select", select)
