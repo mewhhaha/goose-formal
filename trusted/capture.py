@@ -2553,6 +2553,7 @@ class Projection:
                 "expected an i64 array length")
         length = self.term(target["id"], scope)
         cells = self.push_item(args[2], table, scope, entry)
+        entry["fill_constructor"] = entry.pop("row_constructor")
         for part in chain(self.nodes, args[2]["first"]):
             self.observe_column(part, table)
         return f"G.Update{{{slot}n, {key}n, G.Resize{{{tab}, G.Pair{{{length}, {cells}}}}}}}"
