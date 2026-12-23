@@ -138,7 +138,7 @@ jobs:
           path: *tool_paths
       - name: Build the extractor and check a real Wasm proof
         run: |
-          python3 tools/ci_timing.py extractor make build/extract CC="$CC"
+          python3 tools/ci_timing.py extractor make build/extract-wtime
           python3 tools/ci_timing.py smoke make wasm
       - name: Record the tested tree
         id: tree

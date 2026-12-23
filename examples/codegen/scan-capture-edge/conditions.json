@@ -1,0 +1,16 @@
+[
+  {"function":"cg_scan_capture_edge","requires":
+    ["if", ["field","ps","worker"],
+      ["||",
+        ["==", ["field","ps","patch_len"], ["field","ps","effect_cap"]],
+        ["&&",
+          ["<", ["field","ps","patch_len"], ["len",["field","ps","patches"]]],
+          ["add-safe", ["field","ps","patch_len"], 1]]],
+      true]},
+  {"function":"cg_scan_patch","requires":
+    ["||",
+      ["==", ["field","ps","patch_len"], ["field","ps","effect_cap"]],
+      ["&&",
+        ["<", ["field","ps","patch_len"], ["len",["field","ps","patches"]]],
+        ["add-safe", ["field","ps","patch_len"], 1]]]}
+]

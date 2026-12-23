@@ -14,9 +14,9 @@ from trusted.kernel import digest
 
 GOOSE = ROOT.parent / "goose-to-wasm"
 BIN = GOOSE / "build/bin"
-EXTRACT = ("Makefile", "src/main.goose", "src/ir.goose", "src/lower.goose")
+EXTRACT = ("Makefile", "tools/wtime-extractor.sh", "tools/extractor.py", "src/main.goose", "src/ir.goose", "src/lower.goose")
 BEND = ("bin", "bend2", "bend2/effs", "guide")
-REQUIRED = {"extract", "goosew", "bendtt", "bend/bin/bend", "bend/bend2/base.bend",
+REQUIRED = {"extract-wtime", "goosew", "bendtt", "bend/bin/bend", "bend/bend2/base.bend",
             "bend/bend2/bendtt.lean", "bend/guide/GUIDE.md", "bend/guide/EFFECTS.md", "bend/guide/SHADERS.md"}
 
 
@@ -55,7 +55,7 @@ def inputs(stdlib):
 def pack(temp, target, stdlib):
     info = inputs(stdlib)
     report = json.loads(read(GOOSE / "build/toolchain.json"), object_pairs_hook=unique_keys)
-    tools = {"goosew": read(BIN / "goosew"), "extract": read(ROOT / "build/extract"),
+    tools = {"goosew": read(BIN / "goosew"), "extract-wtime": read(ROOT / "build/extract-wtime"),
              "bendtt": read(temp / "bendtt")}
     if (report["fixed_point"] is not True or report["compiler_sha256"] != digest(tools["goosew"])
             or report["source_sha256"] != info["sources"] or files(BIN / "stdlib") != stdlib
@@ -111,7 +111,7 @@ def restore(temp, target, stdlib):
     # A fresh write after checkout keeps make's timestamp check effective.
     (ROOT / "build").mkdir(exist_ok=True)
     with _directory(ROOT / "build") as build:
-        install(build, "extract", tools["extract"], True)
+        install(build, "extract-wtime", tools["extract-wtime"], True)
     with open(os.environ["GITHUB_PATH"], "a") as path:
         print(temp / "bend/bin", file=path)
     with open(os.environ["GITHUB_ENV"], "a") as env:

@@ -1,0 +1,51 @@
+import assert from "node:assert/strict";
+
+// Read the same input through a DataView and compare the whole memory, so
+// a lost, early or misplaced cursor update cannot pass. The cursor and the
+// input have no alignment.
+export function byteCursor(name, call, memory) {
+  const width = {u8: 1, u32: 4, i32: 4, u64: 8}[name.slice(10)];
+  const top = 1n << 63n;
+  const data = 1031;
+  const cell = 613;
+  const body = Buffer.from(memory.buffer, 0, 2048);
+  const view = new DataView(memory.buffer, 0, 2048);
+  const decode = {
+    cache_get_u8: at => BigInt(view.getUint8(at)),
+    cache_get_u32: at => view.getUint32(at, true),
+    cache_get_i32: at => BigInt(view.getInt32(at, true)),
+    cache_get_u64: at => view.getBigUint64(at, true),
+  }[name];
+  const zero = name === "cache_get_u32" ? 0 : 0n;
+  const bits = x => typeof x === "number" ? x >>> 0 : BigInt.asUintN(64, x);
+  const patterns = [i => 17 * i + 3, i => 255 - 31 * i, () => 0xff, () => 0, i => i % 4 === 3 ? 0x80 : 1,
+                    i => i % 4 === 3 ? 0x7f : 0xff];
+  let reads = 0, misses = 0, partial = 0;
+  for (const pattern of patterns) for (let size = 0; size <= 2 * width + 3; size++) {
+    const packed = BigInt.asIntN(64, BigInt(size) << 32n | BigInt(data));
+    const far = [1n << 32n, (1n << 32n) + 1n, top - BigInt(width) - 1n];
+    for (const pos of [...Array(size + 3).keys()].map(BigInt).concat(far)) {
+      body.fill(0xa5);
+      for (let i = 0; i < size; i++) body[data + i] = pattern(i);
+      view.setBigInt64(cell, pos, true);
+      const expected = Buffer.from(body);
+      const rest = BigInt(size) - pos;
+      const ok = rest >= BigInt(width);
+      // The eight-byte reader keeps the low half it has already consumed.
+      const taken = ok ? width : width === 8 && rest >= 4n ? 4 : 0;
+      expected.writeBigInt64LE(pos + BigInt(taken), cell);
+      const value = ok ? decode(data + Number(pos)) : zero;
+      const [actual, flag] = call(packed, cell);
+      assert.equal(bits(actual), bits(value), `${name} value at ${pos} of ${size}`);
+      assert.equal(flag, Number(ok));
+      assert.deepEqual(body, expected);
+      ok ? reads++ : taken ? partial++ : misses++;
+    }
+  }
+  // The entry condition excludes negative positions. The bounds check still aborts.
+  body.fill(0);
+  view.setBigInt64(cell, -1n, true);
+  assert.throws(() => call(BigInt.asIntN(64, 16n << 32n | BigInt(data)), cell), /unexpected import call abort/);
+  assert.equal(view.getBigInt64(cell, true), -1n);
+  console.log(`${name} passed ${reads} reads, ${partial} half reads and ${misses} misses with exact cursors.`);
+}

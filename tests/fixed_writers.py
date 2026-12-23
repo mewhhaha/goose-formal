@@ -1,10 +1,19 @@
-"""Independent byte oracle for signed constants and composed compiler writers."""
+"""Check signed constants and the composed compiler writers.
+
+The byte laws, the source trace and the optimized bodies are changed one at
+a time. The runtime oracle is an assembler in tests/fixed_writers.mjs.
+"""
 from pathlib import Path
 import json
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+
+import proof_machine
+from trusted import bend, wasm
+from trusted.layout import Reader
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -82,6 +91,118 @@ def mutations(work, folder):
         if not result.returncode or f"Location: {goal}" not in result.stdout + result.stderr:
             raise AssertionError((result.stdout + result.stderr)[-600:])
     print("The 67-call writer rejected a changed mantissa mask and a stronger nested precondition")
+
+
+def patches(name):
+    """Give a label, pattern, replacement and the width whose run must differ."""
+    # An inlined byte append loads the buffer length, resolves its pool,
+    # stores the byte and advances the pool end and the length in turn.
+    resolve = rb"\x41\x01\x10\xfd\x17"
+    yield ("length not advanced", rb"(\x41\x01)\x6a(\x21.\x42\x01)", b"\\1\x1a\\2", "narrow")
+    # The model has no rule for a store outside the next free byte.
+    yield ("byte stored at another address", rb"\x20(.)(" + resolve + rb"\x20.\x3a\x00\x00)",
+           lambda m: bytes([0x20, m[1][0] - 1]) + m[2], "narrow")
+    yield ("pool end left in place", rb"\x20(.)\x20(.)(\x36\x02\x00\x20)",
+           lambda m: bytes([0x20, m[1][0], 0x20, m[2][0] - 1]) + m[3], "narrow")
+    yield ("branch past the later calls", rb"(\x28\x02\x14\x45\x0d)\x00", b"\\1\x02", "narrow")
+    if name == "cg_float_wrap_body":
+        # The first copy of this immediate is dropped before the call.
+        yield ("implicit mantissa bit", rb"(\x41\xc2\x00\x42)\x80(\x80{6}\x08\x10)", b"\\1\x81\\2", "narrow")
+    else:
+        yield ("narrow type for wide memory", rb"\x42\xfe(\x00\x21)", b"\x42\xff\\1", "wide")
+        yield ("unknown type for narrow memory", rb"\x42\xff(\x00\x21)", b"\x42\xfd\\1", "narrow")
+    yield ("stack pointer restored from another local", rb"\x20(.)\x24\x00\x0b$",
+           lambda m: bytes([0x20, m[1][0] + 1, 0x24, 0, 0x0b]), "narrow")
+
+
+def optimized(folder):
+    """Reject changed instructions and a short frame in the machine trace."""
+    record = json.loads((folder / "receipt.json").read_bytes())
+    target = record["wasm"]
+    data = (folder / "Module.wasm").read_bytes()
+    start, end = target["instruction_offset"], target["end_offset"]
+    code = data[start:end]
+    arities = dict(target["calls"])
+    flags = {g["address"] for g in record["signature"].get("globals", [])}
+    source = (folder / "Target.bend").read_text()
+    programs = re.findall(r"^def (?:(?:code|callee\d+)(?:_(?:first|second|part\d+|rest\d+))?|inputs)"
+                          r"\(.*\n(?:  .*\n)+", source, re.M)
+    trace = (folder / "MachineTrace.bend").read_text()
+    prologue, chunks, epilogue = proof_machine.split(source)
+    budget = f"{target['scratch_bytes']}n"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        case = Path(tmp)
+        for path in folder.glob("*.bend"):
+            shutil.copyfile(path, case / path.name)
+        # The laws and encodings have no part in these single steps.
+        (case / "Target.bend").write_text("import Base\nimport ./Semantics.bend as S\nimport ./Wasm.bend as W\n\n"
+                                          + "\n".join(programs))
+        laws = case / "LAWS.bend"
+        laws.write_text(laws.read_text().split("\nlaw ")[0] + "\n")
+
+        def check(goal, text):
+            # Keep the stated states and code, then check one lemma alone.
+            keep = [item for item in text.split("\n\n") if item.startswith("import") or re.match(
+                rf"def (?:\w+_(?:locals|frame|state|flow)\d+|(?:part|rest)\d+|prologue|epilogue|{goal})\(", item)]
+            (case / "Step.bend").write_text("\n\n".join(keep) + "\n")
+            run = subprocess.run([sys.executable, bend.__file__, "bend", "Step.bend", "--check-only"],
+                                 cwd=case, capture_output=True, text=True)
+            return run.returncode, run.stdout + run.stderr
+
+        def rejects(label, goal, changed):
+            status, report = check(goal, changed)
+            assert status and f"Location: {goal}\n" in report, (label, report[-600:])
+            goals.append(goal)
+
+        goals = []
+        for label, pattern, new, mode in patches(record["function"]):
+            altered, found = re.subn(pattern, new, code, count=1, flags=re.S)
+            assert found == 1 and altered != code and len(altered) == len(code), label
+            subprocess.run(["node", "-e", "new WebAssembly.Module(require('fs').readFileSync(0))"],
+                           input=data[:start] + altered + data[end:], check=True)
+            images = wasm.Static(flags, set(), False, None, None)
+            quoted = wasm.Body.read(Reader(altered), arities.get, [], images, False).declaration(None)
+            entry, stages, leave = proof_machine.split(quoted)
+            if leave != epilogue:
+                assert entry == prologue and stages == chunks, label
+                old, text = (f"def epilogue() -> W.Code:\n  {proof_machine.body(x, 'W.End{}')}"
+                             for x in (epilogue, leave))
+                goal = f"{mode}_result"
+            else:
+                changes = [i for i, pair in enumerate(zip(chunks, stages)) if pair[0] != pair[1]]
+                assert entry == prologue and len(stages) == len(chunks) and len(changes) == 1, label
+                old, text = (f"def part{changes[0] + 1}() -> M.Part:\n  {proof_machine.part(x[changes[0]])}"
+                             for x in (chunks, stages))
+                goal = f"{mode}_step{changes[0] + 1}"
+            assert trace.count(old) == 1, label
+            rejects(label, goal, trace.replace(old, text))
+        count = len(goals)
+
+        # The frames of nested calls are live together. The stated budget
+        # must be the reservation, even if a run could do with less. The
+        # caller's frame alone must trap.
+        rejects("short reservation", "frames", trace.replace(
+            f"{{{budget} == W.reservation", f"{{{target['scratch_bytes'] - 8}n == W.reservation"))
+        # Every one of those statements holds for the code that was compiled.
+        status, report = check("|".join(goals), trace)
+        assert status == 0, report[-600:]
+        inputs = "inputs([9n]," + ("False{}," if flags else "") + "7777n)"
+        text = (case / "Target.bend").read_text()
+        outer = re.search(r"W\.Small32\{(\d+n)\}", proof_machine.body(prologue, ""))[1]
+        assert int(outer[:-1]) < target["scratch_bytes"]
+        try:
+            proof_machine.simulate("bend", case, text, [prologue, *chunks], inputs, outer)
+        except ValueError as exc:
+            assert "cannot continue after stage" in str(exc), exc
+        else:
+            raise AssertionError("ran nested writers in the frame of their caller")
+    print(f"{record['function']} rejected {count} changed instructions, a wrong reservation and a run in the outer frame")
+
+
+def check(folder):
+    subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
+    optimized(folder)
 
 
 if __name__ == "__main__":

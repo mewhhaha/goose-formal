@@ -1,0 +1,5 @@
+[
+  {"function": "opt_float_value", "requires":
+    ["&&", ["||", ["signed<=", "type_id", 11], ["<", "type_id", ["len", ["field", "p", "types"]]]],
+      ["||", ["ordered", "value"], ["&&", ["signed<=", "type_id", 11], ["!=", "type_id", 10]]]]}
+]
