@@ -111,21 +111,41 @@ def source_checks(folder):
     assert capture.capture_root(ir, root) != original, "seven trips"
 
 
+def setter_checks(folder):
+    ir, root, original = checked_rows(folder)
+    nodes = ir["nodes"]
+    write = nodes[nodes[nodes[root]["right"]]["first"]]
+    field, call = nodes[write["left"]], nodes[write["right"]]
+    value = nodes[call["first"]]
+    reject_ir(ir, root, [
+        (value, "type_id", 10), (value, "symbol", nodes[field["left"]]["symbol"]), (call, "symbol", value["symbol"]),
+        (write, "integer", 33), (field, "type_id", 9),
+    ])
+
+
 def check(folder):
     record = json.loads((folder / "receipt.json").read_bytes())
     subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
-    source_checks(folder)
     # The checked terms nest one level for each converted bit.
     sys.setrecursionlimit(max(sys.getrecursionlimit(), 20000))
-    check_examples(folder, [
-        (f"{x}n", True, f"S.Good{{S.Word{{{x}n}}}}") for x in (0, 1, 256, 770)
-    ], model=True)
-    reject_wasm(folder, record, [
+    setter = record["function"] != "float_bits"
+    (setter_checks if setter else source_checks)(folder)
+
+    def answer(x):
+        word = f"S.Word{{{x}n}}"
+        return f"S.Good{{S.Field{{0n, {word}, S.EmptyRecord{{}}}}}}" if setter else f"S.Good{{{word}}}"
+
+    check_examples(folder, [(f"9n,{x}n" if setter else f"{x}n", True, answer(x)) for x in (0, 1, 256, 770)], model=True)
+    changes = [
         ("read the next byte", "2d0000ad", "2d0001ad"),
-        ("begin with the second byte", "42002104", "42012104"),
-        ("stop after seven bytes", "42082105", "42072105"),
-        ("shift by seven bits", "200642087e86", "200642077e86"),
-        ("shift to the right", "7e868421", "7e888421"),
-        ("add the address twice", "2002a72006a76a", "2002a72002a76a"),
-        ("keep only common bits", "7e868421", "7e868321"),
-    ], goal="machine", isolated=True)
+        ("begin with the second byte", "42002105", "42012105") if setter else ("begin with the second byte", "42002104", "42012104"),
+        ("stop after seven bytes", "42082106", "42072106") if setter else ("stop after seven bytes", "42082105", "42072105"),
+        ("shift by seven bits", "42087e86", "42077e86"),
+        ("shift to the right", "7e8684", "7e8884"),
+        ("keep only common bits", "7e8684", "7e8683"),
+    ]
+    if setter:
+        changes.append(("store the first word of the frame", "1720023703000b", "1742003703000b"))
+    else:
+        changes.append(("add the address twice", "2002a72006a76a", "2002a72002a76a"))
+    reject_wasm(folder, record, changes, goal="machine", isolated=True)

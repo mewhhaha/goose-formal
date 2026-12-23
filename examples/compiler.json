@@ -2192,5 +2192,7 @@
   {"function": "life_effect_recursive", "module": "checker_lifetimes.goose", "proofs": "tables/effect", "contracts": "tables/effect/conditions.json"},
   {"function": "check_in_defer_body", "module": "checker.goose", "proofs": "tables/defer_body", "contracts": "tables/defer_body/conditions.json"},
   {"function": "cc_zero_initializer", "module": "codegen_c.goose", "proofs": "emission/zero"},
-  {"function": "float_bits", "module": "model.goose", "proofs": "floats/bits"}
+  {"function": "float_bits", "module": "model.goose", "proofs": "floats/bits"},
+  {"function": "set_token_float", "module": "model.goose", "proofs": "floats/setter"},
+  {"function": "set_node_float", "module": "model.goose", "proofs": "floats/setter"}
 ]

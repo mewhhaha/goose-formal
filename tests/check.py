@@ -1293,7 +1293,7 @@ def compiler_runtime(name, folder):
     elif name == "opt_float_value":
         import float_value
         float_value.check(folder)
-    elif name == "float_bits":
+    elif name in ("float_bits", "set_token_float", "set_node_float"):
         import float_bits
         float_bits.check(folder)
     elif name == "check_bottom":

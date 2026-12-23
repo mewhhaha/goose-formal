@@ -1324,6 +1324,10 @@ rounds, one more than the longest loop the source capture accepts. The
 a Wasm adapter, with NaN payloads, and checks that the memory below the
 stack pointer does not change.
 
+The [setters](../examples/floats/setter/BACKEND.bend) of tokens and nodes
+inline that function and store the bits in an integer field. One proof
+covers both. Their test checks every byte around the field.
+
 ### Whole blocks and a tail
 
 [`cache_sp_bytes`](../examples/cache/bytes/BACKEND.bend) mixes a byte
