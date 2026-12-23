@@ -4004,9 +4004,11 @@ def core_checks(work):
     import defaults
     import forged_operands
     import private_loops
+    import field_order
     wasm_immediates.check(work)
     wasm_control.check(work)
     forged_operands.check(work)
+    field_order.check()
     private_loops.verify()
     select = work / "select"
     shutil.copytree(ROOT / "examples/select", select)

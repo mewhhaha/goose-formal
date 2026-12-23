@@ -4899,7 +4899,9 @@ def field_prefix(record: Slot) -> List<&2,Nat>:
     case _: Nil{}
 
 # Lengths and addresses read before a call are stale after it. Keep only
-# values that no append can change.
+# values that no append can change. This clears the locals of the body
+# that makes the call. undeferred, field_block and calls_apart exclude
+# every other place that could keep one.
 def lasting(value: Slot) -> Slot:
   match value:
     case Record{a,at,cells}: Record{a,at,cells}
@@ -4933,11 +4935,54 @@ def field_loop(body: Code,ptr: Nat,x: Nat,state: State,ls: Locals,normal: Flow) 
       field_defer(DeferredCall{body,x,ptr,ys,earlier},ls,i,j,S.count(ys),cap)
     case _: normal
 
-def field_call(body: Code,arity: Nat,stack: Stack,state: State,ls: Locals,m: Nat,normal: Flow) -> Flow:
+def deferred(calls: Slot) -> Nat:
+  match calls:
+    case DeferredCall{body,x,ptr,before,earlier}: 1n+deferred(earlier)
+    case _: 0n
+
+def deferred_calls(state: State) -> Nat:
+  match state:
+    case Writing{sp,xs,ys,i,j,cap,Area{top,mem,calls}}: deferred(calls)
+    case _: 0n
+
+# A call that is set aside restarts the relative lengths and addresses.
+# Only its own caller drops the old ones, so any other call has to
+# return without a new one.
+def undeferred(+count: Nat,f: Flow) -> Flow:
+  match f:
+    case Fork{b,yes,no}: Fork{b,undeferred(count,yes),undeferred(count,no)}
+    case Run{+ls,+stack,+state}: Fork{Nat.is_eq(deferred_calls(state),count),Run{ls,stack,state},Trap{}}
+    case other: other
+
+def field_step(body: Code,arity: Nat,stack: Stack,state: State,ls: Locals,other: Flow) -> Flow:
   match arity stack:
-    case 2n Push{Long{x},Push{Output{ptr,_,_,_},EmptyStack{}}}: field_loop(body,ptr,x,state,ls,normal)
-    case 2n Push{Wide{x},Push{Output{ptr,_,_,_},EmptyStack{}}}: field_loop(body,ptr,x,state,ls,normal)
-    case _ _: normal
+    case 2n Push{Long{x},Push{Output{ptr,_,_,_},EmptyStack{}}}: field_loop(body,ptr,x,state,ls,other)
+    case 2n Push{Wide{x},Push{Output{ptr,_,_,_},EmptyStack{}}}: field_loop(body,ptr,x,state,ls,other)
+    case _ _: other
+
+def field_call(body: Code,arity: Nat,stack: Stack,state: State,ls: Locals,m: Nat,normal: Flow) -> Flow:
+  +state = state
+  field_step(body,arity,stack,state,ls,undeferred(deferred_calls(state),normal))
+
+# Operands below a block would also keep an old length or address.
+def field_block(body: Code,tail: Code,ls: Locals,saved: Stack,state: State,normal: Flow) -> Flow:
+  match saved:
+    case EmptyStack{}: normal
+    case _: Trap{}
+
+# The arms of a condition can have operands below them as well, and a
+# loop repeats its first locals. Neither may contain a call.
+def calls_apart(code: Code,+inside: Bool) -> Bool:
+  match code:
+    case End{}: True{}
+    case Step{i,tail}: calls_apart(tail,inside)
+    case Block{body,tail}: Bool.and(calls_apart(body,inside),calls_apart(tail,inside))
+    case Loop{body,tail}: Bool.and(calls_apart(body,True{}),calls_apart(tail,inside))
+    case Call{index,arity,body,tail}: Bool.and(Bool.not(inside),calls_apart(tail,inside))
+    case IfVoid{yes,tail}: Bool.and(calls_apart(yes,True{}),calls_apart(tail,inside))
+    case IfElse{yes,no,tail}: Bool.and(calls_apart(yes,True{}),Bool.and(calls_apart(no,True{}),calls_apart(tail,inside)))
+    case If64{yes,no,tail}: Bool.and(calls_apart(yes,True{}),Bool.and(calls_apart(no,True{}),calls_apart(tail,inside)))
+    case If32{yes,no,tail}: Bool.and(calls_apart(yes,True{}),Bool.and(calls_apart(no,True{}),calls_apart(tail,inside)))
 
 def called_text(earlier: S.Value,before: List<&2,Nat>,result: S.Value) -> S.Value:
   match earlier result:
@@ -4981,7 +5026,9 @@ def field_result_of(end: Ended,xs: List<&2,Nat>,m: Nat) -> S.Value:
 def field_ended(+code: Code,+ls: Locals,+m: Nat,+room: Nat) -> Ended:
   state : State = Writing{Saved{},Nil{},Nil{},0n,0n,room,Area{0n,BaseLocals{},Unknown{}}}
   start : Flow = Run{SetAt{0n,field_receiver(get(ls,0n),room),ls},EmptyStack{},state}
-  ended(dispatch(~advance_step,~bounded,~field_call,code,start,m,10n,10n,reservation(code)))
+  Bool.pick(Ended,calls_apart(code,False{}),
+    ended(dispatch_by(~field_block,~advance_step,~bounded,~field_call,code,start,m,10n,10n,reservation(code))),
+    Ended{Unknown{},S.Fault{}})
 
 def field_writer(+code: Code,+ls: Locals,+m: Nat,+room: Nat) -> S.Value:
   field_result_of(field_ended(code,ls,m,room),field_prefix(get(ls,0n)),m)

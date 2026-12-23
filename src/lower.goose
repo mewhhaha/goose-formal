@@ -7084,6 +7084,32 @@ fn field_return(ir: IR, first: i64) -> bool {
     return id >= 0 && ir.nodes[id].kind == N_RETURN && ir.nodes[id].first < 0;
 }
 
+// The record keeps the bytes it had on entry, and only the threaded
+// field has the later ones. An operand can read any other field.
+recursive fn unchanged_read(ir: IR, id: i64, receiver: i64, output: i64) -> bool {
+    if id < 0 { return true; }
+    let n = ir.nodes[id];
+    if n.kind == N_MEMBER && n.left >= 0 && ir.nodes[n.left].kind == N_UNARY && ir.nodes[n.left].left >= 0 {
+        let name = ir.nodes[ir.nodes[n.left].left];
+        if name.kind == N_NAME && name.symbol == receiver { return n.symbol != output; }
+    }
+    if n.kind == N_NAME && n.symbol == receiver { return false; }
+    if !unchanged_read(ir, n.left, receiver, output) || !unchanged_read(ir, n.right, receiver, output) ||
+       !unchanged_read(ir, n.third, receiver, output) { return false; }
+    var item = n.first;
+    while item >= 0 {
+        if !unchanged_read(ir, item, receiver, output) { return false; }
+        item = ir.nodes[item].next;
+    }
+    return true;
+}
+
+fn field_operand(c: Context, id: i64, work: Work&) {
+    if !unchanged_read(c.ir, id, c.ir.nodes[c.function.first].symbol, work.byte_field) {
+        reject(c.ir, c.ir.nodes[id], "read of the output field between appends");
+    }
+}
+
 // Thread the field through calls and conditions in source order. Only
 // an arm in tail position can return.
 recursive fn field_actions(c: Context, id: i64, cell: i64, tail: bool, work: Work&, out: u8[>..]&) {
@@ -7101,6 +7127,8 @@ recursive fn field_actions(c: Context, id: i64, cell: i64, tail: bool, work: Wor
         return;
     }
     if n.kind == N_CALL {
+        var arg = if n.first >= 0 { ir.nodes[n.first].next } else { -1 };
+        while arg >= 0 { field_operand(c, arg, work); arg = ir.nodes[arg].next; }
         if n.next >= 0 { out.append("S.chain("); }
         emit_field_call(c, id, true, work, out, cell);
         if n.next >= 0 {
@@ -7114,6 +7142,7 @@ recursive fn field_actions(c: Context, id: i64, cell: i64, tail: bool, work: Wor
        ir.nodes[n.right].kind != N_BLOCK || (n.third >= 0 && ir.nodes[n.third].kind != N_BLOCK) {
         reject(ir, n, "expected a field writer call");
     }
+    field_operand(c, n.left, work);
     let yes = ir.nodes[n.right].first;
     if n.third < 0 && field_return(ir, yes) {
         if !tail { reject(ir, n, "return below an enclosing condition"); }
@@ -7157,6 +7186,7 @@ fn emit_field_writer(c: Context, start: i64, work: Work&, out: u8[>..]&) -> bool
     let cell = c.bindings.len;
     let base, ordinal = member(c, ir.nodes[ir.nodes[id].first], work, true);
     if base != 0 { reject(ir, ir.nodes[id], "wrong receiver for a field writer"); }
+    work.byte_field = ir.nodes[ir.nodes[id].first].symbol;
     out.append(str("  S.chain(S.member(v0, ", ordinal, "n), +v", cell, " => "));
     field_actions(c, start, cell, true, work, out);
     out.append(")\n\n");

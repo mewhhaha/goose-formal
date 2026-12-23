@@ -583,6 +583,15 @@ a call of `cc_number` it reserves 64 bytes and records the argument, the
 header and the bytes so far. It does not run the call. The recorded
 calls run afterwards, each in a fresh frame, and their bytes are joined
 in order. An append that is not finished before a call is a fault.
+
+Lengths and addresses are relative to the last call, so none may survive
+one. The caller drops them from its locals. A call below a condition or
+a loop is a fault, and so are operands below a block and a helper whose
+own body calls a number writer. The same holds for the source: the
+captured record keeps the bytes it had on entry, so both extractors
+reject a condition or an argument that reads the output field. See
+[field_order.py](../tests/field_order.py).
+
 [DecimalField](../src/DecimalField.bend) proves the joined bytes
 with the called body as a variable. [DecimalCaller](../src/DecimalCaller.bend)
 supplies the proof of `cc_number`, so its loop is not run again for each

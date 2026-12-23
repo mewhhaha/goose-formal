@@ -2310,7 +2310,7 @@ class Projection:
             return array["kind"] == 5 and array["element"] == 6
         return False
 
-    def field_actions(self, fn, statements, scope, out, tail=True):
+    def field_actions(self, fn, statements, scope, out, reads, tail=True):
         """Thread one byte field through calls and conditions in source order.
 
         Only an arm in tail position can return, so no call after a
@@ -2328,14 +2328,16 @@ class Projection:
                 return f"G.Return{{{name}}}"
             last = row(self.nodes, n["first"])
             require(last["kind"] == 27 and last["next"] == -1, "expected return of a final writer condition")
-            return f"G.Return{{{self.field_actions(fn, [last], scope, out)}}}"
+            return f"G.Return{{{self.field_actions(fn, [last], scope, out, reads)}}}"
         if n["kind"] == 20:
             # The callee gets the field with every byte written so far.
+            reads += list(chain(self.nodes, n["first"]))[1:]
             call = self.call(n, scope, results=[], effect=True, emission="code", prior=out,
                              owner=self.functions[fn["id"]])
-            return f"G.Let{{{out}n, {call},\n    {self.field_actions(fn, rest, scope, out, tail)}}}" if rest else call
+            return f"G.Let{{{out}n, {call},\n    {self.field_actions(fn, rest, scope, out, reads, tail)}}}" if rest else call
         require(n["kind"] == 27 and row(self.nodes, n["left"])["type_id"] == 1, "expected a field writer call")
         guard = self.term(n["left"], scope)
+        reads.append(row(self.nodes, n["left"]))
         arms = []
         for side in ("right", "third"):
             if side == "third" and n[side] == -1:
@@ -2351,23 +2353,45 @@ class Projection:
         yes, no = arms
         if no is None and yes and yes[-1]["kind"] == 33 and yes[-1]["first"] < 0:
             require(tail, "return below an enclosing condition")
-            return (f"G.If{{{guard}, G.Block{{{self.field_actions(fn, yes, scope, out)}}}, "
-                    f"{self.field_actions(fn, rest, scope, out)}}}")
+            return (f"G.If{{{guard}, G.Block{{{self.field_actions(fn, yes, scope, out, reads)}}}, "
+                    f"{self.field_actions(fn, rest, scope, out, reads)}}}")
         final = tail and not rest
-        first = f"G.Block{{{self.field_actions(fn, yes, scope, out, final)}}}"
-        second = name if no is None else f"G.Block{{{self.field_actions(fn, no, scope, out, final)}}}"
+        first = f"G.Block{{{self.field_actions(fn, yes, scope, out, reads, final)}}}"
+        second = name if no is None else f"G.Block{{{self.field_actions(fn, no, scope, out, reads, final)}}}"
         choice = f"G.If{{{guard}, {first}, {second}}}"
-        return f"G.Let{{{out}n, {choice},\n    {self.field_actions(fn, rest, scope, out, tail)}}}" if rest else choice
+        return f"G.Let{{{out}n, {choice},\n    {self.field_actions(fn, rest, scope, out, reads, tail)}}}" if rest else choice
+
+    def unchanged_read(self, n, receiver, output):
+        """Reject an operand that can read the output field.
+
+        The record keeps the bytes it had on entry, and only the threaded
+        field has the later ones. Other fields never change.
+        """
+        if n["kind"] == 21:
+            deref = row(self.nodes, n["left"])
+            if deref["kind"] == 18 and row(self.nodes, deref["left"]).items() >= {"kind": 17, "symbol": receiver}.items():
+                require(n["symbol"] != output, "read of the output field between appends")
+                return
+        require(n["kind"] != 17 or n["symbol"] != receiver, "record used between appends")
+        for side in ("left", "right", "third"):
+            if n[side] >= 0:
+                self.unchanged_read(row(self.nodes, n[side]), receiver, output)
+        for item in chain(self.nodes, n["first"]):
+            self.unchanged_read(item, receiver, output)
 
     def field_writer(self, fn, statements, scope, entry):
         """A sequence of appends to one byte array referenced by a record."""
         slot = self.temporary(fn, fn)
         effect = entry["emission"] = {"allocates": False, "sequence": slot}
-        tree = self.field_actions(fn, statements, scope, slot)
+        reads = []
+        tree = self.field_actions(fn, statements, scope, slot, reads)
         tables = [f for f in entry["projected"]["observed"] if "table" in f]
         require(len(tables) == 1 and tables[0]["ordinal"] == effect.get("code")
                 and tables[0]["table"]["mode"] == "dynamic" and tables[0]["table"]["row"] == 6
                 and not tables[0]["table"].get("append"), "unexpected output field")
+        receiver = row(self.nodes, fn["first"])["symbol"]
+        for n in reads:
+            self.unchanged_read(n, receiver, entry["projected"]["fields"][effect["code"]])
         return f"G.Let{{{slot}n, G.Member{{{entry['slots'][0]}n, {effect['code']}n}},\n    {tree}}}"
 
     def record_writer(self, fn, statements, scope, entry):
