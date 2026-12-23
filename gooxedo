@@ -1325,7 +1325,10 @@ def verify_batch(requests, extractions, archive, progress, wasm, tree, complete,
         request, extraction = job
         return verify(*extraction, request.proofs, request.contracts, archive, progress)
 
-    for result in independent(verify_one, zip(requests, extractions, strict=True), shared=progress is not None):
+    # Finish the other proofs after a rejection, so one run names every bad proof.
+    outcomes = independent(workers.attempt(verify_one, ValueError), zip(requests, extractions, strict=True),
+                           shared=progress is not None)
+    for result in workers.settled(outcomes, ValueError):
         report(*result)
     if archive:
         return index_batch(archive, wasm, tree, complete, check_calls, check_group)

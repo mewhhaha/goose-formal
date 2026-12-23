@@ -37,3 +37,27 @@ def ordered(fn, items, jobs, *, shared=False):
         yield from pool.map(fn, items)
     finally:
         pool.shutdown(wait=True, cancel_futures=True)
+
+
+def attempt(fn, kind):
+    """Return fn's failure beside its result, so that the other jobs still run."""
+    def run(item):
+        try:
+            return fn(item), None
+        except kind as error:
+            return None, error
+    return run
+
+
+def settled(outcomes, kind):
+    """Yield every result, then raise the failures of all jobs together."""
+    failures = []
+    for result, failure in outcomes:
+        if failure is None:
+            yield result
+        else:
+            failures.append(failure)
+    if len(failures) == 1:
+        raise failures[0]
+    if failures:
+        raise kind(f"{len(failures)} failures\n" + "\n".join(map(str, failures)))
