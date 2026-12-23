@@ -276,14 +276,14 @@ indices within fixed arrays. The 6,645 flags at `-O2` split into eleven groups.
 | --- | ---: | --- |
 | Whole slice | 650 | Both endpoints omitted, no relative bounds |
 | Repeated index | 1,356 | Earlier unmarked check with the same receiver and index |
-| Repeated across writes | 491 | Conditional on preserving the guard across the listed stores |
+| Repeated across writes | 32 | Conditional on preserving the guard across the listed stores |
 | Signed range | 998 | An earlier guard exits for a negative or too-large index |
 | Paired slices | 495 | A length mismatch exits before a loop over the first slice indexes the second |
 | Fixed arrays | 42 | 31 literal indices and 11 byte indices into 256-element arrays |
 | Signed arithmetic | 23 | 11 quotients derived from lengths and 12 operations under sign guards |
 | Short-circuit conjunction | 154 | Signed lower and upper comparisons before the right operand |
 | Counted loops | 257 | `for i in 0..a.len` over an array whose length stays put |
-| Control flow | 1,323 | Facts about local indices that hold on every path to the access |
+| Control flow | 1,782 | Facts about local indices that hold on every path to the access |
 | Unmatched | 856 | 820 indices and 36 slices |
 
 For `i >= 0 && i < a.len && a[i] != 0`, short-circuit evaluation
@@ -380,7 +380,9 @@ the syntactic facts imply the corresponding predicate on each edge.
 A builtin length read on a simple place keeps the facts. Other calls,
 unknown operations and loop boundaries discard them. After a store,
 only an earlier access to the assigned element can survive, conditional
-on the listed assignments preserving its guard. A new index binding
+on the listed assignments preserving its guard. If the control flow rule
+shows this for a local index, the access counts there: 459 of 491 do. The
+other 32 mostly have a field as the index. A new index binding
 cannot reuse a check on the old binding. A signed range guard stays
 available for the same array and index until invalidated.
 
@@ -414,7 +416,7 @@ of arbitrary intervening effects. The 23 observed store counts span
 zero through 22. The proof assumes a well-typed IR, ordinary sequential
 evaluation, a real check at the first access, stable reads and no hidden
 mutation. In particular, it does not discharge alias or header separation
-for the 491 cases across writes. The traversal and projection into these
+for the 32 cases across writes. The traversal and projection into these
 models remain trusted. No body replay or whole-pass claim follows.
 
 ## Array loads moved out of loops

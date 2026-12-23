@@ -2,6 +2,7 @@ import Base
 import ./Bits.bend as B
 import ./Endian.bend as E
 import ./FlatMemory.bend as F
+import ./Guards.bend as G
 import ./Semantics.bend as S
 import ./Wasm.bend as W
 import ./Write.bend as T
@@ -16,8 +17,10 @@ type Scalar is Data:
   Small{byte: Nat}
   Flag{bit: Bool}
 
-# Of these fields only the size is described, not what they hold. A
-# packed slice takes 8 bytes and a dynamic array header 24.
+# A packed slice takes 8 bytes, its address and its length. A dynamic
+# array header takes 24. It starts with the same two words, and its tag at
+# offset 20 must be zero, as in an array of one segment. The elements are
+# not part of the record.
 type Slice is Data:
   Rows{base: Nat, stride: Nat, columns: W.Slot, rows: List<&2,List<&2,Nat>>}
   Bytes{address: Nat, length: Nat, data: List<&2,Nat>}
@@ -157,11 +160,33 @@ def Inside(+n: Nat, +at: Nat, +memory: List<&2,Nat>) -> Type:
 def Fits(+v: Narrow) -> Type:
   {F.low(short(v),bits(v)) == bits(v) : Nat}
 
+def start(x: Slice) -> Nat:
+  match x:
+    case Rows{p,_,_,_}: p
+    case Bytes{p,_,_}: p
+
+def extent(x: Slice) -> Nat:
+  match x:
+    case Rows{_,_,_,rows}: S.rows(rows)
+    case Bytes{_,n,_}: n
+
+# Offsets of four-byte words and their numbers.
+def words(k: Opaque) -> List<&2,Nat>:
+  match k:
+    case Packed{+x}: [0n,start(x),4n,extent(x)]
+    case Inline{+x}: [0n,start(x),4n,extent(x),20n,0n]
+
+def Words(ws: List<&2,Nat>, +at: Nat, +memory: List<&2,Nat>) -> Type:
+  match ws:
+    case d <> +x <> rest:
+      ({F.low(T.Four{},x) == x : Nat} & Reads(T.Four{},x,Nat.add(at,d),memory)) & Words(rest,at,memory)
+    case _: Unit
+
 def Holds(v: Value, +at: Nat, +memory: List<&2,Nat>) -> Type:
   match v:
     case Number{+x}: Valid(x) & Reads(width(x),number(x),at,memory)
     case Part{+x}: Fits(x) & Reads(short(x),bits(x),at,memory)
-    case Other{+k}: Inside(size(Other{k}),at,memory)
+    case Other{+k}: Inside(size(Other{k}),at,memory) & Words(words(k),at,memory)
 
 def Placed(r: Record, +base: Nat, +memory: List<&2,Nat>) -> Type:
   match r:
@@ -454,6 +479,30 @@ def fixed_part_field(+r: Record, k: Stride, c: Calm, +ptr: Nat, +at: Nat, +ls: W
     case By16{} Idle{+sp}: immutable_part(r,Nat.add(at,16n),Load32{},ls,s,W.Plain{sp})
     case By16{} Busy{+sp,+fs}: immutable_part(r,Nat.add(at,16n),Load32{},ls,s,W.Editing{sp,fs})
 
+# The tag of an array header in the record. By Holds, memory has 0 there.
+def fixed_tag(+r: Record, +x: Slice, +ptr: Nat, +at: Nat, +ls: W.Locals, +s: W.Stack, +state: W.State, +m: Nat,
+              header: {get(r,at) == Some{Other{Inline{x}}} : Maybe<&2,Value>}) ->
+  {W.step(W.Load32{20n},W.Push{W.Record{ptr,at,readonly(r)},s},ls,state,m) ==
+   W.Run{ls,W.Push{W.Flag{False{}},s},state} : W.Flow}:
+  %Equal.sym(W.Slot,W.field(readonly(r),at),found(get(r,at)),constant(r,at)) :
+    {W.push(W.tag_or_field(_,W.field(readonly(r),Nat.add(at,20n))),ls,s,state) == W.Run{ls,W.Push{W.Flag{False{}},s},state} : W.Flow}
+  %Equal.sym(Maybe<&2,Value>,get(r,at),Some{Other{Inline{x}}},header) :
+    {W.push(W.tag_or_field(found(_),W.field(readonly(r),Nat.add(at,20n))),ls,s,state) ==
+     W.Run{ls,W.Push{W.Flag{False{}},s},state} : W.Flow}
+  {==}
+
+def current_tag(+r: Record, +x: Slice, +ptr: Nat, +at: Nat, +old: W.Slot, +ls: W.Locals, +s: W.Stack, +sp: W.Slot, +m: Nat,
+                header: {get(r,at) == Some{Other{Inline{x}}} : Maybe<&2,Value>}) ->
+  {W.step(W.Load32{20n},W.Push{W.Mutable{ptr,at,old},s},ls,W.Editing{sp,writable(r)},m) ==
+   W.Run{ls,W.Push{W.Flag{False{}},s},W.Editing{sp,writable(r)}} : W.Flow}:
+  %Equal.sym(W.Slot,W.field(writable(r),at),found(get(r,at)),looked(r,at)) :
+    {W.push(W.tag_or_field(_,W.field(writable(r),Nat.add(at,20n))),ls,s,W.Editing{sp,writable(r)}) ==
+     W.Run{ls,W.Push{W.Flag{False{}},s},W.Editing{sp,writable(r)}} : W.Flow}
+  %Equal.sym(Maybe<&2,Value>,get(r,at),Some{Other{Inline{x}}},header) :
+    {W.push(W.tag_or_field(found(_),W.field(writable(r),Nat.add(at,20n))),ls,s,W.Editing{sp,writable(r)}) ==
+     W.Run{ls,W.Push{W.Flag{False{}},s},W.Editing{sp,writable(r)}} : W.Flow}
+  {==}
+
 # A store has to hit the first byte of a field with a number of the same
 # width. The model refuses everything else.
 def accepts(old: Value, new: Scalar) -> Bool:
@@ -601,6 +650,14 @@ def clear(r: Record, +at: Nat, +n: Nat) -> Bool:
 def separate(r: Record) -> Bool:
   disjoint(layout(r))
 
+def bound(x: Nat, y: Nat, z: Nat, a: {Nat.is_le(x,y) == True{} : Bool}, b: {Nat.is_le(y,z) == True{} : Bool}) ->
+  {Nat.is_le(x,z) == True{} : Bool}:
+  match x y z:
+    case 0n _ +z: Equal.sym(Bool,True{},Nat.is_le(0n,z),G.zero(z))
+    case 1n+ +i 0n +z: Empty.absurd({Nat.is_le(1n+i,z) == True{} : Bool},F.no(a))
+    case 1n+ +i 1n+_ 0n: Empty.absurd({False{} == True{} : Bool},F.no(b))
+    case 1n+i 1n+j 1n+k: bound(i,j,k,a,b)
+
 def cancel(base: Nat, +a: Nat, +b: Nat) -> {Nat.is_le(Nat.add(base,a),Nat.add(base,b)) == Nat.is_le(a,b) : Bool}:
   match base:
     case 0n: {==}
@@ -652,6 +709,67 @@ def unmoved(+w: T.Width, +y: Nat, +v: Scalar, +key: Nat, +at: Nat, +base: Nat, +
     {_ == F.Loaded{y} : F.Access}
   reads
 
+def word_stays(+x: Nat, +d: Nat, +v: Scalar, +key: Nat, +at: Nat, +base: Nat, +memory: List<&2,Nat>,
+               ok: {F.apart(at,T.bytes(width(v)),Nat.add(key,d),4n) == True{} : Bool},
+               reads: Reads(T.Four{},x,Nat.add(Nat.add(base,key),d),memory)) ->
+  Reads(T.Four{},x,Nat.add(Nat.add(base,key),d),patched(base,at,v,memory)):
+  %Equal.sym(Nat,Nat.add(Nat.add(base,key),d),Nat.add(base,Nat.add(key,d)),B.associate(base,key,d)) :
+    Reads(T.Four{},x,_,patched(base,at,v,memory))
+  unmoved(T.Four{},x,v,Nat.add(key,d),at,base,memory,ok,
+    %B.associate(base,key,d) : Reads(T.Four{},x,_,memory) reads)
+
+def beyond(b: Nat, +d: Nat) -> {Nat.is_le(b,Nat.add(b,d)) == True{} : Bool}:
+  match b:
+    case 0n: Equal.sym(Bool,True{},Nat.is_le(0n,d),G.zero(d))
+    case 1n+k: beyond(k,d)
+
+def bothways(p: Bool, q: Bool, +x: Bool, +y: Bool, ok: {Bool.or(p,q) == True{} : Bool},
+             first: {p == True{} : Bool} -> {x == True{} : Bool}, second: {q == True{} : Bool} -> {y == True{} : Bool}) ->
+  {Bool.or(x,y) == True{} : Bool}:
+  match p q:
+    case True{} _:
+      %Equal.sym(Bool,x,True{},first({==})) : {Bool.or(_,y) == True{} : Bool}
+      {==}
+    case False{} True{}:
+      %Equal.sym(Bool,y,True{},second({==})) : {Bool.or(x,_) == True{} : Bool}
+      swapped(x,True{})
+    case False{} False{}: Empty.absurd({Bool.or(x,y) == True{} : Bool},F.no(ok))
+
+# A range apart from a field is apart from every word inside the field.
+def inner(+a: Nat, +x: Nat, +b: Nat, +n: Nat, +d: Nat, +within: {Nat.is_le(Nat.add(d,4n),n) == True{} : Bool},
+          ok: {F.apart(a,x,b,n) == True{} : Bool}) -> {F.apart(a,x,Nat.add(b,d),4n) == True{} : Bool}:
+  bothways(Nat.is_le(Nat.add(b,n),a),Nat.is_le(Nat.add(a,x),b),
+    Nat.is_le(Nat.add(Nat.add(b,d),4n),a),Nat.is_le(Nat.add(a,x),Nat.add(b,d)),ok,
+    p => %Equal.sym(Nat,Nat.add(Nat.add(b,d),4n),Nat.add(b,Nat.add(d,4n)),B.associate(b,d,4n)) : {Nat.is_le(_,a) == True{} : Bool}
+         bound(Nat.add(b,Nat.add(d,4n)),Nat.add(b,n),a,
+           %Equal.sym(Bool,Nat.is_le(Nat.add(b,Nat.add(d,4n)),Nat.add(b,n)),Nat.is_le(Nat.add(d,4n),n),
+               cancel(b,Nat.add(d,4n),n)) : {_ == True{} : Bool}
+           within,p),
+    q => bound(Nat.add(a,x),b,Nat.add(b,d),q,beyond(b,d)))
+
+def Within(ws: List<&2,Nat>, +n: Nat) -> Type:
+  match ws:
+    case d <> _ <> rest: {Nat.is_le(Nat.add(d,4n),n) == True{} : Bool} & Within(rest,n)
+    case _: Unit
+
+def contained(k: Opaque) -> Within(words(k),size(Other{k})):
+  match k:
+    case Packed{_}: ({==},({==},Unit{}))
+    case Inline{_}: ({==},({==},({==},Unit{})))
+
+def words_stay(ws: List<&2,Nat>, +n: Nat, +v: Scalar, +key: Nat, +at: Nat, +base: Nat, +memory: List<&2,Nat>,
+               within: Within(ws,n), +ok: {F.apart(at,T.bytes(width(v)),key,n) == True{} : Bool},
+               all: Words(ws,Nat.add(base,key),memory)) -> Words(ws,Nat.add(base,key),patched(base,at,v,memory)):
+  match ws:
+    case Nil{}: Unit{}
+    case _ <> Nil{}: Unit{}
+    case +d <> +x <> +rest:
+      (here,next) = within
+      (word,more) = all
+      (fits,reads) = word
+      ((fits,word_stays(x,d,v,key,at,base,memory,inner(at,T.bytes(width(v)),key,n,d,here,ok),reads)),
+       words_stay(rest,n,v,key,at,base,memory,next,ok,more))
+
 def stays(old: Value, +v: Scalar, +key: Nat, +at: Nat, +base: Nat, +memory: List<&2,Nat>,
           ok: {F.apart(at,T.bytes(width(v)),key,size(old)) == True{} : Bool}, here: Holds(old,Nat.add(base,key),memory)) ->
   Holds(old,Nat.add(base,key),patched(base,at,v,memory)):
@@ -663,10 +781,12 @@ def stays(old: Value, +v: Scalar, +key: Nat, +at: Nat, +base: Nat, +memory: List
       (valid,reads) = here
       (valid,unmoved(short(y),bits(y),v,key,at,base,memory,ok,reads))
     case Other{+k}:
-      %Equal.sym(Nat,S.count(patched(base,at,v,memory)),S.count(memory),
+      (inside,all) = here
+      (%Equal.sym(Nat,S.count(patched(base,at,v,memory)),S.count(memory),
           F.size(Nat.add(base,at),F.digits(width(v),number(v)),memory)) :
         {Nat.is_le(Nat.add(Nat.add(base,key),size(Other{k})),_) == True{} : Bool}
-      here
+       inside,
+       words_stay(words(k),size(Other{k}),v,key,at,base,memory,contained(k),ok,all))
 
 def others(r: Record, +v: Scalar, +at: Nat, +base: Nat, +memory: List<&2,Nat>,
            +ok: {clear(r,at,T.bytes(width(v))) == True{} : Bool}, all: Placed(r,base,memory)) ->
@@ -751,7 +871,9 @@ def room(v: Value, +at: Nat, +memory: List<&2,Nat>, here: Holds(v,at,memory)) ->
     case Part{+x}:
       (valid,reads) = here
       loads(short(x),bits(x),at,memory,reads)
-    case Other{_}: here
+    case Other{_}:
+      (inside,all) = here
+      inside
 
 # What a store must establish. None means that the model traps.
 def Outcome(out: Maybe<&2,Record>, +v: Scalar, +at: Nat, +base: Nat, +memory: List<&2,Nat>) -> Type:
@@ -895,6 +1017,16 @@ def extended(+w: T.Width, +x: Nat, +at: Nat, +memory: List<&2,Nat>, +more: List<
       F.grown(w,at,memory,more,loads(w,x,at,memory,reads))) : {_ == F.Loaded{x} : F.Access}
   reads
 
+def words_longer(ws: List<&2,Nat>, +at: Nat, +memory: List<&2,Nat>, +more: List<&2,Nat>, all: Words(ws,at,memory)) ->
+  Words(ws,at,S.concat(memory,more)):
+  match ws:
+    case Nil{}: Unit{}
+    case _ <> Nil{}: Unit{}
+    case +d <> +x <> +rest:
+      (word,next) = all
+      (fits,reads) = word
+      ((fits,extended(T.Four{},x,Nat.add(at,d),memory,more,reads)),words_longer(rest,at,memory,more,next))
+
 def longer(v: Value, +at: Nat, +memory: List<&2,Nat>, +more: List<&2,Nat>, here: Holds(v,at,memory)) ->
   Holds(v,at,S.concat(memory,more)):
   match v:
@@ -904,7 +1036,9 @@ def longer(v: Value, +at: Nat, +memory: List<&2,Nat>, +more: List<&2,Nat>, here:
     case Part{+x}:
       (valid,reads) = here
       (valid,extended(short(x),bits(x),at,memory,more,reads))
-    case Other{+k}: F.longer(Nat.add(at,size(Other{k})),memory,more,here)
+    case Other{+k}:
+      (inside,all) = here
+      (F.longer(Nat.add(at,size(Other{k})),memory,more,inside),words_longer(words(k),at,memory,more,all))
 
 # A record is still there after memory grows.
 def grow(r: Record, +base: Nat, +memory: List<&2,Nat>, +more: List<&2,Nat>, all: Placed(r,base,memory)) ->

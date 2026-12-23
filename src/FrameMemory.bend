@@ -353,14 +353,6 @@ def write(k: Save, +at: Nat, +r: Rest, +top: Nat, +t: Trail, +ls: W.Locals, +s: 
     case WideBit{+b}: stored([Bool.pick(Nat,b,1n,0n),0n],at,r,top,t,ls,s)
     case Clear{+n}: stored(W.zeros(n),at,r,top,t,ls,s)
 
-def bound(x: Nat, y: Nat, z: Nat, a: {Nat.is_le(x,y) == True{} : Bool}, b: {Nat.is_le(y,z) == True{} : Bool}) ->
-  {Nat.is_le(x,z) == True{} : Bool}:
-  match x y z:
-    case 0n _ +z: Equal.sym(Bool,True{},Nat.is_le(0n,z),G.zero(z))
-    case 1n+ +i 0n +z: Empty.absurd({Nat.is_le(1n+i,z) == True{} : Bool},F.no(a))
-    case 1n+ +i 1n+_ 0n: Empty.absurd({False{} == True{} : Bool},F.no(b))
-    case 1n+i 1n+j 1n+k: bound(i,j,k,a,b)
-
 # The reserved stack is inside memory, so an access inside the frame
 # doesn't trap in an engine either.
 def reserved(+base: Nat, +at: Nat, +n: Nat, +top: Nat, +t: Trail, +memory: List<&2,Nat>,
@@ -371,7 +363,7 @@ def reserved(+base: Nat, +at: Nat, +n: Nat, +top: Nat, +t: Trail, +memory: List<
     {Nat.is_le(Nat.add(Nat.add(base,at),n),_) == True{} : Bool}
   %Equal.sym(Nat,Nat.add(Nat.add(base,at),n),Nat.add(base,Nat.add(at,n)),B.associate(base,at,n)) :
     {Nat.is_le(_,S.count(memory)) == True{} : Bool}
-  bound(Nat.add(base,Nat.add(at,n)),Nat.add(base,top),S.count(memory),
+  M.bound(Nat.add(base,Nat.add(at,n)),Nat.add(base,top),S.count(memory),
     %Equal.sym(Bool,Nat.is_le(Nat.add(base,Nat.add(at,n)),Nat.add(base,top)),Nat.is_le(Nat.add(at,n),top),
         M.cancel(base,Nat.add(at,n),top)) : {_ == True{} : Bool}
     ok,room)
@@ -443,8 +435,8 @@ def engine(+w: T.Width, +x: Nat, +xs: List<&2,Nat>, +p: Nat, +memory: List<&2,Na
   %same : {F.store(w,p,x,memory) == F.Stored{F.put(p,_,memory)} : F.Access}
   F.choose(F.Stored{F.put(p,F.digits(w,x),memory)},F.fits(p,T.bytes(w),memory),fits)
 
-# Copies into the frame, from the frame or from the string constant. The
-# model reads every byte before it writes the first.
+# Copies within the frame. The model reads every byte before it writes the
+# first, so the two ranges can overlap.
 def moved(xs: Maybe<&2,List<&2,Nat>>, ok: Bool, +at: Nat, +r: Rest, +top: Nat, +t: Trail, +ls: W.Locals, +s: W.Stack) -> W.Flow:
   match xs ok:
     case Some{ys} True{}: put(ys,at,r,top,t,ls,s)

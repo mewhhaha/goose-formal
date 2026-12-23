@@ -1,4 +1,5 @@
 """Check the byte memory laws, compare them with an engine and break them."""
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import shutil
 import subprocess
@@ -13,6 +14,7 @@ EXAMPLE = """import Base
 import ./FlatMemory.bend as F
 import ./FrameMemory.bend as K
 import ./RecordMemory.bend as M
+import ./TableMemory.bend as L
 import ./Wasm.bend as W
 
 def shared() -> M.Value:
@@ -27,10 +29,10 @@ def words(last: Nat) -> M.Record:
 
 def bytes(last: Nat) -> List<&2,Nat>:
   [9n,9n,9n,1n,2n,0n,0n,0n,0n,0n,0n,7n,1n,8n,8n,0n,16n,0n,0n,last,0n,0n,0n,0n,0n,0n,0n,
-   0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,9n]
+   0n,16n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,0n,9n]
 
 def placed() -> M.Placed(words(4n),3n,bytes(4n)):
-  ((({==},Unit{}),{==}),((({==},Unit{}),{==}),((M.flag(True{}),{==}),(({==},{==}),(({==},{==}),((({==},Unit{}),{==}),({==},Unit{})))))))
+  ((({==},Unit{}),{==}),((({==},Unit{}),{==}),((M.flag(True{}),{==}),(({==},{==}),(({==},{==}),((({==},Unit{}),{==}),(({==},(({==},{==}),(({==},{==}),(({==},{==}),Unit{})))),Unit{})))))))
 
 def store() -> M.Outcome(Some{words(5n)},M.Long{5n},16n,3n,bytes(4n)):
   M.store(words(4n),M.Long{5n},16n,3n,bytes(4n),({==},Unit{}),{==},placed())
@@ -56,6 +58,10 @@ def ahead() -> {W.step(W.StoreField{True{},W.Groups{16n,0n}},W.Push{W.Long{5n},W
 def half() -> {W.step(W.LoadU16{},W.Push{W.Mutable{3n,10n,W.Unknown{}},W.EmptyStack{}},W.BaseLocals{},state(4n),0n) ==
                W.Run{W.BaseLocals{},W.Push{W.Half{2056n},W.EmptyStack{}},state(4n)} : W.Flow}:
   M.current_part(words(4n),M.LoadU16{},3n,10n,W.Unknown{},W.BaseLocals{},W.EmptyStack{},W.Unknown{},0n)
+
+def tag() -> {W.step(W.Load32{20n},W.Push{W.Mutable{3n,24n,W.Unknown{}},W.EmptyStack{}},W.BaseLocals{},state(4n),0n) ==
+              W.Run{W.BaseLocals{},W.Push{W.Flag{False{}},W.EmptyStack{}},state(4n)} : W.Flow}:
+  M.current_tag(words(4n),M.Bytes{4096n,0n,[]},3n,24n,W.Unknown{},W.BaseLocals{},W.EmptyStack{},W.Unknown{},0n,{==})
 
 def refused() -> {M.change(words(4n),12n,M.Long{5n}) == None{} : Maybe<&2,M.Record>}:
   {==}
@@ -99,10 +105,38 @@ def copied() -> {W.step(W.Copy{},W.Push{W.Small{2n},W.Push{W.Frame{8n},W.Push{W.
                  W.Fork{True{},W.Run{W.BaseLocals{},W.EmptyStack{},K.state(rest(),16n,K.Wrote{10n,8n,K.Wrote{9n,7n,frame()}})},
                    W.Trap{}} : W.Flow}:
   K.copy(2n,8n,9n,rest(),16n,frame(),W.BaseLocals{},W.EmptyStack{},0n)
+
+# A table of two rows at address 1: a byte at offset 0 and a 16-bit number
+# at offset 1 of four bytes.
+def columns() -> L.Columns:
+  L.Column{0n,0n,W.Byte{},L.Column{1n,1n,W.Unsigned16{},L.Last{}}}
+
+def rows() -> List<&2,List<&2,Nat>>:
+  [[5n,258n],[6n,3n]]
+
+def table() -> L.Rows(rows(),columns(),4n,1n,[9n,5n,2n,1n,9n,6n,3n,0n,9n]):
+  (((({==},Unit{}),{==}),(({==},{==}),Unit{})),(((({==},Unit{}),{==}),(({==},{==}),Unit{})),Unit{}))
+
+# A slice of the table: address 1 and two elements.
+def described() -> M.Placed(M.Field{0n,0n,M.Other{M.Packed{M.Rows{1n,4n,L.schema(columns()),rows()}}},M.End{}},0n,
+                            [1n,0n,0n,0n,2n,0n,0n,0n]):
+  (({==},(({==},{==}),(({==},{==}),Unit{}))),Unit{})
+
+def second() -> M.Placed(L.row(columns(),[6n,3n]),5n,[9n,5n,2n,1n,9n,6n,3n,0n,9n]):
+  L.select(rows(),1n,columns(),4n,1n,[9n,5n,2n,1n,9n,6n,3n,0n,9n],{==},table())
+
+def column() -> {W.step(W.LoadU16{},W.Push{L.pointer(5n,1n,4n,columns(),[6n,3n]),W.EmptyStack{}},W.BaseLocals{},W.Plain{W.Saved{}},0n) ==
+                 W.Run{W.BaseLocals{},W.Push{W.Half{3n},W.EmptyStack{}},W.Plain{W.Saved{}}} : W.Flow}:
+  L.column_part(columns(),[6n,3n],M.LoadU16{},5n,1n,4n,W.BaseLocals{},W.EmptyStack{},W.Plain{W.Saved{}},0n)
+
+def character() -> M.Reads(M.span(False{}),8n,3n,[9n,9n,7n,8n]):
+  L.character([7n,8n],1n,2n,[9n,9n,7n,8n],{==},({==},({==},Unit{})))
 """
 
 # Each changed definition, in this work or in the model, and the law that
 # has to fail.
+# Laws of TableMemory. The others are in files that FrameMemory imports.
+LAST = ("valued", "indexed", "byte", "select", "column_part_field")
 MUTANTS = [
     ("FlatMemory", "case d <> ds _ <> xs: d <> over(ds,xs)", "case d <> ds _ <> xs: d <> xs", "over_size"),
     ("FlatMemory", "case 1n+_ Nil{}: []\n    case 1n+k x <> xs: x <> put(k,data,xs)",
@@ -113,6 +147,7 @@ MUTANTS = [
     ("RecordMemory", "{F.low(width(v),number(v)) == number(v) : Nat} & Full(v)", "{F.low(T.One{},number(v)) == number(v) : Nat} & Full(v)", "fresh"),
     ("RecordMemory", "Bool.and(free(rest,at,n),disjoint(rest))", "disjoint(rest)", "store"),
     ("RecordMemory", "False{}: W.StoreByte{}", "False{}: W.Store64{}", "write"),
+    ("RecordMemory", "case Other{Inline{_}}: 24n", "case Other{Inline{_}}: 8n", "contained"),
     ("RecordMemory", "case Signed{_}: T.Two{}", "case Signed{_}: T.Four{}", "widths"),
     ("Wasm", "    case Half{v}:\n      Half{v}\n    case _:\n      Unknown{}\n\ndef loaded32",
      "    case Half{v}:\n      Half{0n}\n    case _:\n      Unknown{}\n\ndef loaded32", "caught"),
@@ -127,6 +162,11 @@ MUTANTS = [
     ("Wasm", "put_bytes(xs, 1n+at, SetAt{at, Small{x}, mem})", "SetAt{at, Small{x}, put_bytes(xs, 1n+at, mem)}", "logged"),
     ("Wasm", "cons_byte(get(mem, at), fetch(n, 1n+at, mem))", "cons_byte(get(mem, at), fetch(n, at, mem))", "fetched"),
     ("FrameMemory", "case Low{x}: [B.low(8n,B.low(32n,x))]", "case Low{x}: [x]", "write"),
+    ("Wasm", "    case Unsigned16{}:\n      Half{v}", "    case Unsigned16{}:\n      Signed16{v}", "valued"),
+    ("Wasm", "at = Nat.add(base,Nat.mul(index,stride))", "at = Nat.add(base,index)", "indexed"),
+    ("Wasm", "Push{Small{byte(data, i)}, s}", "Push{Small{byte(data, 0n)}, s}", "byte"),
+    ("TableMemory", "Rows(rest,cs,stride,Nat.add(base,stride),memory)", "Rows(rest,cs,stride,base,memory)", "select"),
+    ("TableMemory", "M.got(M.get(row(cs,values),Nat.add(at,M.step_size(k)))", "M.got(M.get(row(cs,values),at)", "column_part_field"),
     ("FrameMemory", "case Wrote{i,x,rest}: newer(Nat.is_eq(at,i)", "case Wrote{i,x,rest}: newer(Nat.is_le(at,i)", "looked"),
 ]
 
@@ -135,22 +175,33 @@ def bend(folder, name, *flags):
     return subprocess.run(["bend", name, *flags], cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, text=True)
 
 
-with tempfile.TemporaryDirectory() as work:
-    folder = Path(work)
+def copy(folder):
+    folder.mkdir()
     for path in SOURCES.glob("*.bend"):
         shutil.copyfile(path, folder / path.name)
+    return folder
+
+
+def reject(work, number, name, old, new, law):
+    """Break one definition and expect its law to fail."""
+    folder = copy(work / str(number))
+    source = (folder / f"{name}.bend").read_text()
+    assert source.count(old) == 1, old
+    (folder / f"{name}.bend").write_text(source.replace(old, new))
+    target = "FlatMemory" if name == "FlatMemory" else "TableMemory" if law in LAST else "FrameMemory"
+    result = bend(folder, f"{target}.bend")
+    assert result.returncode and f"Location: {law}\n" in result.stdout + result.stderr, (old, result)
+
+
+with tempfile.TemporaryDirectory() as work:
+    folder = copy(Path(work) / "good")
     (folder / "Example.bend").write_text(EXAMPLE)
-    for name in ("FlatMemory", "RecordMemory", "FrameMemory", "Example"):
-        result = bend(folder, name + ".bend", "--verdict")
-        assert not result.returncode and result.stdout.strip() == "ALL PROOFS CHECK", result
-    for name, old, new, law in MUTANTS:
-        source = (SOURCES / f"{name}.bend").read_text()
-        assert source.count(old) == 1, old
-        (folder / f"{name}.bend").write_text(source.replace(old, new))
-        result = bend(folder, "FlatMemory.bend" if name == "FlatMemory" else "FrameMemory.bend")
-        assert result.returncode and f"Location: {law}\n" in result.stdout + result.stderr, (old, result)
-        (folder / f"{name}.bend").write_text(source)
-    print(f"Checked three files and an example, and rejected {len(MUTANTS)} broken variants.")
+    # The example imports the four files, and the kernel checks them too.
+    result = bend(folder, "Example.bend", "--verdict")
+    assert not result.returncode and result.stdout.strip() == "ALL PROOFS CHECK", result
+    with ThreadPoolExecutor(3) as pool:
+        list(pool.map(lambda job: reject(Path(work), job[0], *job[1]), enumerate(MUTANTS)))
+    print(f"Checked four files and an example, and rejected {len(MUTANTS)} broken variants.")
     result = bend(folder, "FlatMemory.bend", "-o", "memory.mjs")
     assert not result.returncode, result
     # These two count down by twos, which takes too long for large numbers.
