@@ -1,4 +1,6 @@
 import Base
+import ./Target.bend as T
+import ./Backedge.bend as Edge
 import ./Semantics.bend as S
 import ./Signed.bend as Z
 import ./Wasm.bend as W
@@ -8,6 +10,19 @@ import ./RowBranch.bend as J
 import ./DownSweep.bend as DS
 import ./RowMemory.bend as Mem
 import ./RowFlow.bend as Flow
+
+# The search itself, or the search called by a guard in the same record.
+def code(target: W.Code) -> W.Code:
+  match target:
+    case W.Step{W.ReadSP{},t}: W.Step{W.ReadSP{},t}
+    case W.Call{_,_,W.Step{W.ReadSP{},b},_}: W.Step{W.ReadSP{},b}
+    case W.Call{_,_,_,t}: code(t)
+    case W.Block{b,_}: code(b)
+    case W.Step{_,t}: code(t)
+    case _: W.End{}
+
+def ops() -> W.Code:
+  Edge.body(code(T.code()))
 
 def program(xs: List<&2,List<&2,Nat>>,n: Nat,+ptrs: Mem.Pointers) -> W.Slot:
   data : W.Slot = W.Rows{Mem.first(ptrs),8n,W.Column{0n,0n,W.Word{},W.Unknown{}},xs}
@@ -29,7 +44,7 @@ def finish(+total: Nat,f: W.Flow,+m: Nat) -> S.Value:
 def attempt(k: Nat,+xs: List<&2,List<&2,Nat>>,n: Nat,x: Nat,i: Nat,
             ptrs: Mem.Pointers,ls: W.Locals,+m: Nat) -> S.Value:
   r = program(xs,n,ptrs)
-  finish(1n+S.rows(xs),I.run(k,Flow.ops(),ready(r,x,i,ls),m),m)
+  finish(1n+S.rows(xs),I.run(k,ops(),ready(r,x,i,ls),m),m)
 
 def after(k: Nat,+xs: List<&2,List<&2,Nat>>,+n: Nat,+x: Nat,+i: Nat,
           +ptrs: Mem.Pointers,ls: W.Locals,m: Nat) -> S.Value:

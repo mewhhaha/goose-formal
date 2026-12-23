@@ -4245,6 +4245,9 @@ def extend_step(+inst: Instr, +stack: Stack, +ls: Locals, +st: State, +fields: S
       push(loaded32(field(fields,at)),ls,s,Linking{st,fields,xs,edit})
     case Store64{} Push{Long{x},Push{Existing{i,Reserved{cols},at},s}}:
       revise_cell(cols,at,8n,x,i,ls,s,st,fields,xs,edit)
+    # The guard compares the signed count with the zero-extended length.
+    case LtS64{} Push{SavedLength{n,j},Push{Long{i},s}}:
+      Run{ls,Push{Flag{Cmp.is_lt(Z.compare(i,n))},s},Linking{st,fields,xs,edit}}
     case i s: link_step(i,s,ls,st,fields,xs,edit,m,budget)
 
 def extend_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
