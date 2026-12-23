@@ -3,6 +3,8 @@ import ./Capture.bend as C
 import ./Goose.bend as G
 import ./Semantics.bend as S
 import ./TypeIndex.bend as I
+import ./PH.bend as H
+import ./RowPush.bend as P
 
 def small() -> G.Expr:
   G.Binary{S.SignedLt{},G.Name{1n},G.Binary{S.SignedMul{False{}},G.Integer{2n},G.Length{G.Member{0n,5n}}}}
@@ -32,11 +34,59 @@ def relinked(policy: S.Policy, +env: G.Env) ->
     case S.Exact{}: {==}
     case S.Modulo{m}: {==}
 
-def appended(policy: S.Policy, +r: S.Value, +x: S.Value, +env: G.Env) ->
-  {G.execute(append(),G.Bind{12n,x,G.Bind{0n,r,env}},policy) == I.added(policy,r) : S.Value}:
+def linking() -> G.Expr:
+  G.Let{0n,G.Share{G.Call{1n,G.Let{5n,G.Name{0n},G.Let{6n,G.Name{13n},C.body1()}}}},
+    G.Update{0n,18n,G.Compute{S.Plus{},False{},G.Member{0n,18n},G.Integer{1n}}}}
+
+def counted(policy: S.Policy, +env: G.Env) ->
+  {G.execute(linking(),env,policy) ==
+   S.chain(I.link(policy,G.lookup(env,0n),G.lookup(env,13n)), +r => S.update(I.next(policy,S.member(r,18n)),r,18n)) : S.Value}:
   match policy:
     case S.Exact{}: {==}
     case S.Modulo{m}: {==}
+
+def pushing(+r: S.Value, h: S.Value) -> S.Value:
+  S.update(S.apply(~S.push_row,S.member(r,17n),P.cons(S.boundary(False{},64n),P.cons(h,P.empty()))),r,17n)
+
+def split(+call: G.Expr, +rest: G.Expr, +policy: S.Policy, +r: S.Value, +last: G.Env, at: {G.lookup(last,0n) == r : S.Value}) ->
+  {S.bind(S.member(r,18n),+i => S.chain(pushing(r,G.execute(call,G.Bind{13n,i,last},policy)),
+      +s => G.execute(rest,G.Bind{0n,s,G.Bind{13n,i,last}},policy))) ==
+   G.execute(G.Let{13n,G.Member{0n,18n},G.Let{0n,G.Share{G.Update{0n,17n,G.PushRow{G.Member{0n,17n},G.RowCell{G.MaskWord{64n},
+     G.RowCell{call,G.EmptyRow{}}}}}},rest}},last,policy) : S.Value}:
+  %at : {S.bind(S.member(_,18n),+i => S.chain(pushing(_,G.execute(call,G.Bind{13n,i,last},policy)),
+      +s => G.execute(rest,G.Bind{0n,s,G.Bind{13n,i,last}},policy))) ==
+   G.execute(G.Let{13n,G.Member{0n,18n},G.Let{0n,G.Share{G.Update{0n,17n,G.PushRow{G.Member{0n,17n},G.RowCell{G.MaskWord{64n},
+     G.RowCell{call,G.EmptyRow{}}}}}},rest}},last,policy) : S.Value}
+  {==}
+
+def added(+policy: S.Policy, +r: S.Value, +i: S.Value) -> S.Value:
+  S.chain(I.link(policy,r,i), +r => S.update(I.next(policy,S.member(r,18n)),r,18n))
+
+def joined(+policy: S.Policy, +r: S.Value) ->
+  {S.bind(S.member(r,18n),+i => S.chain(pushing(r,I.hash(policy,r,i)),+s => added(policy,s,i))) == I.added(policy,r) : S.Value}:
+  {==}
+
+def append_code() -> {G.Let{13n,G.Member{0n,18n},G.Let{0n,G.Share{G.Update{0n,17n,G.PushRow{G.Member{0n,17n},G.RowCell{G.MaskWord{64n},
+     G.RowCell{H.call(),G.EmptyRow{}}}}}},linking()}} == append() : G.Expr}:
+  {==}
+
+def appended(+policy: S.Policy, +r: S.Value, +x: S.Value, +env: G.Env) ->
+  {G.execute(append(),G.Bind{12n,x,G.Bind{0n,r,env}},policy) == I.added(policy,r) : S.Value}:
+  +last : G.Env = G.Bind{12n,x,G.Bind{0n,r,env}}
+  %append_code() : {G.execute(_,last,policy) == I.added(policy,r) : S.Value}
+  %split(H.call(),linking(),policy,r,last,{==}) : {_ == I.added(policy,r) : S.Value}
+  %joined(policy,r) : {S.bind(S.member(r,18n),+i => S.chain(pushing(r,G.execute(H.call(),G.Bind{13n,i,last},policy)),
+      +s => G.execute(linking(),G.Bind{0n,s,G.Bind{13n,i,last}},policy))) == _ : S.Value}
+  H.named(S.member(r,18n),
+    +i => S.chain(pushing(r,G.execute(H.call(),G.Bind{13n,i,last},policy)),+s => G.execute(linking(),G.Bind{0n,s,G.Bind{13n,i,last}},policy)),
+    +i => S.chain(pushing(r,I.hash(policy,r,i)),+s => added(policy,s,i)),
+    +i =>
+      %H.row(policy,G.Bind{13n,S.Good{i},last}) :
+        {S.chain(pushing(r,G.execute(H.call(),G.Bind{13n,S.Good{i},last},policy)),+s => G.execute(linking(),G.Bind{0n,s,G.Bind{13n,S.Good{i},last}},policy)) ==
+         S.chain(pushing(r,_),+s => added(policy,s,S.Good{i})) : S.Value}
+      I.chained(pushing(r,G.execute(H.call(),G.Bind{13n,S.Good{i},last},policy)),
+        +s => G.execute(linking(),G.Bind{0n,s,G.Bind{13n,S.Good{i},last}},policy),+s => added(policy,s,S.Good{i}),
+        +a => counted(policy,G.Bind{0n,S.Good{a},G.Bind{13n,S.Good{i},last}})))
 
 def tail(n: Nat) -> G.Expr:
   G.passes(n,0n,3n,G.Binary{S.SignedLt{},G.Name{3n},G.Name{4n}},relink(),later(3n))
