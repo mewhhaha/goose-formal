@@ -713,6 +713,8 @@ def execute_simulation(e, env, m):
     case G.ValidViews{record, field, lo, hi, bytes}:
       +x = G.lookup(env,record)
       refl(S.valid_views(S.member(x,field),lo,hi,S.member(x,bytes)))
+    case G.ShortCells{record, field, key}:
+      refl(S.short_cells(S.member(G.lookup(env,record),field),key))
     case G.Reaches{record, field, routes, last, start, depth}:
       refl(S.reaches(G.lookup(env,record),field,routes,last,G.lookup(env,start),G.level(env,depth)))
     case G.Ends{record, field, routes, start}:
@@ -785,6 +787,8 @@ def execute_simulation(e, env, m):
     case G.ShortFold{owner,cursor,acc,tmp,gate,step}:
       Unit{}
     case G.Fold{owner,cursor,acc,tmp,gate,step}:
+      Unit{}
+    case G.Relay{owner,field,cursor,tmp,gate,step}:
       Unit{}
     case G.SignedShr{x, y}:
       strict(~S.shr_signed, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),

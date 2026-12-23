@@ -1318,6 +1318,9 @@ def compiler_runtime(name, folder):
     elif name == "check_add_root":
         import root_append
         root_append.check(folder)
+    elif name == "check_copy_roots":
+        import root_copy
+        root_copy.check(folder)
     elif name in ("life_par_sr_set", "life_par_ss_set"):
         import paged_writer
         paged_writer.check(folder)

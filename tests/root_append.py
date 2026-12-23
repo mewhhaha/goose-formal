@@ -42,10 +42,36 @@ def receiver(roots, nodes, symbols):
     return f"S.Good{{{tail}}}"
 
 
+def interpret(folder, terms, cases):
+    """Evaluate answer0, answer1, ... in terms and compare each with its case.
+
+    A case starts with its label and ends with the expected value or None.
+    """
+    with tempfile.TemporaryDirectory() as work:
+        case = Path(work) / "proof"
+        shutil.copytree(folder, case)
+        # Keep the inputs and callees, without the laws about the root.
+        source = (case / "Target.bend").read_text()
+        (case / "Target.bend").write_text(source.split("law linkage:")[0])
+        (case / "Cases.bend").write_text("\n".join(terms) + "\n")
+        subprocess.run(["bend", "Cases.bend", "-o", "Cases.bendtt"], check=True, cwd=case)
+        book = ClosedBook((case / "Cases.bendtt").read_text())
+        for i, (label, *_, answer) in enumerate(cases):
+            book.fuel, book.nodes = 10_000_000, 10_000_000
+            value = book.quote(book.invoke(f"answer{i}", ())).pretty()
+            assert value == (answer or "S.Fault{}"), (label, value)
+
+
+def tables(roots, nodes, symbols):
+    return ",".join(map(table, (roots, [[x] for x in nodes], [[x] for x in symbols])))
+
+
+def word(x):
+    return f"{x}n" if x >= 0 else f"Nat.sub(Z.mask(64n),{-1 - x}n)"
+
+
 def arguments(value, root, kind, roots=ROOTS, nodes=NODES, symbols=SYMBOLS):
-    word = lambda x: f"{x}n" if x >= 0 else f"Nat.sub(Z.mask(64n),{-1 - x}n)"
-    tables = ",".join(map(table, (roots, [[x] for x in nodes], [[x] for x in symbols])))
-    return f"{tables},{word(value)},{word(root)},{word(kind)}"
+    return f"{tables(roots, nodes, symbols)},{word(value)},{word(root)},{word(kind)}"
 
 
 def check_bodies(folder, record):
@@ -164,19 +190,7 @@ def check_bodies(folder, record):
                   f"def answer{i}() -> S.Value:\n"
                   f"  W.run_lists(Target.code(),inputs{i}({arguments(*args)},0n,0n,0n,0n),64n,{links}n)\n"]
         cases.append((name, body, args, None))
-    with tempfile.TemporaryDirectory() as work:
-        case = Path(work) / "proof"
-        shutil.copytree(folder, case)
-        # Keep the inputs and callees, without the laws about the root.
-        source = (case / "Target.bend").read_text()
-        (case / "Target.bend").write_text(source.split("law linkage:")[0])
-        (case / "Cases.bend").write_text("\n".join(terms) + "\n")
-        subprocess.run(["bend", "Cases.bend", "-o", "Cases.bendtt"], check=True, cwd=case)
-        book = ClosedBook((case / "Cases.bendtt").read_text())
-        for i, (label, _, _, answer) in enumerate(cases):
-            book.fuel, book.nodes = 10_000_000, 10_000_000
-            value = book.quote(book.invoke(f"answer{i}", ())).pretty()
-            assert value == (answer or "S.Fault{}"), (label, value)
+    interpret(folder, terms, cases)
     print("Interpreted", len(cases), "bodies with a list search and a row append")
 
 
@@ -234,7 +248,7 @@ def check(folder):
     check_bodies(folder, record)
     # Row 1 heads the list of key 0 and row 0 ends it.
     high = "Z.weight(31n)"
-    tables = arguments(0, 0, 0).rsplit(",", 3)[0]
+    given = tables(ROOTS, NODES, SYMBOLS)
     check_examples(folder, [
         (arguments(0, 6, 1), True, receiver(ROOTS, NODES, SYMBOLS)),
         (arguments(0, 5, 0), True, receiver(ROOTS, NODES, SYMBOLS)),
@@ -249,9 +263,9 @@ def check(folder):
         (arguments(-2, -1, 0), True, receiver([*ROOTS, [MINUS - 1, MINUS, 0, MINUS]], NODES, [2, 3])),
         (arguments(0, 5, 0, [], [], []), True, receiver([[0, 5, 0, MINUS]], [0], [])),
         # Each input must fit in a signed 32-bit number.
-        (f"{tables},{high},5n,0n", False, "S.Fault{}"),
-        (f"{tables},0n,{high},0n", False, "S.Fault{}"),
-        (f"{tables},0n,5n,{high}", False, "S.Fault{}"),
+        (f"{given},{high},5n,0n", False, "S.Fault{}"),
+        (f"{given},0n,{high},0n", False, "S.Fault{}"),
+        (f"{given},0n,5n,{high}", False, "S.Fault{}"),
         # A list must go to earlier rows and a head must name a row.
         (arguments(0, 8, 0, [[0, 5, 0, 1], [0, 6, 1, 0]], [1], []), False, "S.Fault{}"),
         (arguments(0, 8, 0, ROOTS, [3], SYMBOLS), False, "S.Fault{}"),

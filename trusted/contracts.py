@@ -362,6 +362,13 @@ def condition(expr, args):
         hi, right = link_column(args, expr[1], expr[3])
         require(left == right == ("True",), "valid-views expects two signed i32 columns")
         return "bit", ("G.ValidViews", *table[1:], lo, hi, data[2])
+    if op == "short-cells":
+        require(len(expr) == 3, "short-cells expects a table and a column")
+        domain, table = condition(expr[1], args)
+        require(domain == "table" and table[0] == "G.Member", "short-cells expects an observed table")
+        column, signed = link_column(args, expr[1], expr[2])
+        require(signed == ("True",), "short-cells expects a signed i32 column")
+        return "bit", ("G.ShortCells", *table[1:], column)
     if op in ("visits", "ends"):
         return visits(expr, args)
     if op == "valid-runs":
@@ -636,6 +643,8 @@ def describe(expr):
     if op == "valid-views":
         tab, lo, hi, data = operands
         return f"valid_views({tab}.{lo}, {tab}.{hi}, {data})"
+    if op == "short-cells":
+        return f"short_cells({operands[0]}.{operands[1]})"
     if op == "valid-runs":
         return f"valid_runs({operands[0]}.{operands[1]}, {operands[0]}.{operands[2]}, {operands[3]})"
     if op == "child-lists":

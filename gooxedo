@@ -218,7 +218,10 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "ClassQuery.bend", "ClassFields.bend", "ClassSound.bend", "ClassWarm.bend",
                      "ClassAgreement.bend",
                      "RootNumber.bend", "Enlarge.bend", "RootTables.bend", "RootMachine.bend", "RootKeys.bend",
-                     "RootLists.bend", "RootStore.bend", "SourceMap.bend", "PagedMap.bend", "PagedMachine.bend",
+                     "RootLists.bend", "RootStore.bend", "RootRules.bend", "RootAdd.bend", "RootCopy.bend",
+                     "RootWalk.bend", "RootTree.bend", "RootEnter.bend", "RootPath.bend", "RootShare.bend",
+                     "RootRound.bend", "RootPlain.bend", "RootGuard.bend", "RootOuter.bend",
+                     "SourceMap.bend", "PagedMap.bend", "PagedMachine.bend",
                      "PagedLaws.bend", "PagedEntry.bend",
                      "KeyHash.bend", "KeyTranslation.bend", "KeySource.bend", "KeyValue.bend",
                      "KeyLoop.bend", "KeyWindow.bend", "KeyMachine.bend",
@@ -885,8 +888,8 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "its own array and is within current memory of fewer than 65536 pages. Header alias tags are zero.")
             if captured.lists is not None:
                 receipt["assumptions"].append(
-                    "The function may also append one row that it builds in its own stack frame. The frame is "
-                    "disjoint from the receiver, payloads and pools.")
+                    "The function may also append rows. Each is built in a stack frame that is released before "
+                    "the next one. Every frame is disjoint from the receiver, payloads and pools.")
         elif captured.link == "chain":
             receipt["assumptions"].append(
                 "The exclusive receiver, table header, payload and scratch are disjoint. "
