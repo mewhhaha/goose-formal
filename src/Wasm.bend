@@ -1343,6 +1343,9 @@ def store32(offset: Nat, stack: Stack, ls: Locals, state: State) -> Flow:
       write_cell(index,Nat.add(at,off),cols,4n,S.Scalar{Bool.pick(Nat,b,1n,0n)},ls,s,st)
     case off Push{Offset{x},Push{Frame{at},s}} st:
       stage(Nat.add(at,off),4n,S.Scalar{B.low(32n,x)},ls,s,st)
+    # An i32 argument already has at most 32 bits.
+    case off Push{Full32{x},Push{Frame{at},s}} st:
+      stage(Nat.add(at,off),4n,S.Scalar{x},ls,s,st)
     # Inlining can fold a narrowed constructor argument into i32.const.
     case off Push{Small{x},Push{Frame{at},s}} st:
       stage(Nat.add(at,off),4n,S.Scalar{B.low(32n,x)},ls,s,st)

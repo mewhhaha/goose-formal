@@ -45,6 +45,13 @@ def branches(+key: Nat, +next: S.Value, +reuse: Bool, +order: Cmp, +ys: List<&2,
     S.choose(S.bit(Cmp.is_ge(order)),S.Fault{},
       S.choose(S.bit(Cmp.is_lt(order)),S.put(key,S.within(Cmp.is_lt(order),S.table(ys)),next),S.Fault{})))
 
+# The same when the source asks whether the counter equals the length.
+def unequal(+key: Nat, +next: S.Value, +order: Cmp, row: S.Value, +zs: List<&2,List<&2,Nat>>) -> S.Value:
+  S.choose(S.bit(Bool.not(Cmp.is_eq(order))),
+    S.choose(S.bit(Cmp.is_ge(order)),S.Fault{},
+      S.choose(S.bit(Cmp.is_lt(order)),S.put(key,row,next),S.Fault{})),
+    S.put(key,S.table(zs),next))
+
 # The counter is a position in the table or the length of it.
 def room(+n: Nat, +len: Nat) -> S.Value:
   S.choose(S.bit(Cmp.is_lt(Z.compare(n,0n))),S.bit(False{}),
