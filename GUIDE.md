@@ -948,6 +948,8 @@ and type, then starts that search from another node. Its
 row is a fault. The [condition](examples/tables/fresh/conditions.json)
 asks for the expression's row, an optional owner and finite lists of
 children. Only a name needs its symbol and type rows.
+It also proves that this call, and every recursive call below it,
+meets the [condition of the search](src/NestGuard.bend).
 
 ### Check the iteration limit
 

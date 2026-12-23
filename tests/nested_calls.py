@@ -177,7 +177,7 @@ def runner(folder, record, source):
     walk = capture.walk_parameter(root)
     plan = {**root["nest"], "params": root["params"]}
     statement = lambda book, nest: kernel.exact_checks(book, record["signature"], record["wasm"], rules, None,
-                                                       walk, None, False, nest)
+                                                       walk, nest=nest)
     statement(proof, plan)
     changes = [(proof, {**plan, "limit": plan["limit"] - 1}), (proof, {**plan, "params": plan["params"][1:]}),
                (proof, None), (proof.replace("Wasm_3a_nested__calls", "Wasm_3a_search"), plan)]

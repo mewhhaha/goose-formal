@@ -13,6 +13,8 @@ import ./NestTotal.bend as T
 import ./FreshModel.bend as F
 import ./FreshSource.bend as N
 import ./Cursor32.bend as D
+import ./NestGuard.bend as K
+import ./Contracts.bend as Checked
 
 def Laws.fresh(xs,ts,ss,e,o):
   N.exact(xs,ts,ss,e,o)
@@ -144,6 +146,37 @@ def Safety.total(xs,ts,ss,e,o,allowed):
   %Equal.sym(Maybe<&2,Bool>,M.run(xs,ts,ss,e,o),Laws.result(S.Exact{},xs,ts,ss,e,o),N.exact(xs,ts,ss,e,o)) : T.Answers(_)
   answers(xs,ts,ss,e,o,T.truth(entry(xs,ts,ss,S.bits64(e),S.bits64(o)),
     %admitted(xs,ts,ss,e,o) : {_ == S.bit(True{}) : S.Value} allowed))
+
+# The search starts from the owner, which the entry condition covers.
+def guarded(+n: Nat, +xs: List<&2,List<&2,Nat>>, +ts: List<&2,List<&2,Nat>>, +ss: List<&2,List<&2,Nat>>, +e: Nat, +o: Nat) -> S.Value:
+  +env = N.scope(xs,ts,ss,e,o)
+  S.seq(G.lookup(env,5n),S.seq(G.lookup(env,6n),S.seq(G.lookup(env,7n),S.seq(G.lookup(env,8n),
+    G.execute(K.checked(K.tree(n,1n+S.rows(xs))),env,S.Exact{})))))
+
+def before(+xs: List<&2,List<&2,Nat>>, +ts: List<&2,List<&2,Nat>>, +ss: List<&2,List<&2,Nat>>, +e: Nat, +o: Nat) ->
+  {G.eval(Checked.enforce(C.tree(),Requires.rules()),C.inputs(xs,ts,ss,e,o),S.Exact{}) ==
+   F.outer(N.record(xs,ts,ss),S.word64(e),+v => guarded(S.paced(S.rows(xs),130n),xs,ts,ss,e,o)) : S.Value}:
+  {==}
+
+def Safety.calls(xs,ts,ss,e,o,allowed):
+  +xs = xs
+  +ts = ts
+  +ss = ss
+  +e = e
+  +o = o
+  +n = S.paced(S.rows(xs),130n)
+  +env = N.scope(xs,ts,ss,e,o)
+  +i = S.bits64(o)
+  +a = S.optional_link(i,S.rows(xs))
+  +b = known(ts,ss,S.row_at(xs,S.bits64(e)))
+  +ok = T.left(searched(xs,i),b,T.right(Nat.is_lt(S.bits64(e),S.rows(xs)),Bool.and(searched(xs,i),b),T.truth(entry(xs,ts,ss,S.bits64(e),i),
+    %admitted(xs,ts,ss,e,o) : {_ == S.bit(True{}) : S.Value} allowed)))
+  %Equal.sym(S.Value,G.eval(C.tree(),C.inputs(xs,ts,ss,e,o),S.Exact{}),F.outer(N.record(xs,ts,ss),S.word64(e),+v => N.opened(n,xs,ts,ss,e,o,S.Exact{})),N.before(xs,ts,ss,e,o,S.Exact{})) :
+    {G.eval(Checked.enforce(C.tree(),Requires.rules()),C.inputs(xs,ts,ss,e,o),S.Exact{}) == _ : S.Value}
+  %K.answers(n,env,F.others(ts,ss),xs,i,0n,{==},{==},{==},T.left(a,T.family(xs),ok),T.right(a,T.family(xs),ok),{==}) :
+    {G.eval(Checked.enforce(C.tree(),Requires.rules()),C.inputs(xs,ts,ss,e,o),S.Exact{}) ==
+     F.outer(N.record(xs,ts,ss),S.word64(e),+v => S.seq(G.lookup(env,5n),S.seq(G.lookup(env,6n),S.seq(G.lookup(env,7n),S.seq(G.lookup(env,8n),_))))) : S.Value}
+  before(xs,ts,ss,e,o)
 
 # One node of kind 0 whose child list is empty. Keep the end marker
 # abstract. It has too many digits to expand.

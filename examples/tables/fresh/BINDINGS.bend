@@ -3,6 +3,8 @@ import ./Semantics.bend as S
 import ./Goose.bend as G
 import ./Capture.bend as C
 import ./Model.bend as M
+import ./Contracts.bend as K
+import ./Requires.bend as R
 
 # The captured search and its extracted model, with the slots of the
 # receiver, node, symbol, depth, row and sibling in this caller.
@@ -29,3 +31,7 @@ def v4() -> Nat:
 
 def v5() -> Nat:
   10n
+
+# The search with the condition of its nested calls checked.
+def guarded() -> G.Expr:
+  K.enforce(C.body1(),R.rules())

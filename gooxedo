@@ -220,7 +220,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "BitmapMask.bend", "BitmapSummary.bend", "BitmapMath.bend", "BitmapSource.bend",
                      "NestSpec.bend", "NestModel.bend", "NestSource.bend", "NestAnswer.bend", "NestTotal.bend", "NestCode.bend", "NestFrame.bend", "NestFlow.bend",
                      "FreshModel.bend", "FreshSource.bend", "FreshMachine.bend",
-                     "NestStep.bend", "NestTail.bend", "NestEnter.bend", "NestWasm.bend",
+                     "NestStep.bend", "NestTail.bend", "NestEnter.bend", "NestWasm.bend", "NestGuard.bend",
                      "BitmapSpec.bend", "BitmapSafety.bend", "BitmapWasm.bend", "BitmapPrefix.bend", "BitmapAgreement.bend", "BitmapWrap.bend", "BitmapModulo.bend",
                      "Trailing.bend",
                      "Quotient.bend", "Shift.bend", "Division.bend", "Divide.bend", "Remainder.bend", "Unsigned.bend",

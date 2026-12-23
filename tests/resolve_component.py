@@ -223,7 +223,7 @@ def runner(folder, record, source):
     assert root["search"] is True
     walk = capture.walk_parameter(root)
     statement = lambda book, breaks: kernel.exact_checks(book, record["signature"], record["wasm"], rules, None,
-                                                         walk, None, breaks)
+                                                         walk, breaks=breaks)
     statement(proof, True)
     for book, breaks in ((proof, False), (proof.replace("Wasm_3a_search__framed", "Wasm_3a_walk__framed"), True)):
         try:

@@ -46,14 +46,14 @@ def check_examples(folder, cases, model=False, fuel=None, evaluate=False, predic
         (case / "Cases.bend").write_text("\n".join(terms) + "\n")
         subprocess.run(["bend", "Cases.bend", "-o", "Cases.bendtt"], check=True, cwd=case)
         book = ClosedBook((case / "Cases.bendtt").read_text())
-        book.fuel = fuel or book.fuel
+        limit, nodes = fuel or book.fuel, book.nodes
         for i, (args, allowed, answer) in enumerate(cases):
-            book.fuel = limit  # the reduction limit is for one case
             if evaluate:
+                book.fuel, book.nodes = limit, nodes
                 answer = book.quote(book.invoke(f"expected{i}", ())).pretty()
             for name, _ in checks:
                 # The limits hold for one evaluation, not for all cases.
-                book.fuel, book.nodes = 120_000, 700_000
+                book.fuel, book.nodes = limit, nodes
                 expected = allowed if name == "allow" else answer
                 if isinstance(expected, bool):
                     expected = f"S.Good{{S.Bit{{{expected}{{}}}}}}"

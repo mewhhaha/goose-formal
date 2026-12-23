@@ -82,7 +82,7 @@ def runner(folder, record, source):
     assert target["nested_calls"] == 4 and target["calls"].count([index, 4]) == 5
 
     def statement(book=proof, nest=plan, meta=target):
-        kernel.exact_checks(book, record["signature"], meta, rules, None, capture.walk_parameter(root), None, False, nest)
+        kernel.exact_checks(book, record["signature"], meta, rules, None, capture.walk_parameter(root), nest=nest)
 
     signature = {**root, "parameters": source.parameters, "memory": source.memory}
 

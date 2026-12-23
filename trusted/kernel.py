@@ -115,7 +115,8 @@ def audit_queries(kernel, target, callees):
         raise ValueError("invalid receiver walk binding")
     looping = cursor or descent
     leaves = target.get("nested_calls")
-    if leaves is not None and (type(leaves) is not int or leaves < 2 or len(nested) != 1 or target.get("recursive")):
+    if leaves is not None and (type(leaves) is not int or leaves < 2 or len(nested) != 1 or target.get("recursive")
+                               or looping):
         raise ValueError("invalid entry to a nested search")
     for i in nested:
         callee = callees.get(i)
@@ -211,7 +212,7 @@ def audit_links(kernel, module, target):
                     1 if descent else 4 if depth else 3 if nested else 2 if search else 1)
         if (recursive is not True or target.get("index_encoding") != "uleb2"
                 or type(main) is not int or not 0 <= main < 16384
-                or len(target["parameters"]) != arity or target["parameters"][1:] != ["i64", *(["i64"] if depth else ["bool"] if wide else [])]
+                or len(target["parameters"]) != arity or target["parameters"][1:] != ["i64", *(["bool"] if wide and not depth else ["i64"] * (arity - 2))]
                 or target["results"] not in (["i64"], ["bool"])
                 or target.get("result_abi") or "scratch_bytes" in target
                 or target["calls"].count([main, arity]) != expected):
