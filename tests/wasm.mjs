@@ -3823,7 +3823,7 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   console.log(`${name} passed ${admitted} checked casts and ${outside} Wasm-only truncations.`);
 } else if (/^cache_get_(u8|u32|i32|u64)$/.test(name)) {
   byteCursor(name, call, instance.exports.memory);
-} else if (name === "cache_parse_uint" || name === "driver_number") {
+} else if (["cache_parse_uint", "driver_number", "driver_size"].includes(name)) {
   decimal(name, call, instance.exports.memory);
 } else if (["cache_sip_round", "cache_sp_i64", "cache_sp_u8"].includes(name)) {
   cacheRound(name, call, instance.exports.memory, signature);

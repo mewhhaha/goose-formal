@@ -11,6 +11,9 @@ def check(folder):
     receipt = json.loads((folder / "receipt.json").read_bytes())
     name = receipt["function"]
     subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
+    if name == "driver_size":
+        check_size(folder, receipt)
+        return
     ir, root, _ = checked_rows(folder)
     nodes = ir["nodes"]
     loop, = [n for n in nodes.values() if n["kind"] == 28]
@@ -62,6 +65,42 @@ def check(folder):
         reject_wasm(folder, receipt, [
             ("starting position", "420021022006", "420121022006"),
         ], isolated=True)
+
+
+def check_size(folder, receipt):
+    """The sized reader passes a checked subslice to driver_number and unpacks both results."""
+    ir, root, _ = checked_rows(folder)
+    nodes, symbols = ir["nodes"], ir["symbols"]
+    calls = [n for n in nodes.values() if n["kind"] == 20 and symbols[n["symbol"]]["node"] >= 0]
+    call, = [n for n in calls if nodes[n["first"]]["kind"] == 23]
+    binding, = [n for n in nodes.values() if n["kind"] == 10 and n["right"] == call["id"]]
+    first = nodes[binding["first"]]
+    second = nodes[first["next"]]
+    text = nodes[call["first"]]
+    reject_ir(ir, root, [
+        (binding, "first", second["id"]), (binding, "flags", 256),
+        (first, "next", -1), (first, "type_id", 1), (first, "symbol", second["symbol"]),
+        (second, "type_id", 5), (second, "symbol", first["symbol"]), (second, "next", first["id"]),
+        (call, "type_id", 5), (text, "type_id", 5), (text, "third", text["left"]),
+    ])
+    reject_wasm(folder, receipt, [
+        ("ignored letter", "41c200460d00", "41c300460d00"),
+        ("empty text", "2003420057", "2003420157"),
+    ], "SuffixMachine.begun", isolated=True)
+    reject_wasm(folder, receipt, [
+        ("kilo letter", "41eb00470d01", "41ec00470d01"),
+        ("mega shift", "42142104", "42152104"),
+        ("tera letter", "41d400460d00", "41d500460d00"),
+    ], "SuffixMachine.split", isolated=True)
+    reject_wasm(folder, receipt, [
+        ("digit limit", "4212570d01", "4213570d01"),
+        ("slice bound", "200542208856", "200542218856"),
+    ], "SuffixMachine.entered", isolated=True)
+    reject_wasm(folder, receipt, [
+        ("range check", "200487570d01", "200487530d01"),
+        ("final shift", "200220048621", "200220048721"),
+        ("success flag", "210141012107", "210141002107"),
+    ], "SuffixMachine.stop", isolated=True)
 
 
 def check_lending():

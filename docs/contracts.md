@@ -174,6 +174,14 @@ position stops at the first digit that does not fit. The condition is a
 nonnegative position. The [law for `driver_number`](../examples/driver/number/LAWS.bend)
 needs no condition: the result is `true` only if the digits are the whole text.
 
+`driver_size` cuts an optional `K`, `M`, `G` or `T` and an optional `B`
+off the end of a size and gives the rest to `driver_number` as a checked
+subslice. Its [law](../examples/driver/size/LAWS.bend) allows at most 18
+digits and rejects any size of 2^63 or more. The condition is a
+nonnegative length. The model counts the reader's trips from the
+subslice, so its proof first shows that exact and wrapping arithmetic
+agree on where the subslice ends.
+
 ## Signed arithmetic
 
 For [this Goose function](../examples/arithmetic/arithmetic.goose), the

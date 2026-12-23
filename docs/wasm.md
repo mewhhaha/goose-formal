@@ -1088,6 +1088,14 @@ frame holds nothing else. The frame must be released before the result
 is observed. The [runtime test](../tests/decimal_text.mjs) decides each
 number with unbounded integers and compares the surrounding bytes.
 
+[`driver_size`](../examples/driver/size/BACKEND.bend) inlines both readers.
+Its loop walks over the subslice. The evaluator takes the trip limit
+from the whole text that enters the function, since a subslice is never
+longer. The source capture carries that limit up through each caller
+that passes the text on. The range check shifts the largest i64
+right by 0, 10, 20, 30 or 40. The evaluator keeps such a value as a
+limit with fewer bits, never as a written-out number.
+
 ## Linking a row and changing the endpoints
 
 [`W.run_links`](../src/Wasm.bend) executes the quoted control flow with
