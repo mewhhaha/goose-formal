@@ -53,8 +53,8 @@ def projected(cs: Columns, +values: List<&2,Nat>) ->
         {W.Cell{at,W.column_value(w,v),W.project(schema(rest),values)} == W.Cell{at,_,W.project(schema(rest),values)} : W.Slot}
       {==}
 
-# The rows of a table lie one stride apart. The bytes between the columns
-# can have any value.
+# The rows of a table lie one stride apart. Only the given columns are
+# described, so the other bytes can have any value.
 def Rows(rows: List<&2,List<&2,Nat>>, +cs: Columns, +stride: Nat, +base: Nat, +memory: List<&2,Nat>) -> Type:
   match rows:
     case Nil{}: Unit
@@ -128,13 +128,42 @@ def column_part(+cs: Columns, +values: List<&2,Nat>, i: M.Half, +address: Nat, +
     case M.LoadS16{}: loaded_part(cs,values,at,M.LoadS16{},ls,s,state)
     case M.LoadU16{}: loaded_part(cs,values,at,M.LoadU16{},ls,s,state)
 
+def column_part_field(+cs: Columns, +values: List<&2,Nat>, k: M.Stride, c: M.Calm, +address: Nat, +at: Nat, +stride: Nat,
+                      +ls: W.Locals, +s: W.Stack, +m: Nat) ->
+  {W.step(W.Load32{M.step_size(k)},W.Push{pointer(address,at,stride,cs,values),s},ls,M.calm(c),m) ==
+   M.got(M.get(row(cs,values),Nat.add(at,M.step_size(k))),M.Load32{},ls,s,M.calm(c)) : W.Flow}:
+  match k c:
+    case M.By4{} M.Idle{+sp}: loaded_part(cs,values,Nat.add(at,4n),M.Load32{},ls,s,W.Plain{sp})
+    case M.By4{} M.Busy{+sp,+fs}: loaded_part(cs,values,Nat.add(at,4n),M.Load32{},ls,s,W.Editing{sp,fs})
+    case M.By8{} M.Idle{+sp}: loaded_part(cs,values,Nat.add(at,8n),M.Load32{},ls,s,W.Plain{sp})
+    case M.By8{} M.Busy{+sp,+fs}: loaded_part(cs,values,Nat.add(at,8n),M.Load32{},ls,s,W.Editing{sp,fs})
+    case M.By12{} M.Idle{+sp}: loaded_part(cs,values,Nat.add(at,12n),M.Load32{},ls,s,W.Plain{sp})
+    case M.By12{} M.Busy{+sp,+fs}: loaded_part(cs,values,Nat.add(at,12n),M.Load32{},ls,s,W.Editing{sp,fs})
+    case M.By16{} M.Idle{+sp}: loaded_part(cs,values,Nat.add(at,16n),M.Load32{},ls,s,W.Plain{sp})
+    case M.By16{} M.Busy{+sp,+fs}: loaded_part(cs,values,Nat.add(at,16n),M.Load32{},ls,s,W.Editing{sp,fs})
+
 # The step that adds a scaled index to the base of a table. It gives the
-# row's address if the scale is the stride and the index is in range, in
-# the two states where no other table is written.
+# row's address if the scale is the stride and the index is in range. This
+# is for a table without a mark for writing, while the function writes
+# nothing or updates a record.
 def indexed(+i: Nat, +scale: Nat, +base: Nat, +stride: Nat, cs: Columns, +rows: List<&2,List<&2,Nat>>, +ls: W.Locals,
             +s: W.Stack, c: M.Calm, +m: Nat) ->
   {W.step(W.Add32{},W.Push{W.Scaled{i,scale},W.Push{W.RowBase{base,stride,schema(cs),rows},s}},ls,M.calm(c),m) ==
    W.Fork{Nat.is_eq(stride,scale),
+     W.Fork{Nat.is_lt(i,S.rows(rows)),
+       W.Run{ls,W.Push{pointer(Nat.add(base,Nat.mul(i,stride)),0n,stride,cs,S.row_at(rows,i)),s},M.calm(c)},
+       W.Trap{}},W.Trap{}} : W.Flow}:
+  match cs c:
+    case Last{} M.Idle{_}: {==}
+    case Last{} M.Busy{_,_}: {==}
+    case Column{_,_,_,_} M.Idle{_}: {==}
+    case Column{_,_,_,_} M.Busy{_,_}: {==}
+
+# The same for rows of one byte, whose index is not scaled.
+def indexed_byte(+i: Nat, +base: Nat, +stride: Nat, cs: Columns, +rows: List<&2,List<&2,Nat>>, +ls: W.Locals,
+                 +s: W.Stack, c: M.Calm, +m: Nat) ->
+  {W.step(W.Add32{},W.Push{W.Offset{i},W.Push{W.RowBase{base,stride,schema(cs),rows},s}},ls,M.calm(c),m) ==
+   W.Fork{Nat.is_eq(stride,1n),
      W.Fork{Nat.is_lt(i,S.rows(rows)),
        W.Run{ls,W.Push{pointer(Nat.add(base,Nat.mul(i,stride)),0n,stride,cs,S.row_at(rows,i)),s},M.calm(c)},
        W.Trap{}},W.Trap{}} : W.Flow}:

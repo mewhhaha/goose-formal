@@ -1226,7 +1226,7 @@ such bytes. A record at `base` is `Placed` in memory if every number and
 Boolean fits its width and a load at `base + offset` returns it. A pointer
 to a dynamic array header is the number of its address. A packed slice is
 two 32-bit words, its address and its length. An array header inside the
-record starts with the same words, and its tag at offset 20 is zero.
+record starts with the same words, and its tag at offset 20 must be zero.
 `Placed` says nothing about its other words or about the elements.
 
 - `current` and `fixed` give the exact result of the model's `i64.load`
@@ -1247,9 +1247,10 @@ record starts with the same words, and its tag at offset 20 is zero.
   `memory.grow`, such as its result and its limit, aren't described.
 
 These laws cover a record of the machine state `Editing` or a constant
-record. They assume that the list holds bytes, so its elements are below
-256, and that addresses fit u32, which holds for every address inside a
-32-bit memory. No function receipt uses them so far. Not covered yet:
+record without an array that is being appended to. They assume that the
+list holds bytes, so its elements are below 256, and that addresses fit
+u32, which holds for every address inside a 32-bit memory. No function
+receipt uses them so far. Not covered yet:
 
 - the words of an array header inside the record that `i32.load` reads,
   other than its tag (`fixed_tag`, `current_tag`);
@@ -1272,8 +1273,8 @@ pointer `base`, and `replay` applies these writes to memory.
   `memory.copy` within the frame.
 - `replayed` proves that the new chain describes memory after the same
   bytes are stored at `base + offset`, and `reserved` that this doesn't
-  trap. `engine` shows that an engine stores the same bytes for a number
-  with these digits, so for bytes below 256.
+  trap. `engine` shows that a numeric store in an engine writes the same
+  bytes if they are the number's digits, so for bytes below 256.
 - `read` gives the exact result of a load of two or eight bytes, which is
   a fault if one of them was never written. `loaded` proves that memory
   holds the bytes that a load or copy reads.
@@ -1288,21 +1289,29 @@ memory keeps its bytes. Not covered yet are copies of a string constant,
 table columns. The output buffer isn't described either.
 
 [TableMemory](../src/TableMemory.bend) describes a read-only table as rows
-that lie one stride apart, each with the bytes of its columns, and a byte
-slice as consecutive bytes.
+that lie one stride apart, each with the bytes of its observed columns,
+and a byte slice as consecutive bytes. The assumptions on bytes and
+addresses are the same.
 
 - `indexed` gives the exact result of the step that adds a scaled index to
   the base of a table. It fails unless the scale is the stride and the
   index is in range, and otherwise points to `base + index * stride`.
-  `select` proves that memory holds the row with that index there.
-- `column`, `column_field` and `column_part` give the exact results of
-  loads from a row. By `find` in RecordMemory, memory holds the same
-  number.
+  `indexed_byte` does so for rows of one byte. `select` proves that memory
+  holds the row with that index there.
+- `column`, `column_field`, `column_part` and `column_part_field` give the
+  exact results of loads from a row. By `find` in RecordMemory, memory
+  holds the same number. A Boolean column must hold 0 or 1.
 - `byte` and `byte_first` give the exact result of loading a byte of a
   slice, and `character` proves that memory holds it.
 
-A Boolean column must hold 0 or 1. Not covered yet are tables and slices
-that the function writes, and the narrowing of a signed index.
+Not covered yet:
+
+- tables that the function writes, and pointers into other tables while it
+  writes a table or a buffer;
+- the narrowing of a signed index;
+- the header behind a pointer to a dynamic array;
+- a law that joins a descriptor's address and length with the table or
+  bytes at that address.
 
 [The test](../tests/flat_memory.py) compares loads and stores of the
 byte memory with Node's engine, checks an example and breaks the definitions.

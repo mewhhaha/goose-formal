@@ -19,7 +19,8 @@ type Scalar is Data:
 
 # A packed slice takes 8 bytes, its address and its length. A dynamic
 # array header takes 24. It starts with the same two words, and its tag at
-# offset 20 is zero. The elements are not part of the record.
+# offset 20 must be zero, as in an array of one segment. The elements are
+# not part of the record.
 type Slice is Data:
   Rows{base: Nat, stride: Nat, columns: W.Slot, rows: List<&2,List<&2,Nat>>}
   Bytes{address: Nat, length: Nat, data: List<&2,Nat>}

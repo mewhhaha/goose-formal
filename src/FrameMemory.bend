@@ -435,8 +435,8 @@ def engine(+w: T.Width, +x: Nat, +xs: List<&2,Nat>, +p: Nat, +memory: List<&2,Na
   %same : {F.store(w,p,x,memory) == F.Stored{F.put(p,_,memory)} : F.Access}
   F.choose(F.Stored{F.put(p,F.digits(w,x),memory)},F.fits(p,T.bytes(w),memory),fits)
 
-# Copies into the frame, from the frame or from the string constant. The
-# model reads every byte before it writes the first.
+# Copies within the frame. The model reads every byte before it writes the
+# first, so the two ranges can overlap.
 def moved(xs: Maybe<&2,List<&2,Nat>>, ok: Bool, +at: Nat, +r: Rest, +top: Nat, +t: Trail, +ls: W.Locals, +s: W.Stack) -> W.Flow:
   match xs ok:
     case Some{ys} True{}: put(ys,at,r,top,t,ls,s)

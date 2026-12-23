@@ -116,6 +116,11 @@ def rows() -> List<&2,List<&2,Nat>>:
 def table() -> L.Rows(rows(),columns(),4n,1n,[9n,5n,2n,1n,9n,6n,3n,0n,9n]):
   (((({==},Unit{}),{==}),(({==},{==}),Unit{})),(((({==},Unit{}),{==}),(({==},{==}),Unit{})),Unit{}))
 
+# A slice of the table: address 1 and two elements.
+def described() -> M.Placed(M.Field{0n,0n,M.Other{M.Packed{M.Rows{1n,4n,L.schema(columns()),rows()}}},M.End{}},0n,
+                            [1n,0n,0n,0n,2n,0n,0n,0n]):
+  (({==},(({==},{==}),(({==},{==}),Unit{}))),Unit{})
+
 def second() -> M.Placed(L.row(columns(),[6n,3n]),5n,[9n,5n,2n,1n,9n,6n,3n,0n,9n]):
   L.select(rows(),1n,columns(),4n,1n,[9n,5n,2n,1n,9n,6n,3n,0n,9n],{==},table())
 
@@ -130,7 +135,7 @@ def character() -> M.Reads(M.span(False{}),8n,3n,[9n,9n,7n,8n]):
 # Each changed definition, in this work or in the model, and the law that
 # has to fail.
 # Laws of TableMemory. The others are in files that FrameMemory imports.
-LAST = ("valued", "indexed", "byte", "select")
+LAST = ("valued", "indexed", "byte", "select", "column_part_field")
 MUTANTS = [
     ("FlatMemory", "case d <> ds _ <> xs: d <> over(ds,xs)", "case d <> ds _ <> xs: d <> xs", "over_size"),
     ("FlatMemory", "case 1n+_ Nil{}: []\n    case 1n+k x <> xs: x <> put(k,data,xs)",
@@ -160,6 +165,7 @@ MUTANTS = [
     ("Wasm", "at = Nat.add(base,Nat.mul(index,stride))", "at = Nat.add(base,index)", "indexed"),
     ("Wasm", "Push{Small{byte(data, i)}, s}", "Push{Small{byte(data, 0n)}, s}", "byte"),
     ("TableMemory", "Rows(rest,cs,stride,Nat.add(base,stride),memory)", "Rows(rest,cs,stride,base,memory)", "select"),
+    ("TableMemory", "M.got(M.get(row(cs,values),Nat.add(at,M.step_size(k)))", "M.got(M.get(row(cs,values),at)", "column_part_field"),
     ("FrameMemory", "case Wrote{i,x,rest}: newer(Nat.is_eq(at,i)", "case Wrote{i,x,rest}: newer(Nat.is_le(at,i)", "looked"),
 ]
 
