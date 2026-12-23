@@ -6,7 +6,6 @@ import ./CodeSplit.bend as A
 import ./Goose.bend as G
 import ./GuardIteration.bend as Loop
 import ./GuardPublish.bend as Pub
-import ./GuardRule.bend as Guard
 import ./GuardScanCode.bend as C
 import ./GuardScanExecution.bend as Scan
 import ./GuardScanOutput.bend as Output
@@ -18,7 +17,6 @@ import ./RunRule.bend as Rule
 import ./SelectedFlow.bend as F
 import ./Semantics.bend as S
 import ./Signed.bend as Z
-import ./SizeProbe.bend as K
 import ./SizeReturn.bend as R
 import ./Target.bend as Target
 import ./Wasm.bend as W
@@ -44,32 +42,6 @@ def linked(+d: Nat,+n: Nat) ->
 def budget(+d: Nat,+n: Nat) ->
   {W.allowance(whole(M.whole(C.whole(C.size(d,n))))) == W.scratch() : Nat}:
   M.budget(d,n)
-
-# The nested cc_self_run enters with the two argument locals installed
-# by W.enter, in the opposite order to a top-level invocation.
-def nested(+body: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+m: Nat,
-           ok: {R.finish(W.limited(body,R.start(K.params(False{},R.owner(a,xs),
-             S.cell(S.row_at(R.initial(a),i),1n),W.BaseLocals{}),R.initial(a)),m,1n+S.rows(xs))) ==
-             Pub.end(Guard.run(S.Modulo{m},xs,R.initial(a),S.cell(S.row_at(R.initial(a),i),1n))) : W.Flow}) ->
-  {R.finish(M.child(M.whole(body),R.owner(a,xs),i,R.initial(a),m,1n+S.rows(xs))) ==
-   Pub.end(Rule.run(S.Modulo{m},xs,R.initial(a),i)) : W.Flow}:
-  +ys = R.initial(a)
-  +p = R.owner(a,xs)
-  +row = S.row_at(ys,i)
-  +j = S.cell(row,1n)
-  +n : Nat = 1n+S.rows(xs)
-  +r = Guard.run(S.Modulo{m},xs,ys,j)
-  +out = Pub.end(Rule.run(S.Modulo{m},xs,ys,i))
-  +neg = Cmp.is_lt(Z.compare(i,0n))
-  +o = Nat.cmp(i,S.rows(ys))
-  +kind = Nat.is_ne(S.cell(row,0n),5n)
-  +array = Nat.is_ne(S.cell(row,9n),3n)
-  +ls = M.read(p,M.read(p,M.read(p,K.params(False{},p,i,W.BaseLocals{}))))
-  +f = M.child(body,p,j,ys,m,n)
-  +child = R.finish(M.post(W.resume(f,ls),m,n))
-  %Equal.sym(W.Flow,child,Pub.end(r),Run.resume(f,ls,m,n,r,ok)) :
-    {M.choice(ys,neg,Cmp.is_ge(o),Cmp.is_lt(o),kind,array,_) == out : W.Flow}
-  Run.choose(ys,neg,o,kind,array,r)
 
 # The call ends the true arm of an if, so its result passes through
 # one more label than a direct tail call. Retain the revised table.
@@ -168,7 +140,7 @@ def project(+raw: W.Code,+ls: W.Locals,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: 
       S.put(4n,S.table(xs),S.put(5n,S.table(ys),S.blank())),xs) == N.result(S.Modulo{m},xs,ys,i) : S.Value}
   Output.active(W.embedded(Target.code(),Target.queries(),d,n),whole(M.whole(body)),ls,
     M.params(R.owner(a,xs),i),m,xs,ys,r,linked(d,n),args,budget(d,n),
-    execute(M.whole(body),a,xs,i,m,nested(body,a,xs,j,m,
+    execute(M.whole(body),a,xs,i,m,Run.nested(body,a,xs,j,m,
       Scan.execute(a,xs,k,m,False{},W.BaseLocals{},Loop.loop(a,xs,k,m)))))
 
 # Compare the input frame before unfolding the linked code and schedule.
