@@ -279,3 +279,15 @@ def linked(+code: W.Code, turn: W.IndexTurn, r: Nat, old: W.Slot, +m: Nat, +limi
 
 def scanning(rest: W.Code) -> W.Code:
   W.Step{W.Get{0n},W.Step{W.Large32{W.Groups{118n,2n}},rest}}
+
+# The checks of the whole resize around everything behind it.
+def resized(+x: Nat, +fill: S.Value, f: W.Flow) -> W.Flow:
+  checked(12n,W.Fork{Cmp.is_lt(Z.compare(x,0n)),W.Trap{},checked(5n,checked(1n,W.Fork{Z.high(32n,x),W.Trap{},
+    W.Fork{Nat.is_gt(B.low(32n,x),0n),refilled(missing(x),B.low(32n,x),fill,f),W.Trap{}}}))})
+
+def base(+a: List<&2,List<&2,Nat>>, +x: Nat, +d1: Nat, +h1: Nat, +r: Nat, +old: W.Slot) -> W.Locals:
+  sized(x,wiped(a,x,d1,h1,start(r,old,W.Long{x},W.Unknown{})))
+
+# The result once the capacity is known.
+def sizing(+code: W.Code, turn: W.IndexTurn, r: Nat, old: W.Slot, +m: Nat, +limit: Nat) -> S.Value:
+  appending(code,all(C.after(42n,rebuild(code)),left(turn,r,old),m,limit),m,limit)

@@ -63,3 +63,16 @@ def signed(+x: Nat, +cells: List<&2,S.Cell>, +done: S.Value, +negative: Bool, +b
 def allowed(+x: Nat, +cells: List<&2,S.Cell>, +done: S.Value) ->
   {checks(x,S.table(S.repeated_cells(S.shortfall(0n,B.low(32n,x)),cells)),done) == S.within(S.enlarges(0n,x),done) : S.Value}:
   signed(x,cells,done,Z.high(63n,x),Z.high(32n,x),low => low,low => E.above(31n,32n,x,low))
+
+def shortened(+x: Nat, big: Bool, low: {big == False{} : Bool} -> {Z.high(32n,x) == False{} : Bool}, -done: Nat -> S.Value) ->
+  {S.within(Bool.and(Bool.not(big),Nat.is_lt(0n,x)),done(B.low(32n,x))) == S.within(Bool.and(Bool.not(big),Nat.is_lt(0n,x)),done(x)) : S.Value}:
+  match big:
+    case True{}: {==}
+    case False{}:
+      %Equal.sym(Nat,B.low(32n,x),x,E.bits(32n,x,low({==}))) : {S.within(Nat.is_lt(0n,x),done(_)) == S.within(Nat.is_lt(0n,x),done(x)) : S.Value}
+      {==}
+
+# An admitted size loses nothing when it is narrowed to an u32.
+def exact(+x: Nat, -done: Nat -> S.Value) ->
+  {S.within(S.enlarges(0n,x),done(B.low(32n,x))) == S.within(S.enlarges(0n,x),done(x)) : S.Value}:
+  shortened(x,Z.high(32n,x),low => low,done)
