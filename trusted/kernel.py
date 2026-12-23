@@ -479,6 +479,33 @@ def receiver_member(member, nodes, record, owners):
             and member["type_id"] == nodes[member["symbol"]]["type_id"])
 
 
+def rebuilt_array(field, row, outer, nodes, tokens, record, owners):
+    """Find every clear and resize of a table with rows. The fill is one row."""
+    found = {}
+    for call in nodes.values():
+        name = tokens[call["token"]]
+        if call["kind"] != 20 or name not in ("clear", "resize"):
+            continue
+        args = [call["first"]]
+        while nodes[args[-1]]["next"] != -1:
+            args.append(nodes[args[-1]]["next"])
+        target = nodes[args[0]]
+        if target["kind"] != 21 or target["symbol"] != field:
+            continue
+        if (outer["kind"] != 7 or outer["flags"] or call["type_id"] != 0 or call["third"] != -1 or call["right"] != -1
+                or not receiver_member(target, nodes, record, owners) or target["type_id"] != outer["id"]):
+            raise ValueError("invalid table reset")
+        if name == "clear":
+            valid = len(args) == 1
+        else:
+            valid = (len(args) == 3 and nodes[args[1]]["type_id"] == 5 and nodes[args[2]]["kind"] == 26
+                     and nodes[args[2]]["type_id"] == row["id"])
+        if not valid:
+            raise ValueError("invalid table reset arguments")
+        found["clear" if name == "clear" else "refill"] = True
+    return found
+
+
 def enlarged_array(field, mode, ty, nodes, tokens):
     """Check every resize of a field. The fill is always the literal -1."""
     calls = [n for n in nodes.values() if n["kind"] == 20 and tokens[n["token"]] == "resize"
@@ -494,7 +521,7 @@ def enlarged_array(field, mode, ty, nodes, tokens):
     return bool(calls)
 
 
-def table_layout(field, nodes, tokens, types, writable=False, revision=False, record_owner=None, owners=(), rewritten=()):
+def table_layout(field, nodes, tokens, types, writable=False, revision=False, record_owner=None, owners=(), rewritten=(), rebuild=None):
     """Derive stride, offsets and column ordinals from archived declarations."""
     outer = types[nodes[field]["type_id"]]
     if writable and (outer["kind"] != 7 or outer["flags"]):
@@ -628,10 +655,14 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
     layout = {"mode": mode, "row": record["id"], "stride": offset, "fields": fields, "columns": columns}
     if append:
         layout["append"] = True
+    if rebuild:
+        # The entry resets one table to default rows. Both updated tables
+        # stay behind their dynamic header.
+        layout.update(rebuilt_array(field, record, outer, nodes, tokens, record_owner, owners))
     if revision:
         # The regular revision runner returns the table alone. A mutable
         # slice runs in the record frame and may also update scalar fields.
-        if append or outer["flags"] or mode not in ("dynamic", "inline", "mutable"):
+        if append and not rebuild or outer["flags"] or mode not in ("dynamic", "inline", "mutable"):
             raise ValueError("expected an exclusive fixed-length table")
         # A local accumulator can precede the call. Exclude only a
         # checked local name, never a field or indexed assignment.
@@ -642,6 +673,13 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
         for action in stores:
             member = nodes[action["left"]]
             index = nodes[member["left"]]
+            if rebuild and member["symbol"] == rebuild:
+                one = nodes[action["right"]]
+                if (not receiver_member(member, nodes, record_owner, owners) or action["symbol"] != -1
+                        or (action["integer"], tokens[action["token"]]) != (26, "+=") or member["type_id"] != 5
+                        or (one["kind"], one["integer"], one["type_id"]) != (12, 1, 5)):
+                    raise ValueError("invalid count of indexed rows")
+                continue
             if mode == "mutable" and index["kind"] == 18:
                 if (not record_owner or not receiver_member(member, nodes, record_owner, owners)
                         or action["symbol"] != -1 or action["integer"] != 36 or tokens[action["token"]] != "="
@@ -703,9 +741,12 @@ def projected_fields(capture, record):
             info = {"ordinal": i, "offset": offset, "type": ty, "name": tokens[node["token"]]}
             if ty not in TYPES:
                 writable = capture["functions"][0].get("link") == "chain"
-                rewrites = capture["functions"][0].get("rewrites") or []
+                rebuild = capture["functions"][0].get("rebuild")
+                rewrites = ([rebuild["table"], rebuild["rows"]] if rebuild
+                            else capture["functions"][0].get("rewrites") or [])
                 revision = capture["functions"][0].get("revision") == i or i in rewrites
-                owners = set()
+                owners = {nodes[nodes[fn["root"]]["first"]]["symbol"] for fn in capture["functions"]
+                          if rebuild and fn.get("projected", {}).get("id") == record["id"]}
                 if revision and components[ty]["kind"] == 6:
                     for fn in capture["functions"]:
                         if fn.get("revision") != i or fn.get("projected", {}).get("id") != record["id"]:
@@ -715,7 +756,8 @@ def projected_fields(capture, record):
                             raise ValueError("invalid slice parameter")
                         owners.add(param["symbol"])
                 info["table"] = table_layout(field, nodes, tokens, components, writable, revision, record, owners,
-                                             [record["fields"][k] for k in rewrites])
+                                             [record["fields"][k] for k in rewrites],
+                                             rebuild and record["fields"][rebuild["count"]])
                 if size != components[ty]["size"]:
                     raise ValueError("inconsistent table field size")
             elif size != {1: 1, 4: 4, 6: 1, 8: 4, 5: 8, 9: 8}.get(ty):
@@ -832,6 +874,20 @@ def audit_inputs(kernel, signature, capture, function, target):
                                or len(capture["functions"]) != 1 or capture.get("globals")
                                or any(k in root for k in ("link", "guarded_push", "emission", "row_argument", "edit_append"))):
         raise ValueError("invalid update of several tables")
+    rebuild = root.get("rebuild")
+    if "rebuild" in root:
+        helpers = capture["functions"][1:]
+        roles = ("table", "rows", "count", "extent")
+        if (not isinstance(rebuild, dict) or set(rebuild) != set(roles)
+                or any(type(k) is not int for k in rebuild.values()) or len(set(rebuild.values())) != len(roles)
+                or not projected or "others" in projected or root["results"] or capture.get("globals")
+                or revision is not None or resized is not None or rewrites is not None or receiver is not None
+                or root.get("extent", {}).get("field") != rebuild["extent"]
+                or any(k in root for k in ("link", "guarded_push", "emission", "row_argument", "edit_append", "append_count"))
+                or [f["rewrites"] for f in helpers if not f["results"]] != [sorted([rebuild["table"], rebuild["rows"]])]
+                or any(k in f for f in helpers for k in ("append_field", "revision", "resized", "rebuild", "extent"))
+                or any("rewrites" in f and f["results"] for f in helpers)):
+            raise ValueError("invalid table rebuild profile")
     if revision is not None and (type(revision) is not int or not projected or root["results"] not in ([], [1], [5])
                                  or link or ("walk" in root and not root["results"])
                                  or any(k in root for k in ("guarded_push", "emission", "row_argument"))):
@@ -891,6 +947,14 @@ def audit_inputs(kernel, signature, capture, function, target):
                        or f["table"].get("append") for f in fields)
                 or any(t not in TYPES or t == 12 for t in params[len(fields):])):
             raise ValueError("invalid layout of several updated tables")
+        if rebuild is not None:
+            roles_ = ("clear", "refill", "revise", "append", "grow")
+            expected = {rebuild["extent"]: [], rebuild["table"]: ["clear", "refill", "revise"],
+                        rebuild["rows"]: ["revise", "append"], rebuild["count"]: None}
+            if (records[0]["name"].startswith("const ") or params[len(fields):]
+                    or {f["ordinal"]: [k for k in roles_ if f["table"].get(k)] if "table" in f else None for f in fields} != expected
+                    or any(f["table"]["mode"] != "dynamic" if "table" in f else f["type"] != 5 for f in fields)):
+                raise ValueError("invalid layout of a rebuilt table")
         if link:
             table = fields[0].get("table", {}) if fields else {}
             if (len(groups[0][1]) != 1 or not table or root["params"][-1] != 5
@@ -969,6 +1033,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             or signature.get("trace") != trace or type(signature.get("trace")) is not type(trace)
             or signature.get("resized") != resized
             or signature.get("rewrites") != rewrites
+            or signature.get("rebuild") != rebuild
             or signature.get("receiver") != receiver or type(signature.get("receiver")) is not type(receiver)
             or signature.get("reference") != ref or signature["memory"] != memory
             or signature.get("product") != root.get("product")):
@@ -1043,7 +1108,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             raise ValueError("invalid conditional append target")
     for i, field in enumerate(fields):
         if table := field.get("table"):
-            if not root["results"] and not root.get("guarded_push") and not emission and not link and revision is None and resized is None and rewrites is None:
+            if not root["results"] and not root.get("guarded_push") and not emission and not link and revision is None and resized is None and rewrites is None and rebuild is None:
                 # The sole output is a scalar record. An observed table
                 # may only occur on a different, read-only record.
                 output = receiver if receiver is not None else writable[0]
@@ -1110,7 +1175,12 @@ def audit_inputs(kernel, signature, capture, function, target):
                         width = constructor("False" if col["type"] == 6 else "True")
                     columns = constructor("Wasm_3a_Column", nat(col["offset"], 8191),
                                           nat(col["ordinal"], 8191), width, columns)
-                if table.get("append"):
+                if rebuild:
+                    if field["ordinal"] != rebuild["extent"]:
+                        columns = constructor("Wasm_3a_Growable", nat(field["offset"], 8191), columns)
+                    if any(k in target for k in ("reserved_rows", "reserved_row_bytes")):
+                        raise ValueError("unexpected row reservation in a table rebuild")
+                elif table.get("append"):
                     count = root.get("append_count", 1)
                     key = ("reserved_local_bytes" if emission and emission.get("locals") == field["ordinal"]
                            else "reserved_row_bytes")
@@ -1459,6 +1529,9 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             else:
                 updated = f"(Wasm_3a_run__edits Target_3a_code {slots} x{m} x0)"
                 runner = f"(Semantics_3a_put {key} {updated} Semantics_3a_blank)"
+        elif rebuild := signature.get("rebuild"):
+            index, = [i for i, f in enumerate(signature["projected"]["observed"]) if f["ordinal"] == rebuild["extent"]]
+            runner = f"(Wasm_3a_run__index +Target_3a_code +{slots} x{m} x{index})"
         elif signature.get("resized") is not None:
             runner = f"(Wasm_3a_run__resizes +Target_3a_code +{slots} x{m})"
         elif signature.get("link") == "chain":

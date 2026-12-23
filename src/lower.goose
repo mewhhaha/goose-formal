@@ -1479,8 +1479,9 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                     out.append(str("S.word(c", at, ")"));
                 } else {
                     // Convert the signed argument before binding its bit
-                    // pattern at a bounded loop entry.
-                    let bits = (ir.nodes[param_id].ty == I64 || ir.nodes[param_id].ty == U64) && has_loop(ir, f);
+                    // pattern at a bounded loop entry. An index within a
+                    // record loop is a word already.
+                    let bits = (ir.nodes[param_id].ty == I64 || ir.nodes[param_id].ty == U64) && has_loop(ir, f) && work.extent < 0;
                     if bits { out.append("S.apply(~S.narrow, S.word(64n), "); }
                     if widen { out.append("S.widen32("); }
                     let compact = !bits && !widen && ir.nodes[arg_id].kind == N_INTEGER &&

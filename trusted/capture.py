@@ -330,6 +330,9 @@ class Capture:
             return f"S.put({self.revision}n, W.run_edits({args}, p0), S.blank())"
         if self.resized:
             return f"W.run_resizes({args})"
+        if self.rebuild:
+            i, = [i for i, f in enumerate(self.fields) if f["ordinal"] == self.rebuild["extent"]]
+            return f"W.run_index({args}, p{i})"
         if self.link == "chain":
             return f"W.run_edits({args}, p0)"
         if self.link:
@@ -436,6 +439,11 @@ class Capture:
     def rewrites(self):
         """The tables of one record whose rows this function changes."""
         return self.evidence["functions"][0].get("rewrites")
+
+    @property
+    def rebuild(self):
+        """The tables of an index that is filled again and then extended."""
+        return self.evidence["functions"][0].get("rebuild")
 
     @property
     def slice_edit(self):

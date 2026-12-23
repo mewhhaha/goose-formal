@@ -335,6 +335,9 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
             if op == 0x7e and ops and ops[-1].startswith("W.Step{W.Get{"):
                 double = len(ops) >= 2 and ops[-2] == "W.Step{W.Const64{2n}"
                 view = "Double64{}" if double else "Product64{}"
+            elif op == 0x7e and ops[-2:] == ["W.Step{W.Count64{}", "W.Step{W.Shr64{}"]:
+                # The right operand is the length of a table.
+                view = "Product64{}"
             elif op == 0x7e and ops and ops[-1] == "W.Step{W.Const64{1n}" and (
                     len(ops) < 2 or ops[-2] != "W.Step{W.Extend32{}"):
                 # The identity view belongs to zero-extended byte counts.
@@ -601,7 +604,10 @@ class Target:
                                  6: "Byte", 8: "Dword", 9: "Word"}[col["type"]]
                         columns = (f"W.Column{{{col['offset']}n, {col['ordinal']}n, "
                                    f"W.{width}{{}}, {columns}}}")
-                    if table.get("append"):
+                    if capture.rebuild:
+                        if field["ordinal"] != capture.rebuild["extent"]:
+                            columns = f"W.Growable{{{field['offset']}n, {columns}}}"
+                    elif table.get("append"):
                         if count := self.metadata.get("reserved_rows"):
                             columns = f"W.Batch{{{count}n, {columns}}}"
                         columns = f"W.Reserved{{{columns}}}"
@@ -1173,7 +1179,7 @@ def decode(ir, captured, source, indices, module):
             expect(not lengths and spare == room, "unsupported byte reservation")
         meta["spare_bytes"] = emission["capacity"]
     for i, table in captured.tables.items():
-        if table.get("append"):
+        if table.get("append") and not captured.rebuild:
             if emission and captured.fields[i]["ordinal"] == emission.get("locals"):
                 meta["reserved_local_bytes"] = table["stride"]
                 continue

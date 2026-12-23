@@ -5045,13 +5045,20 @@ def index_fill(cells: List<&2,S.Cell>, key: Nat, +stride: Nat, n: Nat, fields: S
         Run{ls,s,index_state(st,Enlarge{Filled{owner,width,c <> cs}},edit)},Trap{}}
     case _ _: Trap{}
 
+# Fill in the constants of a new row once the current rows are known.
+def index_behind(xs: List<&2,List<&2,Nat>>, +cells: List<&2,S.Cell>) -> List<&2,List<&2,Nat>>:
+  match xs:
+    case Nil{}: [S.materialize(cells)]
+    case x <> rest: index_behind(rest,cells)
+
 # One row behind the current ones, after a check of the free space.
 def index_add(cells: List<&2,S.Cell>, key: Nat, stride: Nat, +at: Nat, n: Nat, fields: Slot, ls: Locals, s: Stack, st: State, edit: Slot) -> Flow:
   match cells fields:
     case c <> cs Cell{+owner,Enlarge{Room{length,count}},+rest}:
+      +xs = rows_in(field(rest,owner))
       same = Bool.and(Nat.is_eq(key,owner),Nat.is_eq(n,stride))
-      current = Bool.and(Nat.is_eq(count,1n),Bool.and(Nat.is_eq(length,at),Nat.is_eq(at,S.rows(rows_in(field(rest,owner))))))
-      Fork{same,Run{ls,s,index_state(st,Cell{owner,Enlarge{Added{current,[S.materialize(c <> cs)],False{}}},rest},edit)},Trap{}}
+      current = Bool.and(Nat.is_eq(count,1n),Bool.and(Nat.is_eq(length,at),Nat.is_eq(at,S.rows(xs))))
+      Fork{same,Run{ls,s,index_state(st,Cell{owner,Enlarge{Added{current,index_behind(xs,c <> cs),False{}}},rest},edit)},Trap{}}
     case _ _: Trap{}
 
 def index_clear(fields: Slot, +key: Nat, ls: Locals, s: Stack, st: State, edit: Slot) -> Flow:
