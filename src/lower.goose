@@ -24,7 +24,7 @@ root struct Work {
     guarded_scan: bool = false, fold: i64 = -1, cursor: i64 = -1, acc: i64 = -1,
     indexed: IndexedFold[>..], keys: i64 = -1, links: i64 = -1,
     search: i64 = -1, edges: i64 = 0, child_row: i64 = -1,
-    row_argument: i64 = -1, byte_field: i64 = -1, trace: i64 = -1,
+    row_argument: i64 = -1, byte_field: i64 = -1, sequence: bool = false, trace: i64 = -1,
     // The self call inside a setter's argument, and an argument whose
     // answer is already bound to a local.
     nested_child: i64 = -1, answered: i64 = -1, answer: i64 = -1,
@@ -5920,7 +5920,9 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         } else { emit_link(Context { ir, bindings, f, -1 }, id, work, out); }
         return;
     }
-    if work.ordinal == 0 && id >= 0 && f.first >= 0 && projected(ir, ir.nodes[f.first].ty) &&
+    if work.ordinal == 0 && emit_instructions(Context { ir, bindings, f, -1 }, id, work, out) { return; }
+    if (work.ordinal == 0 || work.sequence && event_writer(ir, index) >= 0) &&
+       id >= 0 && f.first >= 0 && projected(ir, ir.nodes[f.first].ty) &&
        emit_record_writer(Context { ir, bindings, f, -1 }, id, work, out) { return; }
     if output_slot == SEVERAL {
         out.append("  ");
@@ -6203,6 +6205,94 @@ fn emit_guarded_pairs(c: Context, start: i64, work: Work&, out: u8[>..]&) -> boo
     return true;
 }
 
+// A function that may append one event and then writes its instruction.
+// Returns the event table's field, or -1.
+fn event_writer(ir: IR, root: i64) -> i64 {
+    if root < 0 || ir.nodes[root].kind != N_FUNCTION || ir.nodes[root].right < 0 || ir.nodes[root].left >= 0 { return -1; }
+    let id = ir.nodes[ir.nodes[root].right].first;
+    if id < 0 || ir.nodes[id].next < 0 { return -1; }
+    let first = ir.nodes[id];
+    let send = ir.nodes[first.next];
+    if send.kind != N_CALL || send.next >= 0 || send.first < 0 || ir.nodes[send.first].kind != N_MEMBER ||
+       !buffer_type(ir, ir.nodes[send.first].ty) { return -1; }
+    if first.kind != N_IF { return guarded_field(ir, id); }
+    if first.right < 0 || ir.nodes[first.right].kind != N_BLOCK { return -1; }
+    return guarded_field(ir, ir.nodes[first.right].first);
+}
+
+fn event_call(ir: IR, n: Node) -> i64 {
+    if n.kind != N_CALL || n.symbol < 0 || n.first < 0 || ir.nodes[n.first].kind != N_NAME { return -1; }
+    return event_writer(ir, ir.symbols[n.symbol].declaration);
+}
+
+// Consecutive instructions written through one record. Every call gets
+// the record left by the calls before it, with its buffer closed.
+fn emit_instructions(c: Context, start: i64, work: Work&, out: u8[>..]&) -> bool {
+    let ir = c.ir;
+    if start < 0 || ir.nodes[start].next < 0 || c.function.left >= 0 || c.function.first < 0 ||
+       !projected(ir, ir.nodes[c.function.first].ty) { return false; }
+    var field = -1;
+    var code = -1;
+    var id = start;
+    while id >= 0 {
+        let n = ir.nodes[id];
+        if n.kind != N_CALL || n.symbol < 0 || n.first < 0 { return false; }
+        let events = event_call(ir, n);
+        if events >= 0 {
+            let body = ir.nodes[ir.nodes[ir.symbols[n.symbol].declaration].right];
+            let send = ir.nodes[ir.nodes[body.first].next];
+            let output = ir.nodes[send.first].symbol;
+            if field >= 0 && (field != events || code != output) { reject(ir, n, "different output fields"); }
+            field = events;
+            code = output;
+        }
+        id = n.next;
+    }
+    if field < 0 { return false; }
+    let record = ir.types[ir.nodes[c.function.first].ty];
+    if record.flags != 0 { reject(ir, c.function, "expected an exclusive record"); }
+    let events = field_ordinal(ir, record.element, field);
+    let bytes = field_ordinal(ir, record.element, code);
+    if events < 0 || bytes < 0 { reject(ir, c.function, "unrelated output fields"); }
+    work.sequence = true;
+    work.byte_field = code;
+    out.append("  ");
+    var depth = 0;
+    id = start;
+    while id >= 0 {
+        let n = ir.nodes[id];
+        if n.ty != 0 { reject(ir, n, "expected a direct emission call"); }
+        if event_call(ir, n) >= 0 {
+            out.append("S.chain(");
+            emit_field_call(c, id, false, work, out);
+            out.append(str(", +pair", depth, " => S.chain(S.update(S.first(pair", depth, "), v0, ", events,
+                           "n), +v0 => S.chain(S.update(S.settle(S.second(pair", depth, ")), v0, ", bytes, "n), +v0 => "));
+            depth += 3;
+        } else {
+            out.append("S.chain(S.update(S.settle(");
+            emit_field_call(c, id, true, work, out);
+            out.append(str("), v0, ", bytes, "n), +v0 => "));
+            depth++;
+        }
+        id = n.next;
+    }
+    out.append("v0");
+    for i in depth { out.push(')'); }
+    out.append("\n\n");
+    return true;
+}
+
+fn field_ordinal(ir: IR, record: i64, wanted: i64) -> i64 {
+    var id = ir.types[record].first;
+    var ordinal = 0;
+    while id >= 0 {
+        if id == wanted { return ordinal; }
+        id = ir.nodes[id].next;
+        ordinal++;
+    }
+    return -1;
+}
+
 fn emit_record_writer(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bool {
     let ir = c.ir;
     let first = ir.nodes[id];
@@ -6234,6 +6324,7 @@ fn emit_record_writer(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bool {
         let ret = ir.nodes[writer_call.next];
         if ret.kind != N_RETURN || ret.first < 0 || ret.next >= 0 || ir.nodes[ret.first].next >= 0 ||
            !counter(ir.nodes[ret.first], first.symbol) { reject(ir, ret, "expected the saved local"); }
+        if work.sequence { reject(ir, first, "allocation in a sequence of instructions"); }
         out.append("  S.bind(");
         emit_field_call(c, first.right, false, work, out);
         out.append(str(", +allocation => S.bind(S.first(allocation), +v", slot, " => S.apply(~S.pair, allocation, "));
@@ -6241,6 +6332,8 @@ fn emit_record_writer(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bool {
     } else {
         if writer_call.next >= 0 || c.function.left >= 0 { reject(ir, writer_call, "expected a final byte writer"); }
         out.append("  ");
+        // A caller's record is not known to be defined here.
+        if work.sequence { for i in c.bindings.len { out.append(str("S.seq(v", i, ", ")); } }
     }
     let ctx = Context { ir, bindings, c.function, -1 };
     out.append("S.apply(~S.pair, ");
@@ -6255,6 +6348,7 @@ fn emit_record_writer(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bool {
     }
     out.append(", ");
     emit_field_call(ctx, record.next, true, work, out);
+    if work.sequence { for i in c.bindings.len { out.push(')'); } }
     out.append(if saved { "))))\n\n" } else { ")\n\n" });
     return true;
 }
@@ -7358,6 +7452,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
     var arithmetic = false;
     var row_argument = -1;
     var byte_field = -1;
+    var sequence = false;
     var trace = -1;
     var imports_rows = false;
     var order: i64[>..] = [];
@@ -7375,10 +7470,11 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
         var work = Work { constants: [], scans: [], ordinal: ordinal, stages: stages, indexed: [], pending: [], fields: [], flags: [], shared: [], .. };
         ordinal++;
         work.shared.append(shared);
+        work.sequence = sequence;
         defs[index].start = bodies.len;
         emit_function(ir, index, work, bodies);
         stages = work.stages;
-        if index == root { row_argument = work.row_argument; byte_field = work.byte_field; trace = work.trace; }
+        if index == root { row_argument = work.row_argument; byte_field = work.byte_field; sequence = work.sequence; trace = work.trace; }
         if work.row_push { imports_rows = true; }
         defs[index].end = bodies.len;
         if work.memory { memory = true; }

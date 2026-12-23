@@ -1430,6 +1430,9 @@ def compiler_runtime(name, folder):
         word_ops.check(folder)
     elif name in events.CASES:
         events.check(folder)
+    elif name in ("cg_wire_advance", "cg_sp_node_ptr"):
+        import emission_calls
+        emission_calls.check(folder)
     elif name in list_links.CASES:
         list_links.check(folder)
     elif name in grow32.NAMES:

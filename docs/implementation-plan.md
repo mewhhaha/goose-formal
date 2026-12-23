@@ -261,6 +261,9 @@ The token, left operand and any nonnegative right operand must fit.
 [`cg_save` and `cg_tee`](../examples/events/allocate) allocate a local,
 optionally record an event and emit the opcode and slot. The
 [emitter tests](../tests/events.mjs) exercise 84 cases for these two.
+[`cg_wire_advance`](../examples/events/advance) and
+[`cg_sp_node_ptr`](../examples/events/node) call several of these writers
+[in sequence](trust.md#writing-consecutive-instructions).
 The [node tests](../tests/row_callers.mjs) check 28 optimized Wasm
 cases across the other 12 callers. They compare the index, length,
 cursor, old and new rows, surrounding memory and restored stack pointer.
