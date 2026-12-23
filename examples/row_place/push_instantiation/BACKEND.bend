@@ -7,6 +7,7 @@ import ./Capture.bend as C
 import ./Wasm.bend as W
 import ./Target.bend as T
 import ./RowPlace.bend as P
+import ./RowSlot.bend as Slot
 
 def record(t: S.Value, n: S.Value) -> S.Value:
   S.put(49n,t,S.put(50n,n,S.blank()))
@@ -37,10 +38,16 @@ def T.execution(p0, p1, p2, p3, record0, data0, header0, m):
   +zs = S.extend_cells(xs,cells)
   +ys = P.over(xs,n,row)
   +old = S.put_row(xs,n,row)
+  +written = Slot.revised(row,S.table(xs),n,0n)
   +new = S.within(Cmp.is_lt(order),S.table(ys))
-  %Equal.sym(S.Value,old,new,P.put(xs,n,row)) :
+  %Equal.sym(S.Value,old,new,P.put(xs,n,S.bits64(p2),[S.bits64(p3)])) :
+    {S.choose(S.bit(Bool.not(reuse)),S.put(49n,S.table(zs),next),
+       S.choose(S.bit(Cmp.is_ge(order)),S.Fault{},
+         S.choose(S.bit(Cmp.is_lt(order)),S.put(49n,written,next),S.Fault{}))) ==
+     P.raised(S.update(S.choose(S.bit(reuse),_,S.table(zs)),record(S.table(xs),S.word(n)),49n),50n,S.Modulo{m}) : S.Value}
+  %Equal.sym(S.Value,written,new,P.copied(xs,n,S.bits64(p2),[S.bits64(p3)])) :
     {S.choose(S.bit(Bool.not(reuse)),S.put(49n,S.table(zs),next),
        S.choose(S.bit(Cmp.is_ge(order)),S.Fault{},
          S.choose(S.bit(Cmp.is_lt(order)),S.put(49n,_,next),S.Fault{}))) ==
-     P.raised(S.update(S.choose(S.bit(reuse),_,S.table(zs)),record(S.table(xs),S.word(n)),49n),50n,S.Modulo{m}) : S.Value}
+     P.raised(S.update(S.choose(S.bit(reuse),new,S.table(zs)),record(S.table(xs),S.word(n)),49n),50n,S.Modulo{m}) : S.Value}
   agree(reuse,order,xs,ys,zs,n,m)

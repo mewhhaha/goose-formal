@@ -60,7 +60,7 @@ def settled(+xs: List<&2,List<&2,Nat>>, +frame: Nat, +scope: Nat, +off: Bool, +n
   +order = Nat.cmp(n,S.rows(xs))
   +zs = S.extend_cells(xs,cells)
   +ys = P.over(xs,n,row)
-  %Equal.sym(S.Value,S.put_row(xs,n,row),S.within(Cmp.is_lt(order),S.table(ys)),P.put(xs,n,row)) :
+  %Equal.sym(S.Value,S.put_row(xs,n,row),S.within(Cmp.is_lt(order),S.table(ys)),P.put(xs,n,S.bits64(node),[frame,scope,S.bits64(loop),S.bits64(last),S.bits64(seq),step])) :
     {P.raised(S.update(S.choose(S.bit(Cmp.is_eq(order)),S.table(zs),_),L.record(S.table(xs),frame,scope,off,S.word(n)),14n),144n,S.Exact{}) ==
      L.record(S.table(Bool.pick(List<&2,List<&2,Nat>>,Cmp.is_lt(order),ys,zs)),frame,scope,off,S.word(S.sum(64n,n,1n))) : S.Value}
   written(order,xs,ys,zs,frame,scope,off,n,le,P.increment(n,safe))

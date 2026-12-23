@@ -553,8 +553,6 @@ def apply(+cmd: W.Code, +f: W.Flow, +ls: W.Locals, +m: Nat, +out: S.Value,
       match ok:
     case W.Run{_,W.Push{W.DeferredCall{_,_,_,_,_},_},_}:
       match ok:
-    case W.Run{_,W.Push{W.Replaced{_,_},_},_}:
-      match ok:
     case W.Run{_,W.Push{W.Flag{_},W.EmptyStack{}},W.Copying{_,_,_}}:
       match ok:
     case W.Run{_,W.Push{W.Flag{_},W.EmptyStack{}},W.FinalAppend{_,_,_}}:
@@ -762,8 +760,6 @@ def apply(+cmd: W.Code, +f: W.Flow, +ls: W.Locals, +m: Nat, +out: S.Value,
     case W.Run{_,W.Push{W.Flag{_},W.EmptyStack{}},W.Plain{W.Owned{_,_}}}:
       match ok:
     case W.Run{_,W.Push{W.Flag{_},W.EmptyStack{}},W.Plain{W.DeferredCall{_,_,_,_,_}}}:
-      match ok:
-    case W.Run{_,W.Push{W.Flag{_},W.EmptyStack{}},W.Plain{W.Replaced{_,_}}}:
       match ok:
 
 def compose(+f: W.Flow, +ls: W.Locals, +m: Nat, +out: S.Value,

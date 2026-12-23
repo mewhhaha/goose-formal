@@ -38,16 +38,18 @@ def guard_probes(source):
     ir = checked(source)
     accesses = [n for n in ir["nodes"] if n["kind"] == 22]
     slices = [n for n in ir["nodes"] if n["kind"] == 23]
-    assert len(accesses) == 26 and len(slices) == 2
+    assert len(accesses) == 28 and len(slices) == 2
     # Request every second index and both slices, including unsafe
     # eliminations that the compiler itself has no reason to make.
-    for n in accesses[1:12:2] + accesses[12:] + slices:
+    for n in accesses[1:12:2] + accesses[12:26] + accesses[27:] + slices:
         n["flags"] |= guards.PROVEN
     report = guards.collect(ir)
     assert report["repeats"] == [(accesses[1]["id"], accesses[0]["id"])]
     assert report["whole"] == [slices[1]["id"]]
-    store = next(n["id"] for n in ir["nodes"] if n["kind"] == 36 and n["left"] == accesses[10]["id"])
-    assert report["framed"] == [(accesses[11]["id"], (accesses[10]["id"], (store,)))]
+    store = next(n["id"] for n in ir["nodes"] if n["kind"] == 36 and n["left"] == accesses[26]["id"])
+    # The flow rule shows that a store keeps a check with a local index. A
+    # field as the index still rests on an assumption.
+    assert report["framed"] == [(accesses[27]["id"], (accesses[26]["id"], (store,)))]
     assert [i for i, _ in report["ranges"]] == [accesses[12]["id"]]
     assert [i for i, _ in report["paired"]] == [accesses[14]["id"]]
     assert report["fixed"] == [(accesses[16]["id"], ("literal", 3, 0)),
@@ -55,7 +57,7 @@ def guard_probes(source):
     # Only the inner access in b[a[i]] is checked against the length of a.
     assert [i for i, _ in report["conjunctions"]] == [n["id"] for n in accesses[19:21]]
     # A call that cannot change the slice or the index keeps the facts.
-    assert report["flow"] == [accesses[a]["id"] for a in (5, 25)]
+    assert report["flow"] == [accesses[a]["id"] for a in (5, 11, 25)]
     assert report["remaining"] == {22: 10, 23: 1}
     nodes = ir["nodes"]
     for _, test in report["conjunctions"]:

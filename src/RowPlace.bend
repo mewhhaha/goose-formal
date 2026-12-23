@@ -1,30 +1,47 @@
 import Base
 import ./Semantics.bend as S
 import ./Signed.bend as Z
-import ./ListLinks.bend as L
 import ./SignedGroups.bend as SG
+import ./ListLinks.bend as L
+import ./RowSlot.bend as Slot
 import ./Token.bend as Tk
 
 # A row that is built first and then put at a counter. Rows past the
 # counter are spare and are reused before the table grows.
-def over(xs: List<&2,List<&2,Nat>>, i: Nat, row: List<&2,Nat>) -> List<&2,List<&2,Nat>>:
-  match xs i:
-    case Nil{} _: Nil{}
-    case h <> t 0n: row <> t
-    case h <> t 1n+n: h <> over(t,n,row)
+def over(xs: List<&2,List<&2,Nat>>, +i: Nat, row: List<&2,Nat>) -> List<&2,List<&2,Nat>>:
+  Slot.put(row,xs,i,0n)
 
-def put(+xs: List<&2,List<&2,Nat>>, +i: Nat, +row: List<&2,Nat>) ->
-  {S.put_row(xs,i,row) == S.within(Nat.is_lt(i,S.rows(xs)),S.table(over(xs,i,row))) : S.Value}:
-  match xs i:
-    case Nil{} 0n: {==}
-    case Nil{} 1n+n: {==}
-    case h <> t 0n: {==}
-    case h <> t 1n+n:
-      +h = h
-      +t = t
-      %Equal.sym(S.Value,S.put_row(t,n,row),S.within(Nat.is_lt(n,S.rows(t)),S.table(over(t,n,row))),put(t,n,row)) :
-        {S.prepend_row(h,_) == S.within(Nat.is_lt(n,S.rows(t)),S.table(h <> over(t,n,row))) : S.Value}
-      L.prepend(Nat.is_lt(n,S.rows(t)),h,over(t,n,row))
+# The source and the compiled copy write the columns in the same order.
+def fault(row: List<&2,Nat>, +i: Nat, +c: Nat) -> {Slot.revised(row,S.Fault{},i,c) == S.put_cells(row,S.Fault{},i,c) : S.Value}:
+  match row:
+    case Nil{}: {==}
+    case v <> rest: fault(rest,i,1n+c)
+
+def alike(row: List<&2,Nat>, inside: Bool, +xs: List<&2,List<&2,Nat>>, +i: Nat, +c: Nat) ->
+  {Slot.revised(row,S.within(inside,S.table(xs)),i,c) == S.put_cells(row,S.within(inside,S.table(xs)),i,c) : S.Value}:
+  match row inside:
+    case Nil{} True{}: {==}
+    case Nil{} False{}: {==}
+    case v <> rest False{}: fault(rest,i,1n+c)
+    case +v <> +rest True{}:
+      %Equal.sym(S.Value,S.set_row(xs,i,c,v),S.within(Nat.is_lt(i,S.rows(xs)),S.table(S.replaced(xs,i,c,v))),L.edit(xs,i,c,v)) :
+        {Slot.revised(rest,_,i,1n+c) == S.put_cells(rest,_,i,1n+c) : S.Value}
+      alike(rest,Nat.is_lt(i,S.rows(xs)),S.replaced(xs,i,c,v),i,1n+c)
+
+def placing(b: Bool, +xs: List<&2,List<&2,Nat>>, +i: Nat, +v: Nat, +rest: List<&2,Nat>, +here: {Nat.is_lt(i,S.rows(xs)) == b : Bool}) ->
+  {Slot.revised(v <> rest,S.table(xs),i,0n) == S.within(b,S.table(over(xs,i,v <> rest))) : S.Value}:
+  match b:
+    case True{}: Slot.written(v <> rest,xs,i,0n,here)
+    case False{}: Slot.first(False{},v,rest,xs,i,0n,here)
+
+def copied(+xs: List<&2,List<&2,Nat>>, +i: Nat, +v: Nat, +rest: List<&2,Nat>) ->
+  {Slot.revised(v <> rest,S.table(xs),i,0n) == S.within(Nat.is_lt(i,S.rows(xs)),S.table(over(xs,i,v <> rest))) : S.Value}:
+  placing(Nat.is_lt(i,S.rows(xs)),xs,i,v,rest,{==})
+
+def put(+xs: List<&2,List<&2,Nat>>, +i: Nat, +v: Nat, +rest: List<&2,Nat>) ->
+  {S.put_row(xs,i,v <> rest) == S.within(Nat.is_lt(i,S.rows(xs)),S.table(over(xs,i,v <> rest))) : S.Value}:
+  %alike(v <> rest,True{},xs,i,0n) : {_ == S.within(Nat.is_lt(i,S.rows(xs)),S.table(over(xs,i,v <> rest))) : S.Value}
+  copied(xs,i,v,rest)
 
 # The guard compares signed numbers. The store then checks the unsigned
 # index against the length once more.

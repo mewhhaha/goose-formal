@@ -47,7 +47,7 @@ def settled(+xs: List<&2,List<&2,Nat>>, +n: Nat, +a: Nat, +b: Nat, fits: P.Fits(
   +ys = P.over(xs,n,row)
   +out = L.record(S.table(Bool.pick(List<&2,List<&2,Nat>>,Cmp.is_lt(order),ys,zs)),S.word(S.sum(64n,n,1n)))
   +old = S.put_row(xs,n,row)
-  %Equal.sym(S.Value,old,S.within(Cmp.is_lt(order),S.table(ys)),P.put(xs,n,row)) :
+  %Equal.sym(S.Value,old,S.within(Cmp.is_lt(order),S.table(ys)),P.put(xs,n,S.bits64(a),[S.bits64(b)])) :
     {P.raised(S.choose(S.bit(P.spare(n,S.rows(xs))),S.update(_,L.record(S.table(xs),S.word(n)),49n),
        L.record(S.table(zs),S.word(n))),50n,S.Exact{}) == out : S.Value}
   %Equal.sym(Bool,P.spare(n,S.rows(xs)),Cmp.is_lt(order),reuse) :
