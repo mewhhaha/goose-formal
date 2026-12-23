@@ -164,6 +164,10 @@ def check(path):
     if report["optimization"] == 2:
         import bitmap_runtime
         bitmap_runtime.check(module)
+        import diagnostic_call
+        diagnostic_call.check(module.parent)
+        import line_count
+        line_count.check(module.parent)
     altered_reports(report, checkout)
     assert entry["max_pages"] == modulecheck.SELFHOST_PAGES
     if report["self_compile"] is not None:

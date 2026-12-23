@@ -87,6 +87,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
         enforce(step,rules),enforce(finish,rules)}
     case G.Span{source,slot,stop,found,finish}:
       G.Span{source,slot,enforce(stop,rules),enforce(found,rules),enforce(finish,rules)}
+    case G.Across{source,body}:
+      G.Across{source,enforce(body,rules)}
     case G.Each{src, item, ix, acc, body, finish}:
       G.Each{src,item,ix,acc,enforce(body,rules),enforce(finish,rules)}
     case G.GrowRecord{array,target,bytes}:
@@ -215,6 +217,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.First{enforce(x, rules)}
     case G.Second{x}:
       G.Second{enforce(x, rules)}
+    case G.Settle{x}:
+      G.Settle{enforce(x, rules)}
     case G.From32{x}:
       G.From32{enforce(x, rules)}
     case G.Ctz64{x}:

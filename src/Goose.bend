@@ -43,6 +43,9 @@ type Expr is Data:
   Follow{record: Nat, field: Nat, key: Nat, narrow: Bool, gate: S.Gate, start: Expr}
   Walk{record: Nat, field: Nat, slot: Nat, test: Expr, stop: Expr, found: Expr, step: Expr, finish: Expr}
   Span{source: Nat, slot: Nat, stop: Expr, found: Expr, finish: Expr}
+  # A loop over a byte slice that can update several locals. Its body
+  # continues through Recur after rebinding them, or leaves the function.
+  Across{source: Nat, body: Expr}
   Endpoint{left: Expr, right: Expr}
   Limit{view: Expr, sum: Expr}
   Slice{slice: Expr, bounds: Expr}
@@ -93,6 +96,8 @@ type Expr is Data:
   Pair{first: Expr, second: Expr}
   First{pair: Expr}
   Second{pair: Expr}
+  # Close a written buffer, so that a later length sees all of it.
+  Settle{buffer: Expr}
   From32{operand: Expr}
   Ctz64{operand: Expr}
   From64{operand: Expr}
@@ -249,6 +254,8 @@ def replaces(sym: Nat, rhs: Expr) -> Bool:
     case Update{i,c,Revise{x,y}}: True{}
     case Update{i,c,Resize{x,y}}: True{}
     case Update{i,c,Second{x}}: True{}
+    case Update{i,c,First{x}}: True{}
+    case Update{i,c,Settle{x}}: True{}
     case Call{id, Let{slot, Name{prior}, body}}:
       Nat.is_eq(sym,prior)
     case _:
@@ -306,6 +313,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case Walk{record, field, slot, test, stop, found, step, finish}:
       S.Fault{}
     case Span{source,slot,stop,found,finish}:
+      S.Fault{}
+    case Across{source,body}:
       S.Fault{}
     case Step{out, state, body, rest}:
       S.resume(execute(body,env,policy),
@@ -436,6 +445,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.first(execute(p, env, policy))
     case Second{p}:
       S.second(execute(p, env, policy))
+    case Settle{x}:
+      S.settle(execute(x, env, policy))
     case From32{x}:
       S.from32(execute(x, env, policy))
     case Ctz64{x}:
@@ -517,6 +528,8 @@ def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
       True{}
     case Span{source,slot,stop,found,finish}:
       True{}
+    case Across{source,body}:
+      True{}
     case Loop{limit, out, state, body}:
       Bool.or(fixed,needs_expansion(body,fixed))
     case RankedTree{record,keys,links,body}:
@@ -583,6 +596,8 @@ def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
       needs_expansion(pair,fixed)
     case Second{pair}:
       needs_expansion(pair,fixed)
+    case Settle{buffer}:
+      needs_expansion(buffer,fixed)
     case From32{operand}:
       needs_expansion(operand,fixed)
     case Ctz64{operand}:
@@ -751,6 +766,11 @@ def expand(e: Expr, +env: Env) -> Expr:
       gate : Expr = Binary{S.SignedLt{},Name{slot},Length{Name{source}}}
       step : Expr = Compute{S.Plus{},False{},Name{slot},Integer{1n}}
       Let{slot,Integer{0n},walk(fuel,slot,gate,expand(stop,env),expand(found,env),step,expand(finish,env))}
+    # One visit for each byte and a last one for the failing test. A
+    # later loop in the body keeps its own trips, so seal its expansion
+    # against the edges of this one.
+    case Across{source,body}:
+      Expanded{descend(S.visits(lookup(env,source)),0n,expand(body,env))}
     case Loop{limit, out, state, body}:
       copies(limit,out,state,expand(body,env),Abort{})
     case RankedTree{record,keys,links,body}:
@@ -827,6 +847,8 @@ def expand(e: Expr, +env: Env) -> Expr:
       First{expand(pair,env)}
     case Second{pair}:
       Second{expand(pair,env)}
+    case Settle{buffer}:
+      Settle{expand(buffer,env)}
     case From32{operand}:
       From32{expand(operand,env)}
     case Ctz64{operand}:

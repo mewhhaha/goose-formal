@@ -262,6 +262,8 @@ def local_load(+width: W.Width, +at: Nat, +cells: W.Slot, +s: W.Stack,
       {==}
     case W.Halfword{}:
       {==}
+    case W.Unsigned16{}:
+      {==}
     case W.Dword{}:
       {==}
     case W.Word{}:

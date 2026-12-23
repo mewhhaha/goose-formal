@@ -169,6 +169,22 @@ def concat(xs: List<&2, Nat>, ys: List<&2, Nat>) -> List<&2, Nat>:
     case a <> tail:
       a <> concat(tail, ys)
 
+# The whole buffer. Nothing written leaves the prefix as it was.
+def joined(xs: List<&2, Nat>, ys: List<&2, Nat>) -> List<&2, Nat>:
+  match ys:
+    case Nil{}:
+      xs
+    case y <> more:
+      concat(xs, y <> more)
+
+# Close a buffer for writing. A later length or append sees one list.
+def settle(out: Value) -> Value:
+  match out:
+    case Good{Buffer{xs, ys}}:
+      Good{Buffer{joined(xs, ys), Nil{}}}
+    case _:
+      Fault{}
+
 def within(ok: Bool, result: Value) -> Value:
   match ok:
     case True{}:
@@ -245,6 +261,12 @@ def shr_signed(value: Atom, count: Atom) -> Value:
   match value count:
     case Word{x} Word{n}:
       word(signed_shift(x,n))
+    # Shifting 2^k - 1 right by n leaves 2^(k - n) - 1, or zero. The
+    # pattern for k = 64 is -1, which an arithmetic shift preserves.
+    case Limit{False{},k} Word{n}:
+      +n = n
+      +k = k
+      within(Bool.and(Nat.is_lt(n,64n),Nat.is_lt(k,64n)),Good{Limit{False{},Nat.sub(k,n)}})
     case Limit{sign,k} Word{n}: shifted_flags(B.endpoint(sign,k),n)
     case Power{k} Word{n}: shifted_flags(B.unit64(k),n)
     case Flags{bits} Word{n}: shifted_flags(bits,n)

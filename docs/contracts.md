@@ -158,7 +158,37 @@ the position has moved by four. Its [law](../examples/cache/get/u64/LAWS.bend)
 states this case.
 
 A second reference parameter, a wrapping or narrower update, and a call
-that passes anything except the parameter itself are rejected.
+that passes anything except the parameter itself are rejected. The one
+exception is a caller that owns the position. It can lend a mutable i64
+local, as `driver_number` does with `let n, ok = cache_parse_uint(text, &pos)`,
+and the model then carries on from the word that the callee left there.
+Both extractors accept this only in a `let` with two results.
+
+`cache_parse_uint` walks the position across the text in a loop. The
+loop must be bounded by `pos < text.len`. The model gives it one trip
+per byte plus one, and running out of trips is a fault, so the proof has
+to show that the position grows. The [law](../examples/cache/parse/LAWS.bend)
+says what every exit leaves behind. Text without a digit at the position,
+and a number above 2^63 - 1, both return zero and `false`, and the
+position stops at the first digit that does not fit. The condition is a
+nonnegative position. The [law for `driver_number`](../examples/driver/number/LAWS.bend)
+needs no condition: the result is `true` only if the digits are the whole text.
+
+`driver_size` cuts an optional `K`, `M`, `G` or `T` and an optional `B`,
+in either case, off the end of a size and gives the rest to `driver_number` as a checked
+subslice. Its [law](../examples/driver/size/LAWS.bend) allows at most 18
+digits and rejects any size of 2^63 or more. The condition is a
+nonnegative length. The model counts the reader's trips from the
+subslice, so its proof first shows that exact and wrapping arithmetic
+agree on where the subslice ends.
+
+A loop may also advance by whole blocks, as in `cache_sp_bytes`:
+`while pos <= limit` reads eight bytes at fixed offsets and adds eight,
+and a second loop reads what is left. Both loops run under the same trip
+limit, one trip per byte of the slice plus one. The
+[law](../examples/cache/bytes/LAWS.bend) says that the function absorbs the
+length, then each full block as a little-endian word, and then one more
+word only if bytes are left. The condition is a nonnegative length.
 
 ## Signed arithmetic
 
@@ -930,6 +960,35 @@ proofs=examples/memo/image_fields
   --module "$src/codegen_c_storage.goose" --wasm -O2 \
   --contracts "$proofs/conditions.json"
 ```
+
+### Ranked fixed storage
+
+The [storage contract](../examples/memo/fixed_storage/conditions.json)
+follows the search of `cc_fixed_storage`. It differs from the image contract
+in two ways. An open or owning array never needs its element, and a tuple's
+fields are part of the path.
+
+```json
+["ranked-storage", ["field", "p", "types"], ["field", "p", "nodes"], "type_id",
+  ["containers", "kind", 8, 9, "declaration"], ["links", "first", "next", "type_id"],
+  ["bit-set", "flags", 19], ["arrays", 5, "array_kind", 1, 2, "count", "element"],
+  ["tuple", 13, "first"], ["fixed", 0]]
+```
+
+A negative or out-of-range key is allowed and answers true. Every other
+key must fit a nonnegative signed i32. A fixed array (mode 0) and a limited
+array (mode 2) with a nonnegative count need a valid element. Structs and
+enums start at their declaration and tuples at their own `first` link. The
+link and type budgets are those of the ranked layout, and `next` is followed
+even when the padding bit skips a child. The condition ignores cached
+answers and also checks the siblings after a child without fixed storage.
+
+The [rule](../src/StorageRule.bend) gives the answer and the final type
+table, including the cache writes of every child. The
+[graph proof](../src/StorageGraph.bend) shows that the rank survives those
+writes. The array element and the first field share one descent, so the
+optimized body has a single [link theorem](../src/StorageCode.bend) for both
+recursive calls.
 
 ### Relative field layout
 
@@ -1732,6 +1791,7 @@ a parameter or a JSON array with the operation first.
 | `["acyclic", table, column, start, test]` | [The selected path](#paths-in-either-direction) stays in bounds and never repeats |
 | `["follow", table, column, start, test]` | Signed i64 endpoint for a [row test](#paths-in-either-direction). A missing row or a continuing cycle faults. |
 | `["ranked-layout", types, nodes, key, containers, links, padding]` | Bounded [recursive field and type paths](#ranked-layouts), independent of memo contents. |
+| `["ranked-storage", types, nodes, key, containers, links, padding, arrays, tuple, fixed]` | [Fixed-storage search](#ranked-fixed-storage) through array elements and fields, stopping at open arrays. |
 | `["ranked-region", types, nodes, key, containers, links, padding, arrays, tuple, memo]` | [Recursive widths](#ranked-region-widths) with the layout and image ranks and an i32 cache bound. |
 | `["ranked-storage", types, nodes, key, containers, links, padding, arrays, tuple, fixed]` | Bounded [paths through closed arrays, records and tuples](#relative-field-layout) with i32 keys. An open array ends its path. |
 | `["signed<", x, y]` and `signed<=`, `signed>`, `signed>=` | Signed comparisons of two i32 or two i64 expressions. One operand may be a small literal. |
