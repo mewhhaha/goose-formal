@@ -228,7 +228,8 @@ accepts only that builtin, an i64 length and the literal fill -1 on a
 member of the exclusive receiver. Its [meaning](../src/Semantics.bend)
 is a new table with the old rows followed by the missing copies. A
 length of 2^32 or more and a request that does not enlarge the array
-both fault. Every observed field has to be an enlarged array.
+both fault. Every observed field has to be an i32 array that the body
+enlarges or stores into, and at least one has to be enlarged.
 
 The [interpreter](../src/Wasm.bend) reads the length, the pool pointer and
 the cursor through the header of the selected array. A fill loop runs the
@@ -241,8 +242,8 @@ floor, the free space and the mapped memory, the loop and the new cursor
 must all concern the same array, its current length, its stride and the
 number of stored elements. A cursor read before an
 earlier enlargement is therefore refused. From the space check until the
-length is published only the headers of other arrays can be read, and any
-other access to the record traps. The shrinking branch of the builtin always traps.
+length is published only the headers and elements of other arrays can be
+read. Any other access to the record traps. The shrinking branch of the builtin always traps.
 
 This assumes that the receiver, both payloads and their pools are
 pairwise disjoint, that each array owns its pool and that the cursor is
@@ -251,6 +252,33 @@ reservation must hold every new element of its own array and lie within
 current memory of fewer than 65536 pages. Header alias tags and global 11 are zero.
 Exhaustion and page growth remain in the
 [reserved growth model](manifest.md#reserved-growth).
+
+[life_par_sr_set](../examples/lifetimes/source-roots/LAWS.bend) and
+[life_par_ss_set](../examples/lifetimes/source-sets/LAWS.bend) call one
+helper, `life_paged_set`, with references to two arrays of the same record.
+The projections read the body of such a helper in place of the call, with
+each array parameter naming the field that was passed. They accept only a
+void helper that does not return early, and the fields must be distinct
+members of the exclusive receiver. The [receipt evidence](../trusted/capture.py)
+lists every inlined helper, and the [syntax check](../trusted/syntax.py)
+reads its source as well. The compiler inlines the same helper at -O2.
+
+The directory is stored into but not enlarged, so its header and rows
+are compared at the end as well. The [interpreter](../src/Wasm.bend) can
+also read an element through the header of its array and then sees every
+earlier store and enlargement. These two bodies read their page number
+before any store.
+
+Both laws state the whole record after the store. The stored key reads
+back its value, and every other key reads as it did before. The entry
+condition asks that the key is not negative, its page has a directory
+entry, the value fits i32, the pool has fewer than 2^31 slots and an
+existing page has its slot in the pool. For a key in another page,
+`others` also asks that the slot of that key is in the pool and is not the
+written one. The compiler keeps whole pages of 1024 slots, which gives
+this, but that invariant is not proved.
+[Tests](../tests/paged_writer.py) reject changed keys, slots, lengths,
+fills and fields in the real source and Wasm.
 
 ### Searching a list and appending one row
 

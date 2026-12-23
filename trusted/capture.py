@@ -98,6 +98,8 @@ def parameter_name(fn, ty):
         return fn["row_argument"]["name"]
     if ty in dict(fn.get("integer_slices", [])):
         return "const " + TYPES[dict(fn["integer_slices"])[ty]][0] + "[:]"
+    if ty in fn.get("arrays", []):
+        return "i32[>..]&"
     for ref in borrows(fn):
         if ref["id"] == ty:
             return ref["name"]
@@ -756,6 +758,9 @@ class Projection:
         self.pushes = {}
         # A Boolean callee read a table of the record this root writes.
         self.guard_reads = False
+        # Array parameters of an inlined callee, by symbol.
+        self.views = {}
+        self.inlined = []
         self.revising = set()
         self.signed_ranges = set()
         self.scalar_exits = set()
@@ -1115,9 +1120,16 @@ class Projection:
                     "expected implicit array dereference")
         else:
             base = n
-            require(row(self.types, n["type_id"])["kind"] in (5, 6), "expected table storage")
+            require(row(self.types, n["type_id"])["kind"] in (5, 6) or n["kind"] == 17 and n["symbol"] in self.views,
+                    "expected table storage")
         if base["kind"] == 17 and integer_slice(row(self.types, base["type_id"])):
             return self.term(base["id"], scope), self.table_layout(base["type_id"])
+        if base["kind"] == 17 and base["symbol"] in self.views:
+            self.record(base)
+            slot, key, table, ty = self.views[base["symbol"]]
+            require(base["type_id"] == ty and base["coerced_type"] == base["captures"] == -1,
+                    "wrong array parameter")
+            return f"G.Member{{{slot}n, {key}n}}", table
         return self.member(base, scope, indexed=True)
 
     def row_index(self, index, scope, scalar=False):
@@ -1758,8 +1770,11 @@ class Projection:
                 tables = [f for f in observed if "table" in f]
                 keys = edited - {None}
                 if any(f["table"].get("grow") for f in tables):
-                    # Every observed array is enlarged and every write goes
-                    # to one of them. No fixed table or scalar takes part.
+                    # Every observed array is enlarged or assigned. No fixed
+                    # table or scalar takes part.
+                    for f in tables:
+                        if f["ordinal"] in edited:
+                            f["table"]["grow"] = True
                     grown = [f["ordinal"] for f in tables if f["table"].get("grow")]
                     # The caller of a helper owns the arrays left unchanged.
                     nested = entry["index"] and "lists" in self.functions[next(iter(self.functions))]
@@ -2864,6 +2879,8 @@ class Projection:
             return f"G.If{{{guard}, {yes}, {no}}}"
         if n["kind"] == 20 and self.builtin(n, "resize"):
             return self.resize_table(n, scope, slot)
+        if n["kind"] == 20 and self.updates_arrays(n):
+            return self.inline_arrays(n, scope, slot)
         if n["kind"] == 20:
             if self.generic_helper(n):
                 return self.slot_write(n, scope, slot)
@@ -2895,7 +2912,9 @@ class Projection:
             return self.edit_column(n, token, field, row(self.nodes, field["left"]), scope, slot)
         if field["kind"] == 22:
             header = row(self.nodes, field["left"])
-            if row(self.types, header["type_id"])["kind"] == 5 and header["kind"] == 21:
+            name = row(self.nodes, header["left"]) if header["kind"] == 18 else header
+            borrowed = name["kind"] == 17 and name["symbol"] in self.views
+            if borrowed or row(self.types, header["type_id"])["kind"] == 5 and header["kind"] == 21:
                 return self.edit_element(n, token, field, scope, slot)
             self.element_store = True
             return self.edit_column(n, token, field, field, scope, slot)
@@ -2984,6 +3003,130 @@ class Projection:
         step = f"G.Compute{{S.Plus{{}}, False{{}}, {at}, G.Integer{{1n}}}}"
         return f"G.Let{{{slot}n, G.Update{{{slot}n, {field}n, {rows}}}, G.Update{{{slot}n, {key}n, {step}}}}}"
 
+    def updates_arrays(self, call):
+        """Whether a direct callee starts with an exclusive i32 array."""
+        node = row(self.symbols, call["symbol"])["node"] if call["symbol"] >= 0 else -1
+        if node < 0:
+            return False
+        fn = row(self.nodes, node)
+        return fn["kind"] == 3 and fn["first"] >= 0 and self.exclusive_array(row(self.nodes, fn["first"])["type_id"])
+
+    def exclusive_array(self, ty):
+        ref = row(self.types, ty)
+        if ref["kind"] != 7 or ref["flags"]:
+            return False
+        array = row(self.types, ref["element"])
+        return array["kind"] == 5 and array["array_kind"] == 3 and array["element"] == 4
+
+    def borrowed_array(self, n, scope, slot):
+        """Reborrow one i32 array stored inside the exclusive record."""
+        token = self.record(n)
+        member = row(self.nodes, n["left"])
+        ref = row(self.types, n["type_id"])
+        require(n["kind"] == 18 and n["integer"] == 49 and n["flags"] & (1 << 34)
+                and n["coerced_type"] == n["captures"] == n["symbol"] == -1
+                and all(n[k] == -1 for k in ("right", "third", "first"))
+                and self.exclusive_array(ref["id"]) and ref["storage"] == 0 and ref["size"] == 4
+                and member["kind"] == 21 and member["token"] == n["token"]
+                and member["type_id"] == ref["element"]
+                and self.record(member) == token, "expected an implicit borrow of an embedded array")
+        _, table, key = self.owned_array(member, scope, slot)
+        self.components[ref["id"]] = ref
+        return key, table
+
+    def inline_arrays(self, call, scope, slot):
+        """Run a void helper on distinct arrays embedded in the edited record.
+
+        Each array parameter stands for one field of the caller's record. The
+        scalar arguments are evaluated once, in order, before the body.
+        """
+        entry = self.functions[next(iter(self.functions))]
+        symbol = row(self.symbols, call["symbol"])
+        label = row(self.nodes, call["left"])
+        self.record(call)
+        self.record(label)
+        fn = row(self.nodes, symbol["node"])
+        token = self.record(fn)
+        sig = row(self.types, fn["type_id"])
+        require(len(self.active) == 1 and entry["index"] == 0 and fn["id"] not in self.functions
+                and all(fn["id"] != f["root"] for f in self.inlined), "expected one array update from the entry")
+        require(symbol["flags"] & 1 and symbol["owner"] == -1 and symbol["id"] == fn["symbol"]
+                and label["kind"] == 17 and label["symbol"] == symbol["id"]
+                and call["right"] == call["third"] == -1, "expected direct function symbol")
+        require(fn["flags"] & (8 | 16 | 128 | 256 | 65536 | (1 << 54)) == 256 and fn["left"] == fn["third"] == fn["captures"] == -1
+                and sig["kind"] == 10 and sig["declaration"] == fn["id"] and sig["first"] == fn["first"]
+                and sig["element"] == 0, "unsupported function signature")
+        params, args = list(chain(self.nodes, fn["first"])), list(chain(self.nodes, call["first"]))
+        require(len(params) == len(args) and all(p["right"] == -1 and p["type_id"] == a["type_id"]
+                                                 for p, a in zip(params, args)), "array update argument mismatch")
+        arrays = next((i for i, p in enumerate(params) if not self.exclusive_array(p["type_id"])), len(params))
+        views, fields = {}, []
+        for p, a in zip(params[:arrays], args):
+            key, table = self.borrowed_array(a, scope, slot)
+            self.record(p)
+            sym = row(self.symbols, p["symbol"])
+            require(p["kind"] == 4 and p["coerced_type"] == -1 and not p["flags"] & 1 and sym["node"] == p["id"]
+                    and sym["owner"] == fn["id"] and sym["type_id"] == p["type_id"] and key not in fields,
+                    "expected distinct arrays")
+            views[p["symbol"]] = slot, key, table, p["type_id"]
+            fields.append(key)
+        values = [self.term(a["id"], scope) for a in args[arrays:]]
+        inner = set()
+        slots = [self.bind(fn, p, 4, inner) for p in params[arrays:]]
+        self.inlined.append({"root": fn["id"], "function": token["text"], "source": token["source"], "call": call["id"],
+                             "params": [p["type_id"] for p in params], "results": [],
+                             "arrays": sorted({p["type_id"] for p in params[:arrays]}), "fields": fields})
+        block = row(self.nodes, fn["right"])
+        self.views.update(views)
+        tree = self.array_actions(fn, [block], inner, slot)
+        for sym in views:
+            del self.views[sym]
+        for local, value in reversed(list(zip(slots, values))):
+            tree = f"G.Let{{{local}n, {value}, {tree}}}"
+        return tree
+
+    def array_actions(self, fn, todo, scope, slot):
+        """Give each branch its own copy of the statements that follow it.
+
+        An assignment rebinds the slot of its local, so a branch passes on
+        its value together with the record.
+        """
+        if not todo:
+            return f"G.Name{{{slot}n}}"
+        n, *rest = todo
+        if n["kind"] == 11:
+            self.record(n)
+            require(n["type_id"] == 0 and n["coerced_type"] == n["captures"] == -1, "expected a void block")
+            return self.array_actions(fn, [*chain(self.nodes, n["first"]), *rest], scope, slot)
+        if n["kind"] == 10:
+            value = row(self.nodes, n["right"])
+            require(n["type_id"] in TYPES and not n["flags"] & (1 << 23) and value["type_id"] == n["type_id"],
+                    "expected an unconverted scalar binding")
+            initial = self.term(value["id"], scope)
+            if n["symbol"] in self.bindings:
+                # The same statement on the other side of an earlier branch.
+                require(self.bindings[n["symbol"]]["node"] == n["id"], "local binding mismatch")
+                local = self.bindings[n["symbol"]]["slot"]
+            else:
+                local = self.bind(fn, n, 10, set(), mutable=bool(n["flags"] & 1))
+            return f"G.Let{{{local}n, {initial}, {self.array_actions(fn, rest, scope | {n['symbol']}, slot)}}}"
+        if n["kind"] == 27:
+            token = self.record(n)
+            require(token["text"] == "if" and n["type_id"] == 0 and n["coerced_type"] == n["captures"] == -1
+                    and row(self.nodes, n["left"])["type_id"] == 1, "expected a boolean guard")
+            guard = self.term(n["left"], scope)
+            other = [row(self.nodes, n["third"])] if n["third"] >= 0 else []
+            yes = self.array_actions(fn, [row(self.nodes, n["right"]), *rest], scope, slot)
+            return f"G.If{{{guard}, {yes}, {self.array_actions(fn, [*other, *rest], scope, slot)}}}"
+        if n["kind"] == 36 and row(self.nodes, n["left"])["kind"] == 17:
+            local, value = self.local_assign(n, scope)
+            return f"G.Let{{{local}n, {value}, {self.array_actions(fn, rest, scope, slot)}}}"
+        require(n["kind"] == 36 or self.builtin(n, "resize"), "expected an array update")
+        action = self.edit_action(n, scope, slot)
+        if not rest:
+            return action
+        return f"G.Let{{{slot}n, {action}, {self.array_actions(fn, rest, scope, slot)}}}"
+
     def builtin(self, call, name):
         """Whether a call names the built-in array operation, not a user function."""
         label = row(self.nodes, call["left"]) if call["left"] >= 0 else None
@@ -2997,9 +3140,13 @@ class Projection:
         """An i32 array embedded in the record behind the exclusive reference."""
         require(slot in self.editable, "expected an exclusive receiver")
         tab, table = self.table(header, scope)
-        member = row(self.nodes, header["left"])
-        receiver, ref = self.ref_name(row(self.nodes, member["left"]), scope)
-        key = ref["fields"].index(header["symbol"])
+        name = row(self.nodes, header["left"]) if header["kind"] == 18 else header
+        if name["kind"] == 17 and name["symbol"] in self.views:
+            receiver, key = self.views[name["symbol"]][:2]
+        else:
+            member = row(self.nodes, header["left"])
+            receiver, ref = self.ref_name(row(self.nodes, member["left"]), scope)
+            key = ref["fields"].index(header["symbol"])
         require(receiver == slot and tab == f"G.Member{{{slot}n, {key}n}}"
                 and table["mode"] == "inline" and table["row"] == 4, "expected an embedded i32 array of the receiver")
         table["columns"] = [{"name": "value", "type": 4, "offset": 0, "ordinal": 0}]
@@ -6404,8 +6551,9 @@ class Projection:
             require(all(tid in (4, 5) for tid in types), "expected i32 or i64 operands")
             owners = {self.bindings[s]["owner"] for s in scope}
             if t["text"] == "+" and types == [5, 5] and len(owners) == 1:
-                fn = self.functions[owners.pop()]
-                if fn["params"][:1] == [12] and fn["root"] not in self.signed_ranges:
+                # An inlined array helper is not a separate function.
+                fn = self.functions.get(owners.pop())
+                if fn and fn["params"][:1] == [12] and fn["root"] not in self.signed_ranges:
                     self.memory = True
                     total = f"G.Endpoint{{{term(n['left'])}, {term(n['right'])}}}"
                     return f"G.Limit{{G.Name{{{fn['slots'][0]}n}}, {total}}}"
@@ -6739,6 +6887,8 @@ def capture_root(ir, root, *, specialization=False, separate_masks=False):
     evidence = {"function": name, "root": fn["root"], "symbols": project.bindings,
                 "uses_memory": project.memory, "functions": list(project.functions.values()),
                 "nodes": nodes, "tokens": [project.tokens[i] for i in sorted({n["token"] for n in nodes if n["token"] >= 0})]}
+    if project.inlined:
+        evidence["inlined"] = project.inlined
     if project.arithmetic:
         evidence["signed_arithmetic"] = True
     if project.components:
