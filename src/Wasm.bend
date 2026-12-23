@@ -6877,7 +6877,7 @@ def index_tables(fields: Slot, +result: S.Value) -> Bool:
     case Entry{at,ordinal,Header{h,Rows{p,w,Growable{key,cols},xs}},rest}:
       Bool.and(has_table(S.member(result,ordinal)),index_tables(rest,result))
     case Entry{at,ordinal,value,rest}: index_tables(rest,result)
-    case Unknown{}: completes(result)
+    case Unknown{}: True{}
     case _: False{}
 
 def index_merged(fields: Slot, +result: S.Value) -> Slot:
@@ -6890,12 +6890,18 @@ def index_merged(fields: Slot, +result: S.Value) -> Slot:
 def index_done(+result: S.Value, ls: Locals, s: Stack, st: State, +fields: Slot) -> Flow:
   Fork{index_tables(fields,result),Run{ls,s,index_state(st,index_merged(fields,result),Unknown{})},Trap{}}
 
+# Only the tables show whether the update faulted.
+def index_shown(view: Slot, done: Flow) -> Flow:
+  match view:
+    case Unknown{}: Trap{}
+    case _: done
+
 def index_call(body: Code, arity: Nat, stack: Stack, state: State, ls: Locals, m: Nat, normal: Flow) -> Flow:
   match arity stack state:
     case 2n Push{Long{x},Push{Mutable{r,0n,old},s}} Linking{st,Entry{at,ordinal,value,rest},Nil{},edit}:
       +fields : Slot = Entry{at,ordinal,value,rest}
       args : Locals = SetAt{1n,Long{x},SetAt{0n,Mutable{r,0n,index_view(fields)},BaseLocals{}}}
-      index_done(walk(body,args,m,index_budget(fields,Nil{})),ls,s,st,fields)
+      index_shown(index_view(fields),index_done(walk(body,args,m,index_budget(fields,Nil{})),ls,s,st,fields))
     case _ _ _: normal
 
 # One visit of the loop that copies the row in the frame to every new
