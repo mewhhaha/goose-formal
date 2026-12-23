@@ -142,3 +142,90 @@ def answered(+n: Nat,+a: T.Site,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,
       carried(w => V.closed(n,b,w,m,limit,budget,5n,record),c,Nat.cmp(j,size),Z.compare(t,0n),Nat.cmp(t,S.rows(xs)),held,ended,on,
         M.no(xs,zs),v,trapped(n,b,m,limit,budget,5n,record),V.stopped(n,b,a,xs,zs,j,k,False{},ls,m,limit,budget),
         V.stopped(n,b,a,xs,zs,j,k,True{},ls,m,limit,budget),next(zs,fits))
+
+def visit(+n: Nat,+a: T.Site,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+j: Nat,+ls: W.Locals,+m: Nat,
+          +limit: Nat,+budget: Nat) -> S.Value:
+  value(n,a,xs,V.round(query(xs),V.base(T.owner(a,xs),j,ls),ys,m),m,limit,budget)
+
+def opened(+negative: Bool,+past: Bool,+inside: Bool,+record: Bool,+below: W.Flow,+above: W.Flow,+no: W.Flow,+x: W.Flow,+y: W.Flow,
+           ok: {x == y : W.Flow}) ->
+  {V.kind(negative,past,inside,record,below,above,x,no) == V.kind(negative,past,inside,record,below,above,y,no) : W.Flow}:
+  %ok : {V.kind(negative,past,inside,record,below,above,x,no) == V.kind(negative,past,inside,record,below,above,_,no) : W.Flow}
+  {==}
+
+def sizes(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+size: Nat,+v: S.Value,length: {S.rows(ys) == size : Nat},
+          fits: H.Sized(S.rows(ys),M.reply(v))) -> H.Sized(size,M.reply(v)):
+  %length : H.Sized(_,M.reply(v))
+  fits
+
+# One visit of the program is one step of the rule, when the later
+# visits agree with it.
+def turned(+n: Nat,+a: T.Site,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+j: Nat,+f: Bool,+ls: W.Locals,
+           +m: Nat,+limit: Nat,+budget: Nat,+length: {S.rows(ys) == S.rows(T.initial(a)) : Nat},
+           flag: {W.shared(ls) == T.policy(f) : W.Locals},
+           next: @+zs: List<&2,List<&2,Nat>> -> {S.rows(zs) == S.rows(T.initial(a)) : Nat} ->
+             {value(n,a,xs,W.Jump{0n,V.onward(a,xs,zs,j,V.known(T.owner(a,xs),j,D.cell(ys,j,0n),ls)),C.state(zs)},m,limit,budget) ==
+              M.walk(n,rule(m),xs,zs,M.after(xs,zs,j),f) : S.Value}) ->
+  {visit(n,a,xs,ys,j,ls,m,limit,budget) == M.walk(1n+n,rule(m),xs,ys,j,f) : S.Value}:
+  +b = query(xs)
+  +p = T.owner(a,xs)
+  +k = D.cell(ys,j,0n)
+  +size = S.rows(T.initial(a))
+  +record = V.tables(xs,T.initial(a))
+  +regs = V.known(p,j,k,ls)
+  +r = reply(xs,ys,j,f,m)
+  +below : W.Flow = W.Jump{1n,V.below(p,j,ls),C.state(ys)}
+  +above : W.Flow = W.Jump{1n,V.above(p,j,ls),C.state(ys)}
+  +no : W.Flow = W.Jump{1n,regs,C.state(ys)}
+  +ask = W.resume(V.called(b,a,xs,ys,j,ls,m),regs)
+  +open = V.resumed(b,ask,m)
+  +done = V.resumed(b,F.shut(r,regs),m)
+  +yes = G.path(done)
+  +start = V.round(b,V.base(p,j,ls),ys,m)
+  +neg = Cmp.is_lt(Z.compare(j,0n))
+  +g = V.kind(neg,Cmp.is_ge(Z.compare(j,size)),Nat.is_lt(j,size),Nat.is_eq(k,8n),below,above,yes,no)
+  +answer = M.turn(r,xs,j,+zs => M.walk(n,rule(m),xs,zs,M.after(xs,zs,j),f))
+  +last = L.table(size,xs,ys,j)
+  +goal = M.walk(1n+n,rule(m),xs,ys,j,f)
+  +old = F.resumed(V.called(b,a,xs,ys,j,ls,m),xs,regs,r,observed(a,xs,ys,j,f,ls,m,length,flag))
+  +path = Equal.trans(W.Flow,G.path(start),V.kind(neg,Cmp.is_ge(Z.compare(j,size)),Nat.is_lt(j,size),Nat.is_eq(k,8n),below,above,G.path(open),no),g,
+    V.visit(b,a,xs,ys,j,ls,m),
+    opened(neg,Cmp.is_ge(Z.compare(j,size)),Nat.is_lt(j,size),Nat.is_eq(k,8n),below,above,no,G.path(open),yes,
+      replaced(b,ask,F.shut(r,regs),m,old)))
+  %Equal.sym(S.Value,value(n,a,xs,start,m,limit,budget),value(n,a,xs,g,m,limit,budget),
+    lifted(n,b,start,g,m,limit,budget,5n,record,path)) : {_ == goal : S.Value}
+  %L.execution(xs,ys,j) : {value(n,a,xs,g,m,limit,budget) == S.choose(M.record(ys,j),answer,_) : S.Value}
+  %Equal.sym(Nat,S.rows(ys),size,length) :
+    {value(n,a,xs,g,m,limit,budget) ==
+     S.choose(S.binary(S.Eq{},S.Exact{},K.lookup(neg,Cmp.is_ge(Z.compare(j,_)),Nat.is_lt(j,_),k),S.word(8n)),answer,L.table(_,xs,ys,j)) : S.Value}
+  sorted(w => V.closed(n,b,w,m,limit,budget,5n,record),neg,Cmp.is_ge(Z.compare(j,size)),Nat.is_lt(j,size),k,below,above,yes,no,
+    answer,last,trapped(n,b,m,limit,budget,5n,record),V.finished(n,b,a,xs,ys,j,V.Below{},ls,m,limit,budget),
+    V.finished(n,b,a,xs,ys,j,V.Above{},ls,m,limit,budget),
+    Equal.trans(S.Value,value(n,a,xs,yes,m,limit,budget),value(n,a,xs,done,m,limit,budget),answer,
+      Equal.sym(S.Value,value(n,a,xs,done,m,limit,budget),value(n,a,xs,yes,m,limit,budget),
+        lifted(n,b,done,yes,m,limit,budget,5n,record,{==})),
+      answered(n,a,xs,ys,r,j,f,ls,m,limit,budget,
+        sizes(xs,ys,size,M.call(rule(m),xs,ys,j,f),length,M.sized(xs,S.rows(ys),M.call(rule(m),xs,ys,j,f),M.proper(rule(m),xs,ys,j,f))),next)),
+    V.finished(n,b,a,xs,ys,j,V.Other{k},ls,m,limit,budget))
+
+def again(k: Nat,+a: T.Site,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+zs: List<&2,List<&2,Nat>>,+j: Nat,
+          +ls: W.Locals,+m: Nat,+limit: Nat,+budget: Nat) ->
+  {value(1n+k,a,xs,W.Jump{0n,V.onward(a,xs,zs,j,V.known(T.owner(a,xs),j,D.cell(ys,j,0n),ls)),C.state(zs)},m,limit,budget) ==
+   visit(k,a,xs,zs,M.after(xs,zs,j),V.onward(a,xs,zs,j,V.known(T.owner(a,xs),j,D.cell(ys,j,0n),ls)),m,limit,budget) : S.Value}:
+  match k:
+    case 0n: {==}
+    case 1n+n: {==}
+
+def simulate(n: Nat,+a: T.Site,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+j: Nat,+f: Bool,+ls: W.Locals,
+             +m: Nat,+limit: Nat,+budget: Nat,+length: {S.rows(ys) == S.rows(T.initial(a)) : Nat},
+             +flag: {W.shared(ls) == T.policy(f) : W.Locals}) ->
+  {visit(n,a,xs,ys,j,ls,m,limit,budget) == M.walk(1n+n,rule(m),xs,ys,j,f) : S.Value}:
+  match n:
+    case 0n: turned(0n,a,xs,ys,j,f,ls,m,limit,budget,length,flag,+zs => fits => {==})
+    case 1n+ +k:
+      turned(1n+k,a,xs,ys,j,f,ls,m,limit,budget,length,flag,+zs => fits =>
+        +regs = V.onward(a,xs,zs,j,V.known(T.owner(a,xs),j,D.cell(ys,j,0n),ls))
+        +i = M.after(xs,zs,j)
+        Equal.trans(S.Value,value(1n+k,a,xs,W.Jump{0n,regs,C.state(zs)},m,limit,budget),
+          visit(k,a,xs,zs,i,regs,m,limit,budget),M.walk(1n+k,rule(m),xs,zs,i,f),
+          again(k,a,xs,ys,zs,j,ls,m,limit,budget),simulate(k,a,xs,zs,i,f,regs,m,limit,budget,fits,flag)))
