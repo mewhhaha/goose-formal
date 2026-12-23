@@ -13,7 +13,7 @@ import ./LAWS.bend as Laws
 
 def strip(t: G.Expr) -> G.Expr:
   match t:
-    case G.Block{G.DeepRows{_,_,x}}: x
+    case G.Block{G.LimitedRows{_,_,x}}: x
     case _: G.Abort{}
 
 def body() -> G.Expr:

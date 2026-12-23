@@ -90,7 +90,7 @@ def enforced(on: Bool,+e: G.Expr) -> G.Expr:
 
 def strip(t: G.Expr) -> G.Expr:
   match t:
-    case G.Block{G.Deep{_,_,x}}: x
+    case G.Block{G.Limited{_,_,x}}: x
     case _: G.Abort{}
 
 def rule(rules: K.Rules,+id: Nat) -> G.Expr:

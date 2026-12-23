@@ -76,8 +76,8 @@ type Expr is Data:
   DepthTree{record: Nat, keys: Nat, links: Nat, body: Expr}
   Expanded{body: Expr}
   Ranked{record: Nat, keys: Nat, links: Nat, body: Expr}
-  Deep{last: Nat, depth: Nat, body: Expr}
-  DeepRows{record: Nat, table: Nat, body: Expr}
+  Limited{last: Nat, depth: Nat, body: Expr}
+  LimitedRows{record: Nat, table: Nat, body: Expr}
   Recur{}
   ShortFold{owner: Nat, cursor: Nat, acc: Nat, tmp: Nat, gate: Expr, step: Expr}
   Fold{owner: Nat, cursor: Nat, acc: Nat, tmp: Nat, gate: Expr, step: Expr}
@@ -345,9 +345,9 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       execute(body,env,policy)
     case Ranked{record,keys,links,body}:
       S.Fault{}
-    case Deep{last,depth,body}:
+    case Limited{last,depth,body}:
       S.Fault{}
-    case DeepRows{record,table,body}:
+    case LimitedRows{record,table,body}:
       S.Fault{}
     case Recur{}:
       S.Fault{}
@@ -538,9 +538,9 @@ def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
       True{}
     case Ranked{record,keys,links,body}:
       True{}
-    case Deep{last,depth,body}:
+    case Limited{last,depth,body}:
       True{}
-    case DeepRows{record,table,body}:
+    case LimitedRows{record,table,body}:
       True{}
     case Each{src, item, index, acc, body, finish}:
       True{}
@@ -789,9 +789,9 @@ def expand(e: Expr, +env: Env) -> Expr:
     # Loops in the body are expanded first, so its only open edges are
     # the recursive calls. A caller cannot capture them. The parameter
     # before the depth only delays the number of calls.
-    case Deep{last,+depth,body}:
+    case Limited{last,+depth,body}:
       Expanded{descend(S.allowed(last,lookup(env,Nat.sub(depth,1n))),0n,expand(body,env))}
-    case DeepRows{record,table,body}:
+    case LimitedRows{record,table,body}:
       Expanded{descend(S.visits(S.member(lookup(env,record),table)),0n,expand(body,env))}
     case Each{+src, item, index, acc, body, finish}:
       iteration(lookup(env,src),src,item,index,acc,expand(body,env),expand(finish,env))

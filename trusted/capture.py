@@ -2003,9 +2003,9 @@ class Projection:
             require(len(set(targets)) == len(targets) and "revision" not in entry and "fold" not in entry,
                     "expected recursive calls of a read-only query")
             if "table" in entry["deep"]:
-                tree = f"G.DeepRows{{{entry['slots'][0]}n, {entry['deep']['table']}n, {tree}}}"
+                tree = f"G.LimitedRows{{{entry['slots'][0]}n, {entry['deep']['table']}n, {tree}}}"
             else:
-                tree = f"G.Deep{{{entry['deep']['last']}n, {entry['slots'][2]}n, {tree}}}"
+                tree = f"G.Limited{{{entry['deep']['last']}n, {entry['slots'][2]}n, {tree}}}"
         if "fold" in entry:
             require("links" in entry["fold"], "expected a recursive field loop")
             require(entry["fold"]["links"] != entry["revision"], "recursive fold cannot mutate its links")

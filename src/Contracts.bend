@@ -117,10 +117,10 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Expanded{enforce(body,rules)}
     case G.Ranked{record,keys,links,body}:
       G.Ranked{record,keys,links,enforce(body,rules)}
-    case G.Deep{last,depth,body}:
-      G.Deep{last,depth,enforce(body,rules)}
-    case G.DeepRows{record,table,body}:
-      G.DeepRows{record,table,enforce(body,rules)}
+    case G.Limited{last,depth,body}:
+      G.Limited{last,depth,enforce(body,rules)}
+    case G.LimitedRows{record,table,body}:
+      G.LimitedRows{record,table,enforce(body,rules)}
     case G.Recur{}:
       G.Recur{}
     case G.ShortFold{owner,cursor,acc,tmp,gate,step}:

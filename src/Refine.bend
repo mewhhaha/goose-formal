@@ -764,9 +764,9 @@ def execute_simulation(e, env, m):
       execute_simulation(body,env,m)
     case G.Ranked{record,keys,links,body}:
       Unit{}
-    case G.Deep{last,depth,body}:
+    case G.Limited{last,depth,body}:
       Unit{}
-    case G.DeepRows{record,table,body}:
+    case G.LimitedRows{record,table,body}:
       Unit{}
     case G.Recur{}:
       Unit{}

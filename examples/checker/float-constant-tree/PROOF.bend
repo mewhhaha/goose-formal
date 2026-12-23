@@ -76,7 +76,7 @@ def lookups(+r: S.Value,+id: S.Value,+e: G.Env,+p: S.Policy) -> G.Env:
 
 def strip(t: G.Expr) -> G.Expr:
   match t:
-    case G.Block{G.Deep{_,_,x}}: x
+    case G.Block{G.Limited{_,_,x}}: x
     case _: G.Abort{}
 
 def env(+r: S.Value,+i: S.Value,+d: S.Value,e: G.Env) -> G.Env:
