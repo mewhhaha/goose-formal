@@ -3,6 +3,7 @@ import copy
 import json
 from pathlib import Path
 import subprocess
+import tempfile
 
 from changes import checked_rows, reject_ir, reject_wasm
 from trusted import kernel
@@ -16,6 +17,50 @@ WASM = [
     ("write the other field on a hit", "41086a2103420121062003", "41006a2103420121062003"),
     ("read the key after the mark", "41086a2903002106200310", "41006a2903002106200310"),
 ]
+
+# Places for the updating condition that the proved example doesn't use,
+# with the body fields that each source observes.
+PLACES = {
+    "nested": (1, "if id > 0 { if mark(p, id) { put(p, id, 2); } } b.live = 1;"),
+    "read before": (1, "let k = link(p, id); if mark(p, k) { b.live = 1; }"),
+    "read after": (2, "if mark(p, id) { b.live = 1; } b.serial = link(p, id);"),
+}
+
+
+def places(work):
+    """The model and the captured source agree on a hit, a miss and a missing row."""
+    text = (ROOT / "examples/condition_effects/enter.goose").read_text()
+    before = text[:text.index("// The condition reads")]
+    for label, (fields, body) in PLACES.items():
+        path = work / "enter.goose"
+        path.write_text(f"{before}fn enter(p: Program&, b: Body&, id: i64) {{ {body} }}\n")
+        output = subprocess.check_output([ROOT / "gooxedo", "goals", path, "enter"], text=True)
+        folder = Path(output.splitlines()[-1])
+        laws = []
+        for row in range(3):
+            args = ", ".join(["[[1n, 0n], [0n, 1n]]", *[f"{5 + i}n" for i in range(fields)], f"{row}n"])
+            laws.append(f"""def same{row}() ->
+  {{Model.run({args}) == G.eval(C.tree(), C.inputs({args}), S.Exact{{}}) : S.Value}}:
+  {{==}}
+
+def ends{row}() -> {{finishes(Model.run({args})) == {"True" if row < 2 else "False"}{{}} : Bool}}:
+  {{==}}
+""")
+        (folder / "Place.bend").write_text("""import Base
+import ./Capture.bend as C
+import ./Goose.bend as G
+import ./Model.bend as Model
+import ./Semantics.bend as S
+
+def finishes(v: S.Value) -> Bool:
+  match v:
+    case S.Good{_}: True{}
+    case S.Fault{}: False{}
+
+""" + "\n".join(laws))
+        run = subprocess.run(["bend", "Place.bend", "--check-only"], cwd=folder, capture_output=True, text=True)
+        assert run.returncode == 0 and "ALL PROOFS CHECK" in run.stdout, run.stdout + run.stderr
+        print("Read an updating condition the same way twice:", label)
 
 
 def sources(folder):
@@ -58,6 +103,8 @@ def verify():
     subprocess.run([ROOT / "gooxedo", "replay", module, "--require-current", "--check-calls"], check=True)
     row, = [r for r in json.loads(module.read_bytes())["functions"] if r["function"] == "enter"]
     check(module.parent / f"function-{row['root']}")
+    with tempfile.TemporaryDirectory() as work:
+        places(Path(work))
 
 
 def check(folder):

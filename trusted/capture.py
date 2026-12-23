@@ -1110,12 +1110,12 @@ class Projection:
                 require(root.get("emission", {}).get("locals") != ordinal,
                         "read of locals after allocation")
                 reader = self.functions[self.bindings[row(self.nodes, deref["left"])["symbol"]]["owner"]]
-                query = (reader is not root and reader["results"] == [1] and len(root["slots"]) > 0
-                         and root["slots"][0] in self.editable)
+                query = (reader is not root and reader["results"] == [1] and "stores" not in root
+                         and len(root["slots"]) > 0 and root["slots"][0] in self.editable)
                 self.guard_reads |= query
                 require(root["results"] or root.get("guarded_push") or root.get("emission") or root.get("link")
                         or slot in self.editable or slot in self.read_tables or query or "lists" in root
-                        or "stores" in root and self.revising,
+                        or "stores" in root,
                         "table access in an update")
                 if not present:
                     info["table"] = self.table_layout(ty)
@@ -3039,7 +3039,7 @@ class Projection:
             return f"G.Let{{{slot}n, {value}, {self.store_actions(fn, later, scope, owned, rest, result)}}}"
         targets = self.written_slots(fn, [n])
         guarded = n["kind"] == 27 and self.updating_guard(fn, n)
-        if len(targets) == 1 and not guarded and not self.continues(n):
+        if len(targets) == 1 and not guarded and not self.continues(fn, n):
             slot, = targets
             require(slot in owned, "write outside the exclusive records")
             value = self.edit_action(n, scope, slot)
@@ -3077,8 +3077,8 @@ class Projection:
             tree = f"{step} {tree}}}"
         return tree
 
-    def continues(self, n):
-        """Whether an action binds a local or returns, and so needs what follows it."""
+    def continues(self, fn, n):
+        """Whether an action binds a local, returns or runs an updating query, and so needs what follows it."""
         todo = [n]
         while todo:
             n = todo.pop()
@@ -3087,6 +3087,8 @@ class Projection:
             if n["kind"] == 11:
                 todo.extend(chain(self.nodes, n["first"]))
             elif n["kind"] == 27:
+                if self.updating_guard(fn, n):
+                    return True
                 todo.extend(row(self.nodes, n[k]) for k in ("right", "third") if n[k] >= 0)
         return False
 
