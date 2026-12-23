@@ -341,6 +341,37 @@ def repeated_rows(n: Nat, +row: List<&2,Nat>) -> List<&2,List<&2,Nat>>:
     case 0n: Nil{}
     case 1n+k: row <> repeated_rows(k,row)
 
+# Build equal rows from delayed cells. The cells stay unevaluated while
+# the count is symbolic, so a -1 fill never expands to a unary literal.
+def repeated_cells(n: Nat, +cells: List<&2,Cell>) -> List<&2,List<&2,Nat>>:
+  match n:
+    case 0n: Nil{}
+    case 1n+k: materialize(cells) <> repeated_cells(k,cells)
+
+# Rows added by an enlargement follow every existing row. They stay a
+# separate suffix until published so no old cell needs to be inspected.
+def join_rows(xs: List<&2,List<&2,Nat>>, ys: List<&2,List<&2,Nat>>) -> List<&2,List<&2,Nat>>:
+  match xs:
+    case Nil{}: ys
+    case h <> t: h <> join_rows(t,ys)
+
+# An array length is a u32. Both a longer request and one that does not
+# enlarge the array are outside this effect. The latter would discard
+# rows or do nothing, and the callers test the old length beforehand.
+def enlarges(+n: Nat, +target: Nat) -> Bool:
+  Bool.and(Bool.not(Z.high(32n,target)),Nat.is_lt(n,target))
+
+# A negative i64 target has its high bits set and is rejected as well.
+def resize_rows(+xs: List<&2,List<&2,Nat>>, +target: Nat, +cells: List<&2,Cell>) -> Value:
+  +n = rows(xs)
+  within(enlarges(n,target),
+    table(join_rows(xs,repeated_cells(shortfall(n,target),cells))))
+
+def resize(array: Atom, change: Atom) -> Value:
+  match array change:
+    case Table{xs} Pair{Word{target},PendingRow{cells}}: resize_rows(xs,target,cells)
+    case _ _: Fault{}
+
 def grow_record(array: Value, target: Value, row: List<&2,Nat>) -> Value:
   match array target:
     case Good{Table{+xs}} Good{Word{t}}:

@@ -219,6 +219,33 @@ segments. The [capacity proof](../tests/grow_record.bend) excludes a
 successful result with too few slots. Page growth, pool exhaustion and
 host abort are addressed separately in [reserved growth](manifest.md#reserved-growth).
 
+### Enlarging arrays inside a record
+
+[check_root_index](../examples/checker/root-index/LAWS.bend) enlarges one
+of two i32 arrays embedded in `Checker` with `resize(length, -1)` and
+then stores one element. The [source projection](../trusted/capture.py)
+accepts only that builtin, an i64 length and the literal fill -1 on a
+member of the exclusive receiver. Its [meaning](../src/Semantics.bend)
+is a new table with the old rows followed by the missing copies. A
+length of 2^32 or more and a request that does not enlarge the array
+both fault. Every observed field has to be an enlarged array.
+
+The [interpreter](../src/Wasm.bend) reads the length, the pool pointer and
+the cursor through the header of the selected array. A fill loop runs the
+quoted body once for each missing element and once more for the exit test.
+Each pass must store one element at the cursor plus its counter times the
+stride, and may change only the counter and two temporaries, which start
+unknown. The cursor and then the length are published. Each has to count
+exactly the stored elements, and until then every other access to that
+record traps. The shrinking branch of the builtin always traps.
+
+This assumes that the receiver, both payloads and their pools are
+pairwise disjoint, that each array owns its pool and that the cursor is
+the end of its last element. The rest of the reservation must be mapped
+and hold every new element. Header alias tags and global 11 are zero.
+Exhaustion and page growth remain in the
+[reserved growth model](manifest.md#reserved-growth).
+
 ### Compiler event recording
 
 The [event proofs](../examples/events.json) use a live, exclusive
