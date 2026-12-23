@@ -257,6 +257,53 @@ def bindings(folder, work, target):
     print("Rejected", len(changes), "changed loop and query bindings")
 
 
+def guarded_source(selfhost, work):
+    """Copy the compiler with a query before the walk.
+
+    The model then holds two bindings of the receiver when the loop starts.
+    The query answers false on every trial, so the expected results stay.
+    """
+    source = work / "selfhost"
+    shutil.copytree(selfhost, source)
+    (work / "native").symlink_to(Path(selfhost).resolve().parent / "native")
+    path = source / "codegen.goose"
+    text = path.read_text()
+    head, tail = text.split(f"fn {NAME}(", 1)
+    entry = "    var current = id;\n"
+    path.write_text(head + f"fn {NAME}(" +
+                    tail.replace(entry, "    if cg_byte_record(p, id) { return false; }\n" + entry, 1))
+    assert path.read_text() != text
+    return source
+
+
+def program_files(folder, base):
+    """Keep only the program and its bindings.
+
+    A changed body is quoted from its own bytes. The original encoding and
+    call laws would reject it before it runs, so leave them out.
+    """
+    base.mkdir()
+    for file in folder.glob("*.bend"):
+        shutil.copyfile(file, base / file.name)
+    text = (base / "Target.bend").read_text()
+    program = re.sub(r"^law encoding\d*:\n.*?^def encoding\d*\(\):\n  \{==\}\n", "",
+                     text.partition("law linkage:")[0], flags=re.M | re.S)
+    (base / "Target.bend").write_text(program)
+    return text, program, list(base.glob("*.bend"))
+
+
+def check_guarded(folder):
+    """Check the walk after a query, from the goals of guarded_source."""
+    folder = Path(folder)
+    capture.replay_rows(folder)
+    with tempfile.TemporaryDirectory() as work:
+        work = Path(work)
+        _, _, files = program_files(folder, work / "base")
+        wrong = evaluate(work, "guarded", files)
+        assert not wrong, wrong
+    print("Checked a receiver walk that starts after another query")
+
+
 def check(folder):
     folder = Path(folder)
     capture.replay_rows(folder)
@@ -264,20 +311,9 @@ def check(folder):
     changes = projections(body, folder)
     with tempfile.TemporaryDirectory() as work:
         work = Path(work)
-        base = work / "base"
-        base.mkdir()
-        for file in folder.glob("*.bend"):
-            shutil.copyfile(file, base / file.name)
-        # Only the program and its bindings are evaluated here.
-        # A changed body is quoted from its own bytes. The original encoding
-        # and call laws would reject it before it runs, so leave them out.
-        text = (base / "Target.bend").read_text()
-        program = re.sub(r"^law encoding\d*:\n.*?^def encoding\d*\(\):\n  \{==\}\n", "",
-                         text.partition("law linkage:")[0], flags=re.M | re.S)
-        (base / "Target.bend").write_text(program)
+        text, program, files = program_files(folder, work / "base")
         changes |= machine_changes(folder, text, program)
         bindings(folder, work, text)
-        files = list(base.glob("*.bend"))
         with ThreadPoolExecutor(3) as pool:
             first = pool.submit(evaluate, work, "original", files)
             trials = {label: pool.submit(evaluate, work, label, files, edits, (view,))

@@ -2258,8 +2258,11 @@ fn emit_walk(c: Context, decl: Node, start: i64, close: i64, work: Work&, out: u
             let next = local_assignment(revised, change, -1, work, out);
             if next.symbol != decl.symbol { reject(ir, change, "unexpected loop update"); }
             out.append(str(", +next => ", helper, "(n"));
-            let owner = latest(inner, ir.nodes[c.function.first].symbol);
-            for i in pos { out.append(str(", v", if i == 0 { owner } else { i })); }
+            // A query before the loop leaves a second binding of the
+            // receiver. No slot may keep the table from an earlier visit.
+            let receiver = ir.nodes[c.function.first].symbol;
+            let owner = latest(inner, receiver);
+            for i in pos { out.append(str(", v", if inner[i].symbol == receiver { owner } else { i })); }
             out.append(", next");
             flag_args(work.shared, true, false, out);
             out.append("))))), ");
