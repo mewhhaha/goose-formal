@@ -64,7 +64,7 @@ def unsupported(compiler):
             else:
                 raise AssertionError(f"accepted {name}")
             run = subprocess.run([ROOT / "gooxedo", "model", source, name, "--library"], capture_output=True, text=True)
-            assert run.returncode and "extract failed" in run.stderr and reason in run.stderr, (name, run)
+            assert run.returncode and "failed (exit 1)" in run.stderr and reason in run.stderr, (name, run)
     print(f"Both projections rejected {len(cases)} unsupported folds")
 
 
