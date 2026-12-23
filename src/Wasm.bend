@@ -3498,6 +3498,7 @@ def reads_only(code: Code) -> Bool:
     case Step{ResetPageStart{},_}: False{}
     case Step{ResetPageEnd{},_}: False{}
     case Step{RestoreMark{},_}: False{}
+    case Step{WriteBytes{_},_}: False{}
     case Step{_,next}: reads_only(next)
     case Block{body,next}: Bool.and(reads_only(body),reads_only(next))
     case Loop{body,next}: Bool.and(reads_only(body),reads_only(next))
@@ -4826,6 +4827,8 @@ def enlarge_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limi
       +ls = ls
       visit : Code = Step{Get{i},Step{Get{c},Step{Ge32{},Step{BrIf{1n},Step{Get{b},tail}}}}}
       Fork{Bool.and(outside(c,i),outside(b,i)),fill_loop(get(ls,i),get(ls,c),get(ls,b),visit,i,c,b,ls,state,m),Trap{}}
+    # A counted loop would run apart from this state and be discarded.
+    case Step{Get{i},Step{Get{c},tail}}: Trap{}
     case other: loop_result(other,ls,state,first)
 
 def enlarged_fields(fields: Slot) -> S.Value:
@@ -4849,7 +4852,8 @@ def run_resizes(+code: Code, +ls: Locals, m: Nat) -> S.Value:
 # append a row to it and pass the receiver on. The new row is staged in
 # the frame, in declaration order, and copied to the cursor as a whole.
 # The state slot for global 1 holds the only frame while it is allocated.
-# Global 1 itself never changes here, so list_step keeps it out of the state.
+# Global 1 itself has its entry value at each of these steps, so list_step
+# keeps it out of the state.
 def cell_count(cells: List<&2,S.Cell>) -> Nat:
   match cells:
     case Nil{}: 0n
@@ -5010,8 +5014,10 @@ def query_result(+value: S.Value, +ls: Locals, +state: State) -> Flow:
   Fork{minus_one(value),Run{ls,Push{Limit{True{},0n},EmptyStack{}},state},
     Fork{is_word(value),Run{ls,Push{Long{number_of(value)},EmptyStack{}},state},Trap{}}}
 
+# A callee cannot finish an append that its caller began. The caller's
+# fields then do not start with an array and with_result drops them.
 def update_result(+value: S.Value, ls: Locals, sp: Slot, fields: Slot) -> Flow:
-  Fork{completes(value),Run{ls,EmptyStack{},Editing{sp,with_result(fields,value)}},Trap{}}
+  Fork{completes(value),stored(with_result(fields,value),sp,ls,EmptyStack{}),Trap{}}
 
 # Reduce a finished call to the receiver it leaves behind. The caller
 # continues once instead of once for each path through the callee.

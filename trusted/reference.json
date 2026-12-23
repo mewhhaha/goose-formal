@@ -1776,9 +1776,9 @@
     },
     {
       "declarations": 775,
-      "kernel_sha256": "259a101c2aba53a9aa32bd1c117ab51cf226b151ba2a1223d9cdfef04ffc3ea5",
+      "kernel_sha256": "315517eca1126643954a2d90854d8082a016532456d585d8fdc2a8c5f00d3628",
       "files": {
-        "Wasm.bend": "166553d583690c5ce16c670c87c76ab3ccd214bc514185f0fa44b3d3abc2b40e",
+        "Wasm.bend": "23c325f8bbc2a9d7290b15a1b8c43f81671f2b4fe482895f2447f843b04d74b3",
         "Encode.bend": "6279dfcf4dab480487d13c2d6995d9c811e4334ca6ae0de57241ca67e8111b0e"
       }
     }

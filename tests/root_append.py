@@ -119,14 +119,35 @@ def check_bodies(folder, record):
          new, receiver([*ROOTS, [8, 8, 8, 8]], [3], SYMBOLS)),
         ("a search that clears global 1", change((visit, "ac210c410024010c000b0b")), new, None),
     ]
+    # A copy into the frame from a counted loop that runs once.
+    loop = ("2007290300210d4280c000a7ad42004220868442208821024200210b02400340200b2002591a200441106a2400"
+            "2004200da72001a74104746a4110fc0a0000200424000c010b0b")
+    cases.append(("a counted loop that writes the frame", change(("4210210b", loop + "4210210b")), new, None))
+    # Leave the new length to a second function while the append is open.
+    # The numbers 102 and 71 are not called by the original code.
     arities = dict(target["calls"])
+    assert not {102, 71} & arities.keys()
+    arities |= {102: 4, 71: 3}
+    start = body.index(bytes.fromhex(copy)) + len(copy) // 2
+    helpers = {102: body[:start] + bytes.fromhex("2008200a3602002000200c42017c200110470b200424000b"),
+               71: bytes.fromhex("2000418c016a2001a73602040b")}
+    cases.append(("an append finished by another function",
+                  bytes.fromhex("200020012002200310660b"), new, None))
     links = record["signature"]["lists"]
     terms = ["import Base", "import ./Wasm.bend as W", "import ./Semantics.bend as S",
              "import ./Signed.bend as Z", "import ./Target.bend as Target"]
+
+    def quote(code, name):
+        # Views allow the empty slice that bounds the counted loop.
+        images = wasm.Static(set(), set(), True, set(), None)
+        quoted = wasm.Body.read(Reader(code), arities.get, [], images, False).declaration(None)
+        quoted = quoted.split("law encoding")[0].replace("def code()", f"def {name}()")
+        return re.sub(r"\bcallee(\d+)\(\)", lambda m: f"helper{m[1]}()" if int(m[1]) in helpers
+                      else f"Target.callee{m[1]}()", quoted)
+
+    terms += [quote(helpers[i], f"helper{i}") for i in (71, 102)]
     for i, (_, code, args, _) in enumerate(cases):
-        quoted = wasm.Body.read(Reader(code), arities.get, [], None, False).declaration(None)
-        quoted = quoted.split("law encoding")[0].replace("def code()", f"def code{i}()")
-        terms += [re.sub(r"\bcallee(\d+)\(\)", r"Target.callee\1()", quoted),
+        terms += [quote(code, f"code{i}"),
                   f"def answer{i}() -> S.Value:\n"
                   f"  W.run_lists(code{i}(),Target.inputs({arguments(*args)},0n,0n,0n,0n),64n,{links}n)\n"]
     # The instructions must also fit the columns. Give the unchanged body
