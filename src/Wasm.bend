@@ -51,6 +51,8 @@ type Instr is Data:
   StoreHalf{}
   LoadBytes64{}
   StoreBytes64{}
+  StoreF32{}
+  StoreF64{}
   Static32{lo: Nat, mid: Nat, hi: Nat}
   Mul64{}
   Product64{}
@@ -7492,3 +7494,75 @@ def emission_open(ls: Locals, base: Slot, +room: Nat, +code: Code, +sites: List<
 
 def run_emission(+code: Code, +ls: Locals, +m: Nat, +sites: List<&2,Site>, +keys: List<&2,Nat>, +room: Nat) -> S.Value:
   emission_open(ls,get(ls,0n),room,code,sites,keys,m)
+
+# A function can store a floating-point value in its own stack frame and
+# read the bytes back. The frame starts empty and lies above every record,
+# so each instruction reaches either the frame or the record. The bytes
+# of a value are the low-order digits of its bit pattern.
+def frame_word(i: Instr, v: Slot) -> Slot:
+  match i v:
+    case StoreF32{} Float32{x}: Parcel{S.byte_image(4n,x)}
+    case StoreF64{} Float64{x}: Parcel{S.byte_image(8n,x)}
+    case StoreBytes64{} Long{x}: Parcel{S.byte_image(8n,x)}
+    case StoreBytes64{} Parcel{+xs}: Bool.pick(Slot,Nat.is_eq(S.count(xs),8n),Parcel{xs},Unknown{})
+    case _ _: Unknown{}
+
+def frame_byte(v: Slot) -> Slot:
+  match v:
+    case Parcel{x <> Nil{}}: Small{x}
+    case _: Unknown{}
+
+# The trip counter and its byte offset are constants. Settle them, so that
+# a later use does not repeat the arithmetic behind them.
+def value_step(i: Instr, s: Stack, ls: Locals, +frame: State, m: Nat, budget: Nat) -> Flow:
+  match i s:
+    case StoreF32{} Push{v,Push{Frame{at},rest}}: write_bytes(frame_word(StoreF32{},v),Frame{at},ls,rest,frame)
+    case StoreF64{} Push{v,Push{Frame{at},rest}}: write_bytes(frame_word(StoreF64{},v),Frame{at},ls,rest,frame)
+    case StoreBytes64{} Push{v,Push{Frame{at},rest}}: write_bytes(frame_word(StoreBytes64{},v),Frame{at},ls,rest,frame)
+    case Load8{} Push{Frame{at},rest}: push(frame_byte(block_load(1n,Frame{at},frame)),ls,rest,frame)
+    case Add32{} Push{Offset{n},Push{Frame{at},rest}}: literal_address(Nat.add(at,n),ls,rest,frame)
+    case Mul64{} Push{Long{8n},Push{Long{x},rest}}: settle_byte(S.multiply(64n,x,8n),k => Run{ls,Push{Long{k},rest},frame})
+    case Add64{} Push{Long{1n},Push{Long{x},rest}}: settle_byte(S.sum(64n,x,1n),k => Run{ls,Push{Long{k},rest},frame})
+    case Or64{} Push{Shifted64{x,n},Push{Long{a},rest}}:
+      settle_byte(B.low(6n,n),k => Run{ls,Push{Long{B.word_or(64n,a,B.low(64n,B.shift(k,x)))},rest},frame})
+    # There is no output buffer that bounds a 32-bit count.
+    case Extend32{} Push{Offset{n},rest}: Run{ls,Push{Long{B.low(32n,n)},rest},frame}
+    # The array has one element and its index is a constant.
+    case Gt32{} Push{Flag{b},Push{Flag{a},rest}}: Run{ls,Push{Flag{Bool.and(a,Bool.not(b))},rest},frame}
+    case op stack: advance_step(op,stack,ls,frame,m,budget)
+
+def beside_record(mine: Bool, i: Instr, s: Stack, ls: Locals, record: State, frame: State, m: Nat, budget: Nat) -> Flow:
+  match mine:
+    case True{}: ahead(frame,advance_step(i,s,ls,record,m,budget))
+    case False{}: beside(record,value_step(i,s,ls,frame,m,budget))
+
+def beside_values(+i: Instr, +s: Stack, ls: Locals, record: State, frame: State, m: Nat, budget: Nat) -> Flow:
+  beside_record(record_operand(i,s),i,s,ls,record,frame,m,budget)
+
+def values_step(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
+  match state:
+    case Stores{record,frame}: beside_values(i,s,ls,record,frame,m,budget)
+    case _: Trap{}
+
+# A loop over the bytes of one value takes at most sixteen trips and a
+# final test. No trip can allocate another frame.
+def values_turn(remaining: Nat, body: Code, ls: Locals, state: State, m: Nat) -> Flow:
+  drive(~values_step,~nested,body,Run{ls,EmptyStack{},state},m,0n,0n,0n)
+
+def values_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
+  match body:
+    case Step{Get{i},Step{Get{j},Step{GeS64{},rest}}}:
+      rounds_by(~values_turn,17n,Step{Get{i},Step{Get{j},Step{GeS64{},rest}}},Jump{0n,ls,state},m)
+    case other: loop_result(other,ls,state,first)
+
+# The frame has to be released on every path to the end.
+def observe_values(f: Flow) -> S.Value:
+  match f:
+    case Run{ls,s,Stores{record,Writing{Saved{},Nil{},Nil{},0n,0n,0n,Area{0n,mem,Unknown{}}}}}: observe(Run{ls,s,record})
+    case Fork{b,yes,no}: S.choose(S.bit(b),observe_values(yes),observe_values(no))
+    case _: S.Fault{}
+
+def run_values(+code: Code, +ls: Locals, m: Nat) -> S.Value:
+  frame : State = Writing{Saved{},Nil{},Nil{},0n,0n,0n,Area{0n,BaseLocals{},Unknown{}}}
+  start : Flow = Run{ls,EmptyStack{},Stores{prepare(ls,initial(get(ls,0n))),frame}}
+  observe_values(drive(~values_step,~values_loop,code,start,m,10n,10n,allowance(code)))

@@ -1237,6 +1237,28 @@ fn binary_op(ir: IR, n: Node, shift_count: bool = false) -> const u8[:] {
     return "";
 }
 
+// A loop over a few constant integers that only updates locals is written
+// out, one binding per trip and update. Return the number of trips, or 0.
+fn repeats(ir: IR, n: Node) -> i64 {
+    if n.kind != N_FOR || n.ty != 0 || n.left < 0 || n.right < 0 || n.first < 0 || n.third >= 0 || n.next < 0 { return 0; }
+    let range = ir.nodes[n.left];
+    if range.kind != N_RANGE || range.ty != I64 || range.integer != 17 || range.left < 0 || range.right < 0 { return 0; }
+    let name = ir.nodes[n.first];
+    if name.kind != N_BINDING || name.ty != I64 || name.symbol < 0 || name.next >= 0 { return 0; }
+    let start = ir.nodes[range.left];
+    let end = ir.nodes[range.right];
+    if start.kind != N_INTEGER || start.ty != I64 || start.integer != 0 || start.coerced >= 0 ||
+       end.kind != N_INTEGER || end.ty != I64 || end.integer < 1 || end.integer > 16 || end.coerced >= 0 { return 0; }
+    var at = ir.nodes[n.right].first;
+    if ir.nodes[n.right].kind != N_BLOCK || at < 0 { return 0; }
+    while at >= 0 {
+        let item = ir.nodes[at];
+        if item.kind != N_ASSIGN || item.left < 0 || ir.nodes[item.left].kind != N_NAME { return 0; }
+        at = item.next;
+    }
+    return end.integer;
+}
+
 // A signed range can reject an end position before the first
 // byte read. Use checked i64 arithmetic for its guard and indices.
 fn signed_range(ir: IR, f: Node) -> bool {
@@ -1262,6 +1284,14 @@ recursive fn emit_sum(c: Context, at: Node, work: Work&, out: u8[>..]&) {
 fn byte_slice(t: Ty) -> bool {
     t.kind == 6 && t.element == U8 && t.count < 0 && t.storage == 0 &&
         ((t.array_kind == 0 && t.flags == 4) || (t.array_kind == 5 && (t.flags == 0 || t.flags == 4)))
+}
+
+// A local array that holds one floating-point value.
+fn float_array(ir: IR, ty: i64) -> bool {
+    if ty < 0 { return false; }
+    let t = ir.types[ty];
+    return t.kind == 5 && t.array_kind == 0 && (t.element == F32 || t.element == F64) && t.count == 1 &&
+        t.storage == 0 && t.flags == 0;
 }
 
 fn fixed_bytes(t: Ty) -> bool {
@@ -1562,6 +1592,11 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             }
             out.append("])");
         }
+    } else if n.kind == N_ARRAY && float_array(ir, n.ty) {
+        if n.first < 0 || ir.nodes[n.first].next >= 0 || ir.nodes[n.first].ty != ir.types[n.ty].element {
+            reject(ir, n, "expected one floating-point element");
+        }
+        expr(c, n.first, work, out);
     } else if n.kind == N_ARRAY && fixed_bytes(ir.types[n.ty]) && writer(ir, c.function) {
         let count = ir.types[n.ty].count;
         var item = n.first;
@@ -2144,6 +2179,22 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                     out.append(str("S.apply(~S.push, v", c.cell, ", "));
                 }
                 expr(c, base.next, work, out); out.push(')');
+                return;
+            }
+            if s.declaration == -1 && s.name >= 0 && ir.tokens[s.name].bytes_name && n.ty == BYTES && n.first >= 0 &&
+               ir.nodes[n.first].next < 0 && ir.nodes[n.first].kind == N_NAME && ir.nodes[n.first].coerced < 0 &&
+               float_array(ir, ir.nodes[n.first].ty) {
+                let declared = ir.symbols[ir.nodes[n.first].symbol].declaration;
+                if declared < 0 || (ir.nodes[declared].flags & F_VAR) != 0 || ir.nodes[declared].right < 0 ||
+                   ir.nodes[ir.nodes[declared].right].kind != N_ARRAY { reject(ir, n, "expected an array literal that never changes"); }
+                // The array ends with the function, so its bytes cannot be the answer.
+                let answer = ir.types[c.function.ty].element;
+                if answer < 0 || answer > F64 { reject(ir, n, "expected no view as the result beside the bytes of a local"); }
+                // The only element of the array is bound under its name.
+                let values = latest(c.bindings, ir.nodes[n.first].symbol);
+                if values < 0 || c.bindings[values].ty != ir.nodes[n.first].ty { reject(ir, n, "expected a local array"); }
+                work.memory = true;
+                out.append(str("S.float_bytes(v", values, ")"));
                 return;
             }
             if n.ty != I64 || s.declaration != -1 || s.name < 0 || !ir.tokens[s.name].len_name ||
@@ -9456,11 +9507,29 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
             cell = bindings.len;
             out.append(str("), +v", cell, " => "));
             bindings.push(Binding { -1, ir.nodes[f.first].ty });
+        } else if repeats(ir, n) > 0 && !work.revising && cell < 0 && field < 0 {
+            let trips = repeats(ir, n);
+            for i in trips {
+                out.append(str("S.bind(S.word(", i, "n), +v", bindings.len, " => "));
+                bindings.push(Binding { ir.nodes[n.first].symbol, I64 });
+                close += 1;
+                var item = ir.nodes[n.right].first;
+                while item >= 0 {
+                    out.append("S.bind(");
+                    let next = local_assignment(Context { ir, bindings, f, cell }, ir.nodes[item], -1, work, out);
+                    out.append(str(", +v", bindings.len, " => "));
+                    bindings.push(next);
+                    close += 1;
+                    item = ir.nodes[item].next;
+                }
+            }
+            close -= 1;
         } else if !nested && n.kind == N_WHILE && cell >= 0 && word_cell(ir, f) >= 0 {
             emit_cursor_loop(c, n, start, close, work, out);
             return;
         } else if n.kind == N_VARIABLE && ((n.flags & F_VAR) == 0 || word_cell(ir, f) >= 0 ||
-                  (n.next >= 0 && ir.nodes[n.next].kind != N_FOR && ir.nodes[n.next].kind != N_WHILE &&
+                  (n.next >= 0 && (ir.nodes[n.next].kind != N_FOR || repeats(ir, ir.nodes[n.next]) > 0) &&
+                   ir.nodes[n.next].kind != N_WHILE &&
                    ir.nodes[n.next].kind != N_LOOP && !counted(ir, n))) {
             if (n.flags & F_MULTI) != 0 || n.symbol < 0 || n.right < 0 || n.ty != ir.nodes[n.right].ty {
                 reject(ir, n, "expected a single local without conversion");

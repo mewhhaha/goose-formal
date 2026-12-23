@@ -8,6 +8,7 @@ import { afterWalk } from "./after_walk.mjs";
 import { branchingWalk } from "./branch_walks.mjs";
 import { numericTypes } from "./numeric_types.mjs";
 import { floatValue } from "./float_value.mjs";
+import { floatBits, floatSetter } from "./float_bits.mjs";
 import { literalTree } from "./literal_tree.mjs";
 import { bottomCheck } from "./bottom.mjs";
 import { recursiveQueries, recursiveQuery } from "./recursive.mjs";
@@ -1091,6 +1092,10 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   numericTypes(call, programTables);
 } else if (name === "opt_float_value") {
   floatValue(call, programTables);
+} else if (name === "float_bits") {
+  floatBits(call, instance.exports.s, instance.exports.memory);
+} else if (name === "set_token_float" || name === "set_node_float") {
+  floatSetter(name, call, instance.exports.s, instance.exports.memory);
 } else if (name === "check_literal_tree") {
   literalTree(call, programTables);
 } else if (name in recursiveQueries) {

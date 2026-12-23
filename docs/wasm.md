@@ -1385,6 +1385,23 @@ that passes the text on. The range check shifts the largest i64
 right by 0, 10, 20, 30 or 40. The evaluator keeps such a value as a
 limit with fewer bits, never as a written-out number.
 
+### Bytes of a floating-point value
+
+[`float_bits`](../examples/floats/bits/BACKEND.bend) stores an f64 in its
+own stack frame and reads it back byte by byte. The evaluator for such a
+function keeps the frame apart from any record. The frame holds a list of
+bytes, starts empty and must be released before the result is observed.
+`f32.store` and `f64.store` write the bytes of the bit pattern, and a
+load or store outside the frame faults. A loop over the bytes gets 17
+rounds, one more than the longest loop the source capture accepts. The
+[runtime test](../tests/float_bits.mjs) passes 1,171 bit patterns through
+a Wasm adapter, with NaN payloads, and checks that the memory below the
+stack pointer does not change.
+
+The [setters](../examples/floats/setter/BACKEND.bend) of tokens and nodes
+inline that function and store the bits in an integer field. One proof
+covers both. Their test checks every byte around the field.
+
 ### Whole blocks and a tail
 
 [`cache_sp_bytes`](../examples/cache/bytes/BACKEND.bend) mixes a byte

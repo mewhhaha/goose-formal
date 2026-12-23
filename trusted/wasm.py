@@ -235,6 +235,9 @@ def instruction(r, op, images=None, byte_result=False, runtime=False):
     if op == 0x2e:
         expect((r.u32(), r.u32()) == (1, 0), "unsupported signed i16 load")
         return "LoadS16{}"
+    if op in (0x38, 0x39):
+        expect((r.u32(), r.u32()) == (op - 0x36, 0), "unsupported floating-point store")
+        return "StoreF32{}" if op == 0x38 else "StoreF64{}"
     if op in (0x28, 0x36):
         align, offset = r.u32(), r.u32()
         if runtime and op == 0x28 and align == 0 and offset < 128:

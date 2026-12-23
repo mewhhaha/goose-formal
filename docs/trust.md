@@ -729,6 +729,20 @@ round a literal of type f32. Its contract allows a NaN for built-in
 types other than f32. It excludes a NaN with an alias type, including an
 alias of f64, because the contract cannot call the type query.
 
+### Bytes of a floating-point value
+
+`bytes_of` accepts one more argument: an immutable local array with one
+f32 or f64 element. The source semantics reads it as the four or eight
+bytes of the bit pattern, lowest first, as Wasm stores them. This is a
+statement about the target, since the language leaves the byte order to
+it. The stored bits include the payload of a NaN, so no condition is
+needed. The array cannot be read in any other way, and both readers of
+the source refuse one declared with `var`.
+
+A loop over `0..n`, with n a constant from 1 to 16, is captured trip by
+trip if its body only assigns to locals. [`float_bits`](../examples/floats/bits)
+uses both to return the bits of an f64 as an i64.
+
 ### Unsigned sums
 
 The [word examples](../examples/word_ops/plan.json) prove each result

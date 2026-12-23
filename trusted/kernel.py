@@ -2744,8 +2744,15 @@ def copied_load_statement():
             f"(Records_3a_read x0 (Records_3a_absolute +x1 +x2 x3)) x0 x6 x5 {after}) : Wasm_3a_Flow}}")
 
 
+def float_frame(root, source):
+    """Whether the captured program reads the bytes of a floating-point value."""
+    if root.get("float_frame", False) is not ("G.FloatBytes{" in source):
+        raise ValueError("invalid frame for the bytes of a floating-point value")
+    return "float_frame" in root
+
+
 def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=None, walks=None, span=False,
-                 breaks=False, nest=None, budgets=None, deep=None, limited=()):
+                 breaks=False, nest=None, budgets=None, deep=None, limited=(), values=False):
     """Match the whole theorem, including quantifiers and all premises.
 
     Reconstruct the expected BendTT terms from the checked signature, without
@@ -3063,6 +3070,11 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                 # fields of the parent have no writable address at all.
                 key = nat(inner[0]["ordinal"], 8191)
                 runner = f"(Semantics_3a_put {key} {runner} Semantics_3a_blank)"
+        if values:
+            # The bytes of a floating-point value live in a private frame.
+            if runner != f"(Wasm_3a_run Target_3a_code {slots} x{m})":
+                raise ValueError("the bytes of a floating-point value need an ordinary function")
+            runner = f"(Wasm_3a_run__values +Target_3a_code +{slots} x{m})"
         expected["Target_3a_execution"] = (bind(inputs)
             + f"{{{runner} == {evaluate(m)} : Semantics_3a_Value}}")
         expected["Target_3a_compiled"] = transfer(inputs, runner, True)
@@ -3116,7 +3128,8 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False):
                            "span" in root, root.get("search", False),
                            {**nest["nest"], "params": nest["params"]} if nest else None,
                            loop_budgets(capture["functions"]),
-                           *audited_bounds(capture["functions"])) if signature else {})
+                           *audited_bounds(capture["functions"]),
+                           values=float_frame(root, source)) if signature else {})
     if pin:
         checks["interpreters"] = reference.audit(folder, kernel, target is not None, scope is not None)
     if "\nMask_3a_signed__zero :" in kernel:

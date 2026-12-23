@@ -756,6 +756,9 @@ class Capture:
             return f"W.walk_answer({args}, p{bound})" if bound is not None else f"W.run_answer({args})"
         if walk_parameters(self.evidence["functions"][0]) is not None:
             return f"W.walk_tables({args})"
+        if self.evidence["functions"][0].get("float_frame"):
+            require(bound is None, "unexpected walk beside the bytes of a floating-point value")
+            return f"W.run_values({args})"
         return f"W.walk({args}, p{bound})" if bound is not None else f"W.run({args})"
 
     def rows_json(self):
@@ -2535,6 +2538,9 @@ class Projection:
                     and results == [1] and len(entry["params"]) > 2 and set(entry["params"][1:]) == {5}):
                 entry["nest"] = {"limit": self.depth_limit(statements[0], params[-1]), "calls": []}
             tree = self.statements(fn, statements, results, scope, prefixes)
+        # The array ends with the function, so its bytes cannot be the answer.
+        require("G.FloatBytes{" not in tree or all(ty in range(1, 12) for ty in results),
+                "expected no view as the result beside the bytes of a local")
         found = (self.idle_loops, self.inner_tables, len(self.free_rows)) != before
         require(self.idle_loops == before[0] or key == next(iter(self.functions)) and "idle_loops" in entry,
                 "a growth loop needs the entry condition of the checked function")
@@ -6326,7 +6332,7 @@ class Projection:
         # A plain local can also precede another local. Only consume
         # both here if they really introduce a two-variable while loop.
         second = row(self.nodes, decl["next"])
-        return second["kind"] in (28, 29, 30) or (
+        return second["kind"] in (28, 30) or second["kind"] == 29 and not self.repeats(second) or (
             second["kind"] == 10 and second["flags"] & 1 and second["next"] != -1
             and row(self.nodes, second["next"])["kind"] == 28)
 
@@ -6470,6 +6476,8 @@ class Projection:
             elif n["kind"] == 10:
                 if n["type_id"] not in TYPES and row(self.types, n["type_id"])["kind"] in (7, 8):
                     slot, value = self.bind_row(fn, n, scope)
+                elif n["type_id"] not in TYPES and self.float_array(n["type_id"]):
+                    slot, value = self.bind_float_array(fn, n, scope)
                 else:
                     init = row(self.nodes, n["right"])
                     if init["kind"] != 20 and self.changes_receiver(fn, init):
@@ -6571,6 +6579,8 @@ class Projection:
             elif n["kind"] == 28 and "descent" in self.functions[fn["id"]]:
                 require(not nested, "recursive field search in returning guard")
                 return self.search_fields(fn, statements, n, results, scope)
+            elif n["kind"] == 29 and self.repeats(n) and fn["id"] not in self.revising:
+                self.repeated(fn, n, scope, prefixes)
             elif n["kind"] == 29:
                 if nested and len(statements) == 2:
                     return self.rounds(fn, [], n, statements[1:], results, scope)
@@ -7243,6 +7253,65 @@ class Projection:
         while base["kind"] == 18:
             base = row(self.nodes, base["left"])
         return base["kind"], base["symbol"], base["aux"], base["integer"]
+
+    def repeats(self, loop):
+        """The trips of a loop over constants from zero whose body only
+        assigns to names, or 0. Such a loop is captured trip by trip."""
+        if loop["next"] == -1:
+            return 0
+        source, block = row(self.nodes, loop["left"]), row(self.nodes, loop["right"])
+        if source["kind"] != 46 or block["kind"] != 11 or block["first"] == -1:
+            return 0
+        start, end = row(self.nodes, source["left"]), row(self.nodes, source["right"])
+        if not (start["kind"] == end["kind"] == 12 and start["integer"] == 0 and 1 <= end["integer"] <= 16
+                and all(n["kind"] == 36 and row(self.nodes, n["left"])["kind"] == 17
+                        for n in chain(self.nodes, block["first"]))):
+            return 0
+        return end["integer"]
+
+    def repeated(self, fn, loop, scope, prefixes):
+        name, source, block = (row(self.nodes, loop[key]) for key in ("first", "left", "right"))
+        require(self.record(loop)["text"] == "for" and loop["type_id"] == 0
+                and loop["third"] == loop["coerced_type"] == loop["captures"] == -1, "expected a counted loop")
+        self.record(source)
+        self.record(block)
+        require(name["type_id"] == source["type_id"] == 5 and name["next"] == name["left"] == name["right"] == -1
+                and source["integer"] == 17 and source["token"] == loop["token"]
+                and source["first"] == source["next"] == source["third"] == source["coerced_type"]
+                == source["captures"] == source["symbol"] == -1, "expected a half-open i64 range")
+        for i, side in enumerate(("left", "right")):
+            bound = row(self.nodes, source[side])
+            require(bound["type_id"] == 5 and self.term(bound["id"], scope) == f"G.Integer{{{(0, self.repeats(loop))[i]}n}}",
+                    "expected constant i64 range bounds")
+        inside = set(scope)
+        slot = self.bind(fn, name, 48, inside)
+        # Every trip binds the counter again, below the updated locals.
+        for i in range(self.repeats(loop)):
+            prefixes.append(f"G.Let{{{slot}n, G.Integer{{{i}n}},")
+            for n in chain(self.nodes, block["first"]):
+                self.record(n)
+                target, value = self.local_assign(n, inside)
+                prefixes.append(f"G.Let{{{target}n, {value},")
+
+    def float_array(self, ty):
+        """A local array type with one floating-point element."""
+        t = row(self.types, ty)
+        return (t["kind"] == 5 and t["element"] in (10, 11) and t["count"] == 1
+                and t["array_kind"] == t["storage"] == t["flags"] == 0 and t["size"] == TYPES[t["element"]][3] // 8)
+
+    def bind_float_array(self, fn, n, scope):
+        """Bind the only element under the name of the array. Only bytes_of can read it."""
+        init = row(self.nodes, n["right"])
+        element = row(self.types, n["type_id"])["element"]
+        self.check_type(element)
+        require(self.record(init)["text"] == "[" and init["kind"] == 24 and init["type_id"] == n["type_id"]
+                and all(init[key] == -1 for key in ("left", "right", "third", "symbol", "coerced_type", "captures")),
+                "expected an array literal")
+        value, = chain(self.nodes, init["first"])
+        require(value["type_id"] == element and value["coerced_type"] == -1, "expected one floating-point element")
+        tree = self.term(value["id"], scope)
+        slot = self.bind(fn, n, 10, scope, reference={"name": TYPES[element][0] + "[1]"})
+        return slot, tree
 
     def rounds(self, fn, decls, loop, rest, results, outer):
         """A loop over integers. It has a fixed number of rounds and changes only the given locals."""
@@ -9124,6 +9193,19 @@ class Projection:
                     and row(self.symbols, source["symbol"])["flags"] & 64)),
                     "unsupported cast")
             return ("G.WrapU64{" if wrapping else "G.CastU64{") + term(n["left"]) + "}"
+        if k == 20 and t["text"] == "bytes_of" and row(self.symbols, sym)["node"] == -1:
+            builtin, name = row(self.symbols, sym), row(nodes, n["left"])
+            values, = chain(nodes, n["first"])
+            self.record(name)
+            self.record(values)
+            require(builtin["flags"] & 64 and builtin["node"] == -1
+                    and row(self.tokens, builtin["name_token"])["text"] == "bytes_of" and name["kind"] == values["kind"] == 17
+                    and name["symbol"] == sym and byte_view(row(self.types, ty)) and values["symbol"] in scope
+                    and values["coerced_type"] == values["captures"] == -1 and self.float_array(values["type_id"])
+                    and row(nodes, bindings[values["symbol"]]["node"])["type_id"] == values["type_id"],
+                    "expected the bytes of a local floating-point array")
+            self.memory = True
+            return f"G.FloatBytes{{G.Name{{{bindings[values['symbol']]['slot']}n}}}}"
         if k == 20:
             return self.call(n, scope, forward=forward, tail=tail)
         if k == 22 and ty in SCALAR_ROWS:
@@ -9228,6 +9310,9 @@ def capture_root(ir, root, *, specialization=False, separate_masks=False):
     if project.output_globals:
         require(fn.get("output") and not flags, "unexpected output global")
         fn["output_globals"] = project.global_layout(project.output_globals)
+    if any("G.FloatBytes{" in body for body in project.definitions):
+        # The compiled code stores the value in a stack frame of its own.
+        fn["float_frame"] = True
     nodes = list(project.projection.values())
     evidence = {"function": name, "root": fn["root"], "symbols": project.bindings,
                 "uses_memory": project.memory, "functions": list(project.functions.values()),
