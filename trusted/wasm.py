@@ -87,6 +87,8 @@ class Static:
     empty_views: bool = False
     views: set | None = None
     streams: list | None = None
+    # Error messages are as long as stream payloads.
+    messages: bool = False
 
 
 def short_negative(*groups):
@@ -208,7 +210,7 @@ def instruction(r, op, images=None, byte_result=False, runtime=False):
         mask = n & (n - 1) == 0 and r.data[r.i:r.i+1] == b"\x83"
         if images and images.empty_views and 8192 <= n < 1 << 20 and not mask:
             return f"EmptyView{{{n & 127}n, {n >> 7 & 127}n, {n >> 14}n}}"
-        if images and images.views is not None and 1 <= n >> 32 <= (4095 if images.streams else 48):
+        if images and images.views is not None and 1 <= n >> 32 <= (4095 if images.streams or images.messages else 48):
             address, width = n & 0xFFFFFFFF, n >> 32
             if address < 1 << 20:
                 images.views.add((address, width))
@@ -639,7 +641,7 @@ class Target:
         first = 0
         slots = {}
         for index, layout in enumerate(capture.records):
-            writable = ((not capture.results or capture.receiver is not None) and not capture.emission and not capture.evidence["functions"][0].get("guarded_push")
+            writable = ((not capture.results or capture.receiver is not None) and capture.report is None and not capture.emission and not capture.evidence["functions"][0].get("guarded_push")
                         and not capture.writer and not (capture.link and index == 0) and (capture.revision is None or capture.slice_edit)
                         and capture.receiver in (None, index) and (not capture.stores or index in capture.stores)
                         and not layout["name"].startswith("const "))
@@ -1304,6 +1306,7 @@ def decode(ir, captured, source, indices, module):
                and sorted(nested.values()) == [1, 2], "expected three recursive loops and two nested queries")
     bodies = {}
     active = set()
+    reporter = None
     empty_views = any(n["kind"] == 14 for n in captured.evidence["nodes"])
     images = (Static({g["address"] for g in captured.globals}, set(), empty_views)
               if captured.writer or captured.globals or empty_views else None)
@@ -1316,6 +1319,10 @@ def decode(ir, captured, source, indices, module):
     elif captured.trace is not None:
         meta["streams"] = output_imports(module)
         images = Static(set(), set(), empty_views, set(), meta["streams"])
+    elif captured.report is not None:
+        expect(captured.report in indices, "error reporter has no Wasm binding")
+        reporter = meta["report"] = indices[captured.report]
+        images = Static(set(), set(), empty_views, set(), messages=True)
     elif empty_views:
         strings = {n["token"] for n in captured.evidence["nodes"] if n["kind"] == 14}
         if any(t["id"] in strings and t["text"] != '""' for t in captured.evidence["tokens"]):
@@ -1339,6 +1346,9 @@ def decode(ir, captured, source, indices, module):
             calls = []
 
             def call(j):
+                if j == reporter:
+                    # The one call without a quoted body. The proof ends there.
+                    return None
                 if i == j and ((recursive and i == main) or i in nested):
                     arity = len(functions[0]["params"]) if i == main else arities[i]
                     calls.append([j, arity])
@@ -1391,7 +1401,7 @@ def decode(ir, captured, source, indices, module):
         expect(buffers == 1 or (buffers == 0 and returned_slice and images and images.views),
                "returned view needs one input buffer or static literals")
     if images and images.views:
-        meta["static_views"] = [module.image(a, n, output="streams" in meta) for a, n in sorted(images.views)]
+        meta["static_views"] = [module.image(a, n, output="streams" in meta or "report" in meta) for a, n in sorted(images.views)]
     if emission := captured.emission:
         if "calls" in emission:
             sites, targets, spaces = {}, [], []

@@ -251,7 +251,7 @@ let SEVERAL = -2;
 // A void function can also expose the final scalar fields of a single
 // exclusive record. Cursors have a separate, fixed state representation.
 fn edit_slot(ir: IR, f: Node) -> i64 {
-    if f.left >= 0 || writer(ir, f) { return -1; }
+    if f.left >= 0 || writer(ir, f) || reports(ir, f) { return -1; }
     if link_mode(ir, f) != 0 { return 0; }
     var id = f.first;
     var slot: i64 = 0;
@@ -281,6 +281,13 @@ fn edit_slot(ir: IR, f: Node) -> i64 {
         slot += 1;
     }
     return result;
+}
+
+// A function that ends by passing an error to a reporter. It only reads
+// its record, and its result lists the token and the message.
+fn reports(ir: IR, f: Node) -> bool {
+    return f.symbol >= 0 && f.first >= 0 && ir.symbols[f.symbol].declaration >= 0 &&
+           ir.reports[ir.symbols[f.symbol].declaration] && projected(ir, ir.nodes[f.first].ty);
 }
 
 fn edits(ir: IR, f: Node) -> bool {
@@ -382,7 +389,7 @@ fn check_function(ir: IR, f: Node) {
         if f.left >= 0 { reject(ir, f, "expected a void array writer"); }
         return;
     }
-    if output_body(ir, f) || slice_groups(ir, f) || edits(ir, f) { return; }
+    if output_body(ir, f) || slice_groups(ir, f) || reports(ir, f) || edits(ir, f) { return; }
     if f.left < 0 { reject(ir, f, "expected a result"); }
     let a = ir.nodes[f.left];
     if a.next >= 0 && ir.nodes[a.next].next >= 0 { reject(ir, f, "expected one or two results"); }
@@ -2191,7 +2198,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                 if !allow_effect { reject(ir, n, "record publication outside a tail call"); }
                 check_answer_call(c, n, f);
             }
-            if output_body(ir, f) && !allow_effect { reject(ir, n, "output in a scalar expression"); }
+            if (output_body(ir, f) || reports(ir, f)) && !allow_effect { reject(ir, n, "output in a scalar expression"); }
             let mutates = stateful(ir, f);
             if !allow_effect && append_field(ir, id) >= 0 {
                 reject(ir, n, "table mutation in a scalar expression");
@@ -7791,6 +7798,134 @@ fn last_depth(ir: IR, f: Node) -> i64 {
     return last.integer;
 }
 
+// The call that reports an error lists its token and message. Whatever
+// the reporter stores is unknown, so the path ends there or returns a
+// constant or a local.
+fn emit_report(c: Context, id: i64, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let n = ir.nodes[id];
+    let callee = direct_callee(ir.nodes, ir.symbols, n);
+    if callee < 0 || n.ty != 0 || n.coerced >= 0 || n.captures >= 0 { reject(ir, n, "expected an error report"); }
+    let f = ir.nodes[callee];
+    if !ir.tokens[f.token].reporter {
+        if !reports(ir, f) || f.left >= 0 { reject(ir, n, "expected an error report"); }
+        expr(c, id, work, out, true);
+        return;
+    }
+    let owner = ir.nodes[n.first];
+    let param = ir.nodes[f.first];
+    if owner.next < 0 || param.next < 0 || f.left >= 0 || owner.ty != param.ty || record_local(c, owner) != 0 {
+        reject(ir, n, "expected a report to the same record");
+    }
+    let token = ir.nodes[owner.next];
+    let formal = ir.nodes[param.next];
+    if token.next < 0 || formal.next < 0 || formal.ty != I64 || (token.ty != I64 && token.ty != I32) ||
+       ir.nodes[token.next].next >= 0 || ir.nodes[formal.next].next >= 0 || !byte_slice(ir.types[ir.nodes[formal.next].ty]) ||
+       !byte_slice(ir.types[ir.nodes[token.next].ty]) {
+        reject(ir, n, "expected a token and a message");
+    }
+    work.memory = true;
+    out.append("S.apply(~S.pair, S.apply(~S.pair, ");
+    if token.ty == I32 { out.append("S.widen32("); }
+    expr(c, owner.next, work, out);
+    if token.ty == I32 { out.push(')'); }
+    out.append(", ");
+    expr(c, token.next, work, out);
+    out.append("), S.bit(True{}))");
+}
+
+fn emit_unreported(c: Context, value: i64, trace: i64, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let left = c.function.left;
+    if (value >= 0) != (left >= 0) { reject(ir, c.function, "result count differs"); }
+    if value >= 0 {
+        if ir.nodes[value].next >= 0 || ir.nodes[left].next >= 0 || ir.nodes[value].ty != ir.nodes[left].ty {
+            reject(ir, ir.nodes[value], "expected one result without conversion");
+        }
+        out.append("S.apply(~S.pair, ");
+    }
+    if trace >= 0 { emit_report(c, trace, work, out); } else { out.append("S.bit(True{})"); }
+    if value >= 0 {
+        let kind = ir.nodes[value].kind;
+        if trace >= 0 && kind != N_INTEGER && kind != N_BOOL && kind != N_NAME {
+            reject(ir, ir.nodes[value], "expected a fixed result after an error report");
+        }
+        out.append(", ");
+        expr(c, value, work, out);
+        out.push(')');
+    }
+}
+
+// The statements on one path. A block that falls off its end continues
+// with the statements behind it, without the names it has bound.
+recursive fn report_path(ir: IR, f: Node, first: i64, at: i64, bindings: Binding[>..]&, work: Work&, out: u8[>..]&) {
+    let saved = bindings.len;
+    var id = first;
+    var close = 0;
+    var done = false;
+    while id >= 0 && !done {
+        let n = ir.nodes[id];
+        let c = Context { ir, bindings, f, -1 };
+        if n.kind == N_VARIABLE {
+            if (n.flags & F_MULTI) != 0 || n.symbol < 0 || n.right < 0 || n.ty != ir.nodes[n.right].ty {
+                reject(ir, n, "expected a single local without conversion");
+            }
+            out.append("S.bind(");
+            expr(c, n.right, work, out);
+            out.append(str(", +v", bindings.len, " => "));
+            bindings.push(Binding { n.symbol, n.ty });
+            close++;
+        } else if n.kind == N_ASSIGN || (n.kind == N_IF && n.third < 0 && n.right >= 0 && ir.nodes[n.right].first >= 0 &&
+                  ir.nodes[ir.nodes[n.right].first].kind == N_ASSIGN && ir.nodes[ir.nodes[n.right].first].next < 0) {
+            let change = if n.kind == N_IF { ir.nodes[ir.nodes[n.right].first] } else { n };
+            if ir.nodes[change.left].kind != N_NAME { reject(ir, n, "store beside an error report"); }
+            out.append("S.bind(");
+            let next = local_assignment(c, change, if n.kind == N_IF { n.left } else { -1 }, work, out);
+            out.append(str(", +v", bindings.len, " => "));
+            bindings.push(next);
+            close++;
+        } else if n.kind == N_IF {
+            if n.third >= 0 || n.ty != 0 || ir.nodes[n.left].ty != BOOL || ir.nodes[n.right].kind != N_BLOCK {
+                reject(ir, n, "expected a plain guard");
+            }
+            out.append("S.choose(");
+            expr(c, n.left, work, out);
+            out.append(",\n    ");
+            work.resumes.push(Resume { n.next, at });
+            report_path(ir, f, ir.nodes[n.right].first, work.resumes.len - 1, bindings, work, out);
+            out.append(",\n    ");
+            let tail = out.len;
+            report_path(ir, f, n.next, at, bindings, work, out);
+            if out.len - tail > 16384 { reject(ir, n, "too many paths behind a branch"); }
+            out.push(')');
+            done = true;
+        } else if n.kind == N_CALL {
+            var last = n.next;
+            var behind = at;
+            while last < 0 && behind >= 0 { last = work.resumes[behind].id; behind = work.resumes[behind].next; }
+            if last >= 0 && (ir.nodes[last].kind != N_RETURN || ir.nodes[last].symbol != f.symbol || ir.nodes[last].next >= 0) {
+                reject(ir, n, "expected an error report at the end");
+            }
+            emit_unreported(c, if last >= 0 { ir.nodes[last].first } else { -1 }, id, work, out);
+            done = true;
+        } else if n.kind == N_RETURN {
+            if n.symbol != f.symbol || n.next >= 0 { reject(ir, n, "expected a final return"); }
+            // The checker wraps a final void expression in a return.
+            if n.first >= 0 && ir.nodes[n.first].ty == 0 && ir.nodes[n.first].next < 0 {
+                report_path(ir, f, n.first, -1, bindings, work, out);
+            } else { emit_unreported(c, n.first, -1, work, out); }
+            done = true;
+        } else { reject(ir, n, "unsupported statement before an error report"); }
+        id = n.next;
+    }
+    if !done {
+        if at >= 0 { report_path(ir, f, work.resumes[at].id, work.resumes[at].next, bindings, work, out); }
+        else { emit_unreported(Context { ir, bindings, f, -1 }, -1, -1, work, out); }
+    }
+    for i in close { out.push(')'); }
+    while bindings.len > saved { bindings.pop(); }
+}
+
 fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     let start = out.len;
     let f = ir.nodes[index];
@@ -7834,6 +7969,16 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     let body_start = out.len;
     if ir.nodes[f.right].kind != N_BLOCK { reject(ir, f, "expected a function block"); }
     id = ir.nodes[f.right].first;
+    if reports(ir, f) {
+        if record_parameters(ir, f) > 1 { reject(ir, f, "expected one record beside an error report"); }
+        out.append("  ");
+        for i in bindings.len { out.append(str("S.seq(v", i, ", ")); }
+        let count = bindings.len;
+        report_path(ir, f, id, -1, bindings, work, out);
+        for i in count { out.push(')'); }
+        out.append("\n\n");
+        return;
+    }
     if output_status(Context { ir, bindings, f, cell }, id, work, out) { return; }
     if output_body(ir, f) {
         emit_output(Context { ir, bindings, f, cell }, id, work, out);
