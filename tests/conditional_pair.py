@@ -1,4 +1,4 @@
-"""Reject changed tests, values and orders in two updates under one condition."""
+"""Check two updates under one condition, and the literals that such locals start from."""
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
@@ -28,6 +28,33 @@ WRONG_SHAPE = {
     "new local": "let next = 6; mask = next;",
 }
 
+# Only an integer encoder reads a literal in bits. Any other reader needs
+# the word itself.
+PLAIN = {
+    "compared": "var a = 127; if a == 5 { a = 1; } out.push(a as u8);",
+    "narrowed": "var a = 255; out.push(a as u8);",
+    "shifted": "var a = 128; a = a >> 3; out.push(a as u8);",
+    "unsigned": "var a: u64 = 255; out.push(a as u8);",
+    "passed on": "var a = 255; put(out, a);",
+}
+
+
+def literals(work):
+    for name, body in PLAIN.items():
+        path = work / (name.replace(" ", "-") + ".goose")
+        path.write_text(f"""fn put(out: u8[>..]&, x: i64) {{ out.push(x as u8); }}
+fn start(out: u8[>..]&) {{ {body} }}
+fn main() {{ var out: u8[>..] = []; start(out); put(out, 1); print(out.len); }}
+""")
+        value = "128n" if name == "shifted" else "127n" if name == "compared" else "255n"
+        model = subprocess.run([ROOT / "gooxedo", "model", path, "start"], cwd=ROOT,
+                               capture_output=True, text=True, check=True).stdout
+        assert f"S.bind(S.word({value})" in model, (name, model)
+        ir = json.loads(subprocess.run([os.environ.get("GOOSEW", "goosew"), "--check", "--dump-ir", path],
+                                       capture_output=True, check=True).stdout)
+        tree = capture.capture(ir, "start").modules()["Capture.bend"]
+        assert f"G.Integer{{{value}}}" in tree and "G.Boundary" not in tree and "G.Power" not in tree, (name, tree)
+
 
 def check(work):
     source = (PROOFS / "pair.goose").read_text()
@@ -56,11 +83,13 @@ def check(work):
         else:
             raise AssertionError(f"captured {name}")
 
+    literals(work)
     result = verify(PROOFS / "pair.goose")
     assert not result.returncode, result.stderr[-600:]
     with ThreadPoolExecutor(int(os.environ.get("GOOXEDO_JOBS", "4"))) as pool:
         list(pool.map(variant, [*WRONG_BYTES.items(), *WRONG_SHAPE.items()]))
-    print(f"Two conditional updates rejected {len(WRONG_BYTES)} wrong values and {len(WRONG_SHAPE)} other shapes")
+    print(f"Two conditional updates rejected {len(WRONG_BYTES)} wrong values and {len(WRONG_SHAPE)} other shapes, "
+          f"and {len(PLAIN)} plain literals kept their words")
 
 
 if __name__ == "__main__":

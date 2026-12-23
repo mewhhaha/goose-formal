@@ -4528,8 +4528,8 @@ class Projection:
         require(not n["flags"] & (1 << 23) and n["type_id"] == init["type_id"],
                 "expected a single writer local without conversion")
         if init["kind"] != 24:
-            # A call may read this local bit by bit, as it does a literal argument.
-            compact = init["kind"] == 12 and init["type_id"] == 5 and bool(n["flags"] & 1)
+            compact = (init["kind"] == 12 and init["type_id"] == 5 and bool(n["flags"] & 1)
+                       and self.encoded_local(fn, n))
             value = self.term(init["id"], scope, compact=compact)
             return self.bind(fn, n, 10, scope, mutable=bool(n["flags"] & 1)), value
         self.record(init)
@@ -6523,6 +6523,59 @@ class Projection:
                 and all(n["symbol"] == n["coerced_type"] == n["captures"] == -1 for n in (neg, magnitude))
                 and 0 < magnitude["integer"] <= 1 << 31, "expected a negated i32 literal")
         return f"G.Literal32{{{payloads((1 << 32) - magnitude['integer'])}}}"
+
+    def argument_uses(self, fn, symbol):
+        """Calls reading a name directly, or None when anything else reads it."""
+        uses, pending, seen = [], [fn["right"]], set()
+        while pending:
+            i = pending.pop()
+            if i < 0 or i in seen:
+                continue
+            seen.add(i)
+            n = row(self.nodes, i)
+            pending.append(n["next"])
+            links = [n["left"], n["right"], n["third"], n["first"]]
+            if n["kind"] == 17 and n["symbol"] == symbol:
+                return None
+            if n["kind"] == 36 and n["integer"] == 36:
+                target = row(self.nodes, n["left"])
+                if target["kind"] == 17 and target["symbol"] == symbol:
+                    links[0] = -1
+            elif n["kind"] == 20:
+                args = list(chain(self.nodes, n["first"]))
+                direct = [pos for pos, a in enumerate(args) if a["kind"] == 17 and a["symbol"] == symbol]
+                uses.extend((n, pos) for pos in direct)
+                seen.update(args[pos]["id"] for pos in direct)
+                links = [n["left"], *(a["id"] for a in args)]
+            pending.extend(links)
+        return uses
+
+    def encoded_local(self, fn, decl):
+        """A local passed only to integer encoders keeps its literal in bits.
+
+        Each callee wraps the value itself or hands it on to one that does.
+        Other operators have no meaning for the compact form.
+        """
+        uses = self.argument_uses(fn, decl["symbol"])
+        if not uses:
+            return False
+
+        def callee(call):
+            sym = row(self.symbols, call["symbol"])
+            return None if sym["flags"] & 64 or sym["node"] < 0 else row(self.nodes, sym["node"])
+
+        for call, pos in uses:
+            target = callee(call)
+            if target is None or target["kind"] != 3:
+                return False
+            if self.wrapped_input(target, pos):
+                continue
+            params = list(chain(self.nodes, target["first"]))
+            inner = self.argument_uses(target, params[pos]["symbol"]) if pos < len(params) else None
+            if not inner or not any((last := callee(step)) and last["kind"] == 3 and self.wrapped_input(last, at)
+                                    for step, at in inner):
+                return False
+        return True
 
     def wrapped_input(self, fn, pos):
         """Keep a literal in bits when the leading binding wraps and reinterprets it."""
