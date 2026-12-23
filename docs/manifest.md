@@ -1251,19 +1251,19 @@ declarations and the place where the value goes:
 | Builtin calls with a rule for their arguments and result | 10,870 |
 | Parameters that a copy takes as const | 40 |
 
-No other conversion of a value to its destination is accepted. The
-type of an operator is computed from its operands, as the wider of
-their two types. A conditional without a wanted type has the widest type
-of its branches, and an array the type of its first element. Literals,
-and shifts, complements and conditionals of literals, take the type of
-the other operand or of the destination. Without either, they are `i64`.
+No other conversion of a value to its destination is accepted. The type
+of an operator is computed from its operands, as the wider of their two
+types. A conditional without a wanted type has the widest type of its
+branches, and an array the type of its first element. Literals, and
+shifts, complements and conditionals of literals, take the type of the
+other operand or of the destination. Without either, they are `i64`.
 These rules cover the selfhost and not the whole language. The check
 refuses the [forms](../tests/unsupported.goose) where the compiler's
 choice depends on more, such as an array literal inside another
-expression, a shifted literal in only one branch, a narrow operand beside
-a global constant without a written type, or a call where several
-overloads fit the arguments. It also refuses a floating-point value times
-a literal.
+expression, a shifted literal in only one branch, a narrow operand
+beside a global constant without a written type, a division of
+literals, or a call where several overloads fit the arguments. It also
+refuses a floating-point value times a literal.
 Written types are resolved by name, and the type arguments of a copy must
 agree everywhere in its signature and body and follow from the arguments
 that the source of the call has. A call must name its declaration. If several declarations
