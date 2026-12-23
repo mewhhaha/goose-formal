@@ -6880,6 +6880,8 @@ def drop_step(i: Instr, stack: Stack, +ls: Locals, +sp: Slot, rows: List<&2,List
       Run{ls,Push{Ending{Origin{}},s},Linking{Plain{sp},Unknown{},xs,stage}}
     case Load32{0n} Push{Pool{},s} xs Flag{False{}}:
       Run{ls,Push{Ending{Finished{}},s},Linking{Plain{sp},Unknown{},xs,Flag{False{}}}}
+    case Eqz32{} Push{Large{n},s} xs stage:
+      Run{ls,Push{Flag{Nat.is_eq(n,0n)},s},Linking{Plain{sp},Unknown{},xs,stage}}
     case Extend32{} Push{Ending{mark},s} xs stage:
       Run{ls,Push{Ending{mark},s},Linking{Plain{sp},Unknown{},xs,stage}}
     case Add64{} Push{Long{8n},Push{Ending{Origin{}},s}} xs stage:

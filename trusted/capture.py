@@ -661,6 +661,10 @@ class Capture:
             return f"W.run_edits({args}, p0)"
         if self.link:
             return f"W.run_links({args})"
+        if self.emission and self.emission.get("procedure"):
+            how = target["procedure"]
+            return (f"W.run_procedure({how['depth']}n, {args}, {prefix}plan(), {self.field_keys}, "
+                    f"{target['spare_bytes']}n)")
         if self.emission and "calls" in self.emission:
             return f"W.run_emission({args}, {emission_sites(target)}, {self.field_keys}, {target['spare_bytes']}n)"
         if self.emission and "pair" in self.emission:

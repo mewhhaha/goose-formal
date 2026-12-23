@@ -343,7 +343,7 @@ def term(steps):
 
 
 def plan(captured, bodies, located, indices, main, space):
-    """The plan of a procedure, its reserved bytes and its reserved rows."""
+    """The plan of a procedure with its nesting depth, reserved bytes and rows."""
     functions = captured.evidence["functions"]
     offsets = {f["ordinal"]: f["offset"] for f in captured.fields}
     names = {i: located[i][1]["name"] for i in bodies}
@@ -353,13 +353,14 @@ def plan(captured, bodies, located, indices, main, space):
         emission = fn["emission"]
         code = offsets[emission["code"]]
         tables = {f["offset"]: "code" if f["offset"] == code else "rows" for f in captured.fields if f.get("table")}
-        callees = {}
+        callees, depth = {}, 0
         for item in emission["calls"]:
             callee = functions[item["function"]]
             index = indices.get(callee["root"])
             if index not in dict(bodies[compiled].calls):
                 continue
-            callees[index] = lend(item, callee, index)
+            callees[index], below = lend(item, callee, index)
+            depth = max(depth, below)
         for index, _ in bodies[compiled].calls:
             if index not in callees:
                 name = names[index]
@@ -367,7 +368,7 @@ def plan(captured, bodies, located, indices, main, space):
         planner = Planner(tables, callees)
         steps, _ = planner.steps(planner.items(nodes(parse(bodies[compiled].code))), None, code)
         room = reserved(emission)
-        return steps, room, planner.opened
+        return steps, room, planner.opened, depth
 
     def reserved(emission):
         """Bytes appended by the source, over every call that it makes."""
@@ -394,7 +395,7 @@ def plan(captured, bodies, located, indices, main, space):
         kind, results = item["kind"], len(callee["results"])
         want = [offsets[k] for k in item.get("fields", ())]
         part = callee.get("emission") or {}
-        rows = {}
+        rows, depth = {}, 0
         if kind in ("record", "events", "saved"):
             events = offsets[part["events"]]
             rows[events] = 1
@@ -414,10 +415,12 @@ def plan(captured, bodies, located, indices, main, space):
         elif kind == "choice":
             name, operands = "LendChoice", [natural(offsets[part["code"]])]
         else:
-            steps, room, rows = effect(callee, index)
+            steps, room, rows, depth = effect(callee, index)
+            depth += 1
             name = "LendWhole"
             operands = [vector(want), vector(item["fields"]), vector(rows.get(k, 0) for k in want), natural(room), term(steps)]
-        return {"name": name, "operands": operands, "rows": rows, "results": results}
+        return {"name": name, "operands": operands, "rows": rows, "results": results}, depth
 
-    steps, room, rows = effect(functions[0], main)
-    return {"plan": term(steps), "room": room, "rows": {str(k): n for k, n in sorted(rows.items())}}
+    steps, room, rows, depth = effect(functions[0], main)
+    return {"plan": term(steps), "depth": depth, "room": room,
+            "rows": [[k, n] for k, n in sorted(rows.items()) if n]}

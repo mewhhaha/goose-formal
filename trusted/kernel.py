@@ -1697,6 +1697,58 @@ def audit_emission_calls(capture, root, emission, groups, fields, target):
             raise ValueError("wrong callee role in an instruction sequence")
 
 
+def audit_procedure(capture, root, emission, groups, fields, target):
+    """Check the effects of a procedure on the fields of one record.
+
+    The plan in the target only guides the runner, which faults when it
+    does not fit the code. The free bytes and rows are assumptions, so
+    they must be stated and may only concern fields that can grow.
+    """
+    fns = capture["functions"]
+    observed = {f["ordinal"]: f for f in fields}
+    tables = {k: f["table"] for k, f in observed.items() if "table" in f}
+    code, events, calls = emission["code"], emission.get("events"), emission["calls"]
+    grown = [k for k, n in emission["rows"]]
+    if (set(emission) != {"allocates", "procedure", "calls", "pushes", "pops", "stores", "events", "code", "rows"}
+            or emission["allocates"] is not False or emission["procedure"] is not True
+            or len(groups) != 1 or root["results"] not in ([], [5]) or code == events
+            or not {code, events} <= set(tables) or any(t["mode"] != "dynamic" for t in tables.values())
+            or tables[code]["row"] != 6 or tables[code].get("append")
+            or tables[events]["stride"] != 9
+            or not isinstance(calls, list) or grown != sorted(set(grown))
+            or any(k == code or k not in tables or type(n) is not int or n < 1 for k, n in emission["rows"])
+            or any(k not in tables or tables[k]["stride"] != 8 for k in emission["pops"] + emission["pushes"])
+            or any(k not in observed or k in tables for k in emission["stores"])):
+        raise ValueError("invalid emission procedure")
+    for item in calls:
+        i, kind = item.get("function"), item.get("kind")
+        if (type(i) is not int or not 0 < i < len(fns) or fns[i]["index"] != i
+                or kind not in ("record", "events", "local", "saved", "whole", "choice", "bytes", "constant")
+                or not set(item.get("fields", ())) <= set(observed)):
+            raise ValueError("invalid call in an emission procedure")
+    if target is None:
+        return
+    plan = target.get("procedure")
+    free = plan.get("rows") if isinstance(plan, dict) else None
+    offsets = {f["offset"]: k for k, f in observed.items()}
+    if (not isinstance(plan, dict) or set(plan) != {"plan", "depth", "room", "rows"}
+            or type(plan["depth"]) is not int or not 0 <= plan["depth"] < 256
+            or type(plan["room"]) is not int or not 0 <= plan["room"] <= 8191
+            or target.get("spare_bytes") != plan["room"]
+            or not isinstance(free, list) or [k for k, n in free] != sorted({k for k, n in free})
+            or any(offsets.get(k) not in grown or type(n) is not int or not 0 < n < 256 for k, n in free)
+            or any(k in target for k in ("spare_lengths", "reserved_local_bytes", "reserved_row_bytes",
+                                         "reserved_rows", "emission_sites"))):
+        raise ValueError("invalid reservation for an emission procedure")
+
+
+def procedure_call(slots, m, observed, wasm):
+    """The execution of a procedure along the plan in its target."""
+    keys = vector(nat(f["ordinal"], 8191) for f in observed)
+    return (f"(Wasm_3a_run__procedure +{nat(wasm['procedure']['depth'])} +Target_3a_code +{slots} +x{m} "
+            f"+Target_3a_plan +{keys} +{nat(wasm['spare_bytes'], 8191)})")
+
+
 def emission_call(slots, m, observed, wasm):
     """The execution of an instruction sequence over its callees' effects."""
     sites = []
@@ -2144,6 +2196,8 @@ def audit_inputs(kernel, signature, capture, function, target):
                                             or any(k in target for k in ("spare_lengths",
                                                        "reserved_row_bytes", "reserved_local_bytes")))):
             raise ValueError("invalid output field choice")
+    elif emission and emission.get("procedure"):
+        audit_procedure(capture, root, emission, groups, fields, target)
     elif emission and "calls" in emission:
         audit_emission_calls(capture, root, emission, groups, fields, target)
     elif emission:
@@ -2231,7 +2285,13 @@ def audit_inputs(kernel, signature, capture, function, target):
                 continue
             if table:
                 columns = column_slots(table["columns"], "\nWasm_3a_Width :" not in kernel)
-                if table.get("append"):
+                if emission and emission.get("procedure"):
+                    count = dict(target["procedure"]["rows"]).get(field["offset"], 0)
+                    if count > 1:
+                        columns = constructor("Wasm_3a_Batch", nat(count), columns)
+                    if count:
+                        columns = constructor("Wasm_3a_Reserved", columns)
+                elif table.get("append"):
                     count = root.get("append_count", 1)
                     key = ("reserved_local_bytes" if emission and emission.get("locals") == field["ordinal"]
                            else "reserved_row_bytes")
@@ -2579,6 +2639,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                 runner = f"(Wasm_3a_field__pairs +Target_3a_code {slots} x{m})"
             elif "branches" in emission:
                 runner = f"(Wasm_3a_field__const +Target_3a_code {slots} x{m})"
+            elif emission.get("procedure"):
+                runner = procedure_call(slots, m, signature["projected"]["observed"], wasm)
             elif "calls" in emission:
                 runner = emission_call(slots, m, signature["projected"]["observed"], wasm)
             else:

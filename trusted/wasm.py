@@ -648,7 +648,13 @@ class Target:
             for i, field in reversed(list(enumerate(leaves(layout), first))):
                 if table := field.get("table"):
                     columns = column_slots(table["columns"])
-                    if table.get("append"):
+                    if "procedure" in self.metadata:
+                        count = dict(self.metadata["procedure"]["rows"]).get(field["offset"], 0)
+                        if count > 1:
+                            columns = f"W.Batch{{{count}n, {columns}}}"
+                        if count:
+                            columns = f"W.Reserved{{{columns}}}"
+                    elif table.get("append"):
                         if count := self.metadata.get("reserved_rows"):
                             columns = f"W.Batch{{{count}n, {columns}}}"
                         columns = f"W.Reserved{{{columns}}}"
@@ -1022,6 +1028,9 @@ def limits():
                 del common[3]
                 arguments_[3] = "0n" if depth else "False{}"
             words += f"\ndef headers({', '.join(common)}) -> W.Locals:\n  inputs({', '.join(arguments_)})\n"
+        plan = ""
+        if "procedure" in self.metadata:
+            plan = f"\ndef plan() -> W.Plan:\n  {self.metadata['procedure']['plan']}\n"
         program = f"""import Base
 import ./Semantics.bend as S
 import ./Goose.bend as G
@@ -1035,7 +1044,7 @@ import ./Encode.bend as E
 
 def inputs({", ".join(params)}) -> W.Locals:
   {locals_}
-{words}
+{words}{plan}
 law linkage:
   {{E.calls(code()) == [{links}] : List<&2, E.Binding>}}
 
