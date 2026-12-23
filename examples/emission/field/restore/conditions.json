@@ -1,0 +1,4 @@
+[
+  {"function": "cc_restore", "requires": ["||", ["signed<=", ["field", "f", "region_live"], "live"],
+    ["sub-safe", ["field", "f", "region_live"], "live"]]}
+]

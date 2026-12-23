@@ -34,7 +34,7 @@ RUNTIME_SECONDS = {
     "cc_relative_fields": 150, "cc_fixed_storage": 90, "check_float_constant_tree": 160, "check_literal_tree": 120,
     "check_bottom": 120, "check_literal_scalar": 120, "check_float_literal_tree": 300,
     "cc_word_byte": 110, "wa_add": 90, "cc_stage_kind": 90, "cg_const_integer": 70, "operation_array_operand": 60,
-    "cc_number": 260, "cc_u64": 140,
+    "cc_number": 260, "cc_u64": 140, "cc_emit_local_field_store": 90, "cc_restore": 60, "cc_region_argument": 60, "cc_region_call": 60, "cc_type": 60, "cc_undef": 70,
     "cc_self_relative_image": 60, "life_next_holder": 60, "wb_signed_op": 60, "expansion_query": 60,
     "check_align": 50, "wb_i64": 50, "life_next_local_holder": 50, "opt_mul_safe": 50, "life_next_live": 50,
     "wc_load": 40, "parse_trusted": 40, "cg_memo_write": 40, "cc_run_reference": 40, "parse_find_ns_alias":
