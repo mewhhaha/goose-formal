@@ -1206,6 +1206,7 @@ def compiler_runtime(name, folder):
     import lookahead
     import branch_walks
     import row_search
+    import row_slices
     import span
     import memo_updates
     import node_walks
@@ -1239,6 +1240,8 @@ def compiler_runtime(name, folder):
         packing.check(folder, json.loads((folder / "receipt.json").read_bytes()))
     elif name in span.NAMES:
         span.check(folder)
+    elif name in row_slices.NAMES:
+        row_slices.check(folder)
     elif name in row_search.CHANGES:
         row_search.check(folder)
     elif name in branch_walks.NAMES:

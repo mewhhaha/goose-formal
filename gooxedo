@@ -269,7 +269,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "Backedge.bend", "Shortfall.bend", "Iteration.bend", "Identifier.bend", "Hash.bend", "Bucket.bend", "Mix.bend",
                      "Ring.bend", "ProbeTable.bend", "ProbeStep.bend", "ProbeSource.bend",
                      "Probing.bend", "ProbeExact.bend", "ProbeResult.bend",
-                     "TypeHash.bend", "BucketIndex.bend", "Links.bend", "Chains.bend",
+                     "TypeHash.bend", "BucketIndex.bend", "Links.bend", "SliceChain.bend", "Chains.bend",
                      "PathComplete.bend", "PathBound.bend", "PathLoop.bend", "WalkFinish.bend", "NodeWalk.bend", "NodeMachine.bend", "PathSource.bend",
                      "PathBranch.bend", "PathMachine.bend", "Token.bend", "TokenMachine.bend",
                      "ByteMatch.bend", "SelectedFlow.bend", "StaticCompare.bend", "StaticViews.bend", "RecordCompare.bend", "OptionChain.bend", "OptionSource.bend",
@@ -488,6 +488,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                           **({"row_argument": captured.row_argument} if captured.row_argument else {}),
                           **({"integer_slices": captured.evidence["functions"][0]["integer_slices"]}
                              if captured.integer_slices else {}),
+                          **({"row_slices": captured.row_slices} if captured.row_slices else {}),
                           **({"globals": captured.globals} if captured.globals else {}),
                           **({"writer": captured.writer} if captured.writer else {}),
                           **({"output": True} if captured.output else {}),
@@ -946,6 +947,10 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             receipt["assumptions"].append(
                 "Each immutable integer slice is in linear memory with base + stride * length <= 2^32. "
                 "Each row holds one in-range bit pattern in column zero, with stride 4 for i32 or 8 for i64.")
+        if captured.row_slices:
+            receipt["assumptions"].append(
+                "Each immutable record slice is in linear memory with base + stride * length <= 2^32. "
+                "Rows are packed, and each observed column holds an in-range bit pattern at its offset.")
         if captured.writer and captured.writer.get("growth"):
             receipt["assumptions"].append(
                 "The exclusive 24-byte array header has no extension and global 11 is zero. "

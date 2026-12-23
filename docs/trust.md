@@ -665,6 +665,24 @@ separation: the records, their table headers and all live payloads must
 occupy disjoint regions. `checkStores` in
 [receiver.mjs](../tools/receiver.mjs) checks those ranges before a call.
 
+### Read-only slices of records
+
+A `const T[:]` parameter whose element is a packed struct is a table on
+its own. The model receives its rows as a list, with one cell for each
+declared field. The signature lists the slice in `row_slices` with its
+stride and the columns that the function or its callees read. The kernel
+rebuilds that layout from the archived declarations and compares it.
+
+On the machine side the slice is one packed i64, with the length in the
+high half and an address below it. The proof covers every address. The
+receipt states what a caller has to supply: the rows are in linear
+memory, end by 2^32 and hold in-range bit patterns at the observed
+offsets. A walk along a link has one trip for each row and a final one,
+[the same limit](contracts.md#paths-in-either-direction) in Goose and
+in Wasm. The walk has to be in the function itself, not in a callee,
+and has to bind the row before it reads a field. Such a slice cannot stand beside a record reference yet, and a
+writable slice of records is not modelled.
+
 ### Writing consecutive instructions
 
 [`cg_wire_advance`](../examples/events/advance/LAWS.bend) and

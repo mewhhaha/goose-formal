@@ -600,6 +600,16 @@ def encoding{suffix}():
   {proof}"""
 
 
+def column_slots(columns):
+    """Quote the observed columns of a packed row for the machine."""
+    slots = "W.Unknown{}"
+    for col in reversed(columns):
+        width = {1: "Boolean", 3: "Halfword", 4: "Dword", 5: "Word",
+                 6: "Byte", 7: "Unsigned16", 8: "Dword", 9: "Word"}[col["type"]]
+        slots = f"W.Column{{{col['offset']}n, {col['ordinal']}n, W.{width}{{}}, {slots}}}"
+    return slots
+
+
 @dataclass
 class Target:
     metadata: dict
@@ -634,12 +644,7 @@ class Target:
             cells = "W.Unknown{}"
             for i, field in reversed(list(enumerate(leaves(layout), first))):
                 if table := field.get("table"):
-                    columns = "W.Unknown{}"
-                    for col in reversed(table["columns"]):
-                        width = {1: "Boolean", 3: "Halfword", 4: "Dword", 5: "Word",
-                                 6: "Byte", 7: "Unsigned16", 8: "Dword", 9: "Word"}[col["type"]]
-                        columns = (f"W.Column{{{col['offset']}n, {col['ordinal']}n, "
-                                   f"W.{width}{{}}, {columns}}}")
+                    columns = column_slots(table["columns"])
                     if table.get("append"):
                         if count := self.metadata.get("reserved_rows"):
                             columns = f"W.Batch{{{count}n, {columns}}}"
@@ -681,12 +686,11 @@ class Target:
                 continue
             if capture.row_argument and t == capture.row_argument["id"]:
                 slot = f"W.RowArgument{{{capture.tables[0]['stride']}n, p{i}}}"
-            elif t in capture.integer_slices:
+            elif t in capture.slice_tables:
                 names.append(f"ptr{i}")
                 params.append(f"ptr{i}: Nat")
-                stride, width = (4, "Dword") if capture.integer_slices[t] == 4 else (8, "Word")
-                columns = f"W.Column{{0n, 0n, W.{width}{{}}, W.Unknown{{}}}}"
-                slot = f"W.Rows{{ptr{i}, {stride}n, {columns}, p{i}}}"
+                table = capture.slice_tables[t]
+                slot = f"W.Rows{{ptr{i}, {table['stride']}n, {column_slots(table['columns'])}, p{i}}}"
             elif t == 12:
                 names.append(f"ptr{i}")
                 params.append(f"ptr{i}: Nat")

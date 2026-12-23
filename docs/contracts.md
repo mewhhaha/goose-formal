@@ -690,6 +690,20 @@ eventually to a negative sentinel. The selector `"while-link-nonnegative"`
 models a different loop that reads the first row before testing its
 signed i32 successor. It requires a valid starting row.
 
+The table can also be a parameter of its own, such as the
+`const LifeKill[:]` slice in [`life_field_killed`](../examples/row_slices/killed/killed.json).
+Name the parameter instead of a field.
+
+```json
+["acyclic", "kills", "next", "first", true]
+```
+
+A path through a slice only accepts the test `true`. The condition
+follows the link with one test for each row and a final one, so a path
+that repeats a row runs out of tests and never gives true. It is an
+error rather than false, so negating the condition doesn't admit it
+either. The other conditions on links still expect the table of a record.
+
 Use `linked-rows` when following a chain also requires a lookup in a
 second table. For example, [the lifetime checker](../examples/lifetimes/has-class)
 starts at the first alternative in a set. Every visited alternative
