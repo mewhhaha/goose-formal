@@ -11,6 +11,7 @@ import { floatValue } from "./float_value.mjs";
 import { literalTree } from "./literal_tree.mjs";
 import { bottomCheck } from "./bottom.mjs";
 import { recursiveQueries, recursiveQuery } from "./recursive.mjs";
+import { floatLiteralTree } from "./float_literal_tree.mjs";
 import { floatTree } from "./float_tree.mjs";
 import { literalScalar } from "./literal_scalar.mjs";
 import { rowSearches, rowSearch } from "./row_search.mjs";
@@ -1094,6 +1095,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   bottomCheck(call, programTables);
 } else if (name === "check_float_constant_tree") {
   floatTree(call, programTables);
+} else if (name === "check_float_literal_tree") {
+  floatLiteralTree(call, programTables);
 } else if (name === "check_literal_scalar") {
   literalScalar(call, programTables);
 } else if (rowSearches.includes(name)) {

@@ -6,7 +6,7 @@ const GLOBAL = 2, MUTABLE = 8, LITERAL = 256, UNSIGNED = 1, MINUS = 22;
 const VARIABLE = 10, INTEGER = 12, FLOAT = 13, NAME = 17, UNARY = 18, BINARY = 19;
 
 // The first built-in type with the same representation.
-function numeric(types, id) {
+export function numeric(types, id) {
   if (id <= 11 || types[id].kind !== 3 && types[id].kind !== 4) return id;
   const t = types[id];
   if (t.kind === 4) return t.count === 32 ? 10 : 11;

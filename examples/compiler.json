@@ -911,6 +911,8 @@
    "contracts": "checker/literal-tree/conditions.json"},
   {"function": "check_float_constant_tree", "module": "checker.goose", "proofs": "checker/float-constant-tree",
    "contracts": "checker/float-constant-tree/conditions.json"},
+  {"function": "check_float_literal_tree", "module": "checker.goose", "proofs": "checker/float-literal-tree",
+   "contracts": "checker/float-literal-tree/conditions.json"},
   {"function": "check_literal_scalar", "module": "checker.goose", "proofs": "checker/literal-scalar",
    "contracts": "checker/literal-scalar/conditions.json"},
   {"function": "check_root_head", "module": "checker.goose", "proofs": "checker/root-head",
