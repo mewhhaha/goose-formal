@@ -11,6 +11,8 @@ import ./LAWS.bend as Laws
 import ./Model.bend as Model
 import ./Semantics.bend as S
 import ./Signed.bend as Z
+import ./Safety.bend as Safety
+import ./SpongeBlocks.bend as K
 import ./SpongeLoad.bend as L
 import ./SpongeRun.bend as R
 import ./SpongeText.bend as T
@@ -652,3 +654,16 @@ def translation(+a: Nat, +b: Nat, +c: Nat, +d: Nat, +k: Nat, +xs: List<&2,Nat>) 
   +out = R.whole(S.Exact{},xs,T.Lanes{a,b,c,d,k})
   +code = G.eval(Q.tree(),Q.inputs(a,b,c,d,k,xs),S.Exact{})
   Equal.trans(S.Value,Model.run(a,b,c,d,k,xs),out,code,model(a,b,c,d,k,xs),Equal.sym(S.Value,code,out,tree(a,b,c,d,k,xs,S.Exact{})))
+
+def Laws.absorb_bytes(a,b,c,d,words,xs,allowed):
+  +s : T.Sponge = T.Lanes{a,b,c,d,words}
+  +clear = Y.sign(Z.high(63n,S.count(xs)),S.count(xs),allowed)
+  %Equal.sym(S.Value,Model.run(a,b,c,d,words,xs),R.whole(S.Exact{},xs,s),model(a,b,c,d,words,xs)) :
+    {_ == S.Good{T.record(T.bytes(xs,s))} : S.Value}
+  K.whole(xs,s,clear,K.space(63n,S.count(xs),clear,{==}))
+
+def Safety.total(a,b,c,d,words,xs,allowed):
+  (T.record(T.bytes(xs,T.Lanes{a,b,c,d,words})),Laws.absorb_bytes(a,b,c,d,words,xs,allowed))
+
+def Safety.satisfiable():
+  (0n,0n,0n,0n,0n,Nil{},{==})
