@@ -281,10 +281,19 @@ def push_row(out: Atom, item: Atom) -> Value:
     case Table{xs} PendingRow{cells}: table(extend_cells(xs,cells))
     case _ _: Fault{}
 
+# The compact form of -1 as a 32-bit word. Other words that are only known
+# bit by bit are not stored.
+def all_set(n: Nat, bits: List<&2,Bool>) -> Bool:
+  match n bits:
+    case 0n Nil{}: True{}
+    case 1n+k True{} <> rest: all_set(k,rest)
+    case _ _: False{}
+
 def row_cell(value: Atom, rest: Atom) -> Value:
   match value rest:
     case Word{x} PendingRow{xs}: Good{PendingRow{Scalar{x} <> xs}}
     case Limit{False{},width} PendingRow{xs}: Good{PendingRow{Ones{width} <> xs}}
+    case Flags{bits} PendingRow{xs}: within(all_set(32n,bits),Good{PendingRow{Ones{32n} <> xs}})
     case _ _: Fault{}
 
 # Columns are declaration ordinals checked by the projection. A short
@@ -340,6 +349,37 @@ def repeated_rows(n: Nat, +row: List<&2,Nat>) -> List<&2,List<&2,Nat>>:
   match n:
     case 0n: Nil{}
     case 1n+k: row <> repeated_rows(k,row)
+
+# Build equal rows from delayed cells. The cells stay unevaluated while
+# the count is symbolic, so a -1 fill never expands to a unary literal.
+def repeated_cells(n: Nat, +cells: List<&2,Cell>) -> List<&2,List<&2,Nat>>:
+  match n:
+    case 0n: Nil{}
+    case 1n+k: materialize(cells) <> repeated_cells(k,cells)
+
+# Rows added by an enlargement follow every existing row. They stay a
+# separate suffix until published so no old cell needs to be inspected.
+def join_rows(xs: List<&2,List<&2,Nat>>, ys: List<&2,List<&2,Nat>>) -> List<&2,List<&2,Nat>>:
+  match xs:
+    case Nil{}: ys
+    case h <> t: h <> join_rows(t,ys)
+
+# An array length is a u32. Both a longer request and one that does not
+# enlarge the array are outside this effect. The latter would discard
+# rows or do nothing, and the callers test the old length beforehand.
+def enlarges(+n: Nat, +target: Nat) -> Bool:
+  Bool.and(Bool.not(Z.high(32n,target)),Nat.is_lt(n,target))
+
+# A negative i64 target has its high bits set and is rejected as well.
+def resize_rows(+xs: List<&2,List<&2,Nat>>, +target: Nat, +cells: List<&2,Cell>) -> Value:
+  +n = rows(xs)
+  within(enlarges(n,target),
+    table(join_rows(xs,repeated_cells(shortfall(n,target),cells))))
+
+def resize(array: Atom, change: Atom) -> Value:
+  match array change:
+    case Table{xs} Pair{Word{target},PendingRow{cells}}: resize_rows(xs,target,cells)
+    case _ _: Fault{}
 
 def grow_record(array: Value, target: Value, row: List<&2,Nat>) -> Value:
   match array target:
@@ -646,8 +686,10 @@ def checked_signed(policy: Policy, k: Nat, +v: Value) -> Value:
 
 # Signed narrowing preserves either a nonnegative magnitude or a
 # negative word whose low 32 bits sign-extend back to the input.
+# The compact limits are -2^k and 2^k - 1.
 def fits32(v: Value) -> Bool:
   match v:
+    case Good{Limit{sign,k}}: Nat.is_lt(k,32n)
     case Good{Word{+x}}:
       Bool.or(Bool.not(Z.high(31n,x)),Nat.is_eq(B.extend(31n,32n,B.low(32n,x)),x))
     case _:
@@ -1152,6 +1194,40 @@ def search(start: Value, wanted: Value, table: Value, key: Nat, narrow: Bool,
       check_path(word(i),table,key,narrow,NotEqual{column,small,x})
     case _ _:
       Fault{}
+
+# Conjunction of equalities between columns of one row and fixed i32
+# values. Every value is a normalized 32-bit pattern, like the cells.
+def selects(+row: List<&2,Nat>, test: Atom) -> Bool:
+  match test:
+    case Pair{Pair{Word{column},Word{value}},rest}:
+      Bool.and(Nat.is_eq(cell(row,column),value),selects(row,rest))
+    case _: True{}
+
+def selector(test: Atom) -> Bool:
+  match test:
+    case Pair{Pair{Word{column},Word{value}},rest}: selector(rest)
+    case Bit{True{}}: True{}
+    case _: False{}
+
+# Follow signed i32 links from an i64 cursor. A negative cursor ends the
+# list. A cursor past the table and a list longer than the table fault.
+def in_list(fuel: Nat, +xs: List<&2,List<&2,Nat>>, +key: Nat, +test: Atom, +at: Nat) -> Value:
+  match fuel:
+    case 0n: Fault{}
+    case 1n+n:
+      +row = row_at(xs,at)
+      choose(bit(Cmp.is_lt(Z.compare(at,0n))),bit(False{}),
+        choose(bit(Nat.is_lt(at,rows(xs))),
+          choose(bit(selects(row,test)),bit(True{}),in_list(n,xs,key,test,B.extend(31n,32n,cell(row,key)))),
+          Fault{}))
+
+def listed(table: Atom, probe: Atom) -> Value:
+  match table probe:
+    case Table{+xs} Pair{Pair{Word{key},Word{at}},+test}:
+      within(selector(test),in_list(1n+rows(xs),xs,key,test,at))
+    case Table{xs} Pair{Pair{Word{key},Limit{True{},k}},test}:
+      within(selector(test),bit(False{}))
+    case _ _: Fault{}
 
 def member(record: Value, ordinal: Nat) -> Value:
   match record:

@@ -246,6 +246,8 @@ optimized Wasm body wraps and returns the missing-head sentinel.
 The `wrapped` law characterizes this path as well. The
 [index proof](../src/RootNumber.bend) establishes the nonnegative
 symbol index `(2^64 - 1) - bits64(value)` for every negative key.
+The [writer](../examples/checker/root-index/LAWS.bend) uses the same index.
+Its condition bounds only the table that the key selects.
 
 The [signed cache writer](../examples/emission/i32) requires
 `["fits-i32", "v"]`. The contract compares the original i64 with

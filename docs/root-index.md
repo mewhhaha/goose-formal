@@ -69,11 +69,59 @@ The reader has a conditional BendTT proof. Eight entry and captured-source
 evaluations compare keys 0 through 5, -1 and -2 against the observed result.
 They distinguish widening a stored signed -1 from returning a missing key.
 
-## Open writer proof
+## Writer proof
 
-Ordinary capture stops at `checker.goose` line 902, checked IR node 64948,
-on `c.root_nodes.resize(value + 1, -1)`. The standalone growth projection
-expects a Loop at instruction 2 where this body has a Block. Only instruction
-decoding is used for the mutations. A checked resize transition for this
-receiver remains open, as do allocation, alias handling, prior row publication
-and whole-writer replay. No test requires capture to keep failing.
+[The writer proof](../examples/checker/root-index/LAWS.bend) covers every
+admitted key, root and pair of tables, and the complete optimized body.
+A nonnegative key updates `root_nodes` and a negative key updates
+`root_symbols` at `-key - 1`. The other table is returned unchanged.
+[RootTables](../src/RootTables.bend) proves that each older row except the
+key's keeps its value, that every new row in front of the key holds -1,
+and that the key's row holds the low 32 bits of the root. The result law
+also applies the `check_root_head` formula to the new tables and obtains
+the root that was stored.
+
+The [entry condition](../examples/checker/root-index/conditions.json)
+requires a root that fits i32, a selected table whose length is not
+negative as an i64 and a new length of at most 2^32 - 1. The
+[trust notes](trust.md#enlarging-arrays-inside-a-record) state the memory
+assumptions. The [rejection test](../tests/root_writer.py) changes the
+key's sign test, the lengths, the fill values, the published counts and
+cursors, the element scale and the selected table. Verify the member and
+its rejection paths with
+
+```sh
+./gooxedo verify "$GOOSE/selfhost/main.goose" check_root_index examples/checker/root-index \
+  --contracts examples/checker/root-index/conditions.json \
+  --module "$GOOSE/selfhost/checker.goose" --wasm -O2
+PYTHONPATH=.:tests python3 tests/root_writer.py "$PROOF"
+```
+
+where `PROOF` is the printed proof directory.
+
+## Adding a root
+
+[The proof of `check_add_root`](../examples/checker/root-add/LAWS.bend)
+composes the head lookup, the search of the key's list, the append to
+`roots` and this writer. [RootStore](../src/RootStore.bend) states the
+result. A root and kind that the list already holds leave all three tables
+unchanged. Otherwise `roots` gains one row with the key, the root, the
+kind and the old head (or -1) as its link, and that row becomes the head
+of the key's list. Every older row keeps its cells.
+
+The [entry condition](../examples/checker/root-add/conditions.json)
+requires a value, root and kind that fit i32, links that go to earlier
+rows, and a head that is negative or names a row. The number of roots must
+fit i32. The selected head table needs the same bounds as in the writer's
+condition. [CALLS](../examples/checker/root-add/CALLS.bend) proves that the
+conditions of `check_root_head` and `check_root_index` hold at both calls.
+The tables that `check_add_root` returns are not yet shown to
+satisfy the condition again, which the callers with loops need. Verify
+the member and its rejection paths with
+
+```sh
+./gooxedo verify "$GOOSE/selfhost/main.goose" check_add_root examples/checker/root-add \
+  --contracts examples/checker/root-add/conditions.json \
+  --module "$GOOSE/selfhost/checker.goose" --wasm -O2
+PYTHONPATH=.:tests python3 tests/root_append.py "$PROOF"
+```

@@ -505,7 +505,42 @@ def receiver_member(member, nodes, record, owners):
             and member["type_id"] == nodes[member["symbol"]]["type_id"])
 
 
-def table_layout(field, nodes, tokens, types, writable=False, revision=False, record_owner=None, owners=()):
+def array_calls(name, field, nodes, tokens):
+    """Find calls of a built-in array operation on a field.
+
+    A user function may have the same name. Its declaration is archived with
+    the call, while a built-in symbol has none.
+    """
+    declared = {n["symbol"] for n in nodes.values() if n["kind"] == 3}
+    calls = []
+    for n in nodes.values():
+        if n["kind"] != 20 or tokens[n["token"]] != name or n["symbol"] in declared:
+            continue
+        label = nodes.get(n["left"])
+        if (n["symbol"] < 0 or label is None or (label["kind"], label["symbol"]) != (17, n["symbol"])
+                or n["first"] not in nodes):
+            raise ValueError(f"invalid {name} of an array")
+        receiver = nodes[n["first"]]
+        if (receiver["kind"], receiver["symbol"]) == (21, field):
+            calls.append(n)
+    return calls
+
+
+def enlarged_array(field, mode, ty, nodes, tokens):
+    """Check every resize of a field. The fill is always the literal -1."""
+    calls = array_calls("resize", field, nodes, tokens)
+    for call in calls:
+        target = nodes[nodes[call["first"]]["next"]]
+        fill = nodes[target["next"]]
+        one = nodes[fill["left"]]
+        if (mode != "inline" or ty != 4 or call["type_id"] != 0 or target["type_id"] != 5 or fill["next"] != -1
+                or (fill["kind"], fill["integer"], fill["type_id"], tokens[fill["token"]]) != (18, 22, 5, "-")
+                or (one["kind"], one["integer"], one["type_id"], tokens[one["token"]]) != (12, 1, 5, "1")):
+            raise ValueError("unsupported array enlargement")
+    return bool(calls)
+
+
+def table_layout(field, nodes, tokens, types, writable=False, revision=False, record_owner=None, owners=(), enlarged=False):
     """Derive stride, offsets and column ordinals from archived declarations."""
     outer = types[nodes[field]["type_id"]]
     if writable and (outer["kind"] != 7 or outer["flags"]):
@@ -520,13 +555,11 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
     elif ((outer["kind"], outer["size"], outer["array_kind"], outer["count"]) == (6, 8, 5, -1)
           and outer["flags"] in (0, 4)):
         mode, array = ("slice" if outer["flags"] else "mutable"), outer
-        if mode == "mutable" and types[outer["element"]]["kind"] != 8:
+        if mode == "mutable" and types[outer["element"]]["kind"] != 8 and outer["element"] not in (4, 5, 8, 9):
             raise ValueError("invalid mutable row type")
     else:
         raise ValueError("invalid table reference")
-    append = any(n["kind"] == 20 and tokens[n["token"]] == "push"
-                 and nodes[n["first"]]["kind"] == 21 and nodes[n["first"]]["symbol"] == field
-                 for n in nodes.values())
+    append = bool(array_calls("push", field, nodes, tokens))
     record = types[array["element"]]
     if record["id"] == 6:
         if (mode == "slice" or tuple(record[k] for k in ("kind", "count", "flags", "size")) != (3, 8, 1, 1)
@@ -562,6 +595,11 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             elif index["type_id"] != ty or nodes[index["right"]]["type_id"] not in (4, 5):
                 raise ValueError("inconsistent integer table element")
             columns = [{"ordinal": 0, "offset": 0, "type": ty, "name": "value"}]
+        if enlarged_array(field, mode, ty, nodes, tokens):
+            if append or outer["flags"]:
+                raise ValueError("expected one kind of array update")
+            return {"mode": mode, "row": ty, "stride": stride, "fields": [], "grow": True,
+                    "columns": [{"ordinal": 0, "offset": 0, "type": ty, "name": "value"}]}
         if append:
             if ty not in (4, 5):
                 raise ValueError("unsupported scalar row write")
@@ -632,7 +670,13 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
     if used or not 0 < offset == record["size"] <= 8191:
         raise ValueError("inconsistent table stride or columns")
     layout = {"mode": mode, "row": record["id"], "stride": offset, "fields": fields, "columns": columns}
-    if append:
+    if append and enlarged:
+        # The caller searches a list in this table, appends one row and
+        # keeps the receiver, so the header moves with the record.
+        if mode != "inline" or outer["flags"] or writable or revision:
+            raise ValueError("expected a table embedded in the exclusive receiver")
+        layout["grow"] = True
+    elif append:
         layout["append"] = True
     if revision:
         # The regular revision runner returns the table alone. A mutable
@@ -660,7 +704,8 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             plain = (action["integer"] == 36 and tokens[action["token"]] == "="
                      and member["type_id"] == nodes[action["right"]]["type_id"] in (4, 5, 8))
             if (action["symbol"] != -1 or member["kind"] != 21 or member["symbol"] not in fields
-                    or not (plain or flag_store(action, member, index, nodes, tokens))
+                    or not (plain or flag_store(action, member, index, nodes, tokens)
+                            or flag_union(action, member, index, nodes, tokens))
                     or index["kind"] != 22 or header["kind"] != 21 or header["symbol"] != field):
                 raise ValueError("invalid existing-row assignment")
             if mode == "mutable" and (not record_owner or not receiver_member(header, nodes, record_owner, owners)):
@@ -670,6 +715,101 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             raise ValueError("missing existing-row assignment")
         layout["revise"] = True
     return layout
+
+
+def flag_union(action, member, index, nodes, tokens):
+    """A read/modify/write on an i64 column reads the row index twice, so it must be a name."""
+    return (action["integer"] == 32 and tokens[action["token"]] == "|="
+            and member["type_id"] == nodes[action["right"]]["type_id"] == 5
+            and nodes[index["right"]]["kind"] == 17)
+
+
+def scalar_store(action, member, nodes, tokens):
+    """A built-in assignment to a scalar field, with the operators the projection models."""
+    op, ty = tokens[action["token"]], member["type_id"]
+    if action["symbol"] != -1:
+        return False
+    if op == "--":
+        return ty in (5, 9) and action["right"] == -1
+    if op == "++":
+        return ty == 5 and action["right"] == -1 and action["integer"] == 34
+    if action["right"] == -1 or nodes[action["right"]]["type_id"] != ty:
+        return False
+    return (op == "=" and action["integer"] == 36 and ty in (1, 5, 6, 9)
+            or op == "+=" and action["integer"] == 26 and ty in (5, 9)
+            or op == "^=" and action["integer"] == 33 and ty == 9
+            or op == "-=" and ty in (5, 9))
+
+
+def stored_fields(capture):
+    """Bind every assignment to one of several exclusive records.
+
+    Return the declarations of all table fields with a changed row.
+    """
+    nodes = {n["id"]: n for n in capture["nodes"]}
+    tokens = {t["id"]: t["text"] for t in capture["tokens"]}
+    root = capture["functions"][0]
+    projected = root["projected"]
+    records = [projected, *projected.get("others", [])]
+    owners = {i: set() for i in root["stores"]}
+    for fn in capture["functions"]:
+        i = nodes[fn["root"]]["first"]
+        while i != -1:
+            for position, symbols in owners.items():
+                if nodes[i]["kind"] == 4 and nodes[i]["type_id"] == records[position]["id"]:
+                    symbols.add(nodes[i]["symbol"])
+            i = nodes[i]["next"]
+    links = ("first", "left", "right", "third", "next")
+    bodies, writers = {}, {nodes[root["root"]]["symbol"]}
+    for fn in capture["functions"]:
+        pending, body = [nodes[fn["root"]][key] for key in links[:-1]], []
+        while pending:
+            i = pending.pop()
+            if i in nodes:
+                body.append(nodes[i])
+                pending.extend(nodes[i][key] for key in links)
+        symbol = nodes[fn["root"]]["symbol"]
+        bodies[symbol] = body
+        if any(n["kind"] == 36 and nodes[n["left"]]["kind"] != 17 for n in body):
+            writers.add(symbol)
+    # A helper that only reads may scan a slice with its own counter. One
+    # that writes, also through another function, may not repeat the write.
+    for _ in bodies:
+        writers |= {s for s, body in bodies.items() if any(n["kind"] == 20 and n["symbol"] in writers for n in body)}
+    if any(n["kind"] in (28, 29, 30) for s in writers for n in bodies[s]):
+        raise ValueError("unsupported loop over several exclusive records")
+
+    def owned(member):
+        return any(receiver_member(member, nodes, records[i], symbols) for i, symbols in owners.items())
+
+    locals_ = {n["symbol"] for n in nodes.values() if n["kind"] == 10 and n["flags"] & 1}
+    changed, written = set(), set()
+    for action in nodes.values():
+        if action["kind"] != 36:
+            continue
+        member = nodes[action["left"]]
+        if member["kind"] == 17 and member["symbol"] in locals_:
+            continue
+        if action["symbol"] != -1 or member["kind"] not in (21, 22):
+            raise ValueError("invalid assignment to an exclusive record")
+        # The element of an integer table is its own row.
+        element = member["kind"] == 22
+        index = member if element else nodes[member["left"]]
+        if index["kind"] == 18:
+            if not scalar_store(action, member, nodes, tokens) or not owned(member):
+                raise ValueError("invalid field assignment to an exclusive record")
+            continue
+        base = nodes[index["left"]]
+        header = nodes[base["left"]] if base["kind"] == 18 else base
+        plain = (action["integer"] == 36 and tokens[action["token"]] == "="
+                 and member["type_id"] == nodes[action["right"]]["type_id"])
+        if (index["kind"] != 22 or header["kind"] != 21 or not owned(header)
+                or not (plain and member["type_id"] in (4, 5, 8)
+                        or flag_store(action, member, index, nodes, tokens)
+                        or flag_union(action, member, index, nodes, tokens))):
+            raise ValueError("invalid row assignment to an exclusive record")
+        changed.add(header["symbol"])
+    return changed
 
 
 def embedded_record(capture, parent, ordinal, components, nodes, tokens):
@@ -699,7 +839,7 @@ def embedded_record(capture, parent, ordinal, components, nodes, tokens):
     return {**saved, "observed": observed}
 
 
-def projected_fields(capture, record):
+def projected_fields(capture, record, stored=None):
     """Check all field extents and rebuild the ordered set of member reads."""
     nodes = {n["id"]: n for n in capture["nodes"]}
     tokens = {t["id"]: t["text"] for t in capture["tokens"]}
@@ -745,7 +885,18 @@ def projected_fields(capture, record):
                         if param["kind"] != 4 or param["type_id"] != record["id"]:
                             raise ValueError("invalid slice parameter")
                         owners.add(param["symbol"])
-                info["table"] = table_layout(field, nodes, tokens, components, writable, revision, record, owners)
+                info["table"] = table_layout(field, nodes, tokens, components, writable, revision, record, owners,
+                                             "resized" in capture["functions"][0])
+                if stored is not None:
+                    # A written record holds its tables behind exclusive
+                    # headers. Bytes and appends need a different machine.
+                    table = info["table"]
+                    if table["mode"] not in ("dynamic", "mutable") or table["row"] == 6 or table.get("append"):
+                        raise ValueError("unsupported table in a written record")
+                    if field in stored:
+                        if components[ty]["flags"]:
+                            raise ValueError("expected an exclusive table")
+                        table["revise"] = True
                 if size != components[ty]["size"]:
                     raise ValueError("inconsistent table field size")
                 if capture["functions"][0].get("extension", {}).get("table") == i:
@@ -777,7 +928,7 @@ def audit_extension(capture):
     types = {t["id"]: t for t in capture.get("components", [])}
     if (set(plan) != {"table", "count", "helper", "call"} or not record or "others" in record
             or record["name"].startswith("const ") or root["results"] or root["params"] != [record["id"], 5]
-            or any(k in root for k in ("revision", "receiver", "guarded_push", "emission", "link", "append_field", "edit_append", "trace"))
+            or any(k in root for k in ("revision", "receiver", "guarded_push", "emission", "link", "append_field", "edit_append", "trace", "resized", "stores"))
             or any(f["results"] != [1] or f.get("projected", {}).get("element") != record["element"]
                    for f in capture["functions"][1:])):
         raise ValueError("invalid slot write profile")
@@ -824,6 +975,15 @@ def audit_inputs(kernel, signature, capture, function, target):
                                or root["results"] not in ([], [1]) or root.get("link") or root.get("emission") or root.get("guarded_push")
                                or root.get("revision") is not None):
         raise ValueError("invalid output record selection")
+    stores = root.get("stores")
+    if "stores" in root and (type(stores) is not list or len(stores) < 2 or not projected or root["results"]
+                             or any(type(i) is not int for i in stores) or stores != sorted(set(stores))
+                             or any(k in root for k in ("receiver", "revision", "link", "emission", "guarded_push", "walk",
+                                                        "row_argument", "writer", "product", "output", "offset_ref",
+                                                        "slice_id", "integer_slices", "fold", "descent",
+                                                        "resized", "edit_append", "trace"))
+                             or any("stores" in fn for fn in capture["functions"][1:])):
+        raise ValueError("invalid selection of several written records")
     link = root.get("link")
     revision = root.get("revision")
     trace = root.get("trace")
@@ -894,6 +1054,15 @@ def audit_inputs(kernel, signature, capture, function, target):
                 or target["results"] != (["bool"] if depth else ["i64"])):
             raise ValueError("wrong recursive receiver, key or traversal")
     slice_edit = False
+    resized = root.get("resized")
+    links = {i for fn in capture["functions"] for i in fn.get("lists", ())}
+    if len(links) > 1 or (links and ("resized" not in root or not links <= set(root["resized"]))):
+        raise ValueError("invalid list search profile")
+    if "resized" in root and (not isinstance(resized, list) or not projected or root["results"] or revision is not None
+                              or (len(capture["functions"]) != 1 and "lists" not in root)
+                              or capture.get("globals") or receiver is not None
+                              or any(k in root for k in ("link", "guarded_push", "emission", "row_argument", "walk", "edit_append", "trace"))):
+        raise ValueError("invalid array enlargement profile")
     appended = [root["edit_append"]] if "edit_append" in root else []
     if any("edit_append" in f for f in capture["functions"][1:]):
         raise ValueError("nested append without a row reservation")
@@ -925,14 +1094,18 @@ def audit_inputs(kernel, signature, capture, function, target):
         # A Boolean query always names the record paired with its answer.
         if receiver is not None and (receiver not in writable or not root["results"] and len(writable) < 2):
             raise ValueError("invalid output record index")
+        if stores and (not set(stores) <= set(writable)
+                       or any(len({r[key] for r in records}) != len(records) for key in ("id", "element"))):
+            raise ValueError("invalid written record index")
         if (ref or writer or not memory or params[:len(records)] != [r["id"] for r in records]
-                or not root["results"] and receiver is None and len(writable) != (2 if link == "list" else 1)
+                or not root["results"] and receiver is None and not stores and len(writable) != (2 if link == "list" else 1)
                 or any("others" in r for r in records[1:])):
             raise ValueError("invalid projected record argument")
-        for layout in records:
-            projected_fields(capture, layout)
+        changed = stored_fields(capture) if stores else None
+        for position, layout in enumerate(records):
+            projected_fields(capture, layout, changed if stores and position in stores else None)
             inner = nested_field(layout)
-            if inner and (root["results"] or link or revision is not None or root.get("emission")
+            if inner and (root["results"] or link or revision is not None or resized is not None or stores or root.get("emission")
                           or root.get("guarded_push") or "walk" in root
                           or receiver not in (None, len(groups))):
                 raise ValueError("an embedded record requires a scalar update")
@@ -940,6 +1113,9 @@ def audit_inputs(kernel, signature, capture, function, target):
             embedded.append(inner)
             groups.append((len(fields), observed))
             fields.extend(observed)
+        if stores and any("append" in table or "grow" in table or "revise" in table and i not in stores
+                          for i, (_, group) in enumerate(groups) for f in group for table in [f.get("table", {})]):
+            raise ValueError("invalid table write beside several records")
         params = [field["type"] for field in fields] + params[len(records):]
         if revision is not None:
             writes = [f["ordinal"] for f in fields if f.get("table", {}).get("revise")]
@@ -954,6 +1130,14 @@ def audit_inputs(kernel, signature, capture, function, target):
                     or [f["ordinal"] for f in fields if f.get("table", {}).get("append")] != appended
                     or any(t not in TYPES or t == 12 for t in params[len(fields):])):
                 raise ValueError("invalid existing-row layout")
+        grown = [f["ordinal"] for f in fields if f.get("table", {}).get("grow")]
+        if grown != (resized or []) or (resized is not None and (
+                len(records) != 1 or records[0]["name"].startswith("const ") or len(grown) != len(fields)
+                or any(t not in TYPES or t == 12 for t in params[len(fields):]))):
+            raise ValueError("invalid enlarged array layout")
+        lists = [f["offset"] for f in fields if f["ordinal"] in links]
+        if signature.get("lists") != (lists[0] if lists else None):
+            raise ValueError("invalid table of the list search")
         if link:
             table = fields[0].get("table", {}) if fields else {}
             if (len(groups[0][1]) != 1 or not table or root["params"][-1] != 5
@@ -1040,6 +1224,8 @@ def audit_inputs(kernel, signature, capture, function, target):
             or signature.get("emission") != root.get("emission")
             or signature.get("link") != link
             or signature.get("revision") != revision
+            or json.dumps(signature.get("stores")) != json.dumps(stores)
+            or signature.get("resized") != resized
             or signature.get("edit_append") != root.get("edit_append")
             or signature.get("trace") != trace or type(signature.get("trace")) is not type(trace)
             or signature.get("extension") != extension
@@ -1118,7 +1304,8 @@ def audit_inputs(kernel, signature, capture, function, target):
     for i, field in enumerate(fields):
         if table := field.get("table"):
             if ((not root["results"] or receiver is not None) and not root.get("guarded_push")
-                    and not emission and not link and revision is None and extension is None):
+                    and not emission and not link and revision is None and extension is None
+                    and resized is None and not stores):
                 # The sole output is a scalar record. An observed table
                 # may only occur on a different, read-only record.
                 output = receiver if receiver is not None else writable[0]
@@ -1152,7 +1339,7 @@ def audit_inputs(kernel, signature, capture, function, target):
     for position, (first, observed) in enumerate(groups):
         mutable = ((not root["results"] or receiver is not None) and not root.get("guarded_push") and not emission
                    and not (link and position == 0) and (revision is None or slice_edit)
-                   and receiver in (None, position)
+                   and receiver in (None, position) and (not stores or position in stores)
                    and not records[position]["name"].startswith("const "))
         value = "Semantics_3a_blank"
         if trace is not None:
@@ -1195,7 +1382,9 @@ def audit_inputs(kernel, signature, capture, function, target):
                     if count > 1:
                         columns = constructor("Wasm_3a_Batch", nat(count), columns)
                     columns = constructor("Wasm_3a_Reserved", columns)
-                elif slice_edit:
+                elif table.get("grow"):
+                    columns = constructor("Wasm_3a_Growable", nat(field["offset"], 8191), columns)
+                elif slice_edit or stores and mutable:
                     columns = constructor("Wasm_3a_SliceAt", nat(field["offset"], 8191), columns)
                 elif revision is not None and field["ordinal"] != revision:
                     columns = constructor("Wasm_3a_ReadOnly", columns)
@@ -1221,6 +1410,8 @@ def audit_inputs(kernel, signature, capture, function, target):
         env = constructor("Goose_3a_Bind", nat(position), value, env)
         shape = "Mutable" if mutable else "Record"
         address = constructor("Wasm_3a_" + shape, f"x{record + position}", nat(0), cells)
+        if stores and mutable:
+            address = constructor("Wasm_3a_Owned", nat(stores.index(position)), address)
         frame = constructor("Wasm_3a_SetAt", nat(position), address, frame)
     for i, t in enumerate(params):
         if i in addresses:
@@ -1544,6 +1735,12 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             else:
                 updated = f"(Wasm_3a_run__edits Target_3a_code {slots} x{m} x0)"
                 runner = f"(Semantics_3a_put {key} {updated} Semantics_3a_blank)"
+        elif signature.get("stores"):
+            runner = f"(Wasm_3a_run__stores +Target_3a_code +{slots} x{m})"
+        elif signature.get("resized") is not None:
+            runner = f"(Wasm_3a_run__resizes +Target_3a_code +{slots} x{m})"
+            if signature.get("lists") is not None:
+                runner = f"(Wasm_3a_run__lists +Target_3a_code +{slots} x{m} +{nat(signature['lists'], 8191)})"
         elif signature.get("link") == "chain":
             runner = f"(Wasm_3a_run__edits Target_3a_code {slots} x{m} x0)"
         elif signature.get("link"):

@@ -219,6 +219,73 @@ segments. The [capacity proof](../tests/grow_record.bend) excludes a
 successful result with too few slots. Page growth, pool exhaustion and
 host abort are addressed separately in [reserved growth](manifest.md#reserved-growth).
 
+### Enlarging arrays inside a record
+
+[check_root_index](../examples/checker/root-index/LAWS.bend) enlarges one
+of two i32 arrays embedded in `Checker` with `resize(length, -1)` and
+then stores one element. The [source projection](../trusted/capture.py)
+accepts only that builtin, an i64 length and the literal fill -1 on a
+member of the exclusive receiver. Its [meaning](../src/Semantics.bend)
+is a new table with the old rows followed by the missing copies. A
+length of 2^32 or more and a request that does not enlarge the array
+both fault. Every observed field has to be an enlarged array.
+
+The [interpreter](../src/Wasm.bend) reads the length, the pool pointer and
+the cursor through the header of the selected array. A fill loop runs the
+quoted body once for each missing element and once more for the exit test.
+Each pass must store one element at the cursor plus its counter times the
+stride, and may change only the counter and two temporaries, which start
+unknown. The loop bound and the cursor may not be kept in those locals.
+The cursor and then the length are published. The checks of the pool
+floor, the free space and the mapped memory, the loop and the new cursor
+must all concern the same array, its current length, its stride and the
+number of stored elements. A cursor read before an
+earlier enlargement is therefore refused. From the space check until the
+length is published only the headers of other arrays can be read, and any
+other access to the record traps. The shrinking branch of the builtin always traps.
+
+This assumes that the receiver, both payloads and their pools are
+pairwise disjoint, that each array owns its pool and that the cursor is
+the end of its last element, at or above the pool floor. The rest of the
+reservation must hold every new element of its own array and lie within
+current memory of fewer than 65536 pages. Header alias tags and global 11 are zero.
+Exhaustion and page growth remain in the
+[reserved growth model](manifest.md#reserved-growth).
+
+### Searching a list and appending one row
+
+[check_add_root](../examples/checker/root-add/LAWS.bend) follows the list
+of a key through `roots`, returns at the first row with the same root and
+kind, and otherwise appends one row and publishes its index as the new
+head. The [source projection](../trusted/capture.py) accepts one search
+shape: a `while` over a nonnegative i64 cursor whose body reads one row,
+tests i32 columns for equality with a bare return, and moves the cursor to
+an i32 link column of the same row. The [meaning](../src/Semantics.bend)
+faults if the cursor passes the table or the search needs more than one
+visit beyond the number of rows. The append accepts only the `push` builtin with a complete
+record constructor on a member of the exclusive receiver.
+
+The [interpreter](../src/Wasm.bend) runs a loop that starts by leaving on
+a negative cursor as such a search. Counted loops are refused. Neither it nor a function it calls may write
+memory, and each pass may assign only temporaries, which start unknown.
+The visits are limited to one more than the rows of the linked table,
+which is named in the receipt's signature. A search that would need more
+visits traps. Global 1, the arena cursor, must have its entry value after
+each step.
+
+The new row is built in the function's stack frame. Every column must be a
+four-byte integer. The cells must be stored in order without a gap and the
+frame must hold the whole row. The
+append then needs a space check for one stride, one copy of the complete
+row to the cursor, the new cursor and the new length, in that order and on
+the same array. The frame must still be reserved at the copy and released
+at the end. The [rejection test](../tests/root_append.py) runs changed bodies
+through the interpreter and compares each result.
+
+The assumptions of [enlarged arrays](#enlarging-arrays-inside-a-record)
+apply to all three tables. The frame must also be disjoint from the
+receiver, the payloads and the pools.
+
 ### Compiler event recording
 
 The [event proofs](../examples/events.json) use a live, exclusive
@@ -514,6 +581,37 @@ addition of 256 fits and feeds the same word operation. The three
 field-update proofs concern the behavior of these compiler routines.
 They make no claim about the strength of the hash.
 
+### Updating several records
+
+A procedure can also write more than one of its record parameters, as in
+the [node flag](../examples/codegen/scan-node-flag/LAWS.bend) and
+[symbol flag](../examples/codegen/scan-symbol-flag/LAWS.bend) updates.
+The signature lists the zero-based written parameters in `stores`. The
+result pairs their final projections in parameter order, so it also
+states which records a path leaves unchanged. Early returns yield the
+records at that point. Later statements are repeated after each branch
+that can return or that writes several records.
+
+The [bounds sink](../examples/optimizer/bound_proven/LAWS.bend) stores a
+node index into an `i64` slice of one record or flags the node in the
+other. The element of an integer slice is its own row, at column zero.
+Only a full slice of the sink leaves both the slice and the node alone
+and requests a serial pass.
+
+The kernel rebuilds the list's roles from the archive. Each assignment
+must reach its field or row through a parameter of the record it
+changes. All record parameters must refer to different structs. A callee
+that itself writes several records, a loop in the function's own body, an
+append and a byte table are outside this model.
+
+In the Wasm model each written record has a separate state, and every
+pointer carries the number of its record. A load, store or address
+calculation runs with only that state. Reading or writing one record
+through the pointer of another traps. This relies on the callers'
+separation: the records, their table headers and all live payloads must
+occupy disjoint regions. `checkStores` in
+[receiver.mjs](../tools/receiver.mjs) checks those ranges before a call.
+
 ### Updating one of several records
 
 The [record transfer examples](../examples/record_transfer) have more
@@ -523,8 +621,8 @@ that selection, also when a caller changes argument order. The receiver
 index in the signature is zero-based. Only that Wasm parameter gets a
 mutable record. The kernel checks the input bindings against the
 captured projection. The result law describes the destination's observed
-fields. A second output or a call reusing the destination as another
-argument is outside this model.
+fields. A call reusing the destination as another argument is outside
+this model.
 
 In the [early return example](../examples/guarded_edits/edits.goose),
 a local holds the old value of a destination field. The first store

@@ -471,7 +471,7 @@ class Checked:
                     require(self.copied_default(default, actual, ty), "wrong omitted argument")
             args = tuple(self.shape(v["id"]) for v in items)
             if target is None:
-                require(token[1] in ("len", "push", "append", "format") and token[1] == self.builtins.get(n["symbol"]),
+                require(token[1] in ("len", "push", "append", "format", "resize") and token[1] == self.builtins.get(n["symbol"]),
                         "unexpected builtin name")
                 pos = self.positions[n["token"]]
                 origin = self.sources[self.module].tokens

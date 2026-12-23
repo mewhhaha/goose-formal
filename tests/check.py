@@ -1287,6 +1287,12 @@ def compiler_runtime(name, folder):
         goals = run(CLI, "goals", SELFHOST / "main.goose", "life_watch_decode_lsym",
                     "--module", SELFHOST / "checker_lifetimes.goose", "--wasm", "-O2")
         formal_symbol.check(folder / "Module.wasm", Path(goals.decode().splitlines()[-1]))
+    elif name == "check_root_index":
+        import root_writer
+        root_writer.check(folder)
+    elif name == "check_add_root":
+        import root_append
+        root_append.check(folder)
     elif name == "parse_find_ns_alias":
         import ns_alias
         ns_alias.check(folder)
@@ -1350,6 +1356,12 @@ def compiler_runtime(name, folder):
     elif name in ("cache_sip_round", "cache_sp_i64", "cache_sp_u8"):
         import cache_round
         cache_round.check(folder)
+    elif name in ("cg_scan_node_flag", "cg_scan_symbol_flag"):
+        import scan_flags
+        scan_flags.check(folder)
+    elif name == "opt_bound_proven":
+        import scan_flags
+        scan_flags.proven(folder)
     elif name == "life_fpw_hash_type":
         import hash_type
         hash_type.check(folder)
@@ -3921,8 +3933,10 @@ def core_checks(work):
     import marked_walk
     import table_budgets
     import record_transfer
+    import scan_flags
     import hash_type
     import record_answers
+    import root_writer
     import defaults
     wasm_immediates.check(work)
     wasm_control.check(work)
@@ -3952,8 +3966,12 @@ def core_checks(work):
     marked_walk.verify()
     table_budgets.verify(GOOSEW)
     record_transfer.verify(work, GOOSEW)
+    scan_flags.examples()
+    scan_flags.unsupported(work, GOOSEW)
     hash_type.embedded()
     record_answers.verify(work, GOOSEW)
+    root_writer.names(work, GOOSEW)
+    root_writer.continued(work)
     defaults.verify()
 
 
