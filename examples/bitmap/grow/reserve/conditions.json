@@ -1,0 +1,5 @@
+[
+  {"function": "reserve", "requires":
+    ["&&", ["<", "word", ["len", ["field", "m", "words"]]],
+     ["bitmap", ["field", "m", "words"], ["field", "m", "groups"], "word"]]}
+]

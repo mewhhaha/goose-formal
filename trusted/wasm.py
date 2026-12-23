@@ -11,7 +11,7 @@ import re
 
 from .capture import called_queries, chain, leaves, nested_entry, nested_queries, projected_records, row
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
-                     initialized_output, output_imports, saves_page_mark, scan_binding)
+                     initialized_output, output_imports, saves_page_mark, scan_binding, skip_body)
 from .obligations import offset_cases
 
 
@@ -267,13 +267,20 @@ def frame_amount(lo, hi):
     return lo + hi * 128
 
 
-def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=False, cuts=None, *, entry=True, runtime=False):
+def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=False, cuts=None, *, entry=True,
+             idle=None, loop=False, pushes=None,
+             runtime=False):
+    # idle collects the loops whose guard must fail on entry. Everything
+    # after the exit branch of such a loop is quoted without a meaning.
+    # pushes collects the branches of a push that a free row rules out: the
+    # capacity of a segmented array and the move to a larger allocation.
     # In a value conditional, branches may target nested void blocks
     # without crossing the value-producing label.
     inner = None if local_depth is None else local_depth + 1
 
-    def nested(stop, depth=inner):
-        return sequence(r, call, stop, depth, images, byte_result, cuts, entry=False, runtime=runtime)
+    def nested(stop, depth=inner, loop=False):
+        return sequence(r, call, stop, depth, images, byte_result, cuts, entry=False, idle=idle, loop=loop, pushes=pushes,
+                        runtime=runtime)
 
     ops = []
     starts = []
@@ -284,10 +291,20 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
         if op in (2, 3):
             expect(r.byte() == 0x40, "expected empty block type")
             label = "Block" if op == 2 else "Loop"
-            ops.append("W." + label + "{" + nested(11))
+            ops.append("W." + label + "{" + nested(11, loop=idle is not None and op == 3))
         elif op == 4:
             kind = r.byte()
-            if kind == 0x40:
+            if pushes is not None and (
+                    kind == 0x7f and ops[-3:] == ["W.Step{W.Load32{20n}", "W.Step{W.Small32{5n}", "W.Step{W.Eq32{}"]
+                    or kind == 0x40 and len(ops) > 2 and ops[-1] == "W.Step{W.Gt32{}"
+                    and all(o.startswith("W.Step{W.Get{") for o in ops[-3:-1])):
+                body = skip_body(r, other=kind == 0x7f)
+                expect(body, "empty growth branch")
+                pushes.append(len(body))
+                r.byte()
+                quote = f"W.Step{{W.Unentered{{{byte_list(body)}}}, W.End{{}}}}"
+                ops.append("W.If32{" + quote + ", " + nested(11, 0) if kind == 0x7f else "W.IfVoid{" + quote)
+            elif kind == 0x40:
                 yes = nested((5, 11))
                 if r.data[r.i - 1] == 5:
                     no = nested(11)
@@ -343,6 +360,9 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
             if op == 0x7e and ops and ops[-1].startswith("W.Step{W.Get{"):
                 double = len(ops) >= 2 and ops[-2] == "W.Step{W.Const64{2n}"
                 view = "Double64{}" if double else "Product64{}"
+            elif op == 0x7e and loop:
+                # The guard multiplies a literal by a symbolic length.
+                view = "Product64{}"
             elif op == 0x7e and ops and ops[-1] == "W.Step{W.Const64{1n}" and (
                     len(ops) < 2 or ops[-2] != "W.Step{W.Extend32{}"):
                 # The identity view belongs to zero-extended byte counts.
@@ -361,6 +381,13 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
                     r.byte()
                     view = f"FrameAdd{{{groups(size)}}}"
             ops.append("W.Step{W." + view)
+            if loop and view == "BrIf{1n}" and not any(o.startswith("W.Step{W.Unentered") for o in ops):
+                if cuts is not None:
+                    starts.append(r.i)
+                body = skip_body(r)
+                expect(body, "empty loop body")
+                idle.append(len(body))
+                ops.append(f"W.Step{{W.Unentered{{{byte_list(body)}}}")
     if cuts is not None and starts:
         # A suffix of any block is itself a complete W.Code. The block
         # delimiter belongs to the enclosing encoder's continuation.
@@ -540,12 +567,16 @@ class Body:
     split: EncodingSplit | EncodingChain | None = None
 
     @classmethod
-    def read(cls, reader, call, calls, images=None, byte_result=False, runtime=False):
+    def read(cls, reader, call, calls, images=None, byte_result=False, loops=0, pushes=False,
+             runtime=False):
         offset = reader.i
         instructions = reader.data[offset:]
         # Large inlined bodies can exhaust BendTT's per-definition fuel.
         cuts = [] if len(instructions) > 2048 else None
-        code = sequence(reader, call, images=images, byte_result=byte_result, cuts=cuts, runtime=runtime)
+        idle = [] if loops else None
+        code = sequence(reader, call, images=images, byte_result=byte_result, cuts=cuts, idle=idle, pushes=[] if pushes else None,
+                        runtime=runtime)
+        expect(len(idle or []) == loops, "a growth loop has another shape in the compiled code")
         reader.done()
         # A two-part proof repeats the trailing byte list in both halves.
         # Large nested blocks can exceed kernel fuel before 4 KiB.
@@ -615,7 +646,10 @@ class Target:
                         columns = f"W.Reserved{{{columns}}}"
                     elif table.get("grow"):
                         columns = f"W.Growable{{{field['offset']}n, {columns}}}"
-                    elif capture.slice_edit or index in capture.stores:
+                    elif capture.slice_edit or index in capture.stores or field["ordinal"] in (capture.keyed or ()):
+                        if table.get("push"):
+                            arena = "True" if self.metadata["push_arena"] else "False"
+                            columns = columns.replace("W.Unknown{}", f"W.Append{{W.Spare{{{arena}{{}}}}}}")
                         columns = f"W.SliceAt{{{field['offset']}n, {columns}}}"
                     elif capture.revision is not None and field["ordinal"] != capture.revision:
                         columns = f"W.ReadOnly{{{columns}}}"
@@ -1270,7 +1304,8 @@ def decode(ir, captured, source, indices, module):
             literals = None if (captured.output or captured.trace is not None) and i != main else images
             appends = entry.get("name") == "$append"
             bodies[i] = Body.read(reader, call, calls, None if appends else literals,
-                                  i == main and captured.results in ([6], [7], [8]), appends)
+                                  i == main and captured.results in ([6], [7], [8]),
+                                  functions[0].get("idle_loops", 0) if i == main else 0, "pushes" in functions[0], appends)
             if i in nested:
                 # A nested leaf must refer to this body, never to the
                 # outer caller or to a different recursive query.
@@ -1283,6 +1318,9 @@ def decode(ir, captured, source, indices, module):
 
     visit(main)
     meta = located[main][1]
+    if "pushes" in functions[0]:
+        # An array with its own capacity has raw branches for a move.
+        meta["push_arena"] = bodies[main].code.count("W.Unentered{") == functions[0].get("idle_loops", 0)
     meta["memory"] = captured.memory
     if captured.returns_view:
         # Without a backing input, require an actual nonempty module

@@ -1,0 +1,6 @@
+[
+  {"function": "hold", "requires":
+    ["if", ["||", ["negative", "symbol"], ["signed>=", "symbol", ["len", ["field", "h", "fixed.slots"]]]], true,
+     ["if", ["negative", ["widen", ["cell", ["field", "h", "fixed.slots"], "symbol", "value"]]], true,
+      ["<", ["i64.shr", ["widen", ["cell", ["field", "h", "fixed.slots"], "symbol", "value"]], 6], ["len", ["field", "h", "bits"]]]]]}
+]

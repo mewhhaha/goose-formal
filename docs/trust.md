@@ -814,6 +814,148 @@ other fields. Its automatic proofs cover two updates in a row and an
 update before an early return. The [checks](../tests/hash_type.py) change
 the field, offsets and layout in turn.
 
+### Updating several arrays of one record
+
+[`mark` and `erase`](../examples/bitmap/pair/pair.goose) change a word
+and the bit that summarizes it in a second array. The capture lists the
+ordinals of the writable arrays as `keyed`. The interpreter tags each
+of them with the offset of its header. A row address carries that tag,
+and every load or store resolves it against the current rows of the
+array it names. A store through one header therefore cannot change
+the other array, even when the payloads or indices coincide.
+
+The kernel audit checks each element assignment against the declared
+field, the exclusive receiver, the operator and the element type. It
+classifies every assignment itself and rejects any other form, so the
+listed ordinals must be exactly the arrays with such an assignment.
+The result is the whole projected record. The arrays are embedded
+`[>..]` fields of integers or records, and their lengths stay fixed. Receipts
+assume that the receiver, the payloads and scratch are pairwise disjoint.
+
+`release` also stores a scalar and holds `const Key&` from a third array
+of the record. Capture binds that row once, before the stores. A snapshot
+agrees with the source only while the row cannot change, so the capture
+rejects a mutable binding and a borrow from any array the function
+or its callees write. No append runs in these functions. The interpreter reads the held row from the initial keys.
+
+[`set_live`](../examples/bitmap/live/live.goose) also stores a `bool` in
+a column of a record row. Rows hold integers, so the source model writes
+1 or 0 and compares the old byte with zero. The interpreter accepts a
+one-byte store of a Boolean only at a one-byte column of a listed array.
+Incoming Boolean columns must hold 0 or 1, as elsewhere, because the
+compiled code compares whole bytes. `checkReceiver` checks this.
+The law covers the early return, which leaves the record unchanged when
+the flag already has the requested value. It says nothing about whether
+the word agreed with the flag before the call.
+
+`set_cell` in the same file computes the word, the group and both masks
+from the cell. A branch may bind immutable scalars and const rows. Each
+is evaluated at its declaration and ends with the branch. The law fixes
+the bit that changes in each array. A second law, `scannable`, assumes
+the [bitmap condition](contracts.md#bitmap-scans) of the three scans and
+shows that both final arrays satisfy it, for any later cursor. Each
+summary bit then still says whether its word is nonzero, including in a
+partial last group. Two examples beside the
+[proof](../src/BitmapChange.bend) show that the condition fails for a
+stale summary, after a set and after a clear. The law does not relate
+the words to the `live` flags of the rows.
+
+The laws of the other functions state both final arrays. `erase` clears
+the summary bit only if the updated word is zero. They do not relate the caller's `bit` and
+`group_bit` to the index or prove that the summary was correct before
+the call. The [checks](../tests/pair_writes.py) redirect the second store,
+test the word before its update and compare all of memory at runtime.
+
+[`set_contents`](../examples/bitmap/epoch/epoch.goose) advances an `i64`
+column with `+=`, in a row that a field of the record selects. The model
+reads the old value at the same index and adds with overflow as a fault,
+so the entry condition excludes overflow. The execution theorem holds for
+the wrapped sum. The [proof](../src/IslandCount.bend) covers an unchanged
+value, both counters and a selector that names no row. Other compound
+assignments to a column of a record row are rejected, except `|=` on a
+`u8` and setting one bit of a `u32`.
+
+#### Appending to a list with a free row
+
+[`mark_cell` and `mark_root`](../examples/bitmap/dirty/dirty.goose) set the
+flag of a row and push the row's index on a list in the same record. The
+law states when the row is listed, the new flag and the longer list. A
+row whose flag is already set leaves the record unchanged. The law does
+not say that every flagged row is on the list.
+
+The source model of a push always succeeds. The theorem about the
+compiled code covers only a push that need not move the array. Its layout
+gives the interpreter one free row, so the length is below the capacity.
+The receipt states this as an assumption, together with the free row being
+disjoint from the receiver and all other payloads. A caller has to
+establish it. The proof says nothing about a call that finds the array
+full. `checkReceiver` compares the capacity with the length and reserves
+the extra row.
+
+The interpreter admits the element store and then the length store, once
+for each array. A second push traps. A path that stores the element and
+never the length has no result, so it cannot pass for an unchanged
+record. The code has two other branches, for a segmented array
+and for a move to a larger allocation. Both are quoted as raw bytes, as
+[below](#growth-loops-that-must-not-run), and trap. The audit requires a
+listed push for these quotes and derives the listed arrays from the
+source nodes.
+
+A program that never enables regions keeps every growing array in its own
+arena, as the compiler does for `life_mark_dirty_gcell` and
+[`life_mark_dirty_groot`](../examples/lifetimes/dirty-root). The free row
+then starts at the cursor in the control block of the arena. The receipt
+assumes that the arena is exclusive, that the cursor is at the end of the
+last row and that one more row fits before the control block. The
+interpreter requires the element store, the cursor store and the length
+store in this order. This form has no raw branches. The audit infers the
+form from the number of raw quotes and rejects another claim, and
+`checkReceiver` compares the cursor with the end of the rows.
+
+#### Tables of an embedded record
+
+[`hold`](../examples/bitmap/nested/nested.goose) finds the bit to change in
+a table that it reads through `h.fixed.slots`. `fixed` is a record stored
+inside `Holders` and `slots` is a `const` reference to an array elsewhere.
+The proof keeps `Holders` as one flat record. The key of an inner field
+follows all of the parent's own keys, and its byte offset is relative to
+the parent. The audit rebuilds both from the two declarations.
+
+Only `const` references to arrays are accepted, from a single embedded
+record, and the function has no store through them. Goose itself permits
+a caller to make such a reference point at an array that the function
+writes. The model would then miss the write. Receipts therefore assume
+that these arrays and their headers overlap neither the receiver nor any
+array that the function writes, and each caller has to establish it.
+`checkReceiver` checks it for the arguments of a call.
+Conditions name the field as `["field", "h", "fixed.slots"]`.
+
+#### Growth loops that must not run
+
+[`reserve`](../examples/bitmap/grow/grow.goose) starts with two loops that
+push zeros until both arrays can hold the word. The theorem covers only
+calls that find both arrays large enough. It says nothing about a call
+that grows an array.
+
+The capture accepts a `while` in such an update if its guard is one
+comparison and its body only pushes zeros to arrays of the same record.
+The model returns a fault as soon as a guard is true, so a law with a
+normal result must derive from the entry condition that every guard is
+false. For `reserve` the condition is that the word exists and the scans'
+bitmap condition holds, which makes the summary cover the word table. Only
+the checked function itself may contain these loops, because a caller's
+proof would not see the condition.
+
+The decoder gives meaning to the compiled loop up to its first exit branch.
+The rest of the body is quoted as raw bytes in one `Unentered`
+instruction, which traps when executed. The encoding theorem compares
+these bytes but not their structure. The audit of the exported proof
+therefore scans each quote again and requires whole instructions that
+never leave their block. Otherwise a quote could close its block and
+hide live code. The audit also requires as many quotes as the source
+has growth loops, and none in any other function. A push anywhere else
+in the update is rejected.
+
 ### Editing a column without appending
 
 The [layout cache example](../examples/memo/prepare) checks a mutable

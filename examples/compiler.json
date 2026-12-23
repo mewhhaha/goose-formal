@@ -2127,6 +2127,8 @@
   {"function": "gp_default_jobs", "module": "parallel.goose", "proofs": "platform/serial"},
   {"function": "gp_watch_daemon_check", "module": "watch.goose", "proofs": "platform/unavailable"},
   {"function": "life_is_holder_cell", "module": "checker_lifetimes.goose", "proofs": "bitmap/holder", "contracts": "bitmap/holder/conditions.json"},
+  {"function": "life_mark_dirty_gcell", "module": "checker_lifetimes.goose", "proofs": "lifetimes/dirty-cell", "contracts": "lifetimes/dirty-cell/conditions.json"},
+  {"function": "life_mark_dirty_groot", "module": "checker_lifetimes.goose", "proofs": "lifetimes/dirty-root", "contracts": "lifetimes/dirty-root/conditions.json"},
   {"function": "validation_contains_binding", "module": "checker_validation.goose", "proofs": "tables/nested", "contracts": "tables/nested/conditions.json"},
   {"function": "validation_fresh_local", "module": "checker_validation.goose", "proofs": "tables/fresh", "contracts": "tables/fresh/conditions.json"},
   {"function": "life_set_kept", "module": "checker_lifetimes.goose", "proofs": "lifetimes/kept"},

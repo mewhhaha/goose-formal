@@ -82,7 +82,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "SpongeWhole.bend", "SpongeEntire.bend",
                      "SuffixMachine.bend", "SuffixLaw.bend", "ByteWord.bend", "WordMachine.bend", "CacheInline.bend",
                      "HashWords.bend",
-                     "HashFrame.bend",
+                     "HashFrame.bend", "PairWrites.bend", "LiveCell.bend", "BitmapChange.bend", "IdleGrowth.bend", "SlotBits.bend", "IslandCount.bend", "DirtyList.bend",
                      "FieldAgreement.bend", "QueryAgreement.bend",
                      "SizeClass.bend", "SizePlan.bend", "SizeVisit.bend", "SizeMemo.bend", "SizeRoot.bend",
                      "SizeStart.bend", "SizeDecision.bend", "SizeQuery.bend", "SizeSource.bend", "SizeFrame.bend",
@@ -496,6 +496,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                           **({"emission": captured.emission} if captured.emission else {}),
                           **({"link": captured.link} if captured.link else {}),
                           **({"revision": captured.revision} if captured.revision is not None else {}),
+                          **({"keyed": captured.keyed} if captured.keyed is not None else {}),
                           **({"stores": captured.stores} if captured.stores else {}),
                           **({"resized": captured.resized} if captured.resized else {}),
                           **({"lists": captured.lists} if captured.lists is not None else {}),
@@ -845,6 +846,26 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                           if captured.results else "The result is the complete projected receiver. ")
             receipt["assumptions"].append(
                 separation + output + length + "Earlier stores are visible to later loads.")
+        elif captured.keyed is not None:
+            names = " and ".join(f["name"] for f in captured.fields if f["ordinal"] in captured.keyed)
+            pushed = " and ".join(f["name"] for f in captured.fields if f.get("table", {}).get("push"))
+            growth = "Table lengths are unchanged. "
+            if pushed and receipt["wasm"].get("push_arena"):
+                growth = (f"{pushed} has an exclusive arena. Its cursor starts at the end of the last row, at or "
+                          "above the arena floor. One more row fits before the arena control block and within current "
+                          "memory of fewer than 65536 pages. That row and the control block are writable and disjoint "
+                          "from each other and everything above. A call can append one element in that row. "
+                          "No table moves and all other lengths are unchanged. ")
+            elif pushed:
+                growth = (f"On entry the capacity of {pushed} exceeds the length. The row after the last one is free, "
+                          "writable, within linear memory and disjoint from everything above and from the free row of "
+                          "any other array. A call can append one element there. "
+                          "No table moves and all other lengths are unchanged. ")
+            receipt["assumptions"].append(
+                "The exclusive receiver, dynamic headers, live table payloads and scratch are pairwise disjoint. "
+                f"The writable tables are {names}. Every other observed table is preserved. {growth}"
+                "The result is the complete projected receiver. "
+                "Earlier stores are visible to later loads.")
         elif captured.resized:
             receipt["assumptions"].append(
                 "The exclusive receiver embeds each enlarged array header. The receiver, payloads and pools are "

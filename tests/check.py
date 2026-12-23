@@ -538,6 +538,11 @@ def changed_column_width(work, folder):
     print("A re-encoded eight-byte load at a four-byte column was rejected")
 
 
+def changed_list(work, folder):
+    import pair_writes
+    pair_writes.check_push(folder, json.loads((folder / "receipt.json").read_bytes()))
+
+
 def changed_mark_limit(work, folder):
     case = work / "mark_past_end"
     shutil.copytree(folder, case)
@@ -1524,6 +1529,8 @@ COMPILER_CASES = (
     ("cg_emit_type", impossible_call_bound),
     ("cg_relative_type", changed_restore),
     ("life_mark_set", changed_mark_limit),
+    ("life_mark_dirty_gcell", changed_list),
+    ("life_mark_dirty_groot", changed_list),
     ("life_reset_validation", changed_epoch),
     ("cg_static_prefix", changed_threshold),
     ("parse_at_fatal_eof", changed_cursor_guard),
@@ -4003,6 +4010,7 @@ def core_checks(work):
     import record_transfer
     import scan_flags
     import hash_type
+    import pair_writes
     import record_answers
     import root_writer
     import condition_effects
@@ -4047,6 +4055,7 @@ def core_checks(work):
     condition_effects.verify()
     scan_flags.unsupported(work, GOOSEW)
     hash_type.embedded()
+    pair_writes.verify()
     record_answers.verify(work, GOOSEW)
     root_writer.names(work, GOOSEW)
     root_writer.continued(work)

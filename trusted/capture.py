@@ -701,6 +701,11 @@ class Capture:
             for f in self.fields)
 
     @property
+    def keyed(self):
+        """Ordinals of the tables that may change beside other fields."""
+        return self.evidence["functions"][0].get("keyed")
+
+    @property
     def embedded(self):
         return next((f for f in map(nested_field, self.records) if f), None)
 
@@ -871,6 +876,8 @@ class Projection:
         self.bindings = {}
         self.local_rows = {}
         self.live_rows = {}
+        self.borrowed_rows = {}
+        self.flag_columns = set()
         self.constants = {}
         self.output_globals = {}
         self.globals = {}
@@ -885,6 +892,9 @@ class Projection:
         self.element_store = False
         self.read_tables = set()
         self.edits = {}
+        self.idle_loops = 0
+        self.free_rows = []
+        self.inner_tables = False
         self.pushes = {}
         # A Boolean callee read a table of the record this root writes.
         self.guard_reads = False
@@ -1181,6 +1191,8 @@ class Projection:
         token = self.record(n)
         require(n["kind"] == 21 and n["coerced_type"] == -1, "expected field access")
         deref = row(self.nodes, n["left"])
+        if indexed and deref["kind"] == 21:
+            return self.inner_table(n, deref, scope)
         self.record(deref)
         require(deref["kind"] == 18 and deref["integer"] == 23
                 and deref["coerced_type"] == -1, "expected implicit dereference")
@@ -1226,6 +1238,53 @@ class Projection:
                 return f"G.Member{{{slot}n, {ordinal}n}}", (present or info)["table"]
         require(not indexed, "expected a record table")
         return slot, ordinal, "observed" in ref
+
+    def inner_table(self, n, holder, scope):
+        """Read a borrowed table through a record stored in the updated one.
+
+        The parent stays flat. The key of an inner field follows all of the
+        parent's own keys and its address is relative to the parent.
+        """
+        name = self.record(holder)
+        deref = row(self.nodes, holder["left"])
+        self.record(deref)
+        require(deref["kind"] == 18 and deref["integer"] == 23 and deref["coerced_type"] == -1
+                and holder["coerced_type"] == holder["captures"] == -1, "expected implicit dereference")
+        slot, parent = self.ref_name(row(self.nodes, deref["left"]), scope)
+        field = row(self.nodes, holder["symbol"])
+        require("observed" in parent and slot in self.editable and row(self.types, parent["id"])["flags"] == 0,
+                "expected an embedded record of an updated one")
+        require(deref["type_id"] == parent["element"] and field["id"] in parent["fields"]
+                and self.record(field)["text"] == name["text"]
+                and field["type_id"] == holder["type_id"], "field does not belong to reference")
+        item = row(self.types, holder["type_id"])
+        decl, fields, _, offsets, size, _ = self.record_layout(item)
+        self.record(decl)
+        self.components[item["id"]] = item
+        for inner in fields:
+            self.components[inner["type_id"]] = row(self.types, inner["type_id"])
+        ordinal = parent["fields"].index(field["id"])
+        ids = [f["id"] for f in fields]
+        require(not decl["flags"] & (1 << 43) and item["id"] != parent["element"]
+                and size == parent["sizes"][ordinal] and n["symbol"] in ids, "invalid embedded record")
+        position = ids.index(n["symbol"])
+        column = fields[position]
+        ty = column["type_id"]
+        outer = row(self.types, ty)
+        require(n["type_id"] == ty and self.record(column)["text"] == self.record(n)["text"]
+                and outer["kind"] == 7 and outer["flags"] == 4, "expected a borrowed const table")
+        require(all(f.get("through", ordinal) == ordinal for f in parent["observed"]),
+                "tables of two embedded records")
+        start = (parent["frame_offsets"][ordinal] if "frame_offsets" in parent else field["integer"])
+        info = {"ordinal": len(parent["fields"]) + position, "type": ty, "through": ordinal,
+                "name": f"{name['text']}.{self.record(n)['text']}", "offset": start + offsets[position]}
+        present = next((f for f in parent["observed"] if f["ordinal"] == info["ordinal"]), None)
+        if not present:
+            present = info | {"table": self.table_layout(ty)}
+            parent["observed"].append(present)
+            parent["observed"].sort(key=lambda f: f["ordinal"])
+        self.inner_tables = True
+        return f"G.Member{{{slot}n, {info['ordinal']}n}}", present["table"]
 
     def table_layout(self, ty):
         outer = row(self.types, ty)
@@ -1360,7 +1419,8 @@ class Projection:
         typ = row(self.types, n["type_id"])
         value = row(self.nodes, n["right"])
         borrowed = typ["kind"] == 7
-        require((fn["left"] >= 0 or "lists" in self.functions[fn["id"]]) and value["type_id"] == typ["id"]
+        update = fn["left"] < 0
+        require((not update or borrowed or "lists" in self.functions[fn["id"]]) and value["type_id"] == typ["id"]
                 and value["captures"] == value["coerced_type"] == -1, "invalid row binding")
         if borrowed:
             self.record(value)
@@ -1382,6 +1442,8 @@ class Projection:
         info = {"name": f"const {name}&" if borrowed else name}
         slot = self.bind(fn, n, 10, scope, info)
         self.local_rows[n["symbol"]] = (table, borrowed)
+        if update and borrowed:
+            self.borrowed_rows.setdefault(fn["id"], []).append(tab)
         if borrowed and fn["id"] in self.revising:
             # Check the borrow at its declaration. Retain the evaluated
             # index, not a row snapshot or an expression to evaluate again.
@@ -1689,6 +1751,8 @@ class Projection:
         if key in self.functions:
             return self.functions[key]
         self.active.add(key)
+        # A callee is finished while its caller is still being read.
+        before = self.idle_loops, self.inner_tables, len(self.free_rows)
         self.reached[key], self.field_uses[key] = set(), set()
         token = self.record(fn)
         sig = row(self.types, fn["type_id"])
@@ -1932,7 +1996,7 @@ class Projection:
             blocks = looping and 12 in entry["params"]
             if len(references) == 1:
                 self.editable.add(output)
-                if looping and not blocks:
+                if looping and not blocks and any(n["kind"] == 28 and not self.only_pushes(n) for n in statements):
                     entry["lists"] = []
             else:
                 self.read_tables.update(slot for slot in slots[:len(references)] if slot != output)
@@ -1972,6 +2036,10 @@ class Projection:
                                                       not entry["index"] and edited == set(grown)
                                                       and len(grown) == len(observed)),
                             "expected updates to enlarged arrays only")
+                    # A push keeps the existing rows, so a borrowed row stays valid.
+                    changed = {f"G.Member{{{output}n, {f['ordinal']}n}}" for f in tables if f["table"].get("revise")}
+                    require(not changed & set(self.borrowed_rows.get(key, [])), "a row is borrowed from a table that changes")
+                    require(all(f["table"]["row"] == 4 or f["table"]["fields"] for f in tables), "unsupported array assignment")
                     entry["resized"] = sorted(edited)
                 else:
                     if output in self.pushes:
@@ -1981,9 +2049,31 @@ class Projection:
                                 "expected a push to a separate table in the entry")
                         entry["edit_append"] = self.pushes[output]
                         tables = [f for f in tables if f["ordinal"] != self.pushes[output]]
-                    require(len(references) == 1 and len(keys) == 1, "expected one exclusive fixed-length table")
-                    entry["revision"], = keys
-                    if None in edited or any(f["table"]["mode"] == "mutable" for f in tables):
+                    require(len(references) == 1 and keys, "expected one exclusive fixed-length table")
+                    inline = all(f["table"]["mode"] == "inline" for f in tables if "through" not in f)
+                    scalar = any(f["table"]["row"] in TYPES for f in tables if f["ordinal"] in keys)
+                    # A borrowed row is read once, at its binding. This matches
+                    # the source only while no store can reach its table.
+                    held = {f"G.Member{{{output}n, {f['ordinal']}n}}" for f in tables if f["ordinal"] not in keys}
+                    borrowed = self.borrowed_rows.get(key, [])
+                    require(set(borrowed) <= held, "a row is borrowed from a table that changes")
+                    for f in tables:
+                        # An element store does not know yet whether the array also grows.
+                        if f["ordinal"] in keys and f["table"]["mode"] == "inline" and f["table"]["row"] in TYPES:
+                            f["table"]["revise"] = True
+                    if inline and output not in self.pushes and (None in edited or len(keys) > 1 or scalar or borrowed
+                                   or self.idle_loops or self.inner_tables or self.free_rows or output in self.flag_columns):
+                        # Every store names its table by the header's offset, so
+                        # several tables and scalar fields can change together.
+                        entry["keyed"] = sorted(keys)
+                        if self.idle_loops:
+                            entry["idle_loops"] = self.idle_loops
+                        if self.free_rows:
+                            entry["pushes"] = sorted(self.free_rows)
+                    else:
+                        require(len(keys) == 1, "expected one exclusive fixed-length table")
+                        entry["revision"], = keys
+                    if "revision" in entry and (None in edited or any(f["table"]["mode"] == "mutable" for f in tables)):
                         require(len(tables) == 1 and tables[0]["table"]["mode"] == "mutable",
                                 "scalar edits require a single writable record slice")
                     require(output not in self.pushes or tables[0]["table"]["mode"] == "mutable",
@@ -2033,6 +2123,13 @@ class Projection:
                     and results == [1] and len(entry["params"]) > 2 and set(entry["params"][1:]) == {5}):
                 entry["nest"] = {"limit": self.depth_limit(statements[0], params[-1]), "calls": []}
             tree = self.statements(fn, statements, results, scope, prefixes)
+        found = (self.idle_loops, self.inner_tables, len(self.free_rows)) != before
+        require(self.idle_loops == before[0] or key == next(iter(self.functions)) and "idle_loops" in entry,
+                "a growth loop needs the entry condition of the checked function")
+        require(not (self.flag_columns & set(slots) or found) or "keyed" in entry,
+                "expected fixed-length embedded tables")
+        require(key not in self.borrowed_rows or "keyed" in entry or "resized" in entry,
+                "expected fixed-length embedded tables")
         if key in self.revising or "revision" in entry:
             # Observations are shared across reborrows. Only an assignment
             # or a checked call determines which field the function writes.
@@ -2810,6 +2907,11 @@ class Projection:
             if n["kind"] == 10:
                 if slot in self.editable:
                     self.record(n)
+                if slot in self.editable and row(self.types, n["type_id"])["kind"] == 7:
+                    require(not n["flags"] & ((1 << 23) | 1), "expected an immutable row borrow")
+                    local, value = self.bind_row(fn, n, scope)
+                    prefixes.append(f"G.Let{{{local}n, {value},")
+                    continue
                 require(n["type_id"] in TYPES and not n["flags"] & (1 << 23)
                         and row(self.nodes, n["right"])["type_id"] == n["type_id"],
                         "expected an unconverted scalar binding before the store")
@@ -2823,7 +2925,7 @@ class Projection:
                 guard = self.term(n["left"], scope)
                 prefixes.append(f"G.If{{{guard}, {done},")
                 continue
-            elif n["kind"] == 28:
+            elif n["kind"] == 28 and not self.only_pushes(n):
                 prefixes.append(f"G.If{{{self.list_search(fn, n, scope, slot)}, G.Name{{{slot}n}},")
                 # The cursor has moved to the end of the list.
                 scope.remove(row(self.nodes, row(self.nodes, n["left"])["left"])["symbol"])
@@ -3014,24 +3116,111 @@ class Projection:
             require(i == owner or self.ref_name(arg, scope)[0] != slot, "update aliases another argument")
 
     def edit_block(self, actions, scope, slot):
+        """Thread the record through a branch. Its locals end with the branch."""
         require(actions, "empty record branch")
-        # A local lives until the end of this block. Its slot is fresh, so
-        # the other arm of the branch cannot observe it.
-        inner = scope.copy()
+        scope = scope.copy()
         parts = []
-        for a in actions[:-1]:
-            if a["kind"] == 10:
-                value = row(self.nodes, a["right"])
-                require(a["type_id"] in TYPES and not a["flags"] & (1 << 23)
-                        and value["type_id"] == a["type_id"], "expected an unconverted scalar binding in the branch")
-                initial = self.term(value["id"], inner)
-                parts.append((self.bind(self.active_function(inner), a, 10, inner), initial))
+        for n in actions:
+            # A return may follow the last action, so next does not tell.
+            if n["kind"] == 10 and n is not actions[-1]:
+                require(slot in self.editable, "expected a local beside an exclusive update")
+                parts.append(self.edit_local(n, scope, slot))
             else:
-                parts.append((slot, self.edit_action(a, inner, slot)))
-        body = self.edit_action(actions[-1], inner, slot)
+                parts.append((slot, self.edit_action(n, scope, slot)))
+        _, body = parts.pop()
         for local, value in reversed(parts):
             body = f"G.Let{{{local}n, {value}, {body}}}"
         return body
+
+    def edit_local(self, n, scope, slot):
+        """Bind an immutable scalar or a const row before later actions."""
+        self.record(n)
+        require(not n["flags"] & ((1 << 23) | 1), "expected an immutable local in an update")
+        if row(self.types, n["type_id"])["kind"] == 7:
+            return self.bind_row(self.active_function(scope), n, scope)
+        require(n["type_id"] in TYPES and row(self.nodes, n["right"])["type_id"] == n["type_id"],
+                "expected an unconverted scalar binding before the store")
+        value = self.term(n["right"], scope)
+        return self.bind(self.active_function(scope), n, 10, scope), value
+
+    def only_pushes(self, loop):
+        """Tell a growth loop from a list search. Each form checks its own details."""
+        body = list(chain(self.nodes, row(self.nodes, loop["right"])["first"]))
+        return bool(body) and all(n["kind"] == 20 for n in body)
+
+    def idle_growth(self, n, scope, slot):
+        """Admit a growth loop only where its guard is false.
+
+        A true guard aborts the model, so a law with a normal result needs
+        an entry condition that rules the loop out. The pushes are checked
+        to name the loop for what it is. They never contribute a value.
+        """
+        require(slot in self.editable and self.record(n)["text"] == "while"
+                and n["third"] == n["first"] == n["aux"] == n["symbol"] == -1
+                and row(self.nodes, n["left"])["type_id"] == 1, "expected a growth loop beside an update")
+        block = row(self.nodes, n["right"])
+        require(self.record(block)["text"] == "{" and block["kind"] == 11 and block["type_id"] == 0
+                and block["next"] == block["coerced_type"] == block["captures"] == -1, "expected a growth body")
+        pushes = list(chain(self.nodes, block["first"]))
+        require(pushes, "empty growth body")
+        for push in pushes:
+            require(push["kind"] == 20 and push["symbol"] >= 0, "expected only pushes in a growth loop")
+            sym, label = row(self.symbols, push["symbol"]), row(self.nodes, push["left"])
+            args = list(chain(self.nodes, push["first"]))
+            require(sym["flags"] == 65 and sym["node"] == -1 and label["kind"] == 17
+                    and label["symbol"] == push["symbol"] and push["coerced_type"] == push["captures"] == -1
+                    and self.record(push)["text"] == self.record(label)["text"] == "push"
+                    and row(self.tokens, sym["name_token"])["text"] == "push" and len(args) == 2,
+                    "expected only pushes in a growth loop")
+            dest, zero = args
+            require(dest["kind"] == 21 and dest["coerced_type"] == -1, "expected a push to a field")
+            deref = row(self.nodes, dest["left"])
+            require(deref["kind"] == 18 and deref["integer"] == 23, "expected a push to a field")
+            base, ref = self.ref_name(row(self.nodes, deref["left"]), scope)
+            table = row(self.types, dest["type_id"])
+            require(base == slot and dest["symbol"] in ref["fields"]
+                    and row(self.nodes, dest["symbol"])["type_id"] == dest["type_id"]
+                    and self.record(dest)["text"] == self.record(row(self.nodes, dest["symbol"]))["text"],
+                    "growth of another record")
+            require(zero["kind"] == 12 and zero["integer"] == 0 and self.record(zero)["text"] == "0"
+                    and zero["type_id"] == table["element"] and zero["coerced_type"] == -1,
+                    "expected a zero push")
+            for part in (deref, row(self.nodes, deref["left"])):
+                self.record(part)
+        # The compiled loop must have one exit test.
+        require(self.record(row(self.nodes, n["left"]))["text"] in ("<", "<=", ">", ">="),
+                "expected one comparison in a growth guard")
+        guard = self.term(n["left"], scope)
+        self.idle_loops += 1
+        return f"G.If{{{guard}, G.Abort{{}}, G.Name{{{slot}n}}}}"
+
+    def push_integer(self, n, scope, slot):
+        """Append one integer to an embedded array of the updated record.
+
+        The model always succeeds. The compiled code only does so without
+        moving the array, which the layout assumes by one free row.
+        """
+        sym, label = row(self.symbols, n["symbol"]), row(self.nodes, n["left"])
+        args = list(chain(self.nodes, n["first"]))
+        self.record(n)
+        require(slot in self.editable and n["coerced_type"] == n["captures"] == -1
+                and sym["flags"] == 65 and sym["node"] == -1 and label["kind"] == 17
+                and label["symbol"] == n["symbol"] and self.record(label)["text"] == "push"
+                and row(self.tokens, sym["name_token"])["text"] == "push" and len(args) == 2,
+                "expected the two-argument push builtin")
+        dest, item = args
+        tab, table = self.member(dest, scope, indexed=True)
+        receiver, ref = self.ref_name(row(self.nodes, row(self.nodes, dest["left"])["left"]), scope)
+        key = ref["fields"].index(dest["symbol"])
+        require(receiver == slot and tab == f"G.Member{{{slot}n, {key}n}}" and table["mode"] == "inline"
+                and table["row"] in (4, 5, 8, 9) and item["type_id"] == table["row"]
+                and item["coerced_type"] == item["captures"] == -1, "expected a push of one integer to an embedded array")
+        require(key not in self.free_rows, "expected one push to each array")
+        self.free_rows.append(key)
+        self.edits.setdefault(slot, set()).add(key)
+        table["revise"] = table["push"] = True
+        table["columns"] = [{"name": "value", "type": table["row"], "offset": 0, "ordinal": 0}]
+        return f"G.Update{{{slot}n, {key}n, G.PushRow{{{tab}, G.RowCell{{{self.term(item['id'], scope)}, G.EmptyRow{{}}}}}}}}"
 
     def edit_owners(self, fn, statements, references, slots):
         """Suggest the written records. Each update still has to prove it uses its own slot."""
@@ -3088,6 +3277,12 @@ class Projection:
             elif n["kind"] == 20 and n["symbol"] >= 0:
                 decl = row(self.symbols, n["symbol"])["node"]
                 if decl < 0:
+                    if row(self.tokens, n["token"])["text"] == "push" and n["first"] >= 0:
+                        base = row(self.nodes, n["first"])
+                        while base["kind"] == 21 or base["kind"] == 18 and base["integer"] == 23:
+                            base = row(self.nodes, base["left"])
+                        if base["kind"] == 17 and base["symbol"] in self.bindings:
+                            owners.add(self.bindings[base["symbol"]]["slot"])
                     continue
                 target = row(self.nodes, decl)
                 if target["kind"] != 3 or target["left"] >= 0:
@@ -3233,8 +3428,12 @@ class Projection:
         if n["kind"] == 20 and self.builtin(n, "push"):
             # The array is part of the record or belongs to an arena.
             embedded = n["first"] >= 0 and row(self.types, row(self.nodes, n["first"])["type_id"])["kind"] == 5
+            if embedded and row(self.types, row(self.nodes, n["first"])["type_id"])["element"] in TYPES:
+                return self.push_integer(n, scope, slot)
             return self.push_table(n, scope, slot) if embedded else self.edit_push(n, scope, slot)
         token = self.record(n)
+        if n["kind"] == 20 and token["text"] == "push":
+            return self.edit_push(n, scope, slot)
         require(n["type_id"] == 0 and n["coerced_type"] == n["captures"] == -1,
                 "expected a void action")
         if n["kind"] == 20 and n["first"] >= 0 and row(self.nodes, n["first"])["type_id"] == 12:
@@ -3249,6 +3448,8 @@ class Projection:
             no = (self.edit_action(row(self.nodes, n["third"]), scope, slot)
                   if n["third"] != -1 else f"G.Name{{{slot}n}}")
             return f"G.If{{{guard}, {yes}, {no}}}"
+        if n["kind"] == 28:
+            return self.idle_growth(n, scope, slot)
         if n["kind"] == 20 and self.builtin(n, "resize"):
             return self.resize_table(n, scope, slot)
         if n["kind"] == 20 and self.updates_arrays(n):
@@ -3266,14 +3467,15 @@ class Projection:
             inner = None
             if owner < len(args) and args[owner]["kind"] == 18:
                 actual, inner, _ = self.embedded_record(args[owner], scope)
-                require(callee.get("revision") is None, "expected scalar updates of an embedded record")
+                require(callee.get("revision") is None and "keyed" not in callee,
+                        "expected scalar updates of an embedded record")
                 require(actual == slot, "update must reborrow the same receiver")
                 for i, arg in enumerate(args[:len(projected_records(callee))]):
                     require(i == owner or self.ref_name(arg, scope)[0] != actual,
                             "update aliases another argument")
             else:
                 self.same_receiver(args, callee, scope, slot)
-            self.edits.setdefault(slot, set()).update(callee.get("resized", [callee.get("revision")]))
+            self.edits.setdefault(slot, set()).update(callee.get("resized", callee.get("keyed", []) + [callee.get("revision")]))
             if inner is not None:
                 # Put the callee's record back. The parent keeps every other field.
                 return f"G.Update{{{slot}n, {inner}n, {call}}}"
@@ -3287,6 +3489,8 @@ class Projection:
             name = row(self.nodes, header["left"]) if header["kind"] == 18 else header
             borrowed = name["kind"] == 17 and name["symbol"] in self.views
             if borrowed or row(self.types, header["type_id"])["kind"] == 5 and header["kind"] == 21:
+                if not borrowed and (field["type_id"] != 4 or token["text"] != "="):
+                    return self.edit_cell(n, token, field, scope, slot)
                 return self.edit_element(n, token, field, scope, slot)
             self.element_store = True
             return self.edit_column(n, token, field, field, scope, slot)
@@ -3654,14 +3858,18 @@ class Projection:
         merge = action["integer"] == 32 and token["text"] == "|="
         mark = merge and field["type_id"] == 8
         union = merge and field["type_id"] == value["type_id"] == 5
-        plain = action["integer"] == 36 and token["text"] == "=" and field["type_id"] == value["type_id"] in (4, 5, 8)
+        join = merge and field["type_id"] == value["type_id"] == 6
+        add = action["integer"] == 26 and token["text"] == "+=" and field["type_id"] == value["type_id"] == 5
+        plain = action["integer"] == 36 and token["text"] == "=" and field["type_id"] == value["type_id"] in (1, 4, 5, 8)
+        several = "stores" in self.functions[self.active_function(scope)["id"]]
         clear = (action["integer"] == 31 and token["text"] == "&=" and field["type_id"] == value["type_id"] == 5
                  and value["kind"] == 18 and value["integer"] == 48)
         widen = (action["integer"] == 36 and token["text"] == "="
                  and field["type_id"] == 5 and value["type_id"] == 4)
-        require(slot in self.editable and action["symbol"] == -1 and (plain or mark or union or clear or widen)
+        require(slot in self.editable and action["symbol"] == -1
+                and (plain or mark or union or clear or widen or (add or join) and not several)
                 and field["coerced_type"] == field["captures"] == -1
-                and index["third"] == -1, "expected an i32, u32 or i64 column assignment")
+                and index["third"] == -1, "expected an integer or Boolean column assignment")
         base, table = self.row_index(index, scope, scalar=element)
         owner = row(self.nodes, index["left"])
         if owner["kind"] == 18:
@@ -3680,11 +3888,20 @@ class Projection:
         else:
             column = self.observe_column(field, table)
         i = self.row_key(index, scope)
-        if merge:
+        if mark or union:
             require(row(self.nodes, index["right"])["kind"] == 17, "expected an immutable index expression")
+        if mark:
             old = self.term(field["id"], scope)
-            rhs = (f"G.Binary{{S.BitOr{{32n}}, {old}, {self.flag_mask(value)}}}" if mark else
-                   f"G.Binary{{S.BitOr{{64n}}, {old}, {self.term(value['id'], scope)}}}")
+            rhs = f"G.Binary{{S.BitOr{{32n}}, {old}, {self.flag_mask(value)}}}"
+        elif join or union:
+            old = self.term(field["id"], scope)
+            width = 8 if join else 64
+            rhs = f"G.Binary{{S.BitOr{{{width}n}}, {old}, {self.term(value['id'], scope)}}}"
+        elif add:
+            # The index is pure, so reading the old value selects the same row.
+            self.arithmetic = True
+            old = self.term(field["id"], scope)
+            rhs = f"G.Compute{{S.Plus{{}}, False{{}}, {old}, {self.term(value['id'], scope)}}}"
         elif clear:
             token = self.record(value)
             mask = row(self.nodes, value["left"])
@@ -3699,7 +3916,43 @@ class Projection:
             rhs = self.term(value["id"], scope)
             if widen:
                 rhs = f"G.Widen32{{{rhs}}}"
+        if field["type_id"] == 1:
+            # Rows hold integers. A bool is stored as the byte 1 or 0.
+            self.flag_columns.add(slot)
+            rhs = f"G.If{{{rhs}, G.Integer{{1n}}, G.Integer{{0n}}}}"
         change = f"G.Pair{{{i}, G.Pair{{G.Integer{{{column}n}}, {rhs}}}}}"
+        return f"G.Update{{{slot}n, {key}n, G.Revise{{{base}, {change}}}}}"
+
+    def edit_cell(self, action, token, index, scope, slot):
+        """Replace one existing element of a scalar table in the exclusive record."""
+        value = row(self.nodes, action["right"])
+        ty = index["type_id"]
+        op = {("=", 36): "=", ("|=", 32): "BitOr", ("&=", 31): "BitAnd"}.get((token["text"], action["integer"]))
+        require(slot in self.editable and action["symbol"] == -1 and op is not None
+                and value["type_id"] == ty in ((5, 9) if op != "=" else (4, 5, 8, 9))
+                and index["coerced_type"] == index["captures"] == index["third"] == -1,
+                "expected an existing scalar element assignment")
+        base, table = self.row_index(index, scope, scalar=True)
+        owner = row(self.nodes, index["left"])
+        access = row(self.nodes, owner["left"])
+        receiver, ref = self.ref_name(row(self.nodes, access["left"]), scope)
+        key = ref["fields"].index(owner["symbol"])
+        require(receiver == slot and base == f"G.Member{{{slot}n, {key}n}}" and table["mode"] == "inline"
+                and row(self.types, owner["type_id"])["flags"] == 0, "write outside exclusive table")
+        self.edits.setdefault(slot, set()).add(key)
+        table["revise"] = True
+        table["columns"] = [{"name": "value", "type": ty, "offset": 0, "ordinal": 0}]
+        i = self.row_key(index, scope)
+        rhs = self.term(value["id"], scope)
+        if op != "=":
+            # The element is read and written at one index. The expression
+            # is pure, so evaluating it again selects the same element.
+            old = f"G.Column{{{base}, G.Pair{{{i}, G.Integer{{0n}}}}}}"
+            if op == "BitAnd" and value["kind"] == 18 and value["integer"] == 48 and not self.separate_masks:
+                rhs = f"G.Binary{{S.AndNot64{{}}, {old}, {self.term(value['left'], scope)}}}"
+            else:
+                rhs = f"G.Binary{{S.{op}{{64n}}, {old}, {rhs}}}"
+        change = f"G.Pair{{{i}, G.Pair{{G.Integer{{0n}}, {rhs}}}}}"
         return f"G.Update{{{slot}n, {key}n, G.Revise{{{base}, {change}}}}}"
 
     def packed_value(self, value, ty, constructors, active):
@@ -7762,6 +8015,8 @@ class Projection:
         if k == 45 and ty == 9:
             source = row(nodes, n["left"])
             wrapping = n["flags"] & 512
+            if not wrapping and source["kind"] == 12 and source["type_id"] == 5 and source["integer"] >= 0:
+                return term(n["left"])  # A nonnegative literal has the same bits.
             if source["type_id"] == 5 and not wrapping and source["kind"] != 20:
                 # A checked i64 to u64 conversion fails exactly on the sign bit.
                 return f"G.CheckedSigned{{63n, {term(n['left'])}}}"
