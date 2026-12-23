@@ -61,16 +61,40 @@ def scope(+a: Nat, +b: Nat, +c: Nat, +d: Nat, +k: Nat, +v: Nat, env: G.Env) -> G
   G.Bind{2n,A.state(a,b,c,B.exclusive(64n,d,v),U.words(k)),G.Bind{4n,S.word(v),
     G.Bind{3n,S.word(v),G.Bind{2n,A.state(a,b,c,d,U.words(k)),env}}}}
 
+def concluded(+a: Nat, +b: Nat, +c: Nat, +d: Nat, +k: Nat, +v: Nat, +env: G.Env, +p: S.Policy, +code: G.Expr,
+  ok: {G.execute(code,G.Bind{5n,A.state(a,b,c,B.exclusive(64n,d,v),U.words(k)),scope(a,b,c,d,k,v,env)},p) ==
+    S.Good{C.state(C.round(a,b,c,B.exclusive(64n,d,v)),U.words(k))} : S.Value}) ->
+  {G.execute(P.word(2n,3n,4n,5n,2n,code),G.Bind{3n,S.word(v),G.Bind{2n,A.state(a,b,c,d,U.words(k)),env}},p) ==
+    S.Good{C.absorb(a,b,c,d,k,v)} : S.Value}:
+  +z = B.exclusive(64n,d,v)
+  U.post(G.execute(code,G.Bind{5n,A.state(a,b,c,z,U.words(k)),scope(a,b,c,d,k,v,env)},p),a,b,c,z,k,v,p,ok)
+
+def hashed(+a: Nat, +b: Nat, +c: Nat, +d: Nat, +k: Nat, +v: Nat, +env: G.Env, +p: S.Policy) ->
+  {G.execute(P.word(2n,3n,4n,5n,2n,Q.body2()),G.Bind{3n,S.word(v),G.Bind{2n,A.state(a,b,c,d,U.words(k)),env}},p) ==
+    S.Good{C.absorb(a,b,c,d,k,v)} : S.Value}:
+  concluded(a,b,c,d,k,v,env,p,Q.body2(),rounded(a,b,c,B.exclusive(64n,d,v),U.words(k),scope(a,b,c,d,k,v,env),p))
+
+def named() -> {P.word(2n,3n,4n,5n,2n,Q.body2()) == Q.body1() : G.Expr}:
+  {==}
+
+# Keep the code open, or the second checker runs it at every step.
+def restated(+code: G.Expr, +target: G.Expr, +a: Nat, +b: Nat, +c: Nat, +d: Nat, +k: Nat, +v: Nat, +env: G.Env, +p: S.Policy,
+             +name: {code == target : G.Expr},
+             +ok: {G.execute(code,G.Bind{3n,S.word(v),G.Bind{2n,A.state(a,b,c,d,U.words(k)),env}},p) == S.Good{C.absorb(a,b,c,d,k,v)} : S.Value}) ->
+  {G.execute(target,G.Bind{3n,S.word(v),G.Bind{2n,S.Good{T.record(T.Lanes{a,b,c,d,k})},env}},p) ==
+    S.Good{T.record(T.feed(T.Lanes{a,b,c,d,k},v))} : S.Value}:
+  +input : G.Env = G.Bind{3n,S.word(v),G.Bind{2n,A.state(a,b,c,d,U.words(k)),env}}
+  %Equal.sym(S.Atom,T.record(T.feed(T.Lanes{a,b,c,d,k},v)),C.absorb(a,b,c,d,k,v),fed(a,b,c,d,k,v)) :
+    {G.execute(target,input,p) == S.Good{_} : S.Value}
+  %name : {G.execute(_,input,p) == S.Good{C.absorb(a,b,c,d,k,v)} : S.Value}
+  ok
+
 def source_word(+s: T.Sponge, +v: Nat, +env: G.Env, +p: S.Policy) ->
   {G.execute(Q.body1(),G.Bind{3n,S.word(v),G.Bind{2n,S.Good{T.record(s)},env}},p) ==
     S.Good{T.record(T.feed(s,v))} : S.Value}:
   match s:
     case T.Lanes{+a,+b,+c,+d,+k}:
-      +z = B.exclusive(64n,d,v)
-      +input : G.Env = G.Bind{5n,A.state(a,b,c,z,U.words(k)),scope(a,b,c,d,k,v,env)}
-      %Equal.sym(S.Atom,T.record(T.feed(T.Lanes{a,b,c,d,k},v)),C.absorb(a,b,c,d,k,v),fed(a,b,c,d,k,v)) :
-        {G.execute(Q.body1(),G.Bind{3n,S.word(v),G.Bind{2n,A.state(a,b,c,d,U.words(k)),env}},p) == S.Good{_} : S.Value}
-      U.post(G.execute(Q.body2(),input,p),a,b,c,z,k,v,p,rounded(a,b,c,z,U.words(k),scope(a,b,c,d,k,v,env),p))
+      restated(P.word(2n,3n,4n,5n,2n,Q.body2()),Q.body1(),a,b,c,d,k,v,env,p,named(),hashed(a,b,c,d,k,v,env,p))
 
 # One trip of each loop in the model, with its load as a separate value.
 def model_tail(+n: Nat, +s: T.Sponge, +xs: List<&2,Nat>, +a: S.Value, +b: S.Value, +c: S.Value, +d: S.Value, +k: S.Value,
@@ -114,34 +138,122 @@ def modeled(+n: Nat, +s: T.Sponge, +xs: List<&2,Nat>, +a: S.Value, +b: S.Value, 
       {==}
 
 # One trip of the block loop, after its load.
+def model_stage3(go: Bool, +n: Nat, +v0: S.Value, +v1: S.Value, +v8: S.Value,
+    +v12: S.Value, +v16: S.Value, +v17: S.Value, +v18: S.Value, +v6: S.Value, +at: S.Value, +v9: S.Value) -> S.Value:
+  match go:
+    case False{}: S.Fault{}
+    case True{}:
+      +p : S.Policy = S.Exact{}
+      S.bind(S.binary(S.BitXor{64n},p,Model.fn419860(v12,S.word(17n)),v18),+v19 =>
+      S.bind(Model.fn419860(v18,S.word(32n)),+v20 =>
+      S.bind(S.binary(S.BitXor{64n},p,v16,v9),+v21 =>
+      S.bind(S.binary(S.WrapAdd{64n},p,v6,S.word(1n)),+v22 =>
+      S.bind(at,+v23 =>
+        Model.loop420210(n,v0,v1,v21,v19,v20,v17,v22,v23,v8))))))
+
+def model_stage2(go: Bool, +gate: Bool, +n: Nat, +v0: S.Value, +v1: S.Value, +v8: S.Value,
+    +v13: S.Value, +v14: S.Value, +v15: S.Value, +v12: S.Value, +v6: S.Value, +at: S.Value, +v9: S.Value) -> S.Value:
+  match go:
+    case False{}: S.Fault{}
+    case True{}:
+      +p : S.Policy = S.Exact{}
+      S.bind(S.binary(S.WrapAdd{64n},p,v13,v15),+v16 =>
+      S.bind(S.binary(S.BitXor{64n},p,Model.fn419860(v15,S.word(21n)),v16),+v17 =>
+      S.bind(S.binary(S.WrapAdd{64n},p,v14,v12),+v18 =>
+        model_stage3(gate,n,v0,v1,v8,v12,v16,v17,v18,v6,at,v9))))
+
+def model_stage1(go: Bool, +gate: Bool, +n: Nat, +v0: S.Value, +v1: S.Value, +v8: S.Value,
+    +v10: S.Value, +v11: S.Value, +v12: S.Value, +v4: S.Value, +v6: S.Value, +at: S.Value, +v9: S.Value) -> S.Value:
+  match go:
+    case False{}: S.Fault{}
+    case True{}:
+      +p : S.Policy = S.Exact{}
+      S.bind(Model.fn419860(v11,S.word(32n)),+v13 =>
+      S.bind(S.binary(S.WrapAdd{64n},p,v4,v10),+v14 =>
+      S.bind(S.binary(S.BitXor{64n},p,Model.fn419860(v10,S.word(16n)),v14),+v15 =>
+        model_stage2(gate,gate,n,v0,v1,v8,v13,v14,v15,v12,v6,at,v9))))
+
+def model_stage0(go: Bool, +gate: Bool, +n: Nat, +v0: S.Value, +v1: S.Value, +v8: S.Value,
+    +v2: S.Value, +v3: S.Value, +v4: S.Value, +v5: S.Value, +v6: S.Value, +at: S.Value, +v9: S.Value) -> S.Value:
+  match go:
+    case False{}: S.Fault{}
+    case True{}:
+      +p : S.Policy = S.Exact{}
+      S.bind(S.binary(S.BitXor{64n},p,v5,v9),+v10 =>
+      S.bind(S.binary(S.WrapAdd{64n},p,v2,v3),+v11 =>
+      S.bind(S.binary(S.BitXor{64n},p,Model.fn419860(v3,S.word(13n)),v11),+v12 =>
+        model_stage1(gate,gate,n,v0,v1,v8,v10,v11,v12,v4,v6,at,v9))))
+
 def model_block(+n: Nat, +v0: S.Value, +v1: S.Value, +v2: S.Value, +v3: S.Value, +v4: S.Value, +v5: S.Value, +v6: S.Value,
                 +v8: S.Value, +at: S.Value, +v9: S.Value) -> S.Value:
-  +p : S.Policy = S.Exact{}
-  S.bind(S.binary(S.BitXor{64n}, p, v5, v9), +v10 =>
-  S.bind(S.binary(S.WrapAdd{64n}, p, v2, v3), +v11 =>
-  S.bind(S.binary(S.BitXor{64n}, p, Model.fn419860(v3, S.word(13n)), v11), +v12 =>
-  S.bind(Model.fn419860(v11, S.word(32n)), +v13 =>
-  S.bind(S.binary(S.WrapAdd{64n}, p, v4, v10), +v14 =>
-  S.bind(S.binary(S.BitXor{64n}, p, Model.fn419860(v10, S.word(16n)), v14), +v15 =>
-  S.bind(S.binary(S.WrapAdd{64n}, p, v13, v15), +v16 =>
-  S.bind(S.binary(S.BitXor{64n}, p, Model.fn419860(v15, S.word(21n)), v16), +v17 =>
-  S.bind(S.binary(S.WrapAdd{64n}, p, v14, v12), +v18 =>
-  S.bind(S.binary(S.BitXor{64n}, p, Model.fn419860(v12, S.word(17n)), v18), +v19 =>
-  S.bind(Model.fn419860(v18, S.word(32n)), +v20 =>
-  S.bind(S.binary(S.BitXor{64n}, p, v16, v9), +v21 =>
-  S.bind(S.binary(S.WrapAdd{64n}, p, v6, S.word(1n)), +v22 =>
-  S.bind(at, +v23 =>
-    Model.loop420210(n, v0, v1, v21, v19, v20, v17, v22, v23, v8)))))))))))))))
+  model_stage0(True{},True{},n,v0,v1,v8,v2,v3,v4,v5,v6,at,v9)
 
 def looped(+n: Nat, +r: T.Sponge, +xs: List<&2,Nat>, s: T.Sponge, +limit: Nat, +at: Nat) -> S.Value:
   match s:
     case T.Lanes{a,b,c,d,k}:
       Model.loop420210(n,S.Good{T.record(r)},S.view(xs),S.word(a),S.word(b),S.word(c),S.word(d),S.word(k),S.word(at),S.word(limit))
 
+def model_step3(+n: Nat, +v0: S.Value, +v1: S.Value, +v8: S.Value,
+    +v12: Nat, +v16: Nat, +v17: Nat, +v18: Nat, +v6: Nat, +at: Nat, +v9: Nat) ->
+  {model_stage3(True{},n,v0,v1,v8,S.word(v12),S.word(v16),S.word(v17),S.word(v18),S.word(v6),S.word(at),S.word(v9)) == Model.loop420210(n,v0,v1,S.word(B.exclusive(64n,v16,v9)),S.word(B.exclusive(64n,C.rotate(v12,17n,47n),v18)),S.word(C.rotate(v18,32n,32n)),S.word(v17),S.word(S.sum(64n,v6,1n)),S.word(at),v8) : S.Value}:
+  {==}
+
+def model_step2(+gate: Bool, +n: Nat, +v0: S.Value, +v1: S.Value, +v8: S.Value,
+    +v13: Nat, +v14: Nat, +v15: Nat, +v12: Nat, +v6: Nat, +at: Nat, +v9: Nat) ->
+  {model_stage2(True{},gate,n,v0,v1,v8,S.word(v13),S.word(v14),S.word(v15),S.word(v12),S.word(v6),S.word(at),S.word(v9)) == model_stage3(gate,n,v0,v1,v8,S.word(v12),S.word(S.sum(64n,v13,v15)),S.word(B.exclusive(64n,C.rotate(v15,21n,43n),S.sum(64n,v13,v15))),S.word(S.sum(64n,v14,v12)),S.word(v6),S.word(at),S.word(v9)) : S.Value}:
+  {==}
+
+def model_step1(+gate: Bool, +n: Nat, +v0: S.Value, +v1: S.Value, +v8: S.Value,
+    +v10: Nat, +v11: Nat, +v12: Nat, +v4: Nat, +v6: Nat, +at: Nat, +v9: Nat) ->
+  {model_stage1(True{},gate,n,v0,v1,v8,S.word(v10),S.word(v11),S.word(v12),S.word(v4),S.word(v6),S.word(at),S.word(v9)) == model_stage2(gate,gate,n,v0,v1,v8,S.word(C.rotate(v11,32n,32n)),S.word(S.sum(64n,v4,v10)),S.word(B.exclusive(64n,C.rotate(v10,16n,48n),S.sum(64n,v4,v10))),S.word(v12),S.word(v6),S.word(at),S.word(v9)) : S.Value}:
+  {==}
+
+def model_step0(+gate: Bool, +n: Nat, +v0: S.Value, +v1: S.Value, +v8: S.Value,
+    +v2: Nat, +v3: Nat, +v4: Nat, +v5: Nat, +v6: Nat, +at: Nat, +v9: Nat) ->
+  {model_stage0(True{},gate,n,v0,v1,v8,S.word(v2),S.word(v3),S.word(v4),S.word(v5),S.word(v6),S.word(at),S.word(v9)) == model_stage1(gate,gate,n,v0,v1,v8,S.word(B.exclusive(64n,v5,v9)),S.word(S.sum(64n,v2,v3)),S.word(B.exclusive(64n,C.rotate(v3,13n,51n),S.sum(64n,v2,v3))),S.word(v4),S.word(v6),S.word(at),S.word(v9)) : S.Value}:
+  {==}
+
+def lanes(+a: Nat, +b: Nat, +c: Nat, +d: Nat, +k: Nat, +v: Nat) -> T.Sponge:
+  +v10 = B.exclusive(64n,d,v)
+  +v11 = S.sum(64n,a,b)
+  +v12 = B.exclusive(64n,C.rotate(b,13n,51n),v11)
+  +v13 = C.rotate(v11,32n,32n)
+  +v14 = S.sum(64n,c,v10)
+  +v15 = B.exclusive(64n,C.rotate(v10,16n,48n),v14)
+  +v16 = S.sum(64n,v13,v15)
+  +v17 = B.exclusive(64n,C.rotate(v15,21n,43n),v16)
+  +v18 = S.sum(64n,v14,v12)
+  +v19 = B.exclusive(64n,C.rotate(v12,17n,47n),v18)
+  +v20 = C.rotate(v18,32n,32n)
+  +v21 = B.exclusive(64n,v16,v)
+  +v22 = S.sum(64n,k,1n)
+  T.Lanes{v21,v19,v20,v17,v22}
+
+def fed_lanes(+a: Nat, +b: Nat, +c: Nat, +d: Nat, +k: Nat, +v: Nat) -> {T.feed(T.Lanes{a,b,c,d,k},v) == lanes(a,b,c,d,k,v) : T.Sponge}:
+  {==}
+
 def mixed(+n: Nat, +r: T.Sponge, +xs: List<&2,Nat>, +a: Nat, +b: Nat, +c: Nat, +d: Nat, +k: Nat, +limit: Nat, +at: Nat, +v: Nat) ->
   {model_block(n,S.Good{T.record(r)},S.view(xs),S.word(a),S.word(b),S.word(c),S.word(d),S.word(k),S.word(limit),S.word(at),S.word(v)) ==
     looped(n,r,xs,T.feed(T.Lanes{a,b,c,d,k},v),limit,at) : S.Value}:
-  {==}
+  +v10 = B.exclusive(64n,d,v)
+  +v11 = S.sum(64n,a,b)
+  +v12 = B.exclusive(64n,C.rotate(b,13n,51n),v11)
+  +v13 = C.rotate(v11,32n,32n)
+  +v14 = S.sum(64n,c,v10)
+  +v15 = B.exclusive(64n,C.rotate(v10,16n,48n),v14)
+  +v16 = S.sum(64n,v13,v15)
+  +v17 = B.exclusive(64n,C.rotate(v15,21n,43n),v16)
+  +v18 = S.sum(64n,v14,v12)
+  +v0 : S.Value = S.Good{T.record(r)}
+  +v1 = S.view(xs)
+  +v8 = S.word(limit)
+  +go = model_block(n,v0,v1,S.word(a),S.word(b),S.word(c),S.word(d),S.word(k),v8,S.word(at),S.word(v))
+  %Equal.sym(T.Sponge,T.feed(T.Lanes{a,b,c,d,k},v),lanes(a,b,c,d,k,v),fed_lanes(a,b,c,d,k,v)) :
+    {go == looped(n,r,xs,_,limit,at) : S.Value}
+  %model_step3(n,v0,v1,v8,v12,v16,v17,v18,k,at,v) : {go == _ : S.Value}
+  %model_step2(True{},n,v0,v1,v8,v13,v14,v15,v12,k,at,v) : {go == _ : S.Value}
+  %model_step1(True{},n,v0,v1,v8,v10,v11,v12,c,k,at,v) : {go == _ : S.Value}
+  model_step0(True{},n,v0,v1,v8,a,b,c,d,k,at,v)
 
 def values(+n: Nat, +r: T.Sponge, +xs: List<&2,Nat>, s: T.Sponge, +limit: Nat, +at: S.Value, +v: S.Value) -> S.Value:
   match s:
@@ -296,20 +408,48 @@ def last_block(+p: S.Policy, +n: Nat) ->
 def tail_env(+env: G.Env, +at: S.Value, +word: S.Value, +shift: S.Value) -> G.Env:
   G.Bind{13n,at,G.Bind{17n,shift,G.Bind{16n,word,env}}}
 
-def tail_more(+i: Nat, +env: G.Env, +p: S.Policy, +word: S.Value, +shift: S.Value, +x: S.Value, +at: S.Value) -> S.Value:
+# One trip of the tail loop. The next trip and the last call stay open.
+def tail_code(+more: G.Expr, +last: G.Expr) -> G.Expr:
+  G.Block{G.If{G.Binary{S.SignedLt{},G.Name{13n},G.Length{G.Name{1n}}},
+    G.Let{16n,G.Binary{S.BitOr{64n},G.Name{16n},G.Binary{S.ShiftLeft{64n},G.WidenUnsigned{8n,64n,G.Index{G.Name{1n},G.Name{13n}}},
+        G.Narrow{6n,G.Name{17n}}}},
+      G.Let{17n,G.Binary{S.WrapAdd{64n},G.Name{17n},G.Integer{8n}},
+        G.Let{13n,G.Compute{S.Plus{},False{},G.Name{13n},G.Integer{1n}},more}}},
+    G.Call{1n,G.Let{2n,G.Name{0n},G.Let{3n,G.Reinterpret{64n,G.Name{16n}},last}}}}}
+
+def tail_named(+i: Nat) ->
+  {tail_code(G.descend(i,0n,tail_loop()),Q.body1()) == G.descend(1n+i,0n,tail_loop()) : G.Expr}:
+  {==}
+
+def tail_next(+more: G.Expr, +env: G.Env, +p: S.Policy, +word: S.Value, +shift: S.Value, +x: S.Value, +at: S.Value) -> S.Value:
   S.bind(L.fold(p,word,x,S.apply(~S.narrow,S.word(6n),shift)),+word =>
     S.bind(S.binary(S.WrapAdd{64n},p,shift,S.word(8n)),+shift =>
-    S.bind(at,+at => G.execute(G.descend(i,0n,tail_loop()),tail_env(env,at,word,shift),p))))
+    S.bind(at,+at => G.execute(more,tail_env(env,at,word,shift),p))))
+
+def tail_open(+more: G.Expr, +last: G.Expr, +env: G.Env, +p: S.Policy, +record: S.Value, +xs: S.Value, +at: S.Value,
+              +word: S.Value, +shift: S.Value) -> S.Value:
+  S.choose(S.binary(S.SignedLt{},p,at,S.length(xs)),
+    tail_next(more,env,p,word,shift,L.load(xs,at),S.calculate(S.Plus{},False{},p,at,S.word(1n))),
+    S.seq(record,S.seq(word,G.execute(last,G.Bind{3n,word,G.Bind{2n,record,env}},p))))
+
+def tail_shape(+more: G.Expr, +last: G.Expr, +env: G.Env, +p: S.Policy) ->
+  {G.execute(tail_code(more,last),env,p) ==
+    tail_open(more,last,env,p,G.lookup(env,0n),G.lookup(env,1n),G.lookup(env,13n),G.lookup(env,16n),G.lookup(env,17n)) : S.Value}:
+  {==}
+
+def tail_more(+i: Nat, +env: G.Env, +p: S.Policy, +word: S.Value, +shift: S.Value, +x: S.Value, +at: S.Value) -> S.Value:
+  tail_next(G.descend(i,0n,tail_loop()),env,p,word,shift,x,at)
 
 def tail_form(+i: Nat, +env: G.Env, +p: S.Policy, +record: S.Value, +xs: S.Value, +at: S.Value, +word: S.Value, +shift: S.Value) -> S.Value:
-  S.choose(S.binary(S.SignedLt{},p,at,S.length(xs)),
-    tail_more(i,env,p,word,shift,L.load(xs,at),S.calculate(S.Plus{},False{},p,at,S.word(1n))),
-    S.seq(record,S.seq(word,G.execute(Q.body1(),G.Bind{3n,word,G.Bind{2n,record,env}},p))))
+  tail_open(G.descend(i,0n,tail_loop()),Q.body1(),env,p,record,xs,at,word,shift)
 
 def tail_raw(+i: Nat, +env: G.Env, +p: S.Policy) ->
   {G.execute(G.descend(1n+i,0n,tail_loop()),env,p) ==
     tail_form(i,env,p,G.lookup(env,0n),G.lookup(env,1n),G.lookup(env,13n),G.lookup(env,16n),G.lookup(env,17n)) : S.Value}:
-  {==}
+  %tail_named(i) :
+    {G.execute(_,env,p) ==
+      tail_form(i,env,p,G.lookup(env,0n),G.lookup(env,1n),G.lookup(env,13n),G.lookup(env,16n),G.lookup(env,17n)) : S.Value}
+  tail_shape(G.descend(i,0n,tail_loop()),Q.body1(),env,p)
 
 def rotated(+p: S.Policy, +x: S.Value, +n: S.Value) -> S.Value:
   S.seq(x,S.seq(n,S.binary(S.BitOr{64n},p,S.binary(S.ShiftLeft{64n},p,x,S.apply(~S.narrow,S.word(6n),n)),
@@ -321,23 +461,51 @@ def expanded(+xs: List<&2,Nat>) -> G.Expr:
 def again(+i: Nat, +xs: List<&2,Nat>) -> G.Expr:
   G.plug(P.after(1n,branch(expanded(xs),True{})),0n,G.descend(i,0n,expanded(xs)))
 
+def block_stage3(go: Bool, +more: G.Expr, +env: G.Env, +p: S.Policy,
+    +v12: S.Value, +v16: S.Value, +v17: S.Value, +v18: S.Value, +v6: S.Value, +at: S.Value, +v9: S.Value) -> S.Value:
+  match go:
+    case False{}: S.Fault{}
+    case True{}:
+      S.bind(S.binary(S.BitXor{64n},p,rotated(p,v12,S.word(17n)),v18),+v19 =>
+      S.chain(rotated(p,v18,S.word(32n)),+v20 =>
+      S.bind(S.binary(S.BitXor{64n},p,v16,v9),+v21 =>
+      S.bind(S.binary(S.WrapAdd{64n},p,v6,S.word(1n)),+v22 =>
+      S.bind(at,+v23 =>
+        G.execute(more,G.Bind{13n,v23,G.Bind{12n,v22,G.Bind{8n,v21,G.Bind{10n,v20,G.Bind{9n,v19,env}}}}},p))))))
+
+def block_stage2(go: Bool, +gate: Bool, +more: G.Expr, +env: G.Env, +p: S.Policy,
+    +v13: S.Value, +v14: S.Value, +v15: S.Value, +v12: S.Value, +v6: S.Value, +at: S.Value, +v9: S.Value) -> S.Value:
+  match go:
+    case False{}: S.Fault{}
+    case True{}:
+      S.bind(S.binary(S.WrapAdd{64n},p,v13,v15),+v16 =>
+      S.bind(S.binary(S.BitXor{64n},p,rotated(p,v15,S.word(21n)),v16),+v17 =>
+      S.bind(S.binary(S.WrapAdd{64n},p,v14,v12),+v18 =>
+        block_stage3(gate,more,G.Bind{10n,v18,G.Bind{11n,v17,G.Bind{8n,v16,env}}},p,v12,v16,v17,v18,v6,at,v9))))
+
+def block_stage1(go: Bool, +gate: Bool, +more: G.Expr, +env: G.Env, +p: S.Policy,
+    +v10: S.Value, +v11: S.Value, +v12: S.Value, +v4: S.Value, +v6: S.Value, +at: S.Value, +v9: S.Value) -> S.Value:
+  match go:
+    case False{}: S.Fault{}
+    case True{}:
+      S.chain(rotated(p,v11,S.word(32n)),+v13 =>
+      S.bind(S.binary(S.WrapAdd{64n},p,v4,v10),+v14 =>
+      S.bind(S.binary(S.BitXor{64n},p,rotated(p,v10,S.word(16n)),v14),+v15 =>
+        block_stage2(gate,gate,more,G.Bind{11n,v15,G.Bind{10n,v14,G.Bind{8n,v13,env}}},p,v13,v14,v15,v12,v6,at,v9))))
+
+def block_stage0(go: Bool, +gate: Bool, +more: G.Expr, +env: G.Env, +p: S.Policy,
+    +v2: S.Value, +v3: S.Value, +v4: S.Value, +v5: S.Value, +v6: S.Value, +at: S.Value, +v9: S.Value) -> S.Value:
+  match go:
+    case False{}: S.Fault{}
+    case True{}:
+      S.bind(S.binary(S.BitXor{64n},p,v5,v9),+v10 =>
+      S.bind(S.binary(S.WrapAdd{64n},p,v2,v3),+v11 =>
+      S.bind(S.binary(S.BitXor{64n},p,rotated(p,v3,S.word(13n)),v11),+v12 =>
+        block_stage1(gate,gate,more,G.Bind{9n,v12,G.Bind{8n,v11,G.Bind{11n,v10,env}}},p,v10,v11,v12,v4,v6,at,v9))))
+
 def block_more(+i: Nat, +xs: List<&2,Nat>, +env: G.Env, +p: S.Policy, +v2: S.Value, +v3: S.Value, +v4: S.Value, +v5: S.Value,
                +v6: S.Value, +at: S.Value, +v9: S.Value) -> S.Value:
-  S.bind(S.binary(S.BitXor{64n}, p, v5, v9), +v10 =>
-  S.bind(S.binary(S.WrapAdd{64n}, p, v2, v3), +v11 =>
-  S.bind(S.binary(S.BitXor{64n}, p, rotated(p, v3, S.word(13n)), v11), +v12 =>
-  S.chain(rotated(p, v11, S.word(32n)), +v13 =>
-  S.bind(S.binary(S.WrapAdd{64n}, p, v4, v10), +v14 =>
-  S.bind(S.binary(S.BitXor{64n}, p, rotated(p, v10, S.word(16n)), v14), +v15 =>
-  S.bind(S.binary(S.WrapAdd{64n}, p, v13, v15), +v16 =>
-  S.bind(S.binary(S.BitXor{64n}, p, rotated(p, v15, S.word(21n)), v16), +v17 =>
-  S.bind(S.binary(S.WrapAdd{64n}, p, v14, v12), +v18 =>
-  S.bind(S.binary(S.BitXor{64n}, p, rotated(p, v12, S.word(17n)), v18), +v19 =>
-  S.chain(rotated(p, v18, S.word(32n)), +v20 =>
-  S.bind(S.binary(S.BitXor{64n}, p, v16, v9), +v21 =>
-  S.bind(S.binary(S.WrapAdd{64n}, p, v6, S.word(1n)), +v22 =>
-  S.bind(at, +v23 =>
-    G.execute(G.descend(i,0n,expanded(xs)),G.Bind{13n,v23,G.Bind{12n,v22,G.Bind{8n,v21,G.Bind{10n,v20,G.Bind{9n,v19,G.Bind{10n,v18,G.Bind{11n,v17,G.Bind{8n,v16,G.Bind{11n,v15,G.Bind{10n,v14,G.Bind{8n,v13,G.Bind{9n,v12,G.Bind{8n,v11,G.Bind{11n,v10,G.Bind{15n,v9,env}}}}}}}}}}}}}}},p)))))))))))))))
+  block_stage0(True{},True{},G.descend(i,0n,expanded(xs)),G.Bind{15n,v9,env},p,v2,v3,v4,v5,v6,at,v9)
 
 def block_raw(+i: Nat, +xs: List<&2,Nat>, +env: G.Env, +p: S.Policy, +v: Nat) ->
   {G.execute(again(i,xs),G.Bind{15n,S.word(v),env},p) == block_more(i,xs,env,p,G.lookup(env,8n),G.lookup(env,9n),
@@ -361,10 +529,47 @@ def block_env(env: G.Env, +a: Nat, +b: Nat, +c: Nat, +d: Nat, +k: Nat, +v23: Nat
   +v22 = S.sum(64n,k,1n)
   G.Bind{13n,S.word(v23),G.Bind{12n,S.word(v22),G.Bind{8n,S.word(v21),G.Bind{10n,S.word(v20),G.Bind{9n,S.word(v19),G.Bind{10n,S.word(v18),G.Bind{11n,S.word(v17),G.Bind{8n,S.word(v16),G.Bind{11n,S.word(v15),G.Bind{10n,S.word(v14),G.Bind{8n,S.word(v13),G.Bind{9n,S.word(v12),G.Bind{8n,S.word(v11),G.Bind{11n,S.word(v10),G.Bind{15n,S.word(v9),env}}}}}}}}}}}}}}}
 
+def block_step3(+more: G.Expr, +env: G.Env, +p: S.Policy,
+    +v12: Nat, +v16: Nat, +v17: Nat, +v18: Nat, +v6: Nat, +at: Nat, +v9: Nat) ->
+  {block_stage3(True{},more,env,p,S.word(v12),S.word(v16),S.word(v17),S.word(v18),S.word(v6),S.word(at),S.word(v9)) == G.execute(more,G.Bind{13n,S.word(at),G.Bind{12n,S.word(S.sum(64n,v6,1n)),G.Bind{8n,S.word(B.exclusive(64n,v16,v9)),G.Bind{10n,S.word(C.rotate(v18,32n,32n)),G.Bind{9n,S.word(B.exclusive(64n,C.rotate(v12,17n,47n),v18)),env}}}}},p) : S.Value}:
+  {==}
+
+def block_step2(+gate: Bool, +more: G.Expr, +env: G.Env, +p: S.Policy,
+    +v13: Nat, +v14: Nat, +v15: Nat, +v12: Nat, +v6: Nat, +at: Nat, +v9: Nat) ->
+  {block_stage2(True{},gate,more,env,p,S.word(v13),S.word(v14),S.word(v15),S.word(v12),S.word(v6),S.word(at),S.word(v9)) == block_stage3(gate,more,G.Bind{10n,S.word(S.sum(64n,v14,v12)),G.Bind{11n,S.word(B.exclusive(64n,C.rotate(v15,21n,43n),S.sum(64n,v13,v15))),G.Bind{8n,S.word(S.sum(64n,v13,v15)),env}}},p,S.word(v12),S.word(S.sum(64n,v13,v15)),S.word(B.exclusive(64n,C.rotate(v15,21n,43n),S.sum(64n,v13,v15))),S.word(S.sum(64n,v14,v12)),S.word(v6),S.word(at),S.word(v9)) : S.Value}:
+  {==}
+
+def block_step1(+gate: Bool, +more: G.Expr, +env: G.Env, +p: S.Policy,
+    +v10: Nat, +v11: Nat, +v12: Nat, +v4: Nat, +v6: Nat, +at: Nat, +v9: Nat) ->
+  {block_stage1(True{},gate,more,env,p,S.word(v10),S.word(v11),S.word(v12),S.word(v4),S.word(v6),S.word(at),S.word(v9)) == block_stage2(gate,gate,more,G.Bind{11n,S.word(B.exclusive(64n,C.rotate(v10,16n,48n),S.sum(64n,v4,v10))),G.Bind{10n,S.word(S.sum(64n,v4,v10)),G.Bind{8n,S.word(C.rotate(v11,32n,32n)),env}}},p,S.word(C.rotate(v11,32n,32n)),S.word(S.sum(64n,v4,v10)),S.word(B.exclusive(64n,C.rotate(v10,16n,48n),S.sum(64n,v4,v10))),S.word(v12),S.word(v6),S.word(at),S.word(v9)) : S.Value}:
+  {==}
+
+def block_step0(+gate: Bool, +more: G.Expr, +env: G.Env, +p: S.Policy,
+    +v2: Nat, +v3: Nat, +v4: Nat, +v5: Nat, +v6: Nat, +at: Nat, +v9: Nat) ->
+  {block_stage0(True{},gate,more,env,p,S.word(v2),S.word(v3),S.word(v4),S.word(v5),S.word(v6),S.word(at),S.word(v9)) == block_stage1(gate,gate,more,G.Bind{9n,S.word(B.exclusive(64n,C.rotate(v3,13n,51n),S.sum(64n,v2,v3))),G.Bind{8n,S.word(S.sum(64n,v2,v3)),G.Bind{11n,S.word(B.exclusive(64n,v5,v9)),env}}},p,S.word(B.exclusive(64n,v5,v9)),S.word(S.sum(64n,v2,v3)),S.word(B.exclusive(64n,C.rotate(v3,13n,51n),S.sum(64n,v2,v3))),S.word(v4),S.word(v6),S.word(at),S.word(v9)) : S.Value}:
+  {==}
+
 def block_values(+i: Nat, +xs: List<&2,Nat>, +env: G.Env, +p: S.Policy, +a: Nat, +b: Nat, +c: Nat, +d: Nat, +k: Nat, +at: Nat, +v: Nat) ->
   {block_more(i,xs,env,p,S.word(a),S.word(b),S.word(c),S.word(d),S.word(k),S.word(at),S.word(v)) ==
     G.execute(G.descend(i,0n,expanded(xs)),block_env(env,a,b,c,d,k,at,v),p) : S.Value}:
-  {==}
+  +v10 = B.exclusive(64n,d,v)
+  +v11 = S.sum(64n,a,b)
+  +v12 = B.exclusive(64n,C.rotate(b,13n,51n),v11)
+  +v13 = C.rotate(v11,32n,32n)
+  +v14 = S.sum(64n,c,v10)
+  +v15 = B.exclusive(64n,C.rotate(v10,16n,48n),v14)
+  +v16 = S.sum(64n,v13,v15)
+  +v17 = B.exclusive(64n,C.rotate(v15,21n,43n),v16)
+  +v18 = S.sum(64n,v14,v12)
+  +more = G.descend(i,0n,expanded(xs))
+  +go = block_more(i,xs,env,p,S.word(a),S.word(b),S.word(c),S.word(d),S.word(k),S.word(at),S.word(v))
+  +e1 : G.Env = G.Bind{9n,S.word(v12),G.Bind{8n,S.word(v11),G.Bind{11n,S.word(v10),G.Bind{15n,S.word(v),env}}}}
+  +e2 : G.Env = G.Bind{11n,S.word(v15),G.Bind{10n,S.word(v14),G.Bind{8n,S.word(v13),e1}}}
+  +e3 : G.Env = G.Bind{10n,S.word(v18),G.Bind{11n,S.word(v17),G.Bind{8n,S.word(v16),e2}}}
+  %block_step3(more,e3,p,v12,v16,v17,v18,k,at,v) : {go == _ : S.Value}
+  %block_step2(True{},more,e2,p,v13,v14,v15,v12,k,at,v) : {go == _ : S.Value}
+  %block_step1(True{},more,e1,p,v10,v11,v12,c,k,at,v) : {go == _ : S.Value}
+  block_step0(True{},more,G.Bind{15n,S.word(v),env},p,a,b,c,d,k,at,v)
 
 def known(+env: G.Env) -> List<&2,S.Value>:
   [G.lookup(env,8n),G.lookup(env,9n),G.lookup(env,10n),G.lookup(env,11n),G.lookup(env,12n)]
@@ -441,42 +646,123 @@ def tail_walk(+n: Nat, +env: G.Env, +p: S.Policy, +xs: List<&2,Nat>, +s: T.Spong
       %e17 : {go == tail_form(i,env,p,G.lookup(env,0n),G.lookup(env,1n),G.lookup(env,13n),G.lookup(env,16n),_) : S.Value}
       tail_raw(i,env,p)
 
-# The statements after the block loop, in the bindings that it leaves.
-def rest_env(+v2: S.Value, +v3: S.Value, +v4: S.Value, +v5: S.Value, +v6: S.Value, +record: S.Value, env: G.Env) -> G.Env:
-  +a = S.update(v2,record,0n)
-  +b = S.update(v3,a,1n)
-  +c = S.update(v4,b,2n)
-  +d = S.update(v5,c,3n)
-  +e = S.update(v6,d,4n)
-  G.Bind{0n,e,G.Bind{0n,d,G.Bind{0n,c,G.Bind{0n,b,G.Bind{0n,a,env}}}}}
+# The statements after the block loop. Each store of a field is one step,
+# with the statements that follow it left open.
+def store_form(+i: Nat, +rest: G.Expr, +env: G.Env, +p: S.Policy, +v: S.Value, +record: S.Value) -> S.Value:
+  +next = S.update(v,record,i)
+  S.seq(next,G.execute(rest,G.Bind{0n,next,env},p))
 
-def rest_form(+env: G.Env, +p: S.Policy, +xs: List<&2,Nat>, +vs: List<&2,S.Value>, +record: S.Value, +data: S.Value, +at: S.Value) -> S.Value:
-  match vs:
-    case v2 <> v3 <> v4 <> v5 <> v6 <> Nil{}:
-      +a = S.update(v2,record,0n)
-      +b = S.update(v3,a,1n)
-      +c = S.update(v4,b,2n)
-      +d = S.update(v5,c,3n)
-      +e = S.update(v6,d,4n)
-      +z = S.word(0n)
-      S.seq(a,S.seq(b,S.seq(c,S.seq(d,S.seq(e,S.choose(S.binary(S.SignedLt{},p,at,S.length(data)),
-        S.seq(z,S.seq(z,G.execute(G.descend(1n+S.count(xs),0n,tail_loop()),
-          G.Bind{17n,z,G.Bind{16n,z,rest_env(v2,v3,v4,v5,v6,record,env)}},p))),e))))))
-    case _: S.Fault{}
+def store_raw(+i: Nat, +j: Nat, +rest: G.Expr, +env: G.Env, +p: S.Policy) ->
+  {G.execute(G.Let{0n,G.Update{0n,i,G.Name{j}},rest},env,p) == store_form(i,rest,env,p,G.lookup(env,j),G.lookup(env,0n)) : S.Value}:
+  {==}
 
-def rest_raw(+env: G.Env, +p: S.Policy, +xs: List<&2,Nat>) ->
-  {G.execute(branch(expanded(xs),False{}),env,p) ==
-    rest_form(env,p,xs,known(env),G.lookup(env,0n),G.lookup(env,1n),G.lookup(env,13n)) : S.Value}:
+def store(+i: Nat, +j: Nat, +rest: G.Expr, +env: G.Env, +p: S.Policy, +r: S.Atom, +q: S.Atom, +x: Nat,
+          +e0: At(env,0n,S.Good{r}), +ej: At(env,j,S.word(x)), +set: {S.update(S.word(x),S.Good{r},i) == S.Good{q} : S.Value}) ->
+  {G.execute(G.Let{0n,G.Update{0n,i,G.Name{j}},rest},env,p) == G.execute(rest,G.Bind{0n,S.Good{q},env},p) : S.Value}:
+  +go = G.execute(G.Let{0n,G.Update{0n,i,G.Name{j}},rest},env,p)
+  %set : {go == S.seq(_,G.execute(rest,G.Bind{0n,_,env},p)) : S.Value}
+  %e0 : {go == store_form(i,rest,env,p,S.word(x),_) : S.Value}
+  %ej : {go == store_form(i,rest,env,p,_,G.lookup(env,0n)) : S.Value}
+  store_raw(i,j,rest,env,p)
+
+def stores(+rest: G.Expr) -> G.Expr:
+  G.Let{0n,G.Update{0n,0n,G.Name{8n}},G.Let{0n,G.Update{0n,1n,G.Name{9n}},G.Let{0n,G.Update{0n,2n,G.Name{10n}},
+    G.Let{0n,G.Update{0n,3n,G.Name{11n}},G.Let{0n,G.Update{0n,4n,G.Name{12n}},rest}}}}}
+
+def partial(+loop: G.Expr) -> G.Expr:
+  G.If{G.Binary{S.SignedLt{},G.Name{13n},G.Length{G.Name{1n}}},
+    G.Let{16n,G.Integer{0n},G.Let{17n,G.Integer{0n},loop}},G.Name{0n}}
+
+def rest_code(+xs: List<&2,Nat>) -> {branch(expanded(xs),False{}) == stores(partial(G.Expanded{G.descend(1n+S.count(xs),0n,tail_loop())})) : G.Expr}:
+  {==}
+
+def rest_env(+a: Nat, +b: Nat, +c: Nat, +d: Nat, +k: Nat, +f: Nat, +g: Nat, +h: Nat, +i: Nat, +j: Nat, env: G.Env) -> G.Env:
+  G.Bind{0n,S.Good{T.record(T.Lanes{a,b,c,d,k})},G.Bind{0n,S.Good{T.record(T.Lanes{a,b,c,d,j})},
+    G.Bind{0n,S.Good{T.record(T.Lanes{a,b,c,i,j})},G.Bind{0n,S.Good{T.record(T.Lanes{a,b,h,i,j})},
+      G.Bind{0n,S.Good{T.record(T.Lanes{a,g,h,i,j})},env}}}}}
+
+def stored_all(+a: Nat, +b: Nat, +c: Nat, +d: Nat, +k: Nat, +f: Nat, +g: Nat, +h: Nat, +i: Nat, +j: Nat, +rest: G.Expr, +env: G.Env, +p: S.Policy,
+               +e0: At(env,0n,S.Good{T.record(T.Lanes{f,g,h,i,j})}), +ea: At(env,8n,S.word(a)), +eb: At(env,9n,S.word(b)),
+               +ec: At(env,10n,S.word(c)), +ed: At(env,11n,S.word(d)), +ek: At(env,12n,S.word(k))) ->
+  {G.execute(stores(rest),env,p) == G.execute(rest,rest_env(a,b,c,d,k,f,g,h,i,j,env),p) : S.Value}:
+  +go = G.execute(stores(rest),env,p)
+  +r0 = T.record(T.Lanes{f,g,h,i,j})
+  +r1 = T.record(T.Lanes{a,g,h,i,j})
+  +r2 = T.record(T.Lanes{a,b,h,i,j})
+  +r3 = T.record(T.Lanes{a,b,c,i,j})
+  +r4 = T.record(T.Lanes{a,b,c,d,j})
+  +r5 = T.record(T.Lanes{a,b,c,d,k})
+  +n1 : G.Env = G.Bind{0n,S.Good{r1},env}
+  +n2 : G.Env = G.Bind{0n,S.Good{r2},n1}
+  +n3 : G.Env = G.Bind{0n,S.Good{r3},n2}
+  +n4 : G.Env = G.Bind{0n,S.Good{r4},n3}
+  +c4 : G.Expr = G.Let{0n,G.Update{0n,4n,G.Name{12n}},rest}
+  +c3 : G.Expr = G.Let{0n,G.Update{0n,3n,G.Name{11n}},c4}
+  +c2 : G.Expr = G.Let{0n,G.Update{0n,2n,G.Name{10n}},c3}
+  +c1 : G.Expr = G.Let{0n,G.Update{0n,1n,G.Name{9n}},c2}
+  %store(4n,12n,rest,n4,p,r4,r5,k,{==},ek,{==}) : {go == _ : S.Value}
+  %store(3n,11n,c4,n3,p,r3,r4,d,{==},ed,{==}) : {go == _ : S.Value}
+  %store(2n,10n,c3,n2,p,r2,r3,c,{==},ec,{==}) : {go == _ : S.Value}
+  %store(1n,9n,c2,n1,p,r1,r2,b,{==},eb,{==}) : {go == _ : S.Value}
+  store(0n,8n,c1,env,p,r0,r1,a,e0,ea,{==})
+
+def partial_form(+loop: G.Expr, +env: G.Env, +p: S.Policy, +data: S.Value, +at: S.Value, +record: S.Value) -> S.Value:
+  +z = S.word(0n)
+  S.choose(S.binary(S.SignedLt{},p,at,S.length(data)),G.execute(loop,G.Bind{17n,z,G.Bind{16n,z,env}},p),record)
+
+def partial_raw(+loop: G.Expr, +env: G.Env, +p: S.Policy) ->
+  {G.execute(partial(loop),env,p) == partial_form(loop,env,p,G.lookup(env,1n),G.lookup(env,13n),G.lookup(env,0n)) : S.Value}:
   {==}
 
 def block_form(+i: Nat, +xs: List<&2,Nat>, +env: G.Env, +p: S.Policy, +data: S.Value, +at: S.Value, +limit: S.Value, +end: S.Value) -> S.Value:
   +v = L.block(p,data,at)
   S.choose(S.binary(S.SignedLe{},p,at,limit),S.seq(v,G.execute(again(i,xs),G.Bind{15n,v,env},p)),end)
 
+# One trip of the block loop. The word, the rest of the trip and the
+# statements after the loop stay open.
+def block_code(+word: G.Expr, +trip: G.Expr, +last: G.Expr) -> G.Expr:
+  G.Block{G.If{G.Binary{S.SignedLe{},G.Name{13n},G.Name{14n}},G.Let{15n,word,trip},last}}
+
+def assigned(e: G.Expr) -> G.Expr:
+  match e:
+    case G.Let{k,x,y}: x
+    case _: G.Abort{}
+
+def joined(e: G.Expr, first: Bool) -> G.Expr:
+  match e first:
+    case G.Binary{op,x,y} True{}: x
+    case G.Binary{op,x,y} False{}: y
+    case _ _: G.Abort{}
+
+def block_word() -> G.Expr: assigned(branch(block_loop(),True{}))
+
+def block_named(+i: Nat, +xs: List<&2,Nat>) ->
+  {block_code(block_word(),again(i,xs),branch(expanded(xs),False{})) == G.descend(1n+i,0n,expanded(xs)) : G.Expr}:
+  {==}
+
+def block_open(+trip: G.Expr, +env: G.Env, +p: S.Policy, +at: S.Value, +limit: S.Value, +v: S.Value, +end: S.Value) -> S.Value:
+  S.choose(S.binary(S.SignedLe{},p,at,limit),S.seq(v,G.execute(trip,G.Bind{15n,v,env},p)),end)
+
+def block_shape(+x: G.Expr, +y: G.Expr, +trip: G.Expr, +last: G.Expr, +env: G.Env, +p: S.Policy) ->
+  {G.execute(block_code(G.Binary{S.BitOr{64n},x,y},trip,last),env,p) ==
+    block_open(trip,env,p,G.lookup(env,13n),G.lookup(env,14n),G.execute(G.Binary{S.BitOr{64n},x,y},env,p),G.execute(last,env,p)) : S.Value}:
+  {==}
+
+def block_loaded(+env: G.Env, +p: S.Policy) ->
+  {G.execute(block_word(),env,p) == L.block(p,G.lookup(env,1n),G.lookup(env,13n)) : S.Value}:
+  {==}
+
 def block_split(+i: Nat, +xs: List<&2,Nat>, +env: G.Env, +p: S.Policy) ->
   {G.execute(G.descend(1n+i,0n,expanded(xs)),env,p) ==
     block_form(i,xs,env,p,G.lookup(env,1n),G.lookup(env,13n),G.lookup(env,14n),G.execute(branch(expanded(xs),False{}),env,p)) : S.Value}:
-  {==}
+  +trip = again(i,xs)
+  +last = branch(expanded(xs),False{})
+  +end = G.execute(last,env,p)
+  +out = block_form(i,xs,env,p,G.lookup(env,1n),G.lookup(env,13n),G.lookup(env,14n),end)
+  %block_named(i,xs) : {G.execute(_,env,p) == out : S.Value}
+  +go = G.execute(block_code(block_word(),trip,last),env,p)
+  %block_loaded(env,p) : {go == block_open(trip,env,p,G.lookup(env,13n),G.lookup(env,14n),_,end) : S.Value}
+  block_shape(joined(block_word(),True{}),joined(block_word(),False{}),trip,last,env,p)
 
 def item(xs: List<&2,S.Value>, n: Nat) -> S.Value:
   match xs n:
@@ -498,42 +784,30 @@ def bound(+env: G.Env, +r: T.Sponge, +xs: List<&2,Nat>, +limit: Nat, e: Outer(en
   %e : {G.lookup(env,14n) == item(_,2n) : S.Value}
   {==}
 
-def rest_env_of(s: T.Sponge, +r: T.Sponge, +env: G.Env) -> G.Env:
-  match s:
-    case T.Lanes{a,b,c,d,k}: rest_env(S.word(a),S.word(b),S.word(c),S.word(d),S.word(k),S.Good{T.record(r)},env)
+def lane(+env: G.Env, +s: T.Sponge, +held: Holds(env,s), +n: Nat) -> {item(known(env),n) == item(words(s),n) : S.Value}:
+  %held : {item(known(env),n) == item(_,n) : S.Value}
+  {==}
 
-def rest_tail(+env: G.Env, +p: S.Policy, +xs: List<&2,Nat>, +s: T.Sponge, +r: T.Sponge, +at: Nat) -> S.Value:
-  +z = S.word(0n)
-  G.execute(G.descend(1n+S.count(xs),0n,tail_loop()),G.Bind{17n,z,G.Bind{16n,z,rest_env_of(s,r,env)}},p)
-
-def rest_words(+env: G.Env, +p: S.Policy, +xs: List<&2,Nat>, +s: T.Sponge, +r: T.Sponge, +at: Nat) ->
-  {rest_form(env,p,xs,words(s),S.Good{T.record(r)},S.view(xs),S.word(at)) ==
-    S.choose(S.bit(Cmp.is_lt(Z.compare(at,S.count(xs)))),rest_tail(env,p,xs,s,r,at),S.Good{T.record(s)}) : S.Value}:
-  match s r:
-    case T.Lanes{+a,+b,+c,+d,+k} T.Lanes{+f,+g,+h,+i,+j}: {==}
-
-def rest_loop(+env: G.Env, +p: S.Policy, +xs: List<&2,Nat>, +s: T.Sponge, +r: T.Sponge, +at: Nat,
-              +e1: At(env,1n,S.view(xs)), +e13: At(env,13n,S.word(at))) ->
-  {rest_tail(env,p,xs,s,r,at) == R.tail(1n+S.count(xs),p,xs,s,at,0n,0n) : S.Value}:
+def finished(+env: G.Env, +p: S.Policy, +xs: List<&2,Nat>, +s: T.Sponge, +r: T.Sponge, +at: Nat,
+             +e0: At(env,0n,S.Good{T.record(r)}), +e1: At(env,1n,S.view(xs)), +e13: At(env,13n,S.word(at)), +held: Holds(env,s)) ->
+  {G.execute(branch(expanded(xs),False{}),env,p) == R.finish(p,xs,s,at) : S.Value}:
   match s r:
     case T.Lanes{+a,+b,+c,+d,+k} T.Lanes{+f,+g,+h,+i,+j}:
       +full : T.Sponge = T.Lanes{a,b,c,d,k}
       +z = S.word(0n)
-      tail_walk(1n+S.count(xs),G.Bind{17n,z,G.Bind{16n,z,rest_env_of(full,T.Lanes{f,g,h,i,j},env)}},p,xs,full,at,0n,0n,{==},e1,e13,{==},{==})
-
-def finished(+env: G.Env, +p: S.Policy, +xs: List<&2,Nat>, +s: T.Sponge, +r: T.Sponge, +at: Nat,
-             +e0: At(env,0n,S.Good{T.record(r)}), +e1: At(env,1n,S.view(xs)), +e13: At(env,13n,S.word(at)), +h: Holds(env,s)) ->
-  {G.execute(branch(expanded(xs),False{}),env,p) == R.finish(p,xs,s,at) : S.Value}:
-  +go = G.execute(branch(expanded(xs),False{}),env,p)
-  +record : S.Value = S.Good{T.record(r)}
-  %rest_loop(env,p,xs,s,r,at,e1,e13) :
-    {go == S.choose(S.bit(Cmp.is_lt(Z.compare(at,S.count(xs)))),_,S.Good{T.record(s)}) : S.Value}
-  %rest_words(env,p,xs,s,r,at) : {go == _ : S.Value}
-  %h : {go == rest_form(env,p,xs,_,record,S.view(xs),S.word(at)) : S.Value}
-  %e0 : {go == rest_form(env,p,xs,known(env),_,S.view(xs),S.word(at)) : S.Value}
-  %e1 : {go == rest_form(env,p,xs,known(env),G.lookup(env,0n),_,S.word(at)) : S.Value}
-  %e13 : {go == rest_form(env,p,xs,known(env),G.lookup(env,0n),G.lookup(env,1n),_) : S.Value}
-  rest_raw(env,p,xs)
+      +loop : G.Expr = G.Expanded{G.descend(1n+S.count(xs),0n,tail_loop())}
+      +rest = partial(loop)
+      +go = G.execute(stores(rest),env,p)
+      +last = rest_env(a,b,c,d,k,f,g,h,i,j,env)
+      +record : S.Value = S.Good{T.record(full)}
+      %Equal.sym(G.Expr,branch(expanded(xs),False{}),stores(rest),rest_code(xs)) : {G.execute(_,env,p) == R.finish(p,xs,full,at) : S.Value}
+      %tail_walk(1n+S.count(xs),G.Bind{17n,z,G.Bind{16n,z,last}},p,xs,full,at,0n,0n,{==},e1,e13,{==},{==}) :
+        {go == S.choose(S.bit(Cmp.is_lt(Z.compare(at,S.count(xs)))),_,record) : S.Value}
+      %e13 : {go == partial_form(loop,last,p,S.view(xs),_,record) : S.Value}
+      %e1 : {go == partial_form(loop,last,p,_,G.lookup(env,13n),record) : S.Value}
+      %partial_raw(loop,last,p) : {go == _ : S.Value}
+      stored_all(a,b,c,d,k,f,g,h,i,j,rest,env,p,e0,lane(env,full,held,0n),lane(env,full,held,1n),lane(env,full,held,2n),
+        lane(env,full,held,3n),lane(env,full,held,4n))
 
 # A block trip on the values that its bindings hold.
 def block_on(+i: Nat, +xs: List<&2,Nat>, +env: G.Env, +p: S.Policy, +vs: List<&2,S.Value>, +at: S.Value, +v: Nat) -> S.Value:
