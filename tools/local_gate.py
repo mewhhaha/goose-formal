@@ -7,14 +7,14 @@ docs/proof-gate.md). Verdicts and shard results go to a shared folder, so
 machines can divide the shards. The nightly run on main reads none of them.
 
     python3 tools/local_gate.py --quick          only the checks without proofs
-    python3 tools/local_gate.py                  the whole gate, using results that others finished
-    python3 tools/local_gate.py --part 3/10      the third of ten parts, on this machine
-    python3 tools/local_gate.py --shards compiler-1 regression-core
+    python3 tools/local_gate.py                  the whole gate
+    python3 tools/local_gate.py --join           help another machine with the same commit and base
     python3 tools/local_gate.py --status         which shards of this tree are finished
-    python3 tools/local_gate.py --wait 30        wait for the others, then only run the final checks
+    python3 tools/local_gate.py --shards compiler-1 regression-core
 
-Every machine has to use the same commit. The final checks reject results
-from another tree, plan or toolchain.
+One machine runs the whole gate. Any number of others join it and take the
+shards that nobody has claimed. The first one also runs the final checks,
+which reject results from another tree, plan or toolchain.
 """
 
 import argparse
@@ -30,6 +30,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import zlib
 
@@ -44,6 +45,9 @@ SHARED = Path("/mnt/project-files/ci/gate")
 WORK = Path("/tmp/gooxedo-gate")
 REPO, GOOSE, TOOLS = WORK / "goose-formal", WORK / "goose-to-wasm", WORK / "tools"
 GOOSE_PATHS = ("bootstrap", "host/web", "native", "scripts", "selfhost", "stdlib")
+CLAIM_SECONDS = 45 * 60
+EXAMPLES = "regression-examples-"
+SLOW = ("regression-core", "regression-frontend", "regression-interfaces")
 WORKFLOW = Path(".github/workflows/proofs.yml")
 HASH = re.compile("[0-9a-f]{64}")
 
@@ -188,7 +192,9 @@ class Gate:
         self.args, self.env, self.commit, self.tree = args, env, commit, tree
         self.store = args.cache / "store"
         self.verdicts = args.shared / "verdicts"
-        self.rows, self.others, self.started = [], [], time.monotonic()
+        self.rows, self.others, self.here, self.started = [], 0, 0, time.monotonic()
+        self.lock, self.pulling = threading.Lock(), threading.Lock()
+        self.token, self.settle = f"{os.getpid()}-{os.urandom(4).hex()}", 5
 
     def run(self, name, command, extra=()):
         """Run one stage with its own record folder and keep its good verdicts."""
@@ -243,7 +249,12 @@ class Gate:
     def missing(self):
         return [shard for shards in self.lanes.values() for shard in shards if self.finished(shard) is None]
 
-    def shard(self, lane, shard):
+    def shard(self, shard):
+        lane = next(name for name, shards in self.lanes.items() if shard in shards)
+        print(f"started {shard}", flush=True)
+        with self.pulling:
+            if not self.args.fresh:
+                pull(self.verdicts, self.store)
         temp, output = WORK / "stages" / f"{shard}-files", WORK / "stages" / f"{shard}-output"
         shutil.rmtree(temp, ignore_errors=True)
         temp.mkdir(parents=True)
@@ -253,6 +264,8 @@ class Gate:
         try:
             if passed:
                 publish(self.results, f"{shard}.", tar([(temp / "outgoing", "outgoing"), (output, "output")]))
+                (self.results / f"{shard}.failed.log").unlink(missing_ok=True)
+                self.here += 1
             else:
                 self.results.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(self.args.logs / f"{shard}.log", self.results / f"{shard}.failed.log")
@@ -262,20 +275,72 @@ class Gate:
         shutil.rmtree(temp)
         return passed
 
-    def shards(self, lane, chosen):
-        """Run the chosen shards that nobody finished yet."""
-        failed = []
+    def failures(self):
+        return {path.name.partition(".")[0] for path in self.results.glob("*.failed.log")}
 
-        def work(shard):
-            if self.finished(shard) is not None:
-                self.others.append(shard)
-            elif not (self.args.stop and failed) and not self.shard(lane[shard], shard):
-                failed.append(shard)
+    def claims(self, shard):
+        """Tokens of the machines working on this shard, without abandoned ones."""
+        active = []
+        for path in (self.results / "claims").glob(f"{shard}.*"):
+            try:
+                if time.time() - float(path.read_text()) < CLAIM_SECONDS:
+                    active.append(path.suffix[1:])
+            except (OSError, ValueError):
+                active.append(path.suffix[1:])  # Still being written or just released.
+        return active
 
-        # Many stages of a regression shard keep only one or two cores busy.
+    def claim(self, shard):
+        """Reserve a shard. Two machines may collide, then the lower token keeps it.
+
+        A missed collision only repeats work, since both results are valid.
+        """
+        if self.claims(shard):
+            return False
+        path = self.results / "claims" / f"{shard}.{self.token}"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(str(time.time()))
+        time.sleep(self.settle)
+        if min(self.claims(shard), default=self.token) == self.token:
+            return True
+        path.unlink(missing_ok=True)
+        return False
+
+    def next(self):
+        """Claim the next shard, or say whether to wait for another machine."""
+        with self.lock:
+            missing, failed = set(self.missing()), self.failures()
+            open_shards = [shard for shard in order(self.lanes) if shard in missing - failed]
+            # These prove the same functions. Afterwards the examples only look them up.
+            blocked = any(shard in open_shards for shard in self.lanes["compiler"])
+            for shard in open_shards:
+                if not (blocked and shard.startswith(EXAMPLES)) and self.claim(shard):
+                    return shard, True
+            return None, bool(open_shards)
+
+    def work(self):
+        """Take shards until every one has passed or failed somewhere."""
+        while True:
+            if self.args.stop and self.failures():
+                return
+            shard, more = self.next()
+            if shard is None:
+                if not more:
+                    return
+                time.sleep(15)
+                continue
+            try:
+                self.shard(shard)
+            finally:
+                (self.results / "claims" / f"{shard}.{self.token}").unlink(missing_ok=True)
+
+    def share_work(self):
         with ThreadPoolExecutor(self.args.jobs) as pool:
-            list(pool.map(work, chosen))
-        return not failed
+            for worker in [pool.submit(self.work) for _ in range(self.args.jobs)]:
+                worker.result()
+        self.others = sum(map(len, self.lanes.values())) - len(self.missing()) - self.here
+        for shard in sorted(self.failures() & set(self.missing())):
+            print(f"FAILED {shard}. See {self.results / shard}.failed.log. Retry it with --shards {shard}")
+        return not self.missing()
 
     def final(self, lane, shards):
         """Check the set of results the way the hosted Compiler and Regression jobs do."""
@@ -301,7 +366,7 @@ class Gate:
                  f"- Commit `{self.commit}`, tree `{self.tree}`",
                  f"- Main at `{self.args.base}`" + (", **not contained in this commit, so merge main and rerun**" if behind else "")]
         if self.others:
-            lines.append(f"- {len(self.others)} shards finished earlier or on other machines")
+            lines.append(f"- {self.others} shards finished earlier or on other machines")
         lines += [f"- Here: {sum(r[2] for r in self.rows)} proof verdicts checked, {sum(r[3] for r in self.rows)} reused, "
                   f"{len(self.rows)} stages in {total // 60:.0f} min {total % 60:.0f} s"]
         failed = [r[0] for r in self.rows if not r[1]]
@@ -310,10 +375,10 @@ class Gate:
         return "\n".join(lines)
 
 
-def split(lanes, part, parts):
-    """Deal the shards out so that each machine gets both kinds of work."""
+def order(lanes):
+    """The slow shards first, and the examples after the proofs they reuse."""
     names = [shard for shards in lanes.values() for shard in shards]
-    return names[part - 1::parts]
+    return sorted(names, key=lambda name: 2 if name.startswith(EXAMPLES) else 0 if name in SLOW else 1)
 
 
 def execute(args, gate):
@@ -322,58 +387,39 @@ def execute(args, gate):
         return gate.quick(), "quick checks"
     gate.prepare()
     if args.status:
-        failed = {path.name.partition(".")[0] for path in gate.results.glob("*.failed.log")}
-        missing = gate.missing()
-        for shard in (s for shards in gate.lanes.values() for s in shards):
-            print(f"{'finished' if shard not in missing else 'FAILED  ' if shard in failed else 'missing '} {shard}")
+        missing, failed = gate.missing(), gate.failures()
+        for shard in order(gate.lanes):
+            print("finished" if shard not in missing else "FAILED  " if shard in failed
+                  else "running " if gate.claims(shard) else "waiting ", shard)
         return not missing, "shards finished"
-    lane = {shard: name for name, shards in gate.lanes.items() for shard in shards}
-    if args.part or args.shards:
-        chosen = split(gate.lanes, *args.part) if args.part else args.shards
-        if unknown := set(chosen) - lane.keys():
+    if args.shards:
+        if unknown := set(args.shards) - set(order(gate.lanes)):
             raise SystemExit(f"unknown shards {sorted(unknown)}")
-        print(f"This machine runs {', '.join(chosen)}", flush=True)
-        return gate.shards(lane, chosen), ", ".join(chosen)
+        return all([gate.finished(shard) is not None or gate.shard(shard) for shard in args.shards]), ", ".join(args.shards)
+    if args.join:
+        return gate.share_work(), "shards"
     passed = gate.quick() and gate.run("smoke", ["make", "wasm"])
     if not passed and args.stop:
         return False, None
-    if args.wait is not None:
-        deadline = time.monotonic() + args.wait * 60
-        while (missing := gate.missing()) and time.monotonic() < deadline:
-            time.sleep(15)
-        if missing:
-            print(f"Still missing after {args.wait} minutes: {', '.join(missing)}")
-            return False, None
-        gate.others = list(lane)
-    else:
-        passed = gate.shards(lane, lane) and passed
-        if not passed and args.stop:
-            return False, None
+    if not gate.share_work():
+        return False, None
     for name, shards in gate.lanes.items():
         passed = gate.final(name, shards) and passed
     return passed, None
-
-
-def fraction(text):
-    match = re.fullmatch(r"(\d+)/(\d+)", text)
-    if not match or not 1 <= int(match[1]) <= int(match[2]):
-        raise argparse.ArgumentTypeError("expected a part like 3/10")
-    return int(match[1]), int(match[2])
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     what = parser.add_mutually_exclusive_group()
     what.add_argument("--quick", action="store_true", help="skip everything that needs proofs")
-    what.add_argument("--part", type=fraction, metavar="K/N", help="run one of N parts of the shards")
+    what.add_argument("--join", action="store_true", help="only take shards, for a gate that runs on another machine")
     what.add_argument("--shards", nargs="+", metavar="SHARD", help="run these shards")
     what.add_argument("--status", action="store_true", help="list the finished shards")
-    what.add_argument("--wait", type=float, metavar="MINUTES", help="wait for other machines, then run the final checks")
     parser.add_argument("--commit", default="HEAD", help="the commit to test")
     parser.add_argument("--base", default="origin/main", help="the main commit to merge into")
     parser.add_argument("--fresh", action="store_true", help="look up no verdict or earlier result")
-    parser.add_argument("--jobs", type=int, default=1, metavar="N",
-                        help="run N shards at once, which needs about 7 GB of memory each")
+    parser.add_argument("--jobs", type=int, default=2, metavar="N",
+                        help="run N shards at once, which takes about 5 GB of memory for two")
     parser.add_argument("--stop", action="store_true", help="stop at the first failure")
     parser.add_argument("--shared", type=Path, default=Path(os.environ.get("GOOXEDO_GATE", SHARED)))
     parser.add_argument("--cache", type=Path, default=Path.home() / ".cache/gooxedo-gate")
