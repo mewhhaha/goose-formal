@@ -821,11 +821,11 @@
       }
     },
     {
-      "declarations": 911,
-      "kernel_sha256": "ca55fe05982160bda923f4bc7b390475d62ef0dcba4c608db8278f0f8e63889c",
+      "declarations": 927,
+      "kernel_sha256": "8bf9c77c6a15ca26d44bd3c088cc1dbfda1b92017b539b52066e17fec951c9de",
       "files": {
-        "Wasm.bend": "9d53605393f439b13c9c660657ea42701648cd60da44816e349b405c40818a12",
-        "Encode.bend": "f7a2bbd2c3bc6775b872e41d4b2840951b5dec85a0f85ca7b03c2161a78e4cf0"
+        "Wasm.bend": "9cf03b4157001856a3c23f89f16cddce48d72ff4857f262efd34fb8172d2689c",
+        "Encode.bend": "90fc2d0740e06561b0271864d76685a658245129e3a1975f1bd55d71c60d569d"
       }
     }
   ],
