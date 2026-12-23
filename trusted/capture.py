@@ -2568,6 +2568,7 @@ class Projection:
             guard = self.term(n["left"], scope)
             self.record(block)
             tail = self.answer(fn, rest, set(scope), slot, after)
+            require(len(tail) <= 16384, "too many paths in a Boolean query")
             body = self.answer(fn, list(chain(self.nodes, block["first"])), set(scope), slot, tail)
             return f"G.If{{{guard},\n    {body},\n    {tail}}}"
         require(n["kind"] == 36 and token["text"] == "=" and n["integer"] == token["kind"]

@@ -33,6 +33,8 @@ fn alias(a: Key&) -> bool { a.field = 0; return copy(a, a); }
 fn ignored(k: Key&, id: i64) -> i64 { if find(k, id) { return k.symbol; } return 0; }
 fn other(a: Key&, b: Key&, id: i64) -> bool { a.field = 0; return find(b, id); }
 """
+# Each guard repeats the statements after it, so the text doubles 25 times.
+UNSUPPORTED += "fn many(k: Key&, id: i64) -> bool {" + " if id == 0 { k.symbol = id; }" * 25 + " return id >= 0; }\n"
 
 
 def changed_receipts(folder, receipt):
@@ -116,6 +118,7 @@ def unsupported(work, compiler):
         ("alias", "update aliases another argument", "publication must reborrow only the returned record"),
         ("ignored", "call effect mismatch", "record publication outside a tail call"),
         ("other", "update must reborrow the same receiver", "publication must reborrow only the returned record"),
+        ("many", "too many paths in a Boolean query", "too many paths in a Boolean query"),
     ]:
         root, = [n for n in ir["nodes"] if n["kind"] == 3 and ir["tokens"][n["token"]]["text"] == name]
         try:
@@ -127,7 +130,7 @@ def unsupported(work, compiler):
         # The extractor enforces the same rules without the capture.
         run = subprocess.run([ROOT / "gooxedo", "model", source, name, "--library"], capture_output=True, text=True)
         assert run.returncode and reason in run.stderr, (name, run)
-    print("Both projections rejected four unsupported publications")
+    print("Both projections rejected five unsupported publications")
 
 
 def weakened(folder):

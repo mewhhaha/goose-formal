@@ -1998,7 +1998,9 @@ recursive fn emit_answer(ir: IR, f: Node, owner: Node, bs: Binding[>..]&, id: i6
         emit_answer(ir, f, owner, bs, ir.nodes[n.right].first, rest, rest.len - 1, fuel - 1, work, out);
         while bs.len > saved { bs.pop(); }
         out.append(",\n    ");
+        let tail = out.len;
         emit_answer(ir, f, owner, bs, n.next, rest, at, fuel - 1, work, out);
+        if out.len - tail > 16384 { reject(ir, n, "too many paths in a Boolean query"); }
         out.push(')');
     } else { reject(ir, n, "unsupported statement in a Boolean query"); }
     while bs.len > saved { bs.pop(); }
