@@ -875,9 +875,9 @@ def limits():
         if roles:
             common = list(params)
             arguments_ = list(names)
-            if depth:
+            if wide:
                 del common[3]
-                arguments_[3] = "0n"
+                arguments_[3] = "0n" if depth else "False{}"
             words += f"\ndef headers({', '.join(common)}) -> W.Locals:\n  inputs({', '.join(arguments_)})\n"
         program = f"""import Base
 import ./Semantics.bend as S
