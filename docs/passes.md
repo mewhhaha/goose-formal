@@ -432,9 +432,11 @@ programs print 1224 at `-O2` instead of 924. It also keeps using cached
 lengths in [deferred code](../tests/hoist_defer.goose) that runs when
 the loop returns, even if [another loop](../tests/hoist_defer_loop.goose)
 in that code caches the same array on a different exit. So each access
-is checked against the loop whose copy it used. The checker refuses all
-four programs. The compiler's own build passes, so it contains no such
-access.
+is checked against the loop whose copy it used. An inner loop that needs
+the length can also [take over the pointer](../tests/hoist_defer_pointer.goose)
+that an outer loop cached, so the inner loop must start inside the outer
+one. The checker refuses all five programs. The compiler's own build
+passes, so it contains no such access.
 
 The projection from IR to these laws is trusted. That includes the
 `private`, `calls` and `spare` rules, which have no Bend statement of

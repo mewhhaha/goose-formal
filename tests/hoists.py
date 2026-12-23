@@ -126,12 +126,13 @@ def aliases(work, compiler, observer):
             ("results", ["924"], ["1224"], "across pop at"),
             ("bindings", ["924"], ["1224"], "across pop at"),
             ("defer", ["2", "3"], ["1", "3"], "used outside its loop"),
-            ("defer_loop", ["4", "3"], ["2", "3"], "used outside its loop")):
+            ("defer_loop", ["4", "3"], ["2", "3"], "used outside its loop"),
+            ("defer_pointer", ["7", "8", "6"], ["1", "2", "6"], "copied outside its loop")):
         source = HERE / f"hoist_{case}.goose"
         ir, events, binary = compile_program(work, compiler, observer, source)
         refuses(ir, events, message)
         assert reference(work, compiler, source) == expected and execute(compiler, binary) == wrong
-    print("Refused four programs that the pinned compiler itself miscompiles.")
+    print("Refused five programs that the pinned compiler itself miscompiles.")
 
 
 def laws(work):

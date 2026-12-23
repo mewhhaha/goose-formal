@@ -32,7 +32,7 @@ fn gooxedo_hoist(kind: i64, f: CgBody&, node: i64, h: CgHoist&) {
     out.push('['); out.format(kind); out.push(','); out.format(f.function); out.push(','); out.format(node);
     out.push(','); out.format(h.sym); out.push(','); out.format(h.field); out.push(','); out.format(h.target_type);
     out.push(','); out.format(h.len_local >= 0);
-    out.push(','); out.format(h.gooxedo_loop); out.append("]\\n"); write_stdout(out);
+    out.push(','); out.format(h.gooxedo_loop); out.push(','); out.format(h.gooxedo_pointer); out.append("]\\n"); write_stdout(out);
 }
 """
 LOOP, VIEW, USE = range(3)
@@ -48,7 +48,7 @@ def edit(text, *changes):
 def instrument(text):
     text = edit(text,
         # Every entry remembers the loop that filled it.
-        ("struct CgHoist {\n", "struct CgHoist {\n    gooxedo_loop: i32 = -1,\n"),
+        ("struct CgHoist {\n", "struct CgHoist {\n    gooxedo_loop: i32 = -1,\n    gooxedo_pointer: i32 = -1,\n"),
         ("        f.hoists.push(CgHoist {\n", "        f.hoists.push(CgHoist {\n            gooxedo_loop: node as i32,\n"),
         # Tell the emitter which loop receives the descriptor.
         ("recursive fn cg_hoist_emit_cands(p: Program&, m: CgModule&, f: CgBody&, cands: CgHoist[:], cand_count: i64) {",
@@ -59,6 +59,10 @@ def instrument(text):
          "        cg_hoist_emit_cands(p, m, f, cands, cand_count, node);\n    }\n}"),
         ("for i in 0..ready_count { f.hoists.push(ready[i]); }",
          "for i in 0..ready_count { ready[i].gooxedo_loop = site as i32; gooxedo_hoist(0, f, site, ready[i]); f.hoists.push(ready[i]); }"),
+        # An entry can copy its pointer from an outer entry without a length.
+        ("    var existing_ptr: i32 = -1;\n", "    var existing_ptr: i32 = -1; var gooxedo_from: i32 = -1;\n"),
+        ("            existing_ptr = f.hoists[hi].ptr_local;\n", "            existing_ptr = f.hoists[hi].ptr_local; gooxedo_from = f.hoists[hi].gooxedo_loop;\n"),
+        ("cands[cand_count] = CgHoist {\n            sym: sym as i32, field: field as i32, ptr_local: existing_ptr,", "cands[cand_count] = CgHoist {\n            gooxedo_pointer: gooxedo_from, sym: sym as i32, field: field as i32, ptr_local: existing_ptr,"),
         # Iterating over a view needs no entry in f.hoists.
         ("    var seq_hoistable = false;\n", "    var seq_hoistable = false; let gooxedo_stable = stable_view;\n"),
         ("                stable_view = true;\n            }\n        }\n    }\n",
@@ -477,14 +481,16 @@ class Check:
 def check(ir, events):
     """Validate each moved load and each access that uses it."""
     checker = Check(ir)
-    loads, uses = {}, set()
+    loads, uses, copies = {}, set(), set()
     for event in events:
-        require(len(event) == 8 and event[0] in (LOOP, VIEW, USE), "unexpected hoist event")
-        kind, function, node, symbol, field, ty, length, loop = event
+        require(len(event) == 9 and event[0] in (LOOP, VIEW, USE), "unexpected hoist event")
+        kind, function, node, symbol, field, ty, length, loop, source = event
         if kind == USE:
             uses.add((function, node, symbol, field, loop))
         else:
             require(loop == node, "cached descriptor names another loop")
+            if source >= 0:
+                copies.add((function, node, symbol, field, source))
             loads.setdefault((function, node, symbol, field), set()).add((kind, ty, bool(length)))
     totals, sites = Counter(), []
     for site, forms in sorted(loads.items()):
@@ -510,6 +516,11 @@ def check(ir, events):
         # cache the same descriptor there, so check the one that was used.
         require((function, loop, symbol, field) in loads, "access uses an unknown cached descriptor")
         require(checker.enclosed(expr, loop), "cached descriptor used outside its loop")
+    # The copy happens when the inner loop starts, so the outer copy must
+    # still be valid there. No access to the outer entry records this.
+    for function, loop, symbol, field, source in sorted(copies):
+        require((function, source, symbol, field) in loads, "pointer copied from an unknown cached descriptor")
+        require(checker.enclosed(loop, source), "cached pointer copied outside its loop")
     forms = [form for group in loads.values() for form in group]
     return dict(loads=len(loads), cached=sum(k == LOOP for k, *_ in forms), views=sum(k == VIEW for k, *_ in forms),
                 uses=len({use[:4] for use in uses}), reasons=dict(sorted(totals.items())), sites=sites)
