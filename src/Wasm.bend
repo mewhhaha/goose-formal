@@ -4661,6 +4661,12 @@ def assign_row(change: Slot, +fields: Slot, +key: Nat, sp: Slot, ls: Locals, s: 
       stored(set_rows(fields,key,S.replaced(rows_in(field(fields,key)),i,k,x)),sp,ls,s)
     case _: Trap{}
 
+# An element holds the value of the last store in this call.
+def grown_cell(value: Slot, i: Nat, at: Nat) -> Slot:
+  match value:
+    case Inline{Rows{ptr,stride,Growable{key,cols},xs}}: loaded32(field(project(cols,S.row_at(xs,i)),at))
+    case _: Unknown{}
+
 def enlarge_step(+inst: Instr, +stack: Stack, +ls: Locals, +sp: Slot, +fields: Slot, m: Nat, budget: Nat) -> Flow:
   match inst stack:
     case Load32{20n} Push{Mutable{ptr,at,old},s}: run_field(array_tag(field(fields,at)),sp,fields,ls,s)
@@ -4711,6 +4717,8 @@ def enlarge_step(+inst: Instr, +stack: Stack, +ls: Locals, +sp: Slot, +fields: S
       publish_length(at,B.low(32n,t),fields,sp,ls,s)
     case Add32{} Push{Scaled{i,n},Push{RowBase{base,+stride,Growable{key,cols},rows},s}}:
       existing(stride,n,i,RowData{stride,Growable{key,cols}},S.rows(rows),ls,s,Editing{sp,fields})
+    case Load32{off} Push{Existing{i,RowData{stride,Growable{key,cols}},at},s}:
+      run_field(grown_cell(field(fields,key),i,Nat.add(at,off)),sp,fields,ls,s)
     case Store32{off} Push{v,Push{Existing{i,RowData{stride,Growable{key,cols}},at},s}}:
       assign_row(edit32(v,cols,Nat.add(at,off),i),fields,key,sp,ls,s)
     # A view of static data that is not listed would be an unknown value.
