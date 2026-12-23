@@ -1118,10 +1118,31 @@ d=examples/receiver_walk
 ./gooxedo batch "$d/tail.goose" "$d/tail-plan.json" --wasm -O2 --complete --check-calls
 ```
 
-The source projection of `cg_image_owner`, `cg_region_value` and
-`cg_named_array_mode` now succeeds. Their optimized code calls the
-recursive function from another function, and the linker does not accept
-that binding yet.
+The [last function](../examples/receiver_walk/tail.goose) of that file
+asks this query about two rows, and asks the second question only after
+a no. Its [laws](../examples/receiver_walk/either/LAWS.bend) say that the
+second call reads the table that the first one returned. The
+[machine proof](../src/MarkTwiceMachine.bend) reuses the proof of the
+recursion for each call. The two calls get the same number of rounds,
+because no call changes the number of rows.
+
+`cg_image_owner`, `cg_region_value` and `cg_named_array_mode` call the
+recursion of `cg_record_image` in the same way. The linker binds the byte
+loop inside the recursion first and then the recursion itself, so the
+caller holds the same code that the proof of `cg_record_image` is about.
+The last two also walk the frame owners. The
+[caller test](../tests/image_callers.py) runs each function on the tables
+of the record-image test in the model, the checked source and the linked
+Wasm. It rejects changed bindings, instructions and source evidence.
+These three functions have no proof for every input yet.
+
+```sh
+for f in cg_image_owner cg_region_value cg_named_array_mode; do
+  goals=$(./gooxedo goals "$src/main.goose" $f \
+    --module "$src/codegen.goose" --wasm -O2 | tail -n 1)
+  python3 tests/image_callers.py "$goals"
+done
+```
 
 To check the scan, both callers, their callees and the image queries
 that share these helpers, run

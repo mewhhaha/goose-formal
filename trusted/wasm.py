@@ -9,7 +9,7 @@ from itertools import product
 from pathlib import Path
 import re
 
-from .capture import chain, leaves, nested_queries, projected_records, row
+from .capture import called_queries, chain, leaves, nested_queries, projected_records, row
 from .layout import (PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
                      initialized_output, output_imports, saves_page_mark, scan_binding)
 from .obligations import offset_cases
@@ -806,7 +806,22 @@ def scan_loop():
         if nested:
             indices = ", ".join(groups(i) for i in nested)
             entries = f"def queries() -> List<&2,W.Immediate>:\n  [{indices}]\n\n"
-            loops = [f"callee{i}" for i in nested] if "cursor" in self.metadata or "descent" in self.metadata else []
+            below = self.metadata.get("leaves")
+            # Queries with a field loop need no back-reference. The rest
+            # call themselves.
+            walks = (below if below is not None else
+                     nested if "cursor" in self.metadata or "descent" in self.metadata else [])
+            if below is not None:
+                entries += f"def leaves() -> List<&2,W.Immediate>:\n  [{', '.join(groups(i) for i in below)}]\n\n"
+            loops = [f"callee{i}" for i in (*walks, *self.metadata.get("cursors", []))]
+            for i in ("", *nested, *self.metadata["wrappers"]) if below is not None else ():
+                recursion += f"""law straight{i}:
+  {{W.looping({f"callee{i}" if i else "code"}()) == False{{}} : Bool}}
+
+def straight{i}():
+  {{==}}
+
+"""
             if "cursor" in self.metadata:
                 loops.insert(0, "code")
             if loops:
@@ -819,19 +834,21 @@ def {law}():
   {{==}}
 
 """
-                for i in nested:
+                for i in walks:
                     entries += f"def target{i}() -> W.Immediate:\n  {groups(i)}\n\n"
-            for i in () if loops else nested:
+            for i in nested if walks is not nested else ():
                 entries += (f"def target{i}() -> W.Immediate:\n  {groups(i)}\n\n"
                             f"def return{i}() -> W.Code:\n  W.End{{}}\n\n")
-                recursion += f"""law backedge{i}:
+                # The single call of a descent is outside every loop.
+                if below is None:
+                    recursion += f"""law backedge{i}:
   {{E.self_call(callee{i}(),target{i}(),False{{}}) == True{{}} : Bool}}
 
 def backedge{i}():
   {{==}}
 
 """
-                if counts[i] == 2:
+                if counts[i] == 2 or below is not None:
                     recursion += f"""law direct{i}:
   {{E.direct_child(callee{i}(),target{i}()) == True{{}} : Bool}}
 
@@ -854,8 +871,9 @@ def direct{i}():
             if len(classifiers) == 1:
                 label = "code" if classifiers[0] == main else f"callee{classifiers[0]}"
                 definitions += f"\n\ndef image_type_body() -> W.Code:\n  {label}()"
-        for i in nested:
-            role = "image" if counts[i] == 2 else "fold" if counts[i] else "query"
+        for i in [*nested, *self.metadata.get("leaves", [])]:
+            role = ("descent" if i in nested and "leaves" in self.metadata else
+                    "image" if counts.get(i) == 2 else "fold" if counts.get(i) else "query")
             roles.setdefault(role, (f"callee{i}", f"target{i}"))
         for role, (body, index) in roles.items():
             definitions += (f"\n\ndef {role}_body() -> W.Code:\n  {body}()"
@@ -1118,7 +1136,7 @@ def decode(ir, captured, source, indices, module):
     nested = {}
     for fn in nested_queries(functions):
         expect(fn["root"] in indices, "recursive callee has no Wasm binding")
-        nested[indices[fn["root"]]] = 2 if "descent" in fn else 1 if "fold" in fn else 0
+        nested[indices[fn["root"]]] = 2 if "descent" in fn else 1 if "fold" in fn or "descent_query" in fn else 0
     if aggregate:
         branches = recursive["branches"]
         targets = {b["target"] for b in branches}
@@ -1292,6 +1310,23 @@ def decode(ir, captured, source, indices, module):
                    "expected one entry per nested recursive query")
             aggregate_loops(bodies[main].instructions, main, require_array=depth)
         meta["nested"] = list(nested)
+        recursions, walks = called_queries(functions)
+        if recursions:
+            # The caller and the recursions are straight-line code. A
+            # walk that is still a call runs one loop of its own, unless
+            # it only passes the question on.
+            expect(not any("W.Loop{" in bodies[i].code for i in (main, *nested)),
+                   "unexpected loop beside a recursive receiver query")
+            meta.update(leaves=[], cursors=[], wrappers=[])
+            for fn in walks:
+                if (i := indices.get(fn["root"])) in bodies:
+                    loops = bodies[i].code.count("W.Loop{")
+                    expect(loops == 1 or loops == 0 and "receiver_walk" not in fn, "expected one loop in a called walk")
+                    meta["cursors" if "receiver_walk" in fn else "leaves" if loops else "wrappers"].append(i)
+            # The linker gives a leaf its budget where the caller or a
+            # recursion calls it, not inside the body of another leaf.
+            expect(not any(f"callee{k}()" in bodies[i].code for i in meta["leaves"] for k in meta["leaves"]),
+                   "unexpected loop inside another called loop")
         if "receiver_walk" in functions[0]:
             # Each query runs its own field loop. The caller keeps the
             # cursor loop, so neither loop can use the other's budget.

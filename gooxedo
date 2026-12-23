@@ -39,7 +39,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "TwoBits.bend", "Revision.bend", "WidthCache.bend", "PackedMemo.bend", "MemoField.bend", "ConstantWrap.bend",
                      "OperatorKey.bend", "OperatorMachine.bend", "TableRoles.bend",
                      "WalkAgreement.bend", "Visit.bend", "VisitSource.bend", "VisitCalls.bend",
-                     "MarkRow.bend", "MarkTail.bend", "MarkTailSource.bend", "MarkTailMachine.bend", "MarkChain.bend", "MarkChainSource.bend", "MarkChainMachine.bend",
+                     "MarkRow.bend", "MarkTail.bend", "MarkTailSource.bend", "MarkTailMachine.bend", "MarkTailRoot.bend", "MarkTwice.bend", "MarkTwiceMachine.bend", "MarkChain.bend", "MarkChainSource.bend", "MarkChainMachine.bend",
                      "VisitMachine.bend", "LinearDecision.bend", "LinearSource.bend", "PathUse.bend", "WalkFrame.bend",
                      "EncodedScalar.bend", "Sentinel.bend",
                      "ByteEntry.bend", "ByteField.bend", "ByteFrame.bend", "ByteGuard.bend", "ByteRound.bend",

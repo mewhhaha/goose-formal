@@ -1388,6 +1388,12 @@ def compiler_runtime(name, folder):
     elif name == "cg_record_image":
         import record_image_proof
         record_image_proof.check(folder)
+        # Run the functions that call this recursion on fixed tables.
+        import image_callers
+        for caller in image_callers.CALLERS:
+            output = run(CLI, "goals", SELFHOST / "main.goose", caller,
+                         "--module", SELFHOST / "codegen.goose", "--wasm", "-O2")
+            image_callers.check(output.decode().splitlines()[-1])
     elif name == "cg_byte_record":
         import byte_record
         byte_record.check(folder)

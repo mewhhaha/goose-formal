@@ -1,4 +1,7 @@
 import Base
+import ./Capture.bend as C
+import ./Goose.bend as G
+import ./Model.bend as Model
 import ./ReceiverTables.bend as R
 import ./Semantics.bend as S
 import ./Signed.bend as Z
@@ -6,10 +9,12 @@ import ./Target.bend as T
 import ./Wasm.bend as W
 
 def model(t: R.Trial) -> S.Value:
-  R.model(t)
+  match t:
+    case R.Run{xs,ys,i,f}: Model.run(xs,ys,i,f)
 
 def source(t: R.Trial) -> S.Value:
-  R.source(t)
+  match t:
+    case R.Run{xs,ys,i,f}: G.eval(C.tree(),C.inputs(xs,ys,i,f),S.Exact{})
 
 def machine(t: R.Trial) -> S.Value:
   match t:
