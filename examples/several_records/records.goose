@@ -30,3 +30,11 @@ fn choose(log: Log&, state: Items&, i: i64) {
     if state.items[i].on { log.last = 1; } else if log.full { state.used = 1; }
     state.items[i].value = 2;
 }
+
+// A stored byte array is a table of rows. An array of the same type that
+// is only read stays one view.
+struct Memo { bytes: u8[>..]&, used: i64 }
+struct Source { bytes: u8[>..]&, used: i64 }
+fn clear(log: Log&, memo: Memo&, i: i64) { memo.bytes[i] = 0; log.last = i; }
+fn fill(log: Log&, memo: Memo&, i: i64) { memo.bytes[i] = 255; log.last = i; }
+fn copy(log: Log&, memo: Memo&, source: const Source&, i: i64) { memo.bytes[i] = source.bytes[i]; log.last = i; }

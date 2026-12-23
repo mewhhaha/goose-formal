@@ -179,7 +179,7 @@ def samples(capture, requires):
         values.update((max(0, n - 1), n, n + 1))
     choices = []
     for i, t in enumerate(capture.parameters):
-        ty = capture.param_type(t)
+        ty = capture.param_type(i)
         if ty == "Bool":
             choices.append(["False{}", "True{}"])
         elif ty == "Nat":
@@ -213,7 +213,7 @@ def witness(capture, names, requires):
         if len(choices) >= 48:
             break
 
-    fields = [f"{n}: {capture.param_type(t)}" for n, t in zip(names, capture.parameters)]
+    fields = [f"{n}: {capture.param_type(i)}" for i, n in enumerate(names)]
     args = ", ".join(names)
     result = "{G.eval(Requires.entry(),C.inputs(" + args + "),S.Exact{}) == S.bit(True{}) : S.Value}"
     answer = "ok"
@@ -272,7 +272,7 @@ def agreement(capture, names, binders, repeat, row, entry, goal, spec, reuse=Fal
             f"H.visit({expr},C.inputs(rows,idFLAGS),inside,lo,hi)" for expr in expressions) + ")"
         prefix, check = row_cases(goal, name, claim, "{==}", names[2:])
     else:
-        params = ", ".join(f"+{n}: {capture.param_type(t)}" for n, t in zip(names, capture.parameters))
+        params = ", ".join(f"+{n}: {capture.param_type(i)}" for i, n in enumerate(names))
         values = ",\n    ".join(f"G.eval({expr},C.inputs({args}),S.Exact{{}})" for expr in expressions)
         body = return_proof(capture, names, spec)
         prefix = f"\ndef {name}({params}) ->\n  U.Agree({values}):\n{body}\n"

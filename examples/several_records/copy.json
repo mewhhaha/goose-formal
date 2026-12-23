@@ -1,0 +1,2 @@
+[{"function":"copy","requires":["&&",
+  ["<","i",["len",["field","memo","bytes"]]],["<","i",["len",["field","source","bytes"]]]]}]

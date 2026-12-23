@@ -66,7 +66,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "DeclFrame.bend", "DeclCheck.bend", "DeclLoop.bend",
                      "ScanPatch.bend",
                      "ScanMachine.bend",
-                     "ScanFlags.bend",
+                     "ScanFlags.bend", "ScanRegion.bend",
                      "ScanEdge.bend",
                      "CacheRound.bend",
                      "CacheSource.bend", "CacheFrame.bend",
@@ -238,7 +238,8 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "SlotAppend.bend", "SlotSource.bend", "SlotRows.bend", "SlotSafety.bend", "SlotCalls.bend", "SlotLaws.bend", "SlotMachine.bend",
                      "LastMark.bend", "MarkSearch.bend", "MarkMachine.bend",
                      "NumericRange.bend", "NumericWalk.bend", "NumericForm.bend", "NumericModel.bend", "NumericChoice.bend",
-                     "LiteralTree.bend", "LiteralResult.bend", "LiteralCall.bend", "LiteralScalar.bend", "FloatTreeCall.bend", "Visits.bend", "BottomTree.bend", "BottomResult.bend", "DepthCall.bend", "Recursion.bend", "FloatTree.bend", "FloatTreeResult.bend", "NumericWord.bend",
+                     "LiteralTree.bend", "LiteralResult.bend", "LiteralCall.bend", "LiteralScalar.bend", "FloatTreeCall.bend", "FloatLiteralTree.bend", "FloatLiteralResult.bend", "FloatLiteralCall.bend", "FloatLiteralWalk.bend",
+                     "Visits.bend", "BottomTree.bend", "BottomResult.bend", "DepthCall.bend", "Recursion.bend", "FloatTree.bend", "FloatTreeResult.bend", "NumericWord.bend",
                      "CallResult.bend", "NumericBound.bend", "NumericState.bend", "NumericLoop.bend", "NumericMachine.bend",
                      "NumericBranches.bend", "NumericResult.bend", "FloatCast.bend", "FloatSource.bend",
                      "ArrayCalls.bend", "ArrayCompare.bend", "ArrayFrame.bend", "ArrayGuard.bend",
@@ -266,8 +267,14 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "EventAllocation.bend", "EventReturn.bend", "Emission.bend", "EmissionRoom.bend", "EmissionMachine.bend", "NodeWrites.bend", "NodeLinks.bend",
                      "OperandRows.bend", "OperandDecision.bend", "OperandSource.bend",
                      "OperandSafety.bend", "OperandMachine.bend",
-                     "NodeProjection.bend", "ListLinks.bend", "ArraySymbol.bend", "Parts.bend",
-                     "LebCall.bend", "DecimalSite.bend", "DecimalCall.bend", "DecimalUnsigned.bend", "DecimalMinus.bend", "DecimalNumber.bend", "Fields.bend", "FieldCalls.bend", "Octet.bend", "Immediate.bend",
+                     "NodeProjection.bend", "ListLinks.bend", "OrderedLink.bend", "TypeLink.bend",
+                     "TypeLinkResult.bend", "TypeLinkMachine.bend",
+                     "TypeIndex.bend", "TypeIndexMachine.bend", "TypeIndexLink.bend", "TypeIndexShape.bend",
+                     "TypeIndexResize.bend", "TypeIndexStep.bend", "TypeIndexAfter.bend",
+                     "TypeSync.bend", "TypeSyncResult.bend", "TypeSyncSize.bend", "TypeSyncLoops.bend", "TypeSyncTotal.bend",
+                     "TypeChains.bend", "TypeSyncChains.bend", "ArraySymbol.bend", "Parts.bend",
+                     "LebCall.bend", "DecimalSite.bend", "DecimalCall.bend", "DecimalUnsigned.bend", "DecimalMinus.bend", "DecimalNumber.bend",
+                     "Fields.bend", "FieldCalls.bend", "Octet.bend", "Immediate.bend",
                      "ImmediateMachine.bend", "Memarg.bend", "MemargMachine.bend", "Arithmetic.bend",
                      "Residue.bend", "SignedOrder.bend", "SignedMath.bend",
                      "Threshold.bend", "Edges.bend", "Overflow.bend", "Positive.bend", "Sequence.bend",
@@ -508,6 +515,8 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                           **({"lists": captured.lists} if captured.lists is not None else {}),
                           **({"edit_append": captured.edit_append} if captured.edit_append is not None else {}),
                           **({"trace": captured.trace} if captured.trace is not None else {}),
+                          **({"rewrites": captured.rewrites} if captured.rewrites else {}),
+                          **({"rebuild": captured.rebuild} if captured.rebuild else {}),
                           **({"receiver": captured.receiver} if captured.receiver is not None else {}),
                           **({"extension": captured.extension} if captured.extension else {}),
                           **({"projected": captured.projected} if captured.projected else {}),
@@ -833,7 +842,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "Module globals follow the Wasm32 declaration layout without component aliases.")
     if captured.projected:
         for i, table in captured.tables.items():
-            if table["row"] == 6:
+            if table["row"] == 6 and not table.get("revise"):
                 output = captured.emission and captured.fields[i]["ordinal"] == captured.emission["code"]
                 effect = ("The call appends to it and leaves its existing bytes unchanged." if output
                           else "Its contents stay constant during the call.")
@@ -896,6 +905,23 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 receipt["assumptions"].append(
                     "The function may also append rows. Each is built in a stack frame that is released before "
                     "the next one. Every frame is disjoint from the receiver, payloads and pools.")
+        elif captured.rebuild:
+            keys = [f["ordinal"] for f in captured.fields]
+            extent, table, rows = (keys.index(captured.rebuild[k]) for k in ("extent", "table", "rows"))
+            receipt["assumptions"].append(
+                f"The exclusive receiver, the dynamic headers, every payload, pool and scratch are pairwise disjoint. "
+                f"The result is the complete projected receiver. Table p{extent} never changes. "
+                f"Tables p{table} and p{rows} each own their pool, whose cursor is the end of their last row and at or above "
+                f"the pool floor. The remaining reservation of each one holds every row that the function gives it at any time. "
+                f"For p{table} that is counted from its base. "
+                "Both reservations lie below the pool control block, "
+                "within current memory of fewer than 65536 pages, and no length exceeds u32. Neither table moves. "
+                "Earlier stores are visible to later loads.")
+        elif captured.rewrites:
+            receipt["assumptions"].append(
+                "The exclusive receiver, the dynamic headers, their live payloads and scratch are pairwise disjoint. "
+                "The result is the receiver projected onto every updated table. "
+                "No table changes its length or moves. Earlier stores are visible to later loads.")
         elif captured.link == "chain":
             receipt["assumptions"].append(
                 "The exclusive receiver, table header, payload and scratch are disjoint. "
@@ -907,6 +933,11 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 f"{endpoints} Endpoint storage, receiver, table data, allocator metadata and scratch "
                 "are pairwise disjoint. The table header is disjoint from the payload and endpoints. "
                 "The result pairs the complete table with the final endpoint values in declaration order.")
+        elif captured.output_input is not None:
+            receipt["assumptions"].append(
+                "Every record is only read. The buffer header, its bytes, its reservation and the allocator "
+                "metadata are disjoint from all records, from the headers and contents of their tables and "
+                f"from all static data. The result is the final contents of p{captured.output_input}.")
         elif captured.stores:
             names = ", ".join(str(captured.record_positions[i] + 1) for i in captured.stores)
             receipt["assumptions"].append(
@@ -958,14 +989,16 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             receipt["assumptions"].append(
                 "The referenced global view descriptors and their bytes retain the values "
                 "computed by the checked startup path up to main.")
-        if (captured.returns_view or captured.output or captured.trace is not None) and receipt["wasm"].get("static_views"):
+        if ((captured.returns_view or captured.output or captured.trace is not None
+             or captured.records and captured.writer) and receipt["wasm"].get("static_views")):
             receipt["assumptions"].append(
                 "The referenced static bytes retain their module initialization values. "
                 "Literal views expose contents and length, excluding pointer identity and write permission.")
         if captured.integer_slices:
             receipt["assumptions"].append(
-                "Each immutable integer slice is in linear memory with base + stride * length <= 2^32. "
-                "Each row holds one in-range bit pattern in column zero, with stride 4 for i32 or 8 for i64.")
+                "Each immutable slice of scalars is in linear memory with base + stride * length <= 2^32. "
+                "Each row holds one in-range bit pattern in column zero. The stride is 1 for bool, 4 for i32 or u32 "
+                "and 8 for i64 or u64. Any bool byte other than zero reads as true.")
         if captured.row_slices:
             receipt["assumptions"].append(
                 "Each immutable record slice is in linear memory with base + stride * length <= 2^32. "
@@ -983,6 +1016,12 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 capacity += "".join(f" + len(p{i})" for i in lengths)
                 receipt["assumptions"].append(
                     "The input byte slices remain readable and disjoint from all writable regions.")
+            if captured.records and any(
+                    ty == 12 and i not in (captured.output_input, *receipt["wasm"].get("spare_lengths", []))
+                    for i, ty in enumerate(captured.parameters)):
+                receipt["assumptions"].append(
+                    "Each immutable byte slice occupies valid linear memory at its packed address, with "
+                    "address + length <= 2^32, and is disjoint from all writable regions.")
             receipt["assumptions"].append(
                 "The exclusive 24-byte buffer uses inline length and has no forwarding list (global 11 is zero). "
                 "Its arena cursor is at the end of the buffer, at or above the arena floor, with "
@@ -1297,7 +1336,8 @@ def compile_library(goosew, options, source):
 def check_entry(raw, wasm, tree, level, archive=None, previous=None):
     from trusted import entry, frontend
     inputs = {}
-    report = frontend.check(raw, tree, archive=archive, wasm=wasm, projections={"entry": (entry, inputs)})
+    report = frontend.check(raw, tree, archive=archive, wasm=wasm, projections={"entry": (entry, inputs)},
+                            optimization=level)
     del raw
     compare(modulecheck.SELFHOST_PAGES, inputs["max_pages"], "hosted memory limit")
     folder, proof = frontend_proof("entry", entry.proofs(inputs["shapes"]), entry.LIBRARIES, report)
@@ -1645,7 +1685,7 @@ def replay_projection(path, saved, label, model):
     wasm = compile_library(goosew, options, source) if getattr(model, "WASM", False) else None
     inputs = {}
     tree = Path(saved["tree"]).resolve() if saved["tree"] else None
-    report = frontend.check(raw, tree, wasm=wasm, projections={label: (model, inputs)})
+    report = frontend.check(raw, tree, wasm=wasm, projections={label: (model, inputs)}, optimization=level)
     proof = path.parent / "Proof.bendtt"
     frontend.compare_projection(saved, frontend.projection_receipt(model.FORMAT, inputs, report, level, proof))
     model.audit(inputs["shapes"], proof)
@@ -1912,7 +1952,7 @@ def main():
             wasm = compile_library(goosew, options, source) if args.wasm else None
             result = frontend.check(raw, args.tree.resolve() if args.tree else None, layouts=layouts,
                                     wasm=wasm, growth=args.prove_growth, projections=projections,
-                                    bodies=args.bodies)
+                                    bodies=args.bodies, optimization=level)
         if args.prove_modules and not args.receipt and result["source"] != str(source):
             raise ValueError("module root mismatch")
         for label, (model, inputs) in projections.items():
@@ -1987,6 +2027,7 @@ def main():
             if args.wasm:
                 print(f"Matched {counts.get('wasm_signatures', 0)} Wasm signatures and "
                       f"{counts.get('wasm_specializations', 0)} specializations.")
+                print(f"Matched {counts['linked_calls']} calls between {counts['linked_bodies']} function bodies.")
             if args.prove_abi:
                 print(f"Bend proved {counts['abi_proofs']} distinct signature comparisons.")
                 print(result["abi"])

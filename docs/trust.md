@@ -339,6 +339,52 @@ The assumptions of [enlarged arrays](#enlarging-arrays-inside-a-record)
 apply to all three tables. The frame must also be disjoint from the
 receiver, the payloads and the pools.
 
+### Several updated tables
+
+[`type_link`](../examples/tables/type-link) assigns to rows of two
+arrays of one exclusive record. `rewrites` in the receipt lists their
+fields. The kernel derives each listed layout again from its declaration
+and requires every store to name a column of a listed array. All observed
+fields must be listed, so a scalar field, a push, a resize or a read-only
+table beside them is refused. So is a call to such a function.
+
+Both arrays keep their length and address. The theorem assumes that the
+receiver, both headers and both payloads are pairwise disjoint, and that
+both headers have an empty pool field. `checkReceiver` checks these ranges.
+
+A search of the source loop may follow one link column of an updated
+array. Both cursors are mutable i64 locals and the limit is a different
+i64 name. The capture accepts only the test `at >= 0 && at < limit`, or
+`!=` in place of `<`, and the two steps `previous = at; at = rows[at].next`.
+The [meaning](../src/Semantics.bend) is `S.trail`. It starts from the
+current cursors, allows one step for each row and faults after that.
+
+### Rebuilt tables
+
+[`type_index_sync`](../examples/tables/type-index) updates two arrays and a
+counter of one exclusive record. `rebuild` in the receipt names four
+fields: `table` is cleared, enlarged and assigned, `rows` receives pushes
+and assignments, `count` is an i64 field and `extent` a table that the
+function only reads. The kernel derives the layouts again from their
+declarations and requires each field to have exactly these uses. The two
+arrays must be the ones that the called update assigns to.
+
+The number of turns of every loop comes from the length of `extent`. The
+interpreter runs them with `W.run_index`, and a body that needs more turns
+has no result. The fill loop follows the rules of an
+enlarged array: a visit stores one row at the cursor and may change only
+the counter and two temporaries, which start unknown. New rows are copied
+as whole words, so every column of the two arrays has eight bytes.
+
+The receipt assumes that neither array moves. As for an enlarged array, the
+receiver, both payloads and their pools are pairwise disjoint, and a cursor
+is the end of the last element, at or above the floor of the pool. Each
+array owns its pool, and the reservation holds every row that it has at any time. For
+`type_index_sync` a rebuild needs twice the types, rounded up to a power of
+two of at least 1024, for `table`, and `rows` needs one row for every type.
+These lengths belong to the program, not to the profile, so `checkReceiver`
+takes the largest ones as `lengths` and checks the ranges before a call.
+
 ### Updating a record at every row of a list
 
 [check_copy_roots](../examples/checker/root-copy/LAWS.bend) follows a list
@@ -719,11 +765,18 @@ other. The element of an integer slice is its own row, at column zero.
 Only a full slice of the sink leaves both the slice and the node alone
 and requests a serial pass.
 
+The element of a stored byte slice is one row as well, as in the
+[region memo](../examples/codegen/scan-region/LAWS.bend). The function
+writes one byte of the module's memo, or records a row in the worker's
+patches. A byte slice that is only read stays one byte list.
+A function that stores into a byte array cannot also read it. Another
+field of the same type that is only read stays one view.
+
 The kernel rebuilds the list's roles from the archive. Each assignment
 must reach its field or row through a parameter of the record it
 changes. All record parameters must refer to different structs. A callee
-that itself writes several records, a loop in the function's own body, an
-append and a byte table are outside this model.
+that itself writes several records, a loop in the function's own body and
+an append are outside this model.
 
 In the Wasm model each written record has a separate state, and every
 pointer carries the number of its record. A load, store or address
@@ -748,8 +801,25 @@ memory, end by 2^32 and hold in-range bit patterns at the observed
 offsets. A walk along a link has one trip for each row and a final one,
 [the same limit](contracts.md#paths-in-either-direction) in Goose and
 in Wasm. The walk has to be in the function itself, not in a callee,
-and has to bind the row before it reads a field. Such a slice cannot stand beside a record reference yet, and a
-writable slice of records is not modelled.
+and has to bind the row before it reads a field. A writable slice of
+records is not modelled.
+
+The same rules hold for a slice of `bool`, `i32`, `i64`, `u32` or
+`u64`, listed in `integer_slices`. Each element is a row of one column,
+and any `bool` byte other than zero reads as true.
+
+A slice can stand beside a record reference, as in
+[`life_isl_enc_cls_ord`](../examples/slice_queries/class_ordinal/LAWS.bend).
+A caller may pass a view of a table that the record holds. The model
+keeps the rows that the slice had on entry, so the function and its
+callees must not write to any record, buffer or table. The capture and
+the kernel's audit both refuse a write in the captured terms. They also
+refuse an `i64&` parameter beside such a slice, because a caller can lend
+one of its elements. A loop over the slice needs the record to come first.
+
+A negative `i32` module constant can be returned, widened, added or
+tested for equality. An ordering test against one is a fault in the model,
+so a function with such a test cannot be proved yet.
 
 ### Writing consecutive instructions
 
@@ -804,6 +874,31 @@ The [rejection tests](../tests/array_argument.py) change the evidence, the
 initial state and the compiled code. The [runtime
 tests](../tests/array_argument.mjs) compare the real function with an
 independent reference on empty and long arrays and on sets out of range.
+
+### Appending bytes while reading a record
+
+A void function can read records and append to one exclusive `u8[>..]&`.
+[`cc_zero_initializer`](../examples/emission/zero/LAWS.bend) is the first
+example. It reads the kind of a type from `Program` and writes `{}` or
+`{0}`. The theorem gives the whole final buffer for every table, ID and
+starting text.
+
+The compiled proof starts with the interpreter's output state set to this
+one buffer. Records are read-only slots, so a store through them has no
+rule and the proof cannot finish. The kernel checks the buffer's type and
+position again from the archived rows. It rejects an assignment to a record
+and any helper without a result that is not itself a writer. A literal's
+bytes are bound to the module's data section, and its length counts toward
+the reserved space.
+
+The model assumes that the buffer header, bytes, reservation and allocator
+data overlap none of the records, their tables or the static data. The
+receipt lists this. Growing the buffer past its reservation remains open.
+
+The [rejection tests](../tests/record_output.py) use small programs that
+write to a record or to two buffers, and change the evidence, the statement
+and the compiled code. The [runtime tests](../tests/record_output.mjs) check
+that only the buffer, its length and its cursor change.
 
 ### Updating one of several records
 

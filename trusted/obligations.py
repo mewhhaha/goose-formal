@@ -46,8 +46,8 @@ def automatic(capture, names):
 
 def require_total(modules, capture, target, proof, contracts=None, manual_calls=False):
     names = [f"p{i}" for i in range(len(capture.parameters))]
-    context = "".join(f"  for +{n}: {capture.param_type(t)}\n"
-                      for n, t in zip(names, capture.parameters))
+    context = "".join(f"  for +{n}: {capture.param_type(i)}\n"
+                      for i, n in enumerate(names))
     args = ", ".join(names)
     result = "Maybe<&2, Bool>" if capture.predicate else "S.Value"
     payload = "Bool" if capture.predicate else "S.Atom"
@@ -73,8 +73,8 @@ law total:
 """
     if entry:
         witness = condition
-        for n, t in reversed(list(zip(names, capture.parameters))):
-            witness = f"(&{n}:{capture.param_type(t)} -> {witness})"
+        for i, n in reversed(list(enumerate(names))):
+            witness = f"(&{n}:{capture.param_type(i)} -> {witness})"
         modules["Safety.bend"] += f"\nlaw satisfiable:\n  {witness}\n"
     if contracts and contracts.effect:
         modules["Safety.bend"] += f"""
@@ -99,7 +99,7 @@ law {law}:
     if target:
         imports += "import ./Wasm.bend as W\n"
         for i, t in enumerate(capture.parameters):
-            if t == 12 or t in capture.slice_tables:
+            if t == 12 or capture.slice_input(i, t):
                 names.append(f"ptr{i}")
                 context += f"  for +ptr{i}: Nat\n"
         for pointer in capture.record_pointers + capture.table_pointers:

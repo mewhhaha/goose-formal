@@ -59,6 +59,7 @@ def archives(folder, receipt):
     # Evidence that the kernel does not know is refused beside a value.
     reject("beside a record passed by value",
            audit(lambda record, cap: cap["functions"][0].update({"a new kind of update": []})))
+    reject("", audit(lambda record, cap: cap["functions"][0].update({"reference": {"name": "i64&"}})))
     # The kernel also looks at the functions that this one calls.
     reject("beside a record passed by value",
            audit(lambda record, cap: cap["functions"].append({**copy.deepcopy(cap["functions"][0]), "stores": [0]})))
@@ -96,6 +97,8 @@ fn put(it: Item, s: State&) -> bool { s.current = it.weight; return true; }
 fn keep(it: Item, s: State&) { s.current = it.weight; }
 fn set(s: State&, w: i64) -> bool { s.current = w; return true; }
 fn late(s: State&, it: Item) -> bool { return set(s, it.weight); }
+fn cell(it: Item, at: i64&) -> bool { at = it.weight; return true; }
+fn behind(at: i64&, it: Item) -> bool { at = it.weight; return true; }
 fn copied(it: Item) -> Item { return it; }
 fn weight(it: Item, extra: i64) -> i64 { return if it.on { it.weight } else { extra }; }
 fn handed(it: Item, extra: i64) -> i64 { return weight(it, extra); }
@@ -106,7 +109,7 @@ fn handed(it: Item, extra: i64) -> i64 { return weight(it, extra); }
         found, = [n["id"] for n in ir["nodes"] if n["kind"] == 3 and ir["tokens"][n["token"]]["text"] == name
                   and ir["sources"][ir["tokens"][n["token"]]["source"]] == str(bad)]
         return found
-    for name, why in (("put", "expected no writes beside a record passed by value"), ("keep", ""), ("late", ""), ("copied", "")):
+    for name, why in (("put", "expected no writes beside a record passed by value"), ("keep", ""), ("late", ""), ("cell", ""), ("behind", ""), ("copied", "")):
         reject(why, lambda: capture.capture_root(ir, root(name)))
         run = subprocess.run([ROOT / "gooxedo", "goals", bad, name, "--module", bad, "--wasm", "-O2"], capture_output=True, text=True)
         assert run.returncode == 1 and "Traceback" not in run.stderr, (name, run.stderr)
