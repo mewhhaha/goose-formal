@@ -1194,7 +1194,22 @@ def decode(ir, captured, source, indices, module):
     if images and images.views:
         meta["static_views"] = [module.image(a, n, output="streams" in meta) for a, n in sorted(images.views)]
     if emission := captured.emission:
-        if "pair" in emission:
+        if "calls" in emission:
+            sites, targets, spaces = {}, [], []
+            for item in emission["calls"]:
+                fn = functions[item["function"]]
+                writer = functions[fn["emission"]["writer"]] if item["kind"] == "events" else fn
+                spare, lengths = writer_space(ir, functions, writer["index"])
+                expect(not lengths, "unsupported byte reservation")
+                targets.append(writer["index"])
+                spaces.append(spare)
+                index = indices.get(fn["root"])
+                if index in dict(bodies[main].calls):
+                    fields = {f["ordinal"]: f["offset"] for f in captured.fields}
+                    sites[index] = {"function": index, "kind": item["kind"], "room": spare,
+                                    **({"fields": [fields[k] for k in item["fields"]]} if "fields" in item else {})}
+            meta["emission_sites"] = [sites[i] for i in sorted(sites)]
+        elif "pair" in emission:
             targets = emission["pair"]
             spaces = [11, 1]
         else:
@@ -1203,7 +1218,7 @@ def decode(ir, captured, source, indices, module):
         for index, room in zip(targets, spaces, strict=True):
             spare, lengths = writer_space(ir, functions, index)
             expect(not lengths and spare == room, "unsupported byte reservation")
-        meta["spare_bytes"] = emission["capacity"]
+        meta["spare_bytes"] = sum(spaces) if "calls" in emission else emission["capacity"]
     for i, table in captured.tables.items():
         if table.get("append"):
             if emission and captured.fields[i]["ordinal"] == emission.get("locals"):

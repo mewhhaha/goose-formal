@@ -5478,15 +5478,36 @@ def open_fields(fields: Slot, +room: Nat) -> Slot:
     case Cell{off,value,rest}: Cell{off,value,open_fields(rest,room)}
     case _: Unknown{}
 
+# Every call that records an event uses one of the reserved rows. The
+# callee sees a single free row.
+def one_row(layout: Slot) -> Slot:
+  match layout:
+    case Reserved{Batch{0n,columns}}: Unknown{}
+    case Reserved{Batch{1n+n,columns}}: Reserved{columns}
+    case Reserved{columns}: Reserved{columns}
+    case _: Unknown{}
+
+def used_row(layout: Slot) -> Slot:
+  match layout:
+    case Reserved{Batch{0n,columns}}: Unknown{}
+    case Reserved{Batch{1n+n,columns}}: Reserved{Batch{n,columns}}
+    case Reserved{columns}: Reserved{Batch{0n,columns}}
+    case _: Unknown{}
+
+def lent_field(value: Slot) -> Slot:
+  match value:
+    case Header{h,Rows{p,w,layout,xs}}: Header{h,Rows{p,w,one_row(layout),xs}}
+    case other: other
+
 def lent_fields(fields: Slot, want: List<&2,Nat>) -> Slot:
   match fields want:
     case Cell{+off,+value,+rest} +at <> +more:
-      Bool.pick(Slot,Nat.is_eq(off,at),Cell{off,value,lent_fields(rest,more)},lent_fields(rest,at <> more))
+      Bool.pick(Slot,Nat.is_eq(off,at),Cell{off,lent_field(value),lent_fields(rest,more)},lent_fields(rest,at <> more))
     case _ _: Unknown{}
 
 def new_rows(fields: Slot, +rows: List<&2,List<&2,Nat>>) -> Slot:
   match fields:
-    case Cell{off,Header{h,Rows{p,w,Reserved{layout},xs}},rest}: Cell{off,Header{h,Rows{p,w,Reserved{layout},rows}},rest}
+    case Cell{off,Header{h,Rows{p,w,layout,xs}},rest}: Cell{off,Header{h,Rows{p,w,used_row(layout),rows}},rest}
     case Cell{off,value,rest}: Cell{off,value,new_rows(rest,rows)}
     case _: Unknown{}
 
@@ -5664,11 +5685,11 @@ def emission_run(fuel: Nat, visit: Visit, +r: Nat, +fields: Slot,
       +before = new_bytes(fields,xs)
       emission_run(n,Visit{Called{lend(site,arity,fn,s,ls,r,before,m),ls,top,room},code,rest},r,before,sites,keys,m)
     case 1n+n Visit{Called{S.Good{S.Pair{S.Table{rows},S.Buffer{xs,ys}}},ls,top,room},code,rest}:
-      +bytes = S.concat(xs,ys)
+      +bytes = S.joined(xs,ys)
       +after = new_bytes(new_rows(fields,rows),bytes)
       emission_run(n,Visit{reopen(ls,r,after,bytes,top,room),code,rest},r,after,sites,keys,m)
     case 1n+n Visit{Called{S.Good{S.Buffer{xs,ys}},ls,top,room},code,rest}:
-      +bytes = S.concat(xs,ys)
+      +bytes = S.joined(xs,ys)
       +after = new_bytes(fields,bytes)
       emission_run(n,Visit{reopen(ls,r,after,bytes,top,room),code,rest},r,after,sites,keys,m)
     case _ _: S.Fault{}

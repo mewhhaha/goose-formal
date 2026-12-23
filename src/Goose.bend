@@ -86,6 +86,8 @@ type Expr is Data:
   Pair{first: Expr, second: Expr}
   First{pair: Expr}
   Second{pair: Expr}
+  # Close a written buffer, so that a later length sees all of it.
+  Settle{buffer: Expr}
   From32{operand: Expr}
   Ctz64{operand: Expr}
   From64{operand: Expr}
@@ -236,6 +238,8 @@ def replaces(sym: Nat, rhs: Expr) -> Bool:
     case Update{i,c,Revise{x,y}}: True{}
     case Update{i,c,Resize{x,y}}: True{}
     case Update{i,c,Second{x}}: True{}
+    case Update{i,c,First{x}}: True{}
+    case Update{i,c,Settle{x}}: True{}
     case Call{id, Let{slot, Name{prior}, body}}:
       Nat.is_eq(sym,prior)
     case _:
@@ -410,6 +414,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.first(execute(p, env, policy))
     case Second{p}:
       S.second(execute(p, env, policy))
+    case Settle{x}:
+      S.settle(execute(x, env, policy))
     case From32{x}:
       S.from32(execute(x, env, policy))
     case Ctz64{x}:
@@ -551,6 +557,8 @@ def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
       needs_expansion(pair,fixed)
     case Second{pair}:
       needs_expansion(pair,fixed)
+    case Settle{buffer}:
+      needs_expansion(buffer,fixed)
     case From32{operand}:
       needs_expansion(operand,fixed)
     case Ctz64{operand}:
@@ -786,6 +794,8 @@ def expand(e: Expr, +env: Env) -> Expr:
       First{expand(pair,env)}
     case Second{pair}:
       Second{expand(pair,env)}
+    case Settle{buffer}:
+      Settle{expand(buffer,env)}
     case From32{operand}:
       From32{expand(operand,env)}
     case Ctz64{operand}:
