@@ -630,6 +630,14 @@ def widen16(v: Value) -> Value:
     case _:
       Fault{}
 
+# An i8 is widened to i32 in the same way.
+def widen8(v: Value) -> Value:
+  match v:
+    case Good{Int{8n, n}}:
+      word(B.extend(7n, 24n, n))
+    case _:
+      Fault{}
+
 # I32 fields carry their unsigned representation until a signed
 # operation interprets the sign bit. Widening preserves the signed value.
 def widen32(v: Value) -> Value:
@@ -734,6 +742,27 @@ def fits32(v: Value) -> Bool:
       Bool.or(Bool.not(Z.high(31n,x)),Nat.is_eq(B.extend(31n,32n,B.low(32n,x)),x))
     case _:
       False{}
+
+# An i64 fits a signed integer of 1+k bits when it is a nonnegative
+# number below 2^k, or when sign extension of its low bits restores it.
+def fits_int(+k: Nat, v: Value) -> Bool:
+  match v:
+    case Good{Word{+x}}:
+      Bool.or(Bool.not(Z.high(k,x)),Nat.is_eq(B.extend(k,Nat.sub(63n,k),B.low(1n+k,x)),x))
+    case _:
+      False{}
+
+def int_low(width: Atom, value: Atom) -> Value:
+  match width value:
+    case Word{+w} Word{x}: Good{Int{w,B.low(w,x)}}
+    case _ _: Fault{}
+
+def cast_int(policy: Policy, +k: Nat, +v: Value) -> Value:
+  match policy:
+    case Exact{}:
+      within(fits_int(k,v),apply(~int_low,word(1n+k),v))
+    case Modulo{m}:
+      apply(~int_low,word(1n+k),v)
 
 def cast32(policy: Policy, +v: Value) -> Value:
   match policy:
@@ -1046,6 +1075,23 @@ def below(limit: Value, table: Value, key: Nat, narrow: Bool) -> Value:
     case Good{Word{n}} Good{Table{xs}}:
       bit(beneath(xs,n,key,narrow))
     case _ _:
+      Fault{}
+
+# Every cell of an i32 column is a 32-bit pattern. This holds for each
+# table in memory, but a list of naturals can also hold larger cells.
+def short_column(xs: List<&2,List<&2,Nat>>, +key: Nat) -> Bool:
+  match xs:
+    case Nil{}:
+      True{}
+    case row <> more:
+      +x = link(True{},cell(row,key))
+      Bool.and(Nat.is_eq(link(True{},B.low(32n,x)),x),short_column(more,key))
+
+def short_cells(table: Value, key: Nat) -> Value:
+  match table:
+    case Good{Table{xs}}:
+      bit(short_column(xs,key))
+    case _:
       Fault{}
 
 # A link may name any row of the target, in either direction. Only a
@@ -1996,6 +2042,18 @@ def with_flags(op: Op, a: Nat, xs: List<&2,Bool>) -> Value:
       Good{Flags{B.intersect(B.digits(32n,a),B.truncate(32n,xs))}}
     case BitOr{32n}:
       Good{Flags{B.union(B.digits(32n,a),B.truncate(32n,xs))}}
+    case BitXor{8n}:
+      word(B.value(B.xor(B.digits(8n,a),B.truncate(8n,xs))))
+    case BitXor{16n}:
+      word(B.value(B.xor(B.digits(16n,a),B.truncate(16n,xs))))
+    case SignedLt32{}:
+      bit(B.signed_below(B.digits(32n,a),B.truncate(32n,xs),False{}))
+    case SignedLe32{}:
+      bit(B.signed_below(B.digits(32n,a),B.truncate(32n,xs),True{}))
+    case SignedGt32{}:
+      bit(Bool.not(B.signed_below(B.digits(32n,a),B.truncate(32n,xs),True{})))
+    case SignedGe32{}:
+      bit(Bool.not(B.signed_below(B.digits(32n,a),B.truncate(32n,xs),False{})))
     case Multiply{32n}:
       Good{Flags{B.digits(32n,by_literal(32n,a,xs))}}
     case Multiply{64n}:
@@ -2170,6 +2228,11 @@ def boundary_action(op: Op,low: Bool,k: Nat,v: Atom) -> Value:
         case Word{64n}: bit(B.fits_below(63n,6n,B.endpoint(low,k)))
         case value: Bool.pick(Value,low,against_zero(Good{value},SignedLt{},k),Fault{})
     case BitAnd{width}: combine(Good{v},BitAnd{width},B.endpoint(low,k))
+    # The literal can also be the value that a call returned.
+    case Eq{}:
+      match v:
+        case Word{x}: Bool.pick(Value,low,bit(negative_equal(k,x)),Fault{})
+        case _: Fault{}
     case other:
       match low:
         case True{}: against_zero(Good{v},other,k)

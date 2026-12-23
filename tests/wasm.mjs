@@ -17,10 +17,12 @@ import { rowSearches, rowSearch } from "./row_search.mjs";
 import { constantBound } from "./constant_bound.mjs";
 import { spans, compareSlices } from "./span.mjs";
 import { rowSlices } from "./row_slices.mjs";
+import { classOrdinal } from "./record_slices.mjs";
 import { namespaceAliases } from "./ns_alias.mjs";
 import { resolveComponent } from "./resolve_component.mjs";
 import { nestedCalls } from "./nested_calls.mjs";
 import { nestedEntry } from "./nested_entry.mjs";
+import { deferBody } from "./defer_body.mjs";
 import { nestedScans } from "./nested_scans.mjs";
 import { checkRowPush } from "./row_push.mjs";
 import { declDiverges, guardedWalk, initializer, lifetimeWalk } from "./narrow_walks.mjs";
@@ -1068,6 +1070,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     }
   });
   console.log(name, "passed", count, "field and symbol selections and", faults, "faults");
+} else if (name === "life_isl_enc_cls_ord") {
+  classOrdinal(name, call, programTables);
 } else if (name === "life_field_killed") {
   rowSlices(name, call, instance.exports);
 } else if (spans.includes(name)) {
@@ -1098,6 +1102,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   nestedEntry(call, programTables, instance.exports);
 } else if (["life_find", "life_effect_recursive"].includes(name)) {
   nestedScans(name, call, programTables);
+} else if (name === "check_in_defer_body") {
+  deferBody(call, programTables, instance.exports.s);
 } else if (name === "cg_decl_diverges") {
   declDiverges(call, programTables);
 } else if (["life_storage_path", "check_function_cutoff", "opt_unwrap_wide_cast", "life_reached", "life_for_path", "validation_zero_layout", "cg_scalar_only_import", "life_frame_for"].includes(name)) {

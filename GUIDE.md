@@ -972,9 +972,22 @@ that each search meets its own condition. See
 [a walk inside a walk](docs/wasm.md#a-walk-inside-a-walk) for the bounds
 on both loops.
 
+[`check_in_defer_body`](examples/tables/defer_body) tells whether a
+`return` would leave the body of a `defer`. It looks at the open loops
+from the last one down. For each `defer` among them it compares the
+defer's function with the current function. If that is a function value,
+it goes on with the function around it, and it stops after the first
+function that is none, such as a nested function with a name. The
+[law](examples/tables/defer_body/LAWS.bend) covers every table, count
+and starting function. The
+[condition](examples/tables/defer_body/conditions.json) asks for a valid
+node in each open loop, and for a chain of functions that ends and stays
+inside the tables. It asks for both even if an earlier match would end
+the search.
+
 ### Check the iteration limit
 
-Except for the last seven, the table walks above include a `cutoff` law. With the stated
+Except for the last eight, the table walks above include a `cutoff` law. With the stated
 input conditions, any finite run that returns a value agrees with the
 verified result. Once the number of visits exceeds the number of rows,
 all larger budgets also agree. The [counting proof](src/PathBound.bend)
@@ -1650,6 +1663,23 @@ model takes the elements as a list, followed by the other arguments:
 
 This checks `Model.run(marked, set)`. The array can be read and measured
 but not changed. See [what the proof assumes](docs/trust.md#passing-a-growing-array).
+
+### Append bytes while reading a record
+
+A void function may read any number of records and append to one
+`u8[>..]&`, wherever that buffer stands in the parameter list:
+
+```sh
+./gooxedo verify ../goose-to-wasm/selfhost/main.goose cc_zero_initializer examples/emission/zero \
+  --module ../goose-to-wasm/selfhost/codegen_c.goose --wasm -O2
+```
+
+This checks `Model.run(types, out, id)`. The model takes the observed
+record fields first, then the other parameters in order. Its result is the
+final buffer. A write to a record and a second buffer are rejected, and so
+are a loop or a scratch array in the function itself. A helper that only
+takes the buffer may still have them. See [what the proof
+assumes](docs/trust.md#appending-bytes-while-reading-a-record).
 
 ### Pass several borrowed records
 
@@ -2350,6 +2380,23 @@ globals across 456 calls per build. They include unaligned cursors,
 signed extremes and runs of up to 257 invalid tokens. [Mutations](tests/cursor.py)
 substitute a callee of the same type, a branch depth, an equality test
 and field offsets. Each altered module still validates as Wasm.
+
+### Body expressions
+
+```sh
+./gooxedo frontend --source "$src/main.goose" --tree "$src" --bodies
+```
+
+The [body checker](trusted/bodies.py) parses each function body and global
+variable from the source bytes and compares every expression with its node in the checked
+tree, including order, operators and literals. It fails on a missing,
+moved, repeated or added node. Only statements after an endless loop may
+be missing. The compiler's own additions, such as
+dereferences and default arguments, are accepted only in listed forms.
+It also [checks the type](trusted/typed.py) of each node against its
+operands, declarations and destination. A value may change type only
+through the conversions listed in the manifest. The results of the checker's own analyses are not compared. This is a check in Python, without a Bend proof. See the
+[counts and limits](docs/manifest.md#body-expressions).
 
 ### Module resolution
 

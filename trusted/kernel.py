@@ -9,9 +9,9 @@ import shutil
 import subprocess
 
 from . import reference, slots
-from .capture import (TYPES, called_queries, leaves, limited_queries, loop_budgets, nested_entry, nested_field,
-                      nested_queries, query_bound, record_positions, search_parameter, slice_tables, value_positions,
-                      walk_parameter, walk_parameters)
+from .capture import (SCALAR_ROWS, TYPES, called_queries, element_bytes, leaves, limited_queries, loop_budgets,
+                      nested_entry, nested_field, nested_queries, query_bound, record_positions, search_parameter,
+                      slice_tables, slices_unchanged, value_positions, walk_parameter, walk_parameters)
 from .contracts import read_contracts, render, return_value
 from .layout import Reader, aggregate_loops, audit_layout, describe, layout, skip_body
 
@@ -1645,6 +1645,61 @@ def projected_fields(capture, record, stored=None):
     return expected + flat
 
 
+def audit_output(capture, root):
+    """Check a void writer that reads records, and return its buffer's position.
+
+    Every written byte has to go to that buffer. The records are inputs only,
+    so no assignment may reach them and each call that has no result must be
+    another writer, called on the caller's own buffer.
+    """
+    nodes = {n["id"]: n for n in capture["nodes"]}
+    types = {t["id"]: t for t in capture.get("components", [])}
+    writer, params = root["writer"], root["params"]
+    position = writer.get("position")
+    effects = ("receiver", "revision", "link", "emission", "guarded_push", "stores", "offset_ref", "word_cell",
+               "resized", "edit_append", "extension", "append_field", "keyed", "pushes", "lists")
+    ref, array = types.get(writer["id"]), types.get(writer["element"])
+    if (set(writer) - {"slice_id"} != {"name", "id", "element", "position"} or writer["name"] != "u8[>..]&"
+            or type(position) is not int or not 0 <= position < len(params) or params.count(writer["id"]) != 1
+            or params[position] != writer["id"] or root["results"] or root.get("reference") is not None
+            or not capture["uses_memory"] or not ref or not array
+            or tuple(ref[k] for k in ("kind", "element", "size", "flags", "storage")) != (7, array["id"], 4, 0, 0)
+            or tuple(array[k] for k in ("kind", "array_kind", "element", "size", "flags", "storage", "count"))
+            != (5, 3, 6, 24, 0, 0, -1)
+            or set(root) - {"root", "function", "source", "index", "params", "slots", "results", "reference",
+                            "writer", "projected"}):
+        raise ValueError("invalid output buffer beside a record")
+    buffers = {}
+    for fn in capture["functions"]:
+        for param in siblings(nodes[fn["root"]]["first"], nodes):
+            if param["type_id"] == writer["id"]:
+                buffers[param["symbol"]] = fn["root"]
+        own = fn.get("writer")
+        if fn is not root and own and (fn["results"] or fn.get("reference") is not None or "growth" in own
+                                       or any(own.get(k) != writer[k] for k in ("name", "id", "element"))):
+            raise ValueError("a helper has to write the caller's own buffer")
+        if not fn["results"] and not own:
+            raise ValueError("a function without a result has to write the output buffer")
+        if fn.get("reference") is not None or any(k in fn for k in effects):
+            raise ValueError("a query beside an output buffer may not change its records")
+    # A store may reach a mutable local, the bytes of an array that a local
+    # owns, or a byte of the buffer. A view of a record's bytes is no local array.
+    declared = {n["symbol"]: n for n in nodes.values() if n["kind"] == 10 and n["flags"] & 1}
+    for n in nodes.values():
+        if n["kind"] != 36:
+            continue
+        target = nodes.get(n["left"], {})
+        if target.get("kind") == 17 and target["symbol"] in declared:
+            continue
+        base = nodes.get(target.get("left"), {}) if target.get("kind") == 22 else {}
+        if base.get("kind") == 17 and nodes.get(declared.get(base["symbol"], {}).get("right"), {}).get("kind") == 25:
+            continue
+        name = nodes.get(base.get("left"), {})
+        if not (base.get("kind") == 18 and name.get("kind") == 17 and name["symbol"] in buffers):
+            raise ValueError("write to a record beside an output buffer")
+    return position
+
+
 def audit_extension(capture):
     """Check the slot helper again from archived rows and bind its fields."""
     root = capture["functions"][0]
@@ -1764,6 +1819,18 @@ def column_slots(columns, legacy=False):
             width = constructor("False" if col["type"] == 6 else "True")
         slots = constructor("Wasm_3a_Column", nat(col["offset"], 8191), nat(col["ordinal"], 8191), width, slots)
     return slots
+
+
+def check_integer_slice(capture, kind, element):
+    """Compare a slice of scalars with its archived type and that of its element."""
+    types = {t["id"]: t for t in capture["components"]}
+    a, e = types[kind], types[element]
+    if (element not in SCALAR_ROWS or a["element"] != element
+            or tuple(a[k] for k in ("kind", "array_kind", "size", "flags", "count")) != (6, 5, 8, 4, -1)
+            or tuple(e[k] for k in ("kind", "count", "flags")) != TYPES[element][2:]
+            or e["size"] != element_bytes(element)
+            or any(t["storage"] or t["tail"] != -1 or t["length_storage"] != -1 for t in (a, e))):
+        raise ValueError("invalid integer slice layout")
 
 
 def audit_inputs(kernel, signature, capture, function, target):
@@ -1958,17 +2025,25 @@ def audit_inputs(kernel, signature, capture, function, target):
         raise ValueError("invalid update of several tables")
     rebuild = root.get("rebuild")
     if "rebuild" in root:
-        helpers = capture["functions"][1:]
+        # The root is the rebuild itself or calls it through functions that
+        # return an i64 and change nothing else.
+        holders = [f for f in capture["functions"] if "extent" in f]
+        callers = [f for f in capture["functions"] if "rebuild" in f and "extent" not in f]
+        helpers = [f for f in capture["functions"] if "rebuild" not in f and "extent" not in f]
         roles = ("table", "rows", "count", "extent")
         if (not isinstance(rebuild, dict) or set(rebuild) != set(roles)
                 or any(type(k) is not int for k in rebuild.values()) or len(set(rebuild.values())) != len(roles)
-                or not projected or "others" in projected or root["results"] or capture.get("globals")
-                or revision is not None or resized is not None or rewrites is not None or receiver is not None
-                or root.get("extent", {}).get("field") != rebuild["extent"]
+                or not projected or "others" in projected or capture.get("globals")
+                or resized is not None or rewrites is not None or receiver is not None
+                or len(holders) != 1 or holders[0].get("rebuild") != rebuild or holders[0]["results"]
+                or holders[0]["params"] != [projected["id"]] or holders[0]["extent"].get("field") != rebuild["extent"]
+                or any(f["results"] != [5] or f["rebuild"] != rebuild or f["params"][0] != projected["id"]
+                       or any(t not in TYPES or t == 12 for t in f["params"][1:]) for f in callers)
                 or any(k in root for k in ("link", "guarded_push", "emission", "row_argument", "edit_append", "append_count",
                                           "keyed", "pushes", "idle_loops"))
                 or [f["rewrites"] for f in helpers if not f["results"]] != [sorted([rebuild["table"], rebuild["rows"]])]
-                or any(k in f for f in helpers for k in ("append_field", "revision", "resized", "rebuild", "extent", "keyed"))
+                or any(k in f for f in capture["functions"] for k in ("append_field", "revision", "resized", "keyed"))
+                or any("rewrites" in f for f in [*holders, *callers])
                 or any("rewrites" in f and f["results"] for f in helpers)):
             raise ValueError("invalid table rebuild profile")
     if revision is not None and (type(revision) is not int or not projected or root["results"] not in ([], [1], [5])
@@ -1988,8 +2063,14 @@ def audit_inputs(kernel, signature, capture, function, target):
         if not memory or not params or params[0] != ref["id"]:
             raise ValueError("invalid cursor argument")
         params = [12, 5, *params[1:]]
-    if writer:
-        if ref or not memory or not params or params[0] != writer["id"] or root["results"]:
+    buffer = 0
+    if writer and projected:
+        place = audit_output(capture, root)
+        kinds = (writer["id"], writer.get("slice_id"))
+        params = [12 if t in kinds else t for t in params]
+    elif writer:
+        if (ref or not memory or not params or params[0] != writer["id"] or root["results"]
+                or "position" in writer):
             raise ValueError("invalid output buffer argument")
         params = [12, *(12 if t == writer.get("slice_id") else t for t in params[1:])]
     if projected:
@@ -2003,8 +2084,9 @@ def audit_inputs(kernel, signature, capture, function, target):
         if stores and (not set(stores) <= set(writable)
                        or any(len({r[key] for r in records}) != len(records) for key in ("id", "element"))):
             raise ValueError("invalid written record index")
-        if (ref or writer or not memory or [params[i] for i in positions] != [r["id"] for r in records]
-                or not root["results"] and receiver is None and not stores and len(writable) != (2 if link == "list" else 1)
+        if (ref or not memory or [params[i] for i in positions] != [r["id"] for r in records]
+                or not root["results"] and receiver is None and not stores and not writer
+                and len(writable) != (2 if link == "list" else 1)
                 or any("others" in r for r in records[1:])):
             raise ValueError("invalid projected record argument")
         changed = stored_fields(capture) if stores else None
@@ -2027,6 +2109,11 @@ def audit_inputs(kernel, signature, capture, function, target):
                           for i, (_, group) in enumerate(groups) for f in group for table in [f.get("table", {})]):
             raise ValueError("invalid table write beside several records")
         params = [field["type"] for field in fields] + [params[i] for i in value_positions(root)]
+        if writer:
+            buffer = len(fields) + value_positions(root).index(place)
+            if embedded != [None] * len(records) or any(
+                    f.get("table", {}).get(k) for f in fields for k in ("append", "revise", "grow")):
+                raise ValueError("unsupported record write beside an output buffer")
         if revision is not None:
             writes = [f["ordinal"] for f in fields if f.get("table", {}).get("revise")]
             slice_edit = any(f.get("table", {}).get("mode") == "mutable" for f in fields)
@@ -2066,7 +2153,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             roles_ = ("clear", "refill", "revise", "append", "grow")
             expected = {rebuild["extent"]: [], rebuild["table"]: ["clear", "refill", "revise"],
                         rebuild["rows"]: ["revise", "append"], rebuild["count"]: None}
-            if (records[0]["name"].startswith("const ") or params[len(fields):]
+            if (records[0]["name"].startswith("const ") or bool(params[len(fields):]) and not root["results"]
                     or {f["ordinal"]: [k for k in roles_ if f["table"].get(k)] if "table" in f else None for f in fields} != expected
                     or any(f["table"]["mode"] != "dynamic" if "table" in f else f["type"] != 5 for f in fields)):
                 raise ValueError("invalid layout of a rebuilt table")
@@ -2131,33 +2218,32 @@ def audit_inputs(kernel, signature, capture, function, target):
         params = [5 if i == position else t for i, t in enumerate(params)]
     if "slice_id" in root:
         kind = root["slice_id"]
-        if ref or writer or projected or not memory or kind in TYPES or kind not in params:
+        if ref or writer or not memory or kind in TYPES or kind not in params[len(fields):]:
             raise ValueError("invalid input slice")
-        params = [12 if t == kind else t for t in params]
+        params = params[:len(fields)] + [12 if t == kind else t for t in params[len(fields):]]
     if any(signature.get(key) != root.get(key) for key in ("integer_slices", "row_slices")):
         raise ValueError("slice signature mismatch")
     slices = slice_tables(root)
     if "row_slices" in root:
-        if ref or writer or projected or not memory or len({s["id"] for s in root["row_slices"]}) != len(root["row_slices"]):
+        if ref or writer or not memory or len({s["id"] for s in root["row_slices"]}) != len(root["row_slices"]):
             raise ValueError("invalid record slice")
         for item in root["row_slices"]:
-            if item["id"] in TYPES or item["id"] not in params or item != row_slice(capture, item["id"]):
+            if item["id"] in TYPES or item["id"] not in params[len(fields):] or item != row_slice(capture, item["id"]):
                 raise ValueError("record slice differs from its declaration")
+    if "integer_slices" in root and (ref or writer or not memory):
+        raise ValueError("invalid integer slice")
+    for kind, _ in root.get("integer_slices", []):
+        if kind in TYPES or kind not in params[len(fields):]:
+            raise ValueError("invalid integer slice")
     # A condition on a call reads the callee's own list of slices.
     for fn in capture["functions"][1:]:
         if any(item["id"] not in fn["params"] or item != row_slice(capture, item["id"]) for item in fn.get("row_slices", [])):
             raise ValueError("record slice differs from its declaration in a callee")
-    if "integer_slices" in root:
-        types = {t["id"]: t for t in capture["components"]}
-        for kind, element in root["integer_slices"]:
-            a, e = types[kind], types[element]
-            if (not memory or ref or writer or projected or kind in TYPES or kind not in params
-                    or element not in (4, 5) or a["element"] != element
-                    or tuple(a[k] for k in ("kind", "array_kind", "size", "flags", "count")) != (6, 5, 8, 4, -1)
-                    or tuple(e[k] for k in ("kind", "count", "flags")) != TYPES[element][2:]
-                    or e["size"] != TYPES[element][3] // 8
-                    or any(t["storage"] or t["tail"] != -1 or t["length_storage"] != -1 for t in (a, e))):
-                raise ValueError("invalid integer slice layout")
+        if any(kind not in fn["params"] for kind, _ in fn.get("integer_slices", [])):
+            raise ValueError("invalid integer slice in a callee")
+    for fn in capture["functions"]:
+        for kind, element in fn.get("integer_slices", []):
+            check_integer_slice(capture, kind, element)
     ordinary = len(params)
     flags = capture.get("globals", [])
     params = params + [1] * len(flags)
@@ -2198,7 +2284,7 @@ def audit_inputs(kernel, signature, capture, function, target):
     formals = []
     machine = []
     next_pointer = len(params)
-    record = next_pointer + sum(t == 12 or t in slices for t in params)
+    record = next_pointer + sum(t == 12 or i >= len(fields) and t in slices for i, t in enumerate(params))
     addresses = {}
     next_table = record + len(groups) + (2 if link == "cells" else 0)
     emission = root.get("emission")
@@ -2254,7 +2340,7 @@ def audit_inputs(kernel, signature, capture, function, target):
         if table := field.get("table"):
             if ((not root["results"] or receiver is not None) and not root.get("guarded_push")
                     and not emission and not link and revision is None and extension is None
-                    and resized is None and not stores and keyed is None
+                    and resized is None and not stores and not writer and keyed is None
                     and rewrites is None and rebuild is None):
                 # The sole output is a scalar record. An observed table
                 # may only occur on a different, read-only record.
@@ -2275,8 +2361,8 @@ def audit_inputs(kernel, signature, capture, function, target):
     tag = (root["results"] == [5] and projected and not link and not emission
            and not root.get("product")
            and params.count(12) + sum(f.get("table", {}).get("row") == 6 for f in fields) == 1)
-    if images and (flags or ref or writer or revision is not None
-                   or not (streams or trace is not None or view_result or predicate or tag)):
+    if images and (flags or ref or writer and not projected or revision is not None
+                   or not (writer or streams or trace is not None or view_result or predicate or tag)):
         raise ValueError("expected a read-only predicate, i64 tag or byte view without global flags")
     for image in (target or {}).get("output_globals", []):
         a = image["address"]
@@ -2289,7 +2375,7 @@ def audit_inputs(kernel, signature, capture, function, target):
     bound = {}
     for position, (first, observed) in enumerate(groups):
         mutable = ((not root["results"] or receiver is not None) and not root.get("guarded_push") and not emission
-                   and not (link and position == 0) and (revision is None or slice_edit)
+                   and not writer and not (link and position == 0) and (revision is None or slice_edit)
                    and receiver in (None, position) and (not stores or position in stores)
                    and not records[position]["name"].startswith("const "))
         value = "Semantics_3a_blank"
@@ -2409,7 +2495,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                 value = f"(Semantics_3a_table {name})"
                 literals = packed_images(target.get("growth_images", []) if target else [])
                 slot = constructor("Wasm_3a_Rows", pointer, nat(stride), literals, name)
-            elif writer and i == 0:
+            elif writer and i == buffer:
                 value = f"(Semantics_3a_buffer {name})"
                 if writer.get("growth"):
                     stride = {"u8[>..]&": 1, "i32[>..]&": 4, "i64[>..]&": 8}.get(writer["name"])
@@ -2424,7 +2510,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                     fixed = target["spare_bytes"] if target is not None else 0
                 capacity = contract_nat(fixed)
                 for j, pos in enumerate(target.get("spare_lengths", []) if target else []):
-                    if type(pos) is not int or not 0 < pos < len(params) or params[pos] != 12:
+                    if type(pos) is not int or not len(fields) <= pos < len(params) or pos == buffer or params[pos] != 12:
                         raise ValueError("invalid input slice in writer reservation")
                     count = f"(Semantics_3a_count x{pos})"
                     capacity = f"(Nat.add {capacity} {count})" if j or fixed else count
@@ -2448,7 +2534,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             value = f"(Semantics_3a_{tag} {name})"
             kind = {1: "Flag", 2: "Signed8", 3: "Signed16", 4: "Full32",
                     6: "Small", 7: "Half", 8: "Full32", 10: "Float32", 11: "Float64"}.get(t, "Long")
-            if (writer or root.get("counter_loop")) and t in (5, 9):
+            if (writer and not projected or root.get("counter_loop")) and t in (5, 9):
                 kind = "Wide"
             if t in (5, 9) and (capture.get("signed_arithmetic") or root.get("counter_loop")
                                 or writer and (writer.get("loop_bound") or writer.get("growth"))):
@@ -2595,7 +2681,7 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
     if wasm is not None:
         actuals = [f"+x{i}" if (memory and t == 12) or (i in tables and tables[i]["row"] == 6)
                    else f"x{i}" for i, t in enumerate(params)]
-        pointers = (sum(t == 12 or t in slices for t in params) + sum(1 + int(t["mode"] == "dynamic") for t in tables.values())
+        pointers = (sum(t == 12 or i >= len(fields) and t in slices for i, t in enumerate(params)) + sum(1 + int(t["mode"] == "dynamic") for t in tables.values())
                     + int(bool(signature.get("reference") or signature.get("offset_ref") or signature.get("word_cell"))) + len(records)
                     + (2 if signature.get("link") == "cells" else 0)
                     + len(wasm.get("static_views", [])) + int(wasm.get("result_abi") == "indirect"))
@@ -2749,7 +2835,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                 runner = f"(Semantics_3a_put {key} {updated} Semantics_3a_blank)"
         elif rebuild := signature.get("rebuild"):
             index, = [i for i, f in enumerate(signature["projected"]["observed"]) if f["ordinal"] == rebuild["extent"]]
-            runner = f"(Wasm_3a_run__index +Target_3a_code +{slots} x{m} x{index})"
+            run = "rebuilt" if signature["results"] else "index"
+            runner = f"(Wasm_3a_run__{run} +Target_3a_code +{slots} x{m} x{index})"
         elif signature.get("stores"):
             runner = f"(Wasm_3a_run__stores +Target_3a_code +{slots} x{m})"
         elif signature.get("resized") is not None:
@@ -2760,6 +2847,11 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             runner = f"(Wasm_3a_run__edits Target_3a_code {slots} x{m} x0)"
         elif signature.get("link"):
             runner = f"(Wasm_3a_run__links +Target_3a_code +{slots} x{m})"
+        elif signature.get("writer") and records:
+            state = f"(Wasm_3a_initial (Wasm_3a_get {slots} +{nat(signature['writer']['position'])}))"
+            entry = constructor("Wasm_3a_Run", slots, constructor("Wasm_3a_EmptyStack"), state)
+            runner = (f"(Wasm_3a_observe (Wasm_3a_limited__in Target_3a_code {entry} x{m} +{nat(10)} "
+                      "(Wasm_3a_allowance Target_3a_code)))")
         elif signature.get("writer", {}).get("fixed"):
             runner = f"(Wasm_3a_fixed__writer +Target_3a_code +{slots} x{m})"
         elif signature.get("writer", {}).get("scratch_call"):
@@ -2790,7 +2882,7 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             formal = walk + len(fields) - 1 if records else walk
             if not span and walk in tables:
                 runner = f"(Wasm_3a_walk Target_3a_code {slots} x{m} x{walk})"
-            elif ((not records or span and len(records) == 1 and walk > 0) and 0 <= formal < count
+            elif ((not records or span and len(records) == 1 and walk > 0) and len(fields) <= formal < count
                   and (params[formal] in slices or memory and params[formal] == 12)):
                 runner = f"(Wasm_3a_span Target_3a_code +{slots} x{m} {nat(walk)})"
             else:
@@ -2835,7 +2927,10 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False):
     if signature:
         capture = json.loads((folder / "capture.json").read_text())
         audit_inputs(kernel, signature, capture, function, target)
-        audit_tree(kernel, (folder / "Capture.bend").read_text(), capture["functions"])
+        source = (folder / "Capture.bend").read_text()
+        audit_tree(kernel, source, capture["functions"])
+        if not slices_unchanged(capture["functions"][0], source):
+            raise ValueError("unsupported slice parameter beside a write")
         if scope is not None:
             contracts = read_contracts(folder / "contracts.json", capture)
             if contracts.scope != {k: v for k, v in scope.items() if k != "path"}:

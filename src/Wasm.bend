@@ -123,6 +123,7 @@ type Instr is Data:
   Select{}
   Shr64{}
   ShrS64{}
+  ShrS32{}
   Unreachable{}
   Sub64{}
   Eq32{}
@@ -553,6 +554,11 @@ def read_view(ls: Locals, +a: Nat, +b: Nat, +c: Nat, +n: Nat) -> Slot:
       Bool.pick(Slot,hit,Packed{ptr,n,xs},read_view(prev,a,b,c,n))
     case _:
       Unknown{}
+
+# i32.shr_s takes the count modulo 32 and copies the sign into the
+# vacated bits. Shift the sign-extended word and keep its low half.
+def shift_signed32(+x: Nat, n: Nat) -> Nat:
+  B.low(32n,S.signed_shift(B.extend(31n,32n,x),B.low(5n,n)))
 
 def compare32(instr: Instr, a: Nat, b: Nat) -> Slot:
   match instr:
@@ -1919,6 +1925,69 @@ def literal32(stack: Stack, groups: List<&2,Nat>) -> Slot:
         case other: Pattern{B.expand(other,32n)}
     case _: Pattern{B.expand(groups,32n)}
 
+# Every comparison that needs no other rule. Matching the two operands
+# here keeps their cases out of the branch of each instruction below.
+def compare_slots(op: Instr, right: Slot, left: Slot, m: Nat) -> Slot:
+  match right left:
+    case Small{b} Small{a}:
+      compare32(op, a, b)
+    # i32.const 0 and 1 use Flag even when compared to a byte.
+    case Flag{b} Small{a}:
+      compare32(op, a, Bool.pick(Nat, b, 1n, 0n))
+    case Small{b} Flag{a}:
+      compare32(op, Bool.pick(Nat, a, 1n, 0n), b)
+    case Flag{b} Full32{a}:
+      compare32(op, a, Bool.pick(Nat, b, 1n, 0n))
+    case Full32{b} Flag{a}:
+      compare32(op, Bool.pick(Nat, a, 1n, 0n), b)
+    case Small{b} Full32{a}:
+      compare32(op, a, b)
+    case Full32{b} Small{a}:
+      compare32(op, a, b)
+    case Large{b} Full32{a}:
+      compare32(op, a, b)
+    case Full32{b} Large{a}:
+      compare32(op, a, b)
+    case Signed16{b} Full32{a}:
+      compare32(op, a, B.extend(15n,16n,b))
+    case Full32{b} Signed16{a}:
+      compare32(op, B.extend(15n,16n,a), b)
+    case Signed16{b} Signed16{a}:
+      compare32(op, B.extend(15n,16n,a), B.extend(15n,16n,b))
+    case Flag{b} Signed16{a}:
+      compare32(op, B.extend(15n,16n,a), Bool.pick(Nat, b, 1n, 0n))
+    case Small{b} Signed16{a}:
+      compare32(op, B.extend(15n,16n,a), b)
+    case Signed8{b} Signed8{a}:
+      compare32(op, B.extend(7n,24n,a), B.extend(7n,24n,b))
+    case Flag{b} Signed8{a}:
+      compare32(op, B.extend(7n,24n,a), Bool.pick(Nat, b, 1n, 0n))
+    case Small{b} Signed8{a}:
+      compare32(op, B.extend(7n,24n,a), b)
+    case Half{b} Half{a}:
+      compare32(op, a, b)
+    case Flag{b} Half{a}:
+      compare32(op, a, Bool.pick(Nat, b, 1n, 0n))
+    case Small{b} Half{a}:
+      compare32(op, a, b)
+    case Full32{b} Full32{a}:
+      compare32(op, a, b)
+    case Long{b} Long{a}:
+      compare(op, a, b, m)
+    # A zero-extended u32 is an ordinary i64 to a later comparison.
+    case Long{b} Extended{a}:
+      compare(op, a, b, m)
+    case Extended{b} Long{a}:
+      compare(op, a, b, m)
+    case Long{b} Shifted64{a,n}:
+      compare(op, shifted_value(a,n), b, m)
+    case Shifted64{b,k} Long{a}:
+      compare(op, a, shifted_value(b,k), m)
+    case Shifted64{b,k} Shifted64{a,n}:
+      compare(op, shifted_value(a,n), shifted_value(b,k), m)
+    case _ _:
+      Unknown{}
+
 def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget: Nat) -> Flow:
   match i stack:
     case Get{n} s:
@@ -2383,6 +2452,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Full32{S.difference(32n,a,b)}, s}, state}
     case Sub32{} Push{Full32{b}, Push{Small{a}, s}}:
       Run{ls, Push{Full32{S.difference(32n,a,b)}, s}, state}
+    case Add32{} Push{Small{b}, Push{Small{a}, s}}:
+      Run{ls, Push{Full32{S.sum(32n,a,b)}, s}, state}
+    case Add32{} Push{Small{b}, Push{Full32{a}, s}}:
+      Run{ls, Push{Full32{S.sum(32n,a,b)}, s}, state}
     case Shl32{} Push{Full32{n}, Push{Full32{x}, s}}:
       Run{ls, Push{Full32{B.low(32n,B.shift(B.low(5n,n),x))}, s}, state}
     case Shl32{} Push{Full32{n}, Push{Small{x}, s}}:
@@ -2570,8 +2643,9 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Scaled{i, n}, s}, state}
     case Mul32{} Push{Large{n}, Push{Offset{i}, s}}:
       Run{ls, Push{Scaled{i, n}, s}, state}
-    case Shl32{} Push{Small{n}, Push{Offset{i}, s}}:
-      Run{ls, Push{Scaled{i, Z.weight(n)}, s}, state}
+    # Wasm reduces the count modulo 32. Larger counts have no rule.
+    case Shl32{} Push{Small{+n}, Push{Offset{i}, s}}:
+      push(Bool.pick(Slot,Nat.is_lt(n,32n),Scaled{i, Z.weight(n)},Unknown{}),ls,s,state)
     case Shl32{} Push{Flag{True{}}, Push{Offset{i}, s}}:
       Run{ls, Push{Scaled{i, 2n}, s}, state}
     case Add32{} Push{Scaled{i, n}, Push{RowBase{base, stride, columns, rows}, s}}:
@@ -2664,10 +2738,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
         Run{ls, Push{Region{ptr, at, n, data}, s}, state}, Trap{}})
     case Drop{} Push{x, s}:
       Run{ls, s, state}
-    case Add32{} Push{Small{8n}, Push{Dest{addr, 0n}, s}}:
-      Run{ls, Push{Dest{addr, 8n}, s}, state}
-    case Add32{} Push{Small{8n}, Push{Ref{location, ptr, data, pos}, s}}:
-      Run{ls, Push{Position{}, s}, state}
+    case Add32{} Push{Small{n}, Push{Dest{addr, 0n}, s}}:
+      Fork{Nat.is_eq(n,8n), Run{ls, Push{Dest{addr, 8n}, s}, state}, Trap{}}
+    case Add32{} Push{Small{n}, Push{Ref{location, ptr, data, pos}, s}}:
+      Fork{Nat.is_eq(n,8n), Run{ls, Push{Position{}, s}, state}, Trap{}}
     case Add32{} Push{Flag{True{}}, Push{Mutable{ptr, 0n, fields}, s}}:
       Run{ls, Push{Mutable{ptr, 1n, fields}, s}, state}
     case Add32{} Push{Small{n}, Push{Mutable{ptr, 0n, fields}, s}}:
@@ -2794,6 +2868,67 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Signed8{0n}, s}, state}
     case Extend8{} Push{Flag{True{}}, s}:
       Run{ls, Push{Signed8{1n}, s}, state}
+    # Arithmetic at 32 bits on words, bytes and halves. A later mask or
+    # sign extension reduces the result of a narrow operation.
+    case ShrS32{} Push{Offset{n}, Push{Full32{x}, s}}:
+      Run{ls, Push{Full32{shift_signed32(x,B.low(32n,n))}, s}, state}
+    case ShrS32{} Push{Small{n}, Push{Full32{x}, s}}:
+      Run{ls, Push{Full32{shift_signed32(x,n)}, s}, state}
+    case Shl32{} Push{Offset{n}, Push{Full32{x}, s}}:
+      Run{ls, Push{Full32{B.low(32n,B.shift(B.low(5n,B.low(32n,n)),x))}, s}, state}
+    case Sub32{} Push{Full32{b}, Push{Full32{a}, s}}:
+      Run{ls, Push{Full32{S.difference(32n,a,b)}, s}, state}
+    case Sub32{} Push{Full32{b}, Push{Flag{a}, s}}:
+      Run{ls, Push{Full32{S.difference(32n,Bool.pick(Nat,a,1n,0n),b)}, s}, state}
+    case Sub32{} Push{Small{b}, Push{Full32{a}, s}}:
+      Run{ls, Push{Full32{S.difference(32n,a,b)}, s}, state}
+    case Sub32{} Push{Flag{False{}}, Push{Full32{a}, s}}:
+      Run{ls, Push{Full32{S.difference(32n,a,0n)}, s}, state}
+    # A negated literal keeps its low word as bits. Compare them directly.
+    case LtS32{} Push{AllOnes32{}, Push{Full32{x}, s}}:
+      Run{ls, Push{Flag{B.signed_below(B.digits(32n,x),B.expand([127n,127n,127n,127n,15n],32n),False{})}, s}, state}
+    case LtS32{} Push{Pattern{ys}, Push{Full32{x}, s}}:
+      Run{ls, Push{Flag{B.signed_below(B.digits(32n,x),B.truncate(32n,ys),False{})}, s}, state}
+    case LeS32{} Push{AllOnes32{}, Push{Full32{x}, s}}:
+      Run{ls, Push{Flag{B.signed_below(B.digits(32n,x),B.expand([127n,127n,127n,127n,15n],32n),True{})}, s}, state}
+    case LeS32{} Push{Pattern{ys}, Push{Full32{x}, s}}:
+      Run{ls, Push{Flag{B.signed_below(B.digits(32n,x),B.truncate(32n,ys),True{})}, s}, state}
+    case GtS32{} Push{AllOnes32{}, Push{Full32{x}, s}}:
+      Run{ls, Push{Flag{Bool.not(B.signed_below(B.digits(32n,x),B.expand([127n,127n,127n,127n,15n],32n),True{}))}, s}, state}
+    case GtS32{} Push{Pattern{ys}, Push{Full32{x}, s}}:
+      Run{ls, Push{Flag{Bool.not(B.signed_below(B.digits(32n,x),B.truncate(32n,ys),True{}))}, s}, state}
+    case GeS32{} Push{AllOnes32{}, Push{Full32{x}, s}}:
+      Run{ls, Push{Flag{Bool.not(B.signed_below(B.digits(32n,x),B.expand([127n,127n,127n,127n,15n],32n),False{}))}, s}, state}
+    case GeS32{} Push{Pattern{ys}, Push{Full32{x}, s}}:
+      Run{ls, Push{Flag{Bool.not(B.signed_below(B.digits(32n,x),B.truncate(32n,ys),False{}))}, s}, state}
+    case Add32{} Push{Pattern{bits}, Push{Full32{a}, s}}:
+      Run{ls, Push{Full32{S.sum(32n,a,B.value(B.truncate(32n,bits)))}, s}, state}
+    case Xor32{} Push{AllOnes32{}, Push{Small{x}, s}}:
+      Run{ls,Push{Pattern{B.xor(B.digits(32n,x),B.ones(32n))},s},state}
+    case Xor32{} Push{AllOnes32{}, Push{Half{x}, s}}:
+      Run{ls,Push{Pattern{B.xor(B.digits(32n,x),B.ones(32n))},s},state}
+    case And32{} Push{Mask{}, Push{Pattern{bits}, s}}:
+      Run{ls, Push{Small{B.value(B.truncate(8n,bits))}, s}, state}
+    case And32{} Push{LowMask{}, Push{Pattern{bits}, s}}:
+      Run{ls, Push{Half{B.value(B.truncate(16n,bits))}, s}, state}
+    case And32{} Push{Full32{b}, Push{Full32{a}, s}}:
+      Run{ls, Push{Full32{B.masked(32n,a,b)}, s}, state}
+    case And32{} Push{Half{b}, Push{Half{a}, s}}:
+      Run{ls, Push{Half{B.masked(16n,a,b)}, s}, state}
+    case Extend8{} Push{Full32{x}, s}:
+      Run{ls, Push{Signed8{B.low(8n,x)}, s}, state}
+    case Extend8{} Push{Offset{x}, s}:
+      Run{ls, Push{Signed8{B.low(8n,x)}, s}, state}
+    case Extend16{} Push{Full32{x}, s}:
+      Run{ls, Push{Signed16{B.low(16n,x)}, s}, state}
+    case Extend16{} Push{Offset{x}, s}:
+      Run{ls, Push{Signed16{B.low(16n,x)}, s}, state}
+    case ExtendS32{} Push{Signed8{x}, s}:
+      Run{ls, Push{Long{B.extend(31n,32n,B.extend(7n,24n,x))}, s}, state}
+    case Extend32{} Push{Half{x}, s}:
+      Run{ls, Push{Long{x}, s}, state}
+    case Extend32{} Push{Flag{b}, s}:
+      Run{ls, Push{Long{Bool.pick(Nat,b,1n,0n)}, s}, state}
     case Unreachable{} _:
       Trap{}
     case Abort{target} _:
@@ -2802,39 +2937,28 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Trap{}
     case WriteBytes{target} Push{bytes, s}:
       host_write(target, bytes, ls, s, state)
-    case op Push{Small{b}, Push{Small{a}, s}}:
-      push(compare32(op, a, b), ls, s, state)
-    # i32.const 0 and 1 use Flag even when compared to a byte.
-    case op Push{Flag{b}, Push{Small{a}, s}}:
-      push(compare32(op, a, Bool.pick(Nat, b, 1n, 0n)), ls, s, state)
-    case op Push{Small{b}, Push{Flag{a}, s}}:
-      push(compare32(op, Bool.pick(Nat, a, 1n, 0n), b), ls, s, state)
-    case op Push{Flag{b}, Push{Full32{a}, s}}:
-      push(compare32(op, a, Bool.pick(Nat, b, 1n, 0n)), ls, s, state)
-    case op Push{Full32{b}, Push{Flag{a}, s}}:
-      push(compare32(op, Bool.pick(Nat, a, 1n, 0n), b), ls, s, state)
-    case op Push{Small{b}, Push{Full32{a}, s}}:
-      push(compare32(op, a, b), ls, s, state)
-    case op Push{Full32{b}, Push{Small{a}, s}}:
-      push(compare32(op, a, b), ls, s, state)
-    case op Push{Large{b}, Push{Full32{a}, s}}:
-      push(compare32(op, a, b), ls, s, state)
-    case op Push{Full32{b}, Push{Large{a}, s}}:
-      push(compare32(op, a, b), ls, s, state)
-    case op Push{Signed16{b}, Push{Full32{a}, s}}:
-      push(compare32(op, a, B.extend(15n,16n,b)), ls, s, state)
-    case op Push{Full32{b}, Push{Signed16{a}, s}}:
-      push(compare32(op, B.extend(15n,16n,a), b), ls, s, state)
-    case op Push{Full32{b}, Push{Full32{a}, s}}:
-      push(compare32(op, a, b), ls, s, state)
-    case op Push{Long{b}, Push{Long{a}, s}}:
-      push(compare(op, a, b, m), ls, s, state)
-    case op Push{Long{b}, Push{Shifted64{a,n}, s}}:
-      push(compare(op, shifted_value(a,n), b, m), ls, s, state)
-    case op Push{Shifted64{b,k}, Push{Long{a}, s}}:
-      push(compare(op, a, shifted_value(b,k), m), ls, s, state)
-    case op Push{Shifted64{b,k}, Push{Shifted64{a,n}, s}}:
-      push(compare(op, shifted_value(a,n), shifted_value(b,k), m), ls, s, state)
+    # List the right operands. A rule for every slot would make one-operand
+    # instructions such as i32.wrap_i64 wait for a second operand.
+    case op Push{Small{b}, Push{a, s}}:
+      push(compare_slots(op, Small{b}, a, m), ls, s, state)
+    case op Push{Flag{b}, Push{a, s}}:
+      push(compare_slots(op, Flag{b}, a, m), ls, s, state)
+    case op Push{Full32{b}, Push{a, s}}:
+      push(compare_slots(op, Full32{b}, a, m), ls, s, state)
+    case op Push{Large{b}, Push{a, s}}:
+      push(compare_slots(op, Large{b}, a, m), ls, s, state)
+    case op Push{Signed16{b}, Push{a, s}}:
+      push(compare_slots(op, Signed16{b}, a, m), ls, s, state)
+    case op Push{Signed8{b}, Push{a, s}}:
+      push(compare_slots(op, Signed8{b}, a, m), ls, s, state)
+    case op Push{Half{b}, Push{a, s}}:
+      push(compare_slots(op, Half{b}, a, m), ls, s, state)
+    case op Push{Long{b}, Push{a, s}}:
+      push(compare_slots(op, Long{b}, a, m), ls, s, state)
+    case op Push{Extended{b}, Push{a, s}}:
+      push(compare_slots(op, Extended{b}, a, m), ls, s, state)
+    case op Push{Shifted64{b,k}, Push{a, s}}:
+      push(compare_slots(op, Shifted64{b,k}, a, m), ls, s, state)
     case _ _:
       Trap{}
 
@@ -3289,6 +3413,8 @@ def result(stack: Stack) -> S.Value:
     case Push{Flag{b}, Push{Full32{x}, EmptyStack{}}}:
       S.Good{S.Pair{S.Word{x}, S.Bit{b}}}
     case Push{Flag{b}, Push{Long{x}, EmptyStack{}}}:
+      S.Good{S.Pair{S.Word{x}, S.Bit{b}}}
+    case Push{Flag{b}, Push{Extended{x}, EmptyStack{}}}:
       S.Good{S.Pair{S.Word{x}, S.Bit{b}}}
     case Push{Flag{b}, Push{Signed8{x}, EmptyStack{}}}:
       S.Good{S.Pair{S.Int{8n, x}, S.Bit{b}}}
@@ -4165,6 +4291,36 @@ def unroll(n: Nat, +body: Code) -> Code:
     case 0n: exhausted()
     case 1n+n: rewind(body,unroll(n,body))
 
+# A loop with several backedges, such as one that a continue leaves early.
+# Each copy keeps the loop label as a block of its own, so a branch to the
+# label starts the next copy and an outward branch crosses the original
+# number of labels. The body must end with an unconditional br 0. It never
+# falls out of the loop, and the code behind the loop is unreachable.
+def returns(c: Code) -> Bool:
+  match c:
+    case End{}: False{}
+    case Step{Br{0n},End{}}: True{}
+    case Step{op,tail}: returns(tail)
+    case Block{body,tail}: returns(tail)
+    case Loop{body,tail}: returns(tail)
+    case Call{i,n,body,tail}: returns(tail)
+    case IfVoid{yes,tail}: returns(tail)
+    case IfElse{yes,no,tail}: returns(tail)
+    case If32{yes,no,tail}: returns(tail)
+    case If64{yes,no,tail}: returns(tail)
+
+def restarts(n: Nat, +body: Code) -> Code:
+  match n:
+    case 0n: exhausted()
+    case 1n+n: Block{body,Loop{End{},restarts(n,body)}}
+
+def copies(n: Nat, +body: Code) -> Code:
+  Bool.pick(Code,returns(body),restarts(n,body),exhausted())
+
+# The copies of a loop body, already budgeted, for either kind of loop.
+def loop_copies(b: Code, +visits: Nat, +body: Code, tail: Code) -> Code:
+  Bool.pick(Code,single_edge(b,0n),Block{unroll(visits,body),tail},copies(visits,body))
+
 def relink_as(c: Code, +target: Immediate, +arity: Nat, +child: Code, +visits: Nat) -> Code:
   match c:
     case End{}: End{}
@@ -4276,10 +4432,14 @@ def revisit(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Na
     case End{}: relinked(first)
     case other: bounded(other,ls,state,first,m,limit)
 
+# The budget is the largest frame that the code may allocate.
+def nested_within(code: Code, f: Flow, m: Nat, budget: Nat) -> Flow:
+  machine(~revisit,code,f,m,10n,10n,budget)
+
 # The function cuts off its own depth argument. Every nested call, in the
 # loop or in a tail expression, gets a fresh budget for its own loop.
 def nested_exec(code: Code, f: Flow, m: Nat) -> Flow:
-  machine(~revisit,code,f,m,10n,10n,scratch())
+  nested_within(code,f,m,scratch())
 
 def nested_calls(code: Code, ls: Locals, m: Nat, target: Immediate, +arity: Nat, limit: Nat,
                  +links: List<&2,List<&2,Nat>>) -> S.Value:
@@ -4336,8 +4496,7 @@ def budgeted(c: Code, +outer: Nat, +inner: Nat, +ids: List<&2,Immediate>) -> Cod
     case Step{op,t}: Step{op,budgeted(t,outer,inner,ids)}
     case Block{b,t}: Block{budgeted(b,outer,inner,ids),budgeted(t,outer,inner,ids)}
     case Loop{+b,t}:
-      Block{Bool.pick(Code,single_edge(b,0n),unroll(outer,budgeted(b,inner,0n,ids)),exhausted()),
-        budgeted(t,outer,inner,ids)}
+      loop_copies(b,outer,budgeted(b,inner,0n,ids),budgeted(t,outer,inner,ids))
     case Call{+i,n,+b,t}:
       Call{i,n,Bool.pick(Code,listed(i,ids),budgeted(b,65n,0n,ids),b),budgeted(t,outer,inner,ids)}
     case IfVoid{b,t}: IfVoid{budgeted(b,outer,inner,ids),budgeted(t,outer,inner,ids)}
@@ -4349,9 +4508,10 @@ def budgeted(c: Code, +outer: Nat, +inner: Nat, +ids: List<&2,Immediate>) -> Cod
       If64{budgeted(x,outer,inner,ids),budgeted(y,outer,inner,ids),budgeted(t,outer,inner,ids)}
 
 def nested_loops(code: Code, ls: Locals, m: Nat, outer: Nat, inner: Nat, ids: List<&2,Immediate>) -> S.Value:
+  +code = code
   +ls = ls
   start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
-  observe(nested_exec(budgeted(code,outer,inner,ids),start,m))
+  observe(nested_within(budgeted(code,outer,inner,ids),start,m,allowance(code)))
 
 def recursive(code: Code, ls: Locals, m: Nat, target: Immediate, table: List<&2,List<&2,Nat>>,
               key: Nat, record: S.Value, links: List<&2,List<&2,Nat>>) -> S.Value:
@@ -4870,13 +5030,8 @@ def literal32_bits(v: Slot) -> List<&2,Bool>:
     case Pattern{+bits}: Bool.pick(List<&2,Bool>,Nat.is_eq(B.width(bits),32n),bits,Nil{})
     case _: Nil{}
 
-# The most significant unequal bit decides the order. At the sign
-# bit a one denotes the smaller number.
 def signed_below(xs: List<&2,Bool>,ys: List<&2,Bool>,less: Bool) -> Bool:
-  match xs ys:
-    case +x <> Nil{} y <> Nil{}: Bool.pick(Bool,Bool.xor(x,y),x,less)
-    case x <> xs +y <> ys: signed_below(xs,ys,Bool.pick(Bool,Bool.xor(x,y),y,less))
-    case _ _: False{}
+  B.signed_below(xs,ys,less)
 
 def literal_binary(i: Instr,a: List<&2,Bool>,b: List<&2,Bool>) -> Slot:
   match i:
@@ -5531,6 +5686,11 @@ def fill_steps(left: Nat, +body: Code, +i: Nat, +ls: Locals, +key: Nat, +stride:
       +k = k
       fill_next(fill_turn(1n+k,body,i,ls,key,stride,m),fill_steps(k,body,i,ls,key,stride,m))
 
+def has_word(value: S.Value) -> Bool:
+  match value:
+    case S.Good{S.Word{x}}: True{}
+    case _: False{}
+
 def has_table(value: S.Value) -> Bool:
   match value:
     case S.Good{S.Table{xs}}: True{}
@@ -5683,6 +5843,9 @@ def list_step(+inst: Instr, +stack: Stack, +ls: Locals, +sp: Slot, +fields: Slot
       current_field(field(fields,key),i,cols,Nat.add(at,off),sp,fields,ls,s)
     case Store32{off} Push{v,Push{Frame{at},s}}:
       staged(sp,Nat.add(at,off),stored_cell(v),fields,ls,s)
+    # A head that is still the constant -1, before a head from a table.
+    case Ne64{} Push{Long{b},Push{Limit{True{},bits},s}}:
+      Run{ls,Push{Flag{Bool.not(S.negative_equal(bits,b))},s},Editing{sp,fields}}
     # One more row than the current length.
     case Add32{} Push{Flag{True{}},Push{Full32{n},s}}: Run{ls,Push{Enlarge{Count{1n+n}},s},Editing{sp,fields}}
     case Gt64{} Push{Enlarge{Space64{key,width,at}},Push{Long{w},s}}:
@@ -5873,9 +6036,94 @@ def list_visits(+body: Code, ls: Locals, +state: State, first: Flow, m: Nat, lin
 def list_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, links: Nat) -> Flow:
   list_visits(body,ls,state,first,m,links)
 
+# A walk of the same list can also change the receiver at every row. A
+# visit starts from the current receiver with the locals assigned in the
+# loop unknown, and hands its receiver and cursor to the next one.
+type Round is Data:
+  Rest{fields: Slot}
+  Again{cursor: Slot, fields: Slot}
+  Astray{}
+
+def again(cursor: Slot, fields: Slot) -> Round:
+  match cursor:
+    case Extended{x}: Again{Long{x},fields}
+    case Long{x}: Again{Long{x},fields}
+    case _: Astray{}
+
+# No visit may keep a frame or leave space reserved, so each one starts
+# with the whole scratch area and only the arrays of the record.
+def round_of(f: Flow, +cursor: Nat) -> Round:
+  match f:
+    case Fork{b,yes,no}: Bool.pick(Round,b,round_of(yes,cursor),round_of(no,cursor))
+    case Jump{0n,ls,Editing{Saved{},Entry{off,key,value,rest}}}: again(get(ls,cursor),Entry{off,key,value,rest})
+    case Jump{1n,ls,Editing{Saved{},Entry{off,key,value,rest}}}: Rest{Entry{off,key,value,rest}}
+    case _: Astray{}
+
+def take_round(body: Code, +cursor: Nat, at: Slot, ls: Locals, fields: Slot, m: Nat, +links: Nat) -> Round:
+  start : Flow = Run{SetAt{cursor,at,ls},EmptyStack{},Editing{Saved{},fields}}
+  round_of(dispatch(~list_advance,~list_loop,~receiver_call,body,start,m,links,links,scratch()),cursor)
+
+def round_cursor(round: Round) -> Slot:
+  match round:
+    case Again{at,fields}: at
+    case _: Unknown{}
+
+def round_fields(round: Round) -> Slot:
+  match round:
+    case Again{at,fields}: fields
+    case _: Unknown{}
+
+def after_round(round: Round, later: S.Value) -> S.Value:
+  match round:
+    case Rest{fields}: enlarged_fields(fields)
+    case Again{at,fields}: later
+    case Astray{}: S.Fault{}
+
+def relay(fuel: Nat, +body: Code, +cursor: Nat, at: Slot, +ls: Locals, fields: Slot, +m: Nat, +links: Nat) -> S.Value:
+  match fuel:
+    case 0n: S.Fault{}
+    case 1n+n:
+      +round = take_round(body,cursor,at,ls,fields,m,links)
+      after_round(round,relay(n,body,cursor,round_cursor(round),ls,round_fields(round),m,links))
+
+def past_loop(cells: Slot, ls: Locals) -> Flow:
+  match cells:
+    case Unknown{}: Trap{}
+    case fields: Jump{0n,ls,Editing{Saved{},fields}}
+
+def relay_result(+value: S.Value, ls: Locals, fields: Slot) -> Flow:
+  Fork{completes(value),past_loop(with_result(fields,value),ls),Trap{}}
+
+# The rows at the first visit bound the walk, also when it adds rows.
+def list_rounds(+body: Code, ls: Locals, +state: State, first: Flow, m: Nat, +links: Nat) -> Flow:
+  match body state:
+    case Step{Get{+cursor},Step{Const64{0n},Step{LtS64{},Step{BrIf{1n},tail}}}} Editing{Saved{},+fields}:
+      +ls = ls
+      +scope = forget(body,cursor,ls)
+      +turn : Code = Step{Get{cursor},Step{Const64{0n},Step{LtS64{},Step{BrIf{1n},tail}}}}
+      fuel : Nat = 1n+S.rows(rows_in(field(fields,links)))
+      relay_result(relay(fuel,turn,cursor,get(ls,cursor),scope,fields,m,links),SetAt{cursor,Unknown{},scope},fields)
+    case _ _: Trap{}
+
+# Only a loop that starts with a cursor test and changes the state walks
+# the list this way. Every other loop keeps its own rule.
+def relays(+body: Code) -> Bool:
+  match body:
+    case Step{Get{cursor},Step{Const64{0n},Step{LtS64{},Step{BrIf{1n},tail}}}}: Bool.not(reads_only(tail))
+    case _: False{}
+
+def walk_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, links: Nat) -> Flow:
+  +body = body
+  +ls = ls
+  +state = state
+  +first = first
+  +m = m
+  +links = links
+  Bool.pick(Flow,relays(body),list_rounds(body,ls,state,first,m,links),list_loop(body,ls,state,first,m,links))
+
 def run_lists(+code: Code, +ls: Locals, m: Nat, +links: Nat) -> S.Value:
   start : Flow = Run{ls,EmptyStack{},initial(get(ls,0n))}
-  observe_enlarged(dispatch(~list_advance,~list_loop,~receiver_call,code,start,m,links,links,allowance(code)))
+  observe_enlarged(dispatch(~list_advance,~walk_loop,~receiver_call,code,start,m,links,links,allowance(code)))
 
 # Constant-fill loops use the ordinary instruction evaluator, including
 # both linked resolver helpers. The enclosing blocks are discharged
@@ -6544,6 +6792,20 @@ def index_moved(fields: Slot, flow: Flow) -> Flow:
     case Enlarge{x}: Trap{}
     case _: flow
 
+def index_long(v: Slot) -> Slot:
+  match v:
+    case Long{x}: Long{x}
+    case Shifted64{x,n}: Long{shifted_value(x,n)}
+    case _: Unknown{}
+
+# A word of a row as it is now, whenever its address was computed.
+# A rebuild can leave fewer rows than there were at that time.
+def index_held(value: Slot, +i: Nat, at: Nat) -> Slot:
+  match value:
+    case Header{h,Rows{p,w,Growable{key,cols},+xs}}:
+      Bool.pick(Slot,Nat.is_lt(i,S.rows(xs)),index_long(field(project(cols,S.row_at(xs,i)),at)),Unknown{})
+    case _: Unknown{}
+
 def index_step(+i: Instr, +s: Stack, +ls: Locals, +st: State, +fields: Slot, +edit: Slot, m: Nat, budget: Nat) -> Flow:
   match i s:
     case ReadFrame{} t: retain(step_with(ReadFrame{},t,ls,st,m,budget),fields,Nil{},edit)
@@ -6564,6 +6826,8 @@ def index_step(+i: Instr, +s: Stack, +ls: Locals, +st: State, +fields: Slot, +ed
       Run{ls,Push{Enlarge{Arena{key}},t},index_state(st,fields,edit)}
     case Load32{0n} Push{Header{h,Rows{p,w,Growable{key,cols},xs}},t}:
       Run{ls,Push{Enlarge{Start{key}},t},index_state(st,fields,edit)}
+    case Load64{} Push{Existing{r,RowData{w,Growable{key,cols}},at},t}:
+      push(index_held(field(fields,key),r,at),ls,t,index_state(st,fields,edit))
     case Store32{4n} Push{Flag{False{}},Push{Header{h,Rows{p,w,Growable{key,cols},xs}},t}}:
       index_clear(fields,key,ls,t,st,edit)
     case Store32{0n} Push{Enlarge{Start{key}},Push{Enlarge{Arena{pool}},t}}:
@@ -6702,12 +6966,6 @@ type IndexTurn is Data:
 def index_locals(receiver: Slot, x: Slot, y: Slot) -> Locals:
   SetAt{10n,Frame{0n},SetAt{4n,y,SetAt{3n,x,SetAt{0n,receiver,BaseLocals{}}}}}
 
-def index_long(v: Slot) -> Slot:
-  match v:
-    case Long{x}: Long{x}
-    case Shifted64{x,n}: Long{shifted_value(x,n)}
-    case _: Unknown{}
-
 # The receiver and the frame pointer still have to be in place, and the
 # fields must not hold an unpublished update.
 def index_kept(receiver: Slot, frame: Slot, turn: IndexTurn) -> IndexTurn:
@@ -6791,6 +7049,57 @@ def index_enter(+ls: Locals, receiver: Slot) -> Flow:
 def run_index(+code: Code, +ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>) -> S.Value:
   +limit : Nat = 1n+S.rows(table)
   index_observe(dispatch(~index_advance,~index_loop,~index_call,code,index_enter(ls,get(ls,0n)),m,limit,limit,allowance(code)))
+
+def rebuilt_word(value: S.Value) -> Nat:
+  match value:
+    case S.Good{S.Word{x}}: x
+    case _: 0n
+
+# A call of the rebuild runs the callee alone on the current fields. The
+# rows and the counter that it returns replace all of them.
+def rebuilt_fields(fields: Slot, +result: S.Value) -> Slot:
+  match fields:
+    case Entry{at,+ordinal,Header{h,Rows{p,w,cols,xs}},rest}:
+      Entry{at,ordinal,Header{h,Rows{p,w,cols,table_rows(S.member(result,ordinal))}},rebuilt_fields(rest,result)}
+    case Entry{at,+ordinal,Long{x},rest}:
+      Entry{at,ordinal,Long{rebuilt_word(S.member(result,ordinal))},rebuilt_fields(rest,result)}
+    case _: Unknown{}
+
+def rebuilt_kept(fields: Slot, +result: S.Value) -> Bool:
+  match fields:
+    case Entry{at,ordinal,Header{h,Rows{p,w,cols,xs}},rest}: Bool.and(has_table(S.member(result,ordinal)),rebuilt_kept(rest,result))
+    case Entry{at,ordinal,Long{x},rest}: Bool.and(has_word(S.member(result,ordinal)),rebuilt_kept(rest,result))
+    case Unknown{}: True{}
+    case _: False{}
+
+def rebuilt_done(+result: S.Value, ls: Locals, s: Stack, +fields: Slot) -> Flow:
+  Fork{rebuilt_kept(fields,result),Run{ls,s,index_state(Plain{Saved{}},rebuilt_fields(fields,result),Unknown{})},Trap{}}
+
+# The rows of the only fixed table bound the visits, as in run_index.
+def rebuilt_extent(fields: Slot) -> List<&2,List<&2,Nat>>:
+  match fields:
+    case Entry{at,ordinal,Header{h,Rows{p,w,Growable{key,cols},xs}},rest}: rebuilt_extent(rest)
+    case Entry{at,ordinal,Header{h,Rows{p,w,cols,xs}},rest}: xs
+    case Entry{at,ordinal,value,rest}: rebuilt_extent(rest)
+    case _: Nil{}
+
+def rebuilt_call(body: Code, arity: Nat, stack: Stack, state: State, ls: Locals, m: Nat, normal: Flow) -> Flow:
+  match arity stack state:
+    case 1n Push{Mutable{+r,0n,old},s} Linking{Plain{Saved{}},+fields,Nil{},edit}:
+      rebuilt_done(run_index(body,SetAt{0n,Mutable{r,0n,fields},BaseLocals{}},m,rebuilt_extent(fields)),ls,s,fields)
+    case _ _ _: normal
+
+# A function that calls the rebuild and then returns one scalar. The
+# answer comes with the record that the callee left behind.
+def rebuilt_answer(f: Flow) -> S.Value:
+  match f:
+    case Run{ls,stack,Linking{Plain{Saved{}},fields,Nil{},edit}}: S.apply(~S.pair,result(stack),index_fields(fields))
+    case Fork{b,y,n}: S.choose(S.bit(b),rebuilt_answer(y),rebuilt_answer(n))
+    case _: S.Fault{}
+
+def run_rebuilt(+code: Code, +ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>) -> S.Value:
+  +limit : Nat = 1n+S.rows(table)
+  rebuilt_answer(dispatch(~index_advance,~nested,~rebuilt_call,code,index_enter(ls,get(ls,0n)),m,limit,limit,allowance(code)))
 
 # A caller of proved writers borrows one record. Its own instructions run
 # over the byte buffer of that record. A call named by a site runs the
