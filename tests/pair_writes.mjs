@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { checkReceiver } from "../tools/receiver.mjs";
 
 // Two arrays belong to one record. Check the entire memory after each
 // call, so a store through the wrong header cannot go unnoticed.
@@ -20,6 +21,7 @@ export function pairWrites(name, call, memory, signature) {
     body.writeUInt32LE(length, start + 4);
   };
   const saved = Buffer.from(body);
+  const receipt = {signature, wasm: {}};
   let updates = 0, kept = 0, shared = 0, faults = 0;
   for (const cell of cells) for (const [n, m] of [[count, 3], [count, 1], [2, 1], [1, 0], [0, 1]]) {
     for (const word of [0n, 1n, 63n, 64n, 129n, 130n, -1n, 1n << 32n, -(1n << 63n)]) for (const old of samples) {
@@ -56,12 +58,17 @@ export function pairWrites(name, call, memory, signature) {
           expected.writeBigUInt64LE(name === "mark" ? prior | group : prior & ~group & mask, groups + 8 * j);
         } else ++kept;
         if (next === 0n && global) ++shared;
+        checkReceiver(receipt, memory, owner, {addresses: {words, groups, keys}});
         assert.equal(invoke(), undefined);
         assert(body.equals(expected));
         ++updates;
       }
     }
   }
+  // Overlapping payloads would break the disjointness the proof assumes.
+  header(at.words, words, 4);
+  header(at.groups, words + 24, 1);
+  assert.throws(() => checkReceiver(receipt, memory, owner), /groups payload overlaps words payload/);
   assert(updates && faults && (name === "mark" || kept) && (!release || shared));
   console.log(`${name} passed ${updates} paired updates, ${kept} with the summary kept, and ${faults} bound faults.`);
 }

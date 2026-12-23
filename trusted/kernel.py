@@ -973,7 +973,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             or signature.get("output") is not streams or signature.get("offset_ref") != offset_ref
             or signature.get("emission") != root.get("emission")
             or signature.get("link") != link
-            or signature.get("revision") != revision or signature.get("keyed") != keyed
+            or signature.get("revision") != revision or repr(signature.get("keyed")) != repr(keyed)
             or signature.get("receiver") != receiver or type(signature.get("receiver")) is not type(receiver)
             or signature.get("reference") != ref or signature["memory"] != memory
             or signature.get("product") != root.get("product")):

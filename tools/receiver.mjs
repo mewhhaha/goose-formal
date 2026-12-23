@@ -37,11 +37,11 @@ function storage(signature, wasm, memory, {stack, limit}) {
   return {view, region};
 }
 
-function checkTables(projected, receiver, revision, view, region, addresses) {
+function checkTables(projected, receiver, revised, view, region, addresses) {
   const tables = [];
   for (const {name, ordinal, offset, table} of projected.observed) {
     if (!table) continue;
-    const writable = ordinal === revision;
+    const writable = revised.includes(ordinal);
     check(!table.append && writable === (table.revise === true) &&
           (!writable || table.mode !== "slice"), `inconsistent write role for ${name}`);
     const width = {dynamic: 4, inline: 24, slice: 8, mutable: 8}[table.mode];
@@ -69,13 +69,16 @@ function checkTables(projected, receiver, revision, view, region, addresses) {
 }
 
 export function checkReceiver({signature, wasm}, memory, receiver, options = {}) {
-  const {revision, projected} = signature;
-  check(Number.isInteger(revision) && revision >= 0 && projected && !projected.others &&
-        !projected.frame_offsets, "expected a single existing-row receiver");
+  const {revision, keyed, projected} = signature;
+  // A keyed receipt lists every array that changes. All are embedded.
+  const revised = keyed ?? [revision];
+  check(Array.isArray(revised) && revised.length > 0 && revised.every(k => Number.isInteger(k) && k >= 0) &&
+        (keyed === undefined || revision === undefined) && projected && !projected.others &&
+        (keyed !== undefined || !projected.frame_offsets), "expected a single existing-row receiver");
   const {view, region} = storage(signature, wasm, memory, options);
   region("receiver", receiver, projected.bytes);
-  const tables = checkTables(projected, receiver, revision, view, region, options.addresses);
-  check(tables.filter(t => t.writable).length === 1, "expected exactly one writable table");
+  const tables = checkTables(projected, receiver, revised, view, region, options.addresses);
+  check(tables.filter(t => t.writable).length === revised.length, "expected every writable table");
   return tables;
 }
 
@@ -95,7 +98,7 @@ export function checkRecordOutput({signature, wasm}, memory, pointers, destinati
   for (const [i, layout] of records.entries()) {
     check(!layout.frame_offsets, "unsupported record frame");
     region(`record ${i}`, pointers[i], layout.bytes);
-    const inputs = checkTables(layout, pointers[i], undefined, view, region, options.addresses?.[i]);
+    const inputs = checkTables(layout, pointers[i], [], view, region, options.addresses?.[i]);
     check(!inputs.length || i !== receiver, "unsupported table in destination");
     tables.push(...inputs);
   }

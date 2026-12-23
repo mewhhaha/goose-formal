@@ -23,11 +23,16 @@ CHANGES = {
                 ("leave the last index unchanged", "2106200221072006", "2106200121072006")],
 }
 # A borrow is a snapshot in both models. That is only right while nothing
-# in the function can write or move the row.
-BORROWS = {
-    "stale": ("m.keys[cell].root = 3;", "a row is borrowed from a table that changes"),
-    "grown": ("m.keys.push(Key { 1, 2, false });", "expected a void action"),
-    "unwritten": ("", "expected one exclusive fixed-length table"),
+# in the function can write the row, directly or through a call.
+HELD = "let key: const Key& = m.keys[cell]; "
+REJECTED = {
+    "stale": (HELD + "m.keys[cell].root = 3; if key.global { m.last = cell; }",
+              "a row is borrowed from a table that changes"),
+    "called": (HELD + "reset(m, cell); if key.global { m.last = cell; }",
+               "a row is borrowed from a table that changes"),
+    "grown": (HELD + "m.keys.push(Key { 1, 2, false }); if key.global { m.last = cell; }", "expected a void action"),
+    "unwritten": (HELD + "if key.global { m.last = cell; }", "expected one exclusive fixed-length table"),
+    "records": ("m.keys[cell].root = 3; m.last = cell;", "expected integer rows in every table that changes"),
 }
 
 
@@ -40,28 +45,27 @@ def verify():
     subprocess.run([ROOT / "gooxedo", "replay", module, "--require-current", "--check-calls"], check=True)
     for row in json.loads(module.read_bytes())["functions"]:
         check(module.parent / f"function-{row['root']}")
-    borrows(source / "pair.goose")
+    unsupported(source / "pair.goose")
 
 
-def borrows(source):
+def unsupported(source):
     with tempfile.TemporaryDirectory() as directory:
-        path = Path(directory) / "borrows.goose"
-        path.write_text(source.read_text() + "".join(
-            f"fn {name}(m: Marks&, cell: i64) {{\n    let key: const Key& = m.keys[cell];\n"
-            f"    {store}\n    if key.global {{ m.last = cell; }}\n}}\n" for name, (store, _) in BORROWS.items()))
+        path = Path(directory) / "unsupported.goose"
+        path.write_text(source.read_text() + "fn reset(m: Marks&, cell: i64) { m.keys[cell].root = 3; }\n" + "".join(
+            f"fn {name}(m: Marks&, cell: i64) {{ {body} }}\n" for name, (body, _) in REJECTED.items()))
         raw = json.loads(subprocess.check_output(
             [os.environ["GOOSEW"], "--library", "-O2", "--check", "--dump-ir", path]))
     ir = {k: {n["id"]: n for n in raw[k]} for k in capture.TABLES}
     ir["pointer_bytes"], ir["sources"] = raw["pointer_bytes"], raw["sources"]
-    for name, (_, expected) in BORROWS.items():
+    for name, (_, expected) in REJECTED.items():
         root = capture.select(raw, name)
         try:
             capture.capture_root(ir, root["id"])
         except ValueError as error:
             assert expected in str(error), (name, error)
         else:
-            raise AssertionError(f"accepted a borrowed row in {name}")
-    print("Rejected", len(BORROWS), "unsupported row borrows")
+            raise AssertionError(f"accepted {name}")
+    print("Rejected", len(REJECTED), "unsupported updates")
 
 
 def check(folder):
@@ -99,7 +103,7 @@ def check(folder):
     path = folder / "capture.json"
     original = path.read_bytes()
     try:
-        for keyed in ([0], [1], [1, 0], [0, 1, 2], [0, 0, 1], [], None):
+        for keyed in ([0], [1], [1, 0], [0, 1, 2], [0, 0, 1], [False, True], [], None):
             changed, claim = copy.deepcopy((evidence, signature))
             changed["functions"][0]["keyed"] = claim["keyed"] = keyed
             path.write_text(json.dumps(changed))
@@ -111,4 +115,10 @@ def check(folder):
                 raise AssertionError(f"accepted writable tables {keyed}")
     finally:
         path.write_bytes(original)
+    try:
+        kernel.audit(folder, receipt["wasm"], signature | {"keyed": [False, True]}, name, receipt.get("contracts"))
+    except ValueError as error:
+        assert "differs from proof signature" in str(error), error
+    else:
+        raise AssertionError("accepted Booleans as table ordinals")
     reject_wasm(folder, receipt, CHANGES[name], "Target.execution")

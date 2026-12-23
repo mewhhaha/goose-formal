@@ -560,7 +560,7 @@ assume that the receiver, the payloads and scratch are pairwise disjoint.
 of the record. Capture binds that row once, before the stores. A snapshot
 agrees with the source only while the row cannot change, so the capture
 rejects a mutable binding and a borrow from any array the function
-writes or grows. The interpreter reads the held row from the initial keys.
+or its callees write. Appends are not supported in these functions. The interpreter reads the held row from the initial keys.
 
 The laws state both final arrays. `erase` clears the summary bit only
 if the updated word is zero. They do not relate the caller's `bit` and

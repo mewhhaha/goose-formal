@@ -1623,6 +1623,8 @@ class Projection:
                 if inline and (None in edited or len(keys) > 1 or scalar or self.borrowed_rows):
                     # Every store names its table by the header's offset, so
                     # several tables and scalar fields can change together.
+                    require(all(f["table"]["row"] in (4, 5, 8, 9) for f in tables if f["ordinal"] in keys),
+                            "expected integer rows in every table that changes")
                     entry["keyed"] = sorted(keys)
                 else:
                     require(len(keys) == 1, "expected one exclusive fixed-length table")
@@ -4850,7 +4852,7 @@ class Projection:
                 and (results == [5] or (results == [1] and fn["id"] in self.revising))):
             result = self.term(last["id"], scope, forward=(fn, None), tail=True)
             target = self.functions.get(row(self.symbols, last["symbol"])["node"], {})
-            if "append_field" in target or "revision" in target or "keyed" in target:
+            if "append_field" in target or "revision" in target:
                 return f"G.Return{{{result}}}"
             parts = [result]
         else:
