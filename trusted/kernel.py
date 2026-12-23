@@ -1618,7 +1618,7 @@ def audit_output(capture, root):
     writer, params = root["writer"], root["params"]
     position = writer.get("position")
     effects = ("receiver", "revision", "link", "emission", "guarded_push", "stores", "offset_ref", "word_cell",
-               "resized", "edit_append", "extension", "append_field")
+               "resized", "edit_append", "extension", "append_field", "keyed", "pushes", "lists")
     ref, array = types.get(writer["id"]), types.get(writer["element"])
     if (set(writer) - {"slice_id"} != {"name", "id", "element", "position"} or writer["name"] != "u8[>..]&"
             or type(position) is not int or not 0 <= position < len(params) or params.count(writer["id"]) != 1
@@ -1627,8 +1627,8 @@ def audit_output(capture, root):
             or tuple(ref[k] for k in ("kind", "element", "size", "flags", "storage")) != (7, array["id"], 4, 0, 0)
             or tuple(array[k] for k in ("kind", "array_kind", "element", "size", "flags", "storage", "count"))
             != (5, 3, 6, 24, 0, 0, -1)
-            or any(k in root for k in (*effects, "walk", "row_argument", "product", "output", "slice_id",
-                                       "integer_slices", "fold", "descent", "trace"))):
+            or set(root) - {"root", "function", "source", "index", "params", "slots", "results", "reference",
+                            "writer", "projected"}):
         raise ValueError("invalid output buffer beside a record")
     buffers = {}
     for fn in capture["functions"]:
