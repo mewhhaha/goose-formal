@@ -1,7 +1,9 @@
 """Exercise the readiness shell and timing wrapper without building or downloading."""
 
+from hashlib import sha256
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -93,6 +95,43 @@ class Bootstrap(unittest.TestCase):
             if not status:
                 for tool in (env["GOOSEW"], runner / "bendtt", runner / "bend/bin/bend"):
                     self.assertIn(f"  {tool}\n", result.stdout)
+
+    def check_cached(self, status=0, *, kernel=b"kernel", version="goose-to-wasm v2026.6-2 (Goose v2026.6)"):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            tools, runner = base / "goose-formal/tools", base / "runner temp"
+            tools.mkdir(parents=True)
+            shutil.copyfile(ROOT / "tools/ci_bootstrap.sh", tools / "ci_bootstrap.sh")
+            pin = sha256(b"kernel").hexdigest()
+            (tools / "ci-bend.sh").write_text(f'exit 9\necho "{pin}  $BENDTT" | sha256sum -c -\n')
+            goosew = base / "goosew"
+            goosew.write_text(f"#!/bin/bash\necho '{version}'\n")
+            bend = runner / "bend/bin/bend"
+            bend.parent.mkdir(parents=True)
+            bend.touch()
+            (runner / "bendtt").write_bytes(kernel)
+            for tool in (goosew, bend, runner / "bendtt"):
+                tool.chmod(0o700)
+            env = dict(PATH=os.environ["PATH"], RUNNER_TEMP=str(runner), GOOSEW=str(goosew), CI_TOOLS_CACHED="true",
+                       GITHUB_STEP_SUMMARY=str(base / "summary"), GITHUB_ENV=str(base / "env"),
+                       GITHUB_PATH=str(base / "path"))
+            result = subprocess.run(["bash", "tools/ci_bootstrap.sh"], cwd=tools.parent, env=env,
+                                    text=True, capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+            self.assertEqual((base / "env").exists(), not status)
+            if not status:
+                self.assertEqual((base / "env").read_text(), f"BEND_DIR={runner}/bend/bend2\nBENDTT={runner}/bendtt\n")
+                self.assertEqual((base / "path").read_text(), f"{runner}/bend/bin\n")
+
+    def test_cached_builds_keep_pin_checks(self):
+        self.check_cached()
+        self.check_cached(1, kernel=b"changed")
+        self.check_cached(1, version="wrong")
+
+    def test_real_kernel_pin_is_found(self):
+        # The cached path reads the pin that the build itself must match.
+        script = (ROOT / "tools/ci-bend.sh").read_text()
+        self.assertEqual(len(re.findall(r'^echo "[0-9a-f]{64}  \$BENDTT"', script, re.M)), 1)
 
     def test_success(self):
         self.check_build()
