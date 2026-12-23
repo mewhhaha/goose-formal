@@ -1,0 +1,6 @@
+[
+  {"function": "plain", "returns": ["if", "c", ["if", "b", 6, 2], ["if", "b", 5, "a"]]},
+  {"function": "local", "contracts": "local.json", "returns": ["if", ["signed<", "i", 0], 0, ["if", ["==", ["cell", ["field", "t", "rows"], "i", "kind"], 3], ["if", ["signed>=", ["cell", ["field", "t", "rows"], "i", "next"], 0], ["cell", ["field", "t", "rows"], "i", "next"], ["if", ["cell", ["field", "t", "rows"], "i", "wide"], 9, ["if", ["==", ["cell", ["field", "t", "rows"], "i", "kind"], 4], ["if", ["==", ["field", "t", "used"], 7], 5, ["cell", ["field", "t", "rows"], "i", "kind"]], ["cell", ["field", "t", "rows"], "i", "kind"]]]], ["if", ["==", ["cell", ["field", "t", "rows"], "i", "kind"], 4], ["if", ["==", ["field", "t", "used"], 7], 5, ["cell", ["field", "t", "rows"], "i", "kind"]], ["cell", ["field", "t", "rows"], "i", "kind"]]]]},
+  {"function": "deep", "returns": ["if", "b", ["if", "c", ["if", "d", 3, ["if", "e", 3, 8]], ["if", "e", 2, 8]], ["if", "e", "a", 1]]},
+  {"function": "last", "returns": ["if", ["&&", "b", "c"], 1, "a"]}
+]

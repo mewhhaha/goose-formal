@@ -745,6 +745,14 @@ slice still need the record as the first parameter. The compiler's
 `cg_inline_array_receiver` reads a second record behind an `i64`. Its
 proof covers the exact answer for every type table and both type IDs.
 
+A block can also end without a return. The model then repeats the
+statements behind the block in both arms, after the assignments of the
+block. A local of the block is not visible there. The repeated part may
+hold at most 16,384 characters and no loop, and the function may not
+update a table. The [examples](../examples/fall_through/branches.goose)
+nest such blocks, and the compiler's `cg_numeric_opcode` picks both
+bases of its opcode table in one.
+
 ## Record tables
 
 An observed table field in a record is a packed slice, a 24-byte dynamic

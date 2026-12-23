@@ -37,7 +37,9 @@ root struct Work {
     helpers: u8[>..],
     flags: i64[>..], shared: i64[>..], views: ArrayView[>..],
     // The fields of the byte arrays read as one view.
-    byte_reads: i64[>..]
+    byte_reads: i64[>..],
+    // Where a block that falls off its end continues.
+    resumes: Resume[>..]
 }
 
 // Thread the module flags read by this call graph through every
@@ -9023,10 +9025,19 @@ fn emit_counted_link(c: Context, first: i64, id: i64, start: i64, work: Work&, o
     out.append(str("), +state => walk(S.visits(S.member(v0, ", table, "n)), S.member(v0, ", table, "n), v", limit, ", state)))"));
 }
 
+// A nested guard at the end of a block can reuse the return behind it.
+// A bounded query repeats everything up to that return.
+fn shared_return(ir: IR, n: Node, last: i64, fallback: i64, deep: bool) -> bool {
+    if ir.nodes[last].kind != N_IF { return false; }
+    var resume = if n.next >= 0 { n.next } else { fallback };
+    while deep && resume >= 0 && ir.nodes[resume].next >= 0 { resume = ir.nodes[resume].next; }
+    return resume >= 0 && ir.nodes[resume].kind == N_RETURN && ir.nodes[resume].next < 0;
+}
+
 // Each returning branch inherits its surrounding locals. Its new
 // bindings and assignments cannot reach the outer fall-through path.
 recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>..]&, initial: i64,
-                             start: i64, nested: bool, work: Work&, out: u8[>..]&, fallback: i64 = -1) {
+                             start: i64, nested: bool, work: Work&, out: u8[>..]&, fallback: i64 = -1, at: i64 = -1) {
     let f = ir.nodes[index];
     var id = first;
     var cell = initial;
@@ -9140,6 +9151,28 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
                 var last = action;
                 while last >= 0 && ir.nodes[last].next >= 0 { last = ir.nodes[last].next; }
                 var resume = -1;
+                if last >= 0 && ir.nodes[last].kind != N_RETURN && !shared_return(ir, n, last, rest, work.deep) {
+                    // Both arms continue with the statements behind the
+                    // block. A name bound in the block is gone by then.
+                    if work.revising || field >= 0 || word_cell(ir, f) >= 0 {
+                        reject(ir, n, "branch falls through in an update");
+                    }
+                    var back = at;
+                    if rest >= 0 {
+                        back = work.resumes.len;
+                        work.resumes.push(Resume { rest, -1 });
+                    }
+                    if n.next < 0 && back < 0 { reject(ir, n, "missing final return"); }
+                    work.resumes.push(Resume { n.next, back });
+                    emit_statements(ir, index, action, bindings, cell, start, true, work, out, -1, work.resumes.len - 1);
+                    while bindings.len > saved { bindings.pop(); }
+                    out.append(",\n    ");
+                    let tail = out.len;
+                    emit_statements(ir, index, n.next, bindings, cell, start, true, work, out, -1, back);
+                    if out.len - tail > 16384 { reject(ir, n, "too many paths behind a branch"); }
+                    for i in close + 1 { out.push(')'); }
+                    return;
+                }
                 if last >= 0 && ir.nodes[last].kind == N_IF {
                     // A nested guard can fall off its block. Inherit only
                     // the immediate return, never skip intervening work.
@@ -9307,6 +9340,13 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
             rest = -1;
         }
     }
+    if id < 0 && at >= 0 {
+        if field >= 0 { reject(ir, f, "append beside a branch that falls through"); }
+        let next = work.resumes[at];
+        emit_statements(ir, index, next.id, bindings, cell, start, true, work, out, -1, next.next);
+        for i in close { out.push(')'); }
+        return;
+    }
     if id < 0 && rest >= 0 {
         if field >= 0 { reject(ir, f, "append before a shared return"); }
         id = rest;
@@ -9466,7 +9506,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
         }
         if defs[index].emitted { continue; }
         if defs[index].start >= 0 { reject(ir, ir.nodes[index], "recursive call graph"); }
-        var work = Work { constants: [], scans: [], ordinal: ordinal, stages: stages, indexed: [], pending: [], fields: [], inner: [], flags: [], shared: [], byte_reads: [], .. };
+        var work = Work { constants: [], scans: [], ordinal: ordinal, stages: stages, indexed: [], pending: [], fields: [], inner: [], flags: [], shared: [], byte_reads: [], resumes: [], .. };
         ordinal++;
         work.shared.append(shared);
         work.sequence = sequence;

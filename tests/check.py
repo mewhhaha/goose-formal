@@ -4080,6 +4080,7 @@ def core_checks(work):
     import table_roles
     import marked_walk
     import table_budgets
+    import fall_through
     import record_positions
     import record_transfer
     import scan_flags
@@ -4131,6 +4132,8 @@ def core_checks(work):
     scan_flags.examples()
     condition_effects.verify()
     scan_flags.unsupported(work, GOOSEW)
+    fall_through.verify()
+    fall_through.refused(work, GOOSEW)
     record_positions.verify()
     record_positions.positions(work, GOOSEW)
     hash_type.embedded()
