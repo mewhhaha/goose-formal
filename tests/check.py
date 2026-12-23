@@ -1614,12 +1614,11 @@ def compiler_examples(work, only=None):
         return case
 
     if jobs > 1:
-        from concurrent.futures import ThreadPoolExecutor
+        from tools import workers
         # Each oracle has a distinct verified folder and uses private copies
-        # for mutations. Limit concurrent Node/Bend processes on CI runners.
+        # for mutations. Most of it is Python, so threads would use one core.
         # Consume in plan order and join all workers before the shared cases.
-        with ThreadPoolExecutor(max_workers=min(jobs, 4)) as pool:
-            done = list(pool.map(runtime, folders.items()))
+        done = list(workers.ordered(runtime, folders.items(), min(jobs, 4)))
     else:
         done = [runtime(item) for item in folders.items()]
     for name, check, *args in COMPILER_CASES:
