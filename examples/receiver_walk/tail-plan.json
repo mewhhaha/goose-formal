@@ -1,5 +1,6 @@
 [
   {"function":"put", "proofs":"put", "contracts":"put/conditions.json"},
   {"function":"remember", "proofs":"remember", "contracts":"remember/conditions.json"},
-  {"function":"closed", "proofs":"closed", "contracts":"closed/conditions.json"}
+  {"function":"closed", "proofs":"closed", "contracts":"closed/conditions.json"},
+  {"function":"either", "proofs":"either", "contracts":"either/conditions.json"}
 ]

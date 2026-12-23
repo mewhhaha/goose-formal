@@ -3,7 +3,7 @@ import ./Capture.bend as C
 import ./Contracts.bend as Q
 import ./Goose.bend as G
 import ./MarkTail.bend as K
-import ./MarkTailSource.bend as P
+import ./MarkTailRoot.bend as P
 import ./Requires.bend as E
 import ./Safety.bend as Safety
 import ./Semantics.bend as S

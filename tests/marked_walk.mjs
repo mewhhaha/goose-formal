@@ -29,7 +29,7 @@ function header(at, data, count) {
 
 // Links, widths and keys of the rows. Return the answer and the marked rows,
 // or null when a missing row makes the call trap.
-function walk(links, widths, id, keys) {
+function walk(links, widths, id, keys, name, second) {
   const row = i => i >= 0n && i < BigInt(widths.length);
   if (name === "put") return row(id) ? (widths[id] = 9n, [undefined]) : null;
   if (name === "mark") {
@@ -43,6 +43,11 @@ function walk(links, widths, id, keys) {
     widths[id] = 2n;
     return [1];
   }
+  if (name === "either") {
+    // A yes ends the question. The second one starts from the changed rows.
+    const answer = walk(links, widths, id, keys, "closed");
+    return answer?.[0] === 0 ? walk(links, widths, second, keys, "closed") : answer;
+  }
   if (name === "closed") {
     // Every frame reads its row before the tail runs and writes it after.
     if (!row(id)) return null;
@@ -53,7 +58,7 @@ function walk(links, widths, id, keys) {
       if (node >= BigInt(links.length)) return null;
       const child = links[node];
       if (child >= 0n) {
-        const tail = walk(links, widths, child, keys);
+        const tail = walk(links, widths, child, keys, name);
         if (tail === null) return null;
         [answer] = tail;
       }
@@ -82,7 +87,7 @@ const chains = [
   [[2n], [5n, 6n, 7n]],                            // a type row without a node row
   [[], []],
 ];
-if (name === "closed") {
+if (["closed", "either"].includes(name)) {
   chains.length = 0;
   chains.push(
     // Row i leads to node keys[i], whose link is the tail row.
@@ -96,8 +101,10 @@ if (name === "closed") {
     [[], [], []]);
 }
 let total = 0, faults = 0;
+const ids = [-1n, -(1n << 63n), 0n, 1n, 2n, 3n, 4n, 1n << 32n];
+const asked = name === "either" ? ids.flatMap(id => ids.map(second => [id, second])) : ids.map(id => [id]);
 for (const [links, widths, keys = []] of chains) {
-  for (const id of [-1n, -(1n << 63n), 0n, 1n, 2n, 3n, 4n, 1n << 32n]) {
+  for (const [id, second] of asked) {
     bytes.fill(0x67, nodes);
     bytes.writeUInt32LE(n, p);
     bytes.writeUInt32LE(t, p + 4);
@@ -109,10 +116,10 @@ for (const [links, widths, keys = []] of chains) {
     checkReceiver({signature, wasm}, memory, p);
     const expected = Buffer.from(bytes);
     const after = [...widths];
-    const result = walk(links, after, id, keys);
+    const result = walk(links, after, id, keys, name, second);
     // Writes made before a trap stay in memory.
     after.forEach((v, i) => expected.writeBigInt64LE(v, types + 16 * i + 8));
-    const run = () => call(p, id, ...(name === "put" ? [9n] : name === "remember" ? [1] : []));
+    const run = () => call(p, id, ...({put: [9n], remember: [1], either: [second]}[name] ?? []));
     if (result === null) {
       assert.throws(run, /unreachable|unexpected import call/);
       faults++;
@@ -120,7 +127,7 @@ for (const [links, widths, keys = []] of chains) {
       assert.equal(run(), result[0]);
       total++;
     }
-    assert(bytes.equals(expected), `${name} id=${id} links=${links} widths=${widths}`);
+    assert(bytes.equals(expected), `${name} id=${id} second=${second} links=${links} widths=${widths}`);
   }
 }
 assert(total > 0 && faults > 0);

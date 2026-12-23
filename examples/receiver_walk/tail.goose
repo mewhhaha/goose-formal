@@ -21,3 +21,9 @@ recursive fn closed(p: Program&, id: i64) -> bool {
     let child = p.nodes[node].width;
     return remember(p, id, child < 0 || closed(p, child));
 }
+
+// Another function asks twice. The second question reads the cache
+// that the first one filled.
+fn either(p: Program&, first: i64, second: i64) -> bool {
+    return closed(p, first) || closed(p, second);
+}

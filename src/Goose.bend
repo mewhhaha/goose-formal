@@ -26,6 +26,7 @@ type Expr is Data:
   OpenTable{record: Nat, field: Nat, target: Nat, other: Nat}
   Earlier{record: Nat, field: Nat, key: Nat, narrow: Bool}
   RowsWithin{record: Nat, field: Nat, key: Nat, narrow: Bool, target: Nat, other: Nat}
+  ChildLists{record: Nat, field: Nat, first: Nat, next: Nat, others: List<&2,Nat>}
   Bitmap{record: Nat, data: Nat, summary: Nat, after: Nat}
   ValidViews{record: Nat, field: Nat, lo: Nat, hi: Nat, bytes: Nat}
   RankedLayout{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout}
@@ -72,6 +73,7 @@ type Expr is Data:
   Loop{limit: Nat, out: Nat, state: Nat, body: Expr}
   RankedTree{record: Nat, keys: Nat, links: Nat, body: Expr}
   DepthTree{record: Nat, keys: Nat, links: Nat, body: Expr}
+  Deep{record: Nat, links: Nat, limit: Nat, body: Expr}
   Expanded{body: Expr}
   Ranked{record: Nat, keys: Nat, links: Nat, body: Expr}
   Recur{}
@@ -275,6 +277,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.earlier(S.member(lookup(env,record),field),key,narrow)
     case RowsWithin{record, field, key, narrow, target, other}:
       S.rows_within(S.member(lookup(env,record),field),key,narrow,S.member(lookup(env,target),other))
+    case ChildLists{record, field, first, next, others}:
+      S.child_lists(S.member(lookup(env,record),field),first,next,others)
     case Bitmap{record, data, summary, after}:
       +x = lookup(env,record)
       S.bitmap(S.member(x,data),S.member(x,summary),lookup(env,after))
@@ -326,6 +330,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case RankedTree{record,keys,links,body}:
       S.Fault{}
     case DepthTree{record,keys,links,body}:
+      S.Fault{}
+    case Deep{record,links,limit,body}:
       S.Fault{}
     case Expanded{body}:
       execute(body,env,policy)
@@ -492,148 +498,154 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
 # to find any expansion, False to find only those needing a scope.
 # While is a primitive of execute. Search its children too, including
 # call frames where an iteration can use a caller's borrowed slice.
-def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
+def expands(e: Expr, +fixed: Bool, +tables: Bool) -> Bool:
   match e:
     case SearchVia{record, field, key, narrow, target, other, column, small, wanted, start}:
-      needs_expansion(start,fixed)
+      expands(start,fixed,tables)
     case Search{record, field, key, narrow, column, small, wanted, start}:
-      needs_expansion(start,fixed)
+      expands(start,fixed,tables)
     case LinkedRows{record, field, key, narrow, column, small, target, other, start}:
-      needs_expansion(start,fixed)
+      expands(start,fixed,tables)
     case GuardedRows{record, field, key, narrow, column, small, target, other, test, start}:
-      needs_expansion(start,fixed)
+      expands(start,fixed,tables)
     case Chain{record, field, key, narrow, gate, start}:
-      needs_expansion(start,fixed)
+      expands(start,fixed,tables)
     case Follow{record, field, key, narrow, gate, start}:
-      needs_expansion(start,fixed)
+      expands(start,fixed,tables)
     case Walk{record, field, slot, test, stop, found, step, finish}:
-      True{}
+      Bool.or(tables,Bool.or(expands(test,fixed,tables),Bool.or(expands(stop,fixed,tables),
+        Bool.or(expands(found,fixed,tables),Bool.or(expands(step,fixed,tables),expands(finish,fixed,tables))))))
     case Span{source,slot,stop,found,finish}:
       True{}
     case Across{source,body}:
       True{}
     case Loop{limit, out, state, body}:
-      Bool.or(fixed,needs_expansion(body,fixed))
+      Bool.or(fixed,expands(body,fixed,tables))
     case RankedTree{record,keys,links,body}:
       True{}
     case DepthTree{record,keys,links,body}:
+      True{}
+    case Deep{record,links,limit,body}:
       True{}
     case Ranked{record,keys,links,body}:
       True{}
     case Each{src, item, index, acc, body, finish}:
       True{}
     case Update{symbol, ordinal, value}:
-      needs_expansion(value,fixed)
+      expands(value,fixed,tables)
     case Length{slice}:
-      needs_expansion(slice,fixed)
+      expands(slice,fixed,tables)
     case Index{slice, at}:
-      Bool.or(needs_expansion(slice,fixed),needs_expansion(at,fixed))
+      Bool.or(expands(slice,fixed,tables),expands(at,fixed,tables))
     case Column{table, address}:
-      Bool.or(needs_expansion(table,fixed),needs_expansion(address,fixed))
+      Bool.or(expands(table,fixed,tables),expands(address,fixed,tables))
     case Endpoint{left, right}:
-      Bool.or(needs_expansion(left,fixed),needs_expansion(right,fixed))
+      Bool.or(expands(left,fixed,tables),expands(right,fixed,tables))
     case Limit{view, sum}:
-      Bool.or(needs_expansion(view,fixed),needs_expansion(sum,fixed))
+      Bool.or(expands(view,fixed,tables),expands(sum,fixed,tables))
     case Slice{slice, bounds}:
-      Bool.or(needs_expansion(slice,fixed),needs_expansion(bounds,fixed))
+      Bool.or(expands(slice,fixed,tables),expands(bounds,fixed,tables))
     case While{limit, data, op, byte}:
-      Bool.or(needs_expansion(limit,fixed),needs_expansion(data,fixed))
+      Bool.or(expands(limit,fixed,tables),expands(data,fixed,tables))
     case Advance{record, amount}:
-      Bool.or(needs_expansion(record,fixed),needs_expansion(amount,fixed))
+      Bool.or(expands(record,fixed,tables),expands(amount,fixed,tables))
     case Append{buffer, bytes}:
-      Bool.or(needs_expansion(buffer,fixed),needs_expansion(bytes,fixed))
+      Bool.or(expands(buffer,fixed,tables),expands(bytes,fixed,tables))
     case RowCell{x, y}:
-      Bool.or(needs_expansion(x,fixed),needs_expansion(y,fixed))
+      Bool.or(expands(x,fixed,tables),expands(y,fixed,tables))
     case PushRow{x, y}:
-      Bool.or(needs_expansion(x,fixed),needs_expansion(y,fixed))
+      Bool.or(expands(x,fixed,tables),expands(y,fixed,tables))
     case Revise{x, y}:
-      Bool.or(needs_expansion(x,fixed),needs_expansion(y,fixed))
+      Bool.or(expands(x,fixed,tables),expands(y,fixed,tables))
     case Resize{x, y}:
-      Bool.or(needs_expansion(x,fixed),needs_expansion(y,fixed))
+      Bool.or(expands(x,fixed,tables),expands(y,fixed,tables))
     case Linked{x, y}:
-      Bool.or(needs_expansion(x,fixed),needs_expansion(y,fixed))
+      Bool.or(expands(x,fixed,tables),expands(y,fixed,tables))
     case Push{buffer, byte}:
-      Bool.or(needs_expansion(buffer,fixed),needs_expansion(byte,fixed))
+      Bool.or(expands(buffer,fixed,tables),expands(byte,fixed,tables))
     case StoreByte{buffer, change}:
-      Bool.or(needs_expansion(buffer,fixed),needs_expansion(change,fixed))
+      Bool.or(expands(buffer,fixed,tables),expands(change,fixed,tables))
     case Unsigned{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case Narrow{width, operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case CheckedNarrow{width, operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case Shr{operand, count}:
-      Bool.or(needs_expansion(operand,fixed),needs_expansion(count,fixed))
+      Bool.or(expands(operand,fixed,tables),expands(count,fixed,tables))
     case SignedShr{operand, count}:
-      Bool.or(needs_expansion(operand,fixed),needs_expansion(count,fixed))
+      Bool.or(expands(operand,fixed,tables),expands(count,fixed,tables))
     case Step{out, state, body, rest}:
-      Bool.or(needs_expansion(body,fixed),needs_expansion(rest,fixed))
+      Bool.or(expands(body,fixed,tables),expands(rest,fixed,tables))
     case Pair{first, second}:
-      Bool.or(needs_expansion(first,fixed),needs_expansion(second,fixed))
+      Bool.or(expands(first,fixed,tables),expands(second,fixed,tables))
     case First{pair}:
-      needs_expansion(pair,fixed)
+      expands(pair,fixed,tables)
     case Second{pair}:
-      needs_expansion(pair,fixed)
+      expands(pair,fixed,tables)
     case Settle{buffer}:
-      needs_expansion(buffer,fixed)
+      expands(buffer,fixed,tables)
     case From32{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case Ctz64{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case From64{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case To32{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case To64{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case Demote{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case Promote{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case Ordered{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case WrapI8{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case WrapI16{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case Widen16{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case Cast32{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case Widen32{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case WidenUnsigned{source, target, operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case CheckedSigned{k, operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case Reinterpret{width, operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case Call{function, frame}:
-      needs_expansion(frame,fixed)
+      expands(frame,fixed,tables)
     case CastU64{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case WrapU64{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case Not{operand}:
-      needs_expansion(operand,fixed)
+      expands(operand,fixed,tables)
     case Compute32{op, left, right}:
-      Bool.or(needs_expansion(left,fixed),needs_expansion(right,fixed))
+      Bool.or(expands(left,fixed,tables),expands(right,fixed,tables))
     case Compute{op, check, left, right}:
-      Bool.or(needs_expansion(left,fixed),needs_expansion(right,fixed))
+      Bool.or(expands(left,fixed,tables),expands(right,fixed,tables))
     case Binary{op, left, right}:
-      Bool.or(needs_expansion(left,fixed),needs_expansion(right,fixed))
+      Bool.or(expands(left,fixed,tables),expands(right,fixed,tables))
     case If{condition, yes, no}:
-      Bool.or(needs_expansion(condition,fixed),Bool.or(needs_expansion(yes,fixed),needs_expansion(no,fixed)))
+      Bool.or(expands(condition,fixed,tables),Bool.or(expands(yes,fixed,tables),expands(no,fixed,tables)))
     case Let{symbol, initial, rest}:
-      Bool.or(needs_expansion(initial,fixed),needs_expansion(rest,fixed))
+      Bool.or(expands(initial,fixed,tables),expands(rest,fixed,tables))
     case Return{result}:
-      needs_expansion(result,fixed)
+      expands(result,fixed,tables)
     case Block{body}:
-      needs_expansion(body,fixed)
+      expands(body,fixed,tables)
     case Share{x}:
-      needs_expansion(x,fixed)
+      expands(x,fixed,tables)
     case other:
       False{}
+
+def needs_expansion(e: Expr, fixed: Bool) -> Bool:
+  expands(e,fixed,True{})
 
 # Only used to size later bounded loops. Checked computations can be
 # nested under a call, conversion or shared receiver. The wrapping
@@ -645,42 +657,6 @@ def sizing(value: Expr, env: Env) -> S.Value:
 
 def extend_scope(symbol: Nat, value: Expr, +env: Env) -> Env:
   Bind{symbol,sizing(value,env),env}
-
-# A call inside a ranked walk can iterate over a byte view obtained
-# from the row just read. After substituting the recursive steps,
-# thread the sizing environment through each copy of the lexical
-# bindings. Keep the actual reads and call frames for execute.
-def rank_scopes(e: Expr, +env: Env) -> Expr:
-  match e:
-    case Each{+src,item,index,acc,body,finish}:
-      iteration(lookup(env,src),src,item,index,acc,rank_scopes(body,env),rank_scopes(finish,env))
-    case Let{+slot,initial,rest}:
-      +value = rank_scopes(initial,env)
-      Let{slot,value,rank_scopes(rest,extend_scope(slot,value,env))}
-    case Return{result}:
-      Return{rank_scopes(result,env)}
-    case Binary{op,x,y}:
-      Binary{op,rank_scopes(x,env),rank_scopes(y,env)}
-    case Not{test}:
-      Not{rank_scopes(test,env)}
-    case If{test,yes,no}:
-      If{rank_scopes(test,env),rank_scopes(yes,env),rank_scopes(no,env)}
-    case Pair{x,y}:
-      Pair{rank_scopes(x,env),rank_scopes(y,env)}
-    case Block{body}:
-      Block{rank_scopes(body,env)}
-    case Share{value}:
-      Share{rank_scopes(value,env)}
-    case Call{index,frame}:
-      Call{index,rank_scopes(frame,env)}
-    case other:
-      other
-
-def ranked(depth: Nat, links: Nat, +body: Expr, env: Env) -> Expr:
-  +tree = descend(depth,links,body)
-  # A single copy with calls to the current rank cut off tells us
-  # whether a dynamic iteration is left after plugging in its links.
-  Bool.pick(Expr,needs_expansion(plug(body,0n,Abort{}),False{}),rank_scopes(tree,env),tree)
 
 # A ranked caller and its nested queries use the same table extents.
 # Resolve inner recursions once. The outer plug cannot capture their edges.
@@ -716,176 +692,217 @@ def depth_budget(bound: Nat) -> Nat:
     case 0n: 0n
     case 1n+n: S.clone_budget(n)
 
+# A plain walk inside a visit is bounded by the rows of its record. Its
+# size is the same at every visit unless a visit adds rows, and then the
+# evaluation faults. Any other loop can depend on the row just read.
+def dynamic_walk(test: Expr, stop: Expr, found: Expr, step: Expr, finish: Expr) -> Bool:
+  Bool.or(expands(stop,False{},False{}),Bool.or(expands(found,False{},False{}),
+    Bool.or(expands(test,False{},False{}),Bool.or(expands(step,False{},False{}),expands(finish,False{},False{})))))
+
 # Expand bounded loops wherever a callee occurs. A loop inside an
 # argument, condition or conversion has the same budget as a root loop.
 # Exhaustion reaches Abort and must be excluded by the totality proof.
-def expand(e: Expr, +env: Env) -> Expr:
-  match e:
-    case SearchVia{record, field, key, narrow, target, other, column, small, wanted, start}:
-      SearchVia{record,field,key,narrow,target,other,column,small,wanted,expand(start,env)}
-    case Search{record, field, key, narrow, column, small, wanted, start}:
-      Search{record,field,key,narrow,column,small,wanted,expand(start,env)}
-    case LinkedRows{record, field, key, narrow, column, small, target, other, start}:
-      LinkedRows{record,field,key,narrow,column,small,target,other,expand(start,env)}
-    case GuardedRows{record, field, key, narrow, column, small, target, other, test, start}:
-      GuardedRows{record,field,key,narrow,column,small,target,other,test,expand(start,env)}
-    case Chain{record, field, key, narrow, gate, start}:
-      Chain{record,field,key,narrow,gate,expand(start,env)}
-    case Follow{record, field, key, narrow, gate, start}:
-      Follow{record,field,key,narrow,gate,expand(start,env)}
-    case Walk{record, field, slot, test, stop, found, step, finish}:
-      fuel = S.visits(S.member(lookup(env,record),field))
-      walk(fuel,slot,expand(test,env),expand(stop,env),expand(found,env),expand(step,env),expand(finish,env))
+# A walk or a ranked query can call a function that iterates over a view
+# obtained from the row just read. Substitute the steps first, then thread
+# the sizing environment through each copy of the lexical bindings. Here
+# `scoped` keeps every binding, without searching the rest of the visits.
+def unfold(+n: Nat, +scoped: Bool, e: Expr, +env: Env) -> Expr:
+  match n e:
+    case _ SearchVia{record, field, key, narrow, target, other, column, small, wanted, start}:
+      SearchVia{record,field,key,narrow,target,other,column,small,wanted,unfold(n,scoped,start,env)}
+    case _ Search{record, field, key, narrow, column, small, wanted, start}:
+      Search{record,field,key,narrow,column,small,wanted,unfold(n,scoped,start,env)}
+    case _ LinkedRows{record, field, key, narrow, column, small, target, other, start}:
+      LinkedRows{record,field,key,narrow,column,small,target,other,unfold(n,scoped,start,env)}
+    case _ GuardedRows{record, field, key, narrow, column, small, target, other, test, start}:
+      GuardedRows{record,field,key,narrow,column,small,target,other,test,unfold(n,scoped,start,env)}
+    case _ Chain{record, field, key, narrow, gate, start}:
+      Chain{record,field,key,narrow,gate,unfold(n,scoped,start,env)}
+    case _ Follow{record, field, key, narrow, gate, start}:
+      Follow{record,field,key,narrow,gate,unfold(n,scoped,start,env)}
+    case 0n Walk{_,_,_,_,_,_,_,_}:
+      Abort{}
+    case 1n+ +k Walk{record, field, +slot, +test, +stop, +found, +step, +finish}:
+      +fuel = S.visits(S.member(lookup(env,record),field))
+      # A callee can traverse a view or a table that depends on the
+      # cursor. Size it again in the scope of each visit, as for Ranked.
+      Bool.pick(Expr,dynamic_walk(test,stop,found,step,finish),
+        unfold(k,True{},walk(fuel,slot,test,stop,found,step,finish),env),
+        walk(fuel,slot,unfold(1n+k,scoped,test,env),unfold(1n+k,scoped,stop,env),unfold(1n+k,scoped,found,env),unfold(1n+k,scoped,step,env),unfold(1n+k,scoped,finish,env)))
     # A signed half-open range over an immutable slice parameter.
     # The extent bounds the expansion. The signed guard, individual
     # loads and checked increment are still ordinary expressions.
-    case Span{+source,+slot,stop,found,finish}:
+    case _ Span{+source,+slot,stop,found,finish}:
       fuel = S.visits(lookup(env,source))
       gate : Expr = Binary{S.SignedLt{},Name{slot},Length{Name{source}}}
       step : Expr = Compute{S.Plus{},False{},Name{slot},Integer{1n}}
-      Let{slot,Integer{0n},walk(fuel,slot,gate,expand(stop,env),expand(found,env),step,expand(finish,env))}
+      Let{slot,Integer{0n},walk(fuel,slot,gate,unfold(n,scoped,stop,env),unfold(n,scoped,found,env),step,unfold(n,scoped,finish,env))}
     # One visit for each byte and a last one for the failing test. A
     # later loop in the body keeps its own trips, so seal its expansion
     # against the edges of this one.
-    case Across{source,body}:
-      Expanded{descend(S.visits(lookup(env,source)),0n,expand(body,env))}
-    case Loop{limit, out, state, body}:
-      copies(limit,out,state,expand(body,env),Abort{})
-    case RankedTree{record,keys,links,body}:
+    case _ Across{source,body}:
+      Expanded{descend(S.visits(lookup(env,source)),0n,unfold(n,scoped,body,env))}
+    case _ Loop{limit, out, state, body}:
+      copies(limit,out,state,unfold(n,scoped,body,env),Abort{})
+    case _ RankedTree{record,keys,links,body}:
       +owner = lookup(env,record)
       +depth = S.visits(S.member(owner,keys))
       +visits = S.visits(S.member(owner,links))
       descend(depth,visits,resolve(body,depth,visits))
-    case DepthTree{record,keys,links,body}:
+    case _ DepthTree{record,keys,links,body}:
       +owner = lookup(env,record)
       +depth = S.visits(S.member(owner,keys))
       +visits = S.visits(S.member(owner,links))
       descend(depth_budget(depth),visits,resolve(body,depth,visits))
-    case Ranked{record,keys,links,body}:
+    # The function tests its own depth argument, so the number of nested
+    # calls does not depend on a table. Every call gets a fresh traversal
+    # of the link table. A call below the limit cannot execute.
+    case _ Deep{record,links,limit,body}:
+      +visits = S.visits(S.member(lookup(env,record),links))
+      descend(S.paced(visits,limit),visits,body)
+    case 0n Ranked{_,_,_,_}:
+      Abort{}
+    case 1n+ +k Ranked{record,keys,links,+body}:
       +owner = lookup(env,record)
-      ranked(S.visits(S.member(owner,keys)),S.visits(S.member(owner,links)),body,env)
-    case Each{+src, item, index, acc, body, finish}:
-      iteration(lookup(env,src),src,item,index,acc,expand(body,env),expand(finish,env))
-    case Update{symbol, ordinal, value}:
-      Update{symbol, ordinal, expand(value,env)}
-    case Length{slice}:
-      Length{expand(slice,env)}
-    case Index{slice, at}:
-      Index{expand(slice,env), expand(at,env)}
-    case Column{table, address}:
-      Column{expand(table,env), expand(address,env)}
-    case Endpoint{left, right}:
-      Endpoint{expand(left,env), expand(right,env)}
-    case Limit{view, sum}:
-      Limit{expand(view,env), expand(sum,env)}
-    case Slice{slice, bounds}:
-      Slice{expand(slice,env), expand(bounds,env)}
-    case While{limit, data, op, byte}:
-      While{expand(limit,env), expand(data,env), op, byte}
-    case Advance{record, amount}:
-      Advance{expand(record,env), expand(amount,env)}
-    case Append{buffer, bytes}:
-      Append{expand(buffer,env), expand(bytes,env)}
-    case RowCell{x, y}:
-      RowCell{expand(x,env), expand(y,env)}
-    case PushRow{x, y}:
-      PushRow{expand(x,env), expand(y,env)}
-    case Revise{x, y}:
-      Revise{expand(x,env), expand(y,env)}
-    case Resize{x, y}:
-      Resize{expand(x,env), expand(y,env)}
-    case Linked{x, y}:
-      Linked{expand(x,env), expand(y,env)}
-    case Push{buffer, byte}:
-      Push{expand(buffer,env), expand(byte,env)}
-    case StoreByte{buffer, change}:
-      StoreByte{expand(buffer,env), expand(change,env)}
-    case Unsigned{operand}:
-      Unsigned{expand(operand,env)}
-    case Narrow{width, operand}:
-      Narrow{width, expand(operand,env)}
-    case CheckedNarrow{width, operand}:
-      CheckedNarrow{width, expand(operand,env)}
-    case Shr{operand, count}:
-      Shr{expand(operand,env), expand(count,env)}
-    case SignedShr{operand, count}:
-      SignedShr{expand(operand,env), expand(count,env)}
-    case Step{out, state, body, rest}:
-      Step{out, state, expand(body,env), expand(rest,env)}
-    case Pair{first, second}:
-      Pair{expand(first,env), expand(second,env)}
-    case First{pair}:
-      First{expand(pair,env)}
-    case Second{pair}:
-      Second{expand(pair,env)}
-    case Settle{buffer}:
-      Settle{expand(buffer,env)}
-    case From32{operand}:
-      From32{expand(operand,env)}
-    case Ctz64{operand}:
-      Ctz64{expand(operand,env)}
-    case From64{operand}:
-      From64{expand(operand,env)}
-    case To32{operand}:
-      To32{expand(operand,env)}
-    case To64{operand}:
-      To64{expand(operand,env)}
-    case Demote{operand}:
-      Demote{expand(operand,env)}
-    case Promote{operand}:
-      Promote{expand(operand,env)}
-    case Ordered{operand}:
-      Ordered{expand(operand,env)}
-    case WrapI8{operand}:
-      WrapI8{expand(operand,env)}
-    case WrapI16{operand}:
-      WrapI16{expand(operand,env)}
-    case Widen16{operand}:
-      Widen16{expand(operand,env)}
-    case Cast32{operand}:
-      Cast32{expand(operand,env)}
-    case Widen32{operand}:
-      Widen32{expand(operand,env)}
-    case WidenUnsigned{source, target, operand}:
-      WidenUnsigned{source,target,expand(operand,env)}
-    case CheckedSigned{k, operand}:
-      CheckedSigned{k,expand(operand,env)}
-    case Reinterpret{width, operand}:
-      Reinterpret{width, expand(operand,env)}
-    case Call{function, frame}:
-      Call{function, expand(frame,env)}
-    case CastU64{operand}:
-      CastU64{expand(operand,env)}
-    case WrapU64{operand}:
-      WrapU64{expand(operand,env)}
-    case Not{operand}:
-      Not{expand(operand,env)}
-    case Compute32{op, left, right}:
-      Compute32{op, expand(left,env), expand(right,env)}
-    case Compute{op, check, left, right}:
-      Compute{op, check, expand(left,env), expand(right,env)}
-    case Binary{op, left, right}:
-      Binary{op, expand(left,env), expand(right,env)}
-    case If{condition, yes, no}:
-      If{expand(condition,env), expand(yes,env), expand(no,env)}
-    case Let{+symbol, initial, +rest}:
+      +tree = descend(S.visits(S.member(owner,keys)),S.visits(S.member(owner,links)),body)
+      # A single copy with calls to the current rank cut off tells us
+      # whether a dynamic iteration is left after plugging in its links.
+      Bool.pick(Expr,needs_expansion(plug(body,0n,Abort{}),False{}),unfold(k,True{},tree,env),tree)
+    case _ Each{+src, item, index, acc, body, finish}:
+      iteration(lookup(env,src),src,item,index,acc,unfold(n,scoped,body,env),unfold(n,scoped,finish,env))
+    case _ Update{symbol, ordinal, value}:
+      Update{symbol, ordinal, unfold(n,scoped,value,env)}
+    case _ Length{slice}:
+      Length{unfold(n,scoped,slice,env)}
+    case _ Index{slice, at}:
+      Index{unfold(n,scoped,slice,env), unfold(n,scoped,at,env)}
+    case _ Column{table, address}:
+      Column{unfold(n,scoped,table,env), unfold(n,scoped,address,env)}
+    case _ Endpoint{left, right}:
+      Endpoint{unfold(n,scoped,left,env), unfold(n,scoped,right,env)}
+    case _ Limit{view, sum}:
+      Limit{unfold(n,scoped,view,env), unfold(n,scoped,sum,env)}
+    case _ Slice{slice, bounds}:
+      Slice{unfold(n,scoped,slice,env), unfold(n,scoped,bounds,env)}
+    case _ While{limit, data, op, byte}:
+      While{unfold(n,scoped,limit,env), unfold(n,scoped,data,env), op, byte}
+    case _ Advance{record, amount}:
+      Advance{unfold(n,scoped,record,env), unfold(n,scoped,amount,env)}
+    case _ Append{buffer, bytes}:
+      Append{unfold(n,scoped,buffer,env), unfold(n,scoped,bytes,env)}
+    case _ RowCell{x, y}:
+      RowCell{unfold(n,scoped,x,env), unfold(n,scoped,y,env)}
+    case _ PushRow{x, y}:
+      PushRow{unfold(n,scoped,x,env), unfold(n,scoped,y,env)}
+    case _ Revise{x, y}:
+      Revise{unfold(n,scoped,x,env), unfold(n,scoped,y,env)}
+    case _ Resize{x, y}:
+      Resize{unfold(n,scoped,x,env), unfold(n,scoped,y,env)}
+    case _ Linked{x, y}:
+      Linked{unfold(n,scoped,x,env), unfold(n,scoped,y,env)}
+    case _ Push{buffer, byte}:
+      Push{unfold(n,scoped,buffer,env), unfold(n,scoped,byte,env)}
+    case _ StoreByte{buffer, change}:
+      StoreByte{unfold(n,scoped,buffer,env), unfold(n,scoped,change,env)}
+    case _ Unsigned{operand}:
+      Unsigned{unfold(n,scoped,operand,env)}
+    case _ Narrow{width, operand}:
+      Narrow{width, unfold(n,scoped,operand,env)}
+    case _ CheckedNarrow{width, operand}:
+      CheckedNarrow{width, unfold(n,scoped,operand,env)}
+    case _ Shr{operand, count}:
+      Shr{unfold(n,scoped,operand,env), unfold(n,scoped,count,env)}
+    case _ SignedShr{operand, count}:
+      SignedShr{unfold(n,scoped,operand,env), unfold(n,scoped,count,env)}
+    case _ Step{out, state, body, rest}:
+      Step{out, state, unfold(n,scoped,body,env), unfold(n,scoped,rest,env)}
+    case _ Pair{first, second}:
+      Pair{unfold(n,scoped,first,env), unfold(n,scoped,second,env)}
+    case _ First{pair}:
+      First{unfold(n,scoped,pair,env)}
+    case _ Second{pair}:
+      Second{unfold(n,scoped,pair,env)}
+    case _ Settle{buffer}:
+      Settle{unfold(n,scoped,buffer,env)}
+    case _ From32{operand}:
+      From32{unfold(n,scoped,operand,env)}
+    case _ Ctz64{operand}:
+      Ctz64{unfold(n,scoped,operand,env)}
+    case _ From64{operand}:
+      From64{unfold(n,scoped,operand,env)}
+    case _ To32{operand}:
+      To32{unfold(n,scoped,operand,env)}
+    case _ To64{operand}:
+      To64{unfold(n,scoped,operand,env)}
+    case _ Demote{operand}:
+      Demote{unfold(n,scoped,operand,env)}
+    case _ Promote{operand}:
+      Promote{unfold(n,scoped,operand,env)}
+    case _ Ordered{operand}:
+      Ordered{unfold(n,scoped,operand,env)}
+    case _ WrapI8{operand}:
+      WrapI8{unfold(n,scoped,operand,env)}
+    case _ WrapI16{operand}:
+      WrapI16{unfold(n,scoped,operand,env)}
+    case _ Widen16{operand}:
+      Widen16{unfold(n,scoped,operand,env)}
+    case _ Cast32{operand}:
+      Cast32{unfold(n,scoped,operand,env)}
+    case _ Widen32{operand}:
+      Widen32{unfold(n,scoped,operand,env)}
+    case _ WidenUnsigned{source, target, operand}:
+      WidenUnsigned{source,target,unfold(n,scoped,operand,env)}
+    case _ CheckedSigned{k, operand}:
+      CheckedSigned{k,unfold(n,scoped,operand,env)}
+    case _ Reinterpret{width, operand}:
+      Reinterpret{width, unfold(n,scoped,operand,env)}
+    case _ Call{function, frame}:
+      Call{function, unfold(n,scoped,frame,env)}
+    case _ CastU64{operand}:
+      CastU64{unfold(n,scoped,operand,env)}
+    case _ WrapU64{operand}:
+      WrapU64{unfold(n,scoped,operand,env)}
+    case _ Not{operand}:
+      Not{unfold(n,scoped,operand,env)}
+    case _ Compute32{op, left, right}:
+      Compute32{op, unfold(n,scoped,left,env), unfold(n,scoped,right,env)}
+    case _ Compute{op, check, left, right}:
+      Compute{op, check, unfold(n,scoped,left,env), unfold(n,scoped,right,env)}
+    case _ Binary{op, left, right}:
+      Binary{op, unfold(n,scoped,left,env), unfold(n,scoped,right,env)}
+    case _ If{condition, yes, no}:
+      If{unfold(n,scoped,condition,env), unfold(n,scoped,yes,env), unfold(n,scoped,no,env)}
+    case _ Let{+symbol, initial, +rest}:
       # Size loops in the scope of their actual arguments. In particular
       # the extent of a borrowed subslice need not equal any root input.
       # Only the unrolling budget comes from the sizing environment.
       # execute still evaluates every binding under its own policy.
-      +value = expand(initial,env)
+      +value = unfold(n,scoped,initial,env)
       # Choose before recursion. Even a discarded scope in the argument
       # of expand duplicates the entire chain of previous initializers.
-      Let{symbol,value,Bool.pick(Expr,needs_expansion(rest,False{}),
-        expand(rest,extend_scope(symbol,value,env)),expand(rest,env))}
-    case Return{result}:
-      Return{expand(result,env)}
-    case Block{body}:
-      Block{expand(body,env)}
-    case Share{x}:
-      Share{expand(x,env)}
-    case other:
+      Let{symbol,value,Bool.pick(Expr,Bool.or(scoped,needs_expansion(rest,False{})),
+        unfold(n,scoped,rest,extend_scope(symbol,value,env)),unfold(n,scoped,rest,env))}
+    case _ Return{result}:
+      Return{unfold(n,scoped,result,env)}
+    case _ Block{body}:
+      Block{unfold(n,scoped,body,env)}
+    case _ Share{x}:
+      Share{unfold(n,scoped,x,env)}
+    case _ other:
       other
+
+# Substituting recursive steps or loop visits can expose another dynamic
+# loop inside a callee. This bounds how deeply such loops can be nested in
+# the source text. The number of visits always comes from the tables.
+def nesting() -> Nat:
+  15n
+
+def expand(e: Expr, env: Env) -> Expr:
+  unfold(1n+nesting(),False{},e,env)
+
+# Expand the visits or recursive steps substituted for one dynamic loop.
+def rank_scopes(e: Expr, env: Env) -> Expr:
+  unfold(nesting(),True{},e,env)
 
 def prepare(+e: Expr, env: Env) -> Expr:
   Bool.pick(Expr,needs_expansion(e,True{}),expand(e,env),e)
