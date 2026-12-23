@@ -1387,6 +1387,9 @@ def compiler_runtime(name, folder):
     elif name in ("cg_scan_node_flag", "cg_scan_symbol_flag"):
         import scan_flags
         scan_flags.check(folder)
+    elif name == "cg_scan_region":
+        import scan_flags
+        scan_flags.region(folder)
     elif name == "opt_bound_proven":
         import scan_flags
         scan_flags.proven(folder)

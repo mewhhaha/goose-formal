@@ -652,11 +652,16 @@ other. The element of an integer slice is its own row, at column zero.
 Only a full slice of the sink leaves both the slice and the node alone
 and requests a serial pass.
 
+The element of a stored byte slice is one row as well, as in the
+[region memo](../examples/codegen/scan-region/LAWS.bend). The function
+writes one byte of the module's memo, or records a row in the worker's
+patches. A byte slice that is only read stays one byte list.
+
 The kernel rebuilds the list's roles from the archive. Each assignment
 must reach its field or row through a parameter of the record it
 changes. All record parameters must refer to different structs. A callee
-that itself writes several records, a loop in the function's own body, an
-append and a byte table are outside this model.
+that itself writes several records, a loop in the function's own body and
+an append are outside this model.
 
 In the Wasm model each written record has a separate state, and every
 pointer carries the number of its record. A load, store or address

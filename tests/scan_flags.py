@@ -173,6 +173,43 @@ def proven(folder):
     ], "words")
 
 
+def region(folder):
+    """A stored byte is its own row, beside a row of the worker's table."""
+    receipt = json.loads((folder / "receipt.json").read_bytes())
+    ir, root, body = checked_rows(folder)
+    nodes = ir["nodes"]
+    assert body.stores == [0, 1] and body.receiver is None and body.revision is None
+    module = nodes[nodes[root]["first"]]
+    scan = nodes[module["next"]]
+    names = [n for n in nodes.values() if n["kind"] == 17]
+    store, = (n for n in nodes.values() if n["kind"] == 36 and nodes[n["left"]]["kind"] == 22)
+    element = nodes[store["left"]]
+    value = nodes[store["right"]]
+    reject_ir(ir, root, [
+        (store, "integer", 26), (store, "symbol", 0), (element, "type_id", 5), (element, "third", 0),
+        (value, "type_id", 5), (nodes[element["right"]], "type_id", 1),
+        *((n, "symbol", scan["symbol"]) for n in names if n["symbol"] == module["symbol"]),
+        *((n, "symbol", module["symbol"]) for n in names if n["symbol"] == scan["symbol"]),
+    ])
+    evidence = json.loads((folder / "capture.json").read_bytes())
+    kernel.stored_fields(evidence)
+    for key, wrong in (("integer", 26), ("symbol", 0)):
+        changed = copy.deepcopy(evidence)
+        next(n for n in changed["nodes"] if n["id"] == store["id"])[key] = wrong
+        reject("exclusive record", lambda: kernel.stored_fields(changed))
+    # A record that is not written keeps its bytes as one view.
+    entry = evidence["functions"][0]["projected"]
+    reject("unsupported table", lambda: kernel.projected_fields(evidence, entry, set()))
+    subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
+    reject_wasm(folder, receipt, [
+        ("mask another width", "200341ff0171", "200341fe0171"), ("test another flag", "41ee006a", "41ed006a"),
+        ("lose the full test", "88520d00", "88510d00"), ("clear overflow", "210541012106", "210541002106"),
+        ("shift by five", "42048642", "42058642"), ("add another tag", "4208", "4209"),
+        ("lose the increment", "42017c21072005", "42007c21072005"), ("store the index", "20043a0000", "20053a0000"),
+        ("read another table", "2000419d06", "2001419d06"),
+    ], "run", isolated=True)
+
+
 def examples():
     """The array readers of mark and finish keep the address resolver out of line, so those proofs cover its return."""
     root = Path(__file__).resolve().parents[1]

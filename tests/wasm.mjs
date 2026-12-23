@@ -24,6 +24,7 @@ import { scanPatch } from "./scan_patch.mjs";
 import { boundProven } from "./bound_proven.mjs";
 import { chooseRecord, scanFlags } from "./scan_flags.mjs";
 import { placed, recordPositions } from "./record_positions.mjs";
+import { scanRegion } from "./scan_region.mjs";
 import { byteCursor } from "./byte_cursor.mjs";
 import { cacheRound, typeHash } from "./cache_round.mjs";
 import { decimal } from "./decimal_text.mjs";
@@ -3313,6 +3314,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   boundProven(name, call, instance.exports.memory, signature, wasm);
 } else if (name === "cg_scan_node_flag" || name === "cg_scan_symbol_flag") {
   scanFlags(name, call, instance.exports.memory, signature, wasm);
+} else if (name === "cg_scan_region") {
+  scanRegion(name, call, instance.exports.memory, signature, wasm);
 } else if (name === "publish_key" || name === "relay_key") {
   recordAnswers(name, call, instance.exports.memory, signature, wasm);
 } else if (name === "opt_index_key_into") {
