@@ -551,6 +551,42 @@ fn field_count(ir: IR, ty: i64) -> i64 {
     return count;
 }
 
+// A field of the record behind a reference that a parameter stores. The
+// two records are one flat record, with the same keys as above.
+fn referenced_member(c: Context, n: Node, work: Work&, table: bool) -> i64, i64 {
+    let ir = c.ir;
+    let inner = ir.nodes[n.left];
+    let holder = ir.nodes[inner.left];
+    if holder.coerced >= 0 || holder.left < 0 || edits(ir, c.function) || c.cell >= 0 {
+        reject(ir, n, "expected a read through a stored reference");
+    }
+    let ref = ir.types[holder.ty];
+    let base = ir.nodes[holder.left];
+    if ref.kind != 7 || (ref.flags != 0 && ref.flags != 4) || ref.element != inner.ty || ir.types[inner.ty].kind != 8 ||
+       base.kind != N_UNARY || base.integer != 23 || base.coerced >= 0 || base.left < 0 {
+        reject(ir, n, "expected a read through a stored reference");
+    }
+    let arg = ir.nodes[base.left];
+    let slot = record_local(c, arg);
+    if base.ty != ir.types[arg.ty].element { reject(ir, base, "wrong record type"); }
+    var ordinal = field_count(ir, base.ty);
+    var at = ir.types[inner.ty].first;
+    while at >= 0 {
+        if n.symbol == at {
+            let supported = if table { row_type(ir, n.ty) >= 0 }
+                            else { n.ty == BOOL || n.ty == U8 || n.ty == I64 || n.ty == U64 || n.ty == I32 || n.ty == U32 };
+            if n.ty != ir.nodes[at].ty || !supported { reject(ir, n, "unsupported field behind a stored reference"); }
+            work.fields.push(-2 - at - holder.symbol * ir.nodes.len);
+            work.memory = true;
+            return slot, ordinal;
+        }
+        ordinal += 1;
+        at = ir.nodes[at].next;
+    }
+    reject(ir, n, "field outside the record behind a stored reference");
+    return -1, -1;
+}
+
 fn member(c: Context, n: Node, work: Work&, table: bool = false) -> i64, i64 {
     let ir = c.ir;
     if n.kind != N_MEMBER || c.function.first < 0 || n.left < 0 { reject(ir, n, "expected record member"); }
@@ -564,6 +600,7 @@ fn member(c: Context, n: Node, work: Work&, table: bool = false) -> i64, i64 {
     if base.kind != N_UNARY || base.integer != 23 || base.coerced >= 0 || base.left < 0 {
         reject(ir, n, "expected dereferenced record");
     }
+    if !inner && ir.nodes[base.left].kind == N_MEMBER { return referenced_member(c, n, work, table); }
     let arg = ir.nodes[base.left];
     let slot = record_local(c, arg);
     if base.ty != ir.types[arg.ty].element { reject(ir, base, "wrong record type"); }
@@ -1661,7 +1698,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                     let magnitude = ir.nodes[value.left];
                     if magnitude.kind == N_INTEGER && magnitude.ty == I64 && magnitude.coerced < 0 &&
                        magnitude.integer > 0 && magnitude.integer <= 2147483648 {
-                        out.append("S.magnitude(");
+                        out.append("S.literal32(");
                         magnitude_groups(4294967296 - magnitude.integer, out);
                         out.push(')');
                         return;
@@ -2061,7 +2098,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         if hi.ty == I32 {
             out.append("S.widen32("); expr(c, n.third, work, out); out.push(')');
         } else if hi.kind == N_BINARY && hi.integer == 21 && hi.aux == I64 &&
-           ir.nodes[hi.left].ty == I64 && ir.nodes[hi.right].ty == I64 {
+           ir.nodes[hi.left].ty == I64 && ir.nodes[hi.right].ty == I64 && !signed_range(ir, c.function) {
             // Only here can a successful slice check also bound this sum.
             emit_sum(c, hi, work, out);
         } else {
@@ -9512,16 +9549,22 @@ recursive fn record_inputs(ir: IR, ty: i64, fields: const i64[:], byte_field: i6
     id = ir.types[ty].first;
     while id >= 0 {
         let holder = ir.nodes[id];
-        var inner = if ir.types[holder.ty].kind == 8 { ir.types[holder.ty].first } else { -1 };
+        let stored = if ir.types[holder.ty].kind == 7 { ir.types[holder.ty].element } else { holder.ty };
+        var inner = if ir.types[stored].kind == 8 { ir.types[stored].first } else { -1 };
         var key = ordinal;
         while inner >= 0 {
             var used = false;
             for referenced in fields { if referenced == -2 - inner - id * ir.nodes.len { used = true; } }
             if used {
                 if i != 0 { out.append(", "); }
-                let bytes = row_type(ir, ir.nodes[inner].ty) == U8;
-                out.append(str("+p", i, if bytes { ": List<&2, Nat>" } else { ": List<&2, List<&2, Nat>>" }));
-                args.append(str("S.put(", key, if bytes { "n, S.view(p" } else { "n, S.table(p" }, i, "), "));
+                let row = row_type(ir, ir.nodes[inner].ty);
+                let kind = if row == U8 { "List<&2, Nat>" }
+                           else if row >= 0 { "List<&2, List<&2, Nat>>" }
+                           else { bend_type(ir.nodes[inner].ty, memory) };
+                out.append(str("+p", i, ": ", kind));
+                let convert = if row == U8 { "view" } else if row >= 0 { "table" }
+                              else if ir.nodes[inner].ty == BOOL { "bit" } else { "word" };
+                args.append(str("S.put(", key, "n, S.", convert, "(p", i, "), "));
                 i += 1;
                 close += 1;
             }

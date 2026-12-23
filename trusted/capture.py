@@ -229,7 +229,7 @@ WRITES = re.compile(r"\bG\.(Update|Advance|Append|PushRow|Revise|Resize|Push|Sto
 
 
 def slices_unchanged(function, bodies):
-    """Whether a slice parameter still shows its rows as they were on entry.
+    """Whether slices and stored references still show what they did on entry.
 
     A slice can view a table of a record beside it, so no body may write.
     An i64 reference can point into a slice of integers or records. A
@@ -237,6 +237,8 @@ def slices_unchanged(function, bodies):
     cannot stand together at all.
     """
     tables = any(key in function for key in ("integer_slices", "row_slices"))
+    if stored_references(projected_records(function)) and WRITES.search(bodies):
+        return False
     if tables and any(function.get(key) is not None for key in ("word_cell", "offset_ref", "reference")):
         return False
     slices = tables or "slice_id" in function
@@ -272,7 +274,16 @@ def described(record):
     """Name every input with its address for the receipt's assumptions."""
     inner = nested_field(record)
     prefix = inner["name"] + "." if inner else ""
-    return ", ".join(f"{prefix}{f['name'] or 'the array header'} at byte {f['offset']}" for f in leaves(record))
+
+    def place(f):
+        stored = f" of the record at the pointer in byte {f['reference']['offset']}" if "reference" in f else ""
+        return f"{prefix}{f['name'] or 'the array header'} at byte {f['offset']}{stored}"
+    return ", ".join(map(place, leaves(record)))
+
+
+def stored_references(records):
+    """The records with fields behind a reference that they store. One pointer each."""
+    return [i for i, record in enumerate(records) if any("reference" in f for f in record["observed"])]
 
 
 def record_output(function):
@@ -920,12 +931,13 @@ class Capture:
 
     @property
     def table_pointers(self):
+        """The addresses of all tables, and then those behind stored references."""
         names = []
         for i, table in self.tables.items():
             names.append(f"data{i}")
             if table["mode"] == "dynamic":
                 names.append(f"header{i}")
-        return names
+        return names + [f"inner{i}" for i in stored_references(self.records)]
 
     @property
     def integer_slices(self):
@@ -1413,6 +1425,9 @@ class Projection:
         deref = row(self.nodes, n["left"])
         if indexed and deref["kind"] == 21:
             return self.inner_table(n, deref, scope)
+        holder = row(self.nodes, deref["left"])
+        if deref["kind"] == 18 and holder["kind"] == 21:
+            return self.referenced_field(n, deref, holder, scope, indexed)
         self.record(deref)
         require(deref["kind"] == 18 and deref["integer"] == 23
                 and deref["coerced_type"] == -1, "expected implicit dereference")
@@ -1458,6 +1473,66 @@ class Projection:
                 return f"G.Member{{{slot}n, {ordinal}n}}", (present or info)["table"]
         require(not indexed, "expected a record table")
         return slot, ordinal, "observed" in ref
+
+    def referenced_field(self, n, deref, holder, scope, indexed):
+        """Read a field of the record behind a reference that a parameter stores.
+
+        The parent stays flat, with the keys that inner_table uses. The
+        address of an inner field is relative to the stored pointer.
+        """
+        name = self.record(holder)
+        self.record(deref)
+        base = row(self.nodes, holder["left"])
+        self.record(base)
+        require(all(d["kind"] == 18 and d["integer"] == 23 and d["coerced_type"] == -1 for d in (deref, base))
+                and holder["coerced_type"] == holder["captures"] == -1, "expected implicit dereference")
+        slot, parent = self.ref_name(row(self.nodes, base["left"]), scope)
+        field = row(self.nodes, holder["symbol"])
+        require("observed" in parent and base["type_id"] == parent["element"] and field["id"] in parent["fields"]
+                and self.record(field)["text"] == name["text"]
+                and field["type_id"] == holder["type_id"], "field does not belong to reference")
+        ref = row(self.types, holder["type_id"])
+        require(ref["kind"] == 7 and ref["flags"] in (0, 4) and ref["storage"] == 0 and ref["size"] == 4
+                and ref["element"] == deref["type_id"], "expected a stored record reference")
+        root = self.functions[next(iter(self.functions))]
+        require(root["results"] and slot not in self.editable, "stored record reference in an update")
+        item = row(self.types, ref["element"])
+        _, fields, sizes, offsets, _, _ = self.record_layout(item)
+        self.record(row(self.nodes, item["declaration"]))
+        self.components[ref["id"]] = ref
+        self.components[item["id"]] = item
+        for inner in fields:
+            self.components[inner["type_id"]] = row(self.types, inner["type_id"])
+        ordinal = parent["fields"].index(field["id"])
+        ids = [f["id"] for f in fields]
+        require(n["symbol"] in ids, "field does not belong to reference")
+        position = ids.index(n["symbol"])
+        column = fields[position]
+        ty = column["type_id"]
+        require(n["type_id"] == ty and self.record(column)["text"] == self.record(n)["text"],
+                "field does not belong to reference")
+        require(all(f.get("through", ordinal) == ordinal for f in parent["observed"]),
+                "fields behind two stored references")
+        start = parent["frame_offsets"][ordinal] if "frame_offsets" in parent else field["integer"]
+        info = {"ordinal": len(parent["fields"]) + position, "type": ty, "through": ordinal,
+                "name": f"{name['text']}.{self.record(n)['text']}", "offset": offsets[position],
+                "reference": {"id": ref["id"], "offset": start}}
+        for user in self.active:
+            self.field_uses[user].add(info["ordinal"])
+        present = next((f for f in parent["observed"] if f["ordinal"] == info["ordinal"]), None)
+        if not present:
+            if indexed:
+                info["table"] = self.table_layout(ty)
+            else:
+                self.check_type(ty)
+                require(sizes[position] == {1: 1, 4: 4, 5: 8, 6: 1, 8: 4, 9: 8}.get(ty), "unsupported record field type")
+            present = info
+            parent["observed"].append(present)
+            parent["observed"].sort(key=lambda f: f["ordinal"])
+        self.memory = True
+        if indexed:
+            return f"G.Member{{{slot}n, {info['ordinal']}n}}", present["table"]
+        return slot, info["ordinal"], True
 
     def inner_table(self, n, holder, scope):
         """Read a borrowed table through a record stored in the updated one.
@@ -8587,9 +8662,9 @@ class Projection:
                         and all(e["type_id"] == 5 and e["coerced_type"] == e["captures"] == e["symbol"]
                                 == e["first"] == e["right"] == e["third"] == e["aux"] == -1 for e in (value, magnitude)),
                         "expected a negative i32 literal for a global")
-                slot = self.constants.setdefault(sym, {"slot": len(self.constants), "name": name["text"],
-                                                       "declaration": decl["id"], "literal": value["id"]})
-                return f"G.NamedMagnitude{{{slot['slot']}n, {payloads((1 << 32) - magnitude['integer'])}}}"
+                self.constants.setdefault(sym, {"slot": len(self.constants), "name": name["text"],
+                                                "declaration": decl["id"], "literal": value["id"]})
+                return f"G.Literal32{{{payloads((1 << 32) - magnitude['integer'])}}}"
             require(value["kind"] == 12 and value["type_id"] == ty
                     and value["coerced_type"] == value["captures"] == -1
                     and 0 <= value["integer"] < 1 << (63 if ty == 5 else TYPES[ty][3]),
@@ -8943,7 +9018,8 @@ class Projection:
             low = "G.Integer{0n}" if n["right"] == -1 else endpoint(row(nodes, n["right"]))
             hi = row(nodes, n["third"])
             token = self.record(hi)
-            if hi["type_id"] == 5 and hi["kind"] == 19 and token["text"] == "+":
+            if (hi["type_id"] == 5 and hi["kind"] == 19 and token["text"] == "+"
+                    and not any(self.bindings[s]["owner"] in self.signed_ranges for s in scope)):
                 require(hi["integer"] == token["kind"] and hi["symbol"] == -1
                         and hi["coerced_type"] == hi["captures"] == -1
                         and all(row(nodes, hi[side])["type_id"] == 5 for side in ("left", "right")),
@@ -9023,7 +9099,7 @@ def capture_root(ir, root, *, specialization=False, separate_masks=False):
     for key in ("slice_id", "frozen_slice_id"):
         if key in fn:
             parameters = parameters[:count] + [12 if t == fn[key] else t for t in parameters[count:]]
-    require(slices_unchanged(fn, "\n".join(project.definitions)), "unsupported slice parameter beside a write")
+    require(slices_unchanged(fn, "\n".join(project.definitions)), "unsupported slice or stored reference beside a write")
     if "word_cell" in fn:
         parameters = [5 if i == fn["word_cell"][0] else t for i, t in enumerate(parameters)]
     if "offset_ref" in fn:

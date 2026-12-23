@@ -15,7 +15,7 @@ const size = { i32: 32n, i64: 64n, f32: 32n, f64: 64n }
 const SAME32 = 'Eq32 Ne32 Lt32 Gt32 Le32 Ge32 LtS32 GtS32 LeS32 GeS32'
 const SAME64 = 'Eq64 Ne64 Lt64 Gt64 Le64 Ge64 LtS64 GtS64 LeS64 GeS64'
 const SIGNATURES = [
-  ['i32 i32', 'i32', 'Mul32 Shr32 Sub32 Xor32 Shl32 Or32 ByteOr Add32 And32 ' + SAME32],
+  ['i32 i32', 'i32', 'Mul32 Shr32 ShrS32 Sub32 Xor32 Shl32 Or32 ByteOr Add32 And32 ' + SAME32],
   ['i64 i64', 'i64', 'Mul64 Product64 Double64 Shl64 Or64 Xor64 AndNot64 Add64 And64 DivS64 RemS64 DivU64 RemU64 ' +
     'Shr64 ShrS64 Sub64'],
   ['i64 i64', 'i32', SAME64],

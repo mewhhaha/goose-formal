@@ -190,6 +190,17 @@ limit, one trip per byte of the slice plus one. The
 length, then each full block as a little-endian word, and then one more
 word only if bytes are left. The condition is a nonnegative length.
 
+A position can also end a slice, as in `cache_expect`, which compares
+`text[pos..pos + literal.len]` with a literal. That end is an ordinary
+checked addition, because the emitted code adds 64-bit words. The same
+holds in a function whose body has a loop over a range, `for i in a..b`.
+In every other function `a..a + b` keeps the mathematical sum, which the
+slice check bounds. The [law](../examples/cache/expect/LAWS.bend) says
+that the answer is `true` exactly when the literal fits before the end of
+the text and its bytes are those at the position, and only then does the
+position move. The condition is a nonnegative position and literal length
+whose sum stays below 2^63.
+
 ## Signed arithmetic
 
 For [this Goose function](../examples/arithmetic/arithmetic.goose), the
@@ -690,11 +701,19 @@ condition of each query and proves it for its own arguments.
 A query with a depth limit can also call another one, or itself, at any
 depth. The number of calls does not depend on the depth, so the source
 and Wasm models give the inner query the same number everywhere.
+The [floating literal check](../examples/checker/float-literal-tree) does
+both. It calls itself for operands, blocks and the arms of a conditional,
+and it starts the integer literal check at the row itself, one level down.
+Its [Wasm proof](../src/FloatLiteralCall.bend) runs each block once with the
+answers of the inner calls left open, and a
+[second module](../src/FloatLiteralWalk.bend) shows that the source gives the
+same answer at every depth.
 
 A step may end in `"required"`, as in `["left", ["field", "p", "nodes"], "required"]`.
 Its link must then select a row. Without the word, a negative link ends
 the route. A query needs this if it reads the row without a test for a
-negative index.
+negative index. The floating literal check does so for both operands of
+arithmetic, because it reads their types as soon as it knows the operator.
 
 ### Recursion bounded by the rows
 

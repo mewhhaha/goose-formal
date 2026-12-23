@@ -726,6 +726,9 @@ def loaded32(value: Slot) -> Slot:
       Output{h, xs, n, image}
     case Header{ptr, packed}:
       Header{ptr, packed}
+    # A stored reference holds the address of a read-only record.
+    case Record{ptr, at, fields}:
+      Record{ptr, at, fields}
     case Full32{v}:
       Full32{v}
     case Inline{Rows{ptr,stride,SliceAt{key,Column{0n,0n,width,Append{Spare{False{}}}}},xs}}:
@@ -6874,7 +6877,7 @@ def index_tables(fields: Slot, +result: S.Value) -> Bool:
     case Entry{at,ordinal,Header{h,Rows{p,w,Growable{key,cols},xs}},rest}:
       Bool.and(has_table(S.member(result,ordinal)),index_tables(rest,result))
     case Entry{at,ordinal,value,rest}: index_tables(rest,result)
-    case Unknown{}: True{}
+    case Unknown{}: completes(result)
     case _: False{}
 
 def index_merged(fields: Slot, +result: S.Value) -> Slot:
