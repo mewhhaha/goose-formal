@@ -38,6 +38,7 @@ def inverse(+s: W.Slot) -> {slot(cell(s)) == s : W.Slot}:
     case W.Float64{_}: {==}
     case W.Extended{_}: {==}
     case W.Raised{_,_}: {==}
+    case W.Limb{_,_,_}: {==}
     case W.LowMask{}: {==}
     case W.AllOnes32{}: {==}
     case W.Long{_}: {==}

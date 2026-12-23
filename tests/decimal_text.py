@@ -1,5 +1,6 @@
 """Check decimal readers against unbounded integers and reject changed source and Wasm bodies."""
 import json
+import os
 from pathlib import Path
 import subprocess
 
@@ -24,6 +25,7 @@ def check(folder):
         (body, "type_id", 5), (nodes[body["first"]], "flags", 257),
     ]
     if name == "driver_number":
+        check_lending()
         call, = [n for n in nodes.values() if n["kind"] == 20 and ir["symbols"][n["symbol"]]["node"] >= 0]
         text = nodes[call["first"]]
         lent = nodes[text["next"]]
@@ -60,3 +62,28 @@ def check(folder):
         reject_wasm(folder, receipt, [
             ("starting position", "420021022006", "420121022006"),
         ], isolated=True)
+
+
+def check_lending():
+    """Both extractors accept a lent local only where a binding unpacks its last value."""
+    from tools import extractor
+    from trusted.capture import capture
+
+    source = Path(__file__).with_name("lent.goose")
+    data = subprocess.run([os.environ["GOOSEW"], "--library", "--check", "--dump-ir", source],
+                          stdout=subprocess.PIPE, check=True).stdout
+    ir = json.loads(data)
+    extract = extractor.command(len(data))
+    subprocess.run([*extract, "lent"], input=data, stdout=subprocess.PIPE, check=True)
+    capture(ir, "lent")
+    names = ["returned", "pair_returned", "second_returned", "nested"]
+    for name in names:
+        run = subprocess.run([*extract, name], input=data, capture_output=True)
+        if run.returncode == 0 or not run.stderr.startswith(b"gooxedo: line "):
+            raise AssertionError(f"unexpected extraction of {name}: {run.stderr!r}")
+        try:
+            capture(ir, name)
+        except ValueError:
+            continue
+        raise AssertionError(f"captured a leaked position in {name}")
+    print("Both extractors rejected", len(names), "leaked positions")

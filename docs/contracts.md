@@ -162,6 +162,7 @@ that passes anything except the parameter itself are rejected. The one
 exception is a caller that owns the position. It can lend a mutable i64
 local, as `driver_number` does with `let n, ok = cache_parse_uint(text, &pos)`,
 and the model then carries on from the word that the callee left there.
+Both extractors accept this only in a `let` with two results.
 
 `cache_parse_uint` walks the position across the text in a loop. The
 loop must be bounded by `pos < text.len`. The model gives it one trip

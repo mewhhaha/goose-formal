@@ -15,6 +15,7 @@ struct BreakScan {
 root struct Work {
     constants: i64[>..], lifting: bool = false,
     scans: BreakScan[>..], depth: i64 = -1, indexed_child: i64 = -1,
+    lending: i64 = -1,
     ordinal: i64 = 0, row_push: bool = false, memory: bool = false, arithmetic: bool = false,
     revising: bool = false, stages: i64 = 0, counted_link: bool = false, guard_literal: i64 = -1,
     guarded_scan: bool = false, fold: i64 = -1, cursor: i64 = -1, acc: i64 = -1,
@@ -1523,7 +1524,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             if !allow_effect && append_field(ir, id) >= 0 {
                 reject(ir, n, "table mutation in a scalar expression");
             }
-            if mutates && (!allow_effect || (c.cell < 0 && lent_argument(c, id) < 0 &&
+            if mutates && (!allow_effect || (c.cell < 0 && work.lending != id &&
                                               !(work.revising && edit_slot(ir, f) == 0))) {
                 reject(ir, n, "effectful call outside tail position");
             }
@@ -5736,7 +5737,10 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
             let lent = if word_cell(ir, f) >= 0 { -1 } else { lent_argument(c, n.right) };
             let outcome = bindings.len;
             out.append("S.bind(");
+            // Only this binding unpacks a lent word from the results.
+            work.lending = if lent >= 0 { n.right } else { -1 };
             expr(c, n.right, work, out, true);
+            work.lending = -1;
             bindings.push(Binding { -1, ir.nodes[n.right].ty });
             out.append(str(", +v", outcome, " => S.bind(S.second(v", outcome, "), +v", bindings.len, " => "));
             if lent >= 0 {
