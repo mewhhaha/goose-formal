@@ -623,6 +623,24 @@ this condition only in a worker with a nonnegative node. The proof
 covers all tag bits and shows the emitted bit pattern. Unpacking that
 pattern as a lossless pair would need separate tag and index bounds.
 
+The two [edge writers](../examples/codegen/scan-edge) add a growing array
+to this record. The kernel derives the appended field from the captured
+push and requires it to differ from the revised slice. The Wasm theorem
+assumes that the array header, live and spare rows, allocator, receiver,
+patches and scratch are disjoint, and that one row is reserved. `checkReceiver`
+checks these ranges and reports the spare rows as `capacity`. The host
+must make sure that it is at least one when the worker flag is off. In
+that case `cg_scan_edge` also requires a symbol that fits `i32`.
+
+The [option setters](../examples/options) print beside a record update.
+The kernel derives the number of the trace field from the declaration
+and requires it to follow every declared field. It rejects a trace in a
+callee, and an output helper whose events no result observes. The module
+audit checks the stream imports and the message bytes as it does for
+[ordered output](contracts.md#check-ordered-output). The assumption about
+the host is the same: it writes the bytes in order, returns normally and
+leaves memory unchanged.
+
 The [two-table example](../examples/table_roles/roles.goose) reads
 `nodes` and edits `types`. Both have the same row type. The kernel
 checks the store path, both header bindings and the table used for the

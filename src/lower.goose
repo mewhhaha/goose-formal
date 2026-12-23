@@ -20,7 +20,7 @@ root struct Work {
     guarded_scan: bool = false, fold: i64 = -1, cursor: i64 = -1, acc: i64 = -1,
     indexed: IndexedFold[>..], keys: i64 = -1, links: i64 = -1,
     search: i64 = -1, edges: i64 = 0, child_row: i64 = -1,
-    row_argument: i64 = -1, byte_field: i64 = -1,
+    row_argument: i64 = -1, byte_field: i64 = -1, trace: i64 = -1,
     pending: i64[>..], fields: i64[>..],
     flags: i64[>..], shared: i64[>..]
 }
@@ -2091,11 +2091,46 @@ fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = 
     out.append(str("))), v", slot, ", ", key, "n)"));
 }
 
+// Append one row to a dynamic table of the record being updated. The
+// other fields, including a fixed slice, keep their current values.
+fn edit_push(c: Context, call: Node, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let element = push_element(ir, call);
+    let receiver = ir.nodes[call.first];
+    let slot, key = member(c, receiver, work, true);
+    if slot != c.cell { reject(ir, receiver, "push to a different record"); }
+    work.row_push = true;
+    out.append(str("S.update(S.apply(~S.push_row, S.member(v", slot, ", ", key, "n), "));
+    push_item(c, receiver.next, element, work, out);
+    out.append(str("), v", slot, ", ", key, "n)"));
+}
+
+// The events of one stream helper fill an extra field after the declared
+// fields of the record. It starts as the empty trace. A second call could
+// discard earlier events, so the body can contain only one.
+fn edit_trace(c: Context, id: i64, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let call = ir.nodes[id];
+    if work.trace >= 0 || work.ordinal != 0 || call.first < 0 || ir.nodes[call.first].ty != BYTES {
+        reject(ir, call, "expected one output call with a byte view in the entry");
+    }
+    let param = ir.nodes[c.function.first];
+    if param.next >= 0 && projected(ir, ir.nodes[param.next].ty) { reject(ir, call, "expected one traced record"); }
+    var field = ir.types[ir.types[param.ty].element].first;
+    var ordinal = 0;
+    while field >= 0 { ordinal++; field = ir.nodes[field].next; }
+    work.trace = ordinal;
+    out.append("S.update(");
+    expr(c, id, work, out, true);
+    out.append(str(", v", c.cell, ", ", ordinal, "n)"));
+}
+
 // Each action consumes one version and returns its successor. Guarded
 // branches that skip a write return the incoming version unchanged.
 recursive fn edit(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     let ir = c.ir;
     let n = ir.nodes[id];
+    if push_builtin(ir, n) { edit_push(c, n, work, out); return; }
     if n.ty != 0 || n.coerced >= 0 { reject(ir, n, "expected a void record action"); }
     if n.kind == N_IF && n.left >= 0 && ir.nodes[n.left].ty == BOOL && n.right >= 0 {
         out.append("S.choose(");
@@ -2112,7 +2147,7 @@ recursive fn edit(c: Context, id: i64, work: Work&, out: u8[>..]&) {
         while item >= 0 {
             let action = ir.nodes[item];
             if action.next >= 0 {
-                let refresh = column_assignment(ir, action) || refreshes(ir, item);
+                let refresh = column_assignment(ir, action) || refreshes(ir, item) || output_call(ir, action);
                 out.append(if refresh { "S.chain(" } else { "S.bind(" });
             }
             edit(c, item, work, out);
@@ -2123,6 +2158,8 @@ recursive fn edit(c: Context, id: i64, work: Work&, out: u8[>..]&) {
             item = action.next;
         }
         for i in close { out.push(')'); }
+    } else if output_call(ir, n) {
+        edit_trace(c, id, work, out);
     } else if n.kind == N_CALL && effect_call(ir, id) {
         let callee = ir.nodes[ir.symbols[n.symbol].declaration];
         let output = edit_slot(ir, callee);
@@ -5223,6 +5260,12 @@ fn emit_field_call(c: Context, id: i64, bytes: bool, work: Work&, out: u8[>..]&,
     out.push(')');
 }
 
+// A checked conversion of an i64 local, as in out.push(symbol as i32).
+fn narrowed_name(ir: IR, n: Node) -> bool {
+    return n.kind == N_CAST && (n.flags & F_WRAPPING_CAST) == 0 && n.ty == I32 && n.left >= 0 &&
+           ir.nodes[n.left].kind == N_NAME && ir.nodes[n.left].ty == I64;
+}
+
 // The checker expands omitted fields and orders the explicit initializers
 // by declaration. Accept only pure scalar inputs so ordering is immaterial.
 fn push_item(c: Context, item_id: i64, element: i64, work: Work&, out: u8[>..]&) {
@@ -5231,7 +5274,7 @@ fn push_item(c: Context, item_id: i64, element: i64, work: Work&, out: u8[>..]&)
     if item.ty != element || item.coerced >= 0 || item.next >= 0 {
         reject(ir, item, "expected one unconverted table element");
     }
-    if element == I64 && item.kind == N_NAME {
+    if (element == I64 && item.kind == N_NAME) || (element == I32 && narrowed_name(ir, item)) {
         out.append("R.cons(");
         expr(c, item_id, work, out);
         out.append(", R.empty())");
@@ -5274,7 +5317,8 @@ fn push_item(c: Context, item_id: i64, element: i64, work: Work&, out: u8[>..]&)
             expr(c, value.left, work, out);
             out.append("))");
         } else if (part.ty == I64 || part.ty == I32 || part.ty == U8) && value.ty == part.ty &&
-                  ((value.kind == N_INTEGER && value.integer == 0) || (value.kind == N_NAME && part.ty == I64) ||
+                  ((value.kind == N_INTEGER && value.integer == 0) ||
+                   ((value.kind == N_NAME || value.kind == N_MEMBER) && part.ty == I64) ||
                    (value.kind == N_CAST && part.ty == I32 &&
                     (value.flags & F_WRAPPING_CAST) == 0 && value.left >= 0 &&
                     (ir.nodes[value.left].kind == N_NAME || ir.nodes[value.left].kind == N_CALL) &&
@@ -5291,6 +5335,22 @@ fn push_item(c: Context, item_id: i64, element: i64, work: Work&, out: u8[>..]&)
     for i in count { out.push(')'); }
 }
 
+// Check a push whose returned reference is discarded. The caller still
+// has to establish which record owns the receiver.
+fn push_element(ir: IR, call: Node) -> i64 {
+    if call.left < 0 || ir.nodes[call.left].kind != N_NAME ||
+       ir.nodes[call.left].symbol != call.symbol || call.first < 0 || call.ty < 0 ||
+       call.coerced >= 0 || (call.flags & F_DISPATCH) != 0 { reject(ir, call, "expected a single push"); }
+    let receiver = ir.nodes[call.first];
+    let element = row_type(ir, receiver.ty);
+    let result = ir.types[call.ty];
+    if element < 0 || receiver.next < 0 || receiver.coerced >= 0 || ir.types[receiver.ty].flags != 0 ||
+       result.kind != 7 || result.element != element || result.flags != 0 {
+        reject(ir, receiver, "expected a mutable dynamic table");
+    }
+    return element;
+}
+
 // A terminal conditional push discards the reference returned by push.
 // The observable result is the receiver table on both paths.
 fn emit_guarded_push(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bool {
@@ -5304,16 +5364,9 @@ fn emit_guarded_push(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bool {
     if arm.kind != N_BLOCK || arm.first < 0 { return false; }
     let call = ir.nodes[arm.first];
     if !push_builtin(ir, call) { return false; }
-    if call.next >= 0 || call.left < 0 || ir.nodes[call.left].kind != N_NAME ||
-       ir.nodes[call.left].symbol != call.symbol || call.first < 0 || call.ty < 0 ||
-       call.coerced >= 0 || (call.flags & F_DISPATCH) != 0 { reject(ir, call, "expected a single push"); }
+    if call.next >= 0 { reject(ir, call, "expected a single push"); }
+    let element = push_element(ir, call);
     let receiver = ir.nodes[call.first];
-    let element = row_type(ir, receiver.ty);
-    let result = ir.types[call.ty];
-    if element < 0 || receiver.next < 0 || receiver.coerced >= 0 || ir.types[receiver.ty].flags != 0 ||
-       result.kind != 7 || result.element != element || result.flags != 0 {
-        reject(ir, receiver, "expected a mutable dynamic table");
-    }
     let slot, ordinal = member(c, receiver, work, true);
     if slot != 0 || ir.types[ir.nodes[c.function.first].ty].flags != 0 {
         reject(ir, receiver, "expected an exclusive leading record");
@@ -6201,9 +6254,10 @@ fn lower(ir: IR, target: i64, selected: const u8[:], out: u8[>..]&) {
 
 // Parameter order follows the declaration, including when different
 // callees use different subsets of the fields. An embedded record
-// contributes its own fields in place.
+// contributes its own fields in place. The trace of the outer record is
+// one more field after the declared ones.
 recursive fn record_inputs(ir: IR, ty: i64, fields: const i64[:], byte_field: i64, memory: bool,
-                           first: i64, out: u8[>..]&, args: u8[>..]&) -> i64 {
+                           first: i64, out: u8[>..]&, args: u8[>..]&, trace: i64 = -1) -> i64 {
     var i = first;
     var close = 0;
     var ordinal = 0;
@@ -6234,7 +6288,7 @@ recursive fn record_inputs(ir: IR, ty: i64, fields: const i64[:], byte_field: i6
         id = field.next;
         ordinal += 1;
     }
-    args.append("S.blank()");
+    args.append(if trace < 0 { "S.blank()" } else { str("S.put(", trace, "n, S.bit(True{}), S.blank())") });
     for k in close { args.push(')'); }
     return i;
 }
@@ -6252,6 +6306,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
     var arithmetic = false;
     var row_argument = -1;
     var byte_field = -1;
+    var trace = -1;
     var imports_rows = false;
     var order: i64[>..] = [];
     var fields: i64[>..] = [];
@@ -6271,7 +6326,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
         defs[index].start = bodies.len;
         emit_function(ir, index, work, bodies);
         stages = work.stages;
-        if index == root { row_argument = work.row_argument; byte_field = work.byte_field; }
+        if index == root { row_argument = work.row_argument; byte_field = work.byte_field; trace = work.trace; }
         if work.row_push { imports_rows = true; }
         defs[index].end = bodies.len;
         if work.memory { memory = true; }
@@ -6299,7 +6354,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
         let ty = ir.nodes[id].ty;
         if id != f.first { args.append(", "); }
         if projected(ir, ty) {
-            i = record_inputs(ir, ir.types[ty].element, fields, byte_field, memory, i, out, args);
+            i = record_inputs(ir, ir.types[ty].element, fields, byte_field, memory, i, out, args, trace);
             id = ir.nodes[id].next;
             continue;
         }

@@ -76,8 +76,8 @@ def output_bytes(text):
     return "".join(out).encode("utf-8")
 
 
-def byte_literal(text):
-    return (2 <= len(text) <= 50 and text[0] == text[-1] == '"'
+def byte_literal(text, limit=48):
+    return (2 <= len(text) <= 2 + limit and text[0] == text[-1] == '"'
             and all(32 <= ord(ch) <= 126 and ord(ch) not in (34, 92) for ch in text[1:-1]))
 
 
@@ -314,7 +314,9 @@ class Capture:
     checked_rows: dict | None = None
 
     def record_input(self, layout, first):
-        record = "S.blank()"
+        require(nested_field(layout) is None or self.trace is None and self.edit_append is None,
+                "unexpected trace or push beside an embedded record")
+        record = "S.blank()" if self.trace is None else f"S.put({self.trace}n, S.bit(True{{}}), S.blank())"
         for i, field in reversed(list(enumerate(leaves(layout), first))):
             tag = ("buffer" if self.emission and self.emission["code"] == field["ordinal"] else
                    "view" if field.get("table", {}).get("row") == 6 else
@@ -336,6 +338,11 @@ class Capture:
         if keys is not None:
             require(bound is not None and keys != bound, "expected independent type and field budgets")
             return f"W.search({args}, {prefix}recursion(), p{keys}, p{bound})"
+        if self.edit_append is not None:
+            return f"W.run_append({args})"
+        if self.trace is not None:
+            out, err = target["streams"]
+            return f"W.run_traced({args}, {self.trace}n, {out}n, {err}n)"
         if self.revision is not None and not self.slice_edit:
             if len(self.fields) > 1:
                 i, = [i for i, f in enumerate(self.fields) if f["ordinal"] == self.revision]
@@ -484,6 +491,14 @@ class Capture:
     @property
     def embedded(self):
         return next((f for f in map(nested_field, self.records) if f), None)
+
+    @property
+    def trace(self):
+        return self.evidence["functions"][0].get("trace")
+
+    @property
+    def edit_append(self):
+        return self.evidence["functions"][0].get("edit_append")
 
     @property
     def record_pointers(self):
@@ -648,6 +663,7 @@ class Projection:
         self.output_globals = {}
         self.globals = {}
         self.intrinsics = {}
+        self.printing = False
         self.products = {}
         self.records = {}
         # The extractor projects the union of the fields used for each
@@ -656,6 +672,7 @@ class Projection:
         self.editable = set()
         self.read_tables = set()
         self.edits = {}
+        self.pushes = {}
         self.revising = set()
         self.signed_ranges = set()
         self.scalar_exits = set()
@@ -1642,11 +1659,20 @@ class Projection:
                 edited = self.edits.get(output, set())
                 tables = [f for f in observed if "table" in f]
                 keys = edited - {None}
+                if output in self.pushes:
+                    # The arena row and the fixed slice are disjoint. Only the
+                    # entry reserves storage, so a caller cannot nest this effect.
+                    require(not entry["index"] and self.pushes[output] not in keys,
+                            "expected a push to a separate table in the entry")
+                    entry["edit_append"] = self.pushes[output]
+                    tables = [f for f in tables if f["ordinal"] != self.pushes[output]]
                 require(len(references) == 1 and len(keys) == 1, "expected one exclusive fixed-length table")
                 entry["revision"], = keys
                 if None in edited or any(f["table"]["mode"] == "mutable" for f in tables):
                     require(len(tables) == 1 and tables[0]["table"]["mode"] == "mutable",
                             "scalar edits require a single writable record slice")
+                require(output not in self.pushes or tables[0]["table"]["mode"] == "mutable",
+                        "expected a mutable slice beside the push")
         elif (projected and results == [1]
               and (owner := self.answer_owner(statements, params[:len(references)])) is not None):
             require(row(self.types, references[owner]["id"])["flags"] == 0, "expected a writable record")
@@ -1691,10 +1717,11 @@ class Projection:
             # or a checked call determines which field the function writes.
             changed = [f["ordinal"] for f in projected["observed"] if f.get("table", {}).get("revise")]
             if any(f.get("table", {}).get("mode") == "mutable" for f in projected["observed"]):
-                require(not results and sum("table" in f for f in projected["observed"]) == 1,
+                require(not results and sum("table" in f for f in projected["observed"]) == 1 + ("edit_append" in entry),
                         "expected a single mutable record slice and a void result")
             require(changed == [entry.get("revision")] and "append_field" not in entry
-                    and not any(f.get("table", {}).get("append") for f in projected["observed"]),
+                    and [f["ordinal"] for f in projected["observed"] if f.get("table", {}).get("append")]
+                    == [entry[k] for k in ("edit_append",) if k in entry],
                     "expected one revised receiver table")
         for prefix in reversed(prefixes):
             tree = f"{prefix}\n    {tree}}}"
@@ -1765,7 +1792,7 @@ class Projection:
         if value["kind"] == 12 and value["type_id"] == ty and value["integer"] == 0:
             require(token["text"] == "0", "expected zero initializer")
             return "G.Integer{0n}"
-        if value["kind"] == 17 and ty == value["type_id"] == 5 and not default:
+        if value["kind"] in (17, 21) and ty == value["type_id"] == 5 and not default:
             return self.term(value["id"], scope)
         if value["kind"] == 18 and ty in (4, 5):
             one = row(self.nodes, value["left"])
@@ -1803,6 +1830,13 @@ class Projection:
             return f"G.Name{{{entry['slots'][1]}n}}"
         if table["row"] == 5:
             require(item["kind"] == 17, "expected i64 name for scalar push")
+            return "G.RowCell{" + self.term(item["id"], scope) + ", G.EmptyRow{}}"
+        if table["row"] == 4:
+            source = row(self.nodes, item["left"]) if item["kind"] == 45 else item
+            require(item["kind"] == 45 and self.record(item)["text"] == "as" and not item["flags"] & 512
+                    and source["kind"] == 17 and source["type_id"] == 5
+                    and source["coerced_type"] == source["captures"] == -1,
+                    "expected a checked i32 conversion of an i64 name in push")
             return "G.RowCell{" + self.term(item["id"], scope) + ", G.EmptyRow{}}"
         require(table["fields"] and item["kind"] == 26 and self.record(item)["text"] == "{",
                 "expected a record constructor in push")
@@ -2016,6 +2050,17 @@ class Projection:
         require(ret["symbol"] == fn["symbol"] and test["type_id"] == 0 and test["third"] == -1
                 and row(self.nodes, test["left"])["type_id"] == 1, "wrong conditional append guard")
         guard = self.term(test["left"], scope)
+        receiver, item, tab, table = self.push_target(call, scope)
+        require(table["fields"], "expected a mutable dynamic record array")
+        payload = self.push_item(item, table, scope, entry)
+        entry["append_field"] = entry["projected"]["fields"].index(receiver["symbol"])
+        table["append"] = True
+        for part in chain(self.nodes, item["first"]):
+            self.observe_column(part, table)
+        return f"G.If{{{guard}, G.PushRow{{{tab}, {payload}}}, {tab}}}"
+
+    def push_target(self, call, scope):
+        """Resolve the builtin and its receiver. The returned reference is unused."""
         label = row(self.nodes, call["left"])
         sym = row(self.symbols, call["symbol"])
         args = list(chain(self.nodes, call["first"]))
@@ -2026,15 +2071,10 @@ class Projection:
         receiver, item = args
         tab, table = self.member(receiver, scope, indexed=True)
         result = row(self.types, call["type_id"])
-        require(table["mode"] == "dynamic" and table["fields"] and row(self.types, receiver["type_id"])["flags"] == 0
+        require(table["mode"] == "dynamic" and row(self.types, receiver["type_id"])["flags"] == 0
                 and result["kind"] == 7 and result["element"] == table["row"] and result["flags"] == 0,
-                "expected a mutable dynamic record array")
-        payload = self.push_item(item, table, scope, entry)
-        entry["append_field"] = entry["projected"]["fields"].index(receiver["symbol"])
-        table["append"] = True
-        for part in chain(self.nodes, item["first"]):
-            self.observe_column(part, table)
-        return f"G.If{{{guard}, G.PushRow{{{tab}, {payload}}}, {tab}}}"
+                "expected a mutable dynamic array")
+        return receiver, item, tab, table
 
     def push_return(self, fn, statements, scope):
         """Return the saved index and the updated table as a single outcome."""
@@ -2091,6 +2131,7 @@ class Projection:
                 and row(self.types, receiver["type_id"])["flags"] == 0
                 and result["kind"] == 7 and result["element"] == table["row"] and result["flags"] == 0,
                 "push must update the mutable table whose length was saved")
+        require(table["row"] != 4, "a narrowed push cannot return its index")
         payload = self.push_item(item, table, scope, entry)
         # Bind every destination column, even when the source never reads it.
         entry["append_field"] = entry["projected"]["fields"].index(receiver["symbol"])
@@ -2518,10 +2559,44 @@ class Projection:
         require(len(chosen) == 1, "expected one writable record")
         return chosen[0]
 
+    def edit_push(self, call, scope, slot):
+        """Append to one dynamic table and keep every other field of the record."""
+        require(slot in self.editable and call["coerced_type"] == call["captures"] == -1
+                and self.record(call)["text"] == "push", "expected a push to the edited record")
+        receiver, item, tab, table = self.push_target(call, scope)
+        entry = self.functions[self.bindings[row(self.nodes, row(self.nodes, receiver["left"])["left"])["symbol"]]["owner"]]
+        key = entry["projected"]["fields"].index(receiver["symbol"])
+        require(tab == f"G.Member{{{slot}n, {key}n}}" and "row_argument" not in entry
+                and self.pushes.setdefault(slot, key) == key, "expected pushes to one table of the edited record")
+        payload = self.push_item(item, table, scope, entry)
+        table["append"] = True
+        if table["fields"]:
+            for part in chain(self.nodes, item["first"]):
+                self.observe_column(part, table)
+        else:
+            table["columns"] = [{"name": "value", "type": table["row"], "offset": 0, "ordinal": 0}]
+        return f"G.Update{{{slot}n, {key}n, G.PushRow{{{tab}, {payload}}}}}"
+
+    def edit_trace(self, call, scope, slot):
+        """Store the events of one stream helper in a field after the declared ones."""
+        entry = self.functions[next(iter(self.functions))]
+        require(slot in self.editable and len(self.active) == 1 and slot == entry["slots"][0]
+                and "trace" not in entry, "expected one output call in the entry")
+        self.printing = True
+        trace = self.call(call, scope, results=[], effect=True, output=True)
+        self.printing = False
+        entry["trace"] = len(entry["projected"]["fields"])
+        self.edits.setdefault(slot, set()).add(None)
+        return f"G.Update{{{slot}n, {entry['trace']}n, {trace}}}"
+
     def edit_action(self, n, scope, slot):
+        if n["kind"] == 20 and n["symbol"] >= 0 and row(self.symbols, n["symbol"])["flags"] == 65:
+            return self.edit_push(n, scope, slot)
         token = self.record(n)
         require(n["type_id"] == 0 and n["coerced_type"] == n["captures"] == -1,
                 "expected a void action")
+        if n["kind"] == 20 and n["first"] >= 0 and row(self.nodes, n["first"])["type_id"] == 12:
+            return self.edit_trace(n, scope, slot)
         if n["kind"] == 11:
             actions = list(chain(self.nodes, n["first"]))
             return self.edit_block(actions, scope, slot)
@@ -5521,7 +5596,8 @@ class Projection:
         if k == 14:
             spelling = t["text"]
             contents = spelling[1:-1]
-            require(byte_literal(spelling)
+            # A message is bound to the module data like any stream payload.
+            require(byte_literal(spelling, 4095 if self.printing else 48)
                     and byte_view(row(self.types, ty)) and n["integer"] == 0
                     and all(n[key] == -1 for key in ("first", "left", "right", "third", "symbol",
                                                     "coerced_type", "captures")), "invalid byte literal")

@@ -316,6 +316,23 @@ host writes each requested view in order, returns normally and leaves
 module state unchanged. It covers the requests made by the program.
 Host failures and device delivery are outside the theorem.
 
+### Beside a record update
+
+A void body that edits its record can also make one call to a stream
+helper. The capture stores its trace in one more field of the record,
+numbered after all declared fields. The field starts as the empty trace,
+so a path that reports nothing leaves `S.bit(True{})` there. The
+[option setters](../examples/options) use this for `DriverOptions`,
+which has fields 0 to 49. Their [laws](../examples/options/target/LAWS.bend)
+state the new option on a known name. On an unknown name the option
+keeps its old value, `bad` is set, and field 50 holds the three writes
+of the diagnostic. The order between a write and a store to the record
+is not observed.
+
+The call must be in the entry function, whose only record must be the
+one it edits. The helper must take one byte view. A second call is
+rejected, since it would replace the events of the first one.
+
 For `driver_help`, the middle write loads `GOOSE_TO_WASM_VERSION`.
 The two projections resolve its immutable literal declaration. The
 module checker runs the compiler's straight-line initializer through

@@ -537,7 +537,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
                 raise ValueError("inconsistent integer table element")
             columns = [{"ordinal": 0, "offset": 0, "type": ty, "name": "value"}]
         if append:
-            if ty != 5:
+            if ty not in (4, 5):
                 raise ValueError("unsupported scalar row write")
             return {"mode": mode, "row": ty, "stride": stride, "fields": [], "append": True,
                     "columns": [{"ordinal": 0, "offset": 0, "type": ty, "name": "value"}]}
@@ -767,6 +767,25 @@ def audit_inputs(kernel, signature, capture, function, target):
         raise ValueError("invalid output record selection")
     link = root.get("link")
     revision = root.get("revision")
+    trace = root.get("trace")
+    if any("trace" in fn for fn in capture["functions"][1:]):
+        raise ValueError("stream trace outside the entry")
+    printers = [fn for fn in capture["functions"][1:] if "output" in fn]
+    if "trace" in root:
+        # One more logical field follows every declared field. The field
+        # numbers of the declaration therefore cannot denote the trace.
+        if (type(trace) is not int or not projected or "others" in projected
+                or trace != len(projected["fields"]) or root["results"] or "output" in root
+                or any("table" in f and (f["table"].get("append") or f["table"].get("revise"))
+                       for f in projected["observed"])
+                or any(root.get(k) is not None for k in ("reference", "writer", "product", "receiver", "link",
+                                                         "revision", "emission", "guarded_push", "edit_append", "walk"))
+                or capture.get("globals") or not printers
+                or any(fn["output"] is not True or fn["params"] not in ([], [12]) or fn["results"]
+                       for fn in printers)):
+            raise ValueError("invalid stream trace beside a record update")
+    elif printers and "output" not in root:
+        raise ValueError("unobserved stream output")
     if target is not None:
         queries = nested_queries(capture["functions"])
         if queries or "nested" in target:
@@ -802,6 +821,9 @@ def audit_inputs(kernel, signature, capture, function, target):
                 or target["results"] != (["bool"] if depth else ["i64"])):
             raise ValueError("wrong recursive receiver, key or traversal")
     slice_edit = False
+    appended = [root["edit_append"]] if "edit_append" in root else []
+    if any("edit_append" in f for f in capture["functions"][1:]):
+        raise ValueError("nested append without a row reservation")
     if revision is not None and (type(revision) is not int or not projected or root["results"] not in ([], [1], [5])
                                  or link or ("walk" in root and not root["results"])
                                  or any(k in root for k in ("guarded_push", "emission", "row_argument"))):
@@ -849,10 +871,14 @@ def audit_inputs(kernel, signature, capture, function, target):
         if revision is not None:
             writes = [f["ordinal"] for f in fields if f.get("table", {}).get("revise")]
             slice_edit = any(f.get("table", {}).get("mode") == "mutable" for f in fields)
-            if slice_edit and (root["results"] or sum("table" in f for f in fields) != 1):
+            if appended and (type(appended[0]) is not int or not slice_edit or appended == [revision]
+                             or "append_count" in root
+                             or any(f["table"]["mode"] != "dynamic" for f in fields if f["ordinal"] in appended)):
+                raise ValueError("invalid append beside a mutable slice")
+            if slice_edit and (root["results"] or sum("table" in f for f in fields) != 1 + ("edit_append" in root)):
                 raise ValueError("invalid mutable slice profile")
             if (len(records) != 1 or records[0]["name"].startswith("const ") or writes != [revision]
-                    or any(f.get("table", {}).get("append") for f in fields)
+                    or [f["ordinal"] for f in fields if f.get("table", {}).get("append")] != appended
                     or any(t not in TYPES or t == 12 for t in params[len(fields):])):
                 raise ValueError("invalid existing-row layout")
         if link:
@@ -941,6 +967,8 @@ def audit_inputs(kernel, signature, capture, function, target):
             or signature.get("emission") != root.get("emission")
             or signature.get("link") != link
             or signature.get("revision") != revision
+            or signature.get("edit_append") != root.get("edit_append")
+            or signature.get("trace") != trace or type(signature.get("trace")) is not type(trace)
             or signature.get("receiver") != receiver or type(signature.get("receiver")) is not type(receiver)
             or signature.get("reference") != ref or signature["memory"] != memory
             or signature.get("product") != root.get("product")):
@@ -1037,7 +1065,7 @@ def audit_inputs(kernel, signature, capture, function, target):
            and not root.get("product")
            and params.count(12) + sum(f.get("table", {}).get("row") == 6 for f in fields) == 1)
     if images and (flags or ref or writer or revision is not None
-                   or not (streams or view_result or predicate or tag)):
+                   or not (streams or trace is not None or view_result or predicate or tag)):
         raise ValueError("expected a read-only predicate, i64 tag or byte view without global flags")
     for image in (target or {}).get("output_globals", []):
         a = image["address"]
@@ -1053,6 +1081,8 @@ def audit_inputs(kernel, signature, capture, function, target):
                    and receiver in (None, position)
                    and not records[position]["name"].startswith("const "))
         value = "Semantics_3a_blank"
+        if trace is not None:
+            value = f"(Semantics_3a_put {nat(trace, 8191)} (Semantics_3a_bit (.True, ())) {value})"
         cells = constructor("Wasm_3a_Unknown")
         for i, field in reversed(list(enumerate(observed, first))):
             table = field.get("table")
@@ -1362,6 +1392,10 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
         elif signature.get("output"):
             out, err = wasm["streams"]
             runner = f"(Wasm_3a_output Target_3a_code {slots} x{m} {nat(out)} {nat(err)})"
+        elif signature.get("trace") is not None:
+            out, err = wasm["streams"]
+            runner = (f"(Wasm_3a_run__traced +Target_3a_code +{slots} x{m} "
+                      f"{nat(signature['trace'], 8191)} {nat(out)} {nat(err)})")
         elif search is not None:
             if search not in tables or walk not in tables or walk == search or not wasm.get("recursive"):
                 raise ValueError("missing independent search bounds")
@@ -1378,7 +1412,9 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             observed = signature["projected"]["observed"]
             if walk is not None and (walk not in tables or not signature["results"]):
                 raise ValueError("invalid loop bound in receiver update")
-            if any(f.get("table", {}).get("mode") == "mutable" for f in observed):
+            if signature.get("edit_append") is not None:
+                runner = f"(Wasm_3a_run__append +Target_3a_code +{slots} x{m})"
+            elif any(f.get("table", {}).get("mode") == "mutable" for f in observed):
                 runner = f"(Wasm_3a_run Target_3a_code {slots} x{m})"
             elif len(observed) > 1:
                 # Bind the original receiver independently of Target.inputs.

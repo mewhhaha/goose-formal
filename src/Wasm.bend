@@ -271,6 +271,10 @@ type Slot is Data:
   # State. The initial fields travel in the pointer only for entry.
   Mutable{address: Nat, offset: Nat, initial: Slot}
   Entry{offset: Nat, ordinal: Nat, value: Slot, rest: Slot}
+  # Host writes made beside a record update, in execution order below
+  # the last field. No load or store of a field can reach them, and
+  # only run_traced accepts a final record which contains one.
+  Written{index: Immediate, bytes: Slot, rest: Slot}
   Dest{address: Nat, offset: Nat}
   Frame{offset: Nat}
   Ceiling{}
@@ -743,6 +747,25 @@ def stored(fields: Slot, sp: Slot, ls: Locals, stack: Stack) -> Flow:
       Trap{}
     case cells:
       Run{ls, stack, Editing{sp, cells}}
+
+def written(fields: Slot, index: Immediate, bytes: Slot) -> Slot:
+  match fields:
+    case Entry{at, ordinal, value, rest}:
+      Entry{at, ordinal, value, written(rest, index, bytes)}
+    case Written{first, data, rest}:
+      Written{first, data, written(rest, index, bytes)}
+    case Unknown{}:
+      Written{index, bytes, Unknown{}}
+    # The unknown bytes make the final trace fault.
+    case other:
+      Written{index, Unknown{}, other}
+
+def host_write(index: Immediate, bytes: Slot, ls: Locals, stack: Stack, state: State) -> Flow:
+  match state:
+    case Editing{sp, fields}:
+      Run{ls, stack, Editing{sp, written(fields, index, bytes)}}
+    case _:
+      Trap{}
 
 def write_current(at: Nat, value: Slot, wide: Bool, ls: Locals, stack: Stack, state: State) -> Flow:
   match state:
@@ -2442,6 +2465,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Trap{}
     case Abort{target} _:
       Trap{}
+    case WriteBytes{target} Push{bytes, s}:
+      host_write(target, bytes, ls, s, state)
     case op Push{Small{b}, Push{Small{a}, s}}:
       push(compare32(op, a, b), ls, s, state)
     # i32.const 0 and 1 use Flag even when compared to a byte.
@@ -4261,6 +4286,32 @@ def output(code: Code,ls: Locals,m: Nat,out: Nat,err: Nat) -> S.Value:
 def run(code: Code, locals: Locals, m: Nat) -> S.Value:
   run_with(code,locals,m,10n)
 
+# A record update may also write to a stream. The trace is one more
+# logical field, numbered after every declared field of the record.
+def host_trace(tail: Slot, +out: Nat, +err: Nat) -> S.Value:
+  match tail:
+    case Written{index, bytes, rest}:
+      event = S.apply(~S.pair,stream(index,out,err),bytes_of(bytes))
+      S.apply(~S.pair,event,host_trace(rest,out,err))
+    case Unknown{}: S.bit(True{})
+    case _: S.Fault{}
+
+def traced_snapshot(fields: Slot, +key: Nat, +out: Nat, +err: Nat) -> S.Value:
+  match fields:
+    case Entry{at, ordinal, value, rest}:
+      S.put(ordinal,scalar(value),traced_snapshot(rest,key,out,err))
+    case tail: S.put(key,host_trace(tail,out,err),S.blank())
+
+def traced_observe(f: Flow, +key: Nat, +out: Nat, +err: Nat) -> S.Value:
+  match f:
+    case Run{ls,EmptyStack{},Editing{Saved{},fields}}: traced_snapshot(fields,key,out,err)
+    case Fork{b,y,n}: S.choose(S.bit(b),traced_observe(y,key,out,err),traced_observe(n,key,out,err))
+    case _: S.Fault{}
+
+def run_traced(+code: Code, +ls: Locals, m: Nat, key: Nat, out: Nat, err: Nat) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
+  traced_observe(limited_in(code,start,m,10n,allowance(code)),key,out,err)
+
 # Only the empty alias chain is allowed. Reject any live backedge.
 def link_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
   once(first)
@@ -4603,3 +4654,94 @@ def emit_with(code: Code, ls: Locals, m: Nat, room: Nat, fuel: Nat) -> S.Value:
 
 def emit(code: Code, ls: Locals, m: Nat, room: Nat) -> S.Value:
   emit_with(code,ls,m,room,10n)
+
+# A record can own a dynamic table next to its scalar fields and one
+# fixed slice. The linking state keeps the current fields, its base state
+# keeps the arena of the growing table. The input layout gives them
+# disjoint storage, so an instruction can touch only one of the two.
+def field_address(v: Slot) -> Bool:
+  match v:
+    case Mutable{ptr,at,initial}: True{}
+    case Existing{i,cols,at}: True{}
+    case RowBase{base,stride,SliceAt{key,cols},rows}: True{}
+    case _: False{}
+
+# Only memory accesses and address arithmetic choose the record. Other
+# operations, including the frame pointer, belong to the arena state.
+def record_operand(i: Instr, stack: Stack) -> Bool:
+  match i stack:
+    case Add32{} Push{v,Push{a,s}}: field_address(a)
+    case Load32{off} Push{a,s}: field_address(a)
+    case Load8{} Push{a,s}: field_address(a)
+    case Load64{} Push{a,s}: field_address(a)
+    case LoadField{wide,off} Push{a,s}: field_address(a)
+    case Store32{off} Push{v,Push{a,s}}: field_address(a)
+    case Store64{} Push{v,Push{a,s}}: field_address(a)
+    case StoreByte{} Push{v,Push{a,s}}: field_address(a)
+    case StoreNext64{} Push{v,Push{a,s}}: field_address(a)
+    case StoreField{wide,off} Push{v,Push{a,s}}: field_address(a)
+    case _ _: False{}
+
+def rejoin(flow: Flow, +st: State) -> Flow:
+  match flow:
+    case Run{ls,s,Editing{sp,fields}}: Run{ls,s,Linking{st,fields,Nil{},Unknown{}}}
+    case Fork{b,l,r}: Fork{b,rejoin(l,st),rejoin(r,st)}
+    case _: Trap{}
+
+def append_route(mine: Bool, i: Instr, s: Stack, ls: Locals, +st: State, +fields: Slot, m: Nat, budget: Nat) -> Flow:
+  match mine:
+    case True{}: rejoin(step_with(i,s,ls,Editing{Saved{},fields},m,budget),st)
+    case False{}: retain(step_with(i,s,ls,st,m,budget),fields,Nil{},Unknown{})
+
+# A four-byte element goes directly to the reserved arena slot. The
+# length store publishes it, as for one i64 element or a copied record.
+def store_element(x: Nat, ls: Locals, s: Stack, state: State) -> Flow:
+  match state:
+    case Writing{sp,Nil{},Nil{},0n,0n,4n,Area{0n,mem,Building{4n,1n,layout,Column{0n,0n,Dword{},Unknown{}},xs,Nil{},False{},Nil{}}}}:
+      area : Workspace = Area{0n,mem,Building{4n,1n,layout,Unknown{},xs,[S.Scalar{B.low(32n,x)}],True{},Nil{}}}
+      Run{ls,s,Writing{sp,Nil{},Nil{},0n,0n,4n,area}}
+    case _: Trap{}
+
+def append_step(+i: Instr, +s: Stack, +ls: Locals, +st: State, +fields: Slot, m: Nat, budget: Nat) -> Flow:
+  match i s:
+    case Store32{0n} Push{Offset{x},Push{Frontier{0n,4n},t}}:
+      retain(store_element(x,ls,t,st),fields,Nil{},Unknown{})
+    case Store64{} Push{Limit{True{},0n},Push{Frame{at},t}}:
+      retain(stage(at,8n,S.Ones{64n},ls,t,st),fields,Nil{},Unknown{})
+    case op t: append_route(record_operand(op,t),op,t,ls,st,fields,m,budget)
+
+def append_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
+  match state:
+    case Linking{st,fields,Nil{},Unknown{}}: append_step(i,s,ls,st,fields,m,budget)
+    case _: Trap{}
+
+# Exactly one observed field has a row reservation.
+def append_arena(fields: Slot) -> State:
+  match fields:
+    case Entry{at,key,Header{h,Rows{ptr,stride,Reserved{columns},rows}},rest}: row_writer(stride,columns,rows)
+    case Entry{at,key,value,rest}: append_arena(rest)
+    case _: Plain{Unknown{}}
+
+def append_start(ls: Locals, receiver: Slot) -> Flow:
+  match receiver:
+    case Mutable{ptr,0n,+fields}: Run{ls,EmptyStack{},Linking{append_arena(fields),fields,Nil{},Unknown{}}}
+    case _: Trap{}
+
+def append_snapshot(fields: Slot, +rows: S.Value) -> S.Value:
+  match fields:
+    case Entry{at,key,Header{h,Rows{ptr,stride,Reserved{columns},old}},rest}:
+      S.put(key,rows,append_snapshot(rest,rows))
+    case Entry{at,key,value,rest}: S.put(key,scalar(value),append_snapshot(rest,rows))
+    case Unknown{}: S.blank()
+    case _: S.Fault{}
+
+def append_observe(f: Flow) -> S.Value:
+  match f:
+    case Run{ls,EmptyStack{},Linking{Writing{Saved{},prefix,suffix,n,pos,cap,Area{0n,mem,image}},fields,Nil{},Unknown{}}}:
+      append_snapshot(fields,observe_write(image,prefix,suffix,n,pos,cap))
+    case Fork{b,y,n}: S.choose(S.bit(b),append_observe(y),append_observe(n))
+    case _: S.Fault{}
+
+def run_append(+code: Code, +ls: Locals, m: Nat) -> S.Value:
+  start = append_start(ls,get(ls,0n))
+  append_observe(drive(~append_advance,~link_loop,code,start,m,10n,10n,allowance(code)))

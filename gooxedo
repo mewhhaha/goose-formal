@@ -55,6 +55,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "DeclFrame.bend", "DeclCheck.bend", "DeclLoop.bend",
                      "ScanPatch.bend",
                      "ScanMachine.bend",
+                     "ScanEdge.bend",
                      "CacheRound.bend",
                      "CacheSource.bend", "CacheFrame.bend",
                      "CacheProgram.bend",
@@ -215,7 +216,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "TypeHash.bend", "BucketIndex.bend", "Links.bend", "Chains.bend",
                      "PathComplete.bend", "PathBound.bend", "PathLoop.bend", "WalkFinish.bend", "NodeWalk.bend", "NodeMachine.bend", "PathSource.bend",
                      "PathBranch.bend", "PathMachine.bend", "Token.bend", "TokenMachine.bend",
-                     "ByteMatch.bend", "SelectedFlow.bend", "StaticCompare.bend", "StaticViews.bend",
+                     "ByteMatch.bend", "SelectedFlow.bend", "StaticCompare.bend", "StaticViews.bend", "RecordCompare.bend", "OptionChain.bend", "OptionSource.bend",
                      "TokenLoop.bend", "TokenSite.bend", "TokenCall.bend", "TokenBranch.bend",
                      "ParserBounds.bend", "ParserLiteral.bend", "ParserMachine.bend", "LookMachine.bend",
                      "ByteScan.bend", "Each.bend", "Window.bend", "TokenWindow.bend", "WindowMachine.bend", "TokenCompare.bend", "KeywordMachine.bend",
@@ -439,6 +440,8 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                           **({"emission": captured.emission} if captured.emission else {}),
                           **({"link": captured.link} if captured.link else {}),
                           **({"revision": captured.revision} if captured.revision is not None else {}),
+                          **({"edit_append": captured.edit_append} if captured.edit_append is not None else {}),
+                          **({"trace": captured.trace} if captured.trace is not None else {}),
                           **({"receiver": captured.receiver} if captured.receiver is not None else {}),
                           **({"projected": captured.projected} if captured.projected else {}),
                           **({"product": captured.product} if captured.product else {})},
@@ -705,7 +708,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         "excluded": ["callers", "compiler correctness", "optimized code", "runtime behavior"],
     })
     for link in captured.evidence.get("intrinsics", {}).values():
-        if captured.output:
+        if captured.output or captured.trace is not None:
             receipt["assumptions"].append(
                 f"The host service {link['text']} writes the given bytes to its named stream in order, "
                 "returns normally and leaves module state unchanged.")
@@ -820,7 +823,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             receipt["assumptions"].append(
                 "The referenced global view descriptors and their bytes retain the values "
                 "computed by the checked startup path up to main.")
-        if (captured.returns_view or captured.output) and receipt["wasm"].get("static_views"):
+        if (captured.returns_view or captured.output or captured.trace is not None) and receipt["wasm"].get("static_views"):
             receipt["assumptions"].append(
                 "The referenced static bytes retain their module initialization values. "
                 "Literal views expose contents and length, excluding pointer identity and write permission.")

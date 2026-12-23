@@ -1247,6 +1247,9 @@ def compiler_runtime(name, folder):
           or name.startswith("guide_section_")):
         import output
         output.check(folder)
+    elif name in ("driver_set_error_format", "driver_set_color", "driver_set_runner", "driver_set_target"):
+        import option_setters
+        option_setters.check(folder)
     elif name in ("ws_count", "ws_len"):
         import signed_ops
         signed_ops.slice_size(folder)
@@ -1347,6 +1350,9 @@ def compiler_runtime(name, folder):
     elif name in ("cg_scan_patch", "cg_scan_print_root"):
         import scan_patch
         scan_patch.check(folder)
+    elif name in ("cg_scan_edge", "cg_scan_capture_edge"):
+        import scan_edge
+        scan_edge.check(folder)
     elif name == "cg_byte_record":
         import byte_record
         byte_record.check(folder)
