@@ -626,6 +626,7 @@ class Projection:
         self.bindings = {}
         self.local_rows = {}
         self.live_rows = {}
+        self.borrowed_rows = []
         self.constants = {}
         self.output_globals = {}
         self.globals = {}
@@ -1051,7 +1052,8 @@ class Projection:
         typ = row(self.types, n["type_id"])
         value = row(self.nodes, n["right"])
         borrowed = typ["kind"] == 7
-        require(fn["left"] >= 0 and value["type_id"] == typ["id"]
+        update = fn["left"] < 0
+        require((not update or borrowed) and value["type_id"] == typ["id"]
                 and value["captures"] == value["coerced_type"] == -1, "invalid row binding")
         if borrowed:
             self.record(value)
@@ -1073,6 +1075,8 @@ class Projection:
         info = {"name": f"const {name}&" if borrowed else name}
         slot = self.bind(fn, n, 10, scope, info)
         self.local_rows[n["symbol"]] = (table, borrowed)
+        if update:
+            self.borrowed_rows.append(tab)
         if borrowed and fn["id"] in self.revising:
             # Check the borrow at its declaration. Retain the evaluated
             # index, not a row snapshot or an expression to evaluate again.
@@ -1612,7 +1616,11 @@ class Projection:
                 require(len(references) == 1 and keys, "expected one exclusive fixed-length table")
                 inline = all(f["table"]["mode"] == "inline" for f in tables)
                 scalar = any(f["table"]["row"] in TYPES for f in tables if f["ordinal"] in keys)
-                if inline and (None in edited or len(keys) > 1 or scalar):
+                # A borrowed row is read once, at its binding. This matches
+                # the source only while no store can reach its table.
+                held = {f"G.Member{{{output}n, {f['ordinal']}n}}" for f in tables if f["ordinal"] not in keys}
+                require(set(self.borrowed_rows) <= held, "a row is borrowed from a table that changes")
+                if inline and (None in edited or len(keys) > 1 or scalar or self.borrowed_rows):
                     # Every store names its table by the header's offset, so
                     # several tables and scalar fields can change together.
                     entry["keyed"] = sorted(keys)
@@ -1654,6 +1662,7 @@ class Projection:
                 entry["descent"] = {"loop": statements[-2]["id"], "targets": [],
                                     "row": statements[0]["symbol"]}
             tree = self.statements(fn, statements, results, scope, prefixes)
+        require(not self.borrowed_rows or "keyed" in entry, "expected fixed-length tables beside a borrowed row")
         if key in self.revising or "revision" in entry:
             # Observations are shared across reborrows. Only an assignment
             # or a checked call determines which field the function writes.
@@ -2325,6 +2334,11 @@ class Projection:
             if n["kind"] == 10:
                 if slot in self.editable:
                     self.record(n)
+                if slot in self.editable and row(self.types, n["type_id"])["kind"] == 7:
+                    require(not n["flags"] & ((1 << 23) | 1), "expected an immutable row borrow")
+                    local, value = self.bind_row(fn, n, scope)
+                    prefixes.append(f"G.Let{{{local}n, {value},")
+                    continue
                 require(n["type_id"] in TYPES and not n["flags"] & (1 << 23)
                         and row(self.nodes, n["right"])["type_id"] == n["type_id"],
                         "expected an unconverted scalar binding before the store")

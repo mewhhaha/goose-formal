@@ -1,20 +1,33 @@
 """Check stores to two arrays of one record, each through its own header."""
 import copy
 import json
+import os
 from pathlib import Path
 import subprocess
+import tempfile
 
 from changes import checked_rows, reject_ir, reject_wasm
-from trusted import kernel
+from trusted import capture, kernel
 
 ROOT = Path(__file__).resolve().parent.parent
 CHANGES = {
-    "mark": [("write the summary bit to the words", "100e41186a22", "100e41006a22"),
+    "mark": [("write the summary bit to the words", "100f41186a22", "100f41006a22"),
              ("store the summary mask in the word", "20028421052004", "20038421052004"),
              ("clear instead of set", "2002842105", "2002832105")],
-    "erase": [("write the summary bit to the words", "100e41186a22", "100e41006a22"),
+    "erase": [("write the summary bit to the words", "100f41186a22", "100f41006a22"),
               ("clear the summary early", "4200520d00", "4200510d00"),
               ("set instead of clear", "2002427f85832105", "2002427f85842105")],
+    "release": [("borrow the key of another row", "2001a741096c", "2002a741096c"),
+                ("read another column of the key", "41086a2d0000", "41046a2d0000"),
+                ("clear the summary early", "4200520d00", "4200510d00"),
+                ("leave the last index unchanged", "2106200221072006", "2106200121072006")],
+}
+# A borrow is a snapshot in both models. That is only right while nothing
+# in the function can write or move the row.
+BORROWS = {
+    "stale": ("m.keys[cell].root = 3;", "a row is borrowed from a table that changes"),
+    "grown": ("m.keys.push(Key { 1, 2, false });", "expected a void action"),
+    "unwritten": ("", "expected one exclusive fixed-length table"),
 }
 
 
@@ -27,6 +40,28 @@ def verify():
     subprocess.run([ROOT / "gooxedo", "replay", module, "--require-current", "--check-calls"], check=True)
     for row in json.loads(module.read_bytes())["functions"]:
         check(module.parent / f"function-{row['root']}")
+    borrows(source / "pair.goose")
+
+
+def borrows(source):
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "borrows.goose"
+        path.write_text(source.read_text() + "".join(
+            f"fn {name}(m: Marks&, cell: i64) {{\n    let key: const Key& = m.keys[cell];\n"
+            f"    {store}\n    if key.global {{ m.last = cell; }}\n}}\n" for name, (store, _) in BORROWS.items()))
+        raw = json.loads(subprocess.check_output(
+            [os.environ["GOOSEW"], "--library", "-O2", "--check", "--dump-ir", path]))
+    ir = {k: {n["id"]: n for n in raw[k]} for k in capture.TABLES}
+    ir["pointer_bytes"], ir["sources"] = raw["pointer_bytes"], raw["sources"]
+    for name, (_, expected) in BORROWS.items():
+        root = capture.select(raw, name)
+        try:
+            capture.capture_root(ir, root["id"])
+        except ValueError as error:
+            assert expected in str(error), (name, error)
+        else:
+            raise AssertionError(f"accepted a borrowed row in {name}")
+    print("Rejected", len(BORROWS), "unsupported row borrows")
 
 
 def check(folder):
@@ -42,11 +77,20 @@ def check(folder):
     changes = []
     for store in [n for n in nodes.values() if n["kind"] == 36]:
         index = nodes[store["left"]]
+        if index["kind"] == 21:
+            changes.extend([(index, "symbol", fields[2]), (store, "integer", 38)])
+            continue
         member = nodes[index["left"]]
         other = fields[1 - fields.index(member["symbol"])]
         changes.extend([(store, "integer", 36), (store, "symbol", root), (store, "right", index["right"]),
                         (index, "type_id", 5), (index, "third", index["right"]), (index, "integer", 1),
                         (member, "symbol", other), (member, "type_id", 9)])
+    for local in [n for n in nodes.values() if n["kind"] == 10 and n["type_id"] in ir["types"]
+                  and ir["types"][n["type_id"]]["kind"] == 7]:
+        index = nodes[nodes[local["right"]]["left"]]
+        member = nodes[index["left"]]
+        changes.extend([(local, "flags", local["flags"] | 1), (index, "third", index["right"]),
+                        (member, "symbol", fields[0]), (ir["types"][local["type_id"]], "flags", 0)])
     reject_ir(ir, root, changes)
 
     # The writable tables are part of the checked declaration. Dropping one

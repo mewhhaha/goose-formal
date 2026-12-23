@@ -556,6 +556,12 @@ The result is the whole projected record. The arrays are embedded
 `[>..]` fields with integer elements, and their lengths stay fixed. Receipts
 assume that the receiver, the payloads and scratch are pairwise disjoint.
 
+`release` also stores a scalar and holds `const Key&` from a third array
+of the record. Capture binds that row once, before the stores. A snapshot
+agrees with the source only while the row cannot change, so the capture
+rejects a mutable binding and a borrow from any array the function
+writes or grows. The interpreter reads the held row from the initial keys.
+
 The laws state both final arrays. `erase` clears the summary bit only
 if the updated word is zero. They do not relate the caller's `bit` and
 `group_bit` to the index or prove that the summary was correct before

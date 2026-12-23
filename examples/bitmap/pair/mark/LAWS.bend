@@ -13,4 +13,4 @@ law mark:
   for +x: Nat
   for +y: Nat
   for ok: {G.eval(Entry.entry(),C.inputs(xs,ys,i,x,y),S.Exact{}) == S.bit(True{}) : S.Value}
-  {Model.run(xs,ys,i,x,y) == S.Good{P.owner(P.edited(P.Mark{},xs,i,x),P.edited(P.Mark{},ys,P.group(i),y))} : S.Value}
+  {Model.run(xs,ys,i,x,y) == S.Good{P.owner(P.edited(P.Mark{},xs,i,x),P.edited(P.Mark{},ys,P.group(i),y),S.EmptyRecord{})} : S.Value}
