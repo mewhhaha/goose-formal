@@ -20,7 +20,7 @@ TOKEN = re.compile(r"λ|=>|->|\(,\)|\(\)|[\w.]+|\S", re.ASCII)
 
 class Reader:
     def __init__(self, src):
-        if len(src) > 2_000_000:
+        if len(src) > 3_000_000:
             raise Unsupported("declaration too large for branch search")
         self.items = TOKEN.findall(src)
         self.pos = 0
