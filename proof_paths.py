@@ -15,15 +15,16 @@ from pathlib import Path
 from threading import Lock
 
 import proof_search
-from proof_terms import Book, Neutral, Term, Unsupported, wrap
+from proof_terms import FUNCTION, Book, Neutral, Term, Unsupported, variables, wrap
 
 
 _reduction_lock = Lock()
 
 
 def terms(t):
+    """The subterms that do not mention the variable of a waiting continuation."""
     yield t
-    if t.name != "#":
+    if t.name not in ("#", FUNCTION):
         for a in t.args:
             yield from terms(a)
 
@@ -40,8 +41,38 @@ def abstract(prefix):
     return Term("$" + prefix)
 
 
+def stored_field(term):
+    """The table, row, column and value of a store that still computes its value."""
+    if term.name != "Semantics_3a_apply:revise" or term.args[0].name != ".Semantics_3a_Good":
+        return None
+    table, = term.args[0].args
+    place = term.args[1]
+    if table.name != ".Semantics_3a_Table" or place.name != "Semantics_3a_apply:pair":
+        return None
+    row, cell = place.args
+    if cell.name != "Semantics_3a_apply:pair":
+        return None
+    words = []
+    for value in (row, cell.args[0]):
+        if value.name != ".Semantics_3a_Good" or value.args[0].name != ".Semantics_3a_Word":
+            return None
+        words.append(value.args[0].args[0])
+    return (table.args[0], *words, cell.args[1])
+
+
+class Repeated(Exception):
+    """A decision is needed again below the branch that made it."""
+
+
 class Search:
-    def __init__(self, book, params, prefix, predicate=False):
+    def __init__(self, book, params, prefix, predicate=False, remember=False):
+        self.path = []
+        # A store can bring back a test that the path has already
+        # decided. Such a test keeps the evidence of its outcome.
+        self.remember = remember
+        self.repeated = set()
+        self.decided = {}
+        self.facts = {}
         self.used_guards = set()
         self.predicate = predicate
         self.size = 0
@@ -101,7 +132,7 @@ class Search:
         text = compact.pretty()
         if len(text) < 70:
             return compact
-        names = {a.name[1:] for a in terms(compact) if a.name.startswith("$")}
+        names = {a[1:] for a in variables(compact)}
         if not names.issubset(self.params):
             return compact
         args = [p for p in self.params if p in names]
@@ -154,6 +185,7 @@ class Search:
                     return t, "Bool", ["True", "False"]
         raise Unsupported(
             "could not prove the remaining branch " + str([x.pretty()[:225] for x in data])
+            + "".join(f"\n  after {step}" for step in self.path)
         )
 
     def compared_flags(self, data):
@@ -177,7 +209,9 @@ class Search:
         # The function arguments already bind the two flags.
         names = [x.name[1:] for x in pair]
         remaining = [a for a in args if a not in names]
-        params = ", ".join(f"+{a}: {self.params[a]}" for a in [*remaining, *names])
+        types = {name: text for text, (name, _, _) in zip(self.known(), self.facts.values())}
+        binding = [*(a for a in remaining if a not in types), *names, *types]
+        params = ", ".join(types.get(a) or f"+{a}: {self.params[a]}" for a in binding)
         body = []
         goal = self.statement([self.render(x) for x in data])
         for a, b in product((".True", ".False"), repeat=2):
@@ -188,7 +222,7 @@ class Search:
         self.helpers.append(
             f"def {fn}({params}) ->\n  {goal}:\n  match {' '.join(names)}:\n" + "\n".join(body)
         )
-        return f"{fn}({', '.join([*remaining, *names])})"
+        return f"{fn}({', '.join(binding)})"
 
     def bounds(self, data, pivot):
         # The lower comparison can take place before sign extension.
@@ -250,6 +284,29 @@ class Search:
                 test = Term("Cmp.is__lt", (Term("Nat.cmp", (index, size)),))
                 good = Term(".Semantics_3a_Good", (Term(".Semantics_3a_Word", (cell,)),))
                 return term, Term("Semantics_3a_within", (test, good)), f"Y.checked({args})"
+        return None
+
+    def row_edit(self, data):
+        # A replaced field keeps the length of its table. The bound check
+        # of the store comes first, so an absent row still faults.
+        for expression in data:
+            for term in terms(expression):
+                if term.name == "Semantics_3a_set__row":
+                    args = term.args
+                    table = Term(".Semantics_3a_Table", (Term("Semantics_3a_replaced", args),))
+                    lemma, value = "E.checked", Term(".Semantics_3a_Good", (table,))
+                elif args := stored_field(term):
+                    lemma, value = "E.stored", self.book.quote(self.book.invoke("RowEdit_3a_written", args))
+                elif term.name == "Semantics_3a_rows" and term.args[0].name == "Semantics_3a_replaced":
+                    args = term.args[0].args
+                    lemma, after = "E.length", Term("Semantics_3a_rows", args[:1])
+                else:
+                    continue
+                if lemma != "E.length":
+                    inside = Term("Nat.cmp", (args[1], Term("Semantics_3a_rows", args[:1])))
+                    after = Term("Semantics_3a_within", (Term("Cmp.is__lt", (inside,)), value))
+                self.used_guards.add("edit")
+                return term, after, f"{lemma}({', '.join(x.pretty() for x in args)})"
         return None
 
     def covered(self, data, bindings, args, tests, valid):
@@ -406,9 +463,38 @@ class Search:
                     motive = self.statement([self.render(replace(t, before, abstract("_"))) for t in data])
                     steps.append(f"%{lemma} : {motive}")
                     data = tuple(self.simplify(replace(t, before, after)) for t in data)
-            return "\n  ".join([*steps, self.prove(*data)])
+            return "\n  ".join([*steps, self.settled(data)])
         except Unsupported as error:
             raise Unsupported(f"{goal}: {error}") from error
+
+    def settled(self, data):
+        """Search again whenever a further decision has to be kept."""
+        before = (len(self.helpers), len(self.definitions), self.size, dict(self.memo),
+                  dict(self.shared), dict(self.uses))
+        while True:
+            try:
+                return self.prove(*data)
+            except Repeated:
+                helpers, definitions, self.size, memo, shared, uses = before
+                del self.helpers[helpers:], self.definitions[definitions:]
+                self.memo, self.shared, self.uses = dict(memo), dict(shared), dict(uses)
+                self.active, self.path, self.decided, self.facts = set(), [], {}, {}
+
+    def decision(self, pivot):
+        """The recorded outcome of a test that the path has already made."""
+        if not self.remember or pivot not in self.decided:
+            return None
+        if pivot not in self.facts:
+            if pivot in self.repeated:
+                raise Unsupported("a kept decision was lost")
+            self.repeated.add(pivot)
+            raise Repeated()
+        name, ctor, _ = self.facts[pivot]
+        return pivot, Term("." + ctor), name
+
+    def known(self):
+        return [f"+{name}: {{{ctor}{{}} == {pivot.pretty()} : {kind}}}"
+                for pivot, (name, ctor, kind) in self.facts.items()]
 
     def prove(self, *data):
         # A visible Good supplies an existential witness even when its
@@ -419,27 +505,31 @@ class Search:
                 return f"({answer.pretty()},{{==}})"
             if answer.name == ".Semantics_3a_Bit":
                 return f"({answer.args[0].pretty()},{{==}})"
-        if data in self.memo:
-            return self.memo[data]
+        key = (data, tuple(self.facts.items())) if self.facts else data
+        if key in self.memo:
+            return self.memo[key]
         if len(data) == 2 and data[0] == data[1]:
             return "{==}"
-        if data in self.active or len(self.active) > 32 or len(self.memo) > 160:
+        if data in self.active or len(self.active) > 32 or len(self.memo) > (640 if self.remember else 160):
             raise Unsupported("branch budget exhausted")
         self.active.add(data)
         for t in data:
             self.count(t)
-        scope = {a.name[1:] for x in data for a in terms(x) if a.name.startswith("$")}
+        scope = {a[1:] for x in (*data, *self.facts) for a in variables(x)}
         args = [k for k in self.params if k in scope]
-        binders = ", ".join(f"+{k}: {self.params[k]}" for k in args)
+        binders = ", ".join([*(f"+{k}: {self.params[k]}" for k in args), *self.known()])
+        args += [name for name, _, _ in self.facts.values()]
         if binders:
             binders += ", "
         coverage = None
         flags = self.compared_flags(data)
-        aligned = self.byte_read(data)
+        aligned = self.byte_read(data) or self.row_edit(data)
         if not flags and not aligned:
             pivot, kind, cases = self.pivot(data)
-            coverage = self.bounds(data, pivot) if self.prefix != "part" else None
-            aligned = self.linked_zero(data, pivot) if not coverage else None
+            aligned = self.decision(pivot)
+            if not aligned:
+                coverage = self.bounds(data, pivot) if self.prefix != "part" else None
+                aligned = self.linked_zero(data, pivot) if not coverage else None
         if flags:
             value = self.flag_cases(data, flags, args)
         elif coverage:
@@ -448,7 +538,7 @@ class Search:
             before, after, lemma = aligned
             goal = self.statement([self.render(x) for x in data])
             motive = self.statement([self.render(replace(x, before, abstract("_"))) for x in data])
-            proof = self.prove(*(replace(x, before, after) for x in data))
+            proof = self.prove(*(self.simplify(replace(x, before, after)) for x in data))
             name = self.prefix + str(len(self.helpers))
             self.helpers.append(
                 f"def {name}({binders.removesuffix(', ')}) ->\n  {goal}:\n"
@@ -458,23 +548,33 @@ class Search:
         else:
             goal = [self.render(replace(x, pivot, abstract("decision"))) for x in data]
             body = []
+            kept = pivot in self.repeated
+            fact = f"f{len(self.facts)}"
             for ctor in cases:
                 specialized = tuple(
                     self.simplify(replace(x, pivot, Term("." + ctor))) for x in data
                 )
+                self.path.append(f"{pivot.pretty()[:160]} = {ctor}")
+                self.decided[pivot] = ctor
+                if kept:
+                    self.facts[pivot] = fact, ctor, kind
                 proof = self.prove(*specialized)
+                self.facts.pop(pivot, None)
+                del self.decided[pivot]
+                self.path.pop()
                 body.append(f"    case {ctor}{{}}:\n      {proof}")
             name = self.prefix + str(len(self.helpers))
+            evidence = f", +{fact}: {{decision == {pivot.pretty()} : {kind}}}" if kept else ""
             self.helpers.append(
-                f"def {name}({binders}decision: {kind}) ->\n  {self.statement(goal)}:\n  match decision:\n"
+                f"def {name}({binders}decision: {kind}{evidence}) ->\n  {self.statement(goal)}:\n  match decision:\n"
                 + "\n".join(body)
             )
-            value = name + "(" + ", ".join([*args, pivot.pretty()]) + ")"
+            value = name + "(" + ", ".join([*args, pivot.pretty(), *(["{==}"] if kept else [])]) + ")"
         self.size += len(self.helpers[-1])
-        if self.size > 400_000:
+        if self.size > (2_000_000 if self.remember else 400_000):
             raise Unsupported("proof generation limit reached")
         self.active.remove(data)
-        self.memo[data] = value
+        self.memo[key] = value
         return value
 
 
@@ -487,8 +587,17 @@ import ./Capture.bend as C
 """
 
 
+def writes_record(capture):
+    """An update of single fields and existing rows of one record, without loops or pushes."""
+    root = capture.evidence["functions"][0]
+    return bool(capture.projected and not capture.results and capture.keyed is not None
+                and not root.get("idle_loops") and not root.get("pushes") and not capture.emission)
+
+
 def eligible(capture, contracts):
     """Keep the specialized arithmetic lemmas for simple guarded reads."""
+    if writes_record(capture):
+        return True
     if (
         not (capture.tables or capture.arithmetic
              or any("G.CheckedSigned{6n," in d or "G.Ctz64{" in d for d in capture.definitions))
@@ -518,10 +627,10 @@ def inspect(bend, run, source, modules, expected):
     """Ask the ordinary elaborator for the computational terms only."""
     with tempfile.TemporaryDirectory() as temp:
         dest = Path(temp)
-        for name in ("Goose", "Semantics", "Bits", "Signed", "Contracts", "Wasm"):
+        for name in ("Goose", "Semantics", "Bits", "Signed", "Contracts", "Wasm", "RowEdit", "ListLinks", "Token"):
             shutil.copyfile(source / f"{name}.bend", dest / f"{name}.bend")
         (dest / "Capture.bend").write_text(modules["Capture.bend"])
-        imports = IMPORTS
+        imports = IMPORTS + "import ./RowEdit.bend as RowEdit\n"
         if "Requires.bend" in modules:
             (dest / "Requires.bend").write_text(modules["Requires.bend"])
             imports += "import ./Requires.bend as Requires\n"
@@ -594,7 +703,11 @@ import ./Assume.bend as U
         if capture.predicate
         else book.invoke("Semantics_3a_word", (wrap("Zero"),))
     )
-    total = Search(book, params, "total", capture.predicate)
+    remember = writes_record(capture)
+    if remember:
+        # Every store is computed again on each path below it.
+        book.fuel, book.nodes = 10 * book.fuel, 10 * book.nodes
+    total = Search(book, params, "total", capture.predicate, remember)
     result = total.obligation("Safety.total", guarded(actual, outside))
     if entry:
         method = "predicate" if capture.predicate else "value"
@@ -614,7 +727,7 @@ import ./Assume.bend as U
         script[0] += "import ./Contracts.bend as K\n"
         rules = book.invoke("Requires_3a_rules", ())
         enforced = evaluate(book.invoke("Contracts_3a_enforce", (tree, rules)))
-        check = Search(book, params, "calls")
+        check = Search(book, params, "calls", remember=remember)
         fault = wrap("Semantics_3a_Fault")
         term = check.obligation("Safety.calls", guarded(enforced, fault), guarded(actual, fault))
         guarded_tree = "G.eval(K.enforce(C.tree(),Requires.rules()),env,S.Exact{})"
@@ -623,7 +736,7 @@ import ./Assume.bend as U
         script.extend([*check.definitions, *check.helpers, f"def Safety.calls({binders}):\n{repeat}  {body}"])
     if expected is not None:
         desired = evaluate(book.invoke("expected", ()))
-        post = Search(book, params, "post", predicate=capture.predicate)
+        post = Search(book, params, "post", capture.predicate, remember)
         fault = wrap("Semantics_3a_Fault")
         term = post.obligation("L.returns", guarded(actual, fault), guarded(desired, fault))
         if entry:
@@ -652,17 +765,21 @@ import ./Assume.bend as U
         script[0] += "import ./LinkedGuard.bend as D\n"
     if "byte" in guards:
         script[0] += "import ./QueryByte.bend as Y\n"
+    if "edit" in guards:
+        script[0] += "import ./RowEdit.bend as E\n"
     backend = None
     if target:
         # Execution is unconditional. Even on excluded rows, both
         # machines must agree, including agreement on a fault.
         vs = [*names, *capture.record_pointers, *capture.table_pointers]
         ps = [*vs, "m"]
-        machine = Search(book, {**dict.fromkeys(ps, "Nat"), **params}, "part", predicate=capture.predicate)
+        machine = Search(book, {**dict.fromkeys(ps, "Nat"), **params}, "part", capture.predicate, remember)
         modulus = abstract("m")
         locals_ = book.invoke("Target_3a_inputs", tuple(map(abstract, vs)))
         code = book.invoke("Target_3a_code", ())
-        compiled = book.invoke("Wasm_3a_run", (code, locals_, modulus))
+        # A function with a result can also return its updated record.
+        runner = "Wasm_3a_run__answer" if capture.receiver is not None and capture.results else "Wasm_3a_run"
+        compiled = book.invoke(runner, (code, locals_, modulus))
         source_value = evaluate(tree, wrap("Semantics_3a_Modulo", modulus))
         term = machine.obligation("Target.execution", book.quote(compiled), book.quote(source_value))
         duplicate = "".join(f"  +{n} = {n}\n" for n in ps)
@@ -677,6 +794,8 @@ import ./Assume.bend as U
             start += "import ./LinkedGuard.bend as D\n"
         if "byte" in machine.used_guards:
             start += "import ./QueryByte.bend as Y\n"
+        if "edit" in machine.used_guards:
+            start += "import ./RowEdit.bend as E\n"
         backend = (
             "\n\n".join(
                 [
@@ -700,11 +819,13 @@ def propose(bend, run, source, modules, capture, contracts, expected, supplied_l
     with _reduction_lock:
         limit = sys.getrecursionlimit()
         try:
-            sys.setrecursionlimit(max(limit, 8000))
+            sys.setrecursionlimit(max(limit, 20000))
             return proof(book, capture, contracts, expected, "Target.bend" in modules, supplied_laws)
         except RecursionError as exc:
+            if __import__("os").environ.get("DBG"): __import__("traceback").print_exc(limit=-40)
             raise Unsupported("branch search reached the recursion limit") from exc
         except (IndexError, KeyError, StopIteration, Neutral) as exc:
+            if __import__("os").environ.get("DBG"): __import__("traceback").print_exc(limit=-40)
             raise Unsupported("branch search could not reduce the exported program") from exc
         finally:
             sys.setrecursionlimit(limit)

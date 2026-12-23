@@ -98,6 +98,10 @@ class Reader:
         return term
 
 
+# The name of a term that binds one variable: the variable and the body.
+FUNCTION = "function"
+
+
 @dataclass(frozen=True, slots=True)
 class Term:
     name: str
@@ -118,14 +122,26 @@ class Term:
             ("Bits", "B"),
             ("Signed", "Z"),
             ("Wasm", "W"),
+            ("RowEdit", "E"),
         ]:
             name = name.replace(ns + "_3a_", short + ".")
+        if name == FUNCTION:
+            bound, body = self.args
+            return f"+{bound.pretty()} => {body.pretty()}"
         args = ", ".join(a.pretty() for a in self.args)
         if ctor:
             return f"{name}{{{args}}}"
         if name.startswith("S.apply:"):
             return f"S.apply(~S.{name.split(':')[1]}, {args})"
         return name + "(" + args + ")"
+
+
+@dataclass(slots=True)
+class Closure:
+    """A function that still waits for its next argument."""
+
+    expr: tuple
+    env: tuple
 
 
 @dataclass(slots=True)
@@ -195,6 +211,30 @@ class Neutral(Exception):
     """Pattern matching needs more information about an open argument."""
 
 
+def variables(term):
+    """Every variable in a term, also below a binder."""
+    if term.name.startswith("$"):
+        return {term.name}
+    if term.name == "#":
+        return set()
+    return set().union(*(variables(a) for a in term.args))
+
+
+def binders(term):
+    if term.name == "#":
+        return set()
+    own = {term.args[0].name} if term.name == FUNCTION else set()
+    return own.union(*(binders(a) for a in term.args))
+
+
+def substitute(term, before, after):
+    if term == before:
+        return after
+    if not term.args or term.name == "#" or (term.name == FUNCTION and term.args[0] == before):
+        return term
+    return Term(term.name, tuple(substitute(a, before, after) for a in term.args))
+
+
 class Book:
     def __init__(self, text):
         self.raw = dict(re.findall(r"^(\S+) : [^\n]* =\n  ([^\n]+)$", text, re.MULTILINE))
@@ -208,6 +248,7 @@ class Book:
         # that a search leaves closed.
         self.blocked = {}
         self.opaque = set()
+        self.depth = 0
         self.fuel = 120_000
         self.nodes = 700_000
         for fn, body in self.raw.items():
@@ -238,11 +279,30 @@ class Book:
         value = self.force(value)
         if type(value) is Term:
             return value
+        if type(value) is Closure:
+            return self.function(value)
         if type(value) is not Pair:
             raise Unsupported("expected a data constructor")
         if value.quoted is None:
             value.quoted = self.constructor(value)
         return value.quoted
+
+    def function(self, value):
+        """Reify a continuation by running it on a variable of its own."""
+        bound = Term(f"$h{self.depth}")
+        self.depth += 1
+        try:
+            return Term(FUNCTION, (bound, self.quote(self.evaluate(value.expr, value.env, [bound]))))
+        finally:
+            self.depth -= 1
+
+    def applied(self, function, argument):
+        """Substitute the argument of a reified function."""
+        bound, body = function.args
+        argument = self.quote(argument)
+        if variables(argument) & binders(body):
+            raise Unsupported("a substitution would capture a variable")
+        return self.unquote(substitute(body, bound, argument))
 
     def constructor(self, value):
         first = self.force(value.first)
@@ -271,6 +331,9 @@ class Book:
             return term
         if name == "#":
             return natural(term.args[0])
+        if name == FUNCTION:
+            bound, body = term.args
+            return Term(FUNCTION, (bound, self.quote(self.unquote(body))))
         args = tuple(self.unquote(a) for a in term.args)
         if name.startswith("."):
             return wrap(name[1:], *args)
@@ -413,12 +476,20 @@ class Book:
                     return self.force(v)
                 if type(v) is Suspension and v.expr:
                     expr, env = v.expr, v.env
+                    continue
+                v = self.force(v)
+                if type(v) is Closure:
+                    expr, env = v.expr, v.env
+                elif type(v) is Term and v.name == FUNCTION and len(stack) == 1:
+                    return self.force(self.applied(v, stack.pop()))
                 else:
                     raise Unsupported("not a function")
             elif op == "tag":
                 return expr[1]
             elif op == "pair":
                 return Pair(Suspension(expr[1], env), Suspension(expr[2], env))
+            elif not stack and op in ("bind", "pair_match", "test"):
+                return Closure(expr, env)
             elif op == "let" or op == "bind":
                 if expr[1] != len(env):
                     raise Unsupported(f"non-sequential scope {expr[1]}/{len(env)}")
