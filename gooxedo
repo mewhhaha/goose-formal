@@ -23,7 +23,7 @@ import proof_search
 import proof_writers
 from tools import ci_timing, extractor, workers
 from trusted import bend as elaborator, modulecheck, syntax
-from trusted.capture import Selector, capture_root, described, replay_rows
+from trusted.capture import Selector, by_value, capture_root, described, replay_rows
 from trusted.contracts import describe, read_contracts, render, return_value, unique_keys
 from trusted.kernel import VERDICT, audit, digest, kernel_check, kernel_path
 from trusted.layout import checked_indices, layout
@@ -280,7 +280,8 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "TypeIndex.bend", "TypeIndexMachine.bend", "TypeIndexLink.bend", "TypeIndexShape.bend",
                      "TypeIndexResize.bend", "TypeIndexStep.bend", "TypeIndexAfter.bend",
                      "TypeSync.bend", "TypeSyncResult.bend", "TypeSyncSize.bend", "TypeSyncLoops.bend", "TypeSyncTotal.bend",
-                     "TypeChains.bend", "TypeSyncChains.bend", "ArraySymbol.bend", "Parts.bend",
+                     "TypeChains.bend", "TypeSyncChains.bend", "TypeSyncSource.bend", "TypeSyncShape.bend", "TypeFind.bend",
+                     "TypeSyncCode.bend", "TypeSyncMachine.bend", "ArraySymbol.bend", "Parts.bend",
                      "LebCall.bend", "DecimalSite.bend", "DecimalCall.bend", "DecimalUnsigned.bend", "DecimalMinus.bend", "DecimalNumber.bend",
                      "DecimalField.bend", "DecimalName.bend", "DecimalCaller.bend",
                      "Fields.bend", "FieldCalls.bend", "Octet.bend", "Immediate.bend",
@@ -349,6 +350,8 @@ class Request:
     proofs: Path | None = None
     contracts: Path | None = None
     returns: object | None = None
+    # The unproved function whose call ends the proof. None if there is none.
+    assumes: str | None = None
 
 
 def read_plan(plan, source):
@@ -361,7 +364,7 @@ def read_plan(plan, source):
                 or ("proofs" in item) == ("auto" in item or "returns" in item)
                 or ("auto" in item and item["auto"] is not True)
                 or ("returns" in item and item["returns"] is None)
-                or item.keys() - {"function", "proofs", "auto", "module", "params", "contracts", "returns"}
+                or item.keys() - {"function", "proofs", "auto", "module", "params", "contracts", "returns", "assumes"}
                 or any(not isinstance(v, str) or (k != "params" and not v.strip())
                        for k, v in item.items() if k not in ("auto", "returns"))):
             raise ValueError(f"invalid proof request at index {i}")
@@ -369,12 +372,19 @@ def read_plan(plan, source):
         contracts = plan.parent / item["contracts"] if "contracts" in item else None
         proofs = plan.parent / item["proofs"] if "proofs" in item else None
         post = proof_search.expand_result(item.get("returns"))
-        requests.append(Request(item["function"], item.get("params"), module, proofs, contracts, post))
+        requests.append(Request(item["function"], item.get("params"), module, proofs, contracts, post, item.get("assumes")))
+    return keep_apart(requests)
+
+
+def keep_apart(requests):
+    if len({r.assumes is None for r in requests}) > 1:
+        raise ValueError("a plan of complete proofs cannot list one that assumes an unproved call")
     return requests
 
 
-def extract(source, function, optimization=None, params=None, module=None, returns=None, library=False, hosted_pages=None):
-    request = Request(function, params, Path(module) if module else None, returns=returns)
+def extract(source, function, optimization=None, params=None, module=None, returns=None, library=False, hosted_pages=None,
+            assumes=None):
+    request = Request(function, params, Path(module) if module else None, returns=returns, assumes=assumes)
     return extract_many(source, [request], optimization, library=library, hosted_pages=hosted_pages)[0]
 
 
@@ -410,6 +420,8 @@ def survey(source, tree, level, machine, library=False):
             captured = capture_root(tables, root)
             files = syntax.collect(captured.checked_rows, tables["sources"])
             syntax.check_syntax(captured.evidence, captured.checked_rows, files)
+            if captured.report is not None:
+                raise ValueError(f"ends at an unproved call of {captured.reporter}")
         except ValueError as exc:
             reason = str(exc).removeprefix("IR capture: ")
             item["rejection"] = reason
@@ -473,6 +485,11 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
         raise ValueError("input changed during extraction")
     inputs = {name: by_path[p] for name, p in zip(tables["sources"], paths)}
     checked = [lookup.capture(r.function, r.params, index) for r, index in zip(requests, indices)]
+    for request, captured in zip(requests, checked):
+        reporter = captured.reporter if captured.report is not None else None
+        if request.assumes != reporter:
+            raise ValueError(f"{request.function} is proved only up to its call of {reporter}, so its plan entry has to say so"
+                             if reporter else f"{request.function} does not call {request.assumes}")
     if options:
         with tempfile.TemporaryDirectory(dir=BUILD) as directory:
             summary = Path(directory) / "stats.json"
@@ -524,6 +541,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                              if captured.collected is not None else {}),
                           **({"edit_append": captured.edit_append} if captured.edit_append is not None else {}),
                           **({"trace": captured.trace} if captured.trace is not None else {}),
+                          **({"report": captured.report} if captured.report is not None else {}),
                           **({"rewrites": captured.rewrites} if captured.rewrites else {}),
                           **({"rebuild": captured.rebuild} if captured.rebuild else {}),
                           **({"receiver": captured.receiver} if captured.receiver is not None else {}),
@@ -705,7 +723,8 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
                                                          contracts, expected, supplied_laws)
             else:
                 proof, backend = proof_paths.propose(bend, run, ROOT / "src", modules, captured,
-                                                     contracts, expected, supplied_laws)
+                                                     contracts, expected, supplied_laws,
+                                                     target and target[0].metadata)
         except proof_paths.Unsupported as error:
             if not draft:
                 raise
@@ -830,6 +849,12 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         description = described(layout)
         place = captured.record_positions[i]
         position = "leading" if not place else f"parameter {place + 1}"
+        if by_value(layout):
+            receipt["assumptions"].append(
+                f"The {position} {layout['name']} value arrives as the address of a complete record that stays "
+                "constant during the call. It may be shared with other parameters or a table row. "
+                f"Its projected inputs in declaration order are {description or 'empty'}.")
+            continue
         receipt["assumptions"].append(
             f"The {position} {layout['name']} reference is live, stable and correctly typed "
             f"throughout the call. Its projected inputs in declaration order are {description or 'empty'}.")
@@ -985,6 +1010,12 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             receipt["assumptions"].append(
                 "The record is exclusive. Its fields, the table header and rows, allocator metadata and "
                 "scratch are pairwise disjoint. The result is the final table and scalar fields.")
+        elif captured.report is not None:
+            name = captured.reporter
+            receipt["assumes"] = [name]
+            receipt["assumptions"].append(
+                f"This proof is incomplete. It ends at the call of {name}, which has no proof here. The result lists "
+                "the token and the message of that call, if there is one. Nothing is claimed about its effect.")
         elif not captured.results:
             receipt["assumptions"].append(
                 "The referenced record is exclusive and disjoint from all other inputs. "
@@ -1007,7 +1038,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "The referenced global view descriptors and their bytes retain the values "
                 "computed by the checked startup path up to main.")
         fragments = "sequence" in (captured.emission or {}) or bool((captured.writer or {}).get("deferred"))
-        if ((captured.returns_view or captured.output or captured.trace is not None or fragments
+        if ((captured.returns_view or captured.output or captured.trace is not None or captured.report is not None or fragments
              or captured.records and captured.writer) and receipt["wasm"].get("static_views")):
             receipt["assumptions"].append(
                 "The referenced static bytes retain their module initialization values. "
@@ -1167,6 +1198,8 @@ def automatic_claims(claims, checks, post):
 
 
 def report_scope(record):
+    if "assumes" in record:
+        print("Incomplete, holds only up to the call of " + ", ".join(record["assumes"]))
     if "returns" in record:
         print("Returns " + describe(record["returns"]))
     elif "proofs" in record and record["proofs"] is None:
@@ -1282,6 +1315,10 @@ def audit_archive(path, kernel_only, current):
         automatic_claims(claims, checks, receipt.get("returns"))
     compare(receipt["claims"], claims, "stated laws")
     compare(receipt["checks"], checks, "translation statements")
+    if version >= 4:
+        # The mark of an incomplete proof follows from the audited source.
+        compare(receipt.get("assumes"), modulecheck.unproved_calls(json.loads((folder / "capture.json").read_bytes())),
+                "unproved call")
     return receipt
 
 
@@ -1302,7 +1339,8 @@ def original_request(receipt):
     for filename, sha in receipt["sources_sha256"].items():
         compare(sha, digest(Path(filename).read_bytes()), filename)
     module = Path(receipt["module"]) if "module" in receipt else None
-    return Request(receipt["function"], receipt.get("params"), module, proofs, conditions, receipt.get("returns"))
+    return Request(receipt["function"], receipt.get("params"), module, proofs, conditions, receipt.get("returns"),
+                   *receipt.get("assumes", []))
 
 
 def reproduce(receipt, request, extraction):
@@ -1776,7 +1814,7 @@ def replay(path, kernel_only, current, check_calls=False, checkout=None, *, chec
     extraction = extract(Path(receipt["source"]).resolve(), request.function,
                          receipt.get("wasm", {}).get("optimization"), request.params, request.module, request.returns,
                          library="--library" in receipt["flags"],
-                         hosted_pages=modulecheck.hosted_pages(receipt["flags"]))
+                         hosted_pages=modulecheck.hosted_pages(receipt["flags"]), assumes=request.assumes)
     reproduce(receipt, request, extraction)
     report_reference([receipt])
     report_scope(receipt)
@@ -1831,6 +1869,8 @@ def main():
             cmd.add_argument("function")
             cmd.add_argument("--module", type=Path, help="select the function in this imported source file")
             cmd.add_argument("--params", help="select an overload by comma-separated parameter types")
+            cmd.add_argument("--assumes", metavar="NAME",
+                             help="end an incomplete proof at the call of this unproved function")
         if name == "verify":
             cmd.add_argument("proofs", nargs="?", type=Path, help="Bend law file or directory containing laws and proofs")
             cmd.add_argument("--auto", action="store_true", help="prove totality without a proof directory")
@@ -2200,7 +2240,7 @@ def main():
         return
     if args.command == "model":
         sys.stdout.buffer.write(extract(args.source.resolve(), args.function, params=args.params,
-                                        module=args.module, library=args.library)[0])
+                                        module=args.module, library=args.library, assumes=args.assumes)[0])
     else:
         if args.O is not None and not args.wasm:
             parser.error("-O requires --wasm")
@@ -2209,7 +2249,7 @@ def main():
         archive = tree = progress = None
         complete = False
         if args.command == "batch":
-            requests = [r for p in args.plans for r in read_plan(p.resolve(), source)]
+            requests = keep_apart([r for p in args.plans for r in read_plan(p.resolve(), source)])
             if args.only:
                 names = set(args.only)
                 missing = names - {r.function for r in requests}
@@ -2237,7 +2277,7 @@ def main():
                 post = proof_search.expand_result(json.loads(args.returns, object_pairs_hook=unique_keys))
                 if post is None:
                     parser.error("--returns requires a JSON expression")
-            requests = [Request(args.function, args.params, args.module, args.proofs, args.contracts, post)]
+            requests = [Request(args.function, args.params, args.module, args.proofs, args.contracts, post, args.assumes)]
         extractions = extract_many(source, requests, level, archive, tree, complete, args.library)
 
         if args.command == "goals":

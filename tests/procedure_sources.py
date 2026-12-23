@@ -101,12 +101,13 @@ class Gen:
         return " ".join(out)
 
     def function(self, name, results):
+        first = self.rng.choice(["control(f, 11)", "control(f, 11)", "control(f, 11)", "byte(f.code, 11)"])
         body = self.block([], 2, True, results)
         tail = f" return {self.value([])};" if results else ""
         giving = [n for n, gives in self.callees if gives]
         if results and giving and self.rng.random() < 0.3:
             tail = f" return {self.rng.choice(giving)}(f, {self.value([], True)});"
-        return f"fn {name}(f: Body&, kind: i64){' -> i64' if results else ''} {{ control(f, 11); {body}{tail} }}\n"
+        return f"fn {name}(f: Body&, kind: i64){' -> i64' if results else ''} {{ {first}; {body}{tail} }}\n"
 
 
 def program(seed, count):
@@ -180,6 +181,10 @@ def run(seed, count, goosew):
             except Exception as error:
                 errors.append((name, repr(error)))
                 continue
+            if not body.emission.get("procedure"):
+                # A writer of one byte field, which gives only that field.
+                why["byte field"] = why.get("byte field", 0) + 1
+                continue
             used += 1
             observed = {f["name"] for f in body.projected["observed"]}
             defs = "\n".join(body.definitions)
@@ -216,7 +221,7 @@ def check(goosew, seeds=(1, 2), count=30):
         used, why, errors, good, out = run(seed, count, goosew)
         assert not errors, (seed, errors)
         assert good, (seed, out[:2000])
-        assert used > count // 2, (seed, used, why)
+        assert used > count // 3, (seed, used, why)
         print("Read", used, "of", count, "random procedures. All agree with native runs.")
 
 

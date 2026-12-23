@@ -1470,6 +1470,9 @@ def compiler_runtime(name, folder):
     elif name == "type_index_sync":
         import type_index
         type_index.check(folder)
+    elif name == "type_find":
+        import type_find
+        type_find.check(folder)
     elif name in ("cg_scan_edge", "cg_scan_capture_edge"):
         import scan_edge
         scan_edge.check(folder)
@@ -4131,6 +4134,7 @@ def core_checks(work):
     import table_budgets
     import fall_through
     import record_positions
+    import record_values
     import record_transfer
     import scan_flags
     import hash_type
@@ -4189,6 +4193,9 @@ def core_checks(work):
     fall_through.refused(work, GOOSEW)
     record_positions.verify()
     record_positions.positions(work, GOOSEW)
+    record_values.verify()
+    record_values.unsupported(work, GOOSEW)
+    record_values.conditions(work)
     hash_type.embedded()
     pair_writes.verify()
     record_answers.verify(work, GOOSEW)

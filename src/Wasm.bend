@@ -2722,6 +2722,9 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Flag{greater(i, n)}, s}, state}
     case LtS64{} Push{Power{bits}, Push{Long{v}, s}}:
       Run{ls, Push{Flag{Z.fits(bits, v)}, s}, state}
+    # A 64-bit value against the smallest signed value of a narrower type.
+    case GeS64{} Push{Limit{True{}, bits}, Push{Long{v}, s}}:
+      Run{ls, Push{Flag{S.lower_bound(bits, v)}, s}, state}
     case GeS64{} Push{Power{bits}, Push{Long{v}, s}}:
       Run{ls, Push{Flag{Bool.not(Z.fits(bits, v))}, s}, state}
     case LeS64{} Push{Limit{False{}, bits}, Push{Long{v}, s}}:
@@ -5581,6 +5584,78 @@ def run_traced(+code: Code, +ls: Locals, m: Nat, key: Nat, out: Nat, err: Nat) -
   start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
   traced_observe(limited_in(code,start,m,10n,allowance(code)),key,out,err)
 
+# A function can end by passing an error to a routine that has no proof.
+# The state then holds the target, the record and the arguments of that
+# call. DeadCall quotes the call, so every other runner faults on it. This
+# one states that the call is reached and says nothing about its effect.
+def report_target(i: Immediate) -> Nat:
+  match i:
+    case Groups{a,b}: Nat.add(a,Nat.mul(b,128n))
+
+def report_call(i: Immediate, s: Stack, ls: Locals, state: State) -> Flow:
+  match s state:
+    case Push{text,Push{token,Push{Record{ptr,0n,cells},EmptyStack{}}}} Plain{Saved{}}:
+      event = S.apply(~S.pair,scalar(token),bytes_of(text))
+      from : S.Value = S.Good{S.Pair{S.Word{report_target(i)},S.Word{ptr}}}
+      Run{ls,EmptyStack{},FinalAppend{Saved{},0n,S.apply(~S.pair,from,S.apply(~S.pair,event,S.bit(True{})))}}
+    case _ _: Trap{}
+
+# The routine may have changed any memory. Only constants and locals can
+# still be used, so a load, a store or a second report faults.
+def report_exit(i: Instr, s: Stack, +ls: Locals, sp: Slot, top: Nat, event: S.Value) -> Flow:
+  match i s:
+    case Br{d} EmptyStack{}: Jump{d,ls,FinalAppend{sp,top,event}}
+    case Const64{n} EmptyStack{}: Run{ls,Push{Long{n},EmptyStack{}},FinalAppend{sp,top,event}}
+    case Get{n} EmptyStack{}: Run{ls,Push{get(ls,n),EmptyStack{}},FinalAppend{sp,top,event}}
+    case Set{n} Push{x,EmptyStack{}}: Run{SetAt{n,x,ls},EmptyStack{},FinalAppend{sp,top,event}}
+    case _ _: Trap{}
+
+def report_state(state: State, i: Instr, s: Stack, ls: Locals, m: Nat, budget: Nat) -> Flow:
+  match state i:
+    case FinalAppend{sp,top,event} op: report_exit(op,s,ls,sp,top,event)
+    case st DeadCall{target}: report_call(target,s,ls,st)
+    case st op: advance_step(op,s,ls,st,m,budget)
+
+def report_step(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
+  report_state(state,i,s,ls,m,budget)
+
+# The loop rules repeat a body with the ordinary step, which can still load
+# from the old record. So no loop can start once an error is reported.
+def report_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
+  match state:
+    case FinalAppend{sp,top,event}: Trap{}
+    case st: bounded(body,ls,st,first,m,limit)
+
+# A void function yields the trace alone, any other one also its result.
+def report_with(trace: S.Value, stack: Stack) -> S.Value:
+  match stack:
+    case EmptyStack{}: trace
+    case Push{x,rest}: S.apply(~S.pair,trace,result(Push{x,rest}))
+
+def report_trace(event: S.Value, target: Nat, record: Nat) -> S.Value:
+  match event:
+    case S.Good{S.Pair{S.Pair{S.Word{i},S.Word{ptr}},trace}}:
+      S.within(Bool.and(Nat.is_eq(i,target),Nat.is_eq(ptr,record)),S.Good{trace})
+    case _: S.Fault{}
+
+def report_observe(f: Flow, +target: Nat, +record: Nat) -> S.Value:
+  match f:
+    case Run{ls,s,Plain{Saved{}}}: report_with(S.bit(True{}),s)
+    case Run{ls,s,FinalAppend{Saved{},0n,event}}: report_with(report_trace(event,target,record),s)
+    case Fork{b,y,n}: S.choose(S.bit(b),report_observe(y,target,record),report_observe(n,target,record))
+    case _: S.Fault{}
+
+# The error has to go to the record that the function was given.
+def report_result(record: Slot, after: Flow, target: Nat) -> S.Value:
+  match record:
+    case Record{ptr,0n,cells}: report_observe(after,target,ptr)
+    case _: S.Fault{}
+
+def run_reported(+code: Code, +ls: Locals, m: Nat, target: Nat) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},Plain{Saved{}}}
+  after = drive(~report_step,~report_loop,code,start,m,10n,10n,allowance(code))
+  report_result(get(ls,0n),after,target)
+
 # Only the empty alias chain is allowed. Reject any live backedge.
 def link_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
   once(first)
@@ -5971,6 +6046,11 @@ def fill_steps(left: Nat, +body: Code, +i: Nat, +ls: Locals, +key: Nat, +stride:
     case 1n+k:
       +k = k
       fill_next(fill_turn(1n+k,body,i,ls,key,stride,m),fill_steps(k,body,i,ls,key,stride,m))
+
+def has_word(value: S.Value) -> Bool:
+  match value:
+    case S.Good{S.Word{x}}: True{}
+    case _: False{}
 
 def has_table(value: S.Value) -> Bool:
   match value:
@@ -7142,6 +7222,12 @@ def index_moved(fields: Slot, flow: Flow) -> Flow:
     case Enlarge{x}: Trap{}
     case _: flow
 
+def index_long(v: Slot) -> Slot:
+  match v:
+    case Long{x}: Long{x}
+    case Shifted64{x,n}: Long{shifted_value(x,n)}
+    case _: Unknown{}
+
 def index_step(+i: Instr, +s: Stack, +ls: Locals, +st: State, +fields: Slot, +edit: Slot, m: Nat, budget: Nat) -> Flow:
   match i s:
     case ReadFrame{} t: retain(step_with(ReadFrame{},t,ls,st,m,budget),fields,Nil{},edit)
@@ -7306,12 +7392,6 @@ type IndexTurn is Data:
 def index_locals(receiver: Slot, x: Slot, y: Slot) -> Locals:
   SetAt{10n,Frame{0n},SetAt{4n,y,SetAt{3n,x,SetAt{0n,receiver,BaseLocals{}}}}}
 
-def index_long(v: Slot) -> Slot:
-  match v:
-    case Long{x}: Long{x}
-    case Shifted64{x,n}: Long{shifted_value(x,n)}
-    case _: Unknown{}
-
 # The receiver and the frame pointer still have to be in place, and the
 # fields must not hold an unpublished update.
 def index_kept(receiver: Slot, frame: Slot, turn: IndexTurn) -> IndexTurn:
@@ -7395,6 +7475,113 @@ def index_enter(+ls: Locals, receiver: Slot) -> Flow:
 def run_index(+code: Code, +ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>) -> S.Value:
   +limit : Nat = 1n+S.rows(table)
   index_observe(dispatch(~index_advance,~index_loop,~index_call,code,index_enter(ls,get(ls,0n)),m,limit,limit,allowance(code)))
+
+def rebuilt_word(value: S.Value) -> Nat:
+  match value:
+    case S.Good{S.Word{x}}: x
+    case _: 0n
+
+# A word of a row as it is now, whenever its address was computed.
+# A rebuild can leave fewer rows than there were at that time.
+def index_held(value: Slot, +i: Nat, at: Nat) -> Slot:
+  match value:
+    case Header{h,Rows{p,w,Growable{key,cols},+xs}}:
+      Bool.pick(Slot,Nat.is_lt(i,S.rows(xs)),index_long(field(project(cols,S.row_at(xs,i)),at)),Unknown{})
+    case _: Unknown{}
+
+# The caller itself only reads.
+def rebuilt_writes(i: Instr) -> Bool:
+  match i:
+    case WriteFrame{}: True{}
+    case RestoreAliases{}: True{}
+    case ResetBuckets{}: True{}
+    case ResetPageEnd{}: True{}
+    case ResetPageStart{}: True{}
+    case RestoreMark{}: True{}
+    case Store32{offset}: True{}
+    case StoreByte{}: True{}
+    case WriteBytes{index}: True{}
+    case Grow{}: True{}
+    case Copy{}: True{}
+    case Fill{}: True{}
+    case StorePair{}: True{}
+    case StoreHalf{}: True{}
+    case StoreBytes64{}: True{}
+    case StoreNext64{}: True{}
+    case StoreField{wide,offset}: True{}
+    case Store64{}: True{}
+    case _: False{}
+
+def rebuilt_step(+i: Instr, s: Stack, +ls: Locals, +st: State, +fields: Slot, +edit: Slot, m: Nat, budget: Nat) -> Flow:
+  match i s:
+    # Read the current row, never the one behind the pointer.
+    case Load64{} Push{Existing{r,RowData{w,Growable{key,cols}},at},t}:
+      push(index_held(field(fields,key),r,at),ls,t,index_state(st,fields,edit))
+    case op t: Bool.pick(Flow,rebuilt_writes(op),Trap{},index_step(op,t,ls,st,fields,edit,m,budget))
+
+def rebuilt_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
+  match state:
+    case Linking{st,fields,Nil{},edit}: rebuilt_step(i,s,ls,st,fields,edit,m,budget)
+    case _: Trap{}
+
+# The rebuild may move the rows of every table. Only numbers and the record
+# itself survive the call. The caller cannot use an older address.
+def rebuilt_local(value: Slot) -> Slot:
+  match value:
+    case Long{x}: Long{x}
+    case Mutable{r,0n,old}: Mutable{r,0n,old}
+    case _: Unknown{}
+
+def rebuilt_locals(ls: Locals) -> Locals:
+  match ls:
+    case SetAt{i,value,rest}: SetAt{i,rebuilt_local(value),rebuilt_locals(rest)}
+    case _: BaseLocals{}
+
+# A call of the rebuild runs the callee alone on the current fields. The
+# rows and the counter that it returns replace all of them.
+def rebuilt_fields(fields: Slot, +result: S.Value) -> Slot:
+  match fields:
+    case Entry{at,+ordinal,Header{h,Rows{p,w,cols,xs}},rest}:
+      Entry{at,ordinal,Header{h,Rows{p,w,cols,table_rows(S.member(result,ordinal))}},rebuilt_fields(rest,result)}
+    case Entry{at,+ordinal,Long{x},rest}:
+      Entry{at,ordinal,Long{rebuilt_word(S.member(result,ordinal))},rebuilt_fields(rest,result)}
+    case _: Unknown{}
+
+def rebuilt_kept(fields: Slot, +result: S.Value) -> Bool:
+  match fields:
+    case Entry{at,ordinal,Header{h,Rows{p,w,cols,xs}},rest}: Bool.and(has_table(S.member(result,ordinal)),rebuilt_kept(rest,result))
+    case Entry{at,ordinal,Long{x},rest}: Bool.and(has_word(S.member(result,ordinal)),rebuilt_kept(rest,result))
+    case Unknown{}: True{}
+    case _: False{}
+
+def rebuilt_done(+result: S.Value, ls: Locals, +fields: Slot) -> Flow:
+  Fork{rebuilt_kept(fields,result),Run{rebuilt_locals(ls),EmptyStack{},index_state(Plain{Saved{}},rebuilt_fields(fields,result),Unknown{})},Trap{}}
+
+# The rows of the only fixed table bound the visits, as in run_index.
+def rebuilt_extent(fields: Slot) -> List<&2,List<&2,Nat>>:
+  match fields:
+    case Entry{at,ordinal,Header{h,Rows{p,w,Growable{key,cols},xs}},rest}: rebuilt_extent(rest)
+    case Entry{at,ordinal,Header{h,Rows{p,w,cols,xs}},rest}: xs
+    case Entry{at,ordinal,value,rest}: rebuilt_extent(rest)
+    case _: Nil{}
+
+def rebuilt_call(body: Code, arity: Nat, stack: Stack, state: State, ls: Locals, m: Nat, normal: Flow) -> Flow:
+  match arity stack state:
+    case 1n Push{Mutable{+r,0n,old},EmptyStack{}} Linking{Plain{Saved{}},+fields,Nil{},edit}:
+      rebuilt_done(run_index(body,SetAt{0n,Mutable{r,0n,fields},BaseLocals{}},m,rebuilt_extent(fields)),ls,fields)
+    case _ _ _: normal
+
+# A function that calls the rebuild and then returns one scalar. The
+# answer comes with the record that the callee left behind.
+def rebuilt_answer(f: Flow) -> S.Value:
+  match f:
+    case Run{ls,stack,Linking{Plain{Saved{}},fields,Nil{},edit}}: S.apply(~S.pair,result(stack),index_fields(fields))
+    case Fork{b,y,n}: S.choose(S.bit(b),rebuilt_answer(y),rebuilt_answer(n))
+    case _: S.Fault{}
+
+def run_rebuilt(+code: Code, +ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>) -> S.Value:
+  +limit : Nat = 1n+S.rows(table)
+  rebuilt_answer(dispatch(~rebuilt_advance,~nested,~rebuilt_call,code,index_enter(ls,get(ls,0n)),m,limit,limit,allowance(code)))
 
 # A caller of proved writers borrows one record. Its own instructions run
 # over the byte buffer of that record. A call named by a site runs the

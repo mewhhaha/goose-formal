@@ -33,6 +33,8 @@ ACCEPTED = [
     [(DEPTH, "f.depth = f.labels[0];")],
     [(DEPTH, "f.record_events = false;")],
     [(BRANCH, "if kind == 3 { let n = f.depth; control(f, n); }")],
+    # Bytes come first, as in a writer of one byte field.
+    [(FIRST, "    byte(f.code, 1);")],
 ]
 # Every copy is a valid program. Both readers have to refuse it.
 REFUSED = [
@@ -48,6 +50,8 @@ REFUSED = [
     ([("f.labels.push(kind)", "f.labels.push(f.labels.pop())")], "unsupported builtin call"),
     ([(FIRST, "    var n: i64 = 1;\n    n = n + 1;\n    control(f, n);")], "expected an immutable i64 name"),
     ([(BRANCH, "while f.depth < 3 { control(f, 5); f.depth = f.depth + 1; }")], "expected a direct emission call"),
+    # Without any event the record of events is missing.
+    ([(FIRST, "    byte(f.code, 1);"), (BRANCH, "if kind == 3 { byte(f.code, 2); }")], "unrelated emission table"),
     ([(DEPTH, "f.labels.clear();")], "expected a direct emission call"),
     ([(DEPTH, "f.labels[0] = 1;")], "expected a scalar field update"),
     ([(FIRST, "    defer control(f, 11);")], "expected a direct emission call"),
