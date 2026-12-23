@@ -877,11 +877,11 @@ def walk(+n: Nat, +env: G.Env, +p: S.Policy, +xs: List<&2,Nat>, +r: T.Sponge, +s
       block_split(i,xs,env,p)
 
 # The whole function, from the record that already holds the length.
-def begin(+p: S.Policy, +xs: List<&2,Nat>, +env: G.Env, x: S.Value) -> S.Value:
+def begin(+code: G.Expr, +p: S.Policy, +xs: List<&2,Nat>, +env: G.Env, x: S.Value) -> S.Value:
   S.chain(x,+v => S.bind(S.member(v,0n),+a => S.bind(S.member(v,1n),+b => S.bind(S.member(v,2n),+c =>
     S.bind(S.member(v,3n),+d => S.bind(S.member(v,4n),+k => S.bind(S.word(0n),+at =>
     S.bind(S.calculate(S.Minus{},False{},p,S.word(S.count(xs)),S.word(8n)),+limit =>
-      G.execute(G.descend(1n+S.count(xs),0n,expanded(xs)),
+      G.execute(code,
         G.Bind{14n,limit,G.Bind{13n,at,G.Bind{12n,k,G.Bind{11n,d,G.Bind{10n,c,G.Bind{9n,b,G.Bind{8n,a,G.Bind{0n,v,env}}}}}}}},p)))))))))
 
 def ready(+env: G.Env, s: T.Sponge, +limit: S.Value) -> G.Env:
@@ -890,25 +890,81 @@ def ready(+env: G.Env, s: T.Sponge, +limit: S.Value) -> G.Env:
       G.Bind{14n,limit,G.Bind{13n,S.word(0n),G.Bind{12n,S.word(k),G.Bind{11n,S.word(d),G.Bind{10n,S.word(c),
         G.Bind{9n,S.word(b),G.Bind{8n,S.word(a),G.Bind{0n,S.Good{T.record(T.Lanes{a,b,c,d,k})},env}}}}}}}}
 
-def started(+p: S.Policy, +xs: List<&2,Nat>, +env: G.Env, +s: T.Sponge, +limit: S.Value) -> S.Value:
-  S.seq(limit,G.execute(G.descend(1n+S.count(xs),0n,expanded(xs)),ready(env,s,limit),p))
+def opened_code(+code: G.Expr, +p: S.Policy, +xs: List<&2,Nat>, +env: G.Env, +s: T.Sponge, +limit: S.Value) -> S.Value:
+  S.seq(limit,G.execute(code,ready(env,s,limit),p))
 
-def begin_words(+p: S.Policy, +xs: List<&2,Nat>, +env: G.Env, +s: T.Sponge) ->
-  {begin(p,xs,env,S.Good{T.record(s)}) == started(p,xs,env,s,S.calculate(S.Minus{},False{},p,S.word(S.count(xs)),S.word(8n))) : S.Value}:
+def started(+p: S.Policy, +xs: List<&2,Nat>, +env: G.Env, +s: T.Sponge, +limit: S.Value) -> S.Value:
+  opened_code(G.descend(1n+S.count(xs),0n,expanded(xs)),p,xs,env,s,limit)
+
+def begin_words(+code: G.Expr, +p: S.Policy, +xs: List<&2,Nat>, +env: G.Env, +s: T.Sponge) ->
+  {begin(code,p,xs,env,S.Good{T.record(s)}) == opened_code(code,p,xs,env,s,S.calculate(S.Minus{},False{},p,S.word(S.count(xs)),S.word(8n))) : S.Value}:
   match s:
     case T.Lanes{+a,+b,+c,+d,+k}: {==}
+
+def ready_outer(+env: G.Env, +s: T.Sponge, +xs: List<&2,Nat>, +limit: Nat, +e1: At(env,1n,S.view(xs))) ->
+  Outer(ready(env,s,S.word(limit)),s,xs,limit):
+  match s:
+    case T.Lanes{+a,+b,+c,+d,+k}:
+      +record : S.Value = S.Good{T.record(T.Lanes{a,b,c,d,k})}
+      %Equal.sym(S.Value,G.lookup(env,1n),S.view(xs),e1) :
+        {[record,_,S.word(limit)] == [record,S.view(xs),S.word(limit)] : List<&2,S.Value>}
+      {==}
+
+def ready_holds(+env: G.Env, +s: T.Sponge, +limit: Nat) -> Holds(ready(env,s,S.word(limit)),s):
+  match s:
+    case T.Lanes{+a,+b,+c,+d,+k}: {==}
+
+def ready_at(+env: G.Env, +s: T.Sponge, +limit: Nat) -> At(ready(env,s,S.word(limit)),13n,S.word(0n)):
+  match s:
+    case T.Lanes{+a,+b,+c,+d,+k}: {==}
+
+def limited(+code: G.Expr, +p: S.Policy, +xs: List<&2,Nat>, +env: G.Env, +s: T.Sponge, +limit: Nat, +ok: Bool) ->
+  {opened_code(code,p,xs,env,s,S.choose(S.bit(ok),S.word(limit),S.Fault{})) ==
+    S.choose(S.bit(ok),G.execute(code,ready(env,s,S.word(limit)),p),S.Fault{}) : S.Value}:
+  match ok:
+    case False{}: {==}
+    case True{}: {==}
 
 def run_words(+p: S.Policy, +xs: List<&2,Nat>, +env: G.Env, +s: T.Sponge, +limit: Nat, +ok: Bool, +e1: At(env,1n,S.view(xs))) ->
   {started(p,xs,env,s,S.choose(S.bit(ok),S.word(limit),S.Fault{})) ==
     S.choose(S.bit(ok),R.blocks(1n+S.count(xs),p,xs,limit,s,0n),S.Fault{}) : S.Value}:
-  match s ok:
-    case T.Lanes{+a,+b,+c,+d,+k} False{}: {==}
-    case T.Lanes{+a,+b,+c,+d,+k} True{}:
-      +full : T.Sponge = T.Lanes{a,b,c,d,k}
-      walk(1n+S.count(xs),ready(env,full,S.word(limit)),p,xs,full,full,limit,0n,
-        %Equal.sym(S.Value,G.lookup(env,1n),S.view(xs),e1) :
-          {[S.Good{T.record(full)},_,S.word(limit)] == [S.Good{T.record(full)},S.view(xs),S.word(limit)] : List<&2,S.Value>}
-        {==},{==},{==})
+  +loop = G.descend(1n+S.count(xs),0n,expanded(xs))
+  %walk(1n+S.count(xs),ready(env,s,S.word(limit)),p,xs,s,s,limit,0n,ready_outer(env,s,xs,limit,e1),ready_holds(env,s,limit),ready_at(env,s,limit)) :
+    {started(p,xs,env,s,S.choose(S.bit(ok),S.word(limit),S.Fault{})) == S.choose(S.bit(ok),_,S.Fault{}) : S.Value}
+  limited(loop,p,xs,env,s,limit,ok)
+
+# The whole body. The absorbed word and the expanded loops stay open.
+def whole_code(+word: G.Expr, +loop: G.Expr) -> G.Expr:
+  G.Block{G.Let{0n,G.Call{1n,G.Let{2n,G.Name{0n},G.Let{3n,G.Length{G.Name{1n}},word}}},
+    G.Let{8n,G.Member{0n,0n},G.Let{9n,G.Member{0n,1n},G.Let{10n,G.Member{0n,2n},G.Let{11n,G.Member{0n,3n},G.Let{12n,G.Member{0n,4n},
+    G.Let{13n,G.Integer{0n},G.Let{14n,G.Compute{S.Minus{},False{},G.Length{G.Name{1n}},G.Integer{8n}},G.Expanded{loop}}}}}}}}}}
+
+def whole_named(+a: Nat, +b: Nat, +c: Nat, +d: Nat, +k: Nat, +xs: List<&2,Nat>) ->
+  {whole_code(Q.body1(),G.descend(1n+S.count(xs),0n,expanded(xs))) == G.prepare(Q.tree(),Q.inputs(a,b,c,d,k,xs)) : G.Expr}:
+  {==}
+
+def whole_shape(+word: G.Expr, +loop: G.Expr, +a: Nat, +b: Nat, +c: Nat, +d: Nat, +k: Nat, +xs: List<&2,Nat>, +p: S.Policy) ->
+  {G.execute(whole_code(word,loop),Q.inputs(a,b,c,d,k,xs),p) ==
+    begin(loop,p,xs,Q.inputs(a,b,c,d,k,xs),G.execute(word,G.Bind{3n,S.word(S.count(xs)),
+      G.Bind{2n,S.Good{T.record(T.Lanes{a,b,c,d,k})},Q.inputs(a,b,c,d,k,xs)}},p)) : S.Value}:
+  {==}
+
+def evaluated(+code: G.Expr, +env: G.Env, +p: S.Policy, +ready: G.Expr, +v: S.Value,
+              name: {ready == G.prepare(code,env) : G.Expr}, ok: {G.execute(ready,env,p) == v : S.Value}) ->
+  {G.eval(code,env,p) == v : S.Value}:
+  %name : {G.execute(_,env,p) == v : S.Value}
+  ok
+
+def hashed_tree(+a: Nat, +b: Nat, +c: Nat, +d: Nat, +k: Nat, +xs: List<&2,Nat>, +p: S.Policy, +loop: G.Expr) ->
+  {G.execute(whole_code(Q.body1(),loop),Q.inputs(a,b,c,d,k,xs),p) ==
+    begin(loop,p,xs,Q.inputs(a,b,c,d,k,xs),S.Good{T.record(T.feed(T.Lanes{a,b,c,d,k},S.count(xs)))}) : S.Value}:
+  +env = Q.inputs(a,b,c,d,k,xs)
+  %source_word(T.Lanes{a,b,c,d,k},S.count(xs),env,p) :
+    {G.execute(whole_code(Q.body1(),loop),env,p) == begin(loop,p,xs,env,_) : S.Value}
+  whole_shape(Q.body1(),loop,a,b,c,d,k,xs,p)
+
+def text_input(+a: Nat, +b: Nat, +c: Nat, +d: Nat, +k: Nat, +xs: List<&2,Nat>) -> At(Q.inputs(a,b,c,d,k,xs),1n,S.view(xs)):
+  {==}
 
 def tree(+a: Nat, +b: Nat, +c: Nat, +d: Nat, +k: Nat, +xs: List<&2,Nat>, +p: S.Policy) ->
   {G.eval(Q.tree(),Q.inputs(a,b,c,d,k,xs),p) == R.whole(p,xs,T.Lanes{a,b,c,d,k}) : S.Value}:
@@ -916,12 +972,14 @@ def tree(+a: Nat, +b: Nat, +c: Nat, +d: Nat, +k: Nat, +xs: List<&2,Nat>, +p: S.P
   +n = S.count(xs)
   +t = T.feed(s,n)
   +env = Q.inputs(a,b,c,d,k,xs)
-  +go = G.eval(Q.tree(),env,p)
-  %run_words(p,xs,env,t,S.difference(64n,n,8n),R.room(p,n),{==}) : {go == _ : S.Value}
-  %last_block(p,n) : {go == started(p,xs,env,t,_) : S.Value}
-  %begin_words(p,xs,env,t) : {go == _ : S.Value}
-  %source_word(s,n,env,p) : {go == begin(p,xs,env,_) : S.Value}
-  {==}
+  +loop = G.descend(1n+S.count(xs),0n,expanded(xs))
+  +code = whole_code(Q.body1(),loop)
+  +go = G.execute(code,env,p)
+  evaluated(Q.tree(),env,p,code,R.whole(p,xs,s),whole_named(a,b,c,d,k,xs),
+    %run_words(p,xs,env,t,S.difference(64n,n,8n),R.room(p,n),text_input(a,b,c,d,k,xs)) : {go == _ : S.Value}
+    %last_block(p,n) : {go == started(p,xs,env,t,_) : S.Value}
+    %begin_words(loop,p,xs,env,t) : {go == _ : S.Value}
+    hashed_tree(a,b,c,d,k,xs,p,loop))
 
 def translation(+a: Nat, +b: Nat, +c: Nat, +d: Nat, +k: Nat, +xs: List<&2,Nat>) ->
   {Model.run(a,b,c,d,k,xs) == G.eval(Q.tree(),Q.inputs(a,b,c,d,k,xs),S.Exact{}) : S.Value}:
