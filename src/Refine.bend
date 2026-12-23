@@ -703,6 +703,8 @@ def execute_simulation(e, env, m):
       refl(S.open_table(S.member(G.lookup(env,record),field),S.member(G.lookup(env,target),other)))
     case G.Earlier{record, field, key, narrow}:
       refl(S.earlier(S.member(G.lookup(env,record),field),key,narrow))
+    case G.RowsWithin{record, field, key, narrow, target, other}:
+      refl(S.rows_within(S.member(G.lookup(env,record),field),key,narrow,S.member(G.lookup(env,target),other)))
     case G.Bitmap{record, data, summary, after}:
       +x = G.lookup(env,record)
       refl(S.bitmap(S.member(x,data),S.member(x,summary),G.lookup(env,after)))
@@ -739,6 +741,12 @@ def execute_simulation(e, env, m):
       refl(S.scratch_byte(G.lookup(env,byte),padding))
     case G.CursorPrefix{result}:
       refl(S.cursor_prefix(G.lookup(env,result)))
+    case G.ZeroBytes{n}:
+      refl(S.buffer(S.zero_rows(n)))
+    case G.CursorSuffix{data,start}:
+      refl(S.apply(~S.suffix,G.lookup(env,data),G.lookup(env,start)))
+    case G.SignedText{value}:
+      refl(S.signed_text(G.lookup(env,value)))
     case G.SliceGroups{signed,dest,offset,input}:
       refl(S.slice_groups(signed,G.lookup(env,dest),G.lookup(env,offset),G.lookup(env,input)))
     case G.GrowScalar{array,target}:
@@ -808,6 +816,12 @@ def execute_simulation(e, env, m):
       unary(~S.to32, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.To64{x}:
       unary(~S.to64, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
+    case G.Demote{x}:
+      unary(~S.demote, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
+    case G.Promote{x}:
+      unary(~S.promote, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
+    case G.Ordered{x}:
+      unary(~S.ordered, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.WrapI8{x}:
       unary(~S.wrap_i8, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.WrapI16{x}:

@@ -14,14 +14,14 @@ import ./NumericState.bend as NS
 import ./NumericLoop.bend as NL
 import ./NumericMachine.bend as NA
 
-def loop(+xs: List<&2,List<&2,Nat>>,+id: Nat,+first: Nat,+ptrs: Mem.Pointers,+ls: W.Locals,+m: Nat) ->
-  {NA.start(xs,id,first,ptrs,ls,m) == NR.scan(1n+S.rows(xs),xs,id,NR.field(xs,id),first,first,S.Modulo{m}) : S.Value}:
+def loop(+call: Bool,+xs: List<&2,List<&2,Nat>>,+id: Nat,+first: Nat,+ptrs: Mem.Pointers,+ls: W.Locals,+m: Nat) ->
+  {NA.start(call,xs,id,first,ptrs,ls,m) == NR.scan(1n+S.rows(xs),xs,id,NR.field(xs,id),first,first,S.Modulo{m}) : S.Value}:
   +r = NS.program(xs,ptrs)
   +entry = NA.begin(first,NA.locals(r,id,ls))
-  +flow = I.run(S.rows(xs),Flow.ops(),NS.ready(r,id,first,first,entry),m)
-  %NL.walk(S.rows(xs),xs,id,first,first,ptrs,entry,m) : {NA.start(xs,id,first,ptrs,ls,m) == _ : S.Value}
+  +flow = I.run(S.rows(xs),NS.ops(),NS.ready(r,id,first,first,entry),m)
+  %NL.walk(call,S.rows(xs),xs,id,first,first,ptrs,entry,m) : {NA.start(call,xs,id,first,ptrs,ls,m) == _ : S.Value}
   %I.ended_with(flow,m,1n+S.rows(xs)) :
-    {NA.start(xs,id,first,ptrs,ls,m) == NS.finish(1n+S.rows(xs),_,m) : S.Value}
+    {NA.start(call,xs,id,first,ptrs,ls,m) == NS.finish(call,1n+S.rows(xs),_,m) : S.Value}
   {==}
 
 # The optimizer branches over the returning arm. The flag and
@@ -75,22 +75,22 @@ def early(+id: Nat,+v: S.Value) -> {NA.early(id,v) == NC.early(id,v) : S.Value}:
     {NA.early(id,v) == S.choose(S.bit(Cmp.is_lt(Z.compare(id,0n))),S.word(id),_) : S.Value}
   J.sign(Z.compare(id,0n),S.choose(S.bit(Cmp.is_gt(Z.compare(id,11n))),v,S.word(id)),S.word(id))
 
-def open(+xs: List<&2,List<&2,Nat>>,+id: Nat,+ptrs: Mem.Pointers,+ls: W.Locals,+m: Nat) ->
-  {NA.open(xs,id,ptrs,ls,m) == NC.run(xs,id,S.Modulo{m}) : S.Value}:
-  +two = NA.start(xs,id,2n,ptrs,ls,m)
-  +six = NA.start(xs,id,6n,ptrs,ls,m)
+def open(+call: Bool,+xs: List<&2,List<&2,Nat>>,+id: Nat,+ptrs: Mem.Pointers,+ls: W.Locals,+m: Nat) ->
+  {NA.open(call,xs,id,ptrs,ls,m) == NC.run(xs,id,S.Modulo{m}) : S.Value}:
+  +two = NA.start(call,xs,id,2n,ptrs,ls,m)
+  +six = NA.start(call,xs,id,6n,ptrs,ls,m)
   +row = S.row_at(xs,id)
   +inner = NA.select(id,row,two,six)
   +order = Nat.cmp(id,S.rows(xs))
   +ok = Cmp.is_lt(order)
   +flag = S.bit(NC.unsigned(row))
   +scan = NR.scan(1n+S.rows(xs),xs,id,NR.field(xs,id),6n,6n,S.Modulo{m})
-  %loop(xs,id,2n,ptrs,ls,m) :
-    {NA.open(xs,id,ptrs,ls,m) == NC.early(id,S.within(ok,NC.choose(id,row,S.choose(flag,scan,_)))) : S.Value}
-  %loop(xs,id,6n,ptrs,ls,m) :
-    {NA.open(xs,id,ptrs,ls,m) == NC.early(id,S.within(ok,NC.choose(id,row,S.choose(flag,_,two)))) : S.Value}
+  %loop(call,xs,id,2n,ptrs,ls,m) :
+    {NA.open(call,xs,id,ptrs,ls,m) == NC.early(id,S.within(ok,NC.choose(id,row,S.choose(flag,scan,_)))) : S.Value}
+  %loop(call,xs,id,6n,ptrs,ls,m) :
+    {NA.open(call,xs,id,ptrs,ls,m) == NC.early(id,S.within(ok,NC.choose(id,row,S.choose(flag,_,two)))) : S.Value}
   %selects(id,row,two,six) :
-    {NA.open(xs,id,ptrs,ls,m) == NC.early(id,S.within(ok,_)) : S.Value}
+    {NA.open(call,xs,id,ptrs,ls,m) == NC.early(id,S.within(ok,_)) : S.Value}
   %address(order,inner) :
-    {NA.open(xs,id,ptrs,ls,m) == NC.early(id,_) : S.Value}
+    {NA.open(call,xs,id,ptrs,ls,m) == NC.early(id,_) : S.Value}
   early(id,NA.index(order,inner))

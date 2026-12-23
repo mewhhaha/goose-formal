@@ -194,6 +194,10 @@ list length. Further components use the ordinary word operation.
 The checker sees the two calls in the unoptimized body and their
 inlined arithmetic in the optimized body.
 
+`Hash.seeded` also covers a 64-bit constant on the right, as in the
+marker that [`life_fpw_hash_type`](../examples/lifetimes/hash_type) absorbs
+for an invalid type.
+
 [TypeHash.sound](../src/TypeHash.bend) applies that same fold to the
 kind, element, count, flags and declaration in [`type_hash`](../examples/buckets/type).
 For arrays (kind 5) the last component is always the 64-bit pattern of
@@ -497,8 +501,8 @@ Wasm truncations. The four functions have no entry preconditions.
 
 ### Unsigned decimal scratch loop
 
-For the unsigned `cc_u64` writer, [DecimalCapacity](../tests/DecimalCapacity.bend)
-bounds every u64 by `10^20`. [DecimalLoop](../tests/DecimalLoop.bend) checks
+For the unsigned `cc_u64` writer, [DecimalCapacity](../src/DecimalCapacity.bend)
+bounds every u64 by `10^20`. [DecimalLoop](../src/DecimalLoop.bend) checks
 the one-byte return, including zero, and a backwards loop for positive
 inputs. With `k` places left the remaining magnitude is below `10^k`.
 Reading the suffix left to right from that magnitude recovers the input.
@@ -569,9 +573,10 @@ diagnostic when support lands.
 
 Node executes the complete writer and observes the initializer at two
 instruction boundaries. The full counted initializer loop still lacks
-an execution proof. Both source projections stop at the initializer.
-Connecting it, the mutable locals and the suffix append to the full
-target execution still requires a writer rule. This check adds no compiler receipt.
+an execution proof. The [source proof](../examples/emission/decimal)
+covers the initializer, the three mutable locals and the suffix append.
+Connecting it to the full target execution still requires a machine
+rule. This check adds no compiler receipt.
 
 #### Signed decimal output
 
@@ -593,9 +598,10 @@ the length, cursor, prefix and memory outside the released frame.
 Two control modules must emit `1` for zero and `+9223372036854775808`
 for the signed minimum, respectively.
 
-This is a finite output test. A general formatting proof, the signed
-writer's loop and negative fallback correspondence, buffer growth and
-the 20 dependent callers remain open.
+This is a finite output test. The [source proof](../examples/emission/decimal/signed)
+gives the appended bytes for every i64. It takes the builtin `format` as
+part of the source semantics. The compiled loop, the compiled `format`,
+buffer growth and the 20 dependent callers remain open.
 
 ## Optimizer overflow checks
 
@@ -853,6 +859,7 @@ instruction stream, including when a helper call disappears.
 ## Scalar field updates
 
 A void function taking an exclusive record may update projected fields.
+A Boolean function may do the same and return its answer with the record.
 Exactly one record in the leading group of references is writable.
 Its position follows the parameter list. For example, the watch session
 is the second parameter in both [save](../examples/records/save)
@@ -1012,6 +1019,13 @@ operations under the usual input width assumptions. The runtime tests
 call the captured body at unaligned addresses and at the end of memory,
 compare the result with JavaScript's `DataView` and check all memory.
 
+A longer chain such as `a | b << 8 | c << 16 | d << 24` is a sequence of
+disjoint joins when every operand is widened from a narrower unsigned
+type and every shift equals the number of bits already gathered. The
+source capture checks those widths and counts. The Wasm evaluator tracks
+the same bounds on the partly assembled word. Any other shift stays an
+ordinary OR in the source, or has no rule in the evaluator.
+
 ## Floating-point payloads
 
 The binary readers use `gs_f32_from_bits` and `gs_f64_from_bits`.
@@ -1066,6 +1080,17 @@ The record model assumes the specified layout and interpretation of
 memory with the expected post-state, including unaligned records and
 records at the end of memory.
 
+### A mutable word
+
+The [cache readers](../examples/cache/get) update an i64 through its
+address. The evaluator keeps the cell separate from the byte slice, and
+its address is an arbitrary variable in the theorem. Every load and
+store has to use offset zero of that address. The observed result pairs
+the returned values with the final word, on early returns too. The
+caller must supply a cell disjoint from the slice. The
+[runtime test](../tests/byte_cursor.mjs) reads each input again through a
+`DataView`, with unaligned cells and inputs, and compares all bytes around both.
+
 ## Linking a row and changing the endpoints
 
 [`W.run_links`](../src/Wasm.bend) executes the quoted control flow with
@@ -1091,6 +1116,50 @@ Pass the compiler's `module.json` path to the same test to exercise
 both compiler bodies. It checks the complete memory page outside
 scratch and requires the proof to reject changed IR and re-encoded
 Wasm bodies.
+
+## Appending beside a mutable slice
+
+[`W.run_append`](../src/Wasm.bend) covers a record that owns one growing
+array and one fixed mutable slice. It keeps the record fields and the
+array's reservation in two separate states. An address computed from the
+receiver or the slice can only reach the first. The [reserved
+row](#record-tables) can only reach the second. The array accepts one
+complete row per path and then its new length. Any other store into it
+fails.
+
+The [prescan edge writers](../examples/codegen/scan-edge) choose between
+the two effects with a worker flag. A worker records a patch and leaves
+the array alone. The main thread appends an edge and leaves the patches,
+the counters and the overflow flag alone. An edge is either one
+narrowed `i32` of four bytes or a [24-byte record](../examples/codegen/scan-capture-edge)
+copied from the frame. The capture edge ends with a default cursor of -1.
+
+The entry reserves the row. A caller cannot nest this effect yet, since
+that needs a reservation for every call. [Live tests](../tests/scan_edge.mjs)
+compare the whole page for arrays with no spare row, one spare row and
+the last row in use. Without space the body aborts before it changes
+the record or either array.
+
+## Printing beside a record update
+
+[`W.run_traced`](../src/Wasm.bend) runs a record update whose body also
+calls a stream import. Each `WriteBytes` appends its import index and
+byte view below the last observed field. No address of a field reaches
+these entries. The result is the usual record of observed fields with
+the trace as one more field. A body with an unread view or an unknown
+import index faults, and `W.run` faults on any trace.
+
+The [option setters](../examples/options) compare a text with up to
+nine static names, each through an inlined copy of `same_bytes`.
+[`RecordCompare`](../src/RecordCompare.bend) proves this copy with a
+mutable record in local zero, and the store and diagnostic arms.
+[`OptionChain`](../src/OptionChain.bend) proves any chain of such names
+by induction. [`OptionSource`](../src/OptionSource.bend) does the same
+for the source. A setter supplies its list of names, addresses and
+values. [Live tests](../tests/option_setters.mjs) read these from the
+source text. They compare all memory after each call, including every
+other option, and check that the option is still unchanged when
+the message is written.
 
 ## Returning a record
 
@@ -1287,6 +1356,46 @@ write.
 ./gooxedo batch ../goose-to-wasm/selfhost/main.goose examples/compiler.json \
   --only wb_slice_s --only wb_slice_u --wasm -O2 --check-group
 ```
+
+### Fixed writer sequences
+
+The compiler emits four of its helper bodies with a fixed list of writer
+calls. After optimization each body has 9 to 17 kB of instructions. Most
+appends are inlined, and the rest call outlined writers whose frames are
+live together with the caller's.
+
+```sh
+./gooxedo batch ../goose-to-wasm/selfhost/main.goose examples/emission/fixed/plan.json --wasm -O2
+```
+
+`W.fixed_writer` runs such a body with the audited peak of all nested
+frames as its budget. The ordinary allowance covers one frame and traps
+at the first nested call. The same interpreter also computes on constant
+operands of the signed encoder, in two's complement bits, when the
+ordinary rules reject them. Constants of 512 or more use bits from
+the start. It checks the operand width and keeps every
+frame access inside the reservation. Capture selects it for a writer
+with no value argument and more than 16 statements. The receipt audit
+requires that statement for exactly those writers.
+
+A single evaluation of a whole body exceeds the kernel's step limit. The
+[generator](../proof_machine.py) cuts the body after each nested block or
+call, runs the pieces in Bend once, and writes each intermediate state
+into `MachineTrace.bend`. For any buffer, header address and modulus the
+kernel then checks
+
+- each piece from its stated state to the next one,
+- [the composition](../src/FixedMachine.bend) of all pieces into `Target.code()`,
+- the reservation, and
+- the restored stack pointer and exact bytes at the end, for both address widths.
+
+The generator is not trusted. A wrong state, byte or budget fails in one
+of these lemmas. [Rejection checks](../tests/fixed_writers.py) change the
+length, the pool end, the store address, a branch, the width test, an
+operand and the frame. [Node](../tests/fixed_writers.mjs) runs the
+compiled bodies and compares them with separately assembled Wasm. It
+also validates the emitted text as Wasm. What the emitted instructions
+compute remains [open](https://github.com/mewhhaha/goose-formal/issues/13).
 
 ### Signed opcode and immediate
 
@@ -1751,6 +1860,16 @@ ID from the frame table, then switches to the descriptor at offset
 336. It checks the initial frame read separately from each node and
 link load in the 53-byte exit rows. The number of exits determines
 the loop budget, regardless of how many frames there are.
+
+[The symbol lookup](../examples/tables/cursor-symbol/BACKEND.bend) and
+[the array type walk](../examples/tables/array-walk/BACKEND.bend) keep
+executing after the loop. Each failed loop test leaves a different set
+of cached table registers. The `stop` and `step` equalities run the
+code after the loop from each of those states, so the final reads use
+the cursor in local 3. The symbol lookup checks its bounds again. The
+array type walk only does so for its first kind test.
+[WalkFinish](../src/WalkFinish.bend) relates the captured continuation
+to the extracted model.
 
 ### Any finite number of visits
 

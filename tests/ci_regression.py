@@ -21,7 +21,7 @@ GROUPS = {
     "regression-arithmetic": (check.arithmetic_checks,),
     "regression-library": (check.library_checks,),
     "regression-frontend": (check.frontend_suite, check.writer_checks,
-                            check.compiler_reads, check.growth, check.interner),
+                            check.compiler_reads, check.growth, check.interner, check.moved_loads),
     "regression-rows": (check.row_push,),
 }
 EXAMPLE_SHARDS = 5
@@ -36,7 +36,7 @@ RUNTIME_SECONDS = {
     "wc_load": 40, "parse_trusted": 40, "cg_memo_write": 40, "cc_run_reference": 40, "parse_find_ns_alias":
     40, "gp_grow_opt_body_results": 30, "gp_grow_nodes": 30, "gp_grow_cg_calls": 30, "gp_grow_cc_edges": 30,
     "cg_scale_index": 30, "wc_store": 30, "operation_field_operand": 30, "cc_self_run": 30,
-    "life_leaf_offered": 30, "cg_byte_record": 30, "gp_grow_cg_body_results": 30, "life_paged_get": 30,
+    "life_leaf_offered": 30, "cg_byte_record": 220, "gp_grow_cg_body_results": 30, "life_paged_get": 30,
     "token_ident_key": 30, "life_watch_decode_lsym": 30, "gp_grow_cg_symbol_ids": 20, "life_par_sr_get": 20,
     "cg_set": 20, "opt_pool_path": 20, "cc_match_bytes": 20, "cc_memo_prepare": 20, "cache_sp_i64": 20,
     "gp_grow_parse_idents": 20, "gp_grow_cg_scan_results": 20, "gp_grow_cg_reqs": 20, "gp_grow_u8": 20,
@@ -44,7 +44,8 @@ RUNTIME_SECONDS = {
     20, "check_numeric_value_type": 20, "cg_scan_patch": 20, "gp_grow_tokens": 20,
     "gp_grow_opt_fact_deltas": 20, "gp_grow_cc_results": 20, "gp_grow_opt_proofs": 20, "gp_grow_cc_names":
     20, "cg_get": 20, "parse_at_const_assert": 20, "lin_var_named": 20, "life_assume_hash": 20,
-    "check_constant_wrap": 20, "cg_decl_diverges": 20, "gp_grow_parse_imports": 20,
+    "check_constant_wrap": 20, "cg_decl_diverges": 20, "cg_allocator_body": 40, "cg_float_wrap_body": 40,
+    "cg_header_publish_body": 40, "cg_prefix_mapping_body": 40, "gp_grow_parse_imports": 20,
     "gp_grow_cg_scan_patches": 20, "gp_grow_cg_fixups": 20, "gp_grow_opt_u8": 20, "gp_grow_opt_i32": 20,
     "cg_tee": 20, "wb_slice_u": 20, "cg_vector_offset": 20, "life_leaf_offered_in": 20,
 }

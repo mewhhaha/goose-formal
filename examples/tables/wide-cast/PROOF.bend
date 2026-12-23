@@ -9,6 +9,8 @@ import ./Safety.bend as Safety
 import ./LAWS.bend as L
 import ./GuardedPath.bend as H
 import ./ChildWalk.bend as U
+import ./WideCast.bend as K
+import ./WideCastDecision.bend as Decision
 import ./WideCastSource.bend as N
 
 def translation(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat) ->
@@ -24,8 +26,8 @@ def Safety.total(xs,ys,i,ok):
   +ys = ys
   +i = i
   +n : Nat = 1n+S.rows(xs)
-  %Equal.sym(S.Value,M.run(xs,ys,i),L.result(xs,ys,i),N.agreement(xs,ys,i)) : H.Total(True{},_)
-  N.finite(n,xs,ys,i,D.truth(U.valid(n,xs,ys,i),ok))
+  %Equal.sym(S.Value,M.run(xs,ys,i),K.result(xs,ys,i),N.agreement(xs,ys,i)) : H.Total(True{},_)
+  Decision.finite(n,xs,ys,i,D.truth(U.valid(n,xs,ys,i),ok))
 
 def example(w: (&i: Nat -> {S.bit(U.valid(1n,[],[],i)) == S.bit(True{}) : S.Value})) ->
   (&xs:List<&2,List<&2,Nat>> -> &ys:List<&2,List<&2,Nat>> -> &i:Nat ->

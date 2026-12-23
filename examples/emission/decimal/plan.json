@@ -1,0 +1,7 @@
+[
+  {"function": "cc_u64", "module": "codegen_c.goose", "proofs": "unsigned"},
+  {"function": "cc_number", "module": "codegen_c.goose", "proofs": "signed"},
+  {"function": "cc_id", "module": "codegen_c.goose", "proofs": "id"},
+  {"function": "cc_type", "module": "codegen_c.goose", "proofs": "type"},
+  {"function": "cache_append_int_field", "module": "cache.goose", "proofs": "field"}
+]
