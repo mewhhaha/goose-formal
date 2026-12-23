@@ -160,3 +160,17 @@ def Needed() -> Type:
 
 def stale() -> Needed():
   ({==},{==})
+
+# The premise can hold for a loop that stores. This one fills cells
+# after the descriptor and adds the cached length on every turn.
+def filling(view: List<&2,Nat>, mem: List<&2,Nat>, s: Nat) -> Turn:
+  match view:
+    case Nil{}: Turn{Nil{},s,True{}}
+    case +n <> _: Turn{Store{2n,6n} <> Nil{},Nat.add(n,s),False{}}
+
+def Possible() -> Type:
+  Clear(~filling,2n,1n,0n,5n <> 0n <> 0n <> Nil{},0n) &
+  {reload(~filling,2n,1n,0n,5n <> 0n <> 0n <> Nil{},0n) == Going{5n <> 0n <> 6n <> Nil{},10n} : Run}
+
+def possible() -> Possible():
+  ((((Unit{},Unit{}),Unit{}),(((Unit{},Unit{}),Unit{}),Unit{})),{==})

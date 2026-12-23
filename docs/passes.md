@@ -410,8 +410,9 @@ and exit. It holds for any number of effects, any behavior between them
 and a descriptor of any width. It needs only the effects that the original
 loop reaches to miss the descriptor. [Separate.bend](../src/Separate.bend)
 derives that from distinct slots, including nested fields and older
-storage, and from distinct kinds of cells. A concrete loop shows that
-the results differ without the premise.
+storage, and from distinct kinds of cells. One concrete loop
+satisfies the premise while storing elsewhere, and another shows that the
+results differ without it.
 
 | Compiler build | Descriptors cached | Loops over a cached view | Accesses checked |
 |---|---:|---:|---:|
@@ -423,18 +424,26 @@ of the compiler's rules. Each broken compiler prints a wrong answer for
 [aliasing loops](../tests/hoist_aliases.goose) that the ordinary compiler
 gets right, and the checker refuses the moved load.
 
-**The pinned compiler fails on one pattern.** It looks for writes in only
-the first result of an inlined function with several results. A `pop` in
-the second result leaves the [loop](../tests/hoist_results.goose) with
-the old length, so it prints 1224 at `-O2` instead of 924. The checker
-refuses that program. The compiler's own build has no such loop.
+**The pinned compiler gets at least three patterns wrong.** It looks for
+writes in only the first [result of an inlined function](../tests/hoist_results.goose)
+and only the first [initializer of a declaration](../tests/hoist_bindings.goose).
+A `pop` in the second leaves the loop with the old length, so both
+programs print 1224 at `-O2` instead of 924. It also keeps using cached
+lengths in [deferred code](../tests/hoist_defer.goose) that runs when
+the loop returns. The checker refuses all three. The compiler's own
+build contains none of them.
 
-The projection from IR to these laws is trusted. It assumes well-typed
-IR, checked lifetimes and that growing one array never moves another or
-writes outside its own data region. Unsafe casts outside the loop are
-not examined. The emitted load instructions and the bounds checks that
-use a cached length are not compared with this model. This is evidence
-for each checked compilation and leaves the general pass theorem open.
+The projection from IR to these laws is trusted. That includes the
+`private`, `calls` and `spare` rules, which have no Bend statement of
+their own, and the use of the loop theorem once for the pointer in a
+reference and again for the descriptor behind it. The kinds of cells are
+fixed for one effect, although growing an array turns spare cells into
+elements. The projection also assumes well-typed IR, checked lifetimes
+and that growing one array never moves another or writes outside its own
+data region. Unsafe casts outside the loop are not examined. The emitted
+load instructions and the bounds checks that use a cached length are not
+compared with this model. This is evidence for each checked compilation
+and leaves the general pass theorem open.
 
 ## Relation required at each pass
 

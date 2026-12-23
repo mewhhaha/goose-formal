@@ -104,7 +104,7 @@ def build(tree, work, compiler, cc):
 
 # Node, type and symbol numbers of the pinned model.goose.
 FUNCTION, VARIABLE, NAME, UNARY, CALL, MEMBER, INDEX, FUNCTION_VALUE = 3, 10, 17, 18, 20, 21, 22, 43
-WHILE, FOR, LOOP_NODE, BREAK, ASSIGN, BINDING, PATTERN = 28, 29, 30, 34, 36, 48, 52
+WHILE, FOR, LOOP_NODE, ASSIGN, BINDING, PATTERN = 28, 29, 30, 36, 48, 52
 ARRAY_TYPE, SLICE_TYPE, REF_TYPE = 5, 6, 7
 GLOBAL, PARAMETER, BUILTIN, CAPTURE = 2, 4, 64, 128
 OPTIONAL, UNSIGNED, UNSAFE, DISPATCH = 2, 1, 512, 1 << 33
@@ -115,7 +115,7 @@ DEREF, ADDRESS, REBIND, INCREMENT = 23, 49, 18, (34, 35)
 READS = {11, 12, 13, 14, 15, 16, 17, 19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
          33, 34, 35, 37, 45, 46, 47}
 # Declarations and types nested in the loop body are not evaluated there.
-INERT = {1, 3, 5, 7, 9, 38, 39, 40, 41, 43, 49, 54, 55}
+INERT = {1, 3, 5, 7, 9, 38, 39, 40, 41, 43, 49, 55}
 QUERIES = {"print", "str", "assert", "abort", "exit", "hardware_threads", "default", "copy",
            "bytes_of", "len", "cap", "index_of", "range_index", "check_length"}
 GROW, SHRINK = {"format", "push", "append", "to_bytes"}, {"pop", "pop_n", "resize", "clear"}
@@ -274,11 +274,10 @@ class Check:
         for side in ("left", "right", "third", "first"):
             if n[side] < 0:
                 continue
-            # An inlined return keeps its whole result list on the left.
-            if side == "first" or side == "left" and n["kind"] == BREAK:
-                yield from chain(self.nodes, n[side])
-            else:
-                yield row(self.nodes, n[side])
+            # Any operand can start a list. An inlined return keeps its
+            # results on the left and a declaration of several variables
+            # keeps their initial values on the right.
+            yield from chain(self.nodes, n[side])
 
     def descriptor(self, function, symbol, field):
         """The cells read to reach a cached pointer and length."""
@@ -561,7 +560,8 @@ STEP = "~step: List<&2,Nat> -> List<&2,Nat> -> Nat -> H.Turn"
 
 def proofs():
     lines = ["import Base", "import ./Hoists.bend as H", "import ./Separate.bend as P", "",
-             "def needed() -> H.Needed():", "  H.stale()", ""]
+             "def needed() -> H.Needed():", "  H.stale()", "",
+             "def possible() -> H.Possible():", "  H.possible()", ""]
     for w in WIDTHS:
         lines += [f"def hoist{w}({STEP}, +turns: Nat, +at: Nat, +mem: List<&2,Nat>, +s: Nat,",
                   f"           clear: H.Clear(~step,turns,{w}n,at,mem,s)) -> H.Hoist(~step,turns,{w}n,at,mem,s):",
@@ -581,7 +581,7 @@ def audit(proof):
     """Compare the kernel's statements, not only their names."""
     statements = set(proof.read_text().splitlines())
     cells = "(List -.Q2 -Nat)"
-    expected = ["needed : Hoists_3a_Needed ="]
+    expected = ["needed : Hoists_3a_Needed =", "possible : Hoists_3a_Possible ="]
     for w in WIDTHS:
         n = nat(w)
         expected += [

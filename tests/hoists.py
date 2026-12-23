@@ -1,6 +1,7 @@
 """Check the loads that the compiler moves, then break its alias rules."""
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -120,12 +121,16 @@ def aliases(work, compiler, observer):
         refuses(ir, events, "load moved across")
     print("Refused loads moved across aliasing writes by three broken compilers.")
 
-    # The pinned compiler itself gets this one wrong.
-    source = HERE / "hoist_results.goose"
-    ir, events, binary = compile_program(work, compiler, observer, source)
-    refuses(ir, events, "across pop at")
-    assert reference(work, compiler, source) == ["924"] and execute(compiler, binary) == ["1224"]
-    print("Refused a load that the pinned compiler moves across a second inlined result.")
+    # The pinned compiler itself gets these wrong.
+    for case, expected, wrong, message in (
+            ("results", ["924"], ["1224"], "across pop at"),
+            ("bindings", ["924"], ["1224"], "across pop at"),
+            ("defer", ["2", "3"], ["1", "3"], "used outside its loop")):
+        source = HERE / f"hoist_{case}.goose"
+        ir, events, binary = compile_program(work, compiler, observer, source)
+        refuses(ir, events, message)
+        assert reference(work, compiler, source) == expected and execute(compiler, binary) == wrong
+    print("Refused three programs that the pinned compiler itself miscompiles.")
 
 
 def laws(work):
@@ -150,21 +155,28 @@ def laws(work):
     print("Rejected four weakened storage laws.")
 
 
+def programs(work, compiler, selfhost, cc):
+    observer = hoists.build(selfhost, work, compiler, cc)
+    for case in (separate, aliases):
+        case(work, compiler, observer)
+
+
 def check(work, compiler, selfhost, cc=None):
     compiler, selfhost = Path(compiler).resolve(), Path(selfhost).resolve()
+    cc = cc or os.environ.get("CC", "clang")
     laws(work)
-    observer = hoists.build(selfhost, work, compiler, cc or os.environ.get("CC", "clang"))
-    # Each compiler profile needs about 2 GiB, the programs very little.
-    with ProcessPoolExecutor(len(hoists.PROFILES)) as builds, ThreadPoolExecutor(2) as programs:
-        jobs = [builds.submit(hoists.profile, work, name, compiler, observer, selfhost / "main.goose")
-                for name in hoists.PROFILES]
-        cases = [programs.submit(case, work, compiler, observer) for case in (separate, aliases)]
-        for job in cases:
-            job.result()
-        for profile, job in zip(hoists.PROFILES, jobs):
-            result = job.result()
-            assert result["cached"] and result["views"] and result["uses"]
-            print(f"Checked {result['loads']} moved loads in the {profile} build of the compiler.")
+    # The command checks the real laws and both builds of the compiler.
+    command = [sys.executable, HERE.parent / "gooxedo", "hoists", selfhost, "--cc", cc]
+    with ThreadPoolExecutor(2) as pool:
+        build = pool.submit(subprocess.run, command, env=dict(os.environ, GOOSEW=str(compiler)),
+                            stdout=subprocess.PIPE, text=True, check=True)
+        pool.submit(programs, work, compiler, selfhost, cc).result()
+        output = build.result().stdout.splitlines()
+    report = json.loads(Path(output[-1]).read_bytes())
+    assert set(report["runs"]) == set(hoists.PROFILES) and report["proof_sha256"]
+    for run in report["runs"].values():
+        assert run["cached"] and run["views"] and run["uses"]
+    print(*output[:2], sep="\n")
 
 
 if __name__ == "__main__":
