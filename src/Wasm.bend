@@ -3984,6 +3984,36 @@ def unroll(n: Nat, +body: Code) -> Code:
     case 0n: exhausted()
     case 1n+n: rewind(body,unroll(n,body))
 
+# A loop with several backedges, such as one that a continue leaves early.
+# Each copy keeps the loop label as a block of its own, so a branch to the
+# label starts the next copy and an outward branch crosses the original
+# number of labels. The body must end with an unconditional br 0. It never
+# falls out of the loop, and the code behind the loop is unreachable.
+def returns(c: Code) -> Bool:
+  match c:
+    case End{}: False{}
+    case Step{Br{0n},End{}}: True{}
+    case Step{op,tail}: returns(tail)
+    case Block{body,tail}: returns(tail)
+    case Loop{body,tail}: returns(tail)
+    case Call{i,n,body,tail}: returns(tail)
+    case IfVoid{yes,tail}: returns(tail)
+    case IfElse{yes,no,tail}: returns(tail)
+    case If32{yes,no,tail}: returns(tail)
+    case If64{yes,no,tail}: returns(tail)
+
+def restarts(n: Nat, +body: Code) -> Code:
+  match n:
+    case 0n: exhausted()
+    case 1n+n: Block{body,Loop{End{},restarts(n,body)}}
+
+def copies(n: Nat, +body: Code) -> Code:
+  Bool.pick(Code,returns(body),restarts(n,body),exhausted())
+
+# The copies of a loop body, already budgeted, for either kind of loop.
+def loop_copies(b: Code, +visits: Nat, +body: Code, tail: Code) -> Code:
+  Bool.pick(Code,single_edge(b,0n),Block{unroll(visits,body),tail},copies(visits,body))
+
 def relink_as(c: Code, +target: Immediate, +arity: Nat, +child: Code, +visits: Nat) -> Code:
   match c:
     case End{}: End{}
@@ -4056,10 +4086,14 @@ def revisit(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Na
     case End{}: relinked(first)
     case other: bounded(other,ls,state,first,m,limit)
 
+# The budget is the largest frame that the code may allocate.
+def nested_within(code: Code, f: Flow, m: Nat, budget: Nat) -> Flow:
+  machine(~revisit,code,f,m,10n,10n,budget)
+
 # The function cuts off its own depth argument. Every nested call, in the
 # loop or in a tail expression, gets a fresh budget for its own loop.
 def nested_exec(code: Code, f: Flow, m: Nat) -> Flow:
-  machine(~revisit,code,f,m,10n,10n,scratch())
+  nested_within(code,f,m,scratch())
 
 def nested_calls(code: Code, ls: Locals, m: Nat, target: Immediate, +arity: Nat, limit: Nat,
                  +links: List<&2,List<&2,Nat>>) -> S.Value:
@@ -4116,8 +4150,7 @@ def budgeted(c: Code, +outer: Nat, +inner: Nat, +ids: List<&2,Immediate>) -> Cod
     case Step{op,t}: Step{op,budgeted(t,outer,inner,ids)}
     case Block{b,t}: Block{budgeted(b,outer,inner,ids),budgeted(t,outer,inner,ids)}
     case Loop{+b,t}:
-      Block{Bool.pick(Code,single_edge(b,0n),unroll(outer,budgeted(b,inner,0n,ids)),exhausted()),
-        budgeted(t,outer,inner,ids)}
+      loop_copies(b,outer,budgeted(b,inner,0n,ids),budgeted(t,outer,inner,ids))
     case Call{+i,n,+b,t}:
       Call{i,n,Bool.pick(Code,listed(i,ids),budgeted(b,65n,0n,ids),b),budgeted(t,outer,inner,ids)}
     case IfVoid{b,t}: IfVoid{budgeted(b,outer,inner,ids),budgeted(t,outer,inner,ids)}
@@ -4129,9 +4162,10 @@ def budgeted(c: Code, +outer: Nat, +inner: Nat, +ids: List<&2,Immediate>) -> Cod
       If64{budgeted(x,outer,inner,ids),budgeted(y,outer,inner,ids),budgeted(t,outer,inner,ids)}
 
 def nested_loops(code: Code, ls: Locals, m: Nat, outer: Nat, inner: Nat, ids: List<&2,Immediate>) -> S.Value:
+  +code = code
   +ls = ls
   start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
-  observe(nested_exec(budgeted(code,outer,inner,ids),start,m))
+  observe(nested_within(budgeted(code,outer,inner,ids),start,m,allowance(code)))
 
 def recursive(code: Code, ls: Locals, m: Nat, target: Immediate, table: List<&2,List<&2,Nat>>,
               key: Nat, record: S.Value, links: List<&2,List<&2,Nat>>) -> S.Value:

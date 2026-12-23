@@ -258,16 +258,25 @@ def condition(expr, args):
         # Visit the keys of a cross-table chain, with the i64 parameter
         # rebound to each. The table bounds the number of visits, plus one
         # final test. Exhaustion is a fault, so a cycle is never accepted.
-        require(len(expr) == 6 and type(expr[1]) is str and expr[1] in args
-                and args[expr[1]][0] == "i64", "along expects an i64 key parameter")
-        _, name, table, test, predicate, step = expr
+        # With a start expression the key is a fresh name, local to the walk.
+        require(len(expr) in (6, 7) and type(expr[1]) is str, "along expects an i64 key parameter")
+        _, name, table, test, predicate, step, *start = expr
         kind, bound = condition(table, args)
         require(kind == "table" and bound[0] == "G.Member", "along expects an observed table")
+        if start:
+            require(name not in args, "along expects a new name for a key with its own start")
+            domain, first = condition(start[0], args)
+            require(domain == "i64", "along expects an i64 start")
+            slot = 1 + max(args[key][1] for key in args if isinstance(key, str))
+            args = {**args, name: ("i64", slot)}
+        else:
+            require(name in args and args[name][0] == "i64", "along expects an i64 key parameter")
         (test_kind, test), (kind, predicate), (step_kind, step) = (condition(e, args) for e in (test, predicate, step))
         require(test_kind == kind == "bit", "along expects two Boolean conditions")
         require(step_kind == "i64", "along expects an i64 successor")
-        return "bit", ("G.Walk", *bound[1:], args[name][1], test, ("G.Not", predicate),
-                       ("G.Boolean", ("False",)), step, ("G.Boolean", ("True",)))
+        walk = ("G.Walk", *bound[1:], args[name][1], test, ("G.Not", predicate),
+                ("G.Boolean", ("False",)), step, ("G.Boolean", ("True",)))
+        return "bit", ("G.Let", slot, first, walk) if start else walk
     if op == "after-i32-store":
         require(len(expr) == 6, "after-i32-store expects table, index, column, value and condition")
         domain, table = condition(expr[1], args)
@@ -546,8 +555,9 @@ def describe(expr):
         key, selected, test = operands
         return f"(let {key} = {selected} in {test})"
     if op == "along":
-        key, tab, test, check, following = operands
-        return f"along({key} = {following} while {test}, at most {tab}: {check})"
+        key, tab, test, check, following, *start = operands
+        first = f"{key} from {start[0]}" if start else key
+        return f"along({first} = {following} while {test}, at most {tab}: {check})"
     if op == "after-i32-store":
         tab, index, field, value, check = operands
         return f"after({tab}[{index}].{field} = i32({value}), {check})"
