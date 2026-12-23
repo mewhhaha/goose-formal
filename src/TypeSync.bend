@@ -76,3 +76,55 @@ def allowed(+types: List<&2,List<&2,Nat>>, +a: List<&2,List<&2,Nat>>, +b: List<&
       S.binary(S.And{},S.Exact{},S.bit(Nat.is_lt(count,n)),
         S.binary(S.And{},S.Exact{},S.bit(Nat.is_eq(S.signed_shift(n,30n),0n)),
           S.binary(S.Or{},S.Exact{},S.bit(Cmp.is_lt(Z.compare(S.rows(a),n))),S.bit(S.beneath(a,count,1n,False{})))))))
+
+# The bucket of row i in an index with s buckets.
+def home(+s: Nat, +b: List<&2,List<&2,Nat>>, +i: Nat) -> Nat:
+  B.masked(64n,S.cell(S.row_at(b,i),1n),S.difference(64n,s,1n))
+
+def either(m: Maybe<&2,Nat>, here: Bool, n: Nat) -> Maybe<&2,Nat>:
+  match m here:
+    case Some{i} _: Some{i}
+    case None{} True{}: Some{n}
+    case None{} False{}: None{}
+
+# The first row from i on and below n that is in bucket k, and the last one.
+def first(n: Nat, +s: Nat, +b: List<&2,List<&2,Nat>>, +k: Nat, +i: Nat) -> Maybe<&2,Nat>:
+  match n:
+    case 0n: None{}
+    case 1n+ +j: either(first(j,s,b,k,i),Bool.and(Nat.is_lt(i,1n+j),Nat.is_eq(home(s,b,j),k)),j)
+
+def last(n: Nat, +s: Nat, +b: List<&2,List<&2,Nat>>, +k: Nat) -> Maybe<&2,Nat>:
+  match n:
+    case 0n: None{}
+    case 1n+ +j: Bool.pick(Maybe<&2,Nat>,Nat.is_eq(home(s,b,j),k),Some{j},last(j,s,b,k))
+
+# A cell names a row by its number and no row by a negative number.
+def names(+x: Nat, m: Maybe<&2,Nat>) -> Bool:
+  match m:
+    case None{}: Z.high(63n,x)
+    case Some{i}: Nat.is_eq(x,i)
+
+def ends(m: Nat, +n: Nat, +a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>) -> Bool:
+  match m:
+    case 0n: True{}
+    case 1n+ +k:
+      Bool.and(Bool.and(names(S.cell(S.row_at(a,k),0n),first(n,S.rows(a),b,k,0n)),names(S.cell(S.row_at(a,k),1n),last(n,S.rows(a),b,k))),ends(k,n,a,b))
+
+def nexts(m: Nat, +n: Nat, +s: Nat, +b: List<&2,List<&2,Nat>>) -> Bool:
+  match m:
+    case 0n: True{}
+    case 1n+ +i: Bool.and(names(S.cell(S.row_at(b,i),0n),first(n,s,b,home(s,b,i),1n+i)),nexts(i,n,s,b))
+
+# The chain of every bucket holds exactly those of the first n rows whose
+# hash selects it, in ascending order. The bucket names its first and last
+# row, and every row names the next one of its bucket.
+def chained(+a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +n: Nat) -> Bool:
+  Bool.and(ends(S.rows(a),n,a,b),nexts(n,n,S.rows(a),b))
+
+def chained_in(x: Index, n: Nat) -> Bool:
+  match x:
+    case Index{a,b}: chained(a,b,n)
+
+# An update starts from chains of the indexed types, or empties them all.
+def tidy(+types: List<&2,List<&2,Nat>>, +a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +count: Nat) -> Bool:
+  Bool.or(Bool.and(Bool.not(Nat.is_eq(count,S.rows(types))),Cmp.is_lt(Z.compare(S.rows(a),S.rows(types)))),chained(a,b,count))

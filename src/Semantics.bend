@@ -325,10 +325,13 @@ def set_word(xs: List<&2,List<&2,Nat>>, index: Nat, column: Nat, value: Value) -
 # The number stored for a word of all ones. No store into an empty table
 # succeeds, so that case is arbitrary. Taking the table as an argument
 # stops a symbolic store from ever expanding 2^64 - 1 in unary.
-def all_ones(xs: List<&2,List<&2,Nat>>) -> Nat:
+def ones_in(xs: List<&2,List<&2,Nat>>, width: Nat) -> Nat:
   match xs:
     case Nil{}: 0n
-    case row <> rest: Z.mask(64n)
+    case row <> rest: Z.mask(width)
+
+def all_ones(xs: List<&2,List<&2,Nat>>) -> Nat:
+  ones_in(xs,64n)
 
 def revise(out: Atom, change: Atom) -> Value:
   match out change:
