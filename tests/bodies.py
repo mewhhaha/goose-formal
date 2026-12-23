@@ -166,6 +166,11 @@ def joint_changes(audit):
     # Use the body or a default of one function in another one.
     reject([(copy["id"], {"right": nodes[template]["right"]})])
     reject([(first, {"next": nodes[nodes[template]["first"]]["next"]})])
+    # Start a global variable with another value, or declare it elsewhere.
+    limit = audit.globals(0)[0]
+    reject([(limit["right"], {"integer": 7})])
+    reject([(limit["id"], {"token": limit["token"] + 1})])
+    reject([(limit["id"], {"flags": limit["flags"] ^ bodies.VAR})])
     # Drop the statements after a loop that is left from the source of a for.
     [headers] = [root for root, f in audit.functions.items() if f[0] == "headers"]
     outer = nodes[nodes[nodes[nodes[headers]["right"]]["first"]]["next"]]
@@ -182,24 +187,30 @@ def equivalent(audit, n, old, new):
     kind, types = n["kind"], audit.types
     if old == -1 or new == -1 or kind == 49:
         # Defaults in declarations are untyped, like field order numbers.
-        # A block that control leaves early has no value.
-        return kind in (12, 49) or kind == 11 and {old, new} == {-1, 0}
+        if kind == 11 and {old, new} == {-1, typed.VOID}:
+            # A block that ends with a jump out of a loop has no value.
+            return [*frontend.chain(audit.nodes, n["first"])][-1]["kind"] in (34, 35)
+        return kind in (12, 49)
     if kind == 12:
         # The place converts a constant.
         return new == typed.I64
-    if kind == 11 and new == [*frontend.chain(audit.nodes, n["first"])][-1]["type_id"]:
-        # A converted value may be converted inside or outside its block.
-        return True
+    if kind == 11:
+        # A converted value may be converted inside or outside its block. A
+        # constant is the same value in every type that holds it.
+        *_, last = frontend.chain(audit.nodes, n["first"])
+        return new == last["type_id"] or last["kind"] == 12 and new in range(typed.I32, typed.U64 + 1)
     a, b = types[old], types[new]
     borrow = a["kind"] == b["kind"] and a["kind"] in (6, 7) and a["element"] == b["element"]
     if kind == 16:
         return b["kind"] == 7 and bool(b["flags"] & typed.OPTIONAL)
     if kind == 10:
         # The declaration of several variables may name the first or all.
-        return bool(n["flags"] & bodies.MULTI) and typed.VOID not in (old, new)
-    # Reading through a const or optional borrow is always allowed. The check
-    # of narrowed paths decides whether an optional one may be null.
-    return borrow and (a["flags"] & ~b["flags"] == 0 or a["flags"] ^ b["flags"] == typed.OPTIONAL)
+        return bool(n["flags"] & bodies.MULTI) and new == audit.nodes[n["right"]]["type_id"]
+    if kind == 18 and n["integer"] == 49 and a["flags"] ^ b["flags"] == typed.OPTIONAL:
+        # A new reference is never null, whether or not its type says so.
+        return borrow
+    # Reading through a const borrow is always allowed.
+    return borrow and b["flags"] == a["flags"] | typed.CONST
 
 
 def check_types(audit, root, copies, roots):
@@ -210,24 +221,90 @@ def check_types(audit, root, copies, roots):
 
 
 def type_changes(audit):
-    nodes, changes = audit.nodes, 0
+    nodes, changes, checks = audit.nodes, 0, []
     found = {root: [n["id"] for n in nodes if n["kind"] == 3 and n["origin"] == root] for root in audit.functions}
     choices = [-1, typed.VOID, typed.BOOL, typed.I32, typed.I64, typed.U8, typed.U64, typed.F64,
                *(t["id"] for t in audit.types if t["kind"] in (5, 6, 7, 8, 13) and t["id"] > 11)]
     for root, copies in found.items():
         roots = copies if nodes[root]["flags"] & bodies.GENERIC else [root, *copies]
-
-        check_types(audit, root, copies, roots)
         starts = [nodes[i][link] for i in roots for link in (("right",) if i == root else LINKS[:4])]
-        for i in sorted(reachable(nodes, starts)):
+        checks.append((reachable(nodes, starts), check_types, (audit, root, copies, roots)))
+    for n in audit.globals(0):
+        checks.append(({n["id"]} | reachable(nodes, [n[k] for k in LINKS[:4]]), check_variable, (audit, n)))
+    for n in nodes:
+        if n["kind"] == 3 and spelling(audit, n).startswith("__goose_operation"):
+            checks.append((reachable(nodes, [n["first"], n["right"]]), typed.Types(audit).generated, (n["id"],)))
+    for reach, check, args in checks:
+        check(*args)
+        for i in sorted(reach):
             n, old = nodes[i], nodes[i]["type_id"]
             for new in choices:
                 if new != old and not equivalent(audit, n, old, new):
                     n["type_id"] = new
-                    assert rejected(check_types, audit, root, copies, roots), (n["id"], n["kind"], spelling(audit, n), old, new)
+                    assert rejected(check, *args), (n["id"], n["kind"], spelling(audit, n), old, new)
                     changes += 1
             n["type_id"] = old
     return changes
+
+
+def joint_type_changes(audit):
+    """Consistent changes of several types or symbols, each with its own reason."""
+    nodes, symbols = audit.nodes, audit.symbols
+
+    def find(kind, name, nth=0):
+        return [n for n in nodes if n["kind"] == kind and n["type_id"] != -1 and spelling(audit, n) == name][nth]
+
+    def reject(reason, *changes):
+        old = [(n, dict(n)) for n, _ in changes]
+        for n, values in changes:
+            n.update(values)
+        try:
+            typed.collect(audit)
+        except ValueError as exc:
+            assert reason in str(exc), (reason, exc)
+        else:
+            raise AssertionError(reason)
+        for n, values in reversed(old):
+            n.update(values)
+
+    def variable(n, ty, **values):
+        """Give a variable and all its uses another type."""
+        uses = [m for m in nodes if m["kind"] == 17 and m["symbol"] == n["symbol"]]
+        return [(n, {"type_id": ty, **values}), (symbols[n["symbol"]], {"type_id": ty}),
+                *((m, {"type_id": ty}) for m in uses)]
+
+    # Call another function with the same signature.
+    for one, other in (("last_of", "first"), ("external_a", "external_b")):
+        call, wanted = find(20, one), find(3, other)
+        reject("another function", (call, {"symbol": wanted["symbol"]}))
+    # Call the copy for i64 where the arguments ask for i32, and compute more widely.
+    calls = [n for n in nodes if n["kind"] == 20 and spelling(audit, n) == "pick"]
+    [wide] = [n for n in calls if n["type_id"] == typed.I64]
+    [narrow] = [n for n in calls if n["type_id"] == typed.I32]
+    reject("wrong copy", (narrow, {"symbol": wide["symbol"], "type_id": typed.I64}))
+    after = find(10, "after")
+    reject("wrong operands", *variable(after, typed.I64), (nodes[after["right"]], {"type_id": typed.I64}))
+    # Keep a reference where the program copies a record.
+    kept = find(10, "kept")
+    borrow = nodes[nodes[kept["right"]]["left"]]
+    assert nodes[kept["right"]]["integer"] == 23 and borrow["kind"] == 20
+    reject("instead of a copy", *variable(kept, borrow["type_id"], right=borrow["id"]))
+    # Use a reference that may still be null.
+    member = next(n for n in nodes if n["kind"] == 21 and spelling(audit, n) == "tag"
+                  and nodes[n["left"]]["kind"] == 18 and spelling(audit, nodes[n["left"]]) == "found")
+    name = nodes[nodes[member["left"]]["left"]]
+    reject("wrong dereference", (name, {"type_id": symbols[name["symbol"]]["type_id"]}))
+    # Reach the end of a function that has a result.
+    body = nodes[find(3, "sum")["right"]]
+    loop = [*frontend.chain(nodes, body["first"])][-2]
+    reject("without a result", (loop, {"next": -1}), (body, {"type_id": typed.VOID}))
+    # Take the initial value of a global variable from another type.
+    limit = find(10, "LIMIT")
+    reject("wrong declared type", *variable(limit, typed.I32))
+
+
+def check_variable(audit, n):
+    typed.Types(audit).check(n)
 
 
 def conversions(audit):
@@ -263,6 +340,7 @@ def main():
         assert counts["conversion_" + form], form
     assert counts["narrowed"] and counts["builtin_calls"] and counts["const_parameters"]
     conversions(audit)
+    joint_type_changes(audit)
     types = type_changes(audit)
     ir, files = load()
     audit = audited(ir, files)

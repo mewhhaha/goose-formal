@@ -1,4 +1,5 @@
 import body_names;
+let LIMIT = 6;
 struct Point { x: i64, y: i64 = 2, z: i64 = -3 }
 
 root struct Table { rows: i64[>..], name: u8[>..], used: bool }

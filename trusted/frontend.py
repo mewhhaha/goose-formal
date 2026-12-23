@@ -282,6 +282,12 @@ class Interfaces:
         self.counts["results"] += len(results)
         self.counts["functions"] += 1
 
+    def globals(self, index):
+        """The variables that the module of a source file declares."""
+        return [n for module in self.nodes
+                if module["kind"] == 0 and row(self.tokens, module["token"])["source"] == index
+                for n in chain(self.nodes, module["first"]) if n["kind"] == 10]
+
     def parameter(self, n, symbol, pos):
         owner = symbol["owner"]
         index, start, end = self.bodies[owner]

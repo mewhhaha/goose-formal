@@ -39,6 +39,13 @@ class Types:
         self.constants = {}
         self.arguments = {}
         self.copies = {}
+        self.pending = set()
+        self.broken = {n["symbol"] for n in audit.nodes if n["kind"] == 34}
+        # Every declaration that a call could name, without copies.
+        self.declared_as = {}
+        for n in audit.nodes:
+            if n["kind"] == 3 and n["origin"] == -1:
+                self.declared_as.setdefault(self.text(n), []).append(n)
 
     # Types
 
@@ -64,6 +71,7 @@ class Types:
     def base(self, ty):
         """The type behind a reference."""
         t = row(self.types, ty)
+        require(t["kind"] != 7 or not t["flags"] & OPTIONAL, "use of an optional reference")
         return t["element"] if t["kind"] == 7 else ty
 
     def list(self, head):
@@ -156,21 +164,37 @@ class Types:
         decl = row(self.nodes, i)
         copy = i not in self.audit.functions
         self.arguments = dict(self.signature(decl)) if copy else {}
+        require(row(self.types, decl["type_id"])["element"] == VOID or self.leaves(row(self.nodes, decl["right"])),
+                "function without a result")
         self.check(row(self.nodes, decl["right"]))
         if copy:
             require(None not in self.arguments.values(), "unknown type argument")
             self.copies[i] = self.arguments
+
+    def generated(self, i):
+        """The comparison helper has no written parameter types."""
+        decl = row(self.nodes, i)
+        self.arguments = {}
+        for param in self.list(decl["first"]):
+            self.declared(param, param["type_id"])
+            view = row(self.types, param["type_id"])
+            require(view["kind"] == 6 and view["element"] == U8, "wrong type of a parameter")
+        require(row(self.types, decl["type_id"])["element"] == BOOL, "wrong result of a comparison")
+        self.check(row(self.nodes, decl["right"]))
 
     # Conversions
 
     def converts(self, n, target):
         """How the value of n becomes a value of the target type, or None."""
         source = n["type_id"]
+        if source in (VOID, -1):
+            return None
         if self.same(source, target):
             return "same"
         s, t = row(self.types, source), row(self.types, target)
         if n["kind"] == 27 and n["third"] != -1:
-            ways = [self.converts(self.tail(x), target) for x in (n["right"], n["third"])]
+            arms = [self.tail(n[k]) for k in ("right", "third")]
+            ways = [self.converts(x, target) for x in arms if not self.leaves(x)]
             return None if None in ways else "branches"
         if self.integer(source) and self.integer(target):
             low, high = self.bounds(source)
@@ -193,8 +217,10 @@ class Types:
         return None
 
     def tail(self, i):
+        """The value of a branch. A void block has none, even if its last
+        statement does."""
         n = row(self.nodes, i)
-        if n["kind"] == 11:
+        if n["kind"] == 11 and n["type_id"] not in (VOID, -1):
             *_, n = chain(self.nodes, n["first"])
             return self.tail(n["id"]) if n["kind"] == 11 else n
         return n
@@ -232,7 +258,7 @@ class Types:
     def leaves(self, n):
         """Whether control never reaches the end of a node."""
         if n["kind"] in (33, 34, 35):
-            return True
+            return not n["flags"] & IMPLICIT
         if n["kind"] == 11:
             items = self.list(n["first"])
             return bool(items) and self.leaves(items[-1])
@@ -240,7 +266,7 @@ class Types:
             return all(self.leaves(row(self.nodes, n[k])) for k in ("right", "third"))
         if n["kind"] == 20 and n["symbol"] != -1:
             return row(self.symbols, n["symbol"])["flags"] == 65 and self.text(row(self.nodes, n["left"])) == "exit"
-        return n["kind"] == 30
+        return n["kind"] == 30 and n["id"] not in self.broken
 
     # Expressions
 
@@ -271,7 +297,7 @@ class Types:
     def kind_12(self, n, expected):
         # A literal is an i64 or takes the type that its place asks for.
         ty = n["type_id"]
-        want = I64 if expected is None else self.base(expected)
+        want = I64 if expected is None else expected
         natural = U64 if n["flags"] & UNSIGNED else I64
         require(ty == natural or ty == want and self.integer(ty), "wrong type of a literal")
         low, high = self.bounds(ty)
@@ -315,7 +341,15 @@ class Types:
         elif op == 47:
             require(self.left(n) == ty == BOOL, "wrong negation")
         else:
-            require(op in (22, 48) and self.left(n, expected) == ty and self.number(ty), "wrong unary operand")
+            # Only signed integers and floats have a negation, only integers a complement.
+            allowed = ty < U8 or ty > U64 if op == 22 else self.integer(ty)
+            require(op in (22, 48) and self.left(n, expected) == ty and self.number(ty) and allowed,
+                    "wrong unary operand")
+
+    def flexible(self, n):
+        """Whether an operand takes its type from the other one."""
+        shift = n["kind"] == 19 and n["integer"] in SHIFTS
+        return self.literal(n) or shift and self.flexible(row(self.nodes, n["left"]))
 
     def literal(self, n):
         """Whether an expression has no type of its own."""
@@ -324,11 +358,11 @@ class Types:
             return all(self.literal(row(self.nodes, n[k])) for k in ("left", "right") if n[k] != -1)
         return kind == 12
 
-    def operands(self, n, expected):
-        """A literal takes the type of the other operand, or the expected one."""
+    def operands(self, n):
+        """A literal takes the type of the other operand."""
         left, right = row(self.nodes, n["left"]), row(self.nodes, n["right"])
-        self.check(left, expected if self.literal(right) else right["type_id"])
-        self.check(right, expected if self.literal(left) else left["type_id"])
+        self.check(left, None if self.flexible(right) else right["type_id"])
+        self.check(right, None if self.flexible(left) else left["type_id"])
         return left, right
 
     def kind_19(self, n, expected):
@@ -337,20 +371,24 @@ class Types:
             require(self.left(n) == self.right(n) == ty == BOOL, "wrong operands of a connective")
             return
         if op in SHIFTS:
-            require(self.integer(ty) and self.left(n, expected) == ty and self.integer(self.right(n, ty)),
-                    "wrong operands of a shift")
+            require(self.integer(ty) and self.left(n, None if self.literal(n) else expected) == ty
+                    and self.integer(self.right(n, ty)), "wrong operands of a shift")
             return
-        left, right = self.operands(n, None if op in COMPARE else expected)
+        left, right = self.operands(n)
         a, b = left["type_id"], right["type_id"]
         if op in COMPARE:
             require(ty == BOOL, "comparison without a Boolean result")
             if op in (37, 38) and 7 in (self.kind(a), self.kind(b)):
-                require(16 in (left["kind"], right["kind"]) or a == b, "wrong reference comparison")
+                a, b = row(self.types, a), row(self.types, b)
+                require(16 in (left["kind"], right["kind"]) and a["kind"] == b["kind"] == 7
+                        and a["flags"] & b["flags"] & OPTIONAL, "wrong reference comparison")
                 return
             ok = self.number(a) and self.number(b) or op in (37, 38) and a == b == BOOL
             require(ok and (self.converts(left, b) or self.converts(right, a)), "wrong operands of a comparison")
             return
-        require(ty in (a, b) and self.number(ty) and (op in ARITHMETIC or op in BITS and self.integer(ty))
+        fixed = [x["type_id"] for x in (left, right) if not self.flexible(x)]
+        # Literals among themselves are computed as i64, or u64 if too large.
+        require(ty in (fixed or (a, b)) and self.number(ty) and (op in ARITHMETIC or op in BITS and self.integer(ty))
                 and self.converts(left, ty) and self.converts(right, ty), "wrong operands of an operator")
 
     def kind_20(self, n, _):
@@ -368,17 +406,92 @@ class Types:
         decl = row(self.nodes, symbol["node"])
         signature = row(self.types, decl["type_id"])
         params = self.list(decl["first"])
+        self.chosen(n, decl, args)
         given = self.list(row(self.nodes, n["left"])["first"])
         if given:
             types, here = [self.written(ty) for ty in given], self.arguments
             wanted = self.signature(decl)
             self.arguments = here
-            require(len(types) == len(wanted) and all(b in (None, a) for a, b in zip(types, wanted.values())),
+            require(len(types) == len(wanted) and all(a == b for a, b in zip(types, wanted.values())),
                     "wrong type arguments")
         require(symbol["flags"] in (1, 33) and signature["kind"] == 10 and signature["declaration"] == decl["id"]
                 and signature["element"] == n["type_id"] and len(params) == len(args), "wrong call signature")
         for param, arg in zip(params, args):
             self.goes(arg["id"], param["type_id"], "argument")
+
+    def chosen(self, n, decl, args):
+        """The named declaration must be the only one that fits, or fit best."""
+        name = self.text(row(self.nodes, n["left"]))
+        require(self.text(decl) == name, f"call of {name} goes to another function")
+        if name.startswith("__goose_"):
+            self.pending.add(decl["id"])
+            return
+        given = row(self.nodes, n["left"])["first"] != -1
+        origin = decl["origin"] if decl["origin"] != -1 else decl["id"]
+        others = [d for d in self.declared_as[name] if d["id"] != origin]
+        found = self.fit(row(self.nodes, origin), args, given)
+        require(found, f"arguments of {name} do not fit")
+        for other in others:
+            score = self.fit(other, args, given)
+            require(score is None or score[0] < found[0], f"ambiguous call of {name}")
+        if decl["origin"] == -1:
+            return
+        here = self.arguments
+        wanted = self.signature(decl)
+        self.arguments = here
+        if not given:
+            require(found[1] == wanted, f"call of the wrong copy of {name}")
+        for param, source, arg in zip(self.list(decl["first"]), self.list(row(self.nodes, origin)["first"]), args):
+            if param["type_id"] != source["type_id"] and not wanted:
+                require(row(self.types, arg["type_id"])["flags"] & CONST or not self.writable(arg),
+                        f"needless const copy of {name}")
+
+    def fit(self, decl, args, given):
+        """Match arguments with written parameters.
+
+        Returns how many match exactly and the type arguments, or None.
+        """
+        params = self.list(decl["first"])
+        if len(params) != len(args):
+            return None
+        names = [self.text(n) for n in self.list(decl["third"])]
+        found, weak, exact = dict.fromkeys(names), {}, 0
+        for param, arg in zip(params, args):
+            source = row(self.nodes, param["left"])
+            ty = arg["type_id"]
+            if ty == -1:
+                return None
+            layers = []
+            while source["kind"] != 38:
+                layers.append(source)
+                source = row(self.nodes, source["left"])
+            for layer in layers:
+                t = row(self.types, ty)
+                if t["kind"] == 7:
+                    ty = t["element"]
+                    t = row(self.types, ty)
+                if layer["kind"] == 39:
+                    if t["kind"] not in (5, 6) or layer["integer"] == GROWING and t["array_kind"] != GROWING:
+                        return None
+                    ty = t["element"]
+            name = self.text(source)
+            if name in found:
+                (weak if self.literal(arg) else found).setdefault(name, ty)
+                if not self.literal(arg):
+                    found[name] = found[name] or ty
+            elif name in SCALARS:
+                if layers and SCALARS[name] != ty or not layers and not self.number(ty) and SCALARS[name] != ty:
+                    return None
+                exact += SCALARS[name] == ty
+            else:
+                t = row(self.types, ty)
+                if t["kind"] != 8 or self.text(row(self.nodes, t["declaration"])) != name:
+                    return None
+                exact += 1
+        for name in names:
+            found[name] = found[name] or weak.get(name)
+        # A type argument that no parameter mentions must be written.
+        return None if None in found.values() and not given else (exact, found)
 
     def receiver(self, n, args, count, growing=True):
         """The array that a builtin works on. Mutation needs an exclusive one."""
@@ -445,7 +558,7 @@ class Types:
     def builtin_from_bytes(self, n, args):
         require(self.receiver(n, args, {1}, growing=False)["element"] == U8, "wrong bytes")
         [written] = self.list(row(self.nodes, n["left"])["first"])
-        require(self.results(n["type_id"])[0] == self.written(written), "wrong type of a builtin")
+        require(self.results(n["type_id"]) == [self.written(written), BOOL], "wrong type of a builtin")
 
     def builtin_move_from(self, n, args):
         a = self.receiver(n, args, {2}, growing=False)
@@ -490,6 +603,12 @@ class Types:
             if bound != -1:
                 self.goes(bound, I64, "slice bound")
 
+    def natural(self, values):
+        """The types that several values may have in common without a wanted one."""
+        values = [n for n in values if not self.leaves(n)]
+        fixed = [n for n in values if not self.flexible(self.tail(n["id"]))]
+        return {n["type_id"] for n in fixed or values}
+
     def elements(self, n, items, expected):
         ty = row(self.types, n["type_id"])
         require(ty["kind"] == 5, "wrong type of an array")
@@ -497,7 +616,7 @@ class Types:
             self.goes(item["id"], ty["element"], "element")
         wanted = row(self.types, expected) if expected is not None else None
         if not (wanted and wanted["kind"] in (5, 6) and wanted["element"] == ty["element"]):
-            require(any(item["type_id"] == ty["element"] for item in items), "wrong element type of an array")
+            require(ty["element"] in self.natural(items), "wrong element type of an array")
         return ty
 
     def kind_24(self, n, expected):
@@ -534,7 +653,7 @@ class Types:
             else:
                 self.goes(arm["id"], ty, "branch")
         if ty not in (VOID, -1):
-            require(len(arms) == 2 and (ty == expected or any(a["type_id"] == ty for a in arms)),
+            require(len(arms) == 2 and (ty == expected or ty in self.natural(arms)),
                     "wrong type of a conditional")
 
     def kind_45(self, n, _):
@@ -547,7 +666,9 @@ class Types:
     def kind_11(self, n, expected):
         items = self.list(n["first"])
         # A block that control leaves early has no value.
-        require(n["type_id"] == VOID or (n["type_id"] == -1) == self.leaves(n), "wrong type of a block")
+        # The checker may also call a block void if it ends with a jump out of a loop.
+        jump = items and items[-1]["kind"] in (34, 35) and n["type_id"] == VOID
+        require((n["type_id"] == -1) == self.leaves(n) or jump, "wrong type of a block")
         for i, item in enumerate(items):
             value = i == len(items) - 1 and n["type_id"] not in (VOID, -1)
             if value:
@@ -577,6 +698,16 @@ class Types:
             self.goes(n["right"], ty, "initializer")
         else:
             require(self.right(n) == ty, "wrong inferred type")
+            self.inferred(row(self.nodes, n["right"]))
+
+    def inferred(self, value):
+        """An inferred variable holds a copy, but growing arrays are borrowed."""
+        t = row(self.types, value["type_id"])
+        if t["kind"] == 7 and not t["flags"] & OPTIONAL:
+            array = row(self.types, t["element"])
+            require(array["kind"] == 5 and array["array_kind"] == GROWING, "borrow instead of a copy")
+        elif t["kind"] == 5 and t["array_kind"] == GROWING:
+            require(value["kind"] in (20, 24, 25, 27), "copy instead of a borrow")
 
     def declared(self, n, ty):
         symbol = row(self.symbols, n["symbol"])
@@ -620,7 +751,7 @@ class Types:
         source = row(self.nodes, n["left"])
         bindings = self.list(n["first"])
         if source["kind"] == 46:
-            low, high = self.operands(source, None)
+            low, high = self.operands(source)
             [binding] = bindings
             ty = binding["type_id"]
             self.declared(binding, ty)
@@ -633,15 +764,10 @@ class Types:
                 self.declared(bindings[0], source["type_id"])
             else:
                 require(array["kind"] in (5, 6), "wrong iterable")
-                self.iterator(bindings[0], array)
+                self.declared(bindings[0], array["element"])
             if len(bindings) == 2:
                 self.declared(bindings[1], I64)
         self.right(n)
-
-    def iterator(self, binding, array):
-        ty = binding["type_id"]
-        self.declared(binding, ty)
-        require(self.base(ty) == array["element"], "wrong type of an iterator")
 
     def kind_33(self, n, _):
         decl = row(self.nodes, row(self.symbols, n["symbol"])["node"])
@@ -677,7 +803,17 @@ def collect(audit):
         name, _, index = audit.functions[root]
         try:
             types.body(n["id"])
-        except (ValueError, KeyError, RecursionError) as exc:
+        except (ValueError, LookupError, RecursionError) as exc:
             raise ValueError(f"{audit.paths[index]} {name} types: {exc}") from exc
         types.counts["functions"] += 1
+    types.arguments = {}
+    for index in sorted(audit.scope):
+        for n in audit.globals(index):
+            try:
+                types.check(n)
+            except (ValueError, LookupError, RecursionError) as exc:
+                raise ValueError(f"{audit.paths[index]} {types.text(n)} types: {exc}") from exc
+            types.counts["globals"] += 1
+    for i in types.pending:
+        types.generated(i)
     return dict(+types.counts)

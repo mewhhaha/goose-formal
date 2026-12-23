@@ -356,7 +356,10 @@ class Body:
     def check(self, tree):
         if self.root not in self.audit.functions:
             self.signature()
-        self.match(tree, self.nodes[self.root]["right"])
+        self.whole(tree, self.nodes[self.root]["right"])
+
+    def whole(self, tree, i):
+        self.match(tree, i)
         for i in self.own - self.listed:
             require(self.nodes[i]["next"] == -1, f"single operand {i} is part of a list")
 
@@ -466,6 +469,8 @@ class Body:
             return self.folded(n, pos, *parts)
         if n["kind"] == 20 and tag == "binary":
             return self.equality(n, pos, *parts)
+        if n["kind"] == 14 and tag == "call":
+            return self.embedded(n, pos, *parts)
         if n["flags"] & PROPERTY:
             require(tag == "member", "call became a property")
             tag, parts = "call", [parts[0], []]
@@ -626,6 +631,19 @@ class Body:
                 and n["integer"] == ~integer(self.tokens[value[1]][1]), "wrong folded literal")
         self.counts["folded_literals"] += 1
         self.counts["expressions"] += 1
+
+    def embedded(self, n, pos, receiver, args, types=()):
+        """The checker reads an embedded file and keeps a string literal there.
+
+        The dump names no file, so its content stays trusted.
+        """
+        name = self.tokens[pos][1]
+        require(receiver is None and not types and [a[0] for a in args] == ["string"]
+                and name == "embed_file" and name not in self.audit.declared, "call became a string")
+        self.at(n, pos)
+        self.only(n)
+        require(not n["flags"] & SYNTHETIC, "unexpected generated node")
+        self.counts["embedded_files"] += 1
 
     def equality(self, n, pos, left, right):
         """Equality of byte views calls a loop that the checker generates."""
@@ -919,8 +937,29 @@ def compare(audit, root, copies, seen):
     return counts
 
 
+def variables(audit, index):
+    """Pair the variables of a source file with the nodes of its module."""
+    tokens = audit.sources[index].tokens
+    nodes = {audit.position(n, index): n for n in audit.globals(index)}
+    depth, i, found = 0, 0, []
+    while tokens[i][1]:
+        text = tokens[i][1]
+        if depth == 0 and text in ("let", "var"):
+            parser = Parser(tokens, i)
+            tree = parser.variable()
+            parser.take(";")
+            require(tree[1] in nodes, f"unchecked variable {tokens[tree[1]][1]}")
+            found.append((tree, nodes.pop(tree[1])["id"]))
+            i = parser.i
+            continue
+        depth += (text in "([{") - (text in ")]}")
+        i += 1
+    require(not nodes, "variable without a source")
+    return found
+
+
 def collect(audit):
-    """Compare every body in scope."""
+    """Compare every body and every global variable in scope."""
     require(audit.bodies and audit.bodies.keys() == audit.functions.keys(), "function without a source body")
     copies = {root: [] for root in audit.bodies}
     for n in audit.nodes:
@@ -930,4 +969,18 @@ def collect(audit):
     seen = set()
     for root, found in copies.items():
         counts.update(compare(audit, root, found, seen))
+    for index in sorted(audit.scope):
+        try:
+            for tree, i in variables(audit, index):
+                body = Body(audit, i, index, seen)
+                body.listed.add(i)
+                body.whole(tree, i)
+                counts.update(body.counts, globals=1)
+        except (ValueError, RecursionError) as exc:
+            raise ValueError(f"{audit.paths[index]} variable: {exc}") from exc
+    # Every other declaration must belong to a body above. The dump also holds
+    # unused copies of statements, which have no types.
+    for n in audit.nodes:
+        if n["kind"] == 10 and n["type_id"] != -1 and row(audit.tokens, n["token"])["source"] in audit.scope:
+            require(n["id"] in seen, f"variable {n['id']} without a source")
     return dict(counts)

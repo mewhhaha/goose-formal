@@ -1919,7 +1919,7 @@ def main():
             if args.bodies:
                 bodies = result["bodies"]
                 print(f"Matched {bodies['expressions']} expressions and statements in {bodies['functions']} bodies "
-                      f"and {bodies['copies']} specialized copies.")
+                      f"and {bodies['copies']} specialized copies, and {bodies['globals']} global variables.")
                 print(f"Checked the types of {result['types']['typed']} nodes in {result['types']['functions']} bodies.")
             print(f"Checked {counts.get('parameter_uses', 0)} parameter uses, {counts.get('field_uses', 0)} "
                   f"field uses and {counts.get('indices', 0)} array or slice indices.")

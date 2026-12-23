@@ -2339,15 +2339,15 @@ and field offsets. Each altered module still validates as Wasm.
 ./gooxedo frontend --source "$src/main.goose" --tree "$src" --bodies
 ```
 
-The [body checker](trusted/bodies.py) parses each function body from the
-source bytes and compares every expression with its node in the checked
+The [body checker](trusted/bodies.py) parses each function body and global
+variable from the source bytes and compares every expression with its node in the checked
 tree, including order, operators and literals. It fails on a missing,
 moved, repeated or added node. Only statements after an endless loop may
 be missing. The compiler's own additions, such as
 dereferences and default arguments, are accepted only in listed forms.
 It also [checks the type](trusted/typed.py) of each node against its
-operands, declarations and destination, and accepts only listed
-conversions. The results of the checker's own analyses are not compared. This is a check in Python, without a Bend proof. See the
+operands, declarations and destination. A value may change type only
+through the conversions listed in the manifest. The results of the checker's own analyses are not compared. This is a check in Python, without a Bend proof. See the
 [counts and limits](docs/manifest.md#body-expressions).
 
 ### Module resolution

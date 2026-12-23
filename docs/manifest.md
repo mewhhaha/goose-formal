@@ -1195,19 +1195,21 @@ No execution claim follows from these counts.
 
 `--bodies` parses every function body from the source bytes with a
 [separate parser](../trusted/bodies.py) and walks the result together
-with the checked tree. All 2,803 bodies and 47 specialized copies match:
+with the checked tree. It does the same with global variables. All 2,803
+bodies, 47 specialized copies and 868 variables match:
 
 | Compared | Count |
 |---|---:|
-| Expressions and statements | 574,566 |
-| Written types | 13,251 |
+| Expressions and statements | 577,323 |
+| Written types | 14,327 |
 | Added dereferences and references | 64,223 and 5,762 |
-| Added record fields and default arguments | 9,620 and 1,452 |
+| Added record fields and default arguments | 9,755 and 1,452 |
 | Added returns at the end of procedures | 596 |
 | Records with fields out of declaration order | 12 |
 | Dropped statements after an endless loop | 8 |
 | Folded complements of a literal | 4 |
 | Comparisons of byte views through a generated loop | 17 |
+| Calls of `embed_file` that became a string | 19 |
 
 Apart from the dropped statements, each source expression needs exactly
 one node at its position, with the same operator, literal, number of
@@ -1224,38 +1226,52 @@ flags and the target of each jump. This includes copies and the generated
 comparison. It also changes the source under an
 unchanged tree, the types of nodes and several nodes together. All of these are rejected
 apart from changes without an effect and one flag. The flag that marks a proven bound is a claim of the
-checker. An added return at the end of a procedure has no effect, and
-some nodes have several valid types, such as a constant that is converted
-where it is used.
+checker. An added return at the end of a procedure has no effect. Some
+nodes have several valid types, and the test accepts these: a constant
+before or after its conversion, a value converted inside or outside its
+block, a borrow that is const where only a read follows, and a new
+reference marked as optional.
 
 The same flag [checks the type](../trusted/typed.py) of each of the
-659,047 nodes in these bodies, without the four templates that have no
+662,025 nodes in these bodies, variables and the generated comparison,
+without the four templates that have no
 types before they are copied. A type must follow from the operands, the
 declarations and the place where the value goes:
 
 | Checked | Count |
 |---|---:|
 | Integers widened without loss | 7,224 |
-| Constants that fit a narrower type | 2,730 |
+| Constants that fit a narrower type | 2,738 |
 | Integers converted to floating point | 4 |
 | Arrays and slices borrowed as slices | 1,360 |
 | References borrowed as const or optional | 644 |
 | Optional references narrowed after a test | 94 |
-| Builtin calls with a rule for their arguments and result | 10,867 |
-| Parameters that a copy takes as const | 31 |
+| Builtin calls with a rule for their arguments and result | 10,870 |
+| Parameters that a copy takes as const | 40 |
 
-No other conversion is accepted. Written types are resolved by name, and
-the type arguments of a copy must agree everywhere in its signature and
-body. Assignments need a variable declared with `var`, a field or an
+No other conversion of a value to its destination is accepted. The
+operands of an operator are widened to the wider one, and a literal takes
+the type of the other operand. Literals among themselves are `i64`.
+Written types are resolved by name, and the type arguments of a copy must
+agree everywhere in its signature and body and follow from the arguments
+of the call. A call must name its declaration. If several declarations
+share that name, as `read_file` in the library, the chosen one must fit
+the arguments strictly better than the others. An inferred variable holds a copy of
+what a reference points to, except for growing arrays, which stay
+borrowed. A reference that may be null cannot be read through. A function
+with a result cannot reach its end without one.
+Assignments need a variable declared with `var`, a field or an
 element, and no const borrow on the way. The compiler accepts more: it
 lets a function change a scalar `let` through a reference, which the
-selfhost never does. There are no overloaded functions in the selfhost,
-so each call has one candidate.
+selfhost never does.
 
 The parser, the list of accepted additions, the type rules and the
 meaning of each node kind are trusted. The [binding check](#lexical-variable-lookup)
 covers which declaration a name stands for, and the [path check](#non-null-paths)
-covers narrowing. Lifetimes are not covered. The dump keeps only the
+covers whether each narrowed reference was tested. Lifetimes are not
+covered. The content of an embedded file is not compared, because the
+dump does not name the file. Nor are the types of default values and of
+functions in the library. The dump keeps only the
 digits in front of the point of a floating literal, so its bits are not
 compared. The checker's flags for checked nodes, reference context,
 tail position, reachability and divergence are trusted as well, as are
