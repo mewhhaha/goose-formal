@@ -905,6 +905,37 @@ the unary operator and both word types. The Wasm decoder requires the
 exact `i64.const -1`, `i64.xor`, `i64.and` sequence, and the encoding
 theorem checks all four bytes. A frozen cache leaves the row unchanged.
 
+### Recursion with a depth limit
+
+A read-only query may call itself if its entry guard bounds an i64
+depth, or if it first tests for a negative row index and then reads the
+row at that index. The source model and the Wasm model each
+replace a nested call with a copy of the body that has one call less,
+and with a fault once none is left. Both take the number of calls from
+the same guard constant, or from the row count of
+that table plus one. A wrong number can fail a proof but cannot make a
+false one pass, because running out faults and the safety theorem
+excludes faults. The kernel audit checks that every recursive call in
+the Wasm body names the proved function and passes three arguments, or
+two without a depth. It also compares their number with the captured
+source calls. The Wasm model has no limit on the machine stack, as for
+other calls.
+
+A read-only predicate on the same record may call these queries, also
+if it is one of them. Its capture lists each one by function index with its own number of calls,
+taken from the guard or from the row count, and the Wasm model attaches a
+bounded copy of the body at every call to that index. A caller that
+starts deeper needs fewer calls than it gets. The number for a depth
+waits for the rows of an observed table, and in the source for the row
+argument. This changes when a term unfolds, not its value,
+and keeps the proof from unrolling all 66 levels at once.
+
+A test inside a branch of such a query may fall through to the
+statements after the outer `if`. The capture then holds a copy of them
+on that path. The query is read-only, so a copy cannot repeat an effect.
+Each copy binds its immutable locals in the same slots. No statement can
+read such a local before its declaration in the same copy.
+
 ### Updating an existing list tail
 
 The [list examples](../examples/links) pair the entire final table with

@@ -68,6 +68,10 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Bitmap{record,data,summary,after}
     case G.ValidViews{record, field, lo, hi, bytes}:
       G.ValidViews{record,field,lo,hi,bytes}
+    case G.Reaches{record, field, routes, last, start, depth}:
+      G.Reaches{record,field,routes,last,start,depth}
+    case G.Ends{record, field, routes, start}:
+      G.Ends{record,field,routes,start}
     case G.RankedLayout{record, types, nodes, key, shape}:
       G.RankedLayout{record,types,nodes,key,shape}
     case G.RankedRegion{record,types,nodes,key,shape,arrays,tuple,first,memo}:
@@ -111,6 +115,10 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Expanded{enforce(body,rules)}
     case G.Ranked{record,keys,links,body}:
       G.Ranked{record,keys,links,enforce(body,rules)}
+    case G.Deep{last,depth,body}:
+      G.Deep{last,depth,enforce(body,rules)}
+    case G.DeepRows{record,table,body}:
+      G.DeepRows{record,table,enforce(body,rules)}
     case G.Recur{}:
       G.Recur{}
     case G.ShortFold{owner,cursor,acc,tmp,gate,step}:

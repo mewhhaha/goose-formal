@@ -23,7 +23,7 @@ root struct Work {
     revising: bool = false, stages: i64 = 0, counted_link: bool = false, guard_literal: i64 = -1,
     guarded_scan: bool = false, fold: i64 = -1, cursor: i64 = -1, acc: i64 = -1,
     indexed: IndexedFold[>..], keys: i64 = -1, links: i64 = -1,
-    search: i64 = -1, edges: i64 = 0, child_row: i64 = -1,
+    search: i64 = -1, edges: i64 = 0, child_row: i64 = -1, deep: bool = false,
     row_argument: i64 = -1, byte_field: i64 = -1, trace: i64 = -1,
     // The self call inside a setter's argument, and an argument whose
     // answer is already bound to a local.
@@ -1704,12 +1704,15 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             if (f.left < 0 && n.ty != 0) || (f.left >= 0 && ir.nodes[f.left].next < 0 && ir.nodes[f.left].ty != n.ty) {
                 reject(ir, n, "call result conversion");
             }
-            let recursive_edge = (work.search >= 0 || work.depth >= 0 || work.finding || work.nested_child == id) &&
+            let recursive_edge = (work.search >= 0 || work.depth >= 0 || work.finding || work.deep || work.nested_child == id) &&
                                  n.symbol == c.function.symbol;
             if recursive_edge && work.nested_child == id {
                 if !same_receiver(c, n) { reject(ir, n, "expected direct recursion on the same receiver"); }
             } else if recursive_edge && (work.depth >= 0 || work.finding) {
                 if id != work.indexed_child { direct_scan(c, n, work); }
+            } else if work.deep && recursive_edge {
+                if !same_receiver(c, n) { reject(ir, n, "expected direct recursion on the original receiver"); }
+                work.edges++;
             } else if recursive_edge {
                 if !same_receiver(c, n) || ir.nodes[n.first].next < 0 ||
                    ir.nodes[ir.nodes[n.first].next].kind != N_MEMBER || work.edges >= 2 {
@@ -1748,6 +1751,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                 }
             }
             if recursive_edge && work.nested_child == id { out.append(str("query", work.ordinal, "(n, ")); }
+            else if recursive_edge && work.deep { out.append(str("deep", work.ordinal, "(n, ")); }
             else if recursive_edge { out.append("child("); }
             else { out.append(str("fn", s.declaration, "(")); }
             var arg_id = n.first;
@@ -5832,6 +5836,60 @@ fn emit_groups(ir: IR, f: Node, index: i64, out: u8[>..]&) {
     out.append(", v0, v1, v2)\n\n");
 }
 
+// Only tests, returns and bindings that never change.
+fn plain_statements(ir: IR, first: i64) -> bool {
+    var id = first;
+    while id >= 0 {
+        let n = ir.nodes[id];
+        if n.kind != N_IF && n.kind != N_RETURN && (n.kind != N_VARIABLE || (n.flags & F_VAR) != 0) { return false; }
+        id = n.next;
+    }
+    return true;
+}
+
+// Without a depth, the rows of a table bound the calls. The query tests
+// `node < 0` and then reads the row there. Return the expression that
+// reads it.
+fn row_bound(ir: IR, f: Node) -> i64 {
+    let id = ir.nodes[f.right].first;
+    if (f.flags & 16) == 0 || id < 0 || f.first < 0 || f.left < 0 || ir.nodes[f.left].ty != BOOL ||
+       ir.nodes[f.left].next >= 0 || !projected(ir, ir.nodes[f.first].ty) { return -1; }
+    let node = ir.nodes[f.first].next;
+    if node < 0 || ir.nodes[node].next >= 0 || ir.nodes[node].ty != I64 || ir.nodes[id].kind != N_IF ||
+       !plain_statements(ir, id) { return -1; }
+    let below = ir.nodes[ir.nodes[id].left];
+    if below.kind != N_BINARY || below.integer != 39 || below.aux != I64 { return -1; }
+    let key = ir.nodes[below.left]; let zero = ir.nodes[below.right];
+    if key.kind != N_NAME || key.symbol != ir.nodes[node].symbol || zero.kind != N_INTEGER || zero.integer != 0 ||
+       ir.nodes[id].next < 0 { return -1; }
+    let first = ir.nodes[ir.nodes[id].next];
+    if first.kind != N_VARIABLE || first.right < 0 { return -1; }
+    let index = if ir.nodes[first.right].kind == N_INDEX { first.right } else { row_value(ir, ir.nodes[first.right]) };
+    if index < 0 || scalar_element(ir.nodes[index].ty) || !counter(ir.nodes[ir.nodes[index].right], ir.nodes[node].symbol) { return -1; }
+    return index;
+}
+
+// An entry guard `node < 0 || depth > K` bounds the calls of a read-only
+// query. The model reads the number of calls left from the depth.
+fn last_depth(ir: IR, f: Node) -> i64 {
+    var id = ir.nodes[f.right].first;
+    if (f.flags & 16) == 0 || id < 0 || f.first < 0 || f.left < 0 || ir.nodes[f.left].ty != BOOL ||
+       ir.nodes[f.left].next >= 0 || !projected(ir, ir.nodes[f.first].ty) { return -1; }
+    let node = ir.nodes[f.first].next;
+    if node < 0 || ir.nodes[node].next < 0 { return -1; }
+    let depth = ir.nodes[ir.nodes[node].next];
+    if ir.nodes[node].ty != I64 || depth.ty != I64 || depth.next >= 0 || ir.nodes[id].kind != N_IF { return -1; }
+    if !plain_statements(ir, id) { return -1; }
+    let either = ir.nodes[ir.nodes[ir.nodes[f.right].first].left];
+    if either.kind != N_BINARY || either.integer != 53 { return -1; }
+    let over = ir.nodes[either.right];
+    if over.kind != N_BINARY || over.integer != 40 || over.aux != I64 { return -1; }
+    let last = ir.nodes[over.right];
+    if ir.nodes[over.left].kind != N_NAME || ir.nodes[over.left].symbol != depth.symbol ||
+       last.kind != N_INTEGER || last.integer < 0 || last.integer >= 254 { return -1; }
+    return last.integer;
+}
+
 fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     let start = out.len;
     let f = ir.nodes[index];
@@ -5913,6 +5971,9 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
        f.left >= 0 && ir.nodes[f.left].ty == BOOL && ir.nodes[f.left].next < 0 {
         work.nested_child = nested_child(ir, f);
     }
+    let limit = if cell < 0 && !work.revising { last_depth(ir, f) } else { -1 };
+    let bound = if cell < 0 && !work.revising && limit < 0 { row_bound(ir, f) } else { -1 };
+    work.deep = limit >= 0 || bound >= 0;
     if link_mode(ir, f) != 0 {
         if work.ordinal != 0 { reject(ir, f, "nested table link"); }
         if link_mode(ir, f) == 3 {
@@ -6064,6 +6125,34 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         out.append("  ");
         for i in bindings.len { out.append(str("S.seq(v", i, ", ")); }
         emit_statements(ir, index, id, bindings, cell, start, false, work, out);
+    }
+    // A query that never calls itself needs no bound.
+    if work.deep && work.edges == 0 { work.deep = false; }
+    if work.deep {
+        if work.shared.len != 0 { reject(ir, f, "expected a recursive query without module flags"); }
+        // Recur on the remaining calls. The body calls the same function
+        // with one less, and the original name supplies the whole limit.
+        var body: u8[>..] = [];
+        body.append(out[body_start..]);
+        var heading: u8[>..] = [];
+        heading.append(out[start..body_start]);
+        out.resize(start, 0);
+        out.append(str("def deep", work.ordinal, "(n: Nat, +v0: S.Value, +v1: S.Value"));
+        if limit >= 0 { out.append(", +v2: S.Value"); }
+        out.append(str(") -> S.Value:\n  match n:\n    case 0n: S.seq(v0,S.seq(v1,",
+                       if limit >= 0 { "S.seq(v2,S.Fault{})" } else { "S.Fault{}" }, "))\n    case 1n+ +n:\n    "));
+        for b in body {
+            out.push(b);
+            if b == 10 { out.append("    "); }
+        }
+        out.append("\n\n");
+        out.append(heading);
+        if limit >= 0 { out.append(str("  deep", work.ordinal, "(S.allowed(", limit, "n,v1),v0,v1,v2)")); }
+        else {
+            let owner, table = table_member(Context { ir, bindings, f, -1 }, ir.nodes[ir.nodes[bound].left], work);
+            if owner != 0 { reject(ir, f, "expected a table of the receiver"); }
+            out.append(str("  deep", work.ordinal, "(S.visits(S.member(v0, ", table, "n)),v0,v1)"));
+        }
     }
     if work.fold >= 0 { emit_ranked(ir, index, start, body_start, work, out); }
     if work.nested_child >= 0 { emit_descent(ir, index, start, body_start, work, out); }
@@ -7013,6 +7102,7 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
     var field = -1;
     // The wrapper around a staged guard already checks every argument.
     var close = if nested || work.guard_literal >= 0 { 0 } else { bindings.len };
+    var rest = fallback;
     // Keep every initializer on its own fall-through path. Hoisting
     // p.types[id] above an early return would fault on a rejected id.
     while id >= 0 {
@@ -7120,9 +7210,13 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
                 if last >= 0 && ir.nodes[last].kind == N_IF {
                     // A nested guard can fall off its block. Inherit only
                     // the immediate return, never skip intervening work.
-                    resume = if n.next >= 0 { n.next } else { fallback };
-                    if resume < 0 || field >= 0 || ir.nodes[resume].kind != N_RETURN ||
-                       ir.nodes[resume].next >= 0 { reject(ir, n, "expected a return after the nested guard"); }
+                    resume = if n.next >= 0 { n.next } else { rest };
+                    var final = resume;
+                    // A bounded query has no effects. Its nested guard can
+                    // continue with a copy of all the following statements.
+                    while work.deep && final >= 0 && ir.nodes[final].next >= 0 { final = ir.nodes[final].next; }
+                    if final < 0 || field >= 0 || ir.nodes[final].kind != N_RETURN ||
+                       ir.nodes[final].next >= 0 { reject(ir, n, "expected a return after the nested guard"); }
                 }
                 emit_statements(ir, index, action, bindings, cell, start, true, work, out, resume);
                 while bindings.len > saved { bindings.pop(); }
@@ -7244,10 +7338,14 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
         } else { break; }
         id = ir.nodes[id].next;
         close += 1;
+        if id < 0 && work.deep {
+            id = rest;
+            rest = -1;
+        }
     }
-    if id < 0 && fallback >= 0 {
+    if id < 0 && rest >= 0 {
         if field >= 0 { reject(ir, f, "append before a shared return"); }
-        id = fallback;
+        id = rest;
     }
     let context = Context { ir, bindings, f, cell };
     if work.revising {

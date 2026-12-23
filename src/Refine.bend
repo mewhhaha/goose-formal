@@ -711,6 +711,10 @@ def execute_simulation(e, env, m):
     case G.ValidViews{record, field, lo, hi, bytes}:
       +x = G.lookup(env,record)
       refl(S.valid_views(S.member(x,field),lo,hi,S.member(x,bytes)))
+    case G.Reaches{record, field, routes, last, start, depth}:
+      refl(S.reaches(G.lookup(env,record),field,routes,last,G.lookup(env,start),G.level(env,depth)))
+    case G.Ends{record, field, routes, start}:
+      refl(S.ends(G.lookup(env,record),field,routes,G.lookup(env,start)))
     case G.RankedLayout{record, types, nodes, key, shape}:
       +owner = G.lookup(env,record)
       refl(S.ranked_layout(shape,S.member(owner,nodes),S.member(owner,types),G.lookup(env,key)))
@@ -757,6 +761,10 @@ def execute_simulation(e, env, m):
     case G.Expanded{body}:
       execute_simulation(body,env,m)
     case G.Ranked{record,keys,links,body}:
+      Unit{}
+    case G.Deep{last,depth,body}:
+      Unit{}
+    case G.DeepRows{record,table,body}:
       Unit{}
     case G.Recur{}:
       Unit{}

@@ -565,6 +565,94 @@ view to its own formal parameter. The audit follows the parameter into
 the callee to identify element reads. A length test alone only observes
 the header.
 
+### Recursion with a depth limit
+
+A query on a record, a row and a depth may call itself when its first
+statement tests `node < 0 || depth > K`, as in the [literal tree check](../examples/checker/literal-tree).
+Each nested call must pass `depth + 1`. The capture reads `K` from the
+test. It allows `K + 2` calls on a path, whatever the depth at entry, so
+that the call past the limit can return early. An entry at a positive
+depth has calls to spare. A call beyond that number faults, and the
+totality theorem has to show that none is needed. This also covers a
+guard that does not return. A query with a
+negative depth would recurse for longer, and the [condition](../examples/checker/literal-tree/conditions.json)
+excludes it.
+
+```json
+["visits", ["field", "p", "nodes"], "node", "depth", 64, [
+  [["||", ["==", "kind", 18], ["==", "kind", 19]], ["left", ["field", "p", "nodes"]]],
+  [["==", "kind", 19], ["right", ["field", "p", "nodes"]]],
+  [["==", "kind", 17], ["symbol", ["field", "p", "symbols"]], ["node", ["field", "p", "nodes"]], ["right", ["field", "p", "nodes"]]]
+]]
+```
+
+This condition follows the links from the row `node`, for `65 - depth`
+routes at most. A depth past the limit, or a negative one, asks only for
+the start row, so the condition also requires `depth >= 0`. Every index on the way must be negative, which ends the
+route, or select a row. Each route starts with a [row test](#paths-in-either-direction)
+and lists its steps. A step names a signed link of the current row and
+the table that it enters. All tables belong to one record. A route that
+ends in the first table goes on from that row with every route again. In
+the example, a name leads to its symbol, then to the declaration, then to
+the declared value.
+
+The condition says nothing about rows that the routes do not reach, nor
+about a column in a row whose test fails. Other nodes keep offsets and
+tokens in the same columns, so a condition on whole columns would be
+false for real programs. It allows cycles, because the limit ends them.
+The nodes need not hold a tree. The last route may ask for a row
+that the query no longer reads.
+
+The [constant tree check](../examples/checker/float-constant-tree)
+also asks for the numeric type of a name between its own calls. A name
+that fails those tests continues with the statements after its `if`, so
+the capture holds a second copy of them, with its own recursive calls.
+An immutable local that those statements declare has the same slot in
+both copies. A mutable one or a copied row is rejected. The extractor also rejects a nested `if` that ends in such a test
+when another statement follows it in the same block.
+[Shared lemmas](../src/DepthCall.bend) cover the Wasm of a function that
+calls itself and answers with a boolean.
+
+A caller without a depth can enter such a query at zero. The
+[literal operand check](../examples/checker/literal-scalar) starts both
+queries this way, and its condition writes `0` in place of the depth
+parameter. No other number is accepted there. The caller lists the
+condition of each query and proves it for its own arguments.
+A query with a depth limit can also call another one, or itself, at any
+depth. The number of calls does not depend on the depth, so the source
+and Wasm models give the inner query the same number everywhere.
+
+A step may end in `"required"`, as in `["left", ["field", "p", "nodes"], "required"]`.
+Its link must then select a row. Without the word, a negative link ends
+the route. A query needs this if it reads the row without a test for a
+negative index.
+
+### Recursion bounded by the rows
+
+A query on a record and a row has no depth. It may still call itself
+when its first statement tests `node < 0` and its second one binds
+the row at `node` to an immutable local, as in the
+[check for closed control flow](../examples/checker/bottom). The capture
+then allows one call more than the table has rows. A path that visits no
+row twice never needs more, and the last call is the one that returns at
+a negative index. A call beyond that number faults.
+
+```json
+["ends", ["field", "p", "nodes"], "node", [
+  [["==", "kind", 11], ["last", ["field", "p", "nodes"]]],
+  [["==", "kind", 27], ["right", ["field", "p", "nodes"]]],
+  [["==", "kind", 27], ["third", ["field", "p", "nodes"]]],
+  [["==", "kind", 20], ["symbol", ["field", "p", "symbols"]]]
+]]
+```
+
+This condition uses the same routes as the one above, but it is stricter.
+Every path from the row `node` must end, so a cycle that the routes can
+reach makes it false. Two paths may meet, and the rows that no route
+reaches may hold anything. A route can be followed more often than the
+query does. Here the first one also covers a block that a jump can leave
+early, for which the query answers without a call.
+
 ### Descending links
 
 The [scope lookup](../examples/tables/ancestors/lin.json) uses
@@ -1637,6 +1725,8 @@ a parameter or a JSON array with the operation first.
 | `["with-key", key, cell, predicate]` | Read an observed i64 column indexed by the i64 parameter `key`, then [rebind that parameter](#guarded-field-scans) only inside the Boolean predicate |
 | `["linear-table", slots, rows]` | The [slot array](../examples/tables/probe) has a power-of-two length below 2^63, contains a zero, and every entry is a nonnegative i32 no larger than the row count |
 | `["bitmap", data, summary, after]` | [Consistent bitmap arrays and a valid signed cursor](#bitmap-scans) |
+| `["visits", table, start, depth, last, routes]` | [Every row on the routes](#recursion-with-a-depth-limit) from a start row exists, down to the last depth. The depth is a parameter or `0` |
+| `["ends", table, start, routes]` | [Every path on the routes](#recursion-bounded-by-the-rows) from a start row finds its rows and comes to an end |
 | `["earlier", table, column]` | Every signed link is negative or points to a strictly earlier row |
 | `["rows-within", table, column, target]` | [Every signed link](#rows-in-a-second-table) is negative or names a row of the target table |
 | `["acyclic", table, column, start, test]` | [The selected path](#paths-in-either-direction) stays in bounds and never repeats |

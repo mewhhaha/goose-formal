@@ -1,0 +1,203 @@
+"""Capture small recursive queries, bounded by a depth or by the rows, and reject calls or guards of another shape."""
+import json
+import subprocess
+
+from tools import extractor
+from trusted.capture import capture, limited_queries, query_bound
+from trusted.contracts import condition, describe
+
+
+SOURCE = """struct Node { left: i64, right: i64, kind: i32 }
+struct Tree { nodes: Node[>..] }
+
+recursive fn query(t: Tree&, node: i64, depth: i64) -> bool {
+    if node < 0 || depth > 8 { return false; }
+    let n = t.nodes[node];
+    if n.kind == 1 {
+        let m = t.nodes[n.left];
+        if m.kind == 2 { return query(t, m.left, depth + 1); }
+    }
+    if n.kind == 3 { return query(t, n.right, depth + 1); }
+    return n.kind == 4;
+}
+"""
+
+ROWS = """struct Node { left: i64, right: i64, kind: i32 }
+struct Tree { nodes: Node[>..] }
+
+recursive fn query(t: Tree&, node: i64) -> bool {
+    if node < 0 { return false; }
+    let n = t.nodes[node];
+    if n.kind == 1 { return query(t, n.left) && query(t, n.right); }
+    return n.kind == 2;
+}
+"""
+
+CALLER = "\nfn caller(t: Tree&, node: i64) -> bool { return query(t, node, 0) || query(t, t.nodes[node].left, 0); }\n"
+
+
+def conditions():
+    """Bind the visited rows, and reject routes that the query cannot follow."""
+    nodes, names = ["field", "t", "nodes"], ["field", "t", "names"]
+    args = {"t": ("record", 0), "node": ("i64", 1), "depth": ("i64", 2), "flag": ("i32", 3)}
+    for ordinal, (table, column, kind) in enumerate([
+            (nodes, "kind", "i32"), (nodes, "left", "i64"), (nodes, "name", "i32"), (names, "node", "i64")]):
+        args[(*table[1:], column)] = (kind, ordinal)
+    args["t", "nodes"], args["t", "names"] = ("table", 0, 4), ("table", 0, 5)
+    args["u", "nodes"] = ("table", 4, 4)
+    left = [["==", "kind", 2], ["left", nodes]]
+    name = [True, ["name", names], ["node", nodes]]
+    leaf = [True, ["name", names]]
+    good = ["visits", nodes, "node", "depth", 8, [left, name, leaf]]
+    _, (tag, slot, field, routes, last, start, depth) = condition(good, args)
+    assert (tag, slot, field, last, start, depth) == ("G.Reaches", 0, 4, 8, 1, ("Some", 2))
+    yes, no = ("True",), ("False",)
+    # A step can require its link to select a row.
+    needed = [*good[:5], [[left[0], ["left", nodes, "required"]]]]
+    assert condition(needed, args)[1][3][1][2] == ("Con", ("S.Need", 4, 1, no), ("Nil",))
+    assert describe(needed) == "visits(t.nodes[node], depth <= 8, (kind == 2): left required in t.nodes)", describe(needed)
+    # A caller without a depth enters the query at zero, and at no other number.
+    entry = [*good[:3], 0, *good[4:]]
+    assert condition(entry, args) == ("bit", ("G.Reaches", 0, 4, condition(good, args)[1][3], 8, 1, ("None",)))
+    paths = []
+    while routes != ("Nil",):
+        _, (_, gate, steps, returns), routes = routes
+        paths.append((gate, steps, returns))
+    into = ("S.Step", 5, 2, yes)
+    assert paths == [
+        (("S.TagIs", 0, yes, 2), ("Con", ("S.Step", 4, 1, no), ("Nil",)), yes),
+        (("S.Always",), ("Con", into, ("Con", ("S.Step", 4, 3, no), ("Nil",))), yes),
+        (("S.Always",), ("Con", into, ("Nil",)), no)]
+    wrong = [
+        good[:-1], [*good, 1], [*good[:2], "flag", *good[3:]], [*good[:3], "node", *good[4:]],
+        [*good[:3], 1, *good[4:]], [*good[:3], False, *good[4:]], [*good[:2], 0, *good[3:]],
+        [*good[:4], 254, good[5]], [*good[:4], -1, good[5]], [*good[:4], True, good[5]],
+        [*good[:5], []], [*good[:5], [[True]]], [*good[:5], [["left", nodes]]],
+        [*good[:5], [[True, ["node", nodes]]]], [*good[:5], [[True, ["left"]]]],
+        [*good[:5], [[["==", "node", 1], ["left", nodes]]]], [*good[:5], [[True, ["left", ["field", "t", "none"]]]]],
+        [*good[:5], [[True, ["left", nodes, "optional"]]]], [*good[:5], [[True, ["left", nodes, "required", 1]]]],
+        [*good[:1], "node", *good[2:]], [*good[:5], [[True, ["left", ["field", "u", "nodes"]]]]],
+    ]
+    # Without a depth the condition names only the start row and the routes.
+    ends = ["ends", nodes, "node", good[5]]
+    assert condition(ends, args) == ("bit", ("G.Ends", 0, 4, condition(good, args)[1][3], 1))
+    wrong += [ends[:-1], [*ends, 1], [*ends[:2], "flag", ends[3]], [*ends[:3], []], ["ends", *good[1:]], ["visits", *ends[1:]]]
+    for expr in wrong:
+        try:
+            condition(expr, args)
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted {expr}")
+    print("Bound 3 routes and rejected", len(wrong), "other conditions")
+
+
+def check(work, compiler):
+    conditions()
+    source = work / "depth.goose"
+
+    def checked(text):
+        source.write_text(text)
+        return subprocess.check_output([compiler, "--library", "-O2", "--check", "--dump-ir", source])
+
+    def project(text, name="query"):
+        return capture(json.loads(checked(text)), name)
+
+    def extract(text, name="query"):
+        raw = checked(text)
+        ir = json.loads(raw)
+        root = next(n["id"] for n in ir["nodes"] if n["kind"] == 3 and ir["tokens"][n["token"]]["text"] == name)
+        run = subprocess.run([*extractor.command(len(raw)), name, str(root)], input=raw, capture_output=True)
+        return run.stdout.decode() if run.returncode == 0 else None
+
+    def refuse(good, wrong):
+        for name, (old, new) in wrong.items():
+            text = good.replace(old, new)
+            assert text != good, name
+            try:
+                project(text)
+            except ValueError as exc:
+                print("reject", name, exc)
+            else:
+                raise AssertionError(f"accepted {name}")
+
+    root = project(SOURCE).evidence["functions"][0]
+    assert root["slots"] and root["function"] == "query"
+    inner = "query(t, m.left, depth + 1)"
+    last = "    if n.kind == 3 {"
+    wrong = {
+        "two levels": (inner, "query(t, m.left, depth + 2)"),
+        "same level": (inner, "query(t, m.left, depth)"),
+        "swapped sum": (inner, "query(t, m.left, 1 + depth)"),
+        "another limit": ("depth > 8", "depth >= 8"),
+        "no limit": ("node < 0 || depth > 8", "node < 0"),
+        "a mutable local": ("    let n =", "    var d = depth;\n    let n ="),
+        "a mutable local after the nested test": (last, "    var k = n.kind;\n    if k == 3 {"),
+    }
+    refuse(SOURCE, wrong)
+    # The statements after the nested test occur once for each of its
+    # misses, and a local that they declare has one slot in all of them.
+    local = SOURCE.replace(last, "    let k = n.kind;\n    if k == 3 {")
+    captured = "\n".join(map(str, project(local).definitions))
+    assert captured.count("G.Let{5n, G.Member{3n, 2n}") == 2 and "G.Let{6n" not in captured
+    assert extract(local) is not None
+    print("Captured a query with a nested test and rejected", len(wrong), "other shapes")
+
+    # Each call reads the row at its own index, so the rows bound a path.
+    captured = project(ROWS)
+    root = captured.evidence["functions"][0]
+    assert root["deep"]["table"] == 0 and len(root["deep"]["targets"]) == 2 and "last" not in root["deep"]
+    read = "let n = t.nodes[node];"
+    guard = "if node < 0 { return false; }"
+    wrong = {
+        "no guard": (guard + "\n", "\n"),
+        "another guard": (guard, "if node <= 0 { return false; }"),
+        "a guard on a constant": (guard, "if 0 < node { return false; }"),
+        "another row": (read, "let n = t.nodes[node + 1];"),
+        "a mutable row": (read, "var n = t.nodes[node];"),
+        "a statement before the row": (read, "let k = node; " + read),
+    }
+    refuse(ROWS, wrong)
+    # The extractor bounds the same calls, for a copied or a borrowed row.
+    for text in (ROWS, ROWS.replace("let n =", "let n: const Node& =")):
+        assert "deep0(S.visits(S.member(v0, 0n)),v0,v1)" in extract(text) and "deep" in project(text).evidence["functions"][0]
+    assert "deep0(S.allowed(8n,v1),v0,v1,v2)" in extract(SOURCE)
+    assert all(extract(ROWS.replace(old, new)) is None for old, new in wrong.values())
+    # Without a call to itself, a function marked recursive needs no bound.
+    call = "    if n.kind == 1 { return query(t, n.left) && query(t, n.right); }\n"
+    plain = ROWS.replace(call, "")
+    flat = plain.replace("nodes: Node", "nodes: i64").replace("n.kind", "n")
+    for text in (plain, flat):
+        assert "deep" not in project(text).evidence["functions"][0] and "deep0" not in extract(text)
+    print("Captured a query bounded by its rows and rejected", len(wrong), "other shapes")
+
+    # A caller has no calls of its own to bound. Each query gets the bound
+    # of a direct entry, and the extractor counts from the argument.
+    for text, call, bound in [
+            (SOURCE + CALLER, "S.allowed(8n,", "S.after_known(S.rows(p0), 10n)"),
+            (ROWS + CALLER.replace(", 0)", ")"), "S.visits(S.member(", "1n+S.rows(p0)")]:
+        captured = project(text, "caller")
+        functions = captured.evidence["functions"]
+        assert "deep" not in functions[0] and [f["function"] for f in functions if "deep" in f] == ["query"]
+        assert extract(text, "caller").count(call) == 1
+        query, = limited_queries(functions)
+        calls, table = query_bound(functions[0], query)
+        assert (f"1n+S.rows(p{table})" if calls is None else f"S.after_known(S.rows(p{table}), {calls}n)") == bound
+    # The first column of the nodes and the first field of the record have
+    # ordinal zero, which must not pass for the absence of a write.
+    writes = """
+fn mark(t: Tree&, node: i64) { t.nodes[node].left = 1; }
+fn keep(t: Tree&, node: i64, a: bool) -> bool { mark(t, node); return a; }
+fn caller(t: Tree&, node: i64) -> bool { let a = query(t, node, 0); return keep(t, node, a); }
+"""
+    second = "fn caller(t: Tree&, u: Tree&, node: i64) -> bool { return query(t, node, 0) || query(u, node, 0); }\n"
+    number = "fn caller(t: Tree&, node: i64) -> i64 { if query(t, node, 0) { return 1; } return 0; }\n"
+    for name, text in {"a caller that writes": writes, "a second record": second, "a numeric answer": number}.items():
+        captured = project(SOURCE + text, "caller")
+        try:
+            limited_queries(captured.evidence["functions"])
+        except ValueError as exc:
+            assert "read-only predicate" in str(exc), exc
+            print("reject", name)
+        else:
+            raise AssertionError(f"accepted {name}")
+    print("Captured callers of both queries")

@@ -28,6 +28,8 @@ type Expr is Data:
   RowsWithin{record: Nat, field: Nat, key: Nat, narrow: Bool, target: Nat, other: Nat}
   Bitmap{record: Nat, data: Nat, summary: Nat, after: Nat}
   ValidViews{record: Nat, field: Nat, lo: Nat, hi: Nat, bytes: Nat}
+  Reaches{record: Nat, field: Nat, routes: List<&2,S.Route>, last: Nat, start: Nat, depth: Maybe<&2,Nat>}
+  Ends{record: Nat, field: Nat, routes: List<&2,S.Route>, start: Nat}
   RankedLayout{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout}
   RankedRegion{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, memo: S.WidthMemo}
   RankedClone{record: Nat, types: Nat, nodes: Nat, key: Nat, depth: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, owner: Nat, growing: Nat}
@@ -71,6 +73,8 @@ type Expr is Data:
   DepthTree{record: Nat, keys: Nat, links: Nat, body: Expr}
   Expanded{body: Expr}
   Ranked{record: Nat, keys: Nat, links: Nat, body: Expr}
+  Deep{last: Nat, depth: Nat, body: Expr}
+  DeepRows{record: Nat, table: Nat, body: Expr}
   Recur{}
   ShortFold{owner: Nat, cursor: Nat, acc: Nat, tmp: Nat, gate: Expr, step: Expr}
   Fold{owner: Nat, cursor: Nat, acc: Nat, tmp: Nat, gate: Expr, step: Expr}
@@ -127,6 +131,12 @@ def lookup(env: Env, +symbol: Nat) -> S.Value:
       S.Fault{}
     case Bind{id, v, prev}:
       S.choose(S.bit(Nat.is_eq(id, symbol)), v, lookup(prev, symbol))
+
+# A query without a depth of its own enters its callee at depth zero.
+def level(env: Env, depth: Maybe<&2,Nat>) -> S.Value:
+  match depth:
+    case None{}: S.word(0n)
+    case Some{slot}: lookup(env, slot)
 
 # A step returns its answer on exit, a pair of new values on fall-through.
 # Keep the next iteration separate so an evaluated step is only used once.
@@ -274,6 +284,10 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case ValidViews{record, field, lo, hi, bytes}:
       +x = lookup(env,record)
       S.valid_views(S.member(x,field),lo,hi,S.member(x,bytes))
+    case Reaches{record, field, routes, last, start, depth}:
+      S.reaches(lookup(env,record),field,routes,last,lookup(env,start),level(env,depth))
+    case Ends{record, field, routes, start}:
+      S.ends(lookup(env,record),field,routes,lookup(env,start))
     case RankedLayout{record, types, nodes, key, shape}:
       +owner = lookup(env,record)
       S.ranked_layout(shape,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
@@ -321,6 +335,10 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case Expanded{body}:
       execute(body,env,policy)
     case Ranked{record,keys,links,body}:
+      S.Fault{}
+    case Deep{last,depth,body}:
+      S.Fault{}
+    case DeepRows{record,table,body}:
       S.Fault{}
     case Recur{}:
       S.Fault{}
@@ -506,6 +524,10 @@ def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
     case DepthTree{record,keys,links,body}:
       True{}
     case Ranked{record,keys,links,body}:
+      True{}
+    case Deep{last,depth,body}:
+      True{}
+    case DeepRows{record,table,body}:
       True{}
     case Each{src, item, index, acc, body, finish}:
       True{}
@@ -744,6 +766,13 @@ def expand(e: Expr, +env: Env) -> Expr:
     case Ranked{record,keys,links,body}:
       +owner = lookup(env,record)
       ranked(S.visits(S.member(owner,keys)),S.visits(S.member(owner,links)),body,env)
+    # Loops in the body are expanded first, so its only open edges are
+    # the recursive calls. A caller cannot capture them. The parameter
+    # before the depth only delays the number of calls.
+    case Deep{last,+depth,body}:
+      Expanded{descend(S.allowed(last,lookup(env,Nat.sub(depth,1n))),0n,expand(body,env))}
+    case DeepRows{record,table,body}:
+      Expanded{descend(S.visits(S.member(lookup(env,record),table)),0n,expand(body,env))}
     case Each{+src, item, index, acc, body, finish}:
       iteration(lookup(env,src),src,item,index,acc,expand(body,env),expand(finish,env))
     case Update{symbol, ordinal, value}:

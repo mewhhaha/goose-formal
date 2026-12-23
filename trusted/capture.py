@@ -336,6 +336,42 @@ def search_parameter(function):
     return walk_parameter({**function, "walk": [function["slots"][0], function["descent"]["keys"]]})
 
 
+def limited_queries(functions):
+    """Callees that call themselves up to a depth, below another function."""
+    root = functions[0]
+    queries = [f for f in functions[1:] if "deep" in f]
+    if not queries:
+        return []
+    layout = root.get("projected")
+    kinds = ("fold", "descent", "descent_query", "receiver_walk", "reference", "writer", "product", "receiver",
+             "link", "revision", "emission", "output", "trace", "word_cell", "offset_ref", "guarded_push", "edit_append")
+    require(layout and not layout.get("others") and root["results"] == [1]
+            and all(root.get(k) is None or root.get(k) is False for k in kinds)
+            and not any(k in f for f in functions[1:] for k in ("fold", "descent", "descent_query", "receiver_walk"))
+            and all(f.get("projected", {}).get("id") == layout["id"] for f in queries),
+            "expected a read-only predicate as the caller of recursive queries")
+    return queries
+
+
+def query_bound(root, query):
+    """The number of calls for a depth, or none, and a table input.
+
+    The query is the root itself or one of its callees. The rows of the
+    table bound a query without a depth. Otherwise any table does, since
+    the number of calls only waits for its rows.
+    """
+    deep = query["deep"]
+    if "last" in deep:
+        fields = [field for record in projected_records(root) for field in record["observed"]]
+        table = next((i for i, field in enumerate(fields) if "table" in field), None)
+        require(table is not None, "expected a table beside a recursive query")
+        # One call per depth and one past the last, as S.allowed counts them.
+        return deep["last"] + 2, table
+    table = walk_parameter({**root, "walk": [root["slots"][0], deep["table"]]})
+    require(table is not None, "missing table bound for a recursive query")
+    return None, table
+
+
 def cell_slot(function):
     """Binding slot of the sole i64& in a function that also returns values."""
     cell = function.get("word_cell")
@@ -382,6 +418,22 @@ class Capture:
             out, err = target["streams"]
             return f"W.output({args}, {out}n, {err}n)"
         bound = walk_parameter(self.evidence["functions"][0])
+        deep = self.evidence["functions"][0].get("deep")
+        queries = limited_queries(self.evidence["functions"])
+        if deep or queries:
+            visits = "1n" if bound is None else f"1n+S.rows(p{bound})"
+            def bounded(query):
+                calls, table = query_bound(self.evidence["functions"][0], query)
+                return f"1n+S.rows(p{table})" if calls is None else f"S.after_known(S.rows(p{table}), {calls}n)"
+
+            items = [f"W.Query{{{prefix}target{index}(), {len(query['params'])}n, {bounded(query)}}}"
+                     for index, query in zip(target.get("limited", []), queries, strict=True)]
+            if not deep:
+                return f"W.calling({args}, [{', '.join(items)}], {visits})"
+            code = f"W.attached({prefix}code(), [{', '.join(items)}], {visits})" if items else f"{prefix}code()"
+            root = self.evidence["functions"][0]
+            return (f"W.limited_calls({code}, {prefix}inputs({vals}), m, {prefix}recursion(), {len(root['params'])}n, "
+                    f"{bounded(root)}, {visits})")
         keys = search_parameter(self.evidence["functions"][0])
         if keys is not None:
             require(bound is not None and keys != bound, "expected independent type and field budgets")
@@ -1282,11 +1334,18 @@ class Projection:
             self.parameter_default(ty, n["right"])
         if reference is None:
             self.check_type(ty)
+        # A bounded query may hold a second copy of its last statements, on
+        # a path that never meets the first. Both bind the same slots.
+        bound = self.bindings.get(sym["id"])
+        again = (bound is not None and kind == 10 and not mutable and reference is None
+                 and "deep" in self.functions[fn["id"]] and sym["id"] not in scope)
         require(n["kind"] == kind and bool(n["flags"] & 1) == mutable and n["coerced_type"] == -1
                 and sym["node"] == n["id"] and sym["type_id"] == ty
-                and sym["owner"] == fn["id"] and sym["id"] not in self.bindings,
+                and sym["owner"] == fn["id"] and (bound is None or again),
                 f"unsupported binding on line {t['line']}")
         scope.add(sym["id"])
+        if again:
+            return bound["slot"]
         slot = len(self.bindings)
         self.bindings[sym["id"]] = {"slot": slot, "name": t["text"], "owner": fn["id"],
                                     "type": reference["name"] if reference else TYPES[ty][0],
@@ -1840,6 +1899,16 @@ class Projection:
                     and statements[-2]["kind"] == 28 and statements[-3]["kind"] == 27):
                 entry["descent"] = {"loop": statements[-2]["id"], "targets": [],
                                     "row": statements[0]["symbol"]}
+            elif (projected and fn["flags"] & 16 and key not in self.revising and results == [1]
+                    and entry["params"] == [projected["id"], 5, 5] and (last := self.last_depth(params, statements)) is not None):
+                entry["deep"] = {"last": last, "targets": []}
+            elif (projected and fn["flags"] & 16 and key not in self.revising and results == [1]
+                    and entry["params"] == [projected["id"], 5] and "descent" not in entry
+                    and (index := self.row_bound(params, statements)) is not None):
+                tab, _ = self.row_index(index, scope)
+                entry["deep"] = {"table": next(f["ordinal"] for f in projected["observed"]
+                                               if tab == f"G.Member{{{entry['slots'][0]}n, {f['ordinal']}n}}"),
+                                 "targets": []}
             tree = self.statements(fn, statements, results, scope, prefixes)
         if key in self.revising or "revision" in entry:
             # Observations are shared across reborrows. Only an assignment
@@ -1880,6 +1949,17 @@ class Projection:
                     "expected one recursive edge between separate key and link tables")
             plan.update(keys=entry["revision"], links=entry["walk"][1])
             tree = f"G.Ranked{{{entry['slots'][0]}n, {plan['keys']}n, {plan['links']}n, {tree}}}"
+        # A query that never calls itself needs no bound.
+        if "deep" in entry and not entry["deep"]["targets"]:
+            del entry["deep"]
+        if "deep" in entry:
+            targets = entry["deep"]["targets"]
+            require(len(set(targets)) == len(targets) and "revision" not in entry and "fold" not in entry,
+                    "expected recursive calls of a read-only query")
+            if "table" in entry["deep"]:
+                tree = f"G.DeepRows{{{entry['slots'][0]}n, {entry['deep']['table']}n, {tree}}}"
+            else:
+                tree = f"G.Deep{{{entry['deep']['last']}n, {entry['slots'][2]}n, {tree}}}"
         if "fold" in entry:
             require("links" in entry["fold"], "expected a recursive field loop")
             require(entry["fold"]["links"] != entry["revision"], "recursive fold cannot mutate its links")
@@ -1915,6 +1995,39 @@ class Projection:
             writer["fixed"] = True
         self.active.remove(key)
         return entry
+
+    def row_bound(self, params, statements):
+        """Find the row that a query reads first, after an entry guard `node < 0`."""
+        if (len(statements) < 2 or any(n["kind"] not in (10, 27, 33) or (n["kind"] == 10 and n["flags"] & 1) for n in statements)
+                or statements[0]["kind"] != 27 or statements[1]["kind"] != 10 or statements[1]["right"] < 0):
+            return None
+        test = row(self.nodes, statements[0]["left"])
+        if test["kind"] != 19 or row(self.tokens, test["token"])["text"] != "<":
+            return None
+        key, zero = row(self.nodes, test["left"]), row(self.nodes, test["right"])
+        index = row(self.nodes, statements[1]["right"])
+        if index["kind"] == 18 and index["integer"] == 49:
+            index = row(self.nodes, index["left"])
+        if (key["kind"] != 17 or key["symbol"] != params[1]["symbol"] or zero["kind"] != 12 or zero["integer"] != 0
+                or index["kind"] != 22 or index["type_id"] in (4, 5, 8, 9)):
+            return None
+        at = row(self.nodes, index["right"])
+        return index if at["kind"] == 17 and at["symbol"] == params[1]["symbol"] else None
+
+    def last_depth(self, params, statements):
+        """Read the last depth that a query visits from an entry guard `... || depth > K`."""
+        if any(n["kind"] not in (10, 27, 33) or (n["kind"] == 10 and n["flags"] & 1) for n in statements):
+            return None
+        test = row(self.nodes, statements[0]["left"]) if statements[0]["kind"] == 27 else None
+        if test is None or test["kind"] != 19 or test["integer"] != 53:
+            return None
+        over = row(self.nodes, test["right"])
+        if over["kind"] != 19 or row(self.tokens, over["token"])["text"] != ">":
+            return None
+        depth, last = row(self.nodes, over["left"]), row(self.nodes, over["right"])
+        if depth["kind"] != 17 or depth["symbol"] != params[2]["symbol"] or last["kind"] != 12:
+            return None
+        return last["integer"] if 0 <= last["integer"] < 254 else None
 
     def push_cell(self, part, field, scope):
         """Check the expanded initializer against its column and literal default."""
@@ -4908,8 +5021,9 @@ class Projection:
                     prefixes.append(f"G.Let{{{slot}n, G.If{{{cond}, {updated}, {previous}}},")
                 else:
                     items = list(chain(self.nodes, branch["first"]))
+                    deep = "deep" in self.functions[fn["id"]]
                     shared = items[-1]["kind"] == 27 and (
-                        n["next"] == statements[-1]["id"] or n["next"] == -1)
+                        n["next"] == statements[-1]["id"] or n["next"] == -1 or deep)
                     if shared:
                         # A nested guard can fall off its block. Reuse the
                         # enclosing return on exactly that path. The same
@@ -4917,7 +5031,9 @@ class Projection:
                         # it cannot depend on the arm's fresh bindings.
                         require(statements[-1]["kind"] == 33 and not self.append_counts.get(fn["id"]),
                                 "expected a final return after a nested guard")
-                        items.append(statements[-1])
+                        # A bounded query has no effects, so it can repeat
+                        # everything between the guard and that return.
+                        items += statements[statements.index(n)+1:] if deep else [statements[-1]]
                     require(items[-1]["kind"] == 33, "branch falls through")
                     inside = []
                     # An early return and the fallthrough path are alternatives.
@@ -6208,9 +6324,25 @@ class Projection:
                     "expected a child key from the borrowed row")
             plan[label] = n["id"]
             recursive = fn
+        deep = self.functions.get(fn["id"], {}).get("deep")
+        if fn["id"] in self.active and deep is not None:
+            # The frame binds the arguments in order over the caller's own
+            # slots. A new depth may only read the old one, never the row.
+            params = list(chain(self.nodes, fn["first"]))
+            if "last" in deep:
+                require(recursive is None and len(args) == 3 and args[2]["kind"] == 19,
+                        "expected a direct recursive call one level deeper")
+                old, one = row(self.nodes, args[2]["left"]), row(self.nodes, args[2]["right"])
+                require(row(self.tokens, args[2]["token"])["text"] == "+" and old["kind"] == 17
+                        and old["symbol"] == params[2]["symbol"] and one["kind"] == 12 and one["integer"] == 1,
+                        "expected a direct recursive call one level deeper")
+            require(recursive is None, "ambiguous recursive call")
+            recursive = fn
+            if n["id"] not in deep["targets"]:
+                deep["targets"].append(n["id"])
         if recursive is not None:
             depth = "depth" in self.functions[recursive["id"]].get("fold", {})
-            count = len(self.functions[fn["id"]]["params"]) if paired else 3 if depth else 2
+            count = len(self.functions[fn["id"]]["params"]) if paired or deep is not None else 3 if depth else 2
             require(fn["id"] == recursive["id"] and fn["id"] in self.active and len(args) == count
                     and args[0]["kind"] == 17 and args[0]["symbol"] == row(self.nodes, fn["first"])["symbol"],
                     "expected direct recursion on the original receiver")

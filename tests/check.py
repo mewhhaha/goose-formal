@@ -1277,6 +1277,18 @@ def compiler_runtime(name, folder):
     elif name == "opt_float_value":
         import float_value
         float_value.check(folder)
+    elif name == "check_bottom":
+        import bottom
+        bottom.check(folder)
+    elif name == "check_literal_tree":
+        import literal_tree
+        literal_tree.check(folder)
+    elif name == "check_float_constant_tree":
+        import float_tree
+        float_tree.check(folder)
+    elif name == "check_literal_scalar":
+        import literal_scalar
+        literal_scalar.check(folder)
     elif name == "life_watch_decode_lsym":
         import formal_condition
         formal_condition.check(folder)
@@ -3291,6 +3303,8 @@ def import_checks(work):
 def frontend_checks(work):
     import default_calls
     default_calls.check(work, GOOSEW)
+    import depth_queries
+    depth_queries.check(work, GOOSEW)
     sys.path.insert(0, str(ROOT))
     from trusted import frontend
     sys.path.pop(0)

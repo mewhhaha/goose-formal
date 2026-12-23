@@ -3869,6 +3869,45 @@ def search(code: Code, ls: Locals, m: Nat, target: Immediate, table: List<&2,Lis
   start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
   observe(exec(descend(1n+S.rows(table),1n+S.rows(links),target,code),start,m))
 
+# A read-only query that calls itself on the links of a row, with the
+# given number of calls left. The bound covers nested calls. Loops of
+# other callees keep their own bound.
+def limited_calls(code: Code, +ls: Locals, m: Nat, target: Immediate, arity: Nat, calls: Nat, +visits: Nat) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
+  observe(limited(descend_as(calls,visits,target,arity,code),start,m,visits))
+
+# A callee that calls itself, with its number of arguments and of calls.
+type Query is Data:
+  Query{index: Immediate, arity: Nat, calls: Nat}
+
+def query_body(qs: List<&2,Query>, +i: Immediate, +n: Nat, other: Code, +body: Code, +visits: Nat) -> Code:
+  match qs:
+    case Nil{}: other
+    case Query{+j,+arity,calls} <> rest:
+      Bool.pick(Code,same_index(i,j),
+        Bool.pick(Code,Nat.is_eq(n,arity),descend_as(calls,visits,j,arity,body),exhausted()),
+        query_body(rest,i,n,other,body,visits))
+
+# Bind the recursive calls of each such callee. The caller may have been
+# inlined, so look through the bodies of its other callees too.
+def attached(c: Code, +qs: List<&2,Query>, +visits: Nat) -> Code:
+  match c:
+    case End{}: End{}
+    case Step{op,t}: Step{op,attached(t,qs,visits)}
+    case Block{b,t}: Block{attached(b,qs,visits),attached(t,qs,visits)}
+    case Loop{b,t}: Loop{attached(b,qs,visits),attached(t,qs,visits)}
+    case Call{+i,+n,+b,t}: Call{i,n,query_body(qs,i,n,attached(b,qs,visits),b,visits),attached(t,qs,visits)}
+    case IfVoid{b,t}: IfVoid{attached(b,qs,visits),attached(t,qs,visits)}
+    case IfElse{x,y,t}: IfElse{attached(x,qs,visits),attached(y,qs,visits),attached(t,qs,visits)}
+    case If32{x,y,t}: If32{attached(x,qs,visits),attached(y,qs,visits),attached(t,qs,visits)}
+    case If64{x,y,t}: If64{attached(x,qs,visits),attached(y,qs,visits),attached(t,qs,visits)}
+
+# A read-only caller of such queries. Its own loops, those of its other
+# callees and those inside the queries share one bound per entry.
+def calling(code: Code, +ls: Locals, m: Nat, qs: List<&2,Query>, +visits: Nat) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
+  observe(limited(attached(code,qs,visits),start,m,visits))
+
 def recursive(code: Code, ls: Locals, m: Nat, target: Immediate, table: List<&2,List<&2,Nat>>,
               key: Nat, record: S.Value, links: List<&2,List<&2,Nat>>) -> S.Value:
   +rows = table
