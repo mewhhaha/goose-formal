@@ -8,10 +8,10 @@ import ./RowMemory.bend as Mem
 import ./RowFlow.bend as Flow
 import ./NumericState.bend as NS
 
-def locals(+r: W.Slot,id: Nat,ls: W.Locals) -> W.Locals:
-  at = Mem.address(Mem.payload(r),id)
-  W.SetAt{3n,W.Long{2n},W.SetAt{8n,at,W.SetAt{3n,Mem.payload(r),
-        W.SetAt{8n,Mem.head(r),W.SetAt{7n,W.Saved{},ls}}}}}
+def locals(+xs: List<&2,List<&2,Nat>>,+site: NS.Site,id: Nat,ls: W.Locals) -> W.Locals:
+  at = Mem.address(NS.types(xs,site),id)
+  W.SetAt{3n,W.Long{2n},W.SetAt{8n,at,W.SetAt{3n,NS.types(xs,site),
+        W.SetAt{8n,NS.view(xs,site),W.SetAt{7n,W.Saved{},ls}}}}}
 
 def seed(first: Nat,ls: W.Locals) -> W.Locals:
   match first:
@@ -21,10 +21,9 @@ def seed(first: Nat,ls: W.Locals) -> W.Locals:
 def begin(+first: Nat,ls: W.Locals) -> W.Locals:
   W.SetAt{3n,W.Long{NS.limit(first)},W.SetAt{4n,W.Long{first},seed(first,ls)}}
 
-def start(+call: Bool,+xs: List<&2,List<&2,Nat>>,+id: Nat,+first: Nat,ptrs: Mem.Pointers,ls: W.Locals,+m: Nat) -> S.Value:
-  +r = NS.program(xs,ptrs)
-  entry = begin(first,locals(r,id,ls))
-  flow = I.run(S.rows(xs),NS.ops(),NS.ready(r,id,first,first,entry),m)
+def start(+call: Bool,+xs: List<&2,List<&2,Nat>>,+id: Nat,+first: Nat,+ptrs: NS.Site,ls: W.Locals,+m: Nat) -> S.Value:
+  entry = begin(first,locals(xs,ptrs,id,ls))
+  flow = I.run(S.rows(xs),NS.ops(),NS.ready(xs,ptrs,id,first,first,entry),m)
   NS.finish(call,1n+S.rows(xs),W.limited(W.End{},flow,m,1n+S.rows(xs)),m)
 
 def select(+id: Nat,+r: List<&2,Nat>,two: S.Value,six: S.Value) -> S.Value:
@@ -41,6 +40,6 @@ def early(+id: Nat,body: S.Value) -> S.Value:
   S.choose(S.bit(Cmp.is_ge(Z.compare(id,0n))),
     S.choose(S.bit(Cmp.is_gt(Z.compare(id,11n))),body,S.word(id)),S.word(id))
 
-def open(+call: Bool,+xs: List<&2,List<&2,Nat>>,+id: Nat,+ptrs: Mem.Pointers,+ls: W.Locals,+m: Nat) -> S.Value:
+def open(+call: Bool,+xs: List<&2,List<&2,Nat>>,+id: Nat,+ptrs: NS.Site,+ls: W.Locals,+m: Nat) -> S.Value:
   early(id,index(Nat.cmp(id,S.rows(xs)),select(id,S.row_at(xs,id),
     start(call,xs,id,2n,ptrs,ls,m),start(call,xs,id,6n,ptrs,ls,m))))

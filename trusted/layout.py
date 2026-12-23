@@ -50,6 +50,44 @@ class Reader:
         expect(self.i == len(self.data), "trailing bytes in section")
 
 
+def skip_body(r, other=False):
+    """Take the instructions up to the end of the enclosing loop.
+
+    The bytes stay in the encoding theorem and trap when executed. This
+    only has to find the matching end, so any unknown opcode is an error.
+    With other, the body is a branch that ends at its else.
+    """
+    first = r.i
+    depth = 0
+    while r.i < len(r.data) and (depth or r.data[r.i] != (0x05 if other else 0x0b)):
+        op = r.byte()
+        if op in (0x02, 0x03, 0x04):
+            expect(r.byte() in (0x40, 0x7f, 0x7e), "unsupported block in an unentered loop")
+            depth += 1
+        elif op == 0x0b:
+            expect(depth > 0, "unterminated branch")
+            depth -= 1
+        elif op == 0x05:
+            expect(depth > 0, "misplaced else in an unentered loop")
+        elif op in (0x0c, 0x0d, 0x10, 0x20, 0x21, 0x22, 0x23, 0x24):
+            r.u32()
+        elif 0x28 <= op <= 0x3e:
+            r.u32(), r.u32()
+        elif op in (0x41, 0x42):
+            size = 5 if op == 0x41 else 10
+            while r.byte() >= 128:
+                size -= 1
+                expect(size > 0, "overlong constant in an unentered loop")
+        elif op in (0x3f, 0x40):
+            expect(r.byte() == 0, "unsupported memory in an unentered loop")
+        elif op == 0xfc:
+            expect(r.u32() == 10 and r.byte() == r.byte() == 0, "unsupported bulk operation in an unentered loop")
+        else:
+            expect(op in (0x00, 0x1a, 0x1b) or 0x45 <= op <= 0xc4, "unsupported opcode in an unentered loop")
+    expect(r.i < len(r.data), "unterminated loop")
+    return r.data[first:r.i]
+
+
 @dataclass
 class Layout:
     imported: int
@@ -313,8 +351,8 @@ def initialized_output(parsed, function):
     return simulate(parsed, parsed.imported, views=addresses)["views"]
 
 
-def aggregate_loops(data, index, *, require_array):
-    """Check three loop sites and, for depth queries alone, one direct array site.
+def aggregate_loops(data, index, *, require_array, loops=3):
+    """Check every loop site and, for depth queries alone, one direct array site.
 
     This extra restriction applies only to a recursive caller of recursive
     queries. Walk instruction boundaries in the validated integer body.
@@ -369,7 +407,7 @@ def aggregate_loops(data, index, *, require_array):
             expect(op in (0, 5, 0x1a, 0x1b) or 0x45 <= op <= 0xc4, "unsupported aggregate instruction")
     reader.done()
     expect(array == require_array, "missing recursive array call")
-    expect(sites == [1, 1, 1], "expected one recursive child in each of three aggregate loops")
+    expect(sites == [1] * loops, "expected one recursive child in each aggregate loop")
 
 
 def scan_binding(functions):

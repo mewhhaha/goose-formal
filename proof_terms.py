@@ -20,7 +20,7 @@ TOKEN = re.compile(r"λ|=>|->|\(,\)|\(\)|[\w.]+|\S", re.ASCII)
 
 class Reader:
     def __init__(self, src):
-        if len(src) > 2_000_000:
+        if len(src) > 3_000_000:
             raise Unsupported("declaration too large for branch search")
         self.items = TOKEN.findall(src)
         self.pos = 0
@@ -198,11 +198,16 @@ class Neutral(Exception):
 class Book:
     def __init__(self, text):
         self.raw = dict(re.findall(r"^(\S+) : [^\n]* =\n  ([^\n]+)$", text, re.MULTILINE))
+        self.types = set(re.findall(r"^(\S+) : \*[^\n]* =$", text, re.MULTILINE))
         # Parse lazily. Neither proof terms nor dependent types need to
         # be interpreted. Stopping at an unknown input leaves an open call.
         self.functions = {}
         self.specialized = {}
         self.apply = {}
+        # The open argument that stopped each call, and the functions
+        # that a search leaves closed.
+        self.blocked = {}
+        self.opaque = set()
         self.fuel = 120_000
         self.nodes = 700_000
         for fn, body in self.raw.items():
@@ -222,7 +227,7 @@ class Book:
     def data(self, value):
         value = self.force(value)
         if type(value) is Term:
-            raise Neutral
+            raise Neutral(value)
         return value
 
     def quote(self, value):
@@ -301,11 +306,13 @@ class Book:
         self.fuel -= 1
         if self.fuel < 0:
             raise Unsupported("reduction limit")
+        if fn in self.opaque:
+            return self.wrap_call(fn, args)
         if fn not in self.raw:
             raise Unsupported(f"unknown function {fn}")
         # A suspended Bool.pick carries its result type as an erased
         # argument. Preserve the type name when reifying that choice.
-        if fn in ("Bool", "Nat") and not args:
+        if fn in self.types and not args:
             return Term(fn)
         if fn == "Wasm_3a_get":
             slot = self.local_slot(*args)
@@ -385,8 +392,10 @@ class Book:
                 raise Unsupported(f"{fn}: {exc}") from exc
         try:
             return self.evaluate(self.functions[fn], (), list(reversed(args)))
-        except Neutral:
-            return self.wrap_call(fn, args)
+        except Neutral as stop:
+            call = self.wrap_call(fn, args)
+            self.blocked[call] = stop.args[0]
+            return call
 
     def evaluate(self, expr, env, stack):
         # Applications push arguments without forcing them. Force only

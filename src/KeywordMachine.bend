@@ -535,6 +535,8 @@ def apply(+cmd: W.Code, +f: W.Flow, +ls: W.Locals, +m: Nat, +out: S.Value,
       match ok:
     case W.Run{_,W.Push{W.PageStart{},_},_}:
       match ok:
+    case W.Run{_,W.Push{W.Append{_},_},_}:
+      match ok:
     case W.Run{_,W.Push{W.OpaqueBit{},_},_}:
       match ok:
     case W.Run{_,W.Push{W.PageCount{},_},_}:
@@ -740,6 +742,8 @@ def apply(+cmd: W.Code, +f: W.Flow, +ls: W.Locals, +m: Nat, +out: S.Value,
     case W.Run{_,W.Push{W.Flag{_},W.EmptyStack{}},W.Plain{W.PageEnd{}}}:
       match ok:
     case W.Run{_,W.Push{W.Flag{_},W.EmptyStack{}},W.Plain{W.PageStart{}}}:
+      match ok:
+    case W.Run{_,W.Push{W.Flag{_},W.EmptyStack{}},W.Plain{W.Append{_}}}:
       match ok:
     case W.Run{_,W.Push{W.Flag{_},W.EmptyStack{}},W.Plain{W.OpaqueBit{}}}:
       match ok:

@@ -507,8 +507,8 @@ Keep whole-compiler totals tied to a fresh compiler manifest.
 The two direct callers still stop at parameter projection. At the
 pinned compiler revision, `life_shrink_array` (line 6566) calls both
 holder scans and `life_candidates` (line 7006) calls the live scan.
-`gooxedo goals` reports “expected leading read-only record references”
-for both. Neither caller has a replayed proof here. Modeling their
+`gooxedo goals` reports “unsupported record field type” for the first
+and “expected an immutable scalar initializer” for the second. Neither caller has a replayed proof here. Modeling their
 parameters and updates, including how `life_set_live` preserves the
 directory, is separate work.
 

@@ -8,9 +8,15 @@ import { afterWalk } from "./after_walk.mjs";
 import { branchingWalk } from "./branch_walks.mjs";
 import { numericTypes } from "./numeric_types.mjs";
 import { floatValue } from "./float_value.mjs";
+import { literalTree } from "./literal_tree.mjs";
+import { bottomCheck } from "./bottom.mjs";
+import { recursiveQueries, recursiveQuery } from "./recursive.mjs";
+import { floatTree } from "./float_tree.mjs";
+import { literalScalar } from "./literal_scalar.mjs";
 import { rowSearches, rowSearch } from "./row_search.mjs";
 import { constantBound } from "./constant_bound.mjs";
 import { spans, compareSlices } from "./span.mjs";
+import { rowSlices } from "./row_slices.mjs";
 import { namespaceAliases } from "./ns_alias.mjs";
 import { resolveComponent } from "./resolve_component.mjs";
 import { nestedCalls } from "./nested_calls.mjs";
@@ -25,8 +31,10 @@ import { arrayPath, indexKey, recordAnswers } from "./record_answers.mjs";
 import { scanPatch } from "./scan_patch.mjs";
 import { boundProven } from "./bound_proven.mjs";
 import { chooseRecord, scanFlags } from "./scan_flags.mjs";
+import { placed, recordPositions } from "./record_positions.mjs";
 import { byteCursor } from "./byte_cursor.mjs";
 import { cacheRound, typeHash } from "./cache_round.mjs";
+import { cellMasks, dirtyList, idleGrowth, innerRead, islandCount, liveCell, pairWrites } from "./pair_writes.mjs";
 import { decimal } from "./decimal_text.mjs";
 import { imageCaller, recursiveLayout } from "./recursive_layout.mjs";
 import { byteRecord } from "./byte_record.mjs";
@@ -872,6 +880,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     }
     assert(bytes.equals(before));
   }
+} else if (placed(name, signature)) {
+  recordPositions(name, call, instance.exports.memory);
 } else if (name === "choose" && signature.stores) {
   chooseRecord(name, call, instance.exports.memory, signature, wasm);
 } else if (name === "choose") {
@@ -1059,12 +1069,24 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     }
   });
   console.log(name, "passed", count, "field and symbol selections and", faults, "faults");
+} else if (name === "life_field_killed") {
+  rowSlices(name, call, instance.exports);
 } else if (spans.includes(name)) {
   compareSlices(name, call, instance.exports, wasm);
 } else if (name === "check_numeric_value_type") {
   numericTypes(call, programTables);
 } else if (name === "opt_float_value") {
   floatValue(call, programTables);
+} else if (name === "check_literal_tree") {
+  literalTree(call, programTables);
+} else if (name in recursiveQueries) {
+  recursiveQuery(name, call, programTables);
+} else if (name === "check_bottom") {
+  bottomCheck(call, programTables);
+} else if (name === "check_float_constant_tree") {
+  floatTree(call, programTables);
+} else if (name === "check_literal_scalar") {
+  literalScalar(call, programTables);
 } else if (rowSearches.includes(name)) {
   rowSearch(name, call, programTables, instance.exports, wasm);
 } else if (name === "parse_find_ns_alias") {
@@ -3888,6 +3910,10 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   decimal(name, call, instance.exports.memory);
 } else if (["cache_sip_round", "cache_sp_i64", "cache_sp_u8", "cache_sp_bytes"].includes(name)) {
   cacheRound(name, call, instance.exports.memory, signature);
+} else if (signature.keyed) {
+  ({set_live: liveCell, set_cell: cellMasks, reserve: idleGrowth, hold: innerRead, set_contents: islandCount,
+    mark_cell: dirtyList, mark_root: dirtyList, life_mark_dirty_gcell: dirtyList, life_mark_dirty_groot: dirtyList,
+  }[name] ?? pairWrites)(name, call, instance.exports.memory, signature, wasm);
 } else if (name === "life_fpw_hash_type") {
   typeHash(name, call, instance.exports.memory, signature);
 } else if (name === "cache_rotr32" || name === "cache_rotl64") {

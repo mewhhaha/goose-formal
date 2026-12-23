@@ -43,11 +43,11 @@ function storage(signature, wasm, memory, {stack, limit}) {
 
 // `append` names the one growing table that a receipt allows beside the
 // revised slice. Its row reservation must directly follow the live rows.
-function checkTables(projected, receiver, revision, view, region, addresses, append, stored = false) {
+function checkTables(projected, receiver, revised, view, region, addresses, arena, append, stored = false) {
   const tables = [];
   for (const {name, ordinal, offset, table} of projected.observed) {
     if (!table) continue;
-    const writable = stored ? table.revise === true : ordinal === revision;
+    const writable = stored ? table.revise === true : revised.includes(ordinal);
     const grows = ordinal === append;
     check((table.append === true) === grows && writable === (table.revise === true) &&
           !(grows && (writable || table.mode !== "dynamic")) &&
@@ -69,9 +69,26 @@ function checkTables(projected, receiver, revision, view, region, addresses, app
       check(Object.hasOwn(addresses, name) && data === addresses[name], `wrong payload for ${name}`);
     }
     check(Number.isInteger(table.stride) && table.stride > 0, `invalid stride for ${name}`);
+    // The proof of a push covers only an array that need not move.
+    if (table.push && arena) {
+      const control = view.getUint32(header + 8, true);
+      region(`${name} control block`, control, 12);
+      const cursor = view.getUint32(control, true);
+      check(cursor === data + rows * table.stride, `wrong arena cursor for ${name}`);
+      check(view.getUint32(control + 8, true) <= cursor && cursor + table.stride <= control, `no free row in ${name}`);
+    } else if (table.push) {
+      check(view.getUint32(header + 12, true) > rows, `no free row in ${name}`);
+    }
     // Never wrap row counts or products to 32 bits during the checks.
     const bytes = rows * table.stride;
-    region(`${name} payload`, data, bytes);
+    region(`${name} payload`, data, bytes + (table.push ? table.stride : 0));
+    // The proofs read a Boolean column as zero or nonzero. The compiled
+    // code may compare the whole byte.
+    for (const column of table.columns.filter(c => c.type === 1)) {
+      for (let at = data + column.offset, end = data + rows * table.stride; at < end; at += table.stride) {
+        check(view.getUint8(at) < 2, `invalid boolean in ${name}.${column.name}`);
+      }
+    }
     const entry = {name, writable, header, data, rows, stride: table.stride};
     if (grows) {
       const pool = view.getUint32(header + 8, true);
@@ -87,13 +104,17 @@ function checkTables(projected, receiver, revision, view, region, addresses, app
 }
 
 export function checkReceiver({signature, wasm}, memory, receiver, options = {}) {
-  const {revision, projected} = signature;
-  check(Number.isInteger(revision) && revision >= 0 && projected && !projected.others &&
-        !projected.frame_offsets, "expected a single existing-row receiver");
+  const {revision, keyed, projected} = signature;
+  // A keyed receipt lists every array that changes. All are embedded.
+  const revised = keyed ?? [revision];
+  check(Array.isArray(revised) && revised.length > 0 && revised.every(k => Number.isInteger(k) && k >= 0) &&
+        (keyed === undefined || revision === undefined) && projected && !projected.others &&
+        (keyed !== undefined || !projected.frame_offsets), "expected a single existing-row receiver");
   const {view, region} = storage(signature, wasm, memory, options);
   region("receiver", receiver, projected.bytes);
-  const tables = checkTables(projected, receiver, revision, view, region, options.addresses, signature.edit_append);
-  check(tables.filter(t => t.writable).length === 1, "expected exactly one writable table");
+  const tables = checkTables(projected, receiver, revised, view, region, options.addresses, wasm.push_arena,
+                             signature.edit_append);
+  check(tables.filter(t => t.writable).length === revised.length, "expected every writable table");
   return tables;
 }
 
@@ -117,7 +138,7 @@ export function checkRecordOutput({signature, wasm}, memory, pointers, destinati
   for (const [i, layout] of records.entries()) {
     check(!layout.frame_offsets, "unsupported record frame");
     region(`record ${i}`, pointers[i], layout.bytes);
-    const inputs = checkTables(layout, pointers[i], undefined, view, region, options.addresses?.[i]);
+    const inputs = checkTables(layout, pointers[i], [], view, region, options.addresses?.[i]);
     check(!inputs.length || i !== receiver, "unsupported table in destination");
     tables.push(...inputs);
   }
@@ -141,7 +162,7 @@ export function checkStores({signature, wasm}, memory, pointers, options = {}) {
     region(`record ${i}`, pointers[i], layout.bytes);
   }
   const tables = records.flatMap((layout, i) =>
-    checkTables(layout, pointers[i], undefined, view, region, options.addresses?.[i], undefined, stores.includes(i)));
+    checkTables(layout, pointers[i], [], view, region, options.addresses?.[i], undefined, undefined, stores.includes(i)));
   // The parameters list every observed field before the value arguments.
   const values = signature.parameters.slice(records.flatMap(layout => layout.observed).length);
   check(values.every(type => SCALARS.has(type) || type === BYTES), "unsupported argument type");
