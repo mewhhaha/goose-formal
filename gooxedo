@@ -31,8 +31,6 @@ from trusted.wasm import decode
 
 ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / "build"
-# The fixed CI tool bundle and regression gate independently bind Clang.
-EXTRACT = BUILD / "extract"
 LOCAL_COMPILER = ROOT.parent / "goose-to-wasm/build/bin/goosew"
 SEMANTICS = ("Semantics.bend", "Goose.bend", "Refine.bend")
 PROOF_LIBRARY = ("Finite.bend", "Signed.bend", "Comparison.bend", "Bits.bend")
