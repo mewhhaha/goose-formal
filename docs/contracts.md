@@ -328,7 +328,8 @@ describe it. If the chains held exactly the indexed types in ascending
 order, they do so for all types afterwards. A rebuild gives that order
 whatever the old buckets and links held. It also leaves two buckets for
 every type, and their number is an u32. The condition of `type_link` is
-proved for both of its calls. Stored hashes of old types are kept. A
+proved for both of its calls, and that of `type_hash_of` for its one call.
+Stored hashes of old types are kept. A
 change to an indexed type has to go through `type_reindex`.
 
 ### Beside a record update

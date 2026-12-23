@@ -127,8 +127,14 @@ def hashed(+policy: S.Policy, +k: S.Value, +e: S.Value, +c: S.Value, +f: S.Value
         +d => round(policy,S.magnitude([3n,7n,116n,28n,7n,118n,67n,50n,20n]),k,+h => round(policy,h,e,+h => round(policy,h,c,+h => round(policy,h,f,+h => round(policy,h,d,+h => folded(policy,h)))))),
         +d => rounds(policy,k,e,c,f,raw,d,env))
 
-def call() -> G.Expr:
-  G.Call{2n,G.Let{14n,G.Name{0n},G.Let{15n,G.Name{13n},C.body2()}}}
+# The precondition of type_hash_of over its own parameters.
+def known(guard: Bool) -> G.Expr:
+  match guard:
+    case False{}: C.body2()
+    case True{}: G.If{G.Binary{S.Lt{},G.Name{15n},G.Length{G.Member{14n,5n}}},C.body2(),G.Abort{}}
+
+def call(+guard: Bool) -> G.Expr:
+  G.Call{2n,G.Let{14n,G.Name{0n},G.Let{15n,G.Name{13n},known(guard)}}}
 
 def given(rest: G.Expr) -> G.Expr:
   G.Call{2n,G.Let{14n,G.Name{0n},G.Let{15n,G.Name{13n},G.Block{G.Let{16n,G.Index{G.Member{14n,5n},G.Name{15n}},
@@ -146,8 +152,8 @@ def closed(+policy: S.Policy, +r: S.Value, +i: S.Value) ->
   {read(r,i,S.apply(~S.index,S.member(r,5n),i),I.identity(policy,S.member(S.apply(~S.index,S.member(r,5n),i),0n),S.member(S.apply(~S.index,S.member(r,5n),i),1n),S.member(S.apply(~S.index,S.member(r,5n),i),2n),S.member(S.apply(~S.index,S.member(r,5n),i),5n),S.member(S.apply(~S.index,S.member(r,5n),i),3n))) == I.hash(policy,r,i) : S.Value}:
   {==}
 
-def row(+policy: S.Policy, +env: G.Env) ->
-  {G.execute(call(),env,policy) == I.hash(policy,G.lookup(env,0n),G.lookup(env,13n)) : S.Value}:
+def plain_row(+policy: S.Policy, +env: G.Env) ->
+  {G.execute(call(False{}),env,policy) == I.hash(policy,G.lookup(env,0n),G.lookup(env,13n)) : S.Value}:
   +r = G.lookup(env,0n)
   +i = G.lookup(env,13n)
   +t = S.apply(~S.index,S.member(r,5n),i)
@@ -156,6 +162,125 @@ def row(+policy: S.Policy, +env: G.Env) ->
   %hashed(policy,S.member(t,0n),S.member(t,1n),S.member(t,2n),S.member(t,5n),S.member(t,3n),G.Bind{16n,t,G.Bind{15n,i,G.Bind{14n,r,env}}}) :
     {read(r,i,t,G.execute(C.body3(),G.Bind{21n,S.member(t,3n),G.Bind{20n,S.member(t,5n),G.Bind{19n,S.member(t,2n),G.Bind{18n,S.member(t,1n),G.Bind{17n,S.member(t,0n),G.Bind{16n,t,G.Bind{15n,i,G.Bind{14n,r,env}}}}}}}},policy)) == read(r,i,t,_) : S.Value}
   {==}
+
+# Reading a row already checks its number, so the precondition adds nothing.
+def faulted(c: S.Value, +y: S.Value) -> {S.choose(c,S.seq(S.Fault{},y),S.Fault{}) == S.Fault{} : S.Value}:
+  match c:
+    case S.Fault{}: {==}
+    case S.Good{S.Bit{True{}}}: {==}
+    case S.Good{S.Bit{False{}}}: {==}
+    case S.Good{S.Word{w}}: {==}
+    case S.Good{S.Int{width,bits}}: {==}
+    case S.Good{S.Float{width,bits}}: {==}
+    case S.Good{S.Limit{sign,bits}}: {==}
+    case S.Good{S.Power{bits}}: {==}
+    case S.Good{S.Flags{xs}}: {==}
+    case S.Good{S.Table{rows}}: {==}
+    case S.Good{S.Row{cells}}: {==}
+    case S.Good{S.PendingRow{cells}}: {==}
+    case S.Good{S.EmptyRecord{}}: {==}
+    case S.Good{S.Field{key,value,rest}}: {==}
+    case S.Good{S.Buffer{start,xs}}: {==}
+    case S.Good{S.View{i,j,d}}: {==}
+    case S.Good{S.Pair{a,b}}: {==}
+
+def inside(ok: Bool, +t: S.Value, +y: S.Value) ->
+  {S.choose(S.Good{S.Bit{ok}},S.seq(S.within(ok,t),y),S.Fault{}) == S.seq(S.within(ok,t),y) : S.Value}:
+  match ok:
+    case True{}: {==}
+    case False{}: {==}
+
+def in_table(b: S.Atom, +xs: List<&2,List<&2,Nat>>, +y: S.Value) ->
+  {S.choose(S.binary(S.Lt{},S.Exact{},S.Good{b},S.length(S.Good{S.Table{xs}})),S.seq(S.index(S.Table{xs},b),y),S.Fault{}) == S.seq(S.index(S.Table{xs},b),y) : S.Value}:
+  match b:
+    case S.Word{+w}: inside(Nat.is_lt(w,S.rows(xs)),S.Good{S.Row{S.row_at(xs,w)}},y)
+    case S.Bit{+bit}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{S.Bit{bit}},S.length(S.Good{S.Table{xs}})),y)
+    case S.Int{+width,+bits}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{S.Int{width,bits}},S.length(S.Good{S.Table{xs}})),y)
+    case S.Float{+width,+bits}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{S.Float{width,bits}},S.length(S.Good{S.Table{xs}})),y)
+    case S.Limit{+sign,+bits}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{S.Limit{sign,bits}},S.length(S.Good{S.Table{xs}})),y)
+    case S.Power{+bits}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{S.Power{bits}},S.length(S.Good{S.Table{xs}})),y)
+    case S.Flags{+ws}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{S.Flags{ws}},S.length(S.Good{S.Table{xs}})),y)
+    case S.Table{+ws}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{S.Table{ws}},S.length(S.Good{S.Table{xs}})),y)
+    case S.Row{+cells}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{S.Row{cells}},S.length(S.Good{S.Table{xs}})),y)
+    case S.PendingRow{+cells}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{S.PendingRow{cells}},S.length(S.Good{S.Table{xs}})),y)
+    case S.EmptyRecord{}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{S.EmptyRecord{}},S.length(S.Good{S.Table{xs}})),y)
+    case S.Field{+key,+value,+rest}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{S.Field{key,value,rest}},S.length(S.Good{S.Table{xs}})),y)
+    case S.Buffer{+start,+ws}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{S.Buffer{start,ws}},S.length(S.Good{S.Table{xs}})),y)
+    case S.View{+u,+v,+w}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{S.View{u,v,w}},S.length(S.Good{S.Table{xs}})),y)
+    case S.Pair{+c,+e}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{S.Pair{c,e}},S.length(S.Good{S.Table{xs}})),y)
+
+def in_view(b: S.Atom, +i: Nat, +n: Nat, +d: List<&2,Nat>, +y: S.Value) ->
+  {S.choose(S.binary(S.Lt{},S.Exact{},S.Good{b},S.length(S.Good{S.View{i,n,d}})),S.seq(S.index(S.View{i,n,d},b),y),S.Fault{}) == S.seq(S.index(S.View{i,n,d},b),y) : S.Value}:
+  match b:
+    case S.Word{+w}: inside(Nat.is_lt(w,n),S.fetch(d,Nat.add(i,w)),y)
+    case S.Bit{+bit}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{S.Bit{bit}},S.length(S.Good{S.View{i,n,d}})),y)
+    case S.Int{+width,+bits}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{S.Int{width,bits}},S.length(S.Good{S.View{i,n,d}})),y)
+    case S.Float{+width,+bits}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{S.Float{width,bits}},S.length(S.Good{S.View{i,n,d}})),y)
+    case S.Limit{+sign,+bits}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{S.Limit{sign,bits}},S.length(S.Good{S.View{i,n,d}})),y)
+    case S.Power{+bits}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{S.Power{bits}},S.length(S.Good{S.View{i,n,d}})),y)
+    case S.Flags{+ws}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{S.Flags{ws}},S.length(S.Good{S.View{i,n,d}})),y)
+    case S.Table{+ws}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{S.Table{ws}},S.length(S.Good{S.View{i,n,d}})),y)
+    case S.Row{+cells}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{S.Row{cells}},S.length(S.Good{S.View{i,n,d}})),y)
+    case S.PendingRow{+cells}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{S.PendingRow{cells}},S.length(S.Good{S.View{i,n,d}})),y)
+    case S.EmptyRecord{}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{S.EmptyRecord{}},S.length(S.Good{S.View{i,n,d}})),y)
+    case S.Field{+key,+value,+rest}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{S.Field{key,value,rest}},S.length(S.Good{S.View{i,n,d}})),y)
+    case S.Buffer{+start,+ws}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{S.Buffer{start,ws}},S.length(S.Good{S.View{i,n,d}})),y)
+    case S.View{+u,+v,+w}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{S.View{u,v,w}},S.length(S.Good{S.View{i,n,d}})),y)
+    case S.Pair{+c,+e}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{S.Pair{c,e}},S.length(S.Good{S.View{i,n,d}})),y)
+
+def within(a: S.Atom, +b: S.Atom, +y: S.Value) ->
+  {S.choose(S.binary(S.Lt{},S.Exact{},S.Good{b},S.length(S.Good{a})),S.seq(S.index(a,b),y),S.Fault{}) == S.seq(S.index(a,b),y) : S.Value}:
+  match a:
+    case S.Table{+xs}: in_table(b,xs,y)
+    case S.View{+i,+n,+d}: in_view(b,i,n,d,y)
+    case S.Bit{+bit}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{b},S.length(S.Good{S.Bit{bit}})),y)
+    case S.Word{+w}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{b},S.length(S.Good{S.Word{w}})),y)
+    case S.Int{+width,+bits}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{b},S.length(S.Good{S.Int{width,bits}})),y)
+    case S.Float{+width,+bits}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{b},S.length(S.Good{S.Float{width,bits}})),y)
+    case S.Limit{+sign,+bits}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{b},S.length(S.Good{S.Limit{sign,bits}})),y)
+    case S.Power{+bits}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{b},S.length(S.Good{S.Power{bits}})),y)
+    case S.Flags{+ws}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{b},S.length(S.Good{S.Flags{ws}})),y)
+    case S.Row{+cells}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{b},S.length(S.Good{S.Row{cells}})),y)
+    case S.PendingRow{+cells}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{b},S.length(S.Good{S.PendingRow{cells}})),y)
+    case S.EmptyRecord{}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{b},S.length(S.Good{S.EmptyRecord{}})),y)
+    case S.Field{+key,+value,+rest}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{b},S.length(S.Good{S.Field{key,value,rest}})),y)
+    case S.Buffer{+start,+ws}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{b},S.length(S.Good{S.Buffer{start,ws}})),y)
+    case S.Pair{+c,+e}: faulted(S.binary(S.Lt{},S.Exact{},S.Good{b},S.length(S.Good{S.Pair{c,e}})),y)
+
+def limited(policy: S.Policy, v: S.Value, i: S.Value, +y: S.Value) ->
+  {S.choose(S.binary(S.Lt{},policy,i,S.length(v)),S.seq(S.apply(~S.index,v,i),y),S.Fault{}) == S.seq(S.apply(~S.index,v,i),y) : S.Value}:
+  match policy v i:
+    case S.Exact{} S.Good{+a} S.Good{+b}: within(a,b,y)
+    case S.Exact{} S.Fault{} +i: faulted(S.binary(S.Lt{},S.Exact{},i,S.Fault{}),y)
+    case S.Exact{} S.Good{+a} S.Fault{}: faulted(S.binary(S.Lt{},S.Exact{},S.Fault{},S.length(S.Good{a})),y)
+    case S.Modulo{m} S.Good{+a} S.Good{+b}: within(a,b,y)
+    case S.Modulo{m} S.Fault{} +i: faulted(S.binary(S.Lt{},S.Exact{},i,S.Fault{}),y)
+    case S.Modulo{m} S.Good{+a} S.Fault{}: faulted(S.binary(S.Lt{},S.Exact{},S.Fault{},S.length(S.Good{a})),y)
+
+def guarded_row(r: S.Value, i: S.Value, +test: S.Value, +e: S.Value, +k: S.Value,
+                +same: {S.seq(r,S.seq(i,e)) == S.seq(r,S.seq(i,k)) : S.Value}, +kept: {S.choose(test,k,S.Fault{}) == k : S.Value}) ->
+  {S.seq(r,S.seq(i,S.choose(test,e,S.Fault{}))) == S.seq(r,S.seq(i,k)) : S.Value}:
+  match r i:
+    case S.Fault{} _: {==}
+    case S.Good{a} S.Fault{}: {==}
+    case S.Good{a} S.Good{b}: %Equal.sym(S.Value,e,k,same) : {S.choose(test,_,S.Fault{}) == k : S.Value}
+      kept
+
+def digest(+policy: S.Policy, +t: S.Value) -> S.Value:
+  S.seq(S.member(t,0n),S.seq(S.member(t,1n),S.seq(S.member(t,2n),S.seq(S.member(t,5n),S.seq(S.member(t,3n),
+    I.identity(policy,S.member(t,0n),S.member(t,1n),S.member(t,2n),S.member(t,5n),S.member(t,3n)))))))
+
+def row(guard: Bool, +policy: S.Policy, +env: G.Env) ->
+  {G.execute(call(guard),env,policy) == I.hash(policy,G.lookup(env,0n),G.lookup(env,13n)) : S.Value}:
+  match guard:
+    case False{}: plain_row(policy,env)
+    case True{}:
+      +r = G.lookup(env,0n)
+      +i = G.lookup(env,13n)
+      +t = S.apply(~S.index,S.member(r,5n),i)
+      guarded_row(r,i,S.binary(S.Lt{},policy,i,S.length(S.member(r,5n))),
+        G.execute(C.body2(),G.Bind{15n,i,G.Bind{14n,r,env}},policy),I.key(policy,t),plain_row(policy,env),
+        limited(policy,S.member(r,5n),i,digest(policy,t)))
 
 def small() -> G.Expr:
   G.Binary{S.SignedLt{},G.Name{1n},G.Binary{S.SignedMul{False{}},G.Integer{2n},G.Length{G.Member{0n,5n}}}}
@@ -180,7 +305,7 @@ def later(slot: Nat) -> G.Expr:
 
 def append(+guard: Bool) -> G.Expr:
   G.Let{13n,G.Member{0n,18n},G.Let{0n,G.Share{G.Update{0n,17n,G.PushRow{G.Member{0n,17n},G.RowCell{G.MaskWord{64n},
-    G.RowCell{G.Call{2n,G.Let{14n,G.Name{0n},G.Let{15n,G.Name{13n},C.body2()}}},G.EmptyRow{}}}}}},
+    G.RowCell{call(guard),G.EmptyRow{}}}}}},
   G.Let{0n,G.Share{G.Call{1n,G.Let{5n,G.Name{0n},G.Let{6n,G.Name{13n},body(guard)}}}},
     G.Update{0n,18n,G.Compute{S.Plus{},False{},G.Member{0n,18n},G.Integer{1n}}}}}}
 
@@ -231,24 +356,24 @@ def joined(+guard: Bool, +policy: S.Policy, +r: S.Value) ->
   {==}
 
 def append_code(+guard: Bool) -> {G.Let{13n,G.Member{0n,18n},G.Let{0n,G.Share{G.Update{0n,17n,G.PushRow{G.Member{0n,17n},G.RowCell{G.MaskWord{64n},
-     G.RowCell{call(),G.EmptyRow{}}}}}},linking(guard)}} == append(guard) : G.Expr}:
+     G.RowCell{call(guard),G.EmptyRow{}}}}}},linking(guard)}} == append(guard) : G.Expr}:
   {==}
 
 def appended(+guard: Bool, +policy: S.Policy, +r: S.Value, +x: S.Value, +env: G.Env) ->
   {G.execute(append(guard),G.Bind{12n,x,G.Bind{0n,r,env}},policy) == I.added(guard,policy,r) : S.Value}:
   +last : G.Env = G.Bind{12n,x,G.Bind{0n,r,env}}
   %append_code(guard) : {G.execute(_,last,policy) == I.added(guard,policy,r) : S.Value}
-  %split(call(),linking(guard),policy,r,last,{==}) : {_ == I.added(guard,policy,r) : S.Value}
-  %joined(guard,policy,r) : {S.bind(S.member(r,18n),+i => S.chain(pushing(r,G.execute(call(),G.Bind{13n,i,last},policy)),
+  %split(call(guard),linking(guard),policy,r,last,{==}) : {_ == I.added(guard,policy,r) : S.Value}
+  %joined(guard,policy,r) : {S.bind(S.member(r,18n),+i => S.chain(pushing(r,G.execute(call(guard),G.Bind{13n,i,last},policy)),
       +s => G.execute(linking(guard),G.Bind{0n,s,G.Bind{13n,i,last}},policy))) == _ : S.Value}
   named(S.member(r,18n),
-    +i => S.chain(pushing(r,G.execute(call(),G.Bind{13n,i,last},policy)),+s => G.execute(linking(guard),G.Bind{0n,s,G.Bind{13n,i,last}},policy)),
+    +i => S.chain(pushing(r,G.execute(call(guard),G.Bind{13n,i,last},policy)),+s => G.execute(linking(guard),G.Bind{0n,s,G.Bind{13n,i,last}},policy)),
     +i => S.chain(pushing(r,I.hash(policy,r,i)),+s => added(guard,policy,s,i)),
     +i =>
-      %row(policy,G.Bind{13n,S.Good{i},last}) :
-        {S.chain(pushing(r,G.execute(call(),G.Bind{13n,S.Good{i},last},policy)),+s => G.execute(linking(guard),G.Bind{0n,s,G.Bind{13n,S.Good{i},last}},policy)) ==
+      %row(guard,policy,G.Bind{13n,S.Good{i},last}) :
+        {S.chain(pushing(r,G.execute(call(guard),G.Bind{13n,S.Good{i},last},policy)),+s => G.execute(linking(guard),G.Bind{0n,s,G.Bind{13n,S.Good{i},last}},policy)) ==
          S.chain(pushing(r,_),+s => added(guard,policy,s,S.Good{i})) : S.Value}
-      I.chained(pushing(r,G.execute(call(),G.Bind{13n,S.Good{i},last},policy)),
+      I.chained(pushing(r,G.execute(call(guard),G.Bind{13n,S.Good{i},last},policy)),
         +s => G.execute(linking(guard),G.Bind{0n,s,G.Bind{13n,S.Good{i},last}},policy),+s => added(guard,policy,s,S.Good{i}),
         +a => counted(guard,policy,G.Bind{0n,S.Good{a},G.Bind{13n,S.Good{i},last}})))
 
