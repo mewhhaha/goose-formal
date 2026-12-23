@@ -1205,6 +1205,7 @@ def compiler_runtime(name, folder):
     import list_links
     import lookahead
     import branch_walks
+    import record_slices
     import row_search
     import row_slices
     import span
@@ -1242,6 +1243,8 @@ def compiler_runtime(name, folder):
         span.check(folder)
     elif name in row_slices.NAMES:
         row_slices.check(folder)
+    elif name in record_slices.NAMES:
+        record_slices.check(folder)
     elif name in row_search.CHANGES:
         row_search.check(folder)
     elif name in branch_walks.NAMES:

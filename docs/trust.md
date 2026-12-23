@@ -681,8 +681,25 @@ memory, end by 2^32 and hold in-range bit patterns at the observed
 offsets. A walk along a link has one trip for each row and a final one,
 [the same limit](contracts.md#paths-in-either-direction) in Goose and
 in Wasm. The walk has to be in the function itself, not in a callee,
-and has to bind the row before it reads a field. Such a slice cannot stand beside a record reference yet, and a
-writable slice of records is not modelled.
+and has to bind the row before it reads a field. A writable slice of
+records is not modelled.
+
+The same rules hold for a slice of `bool`, `i32`, `i64`, `u32` or
+`u64`, listed in `integer_slices`. Each element is a row of one column,
+and any `bool` byte other than zero reads as true.
+
+A slice can stand beside a record reference, as in
+[`life_isl_enc_cls_ord`](../examples/slice_queries/class_ordinal/LAWS.bend).
+A caller may pass a view of a table that the record holds. The model
+keeps the rows that the slice had on entry, so the function and its
+callees must not write to any record, buffer or table. The capture and
+the kernel's audit both refuse a write in the captured terms. They also
+refuse an `i64&` parameter beside such a slice, because a caller can lend
+one of its elements. A loop over the slice needs the record to come first.
+
+A negative `i32` module constant can be returned, widened, added or
+tested for equality. An ordering test against one is a fault in the model,
+so a function with such a test cannot be proved yet.
 
 ### Writing consecutive instructions
 

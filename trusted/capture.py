@@ -7,6 +7,7 @@ Bend interpreter resolves the symbols and executes the captured operations.
 
 from dataclasses import dataclass
 import json
+import re
 
 from . import slots
 from .numeral import integer
@@ -87,8 +88,16 @@ def byte_view(t):
             and t["size"] == 8 and (t["array_kind"], t["flags"]) in ((0, 4), (5, 0), (5, 4)))
 
 
+# Elements that can be the only column of a row. A bool takes a whole byte.
+SCALAR_ROWS = (1, 4, 5, 8, 9)
+
+
+def element_bytes(ty):
+    return 1 if ty == 1 else TYPES[ty][3] // 8
+
+
 def integer_slice(t):
-    return (t["kind"] == 6 and t["element"] in (4, 5) and t["flags"] == 4
+    return (t["kind"] == 6 and t["element"] in SCALAR_ROWS and t["flags"] == 4
             and t["array_kind"] == 5 and t["count"] == -1 and t["size"] == 8
             and t["storage"] == 0 and t["tail"] == t["length_storage"] == -1)
 
@@ -100,8 +109,8 @@ def row_slice(t, types):
 
 
 def slice_tables(fn):
-    """Row layout of each slice parameter other than bytes. An integer is a row of one column."""
-    scalars = {k: {"stride": TYPES[ty][3] // 8, "columns": [{"ordinal": 0, "offset": 0, "type": ty}]}
+    """Row layout of each slice parameter other than bytes. A scalar is a row of one column."""
+    scalars = {k: {"stride": element_bytes(ty), "columns": [{"ordinal": 0, "offset": 0, "type": ty}]}
                for k, ty in fn.get("integer_slices", [])}
     return {**scalars, **{item["id"]: item["table"] for item in fn.get("row_slices", [])}}
 
@@ -208,6 +217,27 @@ def record_slots(function):
     return [function["slots"][i] for i in record_positions(function)]
 
 
+# Terms that write to a record, a buffer or a table. tests/record_slices.py
+# lists every other term, so a new one has to be put on one side.
+WRITES = re.compile(r"\bG\.(Update|Advance|Append|PushRow|Revise|Resize|Push|StoreByte|SliceGroups|Settle"
+                    r"|GrowScalar|GrowRecord)\{")
+
+
+def slices_unchanged(function, bodies):
+    """Whether a slice parameter still shows its rows as they were on entry.
+
+    A slice can view a table of a record beside it, so no body may write.
+    An i64 reference can point into a slice of integers or records. A
+    store through it is a plain binding in the captured terms, so the two
+    cannot stand together at all.
+    """
+    tables = any(key in function for key in ("integer_slices", "row_slices"))
+    if tables and any(function.get(key) is not None for key in ("word_cell", "offset_ref", "reference")):
+        return False
+    slices = tables or "slice_id" in function
+    return not slices or not projected_records(function) or not WRITES.search(bodies)
+
+
 def leading_records(function):
     positions = record_positions(function)
     return positions == list(range(len(positions)))
@@ -262,7 +292,7 @@ def walk_parameter(function):
         records = projected_records(function)
         # The machine runs such a loop with its record in the first local.
         require(type(slot) is int and slot in function["slots"] and leading_records(function)
-                and (not records or len(records) == 1 and not function["results"] and slot != function["slots"][0])
+                and (not records or len(records) == 1 and slot != function["slots"][0])
                 and not function.get("writer") and not function.get("reference") and "walk" not in function,
                 "invalid slice traversal binding")
         pos = function["slots"].index(slot)
@@ -868,6 +898,10 @@ class Capture:
     def row_argument(self):
         return self.evidence["functions"][0].get("row_argument")
 
+    def slice_input(self, i, ty):
+        """The row layout of an input that is a slice parameter. A record can hold a field of the same type."""
+        return self.slice_tables.get(ty) if i >= len(self.fields) else None
+
     def param_type(self, ty):
         if self.row_argument and ty == self.row_argument["id"]:
             return "List<&2, Nat>"
@@ -905,7 +939,7 @@ class Capture:
                 env = f"G.Bind{{{slot}n, S.by_value({count}n, p{i}), {env}}}"
                 continue
             tag = {1: "bit", 2: "i8", 3: "i16", 10: "f32", 11: "f64", 12: "view" if self.memory else "extent"}.get(ty, "word")
-            if ty in self.slice_tables:
+            if self.slice_input(i, ty):
                 tag = "table"
             if ty in (5, 9) and (self.arithmetic or self.counter_loop
                                   or self.writer and (self.writer.get("loop_bound") or self.writer.get("growth"))):
@@ -1444,9 +1478,9 @@ class Projection:
             require(item["size"] == 1 and mode in ("inline", "dynamic"), "invalid byte buffer")
             self.memory = True
             return {"mode": mode, "row": 6, "stride": 1, "fields": [], "columns": []}
-        if item["id"] in (4, 5, 8, 9):
+        if item["id"] in (4, 5, 8, 9) or item["id"] == 1 and mode == "slice":
             self.check_type(item["id"])
-            width = TYPES[item["id"]][3] // 8
+            width = element_bytes(item["id"])
             require(item["size"] == width, "invalid integer element width")
             return {"mode": mode, "row": item["id"], "stride": width, "fields": [], "columns": []}
         require(item["kind"] == 8 and not item["flags"], "expected ordinary record elements")
@@ -1507,7 +1541,7 @@ class Projection:
     def row_index(self, index, scope, scalar=False):
         op = self.record(index)
         tab, table = self.table(row(self.nodes, index["left"]), scope)
-        require((table["row"] in (4, 5, 8, 9)) == scalar, "wrong table element shape")
+        require((table["row"] in SCALAR_ROWS) == scalar, "wrong table element shape")
         require(table["row"] != 6 and index["kind"] == 22 and op["text"] == "["
                 and index["integer"] == 0 and index["first"] == index["third"] == index["aux"] == -1
                 and index["type_id"] == table["row"]
@@ -2042,7 +2076,7 @@ class Projection:
                 if mutable_bytes(t):
                     require(writer.setdefault("slice_id", t["id"]) == t["id"], "mixed slice representations")
                     desc = {"name": "u8[:]"}
-            elif not leading and p["type_id"] not in TYPES:
+            elif not (ref or writer) and i not in positions and p["type_id"] not in TYPES:
                 t = row(self.types, p["type_id"])
                 if integer_slice(t):
                     self.table_layout(t["id"])
@@ -7911,7 +7945,7 @@ class Projection:
                     and n["coerced_type"] == base["coerced_type"] == base["captures"] == n["captures"] == -1,
                     "invalid i64 reference read")
             return f"G.Name{{{bindings[base['symbol']]['slot']}n}}"
-        if k == 17 and sym in scope and (bindings[sym]["type"] in ("u8[:]", "const i32[:]", "const i64[:]")
+        if k == 17 and sym in scope and (bindings[sym]["type"] == "u8[:]" or integer_slice(row(self.types, ty))
                                          or ty in self.row_slices):
             require(n["coerced_type"] == n["captures"] == -1
                     and row(nodes, bindings[sym]["node"])["type_id"] == ty, "slice name type changed")
@@ -7970,7 +8004,7 @@ class Projection:
             return f"G.Name{{{bindings[sym]['slot']}n}}"
         if k == 17 and ty == 1:
             return self.flag(sym, t)
-        if k == 17 and ty in (5, 6, 8, 9):
+        if k == 17 and ty in (4, 5, 6, 8, 9):
             symbol = row(self.symbols, sym)
             require(symbol["owner"] == -1 and symbol["flags"] == 2, "expected a module constant")
             decl = row(nodes, symbol["node"])
@@ -7980,8 +8014,20 @@ class Projection:
                     and decl["coerced_type"] == decl["captures"] == -1
                     and symbol["type_id"] == decl["type_id"] == ty, "expected immutable global")
             value = row(nodes, decl["right"])
-            self.record(value)
+            sign = self.record(value)
             self.check_type(ty)
+            if ty == 4:
+                # The checker types the literal as i64 and converts the initializer.
+                magnitude = row(nodes, value["left"])
+                self.record(magnitude)
+                require(value["kind"] == 18 and sign["text"] == "-" and value["integer"] == sign["kind"] == 22
+                        and magnitude["kind"] == 12 and 0 < magnitude["integer"] <= 1 << 31
+                        and all(e["type_id"] == 5 and e["coerced_type"] == e["captures"] == e["symbol"]
+                                == e["first"] == e["right"] == e["third"] == e["aux"] == -1 for e in (value, magnitude)),
+                        "expected a negative i32 literal for a global")
+                slot = self.constants.setdefault(sym, {"slot": len(self.constants), "name": name["text"],
+                                                       "declaration": decl["id"], "literal": value["id"]})
+                return f"G.NamedMagnitude{{{slot['slot']}n, {payloads((1 << 32) - magnitude['integer'])}}}"
             require(value["kind"] == 12 and value["type_id"] == ty
                     and value["coerced_type"] == value["captures"] == -1
                     and 0 <= value["integer"] < 1 << (63 if ty == 5 else TYPES[ty][3]),
@@ -8285,12 +8331,12 @@ class Projection:
             return ("G.WrapU64{" if wrapping else "G.CastU64{") + term(n["left"]) + "}"
         if k == 20:
             return self.call(n, scope, forward=forward, tail=tail)
-        if k == 22 and ty in (4, 5, 8, 9):
+        if k == 22 and ty in SCALAR_ROWS:
             tab, table = self.row_index(n, scope, scalar=True)
             require(n["third"] == -1, "unexpected integer index bound")
             # A scalar element is the entire row, at offset and ordinal zero.
             table["columns"] = [{"name": "value", "type": ty, "offset": 0, "ordinal": 0}]
-            return f"G.Column{{{tab}, G.Pair{{{self.row_key(n, scope)}, G.Integer{{0n}}}}}}"
+            return self.column_value(ty, f"G.Column{{{tab}, G.Pair{{{self.row_key(n, scope)}, G.Integer{{0n}}}}}}")
         if k == 22 and ty == 6 and t["text"] == "[":
             data_type = row(nodes, n["left"])["type_id"]
             require(row(nodes, n["right"])["type_id"] == 5 and n["third"] == sym == -1,
@@ -8405,9 +8451,11 @@ def capture_root(ir, root, *, specialization=False, separate_masks=False):
             parameters = fields + [5, 5, 5]
     if writer := fn.get("writer"):
         parameters = [12, *(12 if t == writer.get("slice_id") else t for t in fn["params"][1:])]
+    count = len(fields) if records else 0
     for key in ("slice_id", "frozen_slice_id"):
         if key in fn:
-            parameters = [12 if t == fn[key] else t for t in parameters]
+            parameters = parameters[:count] + [12 if t == fn[key] else t for t in parameters[count:]]
+    require(slices_unchanged(fn, "\n".join(project.definitions)), "unsupported slice parameter beside a write")
     if "word_cell" in fn:
         parameters = [5 if i == fn["word_cell"][0] else t for i, t in enumerate(parameters)]
     if "offset_ref" in fn:

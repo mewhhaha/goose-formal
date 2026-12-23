@@ -7,7 +7,7 @@ The kernel audit checks the exact definitions against these terms.
 from dataclasses import dataclass
 import json
 
-from .capture import projected_records, record_positions
+from .capture import projected_records, record_positions, slice_tables
 
 
 BINARY = {"&&": "And", "||": "Or", "==": "Eq", "!=": "Ne",
@@ -450,12 +450,12 @@ def condition(expr, args):
     if op == "cell":
         require(len(expr) == 4 and type(expr[3]) is str, "cell expects a table, index and column")
         tab, field = condition(expr[1], args)
-        if tab == "i32-slice" and field[0] == "G.Name":
-            require(expr[3] == "value", "expected the value column of an i32 slice")
-            domain, ordinal = "i32", 0
+        if tab == "table" and type(expr[1]) is str:
+            require((expr[1], expr[3]) in args, f"unknown or unobserved column {expr[3]!r}")
+            domain, ordinal = args[(expr[1], expr[3])]
         else:
             require(tab == "table" and isinstance(expr[1], list) and expr[1][0] == "field",
-                    "cell expects an observed table field or i32 slice")
+                    "cell expects an observed table field or slice")
             column = (*expr[1][1:], expr[3])
             require(column in args, f"unknown or unobserved column {expr[3]!r}")
             domain, ordinal = args[column]
@@ -562,7 +562,7 @@ def condition(expr, args):
         return "word", ("G.Endpoint", *terms)
     if op == "!" and kinds == ["bit"]:
         return "bit", ("G.Not", *terms)
-    if op == "len" and kinds in (["bytes"], ["table"], ["i32-slice"]):
+    if op == "len" and kinds in (["bytes"], ["table"]):
         return "i64", ("G.Length", *terms)
     if op == "byte" and len(kinds) == 2 and kinds[0] == "bytes":
         require(kinds[1] in ("i32", "i64", "word"), "byte expects an integer index")
@@ -698,11 +698,10 @@ def argument_types(fn, params, capture):
     args = {}
     records = dict(zip(record_positions(fn), projected_records(fn)))
     # Two types can share a name, so find a slice's columns by type ID.
-    rows = {item["id"]: item["table"] for item in fn.get("row_slices", [])}
+    rows = slice_tables(fn)
     for position, param in enumerate(params):
         ty = param["type"]
         kind = {"bool": "bit", "const u8[:]": "bytes", "u8[:]": "bytes", "i64": "i64",
-                "const i32[:]": "i32-slice",
                 "i16": "i16", "i32": "i32", "u8": "word", "u16": "word", "u32": "word", "u64": "word", "f64": "f64"}.get(ty)
         if fn.get("reference") and ty == fn["reference"]["name"]:
             kind = "cursor"
@@ -717,7 +716,7 @@ def argument_types(fn, params, capture):
                 "invalid parameter binding")
         args[param["name"]] = (kind, param["slot"])
         for col in table["columns"] if table else []:
-            args[(param["name"], col["name"])] = (SCALAR_DOMAINS[col["type"]], col["ordinal"])
+            args[(param["name"], col.get("name", "value"))] = (SCALAR_DOMAINS[col["type"]], col["ordinal"])
         if position in records and ty == records[position]["name"]:
             for field in records[position]["observed"]:
                 member = (param["name"], field["name"])

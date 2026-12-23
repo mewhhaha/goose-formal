@@ -688,10 +688,9 @@ class Target:
                 continue
             if capture.row_argument and t == capture.row_argument["id"]:
                 slot = f"W.RowArgument{{{capture.tables[0]['stride']}n, p{i}}}"
-            elif t in capture.slice_tables:
+            elif table := capture.slice_input(i, t):
                 names.append(f"ptr{i}")
                 params.append(f"ptr{i}: Nat")
-                table = capture.slice_tables[t]
                 slot = f"W.Rows{{ptr{i}, {table['stride']}n, {column_slots(table['columns'])}, p{i}}}"
             elif t == 12:
                 names.append(f"ptr{i}")
