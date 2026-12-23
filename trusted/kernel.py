@@ -196,7 +196,7 @@ def audit_profile(module, target, functions, signature):
     """Repeat the rules of wasm.decode that the interpreter depends on."""
     main = target["function_index"]
     entries = {main: target, **{entry["function_index"]: entry for entry in target["callees"]}}
-    nested = target.get("nested", [])
+    nested = target.get("nested", []) + target.get("limited", [])
     for i, (plain, calls) in functions.items():
         # A function without results returns nothing in a Wasm engine.
         if "ReturnOne" in plain and (i == main or entries[i].get("runtime") is not True
