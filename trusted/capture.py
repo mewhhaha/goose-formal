@@ -188,6 +188,13 @@ def leaves(record):
     return [{**f, "offset": inner["offset"] + f["offset"]} for f in inner["record"]["observed"]]
 
 
+def described(record):
+    """Name every input with its address for the receipt's assumptions."""
+    inner = nested_field(record)
+    prefix = inner["name"] + "." if inner else ""
+    return ", ".join(f"{prefix}{f['name']} at byte {f['offset']}" for f in leaves(record))
+
+
 def record_output(function):
     candidates = [i for i, record in enumerate(projected_records(function))
                   if not record["name"].startswith("const ")]

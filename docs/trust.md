@@ -534,6 +534,11 @@ observed fields must be scalars. The callee must write it and no other
 argument may refer to the parent. Tables inside the embedded record,
 frame-allocated parents and updates to other parent fields are rejected.
 
+The [embedded example](../examples/embedded) stores the record after three
+other fields. Its automatic proofs cover two updates in a row and an
+update before an early return. The [checks](../tests/hash_type.py) change
+the field, offsets and layout in turn.
+
 ### Editing a column without appending
 
 The [layout cache example](../examples/memo/prepare) checks a mutable

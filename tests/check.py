@@ -3855,6 +3855,7 @@ def core_checks(work):
     import layout_updates
     import table_roles
     import record_transfer
+    import hash_type
     import defaults
     wasm_immediates.check(work)
     wasm_control.check(work)
@@ -3882,6 +3883,7 @@ def core_checks(work):
     layout_updates.verify()
     table_roles.verify()
     record_transfer.verify(work, GOOSEW)
+    hash_type.embedded()
     defaults.verify()
 
 

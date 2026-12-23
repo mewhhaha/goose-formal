@@ -650,7 +650,9 @@ def embedded_record(capture, parent, ordinal, components, nodes, tokens):
     """Rebuild the layout of a record stored in a field of an exclusive parent."""
     field = nodes[parent["fields"][ordinal]]
     item = components[field["type_id"]]
-    saved, = [f["record"] for f in parent["observed"] if f["ordinal"] == ordinal]
+    saved, = [f.get("record") for f in parent["observed"] if f["ordinal"] == ordinal]
+    if saved is None:
+        raise ValueError("missing layout of an embedded record")
     ref = components[saved["id"]]
     decl = nodes[item["declaration"]]
     borrows = [n for n in nodes.values() if n["kind"] == 18 and n["integer"] == 49
