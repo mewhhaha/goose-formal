@@ -161,7 +161,7 @@ def passes(fuel: Nat, +record: Nat, +slot: Nat, +test: Expr, +step: Expr, +next:
     case 0n:
       Abort{}
     case 1n+n:
-      If{test,Let{record,step,Let{slot,next,passes(n,record,slot,test,step,next)}},Name{record}}
+      If{test,Let{record,Share{step},Let{slot,next,passes(n,record,slot,test,step,next)}},Name{record}}
 
 # A continuing step returns ((accumulator, receiver), next). Bind the
 # step once, replace all three inputs, and retest the signed cursor.

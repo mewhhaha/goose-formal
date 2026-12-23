@@ -857,7 +857,7 @@ class Projection:
                 require(root.get("emission", {}).get("locals") != ordinal,
                         "read of locals after allocation")
                 require(root["results"] or root.get("guarded_push") or root.get("emission") or root.get("link")
-                        or slot in self.editable or slot in self.read_tables,
+                        or "extent" in root or slot in self.editable or slot in self.read_tables,
                         "table access in an update")
                 if not present:
                     info["table"] = self.table_layout(ty)
@@ -1565,6 +1565,26 @@ class Projection:
                     require(len(references) == 1 and not entry["index"] and edited == set(grown)
                             and len(grown) == len(observed), "expected updates to enlarged arrays only")
                     entry["resized"] = grown
+                elif "extent" in entry:
+                    # One table bounds the loops and never changes. Another is
+                    # filled again with default rows, and a third gains rows.
+                    cleared = [f["ordinal"] for f in tables if f["table"].get("refill")]
+                    scalars = [f["ordinal"] for f in observed if "table" not in f]
+                    extent, pushed = entry["extent"]["field"], self.pushes.get(output)
+                    require(len(references) == 1 and not entry["index"] and len(cleared) == len(scalars) == 1
+                            and {f["ordinal"] for f in tables} == {extent, cleared[0], pushed}
+                            and len(tables) == 3 and edited == {None, cleared[0], pushed}
+                            and all(f["table"]["mode"] == "dynamic" for f in tables),
+                            "expected a rebuilt table, a table with new rows and a fixed table")
+                    entry["rebuild"] = {"table": cleared[0], "rows": pushed, "count": scalars[0], "extent": extent}
+                elif entry["index"] and None not in edited and len(keys) > 1:
+                    # The caller rebuilds these tables, so its own evidence
+                    # covers every table that both functions use.
+                    require(len(references) == 1 and len(self.functions) == 2
+                            and "extent" in self.functions[next(iter(self.functions))]
+                            and all(f["table"]["mode"] == "dynamic" for f in tables if f["ordinal"] in keys),
+                            "expected updates to separate dynamic tables only")
+                    entry["rewrites"] = sorted(keys)
                 elif output not in self.pushes and None not in edited and len(keys) > 1:
                     # Rows of several fixed-length lists change in turn. Each
                     # field keeps its own rows, so no write can reach another.
@@ -1633,6 +1653,9 @@ class Projection:
                     and [f["ordinal"] for f in projected["observed"] if f.get("table", {}).get("append")]
                     == [entry[k] for k in ("edit_append",) if k in entry],
                     "expected one revised receiver table")
+        if "extent" in entry:
+            require("rebuild" in entry, "record loops outside a table rebuild")
+            prefixes.insert(0, f"G.Let{{{entry['extent']['slot']}n, G.Name{{{slots[0]}n}},")
         for prefix in reversed(prefixes):
             tree = f"{prefix}\n    {tree}}}"
         # Count call sites, including repeated calls to the same constructor.
@@ -1702,7 +1725,8 @@ class Projection:
         if value["kind"] == 12 and value["type_id"] == ty and value["integer"] == 0:
             require(token["text"] == "0", "expected zero initializer")
             return "G.Integer{0n}"
-        if value["kind"] in (17, 21) and ty == value["type_id"] == 5 and not default:
+        if (value["kind"] in (17, 21) or value["kind"] == 20 and "extent" in self.functions[next(iter(self.functions))]) \
+                and ty == value["type_id"] == 5 and not default:
             return self.term(value["id"], scope)
         if value["kind"] == 18 and ty in (4, 5):
             one = row(self.nodes, value["left"])
@@ -2327,7 +2351,7 @@ class Projection:
             elif n["kind"] in (27, 36) and self.local_edit(n):
                 local, value = self.local_choice(n, scope, fn, linked=True)
             else:
-                local, value = slot, self.edit_action(n, scope, slot)
+                local, value = slot, self.next_record(self.edit_action(n, scope, slot))
             prefixes.append(f"G.Let{{{local}n, {value},")
         return statements[-1:]
 
@@ -2400,11 +2424,16 @@ class Projection:
             elif a["kind"] == 28 and self.scalar_loop(a):
                 parts.append(self.doubling(a, inner, slot))
             else:
-                parts.append(f"G.Let{{{slot}n, {self.edit_action(a, inner, slot)},")
+                parts.append(f"G.Let{{{slot}n, {self.next_record(self.edit_action(a, inner, slot))},")
         body = self.edit_action(actions[-1], inner, slot)
         for prefix in reversed(parts):
             body = f"{prefix} {body}}}"
         return body
+
+    def next_record(self, value):
+        """Beside loops, match each new record once before the next action uses it."""
+        entry = self.functions[next(iter(self.functions))]
+        return f"G.Share{{{value}}}" if "extent" in entry and len(self.active) == 1 else value
 
     def scalar_loop(self, loop):
         """Whether a loop only assigns one local. Its body is checked later."""
@@ -2435,7 +2464,7 @@ class Projection:
         entry = self.functions[next(iter(self.functions))]
         require(len(self.active) == 1 and slot == entry["slots"][0], "expected a record loop in the entry")
         value = self.term(side["id"], scope)
-        found = re.fullmatch(rf"(?:G\.Compute\{{S\.Times\{{\}}, False\{{\}}, G\.Integer\{{2n\}}, )?"
+        found = re.fullmatch(rf"(?:G\.Binary\{{S\.SignedMul\{{False\{{\}}\}}, G\.Integer\{{2n\}}, )?"
                              rf"G\.Length\{{G\.Member\{{{slot}n, (\d+)n\}}\}}\}}?", value)
         require(found and value.count("{") == value.count("}"), "expected a table length as the loop bound")
         field = int(found[1])
@@ -2635,7 +2664,7 @@ class Projection:
         if n["kind"] == 20:
             call = self.call(n, scope, results=[], effect=True)
             callee = self.functions[row(self.symbols, n["symbol"])["node"]]
-            require(callee.get("projected") and not {"resized", "rewrites"} & callee.keys() and not callee.get("guarded_push")
+            require(callee.get("projected") and "resized" not in callee and not callee.get("guarded_push")
                     and not callee.get("link"), "expected a record update call")
             args = list(chain(self.nodes, n["first"]))
             owner = record_output(callee)
@@ -2644,7 +2673,7 @@ class Projection:
             for i, arg in enumerate(args[:len(projected_records(callee))]):
                 require(i == owner or self.ref_name(arg, scope)[0] != actual,
                         "update aliases another argument")
-            self.edits.setdefault(slot, set()).add(callee.get("revision"))
+            self.edits.setdefault(slot, set()).update(callee.get("rewrites", [callee.get("revision")]))
             return call
         require(n["kind"] == 36 and n["integer"] == token["kind"], "expected a record update")
         field = row(self.nodes, n["left"])
@@ -3682,7 +3711,11 @@ class Projection:
         if ty == 5 and signed:
             self.arithmetic = True
             return slot, f"G.Compute{{S.{signed}{{}}, False{{}}, G.Name{{{slot}n}}, {value}}}"
-        require(op is not None and (ty in (6, 7, 8, 9) or ty == 5 and op == "BitOr"),
+        if (token["text"], n["integer"]) == ("<<=", 45):
+            require(rhs["kind"] == 12 and rhs["type_id"] == 5 and 0 <= rhs["integer"] < TYPES[ty][3],
+                    "expected an in-range constant shift")
+            op = "ShiftLeft"
+        require(op is not None and (ty in (6, 7, 8, 9) or ty == 5 and op in ("BitOr", "ShiftLeft")),
                 "unsupported compound assignment")
         return slot, f"G.Binary{{S.{op}{{{TYPES[ty][3]}n}}, G.Name{{{slot}n}}, {value}}}"
 
