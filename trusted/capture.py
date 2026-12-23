@@ -2156,9 +2156,11 @@ class Projection:
         if fn["id"] in self.reporters:
             return self.reporters[fn["id"]]
         self.reporters[fn["id"]] = None
-        todo, found = [fn["right"]], None
+        todo, seen, found = [fn["right"]], set(), None
         while todo and found is None:
             for n in chain(self.nodes, todo.pop()):
+                require(n["id"] not in seen, "cyclic node")
+                seen.add(n["id"])
                 todo += [n[k] for k in ("left", "right", "third", "first") if n[k] != -1]
                 symbol = row(self.symbols, n["symbol"]) if n["kind"] == 20 and n["symbol"] != -1 else None
                 if symbol and symbol["flags"] & 1 and symbol["node"] != -1:
