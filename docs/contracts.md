@@ -917,6 +917,22 @@ goals=$(./gooxedo goals "$src/main.goose" cg_frame_owner \
 python3 tests/receiver_walk.py "$goals"
 ```
 
+A [smaller walk](../examples/receiver_walk/walk.goose) with the same shape
+has a proof for every input. Each visit marks a row in `types`, returns
+early if the row was already marked, and otherwise follows a link in
+`nodes`. The [laws](../examples/receiver_walk/mark_chain/LAWS.bend) give
+the answer and every row of the final table. They also show that a
+self-linked row sees the mark from the visit before, which a walk with
+a stale receiver would miss. The [machine proof](../src/MarkChainMachine.bend)
+carries the written table through each back edge of the optimized loop.
+The entry condition asks for an acyclic path and at least as many type
+rows as node rows. It is sufficient, not necessary.
+
+```sh
+d=examples/receiver_walk
+./gooxedo batch "$d/walk.goose" "$d/plan.json" --wasm -O2 --complete --check-calls
+```
+
 ### A recursive query inside a cache write
 
 `cg_record_image` caches the answer for a record after asking about its

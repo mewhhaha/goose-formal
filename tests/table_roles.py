@@ -59,7 +59,7 @@ def reject_bindings(folder, record):
             ("Target_3a_execution", f"x{8+n} x1 (", f"x{8+n} x0 (", "Target_3a_execution"),
             ("Target_3a_execution", "(Semantics_3a_table x0)", "(Semantics_3a_table x1)", "Target_3a_execution"),
         ]
-        if record["function"].startswith("visit_") or record["function"] == "cg_byte_record":
+        if record["function"].startswith("visit_") or record["function"] in ("cg_byte_record", "mark_chain"):
             cases.append(("Target_3a_execution", "Semantics_3a_blank)) x0)",
                           "Semantics_3a_blank)) x1)", "Target_3a_execution"))
         for label, old, new, error in cases:

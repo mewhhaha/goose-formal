@@ -3867,6 +3867,7 @@ def core_checks(work):
     import layout_choices
     import layout_updates
     import table_roles
+    import marked_walk
     import record_transfer
     import defaults
     wasm_immediates.check(work)
@@ -3894,6 +3895,7 @@ def core_checks(work):
     layout_choices.verify()
     layout_updates.verify()
     table_roles.verify()
+    marked_walk.verify()
     record_transfer.verify(work, GOOSEW)
     defaults.verify()
 
