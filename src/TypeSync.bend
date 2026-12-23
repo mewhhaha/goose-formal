@@ -65,3 +65,14 @@ def record(+types: List<&2,List<&2,Nat>>, x: Index) -> S.Atom:
   match x:
     case Index{a,b}:
       S.Field{5n,S.Table{types},S.Field{16n,S.Table{a},S.Field{17n,S.Table{b},S.Field{18n,S.Word{S.rows(types)},S.EmptyRecord{}}}}}
+
+# Either every type has a link, or the first count types have one and the
+# tail of every bucket is among them. A rebuild does not read the buckets.
+# With fewer than 2^30 types the number of buckets stays an u32.
+def allowed(+types: List<&2,List<&2,Nat>>, +a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +count: Nat) -> S.Value:
+  +n = S.rows(types)
+  S.binary(S.Or{},S.Exact{},S.bit(Nat.is_eq(count,n)),
+    S.binary(S.And{},S.Exact{},S.bit(Nat.is_eq(S.rows(b),count)),
+      S.binary(S.And{},S.Exact{},S.bit(Nat.is_lt(count,n)),
+        S.binary(S.And{},S.Exact{},S.bit(Nat.is_eq(S.signed_shift(n,30n),0n)),
+          S.binary(S.Or{},S.Exact{},S.bit(Cmp.is_lt(Z.compare(S.rows(a),n))),S.bit(S.beneath(a,count,1n,False{})))))))
