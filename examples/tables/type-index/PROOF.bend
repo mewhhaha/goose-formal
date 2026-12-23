@@ -9,6 +9,7 @@ import ./RowPush.bend as P
 import ./Safety.bend as Safety
 import ./Semantics.bend as S
 import ./TypeIndex.bend as I
+import ./TypeSyncChains.bend as R
 import ./TypeSyncTotal.bend as T
 
 def model_sizes(n: Nat, +r: S.Value, +v1: S.Value, +x: S.Value) -> {Model.repeat0(n,r,v1,x) == I.sizes(n,S.Exact{},S.member(r,5n),x) : S.Value}:
@@ -427,6 +428,20 @@ def L.type_index_sync(types,buckets,links,count,allowed):
   +links = links
   +count = count
   T.result(Model.run(types,buckets,links,count),types,buckets,links,count,modelled(types,buckets,links,count),allowed)
+
+def L.type_index_chains(types,buckets,links,count,allowed,tidy,after,ran):
+  +types = types
+  +buckets = buckets
+  +links = links
+  +count = count
+  R.chains(Model.run(types,buckets,links,count),types,buckets,links,count,modelled(types,buckets,links,count),allowed,tidy,after,ran)
+
+def L.type_index_capacity(types,buckets,links,count,allowed,new,few,after,ran):
+  +types = types
+  +buckets = buckets
+  +links = links
+  +count = count
+  R.space(Model.run(types,buckets,links,count),types,buckets,links,count,modelled(types,buckets,links,count),allowed,new,few,after,ran)
 
 def Safety.total(types,buckets,links,count,allowed):
   +types = types

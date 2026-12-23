@@ -128,3 +128,15 @@ def chained_in(x: Index, n: Nat) -> Bool:
 # An update starts from chains of the indexed types, or empties them all.
 def tidy(+types: List<&2,List<&2,Nat>>, +a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +count: Nat) -> Bool:
   Bool.or(Bool.and(Bool.not(Nat.is_eq(count,S.rows(types))),Cmp.is_lt(Z.compare(S.rows(a),S.rows(types)))),chained(a,b,count))
+
+# A record whose chains hold all of its types.
+def orderly(r: S.Atom) -> Bool:
+  match r:
+    case S.Field{5n,S.Table{types},S.Field{16n,S.Table{a},S.Field{17n,S.Table{b},S.Field{18n,S.Word{+n},_}}}}: Bool.and(Nat.is_eq(n,S.rows(types)),chained(a,b,n))
+    case _: False{}
+
+# A record with two buckets for every type, but not more than an u32 counts.
+def roomy(r: S.Atom) -> Bool:
+  match r:
+    case S.Field{5n,S.Table{types},S.Field{16n,S.Table{+a},_}}: Bool.and(Bool.not(Z.high(32n,S.rows(a))),Nat.is_le(Z.twice(S.rows(types)),S.rows(a)))
+    case _: False{}
