@@ -49,6 +49,13 @@ def pointwise(n,a,b):
     case 1n+t:
       pointwise_bits(n,a,1n+t)
 
+def no_factor(a: Nat) -> {Nat.mul(a,0n) == 0n : Nat}:
+  match a:
+    case 0n:
+      {==}
+    case 1n+i:
+      no_factor(i)
+
 law product:
   for +n: Nat
   for +a: Nat
@@ -56,10 +63,13 @@ law product:
   {S.multiply(n,a,b) == Nat.mod(Nat.mul(a,b),Z.weight(n)) : Nat}
 
 def product(n,a,b):
-  match a:
-    case 0n:
+  match a b:
+    case 0n _:
       {==}
-    case 1n+i:
+    case 1n+i 0n:
+      %Equal.sym(Nat,Nat.mul(i,0n),0n,no_factor(i)) : {0n == Nat.mod(_,Z.weight(n)) : Nat}
+      {==}
+    case 1n+i 1n+j:
       {==}
 
 def mix(+n: Nat, prime: Nat, h: Nat, byte: Nat) -> Nat:

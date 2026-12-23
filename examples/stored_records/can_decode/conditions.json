@@ -1,0 +1,1 @@
+[{"function": "life_isl_can_decode_root", "requires": ["&&", ["sub-safe", ["widen", "enc"], 2], ["&&", ["sub-safe", -1, ["widen", "enc"]], ["if", ["signed>=", "enc", 2], ["&&", ["mul-safe", 3, "base"], ["add-safe", ["i64.mul", 3, "base"], "typed_count"]], true]]]}]

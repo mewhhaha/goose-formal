@@ -1,6 +1,7 @@
 import Base
 import ./Bits.bend as B
 import ./Semantics.bend as S
+import ./Hash.bend as H
 import ./Signed.bend as Z
 import ./SignedAccess.bend as A
 
@@ -21,7 +22,7 @@ def wrapping(+n: Nat, +x: Nat, +bits: List<&2,Bool>) ->
   {S.by_literal(n,x,bits) == Nat.mod(Nat.mul(x,B.value(bits)),Z.weight(n)) : Nat}:
   match x:
     case 0n: {==}
-    case 1n+n: {==}
+    case 1n+i: H.product(n,1n+i,B.value(bits))
 
 def mix(a: Nat, b: Nat, c: Nat) -> Nat:
   B.exclusive(64n,B.exclusive(64n,a,b),c)

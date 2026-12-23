@@ -1670,12 +1670,17 @@ def debit(policy: Policy, negative: Bool, a: Nat, b: Nat) -> Value:
     case p _:
       subtract(p, a, b)
 
+# The product waits for both operands. With an open operand and a
+# literal one, such as 3 * n, a proof then compares two products by
+# their operands instead of expanding the modulus.
 def multiply(width: Nat, a: Nat, b: Nat) -> Nat:
-  match a:
-    case 0n:
+  match a b:
+    case 0n _:
       0n
-    case 1n+i:
-      Nat.mod(Nat.mul(1n+i,b),Z.weight(width))
+    case 1n+_ 0n:
+      0n
+    case 1n+i 1n+j:
+      Nat.mod(Nat.mul(1n+i,1n+j),Z.weight(width))
 
 # Keep an immediate as a short bit vector until the variable operand
 # is available. Hash.literal_product proves the same modular product.

@@ -108,6 +108,8 @@ def same_left(+width: Nat,+x: Nat,+w: Nat,+v: Nat,p: {v == w : Nat}) ->
   ({==},{==})
 
 def zero_left(+width: Nat,+k: Nat) -> {0n == S.multiply(width,Z.weight(k),0n) : Nat}:
+  %Equal.sym(Nat,S.multiply(width,Z.weight(k),0n),Nat.mod(Nat.mul(Z.weight(k),0n),Z.weight(width)),H.product(width,Z.weight(k),0n)) :
+    {0n == _ : Nat}
   %Equal.sym(Nat,Nat.mul(Z.weight(k),0n),0n,times_zero(Z.weight(k))) :
     {0n == Nat.mod(_,Z.weight(width)) : Nat}
   {==}
