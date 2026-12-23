@@ -90,3 +90,37 @@ export function scanFlags(name, call, memory, signature, wasm) {
   for (const count of Object.values(counts)) assert(count > 0);
   console.log(name, "passed", JSON.stringify(counts), "and eight bad frames");
 }
+
+// The example reads a flag at the start of an unaligned row and writes its
+// value. It may change one scalar of either record as well.
+export function chooseRecord(name, call, memory, signature, wasm) {
+  const log = 111, items = 211, header = 311, rows = 407, size = 3, stride = 9;
+  const bytes = Buffer.from(memory.buffer, 0, 512);
+  const verify = slices => checkStores({signature, wasm}, memory, [log, items], {addresses: [undefined, {items: rows}], slices});
+  let calls = 0, traps = 0;
+  for (const on of [0, 1]) for (const full of [0, 1]) for (const id of [0n, 1n, 2n, 3n, -1n, 1n << 32n]) {
+    bytes.fill(0x67);
+    bytes[log + 8] = full;
+    bytes.writeUInt32LE(header, items);
+    bytes.fill(0, header, header + 24);
+    bytes.writeUInt32LE(rows, header);
+    bytes.writeUInt32LE(size, header + 4);
+    for (let i = 0; i < size; i++) bytes[rows + i * stride] = i === Number(id) ? on : 1 - on;
+    verify();
+    const expected = Buffer.from(bytes);
+    if (id < 0n || id >= size) {
+      assert.throws(() => call(log, items, id), /unexpected import call abort/);
+      traps++;
+    } else {
+      if (on) expected.writeBigInt64LE(1n, log);
+      else if (full) expected.writeBigInt64LE(1n, items + 4);
+      expected.writeBigInt64LE(2n, rows + Number(id) * stride + 1);
+      call(log, items, id);
+      assert.deepEqual(bytes, expected);
+      calls++;
+    }
+  }
+  assert.throws(() => verify([{data: 500, length: 1}]), /one range for each byte slice/);
+  assert.throws(() => checkStores({signature, wasm}, memory, [log, log + 8]), /overlaps/);
+  console.log(name, "passed", calls, "calls and", traps, "traps");
+}

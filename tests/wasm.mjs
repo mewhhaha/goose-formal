@@ -14,7 +14,7 @@ import { declDiverges, guardedWalk, initializer, lifetimeWalk } from "./narrow_w
 import { arrayDisjoint, codegenQuery } from "./codegen_queries.mjs";
 import { receiverQueries } from "./receiver_queries.mjs";
 import { scanPatch } from "./scan_patch.mjs";
-import { scanFlags } from "./scan_flags.mjs";
+import { chooseRecord, scanFlags } from "./scan_flags.mjs";
 import { cacheRound } from "./cache_round.mjs";
 import { imageCaller, recursiveLayout } from "./recursive_layout.mjs";
 import { byteRecord } from "./byte_record.mjs";
@@ -856,6 +856,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     }
     assert(bytes.equals(before));
   }
+} else if (name === "choose" && signature.stores) {
+  chooseRecord(name, call, instance.exports.memory, signature, wasm);
 } else if (name === "choose") {
   const {configure, memory} = instance.exports;
   assert.deepEqual(signature.globals.map(g => g.name), ["fallback", "override"]);

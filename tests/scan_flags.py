@@ -155,6 +155,8 @@ def examples():
         if receipt["function"] in cases:
             assert receipt["signature"]["stores"] == [0, 1]
             assert receipt["function"] == "choose" or "W.ReturnOne{}" in (folder / "Target.bend").read_text()
+            if receipt["function"] == "choose":
+                subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
             reject_wasm(folder, receipt, cases[receipt["function"]],
                         "Target.execution" if receipt["function"] == "choose" else "execution")
 

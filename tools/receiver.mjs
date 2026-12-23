@@ -124,7 +124,8 @@ export function checkStores({signature, wasm}, memory, pointers, options = {}) {
   }
   const tables = records.flatMap((layout, i) =>
     checkTables(layout, pointers[i], undefined, view, region, options.addresses?.[i], stores.includes(i)));
-  const values = signature.parameters.slice(records.length);
+  // The parameters list every observed field before the value arguments.
+  const values = signature.parameters.slice(records.flatMap(layout => layout.observed).length);
   check(values.every(type => SCALARS.has(type) || type === BYTES), "unsupported argument type");
   const slices = options.slices ?? [];
   check(slices.length === values.filter(type => type === BYTES).length, "expected one range for each byte slice");
