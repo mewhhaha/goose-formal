@@ -1336,6 +1336,9 @@ def compiler_runtime(name, folder):
     elif name == "opt_index_key_into":
         import record_answers
         record_answers.index_key(folder)
+    elif name == "opt_array_path_into":
+        import record_answers
+        record_answers.array_path(folder)
     elif name == "opt_add_nonneg":
         import slot_append
         slot_append.check(folder, GOOSEW)

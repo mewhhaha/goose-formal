@@ -178,6 +178,24 @@ def index_key(folder):
     ], "reached")
 
 
+def array_path(folder):
+    receipt = json.loads((folder / "receipt.json").read_bytes())
+    body = source_changes(folder)
+    assert body.receiver == 2 and [f["name"] for f in body.records[2]["observed"]] == ["path_sym", "path_field", "path_imm"]
+    changed_receipts(folder, receipt)
+    subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
+    reject_wasm(folder, receipt, [
+        ("publish the member as the base", "2005ac210920074108", "2006ac210920074108"),
+    ], "published")
+    reject_wasm(folder, receipt, [
+        ("ignore a direct write", "4106714100460541000b2108", "4104714100460541000b2108"),
+        ("treat a mutable symbol as constant", "420a834200", "4208834200"),
+        ("report a missing path as found", "370300410021040c000b20040b", "370300410121040c000b20040b"),
+        ("publish into the program", "200241900210fd1741e5016a410810fd1721072006ac210c",
+         "200041900210fd1741e5016a410810fd1721072006ac210c"),
+    ], "reached")
+
+
 def verify(work, compiler):
     cli = ROOT / "gooxedo"
     source = ROOT / "examples/record_answers"
