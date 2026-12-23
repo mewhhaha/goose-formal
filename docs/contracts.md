@@ -387,6 +387,15 @@ proved for both of its calls, and that of `type_hash_of` for its one call.
 Stored hashes of old types are kept. A
 change to an indexed type has to go through `type_reindex`.
 
+### Look up a hash bucket
+
+[`type_find`](../examples/tables/type-find) synchronizes the index and
+returns the first row in the bucket of a hash. Its
+[condition](../examples/tables/type-find/conditions.json) is the one of
+`type_index_sync` and at least one bucket: the index has buckets already or
+there is a type that it does not cover yet. The [law](../examples/tables/type-find/LAWS.bend)
+gives the answer and the record after the call.
+
 ### Beside a record update
 
 A void body that edits its record can also make one call to a stream

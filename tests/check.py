@@ -1448,6 +1448,9 @@ def compiler_runtime(name, folder):
     elif name == "type_index_sync":
         import type_index
         type_index.check(folder)
+    elif name == "type_find":
+        import type_find
+        type_find.check(folder)
     elif name in ("cg_scan_edge", "cg_scan_capture_edge"):
         import scan_edge
         scan_edge.check(folder)

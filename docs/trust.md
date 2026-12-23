@@ -385,6 +385,24 @@ two of at least 1024, for `table`, and `rows` needs one row for every type.
 These lengths belong to the program, not to the profile, so `checkReceiver`
 takes the largest ones as `lengths` and checks the ranges before a call.
 
+### Calling a rebuild
+
+A function that returns one i64 may call such a rebuild on its own exclusive
+record, as [`type_find`](../examples/tables/type-find) does. Its receipt
+carries the same `rebuild` roles. The kernel requires exactly one function
+with loops among the captured ones, the same roles in every caller, and no
+other update in a caller. The law speaks about the answer together with the
+record that the rebuild leaves behind.
+
+The interpreter runs the caller with `W.run_rebuilt` and the callee alone,
+with `W.run_index`, on the record that the caller holds. The caller may load
+but not store. After the call only its i64 values and the address of the
+record remain. Every header, row and row address that it had before becomes
+unknown, so a body that uses one of them later has no result. The operand
+stack has to be empty at the call. In the source, a row borrowed before the
+call is the row at that index in the current table, as in memory while the
+arrays stay in place.
+
 ### Updating a record at every row of a list
 
 [check_copy_roots](../examples/checker/root-copy/LAWS.bend) follows a list
