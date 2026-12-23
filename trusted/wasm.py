@@ -9,7 +9,7 @@ from itertools import product
 from pathlib import Path
 import re
 
-from .capture import chain, nested_queries, projected_records, row
+from .capture import chain, leaves, nested_queries, projected_records, row
 from .layout import (PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
                      initialized_output, output_imports, saves_page_mark, scan_binding)
 from .obligations import offset_cases
@@ -593,7 +593,7 @@ class Target:
                         and capture.receiver in (None, index)
                         and not layout["name"].startswith("const "))
             cells = "W.Unknown{}"
-            for i, field in reversed(list(enumerate(layout["observed"], first))):
+            for i, field in reversed(list(enumerate(leaves(layout), first))):
                 if table := field.get("table"):
                     columns = "W.Unknown{}"
                     for col in reversed(table["columns"]):
@@ -628,7 +628,7 @@ class Target:
             shape = "Mutable" if writable else "Record"
             base = capture.record_pointers[index]
             locals_ = f"W.SetAt{{{index}n, W.{shape}{{{base}, 0n, {cells}}}, {locals_}}}"
-            first += len(layout["observed"])
+            first += len(leaves(layout))
         for i, t in enumerate(parameters[:ordinary]):
             if (capture.reference and i == 1) or i < first:
                 continue

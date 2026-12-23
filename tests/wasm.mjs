@@ -17,7 +17,7 @@ import { arrayDisjoint, codegenQuery } from "./codegen_queries.mjs";
 import { receiverQueries } from "./receiver_queries.mjs";
 import { scanPatch } from "./scan_patch.mjs";
 import { byteCursor } from "./byte_cursor.mjs";
-import { cacheRound } from "./cache_round.mjs";
+import { cacheRound, typeHash } from "./cache_round.mjs";
 import { imageCaller, recursiveLayout } from "./recursive_layout.mjs";
 import { byteRecord } from "./byte_record.mjs";
 import { linearLookup } from "./linear_lookup.mjs";
@@ -3844,6 +3844,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   byteCursor(name, call, instance.exports.memory);
 } else if (["cache_sip_round", "cache_sp_i64", "cache_sp_u8"].includes(name)) {
   cacheRound(name, call, instance.exports.memory, signature);
+} else if (name === "life_fpw_hash_type") {
+  typeHash(name, call, instance.exports.memory, signature);
 } else if (name === "cache_rotr32" || name === "cache_rotl64") {
   // Rotate a fixed-length string. This avoids reproducing the compiler's
   // subtraction, shift masks and OR in the runtime oracle.

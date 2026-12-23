@@ -572,6 +572,8 @@ def argument_types(fn, params, capture):
             for field in records[position]["observed"]:
                 member = (param["name"], field["name"])
                 require(member not in args, "ambiguous projected field")
+                if "record" in field:
+                    continue  # Conditions cannot name the fields of an embedded record.
                 domain = ("bytes" if field.get("table", {}).get("row") == 6 else
                           "table" if "table" in field else SCALAR_DOMAINS[field["type"]])
                 args[member] = (domain, param["slot"], field["ordinal"])

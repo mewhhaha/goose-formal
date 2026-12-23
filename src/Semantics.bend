@@ -1596,8 +1596,29 @@ def negative(op: Op, bits: Nat, x: Nat) -> Value:
     case _:
       Fault{}
 
+# XOR a compact literal a bit at a time. Never materialize the entire
+# seed as a unary number before the variable operand is known. Missing
+# high bits are zero. Hash.seeded proves equivalence for any width.
+def pattern_xor(width: Nat, bits: List<&2,Bool>, +x: Nat) -> Nat:
+  match width bits:
+    case 0n _:
+      0n
+    case 1n+n Nil{}:
+      B.exclusive_bits(1n+n,0n,x)
+    case 1n+n b <> tail:
+      B.push(Bool.xor(B.odd(x),b),pattern_xor(n,tail,B.half(x)))
+
+def seeded(width: Nat, bits: List<&2,Bool>, x: Nat) -> Nat:
+  match x:
+    case 0n:
+      pattern_xor(width,bits,0n)
+    case 1n+y:
+      pattern_xor(width,bits,1n+y)
+
 def with_flags(op: Op, a: Nat, xs: List<&2,Bool>) -> Value:
   match op:
+    case BitXor{64n}:
+      word(seeded(64n,xs,a))
     case BitXor{32n}:
       Good{Flags{B.xor(B.digits(32n,a),B.truncate(32n,xs))}}
     case BitAnd{32n}:
@@ -1653,25 +1674,6 @@ def right(op: Op, policy: Policy, a: Nat, b: Value) -> Value:
       negative(op, bits, a)
     case _:
       Fault{}
-
-# XOR a compact literal a bit at a time. Never materialize the entire
-# seed as a unary number before the variable operand is known. Missing
-# high bits are zero. Hash.seeded proves equivalence for any width.
-def pattern_xor(width: Nat, bits: List<&2,Bool>, +x: Nat) -> Nat:
-  match width bits:
-    case 0n _:
-      0n
-    case 1n+n Nil{}:
-      B.exclusive_bits(1n+n,0n,x)
-    case 1n+n b <> tail:
-      B.push(Bool.xor(B.odd(x),b),pattern_xor(n,tail,B.half(x)))
-
-def seeded(width: Nat, bits: List<&2,Bool>, x: Nat) -> Nat:
-  match x:
-    case 0n:
-      pattern_xor(width,bits,0n)
-    case 1n+y:
-      pattern_xor(width,bits,1n+y)
 
 def below64(top: Nat, width: Nat, bound: Nat, bits: List<&2,Bool>) -> Value:
   match bound:

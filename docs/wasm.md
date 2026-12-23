@@ -194,6 +194,10 @@ list length. Further components use the ordinary word operation.
 The checker sees the two calls in the unoptimized body and their
 inlined arithmetic in the optimized body.
 
+`Hash.seeded` also covers a 64-bit constant on the right, as in the
+marker that [`life_fpw_hash_type`](../examples/lifetimes/hash_type) absorbs
+for an invalid type.
+
 [TypeHash.sound](../src/TypeHash.bend) applies that same fold to the
 kind, element, count, flags and declaration in [`type_hash`](../examples/buckets/type).
 For arrays (kind 5) the last component is always the 64-bit pattern of

@@ -549,6 +549,36 @@ new path contains the owner and its component. Both branches clear
 failure in the two models. The runtime tests compare the entire memory
 image, including the source table and the other fields of the state.
 
+### Updating a record inside another record
+
+[`life_fpw_hash_type`](../examples/lifetimes/hash_type) passes `w.sha` to
+a function that updates the hash in place. The hash is stored inside the
+worker, so its address is the worker's address plus a field offset. The
+[projection](../trusted/capture.py) resolves the field through its checked
+owner and type. It replays the implicit dereference and borrow, and
+requires the embedded layout to have the size of the parent field.
+`G.Update` puts the record returned by the call back into that field.
+A second call therefore starts from the first call's result.
+
+The Wasm interpreter addresses each observed lane as the parent offset
+plus the inner offset. The signature records both layouts, and the kernel
+derives the input bindings from them. The result law describes the lanes
+of the embedded record. As with other records, fields that the function
+never observes are absent from the logical input. The [runtime
+check](../tests/cache_round.mjs) compares all of memory after each call,
+which covers the rest of the worker on the tested inputs.
+
+This form accepts one level of embedding in an exclusive parent. The
+embedded record must be the parent's only observed field, and all its
+observed fields must be scalars. The callee must write it and no other
+argument may refer to the parent. Tables inside the embedded record,
+frame-allocated parents and updates to other parent fields are rejected.
+
+The [embedded example](../examples/embedded) stores the record after three
+other fields. Its automatic proofs cover two updates in a row and an
+update before an early return. The [checks](../tests/hash_type.py) change
+the field, offsets and layout in turn.
+
 ### Editing a column without appending
 
 The [layout cache example](../examples/memo/prepare) checks a mutable
