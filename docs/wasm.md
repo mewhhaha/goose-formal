@@ -1086,6 +1086,40 @@ caller must supply a cell disjoint from the slice. The
 [runtime test](../tests/byte_cursor.mjs) reads each input again through a
 `DataView`, with unaligned cells and inputs, and compares all bytes around both.
 
+In [`cache_parse_uint`](../examples/cache/parse/BACKEND.bend) the word also
+drives a loop. The evaluator allows one trip per byte of the slice plus
+one, and faults if the loop needs more. [`driver_number`](../examples/driver/number/BACKEND.bend)
+keeps the word in its own eight-byte stack frame, with the reader inlined.
+A full-width store at offset zero of such a frame is accepted while the
+frame holds nothing else. The frame must be released before the result
+is observed. The [runtime test](../tests/decimal_text.mjs) decides each
+number with unbounded integers and compares the surrounding bytes.
+
+[`driver_size`](../examples/driver/size/BACKEND.bend) inlines both readers.
+Its loop walks over the subslice. The evaluator takes the trip limit
+from the whole text that enters the function, since a subslice is never
+longer. The source capture carries that limit up through each caller
+that passes the text on. The range check shifts the largest i64
+right by 0, 10, 20, 30 or 40. The evaluator keeps such a value as a
+limit with fewer bits, never as a written-out number.
+
+### Whole blocks and a tail
+
+[`cache_sp_bytes`](../examples/cache/bytes/BACKEND.bend) mixes a byte
+slice into a five-word record. The compiled code keeps the record in
+locals while it reads whole blocks of eight bytes, stores the five words
+back, and then packs the remaining bytes in a second loop. Each load in
+a trip has its own bounds check. The evaluator allows one trip per byte
+plus one for each loop. The cursor may wrap in Wasm, so the proof tracks
+it as eight times the number of trips, modulo 2^64.
+
+The proof cuts the code into short parts at points where the operand
+stack is empty. Each value that a part computes is a variable in the
+next part, so no step repeats earlier arithmetic
+([`SpongeStage`](../src/SpongeStage.bend) joins the parts). The
+[runtime test](../tests/cache_round.mjs) covers lengths 0 to 17 and
+longer texts at unaligned addresses, with a word counter that wraps.
+
 ## Linking a row and changing the endpoints
 
 [`W.run_links`](../src/Wasm.bend) executes the quoted control flow with

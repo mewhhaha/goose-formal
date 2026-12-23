@@ -37,3 +37,11 @@ def Safety.total(xs,pos,allowed):
 
 def Safety.satisfiable():
   (Nil{},(0n,{==}))
+
+# The read is called with the caller's own position and condition.
+def Safety.calls(xs,pos,allowed):
+  +xs = xs
+  +v = S.bits64(pos)
+  %Equal.sym(S.Value,W.ready(v),S.bit(True{}),allowed) :
+    {after(S.choose(_,W.source(xs,v),S.Fault{})) == after(W.source(xs,v)) : S.Value}
+  {==}
