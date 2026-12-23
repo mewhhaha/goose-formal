@@ -9,10 +9,10 @@ import shutil
 import subprocess
 
 from . import reference, slots
-from .capture import (SCALAR_ROWS, TYPES, called_queries, element_bytes, leaves, limited_queries, loop_budgets,
-                      nested_entry, nested_field, nested_queries, query_bound, record_positions, search_parameter,
-                      slice_tables, slices_unchanged, stored_references, value_positions, walk_parameter,
-                      walk_parameters)
+from .capture import (REPORTERS, SCALAR_ROWS, TYPES, by_value, called_queries, element_bytes, leaves, limited_queries, loop_budgets,
+                      nested_entry, nested_field, nested_queries, only_reads, query_bound, read_only, record_positions,
+                      search_parameter, slice_tables, slices_unchanged, stored_references, value_positions,
+                      walk_parameter, walk_parameters)
 from .contracts import read_contracts, render, return_value
 from .layout import Reader, aggregate_loops, audit_layout, describe, layout, skip_body
 
@@ -1491,7 +1491,7 @@ def embedded_record(capture, parent, ordinal, components, nodes, tokens):
     used = [n for n in nodes.values() if n["kind"] == 21 and n["symbol"] == field["id"]]
     if (item["flags"] or item["storage"] or decl["kind"] != 5 or decl["type_id"] != item["id"]
             or decl["first"] != item["first"] or decl["flags"] & (1 << 43) or "frame_offsets" in parent
-            or item["id"] == parent["element"] or parent["name"].startswith("const ")
+            or item["id"] == parent["element"] or read_only(parent)
             or tuple(ref[k] for k in ("kind", "element", "size", "flags", "storage")) != (7, item["id"], 4, 0, 0)
             or saved["element"] != item["id"] or saved["declaration"] != decl["id"]
             or saved["name"] != tokens[decl["token"]] + "&"
@@ -1511,7 +1511,7 @@ def inner_tables(record, ordinal, start, components, nodes, tokens):
     decl = nodes[item["declaration"]]
     if (item["flags"] or item["storage"] or decl["kind"] != 5 or decl["type_id"] != item["id"]
             or decl["first"] != item["first"] or decl["flags"] & (1 << 43) or item["id"] == record["element"]
-            or record["name"].startswith("const ")):
+            or read_only(record)):
         raise ValueError("invalid embedded record")
     found = []
     offset = position = 0
@@ -1841,7 +1841,7 @@ def audit_extension(capture):
     built = "row" in plan
     if (set(plan) != ({"table", "count", "row"} if built else {"table", "count", "helper", "call"})
             or not record or "others" in record
-            or record["name"].startswith("const ") or root["results"]
+            or read_only(record) or root["results"]
             or len(root["params"]) < 2 or root["params"][0] != record["id"]
             or not built and set(root["params"][1:]) - {1, slots.ITEM}
             or any(k in root for k in ("revision", "receiver", "guarded_push", "emission", "link", "append_field", "edit_append", "trace", "resized", "stores",
@@ -2075,6 +2075,27 @@ def audit_inputs(kernel, signature, capture, function, target):
             raise ValueError("invalid stream trace beside a record update")
     elif printers and "output" not in root:
         raise ValueError("unobserved stream output")
+    report = root.get("report")
+    if "report" in root:
+        # The record is only read, and the proof ends at the call of the
+        # reporter. Every callee that reports passes its errors to the same one.
+        reporter = next((n for n in capture["nodes"] if n["id"] == report), None)
+        names = {t["id"]: t["text"] for t in capture["tokens"]}
+        if (type(report) is not int or reporter is None or reporter["kind"] != 3 or names[reporter["token"]] not in REPORTERS
+                or not projected or "others" in projected or root["results"] not in ([], [5])
+                or root["params"][0] != projected["id"] or root["params"].count(projected["id"]) != 1
+                or report in [fn["root"] for fn in capture["functions"]]
+                or any(fn.get("report", report) != report for fn in capture["functions"][1:])
+                or any(f.get("table", {}).get(k) for f in projected["observed"] for k in ("append", "revise", "grow"))
+                or any(root.get(k) is not None for k in (
+                    "reference", "writer", "product", "receiver", "link", "revision", "emission", "guarded_push", "edit_append",
+                    "extension", "walk", "walks", "span", "stores", "resized", "rewrites", "rebuild", "keyed", "output", "trace",
+                    "fold", "descent", "descent_query", "deep", "nest", "rounds", "inner_walk", "word_cell", "offset_ref",
+                    "row_argument", "append_field", "collected", "row_search", "float_frame"))
+                or target is not None and type(target.get("report")) is not int):
+            raise ValueError("invalid error report")
+    elif any("report" in fn for fn in capture["functions"]) or target is not None and "report" in target:
+        raise ValueError("unlisted error report")
     extension = root.get("extension")
     if "extension" in root:
         audit_extension(capture)
@@ -2218,17 +2239,25 @@ def audit_inputs(kernel, signature, capture, function, target):
         raise ValueError("invalid update of several tables")
     rebuild = root.get("rebuild")
     if "rebuild" in root:
-        helpers = capture["functions"][1:]
+        # The root is the rebuild itself or calls it through functions that
+        # return an i64 and change nothing else.
+        holders = [f for f in capture["functions"] if "extent" in f]
+        callers = [f for f in capture["functions"] if "rebuild" in f and "extent" not in f]
+        helpers = [f for f in capture["functions"] if "rebuild" not in f and "extent" not in f]
         roles = ("table", "rows", "count", "extent")
         if (not isinstance(rebuild, dict) or set(rebuild) != set(roles)
                 or any(type(k) is not int for k in rebuild.values()) or len(set(rebuild.values())) != len(roles)
-                or not projected or "others" in projected or root["results"] or capture.get("globals")
-                or revision is not None or resized is not None or rewrites is not None or receiver is not None
-                or root.get("extent", {}).get("field") != rebuild["extent"]
+                or not projected or "others" in projected or capture.get("globals")
+                or resized is not None or rewrites is not None or receiver is not None
+                or len(holders) != 1 or holders[0].get("rebuild") != rebuild or holders[0]["results"]
+                or holders[0]["params"] != [projected["id"]] or holders[0]["extent"].get("field") != rebuild["extent"]
+                or any(f["results"] != [5] or f["rebuild"] != rebuild or f["params"][0] != projected["id"]
+                       or any(t not in TYPES or t == 12 for t in f["params"][1:]) for f in callers)
                 or any(k in root for k in ("link", "guarded_push", "emission", "row_argument", "edit_append", "append_count",
                                           "keyed", "pushes", "idle_loops"))
                 or [f["rewrites"] for f in helpers if not f["results"]] != [sorted([rebuild["table"], rebuild["rows"]])]
-                or any(k in f for f in helpers for k in ("append_field", "revision", "resized", "rebuild", "extent", "keyed"))
+                or any(k in f for f in capture["functions"] for k in ("append_field", "revision", "resized", "keyed"))
+                or any("rewrites" in f for f in [*holders, *callers])
                 or any("rewrites" in f and f["results"] for f in helpers)):
             raise ValueError("invalid table rebuild profile")
     if revision is not None and (type(revision) is not int or not projected or root["results"] not in ([], [1], [5])
@@ -2262,7 +2291,7 @@ def audit_inputs(kernel, signature, capture, function, target):
     if projected:
         records = [projected, *projected.get("others", [])]
         positions = record_positions(root)
-        writable = [i for i, layout in enumerate(records) if not layout["name"].startswith("const ")]
+        writable = [i for i, layout in enumerate(records) if not read_only(layout)]
         # A void update names its output only when the choice is not unique.
         # A Boolean query always names the record paired with its answer.
         if receiver is not None and (receiver not in writable or not root["results"] and len(writable) < 2):
@@ -2275,6 +2304,13 @@ def audit_inputs(kernel, signature, capture, function, target):
                 and len(writable) != (2 if link == "list" else 1)
                 or any("others" in r for r in records[1:])):
             raise ValueError("invalid projected record argument")
+        # Nothing may write beside a record passed by value. Its address can
+        # be that of the caller's own row.
+        for layout in records:
+            if by_value(layout) == layout["name"].endswith("&"):
+                raise ValueError("a record's name differs from how it is passed")
+        if any(map(by_value, records)) and not (root["results"] and only_reads(capture["functions"])):
+            raise ValueError("expected no writes beside a record passed by value")
         changed = stored_fields(capture) if stores else None
         for position, layout in enumerate(records):
             projected_fields(capture, layout, changed if stores and position in stores else None)
@@ -2309,13 +2345,13 @@ def audit_inputs(kernel, signature, capture, function, target):
                 raise ValueError("invalid append beside a mutable slice")
             if slice_edit and (root["results"] or sum("table" in f for f in fields) != 1 + ("edit_append" in root)):
                 raise ValueError("invalid mutable slice profile")
-            if (len(records) != 1 or records[0]["name"].startswith("const ") or writes != [revision]
+            if (len(records) != 1 or read_only(records[0]) or writes != [revision]
                     or [f["ordinal"] for f in fields if f.get("table", {}).get("append")] != appended
                     or any(t not in TYPES or t == 12 for t in params[len(fields):])):
                 raise ValueError("invalid existing-row layout")
         if keyed is not None:
             tables = [f for f in fields if "table" in f]
-            if (len(records) != 1 or records[0]["name"].startswith("const ")
+            if (len(records) != 1 or read_only(records[0])
                     or keyed != [f["ordinal"] for f in tables if f["table"].get("revise")]
                     or [f["ordinal"] for f in tables if f["table"].get("push")] != root.get("pushes", [])
                     or keyed != changed_tables(capture, projected, {n["id"]: n for n in capture["nodes"]})
@@ -2339,7 +2375,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             raise ValueError("invalid array of collected numbers")
         grown = [f["ordinal"] for f in fields if f.get("table", {}).get("grow") and collected is None]
         if grown != (resized or []) or (resized is not None and (
-                len(records) != 1 or records[0]["name"].startswith("const ") or len(grown) != len(fields)
+                len(records) != 1 or read_only(records[0]) or len(grown) != len(fields)
                 or any(t not in TYPES or t == 12 for t in params[len(fields):]))):
             raise ValueError("invalid enlarged array layout")
         if rewrites is not None and (
@@ -2353,7 +2389,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             roles_ = ("clear", "refill", "revise", "append", "grow")
             expected = {rebuild["extent"]: [], rebuild["table"]: ["clear", "refill", "revise"],
                         rebuild["rows"]: ["revise", "append"], rebuild["count"]: None}
-            if (records[0]["name"].startswith("const ") or params[len(fields):]
+            if (records[0]["name"].startswith("const ") or bool(params[len(fields):]) and not root["results"]
                     or {f["ordinal"]: [k for k in roles_ if f["table"].get(k)] if "table" in f else None for f in fields} != expected
                     or any(f["table"]["mode"] != "dynamic" if "table" in f else f["type"] != 5 for f in fields)):
                 raise ValueError("invalid layout of a rebuilt table")
@@ -2363,7 +2399,7 @@ def audit_inputs(kernel, signature, capture, function, target):
         if link:
             table = fields[0].get("table", {}) if fields else {}
             if (len(groups[0][1]) != 1 or not table or root["params"][-1] != 5
-                    or any(r["name"].startswith("const ") for r in records)):
+                    or any(read_only(r) for r in records)):
                 raise ValueError("invalid list link receiver")
             columns = [(c["offset"], c["type"]) for c in table["columns"]]
             if link == "cells":
@@ -2459,6 +2495,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             or signature.get("resized") != resized
             or signature.get("edit_append") != root.get("edit_append")
             or signature.get("trace") != trace or type(signature.get("trace")) is not type(trace)
+            or signature.get("report") != report or type(signature.get("report")) is not type(report)
             or signature.get("rewrites") != rewrites
             or signature.get("rebuild") != rebuild
             or signature.get("extension") != extension
@@ -2557,7 +2594,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             if ((not root["results"] or receiver is not None) and not root.get("guarded_push")
                     and not emission and not link and revision is None and extension is None
                     and resized is None and not stores and not writer and keyed is None
-                    and rewrites is None and rebuild is None and collected is None):
+                    and rewrites is None and rebuild is None and collected is None and report is None):
                 # The sole output is a scalar record. An observed table
                 # may only occur on a different, read-only record.
                 output = receiver if receiver is not None else writable[0]
@@ -2583,7 +2620,7 @@ def audit_inputs(kernel, signature, capture, function, target):
     deferred = bool(writer and writer.get("deferred"))
     beside = bool(writer and projected)
     if images and (flags or ref or writer and not (beside or deferred) or revision is not None
-                   or not (streams or trace is not None or view_result or predicate or tag or beside or deferred
+                   or not (streams or trace is not None or report is not None or view_result or predicate or tag or beside or deferred
                            or emission and "sequence" in emission)):
         raise ValueError("expected a predicate, i64 tag or byte view without global flags")
     for image in (target or {}).get("output_globals", []):
@@ -2596,10 +2633,10 @@ def audit_inputs(kernel, signature, capture, function, target):
                             nat(a >> 14), f"x{next_table + pos}", vector(map(nat, image["bytes"])), frame)
     bound = {}
     for position, (first, observed) in enumerate(groups):
-        mutable = ((not root["results"] or receiver is not None) and not root.get("guarded_push") and not emission
+        mutable = ((not root["results"] or receiver is not None or rebuild) and report is None and not root.get("guarded_push") and not emission
                    and not writer and not (link and position == 0) and (revision is None or slice_edit)
                    and receiver in (None, position) and (not stores or position in stores)
-                   and not records[position]["name"].startswith("const "))
+                   and not read_only(records[position]))
         value = "Semantics_3a_blank"
         if trace is not None:
             value = f"(Semantics_3a_put {nat(trace, 8191)} (Semantics_3a_bit (.True, ())) {value})"
@@ -2949,6 +2986,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             out, err = wasm["streams"]
             runner = (f"(Wasm_3a_run__traced +Target_3a_code +{slots} x{m} "
                       f"{nat(signature['trace'], 8191)} {nat(out)} {nat(err)})")
+        elif signature.get("report") is not None:
+            runner = f"(Wasm_3a_run__reported +Target_3a_code +{slots} x{m} {nat(wasm['report'], 16383)})"
         elif deep is not None or limited:
             if len(limited) != len(wasm.get("limited", [])) or walk is not None and walk not in tables:
                 raise ValueError("missing recursive query or loop bound")
@@ -3092,7 +3131,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                 runner = f"(Semantics_3a_put {key} {updated} Semantics_3a_blank)"
         elif rebuild := signature.get("rebuild"):
             index, = [i for i, f in enumerate(signature["projected"]["observed"]) if f["ordinal"] == rebuild["extent"]]
-            runner = f"(Wasm_3a_run__index +Target_3a_code +{slots} x{m} x{index})"
+            run = "rebuilt" if signature["results"] else "index"
+            runner = f"(Wasm_3a_run__{run} +Target_3a_code +{slots} x{m} x{index})"
         elif signature.get("stores"):
             runner = f"(Wasm_3a_run__stores +Target_3a_code +{slots} x{m})"
         elif signature.get("resized") is not None:

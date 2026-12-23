@@ -827,6 +827,20 @@ slice still need the record as the first parameter. The compiler's
 `cg_inline_array_receiver` reads a second record behind an `i64`. Its
 proof covers the exact answer for every type table and both type IDs.
 
+A function with a result can also take a record by value. The compiler
+passes the address of a complete record, as it does for a `const`
+reference, and that address can be the caller's own row. A copy and the
+original can't be told apart as long as nothing writes, so the capture and
+the kernel refuse every write beside such a parameter, in the function
+and in its callees. A [record that is appended](../examples/row_push/arguments)
+has its own profile. The [examples](../examples/record_values/records.goose) and
+[tests](../tests/record_values.py) cover values before and behind a
+reference, two values at the same address, and forged receipts. A
+function that hands its value on to another function copies it into its
+frame first. The interpreter has no rule for that copy, so such a proof
+does not close. The compiler's `life_place_holds`, `life_is_global_bound`
+and `check_constant_fits` take their record this way.
+
 A block can also end without a return. The model then repeats the
 statements behind the block in both arms, after the assignments of the
 block. A local of the block is not visible there. The repeated part may
@@ -1549,6 +1563,43 @@ that needs a reservation for every call. [Live tests](../tests/scan_edge.mjs)
 compare the whole page for arrays with no spare row, one spare row and
 the last row in use. Without space the body aborts before it changes
 the record or either array.
+
+## Errors reported to an unproved function
+
+Many functions end by passing an error to `diagnose`, whose body has no
+proof yet. [`W.run_reported`](../src/Wasm.bend) runs such a body up to
+that call. The decoder quotes the call as `DeadCall`, which every other
+runner refuses. This runner accepts it once, with the leading record as the
+first operand, no open frame and no pending store. It records the token
+and the bytes of the message. The unproved function can change any memory, so
+only constants, locals and branches may follow. A later load, store, loop or
+call of an unproved function faults.
+
+The source model lists the same event. Its result is the pair of token and
+message followed by `True`, or `True` alone when nothing is reported. A
+function with an `i64` result returns it beside that trace. The result has to
+be a constant or a local when an error is reported. The caller itself only
+reads its record.
+
+Such a theorem says when an error is reported, for which token and with which
+message. It says nothing about the effect of `diagnose`, so it is incomplete.
+Its receipt names the open call under `assumes`, and so must its plan entry.
+[`examples/open_calls.json`](../examples/open_calls.json) lists these
+functions apart from the compiler plan:
+
+```sh
+./gooxedo batch "$SELFHOST/main.goose" examples/open_calls.json \
+  --coverage "$SELFHOST" --wasm -O2
+```
+
+- A request without `"assumes": "diagnose"` is refused, and a batch cannot
+  hold both complete and incomplete proofs.
+- The batch counts them as up to an unproved call, not as proved.
+- `--check-group`, `--check-calls` and the coverage manifest refuse them.
+
+[Its test](../tests/open_calls.py) checks each of these, and rejects changes
+to the source, the receipt, the target and the compiled body. Once `diagnose`
+and its callees are proved, their callers need a proof with its real effect.
 
 ## Printing beside a record update
 
@@ -2281,6 +2332,17 @@ array type walk only does so for its first kind test.
 [WalkFinish](../src/WalkFinish.bend) relates the captured continuation
 to the extracted model.
 
+A read-only function without recursion can also walk inside a branch.
+Where the block runs on after the walk, each way out of the loop goes
+on with the statements behind the branch. The capture and the extractor
+repeat them there, and the extractor refuses a walk that makes the model
+too large.
+[The storage type](../examples/tables/storage_type/BACKEND.bend) walks
+references in one of four branches. An index may load the header of the
+symbol table before it gets there or not, so `enter` starts the walk
+from two sets of locals. `simulate` covers both, because it holds for
+any locals behind the ones that the loop reads.
+
 ### Any finite number of visits
 
 The [machine proof](../src/PathMachine.bend) runs the recorded code
@@ -2335,6 +2397,17 @@ with an equality, so that the kernel never expands a product of 64 bits.
 memory, with colliding, empty and already synchronized sets, and compare
 every row. [Changed bodies](../tests/type_index.py) fail at the lemma for
 the changed bound, hash or link.
+
+[`type_find`](../examples/tables/type-find/BACKEND.bend) calls the rebuild
+and then reads the head of one bucket. The rebuild has its proof in the
+library [`TypeSyncMachine`](../src/TypeSyncMachine.bend), for the code in
+[`TypeSyncCode`](../src/TypeSyncCode.bend), and `type_index_sync` itself uses
+the same proof. A caller shows that its own copy of the callee is that code.
+[`TypeSyncShape`](../src/TypeSyncShape.bend) shows that the rebuild faults or
+leaves a record with the same types, two tables and a count, which is all
+that the code behind the call needs. The lemmas that join both parts take
+the code and the hash as arguments. Otherwise the kernel runs the body
+again for every step.
 
 ## Assumptions and limits
 

@@ -1,0 +1,7 @@
+[
+  {"function": "life_is_global_bound", "requires":
+    ["if", ["==", ["widen", ["field", "a", "root"]], ["field", "l", "globals_root"]], true,
+      ["if", ["field", "a", "exact"], true,
+        ["if", ["==", ["field", "a", "root"], 0], true,
+          ["<", ["widen", ["field", "a", "root"]], ["len", ["field", "l", "roots"]]]]]]}
+]
