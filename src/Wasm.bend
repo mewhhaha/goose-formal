@@ -164,6 +164,27 @@ type Width is Data:
   Dword{}
   Word{}
 
+# An embedded array of integers with one free row ends its column list
+# with Room, and with Filled between the element and length stores of a
+# push. The free row is found from the header, or in an arena from its
+# control block, whose cursor must move before the length. The other
+# parts are the words a push reads from the header at key, from that
+# block, and the address of the free row.
+type Part is Data:
+  Room{arena: Bool}
+  Filled{arena: Bool, value: Nat}
+  Tail{key: Nat, next: Bool}
+  Space{key: Nat}
+  TailScaled{key: Nat, stride: Nat}
+  PushBase{key: Nat, stride: Nat, width: Width}
+  Control{key: Nat}
+  LowEnd{key: Nat}
+  FreeRow{key: Nat, width: Width}
+  NextFree{key: Nat}
+  Filling{value: Nat}
+  Moved{}
+  Grown{}
+
 type Slot is Data:
   Flag{bit: Bool}
   Small{byte: Nat}
@@ -256,24 +277,8 @@ type Slot is Data:
   Building{stride: Nat, limit: Nat, layout: Slot, columns: Slot, rows: List<&2,List<&2,Nat>>, cells: List<&2,S.Cell>, copied: Bool, added: List<&2,List<&2,S.Cell>>}
   RefWord{address: Nat, key: Nat, value: Nat}
   Existing{index: Nat, columns: Slot, offset: Nat}
-  # An embedded array of integers with one free row ends its column list
-  # with Room, and with Filled between the element and length stores of a
-  # push. The free row is found from the header, or in an arena from its
-  # control block, whose cursor must move before the length. The other
-  # slots are the words a push reads from the header at key, from that
-  # block, and the address of the free row.
-  Room{arena: Bool}
-  Filled{arena: Bool, value: Nat}
-  Tail{key: Nat, next: Bool}
-  Space{key: Nat}
-  TailScaled{key: Nat, stride: Nat}
-  PushBase{key: Nat, stride: Nat, columns: Slot}
-  Control{key: Nat}
-  FreeRow{key: Nat, columns: Slot}
-  NextFree{key: Nat}
-  Filling{value: Nat}
-  Moved{}
-  Grown{}
+  # Part of a push into an embedded array of integers.
+  Append{part: Part}
   Changed{index: Nat, ordinal: Nat, value: Nat}
   Column{offset: Nat, ordinal: Nat, width: Width, rest: Slot}
   RowBase{base: Nat, stride: Nat, columns: Slot, rows: List<&2, List<&2, Nat>>}
@@ -637,8 +642,8 @@ def loaded32(value: Slot) -> Slot:
       Header{ptr, packed}
     case Full32{v}:
       Full32{v}
-    case Inline{Rows{ptr,stride,SliceAt{key,Column{0n,0n,width,Room{False{}}}},xs}}:
-      PushBase{key,stride,Column{0n,0n,width,Room{False{}}}}
+    case Inline{Rows{ptr,stride,SliceAt{key,Column{0n,0n,width,Append{Room{False{}}}}},xs}}:
+      Append{PushBase{key,stride,width}}
     case _:
       Unknown{}
 
@@ -768,13 +773,20 @@ def write_current(at: Nat, value: Slot, wide: Bool, ls: Locals, stack: Stack, st
     case _:
       Trap{}
 
+# A push that never stores the length has already written the free row
+# and may have moved the arena cursor. That is not an unchanged array.
+def complete(columns: Slot, rows: S.Value) -> S.Value:
+  match columns:
+    case SliceAt{key,Column{0n,0n,width,Append{Filled{arena,value}}}}: S.Fault{}
+    case _: rows
+
 def scalar(v: Slot) -> S.Value:
   match v:
     case Rows{ptr,stride,SliceAt{offset,cols},xs}:
       S.table(xs)
     # The run keeps an embedded header fixed. Only its rows can change.
     case Inline{Rows{ptr,stride,cols,xs}}:
-      S.table(xs)
+      complete(cols,S.table(xs))
     # A borrowed table in the record has no store. Neither has its address.
     case Header{h,Rows{ptr,stride,cols,xs}}:
       S.table(xs)
@@ -1082,22 +1094,22 @@ def current_cell(descriptor: Slot, i: Nat, at: Nat) -> Slot:
 # table gives these words a meaning.
 def room_word(descriptor: Slot, offset: Nat) -> Slot:
   match descriptor offset:
-    case Inline{Rows{ptr,stride,SliceAt{key,Column{0n,0n,width,Room{arena}}},xs}} 4n: Tail{key,False{}}
-    case Inline{Rows{ptr,stride,SliceAt{key,Column{0n,0n,width,Room{True{}}}},xs}} 8n: Control{key}
-    case Inline{Rows{ptr,stride,SliceAt{key,Column{0n,0n,width,Room{False{}}}},xs}} 12n: Space{key}
+    case Inline{Rows{ptr,stride,SliceAt{key,Column{0n,0n,width,Append{Room{arena}}}},xs}} 4n: Append{Tail{key,False{}}}
+    case Inline{Rows{ptr,stride,SliceAt{key,Column{0n,0n,width,Append{Room{True{}}}}},xs}} 8n: Append{Control{key}}
+    case Inline{Rows{ptr,stride,SliceAt{key,Column{0n,0n,width,Append{Room{False{}}}}},xs}} 12n: Append{Space{key}}
     case _ _: Unknown{}
 
 # The arena cursor is the end of the payload, where the free row starts.
 def free_row(descriptor: Slot, +key: Nat) -> Slot:
   match descriptor:
-    case Inline{Rows{ptr,stride,SliceAt{pos,Column{0n,0n,width,Room{True{}}}},xs}}:
-      FreeRow{key,Column{0n,0n,width,Room{True{}}}}
+    case Inline{Rows{ptr,stride,SliceAt{pos,Column{0n,0n,width,Append{Room{True{}}}}},xs}}:
+      Append{FreeRow{key,width}}
     case _: Unknown{}
 
-def free_bytes(columns: Slot) -> Nat:
-  match columns:
-    case Column{0n,0n,Dword{},end}: 4n
-    case Column{0n,0n,Word{},end}: 8n
+def free_bytes(width: Width) -> Nat:
+  match width:
+    case Dword{}: 4n
+    case Word{}: 8n
     case _: 0n
 
 def slice_cell(fields: Slot, columns: Slot, i: Nat, at: Nat) -> Slot:
@@ -1131,10 +1143,10 @@ def load32(offset: Nat, address: Slot, state: State) -> Slot:
       room_word(field(fields,at),8n)
     case 12n Mutable{ptr, at, initial} Editing{sp, fields}:
       room_word(field(fields,at),12n)
-    case 0n Control{+key} Editing{sp, fields}:
+    case 0n Append{Control{+key}} Editing{sp, fields}:
       free_row(field(fields,key),key)
-    case 8n Control{key} Editing{sp, fields}:
-      Floor{}
+    case 8n Append{Control{key}} Editing{sp, fields}:
+      Append{LowEnd{key}}
     case 20n Mutable{ptr, +at, initial} Editing{sp, +fields}:
       tag_or_field(field(fields, at), field(fields, Nat.add(at, 20n)))
     case 20n Record{ptr, +at, +fields} _:
@@ -1677,11 +1689,11 @@ def replace_slice(change: Slot, offset: Nat, ordinal: Nat, value: Slot, rest: Sl
       Entry{offset,ordinal,Rows{ptr,stride,SliceAt{pos,columns},S.replaced(xs,i,k,x)},rest}
     case Changed{i,k,x} Inline{Rows{ptr,stride,SliceAt{pos,columns},xs}}:
       Entry{offset,ordinal,Inline{Rows{ptr,stride,SliceAt{pos,columns},S.replaced(xs,i,k,x)}},rest}
-    case Filling{x} Inline{Rows{ptr,stride,SliceAt{pos,Column{0n,0n,width,Room{arena}}},xs}}:
-      Entry{offset,ordinal,Inline{Rows{ptr,stride,SliceAt{pos,Column{0n,0n,width,Filled{arena,x}}},xs}},rest}
-    case Moved{} Inline{Rows{ptr,stride,SliceAt{pos,Column{0n,0n,width,Filled{True{},x}}},xs}}:
-      Entry{offset,ordinal,Inline{Rows{ptr,stride,SliceAt{pos,Column{0n,0n,width,Filled{False{},x}}},xs}},rest}
-    case Grown{} Inline{Rows{ptr,stride,SliceAt{pos,Column{0n,0n,width,Filled{False{},x}}},xs}}:
+    case Append{Filling{x}} Inline{Rows{ptr,stride,SliceAt{pos,Column{0n,0n,width,Append{Room{arena}}}},xs}}:
+      Entry{offset,ordinal,Inline{Rows{ptr,stride,SliceAt{pos,Column{0n,0n,width,Append{Filled{arena,x}}}},xs}},rest}
+    case Append{Moved{}} Inline{Rows{ptr,stride,SliceAt{pos,Column{0n,0n,width,Append{Filled{True{},x}}}},xs}}:
+      Entry{offset,ordinal,Inline{Rows{ptr,stride,SliceAt{pos,Column{0n,0n,width,Append{Filled{False{},x}}}},xs}},rest}
+    case Append{Grown{}} Inline{Rows{ptr,stride,SliceAt{pos,Column{0n,0n,width,Append{Filled{False{},x}}}},xs}}:
       Entry{offset,ordinal,Inline{Rows{ptr,stride,SliceAt{pos,Column{0n,0n,width,Unknown{}}},S.extend_cells(xs,S.Scalar{x} <> Nil{})}},rest}
     case _ _: Unknown{}
 
@@ -1713,11 +1725,11 @@ def slice_store(cols: Slot, at: Nat, width: Nat, v: Slot, i: Nat,
 # there is one, then the new length. The rows change with the length.
 def filling(change: Slot) -> Slot:
   match change:
-    case Changed{i,k,x}: Filling{x}
+    case Changed{i,k,x}: Append{Filling{x}}
     case _: Unknown{}
 
-def push_store(cols: Slot, width: Nat, v: Slot, key: Nat, sp: Slot, fields: Slot, ls: Locals, s: Stack) -> Flow:
-  change : Slot = filling(slice_change(v,width,0n,0n,cols))
+def push_store(cell: Width, width: Nat, v: Slot, key: Nat, sp: Slot, fields: Slot, ls: Locals, s: Stack) -> Flow:
+  change : Slot = filling(slice_change(v,width,0n,0n,Column{0n,0n,cell,Unknown{}}))
   stored(changed_slice(change,fields,key),sp,ls,s)
 
 # A terminating negative SLEB group has six data bits and its sign.
@@ -1853,45 +1865,45 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
         case Editing{sp,fields}:
           slice_store(cols,Nat.add(at,off),4n,v,i,sp,fields,ls,s)
         case _: Trap{}
-    case Eq32{} Push{AllOnes32{},Push{Tail{key,next},s}}:
+    case Eq32{} Push{AllOnes32{},Push{Append{Tail{key,next}},s}}:
       Run{ls,Push{Flag{False{}},s},state}
-    case Add32{} Push{Flag{True{}},Push{Tail{key,False{}},s}}:
-      Run{ls,Push{Tail{key,True{}},s},state}
-    case Gt32{} Push{Space{limit},Push{Tail{key,True{}},s}}:
+    case Add32{} Push{Flag{True{}},Push{Append{Tail{key,False{}}},s}}:
+      Run{ls,Push{Append{Tail{key,True{}}},s},state}
+    case Gt32{} Push{Append{Space{limit}},Push{Append{Tail{key,True{}}},s}}:
       Fork{Nat.is_eq(limit,key),Run{ls,Push{Flag{False{}},s},state},Trap{}}
-    case Shl32{} Push{Small{+n},Push{Tail{key,False{}},s}}:
-      Fork{Nat.is_lt(n,32n),Run{ls,Push{TailScaled{key,Z.weight(n)},s},state},Trap{}}
-    case Add32{} Push{TailScaled{+key,n},Push{PushBase{base,stride,cols},s}}:
-      Fork{Bool.and(Nat.is_eq(key,base),Nat.is_eq(n,stride)),Run{ls,Push{FreeRow{key,cols},s},state},Trap{}}
+    case Shl32{} Push{Small{+n},Push{Append{Tail{key,False{}}},s}}:
+      Fork{Nat.is_lt(n,32n),Run{ls,Push{Append{TailScaled{key,Z.weight(n)}},s},state},Trap{}}
+    case Add32{} Push{Append{TailScaled{+key,n}},Push{Append{PushBase{base,stride,width}},s}}:
+      Fork{Bool.and(Nat.is_eq(key,base),Nat.is_eq(n,stride)),Run{ls,Push{Append{FreeRow{key,width}},s},state},Trap{}}
     # The control block follows the free space, which holds one row or
     # more and lies in memory that is already allocated.
-    case Lt32{} Push{Floor{},Push{FreeRow{key,cols},s}}:
-      Run{ls,Push{Flag{False{}},s},state}
-    case Gt32{} Push{Control{base},Push{FreeRow{key,cols},s}}:
+    case Lt32{} Push{Append{LowEnd{base}},Push{Append{FreeRow{key,width}},s}}:
       Fork{Nat.is_eq(base,key),Run{ls,Push{Flag{False{}},s},state},Trap{}}
-    case Sub32{} Push{FreeRow{key,cols},Push{Control{base},s}}:
-      Fork{Nat.is_eq(base,key),Run{ls,Push{Available{0n,free_bytes(cols)},s},state},Trap{}}
-    case Add32{} Push{Offset{n},Push{FreeRow{key,cols},s}}:
-      Fork{Nat.is_eq(n,free_bytes(cols)),Run{ls,Push{NextFree{key},s},state},Trap{}}
-    case Gt32{} Push{Capacity{},Push{NextFree{key},s}}:
+    case Gt32{} Push{Append{Control{base}},Push{Append{FreeRow{key,width}},s}}:
+      Fork{Nat.is_eq(base,key),Run{ls,Push{Flag{False{}},s},state},Trap{}}
+    case Sub32{} Push{Append{FreeRow{key,width}},Push{Append{Control{base}},s}}:
+      Fork{Nat.is_eq(base,key),Run{ls,Push{Available{0n,free_bytes(width)},s},state},Trap{}}
+    case Add32{} Push{Offset{n},Push{Append{FreeRow{key,width}},s}}:
+      Fork{Nat.is_eq(n,free_bytes(width)),Run{ls,Push{Append{NextFree{key}},s},state},Trap{}}
+    case Gt32{} Push{Capacity{},Push{Append{NextFree{key}},s}}:
       Run{ls,Push{Flag{False{}},s},state}
-    case Store32{0n} Push{NextFree{+key},Push{Control{base},s}}:
+    case Store32{0n} Push{Append{NextFree{+key}},Push{Append{Control{base}},s}}:
       match state:
         case Editing{sp,fields}:
-          Fork{Nat.is_eq(base,key),stored(changed_slice(Moved{},fields,key),sp,ls,s),Trap{}}
+          Fork{Nat.is_eq(base,key),stored(changed_slice(Append{Moved{}},fields,key),sp,ls,s),Trap{}}
         case _: Trap{}
-    case Store32{0n} Push{v,Push{FreeRow{key,cols},s}}:
+    case Store32{0n} Push{v,Push{Append{FreeRow{key,width}},s}}:
       match state:
-        case Editing{sp,fields}: push_store(cols,4n,v,key,sp,fields,ls,s)
+        case Editing{sp,fields}: push_store(width,4n,v,key,sp,fields,ls,s)
         case _: Trap{}
-    case Store64{} Push{v,Push{FreeRow{key,cols},s}}:
+    case Store64{} Push{v,Push{Append{FreeRow{key,width}},s}}:
       match state:
-        case Editing{sp,fields}: push_store(cols,8n,v,key,sp,fields,ls,s)
+        case Editing{sp,fields}: push_store(width,8n,v,key,sp,fields,ls,s)
         case _: Trap{}
-    case Store32{4n} Push{Tail{+key,True{}},Push{Mutable{ptr,at,initial},s}}:
+    case Store32{4n} Push{Append{Tail{+key,True{}}},Push{Mutable{ptr,at,initial},s}}:
       match state:
         case Editing{sp,fields}:
-          Fork{Nat.is_eq(key,at),stored(changed_slice(Grown{},fields,key),sp,ls,s),Trap{}}
+          Fork{Nat.is_eq(key,at),stored(changed_slice(Append{Grown{}},fields,key),sp,ls,s),Trap{}}
         case _: Trap{}
     case StoreByte{} Push{v,Push{Existing{i,RowData{stride,cols},at},s}}:
       match state:

@@ -1327,7 +1327,8 @@ def audit_inputs(kernel, signature, capture, function, target):
                 elif slice_edit or field["ordinal"] in (keyed or ()):
                     if table.get("push"):
                         columns = columns.replace(constructor("Wasm_3a_Unknown"),
-                                                  constructor("Wasm_3a_Room", constructor(str(target["push_arena"]))))
+                                                  constructor(
+                                                      "Wasm_3a_Append", constructor("Wasm_3a_Room", constructor(str(target["push_arena"])))))
                     columns = constructor("Wasm_3a_SliceAt", nat(field["offset"], 8191), columns)
                 elif revision is not None and field["ordinal"] != revision:
                     columns = constructor("Wasm_3a_ReadOnly", columns)

@@ -262,6 +262,7 @@ def conditions(+a: W.Code,+b: W.Code,+t: W.Code,+ls: W.Locals,+st: W.State,+m: N
     case W.Push{W.Ceiling{},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.PageEnd{},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.PageStart{},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
+    case W.Push{W.Append{_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.OpaqueBit{},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.PageCount{},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.Capacity{},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
@@ -376,6 +377,7 @@ def fetched(+x: W.Slot,+a: W.Code,+ls: W.Locals,+st: W.State,+m: Nat,+n: Nat,+k:
     case W.Ceiling{}: ok
     case W.PageEnd{}: ok
     case W.PageStart{}: ok
+    case W.Append{_}: ok
     case W.OpaqueBit{}: ok
     case W.PageCount{}: ok
     case W.Capacity{}: ok

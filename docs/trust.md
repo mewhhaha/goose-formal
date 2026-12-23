@@ -618,8 +618,9 @@ full. `checkReceiver` compares the capacity with the length and reserves
 the extra row.
 
 The interpreter admits the element store and then the length store, once
-for each array. After that the array has no address, so a later access to
-it, or a second push, traps. The code has two other branches, for a segmented array
+for each array. A second push traps. A path that stores the element and
+never the length has no result, so it cannot pass for an unchanged
+record. The code has two other branches, for a segmented array
 and for a move to a larger allocation. Both are quoted as raw bytes, as
 [below](#growth-loops-that-must-not-run), and trap. The audit requires a
 listed push for these quotes and derives the listed arrays from the

@@ -634,7 +634,7 @@ class Target:
                     elif capture.slice_edit or field["ordinal"] in (capture.keyed or ()):
                         if table.get("push"):
                             arena = "True" if self.metadata["push_arena"] else "False"
-                            columns = columns.replace("W.Unknown{}", f"W.Room{{{arena}{{}}}}")
+                            columns = columns.replace("W.Unknown{}", f"W.Append{{W.Room{{{arena}{{}}}}}}")
                         columns = f"W.SliceAt{{{field['offset']}n, {columns}}}"
                     elif capture.revision is not None and field["ordinal"] != capture.revision:
                         columns = f"W.ReadOnly{{{columns}}}"

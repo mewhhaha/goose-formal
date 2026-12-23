@@ -780,8 +780,9 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                           "from each other and everything above. A call can append one element in that row. "
                           "No table moves and all other lengths are unchanged. ")
             elif pushed:
-                growth = (f"On entry the capacity of {pushed} exceeds the length, and the row after the last one "
-                          "is free and disjoint from everything above. A call can append one element there. "
+                growth = (f"On entry the capacity of {pushed} exceeds the length. The row after the last one is free, "
+                          "writable, within linear memory and disjoint from everything above and from the free row of "
+                          "any other array. A call can append one element there. "
                           "No table moves and all other lengths are unchanged. ")
             receipt["assumptions"].append(
                 "The exclusive receiver, dynamic headers, live table payloads and scratch are pairwise disjoint. "

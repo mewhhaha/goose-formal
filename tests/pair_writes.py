@@ -5,6 +5,7 @@ import json
 import os
 import re
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 
@@ -106,7 +107,15 @@ REJECTED = {
 }
 
 
+def push_states():
+    with tempfile.TemporaryDirectory() as directory:
+        for path in [*(ROOT / "src").glob("*.bend"), ROOT / "tests/PushFrame.bend"]:
+            shutil.copyfile(path, Path(directory) / path.name)
+        subprocess.run(["bend", "PushFrame.bend", "--verdict"], cwd=directory, check=True)
+
+
 def verify():
+    push_states()
     # The time goes to the checkers, which are separate processes.
     with ThreadPoolExecutor() as pool:
         list(pool.map(prove, [ROOT / "examples/bitmap" / name / f"{name}.goose" for name in ("pair", "live", "grow", "nested", "epoch", "dirty")]))
@@ -325,7 +334,7 @@ def check_push(folder, receipt):
     try:
         for pushes in ([], [0], [pushed, pushed], [float(pushed)], None):
             rejected(listed(pushes), "invalid pushes")
-        rejected(unlisted, "differs from|writable tables|pushes|invalid")
+        rejected(unlisted, "invalid layout for an update of several tables")
         rejected(unmarked, "inconsistent projected record fields")
         rejected(twice, "second push to one array")
         rejected(other, "invalid pushes")
