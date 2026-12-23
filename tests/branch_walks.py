@@ -41,7 +41,9 @@ def check_examples(folder, cases, model=False, evaluate=False):
         (case / "Cases.bend").write_text("\n".join(terms) + "\n")
         subprocess.run(["bend", "Cases.bend", "-o", "Cases.bendtt"], check=True, cwd=case)
         book = ClosedBook((case / "Cases.bendtt").read_text())
+        limit = book.fuel
         for i, (args, allowed, answer) in enumerate(cases):
+            book.fuel = limit  # the reduction limit is for one case
             if evaluate:
                 answer = book.quote(book.invoke(f"expected{i}", ())).pretty()
             for name, _ in checks:
