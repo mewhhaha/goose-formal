@@ -253,6 +253,19 @@ def nested_queries(functions):
     return nested
 
 
+def walk_parameters(function):
+    """Find every table that bounds a search below a read-only query."""
+    if "walks" not in function:
+        return None
+    walks = function["walks"]
+    require(isinstance(walks, list) and len(walks) > 1 and walks[0] == function.get("walk")
+            and len({tuple(w) for w in walks}) == len(walks), "expected distinct table walks")
+    require(function["results"] and all(function.get(k) is None for k in (
+        "revision", "receiver", "link", "emission", "writer", "reference", "fold", "descent", "extension",
+        "guarded_push", "row_argument", "span", "offset_ref")), "several table walks need a read-only query")
+    return [walk_parameter({**function, "walk": w}) for w in walks]
+
+
 def search_parameter(function):
     """The type table supplies the outer budget of a recursive search."""
     if "descent" not in function:
@@ -352,6 +365,8 @@ class Capture:
             return f"W.run_extension({args})"
         if publishes(self.evidence["functions"][0]):
             return f"W.walk_answer({args}, p{bound})" if bound is not None else f"W.run_answer({args})"
+        if walk_parameters(self.evidence["functions"][0]) is not None:
+            return f"W.walk_tables({args})"
         return f"W.walk({args}, p{bound})" if bound is not None else f"W.run({args})"
 
     def rows_json(self):
@@ -3949,13 +3964,20 @@ class Projection:
         return result
 
     @staticmethod
+    def bound_walk(entry, bound):
+        """Record each table that supplies a search budget. The first is the default."""
+        if entry.setdefault("walk", bound) != bound:
+            walks = entry.setdefault("walks", [entry["walk"]])
+            if bound not in walks:
+                walks.append(bound)
+
+    @staticmethod
     def walk_table(entry, table):
         # The actual load determines the input that supplies the budget.
         sources = [(s, f["ordinal"]) for r, s in zip(projected_records(entry), entry["slots"])
                    for f in r["observed"] if f.get("table") is table]
         require(len(sources) == 1, "expected a unique table for the cursor link")
-        require(entry.setdefault("walk", list(sources[0])) == list(sources[0]),
-                "conflicting table walk bounds")
+        Projection.bound_walk(entry, list(sources[0]))
         entry["traversal"] = True
         return sources[0]
 
@@ -5016,11 +5038,11 @@ class Projection:
                         "reference type mismatch")
             # Move the bound across the checked reborrow. The caller can
             # bind this parameter at a different slot from the callee.
-            if "walk" in target and target["walk"][0] == target["slots"][pos]:
-                owner = self.functions[self.bindings[a["symbol"]]["owner"]]
-                bound = [slot, target["walk"][1]]
-                require(owner.setdefault("walk", bound) == bound, "conflicting table walk bounds")
-                owner["traversal"] = True
+            for formal, column in target.get("walks", [target["walk"]] if "walk" in target else []):
+                if formal == target["slots"][pos]:
+                    owner = self.functions[self.bindings[a["symbol"]]["owner"]]
+                    self.bound_walk(owner, [slot, column])
+                    owner["traversal"] = True
             values.append(f"G.Name{{{slot}n}}")
         for pos, a in enumerate(args[len(borrowed):], len(borrowed)):
             if a["kind"] == 23 and integer_slice(row(self.types, a["type_id"])):
@@ -5689,6 +5711,7 @@ def capture_root(ir, root, *, specialization=False, separate_masks=False):
     checked = {"root": root, "pointer_bytes": project.pointer_bytes}
     for key, table in tables.items():
         checked[key] = [table.used[i] for i in sorted(table.used)]
+    walk_parameters(evidence["functions"][0])
     return Capture(parameters, fn["results"], project.definitions, evidence, checked)
 
 

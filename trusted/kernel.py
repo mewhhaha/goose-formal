@@ -9,7 +9,7 @@ import shutil
 import subprocess
 
 from . import reference, slots
-from .capture import TYPES, nested_queries, search_parameter, walk_parameter
+from .capture import TYPES, nested_queries, search_parameter, walk_parameter, walk_parameters
 from .contracts import read_contracts, render, return_value
 from .layout import aggregate_loops, audit_layout, describe
 
@@ -1235,7 +1235,7 @@ def copied_load_statement():
             f"(Records_3a_read x0 (Records_3a_absolute +x1 +x2 x3)) x0 x6 x5 {after}) : Wasm_3a_Flow}}")
 
 
-def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=None):
+def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=None, walks=None):
     """Match the whole theorem, including quantifiers and all premises.
 
     Reconstruct the expected BendTT terms from the checked signature, without
@@ -1434,6 +1434,10 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                 runner = f"(Wasm_3a_walk__answer Target_3a_code {slots} x{m} x{walk})"
             else:
                 raise ValueError("invalid loop bound in a published answer")
+        elif walks is not None:
+            if walk != walks[0] or any(w not in tables for w in walks):
+                raise ValueError("invalid table bound in Wasm execution statement")
+            runner = f"(Wasm_3a_walk__tables Target_3a_code {slots} x{m})"
         elif walk is not None:
             if walk in tables:
                 runner = f"(Wasm_3a_walk Target_3a_code {slots} x{m} x{walk})"
@@ -1488,7 +1492,8 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False):
                 raise ValueError("unexpected return expression in BendTT")
     checks = (exact_checks(kernel, signature, target, contracts, post,
                            walk_parameter(capture["functions"][0]),
-                           search_parameter(capture["functions"][0])) if signature else {})
+                           search_parameter(capture["functions"][0]),
+                           walk_parameters(capture["functions"][0])) if signature else {})
     if pin:
         checks["interpreters"] = reference.audit(folder, kernel, target is not None, scope is not None)
     if "\nMask_3a_signed__zero :" in kernel:

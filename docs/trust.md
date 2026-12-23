@@ -620,13 +620,25 @@ state change.
 The [table examples](../examples/table_roles) also cover a loop in a
 callee. For `visit_from`, the cursor follows `nodes` and a hit revises
 `types`. Each call maps the cursor's record parameter back to the
-actual argument. The checker rejects conflicting bounds. The kernel
+actual argument. The kernel
 checks the loop bound and the writable table separately in the Wasm
 theorem. The [loop proof](../src/VisitMachine.bend) covers a taken
 back edge, the branch to the hit, the negative sentinel, and exhaustion.
 The [source proof](../src/VisitSource.bend) shows why the acyclic entry
 condition suffices and why a nonmatching self-link exhausts every
 finite budget. A cycle can run forever in the raw Wasm.
+
+A read-only caller can search several tables. The capture lists every
+table that bounds a search, as an argument slot and a field. With more
+than one, the theorem uses `W.walk_tables`. It gives each loop one
+visit per row of the table that the loop itself reads through a record
+in the current frame. This choice cannot make a wrong result provable,
+since a loop that runs out of visits traps. A wrong table would only
+make the theorem fail. The [two-table caller](../examples/table_budgets/budgets.goose)
+passes the endpoint in one table to a search in another. Its
+[Wasm proof](../src/TableWalksMachine.bend) covers tables of unrelated
+lengths, cycles in either one, and both exits of each loop. Check it
+and its rejected changes with `python3 tests/table_budgets.py`.
 
 ```sh
 ./gooxedo batch examples/table_roles/roles.goose \

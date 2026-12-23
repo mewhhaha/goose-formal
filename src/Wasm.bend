@@ -3460,6 +3460,69 @@ def walk(code: Code, locals: Locals, m: Nat, table: List<&2,List<&2,Nat>>) -> S.
     case Step{ReadFrame{},tail}: copy_walk(Step{ReadFrame{},tail},locals,m,1n+S.rows(table))
     case other: run_with(other,locals,m,1n+S.rows(table))
 
+# A caller can walk several tables, each with its own search. Find the
+# table that a loop reads first through a borrowed record. The record
+# is the one in the frame of this call, so two calls of one function
+# with different records use different tables.
+def field_at(fields: Slot, +at: Nat) -> Slot:
+  match fields:
+    case Cell{off,value,rest}: Bool.pick(Slot,Nat.is_eq(off,at),value,field_at(rest,at))
+    case _: Unknown{}
+
+def visits_of(table: Slot) -> Nat:
+  match table:
+    case Header{_,Rows{_,_,_,xs}}: 1n+S.rows(xs)
+    case Inline{Rows{_,_,_,xs}}: 1n+S.rows(xs)
+    case Rows{_,_,_,xs}: 1n+S.rows(xs)
+    case _: 0n
+
+def field_offset(code: Code) -> Nat:
+  match code:
+    case Step{Small32{k},Step{Add32{},_}}: k
+    case Step{Load32{_},_}: 0n
+    case Step{Load64{},_}: 0n
+    case Step{_,tail}: field_offset(tail)
+    case Call{_,_,_,tail}: field_offset(tail)
+    case _: 0n
+
+def record_visits(record: Slot, at: Nat) -> Nat:
+  match record:
+    case Record{_,0n,fields}: visits_of(field_at(fields,at))
+    case _: 0n
+
+def either(a: Nat, b: Nat) -> Nat:
+  match a:
+    case 0n: b
+    case 1n+n: 1n+n
+
+# No table is found for a loop that reads none. Zero then selects the
+# default budget. Any finite budget is sound, because a loop that runs
+# out of visits traps instead of returning a value.
+def loop_visits(code: Code, +ls: Locals) -> Nat:
+  match code:
+    case Step{Get{i},+tail}: either(record_visits(get(ls,i),field_offset(tail)),loop_visits(tail,ls))
+    case Step{_,tail}: loop_visits(tail,ls)
+    case Call{_,_,_,tail}: loop_visits(tail,ls)
+    case Block{body,tail}: either(loop_visits(body,ls),loop_visits(tail,ls))
+    case Loop{body,tail}: either(loop_visits(body,ls),loop_visits(tail,ls))
+    case IfVoid{yes,tail}: either(loop_visits(yes,ls),loop_visits(tail,ls))
+    case IfElse{yes,no,tail}: either(loop_visits(yes,ls),either(loop_visits(no,ls),loop_visits(tail,ls)))
+    case If32{yes,no,tail}: either(loop_visits(yes,ls),either(loop_visits(no,ls),loop_visits(tail,ls)))
+    case If64{yes,no,tail}: either(loop_visits(yes,ls),either(loop_visits(no,ls),loop_visits(tail,ls)))
+    case End{}: 0n
+
+def own_budget(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
+  +body = body
+  +ls = ls
+  bounded(body,ls,state,first,m,either(loop_visits(body,ls),limit))
+
+def tables_flow(+code: Code, +ls: Locals, m: Nat) -> Flow:
+  start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
+  machine(~own_budget,code,start,m,10n,10n,allowance(code))
+
+def walk_tables(code: Code, ls: Locals, m: Nat) -> S.Value:
+  observe(tables_flow(code,ls,m))
+
 # The audited signature supplies exactly one exclusive, fixed-length
 # table. Other tables are read-only and disjoint from this payload.
 def run_edits(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>) -> S.Value:

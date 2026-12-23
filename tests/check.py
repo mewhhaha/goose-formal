@@ -3857,6 +3857,7 @@ def core_checks(work):
     import layout_choices
     import layout_updates
     import table_roles
+    import table_budgets
     import record_transfer
     import record_answers
     import defaults
@@ -3885,6 +3886,7 @@ def core_checks(work):
     layout_choices.verify()
     layout_updates.verify()
     table_roles.verify()
+    table_budgets.verify(GOOSEW)
     record_transfer.verify(work, GOOSEW)
     record_answers.verify(work, GOOSEW)
     defaults.verify()
