@@ -119,6 +119,37 @@ calls into the host.
 Each supported mutable input has a separate memory profile. Unknown
 addresses and accesses outside that profile produce a fault.
 
+## Comparing single instructions with an engine
+
+[A test](../tests/wasm_rules.py) runs the [Wasm interpreter](../src/Wasm.bend)
+and Node on the same instruction. It covers 59 numeric instructions:
+integer arithmetic, bitwise operations, shifts, comparisons, width
+changes, and conversions between floats and their bits. The model's own
+encoder supplies the bytes for the engine, so a wrong opcode is found too.
+
+The interpreter has several forms for one value, such as a flag, a byte
+or a power of two. The test states which number each form stands for and
+gives every operand in all its forms, including the words around each
+power of two that it samples. Of the 11 million cases the interpreter
+answers 1,268,986 in 430 combinations of forms, all with the engine's
+result. It refuses the rest, which can stop a proof but not make a wrong
+one. It must refuse divisions that trap.
+
+The comparison found one wrong rule. `i32.shl` by a constant of 32 or
+more, applied to a wrapped i64, gave zero instead of reducing the count
+modulo 32. Goose emits such a shift for a byte count, as in
+`((a as! i32) << b) as i64`. The interpreter now refuses these counts.
+
+The samples are finite, and the engine is assumed to follow the
+standard. The compiled interpreter is rewritten to use unbounded
+integers, with shortcuts for three functions that count down by one or
+two. The test does not cover:
+
+- memory, locals, globals, control flow, calls and constants
+- `select`, and the rules that join a literal with the next instruction
+- the symbolic forms for addresses, and any form of an operand that the
+  test does not list
+
 ## Integer bounds
 
 The signed i64 literal decoder recognizes small positive values,
@@ -264,6 +295,11 @@ and OR expressions directly against the instruction streams. The
 interpreter delays a 64-bit left shift until its consumer distinguishes
 a word operation from construction of a packed slice. A packed slice
 still requires the exact count 32.
+
+A 32-bit left shift of a known small word or of a comparison result gives
+the shifted bits directly, with the count taken modulo 32. The optimizer
+emits this when it selects a two-bit memo code and moves it into place,
+as in [the prefix query](../examples/memo/prefix_frame).
 
 [Runtime checks](../tests/wasm.mjs) rotate strings of binary digits
 independently of the modeled operations. Each optimization level passed
@@ -1058,6 +1094,61 @@ its copy of the search and the slots of its arguments. The
 [Native checks](../tests/nested_entry.mjs) compare 10,049 calls with a
 separate reading of the source, and the
 [mutation checks](../tests/nested_entry.py) change each guard and argument.
+
+### A walk inside a walk
+
+[`life_effect_recursive`](../examples/tables/effect/LAWS.bend) follows a
+chain of alternatives. For an alternative whose root belongs to the
+given frame, it walks that frame's cells and looks the root up in the
+set of each cell. The lookup,
+[`life_find`](../examples/tables/interval/LAWS.bend), counts through a
+run of fewer than eight rows and halves a longer one.
+
+[`nested_loops`](../src/Wasm.bend) gives the outer loop one more visit
+than its table has rows. The inner loop gets the same for its own table
+each time the outer loop enters it. A loop nested deeper than that traps
+at once. A direct callee that loops over integers is listed by its function index
+and gets 65 rounds on each call, enough to halve any `i64` range. A
+longer count runs out of rounds and traps, and in the source it faults,
+so the totality proof fails. Loops in other callees, such as the address
+resolver, keep the budget they had before. So does a loop over integers
+that is only reached through another callee.
+
+The [capture](../trusted/capture.py) takes the outer budget from the row
+read at the outer cursor and the inner one from the row read at the
+inner cursor. The inner walk can only end or reach one `return`, and it
+cannot assign a local of the outer walk. The outer cursor can move
+before the tests of a visit. Reads after that use the new cursor, and a
+row borrowed before it stays the old row. The auditor compares both
+budgets and the listed callees with the statement.
+
+The [inner walk](../src/EffectInner.bend) is proved for any code in place
+of the lookup's, so checking one visit does not open its loops. Each walk
+is an induction that returns the locals of the visit where it stopped.
+[Native checks](../tests/nested_scans.mjs) compare 9,655 lookups and
+16,902 walks with a separate reading of the source. The
+[mutation checks](../tests/nested_scans.py) change both cursors, the
+searched set and root, each bound of the lookup and every answer.
+
+A `continue` gives a loop a second place to go back from.
+[`check_in_defer_body`](../examples/tables/defer_body/LAWS.bend) reads
+the open loops from the last one down, skips those that are no defer
+with a `continue`, and walks the enclosing function values for each of
+the others. Such a loop cannot be cut at its last instruction, so
+[`restarts`](../src/Wasm.bend) puts every visit into a block that takes
+the place of the loop's label. A branch back leaves the block and starts
+the next visit, and a branch outwards crosses as many labels as before.
+This applies only if the body ends with an unconditional branch back.
+Otherwise the loop traps, so no reachable code after the loop is left
+out of a proof.
+
+The function also copies each entry into its stack frame, which has 120
+bytes. `nested_loops` therefore allows the frame that the code itself
+reserves, and the receipt includes a proof of that size. The
+[native checks](../tests/defer_body.mjs) compare 6,734 calls with a separate
+reading of the source, and for 855 of them also all memory outside the
+frame. The [mutation checks](../tests/defer_body.py) change both walks,
+the copied entry, the skip and both answers.
 
 ## Integer reads
 

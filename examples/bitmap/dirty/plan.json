@@ -1,0 +1,4 @@
+[
+  {"function": "mark_cell", "proofs": "mark_cell", "contracts": "mark_cell/conditions.json"},
+  {"function": "mark_root", "proofs": "mark_root", "contracts": "mark_root/conditions.json"}
+]

@@ -1,0 +1,9 @@
+[
+  {
+    "function": "cc_loop_path",
+    "params": "Program&,i64",
+    "requires": ["ends", ["field", "p", "nodes"], "node", [
+      [["||", ["==", "kind", 21], ["&&", ["==", "kind", 18], ["==", "integer", 23]]], ["left", ["field", "p", "nodes"]]]
+    ]]
+  }
+]

@@ -954,9 +954,40 @@ children. Only a name needs its symbol and type rows.
 It also proves that this call, and every recursive call below it,
 meets the [condition of the search](src/NestGuard.bend).
 
+[`life_find`](examples/tables/interval) finds a root in one set. A set
+is a run of rows in another table, sorted by root. The
+[law](examples/tables/interval/LAWS.bend) describes the search that the
+source makes, so it also covers a run that is not sorted, where halving
+can miss a root. The [condition](examples/tables/interval/conditions.json)
+asks for the set's row and a run inside the other table.
+
+[`life_effect_recursive`](examples/tables/effect) follows the
+alternatives of a place. For each one whose root belongs to the frame,
+it walks the frame's cells and calls that search until one succeeds. The
+[law](examples/tables/effect/LAWS.bend) covers every table and every
+place and frame. The [condition](examples/tables/effect/conditions.json)
+asks for both rows, two finite chains with valid links, and
+[valid runs](docs/contracts.md#runs-of-rows) in all sets. It also proves
+that each search meets its own condition. See
+[a walk inside a walk](docs/wasm.md#a-walk-inside-a-walk) for the bounds
+on both loops.
+
+[`check_in_defer_body`](examples/tables/defer_body) tells whether a
+`return` would leave the body of a `defer`. It looks at the open loops
+from the last one down. For each `defer` among them it compares the
+defer's function with the current function. If that is a function value,
+it goes on with the function around it, and it stops after the first
+function that is none, such as a nested function with a name. The
+[law](examples/tables/defer_body/LAWS.bend) covers every table, count
+and starting function. The
+[condition](examples/tables/defer_body/conditions.json) asks for a valid
+node in each open loop, and for a chain of functions that ends and stays
+inside the tables. It asks for both even if an earlier match would end
+the search.
+
 ### Check the iteration limit
 
-Except for the last five, the table walks above include a `cutoff` law. With the stated
+Except for the last eight, the table walks above include a `cutoff` law. With the stated
 input conditions, any finite run that returns a value agrees with the
 verified result. Once the number of visits exceeds the number of rows,
 all larger budgets also agree. The [counting proof](src/PathBound.bend)
@@ -2332,6 +2363,23 @@ globals across 456 calls per build. They include unaligned cursors,
 signed extremes and runs of up to 257 invalid tokens. [Mutations](tests/cursor.py)
 substitute a callee of the same type, a branch depth, an equality test
 and field offsets. Each altered module still validates as Wasm.
+
+### Body expressions
+
+```sh
+./gooxedo frontend --source "$src/main.goose" --tree "$src" --bodies
+```
+
+The [body checker](trusted/bodies.py) parses each function body and global
+variable from the source bytes and compares every expression with its node in the checked
+tree, including order, operators and literals. It fails on a missing,
+moved, repeated or added node. Only statements after an endless loop may
+be missing. The compiler's own additions, such as
+dereferences and default arguments, are accepted only in listed forms.
+It also [checks the type](trusted/typed.py) of each node against its
+operands, declarations and destination. A value may change type only
+through the conversions listed in the manifest. The results of the checker's own analyses are not compared. This is a check in Python, without a Bend proof. See the
+[counts and limits](docs/manifest.md#body-expressions).
 
 ### Module resolution
 

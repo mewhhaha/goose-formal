@@ -538,6 +538,11 @@ def changed_column_width(work, folder):
     print("A re-encoded eight-byte load at a four-byte column was rejected")
 
 
+def changed_list(work, folder):
+    import pair_writes
+    pair_writes.check_push(folder, json.loads((folder / "receipt.json").read_bytes()))
+
+
 def changed_mark_limit(work, folder):
     case = work / "mark_past_end"
     shutil.copytree(folder, case)
@@ -1201,6 +1206,7 @@ def compiler_runtime(name, folder):
     import lookahead
     import branch_walks
     import row_search
+    import row_slices
     import span
     import memo_updates
     import node_walks
@@ -1234,6 +1240,8 @@ def compiler_runtime(name, folder):
         packing.check(folder, json.loads((folder / "receipt.json").read_bytes()))
     elif name in span.NAMES:
         span.check(folder)
+    elif name in row_slices.NAMES:
+        row_slices.check(folder)
     elif name in row_search.CHANGES:
         row_search.check(folder)
     elif name in branch_walks.NAMES:
@@ -1279,6 +1287,21 @@ def compiler_runtime(name, folder):
     elif name == "opt_float_value":
         import float_value
         float_value.check(folder)
+    elif name == "check_bottom":
+        import bottom
+        bottom.check(folder)
+    elif name in ("cc_loop_path", "cg_replayable"):
+        import recursive_queries
+        recursive_queries.check(folder)
+    elif name == "check_literal_tree":
+        import literal_tree
+        literal_tree.check(folder)
+    elif name == "check_float_constant_tree":
+        import float_tree
+        float_tree.check(folder)
+    elif name == "check_literal_scalar":
+        import literal_scalar
+        literal_scalar.check(folder)
     elif name == "life_watch_decode_lsym":
         import formal_condition
         formal_condition.check(folder)
@@ -1295,6 +1318,9 @@ def compiler_runtime(name, folder):
     elif name == "check_add_root":
         import root_append
         root_append.check(folder)
+    elif name == "check_copy_roots":
+        import root_copy
+        root_copy.check(folder)
     elif name in ("life_par_sr_set", "life_par_ss_set"):
         import paged_writer
         paged_writer.check(folder)
@@ -1315,6 +1341,12 @@ def compiler_runtime(name, folder):
     elif name == "validation_fresh_local":
         import nested_entry
         nested_entry.check(folder)
+    elif name in ("life_find", "life_effect_recursive"):
+        import nested_scans
+        nested_scans.check(folder)
+    elif name == "check_in_defer_body":
+        import defer_body
+        defer_body.check(folder)
     elif name == "cc_region_width":
         import region_capture
         import region_conditions
@@ -1331,6 +1363,11 @@ def compiler_runtime(name, folder):
         import clone_writes
         for test in (clone_capture, clone_links, clone_conditions, clone_layout, clone_writes):
             test.check(folder)
+    elif name == "cc_variable_prefix_frame":
+        import guarded_layout
+        import prefix_frame
+        prefix_frame.check(folder)
+        guarded_layout.check(folder)
     elif name == "cc_run_reference":
         import guard_links
         import run_reference
@@ -1519,6 +1556,8 @@ COMPILER_CASES = (
     ("cg_emit_type", impossible_call_bound),
     ("cg_relative_type", changed_restore),
     ("life_mark_set", changed_mark_limit),
+    ("life_mark_dirty_gcell", changed_list),
+    ("life_mark_dirty_groot", changed_list),
     ("life_reset_validation", changed_epoch),
     ("cg_static_prefix", changed_threshold),
     ("parse_at_fatal_eof", changed_cursor_guard),
@@ -3343,6 +3382,8 @@ def import_checks(work):
 def frontend_checks(work):
     import default_calls
     default_calls.check(work, GOOSEW)
+    import depth_queries
+    depth_queries.check(work, GOOSEW)
     sys.path.insert(0, str(ROOT))
     from trusted import frontend
     sys.path.pop(0)
@@ -3988,6 +4029,7 @@ def changed_store(work, folder):
 def core_checks(work):
     import wasm_immediates
     import wasm_control
+    import wasm_rules
     import layout_flags
     import receiver_queries
     import layout_choices
@@ -3999,6 +4041,7 @@ def core_checks(work):
     import record_transfer
     import scan_flags
     import hash_type
+    import pair_writes
     import record_answers
     import root_writer
     import condition_effects
@@ -4007,6 +4050,7 @@ def core_checks(work):
     import private_loops
     wasm_immediates.check(work)
     wasm_control.check(work)
+    wasm_rules.check(work)
     forged_operands.check(work)
     private_loops.verify()
     select = work / "select"
@@ -4045,6 +4089,7 @@ def core_checks(work):
     record_positions.verify()
     record_positions.positions(work, GOOSEW)
     hash_type.embedded()
+    pair_writes.verify()
     record_answers.verify(work, GOOSEW)
     root_writer.names(work, GOOSEW)
     root_writer.continued(work)
@@ -4094,6 +4139,7 @@ def frontend_suite(work):
     import_checks(work)
     lexer_checks(work)
     binding_checks(work)
+    run("python3", ROOT / "tests/bodies.py")
     cast_checks(work)
     tree_checks(work)
 
@@ -4136,6 +4182,8 @@ def writer_checks(work):
     nested_calls.fixture(GOOSEW)
     import nested_entry
     nested_entry.fixture()
+    import nested_scans
+    nested_scans.fixture(GOOSEW)
     checked_casts(work)
     import list_links
     list_links.fixture(work)

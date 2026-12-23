@@ -713,6 +713,15 @@ def execute_simulation(e, env, m):
     case G.ValidViews{record, field, lo, hi, bytes}:
       +x = G.lookup(env,record)
       refl(S.valid_views(S.member(x,field),lo,hi,S.member(x,bytes)))
+    case G.ShortCells{record, field, key}:
+      refl(S.short_cells(S.member(G.lookup(env,record),field),key))
+    case G.Reaches{record, field, routes, last, start, depth}:
+      refl(S.reaches(G.lookup(env,record),field,routes,last,G.lookup(env,start),G.level(env,depth)))
+    case G.Ends{record, field, routes, start}:
+      refl(S.ends(G.lookup(env,record),field,routes,G.lookup(env,start)))
+    case G.ValidRuns{record, field, first, count, target}:
+      +x = G.lookup(env,record)
+      refl(S.valid_runs(S.member(x,field),first,count,S.member(x,target)))
     case G.RankedLayout{record, types, nodes, key, shape}:
       +owner = G.lookup(env,record)
       refl(S.ranked_layout(shape,S.member(owner,nodes),S.member(owner,types),G.lookup(env,key)))
@@ -725,6 +734,9 @@ def execute_simulation(e, env, m):
     case G.RankedStorage{record,types,nodes,key,shape,arrays,tuple,first,fixed}:
       +owner = G.lookup(env,record)
       refl(S.ranked_storage(shape,arrays,tuple,first,fixed,S.member(owner,nodes),S.member(owner,types),G.lookup(env,key)))
+    case G.RankedPrefix{record,types,nodes,key,shape,arrays}:
+      +owner = G.lookup(env,record)
+      refl(S.prefix_entry(shape,arrays,S.member(owner,nodes),S.member(owner,types),G.lookup(env,key)))
     case G.RankedImage{record, types, nodes, key, shape,arrays}:
       +owner = G.lookup(env,record)
       refl(S.ranked_image(shape,arrays,S.member(owner,nodes),S.member(owner,types),G.lookup(env,key)))
@@ -760,15 +772,23 @@ def execute_simulation(e, env, m):
       Unit{}
     case G.Deep{record,links,limit,body}:
       Unit{}
+    case G.Rounds{limit,body}:
+      Unit{}
     case G.Expanded{body}:
       execute_simulation(body,env,m)
     case G.Ranked{record,keys,links,body}:
+      Unit{}
+    case G.Limited{last,depth,body}:
+      Unit{}
+    case G.LimitedRows{record,table,body}:
       Unit{}
     case G.Recur{}:
       Unit{}
     case G.ShortFold{owner,cursor,acc,tmp,gate,step}:
       Unit{}
     case G.Fold{owner,cursor,acc,tmp,gate,step}:
+      Unit{}
+    case G.Relay{owner,field,cursor,tmp,gate,step}:
       Unit{}
     case G.SignedShr{x, y}:
       strict(~S.shr_signed, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),

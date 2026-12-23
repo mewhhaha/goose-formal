@@ -70,6 +70,14 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Bitmap{record,data,summary,after}
     case G.ValidViews{record, field, lo, hi, bytes}:
       G.ValidViews{record,field,lo,hi,bytes}
+    case G.ShortCells{record, field, key}:
+      G.ShortCells{record,field,key}
+    case G.Reaches{record, field, routes, last, start, depth}:
+      G.Reaches{record,field,routes,last,start,depth}
+    case G.Ends{record, field, routes, start}:
+      G.Ends{record,field,routes,start}
+    case G.ValidRuns{record, field, first, count, target}:
+      G.ValidRuns{record,field,first,count,target}
     case G.RankedLayout{record, types, nodes, key, shape}:
       G.RankedLayout{record,types,nodes,key,shape}
     case G.RankedRegion{record,types,nodes,key,shape,arrays,tuple,first,memo}:
@@ -78,6 +86,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.RankedClone{record,types,nodes,key,depth,shape,arrays,tuple,first,fixed,growing}
     case G.RankedStorage{record,types,nodes,key,shape,arrays,tuple,first,fixed}:
       G.RankedStorage{record,types,nodes,key,shape,arrays,tuple,first,fixed}
+    case G.RankedPrefix{record,types,nodes,key,shape,arrays}:
+      G.RankedPrefix{record,types,nodes,key,shape,arrays}
     case G.RankedImage{record, types, nodes, key, shape,arrays}:
       G.RankedImage{record,types,nodes,key,shape,arrays}
     case G.Walk{record, field, slot, test, stop, found, step, finish}:
@@ -113,16 +123,24 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.DepthTree{record,keys,links,enforce(body,rules)}
     case G.Deep{record,links,limit,body}:
       G.Deep{record,links,limit,enforce(body,rules)}
+    case G.Rounds{limit,body}:
+      G.Rounds{limit,enforce(body,rules)}
     case G.Expanded{body}:
       G.Expanded{enforce(body,rules)}
     case G.Ranked{record,keys,links,body}:
       G.Ranked{record,keys,links,enforce(body,rules)}
+    case G.Limited{last,depth,body}:
+      G.Limited{last,depth,enforce(body,rules)}
+    case G.LimitedRows{record,table,body}:
+      G.LimitedRows{record,table,enforce(body,rules)}
     case G.Recur{}:
       G.Recur{}
     case G.ShortFold{owner,cursor,acc,tmp,gate,step}:
       G.ShortFold{owner,cursor,acc,tmp,enforce(gate,rules),enforce(step,rules)}
     case G.Fold{owner,cursor,acc,tmp,gate,step}:
       G.Fold{owner,cursor,acc,tmp,enforce(gate,rules),enforce(step,rules)}
+    case G.Relay{owner,field,cursor,tmp,gate,step}:
+      G.Relay{owner,field,cursor,tmp,enforce(gate,rules),enforce(step,rules)}
     case G.Step{out, state, body, rest}:
       G.Step{out,state,enforce(body,rules),enforce(rest,rules)}
     case G.SignedShr{x,y}:

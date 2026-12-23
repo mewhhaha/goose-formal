@@ -29,10 +29,15 @@ type Expr is Data:
   ChildLists{record: Nat, field: Nat, first: Nat, next: Nat, others: List<&2,Nat>}
   Bitmap{record: Nat, data: Nat, summary: Nat, after: Nat}
   ValidViews{record: Nat, field: Nat, lo: Nat, hi: Nat, bytes: Nat}
+  ShortCells{record: Nat, field: Nat, key: Nat}
+  Reaches{record: Nat, field: Nat, routes: List<&2,S.Route>, last: Nat, start: Nat, depth: Maybe<&2,Nat>}
+  Ends{record: Nat, field: Nat, routes: List<&2,S.Route>, start: Nat}
+  ValidRuns{record: Nat, field: Nat, first: Nat, count: Nat, target: Nat}
   RankedLayout{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout}
   RankedRegion{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, memo: S.WidthMemo}
   RankedClone{record: Nat, types: Nat, nodes: Nat, key: Nat, depth: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, owner: Nat, growing: Nat}
   RankedStorage{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, fixed: Nat}
+  RankedPrefix{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays}
   RankedImage{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays}
   SearchVia{record: Nat, field: Nat, key: Nat, narrow: Bool, target: Nat, other: Nat, column: Nat, small: Bool, wanted: Nat, start: Expr}
   Search{record: Nat, field: Nat, key: Nat, narrow: Bool, column: Nat, small: Bool, wanted: Nat, start: Expr}
@@ -74,11 +79,15 @@ type Expr is Data:
   RankedTree{record: Nat, keys: Nat, links: Nat, body: Expr}
   DepthTree{record: Nat, keys: Nat, links: Nat, body: Expr}
   Deep{record: Nat, links: Nat, limit: Nat, body: Expr}
+  Rounds{limit: Nat, body: Expr}
   Expanded{body: Expr}
   Ranked{record: Nat, keys: Nat, links: Nat, body: Expr}
+  Limited{last: Nat, depth: Nat, body: Expr}
+  LimitedRows{record: Nat, table: Nat, body: Expr}
   Recur{}
   ShortFold{owner: Nat, cursor: Nat, acc: Nat, tmp: Nat, gate: Expr, step: Expr}
   Fold{owner: Nat, cursor: Nat, acc: Nat, tmp: Nat, gate: Expr, step: Expr}
+  Relay{owner: Nat, field: Nat, cursor: Nat, tmp: Nat, gate: Expr, step: Expr}
   ScratchByte{byte: Nat, padding: Nat}
   CursorPrefix{result: Nat}
   ZeroBytes{count: Nat}
@@ -135,6 +144,12 @@ def lookup(env: Env, +symbol: Nat) -> S.Value:
     case Bind{id, v, prev}:
       S.choose(S.bit(Nat.is_eq(id, symbol)), v, lookup(prev, symbol))
 
+# A query without a depth of its own enters its callee at depth zero.
+def level(env: Env, depth: Maybe<&2,Nat>) -> S.Value:
+  match depth:
+    case None{}: S.word(0n)
+    case Some{slot}: lookup(env, slot)
+
 # A step returns its answer on exit, a pair of new values on fall-through.
 # Keep the next iteration separate so an evaluated step is only used once.
 def copies(fuel: Nat, +out: Nat, +state: Nat, +body: Expr, finish: Expr) -> Expr:
@@ -180,6 +195,19 @@ def fold(fuel: Nat, +owner: Nat, +cursor: Nat, +acc: Nat, +tmp: Nat,
         Let{acc,First{First{Name{tmp}}},
         Let{owner,Second{First{Name{tmp}}},fold(n,owner,cursor,acc,tmp,gate,step)}}}},
         Pair{Name{acc},Name{owner}}}
+
+# A list walk that hands the updated receiver to the next visit. A step
+# returns (receiver, next). The row and the link are read before the
+# update. Exhaustion is a fault.
+def relay(fuel: Nat, +owner: Nat, +cursor: Nat, +tmp: Nat, +gate: Expr, +step: Expr) -> Expr:
+  match fuel:
+    case 0n:
+      Abort{}
+    case 1n+n:
+      If{gate,Let{tmp,step,
+        Let{cursor,Second{Name{tmp}},
+        Let{owner,First{Name{tmp}},relay(n,owner,cursor,tmp,gate,step)}}},
+        Name{owner}}
 
 # A search breaks on the first true result. Return the exact receiver
 # of that child without charging another visit or loading a successor.
@@ -285,6 +313,15 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case ValidViews{record, field, lo, hi, bytes}:
       +x = lookup(env,record)
       S.valid_views(S.member(x,field),lo,hi,S.member(x,bytes))
+    case ShortCells{record, field, key}:
+      S.short_cells(S.member(lookup(env,record),field),key)
+    case Reaches{record, field, routes, last, start, depth}:
+      S.reaches(lookup(env,record),field,routes,last,lookup(env,start),level(env,depth))
+    case Ends{record, field, routes, start}:
+      S.ends(lookup(env,record),field,routes,lookup(env,start))
+    case ValidRuns{record, field, first, count, target}:
+      +x = lookup(env,record)
+      S.valid_runs(S.member(x,field),first,count,S.member(x,target))
     case RankedLayout{record, types, nodes, key, shape}:
       +owner = lookup(env,record)
       S.ranked_layout(shape,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
@@ -297,6 +334,9 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case RankedStorage{record,types,nodes,key,shape,arrays,tuple,first,fixed}:
       +owner = lookup(env,record)
       S.ranked_storage(shape,arrays,tuple,first,fixed,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
+    case RankedPrefix{record,types,nodes,key,shape,arrays}:
+      +owner = lookup(env,record)
+      S.prefix_entry(shape,arrays,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
     case RankedImage{record, types, nodes, key, shape,arrays}:
       +owner = lookup(env,record)
       S.ranked_image(shape,arrays,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
@@ -333,15 +373,23 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.Fault{}
     case Deep{record,links,limit,body}:
       S.Fault{}
+    case Rounds{limit,body}:
+      S.Fault{}
     case Expanded{body}:
       execute(body,env,policy)
     case Ranked{record,keys,links,body}:
+      S.Fault{}
+    case Limited{last,depth,body}:
+      S.Fault{}
+    case LimitedRows{record,table,body}:
       S.Fault{}
     case Recur{}:
       S.Fault{}
     case ShortFold{owner,cursor,acc,tmp,gate,step}:
       S.Fault{}
     case Fold{owner,cursor,acc,tmp,gate,step}:
+      S.Fault{}
+    case Relay{owner,field,cursor,tmp,gate,step}:
       S.Fault{}
     case Each{src, item, index, acc, body, finish}:
       S.Fault{}
@@ -527,9 +575,17 @@ def expands(e: Expr, +fixed: Bool, +tables: Bool) -> Bool:
       True{}
     case Deep{record,links,limit,body}:
       True{}
+    case Rounds{limit,body}:
+      True{}
     case Ranked{record,keys,links,body}:
       True{}
+    case Limited{last,depth,body}:
+      True{}
+    case LimitedRows{record,table,body}:
+      True{}
     case Each{src, item, index, acc, body, finish}:
+      True{}
+    case Relay{owner,field,cursor,tmp,gate,step}:
       True{}
     case Update{symbol, ordinal, value}:
       expands(value,fixed,tables)
@@ -682,6 +738,8 @@ def resolve(e: Expr, +depth: Nat, +links: Nat) -> Expr:
       Share{resolve(value,depth,links)}
     case Call{index,frame}:
       Call{index,resolve(frame,depth,links)}
+    case ShortFold{owner,cursor,acc,tmp,gate,step}:
+      ShortFold{owner,cursor,acc,tmp,gate,resolve(step,depth,links)}
     case other:
       other
 
@@ -729,6 +787,11 @@ def unfold(+n: Nat, +scoped: Bool, e: Expr, +env: Env) -> Expr:
       Bool.pick(Expr,dynamic_walk(test,stop,found,step,finish),
         unfold(k,True{},walk(fuel,slot,test,stop,found,step,finish),env),
         walk(fuel,slot,unfold(1n+k,scoped,test,env),unfold(1n+k,scoped,stop,env),unfold(1n+k,scoped,found,env),unfold(1n+k,scoped,step,env),unfold(1n+k,scoped,finish,env)))
+    # The rows linked at the first visit bound the visits, also when the
+    # updates append to that table.
+    case _ Relay{+owner,field,cursor,tmp,gate,step}:
+      fuel = S.visits(S.member(lookup(env,owner),field))
+      relay(fuel,owner,cursor,tmp,unfold(n,scoped,gate,env),unfold(n,scoped,step,env))
     # A signed half-open range over an immutable slice parameter.
     # The extent bounds the expansion. The signed guard, individual
     # loads and checked increment are still ordinary expressions.
@@ -760,6 +823,18 @@ def unfold(+n: Nat, +scoped: Bool, e: Expr, +env: Env) -> Expr:
     case _ Deep{record,links,limit,body}:
       +visits = S.visits(S.member(lookup(env,record),links))
       descend(S.paced(visits,limit),visits,body)
+    # Loops in the body are expanded first, so its only open edges are
+    # the recursive calls. A caller cannot capture them. The parameter
+    # before the depth only delays the number of calls.
+    case _ Limited{last,+depth,body}:
+      Expanded{descend(S.allowed(last,lookup(env,Nat.sub(depth,1n))),0n,unfold(n,scoped,body,env))}
+    case _ LimitedRows{record,table,body}:
+      Expanded{descend(S.visits(S.member(lookup(env,record),table)),0n,unfold(n,scoped,body,env))}
+    # A loop over integers with a literal limit. Recur starts the next
+    # round with the current values of its locals. The body has no table
+    # traversal of its own.
+    case _ Rounds{limit,body}:
+      descend(limit,0n,body)
     case 0n Ranked{_,_,_,_}:
       Abort{}
     case 1n+ +k Ranked{record,keys,links,+body}:

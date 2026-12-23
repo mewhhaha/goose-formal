@@ -1,0 +1,3 @@
+[
+  {"function": "life_field_killed", "requires": ["acyclic", "kills", "next", "first", true]}
+]

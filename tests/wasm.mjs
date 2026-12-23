@@ -8,13 +8,21 @@ import { afterWalk } from "./after_walk.mjs";
 import { branchingWalk } from "./branch_walks.mjs";
 import { numericTypes } from "./numeric_types.mjs";
 import { floatValue } from "./float_value.mjs";
+import { literalTree } from "./literal_tree.mjs";
+import { bottomCheck } from "./bottom.mjs";
+import { recursiveQueries, recursiveQuery } from "./recursive.mjs";
+import { floatTree } from "./float_tree.mjs";
+import { literalScalar } from "./literal_scalar.mjs";
 import { rowSearches, rowSearch } from "./row_search.mjs";
 import { constantBound } from "./constant_bound.mjs";
 import { spans, compareSlices } from "./span.mjs";
+import { rowSlices } from "./row_slices.mjs";
 import { namespaceAliases } from "./ns_alias.mjs";
 import { resolveComponent } from "./resolve_component.mjs";
 import { nestedCalls } from "./nested_calls.mjs";
 import { nestedEntry } from "./nested_entry.mjs";
+import { deferBody } from "./defer_body.mjs";
+import { nestedScans } from "./nested_scans.mjs";
 import { checkRowPush } from "./row_push.mjs";
 import { declDiverges, guardedWalk, initializer, lifetimeWalk } from "./narrow_walks.mjs";
 import { arrayDisjoint, codegenQuery } from "./codegen_queries.mjs";
@@ -27,6 +35,7 @@ import { placed, recordPositions } from "./record_positions.mjs";
 import { scanRegion } from "./scan_region.mjs";
 import { byteCursor } from "./byte_cursor.mjs";
 import { cacheRound, typeHash } from "./cache_round.mjs";
+import { cellMasks, dirtyList, idleGrowth, innerRead, islandCount, liveCell, pairWrites } from "./pair_writes.mjs";
 import { decimal } from "./decimal_text.mjs";
 import { imageCaller, recursiveLayout } from "./recursive_layout.mjs";
 import { byteRecord } from "./byte_record.mjs";
@@ -1063,12 +1072,24 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     }
   });
   console.log(name, "passed", count, "field and symbol selections and", faults, "faults");
+} else if (name === "life_field_killed") {
+  rowSlices(name, call, instance.exports);
 } else if (spans.includes(name)) {
   compareSlices(name, call, instance.exports, wasm);
 } else if (name === "check_numeric_value_type") {
   numericTypes(call, programTables);
 } else if (name === "opt_float_value") {
   floatValue(call, programTables);
+} else if (name === "check_literal_tree") {
+  literalTree(call, programTables);
+} else if (name in recursiveQueries) {
+  recursiveQuery(name, call, programTables);
+} else if (name === "check_bottom") {
+  bottomCheck(call, programTables);
+} else if (name === "check_float_constant_tree") {
+  floatTree(call, programTables);
+} else if (name === "check_literal_scalar") {
+  literalScalar(call, programTables);
 } else if (rowSearches.includes(name)) {
   rowSearch(name, call, programTables, instance.exports, wasm);
 } else if (name === "parse_find_ns_alias") {
@@ -1079,6 +1100,10 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   nestedCalls(call, programTables, instance.exports);
 } else if (name === "validation_fresh_local") {
   nestedEntry(call, programTables, instance.exports);
+} else if (["life_find", "life_effect_recursive"].includes(name)) {
+  nestedScans(name, call, programTables);
+} else if (name === "check_in_defer_body") {
+  deferBody(call, programTables, instance.exports.s);
 } else if (name === "cg_decl_diverges") {
   declDiverges(call, programTables);
 } else if (["life_storage_path", "check_function_cutoff", "opt_unwrap_wide_cast", "life_reached", "life_for_path", "validation_zero_layout", "cg_scalar_only_import", "life_frame_for"].includes(name)) {
@@ -3890,6 +3915,10 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   decimal(name, call, instance.exports.memory);
 } else if (["cache_sip_round", "cache_sp_i64", "cache_sp_u8", "cache_sp_bytes"].includes(name)) {
   cacheRound(name, call, instance.exports.memory, signature);
+} else if (signature.keyed) {
+  ({set_live: liveCell, set_cell: cellMasks, reserve: idleGrowth, hold: innerRead, set_contents: islandCount,
+    mark_cell: dirtyList, mark_root: dirtyList, life_mark_dirty_gcell: dirtyList, life_mark_dirty_groot: dirtyList,
+  }[name] ?? pairWrites)(name, call, instance.exports.memory, signature, wasm);
 } else if (name === "life_fpw_hash_type") {
   typeHash(name, call, instance.exports.memory, signature);
 } else if (name === "cache_rotr32" || name === "cache_rotl64") {

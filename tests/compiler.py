@@ -168,6 +168,8 @@ def check(path):
         diagnostic_call.check(module.parent)
         import line_count
         line_count.check(module.parent)
+        import record_diagnostic
+        record_diagnostic.check(module.parent)
     altered_reports(report, checkout)
     assert entry["max_pages"] == modulecheck.SELFHOST_PAGES
     if report["self_compile"] is not None:

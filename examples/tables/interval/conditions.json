@@ -1,0 +1,10 @@
+[
+  {"function": "life_find", "requires":
+    ["&&", ["<", "set", ["len", ["field", "l", "sets"]]],
+      ["||", ["==", ["widen", ["cell", ["field", "l", "sets"], "set", "count"]], 0],
+        ["&&", ["&&", ["!", ["negative", ["cell", ["field", "l", "sets"], "set", "first"]]],
+                      ["!", ["negative", ["cell", ["field", "l", "sets"], "set", "count"]]]],
+          ["<=", ["+", ["widen", ["cell", ["field", "l", "sets"], "set", "first"]],
+                       ["widen", ["cell", ["field", "l", "sets"], "set", "count"]]],
+                 ["len", ["field", "l", "alts"]]]]]]}
+]
