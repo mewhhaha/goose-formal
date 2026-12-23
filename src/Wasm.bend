@@ -179,10 +179,15 @@ type Part is Data:
   NewEdge{key: Nat, length: Nat, count: Nat}
   Space{key: Nat, stride: Nat, length: Nat}
   Space64{key: Nat, stride: Nat, length: Nat}
+  # The start of the pool.
+  Bottom{key: Nat}
   # The free space at this length was compared with this many elements.
-  Room{length: Nat, count: Nat}
-  # The loop bound and its counter, with the number of elements left.
+  # The flag says that a later check of the mapped memory agreed.
+  Room{agreed: Bool, length: Nat, count: Nat}
+  # The loop bound and base address, which exist only during a visit, and
+  # the counter with the number of elements left.
   FillBound{}
+  FillBase{key: Nat, stride: Nat}
   Here{left: Nat}
   Next{left: Nat}
   HereOffset{stride: Nat}
@@ -4284,7 +4289,17 @@ def pool_edge(+fields: Slot, key: Nat) -> Slot:
 def reserve(+fields: Slot, key: Nat, length: Nat, count: Nat, sp: Slot, ls: Locals, s: Stack) -> Flow:
   match fields:
     case Entry{off,ordinal,value,rest}:
-      Run{ls,Push{Flag{False{}},s},Editing{sp,Cell{key,Enlarge{Room{length,count}},fields}}}
+      Run{ls,Push{Flag{False{}},s},Editing{sp,Cell{key,Enlarge{Room{True{},length,count}},fields}}}
+    case _: Trap{}
+
+# The reservation is mapped, so only the end of a checked reservation is
+# known to lie within memory.
+def mapped(+fields: Slot, key: Nat, at: Nat, n: Nat, sp: Slot, ls: Locals, s: Stack) -> Flow:
+  match fields:
+    case Cell{+owner,Enlarge{Room{agreed,+length,+count}},rest}:
+      same = Bool.and(agreed,Bool.and(Nat.is_eq(at,length),Nat.is_eq(n,count)))
+      Fork{Nat.is_eq(key,owner),
+        Run{ls,Push{Flag{False{}},s},Editing{sp,Cell{owner,Enlarge{Room{same,length,count}},rest}}},Trap{}}
     case _: Trap{}
 
 def stored_cell(value: Slot) -> List<&2,S.Cell>:
@@ -4351,7 +4366,7 @@ def enlarge_step(+inst: Instr, +stack: Stack, +ls: Locals, +sp: Slot, +fields: S
     case Load32{4n} Push{Mutable{ptr,at,old},s}: run_field(array_length(field(fields,at)),sp,fields,ls,s)
     case Load32{8n} Push{Mutable{ptr,at,old},s}: run_field(array_pool(field(fields,at)),sp,fields,ls,s)
     case Load32{0n} Push{Enlarge{Arena{key}},s}: run_field(pool_edge(fields,key),sp,fields,ls,s)
-    case Load32{8n} Push{Enlarge{Arena{key}},s}: Run{ls,Push{Floor{},s},Editing{sp,fields}}
+    case Load32{8n} Push{Enlarge{Arena{key}},s}: Run{ls,Push{Enlarge{Bottom{key}},s},Editing{sp,fields}}
     # A u32 length and a request that has been checked against 2^32.
     case Gt32{} Push{Full32{n},Push{Offset{t},s}}:
       Run{ls,Push{Flag{Nat.is_gt(B.low(32n,t),n)},s},Editing{sp,fields}}
@@ -4365,7 +4380,8 @@ def enlarge_step(+inst: Instr, +stack: Stack, +ls: Locals, +sp: Slot, +fields: S
       Run{ls,Push{Enlarge{MissingSize{n,w}},s},Editing{sp,fields}}
     # The reservation covers the missing elements. It starts above the
     # pool floor, ends below the control block and is already mapped.
-    case Lt32{} Push{Floor{},Push{Enlarge{Edge{key,w,at}},s}}: Run{ls,Push{Flag{False{}},s},Editing{sp,fields}}
+    case Lt32{} Push{Enlarge{Bottom{key}},Push{Enlarge{Edge{owner,w,at}},s}}:
+      Fork{Nat.is_eq(key,owner),Run{ls,Push{Flag{False{}},s},Editing{sp,fields}},Trap{}}
     case Gt32{} Push{Enlarge{Arena{+key}},Push{Enlarge{Edge{owner,w,at}},s}}:
       Fork{Nat.is_eq(key,owner),Run{ls,Push{Flag{False{}},s},Editing{sp,fields}},Trap{}}
     case Sub32{} Push{Enlarge{Edge{+owner,w,at}},Push{Enlarge{Arena{key}},s}}:
@@ -4376,13 +4392,13 @@ def enlarge_step(+inst: Instr, +stack: Stack, +ls: Locals, +sp: Slot, +fields: S
     case Add32{} Push{Enlarge{MissingSize{n,w}},Push{Enlarge{Edge{key,width,at}},s}}:
       Fork{Nat.is_eq(w,width),Run{ls,Push{Enlarge{NewEdge{key,at,n}},s},Editing{sp,fields}},Trap{}}
     case Gt32{} Push{Capacity{},Push{Enlarge{NewEdge{key,at,n}},s}}:
-      Run{ls,Push{Flag{False{}},s},Editing{sp,fields}}
+      mapped(fields,key,at,n,sp,ls,s)
     # One visit of the fill loop.
     case Ge32{} Push{Enlarge{FillBound{}},Push{Enlarge{Here{left}},s}}:
       Run{ls,Push{Flag{Nat.is_eq(left,0n)},s},Editing{sp,fields}}
     case Shl32{} Push{Small{n},Push{Enlarge{Here{left}},s}}:
       Run{ls,Push{Enlarge{HereOffset{Z.weight(n)}},s},Editing{sp,fields}}
-    case Add32{} Push{Enlarge{HereOffset{w}},Push{Enlarge{Edge{key,width,at}},s}}:
+    case Add32{} Push{Enlarge{HereOffset{w}},Push{Enlarge{FillBase{key,width}},s}}:
       Run{ls,Push{Enlarge{HereCell{key,w}},s},Editing{sp,fields}}
     case Add32{} Push{Flag{True{}},Push{Enlarge{Here{1n+left}},s}}:
       Run{ls,Push{Enlarge{Next{left}},s},Editing{sp,fields}}
@@ -4461,19 +4477,21 @@ def filled(current: Bool, +rows: S.Value, +i: Nat, ls: Locals, key: Nat, fields:
     Jump{0n,done,Editing{Saved{},Cell{key,Enlarge{Added{current,table_rows(rows),False{}}},fields}}},Trap{}}
 
 # The space check, the loop bound and the base address have to describe
-# the same missing elements behind the current rows.
-def fill_array(owner: Slot, body: Code, +i: Nat, c: Nat, +count: Nat, +key: Nat, at: Nat, length: Nat, size: Nat, +ls: Locals, fields: Slot, m: Nat) -> Flow:
+# the same missing elements behind the current rows. The visits see the
+# base only as the value that was checked here, so another cursor kept in
+# some other local cannot take its place.
+def fill_array(owner: Slot, body: Code, +i: Nat, c: Nat, b: Nat, +count: Nat, +key: Nat, at: Nat, agreed: Bool, length: Nat, size: Nat, +ls: Locals, fields: Slot, m: Nat) -> Flow:
   match owner:
-    case Inline{Rows{ptr,stride,cols,+xs}}:
-      frame : Locals = SetAt{c,Enlarge{FillBound{}},SetAt{2n+i,Unknown{},SetAt{1n+i,Unknown{},ls}}}
-      current = Bool.and(Nat.is_eq(at,S.rows(xs)),Bool.and(Nat.is_eq(length,S.rows(xs)),Nat.is_eq(size,count)))
+    case Inline{Rows{ptr,+stride,cols,+xs}}:
+      frame : Locals = SetAt{c,Enlarge{FillBound{}},SetAt{b,Enlarge{FillBase{key,stride}},SetAt{2n+i,Unknown{},SetAt{1n+i,Unknown{},ls}}}}
+      current = Bool.and(agreed,Bool.and(Nat.is_eq(at,S.rows(xs)),Bool.and(Nat.is_eq(length,S.rows(xs)),Nat.is_eq(size,count))))
       filled(current,fill_steps(count,body,i,frame,key,stride,m),i,ls,key,fields)
     case _: Trap{}
 
-def fill_loop(counter: Slot, bound: Slot, base: Slot, body: Code, i: Nat, c: Nat, ls: Locals, state: State, m: Nat) -> Flow:
+def fill_loop(counter: Slot, bound: Slot, base: Slot, body: Code, i: Nat, c: Nat, b: Nat, ls: Locals, state: State, m: Nat) -> Flow:
   match counter bound base state:
-    case Flag{False{}} Enlarge{Missing{count}} Enlarge{Edge{+key,w,at}} Editing{Saved{},Cell{owner,Enlarge{Room{length,size}},+fields}}:
-      Fork{Nat.is_eq(key,owner),fill_array(field(fields,key),body,i,c,count,key,at,length,size,ls,fields,m),Trap{}}
+    case Flag{False{}} Enlarge{Missing{count}} Enlarge{Edge{+key,w,at}} Editing{Saved{},Cell{owner,Enlarge{Room{agreed,length,size}},+fields}}:
+      Fork{Nat.is_eq(key,owner),fill_array(field(fields,key),body,i,c,b,count,key,at,agreed,length,size,ls,fields,m),Trap{}}
     case _ _ _ _: Trap{}
 
 # The bound and the base survive a visit only outside the counter and the
@@ -4486,7 +4504,7 @@ def enlarge_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limi
     case Step{Get{+i},Step{Get{+c},Step{Ge32{},Step{BrIf{1n},Step{Get{+b},tail}}}}}:
       +ls = ls
       visit : Code = Step{Get{i},Step{Get{c},Step{Ge32{},Step{BrIf{1n},Step{Get{b},tail}}}}}
-      Fork{Bool.and(outside(c,i),outside(b,i)),fill_loop(get(ls,i),get(ls,c),get(ls,b),visit,i,c,ls,state,m),Trap{}}
+      Fork{Bool.and(outside(c,i),outside(b,i)),fill_loop(get(ls,i),get(ls,c),get(ls,b),visit,i,c,b,ls,state,m),Trap{}}
     case other: loop_result(other,ls,state,first)
 
 def enlarged_fields(fields: Slot) -> S.Value:

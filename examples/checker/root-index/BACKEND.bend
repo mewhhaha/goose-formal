@@ -30,10 +30,10 @@ def scratch(side: Bool) -> Nat:
 def frame(+side: Bool, +n: Nat, +t: Nat, +saved: W.Locals) -> W.Locals:
   +k = S.shortfall(n,B.low(32n,t))
   +at = offset(side)
-  W.SetAt{7n,W.Enlarge{W.FillBound{}},W.SetAt{13n,W.Unknown{},W.SetAt{12n,W.Unknown{},W.SetAt{11n,W.Flag{False{}},
+  W.SetAt{7n,W.Enlarge{W.FillBound{}},W.SetAt{9n,W.Enlarge{W.FillBase{at,4n}},W.SetAt{13n,W.Unknown{},W.SetAt{12n,W.Unknown{},W.SetAt{11n,W.Flag{False{}},
   W.SetAt{10n,W.Enlarge{W.NewEdge{at,n,k}},W.SetAt{9n,W.Enlarge{W.Edge{at,4n,n}},W.SetAt{8n,W.Enlarge{W.Arena{at}},
   W.SetAt{scratch(side),W.Enlarge{W.MissingBytes{k,4n}},W.SetAt{7n,W.Enlarge{W.Missing{k}},
-  W.SetAt{6n,W.Offset{t},W.SetAt{5n,W.Full32{n},W.SetAt{4n,W.AllOnes32{},saved}}}}}}}}}}}}
+  W.SetAt{6n,W.Offset{t},W.SetAt{5n,W.Full32{n},W.SetAt{4n,W.AllOnes32{},saved}}}}}}}}}}}}}
 
 def turn(+k: Nat, +side: Bool, +n: Nat, +t: Nat, +saved: W.Locals, +m: Nat) ->
   {W.fill_turn(1n+k,visit(),11n,frame(side,n,t,saved),offset(side),4n,m) == W.FillOne{S.Ones{32n}} : W.FillStep}:
@@ -72,14 +72,14 @@ def fill(+k: Nat, +side: Bool, +n: Nat, +t: Nat, +saved: W.Locals, +m: Nat, +cel
           W.FillOne{S.Ones{32n}},W.FillOne{cell},turn(j,side,n,t,saved,m),one),
         fill(j,side,n,t,saved,m,cell,one))
 
-# The space check, the loop and the new cursor start at the old length n
-# and cover the same k elements.
+# The space and memory checks, the loop and the new cursor start at the
+# old length n and cover the same k elements.
 def agreed(+n: Nat, +k: Nat, +added: Nat) -> Bool:
-  Bool.and(Bool.and(Nat.is_eq(n,n),Bool.and(Nat.is_eq(n,n),Nat.is_eq(k,k))),Bool.and(Nat.is_eq(n,n),Nat.is_eq(k,added)))
+  Bool.and(Bool.and(Bool.and(Nat.is_eq(n,n),Nat.is_eq(k,k)),Bool.and(Nat.is_eq(n,n),Bool.and(Nat.is_eq(n,n),Nat.is_eq(k,k)))),Bool.and(Nat.is_eq(n,n),Nat.is_eq(k,added)))
 
 def agrees(+n: Nat, +k: Nat) -> {agreed(n,k,k) == True{} : Bool}:
-  %Equal.sym(Bool,Nat.is_eq(n,n),True{},Q.reflexive(n)) : {Bool.and(Bool.and(_,Bool.and(_,Nat.is_eq(k,k))),Bool.and(_,Nat.is_eq(k,k))) == True{} : Bool}
-  %Equal.sym(Bool,Nat.is_eq(k,k),True{},Q.reflexive(k)) : {Bool.and(_,_) == True{} : Bool}
+  %Equal.sym(Bool,Nat.is_eq(n,n),True{},Q.reflexive(n)) : {Bool.and(Bool.and(Bool.and(_,Nat.is_eq(k,k)),Bool.and(_,Bool.and(_,Nat.is_eq(k,k)))),Bool.and(_,Nat.is_eq(k,k))) == True{} : Bool}
+  %Equal.sym(Bool,Nat.is_eq(k,k),True{},Q.reflexive(k)) : {Bool.and(Bool.and(_,_),_) == True{} : Bool}
     {==}
 
 def appended(+side: Bool, +xs: List<&2,List<&2,Nat>>, +other: List<&2,List<&2,Nat>>, +i: Nat, +v: Nat,
