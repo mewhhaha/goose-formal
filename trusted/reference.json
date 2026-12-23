@@ -811,13 +811,13 @@
       }
     },
     {
-      "declarations": 467,
-      "kernel_sha256": "93dbffe2224fe6616ebdc22628b6e79db25642f8d81411c414b0e806bc267313",
+      "declarations": 476,
+      "kernel_sha256": "2b6a644ac6936d965a5a745aa5b506f2568c60f00aed8e7aee9b79835b74b272",
       "files": {
         "Signed.bend": "4b1d9643dee650025e2bbccee2deee82d706e9dcd22198d7c714f3b9ae0c5c2b",
         "Bits.bend": "04f1f5fb13c6626c3a555a0ef137763abceacc335a13035ec1fedfd89b6db312",
-        "Semantics.bend": "90c4c668dddd9802de350f1f2e185769257ce617ed66ddfad8a7f4c1c96b652d",
-        "Goose.bend": "081a7d5d3a6df1ca7094ed7ed46795d182edefbec254462664c6bc1a6b1e5067"
+        "Semantics.bend": "d38491ed6487e767475c1184d6ce0b59828c4081ee6f70312ce1261d54001a5e",
+        "Goose.bend": "3921ab9f9bfa0730b238c04fd22a310f3cc5a156ef1848fdd94a3a55924e2a42"
       }
     }
   ],
@@ -831,11 +831,11 @@
       }
     },
     {
-      "declarations": 831,
-      "kernel_sha256": "c6746f0bf8169a6219ff1210852f301df7aa1c9bbddc2f3d31ed2bcced8a83d8",
+      "declarations": 905,
+      "kernel_sha256": "e65175523d6cd1ababaa862ca75bd3d59dca600530d3953e44e58d2519ef5448",
       "files": {
-        "Wasm.bend": "b1875752af14d553364cb5f8e657973527bd1797cddf7c7616fbe97615eb5ec3",
-        "Encode.bend": "e1ffe1cd47affe1be15052452d164d23d2805ccc28c90f8f7491aac2c27c9979"
+        "Wasm.bend": "1e4435fee04bb2e28ff49991bbce1c19774b61601f6adc97d30771f603b76509",
+        "Encode.bend": "fad9f4524df8ba47b31dd682e9b5db27ae6a5c0b9b852e165280827a7fa44c8d"
       }
     }
   ],
@@ -1185,9 +1185,9 @@
     },
     {
       "declarations": 34,
-      "kernel_sha256": "93b96311aa17d865f1c0c47c039462223f809ae5d869dc8c1645e585f580f704",
+      "kernel_sha256": "0bf0c405f69f48480fd6a4de5dd6e87a937014ae17d23c45de94057d326c1cb1",
       "files": {
-        "Contracts.bend": "2cf6ac45601d70a2373337aa1ddbe3bf333e1486c5dbd5a4ce319b7b82afd5a4"
+        "Contracts.bend": "be81dc029fe560655360b68455488ce78a45525870d4e4a1b7f5cd46e4e638e5"
       }
     }
   ],
@@ -2273,13 +2273,13 @@
       }
     },
     {
-      "declarations": 353,
-      "kernel_sha256": "bbd448265202ad4419f7c9b262513687acd463f838a0eb889c3854d2379a4c88",
+      "declarations": 356,
+      "kernel_sha256": "669619616959673f2880928322a5ee4fb3a7538cc9e2340fcd73dfe99034d779",
       "files": {
         "Store.bend": "15aa02526b6d6e4697b22c6bda50f71ba53573c4669d94e31f0c8ca77dcf5506",
         "Memory.bend": "5f8d6a16d4975a812a018c1b8a8b45c9e2016426f7aa9ee0e3abf16778a0b40d",
         "Bounds.bend": "ae5b5726f285bd2270f878c2183df78345b2096ba3adf197f9f987364d265326",
-        "Refine.bend": "9920d6456910b994c10e03b9cdce72d12934dec2f18eac4ce4e655fcda47a499"
+        "Refine.bend": "41107d6c8e8a2bed702e30ae60265b08c7c109dbbbabaaf56215ea82706ee87e"
       }
     }
   ]
