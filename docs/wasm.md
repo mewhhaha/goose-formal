@@ -578,6 +578,12 @@ including both arms of each condition and the early return.
 As for the other writers, the free space is an assumption and the
 output has no active alias list.
 
+`cc_region_call` appends one row to another field of the same record,
+and only for a known function. The machine starts from the reserved
+table, so the target puts that table before the record's other fields.
+[region_call.py](../tests/region_call.py) compares all of memory in Node
+and rejects changed instructions.
+
 `W.field_writer` runs the quoted body and appends literals directly. At
 a call of `cc_number` it reserves 64 bytes and records the argument, the
 header and the bytes so far. It does not run the call. The recorded

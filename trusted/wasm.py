@@ -601,7 +601,11 @@ class Target:
                         and capture.receiver in (None, index) and (not capture.stores or index in capture.stores)
                         and not layout["name"].startswith("const "))
             cells = "W.Unknown{}"
-            for i, field in reversed(list(enumerate(leaves(layout), first))):
+            order = list(enumerate(leaves(layout), first))
+            if capture.evidence["functions"][0].get("guarded_push"):
+                # The machine starts from the reserved table of the first cell.
+                order.sort(key=lambda item: not item[1].get("table", {}).get("append"))
+            for i, field in reversed(order):
                 if table := field.get("table"):
                     columns = "W.Unknown{}"
                     for col in reversed(table["columns"]):

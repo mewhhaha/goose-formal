@@ -1836,7 +1836,7 @@ def audit_inputs(kernel, signature, capture, function, target):
         value = "Semantics_3a_blank"
         if trace is not None:
             value = f"(Semantics_3a_put {nat(trace, 8191)} (Semantics_3a_bit (.True, ())) {value})"
-        cells = constructor("Wasm_3a_Unknown")
+        cells, reserved = constructor("Wasm_3a_Unknown"), None
         for i, field in reversed(list(enumerate(observed, first))):
             table = field.get("table")
             tag = ("buffer" if emission and emission["code"] == field["ordinal"] else
@@ -1897,10 +1897,15 @@ def audit_inputs(kernel, signature, capture, function, target):
             else:
                 kind = {1: "Flag", 4: "Full32", 8: "Full32", 6: "Small", 5: "Long", 9: "Long"}[field["type"]]
                 slot = constructor("Wasm_3a_" + kind, f"(Semantics_3a_bits64 x{i})" if masked else f"x{i}")
-            if not mutable:
+            if root.get("guarded_push") and table and table.get("append"):
+                # The machine finds the reserved table in the first cell.
+                reserved = offset, slot
+            elif not mutable:
                 cells = constructor("Wasm_3a_Cell", offset, slot, cells)
             else:
                 cells = constructor("Wasm_3a_Entry", offset, ordinal, slot, cells)
+        if reserved:
+            cells = constructor("Wasm_3a_Cell", *reserved, cells)
         if embedded[position]:
             key = nat(embedded[position]["ordinal"], 8191)
             value = f"(Semantics_3a_put {key} {value} Semantics_3a_blank)"
