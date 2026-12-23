@@ -9,6 +9,7 @@ import ./LinkedGuard.bend as J
 import ./WideCast.bend as L
 import ./IndexKey.bend as K
 import ./Unwrap.bend as U
+import ./UnwrapCalls.bend as H
 import ./Token.bend as T
 import ./Capture.bend as C
 import ./Requires.bend as R
@@ -19,20 +20,6 @@ def Total(v: S.Value) -> Type:
 
 def Holds(v: S.Value) -> Type:
   {v == S.bit(True{}) : S.Value}
-
-def gate() -> S.Gate:
-  S.Both{S.TagIs{2n,True{},18n},S.TagIs{0n,False{},23n}}
-
-# The endpoint in the entry condition is the node where a walk stops.
-def follow(n: Nat, +xs: List<&2,List<&2,Nat>>, +i: Nat) -> {S.follow(n,xs,7n,True{},gate(),i) == K.unwrap(n,xs,i) : S.Value}:
-  match n:
-    case 0n: {==}
-    case 1n+ +k:
-      +j = L.link(xs,i)
-      %follow(k,xs,j) :
-        {S.follow(1n+k,xs,7n,True{},gate(),i) == Bool.pick(S.Value,Cmp.is_lt(Z.compare(i,0n)),S.word(i),S.within(Nat.is_lt(i,S.rows(xs)),
-          Bool.pick(S.Value,Bool.and(Nat.is_eq(D.wide(D.value(xs,i,2n)),18n),Nat.is_eq(D.value(xs,i,0n),23n)),_,S.word(i)))) : S.Value}
-      {==}
 
 def missed(+b: Nat, +c: Bool) -> Total(A.miss(b,c)):
   (S.Pair{S.Bit{False{}},S.Field{36n,S.Limit{True{},0n},S.Field{37n,S.Word{b},S.Field{38n,S.Bit{c},S.EmptyRecord{}}}}},{==})
@@ -167,7 +154,7 @@ def rooted(+xs: List<&2,List<&2,Nat>>, +zs: List<&2,List<&2,Nat>>, +fs: List<&2,
       S.binary(S.Lt{},S.Exact{},s,S.length(S.table(zs))),S.bit(True{})),S.bit(True{})))
 
 def walked(+xs: List<&2,List<&2,Nat>>, i: S.Value) -> S.Value:
-  S.path_end(i,S.table(xs),7n,True{},gate())
+  S.path_end(i,S.table(xs),7n,True{},H.gate())
 
 def pathed(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<&2,List<&2,Nat>>, +fs: List<&2,List<&2,Nat>>, +t: S.Value) -> S.Value:
   +s = S.widen32(col(xs,t,11n))
@@ -245,7 +232,7 @@ def climbed(+xs: List<&2,List<&2,Nat>>, +zs: List<&2,List<&2,Nat>>, +fs: List<&2
   Total(K.then(K.unwrap(1n+S.rows(xs),xs,t),+u => A.base(xs,zs,fs,f,b,c,u))):
   +n = S.visits(S.table(xs))
   after(K.unwrap(n,xs,t),+v => rooted(xs,zs,fs,v),+u => A.base(xs,zs,fs,f,b,c,u),U.deref(n,xs,t),{==},
-    (%follow(n,xs,t) : Holds(rooted(xs,zs,fs,_)) ok),+u => yes => base(xs,zs,fs,f,b,c,u,yes))
+    (%H.follow(n,xs,t) : Holds(rooted(xs,zs,fs,_)) ok),+u => yes => base(xs,zs,fs,f,b,c,u,yes))
 
 def naming(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<&2,List<&2,Nat>>, +fs: List<&2,List<&2,Nat>>, +b: Nat, +c: Bool, +u: S.Value) -> S.Value:
   +s = S.widen32(u)
@@ -289,12 +276,12 @@ def total(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<&2,L
   +fine = Equal.trans(S.Value,pathed(xs,ys,zs,fs,walked(xs,S.word(i))),G.eval(R.entry(),C.inputs(xs,ys,zs,fs,a,b,c,i),S.Exact{}),S.bit(True{}),
     Equal.sym(S.Value,G.eval(R.entry(),C.inputs(xs,ys,zs,fs,a,b,c,i),S.Exact{}),pathed(xs,ys,zs,fs,walked(xs,S.word(i))),condition(xs,ys,zs,fs,a,b,c,i)),ok)
   after(K.unwrap(n,xs,i),+v => pathed(xs,ys,zs,fs,v),+j => A.path(xs,ys,zs,fs,b,c,j),U.deref(n,xs,i),{==},
-    (%follow(n,xs,i) : Holds(pathed(xs,ys,zs,fs,_)) fine),+j => yes => path(xs,ys,zs,fs,b,c,j,yes))
+    (%H.follow(n,xs,i) : Holds(pathed(xs,ys,zs,fs,_)) fine),+j => yes => path(xs,ys,zs,fs,b,c,j,yes))
 
 # A negative node satisfies the condition even with empty tables.
 def stopped(+i: Nat, sign: {Z.compare(i,0n) == LT{} : Cmp}) -> {walked(Nil{},S.word(i)) == S.word(i) : S.Value}:
   %Equal.sym(Cmp,Z.compare(i,0n),LT{},sign) :
-    {Bool.pick(S.Value,Cmp.is_lt(_),S.word(i),S.within(Nat.is_lt(i,0n),Bool.pick(S.Value,S.follows(gate(),i,S.row_at(Nil{},i)),S.Fault{},S.word(i)))) == S.word(i) : S.Value}
+    {Bool.pick(S.Value,Cmp.is_lt(_),S.word(i),S.within(Nat.is_lt(i,0n),Bool.pick(S.Value,S.follows(H.gate(),i,S.row_at(Nil{},i)),S.Fault{},S.word(i)))) == S.word(i) : S.Value}
   {==}
 
 def lower(sign: Cmp, rest: S.Value) -> S.Value:

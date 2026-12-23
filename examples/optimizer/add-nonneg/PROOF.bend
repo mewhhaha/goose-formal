@@ -5,6 +5,7 @@ import ./Model.bend as M
 import ./Capture.bend as C
 import ./Safety.bend as Safety
 import ./LAWS.bend as L
+import ./SlotCalls.bend as N
 
 import ./DownSweep.bend as DS
 import ./RowBound.bend as H
@@ -58,3 +59,6 @@ def Safety.total(xs,n,key,ok):
 
 def Safety.satisfiable():
   ([[5n],[9n]],1n,7n,{==})
+
+def Safety.calls(xs,n,key,ok):
+  N.calls(xs,n,key,ok)
