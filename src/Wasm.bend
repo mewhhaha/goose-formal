@@ -51,6 +51,8 @@ type Instr is Data:
   StoreHalf{}
   LoadBytes64{}
   StoreBytes64{}
+  LoadBytes32{}
+  StoreBytes32{}
   StoreF32{}
   StoreF64{}
   Static32{lo: Nat, mid: Nat, hi: Nat}
@@ -4024,6 +4026,9 @@ def reads_only(code: Code) -> Bool:
     case Step{StoreHalf{},_}: False{}
     case Step{Store64{},_}: False{}
     case Step{StoreBytes64{},_}: False{}
+    case Step{StoreBytes32{},_}: False{}
+    case Step{StoreF32{},_}: False{}
+    case Step{StoreF64{},_}: False{}
     case Step{StoreNext64{},_}: False{}
     case Step{StorePair{},_}: False{}
     case Step{Copy{},_}: False{}
@@ -7365,6 +7370,8 @@ def frame_word(i: Instr, v: Slot) -> Slot:
   match i v:
     case StoreF32{} Float32{x}: Parcel{S.byte_image(4n,x)}
     case StoreF64{} Float64{x}: Parcel{S.byte_image(8n,x)}
+    case StoreBytes32{} Flag{False{}}: Parcel{S.byte_image(4n,0n)}
+    case StoreBytes32{} Parcel{+xs}: Bool.pick(Slot,Nat.is_eq(S.count(xs),4n),Parcel{xs},Unknown{})
     case StoreBytes64{} Long{x}: Parcel{S.byte_image(8n,x)}
     case StoreBytes64{} Parcel{+xs}: Bool.pick(Slot,Nat.is_eq(S.count(xs),8n),Parcel{xs},Unknown{})
     case _ _: Unknown{}
@@ -7374,24 +7381,39 @@ def frame_byte(v: Slot) -> Slot:
     case Parcel{x <> Nil{}}: Small{x}
     case _: Unknown{}
 
+# A writer keeps its frame and its output in one state. It copies the
+# bytes from the frame to the output without reading them one by one.
+def image_step(i: Instr, s: Stack, ls: Locals, +frame: State, m: Nat, budget: Nat) -> Flow:
+  match i s:
+    case StoreF32{} Push{v,Push{Frame{at},rest}}: write_bytes(frame_word(StoreF32{},v),Frame{at},ls,rest,frame)
+    case StoreF64{} Push{v,Push{Frame{at},rest}}: write_bytes(frame_word(StoreF64{},v),Frame{at},ls,rest,frame)
+    case StoreBytes32{} Push{v,Push{Frame{at},rest}}: write_bytes(frame_word(StoreBytes32{},v),Frame{at},ls,rest,frame)
+    case StoreBytes64{} Push{v,Push{Frame{at},rest}}: write_bytes(frame_word(StoreBytes64{},v),Frame{at},ls,rest,frame)
+    case LoadBytes32{} Push{Frame{at},rest}: push(block_load(4n,Frame{at},frame),ls,rest,frame)
+    case Add32{} Push{Offset{n},Push{Frame{at},rest}}: literal_address(Nat.add(at,n),ls,rest,frame)
+    # The array has one element and its index is a constant.
+    case Gt32{} Push{Flag{b},Push{Flag{a},rest}}: Run{ls,Push{Flag{Bool.and(a,Bool.not(b))},rest},frame}
+    case op stack: advance_step(op,stack,ls,frame,m,budget)
+
+def writer_step(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
+  image_step(i,s,ls,state,m,budget)
+
+def write_values(+code: Code, +ls: Locals, m: Nat) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
+  observe(drive(~writer_step,~nested,code,start,m,10n,10n,allowance(code)))
+
 # The trip counter and its byte offset are constants. Settle them, so that
 # a later use does not repeat the arithmetic behind them.
 def value_step(i: Instr, s: Stack, ls: Locals, +frame: State, m: Nat, budget: Nat) -> Flow:
   match i s:
-    case StoreF32{} Push{v,Push{Frame{at},rest}}: write_bytes(frame_word(StoreF32{},v),Frame{at},ls,rest,frame)
-    case StoreF64{} Push{v,Push{Frame{at},rest}}: write_bytes(frame_word(StoreF64{},v),Frame{at},ls,rest,frame)
-    case StoreBytes64{} Push{v,Push{Frame{at},rest}}: write_bytes(frame_word(StoreBytes64{},v),Frame{at},ls,rest,frame)
     case Load8{} Push{Frame{at},rest}: push(frame_byte(block_load(1n,Frame{at},frame)),ls,rest,frame)
-    case Add32{} Push{Offset{n},Push{Frame{at},rest}}: literal_address(Nat.add(at,n),ls,rest,frame)
     case Mul64{} Push{Long{8n},Push{Long{x},rest}}: settle_byte(S.multiply(64n,x,8n),k => Run{ls,Push{Long{k},rest},frame})
     case Add64{} Push{Long{1n},Push{Long{x},rest}}: settle_byte(S.sum(64n,x,1n),k => Run{ls,Push{Long{k},rest},frame})
     case Or64{} Push{Shifted64{x,n},Push{Long{a},rest}}:
       settle_byte(B.low(6n,n),k => Run{ls,Push{Long{B.word_or(64n,a,B.low(64n,B.shift(k,x)))},rest},frame})
     # There is no output buffer that bounds a 32-bit count.
     case Extend32{} Push{Offset{n},rest}: Run{ls,Push{Long{B.low(32n,n)},rest},frame}
-    # The array has one element and its index is a constant.
-    case Gt32{} Push{Flag{b},Push{Flag{a},rest}}: Run{ls,Push{Flag{Bool.and(a,Bool.not(b))},rest},frame}
-    case op stack: advance_step(op,stack,ls,frame,m,budget)
+    case op stack: image_step(op,stack,ls,frame,m,budget)
 
 def beside_record(mine: Bool, i: Instr, s: Stack, ls: Locals, record: State, frame: State, m: Nat, budget: Nat) -> Flow:
   match mine:

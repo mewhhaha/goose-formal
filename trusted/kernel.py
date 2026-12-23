@@ -2906,7 +2906,10 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             # The bytes of a floating-point value live in a private frame.
             if runner != f"(Wasm_3a_run Target_3a_code {slots} x{m})":
                 raise ValueError("the bytes of a floating-point value need an ordinary function")
-            runner = f"(Wasm_3a_run__values +Target_3a_code +{slots} x{m})"
+            if records and signature.get("writer"):
+                raise ValueError("unexpected record beside the bytes of a floating-point value")
+            name = "write__values" if signature.get("writer") else "run__values"
+            runner = f"(Wasm_3a_{name} +Target_3a_code +{slots} x{m})"
         expected["Target_3a_execution"] = (bind(inputs)
             + f"{{{runner} == {evaluate(m)} : Semantics_3a_Value}}")
         expected["Target_3a_compiled"] = transfer(inputs, runner, True)

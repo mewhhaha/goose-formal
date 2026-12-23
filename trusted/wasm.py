@@ -244,6 +244,8 @@ def instruction(r, op, images=None, byte_result=False, runtime=False):
             # The length of an inline field of a packed record. The
             # model has no such buffer, so running this load is a fault.
             return f"Unread{{{offset}n}}"
+        if (align, offset) == (0, 0):
+            return "LoadBytes32{}" if op == 0x28 else "StoreBytes32{}"
         expect(align == 2 and offset in (0, 4, 8, 12, 16, 20), "unsupported i32 field access")
         tag = "Load32" if op == 0x28 else "Store32"
         return f"{tag}{{{offset}n}}"
@@ -1083,6 +1085,16 @@ def writer_space(ir, functions, index=0):
             return sizes[root]
         inputs = {p["symbol"]: i for i, p in enumerate(chain(nodes, nodes[root]["first"]))}
 
+        def image_size(arg):
+            """The size of a local floating-point array whose bytes are named, or None."""
+            decl = nodes[ir["symbols"][arg["symbol"]]["node"]] if arg["kind"] == 17 else arg
+            view = nodes[decl["right"]] if decl["kind"] == 10 else arg
+            if view["kind"] != 20 or not ir["symbols"][view["symbol"]]["flags"] & 64:
+                return None
+            ty = ir["types"][nodes[view["first"]]["type_id"]]
+            expect(ty["kind"] == 5 and ty["element"] in (10, 11) and ty["count"] == 1, "expected one floating-point element")
+            return ty["size"]
+
         def length_of(arg):
             expect(arg["kind"] == 17 and arg["symbol"] in inputs
                    and ir["types"][arg["type_id"]]["size"] == 8,
@@ -1091,9 +1103,15 @@ def writer_space(ir, functions, index=0):
 
         def lengths_of(args):
             """The bytes of all literals, and the slices of unknown length."""
-            literals = [a for a in args if a["kind"] == 14]
-            return (sum(len(output_bytes(ir["tokens"][a["token"]]["text"])) for a in literals),
-                    [length_of(a) for a in args if a["kind"] != 14])
+            fixed, lengths = 0, []
+            for arg in args:
+                if arg["kind"] == 14:
+                    fixed += len(output_bytes(ir["tokens"][arg["token"]]["text"]))
+                elif (size := image_size(arg)) is not None:
+                    fixed += size
+                else:
+                    lengths.append(length_of(arg))
+            return fixed, lengths
 
         def amount(stmt):
             expect(stmt["kind"] == 20, "expected writer call")

@@ -744,7 +744,7 @@ class Capture:
             return f"W.walk_tables({args})"
         if self.evidence["functions"][0].get("float_frame"):
             require(bound is None, "unexpected walk beside the bytes of a floating-point value")
-            return f"W.run_values({args})"
+            return f"W.write_values({args})" if self.writer else f"W.run_values({args})"
         return f"W.walk({args}, p{bound})" if bound is not None else f"W.run({args})"
 
     def rows_json(self):
@@ -2151,6 +2151,11 @@ class Projection:
                 t = row(self.types, p["type_id"])
                 if mutable_bytes(t):
                     require(writer.setdefault("slice_id", t["id"]) == t["id"], "mixed slice representations")
+                    desc = {"name": "u8[:]"}
+                elif self.functions and byte_view(t) and t["array_kind"] == 5 and t["flags"] == 4:
+                    # A specialization of u8[:] for the bytes of a local.
+                    require(frozen_slice_id in (None, t["id"]), "mixed read-only slice representations")
+                    frozen_slice_id = t["id"]
                     desc = {"name": "u8[:]"}
             elif not (ref or writer) and i not in positions and p["type_id"] not in TYPES:
                 t = row(self.types, p["type_id"])
@@ -5847,6 +5852,9 @@ class Projection:
         init = row(self.nodes, n["right"])
         require(not n["flags"] & (1 << 23) and n["type_id"] == init["type_id"],
                 "expected a single writer local without conversion")
+        if self.float_array(n["type_id"]):
+            require(not n["flags"] & 1, "expected an array that never changes")
+            return self.bind_float_array(fn, n, scope)
         if init["kind"] != 24:
             compact = (init["kind"] == 12 and init["type_id"] == 5 and bool(n["flags"] & 1)
                        and self.encoded_local(fn, n))
@@ -8905,8 +8913,9 @@ class Projection:
             return "G.Block{" + term(n["first"]) + "}"
         if k == 45 and ty in (10, 11):
             source = row(nodes, n["left"])
-            require(source["type_id"] == 21 - ty and sym == -1 and bool(n["flags"] & 512) == (ty == 10),
-                    "expected f64 as! f32 or f32 as f64")
+            # Both casts to f32 round to the nearest value.
+            require(source["type_id"] == 21 - ty and sym == -1 and (ty == 10 or not n["flags"] & 512),
+                    "expected f64 as f32, f64 as! f32 or f32 as f64")
             return ("G.Demote{" if ty == 10 else "G.Promote{") + term(n["left"]) + "}"
         if k == 45 and ty == 4 and row(nodes, n["left"])["type_id"] == 5 and not n["flags"] & 512:
             return f"G.Cast32{{{self.term(n['left'], scope, forward=forward)}}}"

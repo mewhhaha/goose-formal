@@ -2194,5 +2194,7 @@
   {"function": "cc_zero_initializer", "module": "codegen_c.goose", "proofs": "emission/zero"},
   {"function": "float_bits", "module": "model.goose", "proofs": "floats/bits"},
   {"function": "set_token_float", "module": "model.goose", "proofs": "floats/setter"},
-  {"function": "set_node_float", "module": "model.goose", "proofs": "floats/setter"}
+  {"function": "set_node_float", "module": "model.goose", "proofs": "floats/setter"},
+  {"function": "wb_f64", "module": "wasm.goose", "proofs": "floats/double"},
+  {"function": "wb_f32", "module": "wasm.goose", "proofs": "floats/single", "contracts": "floats/single/conditions.json"}
 ]
