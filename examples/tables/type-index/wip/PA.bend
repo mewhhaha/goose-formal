@@ -246,7 +246,7 @@ def appended(+t: List<&2,List<&2,Nat>>, +a: List<&2,List<&2,Nat>>, +b: List<&2,L
     +d0: Nat, +h0: Nat, +d1: Nat, +h1: Nat, +d2: Nat, +h2: Nat, +old: W.Slot, +m: Nat) ->
   {X.visited(t,n,W.LeaveIndex{X.fields(t,a,b,n,d0,h0,d1,h1,d2,h2),W.index_long(x),W.index_long(y)},X.counted(X.nested(Target.callee180(),a,X.behind(b,X.result(X.plain(t,n))),n,r,d1,h1,d2,h2,m),t,n,d0,h0,d1,h1,d2,h2),
      X.counted(X.nested(Target.callee180(),a,X.behind(b,X.result(X.array(t,n))),n,r,d1,h1,d2,h2,m),t,n,d0,h0,d1,h1,d2,h2)) ==
-   W.index_visit(X.append(Target.code()),W.Mutable{r,0n,old},x,y,X.fields(t,a,b,n,d0,h0,d1,h1,d2,h2),48n,m) : W.IndexTurn}:
+   W.index_visit(X.append(Target.code()),W.Mutable{r,0n,old},x,y,X.fields(t,a,b,n,d0,h0,d1,h1,d2,h2),32n,m) : W.IndexTurn}:
   +leave : W.IndexTurn = W.LeaveIndex{X.fields(t,a,b,n,d0,h0,d1,h1,d2,h2),W.index_long(x),W.index_long(y)}
   +rest = C.after(78n,X.append(Target.code()))
   +one = X.counted(X.nested(Target.callee180(),a,X.behind(b,X.result(X.plain(t,n))),n,r,d1,h1,d2,h2,m),t,n,d0,h0,d1,h1,d2,h2)

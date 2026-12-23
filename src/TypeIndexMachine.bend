@@ -67,13 +67,13 @@ def nested(+body: W.Code, +a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, 
 
 # Run a part of one visit. A stage keeps the code behind it opaque.
 def go(+code: W.Code, f: W.Flow, +m: Nat) -> W.Flow:
-  W.dispatch(~W.index_advance,~W.nested,~W.index_call,code,f,m,0n,0n,48n)
+  W.dispatch(~W.index_advance,~W.nested,~W.index_call,code,f,m,0n,0n,32n)
 
 def stage(from: Nat, count: Nat, code: W.Code, rest: W.Code) -> W.Code:
   C.take(count,C.after(from,code),rest)
 
 def turned(f: W.Flow) -> W.IndexTurn:
-  W.index_turned(f,48n)
+  W.index_turned(f,32n)
 
 # A row of checks that hold for every input.
 def checked(n: Nat, f: W.Flow) -> W.Flow:
@@ -189,7 +189,7 @@ def publishing(+b: List<&2,List<&2,Nat>>, +h: Nat, f: W.Flow) -> W.Flow:
     W.Fork{current(b,h),W.Fork{longer(b,h),checked(2n,f),W.Trap{}},W.Trap{}})})})
 
 def frame() -> W.State:
-  W.Copying{W.Saved{},48n,W.Unknown{}}
+  W.Copying{W.Saved{},32n,W.Unknown{}}
 
 def begun(+t: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +n: Nat, +x: W.Slot, +y: W.Slot, +r: Nat, d0: Nat, h0: Nat, d2: Nat, h2: Nat, +old: W.Slot) -> W.Locals:
   called(n,r,old,opened(t,b,n,d0,h0,d2,h2,W.index_locals(W.Mutable{r,0n,old},x,y)))
@@ -210,3 +210,11 @@ def visited(+t: List<&2,List<&2,Nat>>, +n: Nat, leave: W.IndexTurn, plain: W.Ind
   guarded(t,n,leave,
     Bool.pick(W.IndexTurn,Cmp.is_ge(Nat.cmp(n,S.rows(t))),W.BadIndex{},Bool.pick(W.IndexTurn,Cmp.is_lt(Nat.cmp(n,S.rows(t))),
       Bool.pick(W.IndexTurn,Bool.not(Nat.is_eq(part(t,n,0n),5n)),plain,array),W.BadIndex{})))
+
+# The whole body, with every loop run to its end.
+def all(+code: W.Code, f: W.Flow, +m: Nat, +limit: Nat) -> W.Flow:
+  W.dispatch(~W.index_advance,~W.index_loop,~W.index_call,code,f,m,limit,limit,48n)
+
+# Everything behind the outermost block.
+def ending(+code: W.Code, f: W.Flow, +m: Nat, +limit: Nat) -> S.Value:
+  W.index_observe(all(C.after(21n,code),W.restore(W.EmptyStack{},W.leave(f)),m,limit))
