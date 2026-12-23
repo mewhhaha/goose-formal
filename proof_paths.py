@@ -564,7 +564,7 @@ def inspect(bend, run, source, modules, expected):
 
 
 def proof(book, capture, contracts, expected, target, supplied_laws=False):
-    params = {f"p{i}": capture.param_type(ty) for i, ty in enumerate(capture.parameters)}
+    params = {f"p{i}": capture.param_type(i) for i in range(len(capture.parameters))}
     names = list(params)
     args = ", ".join(names)
     entry = contracts and contracts.entry

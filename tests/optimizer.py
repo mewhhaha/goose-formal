@@ -29,7 +29,9 @@ def join_probes(source):
     assert report["repeats"] == [(slots[b]["id"], slots[a]["id"]) for a, b in [(0,1), (12,13), (15,16)]]
     assert [i for i, _ in report["ranges"]] == [slots[10]["id"]]
     assert not report["framed"]
-    assert report["remaining"] == {22: 6}
+    # A call and a store cannot shorten a slice the function owns.
+    assert report["flow"] == [slots[a]["id"] for a in (9, 14)]
+    assert report["remaining"] == {22: 4}
 
 
 def guard_probes(source):
@@ -52,7 +54,9 @@ def guard_probes(source):
                                (accesses[17]["id"], ("u8", 255, 0))]
     # Only the inner access in b[a[i]] is checked against the length of a.
     assert [i for i, _ in report["conjunctions"]] == [n["id"] for n in accesses[19:21]]
-    assert report["remaining"] == {22: 12, 23: 1}
+    # A call that cannot change the slice or the index keeps the facts.
+    assert report["flow"] == [accesses[a]["id"] for a in (5, 25)]
+    assert report["remaining"] == {22: 10, 23: 1}
     nodes = ir["nodes"]
     for _, test in report["conjunctions"]:
         nodes[test]["integer"] = 53  # short-circuit OR
@@ -154,12 +158,12 @@ for run in report["runs"]:
         assert copies["returns"] > 0 and copies["branches"] > 0
     group = run["guards"]
     kinds = ("repeats", "framed", "ranges", "paired", "fixed", "arithmetic", "conjunctions", "counted")
-    matched = group["whole"] + [i for kind in kinds for i, _ in group[kind]]
+    matched = group["whole"] + group["flow"] + [i for kind in kinds for i, _ in group[kind]]
     assert len(set(matched)) == len(matched)
     assert len(matched) + sum(group["remaining"].values()) == group["total"]
     if run["level"] == 2:
         assert group["ranges"] and group["paired"] and group["arithmetic"] and group["conjunctions"]
-        assert group["counted"]
+        assert group["counted"] and group["flow"]
         assert group["whole"] and group["repeats"] and group["framed"]
     assert group["fixed"]
 optimizer.audit(arities, proof, optimizer.store_counts(report["runs"]),
@@ -202,6 +206,24 @@ with tempfile.TemporaryDirectory() as work:
         assert code.count(old) == 1
         (folder / "Guards.bend").write_text(code.replace(old, new))
         result = subprocess.run(["bend", "Guards.bend", "--verdict"], cwd=folder, capture_output=True, text=True)
+        if not result.returncode or f"Location: {name}" not in result.stdout + result.stderr:
+            raise AssertionError(result)
+with tempfile.TemporaryDirectory() as work:
+    folder = Path(work)
+    (folder / "Guards.bend").write_text(code)
+    laws = (path.parent / "FactFlow.bend").read_text()
+    for old, new, name in [
+        ("implies(facts(s),Bool.and(ok(s),kept(", "implies(facts(s),Bool.or(ok(s),kept(", "flow"),
+        ("Bool.and(Nat.is_lt(x,y),Nat.is_le(y,z)),Nat.is_lt(x,z)",
+         "Bool.and(Nat.is_le(x,y),Nat.is_le(y,z)),Nat.is_lt(x,z)", "chain"),
+        ("Bool.and(Nat.is_le(x,y),Nat.is_lt(y,z)),Nat.is_lt(x,z)",
+         "Bool.and(Nat.is_le(x,y),Nat.is_le(y,z)),Nat.is_lt(x,z)", "under"),
+        ("== Nat.is_le(1n+x,n) :", "== Nat.is_le(x,n) :", "step"),
+        ("Holds(Nat.is_lt(x,n),", "Holds(Nat.is_le(x,n),", "grow"),
+    ]:
+        assert laws.count(old) == 1
+        (folder / "FactFlow.bend").write_text(laws.replace(old, new))
+        result = subprocess.run(["bend", "FactFlow.bend", "--verdict"], cwd=folder, capture_output=True, text=True)
         if not result.returncode or f"Location: {name}" not in result.stdout + result.stderr:
             raise AssertionError(result)
 print("Rejected guard removal after reassignments, calls, branch joins and index changes, and invalid slice bounds.")

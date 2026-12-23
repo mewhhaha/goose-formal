@@ -420,7 +420,7 @@ class Plan:
         book.opaque |= {WALK, REPLY}
         book.fuel, book.nodes = 30_000_000, 60_000_000
         self.model = model
-        self.types = {f"p{i}": capture.param_type(t) for i, t in enumerate(capture.parameters)}
+        self.types = {f"p{i}": capture.param_type(i) for i in range(len(capture.parameters))}
         self.names = list(self.types)
         if not capture.predicate:
             raise Unsupported("expected a recursive query that answers true or false")

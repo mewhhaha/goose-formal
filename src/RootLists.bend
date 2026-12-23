@@ -194,12 +194,15 @@ def fields(+rows: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +ys: List<&
 
 # The arguments of the call and the receiver address. Every other local
 # that the search reads is assigned within the same visit.
-def entry(+owner: W.Slot, +a: Nat, +b: Nat, +c: Nat) -> W.Locals:
-  W.SetAt{3n,W.Long{c},W.SetAt{2n,W.Long{b},W.SetAt{1n,W.Long{a},W.SetAt{0n,owner,W.BaseLocals{}}}}}
+# A caller fills them from the last argument to the first.
+def entry(inner: Bool, +owner: W.Slot, +a: Nat, +b: Nat, +c: Nat) -> W.Locals:
+  match inner:
+    case False{}: W.SetAt{3n,W.Long{c},W.SetAt{2n,W.Long{b},W.SetAt{1n,W.Long{a},W.SetAt{0n,owner,W.BaseLocals{}}}}}
+    case True{}: W.SetAt{0n,owner,W.SetAt{1n,W.Long{a},W.SetAt{2n,W.Long{b},W.SetAt{3n,W.Long{c},W.BaseLocals{}}}}}
 
-def scope(+owner: W.Slot, +first: Nat, +a: Nat, +b: Nat, +c: Nat) -> W.Locals:
+def scope(+inner: Bool, +owner: W.Slot, +first: Nat, +a: Nat, +b: Nat, +c: Nat) -> W.Locals:
   W.SetAt{7n,W.Unknown{},W.SetAt{13n,W.Unknown{},W.SetAt{7n,W.Unknown{},W.SetAt{6n,W.Offset{c},W.SetAt{5n,W.Offset{b},
-  W.SetAt{12n,W.Long{first},W.SetAt{11n,W.Long{first},W.SetAt{5n,W.Frame{16n},W.SetAt{4n,W.Frame{0n},entry(owner,a,b,c)}}}}}}}}}
+  W.SetAt{12n,W.Long{first},W.SetAt{11n,W.Long{first},W.SetAt{5n,W.Frame{16n},W.SetAt{4n,W.Frame{0n},entry(inner,owner,a,b,c)}}}}}}}}}
 
 def active(+rows: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +p: Nat, +q: Nat, +r: Nat) -> W.State:
   W.Editing{W.Enlarge{W.Draft{16n,Nil{}}},fields(rows,xs,ys,p,q,r)}
@@ -207,8 +210,8 @@ def active(+rows: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +ys: List<&
 def wanted(+b: Nat, +c: Nat) -> S.Atom:
   S.Pair{S.Pair{S.Word{1n},S.Word{b}},S.Pair{S.Pair{S.Word{2n},S.Word{c}},S.Bit{True{}}}}
 
-def searching(+fuel: Nat, +at: Nat, +rows: List<&2,List<&2,Nat>>, +owner: W.Slot, +first: Nat, +a: Nat, +b: Nat, +c: Nat, +state: W.State, +m: Nat) -> S.Value:
-  W.search_list(fuel,scan(),12n,W.Long{at},scope(owner,first,a,b,c),state,m)
+def searching(+inner: Bool, +fuel: Nat, +at: Nat, +rows: List<&2,List<&2,Nat>>, +owner: W.Slot, +first: Nat, +a: Nat, +b: Nat, +c: Nat, +state: W.State, +m: Nat) -> S.Value:
+  W.search_list(fuel,scan(),12n,W.Long{at},scope(inner,owner,first,a,b,c),state,m)
 
 def outcome(+found: S.Value, +same: S.Value, +fresh: S.Value) -> S.Value:
   S.choose(S.bit(W.is_bit(found)),S.choose(S.bit(W.bit_of(found)),same,fresh),S.Fault{})
@@ -217,11 +220,11 @@ def visit(+past: Bool, +order: Cmp, +root: Bool, +kind: Bool, +next: Nat) -> W.V
   Bool.pick(W.Visit,past,W.Past{},Bool.pick(W.Visit,Cmp.is_ge(order),W.Stray{},Bool.pick(W.Visit,Cmp.is_lt(order),
     Bool.pick(W.Visit,Bool.not(root),W.Onward{W.Long{next}},Bool.pick(W.Visit,Bool.not(kind),W.Onward{W.Long{next}},W.Found{})),W.Stray{})))
 
-def turn(+n: Nat, +rows: List<&2,List<&2,Nat>>, +owner: W.Slot, +first: Nat, +a: Nat, +b: Nat, +c: Nat, +state: W.State, +m: Nat,
+def turn(+inner: Bool, +n: Nat, +rows: List<&2,List<&2,Nat>>, +owner: W.Slot, +first: Nat, +a: Nat, +b: Nat, +c: Nat, +state: W.State, +m: Nat,
          +same: S.Value, +fresh: S.Value, +next: Nat, +later: S.Value, +past: Bool, +order: Cmp, +root: Bool, +kind: Bool,
-         rest: {outcome(searching(n,next,rows,owner,first,a,b,c,state,m),same,fresh) == S.choose(later,same,fresh) : S.Value}) ->
+         rest: {outcome(searching(inner,n,next,rows,owner,first,a,b,c,state,m),same,fresh) == S.choose(later,same,fresh) : S.Value}) ->
   {outcome(W.after_visit(visit(past,order,root,kind,next),W.search_list(n,scan(),12n,W.next_cursor(visit(past,order,root,kind,next)),
-      scope(owner,first,a,b,c),state,m)),same,fresh) ==
+      scope(inner,owner,first,a,b,c),state,m)),same,fresh) ==
    S.choose(S.choose(S.bit(past),S.bit(False{}),S.choose(S.bit(Cmp.is_lt(order)),
      S.choose(S.bit(Bool.and(root,Bool.and(kind,True{}))),S.bit(True{}),later),S.Fault{})),same,fresh) : S.Value}:
   match past order root kind:
@@ -234,20 +237,28 @@ def turn(+n: Nat, +rows: List<&2,List<&2,Nat>>, +owner: W.Slot, +first: Nat, +a:
 
 # The search visits the rows in list order for every admitted number of
 # visits, including a list that never ends.
-def search(+fuel: Nat, +at: Nat, +rows: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +address: Nat, +old: W.Slot,
+def search(+inner: Bool, +fuel: Nat, +at: Nat, +rows: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +address: Nat, +old: W.Slot,
            +p: Nat, +q: Nat, +r: Nat, +first: Nat, +a: Nat, +b: Nat, +c: Nat, +m: Nat, +same: S.Value, +fresh: S.Value) ->
-  {outcome(searching(fuel,at,rows,W.Mutable{address,0n,old},first,a,b,c,active(rows,xs,ys,p,q,r),m),same,fresh) ==
+  {outcome(searching(inner,fuel,at,rows,W.Mutable{address,0n,old},first,a,b,c,active(rows,xs,ys,p,q,r),m),same,fresh) ==
    S.choose(S.in_list(fuel,rows,3n,wanted(B.low(32n,b),B.low(32n,c)),at),same,fresh) : S.Value}:
-  match fuel:
-    case 0n: {==}
-    case 1n+n:
+  match inner fuel:
+    case _ 0n: {==}
+    case True{} 1n+n:
       +n = n
       +row = S.row_at(rows,at)
       +next = B.extend(31n,32n,S.cell(row,3n))
-      turn(n,rows,W.Mutable{address,0n,old},first,a,b,c,active(rows,xs,ys,p,q,r),m,same,fresh,next,
+      turn(True{},n,rows,W.Mutable{address,0n,old},first,a,b,c,active(rows,xs,ys,p,q,r),m,same,fresh,next,
         S.in_list(n,rows,3n,wanted(B.low(32n,b),B.low(32n,c)),next),
         Cmp.is_lt(Z.compare(at,0n)),Nat.cmp(at,S.rows(rows)),Nat.is_eq(S.cell(row,1n),B.low(32n,b)),Nat.is_eq(S.cell(row,2n),B.low(32n,c)),
-        search(n,next,rows,xs,ys,address,old,p,q,r,first,a,b,c,m,same,fresh))
+        search(True{},n,next,rows,xs,ys,address,old,p,q,r,first,a,b,c,m,same,fresh))
+    case False{} 1n+n:
+      +n = n
+      +row = S.row_at(rows,at)
+      +next = B.extend(31n,32n,S.cell(row,3n))
+      turn(False{},n,rows,W.Mutable{address,0n,old},first,a,b,c,active(rows,xs,ys,p,q,r),m,same,fresh,next,
+        S.in_list(n,rows,3n,wanted(B.low(32n,b),B.low(32n,c)),next),
+        Cmp.is_lt(Z.compare(at,0n)),Nat.cmp(at,S.rows(rows)),Nat.is_eq(S.cell(row,1n),B.low(32n,b)),Nat.is_eq(S.cell(row,2n),B.low(32n,c)),
+        search(False{},n,next,rows,xs,ys,address,old,p,q,r,first,a,b,c,m,same,fresh))
 
 # The compiled lookup and its source agree for every key and table. The
 # node arm omits the bounds test that its source comparison implies.
@@ -354,13 +365,13 @@ def appends(+rows: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +ys: List<
 
 # check_add_root after the query for the old head. The search is skipped
 # when the list is empty.
-def adding(+head: S.Value, +rows: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +address: Nat, +old: W.Slot,
+def adding(+inner: Bool, +head: S.Value, +rows: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +address: Nat, +old: W.Slot,
            +p: Nat, +q: Nat, +r: Nat, +a: Nat, +b: Nat, +c: Nat, +m: Nat) -> S.Value:
   +at = W.number_of(head)
   +same = receiver(rows,xs,ys)
   S.choose(S.bit(W.minus_one(head)),appended(rows,xs,ys,address,old,a,b,c,S.Ones{32n},m),
     S.choose(S.bit(W.is_word(head)),
-      outcome(searching(1n+S.rows(rows),at,rows,W.Mutable{address,0n,old},at,a,b,c,active(rows,xs,ys,p,q,r),m),same,
+      outcome(searching(inner,1n+S.rows(rows),at,rows,W.Mutable{address,0n,old},at,a,b,c,active(rows,xs,ys,p,q,r),m),same,
         appended(rows,xs,ys,address,old,a,b,c,S.Scalar{B.low(32n,at)},m)),S.Fault{}))
 
 def grow_head(+side: Bool, +owner: S.Value, +i: Nat, +v: Nat) -> S.Value:
@@ -378,51 +389,51 @@ def add_source(+head: S.Value, +rows: List<&2,List<&2,Nat>>, +xs: List<&2,List<&
     S.apply(~S.listed,S.table(rows),S.apply(~S.pair,S.apply(~S.pair,S.word(3n),head),S.Good{wanted(B.low(32n,b),B.low(32n,c))})),same,
     S.seq(owner,S.seq(owner,S.choose(S.bit(Cmp.is_ge(Z.compare(a,0n))),grow_head(True{},owner,a,v),grow_head(False{},owner,key_index(a),v)))))))
 
-def at_word(+x: Nat, +rows: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +address: Nat, +old: W.Slot,
+def at_word(+inner: Bool, +x: Nat, +rows: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +address: Nat, +old: W.Slot,
             +p: Nat, +q: Nat, +r: Nat, +a: Nat, +b: Nat, +c: Nat, +m: Nat) ->
-  {adding(S.word(x),rows,xs,ys,address,old,p,q,r,a,b,c,m) == add_source(S.word(x),rows,xs,ys,a,b,c) : S.Value}:
+  {adding(inner,S.word(x),rows,xs,ys,address,old,p,q,r,a,b,c,m) == add_source(S.word(x),rows,xs,ys,a,b,c) : S.Value}:
   +cell : S.Cell = S.Scalar{B.low(32n,x)}
   +same = receiver(rows,xs,ys)
   +fresh = appended(rows,xs,ys,address,old,a,b,c,cell,m)
   +later = extended(rows,xs,ys,a,fresh_row(a,b,c,cell))
   Equal.trans(S.Value,
-    outcome(searching(1n+S.rows(rows),x,rows,W.Mutable{address,0n,old},x,a,b,c,active(rows,xs,ys,p,q,r),m),same,fresh),
+    outcome(searching(inner,1n+S.rows(rows),x,rows,W.Mutable{address,0n,old},x,a,b,c,active(rows,xs,ys,p,q,r),m),same,fresh),
     S.choose(S.in_list(1n+S.rows(rows),rows,3n,wanted(B.low(32n,b),B.low(32n,c)),x),same,fresh),
     S.choose(S.in_list(1n+S.rows(rows),rows,3n,wanted(B.low(32n,b),B.low(32n,c)),x),same,later),
-    search(1n+S.rows(rows),x,rows,xs,ys,address,old,p,q,r,x,a,b,c,m,same,fresh),
+    search(inner,1n+S.rows(rows),x,rows,xs,ys,address,old,p,q,r,x,a,b,c,m,same,fresh),
     %appends(rows,xs,ys,address,old,a,b,c,cell,m) :
       {S.choose(S.in_list(1n+S.rows(rows),rows,3n,wanted(B.low(32n,b),B.low(32n,c)),x),same,fresh) ==
        S.choose(S.in_list(1n+S.rows(rows),rows,3n,wanted(B.low(32n,b),B.low(32n,c)),x),same,_) : S.Value}
       {==})
 
-def at_end(+rows: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +address: Nat, +old: W.Slot,
+def at_end(+inner: Bool, +rows: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +address: Nat, +old: W.Slot,
            +p: Nat, +q: Nat, +r: Nat, +a: Nat, +b: Nat, +c: Nat, +m: Nat) ->
-  {adding(S.boundary(True{},0n),rows,xs,ys,address,old,p,q,r,a,b,c,m) == add_source(S.boundary(True{},0n),rows,xs,ys,a,b,c) : S.Value}:
+  {adding(inner,S.boundary(True{},0n),rows,xs,ys,address,old,p,q,r,a,b,c,m) == add_source(S.boundary(True{},0n),rows,xs,ys,a,b,c) : S.Value}:
   appends(rows,xs,ys,address,old,a,b,c,S.Ones{32n},m)
 
-def at_head(+past: Bool, +inside: Bool, +v: Nat, +rows: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +address: Nat, +old: W.Slot,
+def at_head(+inner: Bool, +past: Bool, +inside: Bool, +v: Nat, +rows: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +address: Nat, +old: W.Slot,
            +p: Nat, +q: Nat, +r: Nat, +a: Nat, +b: Nat, +c: Nat, +m: Nat) ->
-  {adding(S.choose(S.bit(past),S.boundary(True{},0n),S.widen32(S.within(inside,S.word(v)))),rows,xs,ys,address,old,p,q,r,a,b,c,m) ==
+  {adding(inner,S.choose(S.bit(past),S.boundary(True{},0n),S.widen32(S.within(inside,S.word(v)))),rows,xs,ys,address,old,p,q,r,a,b,c,m) ==
    add_source(S.choose(S.bit(past),S.boundary(True{},0n),S.widen32(S.within(inside,S.word(v)))),rows,xs,ys,a,b,c) : S.Value}:
   match past inside:
-    case True{} _: at_end(rows,xs,ys,address,old,p,q,r,a,b,c,m)
+    case True{} _: at_end(inner,rows,xs,ys,address,old,p,q,r,a,b,c,m)
     case False{} False{}: {==}
-    case False{} True{}: at_word(B.extend(31n,32n,v),rows,xs,ys,address,old,p,q,r,a,b,c,m)
+    case False{} True{}: at_word(inner,B.extend(31n,32n,v),rows,xs,ys,address,old,p,q,r,a,b,c,m)
 
-def from_head(+sign: Cmp, +i: Nat, +j: Nat, +rows: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +address: Nat, +old: W.Slot,
+def from_head(+inner: Bool, +sign: Cmp, +i: Nat, +j: Nat, +rows: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +address: Nat, +old: W.Slot,
            +p: Nat, +q: Nat, +r: Nat, +a: Nat, +b: Nat, +c: Nat, +m: Nat) ->
-  {adding(first(xs,ys,i,j,sign),rows,xs,ys,address,old,p,q,r,a,b,c,m) == add_source(first(xs,ys,i,j,sign),rows,xs,ys,a,b,c) : S.Value}:
+  {adding(inner,first(xs,ys,i,j,sign),rows,xs,ys,address,old,p,q,r,a,b,c,m) == add_source(first(xs,ys,i,j,sign),rows,xs,ys,a,b,c) : S.Value}:
   match sign:
-    case LT{}: at_head(Cmp.is_ge(Z.compare(j,S.rows(ys))),Nat.is_lt(j,S.rows(ys)),S.cell(S.row_at(ys,j),0n),rows,xs,ys,address,old,p,q,r,a,b,c,m)
-    case EQ{}: at_head(Cmp.is_ge(Z.compare(i,S.rows(xs))),Nat.is_lt(i,S.rows(xs)),S.cell(S.row_at(xs,i),0n),rows,xs,ys,address,old,p,q,r,a,b,c,m)
-    case GT{}: at_head(Cmp.is_ge(Z.compare(i,S.rows(xs))),Nat.is_lt(i,S.rows(xs)),S.cell(S.row_at(xs,i),0n),rows,xs,ys,address,old,p,q,r,a,b,c,m)
+    case LT{}: at_head(inner,Cmp.is_ge(Z.compare(j,S.rows(ys))),Nat.is_lt(j,S.rows(ys)),S.cell(S.row_at(ys,j),0n),rows,xs,ys,address,old,p,q,r,a,b,c,m)
+    case EQ{}: at_head(inner,Cmp.is_ge(Z.compare(i,S.rows(xs))),Nat.is_lt(i,S.rows(xs)),S.cell(S.row_at(xs,i),0n),rows,xs,ys,address,old,p,q,r,a,b,c,m)
+    case GT{}: at_head(inner,Cmp.is_ge(Z.compare(i,S.rows(xs))),Nat.is_lt(i,S.rows(xs)),S.cell(S.row_at(xs,i),0n),rows,xs,ys,address,old,p,q,r,a,b,c,m)
 
-def adds(+rows: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +address: Nat, +old: W.Slot,
+def adds(+inner: Bool, +rows: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +address: Nat, +old: W.Slot,
          +p: Nat, +q: Nat, +r: Nat, +a: Nat, +b: Nat, +c: Nat, +m: Nat) ->
-  {adding(machine_first(xs,ys,a,key_index(a),Z.compare(a,0n)),rows,xs,ys,address,old,p,q,r,a,b,c,m) ==
+  {adding(inner,machine_first(xs,ys,a,key_index(a),Z.compare(a,0n)),rows,xs,ys,address,old,p,q,r,a,b,c,m) ==
    add_source(first(xs,ys,a,key_index(a),Z.compare(a,0n)),rows,xs,ys,a,b,c) : S.Value}:
   +j = key_index(a)
   +sign = Z.compare(a,0n)
   %Equal.sym(S.Value,machine_first(xs,ys,a,j,sign),first(xs,ys,a,j,sign),same_first(xs,ys,a,j,sign)) :
-    {adding(_,rows,xs,ys,address,old,p,q,r,a,b,c,m) == add_source(first(xs,ys,a,j,sign),rows,xs,ys,a,b,c) : S.Value}
-  from_head(sign,a,j,rows,xs,ys,address,old,p,q,r,a,b,c,m)
+    {adding(inner,_,rows,xs,ys,address,old,p,q,r,a,b,c,m) == add_source(first(xs,ys,a,j,sign),rows,xs,ys,a,b,c) : S.Value}
+  from_head(inner,sign,a,j,rows,xs,ys,address,old,p,q,r,a,b,c,m)

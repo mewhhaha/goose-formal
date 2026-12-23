@@ -95,11 +95,6 @@ def zero(bits: Nat,sign: Bool) -> {True{} == range(bits,sign,0n) : Bool}:
     case True{}: {==}
     case False{}: {==}
 
-def times_zero(n: Nat) -> {Nat.mul(n,0n) == 0n : Nat}:
-  match n:
-    case 0n: {==}
-    case 1n+i: times_zero(i)
-
 def same_left(+width: Nat,+x: Nat,+w: Nat,+v: Nat,p: {v == w : Nat}) ->
   {S.product_fits(v,x) == S.product_fits(w,x) : Bool} &
   {S.multiply(width,v,x) == S.multiply(width,w,x) : Nat}:
@@ -108,10 +103,6 @@ def same_left(+width: Nat,+x: Nat,+w: Nat,+v: Nat,p: {v == w : Nat}) ->
   ({==},{==})
 
 def zero_left(+width: Nat,+k: Nat) -> {0n == S.multiply(width,Z.weight(k),0n) : Nat}:
-  %Equal.sym(Nat,S.multiply(width,Z.weight(k),0n),Nat.mod(Nat.mul(Z.weight(k),0n),Z.weight(width)),H.product(width,Z.weight(k),0n)) :
-    {0n == _ : Nat}
-  %Equal.sym(Nat,Nat.mul(Z.weight(k),0n),0n,times_zero(Z.weight(k))) :
-    {0n == Nat.mod(_,Z.weight(width)) : Nat}
   {==}
 
 def left_factor(+width: Nat,+x: Nat,+bits: Nat) ->
@@ -128,7 +119,7 @@ def fits(+x: Nat,+y: Nat) -> {S.product_fits(x,y) == exact(x,y) : Bool}:
     case 1n++i 0n:
       +left = Z.high(63n,1n+i)
       +sign = Bool.xor(left,False{})
-      %Equal.sym(Nat,Nat.mul(S.absolute(left,1n+i),0n),0n,times_zero(S.absolute(left,1n+i))) :
+      %Equal.sym(Nat,Nat.mul(S.absolute(left,1n+i),0n),0n,H.times_zero(S.absolute(left,1n+i))) :
         {True{} == range(63n,sign,_) : Bool}
       zero(63n,sign)
     case 1n++i 1n++j:

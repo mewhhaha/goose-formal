@@ -1,0 +1,7 @@
+[{"function": "type_link", "requires":
+  ["&&", ["<", "id", ["len", ["field", "p", "type_links"]]],
+    ["&&", ["signed>", ["len", ["field", "p", "type_buckets"]], 0],
+      ["||", ["negative", ["cell", ["field", "p", "type_buckets"], ["i64.and", ["cell", ["field", "p", "type_links"], "id", "hash"], ["i64.sub", ["len", ["field", "p", "type_buckets"]], 1]], "tail"]],
+        ["&&", ["<", ["cell", ["field", "p", "type_buckets"], ["i64.and", ["cell", ["field", "p", "type_links"], "id", "hash"], ["i64.sub", ["len", ["field", "p", "type_buckets"]], 1]], "tail"], ["len", ["field", "p", "type_links"]]],
+          ["||", ["signed<", ["cell", ["field", "p", "type_buckets"], ["i64.and", ["cell", ["field", "p", "type_links"], "id", "hash"], ["i64.sub", ["len", ["field", "p", "type_buckets"]], 1]], "tail"], "id"],
+            ["acyclic", ["field", "p", "type_links"], "next", ["cell", ["field", "p", "type_buckets"], ["i64.and", ["cell", ["field", "p", "type_links"], "id", "hash"], ["i64.sub", ["len", ["field", "p", "type_buckets"]], 1]], "head"], true]]]]]]}]

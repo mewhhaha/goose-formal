@@ -97,7 +97,7 @@ def fixture(goosew):
     roots = {words[n["token"]]: n["id"] for n in ir["nodes"] if n["kind"] == 3}
     refused = {
         "two_tables": ("expected writes to one table after a walk", None),
-        "wrong_mask": ("expected an i32, u32 or i64 column assignment",) * 2,
+        "wrong_mask": ("expected an integer or Boolean column assignment",) * 2,
         "write_or_return": ("expected a single return in a guard after a",) * 2,
     }
     for name, (reason, message) in refused.items():

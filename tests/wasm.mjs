@@ -23,6 +23,7 @@ import { namespaceAliases } from "./ns_alias.mjs";
 import { resolveComponent } from "./resolve_component.mjs";
 import { nestedCalls } from "./nested_calls.mjs";
 import { nestedEntry } from "./nested_entry.mjs";
+import { deferBody } from "./defer_body.mjs";
 import { nestedScans } from "./nested_scans.mjs";
 import { checkRowPush } from "./row_push.mjs";
 import { declDiverges, guardedWalk, initializer, lifetimeWalk } from "./narrow_walks.mjs";
@@ -31,8 +32,10 @@ import { receiverQueries } from "./receiver_queries.mjs";
 import { arrayPath, indexKey, recordAnswers } from "./record_answers.mjs";
 import { scanPatch } from "./scan_patch.mjs";
 import { boundProven } from "./bound_proven.mjs";
-import { chooseRecord, scanFlags } from "./scan_flags.mjs";
+import { chooseRecord, scanFlags, storeByte } from "./scan_flags.mjs";
+import { fallsThrough, runBranches } from "./fall_through.mjs";
 import { placed, recordPositions } from "./record_positions.mjs";
+import { scanRegion } from "./scan_region.mjs";
 import { byteCursor } from "./byte_cursor.mjs";
 import { cacheRound, typeHash } from "./cache_round.mjs";
 import { cellMasks, dirtyList, idleGrowth, innerRead, islandCount, liveCell, pairWrites } from "./pair_writes.mjs";
@@ -881,8 +884,12 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     }
     assert(bytes.equals(before));
   }
+} else if (fallsThrough(name, signature)) {
+  runBranches(name, call, instance.exports.memory);
 } else if (placed(name, signature)) {
   recordPositions(name, call, instance.exports.memory);
+} else if (["clear", "fill", "copy"].includes(name) && signature.stores) {
+  storeByte(name, call, instance.exports.memory, signature, wasm);
 } else if (name === "choose" && signature.stores) {
   chooseRecord(name, call, instance.exports.memory, signature, wasm);
 } else if (name === "choose") {
@@ -1104,6 +1111,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   nestedEntry(call, programTables, instance.exports);
 } else if (["life_find", "life_effect_recursive"].includes(name)) {
   nestedScans(name, call, programTables);
+} else if (name === "check_in_defer_body") {
+  deferBody(call, programTables, instance.exports.s);
 } else if (name === "cg_decl_diverges") {
   declDiverges(call, programTables);
 } else if (["life_storage_path", "check_function_cutoff", "opt_unwrap_wide_cast", "life_reached", "life_for_path", "validation_zero_layout", "cg_scalar_only_import", "life_frame_for"].includes(name)) {
@@ -3341,6 +3350,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   boundProven(name, call, instance.exports.memory, signature, wasm);
 } else if (name === "cg_scan_node_flag" || name === "cg_scan_symbol_flag") {
   scanFlags(name, call, instance.exports.memory, signature, wasm);
+} else if (name === "cg_scan_region") {
+  scanRegion(name, call, instance.exports.memory, signature, wasm);
 } else if (name === "publish_key" || name === "relay_key") {
   recordAnswers(name, call, instance.exports.memory, signature, wasm);
 } else if (name === "opt_index_key_into") {

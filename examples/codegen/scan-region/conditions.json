@@ -1,0 +1,12 @@
+[
+  {"function":"cg_scan_region","requires":
+    ["if", ["field","ps","worker"],
+      ["&&",
+        ["add-safe", ["field","ps","effect_cap"], ["field","ps","region_len"]],
+        ["||",
+          ["==", ["i64.add", ["field","ps","effect_cap"], ["field","ps","region_len"]], ["len",["field","ps","patches"]]],
+          ["&&",
+            ["<", ["i64.add", ["field","ps","effect_cap"], ["field","ps","region_len"]], ["len",["field","ps","patches"]]],
+            ["&&", ["add-safe", ["field","ps","region_len"], 1], ["<", "value", 256]]]]],
+      ["<", "node", ["len",["field","m","region_memo"]]]]}
+]

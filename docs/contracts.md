@@ -348,6 +348,45 @@ host writes each requested view in order, returns normally and leaves
 module state unchanged. It covers the requests made by the program.
 Host failures and device delivery are outside the theorem.
 
+### Insert a row into a bucket
+
+[`type_link`](../examples/tables/type-link) puts one row into the chain of
+its hash bucket. Its [condition](../examples/tables/type-link/conditions.json)
+requires the row and at least one bucket. The bucket must be empty, or
+its last row must exist and either be smaller than the new row or belong
+to a finite chain. The number of buckets
+does not need to be a power of two for the proof. A mask of any other
+length reaches only some of them.
+
+[`O.linked`](../src/OrderedLink.bend) defines the result. In the third
+case `O.gap` follows the chain while its rows are smaller than the new
+one, then the link of the new row and the one in front of it change.
+No hash, no other link and no other bucket changes. The law follows the
+steps of the function. It does not require or conclude that a chain is
+in ascending order, or that the new row was absent from it. A row that is
+already linked can end up behind itself. Callers have to unlink it first,
+as `type_reindex` does.
+
+### Synchronize a hash index
+
+[`type_index_sync`](../examples/tables/type-index) hashes every type that
+has no link yet and puts it into its bucket. With fewer buckets than types
+it first doubles their number, empties them and links the old types again.
+Its [condition](../examples/tables/type-index/conditions.json) allows any
+index that covers all types. Otherwise there must be one link for each
+indexed type, fewer than 2³⁰ types in total, and either too few buckets or
+no bucket whose last row lies behind the indexed ones.
+
+[`Y.synced`](../src/TypeSync.bend) defines the result: the same types, the
+links with the hash of every new type, and the buckets. Two more laws
+describe it. If the chains held exactly the indexed types in ascending
+order, they do so for all types afterwards. A rebuild gives that order
+whatever the old buckets and links held. It also leaves two buckets for
+every type, and their number is an u32. The condition of `type_link` is
+proved for both of its calls, and that of `type_hash_of` for its one call.
+Stored hashes of old types are kept. A
+change to an indexed type has to go through `type_reindex`.
+
 ### Beside a record update
 
 A void body that edits its record can also make one call to a stream
@@ -1235,6 +1274,15 @@ to ask for a callee's entry condition at each type on its path, and
 [`cg_record_image`](../examples/memo/record_image/conditions.json) does the
 same for its recursion. The [tests](../tests/frame_owner.py) alter all six arguments.
 
+A seventh argument, `["along", key, table, test, check, step, start]`,
+starts the walk at an i64 expression instead of a parameter. The key is
+then a new name that only this walk can use. It must differ from every
+parameter and every enclosing key. A bare number such as `0` has no
+width of its own, so it cannot be the start.
+[`check_in_defer_body`](../examples/tables/defer_body/conditions.json)
+uses one such walk for the entries of an inline table, from the count in
+a record field minus one, and another for the enclosing functions.
+
 ### A cursor that waits for a cache write
 
 `cg_frame_owner` asks `cg_byte_record` about each struct before it loads
@@ -1930,6 +1978,10 @@ a parameter or a JSON array with the operation first.
 | `["ordered", x]` | An f64 is not a NaN. Finite values and infinities are ordered |
 | `["+", a, b]` | Addition of natural magnitudes without truncation |
 | `["add-safe", x, y]`, `["sub-safe", x, y]`, `["mul-safe", x, y]` | Whether the mathematical signed result is representable in i64 |
+| `["signed", x]` | An unsigned argument read as a signed i64. A `u8`, `u16` or `u32` keeps its value. Use it for the unsigned operand of an i64 sum, as in `["add-safe", a, ["signed", b]]` |
+| `["i32", n]` | A negative i32 constant, from −2^31 to −1. It is allowed only on the right of `==`, `!=` or a signed comparison whose left operand is an i32 |
+| `["i32.add", x, y]`, `["i32.sub", x, y]` | Signed i32 sum or difference, checked for overflow under the exact policy. One operand may be a nonnegative literal |
+| `["defined", x]` | A checked i32 or i64 expression has a value, so nothing in it overflows. For example, `["defined", ["i32.sub", 0, "a"]]` excludes the i32 that cannot be negated |
 | `["div-safe", x, y]` | Whether y is nonzero and the operands avoid −2^63 divided by −1 |
 | `["i64.div", x, y]` | Signed quotient truncated toward zero, checked under both arithmetic policies |
 | `["i64.rem", x, y]` | Nonnegative remainder less than the magnitude of the nonzero divisor |
@@ -1950,10 +2002,13 @@ a parameter or a JSON array with the operation first.
 | `["visits", table, start, depth, last, routes]` | [Every row on the routes](#recursion-with-a-depth-limit) from a start row exists, down to the last depth. The depth is a parameter or `0` |
 | `["ends", table, start, routes]` | [Every path on the routes](#recursion-bounded-by-the-rows) from a start row finds its rows and comes to an end |
 | `["earlier", table, column]` | Every signed link is negative or points to a strictly earlier row |
+| `["below", table, column, limit]` | Every signed entry of the column is negative or smaller than the i64 limit. The limit counts as unsigned, so a negative one allows every entry. See the [hash index](../examples/tables/type-index) |
+| `["short-cells", table, column]` | Every cell of the signed i32 column is a 32-bit pattern. Tables in memory always satisfy this |
 | `["rows-within", table, column, target]` | [Every signed link](#rows-in-a-second-table) is negative or names a row of the target table |
 | `["valid-runs", table, first, count, target]` | Each row names an empty run or a [run of rows](#runs-of-rows) inside the target table |
 | `["child-lists", table, first, next, [column, ...]]` | Every row has a finite list of children, and each other child is negative or a row |
 | `["along", key, table, test, check, step]` | [Each step of a walk](#a-condition-on-every-step-of-a-walk) that starts at the key meets `check` while `test` holds |
+| `["along", key, table, test, check, step, start]` | The same for a new key that [starts at an i64 expression](#a-condition-on-every-step-of-a-walk) |
 | `["acyclic", table, column, start, test]` | [The selected path](#paths-in-either-direction) stays in bounds and never repeats |
 | `["follow", table, column, start, test]` | Signed i64 endpoint for a [row test](#paths-in-either-direction). A missing row or a continuing cycle faults. |
 | `["ranked-layout", types, nodes, key, containers, links, padding]` | Bounded [recursive field and type paths](#ranked-layouts), independent of memo contents. |

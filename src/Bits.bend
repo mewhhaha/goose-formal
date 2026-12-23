@@ -954,6 +954,15 @@ def fits_above(k: Nat,+bits: List<&2,Bool>) -> Bool:
 def fits_below(top: Nat,k: Nat,+bits: List<&2,Bool>) -> Bool:
   Bool.or(at(top,bits),uniform(False{},skip(k,bits)))
 
+# Compare two signed words of the same width, lowest bit first. The most
+# significant unequal bit decides the order. At the sign bit a one
+# denotes the smaller number. Equal words give the last argument.
+def signed_below(xs: List<&2,Bool>,ys: List<&2,Bool>,less: Bool) -> Bool:
+  match xs ys:
+    case +x <> Nil{} y <> Nil{}: Bool.pick(Bool,Bool.xor(x,y),x,less)
+    case x <> xs +y <> ys: signed_below(xs,ys,Bool.pick(Bool,Bool.xor(x,y),y,less))
+    case _ _: False{}
+
 def signed32(+bits: List<&2,Bool>) -> List<&2,Bool>:
   pad(64n,at(31n,bits),truncate(32n,bits))
 
