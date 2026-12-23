@@ -801,13 +801,13 @@
       }
     },
     {
-      "declarations": 478,
-      "kernel_sha256": "496549b143229f0f1c093279c7fba8a95b361ba8073ca1e2d1f4d6d331b5cd76",
+      "declarations": 479,
+      "kernel_sha256": "133c16240aef9d1f109b2fd9030448c8c86d57495e8bc53a1ae8ed296f53d4dd",
       "files": {
         "Signed.bend": "4b1d9643dee650025e2bbccee2deee82d706e9dcd22198d7c714f3b9ae0c5c2b",
         "Bits.bend": "128619b0bcc21a27ce0af130fdfac6ff18e3c4024aa258baa33dde2c2b65ec99",
         "Semantics.bend": "790a9de2c545dfb220d42ef4b793f16f5b24de5b67100609451f4e71a8252b5d",
-        "Goose.bend": "991b55cf8de158400b0182c7d0fa25c352f993f8af997cc98d919ce903f43081"
+        "Goose.bend": "924563427c08965b39716b71c53047fad8948dcc00672dbce97c96a9eaaba168"
       }
     }
   ],
