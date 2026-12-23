@@ -2991,9 +2991,12 @@ class Projection:
         t = self.record(n)
         require(n["coerced_type"] == n["captures"] == -1, "unexpected query conversion")
         if n["kind"] == 20:
-            plan = self.functions[fn["id"]].get("descent_query")
             if n["symbol"] == fn["symbol"]:
-                require(plan and plan["target"] == n["id"], "recursive call graph")
+                plan = self.functions[fn["id"]].get("descent_query")
+                if plan is None:
+                    # The call checks that this is an edge of a cached search.
+                    return self.call(n, scope, forward=(fn, None), paired=True)
+                require(plan["target"] == n["id"], "recursive call graph")
                 return self.call(n, scope, recursive=fn)
             arg = self.query_argument(fn, n)
             if arg is None:
