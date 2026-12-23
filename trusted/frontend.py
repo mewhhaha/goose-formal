@@ -443,7 +443,8 @@ class Interfaces:
         self.uses()
 
 
-def check(raw, tree, archive=None, layouts=None, wasm=None, growth=False, projections=None):
+def check(raw, tree, archive=None, layouts=None, wasm=None, growth=False, projections=None,
+          bodies=False):
     """Check current source bytes. Never count an interface as a body proof."""
     ir = json.loads(raw)
     paths = [Path(p) for p in ir["sources"]]
@@ -483,6 +484,9 @@ def check(raw, tree, archive=None, layouts=None, wasm=None, growth=False, projec
             layouts.append({"name": name, "root": root, "size": audit.types[decl["type_id"]]["size"],
                             "fields": fields})
     report = {"source": str(paths[0]), "ir_sha256": digest(raw), "sources_sha256": hashes}
+    if bodies:
+        from . import bodies as tree_check
+        report["bodies"] = tree_check.collect(audit)
     if wasm is not None:
         report["wasm_sha256"] = digest(wasm)
         report["wasm"] = wasm_interfaces(audit, wasm, archive, growth)
@@ -503,7 +507,7 @@ def check(raw, tree, archive=None, layouts=None, wasm=None, growth=False, projec
     return report
 
 
-def saved(path, layouts=None, check_wasm=False, growth=False, projections=None):
+def saved(path, layouts=None, check_wasm=False, growth=False, projections=None, bodies=False):
     archive = json.loads(path.read_bytes())
     require(archive["format"] in (modulecheck.TREE_FORMAT, modulecheck.FORMAT), "expected a module receipt")
     raw = (path.parent / "Checked.json").read_bytes()
@@ -514,7 +518,7 @@ def saved(path, layouts=None, check_wasm=False, growth=False, projections=None):
         require(archive["wasm"], "receipt has no Wasm module")
         wasm = (path.parent / "Module.wasm").read_bytes()
         require(digest(wasm) == archive["wasm_sha256"], "changed Wasm module")
-    return check(raw, tree, archive, layouts, wasm, growth, projections)
+    return check(raw, tree, archive, layouts, wasm, growth, projections, bodies)
 
 
 def layout_proofs(layouts):

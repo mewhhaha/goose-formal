@@ -1,0 +1,773 @@
+"""Compare every expression of every function body with its checked IR.
+
+Parse each body from the original bytes, without the compiler's tokens or
+tree, and walk both trees together. Every source expression must have one
+node at its position, with the same operator, operands and order. Nodes
+that the checker adds are accepted only in the forms listed here.
+"""
+from collections import Counter
+
+from . import syntax
+from .capture import chain, row
+from .frontend import require
+from .numeral import integer
+
+BINARY = {"+": 21, "-": 22, "*": 23, "/": 24, "%": 25, "==": 37, "!=": 38, "<": 39, ">": 40, "<=": 41,
+          ">=": 42, "<<": 43, ">>": 44, "&": 49, "|": 50, "^": 51, "&&": 52, "||": 53}
+UNARY = {"-": 22, "!": 47, "~": 48, "&": 49}
+ASSIGN = {"=": 36, "+=": 26, "-=": 27, "*=": 28, "/=": 29, "%=": 30, "&=": 31, "|=": 32, "^=": 33,
+          "++": 34, "--": 35, "<<=": 45, ">>=": 46}
+
+# Node flags.
+VAR, WRAPPING, IMPLICIT, MULTI, DEFAULT, SYNTHETIC, PROPERTY, RESULT = (
+    1 << b for b in (0, 9, 11, 23, 24, 34, 39, 41))
+
+
+class Parser:
+    """Read one body. A tree node is (tag, token index, *children)."""
+
+    def __init__(self, tokens, start):
+        self.tokens = tokens
+        self.i = start
+
+    @property
+    def text(self):
+        return self.tokens[self.i][1]
+
+    def ahead(self, n=1):
+        return self.tokens[self.i + n][1]
+
+    def fail(self, message):
+        raise ValueError(f"{message} at byte {self.tokens[self.i][0]}, found {self.text!r}")
+
+    def take(self, expected=None):
+        if not self.text or expected is not None and self.text != expected:
+            self.fail(f"expected {expected!r}")
+        self.i += 1
+        return self.i - 1
+
+    def accept(self, expected):
+        if self.text != expected:
+            return False
+        self.i += 1
+        return True
+
+    def touching(self):
+        """No space between the previous token and this one."""
+        offset, text = self.tokens[self.i - 1]
+        return offset + len(text) == self.tokens[self.i][0]
+
+    def name(self):
+        if not (self.text[:1].isalpha() or self.text[:1] == "_"):
+            self.fail("expected a name")
+        return self.take()
+
+    def items(self, item, stop):
+        found = []
+        while self.text != stop:
+            found.append(item())
+            if not self.accept(","):
+                break
+        self.take(stop)
+        return found
+
+    def type(self):
+        """Constness belongs to the innermost reference or slice suffix."""
+        const = self.accept("const")
+        ty = ["type", self.name(), False]
+        while self.text in ("[", "&", "?"):
+            at = self.take()
+            form, size = self.tokens[at][1], None
+            if form == "[":
+                if self.accept(":"):
+                    form = "[:]"
+                elif self.accept(">"):
+                    self.take("..")
+                    form = "[>..]"
+                else:
+                    size = self.expression()
+                self.take("]")
+            elif form == "&" and self.accept("?"):
+                form = "&?"
+            ty = ["suffix", at, const and form != "[" and form != "[>..]", form, ty, size]
+            const = const and not ty[2]
+        if const:
+            self.fail("unsupported const type")
+        return ty
+
+    def block(self):
+        start = self.take("{")
+        found = []
+        tail = False
+        while not self.accept("}"):
+            require(not tail, "statement after a block value")
+            if self.text in ("let", "var"):
+                found.append(self.variable())
+                self.take(";")
+                continue
+            value = self.expression(statement=True)
+            if self.text == "." and self.ahead() == "=":
+                at = self.take()
+                self.take("=")
+                value = "rebind", at, value, self.expression()
+                self.take(";")
+            elif self.text in ASSIGN:
+                at = self.take()
+                right = None if self.tokens[at][1] in ("++", "--") else self.expression()
+                value = "assign", at, value, right
+                self.take(";")
+            elif self.text == ",":
+                at, targets = self.i, [value]
+                while self.accept(","):
+                    targets.append(self.expression())
+                self.take("=")
+                value = "assign_all", at, targets, self.expression()
+                self.take(";")
+            elif self.text == ";":
+                self.take()
+            elif self.text == "}":
+                tail = True
+            elif value[0] not in ("if", "while", "for", "loop", "block"):
+                self.fail("expected ;")
+            found.append(value)
+        return "block", start, found, tail
+
+    def variable(self):
+        mutable = self.tokens[self.take()][1] == "var"
+        names = [self.name()]
+        while self.accept(","):
+            names.append(self.name())
+        ty = self.type() if self.accept(":") else None
+        value = self.expression() if self.accept("=") else None
+        return "variable", names[0], mutable, names, ty, value
+
+    def expression(self, restricted=False, statement=False):
+        at, text = self.i, self.text
+        if text == "if":
+            self.take()
+            test = self.expression(True)
+            yes = self.block()
+            no = None
+            if self.accept("else"):
+                no = self.expression() if self.text == "if" else self.block()
+            return "if", at, test, yes, no
+        if text == "{":
+            return self.block()
+        if text == "while":
+            self.take()
+            return "while", at, self.expression(True), self.block()
+        if text == "loop":
+            self.take()
+            return "loop", at, self.block()
+        if text == "for":
+            self.take()
+            names = [self.name()]
+            while self.accept(","):
+                names.append(self.name())
+            self.take("in")
+            source = self.expression(True)
+            if self.accept(".."):
+                source = "range", at, source, self.expression(True)
+            return "for", at, names, source, self.block()
+        if text == "return":
+            self.take()
+            values = []
+            if self.text not in (";", "}"):
+                values.append(self.expression(restricted))
+                while self.accept(","):
+                    values.append(self.expression(restricted))
+            return "return", at, values
+        if text in ("break", "continue"):
+            self.take()
+            if self.text not in (";", "}"):
+                self.fail("unsupported loop value")
+            return text, at
+        return self.binary(1, restricted)
+
+    def binary(self, minimum, restricted):
+        left = self.unary(restricted)
+        while (level := syntax.PRECEDENCE.get(self.text, 0)) >= minimum:
+            at = self.take()
+            left = "binary", at, left, self.binary(level + 1, restricted)
+        return left
+
+    def unary(self, restricted):
+        if self.text in UNARY:
+            at = self.take()
+            value = self.unary(restricted)
+            if self.tokens[at][1] == "-" and value == ("integer", at + 1) and integer(self.tokens[at + 1][1]) == 1 << 63:
+                return "integer", at
+            return "unary", at, value
+        return self.postfix(self.primary(restricted), restricted)
+
+    def call(self, name, receiver=None):
+        self.take("(")
+        args = self.items(self.expression, ")")
+        return "call", name, receiver, args
+
+    def postfix(self, value, restricted):
+        while True:
+            if self.text == "." and self.ahead() == "=":
+                # The tokens of the declaration check split .= in two.
+                return value
+            if self.accept("."):
+                name = self.name()
+                if self.text == "(":
+                    value = self.call(name, value)
+                else:
+                    value = "member", name, value
+            elif self.text == "[":
+                at = self.take()
+                low = None if self.text == ".." else self.expression()
+                if self.accept(".."):
+                    high = None if self.text == "]" else self.expression()
+                    value = "slice", at, value, low, high
+                else:
+                    value = "index", at, value, low
+                self.take("]")
+            elif self.text == "as":
+                at = self.take()
+                unchecked = self.accept("!")
+                value = "cast", at, value, unchecked, self.type()
+            else:
+                return value
+
+    def initializer(self):
+        name = None
+        if self.ahead() == ":":
+            name = self.name()
+            self.take(":")
+        return name, self.expression()
+
+    def primary(self, restricted):
+        at, text = self.i, self.text
+        if self.accept("("):
+            value = self.expression()
+            self.take(")")
+            return value
+        if text == "[":
+            self.take()
+            if self.accept("]"):
+                return "array", at, []
+            first = self.expression()
+            if self.accept(";"):
+                count = self.expression()
+                self.take("]")
+                return "fill", at, first, count
+            if not self.accept(","):
+                self.take("]")
+                return "array", at, [first]
+            return "array", at, [first, *self.items(self.expression, "]")]
+        if text.startswith('"'):
+            return "string", self.take()
+        if text[:1].isdigit() or text[:1] == "'":
+            self.take()
+            # The tokens of the declaration check have no floating literals.
+            if self.text == "." and self.ahead()[:1].isdigit():
+                self.i += 2
+            exponent = self.text[:1] in ("e", "E") and self.touching()
+            if exponent:
+                signed = len(self.text) == 1
+                self.i += 3 if signed else 1
+            return ("integer", at) if self.i == at + 1 else ("float", at, self.i)
+        if text in ("true", "false"):
+            return "bool", self.take()
+        if text == "null":
+            return "null", self.take()
+        name = self.name()
+        types = []
+        if self.text == "<" and self.generic():
+            self.take("<")
+            types = self.items(self.type, ">")
+        if self.text == "(":
+            return *self.call(name), types
+        require(not types, "unsupported type arguments")
+        if self.text == "{" and not restricted:
+            brace = self.take()
+            return "record", brace, name, self.items(self.initializer, "}")
+        return "name", name
+
+    def generic(self):
+        """Type arguments end with > directly in front of a parenthesis."""
+        start = self.i
+        try:
+            self.take("<")
+            self.items(self.type, ">")
+            return self.text == "("
+        except ValueError:
+            return False
+        finally:
+            self.i = start
+
+
+def escapes(tree):
+    """Whether a break leaves this loop body. Nested loops keep their own."""
+    if not isinstance(tree, (tuple, list)):
+        return False
+    if tree and tree[0] in ("while", "for", "loop"):
+        return False
+    return bool(tree) and tree[0] == "break" or any(map(escapes, tree))
+
+
+class Body:
+    """Walk the source tree and the checked nodes of one function together."""
+
+    KINDS = {"block": 11, "integer": 12, "float": 13, "string": 14, "bool": 15, "null": 16, "name": 17, "unary": 18,
+             "binary": 19, "call": 20, "index": 22, "slice": 23, "array": 24, "fill": 25, "record": 26, "if": 27,
+             "while": 28, "for": 29, "loop": 30, "return": 33, "break": 34, "continue": 35, "assign": 36, "assign_all": 11, "rebind": 36, "cast": 45,
+             "range": 46, "variable": 10, "member": 21}
+
+    def __init__(self, audit, root, index):
+        self.audit = audit
+        self.nodes = audit.nodes
+        self.index = index
+        self.root = root
+        self.tokens = audit.sources[index].tokens
+        self.counts = Counter()
+        self.seen = set()
+
+    def node(self, i):
+        n = row(self.nodes, i)
+        require(n["id"] not in self.seen, f"shared node {n['id']}")
+        self.seen.add(n["id"])
+        return n
+
+    def at(self, n, pos, end=None):
+        if end is not None:
+            token = row(self.audit.tokens, n["token"])
+            offset = self.audit.sources[self.index].lines[token["line"] - 1] + token["column"] - 1
+            text = "".join(t for _, t in self.tokens[pos:end])
+            require((token["source"], offset, token["text"]) == (self.index, self.tokens[pos][0], text)
+                    and self.tokens[end - 1][0] + len(self.tokens[end - 1][1]) == offset + len(text),
+                    f"wrong literal at byte {self.tokens[pos][0]}")
+            return
+        require(self.audit.position(n, self.index) == pos,
+                f"node {n['id']} of kind {n['kind']} is not at byte {self.tokens[pos][0]}")
+
+    def only(self, n, *used):
+        for link in {"left", "right", "third", "first"} - {*used}:
+            require(n[link] == -1, f"unexpected {link} of node {n['id']}")
+
+    def unwrap(self, i):
+        """Skip references and dereferences that the checker made explicit."""
+        n = self.node(i)
+        while n["kind"] == 18 and n["flags"] & SYNTHETIC:
+            self.only(n, "left")
+            inner = self.node(n["left"])
+            require(n["token"] == inner["token"] and n["integer"] in (23, 49), "wrong implicit reference")
+            outer_type, inner_type = (row(self.audit.types, x["type_id"]) for x in (n, inner))
+            if n["integer"] == 49:
+                require(outer_type["kind"] == 7 and outer_type["element"] == inner_type["id"],
+                        "wrong type of an implicit reference")
+                self.counts["implicit_references"] += 1
+            else:
+                require(inner_type["kind"] == 7 and inner_type["element"] == outer_type["id"],
+                        "wrong type of an implicit dereference")
+                self.counts["implicit_dereferences"] += 1
+            n = inner
+        return n
+
+    def series(self, sources, head):
+        nodes = [n["id"] for n in chain(self.nodes, head)]
+        require(len(nodes) == len(sources), "different number of operands")
+        for source, n in zip(sources, nodes):
+            self.match(source, n)
+
+    def optional(self, source, i):
+        require((source is None) == (i == -1), "missing or added operand")
+        if source is not None:
+            self.match(source, i)
+
+    def match(self, source, i):
+        tag, pos, *parts = source
+        n = self.unwrap(i)
+        if n["kind"] == 12 and tag == "unary":
+            return self.folded(n, pos, *parts)
+        if n["kind"] == 20 and tag == "binary":
+            return self.equality(n, pos, *parts)
+        if tag == "member" and n["flags"] & PROPERTY:
+            tag, parts = "call", [parts[0], []]
+        require(n["kind"] == self.KINDS[tag], f"{tag} at byte {self.tokens[pos][0]} became kind {n['kind']}")
+        if tag in ("float", "rebind"):
+            self.at(n, pos, parts.pop() if tag == "float" else pos + 2)
+        else:
+            self.at(n, pos)
+        self.counts["expressions"] += 1
+        getattr(self, "visit_" + tag)(n, pos, *parts)
+
+    def type(self, source, i):
+        tag, pos, const, *parts = source
+        n = self.node(i)
+        self.at(n, pos)
+        require(bool(n["flags"] & 4) == const, "wrong constness of a written type")
+        self.counts["types"] += 1
+        if tag == "type":
+            require(n["kind"] == 38, "expected a type name")
+            self.only(n)
+            return
+        form, inner, size = parts
+        require(n["kind"] == (39 if form[0] == "[" else 40), "wrong type suffix")
+        self.only(n, "left", "right")
+        if form[0] == "[":
+            require(n["integer"] == {"[": 0, "[:]": 5, "[>..]": 3}[form], "wrong array form")
+        else:
+            require(n["flags"] & 2 == 2 * ("?" in form), "wrong optional marker")
+        self.optional(size, n["right"])
+        self.type(inner, n["left"])
+
+    def visit_name(self, n, pos):
+        self.only(n)
+
+    def visit_integer(self, n, pos):
+        self.only(n)
+        text = self.tokens[pos][1]
+        value = -(1 << 63) if text == "-" else integer(text)
+        require((n["integer"] - value) % (1 << 64) == 0, "wrong integer literal")
+
+    visit_float = visit_string = visit_bool = visit_null = visit_name
+
+    def visit_block(self, n, pos, items, tail):
+        self.only(n, "first")
+        count = sum(1 for _ in chain(self.nodes, n["first"]))
+        if count < len(items):
+            # The checker drops what follows a loop that never ends.
+            last = items[count - 1]
+            require(count and last[0] == "loop" and not escapes(last[2]), "missing statement")
+            self.counts["unreachable_statements"] += len(items) - count
+            items = items[:count]
+        if n["id"] == self.nodes[self.root]["right"]:
+            self.function_block(items, n)
+        else:
+            self.series(items, n["first"])
+
+    def function_block(self, items, n):
+        """A procedure returns from its last conditional or loop."""
+        nodes = [x["id"] for x in chain(self.nodes, n["first"])]
+        require(len(nodes) == len(items), "different number of statements")
+        for i, (source, node) in enumerate(zip(items, nodes)):
+            last = row(self.nodes, node)
+            if last["kind"] == 33 and last["flags"] & IMPLICIT:
+                owner = self.nodes[self.root]
+                last = self.node(node)
+                self.only(last, "first")
+                self.at(last, source[1])
+                require(i == len(items) - 1 and source[0] in ("if", "while", "for", "loop") and owner["left"] == -1
+                        and last["symbol"] == owner["symbol"], "wrong implicit return")
+                [node] = [x["id"] for x in chain(self.nodes, last["first"])]
+                self.counts["implicit_returns"] += 1
+            self.match(source, node)
+
+    def visit_variable(self, n, pos, mutable, names, ty, value):
+        require(bool(n["flags"] & VAR) == mutable and bool(n["flags"] & MULTI) == (len(names) > 1),
+                "wrong declaration form")
+        if len(names) > 1:
+            self.only(n, "first", "left", "right")
+            bindings = list(chain(self.nodes, n["first"]))
+            require(len(bindings) == len(names), "different number of variables")
+            for binding, name in zip(bindings, names):
+                require(self.node(binding["id"])["kind"] == 48, "expected a variable binding")
+                self.at(binding, name)
+        else:
+            self.only(n, "left", "right")
+        require((ty is None) == (n["left"] == -1), "wrong type annotation")
+        if ty is not None:
+            self.type(ty, n["left"])
+        self.optional(value, n["right"])
+
+    def visit_assign(self, n, pos, target, value):
+        self.only(n, "left", "right")
+        require(n["integer"] == ASSIGN[self.tokens[pos][1]], "wrong assignment operator")
+        self.match(target, n["left"])
+        self.optional(value, n["right"])
+
+    def visit_rebind(self, n, pos, target, value):
+        self.only(n, "left", "right")
+        require(n["integer"] == 18, "wrong assignment operator")
+        self.match(target, n["left"])
+        self.match(value, n["right"])
+
+    def visit_assign_all(self, n, pos, targets, value):
+        """The checker stores all results first and then assigns them in order."""
+        self.only(n, "first")
+        require(n["flags"] & SYNTHETIC, "expected a generated block")
+        first, *stores = chain(self.nodes, n["first"])
+        first = self.node(first["id"])
+        self.at(first, pos)
+        self.only(first, "first", "right")
+        require(first["kind"] == 10 and first["flags"] & MULTI and first["flags"] & SYNTHETIC, "expected saved results")
+        saved = list(chain(self.nodes, first["first"]))
+        require(len(saved) == len(stores) == len(targets), "different number of results")
+        self.match(value, first["right"])
+        for source, result, store in zip(targets, saved, stores):
+            self.node(result["id"])
+            self.only(result)
+            require(result["kind"] == 48 and result["flags"] == RESULT, "expected a saved result")
+            store = self.node(store["id"])
+            self.at(store, pos)
+            self.only(store, "left", "right")
+            require(store["kind"] == 36 and store["integer"] == 36, "expected an assignment")
+            self.match(source, store["left"])
+            use = self.node(store["right"])
+            self.only(use)
+            require(use["kind"] == 17 and use["symbol"] == result["symbol"] and use["token"] == result["token"]
+                    and use["type_id"] == result["type_id"], "wrong saved result")
+        self.counts["expressions"] += 1
+
+    def folded(self, n, pos, value):
+        """The checker computes the complement of a literal."""
+        self.at(n, pos)
+        self.only(n)
+        require(self.tokens[pos][1] == "~" and value[0] == "integer"
+                and n["integer"] == ~integer(self.tokens[value[1]][1]), "wrong folded literal")
+        self.counts["folded_literals"] += 1
+        self.counts["expressions"] += 1
+
+    def equality(self, n, pos, left, right):
+        """Equality of byte views calls a loop that the checker generates."""
+        self.at(n, pos)
+        self.only(n, "left", "first")
+        callee = self.node(n["left"])
+        self.only(callee)
+        symbol = row(self.audit.symbols, n["symbol"])
+        require(self.tokens[pos][1] == "==" and callee["symbol"] == symbol["id"] and n["type_id"] == 1,
+                "wrong generated comparison")
+        self.audit_equality(row(self.nodes, symbol["node"]))
+        self.series([left, right], n["first"])
+        self.counts["generated_comparisons"] += 1
+        self.counts["expressions"] += 1
+
+    def audit_equality(self, decl):
+        """Lengths are compared first, then the elements from the first on."""
+        a, b = (p["symbol"] for p in chain(self.nodes, decl["first"]))
+        body = [x["id"] for x in chain(self.nodes, row(self.nodes, decl["right"])["first"])]
+
+        def shape(i):
+            n = row(self.nodes, i)
+            items = [shape(x["id"]) for x in chain(self.nodes, n["first"])]
+            links = [None if n[k] == -1 else shape(n[k]) for k in ("left", "right", "third")]
+            k = n["kind"]
+            if k == 20:
+                name = row(self.audit.tokens, row(self.audit.symbols, n["symbol"])["name_token"])["text"]
+                return name, *items
+            if k == 17:
+                return "name", n["symbol"]
+            if k == 48:
+                return "bind", n["symbol"]
+            return k, n["integer"], items, *links
+
+        def stop(value):
+            return 33, 0, [(15, value, [], None, None, None)], None, None, None
+
+        def differ(x, y):
+            return 19, BINARY["!="], [], x, y, None
+
+        def leave(test):
+            return 27, 0, [], test, (11, 0, [stop(0)], None, None, None), None
+
+        length, loop, end = map(shape, body)
+        [(_, i)] = loop[2]
+        size = ("len", ("name", a)), ("len", ("name", b))
+        items = ((22, 0, [], ("name", x), ("name", i), None) for x in (a, b))
+        same = 19, BINARY["=="], [], *items, None
+        require(length == leave(differ(*size)) and end == stop(1) and i not in (a, b)
+                and loop == (29, 0, [("bind", i)], size[0], (11, 0, [leave((18, UNARY["!"], [], same, None, None))], None, None, None), None),
+                "wrong generated comparison body")
+
+    def visit_unary(self, n, pos, value):
+        self.only(n, "left")
+        require(n["integer"] == UNARY[self.tokens[pos][1]], "wrong unary operator")
+        self.match(value, n["left"])
+
+    def visit_binary(self, n, pos, left, right):
+        self.only(n, "left", "right")
+        require(n["integer"] == BINARY[self.tokens[pos][1]], "wrong binary operator")
+        self.match(left, n["left"])
+        self.match(right, n["right"])
+
+    def visit_call(self, n, pos, receiver, args, types=()):
+        self.only(n, "left", "first")
+        callee = self.node(n["left"])
+        self.at(callee, pos)
+        require(callee["kind"] in (17, 21), "expected a named callee")
+        if callee["kind"] == 21:
+            # A template keeps the method form until it is specialized.
+            self.only(callee, "left")
+            require(receiver is not None and n["type_id"] == -1, "unresolved method in a checked body")
+            self.match(receiver, callee["left"])
+            receiver = None
+        actual = [x["id"] for x in chain(self.nodes, n["first"])]
+        if receiver is not None:
+            args = [receiver, *args]
+        require(len(actual) >= len(args), "missing argument")
+        for source, i in zip(args, actual):
+            self.match(source, i)
+        self.counts["written_type_arguments"] += len(types)
+        if len(actual) > len(args):
+            decl = row(self.nodes, row(self.audit.symbols, n["symbol"])["node"])
+            params = list(chain(self.nodes, decl["first"]))
+            require(decl["kind"] == 3 and len(params) == len(actual), "unexpected added argument")
+            for param, i in zip(params[len(args):], actual[len(args):]):
+                self.copied(param["right"], i)
+                self.counts["added_arguments"] += 1
+
+    def copied(self, original, i):
+        """A default is copied from its declaration, with its own tokens."""
+        require((original == -1) == (i == -1), "missing default")
+        if i == -1:
+            return
+        n = self.unwrap(i)
+        source = row(self.nodes, original)
+        while source["kind"] == 18 and source["flags"] & SYNTHETIC:
+            source = row(self.nodes, source["left"])
+        require(all(source[k] == n[k] for k in ("kind", "token", "integer")), "wrong copy of a default")
+        for link in ("left", "right", "third"):
+            self.copied(source[link], n[link])
+        written = list(chain(self.nodes, source["first"]))
+        items = [x for x in chain(self.nodes, n["first"]) if not (n["kind"] == 26 and x["flags"] & DEFAULT)]
+        require(len(written) == len(items), "wrong copy of a default")
+        if n["kind"] == 26:
+            self.defaults(n)
+        for x, y in zip(written, items):
+            self.copied(x["id"], y["id"])
+
+    def defaults(self, n):
+        """Every field of a record is present once, in declaration order."""
+        decl = row(self.nodes, row(self.audit.types, n["type_id"])["declaration"])
+        fields = list(chain(self.nodes, decl["first"]))
+        bindings = list(chain(self.nodes, n["first"]))
+        require(len(fields) == len(bindings), "missing field of a record")
+        for field, binding in zip(fields, bindings):
+            require(binding["kind"] == 48 and binding["symbol"] == field["id"], "wrong field of a record")
+            if binding["flags"] & DEFAULT:
+                self.node(binding["id"])
+                self.only(binding, "right")
+                self.copied(field["right"], binding["right"])
+                self.counts["added_fields"] += 1
+
+    def visit_member(self, n, pos, value):
+        self.only(n, "left")
+        self.match(value, n["left"])
+
+    def visit_index(self, n, pos, value, at):
+        self.only(n, "left", "right")
+        self.match(value, n["left"])
+        self.match(at, n["right"])
+
+    def visit_slice(self, n, pos, value, low, high):
+        self.only(n, "left", "right", "third")
+        self.match(value, n["left"])
+        self.optional(low, n["right"])
+        self.optional(high, n["third"])
+
+    def visit_array(self, n, pos, items):
+        self.only(n, "first")
+        self.series(items, n["first"])
+
+    def visit_fill(self, n, pos, value, count):
+        self.only(n, "first", "right")
+        self.series([value], n["first"])
+        self.match(count, n["right"])
+
+    def visit_cast(self, n, pos, value, unchecked, ty):
+        self.only(n, "left", "right")
+        require(bool(n["flags"] & WRAPPING) == unchecked, "wrong cast form")
+        self.match(value, n["left"])
+        self.type(ty, n["right"])
+
+    def visit_record(self, n, pos, name, fields):
+        self.only(n, "left", "first", "right")
+        self.at(self.node(n["left"]), name)
+        bindings = list(chain(self.nodes, n["first"]))
+        order = list(chain(self.nodes, n["right"]))
+        if n["type_id"] == -1:
+            # A record inside a template has not been completed yet.
+            require(not order, "unexpected field order")
+            supplied = bindings
+        else:
+            self.defaults(n)
+            supplied = [b for b in bindings if not b["flags"] & DEFAULT]
+        if order:
+            # Fields are stored in declaration order but run in source
+            # order, which the checker records if the two differ.
+            decl = row(self.nodes, row(self.audit.types, n["type_id"])["declaration"])
+            declared = list(chain(self.nodes, decl["first"]))
+            written = []
+            for item in order:
+                self.node(item["id"])
+                self.only(item)
+                require(item["kind"] == 49 and 0 <= item["integer"] < len(declared)
+                        and item["token"] == declared[item["integer"]]["token"], "wrong field order")
+                written.append(bindings[item["integer"]])
+            require(sorted(b["id"] for b in written) == sorted(b["id"] for b in supplied), "wrong field order")
+            supplied = written
+            self.counts["reordered_records"] += 1
+        require(len(supplied) == len(fields), "different number of fields")
+        for (label, value), binding in zip(fields, supplied):
+            self.node(binding["id"])
+            self.only(binding, "right")
+            if label is not None:
+                self.at(binding, label)
+            self.match(value, binding["right"])
+
+    def visit_if(self, n, pos, test, yes, no):
+        self.only(n, "left", "right", "third")
+        self.match(test, n["left"])
+        self.match(yes, n["right"])
+        self.optional(no, n["third"])
+
+    def visit_while(self, n, pos, test, body):
+        self.only(n, "left", "right")
+        self.match(test, n["left"])
+        self.match(body, n["right"])
+
+    def visit_loop(self, n, pos, body):
+        self.only(n, "right")
+        self.match(body, n["right"])
+
+    def visit_for(self, n, pos, names, source, body):
+        self.only(n, "first", "left", "right")
+        bindings = list(chain(self.nodes, n["first"]))
+        require(len(bindings) == len(names), "different number of iterators")
+        for binding, name in zip(bindings, names):
+            require(self.node(binding["id"])["kind"] == 48, "expected an iterator")
+            self.only(binding)
+            self.at(binding, name)
+        self.match(source, n["left"])
+        self.match(body, n["right"])
+
+    def visit_range(self, n, pos, low, high):
+        self.only(n, "left", "right")
+        self.match(low, n["left"])
+        self.match(high, n["right"])
+
+    def visit_return(self, n, pos, values):
+        self.only(n, "first")
+        self.series(values, n["first"])
+
+    def visit_break(self, n, pos):
+        self.only(n)
+
+    visit_continue = visit_break
+
+
+def collect(audit):
+    """Compare every body in scope, and every copy made for type arguments."""
+    copies = [n for n in audit.nodes if n["kind"] == 3 and n["origin"] in audit.functions
+              and n["id"] not in audit.functions]
+    counts = Counter()
+    for root, (index, start, end) in audit.bodies.items():
+        name = audit.functions[root][0]
+        try:
+            parser = Parser(audit.sources[index].tokens, start)
+            tree = parser.block()
+            require(parser.i == end + 1, "wrong end of a function body")
+            roots = [root, *(n["id"] for n in copies if n["origin"] == root)]
+            for i in roots:
+                body = Body(audit, i, index)
+                body.match(tree, row(audit.nodes, i)["right"])
+                counts.update(body.counts)
+        except ValueError as exc:
+            raise ValueError(f"{audit.paths[index]} {name} body: {exc}") from exc
+        counts["functions"] += 1
+        counts["copies"] += len(roots) - 1
+    return dict(counts)
