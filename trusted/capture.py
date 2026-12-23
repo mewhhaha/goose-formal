@@ -250,6 +250,10 @@ def record_output(function):
     return selected
 
 
+# Calls in a procedure that write instruction bytes, alone or with an event.
+EMITTED = {"code", "choice", "record", "saved", "whole"}
+
+
 def publishes(function):
     """A Boolean query that returns its answer with one updated scalar record."""
     return "receiver" in function and function["results"] == [1]
@@ -2123,12 +2127,17 @@ class Projection:
                     and all(p["right"] == -1 for p in params), "expected exclusive link inputs")
             entry["link"] = "cells" if cells else "list"
             tree = self.link_body(fn, statements, scope, entry, cells)
-        elif projected and not entry["index"] and self.is_emission_sequence(statements):
+        elif (projected and (not entry["index"] or self.emitting and self.emitting[-1] == key)
+                and self.is_emission_sequence(statements)):
             require(len(references) == 1 and row(self.types, projected["id"])["flags"] == 0,
                     "expected an exclusive leading record")
             tree = self.emission_sequence(fn, statements, scope, entry)
         elif projected and self.emitting and self.emitting[-1] == key and self.is_record_writer(statements):
             tree = self.record_writer(fn, statements, scope, entry)
+        elif (projected and (not entry["index"] or self.emitting and self.emitting[-1] == key)
+                and len(references) == 1 and row(self.types, projected["id"])["flags"] == 0
+                and not self.is_record_writer(statements) and self.is_procedure(fn, statements)):
+            tree = self.procedure(fn, statements, scope, entry)
         elif projected and not entry["index"] and self.is_record_writer(statements):
             require(len(references) == 1 and row(self.types, projected["id"])["flags"] == 0,
                     "expected an exclusive leading record")
@@ -2494,7 +2503,9 @@ class Projection:
                     "expected the by-value row parameter")
             return f"G.Name{{{entry['slots'][1]}n}}"
         if table["row"] == 5:
-            require(item["kind"] == 17, "expected i64 name for scalar push")
+            root = self.functions[next(iter(self.functions))]
+            require(item["kind"] == 17 or root.get("emission", {}).get("procedure"),
+                    "expected i64 name for scalar push")
             return "G.RowCell{" + self.term(item["id"], scope) + ", G.EmptyRow{}}"
         if table["row"] == 4:
             source = row(self.nodes, item["left"]) if item["kind"] == 45 else item
@@ -2546,7 +2557,30 @@ class Projection:
         if arg["kind"] != 21:
             return False
         ty = row(self.types, arg["type_id"])
-        return ty["kind"] == 7 and row(self.types, ty["element"])["kind"] == 5
+        if ty["kind"] != 7 or row(self.types, ty["element"])["kind"] != 5:
+            return False
+        if len(kinds) == 2:
+            # The first statement records one event. Any other pair is a sequence.
+            event = statements[0]
+            if event["kind"] == 27:
+                arm = row(self.nodes, event["right"]) if event["right"] >= 0 else event
+                if arm["kind"] != 11 or arm["first"] < 0:
+                    return False
+                event = row(self.nodes, arm["first"])
+            return self.records_event(event)
+        if kinds[-1] == 33:
+            return len(kinds) == 1 or self.records_event(statements[1])
+        # Choices of one or two instructions, all written to the buffer.
+        return self.emission_role(statements[-2]) == "code"
+
+    def records_event(self, call):
+        """A direct call of a function that only appends one guarded event."""
+        if call["kind"] != 20 or call["next"] >= 0 and row(self.nodes, call["next"])["kind"] != 20 or call["symbol"] < 0:
+            return False
+        node = row(self.symbols, call["symbol"])["node"]
+        if node < 0 or row(self.nodes, node)["kind"] != 3 or row(self.nodes, node)["right"] < 0:
+            return False
+        return self.is_guarded_push(list(chain(self.nodes, row(self.nodes, row(self.nodes, node)["right"])["first"])))
 
     def writes_event(self, call):
         """A call that may append one event and then writes its instruction."""
@@ -2559,8 +2593,10 @@ class Projection:
         return [n["kind"] for n in body] in ([20, 20], [27, 20]) and self.is_record_writer(body)
 
     def is_emission_sequence(self, statements):
-        return (len(statements) > 1 and all(s["kind"] == 20 for s in statements)
-                and any(self.writes_event(s) for s in statements))
+        if len(statements) < 2 or any(s["kind"] != 20 for s in statements):
+            return False
+        roles = [self.emission_role(s) for s in statements]
+        return "record" in roles and set(roles) <= {"record", "code"}
 
     def emission_sequence(self, fn, statements, scope, entry):
         """Consecutive instructions written through one record.
@@ -2610,6 +2646,278 @@ class Projection:
                 and tables[effect["events"]]["stride"] == 9, "unrelated emission table")
         self.append_counts[fn["id"]] = events
         return "".join(steps) + f"G.Name{{{receiver}n}}" + "}" * len(steps)
+
+    def emission_role(self, call, seen=()):
+        """How a call in a procedure uses the record that it gets."""
+        if call["kind"] != 20 or call["first"] < 0 or call["symbol"] < 0:
+            return None
+        fn = row(self.symbols, call["symbol"])["node"]
+        if fn < 0 or fn in seen or row(self.nodes, fn)["kind"] != 3 or row(self.nodes, fn)["right"] < 0:
+            return None
+        fn = row(self.nodes, fn)
+        arg = row(self.nodes, call["first"])
+        if arg["kind"] == 21:
+            ty = row(self.types, arg["type_id"])
+            buffer = row(self.types, ty["element"]) if ty["kind"] == 7 else ty
+            return "code" if buffer["kind"] == 5 and buffer["element"] == 6 else None
+        if arg["kind"] != 17:
+            return None
+        body = list(chain(self.nodes, row(self.nodes, fn["right"])["first"]))
+        kinds = [n["kind"] for n in body]
+        if self.writes_event(call):
+            return "record"
+        if self.is_guarded_push(body):
+            return "events"
+        if kinds == [10, 20, 33] and row(self.tokens, body[1]["token"])["text"] == "push":
+            return "local"
+        if self.is_record_writer(body):
+            return "saved" if len(kinds) == 4 and kinds[0] == 10 else "choice"
+        return "whole" if self.is_procedure(fn, body, (*seen, fn["id"])) else None
+
+    def is_procedure(self, fn, statements, seen=()):
+        """Calls that write instructions, among branches, saved numbers and edits."""
+        if fn["flags"] & 16 or len(statements) < 2 and (not statements or statements[0]["kind"] not in (27, 33)):
+            return False
+        found = False
+        for n in statements:
+            if n["kind"] == 33 and n["first"] >= 0:
+                n = row(self.nodes, n["first"])
+            if n["kind"] == 10 and n["right"] >= 0:
+                n = row(self.nodes, n["right"])
+            if n["kind"] == 27:
+                for side in ("right", "third"):
+                    if n[side] >= 0:
+                        arm = row(self.nodes, n[side])
+                        inner = list(chain(self.nodes, arm["first"])) if arm["kind"] == 11 and arm["first"] >= 0 else [arm]
+                        found |= any(self.emission_role(m, seen) in EMITTED for m in inner) \
+                            or self.is_procedure({"flags": 0}, inner, seen)
+            elif n["kind"] == 20:
+                found |= self.emission_role(n, seen) in EMITTED
+        return found
+
+    def procedure(self, fn, statements, scope, entry):
+        """Run every statement on the record that the ones before it left.
+
+        The buffer is closed after every write, so the next event records
+        the full length. The result is the record, after the returned
+        number if there is one.
+        """
+        root = self.functions[next(iter(self.functions))]
+        effect = entry["emission"] = {"allocates": False, "procedure": True, "calls": [], "pushes": [], "pops": [], "stores": []}
+        receiver = entry["slots"][0]
+        self.editable.add(receiver)
+        tree, room = self.procedure_body(fn, statements, scope, entry, True)
+        for key in ("pushes", "pops", "stores"):
+            effect[key] = sorted(set(effect[key]))
+        effect["rows"] = sorted([k, v] for k, v in room.items())
+        tables = {f["ordinal"]: f["table"] for f in entry["projected"]["observed"] if f.get("table")}
+        output = {effect[k] for k in ("events", "code") if k in effect}
+        require("code" in effect and tables[effect["code"]]["row"] == 6
+                and not tables[effect["code"]].get("append")
+                and ("events" not in effect or tables[effect["events"]]["stride"] == 9)
+                and all(t["mode"] == "dynamic" for t in tables.values())
+                and all(tables[k]["row"] == 5 for k in {*effect["pushes"], *effect["pops"], *room} - output),
+                "unrelated emission table")
+        require(root is not entry or tables.keys() == {*output, *effect["pushes"], *effect["pops"], *room},
+                "unrelated emission table")
+        return tree
+
+    def procedure_body(self, fn, statements, scope, entry, final):
+        """The value left by a statement list and the rows that it can add.
+
+        A final list ends the function. Any other list leaves the record.
+        """
+        receiver = entry["slots"][0]
+        scope = dict(scope) if isinstance(scope, dict) else set(scope) if isinstance(scope, set) else list(scope)
+        steps, room = [], {}
+
+        def spend(more):
+            for k, v in more.items():
+                room[k] = room.get(k, 0) + v
+
+        def done(tree):
+            for step in reversed(steps):
+                tree = f"{step}{tree}}}"
+            return tree, room
+
+        def answer(value=None):
+            result = f"G.Name{{{receiver}n}}"
+            return result if value is None else f"G.Pair{{{value}, {result}}}"
+
+        for at, n in enumerate(statements):
+            rest = statements[at + 1:]
+            token = self.record(n)
+            value = None
+            if n["kind"] == 33:
+                require(final and not rest and n["symbol"] == fn["symbol"] and n["type_id"] == 0
+                        and n["coerced_type"] == n["captures"] == -1, "expected a final return")
+                if n["first"] == -1:
+                    require(not entry["results"], "missing returned number")
+                    return done(f"G.Return{{{answer()}}}")
+                value = row(self.nodes, n["first"])
+                require(value["next"] == -1, "expected one returned number")
+                if not entry["results"]:
+                    n, token = value, self.record(value)
+                elif self.emission_role(value) is None:
+                    require(value["type_id"] == 5 and entry["results"] == [5], "expected a returned number")
+                    return done(f"G.Return{{{answer(self.term(value['id'], scope))}}}")
+            if n["kind"] == 27:
+                require(n["type_id"] == 0 and n["coerced_type"] == n["captures"] == -1
+                        and row(self.nodes, n["left"])["type_id"] == 1, "expected a boolean guard")
+                guard = self.term(n["left"], scope)
+                arms = []
+                for side in ("right", "third"):
+                    arm = row(self.nodes, n[side]) if n[side] >= 0 else None
+                    if arm and arm["kind"] == 11:
+                        self.record(arm)
+                        arms.append(list(chain(self.nodes, arm["first"])) if arm["first"] >= 0 else [])
+                    else:
+                        arms.append([arm] if arm else [])
+                leaves = [bool(a) and a[-1]["kind"] == 33 for a in arms]
+                if any(leaves) or value is not None:
+                    # A branch that returns takes the rest of the function
+                    # with it, so nothing after it can run on that path.
+                    require(final and (value is None or not rest), "return inside a nested branch")
+                    require(not (all(leaves) and rest), "unreachable statements")
+                    trees = []
+                    for arm, leaf in zip(arms, leaves):
+                        inner = arm if leaf else [*arm, *rest]
+                        require(leaf or not rest or not any(m["kind"] == 10 for m in arm), "a branch-local name before more statements")
+                        trees.append(self.procedure_body(fn, inner, scope, entry, True))
+                    for k in {*trees[0][1], *trees[1][1]}:
+                        spend({k: max(t[1].get(k, 0) for t in trees)})
+                    return done(f"G.If{{{guard}, G.Block{{{trees[0][0]}}}, G.Block{{{trees[1][0]}}}}}")
+                trees = [self.procedure_body(fn, arm, scope, entry, False) for arm in arms]
+                for k in {*trees[0][1], *trees[1][1]}:
+                    spend({k: max(t[1].get(k, 0) for t in trees)})
+                steps.append(f"G.Let{{{receiver}n, G.If{{{guard}, G.Block{{{trees[0][0]}}}, G.Block{{{trees[1][0]}}}}}, ")
+                continue
+            if n["kind"] == 36:
+                before = len(self.edits.get(receiver, set()))
+                action = self.edit_action(n, scope, receiver)
+                ordinal = entry["projected"]["fields"].index(row(self.nodes, n["left"])["symbol"])
+                require("table" not in next(f for f in entry["projected"]["observed"] if f["ordinal"] == ordinal),
+                        "expected a scalar field update")
+                entry["emission"]["stores"].append(ordinal)
+                steps.append(f"G.Let{{{receiver}n, {action}, ")
+                continue
+            if n["kind"] == 20 and self.builtin(n, "push"):
+                ref, item, tab, table = self.push_target(n, scope)
+                require(table["row"] == 5 and table["mode"] == "dynamic", "expected a push of an i64 number")
+                payload = self.push_item(item, table, scope, entry)
+                ordinal = entry["projected"]["fields"].index(ref["symbol"])
+                table["append"] = True
+                table["columns"] = [{"name": "value", "type": 5, "offset": 0, "ordinal": 0}]
+                entry["emission"]["pushes"].append(ordinal)
+                spend({ordinal: 1})
+                steps.append(f"G.Let{{{receiver}n, G.Update{{{receiver}n, {ordinal}n, G.PushRow{{{tab}, {payload}}}}}, ")
+                continue
+            if n["kind"] == 20 and self.builtin(n, "pop"):
+                args = list(chain(self.nodes, n["first"]))
+                require(len(args) == 1 and n["type_id"] == 5 and n["coerced_type"] == n["captures"] == -1,
+                        "expected a pop of an i64 number")
+                tab, table = self.member(args[0], scope, indexed=True)
+                require(table["row"] == 5 and table["mode"] == "dynamic"
+                        and row(self.types, args[0]["type_id"])["flags"] == 0, "expected an exclusive growing array")
+                ordinal = entry["projected"]["fields"].index(args[0]["symbol"])
+                table["columns"] = [{"name": "value", "type": 5, "offset": 0, "ordinal": 0}]
+                entry["emission"]["pops"].append(ordinal)
+                steps.append(f"G.Let{{{receiver}n, G.Update{{{receiver}n, {ordinal}n, G.DropRow{{{tab}}}}}, ")
+                continue
+            call, bound = n, None
+            if n["kind"] == 10:
+                require(n["right"] >= 0 and n["type_id"] == 5 and not n["flags"] & (1 | (1 << 23)),
+                        "expected an immutable i64 name")
+                call = row(self.nodes, n["right"])
+                bound = n
+            if value is not None and entry["results"]:
+                call = value
+            role = self.emission_role(call)
+            if bound is not None and role is None:
+                term = self.term(call["id"], scope)
+                slot = self.bind(fn, bound, 10, scope)
+                steps.append(f"G.Let{{{slot}n, {term}, ")
+                continue
+            require(role is not None, "expected a direct emission call")
+            number = self.instruct(fn, call, role, scope, entry, steps, spend, bound is not None or bool(value and entry["results"]))
+            if bound is not None:
+                slot = self.bind(fn, bound, 10, scope)
+                steps.append(f"G.Let{{{slot}n, {number}, ")
+            elif value is not None and entry["results"]:
+                return done(f"G.Return{{{answer(number)}}}")
+        require(not final or not entry["results"], "missing final return")
+        return done(answer())
+
+    def instruct(self, fn, node, role, scope, entry, steps, spend, used):
+        """Append one call's effect on the receiver. Return the term of its number."""
+        effect, receiver = entry["emission"], entry["slots"][0]
+        if role != "code":
+            self.record(node)
+        target = row(self.symbols, node["symbol"])["node"]
+        results = [5] if role in ("local", "saved") or role == "whole" and row(self.nodes, target)["left"] >= 0 else []
+        require(node["coerced_type"] == node["captures"] == -1 and node["type_id"] == (5 if results else 0)
+                and (not used or results), "expected a direct emission call")
+        require(role != "code" or not used, "expected a direct emission call")
+        self.emitting.append(target)
+        call = self.call(node, scope, results=results, effect=not results,
+                         emission={"saved": "record", "choice": "whole"}.get(role, role), owner=entry)
+        self.emitting.pop()
+        callee = self.functions[target]
+        part = callee.get("emission", {})
+
+        def field(key, ordinal):
+            require(effect.setdefault(key, ordinal) == ordinal, "different output fields in emission calls")
+            return ordinal
+
+        def put(ordinal, value):
+            return f"G.Let{{{receiver}n, G.Update{{{receiver}n, {ordinal}n, {value}}}, "
+
+        fields = sorted(self.field_uses[target])
+        kind = role
+        if role in ("code", "choice"):
+            if role == "choice":
+                field("code", part["code"])
+            steps.append(put(effect["code"], f"G.Settle{{{call}}}"))
+            scratch = any(self.functions[k].get("writer", {}).get("scratch_blocks") for k in self.reached[target])
+            if role == "code":
+                kind = "constant" if scratch and len(callee["params"]) == 2 else "bytes"
+            number = None
+        elif role == "events":
+            steps.append(put(field("events", callee["append_field"]), call))
+            spend({effect["events"]: 1})
+            number = None
+        else:
+            saved = len(self.bindings)
+            self.bindings[-1 - node["id"]] = {"slot": saved, "type": "effect", "owner": fn["id"], "name": None, "node": node["id"]}
+            steps.append(f"G.Let{{{saved}n, G.Share{{{call}}}, ")
+            name = f"G.Name{{{saved}n}}"
+            number = f"G.First{{{name}}}"
+            if role == "local":
+                steps.append(put(callee["append_field"], f"G.Second{{{name}}}"))
+                effect["pushes"].append(callee["append_field"])
+                spend({callee["append_field"]: 1})
+            elif role in ("record", "saved"):
+                pair = name
+                if role == "saved":
+                    steps.append(put(part["locals"], f"G.Second{{G.First{{{name}}}}}"))
+                    effect["pushes"].append(part["locals"])
+                    spend({part["locals"]: 1})
+                    pair, number = f"G.Second{{{name}}}", f"G.First{{G.First{{{name}}}}}"
+                steps.append(put(field("events", part["events"]), f"G.First{{{pair}}}"))
+                steps.append(put(field("code", part["code"]), f"G.Settle{{G.Second{{{pair}}}}}"))
+                spend({part["events"]: 1})
+            else:
+                for key in ("events", "code"):
+                    if key in part:
+                        field(key, part[key])
+                for key in ("pushes", "pops", "stores"):
+                    effect[key] += part.get(key, [])
+                spend(dict(part["rows"]) if "rows" in part else
+                      {part["events"]: sum(c["kind"] == "events" for c in part["calls"])})
+                steps.append(f"G.Let{{{receiver}n, {f'G.Second{{{name}}}' if results else name}, ")
+        effect["calls"].append({"function": callee["index"], "kind": kind,
+                                **({"fields": fields} if kind not in ("bytes", "constant") else {})})
+        return number
 
     def record_writer(self, fn, statements, scope, entry):
         """A guarded table append and a byte writer borrow disjoint fields.
@@ -2669,7 +2977,8 @@ class Projection:
                 old = f"G.Member{{{entry['slots'][0]}n, {effect['code']}n}}"
                 result = pair(actions) if actions else old
                 tree = f"G.If{{{guard}, G.Block{{G.Return{{{result}}}}}, {tree}}}"
-            field, = record["observed"]
+            field, = [f for f in record["observed"] if f["ordinal"] == effect["code"]]
+            require(self.emitting or len(record["observed"]) == 1, "unexpected output field")
             table = field["table"]
             require(field["ordinal"] == effect["code"] and table["mode"] == "dynamic"
                     and table["row"] == 6 and not table.get("append"), "unexpected output field")
@@ -2699,7 +3008,8 @@ class Projection:
                 require(len(target["params"]) == 2, "expected a single i64 operand")
                 terms.append(f"G.Block{{{call}}}")
                 targets.append(target["index"])
-            field, = record["observed"]
+            field, = [f for f in record["observed"] if f["ordinal"] == effect["code"]]
+            require(self.emitting or len(record["observed"]) == 1, "unexpected output field")
             table = field["table"]
             require(field["ordinal"] == effect["code"] and table["mode"] == "dynamic"
                     and table["row"] == 6 and not table.get("append"), "unexpected output field")
@@ -2742,7 +3052,9 @@ class Projection:
         effect["capacity"] = 1 if len(writer["params"]) == 2 else 11
         expected = {effect[k] for k in ("events", "code", "locals") if k in effect}
         tables = {field["ordinal"]: field["table"] for field in record["observed"] if field.get("table")}
-        require(len(expected) == 2 + allocates and expected == tables.keys()
+        inside = self.functions[next(iter(self.functions))].get("emission", {}).get("procedure")
+        require(len(expected) == 2 + allocates
+                and (expected <= tables.keys() if inside else expected == tables.keys())
                 and all(t["mode"] == "dynamic" for t in tables.values())
                 and tables[effect["code"]]["row"] == 6 and tables[effect["events"]]["stride"] == 9
                 and (not allocates or tables[effect["locals"]]["row"] == 5), "unrelated emission table")
@@ -7537,7 +7849,7 @@ class Projection:
             target = self.function(fn, stream=output)
         require(bool(target.get("output")) == output, "unobserved or missing output trace")
         nested = target.get("emission")
-        require(bool(nested) == (emission == "record"), "nested record emission")
+        require(bool(nested) == (emission in ("record", "whole")), "nested record emission")
         require(bool(target["reference"] or "word_cell" in target or not target["results"] or publishes(target)) == effect,
                 "call effect mismatch")
         revision = target.get("revision") if recursive is None else None
@@ -7565,11 +7877,18 @@ class Projection:
                     "missing emission receiver")
             if emission == "code":
                 require("writer" in target and not target["writer"].get("growth")
-                        and not target["writer"].get("loop_bound"), "expected a byte writer")
+                        and (root["emission"].get("procedure") or not target["writer"].get("loop_bound")),
+                        "expected a byte writer")
             elif emission == "record":
                 require(args[0]["symbol"] == row(self.nodes, row(self.nodes, root["root"])["first"])["symbol"]
-                        and {"code", "events", "writer"} <= nested.keys() and not nested["allocates"],
+                        and {"code", "events", "writer"} <= nested.keys()
+                        and (not nested["allocates"] or root["emission"].get("procedure")),
                         "expected an event and its instruction")
+            elif emission == "whole":
+                require(args[0]["symbol"] == row(self.nodes, row(self.nodes, root["root"])["first"])["symbol"]
+                        and "code" in nested and "writer" not in nested
+                        and root["emission"].get("procedure"),
+                        "expected a nested emission procedure")
             else:
                 require(args[0]["symbol"] == row(self.nodes, row(self.nodes, root["root"])["first"])["symbol"]
                         and "append_field" in target and target.get("append_count", 1) == 1

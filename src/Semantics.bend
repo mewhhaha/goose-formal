@@ -303,6 +303,18 @@ def push_row(out: Atom, item: Atom) -> Value:
     case Table{xs} PendingRow{cells}: table(extend_cells(xs,cells))
     case _ _: Fault{}
 
+# Every row but the last one of a list that has at least one.
+def front(tail: List<&2,List<&2,Nat>>, head: List<&2,Nat>) -> List<&2,List<&2,Nat>>:
+  match tail:
+    case Nil{}: Nil{}
+    case next <> rest: head <> front(rest,next)
+
+# Remove the last row. The compiled code stops when there is none.
+def drop_row(out: Value) -> Value:
+  match out:
+    case Good{Table{head <> tail}}: table(front(tail,head))
+    case _: Fault{}
+
 # The compact form of -1 as a 32-bit word. Other words that are only known
 # bit by bit are not stored.
 def all_set(n: Nat, bits: List<&2,Bool>) -> Bool:
