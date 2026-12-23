@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 GOOSE = ROOT.parent / "goose-to-wasm"
 BUILD = ROOT / "build"
 cli = SimpleNamespace(**runpy.run_path(str(ROOT / "gooxedo")))
-SHARDS = 10
+SHARDS = 9
 
 # Coarse scheduling hints, never proof inputs. Both hosted runs saw these
 # long dispatch-to-receipt intervals. Logging happens in request order, so
@@ -45,18 +45,24 @@ def cost(name):
     return 6 if name in SLOW else 3 if name in MEDIUM else 1
 
 
+def balance(names, shards, cost):
+    """Assign the most expensive names first, each to the lightest group."""
+    loads = [0] * shards
+    owner = {}
+    for name in sorted(names, key=cost, reverse=True):
+        i = min(range(shards), key=loads.__getitem__)
+        loads[i] += cost(name)
+        owner[name] = i
+    return owner
+
+
 def plan():
     requests = cli.read_plan(ROOT / "examples/compiler.json", GOOSE / "selfhost/main.goose")
     names = [r.function for r in requests]
     if len(set(names)) != len(names) or len(names) < SHARDS:
         raise ValueError("expected a nonempty partition of unique compiler names")
-    # Allocate expensive work first. Materialize in original proof-plan order.
-    loads = [0] * SHARDS
-    owner = {}
-    for name in sorted(names, key=cost, reverse=True):
-        i = min(range(SHARDS), key=loads.__getitem__)
-        loads[i] += cost(name)
-        owner[name] = i
+    # Materialize in original proof-plan order.
+    owner = balance(names, SHARDS, cost)
     return {f"compiler-{i + 1}": [n for n in names if owner[n] == i] for i in range(SHARDS)}
 
 
