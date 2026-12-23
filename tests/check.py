@@ -1294,6 +1294,9 @@ def compiler_runtime(name, folder):
     elif name == "cc_stage_kind":
         import stage_kind
         stage_kind.check_member(folder)
+    elif name == "cc_relative_fields":
+        import relative_fields
+        relative_fields.check(folder)
     elif name == "cc_self_run":
         import guard_links
         import guarded_layout

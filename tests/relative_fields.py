@@ -251,12 +251,11 @@ def search(folder):
     decl, guard, advance = items(loop["right"])
     change, last = items(guard["right"])
     assert last is stop and stop["symbol"] == loop["id"]
-    changes = [(nodes[change["right"]], "integer", 1 - nodes[change["right"]]["integer"]),
-               (stop, "symbol", root), (stop, "kind", 35), (stop, "next", advance["id"]),
+    changes = [(change, "integer", 37), (stop, "symbol", root), (stop, "kind", 35), (stop, "next", advance["id"]),
                (guard, "next", -1), (advance, "integer", 37), (loop, "captures", root)]
     for name in ("direct", "target"):
         receiver, child, own = items(plan[name])
-        changes += [(own, "symbol", p["symbol"]), (own, "kind", 15), (child, "right", own["id"]),
+        changes += [(own, "symbol", p["symbol"]), (own, "kind", 15), (child, "left", own["id"]),
                     (receiver, "symbol", key["symbol"]), (nodes[plan[name]], "type_id", 5)]
     reject_ir(ir, root, changes)
 
@@ -286,9 +285,10 @@ def execution(folder, record):
         return found
 
     for goal, labels in (
-        ("RelativeDispatch.evaluate", ("width read from the pool", "another closed mode")),
+        ("RelativeDispatch.evaluate", ("width read from the pool",)),
+        ("RelativeArray.split", ("another closed mode",)),
         ("RelativeFields.evaluate", ("structs use the enum tag", "tuples use another tag")),
-        ("RelativeProbe.execute", ("own mode shares other memo bits",)),
+        ("RelativeArray.ask", ("element asks the other question",)),
     ):
         reject_wasm(folder, record, pick(*labels), goal=goal, isolated=True)
 

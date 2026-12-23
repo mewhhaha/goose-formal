@@ -782,6 +782,41 @@ proofs=examples/memo/image_fields
   --contracts "$proofs/conditions.json"
 ```
 
+### Relative field layout
+
+[`cc_relative_fields`](../examples/memo/relative_fields/conditions.json)
+(`codegen_c_storage.goose:542`) asks whether a value holds a relative
+link: a reference with a stored width. With `self_only` it asks for a
+link that is relative to the value itself, so a reference into a pool
+does not count. The search enters fixed arrays, limited arrays with a
+count, and the fields of structs, enums and tuples. It skips padding and
+the direct references of a tuple, and it stops at the first link.
+
+The [entry condition](../src/StorageGraph.bend) ranks the same paths
+independently of memo contents. An open array ends a path, so a record
+may own a growing array of its own type. Each child must be out of range
+or have a key that fits an i32. The rank ignores hits and early exits.
+It can therefore reject a table on which the search would succeed.
+
+| Step | Proof |
+| --- | --- |
+| Rule | [RelativeRule](../src/RelativeRule.bend) states the answer and the revised rows. Each question has its own pair of memo bits |
+| Model and source | [RelativeAgree](../src/RelativeAgree.bend) and [RelativeSource](../src/RelativeSource.bend) equate both with the rule |
+| Calls and totality | [RelativeSource](../src/RelativeSource.bend) also covers the checked calls, and [RelativeTotal](../src/RelativeTotal.bend) shows that an admitted query answers |
+| Rows | [RelativeStable](../src/RelativeStable.bend) shows that a query changes no cell outside the two memo columns |
+| Wasm | [RelativeStart](../src/RelativeStart.bend) and [RelativeAdvance](../src/RelativeAdvance.bend) follow the field loop, and [RelativeExecution](../src/RelativeExecution.bend) the whole query by induction on nested calls |
+
+`Target.execution` holds for every pair of tables, key, question, header
+layout and memory modulus. The laws give the answer outside the table,
+on a hit and on a miss. A hit returns the stored answer even if it is
+stale. They do not claim that a cached answer matches a fresh search. A
+caller that needs this must establish it for its table.
+
+The [receipt test](../tests/relative_fields.py) changes the source, the
+contract, both recursive calls and their mode argument. It then compares
+314 calls with a separate search written in Python, including all memory,
+and rejects seventeen altered programs.
+
 ### Ranked region widths
 
 The [width contract](../examples/memo/region_width/conditions.json)
@@ -1447,6 +1482,7 @@ a parameter or a JSON array with the operation first.
 | `["follow", table, column, start, test]` | Signed i64 endpoint for a [row test](#paths-in-either-direction). A missing row or a continuing cycle faults. |
 | `["ranked-layout", types, nodes, key, containers, links, padding]` | Bounded [recursive field and type paths](#ranked-layouts), independent of memo contents. |
 | `["ranked-region", types, nodes, key, containers, links, padding, arrays, tuple, memo]` | [Recursive widths](#ranked-region-widths) with the layout and image ranks and an i32 cache bound. |
+| `["ranked-storage", types, nodes, key, containers, links, padding, arrays, tuple, fixed]` | Bounded [paths through closed arrays, records and tuples](#relative-field-layout) with i32 keys. An open array ends its path. |
 | `["signed<", x, y]` and `signed<=`, `signed>`, `signed>=` | Signed comparisons of two i32 or two i64 expressions. One operand may be a small literal. |
 | `["field", "p", "name"]` | Observed scalar or table member of a record parameter |
 | `["cell", table, index, "column"]` | Read an observed column (`value` for integer elements, including a `const i32[:]` parameter) at an i32 or i64 index. An i32 index is sign-extended. |
