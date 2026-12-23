@@ -180,6 +180,8 @@ def arms_at(+x: W.Slot,+s: W.Stack,+a: W.Code,+b: W.Code,+t: W.Code,+m: Nat,+ls:
     case W.Reserved{_}: reject_at(t,m,limit)
     case W.ReadOnly{_}: reject_at(t,m,limit)
     case W.SliceAt{_,_}: reject_at(t,m,limit)
+    case W.Growable{_,_}: reject_at(t,m,limit)
+    case W.Enlarge{_}: reject_at(t,m,limit)
     case W.Batch{_,_}: reject_at(t,m,limit)
     case W.SavedLength{_,_}: reject_at(t,m,limit)
     case W.Published{_,_,_,_}: reject_at(t,m,limit)

@@ -406,6 +406,8 @@ class Capture:
             if self.results:
                 return f"W.run_revised({args}, p0, {self.revision}n)"
             return f"S.put({self.revision}n, W.run_edits({args}, p0), S.blank())"
+        if self.resized:
+            return f"W.run_resizes({args})"
         if self.link == "chain":
             return f"W.run_edits({args}, p0)"
         if self.link:
@@ -516,6 +518,10 @@ class Capture:
     @property
     def revision(self):
         return self.evidence["functions"][0].get("revision")
+
+    @property
+    def resized(self):
+        return self.evidence["functions"][0].get("resized")
 
     @property
     def slice_edit(self):
@@ -1694,20 +1700,28 @@ class Projection:
                 edited = self.edits.get(output, set())
                 tables = [f for f in observed if "table" in f]
                 keys = edited - {None}
-                if output in self.pushes:
-                    # The arena row and the fixed slice are disjoint. Only the
-                    # entry reserves storage, so a caller cannot nest this effect.
-                    require(not entry["index"] and self.pushes[output] not in keys,
-                            "expected a push to a separate table in the entry")
-                    entry["edit_append"] = self.pushes[output]
-                    tables = [f for f in tables if f["ordinal"] != self.pushes[output]]
-                require(len(references) == 1 and len(keys) == 1, "expected one exclusive fixed-length table")
-                entry["revision"], = keys
-                if None in edited or any(f["table"]["mode"] == "mutable" for f in tables):
-                    require(len(tables) == 1 and tables[0]["table"]["mode"] == "mutable",
-                            "scalar edits require a single writable record slice")
-                require(output not in self.pushes or tables[0]["table"]["mode"] == "mutable",
-                        "expected a mutable slice beside the push")
+                if any(f["table"].get("grow") for f in tables):
+                    # Every observed array is enlarged and every write goes
+                    # to one of them. No fixed table or scalar takes part.
+                    grown = [f["ordinal"] for f in tables if f["table"].get("grow")]
+                    require(len(references) == 1 and not entry["index"] and output not in self.pushes and edited == set(grown)
+                            and len(grown) == len(observed), "expected updates to enlarged arrays only")
+                    entry["resized"] = grown
+                else:
+                    if output in self.pushes:
+                        # The arena row and the fixed slice are disjoint. Only the
+                        # entry reserves storage, so a caller cannot nest this effect.
+                        require(not entry["index"] and self.pushes[output] not in keys,
+                                "expected a push to a separate table in the entry")
+                        entry["edit_append"] = self.pushes[output]
+                        tables = [f for f in tables if f["ordinal"] != self.pushes[output]]
+                    require(len(references) == 1 and len(keys) == 1, "expected one exclusive fixed-length table")
+                    entry["revision"], = keys
+                    if None in edited or any(f["table"]["mode"] == "mutable" for f in tables):
+                        require(len(tables) == 1 and tables[0]["table"]["mode"] == "mutable",
+                                "scalar edits require a single writable record slice")
+                    require(output not in self.pushes or tables[0]["table"]["mode"] == "mutable",
+                            "expected a mutable slice beside the push")
         elif (projected and results == [1]
               and (owner := self.answer_owner(statements, params[:len(references)])) is not None):
             require(row(self.types, references[owner]["id"])["flags"] == 0, "expected a writable record")
@@ -2568,11 +2582,28 @@ class Projection:
 
     def edit_block(self, actions, scope, slot):
         require(actions, "empty record branch")
-        parts = [self.edit_action(a, scope, slot) for a in actions]
-        body = parts.pop()
-        for value in reversed(parts):
-            body = f"G.Let{{{slot}n, {value}, {body}}}"
+        # A local lives until the end of this block. Its slot is fresh, so
+        # the other arm of the branch cannot observe it.
+        inner = scope.copy()
+        parts = []
+        for a in actions[:-1]:
+            if a["kind"] == 10:
+                value = row(self.nodes, a["right"])
+                require(a["type_id"] in TYPES and not a["flags"] & (1 << 23)
+                        and value["type_id"] == a["type_id"], "expected an unconverted scalar binding in the branch")
+                initial = self.term(value["id"], inner)
+                parts.append((self.bind(self.active_function(inner), a, 10, inner), initial))
+            else:
+                parts.append((slot, self.edit_action(a, inner, slot)))
+        body = self.edit_action(actions[-1], inner, slot)
+        for local, value in reversed(parts):
+            body = f"G.Let{{{local}n, {value}, {body}}}"
         return body
+
+    def active_function(self, scope):
+        """The function whose parameters are in scope owns any new local."""
+        owner, = {self.bindings[sym]["owner"] for sym in scope}
+        return row(self.nodes, owner)
 
     def edit_owner(self, statements, candidates, slots):
         """Suggest one output. Each subsequent update still has to prove it uses that slot."""
@@ -2647,7 +2678,7 @@ class Projection:
         return f"G.Update{{{slot}n, {entry['trace']}n, {trace}}}"
 
     def edit_action(self, n, scope, slot):
-        if n["kind"] == 20 and n["symbol"] >= 0 and row(self.symbols, n["symbol"])["flags"] == 65:
+        if n["kind"] == 20 and self.builtin(n, "push"):
             return self.edit_push(n, scope, slot)
         token = self.record(n)
         require(n["type_id"] == 0 and n["coerced_type"] == n["captures"] == -1,
@@ -2664,10 +2695,12 @@ class Projection:
             no = (self.edit_action(row(self.nodes, n["third"]), scope, slot)
                   if n["third"] != -1 else f"G.Name{{{slot}n}}")
             return f"G.If{{{guard}, {yes}, {no}}}"
+        if n["kind"] == 20 and self.builtin(n, "resize"):
+            return self.resize_table(n, scope, slot)
         if n["kind"] == 20:
             call = self.call(n, scope, results=[], effect=True)
             callee = self.functions[row(self.symbols, n["symbol"])["node"]]
-            require(callee.get("projected") and not callee.get("guarded_push")
+            require(callee.get("projected") and "resized" not in callee and not callee.get("guarded_push")
                     and not callee.get("link"), "expected a record update call")
             args = list(chain(self.nodes, n["first"]))
             owner = record_output(callee)
@@ -2690,6 +2723,8 @@ class Projection:
         field = row(self.nodes, n["left"])
         if field["kind"] == 21 and row(self.nodes, field["left"])["kind"] == 22:
             return self.edit_column(n, token, field, scope, slot)
+        if field["kind"] == 22:
+            return self.edit_element(n, token, field, scope, slot)
         base, key, projected = self.member(field, scope)
         require(base == slot and projected, "expected an exclusive record member")
         self.edits.setdefault(slot, set()).add(None)
@@ -2715,6 +2750,60 @@ class Projection:
             tag = "SignedSub" if ty == 5 else "Sub"
             value = f"G.Binary{{S.{tag}{{}}, G.Member{{{slot}n, {key}n}}, {value}}}"
         return f"G.Update{{{slot}n, {key}n, {value}}}"
+
+    def builtin(self, call, name):
+        """Whether a call names the built-in array operation, not a user function."""
+        label = row(self.nodes, call["left"]) if call["left"] >= 0 else None
+        if label is None or call["symbol"] < 0:
+            return False
+        sym = row(self.symbols, call["symbol"])
+        return (label["kind"] == 17 and label["symbol"] == sym["id"] and sym["flags"] == 65 and sym["node"] == -1
+                and row(self.tokens, sym["name_token"])["text"] == name)
+
+    def owned_array(self, header, scope, slot):
+        """An i32 array embedded in the record behind the exclusive reference."""
+        require(slot in self.editable, "expected an exclusive receiver")
+        tab, table = self.table(header, scope)
+        member = row(self.nodes, header["left"])
+        receiver, ref = self.ref_name(row(self.nodes, member["left"]), scope)
+        key = ref["fields"].index(header["symbol"])
+        require(receiver == slot and tab == f"G.Member{{{slot}n, {key}n}}"
+                and table["mode"] == "inline" and table["row"] == 4, "expected an embedded i32 array of the receiver")
+        table["columns"] = [{"name": "value", "type": 4, "offset": 0, "ordinal": 0}]
+        self.edits.setdefault(slot, set()).add(key)
+        return tab, table, key
+
+    def resize_table(self, call, scope, slot):
+        """Append copies of -1 until an array has the requested length."""
+        self.record(row(self.nodes, call["left"]))
+        args = list(chain(self.nodes, call["first"]))
+        require(self.record(call)["text"] == "resize" and len(args) == 3
+                and call["third"] == call["right"] == -1, "expected an array, a length and a fill value")
+        header, target, fill = args
+        tab, table, key = self.owned_array(header, scope, slot)
+        require(target["type_id"] == 5 and target["captures"] == target["coerced_type"] == -1,
+                "expected an i64 array length")
+        one = row(self.nodes, fill["left"])
+        require(fill["kind"] == 18 and fill["type_id"] == 5 and fill["integer"] == 22
+                and self.record(fill)["text"] == "-" and fill["captures"] == fill["coerced_type"] == -1
+                and one["kind"] == 12 and one["type_id"] == 5 and one["integer"] == 1
+                and one["captures"] == one["coerced_type"] == -1 and self.record(one)["text"] == "1",
+                "expected a fill value of minus one")
+        table["grow"] = True
+        length = self.term(target["id"], scope)
+        cells = "G.RowCell{G.MaskWord{32n}, G.EmptyRow{}}"
+        return f"G.Update{{{slot}n, {key}n, G.Resize{{{tab}, G.Pair{{{length}, {cells}}}}}}}"
+
+    def edit_element(self, action, token, index, scope, slot):
+        """Assign one i32 element of an array that this function also enlarges."""
+        value = row(self.nodes, action["right"])
+        require(action["integer"] == 36 and token["text"] == "=" and action["symbol"] == -1
+                and value["type_id"] == index["type_id"] == 4, "expected an i32 element assignment")
+        self.row_index(index, scope, scalar=True)
+        tab, _, key = self.owned_array(row(self.nodes, index["left"]), scope, slot)
+        at = self.row_key(index, scope)
+        change = f"G.Pair{{{at}, G.Pair{{G.Integer{{0n}}, {self.term(value['id'], scope)}}}}}"
+        return f"G.Update{{{slot}n, {key}n, G.Revise{{{tab}, {change}}}}}"
 
     def edit_column(self, action, token, field, scope, slot):
         """A store through the unique mutable borrow changes one existing row."""

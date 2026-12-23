@@ -55,6 +55,7 @@ type Expr is Data:
   RowCell{value: Expr, rest: Expr}
   PushRow{table: Expr, row: Expr}
   Revise{table: Expr, change: Expr}
+  Resize{table: Expr, change: Expr}
   Push{buffer: Expr, byte: Expr}
   StoreByte{buffer: Expr, change: Expr}
   Unsigned{operand: Expr}
@@ -233,6 +234,7 @@ def replaces(sym: Nat, rhs: Expr) -> Bool:
   match rhs:
     case Share{value}: True{}
     case Update{i,c,Revise{x,y}}: True{}
+    case Update{i,c,Resize{x,y}}: True{}
     case Update{i,c,Second{x}}: True{}
     case Call{id, Let{slot, Name{prior}, body}}:
       Nat.is_eq(sym,prior)
@@ -384,6 +386,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.apply(~S.push_row, execute(x, env, policy), execute(y, env, policy))
     case Revise{x, y}:
       S.apply(~S.revise, execute(x, env, policy), execute(y, env, policy))
+    case Resize{x, y}:
+      S.apply(~S.resize, execute(x, env, policy), execute(y, env, policy))
     case Push{x, y}:
       S.apply(~S.push, execute(x, env, policy), execute(y, env, policy))
     case StoreByte{x, y}:
@@ -522,6 +526,8 @@ def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
     case PushRow{x, y}:
       Bool.or(needs_expansion(x,fixed),needs_expansion(y,fixed))
     case Revise{x, y}:
+      Bool.or(needs_expansion(x,fixed),needs_expansion(y,fixed))
+    case Resize{x, y}:
       Bool.or(needs_expansion(x,fixed),needs_expansion(y,fixed))
     case Push{buffer, byte}:
       Bool.or(needs_expansion(buffer,fixed),needs_expansion(byte,fixed))
@@ -756,6 +762,8 @@ def expand(e: Expr, +env: Env) -> Expr:
       PushRow{expand(x,env), expand(y,env)}
     case Revise{x, y}:
       Revise{expand(x,env), expand(y,env)}
+    case Resize{x, y}:
+      Resize{expand(x,env), expand(y,env)}
     case Push{buffer, byte}:
       Push{expand(buffer,env), expand(byte,env)}
     case StoreByte{buffer, change}:

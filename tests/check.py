@@ -1287,6 +1287,9 @@ def compiler_runtime(name, folder):
         goals = run(CLI, "goals", SELFHOST / "main.goose", "life_watch_decode_lsym",
                     "--module", SELFHOST / "checker_lifetimes.goose", "--wasm", "-O2")
         formal_symbol.check(folder / "Module.wasm", Path(goals.decode().splitlines()[-1]))
+    elif name == "check_root_index":
+        import root_writer
+        root_writer.check(folder)
     elif name == "parse_find_ns_alias":
         import ns_alias
         ns_alias.check(folder)

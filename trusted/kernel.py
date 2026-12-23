@@ -505,6 +505,21 @@ def receiver_member(member, nodes, record, owners):
             and member["type_id"] == nodes[member["symbol"]]["type_id"])
 
 
+def enlarged_array(field, mode, ty, nodes, tokens):
+    """Check every resize of a field. The fill is always the literal -1."""
+    calls = [n for n in nodes.values() if n["kind"] == 20 and tokens[n["token"]] == "resize"
+             and nodes[n["first"]]["kind"] == 21 and nodes[n["first"]]["symbol"] == field]
+    for call in calls:
+        target = nodes[nodes[call["first"]]["next"]]
+        fill = nodes[target["next"]]
+        one = nodes[fill["left"]]
+        if (mode != "inline" or ty != 4 or call["type_id"] != 0 or target["type_id"] != 5 or fill["next"] != -1
+                or (fill["kind"], fill["integer"], fill["type_id"], tokens[fill["token"]]) != (18, 22, 5, "-")
+                or (one["kind"], one["integer"], one["type_id"], tokens[one["token"]]) != (12, 1, 5, "1")):
+            raise ValueError("unsupported array enlargement")
+    return bool(calls)
+
+
 def table_layout(field, nodes, tokens, types, writable=False, revision=False, record_owner=None, owners=()):
     """Derive stride, offsets and column ordinals from archived declarations."""
     outer = types[nodes[field]["type_id"]]
@@ -562,6 +577,11 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             elif index["type_id"] != ty or nodes[index["right"]]["type_id"] not in (4, 5):
                 raise ValueError("inconsistent integer table element")
             columns = [{"ordinal": 0, "offset": 0, "type": ty, "name": "value"}]
+        if enlarged_array(field, mode, ty, nodes, tokens):
+            if append or outer["flags"]:
+                raise ValueError("expected one kind of array update")
+            return {"mode": mode, "row": ty, "stride": stride, "fields": [], "grow": True,
+                    "columns": [{"ordinal": 0, "offset": 0, "type": ty, "name": "value"}]}
         if append:
             if ty not in (4, 5):
                 raise ValueError("unsupported scalar row write")
@@ -856,6 +876,11 @@ def audit_inputs(kernel, signature, capture, function, target):
                 or target["results"] != (["bool"] if depth else ["i64"])):
             raise ValueError("wrong recursive receiver, key or traversal")
     slice_edit = False
+    resized = root.get("resized")
+    if "resized" in root and (not isinstance(resized, list) or not projected or root["results"] or revision is not None
+                              or len(capture["functions"]) != 1 or capture.get("globals") or receiver is not None
+                              or any(k in root for k in ("link", "guarded_push", "emission", "row_argument", "walk", "edit_append", "trace"))):
+        raise ValueError("invalid array enlargement profile")
     appended = [root["edit_append"]] if "edit_append" in root else []
     if any("edit_append" in f for f in capture["functions"][1:]):
         raise ValueError("nested append without a row reservation")
@@ -894,7 +919,7 @@ def audit_inputs(kernel, signature, capture, function, target):
         for layout in records:
             projected_fields(capture, layout)
             inner = nested_field(layout)
-            if inner and (root["results"] or link or revision is not None or root.get("emission")
+            if inner and (root["results"] or link or revision is not None or resized is not None or root.get("emission")
                           or root.get("guarded_push") or "walk" in root
                           or receiver not in (None, len(groups))):
                 raise ValueError("an embedded record requires a scalar update")
@@ -916,6 +941,11 @@ def audit_inputs(kernel, signature, capture, function, target):
                     or [f["ordinal"] for f in fields if f.get("table", {}).get("append")] != appended
                     or any(t not in TYPES or t == 12 for t in params[len(fields):])):
                 raise ValueError("invalid existing-row layout")
+        grown = [f["ordinal"] for f in fields if f.get("table", {}).get("grow")]
+        if grown != (resized or []) or (resized is not None and (
+                len(records) != 1 or records[0]["name"].startswith("const ") or len(grown) != len(fields)
+                or any(t not in TYPES or t == 12 for t in params[len(fields):]))):
+            raise ValueError("invalid enlarged array layout")
         if link:
             table = fields[0].get("table", {}) if fields else {}
             if (len(groups[0][1]) != 1 or not table or root["params"][-1] != 5
@@ -1002,6 +1032,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             or signature.get("emission") != root.get("emission")
             or signature.get("link") != link
             or signature.get("revision") != revision
+            or signature.get("resized") != resized
             or signature.get("edit_append") != root.get("edit_append")
             or signature.get("trace") != trace or type(signature.get("trace")) is not type(trace)
             or signature.get("receiver") != receiver or type(signature.get("receiver")) is not type(receiver)
@@ -1079,7 +1110,7 @@ def audit_inputs(kernel, signature, capture, function, target):
     for i, field in enumerate(fields):
         if table := field.get("table"):
             if ((not root["results"] or receiver is not None) and not root.get("guarded_push")
-                    and not emission and not link and revision is None):
+                    and not emission and not link and revision is None and resized is None):
                 # The sole output is a scalar record. An observed table
                 # may only occur on a different, read-only record.
                 output = receiver if receiver is not None else writable[0]
@@ -1156,6 +1187,8 @@ def audit_inputs(kernel, signature, capture, function, target):
                     if count > 1:
                         columns = constructor("Wasm_3a_Batch", nat(count), columns)
                     columns = constructor("Wasm_3a_Reserved", columns)
+                elif table.get("grow"):
+                    columns = constructor("Wasm_3a_Growable", nat(field["offset"], 8191), columns)
                 elif slice_edit:
                     columns = constructor("Wasm_3a_SliceAt", nat(field["offset"], 8191), columns)
                 elif revision is not None and field["ordinal"] != revision:
@@ -1505,6 +1538,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             else:
                 updated = f"(Wasm_3a_run__edits Target_3a_code {slots} x{m} x0)"
                 runner = f"(Semantics_3a_put {key} {updated} Semantics_3a_blank)"
+        elif signature.get("resized") is not None:
+            runner = f"(Wasm_3a_run__resizes +Target_3a_code +{slots} x{m})"
         elif signature.get("link") == "chain":
             runner = f"(Wasm_3a_run__edits Target_3a_code {slots} x{m} x0)"
         elif signature.get("link"):

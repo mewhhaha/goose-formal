@@ -88,6 +88,8 @@ def inverse(+s: W.Slot) -> {slot(cell(s)) == s : W.Slot}:
     case W.Reserved{_}: {==}
     case W.ReadOnly{_}: {==}
     case W.SliceAt{_,_}: {==}
+    case W.Growable{_,_}: {==}
+    case W.Enlarge{_}: {==}
     case W.Batch{_,_}: {==}
     case W.SavedLength{_,_}: {==}
     case W.Published{_,_,_,_}: {==}
