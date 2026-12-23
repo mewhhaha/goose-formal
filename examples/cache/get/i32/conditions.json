@@ -1,0 +1,6 @@
+[
+  {
+    "function": "cache_get_i32",
+    "requires": ["&&", ["signed>=", "pos", 0], ["add-safe", "pos", 4]]
+  }
+]

@@ -1,0 +1,7 @@
+[
+  {"function": "opt_index_key_into", "requires":
+    ["&&",
+      ["guarded-rows", ["field", "p", "nodes"], "left", "node",
+        "type_id", ["field", "p", "types"], "direct"],
+      ["rows-within", ["field", "p", "symbols"], "type_id", ["field", "p", "types"]]]}
+]

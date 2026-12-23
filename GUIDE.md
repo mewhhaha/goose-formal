@@ -188,39 +188,40 @@ cover both representations of the input.
   sign bit and low bits. It works for any sign bit weight above the slice
   length, including 2^63 for valid i64 lengths.
 
-### Try the native wtime extractor on Linux x86-64
+### How the extractor is built
 
-Keep the compiler being proved at `2ac92981326333b71a1e6b3c911c69171c149cca`
-and use its matching `GOOSEW` and `SELFHOST`. Select the extractor for
-both proof generation and replay.
+On Linux x86-64, Goosew compiles the extractor to Wasm and wtime-aot
+compiles that module to a native executable. Every command builds it on
+demand, so there is nothing to select. The build takes about a second,
+plus a download of about 7 MB the first time.
 
-```sh
-export GOOXEDO_EXTRACTOR=wtime
-make extractor
-make wasm
-# Use the receipt path printed by make wasm.
-./gooxedo replay path/to/receipt.json --require-current
-make compare-extractors
-```
+[The build script](tools/wtime-extractor.sh) uses the Linux releases of
+[Goosew v2026.6-18](https://github.com/mewhhaha/goose-to-wasm/releases/tag/v2026.6-18)
+and [wtime v0.18.39](https://github.com/mewhhaha/wtime/releases/tag/v0.18.39).
+It checks pinned SHA-256 digests for both archives and both tools, then
+writes `build/extract-wtime.wasm` and `build/extract-wtime`.
 
-[The build script](tools/wtime-extractor.sh) downloads the Linux releases
-of [Goosew v2026.6-12](https://github.com/mewhhaha/goose-to-wasm/releases/tag/v2026.6-12)
-and [wtime v0.18.20](https://github.com/mewhhaha/wtime/releases/tag/v0.18.20)
-with curl. It checks pinned SHA-256 digests for both archives and both
-tools. The release Goosew compiles `src/main.goose` to `build/extract-wtime.wasm`.
-`wtime-aot --backend x64` produces `build/extract-wtime`. This path requires
-[space for sparse Memory64 regions](https://github.com/mewhhaha/goose-to-wasm/blob/v2026.6-12/host/wtime-aot/README.md#rebuild-the-compiler-inside-wtime-aot)
-with a 256 GiB virtual maximum. The standalone host bounds stdin with
-`--output-limit`. We set it to the checked IR byte length for each invocation
-because the compiler dump exceeds its 256 MiB default.
+These pins build our tools only. The compiler being proved stays at
+`2ac92981326333b71a1e6b3c911c69171c149cca`. Use its matching `GOOSEW`
+and `SELFHOST`. Updating the tool pins does not move that target.
 
-`make compare-extractors` builds both extractors and compares the planned
-compiler models, single-name selection and a rejection. Run the normal
-proof gates separately. The compiler bootstrap and fixed-point check,
-Node-hosted Wasm self-build, Clang oracles and BendTT kernel stay in place.
-Unset `GOOXEDO_EXTRACTOR` to use the default Clang build. Each receipt
+Two settings let the extractor read a full compiler dump of about 275 MB.
+
+- `--wasm-fixed-regions` is required. Without it, programs built by
+  Goosew v2026.6-18 read zeros for most of a large stdin input. The
+  layout needs a 256 GiB virtual address range, which stays sparse.
+- `--output-limit` is set to the size of each checked input, because the
+  host counts stdin against its 256 MiB default.
+
+Other platforms build the extractor with Goosew's C output and Clang.
+Select that build on Linux with `GOOXEDO_EXTRACTOR=clang`. Each receipt
 records its extractor digest, so switching builds requires fresh receipts
 for full replay.
+
+`make compare-extractors` builds both and compares every planned compiler
+model, single-name selection and a rejection. CI runs it on every full
+proof gate. The compiler bootstrap, Node-hosted Wasm checks, Clang oracles
+and BendTT kernel do not use this pipeline.
 
 ## Prove a byte reader
 
@@ -382,6 +383,41 @@ intermediate buffer, the whole captured call tree, and the same tree
 with any callee conditions inserted. Full replay regenerates the proof.
 [Compact signed groups](src/CompactGroups.bend) agree with the integer
 encoder for every input bit list.
+
+Add `--wasm -O2` to check the optimized bodies as well. Then `BACKEND.bend`
+imports `./MachineTrace.bend`, which [another generator](proof_machine.py)
+derives from the quoted instructions. The [Wasm notes](docs/wasm.md#fixed-writer-sequences)
+describe the proof and its limits.
+
+### Decimal digits
+
+The [unsigned writer](examples/emission/decimal) fills a zeroed local
+array from its end, then appends the written suffix. The captured loop
+carries the array, the signed position and the remaining `u64`. Its
+budget is one test more than the array length. The [proof](src/DecimalWrite.bend)
+gives the exact bytes for every input, and shows that they read back as
+the word in base ten, take at most twenty digits and have no leading
+zero, except for zero itself.
+
+The signed writer handles one digit, two digits and larger values in
+separate branches, and gives negative values to the builtin `format`.
+Its [proof](src/DecimalSigned.bend) covers every `i64`: a negative value
+is a minus sign and the digits of its magnitude, including the signed
+minimum. The meaning of `format` on an `i64` is `signed_digits` in
+[Semantics](src/Semantics.bend). It is part of the source semantics, not
+something these proofs derive.
+
+The plan also covers three small callers: a prefix with a number, the
+name of a type, and a cache field.
+
+These are source proofs. The plan does not claim anything about the
+compiled code.
+
+```sh
+s=../goose-to-wasm/selfhost
+./gooxedo batch "$s/main.goose" examples/emission/decimal/plan.json --coverage "$s"
+python3 tests/decimal_writer.py
+```
 
 ### Variable-length integers
 
@@ -869,9 +905,17 @@ find the start of an exit list. It returns the first matching exit
 or a negative sentinel. The proof covers both tables. An unused
 link after a match places no restriction on the call.
 
+Two walks run more statements once the loop ends.
+[`cc_cursor_symbol`](examples/tables/cursor-symbol) skips dereferences,
+then reads the symbol of a name. [`validation_array_type`](examples/tables/array-walk)
+follows references from a node's type and accepts an array or slice.
+The statements after the loop may be immutable locals and guards with
+a single return. They see the cursor where the loop stopped. Both laws
+hold for every table and start, including a missing row or a cycle.
+
 ### Check the iteration limit
 
-The eight table walks above include a `cutoff` law. With the stated
+Except for the last two, the table walks above include a `cutoff` law. With the stated
 input conditions, any finite run that returns a value agrees with the
 verified result. Once the number of visits exceeds the number of rows,
 all larger budgets also agree. The [counting proof](src/PathBound.bend)
@@ -1106,6 +1150,9 @@ It builds and runs a temporary instrumented compiler. The local checks
 cover 22,139 expression rewrites per build. At `-O2` they also match
 the bodies, renamed locals and jumps in 14,295 inline copies before
 caller-specific rewrites. Full pass preservation remains open.
+
+With the same checkout, run `./gooxedo hoists ../goose-to-wasm/selfhost` to
+[check every array load the compiler moves out of a loop](docs/passes.md#array-loads-moved-out-of-loops).
 
 - [Returning a saved append index](examples/row_push) covers both node
   constructors, `life_new_set` and `cg_local`. The laws specify the saved

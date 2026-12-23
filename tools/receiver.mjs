@@ -83,8 +83,9 @@ function checkTables(projected, receiver, revised, view, region, addresses, appe
 }
 
 // A rebuild clears, refills and extends its tables in place. Each one owns
-// its pool, and the reservation holds everything that one call can add.
-function checkRebuild({projected, rebuild}, receiver, view, region, addresses) {
+// its pool, and the reservation holds every row that it has at any time. The
+// caller states the largest lengths, since they depend on the program.
+function checkRebuild({projected, rebuild}, receiver, view, region, {addresses, lengths}) {
   const tables = new Map();
   for (const {name, ordinal, offset, table} of projected.observed) {
     if (!table) continue;
@@ -100,10 +101,7 @@ function checkRebuild({projected, rebuild}, receiver, view, region, addresses) {
     tables.set(ordinal, {name, writable, header, data, rows: view.getUint32(header + 4, true), stride: table.stride});
   }
   check(tables.size === 3, "expected the tables of a rebuild");
-  const types = tables.get(rebuild.extent).rows;
-  let size = 1024;
-  while (size < 2 * types) size *= 2;
-  for (const [ordinal, table] of tables) {
+  for (const table of tables.values()) {
     const {name, writable, header, data, rows, stride} = table;
     region(`${name} payload`, data, rows * stride);
     if (!writable) continue;
@@ -111,7 +109,9 @@ function checkRebuild({projected, rebuild}, receiver, view, region, addresses) {
     region(`${name} pool`, pool, 12);
     const end = data + rows * stride;
     check(view.getUint32(pool, true) === end && view.getUint32(pool + 8, true) <= data, `wrong cursor for ${name}`);
-    const needed = data + Math.max(rows, ordinal === rebuild.table ? size : types) * stride;
+    const length = lengths?.[name];
+    check(Number.isInteger(length) && length >= 0 && length <= 0xffffffff, `expected the largest length of ${name}`);
+    const needed = data + Math.max(rows, length) * stride;
     check(needed <= pool, `short reservation for ${name}`);
     region(`${name} spare rows`, end, needed - end);
   }
@@ -125,7 +125,7 @@ export function checkReceiver({signature, wasm}, memory, receiver, options = {})
         !projected.frame_offsets, "expected a single existing-row receiver");
   const {view, region} = storage(signature, wasm, memory, options);
   region("receiver", receiver, projected.bytes);
-  if (signature.rebuild) return checkRebuild(signature, receiver, view, region, options.addresses);
+  if (signature.rebuild) return checkRebuild(signature, receiver, view, region, options);
   const tables = checkTables(projected, receiver, revised, view, region, options.addresses, signature.edit_append);
   check(tables.filter(t => t.writable).length === revised.length, "expected exactly the written tables");
   return tables;
@@ -133,10 +133,12 @@ export function checkReceiver({signature, wasm}, memory, receiver, options = {})
 
 // The receipt selects a single result even if the source signature
 // permits multiple mutable parameters. Supply the actual ABI pointers
-// in order and the destination address expected by the caller.
+// in order and the destination address expected by the caller. A
+// Boolean query returns its answer beside that record.
 export function checkRecordOutput({signature, wasm}, memory, pointers, destination, options = {}) {
   const {receiver, projected} = signature;
-  check(Number.isInteger(receiver) && projected?.others?.length > 0 && !signature.results.length,
+  check(Number.isInteger(receiver) && projected?.others?.length > 0 &&
+    (!signature.results.length || signature.results.length === 1 && signature.results[0] === 1),
     "expected a selected record output");
   const records = [projected, ...projected.others];
   check(Array.isArray(pointers) && pointers.length === records.length &&

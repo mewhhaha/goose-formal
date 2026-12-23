@@ -236,12 +236,13 @@ quoted body once for each missing element and once more for the exit test.
 Each pass must store one element at the cursor plus its counter times the
 stride, and may change only the counter and two temporaries, which start
 unknown. The loop bound and the cursor may not be kept in those locals.
-The cursor and then the length are published. The space check, the loop
-and the new cursor must all concern the same array, its current length,
-its stride and the number of stored elements. A cursor read before an
+The cursor and then the length are published. The checks of the pool
+floor, the free space and the mapped memory, the loop and the new cursor
+must all concern the same array, its current length, its stride and the
+number of stored elements. A cursor read before an
 earlier enlargement is therefore refused. From the space check until the
-length is published only headers can be read, and any other access to the
-record traps. The shrinking branch of the builtin always traps.
+length is published only the headers of other arrays can be read, and any
+other access to the record traps. The shrinking branch of the builtin always traps.
 
 This assumes that the receiver, both payloads and their pools are
 pairwise disjoint, that each array owns its pool and that the cursor is
@@ -284,9 +285,11 @@ arrays must be the ones that the called update assigns to.
 The number of turns of every loop comes from the length of `extent`. The
 interpreter runs them with `W.run_index`, and a body that needs more turns
 has no result. The receipt assumes that neither array moves. Each one owns
-its pool, and the reservation holds twice the types, rounded up to a power
-of two of at least 1024, for `table`, and one row for every type for `rows`.
-`checkReceiver` checks these ranges before a call.
+its pool, and the reservation holds every row that it has at any time. For
+`type_index_sync` a rebuild needs twice the types, rounded up to a power of
+two of at least 1024, for `table`, and `rows` needs one row for every type.
+These lengths belong to the program, not to the profile, so `checkReceiver`
+takes the largest ones as `lengths` and checks the ranges before a call.
 
 ### Compiler event recording
 
@@ -374,6 +377,9 @@ load. Both signed type IDs and the `cg_wide` flag are symbolic inputs.
 The [decision](../src/ArrayDecision.bend) covers invalid IDs, the
 slice/array distinction and element comparisons by kind, size,
 nominal identity, integer width and signedness.
+This result alone does not justify moving a load. The
+[load check](passes.md#array-loads-moved-out-of-loops) finds a separate
+reason for each loop in a given compilation.
 
 The two size queries and two unsigned queries use the callee bodies in
 the caller's own instruction tree. [ScalarCall](../src/ScalarCall.bend)
@@ -496,6 +502,43 @@ that number in unary. At exponent 34, Bend checks that the expression
 tree equals the original capture. The execution theorem compares that
 capture with the decoded Wasm using the concrete flag.
 
+### Negative constants in i32 comparisons
+
+The checker compares an i32 with a negated literal at width i32 but
+leaves the literal itself typed i64. For `==` and `!=`, both captures
+use the comparison width from the checked operation and keep the low
+32 bits of the constant as a bit pattern. The Wasm rule for
+`i32.wrap_i64` keeps the same low word. Three
+[examples](../examples/word_ops/words.goose) cover -3, -1 and the lowest
+i32. Their checks reject a changed constant and the opposite comparison.
+A zero-extended operand compared as i64 is outside the Wasm rules, so
+that proof fails too. For `>=`, the capture sign extends the
+operand instead. The other orderings remain unsupported.
+An i32 function can also return a negated literal, with the same low word.
+
+### Conversions between f32 and f64
+
+`as! f32` on an f64 and `as f64` on an f32 act on bit lists in
+[the source semantics](../src/Semantics.bend). Narrowing drops 29 or
+more fraction bits and rounds to nearest with ties to even. A carry can
+turn a subnormal into the smallest normal value or the largest normal
+value into infinity. The capture and the Wasm rules for
+`f32.demote_f64` and `f64.promote_f32` share this definition, so a
+mistake in it would affect both sides. [A test](../tests/float_casts.py)
+compares it with the processor on 437 bit patterns around every exponent
+where the formula changes.
+
+Wasm may choose the sign and payload when it converts a NaN. Both
+conversions therefore fault on a NaN, and a proof needs the
+[`ordered` precondition](contracts.md#writing-a-condition) or a path
+that does not convert. The condition accepts only an f64, so a function
+that widens an arbitrary f32 parameter cannot be proved yet. [Narrowing never creates a NaN](../src/FloatCast.bend),
+so widening the result succeeds. The
+[optimizer's helper](../examples/optimizer/float-value) uses both to
+round a literal of type f32. Its contract allows a NaN for built-in
+types other than f32. It excludes a NaN with an alias type, including an
+alias of f64, because the contract cannot call the type query.
+
 ### Unsigned sums
 
 The [word examples](../examples/word_ops/plan.json) prove each result
@@ -560,6 +603,17 @@ a local holds the old value of a destination field. The first store
 changes the destination while the local keeps that old value. A taken
 return commits the writes on that path and skips the later table read.
 
+A Boolean query can also publish its findings in scalar fields of one
+exclusive record. Its result pairs the returned flag with the final
+projection of that record, at every exit. The [answer examples](../examples/record_answers)
+show a guard that reads a field after its store, an early return that
+leaves later fields alone and a caller that returns the callee's answer.
+The [index key](../examples/optimizer/index-key/LAWS.bend) uses the same
+form with three helpers and two loops. The published record cannot hold
+an observed table. A call to such a query is accepted only as the whole
+returned value of a caller that publishes into the same record. Using
+the answer inside a condition is outside this model.
+
 The external caller must supply live, correctly typed records with
 disjoint storage. After replay, `checkRecordOutput` in
 [receiver.mjs](../tools/receiver.mjs) takes the receipt, Wasm memory,
@@ -577,6 +631,36 @@ new path contains the owner and its component. Both branches clear
 `path_imm`. The proof includes all checked stores and the out-of-range
 failure in the two models. The runtime tests compare the entire memory
 image, including the source table and the other fields of the state.
+
+### Updating a record inside another record
+
+[`life_fpw_hash_type`](../examples/lifetimes/hash_type) passes `w.sha` to
+a function that updates the hash in place. The hash is stored inside the
+worker, so its address is the worker's address plus a field offset. The
+[projection](../trusted/capture.py) resolves the field through its checked
+owner and type. It replays the implicit dereference and borrow, and
+requires the embedded layout to have the size of the parent field.
+`G.Update` puts the record returned by the call back into that field.
+A second call therefore starts from the first call's result.
+
+The Wasm interpreter addresses each observed lane as the parent offset
+plus the inner offset. The signature records both layouts, and the kernel
+derives the input bindings from them. The result law describes the lanes
+of the embedded record. As with other records, fields that the function
+never observes are absent from the logical input. The [runtime
+check](../tests/cache_round.mjs) compares all of memory after each call,
+which covers the rest of the worker on the tested inputs.
+
+This form accepts one level of embedding in an exclusive parent. The
+embedded record must be the parent's only observed field, and all its
+observed fields must be scalars. The callee must write it and no other
+argument may refer to the parent. Tables inside the embedded record,
+frame-allocated parents and updates to other parent fields are rejected.
+
+The [embedded example](../examples/embedded) stores the record after three
+other fields. Its automatic proofs cover two updates in a row and an
+update before an early return. The [checks](../tests/hash_type.py) change
+the field, offsets and layout in turn.
 
 ### Editing a column without appending
 

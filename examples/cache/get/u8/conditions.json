@@ -1,0 +1,6 @@
+[
+  {
+    "function": "cache_get_u8",
+    "requires": ["signed>=", "pos", 0]
+  }
+]

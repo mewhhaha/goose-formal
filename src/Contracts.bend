@@ -66,6 +66,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Earlier{record,field,key,narrow}
     case G.Below{record, field, key, narrow, limit}:
       G.Below{record,field,key,narrow,enforce(limit,rules)}
+    case G.RowsWithin{record, field, key, narrow, target, other}:
+      G.RowsWithin{record,field,key,narrow,target,other}
     case G.Bitmap{record, data, summary, after}:
       G.Bitmap{record,data,summary,after}
     case G.ValidViews{record, field, lo, hi, bytes}:
@@ -93,6 +95,12 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.ScratchByte{byte,padding}
     case G.CursorPrefix{result}:
       G.CursorPrefix{result}
+    case G.ZeroBytes{n}:
+      G.ZeroBytes{n}
+    case G.CursorSuffix{data,start}:
+      G.CursorSuffix{data,start}
+    case G.SignedText{value}:
+      G.SignedText{value}
     case G.SliceGroups{signed,dest,offset,input}:
       G.SliceGroups{signed,dest,offset,input}
     case G.GrowScalar{array,target}:
@@ -213,6 +221,12 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.To32{enforce(x, rules)}
     case G.To64{x}:
       G.To64{enforce(x, rules)}
+    case G.Demote{x}:
+      G.Demote{enforce(x, rules)}
+    case G.Promote{x}:
+      G.Promote{enforce(x, rules)}
+    case G.Ordered{x}:
+      G.Ordered{enforce(x, rules)}
     case G.WrapI8{x}:
       G.WrapI8{enforce(x, rules)}
     case G.WrapI16{x}:

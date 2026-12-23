@@ -246,9 +246,9 @@ def one_more(n: Nat) -> {1n+n == Nat.add(n,1n) : Nat}:
 
 # The reservation always covers exactly the new row.
 def fits_now(+b: List<&2,List<&2,Nat>>, +h: Nat) -> {True{} == X.current(b,h) : Bool}:
-  %single(b,X.cells(h)) : {True{} == Bool.and(Bool.and(Nat.is_eq(S.rows(b),S.rows(b)),Nat.is_eq(S.rows(b),S.rows(b))),
+  %single(b,X.cells(h)) : {True{} == Bool.and(Bool.and(Bool.and(Nat.is_eq(S.rows(b),S.rows(b)),True{}),Bool.and(Nat.is_eq(S.rows(b),S.rows(b)),Nat.is_eq(S.rows(b),S.rows(b)))),
     Bool.and(Nat.is_eq(S.rows(b),S.rows(b)),Nat.is_eq(1n,_))) : Bool}
-  %hash_equal(S.rows(b)) : {True{} == Bool.and(Bool.and(_,_),Bool.and(_,True{})) : Bool}
+  %hash_equal(S.rows(b)) : {True{} == Bool.and(Bool.and(Bool.and(_,True{}),Bool.and(_,_)),Bool.and(_,True{})) : Bool}
   {==}
 
 def fits_next(+b: List<&2,List<&2,Nat>>, +h: Nat) -> {True{} == X.longer(b,h) : Bool}:

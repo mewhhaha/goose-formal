@@ -71,6 +71,9 @@ function write(t, a, b) {
   }
 }
 
+// At least as many rows as each array has at any time.
+const lengths = (t, a, b) => ({type_buckets: Math.max(capacity(t.length), a.length), type_links: Math.max(t.length, b.length)});
+
 function setup(t, a, b, n) {
   page.fill(0xa7);
   const size = Math.max(capacity(t.length), a.length);
@@ -88,6 +91,7 @@ function setup(t, a, b, n) {
   checkReceiver({signature, wasm}, api.memory, base + record, {
     stack: frame, limit: frame + 4096,
     addresses: {types: base + types, type_buckets: base + buckets, type_links: base + links},
+    lengths: lengths(t, a, b),
   });
   return last;
 }
@@ -192,7 +196,17 @@ for (const [label, change] of bad) {
   const [a, b] = linked(t, 4, 3);
   change(...setup(t, a, b, 3));
   assert.throws(() => checkReceiver({signature, wasm}, api.memory, base + record, {
-    stack: frame, limit: frame + 4096,
+    stack: frame, limit: frame + 4096, lengths: lengths(t, a, b),
   }), RangeError, label);
+}
+{
+  const t = some(8);
+  const [a, b] = linked(t, 4, 3);
+  setup(t, a, b, 3);
+  for (const missing of [undefined, {}, {type_buckets: 1024}, {type_buckets: 2048, type_links: 8}, {type_buckets: 1024, type_links: 9}]) {
+    assert.throws(() => checkReceiver({signature, wasm}, api.memory, base + record, {
+      stack: frame, limit: frame + 4096, lengths: missing,
+    }), RangeError);
+  }
 }
 console.log("Compared type_index_sync", JSON.stringify(count));

@@ -1,0 +1,6 @@
+[
+  {"function": "validation_array_type", "requires":
+    ["||", ["negative", "node"],
+      ["&&", ["<", "node", ["len", ["field", "p", "nodes"]]],
+        ["acyclic", ["field", "p", "types"], "element", ["cell", ["field", "p", "nodes"], "node", "type_id"], ["==", "kind", 7]]]]}
+]

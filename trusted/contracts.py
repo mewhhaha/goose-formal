@@ -267,14 +267,19 @@ def condition(expr, args):
         hi, right = link_column(args, expr[1], expr[3])
         require(left == right == ("True",), "valid-views expects two signed i32 columns")
         return "bit", ("G.ValidViews", *table[1:], lo, hi, data[2])
-    if op in ("earlier", "acyclic", "follow", "linked-rows", "guarded-rows", "search-via"):
-        arity = {"earlier": 3, "linked-rows": 6, "guarded-rows": 7, "search-via": 7}.get(op, 5)
+    if op in ("earlier", "rows-within", "acyclic", "follow", "linked-rows", "guarded-rows", "search-via"):
+        arity = {"earlier": 3, "rows-within": 4, "linked-rows": 6, "guarded-rows": 7, "search-via": 7}.get(op, 5)
         require(len(expr) == arity, f"wrong operand count for {op}")
         domain, table = condition(expr[1], args)
         require(domain == "table" and table[0] == "G.Member", f"{op} expects an observed table")
         column = link_column(args, expr[1], expr[2])
         if op == "earlier":
             return "bit", ("G.Earlier", *table[1:], *column)
+        if op == "rows-within":
+            target_kind, target = condition(expr[3], args)
+            require(target_kind == "table" and target[0] == "G.Member",
+                    "rows-within expects an observed target table")
+            return "bit", ("G.RowsWithin", *table[1:], *column, *target[1:])
         kind, start = condition(expr[3], args)
         require(kind in ("i32", "i64"), f"{op} expects a signed start index")
         if kind == "i32":
@@ -370,6 +375,9 @@ def condition(expr, args):
         return "i32", ("G.Widen16", *terms)
     if op == "widen" and kinds == ["i32"]:
         return "i64", ("G.Widen32", *terms)
+    if op == "ordered":
+        require(kinds == ["f64"], "ordered expects one f64")
+        return "bit", ("G.Ordered", *terms)
     if op == "u64.ctz":
         require(kinds == ["word"], "u64.ctz expects one unsigned operand")
         return "i64", ("G.Ctz64", *terms)
@@ -507,6 +515,8 @@ def describe(expr):
         return f"earlier({operands[0]}.{operands[1]})"
     if op == "below":
         return f"below({operands[0]}.{operands[1]}, {operands[2]})"
+    if op == "rows-within":
+        return f"rows_within({operands[0]}.{operands[1]}, {operands[2]})"
     if op == "cell":
         return f"{operands[0]}[{operands[1]}].{operands[2]}"
     if op == "byte":
@@ -564,11 +574,12 @@ def argument_types(fn, params, capture):
         ty = param["type"]
         kind = {"bool": "bit", "const u8[:]": "bytes", "u8[:]": "bytes", "i64": "i64",
                 "const i32[:]": "i32-slice",
-                "i16": "i16", "i32": "i32", "u8": "word", "u16": "word", "u32": "word", "u64": "word"}.get(ty)
+                "i16": "i16", "i32": "i32", "u8": "word", "u16": "word", "u32": "word", "u64": "word", "f64": "f64"}.get(ty)
         if fn.get("reference") and ty == fn["reference"]["name"]:
             kind = "cursor"
         if ty == "i64&" and ((fn.get("link") == "cells" and position in (1, 2))
-                              or ("offset_ref" in fn and position == 1)):
+                              or ("offset_ref" in fn and position == 1)
+                              or ("word_cell" in fn and position == fn["word_cell"][0])):
             kind = "i64"
         require(param["owner"] == fn["root"] and param["name"] not in args,
                 "invalid parameter binding")
@@ -577,6 +588,8 @@ def argument_types(fn, params, capture):
             for field in records[position]["observed"]:
                 member = (param["name"], field["name"])
                 require(member not in args, "ambiguous projected field")
+                if "record" in field:
+                    continue  # Conditions cannot name the fields of an embedded record.
                 domain = ("bytes" if field.get("table", {}).get("row") == 6 else
                           "table" if "table" in field else SCALAR_DOMAINS[field["type"]])
                 args[member] = (domain, param["slot"], field["ordinal"])
@@ -600,7 +613,8 @@ def return_value(expr, capture, index=0):
     root = capture["functions"][index]
     slots = {p["slot"]: p for p in capture["symbols"].values()}
     params = [slots[i] for i in root["slots"]]
-    require(not root.get("reference") and root.get("revision") is None and len(root["results"]) == 1,
+    require(not root.get("reference") and root.get("revision") is None
+            and root.get("receiver") is None and len(root["results"]) == 1,
             "returns expects one scalar result without updated receiver state")
     result = root["results"][0]
     kind, term = condition(expr, argument_types(root, params, capture))

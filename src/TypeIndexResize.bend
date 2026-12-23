@@ -9,7 +9,7 @@ import ./Wasm.bend as W
 # The checks of a resize from zero to x rows, in the order of the
 # optimized code. The filled rows are published only behind all of them.
 def counted(+k: Nat, +size: Nat, +count: Nat, +done: S.Value) -> S.Value:
-  S.choose(S.bit(Bool.and(Nat.is_eq(k,k),Nat.is_eq(k,count))),S.choose(S.bit(Nat.is_eq(size,count)),done,S.Fault{}),S.Fault{})
+  S.choose(S.bit(Bool.and(Bool.and(Nat.is_eq(k,k),Nat.is_eq(k,k)),Nat.is_eq(k,count))),S.choose(S.bit(Nat.is_eq(size,count)),done,S.Fault{}),S.Fault{})
 
 def enlarged(+size: Nat, +fill: S.Value, +done: S.Value) -> S.Value:
   +more = Nat.is_gt(size,0n)
@@ -23,7 +23,7 @@ def all_rows(+n: Nat, +cells: List<&2,S.Cell>, +done: S.Value) ->
   {counted(n,n,S.rows(S.repeated_cells(n,cells)),done) == done : S.Value}:
   %Equal.sym(Nat,S.rows(S.repeated_cells(n,cells)),n,E.repeated(n,cells)) : {counted(n,n,_,done) == done : S.Value}
   %Equal.sym(Bool,Nat.is_eq(n,n),True{},Q.reflexive(n)) :
-    {S.choose(S.bit(Bool.and(_,_)),S.choose(S.bit(_),done,S.Fault{}),S.Fault{}) == done : S.Value}
+    {S.choose(S.bit(Bool.and(Bool.and(_,_),_)),S.choose(S.bit(_),done,S.Fault{}),S.Fault{}) == done : S.Value}
   {==}
 
 def growth(+x: Nat, +cells: List<&2,S.Cell>, +done: S.Value) ->

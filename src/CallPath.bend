@@ -42,3 +42,16 @@ def call(+tail: W.Code, +f: W.Flow, +ls: W.Locals, +s: W.Stack, +m: Nat, +v: S.A
          ok: {A.project(f) == S.Good{v} : S.Value}) ->
   {P.path(W.exec(tail,W.restore(s,W.resume(f,ls)),m)) == P.path(W.exec(tail,A.push(v,ls,s),m)) : W.Flow}:
   P.exec(tail,W.restore(s,W.resume(f,ls)),m,A.push(v,ls,s),A.call(f,ls,s,v,ok))
+
+# The same step under a caller-specific bound on loop iterations.
+def block_at(+code: W.Code, +f: W.Flow, +g: W.Flow, +m: Nat, +limit: Nat, ok: {P.path(f) == P.path(g) : W.Flow}) ->
+  {P.path(W.limited(code,W.leave(f),m,limit)) == P.path(W.limited(code,W.leave(g),m,limit)) : W.Flow}:
+  +a = P.path(W.leave(f))
+  +b = P.path(W.leave(g))
+  +c = P.path(W.leave(P.path(g)))
+  +x = P.path(W.limited(code,W.leave(f),m,limit))
+  +y = P.path(W.limited(code,W.leave(g),m,limit))
+  +z = P.path(W.limited(code,b,m,limit))
+  same = Equal.trans(W.Flow,a,c,b,P.leave(f,P.path(g),ok),Equal.sym(W.Flow,b,c,P.leaving(g)))
+  Equal.trans(W.Flow,x,z,y,P.exec_at(code,W.leave(f),m,limit,b,same),
+    Equal.sym(W.Flow,y,z,P.exec_at(code,W.leave(g),m,limit,b,{==})))

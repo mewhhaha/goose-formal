@@ -183,14 +183,14 @@ def behind(+b: List<&2,List<&2,Nat>>, +h: Nat) -> List<&2,List<&2,Nat>>:
 
 # Publish a new row only if the old length and the reservation agree.
 def current(+b: List<&2,List<&2,Nat>>, +h: Nat) -> Bool:
-  Bool.and(Bool.and(Nat.is_eq(S.rows(b),S.rows(b)),Nat.is_eq(S.rows(b),S.rows(b))),
+  Bool.and(Bool.and(Bool.and(Nat.is_eq(S.rows(b),S.rows(b)),True{}),Bool.and(Nat.is_eq(S.rows(b),S.rows(b)),Nat.is_eq(S.rows(b),S.rows(b)))),
     Bool.and(Nat.is_eq(S.rows(b),S.rows(b)),Nat.is_eq(1n,S.rows(W.index_behind(b,cells(h))))))
 
 def longer(+b: List<&2,List<&2,Nat>>, +h: Nat) -> Bool:
   Nat.is_eq(1n+S.rows(b),Nat.add(S.rows(b),S.rows(W.index_behind(b,cells(h)))))
 
 def publishing(+b: List<&2,List<&2,Nat>>, +h: Nat, f: W.Flow) -> W.Flow:
-  checked(6n,W.Fork{False{},W.Trap{},checked(1n,W.Fork{False{},W.Trap{},checked(3n,
+  checked(7n,W.Fork{False{},W.Trap{},checked(2n,W.Fork{False{},W.Trap{},checked(3n,
     W.Fork{current(b,h),W.Fork{longer(b,h),checked(2n,f),W.Trap{}},W.Trap{}})})})
 
 def frame() -> W.State:
@@ -246,7 +246,7 @@ def filler() -> W.Slot:
   W.Enlarge{W.Filled{0n,16n,[S.Ones{64n},S.Ones{64n}]}}
 
 def copying(+k: Nat, tail: W.Locals) -> W.Locals:
-  W.SetAt{15n,W.Enlarge{W.FillBound{}},W.SetAt{21n,W.Unknown{},W.SetAt{20n,W.Unknown{},reserved(k,tail)}}}
+  W.SetAt{15n,W.Enlarge{W.FillBound{}},W.SetAt{21n,W.Unknown{},W.SetAt{20n,W.Unknown{},W.SetAt{17n,W.Enlarge{W.FillBase{68n,16n}},reserved(k,tail)}}}}
 
 def copy(+code: W.Code) -> W.Code:
   C.body(C.block(40n,arm(C.after(125n,rebuild(code)))))
@@ -260,8 +260,8 @@ def relinking(+n: Nat, +k: Nat, tail: W.Locals) -> W.Locals:
 # All rows are filled before the new length is published.
 def refilled(+k: Nat, +size: Nat, +fill: S.Value, f: W.Flow) -> W.Flow:
   +count = S.rows(W.table_rows(fill))
-  W.Fork{Nat.is_gt(size,0n),checked(3n,W.Fork{False{},W.Trap{},checked(1n,W.Fork{False{},W.Trap{},checked(2n,
-    W.Fork{W.has_table(fill),W.Fork{Bool.and(Nat.is_eq(k,k),Nat.is_eq(k,count)),W.Fork{Nat.is_eq(size,count),checked(5n,f),W.Trap{}},W.Trap{}},W.Trap{}})})}),W.Trap{}}
+  W.Fork{Nat.is_gt(size,0n),checked(4n,W.Fork{False{},W.Trap{},checked(2n,W.Fork{False{},W.Trap{},checked(2n,
+    W.Fork{W.has_table(fill),W.Fork{Bool.and(Bool.and(Nat.is_eq(k,k),Nat.is_eq(k,k)),Nat.is_eq(k,count)),W.Fork{Nat.is_eq(size,count),checked(5n,f),W.Trap{}},W.Trap{}},W.Trap{}})})}),W.Trap{}}
 
 def left(turn: W.IndexTurn, r: Nat, old: W.Slot) -> W.Flow:
   W.restore(W.EmptyStack{},W.leave(W.index_left(turn,W.Mutable{r,0n,old},32n)))

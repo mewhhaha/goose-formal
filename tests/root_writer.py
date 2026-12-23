@@ -48,6 +48,19 @@ def check_enlargements(folder, record):
             block = block.replace(old, new)
         return bytes.fromhex(f"42{length:02x}210e20032802042105427fa72104") + block
 
+    def request(length):
+        # Keep the end of a request in local 0, to compare it with the
+        # current memory before or after the space check for length 4.
+        return bytes.fromhex(f"2003280204210542{length:02x}210e200ea72106200620056b2107"
+                             "2007ad42047e210e2003280208280200200ea76a2100")
+
+    abort = "20003f004110744b0440418607108318000b"
+    def hide(code):
+        return enlarge(4, ("210c2004210d200c410410fd17200d360200200b41016a210b",
+                           "210c2004210d200c410410fd17200d360200" + code +
+                           "200b210b4100210c4100210d200b41016a210b", 1))
+
+    checked = enlarge(4, ("56720440418607108218000b", "56720440418607108218000b" + abort, 1))
     four = enlarge(4)
     entry = bytes.fromhex("200041a4016a2103")
     old = [5, 6]
@@ -59,6 +72,18 @@ def check_enlargements(folder, record):
         ("base address in a temporary", enlarge(4, ("2209", "220c", 1), ("2009", "200c", 4)), None),
         ("cursor stride", enlarge(4, ("07ad42047e", "07ad42087e", 1)), None),
         ("space of another array", enlarge(4, ("200820096bad56", f"{other}{other}2802006bad56", 1)), None),
+        ("floor of another pool", enlarge(4, ("200828020849", f"{other}28020828020849", 1)), None),
+        ("cursor of an earlier length in the loop",
+         four + bytes.fromhex("20092100") +
+         enlarge(6, ("2009200b4102746a210c2004210d200c410410fd17200d360200",
+                     "2009210c2000200b4102746a2004210d200d360200", 1)), None),
+        # Hide an assignment below copies of the counter and the bound.
+        *((f"hidden change of {name}", hide(code), None) for name, code in [
+            ("the fill value", "20072104"), ("the length", "2005210620072107"),
+            ("the header", "2000210320072107"), ("the bound", "20052107")]),
+        ("early memory check", request(4) + bytes.fromhex(abort) + four, None),
+        ("second memory check", request(4) + checked, heads([*old, MINUS, MINUS], [7])),
+        ("memory check of another request", request(60) + checked, None),
         ("missing space check", enlarge(4, ("200e200820096bad5672", "", 1)), None),
     ]
     arities = dict(target["calls"])
