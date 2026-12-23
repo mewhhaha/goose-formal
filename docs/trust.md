@@ -573,6 +573,12 @@ The law covers the early return, which leaves the record unchanged when
 the flag already has the requested value. It says nothing about whether
 the word agreed with the flag before the call.
 
+`set_cell` in the same file computes the word, the group and both masks
+from the cell. A branch may bind immutable scalars and const rows. Each
+is evaluated at its declaration and ends with the branch. The law fixes
+the bit that changes in each array. It still does not say whether the
+summary was correct before the call.
+
 The laws state both final arrays. `erase` clears the summary bit only
 if the updated word is zero. They do not relate the caller's `bit` and
 `group_bit` to the index or prove that the summary was correct before

@@ -1606,7 +1606,7 @@ class Projection:
                     require(n["next"] == -1 and n["symbol"] == fn["symbol"] and len(actions) == 1,
                             "expected a final record action")
                     n = actions[0]
-                tree = self.edit_action(n, scope, output)
+                tree = self.edit_action(fn, n, scope, output)
                 if n["next"] != -1:
                     prefixes.append(f"G.Let{{{output}n, {tree},")
             observed = references[record_output(entry)]["observed"]
@@ -2330,7 +2330,7 @@ class Projection:
                                                "captures", "coerced_type")), "expected a bare return")
         if not actions:
             return f"G.Name{{{slot}n}}"
-        return self.edit_block(actions, scope, slot)
+        return self.edit_block(fn, actions, scope, slot)
 
     def edit_prefix(self, fn, statements, scope, slot, prefixes):
         """Place the remaining actions on the fall-through path of each guard."""
@@ -2359,17 +2359,36 @@ class Projection:
             elif n["kind"] in (27, 36) and self.local_edit(n):
                 local, value = self.local_choice(n, scope, fn, linked=True)
             else:
-                local, value = slot, self.edit_action(n, scope, slot)
+                local, value = slot, self.edit_action(fn, n, scope, slot)
             prefixes.append(f"G.Let{{{local}n, {value},")
         return statements[-1:]
 
-    def edit_block(self, actions, scope, slot):
+    def edit_block(self, fn, actions, scope, slot):
+        """Thread the record through a branch. Its locals end with the branch."""
         require(actions, "empty record branch")
-        parts = [self.edit_action(a, scope, slot) for a in actions]
-        body = parts.pop()
-        for value in reversed(parts):
-            body = f"G.Let{{{slot}n, {value}, {body}}}"
+        scope = scope.copy()
+        parts = []
+        for n in actions:
+            if n["kind"] == 10 and n["next"] != -1:
+                require(slot in self.editable, "expected a local beside an exclusive update")
+                parts.append(self.edit_local(fn, n, scope, slot))
+            else:
+                parts.append((slot, self.edit_action(fn, n, scope, slot)))
+        _, body = parts.pop()
+        for local, value in reversed(parts):
+            body = f"G.Let{{{local}n, {value}, {body}}}"
         return body
+
+    def edit_local(self, fn, n, scope, slot):
+        """Bind an immutable scalar or a const row before later actions."""
+        self.record(n)
+        require(not n["flags"] & ((1 << 23) | 1), "expected an immutable local in an update")
+        if row(self.types, n["type_id"])["kind"] == 7:
+            return self.bind_row(fn, n, scope)
+        require(n["type_id"] in TYPES and row(self.nodes, n["right"])["type_id"] == n["type_id"],
+                "expected an unconverted scalar binding before the store")
+        value = self.term(n["right"], scope)
+        return self.bind(fn, n, 10, scope), value
 
     def edit_owner(self, statements, candidates, slots):
         """Suggest one output. Each subsequent update still has to prove it uses that slot."""
@@ -2413,18 +2432,18 @@ class Projection:
         require(len(chosen) == 1, "expected one writable record")
         return chosen[0]
 
-    def edit_action(self, n, scope, slot):
+    def edit_action(self, fn, n, scope, slot):
         token = self.record(n)
         require(n["type_id"] == 0 and n["coerced_type"] == n["captures"] == -1,
                 "expected a void action")
         if n["kind"] == 11:
             actions = list(chain(self.nodes, n["first"]))
-            return self.edit_block(actions, scope, slot)
+            return self.edit_block(fn, actions, scope, slot)
         if n["kind"] == 27:
             require(row(self.nodes, n["left"])["type_id"] == 1, "expected a boolean guard")
             guard = self.term(n["left"], scope)
-            yes = self.edit_action(row(self.nodes, n["right"]), scope, slot)
-            no = (self.edit_action(row(self.nodes, n["third"]), scope, slot)
+            yes = self.edit_action(fn, row(self.nodes, n["right"]), scope, slot)
+            no = (self.edit_action(fn, row(self.nodes, n["third"]), scope, slot)
                   if n["third"] != -1 else f"G.Name{{{slot}n}}")
             return f"G.If{{{guard}, {yes}, {no}}}"
         if n["kind"] == 20:
@@ -3905,7 +3924,7 @@ class Projection:
                             and row(self.nodes, field["left"])["kind"] == 22,
                             "expected a cache column after the aggregate query")
                     self.editable.add(slot)
-                    updated = self.edit_action(n, scope, slot)
+                    updated = self.edit_action(fn, n, scope, slot)
                     self.editable.remove(slot)
                     require(self.edits[slot] == {entry["revision"]}, "write outside the revised table")
                     prefixes.append(f"G.Let{{{slot}n, {updated},")
@@ -5536,6 +5555,8 @@ class Projection:
         if k == 45 and ty == 9:
             source = row(nodes, n["left"])
             wrapping = n["flags"] & 512
+            if not wrapping and source["kind"] == 12 and source["type_id"] == 5 and source["integer"] >= 0:
+                return term(n["left"])  # A nonnegative literal has the same bits.
             require(source["type_id"] == 5 and (wrapping or (source["kind"] == 20
                     and row(self.symbols, source["symbol"])["flags"] & 64)),
                     "unsupported cast")

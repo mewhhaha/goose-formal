@@ -1,4 +1,5 @@
 import Base
+import ./Bits.bend as B
 import ./ListLinks.bend as L
 import ./PairWrites.bend as P
 import ./Semantics.bend as S
@@ -111,6 +112,40 @@ def compiled(+new: S.Value, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat
   %P.reread(ok,new) : {whole == S.within(ok,S.choose(test,_,old)) : S.Value}
   P.gate(Nat.cmp(k,S.rows(cs)),S.choose(test,S.choose(S.bit(ok),new,S.Fault{}),old))
 
+# The two compiled bodies, one for each requested value.
+def turned_on(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +cs: List<&2,List<&2,Nat>>,
+              +clock: Nat, +k: Nat, +i: Nat, +j: Nat, +x: Nat, +y: Nat) -> S.Value:
+  P.guard(Nat.cmp(i,S.rows(xs)),P.guard(Nat.cmp(j,S.rows(ys)),
+    S.Good{P.owner(P.edited(P.Mark{},xs,i,x),P.edited(P.Mark{},ys,j,y),rest(marked(cs,k,True{}),S.sum(64n,clock,1n)))}))
+
+def turned_off(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +cs: List<&2,List<&2,Nat>>,
+               +clock: Nat, +k: Nat, +i: Nat, +j: Nat, +x: Nat, +y: Nat) -> S.Value:
+  +zs = P.edited(P.Clear{},xs,i,x)
+  +rest = rest(marked(cs,k,False{}),S.sum(64n,clock,1n))
+  P.guard(Nat.cmp(i,S.rows(xs)),S.choose(S.bit(Nat.is_lt(i,S.rows(zs))),
+    S.choose(S.bit(Bool.not(Nat.is_eq(P.cell(zs,i),0n))),S.Good{P.owner(zs,ys,rest)},
+      P.guard(Nat.cmp(j,S.rows(ys)),S.Good{P.owner(zs,P.edited(P.Clear{},ys,j,y),rest)})),S.Fault{}))
+
+def on(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +cs: List<&2,List<&2,Nat>>,
+       +clock: Nat, +k: Nat, +i: Nat, +x: Nat, +y: Nat) ->
+  {P.guard(Nat.cmp(k,S.rows(cs)),S.choose(S.bit(differs(Bool.not(Nat.is_eq(flag(cs,k),0n)),True{})),
+     S.choose(S.bit(Nat.is_lt(k,S.rows(cs))),turned_on(xs,ys,cs,clock,k,i,P.group(i),x,y),S.Fault{}),S.Good{record(xs,ys,cs,clock)})) ==
+   setting(S.word(S.sum(64n,clock,1n)),xs,ys,cs,clock,k,i,P.group(i),x,y,True{}) : S.Value}:
+  +j = P.group(i)
+  +next = S.sum(64n,clock,1n)
+  compiled(turned_on(xs,ys,cs,clock,k,i,j,x,y),xs,ys,cs,clock,next,k,i,j,x,y,True{},
+    P.mark_machine(xs,ys,i,j,x,y,rest(marked(cs,k,True{}),next)))
+
+def off(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +cs: List<&2,List<&2,Nat>>,
+        +clock: Nat, +k: Nat, +i: Nat, +x: Nat, +y: Nat) ->
+  {P.guard(Nat.cmp(k,S.rows(cs)),S.choose(S.bit(differs(Bool.not(Nat.is_eq(flag(cs,k),0n)),False{})),
+     S.choose(S.bit(Nat.is_lt(k,S.rows(cs))),turned_off(xs,ys,cs,clock,k,i,P.group(i),x,y),S.Fault{}),S.Good{record(xs,ys,cs,clock)})) ==
+   setting(S.word(S.sum(64n,clock,1n)),xs,ys,cs,clock,k,i,P.group(i),x,y,False{}) : S.Value}:
+  +j = P.group(i)
+  +next = S.sum(64n,clock,1n)
+  compiled(turned_off(xs,ys,cs,clock,k,i,j,x,y),xs,ys,cs,clock,next,k,i,j,x,y,False{},
+    P.clear_machine(xs,ys,i,j,x,y,rest(marked(cs,k,False{}),next)))
+
 # The final record. Setting a flag to its old value changes nothing.
 def after(live: Bool, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat, +j: Nat, +x: Nat, +y: Nat, +rest: S.Atom) -> S.Atom:
   match live:
@@ -157,3 +192,7 @@ def advanced(+b: Bool, +n: Nat, ok: {b == True{} : Bool}) -> {S.checked(b,n) == 
     case True{}: {==}
     case False{}: Empty.absurd({S.checked(False{},n) == S.word(n) : S.Value},T.yes(S.bit(False{}),
       Equal.cong(Bool,S.Value,z => S.bit(z),False{},True{},ok)))
+
+# The mask of one index within its 64-bit word.
+def mask(k: Nat) -> Nat:
+  B.low(64n,B.shift(B.low(6n,B.masked(64n,k,63n)),1n))

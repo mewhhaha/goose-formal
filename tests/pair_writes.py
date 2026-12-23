@@ -24,6 +24,9 @@ CHANGES = {
     "set_live": [("write the flag to the next column", "41086a2107", "41096a2107"),
                  ("return when the flag differs", "2006470d00", "2006460d00"),
                  ("advance the clock twice", "42017c2109", "42027c2109")],
+    "set_cell": [("mask the wrong index in the summary", "42012006423f83868421082003", "42012001423f83868421082003"),
+                 ("shift the first mask by half a word", "2001423f83862107", "2001421f83862107"),
+                 ("take the word from a wider shift", "2001420687", "2001420787")],
 }
 # A borrow is a snapshot in both models. That is only right while nothing
 # in the function can write the row, directly or through a call.
@@ -78,7 +81,7 @@ def check(folder):
     receipt = json.loads((folder / "receipt.json").read_bytes())
     name = receipt["function"]
     signature = receipt["signature"]
-    assert signature["keyed"] == [0, 1, *([2] if name == "set_live" else [])] and "revision" not in signature
+    assert signature["keyed"] == [0, 1, *([2] if name.startswith("set_") else [])] and "revision" not in signature
     subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
 
     ir, root, body = checked_rows(folder)
@@ -109,6 +112,16 @@ def check(folder):
         member = nodes[index["left"]]
         changes.extend([(local, "flags", local["flags"] | 1), (index, "third", index["right"]),
                         (member, "symbol", fields[0]), (ir["types"][local["type_id"]], "flags", 0)])
+    # A local of a branch must be immutable, keep its type and end there.
+    names = [n for n in nodes.values() if n["kind"] == 10 and n["type_id"] in (5, 9)]
+    inner = [n for n in names if tokens[n["token"]]["text"] == "group"]
+    for local in inner:
+        changes.append((local, "flags", local["flags"] | 1))
+    for local in names:
+        changes.append((local, "type_id", 14 - local["type_id"]))
+    if inner:
+        uses = {n["symbol"]: n for n in nodes.values() if n["kind"] == 17}
+        changes.append((uses[inner[1]["symbol"]], "symbol", inner[0]["symbol"]))
     reject_ir(ir, root, changes)
 
     # The writable tables are part of the checked declaration. Dropping one
@@ -117,7 +130,7 @@ def check(folder):
     path = folder / "capture.json"
     original = path.read_bytes()
     try:
-        for keyed in ([0], [1], [1, 0], [0, 1, 2, 3], [0, 2], *([[0, 1]] if name == "set_live" else []), [0, 0, 1], [False, True], [], None):
+        for keyed in ([0], [1], [1, 0], [0, 1, 2, 3], [0, 2], *([[0, 1]] if name.startswith("set_") else []), [0, 0, 1], [False, True], [], None):
             changed, claim = copy.deepcopy((evidence, signature))
             changed["functions"][0]["keyed"] = claim["keyed"] = keyed
             # Clear the matching write role too, so no other table disagrees.
@@ -161,4 +174,5 @@ def check(folder):
         assert "differs from proof signature" in str(error), error
     else:
         raise AssertionError("accepted Booleans as table ordinals")
-    reject_wasm(folder, receipt, CHANGES[name], "Target.execution")
+    # The front end can spend minutes printing a wrong pair of masks.
+    reject_wasm(folder, receipt, CHANGES[name], "Target.execution", isolated=name == "set_cell")

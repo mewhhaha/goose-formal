@@ -1,3 +1,4 @@
 [
-  {"function": "set_live", "proofs": "set", "contracts": "set/conditions.json"}
+  {"function": "set_live", "proofs": "set", "contracts": "set/conditions.json"},
+  {"function": "set_cell", "proofs": "cell", "contracts": "cell/conditions.json"}
 ]

@@ -136,3 +136,65 @@ export function liveCell(name, call, memory, signature) {
   assert(updates && same && faults);
   console.log(`${name} passed ${updates} updates, ${same} unchanged flags and ${faults} bound faults.`);
 }
+
+// The function derives the word, the group and both masks. Recompute them
+// here from the cell with exact integers and compare all of memory.
+export function cellMasks(name, call, memory, signature) {
+  const body = Buffer.from(memory.buffer);
+  const {projected, keyed} = signature;
+  assert.deepEqual(keyed, [0, 1, 2]);
+  const at = Object.fromEntries(projected.observed.map(f => [f.name, f]));
+  const owner = 256, words = 4096, groups = 8192, cells = 12288, count = 4200, mask = 0xffffffffffffffffn;
+  const {stride} = at.cells.table;
+  const receipt = {signature, wasm: {}};
+  const saved = Buffer.from(body);
+  let updates = 0, same = 0, faults = 0;
+  for (const [n, m] of [[66, 2], [66, 1], [2, 1]]) {
+    for (const cell of [0, 1, 5, 6, 62, 63, 64, 127, 128, 4095, 4096, 4159, 4199, 4200, -1, 2 ** 32]) {
+      const word = Math.floor(cell / 64), group = Math.floor(word / 64);
+      const bit = 1n << BigInt(cell - 64 * word), groupBit = 1n << BigInt(word - 64 * group);
+      for (const old of [0n, bit, bit | 1n, mask, mask ^ bit]) for (const [before, live] of [[0, 0], [0, 1], [1, 0], [1, 1]]) {
+        body.set(saved);
+        body.fill(0x5a, owner - 8, owner + projected.bytes + 8);
+        body.fill(0xa5, words - 8, words + 8 * 70);
+        body.fill(0xa5, groups - 8, groups + 32);
+        body.fill(0, cells, cells + stride * count);
+        for (const [field, data, length] of [[at.words, words, n], [at.groups, groups, m], [at.cells, cells, count]]) {
+          body.fill(0, owner + field.offset, owner + field.offset + 24);
+          body.writeUInt32LE(data, owner + field.offset);
+          body.writeUInt32LE(length, owner + field.offset + 4);
+        }
+        body.writeBigInt64LE(41n, owner + at.clock.offset);
+        const valid = cell >= 0 && cell < count;
+        if (valid) body.writeUInt8(before, cells + stride * cell + 8);
+        for (let k = 0; k < n; ++k) body.writeBigUInt64LE(k === word ? old : BigInt(k), words + 8 * k);
+        for (let k = 0; k < m; ++k) body.writeBigUInt64LE(live ? BigInt(k) << 7n : mask, groups + 8 * k);
+        const next = live ? old | bit : old & (mask ^ bit);
+        const touched = live || next === 0n;
+        const invoke = () => call(owner, BigInt(cell), live);
+        if (!valid || before !== live && (word >= n || touched && group >= m)) {
+          assert.throws(invoke, /unreachable|unexpected import call/);
+          ++faults;
+          continue;
+        }
+        const expected = Buffer.from(body);
+        if (before === live) ++same;
+        else {
+          expected.writeBigInt64LE(42n, owner + at.clock.offset);
+          expected.writeUInt8(live, cells + stride * cell + 8);
+          expected.writeBigUInt64LE(next, words + 8 * word);
+          if (touched) {
+            const prior = expected.readBigUInt64LE(groups + 8 * group);
+            expected.writeBigUInt64LE(live ? prior | groupBit : prior & (mask ^ groupBit), groups + 8 * group);
+          }
+          ++updates;
+        }
+        checkReceiver(receipt, memory, owner, {addresses: {words, groups, cells}});
+        assert.equal(invoke(), undefined);
+        assert(body.equals(expected));
+      }
+    }
+  }
+  assert(updates && same && faults);
+  console.log(`${name} passed ${updates} updates, ${same} unchanged flags and ${faults} bound faults.`);
+}

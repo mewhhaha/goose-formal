@@ -1304,8 +1304,10 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
     } else if n.kind == N_CAST && n.ty == U64 && ir.nodes[n.left].ty == I64 {
         // i64 parameters are already represented by their u64 bit patterns.
         // A checked conversion is only total on a slice length.
-        if (n.flags & F_WRAPPING_CAST) == 0 && (ir.nodes[n.left].kind != N_CALL ||
-            (ir.symbols[ir.nodes[n.left].symbol].flags & S_BUILTIN) == 0) {
+        // A nonnegative literal needs no conversion.
+        let operand = ir.nodes[n.left];
+        if (n.flags & F_WRAPPING_CAST) == 0 && !(operand.kind == N_INTEGER && operand.integer >= 0) &&
+           (operand.kind != N_CALL || (ir.symbols[operand.symbol].flags & S_BUILTIN) == 0) {
             reject(ir, n, "checked signed cast requires a slice length");
         }
         expr(c, n.left, work, out);
@@ -1841,38 +1843,57 @@ fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = 
     out.append(str("))), v", slot, ", ", key, "n)"));
 }
 
+// Actions of a branch, up to stop. Each edit names the record's next
+// version. A local lasts until the end of the branch.
+recursive fn edit_sequence(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, first: i64, stop: i64,
+                           work: Work&, out: u8[>..]&) {
+    let saved = bs.len;
+    var item = first;
+    var close = 0;
+    while item != stop {
+        let action = ir.nodes[item];
+        if action.next == stop { edit(ir, f, cell, bs, item, work, out); }
+        else if action.kind == N_VARIABLE {
+            let value = if action.right >= 0 { ir.nodes[action.right] } else { action };
+            if action.right < 0 || action.symbol < 0 || action.ty != value.ty || (action.flags & (F_VAR | F_MULTI)) != 0 ||
+               (row_value(ir, value) < 0 && (action.ty < BOOL || action.ty > U64)) {
+                reject(ir, action, "expected an immutable local in an update");
+            }
+            out.append("S.bind(");
+            expr(Context { ir, bs, f, cell }, action.right, work, out);
+            out.append(str(", +v", bs.len, " => "));
+            bs.push(Binding { action.symbol, action.ty });
+            close++;
+        } else {
+            let refresh = column_assignment(ir, action) || refreshes(ir, item);
+            out.append(if refresh { "S.chain(" } else { "S.bind(" });
+            edit(ir, f, cell, bs, item, work, out);
+            out.append(str(", +v", cell, " => "));
+            close++;
+        }
+        item = action.next;
+    }
+    while bs.len > saved { bs.pop(); }
+    for i in close { out.push(')'); }
+}
+
 // Each action consumes one version and returns its successor. Guarded
 // branches that skip a write return the incoming version unchanged.
-recursive fn edit(c: Context, id: i64, work: Work&, out: u8[>..]&) {
-    let ir = c.ir;
+recursive fn edit(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, id: i64, work: Work&, out: u8[>..]&) {
+    let c = Context { ir, bs, f, cell };
     let n = ir.nodes[id];
     if n.ty != 0 || n.coerced >= 0 { reject(ir, n, "expected a void record action"); }
     if n.kind == N_IF && n.left >= 0 && ir.nodes[n.left].ty == BOOL && n.right >= 0 {
         out.append("S.choose(");
         expr(c, n.left, work, out);
         out.append(", ");
-        edit(c, n.right, work, out);
+        edit(ir, f, cell, bs, n.right, work, out);
         out.append(", ");
-        if n.third < 0 { out.append(str("v", c.cell)); }
-        else { edit(c, n.third, work, out); }
+        if n.third < 0 { out.append(str("v", cell)); }
+        else { edit(ir, f, cell, bs, n.third, work, out); }
         out.push(')');
     } else if n.kind == N_BLOCK && n.first >= 0 {
-        var item = n.first;
-        var close = 0;
-        while item >= 0 {
-            let action = ir.nodes[item];
-            if action.next >= 0 {
-                let refresh = column_assignment(ir, action) || refreshes(ir, item);
-                out.append(if refresh { "S.chain(" } else { "S.bind(" });
-            }
-            edit(c, item, work, out);
-            if action.next >= 0 {
-                out.append(str(", +v", c.cell, " => "));
-                close++;
-            }
-            item = action.next;
-        }
-        for i in close { out.push(')'); }
+        edit_sequence(ir, f, cell, bs, n.first, -1, work, out);
     } else if n.kind == N_CALL && effect_call(ir, id) {
         let callee = ir.nodes[ir.symbols[n.symbol].declaration];
         let output = edit_slot(ir, callee);
@@ -4054,33 +4075,18 @@ fn emit_each(c: Context, n: Node, carry: i64, start: i64, close: i64, work: Work
 
 // A terminal branch may publish several fields before returning.
 // Never append its continuation after the return.
-fn returning_edits(c: Context, branch: Node, work: Work&, out: u8[>..]&) {
-    let ir = c.ir;
+fn returning_edits(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, branch: Node, work: Work&, out: u8[>..]&) {
     if branch.kind != N_BLOCK || branch.ty != -1 || branch.coerced >= 0 ||
        branch.first < 0 || branch.next >= 0 { reject(ir, branch, "expected a terminal record block"); }
     var id = branch.first;
-    var close = 0;
-    while ir.nodes[id].next >= 0 {
-        let n = ir.nodes[id];
-        let last = ir.nodes[n.next].next < 0;
-        if !last {
-            let refresh = column_assignment(ir, n) || refreshes(ir, id);
-            out.append(if refresh { "S.chain(" } else { "S.bind(" });
-        }
-        edit(c, id, work, out);
-        if !last {
-            out.append(str(", +v", c.cell, " => "));
-            close += 1;
-        }
-        id = n.next;
-    }
+    while ir.nodes[id].next >= 0 { id = ir.nodes[id].next; }
     let ret = ir.nodes[id];
-    if ret.kind != N_RETURN || ret.symbol != c.function.symbol || ret.ty != 0 || ret.coerced >= 0 ||
+    if ret.kind != N_RETURN || ret.symbol != f.symbol || ret.ty != 0 || ret.coerced >= 0 ||
        ret.first >= 0 || ret.left >= 0 || ret.right >= 0 || ret.third >= 0 || ret.aux >= 0 {
         reject(ir, ret, "expected a bare return");
     }
-    if id == branch.first { out.append(str("v", c.cell)); }
-    for i in close { out.push(')'); }
+    if id == branch.first { out.append(str("v", cell)); }
+    else { edit_sequence(ir, f, cell, bs, branch.first, id, work, out); }
 }
 
 // The first assignment determines whether local_choice or edit must
@@ -4133,7 +4139,7 @@ fn computed_edits(ir: IR, f: Node, first: i64, bs: Binding[>..]&, cell: i64,
             out.append("S.choose(");
             expr(c, n.left, work, out);
             out.append(", ");
-            returning_edits(c, ir.nodes[n.right], work, out);
+            returning_edits(ir, f, cell, bs, ir.nodes[n.right], work, out);
             out.append(", ");
         } else if n.kind == N_VARIABLE || writes_local(ir, id) {
             out.append("S.bind(");
@@ -4154,7 +4160,7 @@ fn computed_edits(ir: IR, f: Node, first: i64, bs: Binding[>..]&, cell: i64,
         } else {
             let refresh = column_assignment(ir, n) || refreshes(ir, id);
             out.append(if refresh { "S.chain(" } else { "S.bind(" });
-            edit(c, id, work, out);
+            edit(ir, f, cell, bs, id, work, out);
             out.append(str(", +v", cell, " => "));
         }
         close += 1;
@@ -4167,7 +4173,7 @@ fn computed_edits(ir: IR, f: Node, first: i64, bs: Binding[>..]&, cell: i64,
         }
         id = action.first;
     }
-    edit(Context { ir, bs, f, cell }, id, work, out);
+    edit(ir, f, cell, bs, id, work, out);
     for i in close { out.push(')'); }
     out.append("\n\n");
     return true;
@@ -4193,7 +4199,6 @@ fn edit_stages(ir: IR, f: Node, index: i64, first: i64, bs: Binding[>..]&, start
     }
     let width = 5;
     if total <= width || !computed { return false; }
-    let c = Context { ir, bs, f, 0 };
     out.resize(start, 0);
     id = first;
     var part = 0;
@@ -4203,7 +4208,7 @@ fn edit_stages(ir: IR, f: Node, index: i64, first: i64, bs: Binding[>..]&, start
         for i in width {
             let last = i == width - 1 || ir.nodes[id].next < 0;
             if !last { out.append("S.chain("); }
-            edit(c, id, work, out);
+            edit(ir, f, 0, bs, id, work, out);
             id = ir.nodes[id].next;
             if last { break; }
             out.append(", +v0 =>\n    ");
@@ -4432,7 +4437,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
             if column_assignment(ir, ir.nodes[item]) {
                 out.append("  ");
                 for i in bindings.len { out.append(str("S.seq(v", i, ", ")); }
-                edit(Context { ir, bindings, f, cell }, f.right, work, out);
+                edit(ir, f, cell, bindings, f.right, work, out);
                 for i in bindings.len { out.push(')'); }
                 out.append("\n\n");
                 return;
@@ -4449,7 +4454,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
                 change = action.first;
             }
             out.append(str("  +v", bindings.len, " : S.Value = "));
-            edit(Context { ir, bindings, f, cell }, change, work, out);
+            edit(ir, f, cell, bindings, change, work, out);
             out.push(10);
             cell = bindings.len;
             bindings.push(Binding { -1, bindings[output_slot].ty });
