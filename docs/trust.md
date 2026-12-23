@@ -958,6 +958,14 @@ and any helper without a result that is not itself a writer. A literal's
 bytes are bound to the module's data section, and its length counts toward
 the reserved space.
 
+[`cg_normalize`](../examples/emission/normalize/LAWS.bend) also formats a
+number in a scratch array of its helper before appending it. The kernel
+finds this in the archived rows and then expects the runner that tracks the
+stack frame, with its exact reservation. The helper that fills the scratch
+array may write only to the array and the offset it is passed, and each call
+must pass a local array and a local number. A read of a table row is allowed
+again after the first write, since the rows and the buffer are disjoint.
+
 The model assumes that the buffer header, bytes, reservation and allocator
 data overlap none of the records, their tables or the static data. The
 receipt lists this. Growing the buffer past its reservation remains open.

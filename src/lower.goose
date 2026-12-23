@@ -1598,6 +1598,39 @@ recursive fn widened(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     if ty != I64 { out.push(')'); }
 }
 
+// Append each literal and signed number in turn. Later parts are read after
+// earlier ones are written, so none of them may look at the buffer.
+recursive fn format_parts(c: Context, first: i64, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let buffer = output_param(ir, c.function);
+    var id = first;
+    var closes = 0;
+    while id >= 0 {
+        let part = ir.nodes[id];
+        if part.coerced >= 0 || (part.kind != N_STRING && part.ty != I64) || mentions(ir, first, buffer.symbol) {
+            reject(ir, part, "expected a literal or an i64 in formatted text");
+        }
+        if part.next >= 0 { out.append("S.bind("); }
+        if part.kind != N_STRING {
+            out.append("S.bind(");
+            expr(c, id, work, out);
+            out.append(", +number => ");
+        }
+        out.append("S.apply(~S.splice, ");
+        if closes == 0 { out.append(str("v", c.cell, ", ")); }
+        else { out.append(str("text", closes - 1, ", ")); }
+        if part.kind == N_STRING { expr(c, id, work, out); }
+        else { out.append("S.signed_text(number))"); }
+        out.push(')');
+        if part.next >= 0 {
+            out.append(str(", +text", closes, " => "));
+            closes++;
+        }
+        id = part.next;
+    }
+    for i in closes { out.push(')'); }
+}
+
 recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect: bool = false,
                   shift_count: bool = false, updating: i64 = -1, compact: bool = false) {
     let ir = c.ir;
@@ -2184,9 +2217,15 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                 let base = ir.nodes[n.first];
                 let buffer = output_param(ir, c.function);
                 if base.kind != N_NAME || base.symbol != buffer.symbol || base.ty != buffer.ty || base.next < 0 ||
-                   base.coerced >= 0 || ir.nodes[base.next].next >= 0 {
+                   base.coerced >= 0 {
                     reject(ir, n, "expected a write to the exclusive buffer");
                 }
+                if ir.tokens[s.name].format_name && n.ty == 0 &&
+                   (ir.nodes[base.next].next >= 0 || ir.nodes[base.next].kind != N_NAME) {
+                    format_parts(c, base.next, work, out);
+                    return;
+                }
+                if ir.nodes[base.next].next >= 0 { reject(ir, n, "expected a write to the exclusive buffer"); }
                 let arg = ir.nodes[base.next];
                 if ir.tokens[s.name].format_name {
                     if n.ty != 0 || arg.kind != N_NAME || arg.ty != I64 || arg.next >= 0 {
@@ -2197,7 +2236,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                     return;
                 }
                 if ir.tokens[s.name].append_name {
-                    if n.ty != 0 || arg.kind != N_NAME ||
+                    if n.ty != 0 || (arg.kind != N_NAME && arg.kind != N_STRING) || arg.coerced >= 0 ||
                        (!fixed_bytes(ir.types[arg.ty]) && !byte_slice(ir.types[arg.ty])) {
                         reject(ir, n, "expected a fixed byte array or whole input slice");
                     }
@@ -5634,12 +5673,19 @@ recursive fn writer_choice(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     var count = 0;
     while op >= 0 {
         let call = c.ir.nodes[op];
-        if call.kind != N_ASSIGN && (call.kind != N_CALL || call.symbol < 0) {
+        if call.kind != N_ASSIGN && (call.kind != N_CALL || call.symbol < 0) && !writes_through(c.ir, op) {
             reject(c.ir, call, "expected a writer action");
         }
-        let builtin = call.kind == N_ASSIGN || (c.ir.symbols[call.symbol].flags & S_BUILTIN) != 0;
-        out.append(if builtin { "S.bind(" } else { "S.chain(" });
-        writer_action(Context { c.ir, c.bindings, c.function, cell }, op, work, out);
+        if call.kind == N_IF {
+            // A nested block names its own steps again. It only refers to
+            // the buffer it starts with before its first step.
+            out.append("S.bind(");
+            writer_choice(Context { c.ir, c.bindings, c.function, cell }, op, work, out);
+        } else {
+            let builtin = call.kind == N_ASSIGN || (c.ir.symbols[call.symbol].flags & S_BUILTIN) != 0;
+            out.append(if builtin { "S.bind(" } else { "S.chain(" });
+            writer_action(Context { c.ir, c.bindings, c.function, cell }, op, work, out);
+        }
         cell = c.bindings.len + count;
         out.append(str(", +v", cell, " => "));
         count++;
@@ -6996,6 +7042,29 @@ recursive fn local_choice(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, id: i64
     return yes;
 }
 
+// Whether a condition writes the buffer and always continues after it.
+recursive fn write_effects(ir: IR, id: i64) -> i64 {
+    let n = ir.nodes[id];
+    if n.kind == N_CALL { return 1; }
+    if n.kind == N_RETURN || n.kind == N_VARIABLE { return 2; }
+    if n.kind == N_IF {
+        let yes = if n.right < 0 { 2 } else { write_effects(ir, n.right) };
+        return yes | (if n.third < 0 { 0 } else { write_effects(ir, n.third) });
+    }
+    if n.kind != N_BLOCK { return 0; }
+    var effects = 0;
+    var id = n.first;
+    while id >= 0 {
+        effects |= write_effects(ir, id);
+        id = ir.nodes[id].next;
+    }
+    return effects;
+}
+
+fn writes_through(ir: IR, id: i64) -> bool {
+    return ir.nodes[id].kind == N_IF && write_effects(ir, id) == 1;
+}
+
 fn emit_writer(ir: IR, index: i64, work: Work&, result: u8[>..]&) {
     let f = ir.nodes[index];
     var bindings: Binding[>..] = [];
@@ -7052,6 +7121,18 @@ fn emit_writer(ir: IR, index: i64, work: Work&, result: u8[>..]&) {
         }
         var op = id;
         var condition = -1;
+        if writes_through(ir, id) {
+            // Both arms run on to the next statement with the buffer they
+            // leave behind.
+            out.append("S.bind(");
+            writer_choice(Context { ir, bindings, f, cell }, id, work, out);
+            cell = bindings.len;
+            bindings.push(Binding { buffer.symbol, buffer.ty });
+            out.append(str(", +v", cell, " => "));
+            closes++;
+            id = action.next;
+            continue;
+        }
         if action.kind == N_IF {
             if action.ty != 0 || action.third >= 0 || action.left < 0 || ir.nodes[action.left].ty != BOOL ||
                action.right < 0 || ir.nodes[action.right].kind != N_BLOCK || ir.nodes[action.right].first < 0 {

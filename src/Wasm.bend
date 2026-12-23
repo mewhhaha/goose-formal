@@ -693,6 +693,11 @@ def packed_load(value: Slot, ls: Locals, stack: Stack, state: State) -> Flow:
       view : Slot = Published{stride,layout,1n+n,Nat.add(1n+n,S.rows(xs))}
       Fork{Bool.and(Nat.is_eq(width,stride),Nat.is_eq(pos,Nat.mul(1n+n,stride))),
         Run{ls,Push{view,stack},st},Trap{}}
+    case Rows{base,width,Reserved{columns},old} Writing{sp,buf,ys,1n+n,pos,cap,area}: Trap{}
+    # Bytes appended to a separate buffer leave this table as it was. A
+    # table with rows under construction keeps another image in its area.
+    case Rows{base,width,columns,rows} Writing{sp,buf,ys,1n+n,pos,cap,Area{top,mem,Unknown{}}}:
+      Run{ls,Push{Rows{base,width,columns,rows},stack},Writing{sp,buf,ys,1n+n,pos,cap,Area{top,mem,Unknown{}}}}
     case _ Writing{sp,buf,ys,1n+n,pos,cap,area}: Trap{}
     case x st: push(x,ls,stack,st)
 
@@ -5072,6 +5077,8 @@ def literal32_bits(v: Slot) -> List<&2,Bool>:
     case Full32{n}: B.digits(32n,n)
     case Offset{n}: B.digits(32n,n)
     case AllOnes32{}: B.ones(32n)
+    case Mask{}: B.digits(32n,255n)
+    case LowMask{}: B.expand([127n,127n,3n],32n)
     case Pattern{+bits}: Bool.pick(List<&2,Bool>,Nat.is_eq(B.width(bits),32n),bits,Nil{})
     case _: Nil{}
 

@@ -88,7 +88,7 @@ class Static:
     empty_views: bool = False
     views: set | None = None
     streams: list | None = None
-    # Error messages are as long as stream payloads.
+    # Error messages and the literals of a writer are as long as stream payloads.
     messages: bool = False
 
 
@@ -1141,12 +1141,18 @@ def writer_space(ir, functions, index=0):
             target = ir["symbols"][stmt["symbol"]]
             args = list(chain(nodes, stmt["first"]))
             if target["flags"] & 64:
-                ty = ir["types"][args[1]["type_id"]]
-                if ty["kind"] == 6:
-                    return lengths_of([args[1]])
-                # For format this is the width of its integer in bits. No
-                # decimal text is longer.
-                return (1 if ty["id"] == 6 else ty["count"]), []
+                total, used = 0, []
+                for arg in args[1:]:
+                    ty = ir["types"][arg["type_id"]]
+                    if ty["kind"] == 6:
+                        fixed, lengths = lengths_of([arg])
+                    else:
+                        # For format this is the width of its integer in
+                        # bits. No decimal text is longer.
+                        fixed, lengths = (1 if ty["id"] == 6 else ty["count"]), []
+                    total += fixed
+                    used += lengths
+                return total, used
             added, used = reservation(target["node"])
             fixed, lengths = lengths_of([args[i] for i in used])
             return added + fixed, lengths
@@ -1194,9 +1200,17 @@ def writer_space(ir, functions, index=0):
                     expect(fields and body in fields, "unexpected empty writer return")
                 elif stmt["kind"] == 27:
                     actions = list(chain(nodes, nodes[stmt["right"]]["first"]))
-                    if actions[-1]["kind"] == 33 and len(actions) == 2:
-                        added, used = amount(actions[0])
+                    if actions and actions[-1]["kind"] == 33:
+                        added = 0
+                        for action in actions[:-1]:
+                            if action["kind"] == 20:
+                                fixed, used = amount(action)
+                                added += fixed
+                                lengths.extend(used)
                         early = max(early, size + added)
+                    else:
+                        added, used = choice(stmt["id"])
+                        size += added
                         lengths.extend(used)
                 elif stmt["kind"] == 33:
                     added, used = choice(stmt["first"])
@@ -1393,6 +1407,7 @@ def decode(ir, captured, source, indices, module):
                    and not captured.reference and captured.revision is None,
                    "static views require a read-only predicate, i64 tag or byte view")
             images.views = set()
+            images.messages = bool(captured.writer)
 
     marks = set()
 
@@ -1461,7 +1476,7 @@ def decode(ir, captured, source, indices, module):
         expect(buffers == 1 or (buffers == 0 and returned_slice and images and images.views),
                "returned view needs one input buffer or static literals")
     if images and images.views:
-        meta["static_views"] = [module.image(a, n, output="streams" in meta or "report" in meta) for a, n in sorted(images.views)]
+        meta["static_views"] = [module.image(a, n, output="streams" in meta or images.messages) for a, n in sorted(images.views)]
     emission = captured.emission
     if emission and "sequence" in emission:
         # The flat proof inputs place the record's fields first.
