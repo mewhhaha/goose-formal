@@ -770,9 +770,10 @@ def backedge():
         depth = "depth" in fold
         # A cached search has a direct edge and a loop edge like an
         # uncached one, and may carry one more argument.
+        # Nested queries can take the place of the direct edge.
         found = "stop" in fold
         wide = depth or found and len(capture.evidence["functions"][0]["params"]) == 3
-        if self.metadata.get("recursive") and (capture.predicate or depth or found):
+        if self.metadata.get("recursive") and (capture.predicate or depth or "direct" in fold):
             recursion += """law direct:
   {E.direct_child(code(),recursion()) == True{} : Bool}
 
@@ -1065,7 +1066,9 @@ def decode(ir, captured, source, indices, module):
                and fn["results"] == [1] and fn["slots"] == list(range(len(fn["params"])))
                and fn.get("walk") == [0, recursive["links"]]
                and fn.get("revision") is not None and fn["revision"] != recursive["links"]
-               and len({recursive[k] for k in ("loop", "direct", "target", "stop")}) == 4
+               and ("direct" in recursive) != bool(nested_queries(functions))
+               and len({recursive[k] for k in ("loop", "direct", "target", "stop") if k in recursive})
+               == 3 + ("direct" in recursive)
                and "result_abi" not in meta, "invalid cached search ABI")
     elif recursive:
         fn = functions[0]
@@ -1237,20 +1240,25 @@ def decode(ir, captured, source, indices, module):
     meta["callees"] = [located[i][1] for i in bodies if i != main]
     meta["calls"] = bodies[main].calls
     if recursive:
-        expected = 4 if depth else 3 if aggregate else 2 if search or found else 1
+        direct = search or "direct" in recursive
+        expected = 4 if depth else 3 if aggregate else 2 if direct else 1
         expect(meta["calls"].count([main, len(functions[0]["params"])]) == expected and "scratch_bytes" not in meta,
                "expected four direct recursive calls without scratch allocation" if depth else
                "expected three direct recursive calls without scratch allocation" if aggregate else
-               "expected two direct recursive calls without scratch allocation" if search or found else
+               "expected two direct recursive calls without scratch allocation" if direct else
                "expected one direct recursive call without scratch allocation")
         meta["recursive"] = True
     if nested:
-        expect(nested.keys() <= bodies.keys() and "scratch_bytes" not in meta and (not recursive or aggregate)
+        expect(nested.keys() <= bodies.keys() and "scratch_bytes" not in meta and (not recursive or aggregate or found)
                and not meta.get("result_abi"), "unbound nested recursive query")
         if aggregate:
             expect(all(meta["calls"].count([i, 2]) == count + 1 for i, count in nested.items()),
                    "expected one entry per nested recursive query")
             aggregate_loops(bodies[main].instructions, main, require_array=depth)
+        if found:
+            expect(all(meta["calls"].count([i, 2]) % (count + 1) == 0 for i, count in nested.items()),
+                   "expected complete nested recursive queries")
+            aggregate_loops(bodies[main].instructions, main, require_array=False, loops=1)
         meta["nested"] = list(nested)
         if scan := scan_binding(functions):
             # Require an actual scan body, with its own loop and the

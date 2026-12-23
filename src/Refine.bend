@@ -721,6 +721,9 @@ def execute_simulation(e, env, m):
     case G.RankedStorage{record,types,nodes,key,shape,arrays,tuple,first,fixed}:
       +owner = G.lookup(env,record)
       refl(S.ranked_storage(shape,arrays,tuple,first,fixed,S.member(owner,nodes),S.member(owner,types),G.lookup(env,key)))
+    case G.RankedPrefix{record,types,nodes,key,shape,arrays}:
+      +owner = G.lookup(env,record)
+      refl(S.prefix_entry(shape,arrays,S.member(owner,nodes),S.member(owner,types),G.lookup(env,key)))
     case G.RankedImage{record, types, nodes, key, shape,arrays}:
       +owner = G.lookup(env,record)
       refl(S.ranked_image(shape,arrays,S.member(owner,nodes),S.member(owner,types),G.lookup(env,key)))
