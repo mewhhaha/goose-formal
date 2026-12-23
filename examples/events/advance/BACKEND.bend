@@ -51,43 +51,11 @@ def keys() -> List<&2,Nat>:
 type Callees is Data:
   Callees{read: W.Code, constant: W.Code, op: W.Code, write: W.Code}
 
-def shape(read: W.Code, constant: W.Code, op: W.Code, write: W.Code) -> W.Code:
-  W.Block{W.Step{W.Get{0n},
-    W.Step{W.Get{1n},
-    W.Call{W.Groups{101n, 14n}, 2n, read,
-    W.Step{W.Get{0n},
-    W.Step{W.Large32{W.Groups{105n, 2n}},
-    W.Call{W.Groups{125n, 23n}, 2n, Target.callee3069(),
-    W.Step{W.Small32{5n},
-    W.Step{W.Add32{},
-    W.Step{W.Small32{4n},
-    W.Call{W.Groups{125n, 23n}, 2n, Target.callee3069(),
-    W.Step{W.Small32{4n},
-    W.Call{W.Groups{125n, 23n}, 2n, Target.callee3069(),
-    W.Step{W.Load32{0n},
-    W.Step{W.Get{2n},
-    W.Call{W.Groups{106n, 14n}, 2n, constant,
-    W.Step{W.Get{0n},
-    W.Step{W.Large32{W.Groups{105n, 2n}},
-    W.Call{W.Groups{125n, 23n}, 2n, Target.callee3069(),
-    W.Step{W.Small32{5n},
-    W.Step{W.Add32{},
-    W.Step{W.Small32{4n},
-    W.Call{W.Groups{125n, 23n}, 2n, Target.callee3069(),
-    W.Step{W.Small32{4n},
-    W.Call{W.Groups{125n, 23n}, 2n, Target.callee3069(),
-    W.Step{W.Load32{0n},
-    W.Step{W.Const64{106n},
-    W.Call{W.Groups{107n, 14n}, 2n, op,
-    W.Step{W.Get{0n},
-    W.Step{W.Get{1n},
-    W.Call{W.Groups{102n, 14n}, 2n, write,
-    W.End{}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}},
-    W.End{}}
-
 def program(f: Callees) -> W.Code:
   match f:
-    case Callees{read,constant,op,write}: shape(read,constant,op,write)
+    case Callees{read,constant,op,write}:
+      H.install(H.install(H.install(H.install(Target.code(),W.Groups{101n,14n},read),W.Groups{106n,14n},constant),
+        W.Groups{107n,14n},op),W.Groups{102n,14n},write)
 
 def begin(+f: Callees, +events: List<&2,List<&2,Nat>>, +code: List<&2,Nat>, +c: Setup) -> S.Value:
   W.run_emission(program(f),locals(W.Record{addr(c),0n,cells(W.Batch{2n,H.row()},events,code,c)},c),modulus(c),sites(),keys(),34n)
