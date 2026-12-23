@@ -263,3 +263,36 @@ def updated(+w: Nat, +p: Nat, +s: Nat, +z: Nat, +same: P.Hash(w,p,s,z),
 def whole(+guard: Bool, +t: List<&2,List<&2,Nat>>, +a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +n: Nat, ok: {Y.allowed(t,a,b,n) == S.bit(True{}) : S.Value}) ->
   {X.whole(guard,S.Exact{},K.full(t,n,S.Table{a},S.Table{b})) == S.Good{Y.record(t,Y.synced(64n,B.value(M.prime()),B.value(M.seed()),0n,t,a,b,n))} : S.Value}:
   updated(64n,B.value(M.prime()),B.value(M.seed()),0n,({==},({==},({==},{==}))),guard,t,a,b,n,ok)
+
+def agreed(+w: Nat, +p: Nat, +s: Nat, +z: Nat, +same: P.Hash(w,p,s,z), +t: List<&2,List<&2,Nat>>, +a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +n: Nat, +ok: {Y.allowed(t,a,b,n) == S.bit(True{}) : S.Value}) ->
+  {X.whole(True{},S.Exact{},K.full(t,n,S.Table{a},S.Table{b})) == X.whole(False{},S.Exact{},K.full(t,n,S.Table{a},S.Table{b})) : S.Value}:
+  Equal.trans(S.Value,X.whole(True{},S.Exact{},K.full(t,n,S.Table{a},S.Table{b})),S.Good{Y.record(t,Y.synced(w,p,s,z,t,a,b,n))},X.whole(False{},S.Exact{},K.full(t,n,S.Table{a},S.Table{b})),
+    updated(w,p,s,z,same,True{},t,a,b,n,ok),
+    Equal.sym(S.Value,X.whole(False{},S.Exact{},K.full(t,n,S.Table{a},S.Table{b})),S.Good{Y.record(t,Y.synced(w,p,s,z,t,a,b,n))},updated(w,p,s,z,same,False{},t,a,b,n,ok)))
+
+# Checking the condition of type_link before its calls changes nothing.
+def guarded(+t: List<&2,List<&2,Nat>>, +a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +n: Nat, +ok: {Y.allowed(t,a,b,n) == S.bit(True{}) : S.Value}) ->
+  {X.whole(True{},S.Exact{},K.full(t,n,S.Table{a},S.Table{b})) == X.whole(False{},S.Exact{},K.full(t,n,S.Table{a},S.Table{b})) : S.Value}:
+  agreed(64n,B.value(M.prime()),B.value(M.seed()),0n,({==},({==},({==},{==}))),t,a,b,n,ok)
+
+def results(+w: Nat, +p: Nat, +s: Nat, +z: Nat, +same: P.Hash(w,p,s,z), +run: S.Value, +t: List<&2,List<&2,Nat>>, +a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +n: Nat,
+            +model: {run == X.whole(False{},S.Exact{},K.full(t,n,S.Table{a},S.Table{b})) : S.Value}, +ok: {Y.allowed(t,a,b,n) == S.bit(True{}) : S.Value}) ->
+  {run == S.Good{Y.record(t,Y.synced(w,p,s,z,t,a,b,n))} : S.Value}:
+  Equal.trans(S.Value,run,X.whole(False{},S.Exact{},K.full(t,n,S.Table{a},S.Table{b})),S.Good{Y.record(t,Y.synced(w,p,s,z,t,a,b,n))},
+    model,updated(w,p,s,z,same,False{},t,a,b,n,ok))
+
+def answers(+w: Nat, +p: Nat, +s: Nat, +z: Nat, +same: P.Hash(w,p,s,z), +run: S.Value, +t: List<&2,List<&2,Nat>>, +a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +n: Nat,
+            +model: {run == X.whole(False{},S.Exact{},K.full(t,n,S.Table{a},S.Table{b})) : S.Value}, +ok: {Y.allowed(t,a,b,n) == S.bit(True{}) : S.Value}) ->
+  (&answer:S.Atom -> {run == S.Good{answer} : S.Value}):
+  (Y.record(t,Y.synced(w,p,s,z,t,a,b,n)),results(w,p,s,z,same,run,t,a,b,n,model,ok))
+
+# The law for any run that agrees with the source.
+def result(+run: S.Value, +t: List<&2,List<&2,Nat>>, +a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +n: Nat,
+           +model: {run == X.whole(False{},S.Exact{},K.full(t,n,S.Table{a},S.Table{b})) : S.Value}, +ok: {Y.allowed(t,a,b,n) == S.bit(True{}) : S.Value}) ->
+  {run == S.Good{Y.record(t,Y.synced(64n,B.value(M.prime()),B.value(M.seed()),0n,t,a,b,n))} : S.Value}:
+  results(64n,B.value(M.prime()),B.value(M.seed()),0n,({==},({==},({==},{==}))),run,t,a,b,n,model,ok)
+
+def answer(+run: S.Value, +t: List<&2,List<&2,Nat>>, +a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +n: Nat,
+           +model: {run == X.whole(False{},S.Exact{},K.full(t,n,S.Table{a},S.Table{b})) : S.Value}, +ok: {Y.allowed(t,a,b,n) == S.bit(True{}) : S.Value}) ->
+  (&answer:S.Atom -> {run == S.Good{answer} : S.Value}):
+  answers(64n,B.value(M.prime()),B.value(M.seed()),0n,({==},({==},({==},{==}))),run,t,a,b,n,model,ok)
