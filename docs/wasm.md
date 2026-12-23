@@ -506,7 +506,7 @@ the buffer remains open, and so do most callers of `cc_number`. The
 end at the same bytes, so the two agree. For `cc_number` this includes
 the signed minimum.
 
-[DecimalRun](../src/DecimalRun.bend) finds the digit loop in the quoted
+[DecimalSite](../src/DecimalSite.bend) finds the digit loop in the quoted
 body. It names the locals and frame at the head of the loop, and the
 code that follows the loop. [DecimalCall](../src/DecimalCall.bend)
 proves one turn: the zero test, the checked position, the remainder,
