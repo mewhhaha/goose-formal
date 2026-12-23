@@ -257,6 +257,7 @@ def conditions(+a: W.Code,+b: W.Code,+t: W.Code,+ls: W.Locals,+st: W.State,+m: N
     case W.Push{W.RowArgument{_,_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.Mutable{_,_,_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.Entry{_,_,_,_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
+    case W.Push{W.Written{_,_,_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.Dest{_,_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.Frame{_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.Ceiling{},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
@@ -371,6 +372,7 @@ def fetched(+x: W.Slot,+a: W.Code,+ls: W.Locals,+st: W.State,+m: Nat,+n: Nat,+k:
     case W.RowArgument{_,_}: ok
     case W.Mutable{_,_,_}: ok
     case W.Entry{_,_,_,_}: ok
+    case W.Written{_,_,_}: ok
     case W.Dest{_,_}: ok
     case W.Frame{_}: ok
     case W.Ceiling{}: ok

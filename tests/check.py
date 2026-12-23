@@ -1236,6 +1236,9 @@ def compiler_runtime(name, folder):
           or name.startswith("guide_section_")):
         import output
         output.check(folder)
+    elif name in ("driver_set_error_format", "driver_set_color", "driver_set_runner", "driver_set_target"):
+        import option_setters
+        option_setters.check(folder)
     elif name in ("ws_count", "ws_len"):
         import signed_ops
         signed_ops.slice_size(folder)

@@ -1110,6 +1110,27 @@ compare the whole page for arrays with no spare row, one spare row and
 the last row in use. Without space the body aborts before it changes
 the record or either array.
 
+## Printing beside a record update
+
+[`W.run_traced`](../src/Wasm.bend) runs a record update whose body also
+calls a stream import. Each `WriteBytes` appends its import index and
+byte view below the last observed field. No address of a field reaches
+these entries. The result is the usual record of observed fields with
+the trace as one more field. A body with an unread view or an unknown
+import index faults, and `W.run` faults on any trace.
+
+The [option setters](../examples/options) compare a text with up to
+nine static names, each through an inlined copy of `same_bytes`.
+[`RecordCompare`](../src/RecordCompare.bend) proves this copy with a
+mutable record in local zero, and the store and diagnostic arms.
+[`OptionChain`](../src/OptionChain.bend) proves any chain of such names
+by induction. [`OptionSource`](../src/OptionSource.bend) does the same
+for the source. A setter supplies its list of names, addresses and
+values. [Live tests](../tests/option_setters.mjs) read these from the
+source text. They compare all memory after each call, including every
+other option, and check that the option is still unchanged when
+the message is written.
+
 ## Returning a record
 
 [`reader`](../examples/reader_init) either returns two i64 values or

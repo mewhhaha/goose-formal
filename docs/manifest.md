@@ -183,6 +183,10 @@ absence of effects in Wasm platform procedures. The runtime comparison
 matched 210 requests. Host delivery lies outside the
 [output contract](contracts.md#check-ordered-output).
 
+Four [option setters](../examples/options) joined later. Each stores a
+known option, or prints a diagnostic and marks the options as rejected.
+The numbers in this section predate them.
+
 All 366 earlier proofs, 311 captured calls (183 unconditional, 101
 matching entry conditions and 27 specializations), 264 runtime cases,
 five compiled programs, the self-build and M0 through M6 passed.

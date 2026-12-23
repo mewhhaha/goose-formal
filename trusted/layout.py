@@ -411,7 +411,8 @@ def audit_layout(module, target, functions):
         expect("output_globals" not in target, "unexpected output globals")
         if output:
             expect(not target.get("calls") and not target.get("callees"), "unexpected output helper")
-    if output:
+    traced = "trace" in functions[0]
+    if output or traced:
         expect(target.get("streams") == output_imports(parsed), "output import mapping differs from the module")
     else:
         expect("streams" not in target, "unexpected output import mapping")
@@ -419,9 +420,9 @@ def audit_layout(module, target, functions):
         fn = functions[0]
         tag = (fn["results"] == [5] and fn.get("projected") and not fn.get("emission")
                and not fn.get("link") and not fn.get("product"))
-        expect((output or tag or fn["results"] in ([1], [12], [fn.get("slice_result", -1)]))
+        expect((output or traced or tag or fn["results"] in ([1], [12], [fn.get("slice_result", -1)]))
                and not fn.get("writer") and not fn.get("reference") and fn.get("revision") is None
-               and image == parsed.image(image["address"], len(image["bytes"]), output=output),
+               and image == parsed.image(image["address"], len(image["bytes"]), output=output or traced),
                "saved byte view differs from the module data section")
     for image in target.get("growth_images", []):
         expect(functions[0].get("writer", {}).get("record") and

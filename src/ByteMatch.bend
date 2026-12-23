@@ -72,3 +72,13 @@ def literal(+p: S.Policy, +xs: List<&2,Nat>, +ys: List<&2,Nat>, +env: G.Env) ->
     E.call(~1n,~(+q => +k => +i => +e => E.proof(~1n,q,k,i,e,{==})),~(+j => +z => ({==},{==})),
       ~(+q => +lo => +n => +data => +v => +e => ({==},{==},{==})),p,x,y,env,Unit{}),
     exact(xs,ys))
+
+# The same comparison after a record in slot zero.
+def second(+p: S.Policy, +xs: List<&2,Nat>, +ys: List<&2,Nat>, +env: G.Env) ->
+  {E.deep(~2n,p,S.view(xs),S.view(ys),env) == S.bit(Q.equal(xs,ys)) : S.Value}:
+  +x = S.view(xs)
+  +y = S.view(ys)
+  Equal.trans(S.Value,E.deep(~2n,p,x,y,env),E.plain(x,y),S.bit(Q.equal(xs,ys)),
+    E.call(~2n,~(+q => +k => +i => +e => E.proof(~2n,q,k,i,e,{==})),~(+j => +z => ({==},{==})),
+      ~(+q => +lo => +n => +data => +v => +e => ({==},{==},{==})),p,x,y,env,Unit{}),
+    exact(xs,ys))

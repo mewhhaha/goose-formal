@@ -74,8 +74,8 @@ def output_bytes(text):
     return "".join(out).encode("utf-8")
 
 
-def byte_literal(text):
-    return (2 <= len(text) <= 50 and text[0] == text[-1] == '"'
+def byte_literal(text, limit=48):
+    return (2 <= len(text) <= 2 + limit and text[0] == text[-1] == '"'
             and all(32 <= ord(ch) <= 126 and ord(ch) not in (34, 92) for ch in text[1:-1]))
 
 
@@ -272,7 +272,7 @@ class Capture:
     checked_rows: dict | None = None
 
     def record_input(self, layout, first):
-        record = "S.blank()"
+        record = "S.blank()" if self.trace is None else f"S.put({self.trace}n, S.bit(True{{}}), S.blank())"
         for i, field in reversed(list(enumerate(layout["observed"], first))):
             tag = ("buffer" if self.emission and self.emission["code"] == field["ordinal"] else
                    "view" if field.get("table", {}).get("row") == 6 else
@@ -294,6 +294,9 @@ class Capture:
             return f"W.search({args}, {prefix}recursion(), p{keys}, p{bound})"
         if self.edit_append is not None:
             return f"W.run_append({args})"
+        if self.trace is not None:
+            out, err = target["streams"]
+            return f"W.run_traced({args}, {self.trace}n, {out}n, {err}n)"
         if self.revision is not None and not self.slice_edit:
             if len(self.fields) > 1:
                 i, = [i for i, f in enumerate(self.fields) if f["ordinal"] == self.revision]
@@ -427,6 +430,10 @@ class Capture:
         return self.revision is not None and any(
             f["ordinal"] == self.revision and f.get("table", {}).get("mode") == "mutable"
             for f in self.fields)
+
+    @property
+    def trace(self):
+        return self.evidence["functions"][0].get("trace")
 
     @property
     def edit_append(self):
@@ -595,6 +602,7 @@ class Projection:
         self.output_globals = {}
         self.globals = {}
         self.intrinsics = {}
+        self.printing = False
         self.products = {}
         self.records = {}
         # The extractor projects the union of the fields used for each
@@ -2358,12 +2366,26 @@ class Projection:
             table["columns"] = [{"name": "value", "type": table["row"], "offset": 0, "ordinal": 0}]
         return f"G.Update{{{slot}n, {key}n, G.PushRow{{{tab}, {payload}}}}}"
 
+    def edit_trace(self, call, scope, slot):
+        """Store the events of one stream helper in a field after the declared ones."""
+        entry = self.functions[next(iter(self.functions))]
+        require(slot in self.editable and len(self.active) == 1 and slot == entry["slots"][0]
+                and "trace" not in entry, "expected one output call in the entry")
+        self.printing = True
+        trace = self.call(call, scope, results=[], effect=True, output=True)
+        self.printing = False
+        entry["trace"] = len(entry["projected"]["fields"])
+        self.edits.setdefault(slot, set()).add(None)
+        return f"G.Update{{{slot}n, {entry['trace']}n, {trace}}}"
+
     def edit_action(self, n, scope, slot):
         if n["kind"] == 20 and n["symbol"] >= 0 and row(self.symbols, n["symbol"])["flags"] == 65:
             return self.edit_push(n, scope, slot)
         token = self.record(n)
         require(n["type_id"] == 0 and n["coerced_type"] == n["captures"] == -1,
                 "expected a void action")
+        if n["kind"] == 20 and n["first"] >= 0 and row(self.nodes, n["first"])["type_id"] == 12:
+            return self.edit_trace(n, scope, slot)
         if n["kind"] == 11:
             actions = list(chain(self.nodes, n["first"]))
             return self.edit_block(actions, scope, slot)
@@ -5096,7 +5118,8 @@ class Projection:
         if k == 14:
             spelling = t["text"]
             contents = spelling[1:-1]
-            require(byte_literal(spelling)
+            # A message is bound to the module data like any stream payload.
+            require(byte_literal(spelling, 4095 if self.printing else 48)
                     and byte_view(row(self.types, ty)) and n["integer"] == 0
                     and all(n[key] == -1 for key in ("first", "left", "right", "third", "symbol",
                                                     "coerced_type", "captures")), "invalid byte literal")

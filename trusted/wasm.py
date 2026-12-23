@@ -1088,6 +1088,9 @@ def decode(ir, captured, source, indices, module):
         if functions[0].get("output_globals"):
             meta["output_globals"] = initialized_output(module, functions[0])
         images = Static(set(), set(), empty_views, set(), meta["streams"])
+    elif captured.trace is not None:
+        meta["streams"] = output_imports(module)
+        images = Static(set(), set(), empty_views, set(), meta["streams"])
     elif empty_views:
         strings = {n["token"] for n in captured.evidence["nodes"] if n["kind"] == 14}
         if any(t["id"] in strings and t["text"] != '""' for t in captured.evidence["tokens"]):
@@ -1133,7 +1136,7 @@ def decode(ir, captured, source, indices, module):
                 calls.extend(bodies[j].calls)
                 return arity
 
-            literals = None if captured.output and i != main else images
+            literals = None if (captured.output or captured.trace is not None) and i != main else images
             bodies[i] = Body.read(reader, call, calls, literals, i == main and captured.results in ([6], [8]))
             if i in nested:
                 # A nested leaf must refer to this body, never to the
@@ -1155,7 +1158,7 @@ def decode(ir, captured, source, indices, module):
         expect(buffers == 1 or (buffers == 0 and returned_slice and images and images.views),
                "returned view needs one input buffer or static literals")
     if images and images.views:
-        meta["static_views"] = [module.image(a, n, output=captured.output) for a, n in sorted(images.views)]
+        meta["static_views"] = [module.image(a, n, output="streams" in meta) for a, n in sorted(images.views)]
     if emission := captured.emission:
         if "pair" in emission:
             targets = emission["pair"]

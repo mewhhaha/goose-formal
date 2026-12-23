@@ -20,7 +20,7 @@ root struct Work {
     guarded_scan: bool = false, fold: i64 = -1, cursor: i64 = -1, acc: i64 = -1,
     indexed: IndexedFold[>..], keys: i64 = -1, links: i64 = -1,
     search: i64 = -1, edges: i64 = 0, child_row: i64 = -1,
-    row_argument: i64 = -1, byte_field: i64 = -1,
+    row_argument: i64 = -1, byte_field: i64 = -1, trace: i64 = -1,
     pending: i64[>..], fields: i64[>..],
     flags: i64[>..], shared: i64[>..]
 }
@@ -1758,6 +1758,26 @@ fn edit_push(c: Context, call: Node, work: Work&, out: u8[>..]&) {
     out.append(str("), v", slot, ", ", key, "n)"));
 }
 
+// The events of one stream helper fill an extra field after the declared
+// fields of the record. It starts as the empty trace. A second call could
+// discard earlier events, so the body can contain only one.
+fn edit_trace(c: Context, id: i64, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let call = ir.nodes[id];
+    if work.trace >= 0 || work.ordinal != 0 || call.first < 0 || ir.nodes[call.first].ty != BYTES {
+        reject(ir, call, "expected one output call with a byte view in the entry");
+    }
+    let param = ir.nodes[c.function.first];
+    if param.next >= 0 && projected(ir, ir.nodes[param.next].ty) { reject(ir, call, "expected one traced record"); }
+    var field = ir.types[ir.types[param.ty].element].first;
+    var ordinal = 0;
+    while field >= 0 { ordinal++; field = ir.nodes[field].next; }
+    work.trace = ordinal;
+    out.append("S.update(");
+    expr(c, id, work, out, true);
+    out.append(str(", v", c.cell, ", ", ordinal, "n)"));
+}
+
 // Each action consumes one version and returns its successor. Guarded
 // branches that skip a write return the incoming version unchanged.
 recursive fn edit(c: Context, id: i64, work: Work&, out: u8[>..]&) {
@@ -1780,7 +1800,7 @@ recursive fn edit(c: Context, id: i64, work: Work&, out: u8[>..]&) {
         while item >= 0 {
             let action = ir.nodes[item];
             if action.next >= 0 {
-                let refresh = column_assignment(ir, action) || effect_call(ir, item);
+                let refresh = column_assignment(ir, action) || effect_call(ir, item) || output_call(ir, action);
                 out.append(if refresh { "S.chain(" } else { "S.bind(" });
             }
             edit(c, item, work, out);
@@ -1791,6 +1811,8 @@ recursive fn edit(c: Context, id: i64, work: Work&, out: u8[>..]&) {
             item = action.next;
         }
         for i in close { out.push(')'); }
+    } else if output_call(ir, n) {
+        edit_trace(c, id, work, out);
     } else if n.kind == N_CALL && effect_call(ir, id) {
         let callee = ir.nodes[ir.symbols[n.symbol].declaration];
         let output = edit_slot(ir, callee);
@@ -5652,6 +5674,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
     var arithmetic = false;
     var row_argument = -1;
     var byte_field = -1;
+    var trace = -1;
     var imports_rows = false;
     var order: i64[>..] = [];
     var fields: i64[>..] = [];
@@ -5671,7 +5694,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
         defs[index].start = bodies.len;
         emit_function(ir, index, work, bodies);
         stages = work.stages;
-        if index == root { row_argument = work.row_argument; byte_field = work.byte_field; }
+        if index == root { row_argument = work.row_argument; byte_field = work.byte_field; trace = work.trace; }
         if work.row_push { imports_rows = true; }
         defs[index].end = bodies.len;
         if work.memory { memory = true; }
@@ -5723,7 +5746,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
                 field_id = field.next;
                 ordinal += 1;
             }
-            args.append("S.blank()");
+            args.append(if trace < 0 { "S.blank()" } else { str("S.put(", trace, "n, S.bit(True{}), S.blank())") });
             for k in i - start { args.push(')'); }
             id = ir.nodes[id].next;
             continue;

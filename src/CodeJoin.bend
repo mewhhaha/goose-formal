@@ -197,6 +197,7 @@ def arms_at(+x: W.Slot,+s: W.Stack,+a: W.Code,+b: W.Code,+t: W.Code,+m: Nat,+ls:
     case W.RowArgument{_,_}: reject_at(t,m,limit)
     case W.Mutable{_,_,_}: reject_at(t,m,limit)
     case W.Entry{_,_,_,_}: reject_at(t,m,limit)
+    case W.Written{_,_,_}: reject_at(t,m,limit)
     case W.Dest{_,_}: reject_at(t,m,limit)
     case W.Frame{_}: reject_at(t,m,limit)
     case W.Ceiling{}: reject_at(t,m,limit)

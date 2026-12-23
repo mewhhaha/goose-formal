@@ -266,6 +266,10 @@ type Slot is Data:
   # State. The initial fields travel in the pointer only for entry.
   Mutable{address: Nat, offset: Nat, initial: Slot}
   Entry{offset: Nat, ordinal: Nat, value: Slot, rest: Slot}
+  # Host writes made beside a record update, in execution order below
+  # the last field. No load or store of a field can reach them, and
+  # only run_traced accepts a final record which contains one.
+  Written{index: Immediate, bytes: Slot, rest: Slot}
   Dest{address: Nat, offset: Nat}
   Frame{offset: Nat}
   Ceiling{}
@@ -738,6 +742,25 @@ def stored(fields: Slot, sp: Slot, ls: Locals, stack: Stack) -> Flow:
       Trap{}
     case cells:
       Run{ls, stack, Editing{sp, cells}}
+
+def written(fields: Slot, index: Immediate, bytes: Slot) -> Slot:
+  match fields:
+    case Entry{at, ordinal, value, rest}:
+      Entry{at, ordinal, value, written(rest, index, bytes)}
+    case Written{first, data, rest}:
+      Written{first, data, written(rest, index, bytes)}
+    case Unknown{}:
+      Written{index, bytes, Unknown{}}
+    # The unknown bytes make the final trace fault.
+    case other:
+      Written{index, Unknown{}, other}
+
+def host_write(index: Immediate, bytes: Slot, ls: Locals, stack: Stack, state: State) -> Flow:
+  match state:
+    case Editing{sp, fields}:
+      Run{ls, stack, Editing{sp, written(fields, index, bytes)}}
+    case _:
+      Trap{}
 
 def write_current(at: Nat, value: Slot, wide: Bool, ls: Locals, stack: Stack, state: State) -> Flow:
   match state:
@@ -2408,6 +2431,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Trap{}
     case Abort{target} _:
       Trap{}
+    case WriteBytes{target} Push{bytes, s}:
+      host_write(target, bytes, ls, s, state)
     case op Push{Small{b}, Push{Small{a}, s}}:
       push(compare32(op, a, b), ls, s, state)
     # i32.const 0 and 1 use Flag even when compared to a byte.
@@ -4193,6 +4218,32 @@ def output(code: Code,ls: Locals,m: Nat,out: Nat,err: Nat) -> S.Value:
 
 def run(code: Code, locals: Locals, m: Nat) -> S.Value:
   run_with(code,locals,m,10n)
+
+# A record update may also write to a stream. The trace is one more
+# logical field, numbered after every declared field of the record.
+def host_trace(tail: Slot, +out: Nat, +err: Nat) -> S.Value:
+  match tail:
+    case Written{index, bytes, rest}:
+      event = S.apply(~S.pair,stream(index,out,err),bytes_of(bytes))
+      S.apply(~S.pair,event,host_trace(rest,out,err))
+    case Unknown{}: S.bit(True{})
+    case _: S.Fault{}
+
+def traced_snapshot(fields: Slot, +key: Nat, +out: Nat, +err: Nat) -> S.Value:
+  match fields:
+    case Entry{at, ordinal, value, rest}:
+      S.put(ordinal,scalar(value),traced_snapshot(rest,key,out,err))
+    case tail: S.put(key,host_trace(tail,out,err),S.blank())
+
+def traced_observe(f: Flow, +key: Nat, +out: Nat, +err: Nat) -> S.Value:
+  match f:
+    case Run{ls,EmptyStack{},Editing{Saved{},fields}}: traced_snapshot(fields,key,out,err)
+    case Fork{b,y,n}: S.choose(S.bit(b),traced_observe(y,key,out,err),traced_observe(n,key,out,err))
+    case _: S.Fault{}
+
+def run_traced(+code: Code, +ls: Locals, m: Nat, key: Nat, out: Nat, err: Nat) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
+  traced_observe(limited_in(code,start,m,10n,allowance(code)),key,out,err)
 
 # Only the empty alias chain is allowed. Reject any live backedge.
 def link_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:

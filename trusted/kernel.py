@@ -738,6 +738,25 @@ def audit_inputs(kernel, signature, capture, function, target):
         raise ValueError("invalid output record selection")
     link = root.get("link")
     revision = root.get("revision")
+    trace = root.get("trace")
+    if any("trace" in fn for fn in capture["functions"][1:]):
+        raise ValueError("stream trace outside the entry")
+    printers = [fn for fn in capture["functions"][1:] if "output" in fn]
+    if "trace" in root:
+        # One more logical field follows every declared field. The field
+        # numbers of the declaration therefore cannot denote the trace.
+        if (type(trace) is not int or not projected or "others" in projected
+                or trace != len(projected["fields"]) or root["results"] or "output" in root
+                or any("table" in f and (f["table"].get("append") or f["table"].get("revise"))
+                       for f in projected["observed"])
+                or any(root.get(k) is not None for k in ("reference", "writer", "product", "receiver", "link",
+                                                         "revision", "emission", "guarded_push", "edit_append", "walk"))
+                or capture.get("globals") or not printers
+                or any(fn["output"] is not True or fn["params"] not in ([], [12]) or fn["results"]
+                       for fn in printers)):
+            raise ValueError("invalid stream trace beside a record update")
+    elif printers and "output" not in root:
+        raise ValueError("unobserved stream output")
     if target is not None:
         queries = nested_queries(capture["functions"])
         if queries or "nested" in target:
@@ -898,6 +917,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             or signature.get("link") != link
             or signature.get("revision") != revision
             or signature.get("edit_append") != root.get("edit_append")
+            or signature.get("trace") != trace or type(signature.get("trace")) is not type(trace)
             or signature.get("receiver") != receiver or type(signature.get("receiver")) is not type(receiver)
             or signature.get("reference") != ref or signature["memory"] != memory
             or signature.get("product") != root.get("product")):
@@ -993,7 +1013,7 @@ def audit_inputs(kernel, signature, capture, function, target):
            and not root.get("product")
            and params.count(12) + sum(f.get("table", {}).get("row") == 6 for f in fields) == 1)
     if images and (flags or ref or writer or revision is not None
-                   or not (streams or view_result or predicate or tag)):
+                   or not (streams or trace is not None or view_result or predicate or tag)):
         raise ValueError("expected a read-only predicate, i64 tag or byte view without global flags")
     for image in (target or {}).get("output_globals", []):
         a = image["address"]
@@ -1009,6 +1029,8 @@ def audit_inputs(kernel, signature, capture, function, target):
                    and receiver in (None, position)
                    and not records[position]["name"].startswith("const "))
         value = "Semantics_3a_blank"
+        if trace is not None:
+            value = f"(Semantics_3a_put {nat(trace, 8191)} (Semantics_3a_bit (.True, ())) {value})"
         cells = constructor("Wasm_3a_Unknown")
         for i, field in reversed(list(enumerate(observed, first))):
             table = field.get("table")
@@ -1306,6 +1328,10 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
         elif signature.get("output"):
             out, err = wasm["streams"]
             runner = f"(Wasm_3a_output Target_3a_code {slots} x{m} {nat(out)} {nat(err)})"
+        elif signature.get("trace") is not None:
+            out, err = wasm["streams"]
+            runner = (f"(Wasm_3a_run__traced +Target_3a_code +{slots} x{m} "
+                      f"{nat(signature['trace'], 8191)} {nat(out)} {nat(err)})")
         elif search is not None:
             if search not in tables or walk not in tables or walk == search or not wasm.get("recursive"):
                 raise ValueError("missing independent search bounds")

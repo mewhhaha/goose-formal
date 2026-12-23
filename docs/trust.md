@@ -551,6 +551,15 @@ checks these ranges and reports the spare rows as `capacity`. The host
 must make sure that it is at least one when the worker flag is off. In
 that case `cg_scan_edge` also requires a symbol that fits `i32`.
 
+The [option setters](../examples/options) print beside a record update.
+The kernel derives the number of the trace field from the declaration
+and requires it to follow every declared field. It rejects a trace in a
+callee, and an output helper whose events no result observes. The module
+audit checks the stream imports and the message bytes as it does for
+[ordered output](contracts.md#check-ordered-output). The assumption about
+the host is the same: it writes the bytes in order, returns normally and
+leaves memory unchanged.
+
 The [two-table example](../examples/table_roles/roles.goose) reads
 `nodes` and edits `types`. Both have the same row type. The kernel
 checks the store path, both header bindings and the table used for the
