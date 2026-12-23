@@ -1101,6 +1101,54 @@ the engine's check against the end of linear memory.
 - The ABI assumes the supplied bytes occupy the specified immutable
   memory range and the base address plus length is at most 2^32.
 
+## Records as bytes
+
+[FlatMemory](../src/FlatMemory.bend) states what the Wasm standard says
+about loads and stores. Memory is a list of bytes, a number is stored
+modulo its width with its low byte first, and an access that ends after
+the last byte traps and writes nothing. It proves that a load returns
+what was stored at its address and that a store leaves every load outside
+its range unchanged.
+
+[RecordMemory](../src/RecordMemory.bend) relates the model's records to
+such bytes. A record at `base` is `Placed` in memory if every number and
+Boolean fits its width and a load at `base + offset` returns it. For
+other fields `Placed` only requires their bytes to be inside memory: 8 for
+a packed slice, 24 for a dynamic array header, 4 for a pointer to one and
+4 for a 32-bit number.
+
+- `current` and `fixed` give the exact result of the model's `i64.load`
+  and `i32.load8_u` steps on a mutable and a constant record. A number is
+  pushed only by the load of its own width. `find` proves that memory
+  holds the same number at that address, for a pointer equal to `base`.
+- `write` gives the exact result of the model's `i64.store` and
+  `i32.store8` steps. `store` proves that if the model doesn't trap, the
+  store at `base + offset` doesn't either, and the next record is placed
+  in the new memory. The fields must not overlap, which `separate`
+  computes from the layout.
+- `alike` shows that a store keeps the layout, and `grow` that a record
+  stays placed when bytes are appended to memory. The other effects of
+  `memory.grow`, such as its result and its limit, aren't described.
+
+These laws cover the plain load and store steps, whose static offset is
+zero, on a record of the machine state `Editing` or a constant record.
+Most field accesses use the combined field instructions with a static
+offset, which aren't related to bytes yet. The same holds for 16-bit and
+32-bit numbers, 64-bit accesses with a different alignment hint, what
+slices and tables hold, records that end in a single word (`Position`) or
+contain host writes, several writable records, stack frames and calls.
+The model can't load or replace a stored -1, so the laws end there. No
+function receipt uses them so far. They take a list of bytes, so its
+elements must be below 256, and `base + offset` must fit u32, which holds
+for every address inside a 32-bit memory.
+
+[The test](../tests/flat_memory.py) compares loads and stores of the
+byte memory with Node's engine, checks an example and breaks the definitions.
+
+```sh
+python3 tests/flat_memory.py
+```
+
 ## A mutable record
 
 The `Reader&` overload takes a Wasm32 address. The verifier checks the
