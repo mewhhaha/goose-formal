@@ -52,3 +52,28 @@ def accessed(+fn: W.Code, +t: Nat, +events: List<&2,List<&2,Nat>>, +on: Bool, +c
     E.source(events,on,code,params,slot,t),N.accessed(events,on,params,code,t,slot),actual,
     finished_with(Y.Procedure{Call.code(),Call.space(),W.BaseLocals{}},t,events,on,code,params,slot,k,m,writes(t,slot,k,m)),
     N.registered(events,on,code,params,slot,t))
+
+# Replace the body of one callee in the caller's own instructions. The
+# caller's steps are proved for any body, so they never run it.
+def install(code: W.Code, +at: W.Immediate, +fn: W.Code) -> W.Code:
+  match code:
+    case W.Step{i,tail}: W.Step{i,install(tail,at,fn)}
+    case W.Block{body,tail}: W.Block{install(body,at,fn),install(tail,at,fn)}
+    case W.IfVoid{yes,tail}: W.IfVoid{yes,install(tail,at,fn)}
+    case W.Call{+i,n,old,tail}: W.Call{i,n,Bool.pick(W.Code,W.same_index(i,at),fn,old),install(tail,at,fn)}
+    case other: other
+
+# The first block after the prologue, and what follows it.
+def main_block(code: W.Code) -> W.Code:
+  match code:
+    case W.Step{i,tail}: main_block(tail)
+    case W.IfVoid{yes,tail}: main_block(tail)
+    case W.Block{body,tail}: body
+    case _: W.End{}
+
+def epilogue(code: W.Code) -> W.Code:
+  match code:
+    case W.Step{i,tail}: epilogue(tail)
+    case W.IfVoid{yes,tail}: epilogue(tail)
+    case W.Block{body,tail}: tail
+    case _: W.End{}

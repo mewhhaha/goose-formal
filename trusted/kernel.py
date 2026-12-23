@@ -971,7 +971,7 @@ def emission_call(slots, m, observed, wasm):
         lent = [vector(nat(k, 8191) for k in site["fields"])] if site["kind"] == "events" else []
         sites.append(constructor(f"Wasm_3a_{name}", index, *lent, nat(site["room"])))
     keys = vector(nat(f["ordinal"], 8191) for f in observed)
-    return f"(Wasm_3a_run__emission +Target_3a_code {slots} x{m} {vector(sites)} {keys} {nat(wasm['spare_bytes'], 8191)})"
+    return f"(Wasm_3a_run__emission +Target_3a_code +{slots} +x{m} +{vector(sites)} +{keys} +{nat(wasm['spare_bytes'], 8191)})"
 
 
 def audit_inputs(kernel, signature, capture, function, target):

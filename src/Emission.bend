@@ -4,8 +4,10 @@ import ./EventInstruction.bend as I
 import ./EventMachine.bend as M
 import ./Event.bend as E
 import ./Fields.bend as F
+import ./Goose.bend as G
 import ./Immediate.bend as U
 import ./Parts.bend as P
+import ./Refine.bend as R
 import ./RowPush.bend as Rows
 import ./Semantics.bend as S
 import ./Token.bend as T
@@ -91,3 +93,32 @@ def guarded(+a: Bool, +b: Bool, +active: Bool, +on: Bool, +events: List<&2,List<
     case True{} True{}: {==}
     case True{} False{}: match ok:
     case False{} _: match ok:
+
+# The calls of a captured caller, picked by the position of their let.
+def call_of(e: G.Expr) -> G.Expr:
+  match e:
+    case G.Share{call}: call
+    case G.Update{0n,2n,G.Settle{call}}: call
+    case _: G.Abort{}
+
+def picked(n: Nat, e: G.Expr) -> G.Expr:
+  match n e:
+    case n G.Block{x}: picked(n,x)
+    case 0n G.Let{i,x,rest}: call_of(x)
+    case 1n+n G.Let{i,x,rest}: picked(n,rest)
+    case _ _: G.Abort{}
+
+# A call without a condition on its inputs has one result under both policies.
+def under(+call: G.Expr, +env: G.Env, p: S.Policy, +out: S.Atom, exact: {G.eval(call,env,S.Exact{}) == S.Good{out} : S.Value}) ->
+  {G.eval(call,env,p) == S.Good{out} : S.Value}:
+  match p:
+    case S.Exact{}: exact
+    case S.Modulo{m}: R.returned(call,env,m,out,exact)
+
+# What follows the first n statements.
+def remaining(n: Nat, e: G.Expr) -> G.Expr:
+  match n e:
+    case n G.Block{x}: remaining(n,x)
+    case 0n e: e
+    case 1n+n G.Let{i,x,rest}: remaining(n,rest)
+    case _ _: G.Abort{}

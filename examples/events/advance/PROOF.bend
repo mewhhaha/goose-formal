@@ -27,25 +27,11 @@ import ./Safety.bend as Safety
 def tree(checked: Bool) -> G.Expr:
   Bool.pick(G.Expr,checked,K.enforce(C.tree(),Requires.rules()),C.tree())
 
-# The four calls of the captured tree, picked by position.
-def call_of(e: G.Expr) -> G.Expr:
-  match e:
-    case G.Share{call}: call
-    case G.Update{0n,2n,G.Settle{call}}: call
-    case _: G.Abort{}
-
-def picked(n: Nat, e: G.Expr) -> G.Expr:
-  match n e:
-    case n G.Block{x}: picked(n,x)
-    case 0n G.Let{i,x,rest}: call_of(x)
-    case 1n+n G.Let{i,x,rest}: picked(n,rest)
-    case _ _: G.Abort{}
-
 def env(r: S.Value, cursor: Nat, amount: Nat, wide: Bool) -> G.Env:
   G.Bind{28n,S.bit(wide),G.Bind{2n,S.word64(amount),G.Bind{1n,S.word64(cursor),G.Bind{0n,r,G.EmptyEnv{}}}}}
 
 def called(+t: Bool, n: Nat, +p: S.Policy, +r: S.Value, +cursor: Nat, +amount: Nat, +wide: Bool) -> S.Value:
-  G.eval(picked(n,tree(t)),env(r,cursor,amount,wide),p)
+  G.eval(N.picked(n,tree(t)),env(r,cursor,amount,wide),p)
 
 def fourth(+t: Bool, +p: S.Policy, +r: S.Value, +cursor: Nat, +amount: Nat, +wide: Bool) -> S.Value:
   N.both(called(t,5n,p,r,cursor,amount,wide),r,+r => r)
@@ -79,14 +65,6 @@ def operation(+t: Bool, +events: List<&2,List<&2,Nat>>, +on: Bool, +code: List<&
     case False{} True{}: {==}
     case False{} False{}: {==}
 
-# Both hold under either policy, without a condition on the inputs.
-def under(+t: Bool, +n: Nat, p: S.Policy, +r: S.Value, +cursor: Nat, +amount: Nat, +wide: Bool, +out: S.Atom,
-          exact: {called(t,n,S.Exact{},r,cursor,amount,wide) == S.Good{out} : S.Value}) ->
-  {called(t,n,p,r,cursor,amount,wide) == S.Good{out} : S.Value}:
-  match p:
-    case S.Exact{}: exact
-    case S.Modulo{m}: R.returned(picked(n,tree(t)),env(r,cursor,amount,wide),m,out,exact)
-
 def step0(+t: Bool, +p: S.Policy, +events: List<&2,List<&2,Nat>>, +on: Bool, +code: List<&2,Nat>, +params: Nat, +cursor: Nat, +amount: Nat, +wide: Bool, +rows: List<&2,List<&2,Nat>>, +ys: List<&2,Nat>,
           get: {called(t,0n,p,N.state(events,on,code,params),cursor,amount,wide) == N.appended(rows,code,ys) : S.Value}) ->
   {source(t,p,N.state(events,on,code,params),cursor,amount,wide) == second(t,p,N.state(rows,on,S.joined(code,ys),params),cursor,amount,wide) : S.Value}:
@@ -98,12 +76,12 @@ def step1(+t: Bool, +p: S.Policy, +events: List<&2,List<&2,Nat>>, +on: Bool, +co
   %N.joined(code,ys) :
     {second(t,p,N.state(events,on,code,params),cursor,amount,wide) == third(t,p,N.state(events,on,_,params),cursor,amount,wide) : S.Value}
   N.byte_step(called(t,3n,p,N.state(events,on,code,params),cursor,amount,wide),+r => third(t,p,r,cursor,amount,wide),events,on,code,params,ys,
-    under(t,3n,p,N.state(events,on,code,params),cursor,amount,wide,S.Buffer{code,ys},constant(t,events,on,code,params,cursor,amount,wide)))
+    N.under(N.picked(3n,tree(t)),env(N.state(events,on,code,params),cursor,amount,wide),p,S.Buffer{code,ys},constant(t,events,on,code,params,cursor,amount,wide)))
 
 def step2(+t: Bool, +p: S.Policy, +events: List<&2,List<&2,Nat>>, +on: Bool, +code: List<&2,Nat>, +params: Nat, +cursor: Nat, +amount: Nat, +wide: Bool) ->
   {third(t,p,N.state(events,on,code,params),cursor,amount,wide) == fourth(t,p,N.state(events,on,S.concat(code,[A.opcode(wide)]),params),cursor,amount,wide) : S.Value}:
   N.byte_step(called(t,4n,p,N.state(events,on,code,params),cursor,amount,wide),+r => fourth(t,p,r,cursor,amount,wide),events,on,code,params,[A.opcode(wide)],
-    under(t,4n,p,N.state(events,on,code,params),cursor,amount,wide,S.Buffer{code,[A.opcode(wide)]},operation(t,events,on,code,params,cursor,amount,wide)))
+    N.under(N.picked(4n,tree(t)),env(N.state(events,on,code,params),cursor,amount,wide),p,S.Buffer{code,[A.opcode(wide)]},operation(t,events,on,code,params,cursor,amount,wide)))
 
 def step3(+t: Bool, +p: S.Policy, +events: List<&2,List<&2,Nat>>, +on: Bool, +code: List<&2,Nat>, +params: Nat, +cursor: Nat, +amount: Nat, +wide: Bool, +rows: List<&2,List<&2,Nat>>, +ys: List<&2,Nat>,
           set: {called(t,5n,p,N.state(events,on,code,params),cursor,amount,wide) == N.appended(rows,code,ys) : S.Value}) ->
