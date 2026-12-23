@@ -20,7 +20,7 @@ GROUPS = {
     "regression-arithmetic": (check.arithmetic_checks,),
     "regression-library": (check.library_checks,),
     "regression-frontend": (check.frontend_suite, check.writer_checks,
-                            check.compiler_reads, check.growth, check.interner),
+                            check.compiler_reads, check.growth, check.interner, check.moved_loads),
     "regression-rows": (check.row_push,),
 }
 EXAMPLE_SHARDS = 4

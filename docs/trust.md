@@ -305,6 +305,9 @@ load. Both signed type IDs and the `cg_wide` flag are symbolic inputs.
 The [decision](../src/ArrayDecision.bend) covers invalid IDs, the
 slice/array distinction and element comparisons by kind, size,
 nominal identity, integer width and signedness.
+This result alone does not justify moving a load. The
+[load check](passes.md#array-loads-moved-out-of-loops) finds a separate
+reason for each loop in a given compilation.
 
 The two size queries and two unsigned queries use the callee bodies in
 the caller's own instruction tree. [ScalarCall](../src/ScalarCall.bend)

@@ -370,6 +370,72 @@ mutation. In particular, it does not discharge alias or header separation
 for the 491 cases across writes. The traversal and projection into these
 models remain trusted. No body replay or whole-pass claim follows.
 
+## Array loads moved out of loops
+
+At `-O2` the code generator reads an array's pointer and length once
+before a loop when it believes that nothing in the loop changes them.
+Run the check on the [pinned compiler](platform.md) with
+
+```sh
+./gooxedo hoists ../goose-to-wasm/selfhost
+```
+
+This builds a copy of the compiler that reports each descriptor it
+caches and each access that uses one. The Wasm must match the ordinary
+compiler byte for byte. The [checker](../trusted/hoists.py) ignores
+the result of `cg_hoist_disjoint`. It walks the whole loop again in the
+optimized IR and must find a reason why each write misses every cell
+read to reach the pointer and length. It refuses the build otherwise.
+
+| Rule | Why the write misses the descriptor |
+|---|---|
+| `slots` | Both lie directly in named storage, in different variables or fields. |
+| `older` | The descriptor came by reference from the caller and the write is to a local of this call. |
+| `kinds` | The written value holds no descriptor of that type. Constness and array capacity do not count as a difference. |
+| `spare` | New elements land past the length. The array's own length is checked by the rules above. |
+| `private` | The descriptor is a slice variable that no reference or closure can reach, so no call can change it. |
+| `calls` | The called body writes only plain data or its own locals and calls nothing but read-only builtins. |
+
+A slice and the array it views are different descriptors that share
+elements. Writing an element therefore needs no separation unless the
+element itself holds a descriptor. A reborrowed reference has no known
+root, so only `kinds` can separate it. The pointer inside a reference
+or reference field is a further cell that must stay unchanged. Shrinking
+an array that may contain the descriptor is refused, because a later
+push could reuse its cells.
+
+[Bend](../src/Hoists.bend) proves that a loop with the cached descriptor
+and one that reloads it before every effect reach the same memory, state
+and exit. It holds for any number of effects, any behavior between them
+and a descriptor of any width. It needs only the effects that the original
+loop reaches to miss the descriptor. [Separate.bend](../src/Separate.bend)
+derives that from distinct slots, including nested fields and older
+storage, and from distinct kinds of cells. A concrete loop shows that
+the results differ without the premise.
+
+| Compiler build | Descriptors cached | Loops over a cached view | Accesses checked |
+|---|---:|---:|---:|
+| Wasm32 | 1,236 | 851 | 2,016 |
+| Wasm64 | 566 | 851 | 1,279 |
+
+[The tests](../tests/hoists.py) run both builds. They also break three
+of the compiler's rules. Each broken compiler prints a wrong answer for
+[aliasing loops](../tests/hoist_aliases.goose) that the ordinary compiler
+gets right, and the checker refuses the moved load.
+
+**The pinned compiler fails on one pattern.** It looks for writes in only
+the first result of an inlined function with several results. A `pop` in
+the second result leaves the [loop](../tests/hoist_results.goose) with
+the old length, so it prints 1224 at `-O2` instead of 924. The checker
+refuses that program. The compiler's own build has no such loop.
+
+The projection from IR to these laws is trusted. It assumes well-typed
+IR, checked lifetimes and that growing one array never moves another or
+writes outside its own data region. Unsafe casts outside the loop are
+not examined. The emitted load instructions and the bounds checks that
+use a cached length are not compared with this model. This is evidence
+for each checked compilation and leaves the general pass theorem open.
+
 ## Relation required at each pass
 
 Fix the entry point, input values, platform, import implementations and

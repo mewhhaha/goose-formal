@@ -1093,6 +1093,14 @@ def compiler_reads(work):
         subprocess.run(["node", ROOT / "tests/reads.mjs", scope / "report.json", binary], check=True)
 
 
+def moved_loads(work):
+    import hoists
+
+    scope = work / "hoists"
+    scope.mkdir()
+    hoists.check(scope, GOOSEW, SELFHOST)
+
+
 def growth(work):
     for level in ("-O0", "-O2"):
         extra = ["--prove-control", "--prove-casts", "--prove-interner",
@@ -3966,7 +3974,7 @@ def final_checks(work):
 
 
 STANDARD_CHECKS = (core_checks, arithmetic_checks, frontend_suite, library_checks, writer_checks)
-SELFHOST_CHECKS = (compiler_reads, row_push, growth, interner)
+SELFHOST_CHECKS = (compiler_reads, row_push, growth, interner, moved_loads)
 
 
 if __name__ == "__main__":
