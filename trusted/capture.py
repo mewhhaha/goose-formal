@@ -10,6 +10,7 @@ import json
 import re
 
 from . import slots
+from .loops import loop_limits, program
 from .numeral import integer
 
 
@@ -503,6 +504,26 @@ def loop_budgets(functions):
     return (f"{root.get('rounds', 0)}n" if outer is None else [outer], "0n" if inner is None else [inner])
 
 
+def query_loops(functions):
+    """The limit of every loop, in terms of the query's parameters, or None without such limits."""
+    root = functions[0]
+    observed, index = {}, 0
+    for record, slot in zip(projected_records(root), record_slots(root)):
+        for field in leaves(record):
+            if "table" in field:
+                observed[slot, field["ordinal"]] = index
+            index += 1
+    # The fields of the records come before the other arguments.
+    slices, records, lengths = slice_tables(root), record_positions(root), {}
+    for i, ty in enumerate(root["params"]):
+        if i in records:
+            continue
+        if ty == 12 or ty in slices:
+            lengths[i] = "bytes" if ty == 12 else "rows", index
+        index += 1
+    return loop_limits(functions, observed, lengths)
+
+
 def search_parameter(function):
     """The type table supplies the outer budget of a recursive search."""
     if "descent" not in function:
@@ -646,6 +667,15 @@ class Capture:
             index = target["nested"][0]
             return (f"W.nested_entry({args}, {prefix}target{index}(), {prefix}callee{index}(), "
                     f"{len(entry['params'])}n, {entry['nest']['limit']}n, p{bound})")
+        if (limits := query_loops(self.evidence["functions"])) is not None:
+            root, callees = limits
+            def call(name, *fields):
+                fields = [re.sub(r"^input", "p", f) for f in fields]
+                return f"{name}({', '.join(fields)})" if name.startswith("S.") else f"{name}{{{', '.join(fields)}}}"
+            trips, listed = program(root, [(i, callees[f]) for i, f in target.get("loops", [])], call=call,
+                                    number=lambda n, term: f"{n}n" + (f"+{term}" if term else ""),
+                                    plus=lambda a, b: f"Nat.add({a}, {b})")
+            return f"W.looped({args}, {trips}, {listed})"
         if (budgets := loop_budgets(self.evidence["functions"])) is not None:
             budgets = ", ".join(b if type(b) is str else f"1n+S.rows(p{b[0]})" for b in budgets)
             ids = ", ".join(f"W.Groups{{{i & 127}n, {i >> 7}n}}" for i in target.get("rounds", []))

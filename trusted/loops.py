@@ -1,0 +1,142 @@
+"""Limits for the loops of a read-only query and of the functions it calls.
+
+The capture lists the loops of each function in source order:
+
+    "loops": [{"limit": LIMIT, "loops": [...]}, ...]
+
+A limit depends only on the inputs. It is one of
+    ["rows", slot, field]   one more than the rows of a table in a record
+    ["length", parameter]   one more than the length of a slice
+    ["literal", n]          a number of rounds
+    ["sum", limit, limit]
+A wrong limit can only lose an answer. A run faults if the limits do not fit
+the compiled loops, and both it and the model stop at a loop that needs more
+rounds.
+"""
+import re
+
+LITERAL = 65  # Enough to halve or shift any 64-bit integer to its end.
+DEPTH = 8
+
+# A query with any of these runs in another way.
+OTHER_RUNNERS = ("nest", "deep", "fold", "descent", "descent_query", "revision", "receiver_walk", "writer", "link",
+                 "output", "emission", "reference", "offset_ref", "word_cell", "product", "walks", "walk", "inner_walk",
+                 "span", "rounds", "trace", "stores", "extension", "resized", "lists", "edit_append", "counter_loop")
+
+
+def require(ok, why):
+    if not ok:
+        raise ValueError(f"loop limits: {why}")
+
+
+def natural(x):
+    return type(x) is int and x >= 0
+
+
+def loop_limits(functions, observed, lengths):
+    """Return the limits of the root and of each callee with loops, or None without such loops.
+
+    `observed` maps [slot, field] of a table in the root's records to its
+    parameter, and `lengths` maps the position of a slice to its kind,
+    "rows" or "bytes", and its parameter. Each limit is given in terms of
+    these parameters.
+    A callee may only use tables of the record it shares with the root.
+    """
+    if not any("loops" in f for f in functions):
+        return None
+    root = functions[0]
+    require(not any(root.get(k) not in (None, False) for k in OTHER_RUNNERS)
+            and not any(f.get(k) not in (None, False) for f in functions[1:] for k in OTHER_RUNNERS),
+            "expected a read-only query without another kind of loop")
+
+    def limit(item, own, depth=0):
+        require(isinstance(item, list) and item and depth < DEPTH, "invalid limit")
+        kind, *args = item
+        if kind == "literal":
+            require(len(args) == 1 and natural(args[0]) and args[0] <= LITERAL, "invalid literal")
+            return "literal", args[0]
+        if kind == "sum":
+            require(len(args) == 2, "invalid sum")
+            return "sum", limit(args[0], own, depth + 1), limit(args[1], own, depth + 1)
+        if kind == "rows":
+            require(len(args) == 2 and all(map(natural, args)), "invalid table")
+            require(own is None or own == args[0], "a callee needs a table of the record it shares with its caller")
+            at = (args[0] if own is None else root["slots"][0], args[1])
+            require(at in observed, "the table is not an input")
+            return "rows", observed[at]
+        require(kind == "length" and len(args) == 1 and natural(args[0]), "unknown limit")
+        require(own is None and args[0] in lengths, "the slice is not an input of the query")
+        return lengths[args[0]]
+
+    def tree(items, own, depth=0):
+        require(isinstance(items, list) and depth < DEPTH, "invalid list of loops")
+        out = []
+        for item in items:
+            require(isinstance(item, dict) and set(item) == {"limit", "loops"}, "invalid loop")
+            out.append((limit(item["limit"], own), tree(item["loops"], own, depth + 1)))
+        return out
+
+    callees = {}
+    for f in functions[1:]:
+        if f.get("loops"):
+            shared = (f.get("projected") and root.get("projected") and f["slots"]
+                      and f["projected"]["id"] == root["projected"]["id"])
+            callees[f["root"]] = tree(f["loops"], f["slots"][0] if shared else -1)
+        else:
+            require("loops" not in f or f["loops"] == [], "invalid list of loops")
+    return tree(root.get("loops", []), None), callees
+
+
+def source_shape(loops):
+    """The nesting of the loops in the evidence of a function."""
+    return [source_shape(item["loops"]) for item in loops]
+
+
+def compiled_shape(code):
+    """The nesting of the loops in one decoded function, without its callees."""
+    root = []
+    # Each open constructor holds the list for its loops and the list to use
+    # after its first argument, which for a loop is its body.
+    stack = [(root, root)]
+    for token in re.findall(r"W\.Loop\{|\{|\}|,", code):
+        here, after = stack[-1]
+        if token == "W.Loop{":
+            body = []
+            here.append(body)
+            stack.append((body, here))
+        elif token == "{":
+            stack.append((here, here))
+        elif token == "}":
+            stack.pop()
+        else:
+            stack[-1] = after, after
+    require(len(stack) == 1, "unbalanced code")
+    return root
+
+
+def program(limits, callees, *, call, number, plus):
+    """Write the limits as W.Trips and the callees as W.Callees.
+
+    `call(name, *args)` builds a constructor of Wasm.bend or a function of
+    Semantics.bend, `number(n, term)` the sum of a literal and a term or
+    None, and `plus` the sum of two terms.
+    """
+    def limit(item):
+        kind, *args = item
+        if kind == "literal":
+            return number(args[0], None)
+        if kind == "sum":
+            return plus(limit(args[0]), limit(args[1]))
+        return number(1, call({"rows": "S.rows", "bytes": "S.count"}[kind], f"input{args[0]}"))
+
+    def trips(items):
+        if not items:
+            return call("W.NoTrips")
+        (count, inside), *rest = items
+        return call("W.Trip", limit(count), trips(inside), trips(rest))
+
+    listed = call("W.NoCallee")
+    for index, items in reversed(callees):
+        group = call("W.Groups", number(index & 127, None), number(index >> 7, None))
+        listed = call("W.Callee", group, trips(items), listed)
+    return trips(limits), listed

@@ -10,11 +10,12 @@ import subprocess
 
 from . import reference, slots
 from .capture import (SCALAR_ROWS, TYPES, called_queries, element_bytes, leaves, limited_queries, loop_budgets,
-                      nested_entry, nested_field, nested_queries, query_bound, record_positions, search_parameter,
-                      slice_tables, slices_unchanged, stored_references, value_positions, walk_parameter,
+                      nested_entry, nested_field, nested_queries, query_bound, query_loops, record_positions,
+                      search_parameter, slice_tables, slices_unchanged, stored_references, value_positions, walk_parameter,
                       walk_parameters)
 from .contracts import read_contracts, render, return_value
 from .layout import Reader, aggregate_loops, audit_layout, describe, layout, skip_body
+from .loops import program
 
 
 VERDICT = "ALL PROOFS CHECK"
@@ -1980,6 +1981,10 @@ def audit_inputs(kernel, signature, capture, function, target):
         if (set(rounds.values()) - {65} or root.get("rounds", 65) != 65 or len(set(listed)) != len(listed)
                 or [named.get(i) for i in listed] != [n for n in rounds if n in named.values()]):
             raise ValueError("loops over integers differ from the source")
+        # Bind the limits of each callee to its own compiled function.
+        looping = [[fn["function"], fn["root"]] for fn in capture["functions"][1:] if fn.get("loops")]
+        if [[named.get(i), f] for i, f in target.get("loops", [])] != looping:
+            raise ValueError("loop limits differ from the source")
         entry = nested_entry(capture["functions"])
         queries = [entry] if entry else nested_queries(capture["functions"])
         if target.get("nested_calls") != (len(set(entry["nest"]["calls"])) if entry else None):
@@ -2666,7 +2671,7 @@ def copied_load_statement():
 
 
 def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=None, walks=None, span=False,
-                 breaks=False, nest=None, budgets=None, deep=None, limited=()):
+                 breaks=False, nest=None, budgets=None, deep=None, limited=(), limits=None):
     """Match the whole theorem, including quantifiers and all premises.
 
     Reconstruct the expected BendTT terms from the checked signature, without
@@ -2814,6 +2819,15 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                 raise ValueError("missing loop bound for nested calls")
             runner = (f"(Wasm_3a_nested__calls Target_3a_code {slots} x{m} Target_3a_recursion "
                       f"+{nat(len(nest['params']))} {nat(nest['limit'])} +x{walk})")
+        elif limits is not None:
+            root, callees = limits
+            def call(name, *args):
+                return (constructor(name.replace("W.", "Wasm_3a_"), *args) if name.startswith("W.") else
+                        f"({name.replace('S.', 'Semantics_3a_')} {' '.join(a.replace('input', 'x') for a in args)})")
+            trips, listed = program(root, [(i, callees[f]) for i, f in wasm.get("loops", [])], call=call,
+                                    number=lambda n, term: nat(n) if term is None else constructor("Succ", term),
+                                    plus=lambda a, b: f"(Nat.add {a} {b})")
+            runner = f"(Wasm_3a_looped Target_3a_code {slots} x{m} {trips} {listed})"
         elif budgets is not None:
             if any(type(b) is not str and b[0] not in tables for b in budgets):
                 raise ValueError("missing loop bound for a nested loop")
@@ -3026,7 +3040,7 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False):
                            "span" in root, root.get("search", False),
                            {**nest["nest"], "params": nest["params"]} if nest else None,
                            loop_budgets(capture["functions"]),
-                           *audited_bounds(capture["functions"])) if signature else {})
+                           *audited_bounds(capture["functions"]), query_loops(capture["functions"])) if signature else {})
     if pin:
         checks["interpreters"] = reference.audit(folder, kernel, target is not None, scope is not None)
     if "\nMask_3a_signed__zero :" in kernel:

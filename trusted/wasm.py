@@ -13,6 +13,7 @@ from .capture import (called_queries, chain, leaves, limited_queries, nested_ent
                       output_bytes, packed_bytes, projected_records, row, value_positions)
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
                      initialized_output, output_imports, saves_page_mark, scan_binding, skip_body)
+from .loops import compiled_shape, source_shape
 from .obligations import offset_cases
 
 
@@ -1548,6 +1549,17 @@ def decode(ir, captured, source, indices, module):
               if "rounds" in f and indices.get(f["root"]) in bodies]
     if rounds:
         meta["rounds"] = rounds
+    if any("loops" in f for f in functions):
+        # Compare the nesting here for a clear message. The run faults, too,
+        # if a limit is missing or left over.
+        expect(compiled_shape(bodies[main].code) == source_shape(functions[0].get("loops", [])),
+               "the compiled loops differ from the loops in the source")
+        listed = [[indices[f["root"]], f["root"]] for f in functions[1:] if f.get("loops")]
+        expect(all(i in bodies and compiled_shape(bodies[i].code) == source_shape(f["loops"])
+                   for (i, _), f in zip(listed, (f for f in functions[1:] if f.get("loops")), strict=True)),
+               "the compiled loops of a callee differ from the loops in the source")
+        if listed:
+            meta["loops"] = listed
     if meta["calls"]:
         meta["index_encoding"] = "uleb2"
     return Target(meta, bodies)
