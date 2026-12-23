@@ -16,6 +16,7 @@ import tempfile
 from threading import Lock
 
 import checkpoints
+import proof_machine
 import proof_paths
 import proof_search
 import proof_writers
@@ -187,7 +188,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "Owner.bend", "Scalar.bend", "Lifetime.bend", "Lookup.bend", "Auto.bend", "Guard.bend",
                      "PathSearch.bend", "LinkedGuard.bend", "QueryByte.bend", "Assume.bend", "Mask.bend", "MaskPacking.bend", "MaskMachine.bend", "MaskWrite.bend", "Leb.bend",
                      "Groups.bend", "LebWrite.bend", "LebMachine.bend", "Complement.bend",
-                     "CompactGroups.bend", "FixedWriter.bend", "CursorGroups.bend", "CursorMachine.bend", "SignedOp.bend", "SignedOpMachine.bend",
+                     "CompactGroups.bend", "FixedWriter.bend", "FixedMachine.bend", "CursorGroups.bend", "CursorMachine.bend", "SignedOp.bend", "SignedOpMachine.bend",
                      "SignedConst.bend", "SignedConstMachine.bend",
                      "SignedAddress.bend", "SignedAddressMachine.bend", "Scale.bend", "Product.bend", "LeafStamp.bend",
                      "BitmapMask.bend", "BitmapSummary.bend", "BitmapMath.bend", "BitmapSource.bend",
@@ -448,7 +449,7 @@ def hashes(folder, target, version, contracts):
     if target is None:
         optional += WASM_FILES
     helpers = [name for name in (*PROOF_LIBRARY, *EXAMPLE_LIBRARIES, *optional) if (folder / name).exists()]
-    for name in ("BINDINGS.bend", "WriterTrace.bend"):
+    for name in ("BINDINGS.bend", "WriterTrace.bend", "MachineTrace.bend"):
         if (folder / name).exists():
             helpers.append(name)
     if target and (folder / "BACKEND.bend").exists():
@@ -480,7 +481,7 @@ def proof_file(directory, name, function):
 def copy_helpers(folder):
     """Include transitive proof dependencies from the library allowlist."""
     pending = [folder / name for name in (*USER_PROOFS, "BINDINGS.bend", "BACKEND.bend", "CALLS.bend", "WriterTrace.bend",
-                                         "Verify.bend", "Model.bend")
+                                         "MachineTrace.bend", "Verify.bend", "Model.bend")
                if (folder / name).is_file()]
     available = {*EXAMPLE_LIBRARIES, *WASM_FILES, *SUPPORT_FILES}
     while pending:
@@ -651,6 +652,11 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
                                         captured, bool(contracts and contracts.calls))
             (folder / "WriterTrace.bend").write_text(trace)
     copy_helpers(folder)
+    if (folder / "BACKEND.bend").is_file() and re.search(
+            r"^import\s+\./MachineTrace\.bend\b", (folder / "BACKEND.bend").read_text(), re.M):
+        trace = proof_machine.proof(bend, folder, modules["Target.bend"], captured)
+        (folder / "MachineTrace.bend").write_text(trace)
+        copy_helpers(folder)
     return bend, tool, contracts, law_source
 
 

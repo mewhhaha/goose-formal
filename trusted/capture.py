@@ -332,6 +332,8 @@ class Capture:
             return f"W.field_const({args})"
         if self.emission:
             return f"W.emit({args}, {self.emission['capacity']}n)"
+        if self.writer and self.writer.get("fixed"):
+            return f"W.fixed_writer({args})"
         if self.writer and self.writer.get("scratch_call"):
             return f"W.signed_const({args})"
         if self.writer and self.writer.get("scratch_blocks"):
@@ -1619,6 +1621,10 @@ class Projection:
         if (writer and len(params) == 2 and len(self.active) == 1 and not writer.get("scratch_blocks")
                 and any(f.get("writer", {}).get("scratch_blocks") for f in self.functions.values())):
             writer["scratch_call"] = True
+        # A long body with no value argument passes literals to outlined
+        # writers whose frames are live together. Short ones fold away.
+        if writer and len(params) == 1 and len(self.active) == 1 and len(statements) > 16:
+            writer["fixed"] = True
         self.active.remove(key)
         return entry
 
