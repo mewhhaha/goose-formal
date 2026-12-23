@@ -13,6 +13,11 @@ repeats the whole gate on main without using any cache.
 Opening, reopening or updating a draft, or converting a PR to draft,
 runs **Draft feedback (no proofs)**. It checks the prospective merge
 parents, runs the readiness unit tests and generates the two matrices.
+It also compares the conditions on every call between planned functions
+with [check_calls.py](../tools/check_calls.py), if main has saved a compiler
+build for the current pins. Readiness makes the same comparison before any
+shard starts. It gives no proof credit. Run it locally in about 12 seconds
+with `python3 tools/check_calls.py`, or add names to see only those callers.
 It publishes no tools or receipts. **PR verification policy** deliberately
 fails on drafts. A successful feedback job cannot authorize a merge.
 

@@ -122,6 +122,8 @@ jobs:
           python3 tests/ci_gate.py
           python3 tests/ci_proven.py
           python3 tests/ci_memo.py
+          python3 tests/check_calls.py
+          python3 tests/direct_runs.py
           python3 tools/ci_gate.py plan
       - *pins
       # Only runs on main can write a cache that other branches can read.
@@ -143,6 +145,9 @@ jobs:
         with:
           key: ${{ steps.pins.outputs.key }}
           path: *tool_paths
+      # Assembly rejects these too, but only after every shard has finished.
+      - name: Check the conditions on calls between planned functions
+        run: python3 tools/ci_timing.py call-conditions python3 tools/check_calls.py
       - name: Build the extractor and check a real Wasm proof
         run: |
           python3 tools/ci_timing.py extractor make build/extract-wtime
@@ -401,6 +406,33 @@ jobs:
         with:
           python-version: '3.12.14'
       - *plan
+      # Checkout empties a folder that isn't a repository, so restore after it.
+      - name: Check out the compiler source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: mewhhaha/goose-to-wasm
+          ref: ${{ env.GOOSE_REVISION }}
+          path: goose-to-wasm
+          persist-credentials: false
+          sparse-checkout: |
+            native
+            selfhost
+      - *pins
+      - name: Restore the compiler build saved by main
+        id: tools
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.pins.outputs.key }}
+          path: *tool_paths
+      - name: Check the conditions on calls between planned functions
+        env:
+          CACHED: ${{ steps.tools.outputs.cache-hit }}
+        run: |
+          if [[ $CACHED == true ]]; then
+            python3 tools/check_calls.py
+          else
+            echo "::notice::Call conditions were not checked. Main has not saved a compiler build for these pins yet."
+          fi
 
   policy:
     name: PR verification policy
