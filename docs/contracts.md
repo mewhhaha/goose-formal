@@ -741,9 +741,32 @@ reaches may hold anything. A route can be followed more often than the
 query does. Here the first one also covers a block that a jump can leave
 early, for which the query answers without a call.
 
+Such a query can also loop over the children of its row, as
+[`cg_index_effects`](../examples/codegen/recursive/index-effects.json) does:
+
+```goose
+var child = n.first;
+while child >= 0 {
+    if cg_index_effects(p, child) { return true; }
+    child = p.nodes[child].next;
+}
+```
+
+The body may start with immutable locals. Then it needs at least one
+guard, and all of them have to return the same answer. The last statement
+moves the cursor along a link. Only the tests of the guards can hold
+nested calls. Each start of a loop gets one visit more than its table has
+rows, apart from the bound on the calls, and a visit beyond that number
+faults. The condition has to name the first child and the `next` link as
+routes. It then covers the later children too, although the query may
+stop at an earlier one. A function body that the parser has not read yet
+keeps a token number in `left`, so a condition that follows `left` from
+every row does not cover such a tree.
+
 A query of this kind needs no handwritten proof when its condition is a
 single `ends`, it calls only itself and the plan gives no expected
-result. With `"auto": true` in the plan
+result. It may hold one loop, and the first child must come from its own
+row. With `"auto": true` in the plan
 or `--auto`, the [recursive proof generator](../proof_recursion.py)
 writes the laws for all levels of calls by induction on their number:
 
