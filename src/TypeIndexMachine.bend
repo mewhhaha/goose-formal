@@ -262,3 +262,20 @@ def refilled(+k: Nat, +size: Nat, +fill: S.Value, f: W.Flow) -> W.Flow:
   +count = S.rows(W.table_rows(fill))
   W.Fork{Nat.is_gt(size,0n),checked(3n,W.Fork{False{},W.Trap{},checked(1n,W.Fork{False{},W.Trap{},checked(2n,
     W.Fork{W.has_table(fill),W.Fork{Bool.and(Nat.is_eq(k,k),Nat.is_eq(k,count)),W.Fork{Nat.is_eq(size,count),checked(5n,f),W.Trap{}},W.Trap{}},W.Trap{}})})}),W.Trap{}}
+
+def left(turn: W.IndexTurn, r: Nat, old: W.Slot) -> W.Flow:
+  W.restore(W.EmptyStack{},W.leave(W.index_left(turn,W.Mutable{r,0n,old},32n)))
+
+# The result of the function once the append loop is left.
+def finished(+code: W.Code, turn: W.IndexTurn, r: Nat, old: W.Slot, +m: Nat, +limit: Nat) -> S.Value:
+  ending(code,all(C.after(3n,main(code)),left(turn,r,old),m,limit),m,limit)
+
+# The result once the rebuild is over, by way of the append loop.
+def appending(+code: W.Code, f: W.Flow, +m: Nat, +limit: Nat) -> S.Value:
+  ending(code,all(C.after(2n,main(code)),W.restore(W.EmptyStack{},W.leave(f)),m,limit),m,limit)
+
+def linked(+code: W.Code, turn: W.IndexTurn, r: Nat, old: W.Slot, +m: Nat, +limit: Nat) -> S.Value:
+  appending(code,left(turn,r,old),m,limit)
+
+def scanning(rest: W.Code) -> W.Code:
+  W.Step{W.Get{0n},W.Step{W.Large32{W.Groups{118n,2n}},rest}}
