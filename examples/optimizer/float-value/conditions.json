@@ -1,5 +1,7 @@
 [
   {"function": "opt_float_value", "requires":
     ["&&", ["||", ["signed<=", "type_id", 11], ["<", "type_id", ["len", ["field", "p", "types"]]]],
-      ["||", ["ordered", "value"], ["&&", ["signed<=", "type_id", 11], ["!=", "type_id", 10]]]]}
+      ["||", ["ordered", "value"], ["&&", ["signed<=", "type_id", 11], ["!=", "type_id", 10]]]]},
+  {"function": "check_numeric_value_type", "requires":
+    ["||", ["signed<=", "ty", 11], ["<", "ty", ["len", ["field", "p", "types"]]]]}
 ]

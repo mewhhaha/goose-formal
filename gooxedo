@@ -1735,8 +1735,8 @@ def main():
         result["proof_sha256"] = digest(proof.read_bytes())
         path = folder / "hoists.json"
         path.write_text(json.dumps(result, indent=2) + "\n")
-        for name, run in result["runs"].items():
-            print(f"{name} checked {run['loads']} moved loads and {run['uses']} accesses that use them.")
+        for name, stats in result["runs"].items():
+            print(f"{name} checked {stats['loads']} moved loads and {stats['uses']} accesses that use them.")
         print("This assumes checked lifetimes and disjoint data regions. The emitted instructions are not checked here.")
         print(path)
         return
