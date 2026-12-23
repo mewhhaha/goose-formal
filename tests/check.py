@@ -1556,6 +1556,9 @@ def compiler_runtime(name, folder):
         field_writers.check(folder)
     elif name in region_call.CASES:
         region_call.check(folder)
+    elif name in ("cc_ref_temp", "cc_ref_start", "cc_temporary_ref"):
+        import field_counters
+        field_counters.check(folder)
     elif name in list_links.CASES:
         list_links.check(folder)
     elif name in grow32.NAMES:

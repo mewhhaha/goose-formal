@@ -1094,7 +1094,8 @@ def writer_space(ir, functions, index=0):
     limits = {f["root"]: f.get("writer", {}).get("loop_bound") for f in functions}
     # Blocks of a record field writer. Their conditions can appear between
     # calls and need not return.
-    fields = {nodes[functions[0]["root"]]["right"]} if "sequence" in functions[0].get("emission", {}) else set()
+    fields = {nodes[f["root"]]["right"] for f in functions if "sequence" in f.get("emission", {})}
+    counting = {f["root"] for f in functions if "counted" in f.get("emission", {})}
 
     def reservation(root):
         if root in sizes:
@@ -1147,7 +1148,17 @@ def writer_space(ir, functions, index=0):
             size = early = 0
             lengths = []
             for stmt in chain(nodes, nodes[body]["first"]):
+                source = nodes[stmt["right"]] if stmt["kind"] == 10 and stmt["right"] >= 0 else None
+                if source and source["kind"] == 20 and ir["symbols"][source["symbol"]]["node"] in counting:
+                    # The saved number comes with the text of its writer.
+                    added, used = amount(source)
+                    size += added
+                    lengths.extend(used)
+                    continue
                 if stmt["kind"] in (10, 36) or stmt["id"] in fills:
+                    continue
+                if root in counting and stmt["kind"] == 27 and nodes[nodes[stmt["right"]]["first"]]["kind"] == 33:
+                    # An early return of a number writes nothing.
                     continue
                 if stmt["kind"] == 27 and fields and body in fields:
                     actions = list(chain(nodes, nodes[stmt["right"]]["first"]))
@@ -1158,7 +1169,8 @@ def writer_space(ir, functions, index=0):
                         early = max(early, size + added)
                     else:
                         size += added
-                elif stmt["kind"] == 33 and stmt["first"] < 0:
+                elif stmt["kind"] == 33 and (stmt["first"] < 0 or root in counting):
+                    # A counting writer returns its saved number last.
                     expect(fields and body in fields, "unexpected empty writer return")
                 elif stmt["kind"] == 27:
                     actions = list(chain(nodes, nodes[stmt["right"]]["first"]))
