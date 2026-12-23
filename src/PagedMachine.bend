@@ -269,7 +269,7 @@ def chosen(+m: Nat, +side: Bool, +order: Cmp, +xs: List<&2,List<&2,Nat>>, +ys: L
      S.choose(S.bit(Cmp.is_ge(Z.compare(P.offset(xs,b),0n))),P.finish(side,xs,ys,S.sum(64n,P.offset(xs,b),o),v),
        S.choose(S.bit(Cmp.is_lt(order)),fresh(side,xs,ys,b,o,v,rows),S.Fault{})),S.Fault{})) ==
    S.bind(S.widen32(S.within(Cmp.is_lt(order),S.word(P.entry(xs,b)))), +off =>
-     P.selected(S.Modulo{m},side,xs,ys,b,o,S.word(v),off)) : S.Value}:
+     P.selected(1024n,S.Modulo{m},side,xs,ys,b,o,S.word(v),off)) : S.Value}:
   match order:
     case EQ{}: {==}
     case GT{}: {==}
@@ -295,7 +295,7 @@ def chosen(+m: Nat, +side: Bool, +order: Cmp, +xs: List<&2,List<&2,Nat>>, +ys: L
 # wrapping arithmetic.
 def execution(+m: Nat, +side: Bool, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +b: Nat, +o: Nat, +v: Nat, +rows: S.Value,
               full: {rows == S.table(filled(ys,S.sum(64n,S.rows(ys),1024n))) : S.Value}) ->
-  {machine(side,xs,ys,b,o,v,rows) == P.source(S.Modulo{m},side,xs,ys,b,o,S.word(v)) : S.Value}:
+  {machine(side,xs,ys,b,o,v,rows) == P.source(1024n,S.Modulo{m},side,xs,ys,b,o,S.word(v)) : S.Value}:
   chosen(m,side,Nat.cmp(b,S.rows(xs)),xs,ys,b,o,v,rows,full,{==})
 
 def looped(+side: Bool, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat, +v: Nat, +r: Nat, +p: Nat, +q: Nat, +m: Nat) ->

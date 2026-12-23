@@ -32,11 +32,9 @@ def entry(xs: List<&2,List<&2,Nat>>, b: Nat) -> Nat:
 def offset(xs: List<&2,List<&2,Nat>>, b: Nat) -> Nat:
   B.extend(31n,32n,entry(xs,b))
 
-def slots() -> Nat:
-  1024n
-
 # The source below runs either with the checked arithmetic of the model
-# or with the wrapping arithmetic of the optimized code.
+# or with the wrapping arithmetic of the optimized code. The page size is
+# an argument, so that proofs never expand a page of 1024 slots.
 def place(+side: Bool, +owner: S.Value, +at: S.Value, +w: S.Value) -> S.Value:
   S.update(S.apply(~S.revise,S.member(owner,pool(side)),
     S.apply(~S.pair,at,S.apply(~S.pair,S.word(0n),w))),owner,pool(side))
@@ -53,17 +51,17 @@ def allocate(+side: Bool, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>
 def plus(+mode: S.Policy, +a: S.Value, +k: Nat) -> S.Value:
   S.calculate(S.Plus{},False{},mode,a,S.word(k))
 
-def selected(+mode: S.Policy, +side: Bool, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
+def selected(+size: Nat, +mode: S.Policy, +side: Bool, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
              +b: Nat, +o: Nat, +w: S.Value, +off: S.Value) -> S.Value:
   +n = S.word(S.rows(ys))
   S.choose(S.binary(S.SignedLt{},mode,off,S.word(0n)),
-    allocate(side,xs,ys,b,S.cast32(mode,n),plus(mode,n,1024n),plus(mode,n,o),w),
+    allocate(side,xs,ys,b,S.cast32(mode,n),plus(mode,n,size),plus(mode,n,o),w),
     place(side,record(side,xs,ys),plus(mode,off,o),w))
 
-def source(+mode: S.Policy, +side: Bool, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
+def source(+size: Nat, +mode: S.Policy, +side: Bool, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>,
            +b: Nat, +o: Nat, +w: S.Value) -> S.Value:
   S.bind(S.widen32(S.within(Nat.is_lt(b,S.rows(xs)),S.word(entry(xs,b)))), +off =>
-    selected(mode,side,xs,ys,b,o,w,off))
+    selected(size,mode,side,xs,ys,b,o,w,off))
 
 # A store with an explicit bounds test in the order of the machine.
 def finish(+side: Bool, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +at: Nat, +v: Nat) -> S.Value:
