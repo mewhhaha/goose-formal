@@ -11,7 +11,7 @@ import re
 
 from .capture import chain, leaves, nested_queries, projected_records, row
 from .layout import (PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
-                     initialized_output, output_imports, saves_page_mark, scan_binding)
+                     initialized_output, output_imports, saves_page_mark, scan_binding, skip_body)
 from .obligations import offset_cases
 
 
@@ -257,40 +257,6 @@ def quote_sequence(ops, tail="W.End{}"):
 def frame_amount(lo, hi):
     expect(0 <= lo < 128 and lo % 8 == 0 and 2 <= hi < 64, "unsupported frame allocation")
     return lo + hi * 128
-
-
-def skip_body(r):
-    """Take the instructions up to the end of the enclosing loop.
-
-    The bytes stay in the encoding theorem and trap when executed. This
-    only has to find the matching end, so any unknown opcode is an error.
-    """
-    first = r.i
-    depth = 0
-    while r.i < len(r.data) and (r.data[r.i] != 0x0b or depth):
-        op = r.byte()
-        if op in (0x02, 0x03, 0x04):
-            expect(r.byte() in (0x40, 0x7f, 0x7e), "unsupported block in an unentered loop")
-            depth += 1
-        elif op == 0x0b:
-            depth -= 1
-        elif op == 0x05:
-            expect(depth > 0, "misplaced else in an unentered loop")
-        elif op in (0x0c, 0x0d, 0x10, 0x20, 0x21, 0x22, 0x23, 0x24):
-            r.u32()
-        elif 0x28 <= op <= 0x3e:
-            r.u32(), r.u32()
-        elif op in (0x41, 0x42):
-            size = 5 if op == 0x41 else 10
-            while r.byte() >= 128:
-                size -= 1
-                expect(size > 0, "overlong constant in an unentered loop")
-        elif op == 0xfc:
-            expect(r.u32() == 10 and r.byte() == r.byte() == 0, "unsupported bulk operation in an unentered loop")
-        else:
-            expect(op in (0x00, 0x1a, 0x1b) or 0x45 <= op <= 0xc4, "unsupported opcode in an unentered loop")
-    expect(r.i < len(r.data), "unterminated loop")
-    return r.data[first:r.i]
 
 
 def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=False, cuts=None, *, entry=True, idle=None, loop=False):

@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import copy
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -62,6 +63,7 @@ REJECTED = {
     "filled": ("while m.words.len <= cell { m.words.push(1); } " + WRITES, "expected a zero push"),
     "counted": ("while m.last < cell { m.last += 1; } " + WRITES, "expected only pushes in a growth loop"),
     "mixed": ("while m.words.len <= cell { m.words.push(0); m.last = 1; } " + WRITES, "expected only pushes in a growth loop"),
+    "twofold": ("while cell < 9 && m.words.len <= cell { m.words.push(0); } " + WRITES, "expected one comparison in a growth guard"),
     "straight": ("m.words.push(0); " + WRITES, "expected a void action"),
     "hidden": ("grow(m, cell); " + WRITES, "a growth loop needs the entry condition of the checked function"),
     "unwritten": (HELD + "if key.global { m.last = cell; }", "expected one exclusive fixed-length table"),
@@ -103,6 +105,33 @@ def unsupported(source):
         else:
             raise AssertionError(f"accepted {name}")
     print("Rejected", len(REJECTED), "unsupported updates")
+
+
+def quotes(folder):
+    """A raw quote that leaves its block could hide live code after it."""
+    book = (folder / "Proof.bendtt").read_text()
+    assert kernel.audit_quotes(book) == 2
+    opening = "(.Wasm_3a_Unentered, ("
+    start = book.index(opening, book.index("\nTarget_3a_code")) + len(opening)
+    store = "20002802004200370300"
+    for raw, expected in (("0b" + store + "0240", "unterminated loop|leaves its block"), ("0c000b0b" + store + "02400340", "leaves its block"),
+                          (store + "02400b", None), ("05", "misplaced else"), ("0240", "unterminated loop"), ("fc0b00", "bulk")):
+        term = kernel.vector(map(kernel.nat, bytes.fromhex(raw)))
+        changed = book[:start] + term + ", ()))\n\nTarget_3a_tail : Nat =\n  (.Zero, ())\n"
+        try:
+            kernel.audit_quotes(changed)
+        except ValueError as error:
+            assert expected and re.search(expected, str(error)), (raw, error)
+        else:
+            assert expected is None, raw
+    for text in ("(.Wasm_3a_Unentered, (x0, ()))", "λ{.Wasm_3a_Unentered: x0}", "(.Con, (.Wasm_3a_Unentered, ()))"):
+        try:
+            kernel.audit_quotes(book + f"\n\nBACKEND_3a_extra : Nat =\n  {text}\n")
+        except ValueError as error:
+            assert "quote" in str(error), error
+        else:
+            raise AssertionError(f"accepted {text}")
+    print("Rejected raw quotes that leave their block")
 
 
 def check(folder):
@@ -156,7 +185,7 @@ def check(folder):
         table = nodes[push["first"]]
         zero = nodes[table["next"]]
         changes.extend([(loop, "third", loop["left"]), (loop, "right", nodes[loop["right"]]["first"]), (zero, "integer", 1),
-                        (table, "symbol", fields[1 - fields.index(table["symbol"])]), (table, "next", -1), (push, "symbol", root)])
+                        (table, "symbol", fields[1 - fields.index(table["symbol"])]), (table, "next", -1), (push, "symbol", nodes[nodes[table["left"]]["left"]]["symbol"])])
     reject_ir(ir, root, changes)
 
     # The writable tables are part of the checked declaration. Dropping one
@@ -226,6 +255,7 @@ def check(folder):
     else:
         raise AssertionError("accepted Booleans as table ordinals")
     if name == "reserve":
+        quotes(folder)
         # The proof holds for every literal in the second guard, so a wrong
         # one fails where it is compared with the source's 64.
         reject_wasm(folder, receipt, CHANGES[name], "any", isolated=True)

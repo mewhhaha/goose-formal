@@ -2435,6 +2435,9 @@ class Projection:
                     "expected a zero push")
             for part in (deref, row(self.nodes, deref["left"])):
                 self.record(part)
+        # The compiled loop must have one exit test.
+        require(self.record(row(self.nodes, n["left"]))["text"] in ("<", "<=", ">", ">="),
+                "expected one comparison in a growth guard")
         guard = self.term(n["left"], scope)
         self.idle_loops += 1
         return f"G.If{{{guard}, G.Abort{{}}, G.Name{{{slot}n}}}}"

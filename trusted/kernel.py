@@ -11,7 +11,7 @@ import subprocess
 from . import reference
 from .capture import TYPES, leaves, nested_field, nested_queries, search_parameter, walk_parameter
 from .contracts import read_contracts, render, return_value
-from .layout import aggregate_loops, audit_layout, describe
+from .layout import Reader, aggregate_loops, audit_layout, describe, skip_body
 
 
 VERDICT = "ALL PROOFS CHECK"
@@ -69,6 +69,38 @@ def vector(items):
     values = list(items)
     return ("".join("(.Con, (" + v + ", (" for v in values)
             + "(.Nil, ())" + ", ())))" * len(values))
+
+
+def audit_quotes(kernel):
+    """Check that each raw quote is whole instructions of one block.
+
+    Its bytes have no meaning in the proof. A quote that contained the end
+    of its own block could hide the live code behind it. No declaration
+    outside the interpreter may mention the constructor in any other form.
+    """
+    quotes = 0
+    for chunk in kernel.split("\n\n"):
+        if "Wasm_3a_Unentered" not in chunk or chunk.lstrip().startswith(("Wasm_3a_", "Encode_3a_")):
+            continue
+        for at in (m.start() for m in re.finditer("Wasm_3a_Unentered", chunk)):
+            opening = "(.Wasm_3a_Unentered, ("
+            start = at - 2
+            if start < 0 or not chunk.startswith(opening, start):
+                raise ValueError("unsupported use of a raw instruction quote")
+            pos = start + len(opening)
+            data = bytearray()
+            while chunk.startswith("(.Con, (", pos):
+                pos += len("(.Con, (")
+                size = re.compile(r"(?:\(\.Succ, \()*").match(chunk, pos).end() - pos
+                data.append(min(size // len("(.Succ, ("), 255))
+                pos += len(nat(data[-1])) + len(", (")
+            if not data or not chunk.startswith(vector(map(nat, data)) + ", ()))", start + len(opening)):
+                raise ValueError("a raw instruction quote is not a list of bytes")
+            reader = Reader(bytes(data) + b"\x0b")
+            if len(skip_body(reader)) != len(data) or reader.i != len(data):
+                raise ValueError("a raw instruction quote leaves its block")
+            quotes += 1
+    return quotes
 
 
 def audit_encoding(kernel, module, target, callee=None):
@@ -1677,6 +1709,8 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False):
         module = (folder / "Module.wasm").read_bytes()
         if signature:
             audit_layout(module, target, capture["functions"])
+        if audit_quotes(kernel) != (capture["functions"][0].get("idle_loops", 0) if signature else 0):
+            raise ValueError("raw instruction quotes differ from the source growth loops")
         checks["encoded_instructions_sha256"] = audit_encoding(kernel, module, target)
         if "calls" in target or "Target_3a_linkage : " in kernel:
             checks["encoded_callees_sha256"] = audit_links(kernel, module, target)

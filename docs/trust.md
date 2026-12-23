@@ -598,19 +598,24 @@ push zeros until both arrays can hold the word. The theorem covers only
 calls that find both arrays large enough. It says nothing about a call
 that grows an array.
 
-The capture accepts a `while` in such an update if its body only pushes
-zeros to arrays of the same record. The model returns a fault as soon as
-a guard is true, so a law with a normal result must derive from
-the entry condition that every guard is false. For `reserve` the condition
-is that the word exists and the scans' bitmap condition holds, which makes
-the summary cover the word table. Only the checked function itself may
-contain these loops, because a caller's proof would not see the condition.
+The capture accepts a `while` in such an update if its guard is one
+comparison and its body only pushes zeros to arrays of the same record.
+The model returns a fault as soon as a guard is true, so a law with a
+normal result must derive from the entry condition that every guard is
+false. For `reserve` the condition is that the word exists and the scans'
+bitmap condition holds, which makes the summary cover the word table. Only
+the checked function itself may contain these loops, because a caller's
+proof would not see the condition.
 
-The decoder gives meaning to the compiled loop up to its exit branch.
+The decoder gives meaning to the compiled loop up to its first exit branch.
 The rest of the body is quoted as raw bytes in one `Unentered`
-instruction. Executing it traps, and the encoding theorem still binds
-every byte. The number of these loops in the source, the capture and the
-decoded function must agree. A push anywhere else is rejected.
+instruction, which traps when executed. The encoding theorem compares
+these bytes but not their structure. The audit of the exported proof
+therefore scans each quote again and requires whole instructions that end
+exactly where the loop body ends. Otherwise a quote could close its block
+and hide live code. The audit also requires as many quotes as the source
+has growth loops, and none in any other function. A push anywhere else
+in the update is rejected.
 
 ### Editing a column without appending
 
