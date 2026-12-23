@@ -861,7 +861,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "are pairwise disjoint. The table header is disjoint from the payload and endpoints. "
                 "The result pairs the complete table with the final endpoint values in declaration order.")
         elif captured.stores:
-            names = ", ".join(str(i + 1) for i in captured.stores)
+            names = ", ".join(str(captured.record_positions[i] + 1) for i in captured.stores)
             receipt["assumptions"].append(
                 f"Record parameters {names} are exclusive. Their fields, table headers and table contents are "
                 "pairwise disjoint and disjoint from every other input. Table lengths are unchanged. "

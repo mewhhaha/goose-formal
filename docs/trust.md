@@ -639,7 +639,8 @@ They make no claim about the strength of the hash.
 A procedure can also write more than one of its record parameters, as in
 the [node flag](../examples/codegen/scan-node-flag/LAWS.bend) and
 [symbol flag](../examples/codegen/scan-symbol-flag/LAWS.bend) updates.
-The signature lists the zero-based written parameters in `stores`. The
+The signature lists in `stores` which of its record parameters are
+written, counted from zero and without the other parameters. The
 result pairs their final projections in parameter order, so it also
 states which records a path leaves unchanged. Early returns yield the
 records at that point. Later statements are repeated after each branch

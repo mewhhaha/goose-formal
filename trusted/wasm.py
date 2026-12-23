@@ -595,6 +595,7 @@ class Target:
             expect(a < 1 << 20, "global address exceeds three signed LEB groups")
             locals_ = f"W.FlagAt{{{a & 127}n, {a >> 7 & 127}n, {a >> 14}n, p{i}, {locals_}}}"
         first = 0
+        slots = {}
         for index, layout in enumerate(capture.records):
             writable = ((not capture.results or capture.receiver is not None) and not capture.emission and not capture.evidence["functions"][0].get("guarded_push")
                         and not (capture.link and index == 0) and (capture.revision is None or capture.slice_edit)
@@ -640,7 +641,7 @@ class Target:
             address = f"W.{shape}{{{base}, 0n, {cells}}}"
             if index in capture.stores:
                 address = f"W.Owned{{{capture.stores.index(index)}n, {address}}}"
-            locals_ = f"W.SetAt{{{capture.record_positions[index]}n, {address}, {locals_}}}"
+            slots[capture.record_positions[index]] = address
             first += len(leaves(layout))
         for i, t in enumerate(parameters[:ordinary]):
             if (capture.reference and i == 1) or i < first:
@@ -698,7 +699,10 @@ class Target:
                     slot = slot.replace("W.Packed{", "W.DirectSlice{")
             if capture.link == "cells" and i in (1, 2):
                 slot = f"W.RefWord{{record{i}, {8 * (i - 1)}n, p{i}}}"
-            locals_ = f"W.SetAt{{{capture.value_slot(i)}n, {slot}, {locals_}}}"
+            slots[capture.value_slot(i)] = slot
+        # The machine looks for its written record from the last parameter down to the first.
+        for index, slot in sorted(slots.items()):
+            locals_ = f"W.SetAt{{{index}n, {slot}, {locals_}}}"
         for pointer in capture.record_pointers + capture.table_pointers:
             names.append(pointer)
             params.append(f"{pointer}: Nat")

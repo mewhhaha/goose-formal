@@ -1817,6 +1817,7 @@ def audit_inputs(kernel, signature, capture, function, target):
         a = image["address"]
         frame = constructor("Wasm_3a_ImageAt", nat(a & 127), nat(a >> 7 & 127),
                             nat(a >> 14), f"x{next_table + pos}", vector(map(nat, image["bytes"])), frame)
+    bound = {}
     for position, (first, observed) in enumerate(groups):
         mutable = ((not root["results"] or receiver is not None) and not root.get("guarded_push") and not emission
                    and not (link and position == 0) and (revision is None or slice_edit)
@@ -1893,7 +1894,7 @@ def audit_inputs(kernel, signature, capture, function, target):
         address = constructor("Wasm_3a_" + shape, f"x{record + position}", nat(0), cells)
         if stores and mutable:
             address = constructor("Wasm_3a_Owned", nat(stores.index(position)), address)
-        frame = constructor("Wasm_3a_SetAt", nat(positions[position]), address, frame)
+        bound[positions[position]] = address
     values = value_positions(root) if projected else []
     for i, t in enumerate(params):
         if i in addresses:
@@ -2000,9 +2001,11 @@ def audit_inputs(kernel, signature, capture, function, target):
             slot = constructor("Wasm_3a_DirectSlice", pointer, f"(Semantics_3a_count {name})", name)
         if link == "cells" and i in (1, 2):
             slot = constructor("Wasm_3a_RefWord", f"x{record+i}", nat(8 * (i - 1)), name)
-        index = nat(values[i - len(fields)] if projected else i - int(bool(ref) and i > 1))
-        env = constructor("Goose_3a_Bind", index, value, env)
-        frame = constructor("Wasm_3a_SetAt", index, slot, frame)
+        index = values[i - len(fields)] if projected else i - int(bool(ref) and i > 1)
+        env = constructor("Goose_3a_Bind", nat(index), value, env)
+        bound[index] = slot
+    for index, slot in sorted(bound.items()):
+        frame = constructor("Wasm_3a_SetAt", nat(index), slot, frame)
     input_definition(kernel, "Capture", formals, "Goose_3a_Env", env)
     if target is not None:
         pointers_end = next_table if projected else record + int(bool(ref or offset_ref or word_cell))
