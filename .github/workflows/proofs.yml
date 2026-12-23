@@ -122,6 +122,9 @@ jobs:
           python3 tests/ci_gate.py
           python3 tests/ci_proven.py
           python3 tests/ci_memo.py
+          python3 tests/check_calls.py
+          python3 tests/direct_runs.py
+          python3 tests/local_gate.py
           python3 tools/ci_gate.py plan
       - *pins
       # Only runs on main can write a cache that other branches can read.
@@ -143,6 +146,9 @@ jobs:
         with:
           key: ${{ steps.pins.outputs.key }}
           path: *tool_paths
+      # Assembly rejects these too, but only after every shard has finished.
+      - name: Check the conditions on calls between planned functions
+        run: python3 tools/ci_timing.py call-conditions python3 tools/check_calls.py
       - name: Build the extractor and check a real Wasm proof
         run: |
           python3 tools/ci_timing.py extractor make build/extract-wtime
@@ -383,6 +389,37 @@ jobs:
           path: ${{ runner.temp }}/memo/store
           key: memo-main-${{ hashFiles('goose-formal/tools/ci_memo.py') }}-${{ github.run_id }}
 
+  # PRs may merge on a local run, so this is the only check of main from
+  # scratch. Keep its result in one issue that stays open until it passes.
+  nightly_result:
+    name: Report the nightly result
+    needs: [readiness, compiler, regression]
+    if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open, update or close the nightly issue
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULTS: readiness ${{ needs.readiness.result }}, compiler ${{ needs.compiler.result }}, regression ${{ needs.regression.result }}
+          PASSED: ${{ needs.compiler.result == 'success' && needs.regression.result == 'success' }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title='The nightly proof run on main failed'
+          issue=$(gh issue list --state open --author 'app/github-actions' --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
+          if [[ $PASSED == true ]]; then
+            if [[ -n $issue ]]; then gh issue close "$issue" --comment "Passed again at $GITHUB_SHA. $RUN"; fi
+            exit 0
+          fi
+          body="Commit $GITHUB_SHA didn't pass the full run without reused verdicts: $RESULTS. $RUN"
+          if [[ -n $issue ]]; then gh issue comment "$issue" --body "$body"
+          else gh issue create --title "$title" --body "$body"; fi
+
   feedback:
     name: Draft feedback (no proofs)
     if: github.event_name == 'pull_request' && github.event.action != 'ready_for_review' && github.event.pull_request.draft == true
@@ -401,6 +438,33 @@ jobs:
         with:
           python-version: '3.12.14'
       - *plan
+      # Checkout empties a folder that isn't a repository, so restore after it.
+      - name: Check out the compiler source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: mewhhaha/goose-to-wasm
+          ref: ${{ env.GOOSE_REVISION }}
+          path: goose-to-wasm
+          persist-credentials: false
+          sparse-checkout: |
+            native
+            selfhost
+      - *pins
+      - name: Restore the compiler build saved by main
+        id: tools
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.pins.outputs.key }}
+          path: *tool_paths
+      - name: Check the conditions on calls between planned functions
+        env:
+          CACHED: ${{ steps.tools.outputs.cache-hit }}
+        run: |
+          if [[ $CACHED == true ]]; then
+            python3 tools/check_calls.py
+          else
+            echo "::notice::Call conditions were not checked. Main has not saved a compiler build for these pins yet."
+          fi
 
   policy:
     name: PR verification policy

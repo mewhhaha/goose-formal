@@ -225,6 +225,8 @@ def instruction(r, op, images=None, byte_result=False):
         hint = r.u32(), r.u32()
         if op == 0x3b and hint == (1, 0):
             return "StoreHalf{}"
+        if op == 0x2f and hint == (1, 0):
+            return "LoadU16{}"
         expect(hint == (0, 0), "expected unaligned halfword access")
         return "LoadPair{}" if op == 0x2f else "StorePair{}"
     if op == 0x2e:
@@ -598,7 +600,7 @@ class Target:
                     columns = "W.Unknown{}"
                     for col in reversed(table["columns"]):
                         width = {1: "Boolean", 3: "Halfword", 4: "Dword", 5: "Word",
-                                 6: "Byte", 8: "Dword", 9: "Word"}[col["type"]]
+                                 6: "Byte", 7: "Unsigned16", 8: "Dword", 9: "Word"}[col["type"]]
                         columns = (f"W.Column{{{col['offset']}n, {col['ordinal']}n, "
                                    f"W.{width}{{}}, {columns}}}")
                     if table.get("append"):
@@ -1203,7 +1205,7 @@ def decode(ir, captured, source, indices, module):
                 return arity
 
             literals = None if (captured.output or captured.trace is not None) and i != main else images
-            bodies[i] = Body.read(reader, call, calls, literals, i == main and captured.results in ([6], [8]))
+            bodies[i] = Body.read(reader, call, calls, literals, i == main and captured.results in ([6], [7], [8]))
             if i in nested:
                 # A nested leaf must refer to this body, never to the
                 # outer caller or to a different recursive query.
@@ -1226,7 +1228,22 @@ def decode(ir, captured, source, indices, module):
     if images and images.views:
         meta["static_views"] = [module.image(a, n, output="streams" in meta) for a, n in sorted(images.views)]
     if emission := captured.emission:
-        if "pair" in emission:
+        if "calls" in emission:
+            sites, targets, spaces = {}, [], []
+            for item in emission["calls"]:
+                fn = functions[item["function"]]
+                writer = functions[fn["emission"]["writer"]] if item["kind"] == "events" else fn
+                spare, lengths = writer_space(ir, functions, writer["index"])
+                expect(not lengths, "unsupported byte reservation")
+                targets.append(writer["index"])
+                spaces.append(spare)
+                index = indices.get(fn["root"])
+                if index in dict(bodies[main].calls):
+                    fields = {f["ordinal"]: f["offset"] for f in captured.fields}
+                    sites[index] = {"function": index, "kind": item["kind"], "room": spare,
+                                    **({"fields": [fields[k] for k in item["fields"]]} if "fields" in item else {})}
+            meta["emission_sites"] = [sites[i] for i in sorted(sites)]
+        elif "pair" in emission:
             targets = emission["pair"]
             spaces = [11, 1]
         else:
@@ -1235,7 +1252,7 @@ def decode(ir, captured, source, indices, module):
         for index, room in zip(targets, spaces, strict=True):
             spare, lengths = writer_space(ir, functions, index)
             expect(not lengths and spare == room, "unsupported byte reservation")
-        meta["spare_bytes"] = emission["capacity"]
+        meta["spare_bytes"] = sum(spaces) if "calls" in emission else emission["capacity"]
     for i, table in captured.tables.items():
         if table.get("append"):
             if emission and captured.fields[i]["ordinal"] == emission.get("locals"):

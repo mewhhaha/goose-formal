@@ -1,6 +1,6 @@
 # Four calls on one code buffer
 
-The opt-in [wire advance test](../tests/wire_advance.py) checks part of
+The opt-in [wire advance test](../tests/wire_advance.py) checks four concrete runs of
 [#104](https://github.com/mewhhaha/goose-formal/issues/104) on Goosew
 `2ac9298`. Use the normal pinned tools and `make extractor`, a default
 `-O2` coverage archive, its independently recorded manifest hash and
@@ -50,20 +50,13 @@ The arrays are disjoint and pre-reserved. Twelve controls per profile
 redirect a write to another byte array or reorder the operations. Five
 separate re-encoded edits must fail the argument or call-order proofs.
 
-## First missing correspondence
+## The complete proof
 
-The Python projection reaches `cg_record` (466439) under `cg_get` and
-rejects table access in the enclosing update. The Goose extractor reports
-`expected a record update call` on line 5723. The first buffer call is
-`wa_const` at node 523684. A byte writer has no projected record output
-slot for `edit_slot` in [lower.goose](../src/lower.goose).
-
-A caller rule would need to retain the revised events and enclosing
-receiver while reborrowing only its code buffer. Both projections must
-check that the same field is returned with the new length and capacity,
-then use that length for the set event and its signed offset precondition.
-The existing Wasm `emit_inputs` expects a record and one scalar. Neither
-the argument cuts nor the model witness proves that the first call
-establishes the next supplied machine state. General growth, aliasing,
-full caller execution and the wider caller resurvey remain open. This
-test adds no receipt and makes no change to the compiler plan.
+[The proof](../examples/events/advance) now covers every input that meets
+the [entry conditions](../examples/events/advance/conditions.json): fewer
+than 2^31 - 23 bytes of code and a cursor in signed i32 range. It states
+the final code, events, flags and parameter count at both address widths,
+with recording on or off, and it has a compiler receipt. See
+[consecutive instructions](trust.md#writing-consecutive-instructions) for
+the model and its assumptions. This test stays opt-in, as an independent
+check of the linked caller in both profiles.

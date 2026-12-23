@@ -52,12 +52,34 @@ def layout(code: W.Code) -> Layout:
 
 # Propose a scratch allowance from the caller's prologue. The proof
 # at each call site must match this to the actual live allocation.
-def allowance(caller: W.Code) -> Nat:
+def frame_share(caller: W.Code) -> Nat:
   match caller:
     case W.Step{W.ReadFrame{},W.Step{W.Tee{i},W.Step{W.Small32{n},W.Step{W.Add32{},tail}}}}:
       Bool.pick(Nat,W.looping(tail),W.scratch(),Nat.sub(W.scratch(),n))
     case _:
       W.scratch()
+
+# The first call in a sequence of instructions. Only its callee calls the
+# integer writer, so the writer gets what that callee's frame leaves.
+def first_callee(code: W.Code) -> W.Code:
+  match code:
+    case W.Step{W.Get{0n},W.Step{W.Get{1n},W.Call{i,2n,W.Step{W.ReadFrame{},body},_}}}: W.Step{W.ReadFrame{},body}
+    case _: W.End{}
+
+def sequence(code: W.Code) -> W.Code:
+  match code:
+    case W.Block{body,_}: first_callee(body)
+    case W.Step{_,tail}: sequence(tail)
+    case W.IfVoid{_,tail}: sequence(tail)
+    case _: W.End{}
+
+def share_of(callee: W.Code, caller: W.Code) -> Nat:
+  match callee:
+    case W.End{}: frame_share(caller)
+    case framed: frame_share(framed)
+
+def allowance(+caller: W.Code) -> Nat:
+  share_of(sequence(caller),caller)
 
 def body(code: W.Code) -> W.Code:
   Edge.body(code)
