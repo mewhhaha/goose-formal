@@ -6798,14 +6798,6 @@ def index_long(v: Slot) -> Slot:
     case Shifted64{x,n}: Long{shifted_value(x,n)}
     case _: Unknown{}
 
-# A word of a row as it is now, whenever its address was computed.
-# A rebuild can leave fewer rows than there were at that time.
-def index_held(value: Slot, +i: Nat, at: Nat) -> Slot:
-  match value:
-    case Header{h,Rows{p,w,Growable{key,cols},+xs}}:
-      Bool.pick(Slot,Nat.is_lt(i,S.rows(xs)),index_long(field(project(cols,S.row_at(xs,i)),at)),Unknown{})
-    case _: Unknown{}
-
 def index_step(+i: Instr, +s: Stack, +ls: Locals, +st: State, +fields: Slot, +edit: Slot, m: Nat, budget: Nat) -> Flow:
   match i s:
     case ReadFrame{} t: retain(step_with(ReadFrame{},t,ls,st,m,budget),fields,Nil{},edit)
@@ -6826,8 +6818,6 @@ def index_step(+i: Instr, +s: Stack, +ls: Locals, +st: State, +fields: Slot, +ed
       Run{ls,Push{Enlarge{Arena{key}},t},index_state(st,fields,edit)}
     case Load32{0n} Push{Header{h,Rows{p,w,Growable{key,cols},xs}},t}:
       Run{ls,Push{Enlarge{Start{key}},t},index_state(st,fields,edit)}
-    case Load64{} Push{Existing{r,RowData{w,Growable{key,cols}},at},t}:
-      push(index_held(field(fields,key),r,at),ls,t,index_state(st,fields,edit))
     case Store32{4n} Push{Flag{False{}},Push{Header{h,Rows{p,w,Growable{key,cols},xs}},t}}:
       index_clear(fields,key,ls,t,st,edit)
     case Store32{0n} Push{Enlarge{Start{key}},Push{Enlarge{Arena{pool}},t}}:
@@ -7055,6 +7045,63 @@ def rebuilt_word(value: S.Value) -> Nat:
     case S.Good{S.Word{x}}: x
     case _: 0n
 
+# A word of a row as it is now, whenever its address was computed.
+# A rebuild can leave fewer rows than there were at that time.
+def index_held(value: Slot, +i: Nat, at: Nat) -> Slot:
+  match value:
+    case Header{h,Rows{p,w,Growable{key,cols},+xs}}:
+      Bool.pick(Slot,Nat.is_lt(i,S.rows(xs)),index_long(field(project(cols,S.row_at(xs,i)),at)),Unknown{})
+    case _: Unknown{}
+
+# The caller itself only reads.
+def rebuilt_writes(i: Instr) -> Bool:
+  match i:
+    case WriteSP{}: True{}
+    case WriteFrame{}: True{}
+    case RestoreAliases{}: True{}
+    case ResetBuckets{}: True{}
+    case ResetPageEnd{}: True{}
+    case ResetPageStart{}: True{}
+    case RestoreMark{}: True{}
+    case Store32{offset}: True{}
+    case StoreByte{}: True{}
+    case WriteBytes{index}: True{}
+    case Grow{}: True{}
+    case Copy{}: True{}
+    case Fill{}: True{}
+    case StorePair{}: True{}
+    case StoreHalf{}: True{}
+    case StoreBytes64{}: True{}
+    case StoreNext64{}: True{}
+    case StoreField{wide,offset}: True{}
+    case Store64{}: True{}
+    case _: False{}
+
+def rebuilt_step(+i: Instr, s: Stack, +ls: Locals, +st: State, +fields: Slot, +edit: Slot, m: Nat, budget: Nat) -> Flow:
+  match i s:
+    # Read the current row, never the one behind the pointer.
+    case Load64{} Push{Existing{r,RowData{w,Growable{key,cols}},at},t}:
+      push(index_held(field(fields,key),r,at),ls,t,index_state(st,fields,edit))
+    case op t: Fork{rebuilt_writes(op),Trap{},index_step(op,t,ls,st,fields,edit,m,budget)}
+
+def rebuilt_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
+  match state:
+    case Linking{st,fields,Nil{},edit}: rebuilt_step(i,s,ls,st,fields,edit,m,budget)
+    case _: Trap{}
+
+# The rebuild may move the rows of every table. Only numbers and the record
+# itself survive the call. The caller cannot use an older address.
+def rebuilt_local(value: Slot) -> Slot:
+  match value:
+    case Long{x}: Long{x}
+    case Mutable{r,0n,old}: Mutable{r,0n,old}
+    case _: Unknown{}
+
+def rebuilt_locals(ls: Locals) -> Locals:
+  match ls:
+    case SetAt{i,value,rest}: SetAt{i,rebuilt_local(value),rebuilt_locals(rest)}
+    case _: BaseLocals{}
+
 # A call of the rebuild runs the callee alone on the current fields. The
 # rows and the counter that it returns replace all of them.
 def rebuilt_fields(fields: Slot, +result: S.Value) -> Slot:
@@ -7072,8 +7119,8 @@ def rebuilt_kept(fields: Slot, +result: S.Value) -> Bool:
     case Unknown{}: True{}
     case _: False{}
 
-def rebuilt_done(+result: S.Value, ls: Locals, s: Stack, +fields: Slot) -> Flow:
-  Fork{rebuilt_kept(fields,result),Run{ls,s,index_state(Plain{Saved{}},rebuilt_fields(fields,result),Unknown{})},Trap{}}
+def rebuilt_done(+result: S.Value, ls: Locals, +fields: Slot) -> Flow:
+  Fork{rebuilt_kept(fields,result),Run{rebuilt_locals(ls),EmptyStack{},index_state(Plain{Saved{}},rebuilt_fields(fields,result),Unknown{})},Trap{}}
 
 # The rows of the only fixed table bound the visits, as in run_index.
 def rebuilt_extent(fields: Slot) -> List<&2,List<&2,Nat>>:
@@ -7085,8 +7132,8 @@ def rebuilt_extent(fields: Slot) -> List<&2,List<&2,Nat>>:
 
 def rebuilt_call(body: Code, arity: Nat, stack: Stack, state: State, ls: Locals, m: Nat, normal: Flow) -> Flow:
   match arity stack state:
-    case 1n Push{Mutable{+r,0n,old},s} Linking{Plain{Saved{}},+fields,Nil{},edit}:
-      rebuilt_done(run_index(body,SetAt{0n,Mutable{r,0n,fields},BaseLocals{}},m,rebuilt_extent(fields)),ls,s,fields)
+    case 1n Push{Mutable{+r,0n,old},EmptyStack{}} Linking{Plain{Saved{}},+fields,Nil{},edit}:
+      rebuilt_done(run_index(body,SetAt{0n,Mutable{r,0n,fields},BaseLocals{}},m,rebuilt_extent(fields)),ls,fields)
     case _ _ _: normal
 
 # A function that calls the rebuild and then returns one scalar. The
@@ -7099,7 +7146,7 @@ def rebuilt_answer(f: Flow) -> S.Value:
 
 def run_rebuilt(+code: Code, +ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>) -> S.Value:
   +limit : Nat = 1n+S.rows(table)
-  rebuilt_answer(dispatch(~index_advance,~nested,~rebuilt_call,code,index_enter(ls,get(ls,0n)),m,limit,limit,allowance(code)))
+  rebuilt_answer(dispatch(~rebuilt_advance,~nested,~rebuilt_call,code,index_enter(ls,get(ls,0n)),m,limit,limit,allowance(code)))
 
 # A caller of proved writers borrows one record. Its own instructions run
 # over the byte buffer of that record. A call named by a site runs the
