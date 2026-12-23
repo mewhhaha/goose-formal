@@ -1424,6 +1424,10 @@ def decode(ir, captured, source, indices, module):
                    and any(count == 1 and bodies[index].code.count(f"callee{i}()") == 1
                            for i, count in nested.items()), "unbound guarded scan or recursive fold")
             meta["scan"] = index
+    rounds = [indices[f["root"]] for f in functions[1:]
+              if "rounds" in f and indices.get(f["root"]) in bodies]
+    if rounds:
+        meta["rounds"] = rounds
     if meta["calls"]:
         meta["index_encoding"] = "uleb2"
     return Target(meta, bodies)

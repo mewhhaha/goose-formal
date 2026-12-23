@@ -860,6 +860,22 @@ def paced(links: Nat, limit: Nat) -> Nat:
     case 0n: limit
     case 1n+k: paced(k,limit)
 
+# The same for a loop over integers: the limit is read past one of the
+# values it starts from. A loop with two ways on would otherwise double
+# in size with each round a proof opens.
+def past(n: Nat, limit: Nat) -> Nat:
+  match n:
+    case 0n: limit
+    case 1n+k: limit
+
+def amount(v: Value) -> Nat:
+  match v:
+    case Good{Word{n}}: n
+    case _: 0n
+
+def held(v: Value, limit: Nat) -> Nat:
+  past(amount(v),limit)
+
 def schedule(depth: Nat, +links: Nat) -> Schedule:
   match depth:
     case 0n: NoChild{}
@@ -1059,6 +1075,22 @@ def intervals(xs: List<&2,List<&2,Nat>>, +lo: Nat, +hi: Nat, +size: Nat) -> Bool
 def valid_views(table: Value, lo: Nat, hi: Nat, data: Value) -> Value:
   match table data:
     case Good{Table{xs}} Good{View{_,size,_}}: bit(intervals(xs,lo,hi,size))
+    case _ _: Fault{}
+
+# Each row names a run of another table by its first row and a count,
+# both signed i32. A run without rows can have any first row.
+def runs(xs: List<&2,List<&2,Nat>>, +first: Nat, +count: Nat, +size: Nat) -> Bool:
+  match xs:
+    case Nil{}: True{}
+    case +row <> more:
+      +a = cell(row,first)
+      +c = cell(row,count)
+      Bool.and(Bool.or(Nat.is_eq(link(True{},c),0n),Bool.and(Bool.and(Bool.not(Cmp.is_lt(Z.compare32(a,0n))),Bool.not(Cmp.is_lt(Z.compare32(c,0n)))),
+        Nat.is_le(Nat.add(link(True{},a),link(True{},c)),size))),runs(more,first,count,size))
+
+def valid_runs(table: Value, first: Nat, count: Nat, target: Value) -> Value:
+  match table target:
+    case Good{Table{xs}} Good{Table{ys}}: bit(runs(xs,first,count,rows(ys)))
     case _ _: Fault{}
 
 # A row selector uses only the observed columns of the current row.

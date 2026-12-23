@@ -954,9 +954,27 @@ children. Only a name needs its symbol and type rows.
 It also proves that this call, and every recursive call below it,
 meets the [condition of the search](src/NestGuard.bend).
 
+[`life_find`](examples/tables/interval) finds a root in one set. A set
+is a run of rows in another table, sorted by root. The
+[law](examples/tables/interval/LAWS.bend) describes the search that the
+source makes, so it also covers a run that is not sorted, where halving
+can miss a root. The [condition](examples/tables/interval/conditions.json)
+asks for the set's row and a run inside the other table.
+
+[`life_effect_recursive`](examples/tables/effect) follows the
+alternatives of a place. For each one whose root belongs to the frame,
+it walks the frame's cells and calls that search until one succeeds. The
+[law](examples/tables/effect/LAWS.bend) covers every table and every
+place and frame. The [condition](examples/tables/effect/conditions.json)
+asks for both rows, two finite chains with valid links, and
+[valid runs](docs/contracts.md#runs-of-rows) in all sets. It also proves
+that each search meets its own condition. See
+[a walk inside a walk](docs/wasm.md#a-walk-inside-a-walk) for the bounds
+on both loops.
+
 ### Check the iteration limit
 
-Except for the last five, the table walks above include a `cutoff` law. With the stated
+Except for the last seven, the table walks above include a `cutoff` law. With the stated
 input conditions, any finite run that returns a value agrees with the
 verified result. Once the number of visits exceeds the number of rows,
 all larger budgets also agree. The [counting proof](src/PathBound.bend)
@@ -1619,6 +1637,19 @@ token ID 40. Otherwise it is the unchanged value of `kind`. Inspect
 `signature.projected.observed` in the receipt for the input names, field
 ordinals, type IDs and byte offsets. The [memory proof](src/Records.bend)
 relates these loads to reads of the corresponding bytes in linear memory.
+
+### Pass a growing array
+
+A leading `const T[>..]&` works like a record with one table field. The
+model takes the elements as a list, followed by the other arguments:
+
+```sh
+./gooxedo verify ../goose-to-wasm/selfhost/main.goose life_set_kept examples/lifetimes/kept \
+  --module ../goose-to-wasm/selfhost/checker_lifetimes.goose --wasm -O2
+```
+
+This checks `Model.run(marked, set)`. The array can be read and measured
+but not changed. See [what the proof assumes](docs/trust.md#passing-a-growing-array).
 
 ### Pass several borrowed records
 
@@ -2812,6 +2843,8 @@ checked definitions, retaining every use, type and body. To review a
 library change, run `python3 -m trusted.reference` and compare the
 candidate entries with `trusted/reference.json`. Keep earlier entries
 when adding a reviewed version so existing receipts remain replayable.
+Remove them only when a flaw lets a proof describe other behavior, as for
+the Wasm interpreters before the current one.
 
 ### Captured program and inputs
 
