@@ -2437,6 +2437,9 @@ class Projection:
                     and results == [1] and len(entry["params"]) > 2 and set(entry["params"][1:]) == {5}):
                 entry["nest"] = {"limit": self.depth_limit(statements[0], params[-1]), "calls": []}
             tree = self.statements(fn, statements, results, scope, prefixes)
+        # The array ends with the function, so its bytes cannot be the answer.
+        require("G.FloatBytes{" not in tree or len(results) == 1 and results[0] in range(1, 12),
+                "expected a scalar result beside the bytes of a local")
         found = (self.idle_loops, self.inner_tables, len(self.free_rows)) != before
         require(self.idle_loops == before[0] or key == next(iter(self.functions)) and "idle_loops" in entry,
                 "a growth loop needs the entry condition of the checked function")
@@ -6180,7 +6183,7 @@ class Projection:
         end continues with `after`, the tree of the statements behind it."""
         # In a signed range, computing an end position is not a
         # byte read. A guard may reject it before any load is due.
-        if not nested and any(n["kind"] == 29 and row(self.nodes, n["left"])["kind"] == 46 and not self.repeats(n)
+        if not nested and any(n["kind"] == 29 and row(self.nodes, n["left"])["kind"] == 46
                               for n in statements):
             self.signed_ranges.add(fn["id"])
         falls = after is not None and (not statements or statements[-1]["kind"] != 33)
@@ -8947,7 +8950,7 @@ class Projection:
                     and row(self.symbols, source["symbol"])["flags"] & 64)),
                     "unsupported cast")
             return ("G.WrapU64{" if wrapping else "G.CastU64{") + term(n["left"]) + "}"
-        if k == 20 and t["text"] == "bytes_of":
+        if k == 20 and t["text"] == "bytes_of" and row(self.symbols, sym)["node"] == -1:
             builtin, name = row(self.symbols, sym), row(nodes, n["left"])
             values, = chain(nodes, n["first"])
             self.record(name)

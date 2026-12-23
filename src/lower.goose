@@ -1227,7 +1227,7 @@ fn signed_range(ir: IR, f: Node) -> bool {
     var at = ir.nodes[f.right].first;
     while at >= 0 {
         let n = ir.nodes[at];
-        if n.kind == N_FOR && n.left >= 0 && ir.nodes[n.left].kind == N_RANGE && repeats(ir, n) == 0 { return true; }
+        if n.kind == N_FOR && n.left >= 0 && ir.nodes[n.left].kind == N_RANGE { return true; }
         at = n.next;
     }
     return false;
@@ -2145,7 +2145,11 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                ir.nodes[n.first].next < 0 && ir.nodes[n.first].kind == N_NAME && ir.nodes[n.first].coerced < 0 &&
                float_array(ir, ir.nodes[n.first].ty) {
                 let declared = ir.symbols[ir.nodes[n.first].symbol].declaration;
-                if declared < 0 || (ir.nodes[declared].flags & F_VAR) != 0 { reject(ir, n, "expected an array that never changes"); }
+                if declared < 0 || (ir.nodes[declared].flags & F_VAR) != 0 || ir.nodes[declared].right < 0 ||
+                   ir.nodes[ir.nodes[declared].right].kind != N_ARRAY { reject(ir, n, "expected an array literal that never changes"); }
+                // The array ends with the function, so its bytes cannot be the answer.
+                let answer = ir.types[c.function.ty].element;
+                if answer < BOOL || answer > F64 { reject(ir, n, "expected a scalar result beside the bytes of a local"); }
                 // The only element of the array is bound under its name.
                 let values = latest(c.bindings, ir.nodes[n.first].symbol);
                 if values < 0 || c.bindings[values].ty != ir.nodes[n.first].ty { reject(ir, n, "expected a local array"); }

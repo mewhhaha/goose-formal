@@ -53,6 +53,17 @@ def shapes(work, compiler):
         assert tree is not None, model
         assert tree.count("G.FloatBytes{") == model.count("S.float_bytes(") >= 1
         assert tree.count("S.ShiftLeft{") == model.count("S.ShiftLeft{") == trips, (trips, tree, model)
+    # A function with the name of the builtin is an ordinary call.
+    tree, model = captured("fn bytes_of(x: i64) -> i64 { return x; }\nfn bits(x: i64) -> i64 { return bytes_of(x); }\n"
+                           "fn main() { print(bits(1)); }\n")
+    assert tree is not None and "FloatBytes" not in tree and "float_bytes" not in model
+    # Here the array is gone when the caller reads the bytes. The compiler
+    # refuses this only in functions that a program reaches.
+    leak = "fn bits(value: f64) -> const u8[:] { let values: f64[1] = [value]; return bytes_of(values); }\n"
+    for text in (leak + "fn main() { print(1); }\n",
+                 leak.replace("bits(", "view(") + "fn bits(x: f64) -> i64 { return view(x)[0] as i64; }\nfn main() { print(1); }\n"):
+        tree, reason = captured(text)
+        assert tree is None and "scalar result" in reason, reason
     wrong = {
         "too many trips": (loop, "for i in 0..17 {"),
         "another start": (loop, "for i in 1..8 {"),
@@ -63,6 +74,7 @@ def shapes(work, compiler):
         "an array that can change": (declared, "var values: f64[1] = [value];"),
         "a changed array": (declared + "\n    " + view,
                             "var values: f64[1] = [value];\n    " + view + "\n    values[0] = 1.0;"),
+        "a copy of the array": (view, "let other = values; let bytes = bytes_of(other);"),
         "a value read from the array": ("return bits as! i64;", "if values[0] == 1.0 { return 0; } return bits as! i64;"),
     }
     for name, (old, new) in wrong.items():
