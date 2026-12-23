@@ -1937,6 +1937,12 @@ fn answer_call(ir: IR, id: i64) -> bool {
 
 struct Resume { id: i64, next: i64 }
 
+fn returns_last(ir: IR, first: i64) -> bool {
+    var id = first;
+    while id >= 0 && ir.nodes[id].next >= 0 { id = ir.nodes[id].next; }
+    return id >= 0 && ir.nodes[id].kind == N_RETURN;
+}
+
 // Return (answer, receiver) on every path. A guard that falls off its
 // block continues after the guard, with the receiver version it reached.
 // Emit that continuation in each arm, so no path can skip a statement.
@@ -2000,7 +2006,10 @@ recursive fn emit_answer(ir: IR, f: Node, owner: Node, bs: Binding[>..]&, id: i6
         out.append(",\n    ");
         let tail = out.len;
         emit_answer(ir, f, owner, bs, n.next, rest, at, fuel - 1, work, out);
-        if out.len - tail > 16384 { reject(ir, n, "too many paths in a Boolean query"); }
+        // Only a guard that can fall off its block repeats the tail.
+        if out.len - tail > 16384 && !returns_last(ir, ir.nodes[n.right].first) {
+            reject(ir, n, "too many paths in a Boolean query");
+        }
         out.push(')');
     } else { reject(ir, n, "unsupported statement in a Boolean query"); }
     while bs.len > saved { bs.pop(); }

@@ -35,6 +35,8 @@ fn other(a: Key&, b: Key&, id: i64) -> bool { a.field = 0; return find(b, id); }
 """
 # Each guard repeats the statements after it, so the text doubles 25 times.
 UNSUPPORTED += "fn many(k: Key&, id: i64) -> bool {" + " if id == 0 { k.symbol = id; }" * 25 + " return id >= 0; }\n"
+# One early return repeats nothing, however long the statements after it are.
+UNSUPPORTED += "fn long(k: Key&, id: i64) -> bool { if id < 0 { return false; }" + " k.symbol = id;" * 500 + " return true; }\n"
 
 
 def changed_receipts(folder, receipt):
@@ -130,6 +132,10 @@ def unsupported(work, compiler):
         # The extractor enforces the same rules without the capture.
         run = subprocess.run([ROOT / "gooxedo", "model", source, name, "--library"], capture_output=True, text=True)
         assert run.returncode and reason in run.stderr, (name, run)
+    root, = [n for n in ir["nodes"] if n["kind"] == 3 and ir["tokens"][n["token"]]["text"] == "long"]
+    assert len(capture.capture_root(ir, root["id"]).modules()["Capture.bend"]) > 16384
+    model = subprocess.check_output([ROOT / "gooxedo", "model", source, "long", "--library"], text=True)
+    assert len(model) > 16384
     print("Both projections rejected five unsupported publications")
 
 
