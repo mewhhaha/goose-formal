@@ -60,12 +60,16 @@ const cases = [
 // array at index 1. It has no field nodes. A false self result adds bit 4.
 const witness = ["two-row grow", 1, 1, [[0, 17]], [[0, 1]]];
 
+// stage_class_one has a stored integer with cached false self and size
+// class one. The grow query returns zero without updating either row.
+const classOne = ["two-row class one", 1, 0, [], [[0, 18]]];
+
 // Keep the same two rows, changing only the parent memo between
 // the positive image witness and the negative input control.
 const image = ["two-row image", 1, 2, [], [[1, 8]]];
 const negative = ["two-row false image", 1, 0, [], [[1, 4]]];
 
-function exercise(raw, tests, mode = null) {
+function exercise(raw, tests, mode = null, elementStorage = 0n) {
   const small = mode !== null;
   assert(WebAssembly.validate(raw));
   const exported = expose(expose(expose(raw, index), 11, 3, "a"), 1, 3, "s");
@@ -99,6 +103,7 @@ function exercise(raw, tests, mode = null) {
   if (small) {
     mem.fill(0, start, start + count * 180);
     mem.writeBigInt64LE(3n, start);
+    mem.writeBigInt64LE(elementStorage, start + 80);
     mem.writeBigInt64LE(5n, start + 180);
     mem.writeBigInt64LE(BigInt(mode), start + 180 + 72);
   } else types.forEach(({kind, element = -1, count = 0, declaration = -1, flags = 0,
@@ -137,6 +142,7 @@ function exercise(raw, tests, mode = null) {
 
 exercise(original, cases);
 exercise(original, [witness], grow);
+exercise(original, [classOne], grow, 1n);
 exercise(original, [image, negative], variable);
 for (const [name, at, before, after, result, writes] of edits) {
   const raw = Buffer.from(original);
@@ -148,5 +154,5 @@ for (const [name, at, before, after, result, writes] of edits) {
   assert.notDeepEqual([expected, changes], [result, writes]);
   exercise(raw, [[name, key, result, writes, initial]], mode);
 }
-console.log("cc_stage_kind", index, digest, cases.length + 3, "cases twice with exact memory, aliases and stack,",
+console.log("cc_stage_kind", index, digest, cases.length + 4, "cases twice with exact memory, aliases and stack,",
             edits.length, "changed outcomes");
