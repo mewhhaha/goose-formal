@@ -560,29 +560,34 @@ use the comparison width from the checked operation and keep the low
 [examples](../examples/word_ops/words.goose) cover -3, -1 and the lowest
 i32. Their checks reject a changed constant and the opposite comparison.
 A zero-extended operand compared as i64 is outside the Wasm rules, so
-that proof fails too. The orderings `<`, `>` and `<=` compare signed i32
-values with the same constant. For `>=`, the capture sign extends the
-operand instead, and only the constants its rule covers are accepted.
+that proof fails too. The orderings `<`, `>` and `<=` compare the signed
+i32 operand with the same constant. For `>=`, the capture sign extends
+both sides to i64 instead, so the automatic Wasm proof does not close and
+the function needs its own.
 An i32 function can also return a negated literal, with the same low word.
 
 ### Narrow and mixed-width integers
 
 The [integer examples](../examples/integers/integers.goose) cover
 operations on operands narrower than i64 and between two widths. Both
-captures accept a form only when the checked types of its operands and
-its result match the table.
+captures accept exactly the types listed here, beside the i32, i64 and
+unsigned forms described elsewhere.
 
-| Source | Meaning | Wasm |
+| Source | Types | Meaning |
 | --- | --- | --- |
-| `a + b` on u8 | Sum modulo 2^8 | `i32.add`, then a mask with 255 |
-| `-a` on i32 | Zero minus the operand, a fault on overflow | `i32.sub` |
-| `~a` on u8, u16 and i32 | Complement of the bits of that width | `i32.xor` with −1, then a mask for u8 and u16 |
-| `a \| b`, `a ^ b` on i32, `a ^ b` on i64, `a & b` on u16 | Bitwise result at that width | The same instruction |
-| `a << n`, `a >> n` on i32 | Constant count from 0 to 31. The right shift copies the sign | `i32.shl`, `i32.shr_s` |
-| `a + b`, `a - b` on i64 and u8 | The byte is zero extended, then checked as i64 | `i64.extend_i32_u`, then the i64 instruction |
-| `==`, `!=` and orderings on i8, i16, u16 and mixed widths | Each operand is extended by its own sign rule | An extension of each operand, then one comparison |
-| `as` between integers | The value, or a fault when the target cannot hold it | A wrap or an extension, without a check |
-| `as!` between integers | The low bits of the sign extended operand | A wrap or an extension |
+| `a + b` | u8 | Sum modulo 2^8 |
+| `-a` | i32 | Zero minus the operand, a fault on overflow |
+| `~a` | u8, u16, i32 | Complement of the bits of that width |
+| `a \| b`, `a ^ b`, `a & b` | `\|` and `^` on i32, `^` on i64, `&` on u16 | Bitwise result at that width |
+| `a << n`, `a >> n` | i32 with a literal n from 0 to 31 | The left shift drops high bits. The right shift copies the sign |
+| `a + b`, `a - b` | i64 on the left, u8 on the right | The byte is zero extended, then the i64 result is checked |
+| Comparisons | Two i8, two i16 or two u16, or a small nonnegative literal on the right | Each operand is extended by its own sign rule |
+| Comparisons | i64 with i16, i32 or u16, in either order | Compared as i64 |
+| `as` | i32 to u32 or u64, u64 to i32, u8 or u16 to i32, i8 or i16 to i64 | The value, or a fault when the target cannot hold it |
+| `as!` | i32 to u64, i64 to i32 | The low bits of the sign extended operand |
+
+The source capture also accepts `as` from i64 to i8 or i16, but the Wasm
+capture has no results of those types.
 
 An optimized build does not test a checked cast or a checked sum, so those
 functions need a contract that excludes the failing inputs. The proof
@@ -592,8 +597,9 @@ shows that the low byte of a 32-bit sum is the 8-bit sum.
 [The test](../tests/integers.py) compares each compiled function with
 exact integers around every type boundary, changes the types and
 operators in the checked IR, and edits the compiled bytes. Every edit is
-valid Wasm and must fail in the execution proof. i32 multiplication, u8
-shifts and results of type i8 or i16 remain unsupported.
+valid Wasm and must fail in the execution proof. Forms outside the table
+remain unsupported, such as i32 multiplication, u8 shifts, i8 negation
+and i8 or i16 comparisons with a negated literal.
 
 ### Conversions between f32 and f64
 

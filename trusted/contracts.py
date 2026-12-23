@@ -211,6 +211,12 @@ def condition(expr, args):
         return domain, ("G.Name", slot)
     require(isinstance(expr, list) and expr and isinstance(expr[0], str), "expected an expression")
     op = expr[0]
+    if (literal := ["i32"]) in [e[:1] for e in expr[1:] if isinstance(e, list)]:
+        # The bit pattern equals an i32 only at that width, and the ordered
+        # comparisons read it only on the right.
+        require(op in ("==", "!=", "signed<", "signed<=", "signed>", "signed>=") and len(expr) == 3
+                and expr[1][:1] != literal and condition(expr[1], args)[0] == "i32",
+                "an i32 literal must be the right operand of a comparison with an i32")
     if op == "counted-prefix":
         return counted_prefix(expr, args)
     if op in ("ranked-layout", "ranked-image", "ranked-region", "ranked-clone", "ranked-storage"):

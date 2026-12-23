@@ -1487,9 +1487,10 @@ def word_operators():
 
 def narrow_integers():
     import integers
-    integers.conditions()
     directory = ROOT / "examples/integers"
-    for folder in batch(directory / "integers.goose", directory / "plan.json").values():
+    folders = batch(directory / "integers.goose", directory / "plan.json")
+    integers.conditions(folders["or_i32"])
+    for folder in folders.values():
         integers.check(folder)
 
 

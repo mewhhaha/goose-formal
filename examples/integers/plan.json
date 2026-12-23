@@ -33,5 +33,8 @@
   {"function": "equal_mixed", "auto": true},
   {"function": "at_most_minus", "auto": true},
   {"function": "below_minus", "auto": true},
-  {"function": "above_minus", "auto": true}
+  {"function": "above_minus", "auto": true},
+  {"function": "over_minus_one", "auto": true},
+  {"function": "to_minus_one", "auto": true},
+  {"function": "under_minus_one", "auto": true}
 ]

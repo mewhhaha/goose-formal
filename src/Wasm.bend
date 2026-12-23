@@ -2658,12 +2658,20 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     case Sub32{} Push{Flag{False{}}, Push{Full32{a}, s}}:
       Run{ls, Push{Full32{S.difference(32n,a,0n)}, s}, state}
     # A negated literal keeps its low word as bits. Compare them directly.
+    case LtS32{} Push{AllOnes32{}, Push{Full32{x}, s}}:
+      Run{ls, Push{Flag{B.signed_below(B.digits(32n,x),B.expand([127n,127n,127n,127n,15n],32n),False{})}, s}, state}
     case LtS32{} Push{Pattern{ys}, Push{Full32{x}, s}}:
       Run{ls, Push{Flag{B.signed_below(B.digits(32n,x),B.truncate(32n,ys),False{})}, s}, state}
+    case LeS32{} Push{AllOnes32{}, Push{Full32{x}, s}}:
+      Run{ls, Push{Flag{B.signed_below(B.digits(32n,x),B.expand([127n,127n,127n,127n,15n],32n),True{})}, s}, state}
     case LeS32{} Push{Pattern{ys}, Push{Full32{x}, s}}:
       Run{ls, Push{Flag{B.signed_below(B.digits(32n,x),B.truncate(32n,ys),True{})}, s}, state}
+    case GtS32{} Push{AllOnes32{}, Push{Full32{x}, s}}:
+      Run{ls, Push{Flag{Bool.not(B.signed_below(B.digits(32n,x),B.expand([127n,127n,127n,127n,15n],32n),True{}))}, s}, state}
     case GtS32{} Push{Pattern{ys}, Push{Full32{x}, s}}:
       Run{ls, Push{Flag{Bool.not(B.signed_below(B.digits(32n,x),B.truncate(32n,ys),True{}))}, s}, state}
+    case GeS32{} Push{AllOnes32{}, Push{Full32{x}, s}}:
+      Run{ls, Push{Flag{Bool.not(B.signed_below(B.digits(32n,x),B.expand([127n,127n,127n,127n,15n],32n),False{}))}, s}, state}
     case GeS32{} Push{Pattern{ys}, Push{Full32{x}, s}}:
       Run{ls, Push{Flag{Bool.not(B.signed_below(B.digits(32n,x),B.truncate(32n,ys),False{}))}, s}, state}
     case Add32{} Push{Pattern{bits}, Push{Full32{a}, s}}:

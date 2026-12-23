@@ -34,3 +34,6 @@ fn equal_mixed(a: i64, b: u16) -> bool { return a == b; }
 fn at_most_minus(a: i32) -> bool { return a <= -2; }
 fn below_minus(a: i32) -> bool { return a < -2147483648; }
 fn above_minus(a: i32) -> bool { return a > -70000; }
+fn over_minus_one(a: i32) -> bool { return a > -1; }
+fn to_minus_one(a: i32) -> bool { return a <= -1; }
+fn under_minus_one(a: i32) -> bool { return a < -1; }

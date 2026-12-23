@@ -61,6 +61,9 @@ const functions = {
   at_most_minus: [[i32], bool, a => a <= -2n],
   below_minus: [[i32], bool, a => a < -2147483648n],
   above_minus: [[i32], bool, a => a > -70000n],
+  over_minus_one: [[i32], bool, a => a > -1n],
+  to_minus_one: [[i32], bool, a => a <= -1n],
+  under_minus_one: [[i32], bool, a => a < -1n],
 };
 
 const [types, result, exact, checked] = functions[name];

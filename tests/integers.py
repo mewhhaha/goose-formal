@@ -1,10 +1,12 @@
 """Recheck narrow and mixed-width integer operations against altered IR and compiler bytes."""
 import json
 from pathlib import Path
+import shutil
 import subprocess
+import tempfile
 
 from changes import checked_rows, reject_ir, reject_wasm
-from trusted.contracts import condition
+from trusted.contracts import condition, render
 
 # Each edit keeps the body valid Wasm, so only the proof can reject it.
 CASES = {
@@ -39,7 +41,25 @@ CASES = {
     "at_most_minus": [("compare with -3", "427ea74c", "427da74c"), ("strict order", "427ea74c", "427ea748")],
     "below_minus": [("unsigned order", "a748", "a749")],
     "above_minus": [("include equality", "a74a", "a74e")],
+    "over_minus_one": [("include equality", "a74a", "a74e")],
+    "to_minus_one": [("strict order", "a74c", "a748")],
+    "under_minus_one": [("compare with -2", "427fa748", "427ea748")],
 }
+
+# Conditions on a = b = 3 and c = 9 with their values. Bend counts a natural
+# number up in unary, so the inputs stay small. The literals don't.
+VALUES = [
+    (["==", "a", ["i32", -1]], False),
+    (["!=", "a", ["i32", -5]], True),
+    (["signed<", "a", ["i32", -5]], False),
+    (["signed<=", "a", ["i32", -1]], False),
+    (["signed>", "a", ["i32", -(1 << 31)]], True),
+    (["signed>=", "a", ["i32", -5]], True),
+    (["signed<", ["i32.add", "a", 1], 4], False),
+    (["signed<=", ["i32.sub", "a", 1], 2], True),
+    (["defined", ["i32.sub", "a", 1]], True),
+    (["add-safe", "b", ["signed", "c"]], True),
+]
 
 # The source text of a cast decides whether it is checked.
 CASTS = {"wide_bits", "wrap_i32", "from_i8", "from_u16", "from_u64", "to_u64", "to_u32"}
@@ -71,20 +91,14 @@ def check(folder):
         reject_wasm(folder, record, CASES[name], goal)
 
 
-def conditions():
+def conditions(folder):
     """The condition forms for narrow integers reject operands of another width."""
     args = {"a": ("i32", 0), "b": ("i64", 1), "c": ("word", 2)}
-    accepted = {
-        "i32": (["i32", -2], ["i32", -(1 << 31)]),
-        "bit": (["defined", ["i32.sub", 0, "a"]], ["defined", ["i64.add", "b", ["signed", "c"]]]),
-        "i64": (["signed", "c"],),
-    }
-    for kind, forms in accepted.items():
-        for form in forms:
-            assert condition(form, args)[0] == kind, form
-    assert condition(["i32.add", "a", 1], args)[0] == "i32"
     for form in (["i32", 1], ["i32", -(1 << 31) - 1], ["i32", True], ["i32", "a"], ["i32.add", "a", "b"],
                  ["i32.sub", 0, 1], ["i32.sub", "a", 1 << 31], ["i32.sub", -1, "a"], ["defined", "c"],
+                 ["==", "b", ["i32", -1]], ["!=", "c", ["i32", -1]], ["<", "a", ["i32", -1]],
+                 ["signed<", ["i32", -5], "a"], ["defined", ["i32", -1]], ["mask", 32, "a", ["i32", -1]],
+                 ["if", True, "a", ["i32", -1]], ["i32.add", "a", ["i32", -1]],
                  ["defined", ["==", "a", 0]], ["signed", "a"], ["signed", ["+", "c", "c"]], ["signed", 3]):
         try:
             condition(form, args)
@@ -92,3 +106,16 @@ def conditions():
             pass
         else:
             raise AssertionError(f"accepted condition {form}")
+    with tempfile.TemporaryDirectory() as work:
+        for module in ("Bits", "Goose", "Semantics", "Signed"):
+            shutil.copy(folder / f"{module}.bend", work)
+        checks = ["import Base\nimport ./Bits.bend as B\nimport ./Goose.bend as G\nimport ./Semantics.bend as S\n\n"
+                  "def met(v: S.Value) -> Bool:\n  match v:\n    case S.Good{S.Bit{x}}: x\n    case _: False{}\n"]
+        env = "G.Bind{2n, S.word(9n), G.Bind{1n, S.word(3n), G.Bind{0n, S.word(3n), G.EmptyEnv{}}}}"
+        for i, (form, answer) in enumerate(VALUES):
+            term = render(condition(form, args)[1])
+            checks.append(f"def check{i}() -> {{met(G.eval({term},{env},S.Exact{{}})) == {answer}{{}} : Bool}}:\n  {{==}}\n")
+        path = Path(work, "Check.bend")
+        path.write_text("\n".join(checks))
+        subprocess.run(["bend", path], check=True, stdout=subprocess.DEVNULL)
+    print("Evaluated", len(VALUES), "conditions")
