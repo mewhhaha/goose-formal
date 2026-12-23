@@ -233,13 +233,16 @@ type Part is Data:
   Draft{size: Nat, cells: List<&2,S.Cell>}
   Count{length: Nat}
 
-# Addresses in an array of eight-byte elements that is not empty: its
-# start, the start of its second element, its end and its last element.
+# Addresses in an array of eight-byte elements: its start, the start of
+# its second element, its end and its last element. The last two are its
+# length before and after that element is removed.
 type Mark is Data:
   Origin{}
   SecondPlace{}
   Finished{}
   Element{}
+  Whole{}
+  Shorter{}
 
 type Slot is Data:
   Flag{bit: Bool}
@@ -6869,38 +6872,42 @@ def row_state(value: Slot, top: Nat) -> State:
 
 # Taking the last element of a growing array of eight-byte numbers. The
 # cursor of its arena is the end of the array. Code moves the cursor back
-# by one element, stores the shorter length and may load the element.
+# by one element, stores the shorter length and may load the element. The
+# marks refer to the array before that, so every use of them ends there.
 def drop_step(i: Instr, stack: Stack, +ls: Locals, +sp: Slot, rows: List<&2,List<&2,Nat>>, stage: Slot, m: Nat, budget: Nat) -> Flow:
   match i stack rows stage:
-    case Load32{4n} Push{Header{h,Rows{p,8n,Pool{},_}},s} +xs +stage:
-      Run{ls,Push{Large{S.rows(xs)},s},Linking{Plain{sp},Unknown{},xs,stage}}
-    case Load32{8n} Push{Header{h,Rows{p,8n,Pool{},_}},s} xs stage:
-      Run{ls,Push{Pool{},s},Linking{Plain{sp},Unknown{},xs,stage}}
-    case Load32{0n} Push{Header{h,Rows{p,8n,Pool{},_}},s} xs stage:
-      Run{ls,Push{Ending{Origin{}},s},Linking{Plain{sp},Unknown{},xs,stage}}
+    case Load32{4n} Push{Header{h,Rows{p,8n,Pool{},_}},s} xs Flag{f}:
+      Run{ls,Push{Ending{Whole{}},s},Linking{Plain{sp},Unknown{},xs,Flag{f}}}
+    case Load32{8n} Push{Header{h,Rows{p,8n,Pool{},_}},s} xs Flag{f}:
+      Run{ls,Push{Pool{},s},Linking{Plain{sp},Unknown{},xs,Flag{f}}}
+    case Load32{0n} Push{Header{h,Rows{p,8n,Pool{},_}},s} xs Flag{f}:
+      Run{ls,Push{Ending{Origin{}},s},Linking{Plain{sp},Unknown{},xs,Flag{f}}}
+    # The array ends at the cursor of its arena until that cursor moves.
     case Load32{0n} Push{Pool{},s} xs Flag{False{}}:
       Run{ls,Push{Ending{Finished{}},s},Linking{Plain{sp},Unknown{},xs,Flag{False{}}}}
-    case Eqz32{} Push{Large{n},s} xs stage:
-      Run{ls,Push{Flag{Nat.is_eq(n,0n)},s},Linking{Plain{sp},Unknown{},xs,stage}}
-    case Extend32{} Push{Ending{mark},s} xs stage:
-      Run{ls,Push{Ending{mark},s},Linking{Plain{sp},Unknown{},xs,stage}}
-    case Add64{} Push{Long{8n},Push{Ending{Origin{}},s}} xs stage:
-      Run{ls,Push{Ending{SecondPlace{}},s},Linking{Plain{sp},Unknown{},xs,stage}}
+    case Eqz32{} Push{Ending{Whole{}},s} Nil{} Flag{f}:
+      Run{ls,Push{Flag{True{}},s},Linking{Plain{sp},Unknown{},Nil{},Flag{f}}}
+    case Eqz32{} Push{Ending{Whole{}},s} x <> xs Flag{f}:
+      Run{ls,Push{Flag{False{}},s},Linking{Plain{sp},Unknown{},x <> xs,Flag{f}}}
+    case Extend32{} Push{Ending{mark},s} xs Flag{f}:
+      Run{ls,Push{Ending{mark},s},Linking{Plain{sp},Unknown{},xs,Flag{f}}}
+    case Add64{} Push{Long{8n},Push{Ending{Origin{}},s}} xs Flag{f}:
+      Run{ls,Push{Ending{SecondPlace{}},s},Linking{Plain{sp},Unknown{},xs,Flag{f}}}
     # There is an element, so the array ends at or after its second one.
-    case Lt64{} Push{Ending{SecondPlace{}},Push{Ending{Finished{}},s}} x <> xs stage:
-      Run{ls,Push{Flag{False{}},s},Linking{Plain{sp},Unknown{},x <> xs,stage}}
-    case Sub32{} Push{Offset{8n},Push{Ending{Finished{}},s}} x <> xs stage:
-      Run{ls,Push{Ending{Element{}},s},Linking{Plain{sp},Unknown{},x <> xs,stage}}
-    case Sub32{} Push{Flag{True{}},Push{Large{1n+n},s}} xs stage:
-      Run{ls,Push{Large{n},s},Linking{Plain{sp},Unknown{},xs,stage}}
+    case Lt64{} Push{Ending{SecondPlace{}},Push{Ending{Finished{}},s}} x <> xs Flag{f}:
+      Run{ls,Push{Flag{False{}},s},Linking{Plain{sp},Unknown{},x <> xs,Flag{f}}}
+    case Sub32{} Push{Offset{8n},Push{Ending{Finished{}},s}} x <> xs Flag{f}:
+      Run{ls,Push{Ending{Element{}},s},Linking{Plain{sp},Unknown{},x <> xs,Flag{f}}}
+    case Sub32{} Push{Flag{True{}},Push{Ending{Whole{}},s}} x <> xs Flag{f}:
+      Run{ls,Push{Ending{Shorter{}},s},Linking{Plain{sp},Unknown{},x <> xs,Flag{f}}}
     case Store32{0n} Push{Ending{Element{}},Push{Pool{},s}} xs Flag{False{}}:
       Run{ls,s,Linking{Plain{sp},Unknown{},xs,Flag{True{}}}}
-    case Store32{4n} Push{Large{n},Push{Header{h,Rows{p,8n,Pool{},_}},s}} x <> +xs Flag{True{}}:
-      Fork{Nat.is_eq(n,S.rows(xs)),Run{ls,s,Linking{Plain{sp},Unknown{},S.front(xs,x),Position{}}},Trap{}}
+    case Store32{4n} Push{Ending{Shorter{}},Push{Header{h,Rows{p,8n,Pool{},_}},s}} x <> xs Flag{True{}}:
+      Run{ls,s,Linking{Plain{sp},Unknown{},S.front(xs,x),Position{}}}
     # The removed element is free memory now. Its value is not known.
     case Load64{} Push{Ending{Element{}},s} xs Position{}:
       Run{ls,Push{Unknown{},s},Linking{Plain{sp},Unknown{},xs,Position{}}}
-    case op s +xs +stage: retain(shared_result(step_with(op,s,ls,Plain{sp},m,budget)),Unknown{},xs,stage)
+    case op s xs stage: retain(shared_result(step_with(op,s,ls,Plain{sp},m,budget)),Unknown{},xs,stage)
 
 def drop_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
   match state:
