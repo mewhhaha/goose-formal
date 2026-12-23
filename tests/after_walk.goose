@@ -65,3 +65,45 @@ fn main() {
     print(several_breaks(p, 0) + final_row(p, 0) + mutable_local(p, 0)
         + changed_cursor(p, 0) + nested_guard(p, 0) + second_loop(p, 0));
 }
+
+// Both walks sit in a block. The first can fall off the end of its
+// block, and the second follows it in another table.
+fn two_walks(p: Program&, node: i64) -> i64 {
+    let k: const Node& = p.nodes[node];
+    if k.flag == 1 {
+        var at = k.next;
+        while at >= 0 && p.nodes[at].flag == 7 { at = p.nodes[at].next; }
+        if at >= 0 { return at; }
+    }
+    if k.value == 2 {
+        var at = k.next;
+        while at >= 0 && p.other[at].flag == 7 { at = p.other[at].next; }
+        return at;
+    }
+    return node;
+}
+
+// Each way out of the loop but one falls off the block.
+fn branch_breaks(p: Program&, node: i64) -> i64 {
+    if node > 0 {
+        var at = node;
+        while at >= 0 {
+            let k: const Node& = p.nodes[at];
+            if k.flag == 3 { break; }
+            if k.flag == 4 { return 9; }
+            at = k.next;
+        }
+        if at >= 0 { return at; }
+    }
+    return 7;
+}
+
+recursive fn calls_itself(p: Program&, node: i64, depth: i64) -> bool {
+    if node < 0 || depth > 9 { return true; }
+    if p.nodes[node].flag == 1 {
+        var at = p.nodes[node].next;
+        while at >= 0 { if calls_itself(p, at, depth + 1) { return true; } at = p.nodes[at].next; }
+        return false;
+    }
+    return calls_itself(p, p.nodes[node].value, depth + 1);
+}

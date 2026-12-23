@@ -6198,7 +6198,7 @@ class Projection:
                   and self.loop_seed(n)):
                 if nested and len(statements) == 4 and statements[1] is n and statements[2]["kind"] == 29:
                     return self.counted_link(fn, statements, results, scope)
-                inner = (nested and fn["id"] not in self.revising and "deep" not in self.functions[fn["id"]]
+                inner = (nested and fn["id"] not in self.revising and not fn["flags"] & 16
                          and self.functions[fn["id"]].get("projected") and n["next"] >= 0
                          and row(self.nodes, n["next"])["kind"] == 28)
                 require(not nested or inner, "loop in returning guard")
