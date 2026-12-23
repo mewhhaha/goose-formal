@@ -117,8 +117,42 @@ fn growth_loop(ir: IR, f: Node) -> bool {
     return ret.kind == N_RETURN && ret.first >= 0 && ir.nodes[ret.first].kind == N_WHILE;
 }
 
+// The position of the byte buffer that a void function appends to. It
+// may stand anywhere if every other reference is a record to read from.
+fn output_slot(ir: IR, f: Node) -> i64 {
+    if f.first < 0 { return -1; }
+    var found = -1;
+    var records = false;
+    var slot = 0;
+    var id = f.first;
+    while id >= 0 {
+        let ty = ir.nodes[id].ty;
+        if buffer_type(ir, ty) {
+            if found >= 0 { return if buffer_type(ir, ir.nodes[f.first].ty) { 0 } else { -1 }; }
+            found = slot;
+        } else if ty >= 0 && ir.types[ty].kind == 7 && !cursor_type(ir, ty) && projected(ir, ty) { records = true; }
+        id = ir.nodes[id].next;
+        slot++;
+    }
+    return if found == 0 || records && f.left < 0 { found } else { -1 };
+}
+
 fn writer(ir: IR, f: Node) -> bool {
-    return f.first >= 0 && (buffer_type(ir, ir.nodes[f.first].ty) || growth_loop(ir, f));
+    return output_slot(ir, f) >= 0 || growth_loop(ir, f);
+}
+
+fn reads_records(ir: IR, f: Node) -> bool {
+    if output_slot(ir, f) < 0 { return false; }
+    var id = f.first;
+    while id >= 0 {
+        if projected(ir, ir.nodes[id].ty) { return true; }
+        id = ir.nodes[id].next;
+    }
+    return false;
+}
+
+fn output_param(ir: IR, f: Node) -> Node {
+    return parameter(ir, f, if growth_loop(ir, f) { 0 } else { output_slot(ir, f) });
 }
 
 // A tail link has two destinations. The endpoints are either two i64
@@ -209,7 +243,7 @@ let SEVERAL = -2;
 // A void function can also expose the final scalar fields of a single
 // exclusive record. Cursors have a separate, fixed state representation.
 fn edit_slot(ir: IR, f: Node) -> i64 {
-    if f.left >= 0 { return -1; }
+    if f.left >= 0 || writer(ir, f) { return -1; }
     if link_mode(ir, f) != 0 { return 0; }
     var id = f.first;
     var slot: i64 = 0;
@@ -550,9 +584,10 @@ fn member(c: Context, n: Node, work: Work&, table: bool = false) -> i64, i64 {
         let field = ir.nodes[id];
         if field.kind != N_FIELD { reject(ir, field, "expected field declaration"); }
         if n.symbol == id {
-            let supported = if table { row_type(ir, n.ty) >= 0 && (c.cell < 0 || edits(ir, c.function)) }
+            let readable = c.cell < 0 || writer(ir, c.function);
+            let supported = if table { row_type(ir, n.ty) >= 0 && (readable || edits(ir, c.function)) }
                             else { n.ty == BOOL || n.ty == U8 || n.ty == I64 || n.ty == U64 ||
-                                   ((n.ty == I32 || n.ty == U32) && c.cell < 0) };
+                                   ((n.ty == I32 || n.ty == U32) && readable) };
             if n.ty != field.ty || !supported {
                 reject(ir, n, "unsupported record field type");
             }
@@ -1398,7 +1433,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         }
         if n.ty == BOOL { out.append(", S.word(0n))"); }
         if n.ty == I16 { out.push(')'); }
-    } else if n.kind == N_MEMBER && (c.cell < 0 || edits(ir, c.function)) {
+    } else if n.kind == N_MEMBER && (c.cell < 0 || edits(ir, c.function) || reads_records(ir, c.function)) {
         let slot, position = member(c, n, work);
         out.append(str("S.member(v", slot, ", ", position, "n)"));
     } else if n.kind == N_MEMBER {
@@ -1856,8 +1891,8 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             if allow_effect && writer(ir, c.function) && s.declaration == -1 && s.name >= 0 &&
                 (ir.tokens[s.name].push_name || ir.tokens[s.name].append_name || ir.tokens[s.name].format_name) && n.first >= 0 {
                 let base = ir.nodes[n.first];
-                if base.kind != N_NAME || base.symbol != ir.nodes[c.function.first].symbol ||
-                   base.ty != ir.nodes[c.function.first].ty || base.next < 0 ||
+                let buffer = output_param(ir, c.function);
+                if base.kind != N_NAME || base.symbol != buffer.symbol || base.ty != buffer.ty || base.next < 0 ||
                    base.coerced >= 0 || ir.nodes[base.next].next >= 0 {
                     reject(ir, n, "expected a write to the exclusive buffer");
                 }
@@ -1891,7 +1926,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             }
             let input = ir.nodes[n.first].ty;
             if writer(ir, c.function) && ir.nodes[n.first].kind == N_UNARY &&
-               input == ir.types[ir.nodes[c.function.first].ty].element {
+               input == ir.types[output_param(ir, c.function).ty].element {
                 check_buffer(c, ir.nodes[n.first]);
                 out.append(str("S.length(v", c.cell, ")"));
             } else if input >= 0 && (byte_slice(ir.types[input]) ||
@@ -2002,6 +2037,8 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             var arg_id = n.first;
             var param_id = f.first;
             let shared_cell = word_cell(ir, f);
+            let buffer = if writer(ir, f) { output_slot(ir, f) } else { 0 };
+            if writer(ir, f) && !writer(ir, c.function) { reject(ir, n, "buffer write outside a writer"); }
             var position: i64 = 0;
             while arg_id >= 0 && param_id >= 0 {
                 let formal = ir.types[ir.nodes[param_id].ty];
@@ -2020,8 +2057,9 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                 } else if arg_id == work.answered {
                     if widen || ir.nodes[arg_id].coerced >= 0 { reject(ir, n, "argument conversion"); }
                     out.append(str("S.first(v", work.answer, ")"));
-                } else if mutates && shared_cell < 0 && !edits(ir, f) && arg_id == n.first {
-                    if ir.nodes[arg_id].kind != N_NAME || ir.nodes[arg_id].symbol != ir.nodes[c.function.first].symbol {
+                } else if mutates && shared_cell < 0 && !edits(ir, f) && position == buffer {
+                    let owner = if writer(ir, f) { output_param(ir, c.function) } else { ir.nodes[c.function.first] };
+                    if ir.nodes[arg_id].kind != N_NAME || ir.nodes[arg_id].symbol != owner.symbol {
                         reject(ir, n, "expected reborrow of the exclusive reference");
                     }
                     out.append(str("v", c.cell));
@@ -4575,12 +4613,12 @@ fn writer_edge(shared: const i64[:], index: i64, bindings: const Binding[:], wid
 }
 
 fn check_buffer(c: Context, base: Node) {
-    let ref = c.ir.nodes[c.function.first];
+    let ref = output_param(c.ir, c.function);
     if base.kind != N_UNARY || base.integer != 23 || base.left < 0 || base.coerced >= 0 ||
        base.ty != c.ir.types[ref.ty].element { reject(c.ir, base, "expected a byte buffer"); }
     let name = c.ir.nodes[base.left];
     if name.kind != N_NAME || name.symbol != ref.symbol || name.ty != ref.ty || name.coerced >= 0 {
-        reject(c.ir, name, "expected the leading byte buffer");
+        reject(c.ir, name, "expected the output buffer");
     }
 }
 
@@ -4637,6 +4675,7 @@ fn writer_return(c: Context, id: i64, work: Work&, out: u8[>..]&) {
 // final append. Neither local escapes and the array has just one alias.
 fn scratch_prefix(c: Context, bytes: Node, work: Work&, out: u8[>..]&) {
     let ir = c.ir;
+    if reads_records(ir, c.function) { reject(ir, bytes, "unsupported scratch array beside a record"); }
     if bytes.ty < 0 || bytes.flags != 257 || bytes.symbol < 0 || bytes.coerced >= 0 ||
        !fixed_bytes(ir.types[bytes.ty]) || ir.types[bytes.ty].count != 11 {
         reject(ir, bytes, "expected an eleven-byte scratch array");
@@ -4699,6 +4738,7 @@ fn scratch_suffix(ir: IR, index: i64, id: i64, cell: i64, bs: Binding[>..]&, wor
     let f = ir.nodes[index];
     let bytes = ir.nodes[id];
     let saved = bs.len;
+    if reads_records(ir, f) { reject(ir, bytes, "unsupported scratch array beside a record"); }
     if bytes.ty < 0 || bytes.flags != 257 || bytes.symbol < 0 || bytes.coerced >= 0 || bytes.next < 0 ||
        !fixed_bytes(ir.types[bytes.ty]) || ir.types[bytes.ty].count <= 0 || ir.types[bytes.ty].count > 127 {
         reject(ir, bytes, "expected a scratch byte array");
@@ -6213,7 +6253,8 @@ fn emit_writer(ir: IR, index: i64, work: Work&, result: u8[>..]&) {
     id = ir.nodes[f.right].first;
     var width = 0;
     var state = -1;
-    var cell = 0;
+    let buffer = output_param(ir, f);
+    var cell = output_slot(ir, f);
     var done = false;
     var scratched = false;
     while id >= 0 {
@@ -6228,6 +6269,7 @@ fn emit_writer(ir: IR, index: i64, work: Work&, result: u8[>..]&) {
             break;
         }
         if action.kind == N_LOOP {
+            if reads_records(ir, f) { reject(ir, action, "unsupported loop beside a record"); }
             if width != 0 || scratched || action.next >= 0 || action.right < 0 || ir.nodes[action.right].kind != N_BLOCK {
                 reject(ir, action, "expected a final writer loop");
             }
@@ -6338,7 +6380,7 @@ fn emit_writer(ir: IR, index: i64, work: Work&, result: u8[>..]&) {
         } else {
             writer_action(Context { ir, bindings, f, cell }, op, work, out);
             cell = slot;
-            bindings.push(Binding { ir.nodes[f.first].symbol, ir.nodes[f.first].ty });
+            bindings.push(Binding { buffer.symbol, buffer.ty });
         }
         out.append(str(", +v", slot, " => "));
         closes++;
@@ -9000,7 +9042,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
     var ends: i64[>..] = [];
     while id >= 0 {
         let ty = ir.nodes[id].ty;
-        if projected(ir, ty) && !writer(ir, f) {
+        if projected(ir, ty) && !growth_loop(ir, f) {
             i = record_inputs(ir, ir.types[ty].element, fields, byte_field, memory, i, out, records, trace);
             ends.push(records.len);
         }
@@ -9012,7 +9054,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
     while id >= 0 {
         let ty = ir.nodes[id].ty;
         if id != f.first { args.append(", "); }
-        if projected(ir, ty) && !writer(ir, f) {
+        if projected(ir, ty) && !growth_loop(ir, f) {
             args.append(records[copied..ends[taken]]);
             copied = ends[taken];
             taken += 1;
@@ -9030,6 +9072,13 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
             }
             out.append(str("+p", i, ": List<&2, Nat>"));
             args.append(str("S.by_value(", count, "n, p", i, ")"));
+            i += 1;
+            id = ir.nodes[id].next;
+            continue;
+        }
+        if buffer_type(ir, ty) && reads_records(ir, f) {
+            out.append(str("+p", i, ": List<&2, Nat>"));
+            args.append(str("S.buffer(p", i, ")"));
             i += 1;
             id = ir.nodes[id].next;
             continue;

@@ -1235,6 +1235,9 @@ def compiler_runtime(name, folder):
     elif name == "life_set_kept":
         import array_argument
         array_argument.check(folder)
+    elif name == "cc_zero_initializer":
+        import record_output
+        record_output.check(folder)
     elif name in control_words.NAMES:
         control_words.check(folder)
     elif name == "cg_ws_pack_hflags":
@@ -4176,6 +4179,8 @@ def writer_checks(work):
     after_walk.fixture(GOOSEW)
     import cached_search
     cached_search.check(GOOSEW)
+    import record_output
+    record_output.shapes(GOOSEW)
     import resolve_component
     resolve_component.fixture(GOOSEW)
     import nested_calls

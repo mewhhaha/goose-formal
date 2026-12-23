@@ -1664,6 +1664,23 @@ model takes the elements as a list, followed by the other arguments:
 This checks `Model.run(marked, set)`. The array can be read and measured
 but not changed. See [what the proof assumes](docs/trust.md#passing-a-growing-array).
 
+### Append bytes while reading a record
+
+A void function may read any number of records and append to one
+`u8[>..]&`, wherever that buffer stands in the parameter list:
+
+```sh
+./gooxedo verify ../goose-to-wasm/selfhost/main.goose cc_zero_initializer examples/emission/zero \
+  --module ../goose-to-wasm/selfhost/codegen_c.goose --wasm -O2
+```
+
+This checks `Model.run(types, out, id)`. The model takes the observed
+record fields first, then the other parameters in order. Its result is the
+final buffer. A write to a record and a second buffer are rejected, and so
+are a loop or a scratch array in the function itself. A helper that only
+takes the buffer may still have them. See [what the proof
+assumes](docs/trust.md#appending-bytes-while-reading-a-record).
+
 ### Pass several borrowed records
 
 ```sh

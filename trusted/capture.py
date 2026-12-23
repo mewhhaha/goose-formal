@@ -530,6 +530,11 @@ def query_bound(root, query):
     return None, table
 
 
+def output_position(function):
+    """The declared position of the byte buffer that a void writer appends to."""
+    return function["writer"].get("position", 0)
+
+
 def cell_slot(function):
     """Binding slot of the sole i64& in a function that also returns values."""
     cell = function.get("word_cell")
@@ -542,6 +547,8 @@ def borrows(function):
     if "offset_ref" in function:
         return [{"id": function["offset_ref"], "name": "i64&"}]
     leading = function.get("reference") or function.get("writer")
+    if leading and function.get("projected"):
+        return [*projected_records(function), leading]
     if function.get("link") == "cells":
         return [function["projected"], *({"id": t, "name": "i64&"} for t in function["params"][1:3])]
     return [leading] if leading else projected_records(function)
@@ -550,6 +557,8 @@ def borrows(function):
 def borrowed_parameters(function):
     """The same references by declared position."""
     refs = borrows(function)
+    if function.get("projected") and function.get("writer"):
+        return dict(zip([*record_positions(function), output_position(function)], refs, strict=True))
     if function.get("projected") and function.get("link") != "cells":
         return dict(zip(record_positions(function), refs))
     return dict(enumerate(refs))
@@ -695,6 +704,14 @@ class Capture:
             return f"W.field_const({args})"
         if self.emission:
             return f"W.emit({args}, {self.emission['capacity']}n)"
+        if self.writer and self.projected:
+            # The records are read only. The output is the one writable
+            # region, wherever it stands in the declaration.
+            slots = f"{prefix}inputs({vals})"
+            code = f"{prefix}code()"
+            state = f"W.initial(W.get({slots},{output_position(self.evidence['functions'][0])}n))"
+            return (f"W.observe(W.limited_in({code},W.Run{{{slots},W.EmptyStack{{}},{state}}},"
+                    f"m,10n,W.allowance({code})))")
         if self.writer and self.writer.get("fixed"):
             return f"W.fixed_writer({args})"
         if self.writer and self.writer.get("scratch_call"):
@@ -859,6 +876,16 @@ class Capture:
         return value_positions(self.evidence["functions"][0])[i - len(self.fields)]
 
     @property
+    def output_input(self):
+        """The input that lists the bytes of the output buffer, or None."""
+        if not self.writer:
+            return None
+        if not self.projected:
+            return 0
+        function = self.evidence["functions"][0]
+        return len(self.fields) + value_positions(function).index(output_position(function))
+
+    @property
     def record_pointers(self):
         count = 3 if self.link == "cells" else len(self.records) or int(bool(self.reference or self.offset_ref or self.word_cell))
         return ["record" if not i else f"record{i}" for i in range(count)]
@@ -944,7 +971,7 @@ class Capture:
             if ty in (5, 9) and (self.arithmetic or self.counter_loop
                                   or self.writer and (self.writer.get("loop_bound") or self.writer.get("growth"))):
                 tag = "word64"
-            if i == 0 and self.writer:
+            if i == self.output_input:
                 tag = "table" if self.writer.get("record") else "buffer"
             env = f"G.Bind{{{slot}n, S.{tag}(p{i}), {env}}}"
 
@@ -1155,6 +1182,15 @@ class Projection:
                 and (ref["flags"] != 0 or row(self.nodes, item["declaration"])["flags"] & (1 << 43)
                      or [f["type_id"] for f in chain(self.nodes, item["first"])] != [12, 5]))
 
+    def output_buffer(self, ty):
+        """An exclusive growing byte array."""
+        ref = row(self.types, ty)
+        if ref["kind"] != 7 or ref["flags"]:
+            return False
+        array = row(self.types, ref["element"])
+        return (array["kind"] == 5 and array["array_kind"] == 3 and array["element"] == 6
+                and array["flags"] == array["storage"] == 0 and array["count"] == -1)
+
     def record_reference(self, ty):
         """Check the entire field sequence, even though only some values are used."""
         if ty in self.records:
@@ -1201,6 +1237,7 @@ class Projection:
         if ref["kind"] != 7 or row(self.types, ref["element"])["kind"] != 5:
             return None
         slot, ref = self.ref_name(n, scope)
+        require("observed" in ref, "read of an output buffer")
         for user in self.active:
             self.field_uses[user].add(0)
         return slot, ref["observed"][0]["table"]
@@ -1381,7 +1418,7 @@ class Projection:
                          and root["slots"][0] in self.editable)
                 allowed = bool(root["results"] or root.get("guarded_push") or root.get("emission") or root.get("link")
                                or slot in self.editable or slot in self.read_tables or "lists" in root
-                               or "stores" in root)
+                               or "stores" in root or "writer" in root)
                 require(allowed or query, "table access in an update")
                 self.guard_reads |= not allowed
                 if not present:
@@ -1594,7 +1631,7 @@ class Projection:
         value = row(self.nodes, n["right"])
         borrowed = typ["kind"] == 7
         update = fn["left"] < 0
-        require((not update or borrowed or "lists" in self.functions[fn["id"]]) and value["type_id"] == typ["id"]
+        require((not update or borrowed or {"lists", "writer"} & self.functions[fn["id"]].keys()) and value["type_id"] == typ["id"]
                 and value["captures"] == value["coerced_type"] == -1, "invalid row binding")
         if borrowed:
             self.record(value)
@@ -1997,6 +2034,17 @@ class Projection:
             require(cell["kind"] == 7 and cell["element"] == 5 and cell["size"] == 4
                     and cell["flags"] == cell["storage"] == 0, "expected exclusive i64 offset")
             self.components[offset_ref] = cell
+        elif (not results and not output and any(self.record_parameter(p["type_id"]) for p in params)
+              and (outputs := [i for i, p in enumerate(params) if self.output_buffer(p["type_id"])])):
+            # The function reads its records and appends to one buffer.
+            require(len(outputs) == 1, "expected one output buffer")
+            projected = self.record_reference(next(p for p in params if self.record_parameter(p["type_id"]))["type_id"])
+            ty = row(self.types, params[outputs[0]]["type_id"])
+            self.components[ty["id"]] = ty
+            self.components[ty["element"]] = row(self.types, ty["element"])
+            self.check_type(6)
+            self.memory = True
+            writer = {"name": "u8[>..]&", "id": ty["id"], "element": ty["element"], "position": outputs[0]}
         elif not results and not output:
             require(params, "expected an exclusive reference for a void function")
             leader = params[0] if row(self.types, params[0]["type_id"])["kind"] == 7 else next(
@@ -2034,7 +2082,7 @@ class Projection:
                 projected = self.record_reference(ty["id"])
         elif not word_cell and (found := [p for p in params if self.record_parameter(p["type_id"])]):
             projected = self.record_reference(found[0]["type_id"])
-        leading = ref or writer or projected
+        leading = projected if projected and writer else ref or writer or projected
         references = [leading] if leading else []
         positions = [0] if leading else []
         cells = False
@@ -2044,6 +2092,8 @@ class Projection:
                 ty = row(self.types, param["type_id"])
                 # References to other types are only known beside a leading record.
                 if ty["kind"] != 7 or positions[-1] != i - 1 and not self.record_parameter(ty["id"]):
+                    continue
+                if writer and i == writer["position"]:
                     continue
                 if (not results and not self.functions and len(references) == 1 and ty["element"] == 5
                         and [p["type_id"] for p in params[1:]] == [ty["id"], ty["id"], 5]):
@@ -2061,6 +2111,8 @@ class Projection:
         integer_slices, row_slices = {}, {}
         for i, p in enumerate(params):
             desc = references[positions.index(i)] if i in positions else None
+            if writer and projected and i == writer["position"]:
+                desc = writer
             if cells and i in (1, 2):
                 desc = {"name": "i64&"}
             if (i == 1 and len(params) == 2 and projected and len(references) == 1
@@ -2071,7 +2123,7 @@ class Projection:
                 argument = desc = {"id": record["id"], "name": self.record(decl)["text"]}
             if offset_ref and i == 1 or word_cell and i == word_cell[0]:
                 desc = {"name": "i64&"}
-            elif writer and i and p["type_id"] not in TYPES:
+            elif writer and desc is None and p["type_id"] not in TYPES:
                 t = row(self.types, p["type_id"])
                 if mutable_bytes(t):
                     require(writer.setdefault("slice_id", t["id"]) == t["id"], "mixed slice representations")
@@ -2142,6 +2194,10 @@ class Projection:
               and [n["kind"] for n in statements] == [20, 33] and statements[0]["type_id"] == 0):
             entry["output"] = True
             tree = self.status(fn, *statements, scope)
+        elif writer and projected:
+            tree = self.writer_body(fn, statements, scope, slots[writer["position"]], writer)
+            require(not any(k in writer for k in ("loop_bound", "scratch_blocks", "scratch_loops")),
+                    "unsupported loop or scratch array beside a record")
         elif (projected and not results and not entry["index"] and len(references) == 1
                 and entry["params"][1:] == [5, 5]
                 and [v["kind"] for v in statements] == [27, 10, 10, 27, 10, 10, 28, 36]):
@@ -2423,7 +2479,7 @@ class Projection:
         self.definitions.append(f"def {label}() -> G.Expr:\n  G.Block{{{tree}}}")
         # Writers with no value argument can fold constants into direct
         # byte appends. Keep those on the ordinary execution path.
-        if (writer and len(params) == 2 and len(self.active) == 1 and not writer.get("scratch_blocks")
+        if (writer and not projected and len(params) == 2 and len(self.active) == 1 and not writer.get("scratch_blocks")
                 and any(f.get("writer", {}).get("scratch_blocks") for f in self.functions.values())):
             writer["scratch_call"] = True
         # A long body with no value argument passes literals to outlined
@@ -4488,7 +4544,10 @@ class Projection:
                     require(state is None, "nested scratch loop")
                     tree = self.scratch_suffix(fn, chain(self.nodes, n["id"]), scope, out)
                     break
-                slot, value = self.writer_local(fn, n, scope)
+                if "position" in writer and row(self.types, n["type_id"])["kind"] in (7, 8):
+                    slot, value = self.bind_row(fn, n, scope)
+                else:
+                    slot, value = self.writer_local(fn, n, scope)
             elif k == 36:
                 slot, value = self.local_assign(n, scope)
             else:
@@ -5562,7 +5621,9 @@ class Projection:
         sym = row(self.symbols, n["symbol"])
         if not sym["flags"] & 64:
             require(n["type_id"] == 0, "expected a void writer call")
-            return self.call(n, scope, results=[], effect=True)
+            tree = self.call(n, scope, results=[], effect=True)
+            require("writer" in self.functions[sym["node"]], "expected a call that writes the buffer")
+            return tree
         args = list(chain(self.nodes, n["first"]))
         ret = row(self.types, n["type_id"])
         label = row(self.nodes, n["left"])
@@ -8536,7 +8597,9 @@ def capture_root(ir, root, *, specialization=False, separate_masks=False):
         parameters = fields + [fn["params"][i] for i in value_positions(fn)]
         if fn.get("link") == "cells":
             parameters = fields + [5, 5, 5]
-    if writer := fn.get("writer"):
+        if writer := fn.get("writer"):
+            parameters = [12 if t in (writer["id"], writer.get("slice_id")) else t for t in parameters]
+    elif writer := fn.get("writer"):
         parameters = [12, *(12 if t == writer.get("slice_id") else t for t in fn["params"][1:])]
     count = len(fields) if records else 0
     for key in ("slice_id", "frozen_slice_id"):
