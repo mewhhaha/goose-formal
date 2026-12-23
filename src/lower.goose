@@ -2497,8 +2497,12 @@ fn edit_trace(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     if work.trace >= 0 || work.ordinal != 0 || call.first < 0 || ir.nodes[call.first].ty != BYTES {
         reject(ir, call, "expected one output call with a byte view in the entry");
     }
-    let param = ir.nodes[c.function.first];
-    if param.next >= 0 && projected(ir, ir.nodes[param.next].ty) { reject(ir, call, "expected one traced record"); }
+    var param = ir.nodes[c.function.first];
+    while !projected(ir, param.ty) {
+        if param.next < 0 { reject(ir, call, "expected a traced record"); }
+        param = ir.nodes[param.next];
+    }
+    if record_parameters(ir, c.function) > 1 { reject(ir, call, "expected one traced record"); }
     var field = ir.types[ir.types[param.ty].element].first;
     var ordinal = 0;
     while field >= 0 { ordinal++; field = ir.nodes[field].next; }
@@ -6126,10 +6130,14 @@ fn writes_local(ir: IR, first: i64) -> bool {
     return false;
 }
 
-fn several_records(ir: IR, bs: const Binding[:]) -> bool {
+fn record_parameters(ir: IR, f: Node) -> i64 {
     var count = 0;
-    for b in bs { if projected(ir, b.ty) { count++; } }
-    return count > 1;
+    var id = f.first;
+    while id >= 0 {
+        if projected(ir, ir.nodes[id].ty) { count++; }
+        id = ir.nodes[id].next;
+    }
+    return count;
 }
 
 // A local captures the receiver version at the binding site. Each
@@ -6139,7 +6147,7 @@ fn computed_edits(ir: IR, f: Node, first: i64, bs: Binding[>..]&, cell: i64,
     var id = first;
     var compute = false;
     var leading = true;
-    let multiple = several_records(ir, bs);
+    let multiple = record_parameters(ir, f) > 1;
     while ir.nodes[id].next >= 0 {
         let n = ir.nodes[id];
         if (n.kind == N_VARIABLE && (!multiple || !leading)) ||
@@ -6647,7 +6655,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         if id < 0 { reject(ir, f, "empty record body"); }
         if emit_guarded_push(Context { ir, bindings, f, -1 }, id, work, out) { return; }
         if has_block_loop(ir, f, id) {
-            if cell != 0 || bindings.len < 2 || several_records(ir, bindings) { reject(ir, f, "expected one record"); }
+            if cell != 0 || bindings.len < 2 || record_parameters(ir, f) > 1 { reject(ir, f, "expected one record"); }
             work.memory = true;
             out.append("  ");
             for i in bindings.len { out.append(str("S.seq(v", i, ", ")); }
@@ -6659,7 +6667,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         }
         if cell == 0 && edit_stages(ir, f, index, id, bindings, start, work, out) { return; }
         if computed_edits(ir, f, id, bindings, cell, work, out) { return; }
-        if several_records(ir, bindings) {
+        if record_parameters(ir, f) > 1 {
             while id >= 0 && ir.nodes[id].kind == N_VARIABLE {
                 let local = ir.nodes[id];
                 if local.next < 0 || local.right < 0 || local.symbol < 0 || local.ty != ir.nodes[local.right].ty ||
@@ -8055,7 +8063,7 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
         } else if counted(ir, n) {
             emit_counted(c, index, n, start, close, work, out);
             return;
-        } else if n.kind == N_VARIABLE && n.next >= 0 && f.first >= 0 && projected(ir, ir.nodes[f.first].ty) {
+        } else if n.kind == N_VARIABLE && n.next >= 0 && record_parameters(ir, f) > 0 {
             let loop_node = ir.nodes[n.next];
             let body = if loop_node.kind == N_WHILE && loop_node.right >= 0 { ir.nodes[loop_node.right].first } else { -1 };
             if loop_node.kind == N_LOOP && n.ty == U64 {

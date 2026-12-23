@@ -704,7 +704,8 @@ keep the declared order. The [examples](../examples/record_positions/records.goo
 read, update and forward records in such positions, and their
 [tests](../tests/record_positions.py) compare real memory and move the
 records to other parameters. Updates of a table, except beside a second
-written record, still need the record as the first parameter.
+written record, and an update that is bounded by the length of a byte
+slice still need the record as the first parameter.
 
 ## Record tables
 

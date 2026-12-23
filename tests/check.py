@@ -4040,7 +4040,7 @@ def core_checks(work):
     condition_effects.verify()
     scan_flags.unsupported(work, GOOSEW)
     record_positions.verify()
-    record_positions.unsupported(work, GOOSEW)
+    record_positions.positions(work, GOOSEW)
     hash_type.embedded()
     record_answers.verify(work, GOOSEW)
     root_writer.names(work, GOOSEW)

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 
+import scan_flags
 from changes import checked_rows, reject_wasm
 from trusted import capture, kernel
 
@@ -88,21 +89,49 @@ def verify():
     subprocess.run([ROOT / "gooxedo", "replay", module, "--require-current", "--check-calls"], check=True)
 
 
-def unsupported(work, compiler):
-    """Profiles that look for their record in the first slot refuse another position."""
+def positions(work, compiler):
+    """Compare both models of more shapes. Profiles that look for their record in the first slot refuse another one."""
     bad = work / "positions.goose"
-    bad.write_text("""struct Row { value: i64, on: bool }
+    bad.write_text("""import os;
+struct Row { value: i64, on: bool }
 struct Table { rows: Row[>..]&, used: i64 }
+struct Span { text: const u8[:], pos: i64 }
+struct State { current: i64, extra: i64 }
 fn mark(i: i64, t: Table&) { t.rows[i].value = 1; }
 fn first(t: Table&, i: i64) { t.rows[i].value = 1; }
 fn read(i: i64, t: const Table&) -> i64 { return t.rows[i].value; }
+fn find(i: i64, t: const Table&) -> i64 {
+    var j = i;
+    while j >= 0 && !t.rows[j].on { j = t.rows[j].value; }
+    return j;
+}
+fn at(k: i64, s: const Span&) -> i64 { return s.pos + k; }
+fn size(text: const u8[:], s: State&) { s.extra = text.len; }
+fn feed(text: const u8[:], k: i64, s: State&) { size(text, s); s.current = k; }
+fn warn(text: const u8[:]) { write_stderr(text); }
+fn report(a: i64, b: i64, s: State&) { warn("late"); s.extra = a; s.current = b; }
+fn beside(s: State&, a: i64, t: const Table&) { warn("late"); s.extra = t.used + a; }
+fn spaces(s: const u8[:]) -> i64 { var i = 0; while i < s.len && s[i] == ' ' { i++; } return i; }
+fn skip(s: State&, text: const u8[:]) { s.extra = spaces(text); }
+fn skipped(text: const u8[:], s: State&) { s.extra = spaces(text); }
+fn absorb(text: const u8[:], s: State&) { var i = 0; while i < text.len { s.current += 1; i++; } s.extra = 1; }
 """)
     ir = json.loads(subprocess.check_output([compiler, "--library", "-O2", "--check", "--dump-ir", bad]))
 
     def root(name):
-        node, = [n for n in ir["nodes"] if n["kind"] == 3 and ir["tokens"][n["token"]]["text"] == name]
-        return node["id"]
-    for name in ("first", "read"):
+        tokens = [(n["id"], ir["tokens"][n["token"]]) for n in ir["nodes"] if n["kind"] == 3]
+        found, = [i for i, t in tokens if t["text"] == name and ir["sources"][t["source"]] == str(bad)]
+        return found
+    for name in ("first", "read", "find", "at", "size", "feed", "report", "skip", "skipped"):
         capture.capture_root(ir, root(name))
-    reject("expected a leading record", lambda: capture.capture_root(ir, root("mark")))
-    print("rejected a table update behind another parameter")
+        goals = subprocess.run([ROOT / "gooxedo", "goals", bad, name, "--module", bad, "--wasm", "-O2"], capture_output=True, text=True)
+        assert goals.returncode == 0, (name, goals.stderr)
+        # A loop needs an induction from the user's proof.
+        if name not in ("find", "skip", "skipped"):
+            scan_flags.translated(Path(goals.stdout.strip()))
+    for name, why in (("mark", "expected a leading record"), ("beside", "expected one output call"),
+                      ("absorb", "expected a leading record")):
+        reject(why, lambda: capture.capture_root(ir, root(name)))
+        run = subprocess.run([ROOT / "gooxedo", "goals", bad, name, "--module", bad, "--wasm", "-O2"], capture_output=True, text=True)
+        assert run.returncode == 1 and "Traceback" not in run.stderr, run.stderr
+    print("rejected updates that need a leading record")

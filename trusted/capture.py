@@ -241,7 +241,8 @@ def walk_parameter(function):
     if "span" in function:
         slot = function["span"]
         records = projected_records(function)
-        require(type(slot) is int and slot in function["slots"]
+        # The machine runs such a loop with its record in the first local.
+        require(type(slot) is int and slot in function["slots"] and leading_records(function)
                 and (not records or len(records) == 1 and not function["results"] and slot != function["slots"][0])
                 and not function.get("writer") and not function.get("reference") and "walk" not in function,
                 "invalid slice traversal binding")
@@ -997,7 +998,8 @@ class Projection:
         ref = row(self.types, ty)
         item = row(self.types, ref["element"]) if ref["kind"] == 7 else ref
         return (ref["kind"] == 7 and item["kind"] == 8
-                and [f["type_id"] for f in chain(self.nodes, item["first"])] != [12, 5])
+                and (ref["flags"] != 0 or row(self.nodes, item["declaration"])["flags"] & (1 << 43)
+                     or [f["type_id"] for f in chain(self.nodes, item["first"])] != [12, 5]))
 
     def record_reference(self, ty):
         """Check the entire field sequence, even though only some values are used."""
@@ -3249,7 +3251,7 @@ class Projection:
     def edit_trace(self, call, scope, slot):
         """Store the events of one stream helper in a field after the declared ones."""
         entry = self.functions[next(iter(self.functions))]
-        require(slot in self.editable and len(self.active) == 1 and slot == entry["slots"][0]
+        require(slot in self.editable and len(self.active) == 1 and record_slots(entry) == [slot]
                 and "trace" not in entry, "expected one output call in the entry")
         self.printing = True
         trace = self.call(call, scope, results=[], effect=True, output=True)
@@ -3266,7 +3268,7 @@ class Projection:
         token = self.record(n)
         require(n["type_id"] == 0 and n["coerced_type"] == n["captures"] == -1,
                 "expected a void action")
-        if n["kind"] == 20 and n["first"] >= 0 and row(self.nodes, n["first"])["type_id"] == 12:
+        if n["kind"] == 20 and [a["type_id"] for a in chain(self.nodes, n["first"])] == [12]:
             return self.edit_trace(n, scope, slot)
         if n["kind"] == 11:
             actions = list(chain(self.nodes, n["first"]))
