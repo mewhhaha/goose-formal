@@ -296,17 +296,21 @@ Host failures and device delivery are outside the theorem.
 ### Insert a row into a bucket
 
 [`type_link`](../examples/tables/type-link) puts one row into the chain of
-its hash bucket. Chains are in ascending row order, and a reindexed row
-goes back to its old place. Its [condition](../examples/tables/type-link/conditions.json)
-requires the row and at least one bucket. The bucket must be empty, end
-in front of the new row, or start a finite chain. The number of buckets
+its hash bucket. Its [condition](../examples/tables/type-link/conditions.json)
+requires the row and at least one bucket. The bucket must be empty, or
+its last row must exist and either be smaller than the new row or belong
+to a finite chain. The number of buckets
 does not need to be a power of two for the proof. A mask of any other
 length reaches only some of them.
 
 [`O.linked`](../src/OrderedLink.bend) defines the result. In the third
 case `O.gap` follows the chain while its rows are smaller than the new
 one, then the link of the new row and the one in front of it change.
-No hash, no other link and no other bucket changes.
+No hash, no other link and no other bucket changes. The law follows the
+steps of the function. It does not require or conclude that a chain is
+in ascending order, or that the new row was absent from it. A row that is
+already linked can end up behind itself. Callers have to unlink it first,
+as `type_reindex` does.
 
 ### Beside a record update
 

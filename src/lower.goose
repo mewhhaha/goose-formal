@@ -4122,8 +4122,6 @@ fn writes_local(ir: IR, first: i64) -> bool {
     return false;
 }
 
-// A local captures the receiver version at the binding site. Each
-// subsequent write shadows only the receiver, preserving that snapshot.
 // Search one linked list with an index and its predecessor. The step moves
 // both, so a failed guard leaves the two rows around the wanted position.
 fn trail_step(c: Context, loop_node: Node, work: Work&, out: u8[>..]&) -> Binding, Binding {
@@ -4169,6 +4167,8 @@ fn trail_step(c: Context, loop_node: Node, work: Work&, out: u8[>..]&) -> Bindin
     return Binding { previous.symbol, I64 }, Binding { at.symbol, I64 };
 }
 
+// A local captures the receiver version at the binding site. Each
+// subsequent write shadows only the receiver, preserving that snapshot.
 fn computed_edits(ir: IR, f: Node, first: i64, bs: Binding[>..]&, cell: i64,
                   work: Work&, out: u8[>..]&) -> bool {
     var id = first;

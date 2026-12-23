@@ -265,11 +265,11 @@ receiver, both headers and both payloads are pairwise disjoint, and that
 both headers have an empty pool field. `checkReceiver` checks these ranges.
 
 A search of the source loop may follow one link column of an updated
-array. The capture accepts only two cursors declared right before the
-loop, the test `at >= 0 && at < limit`, and the two steps
-`previous = at; at = rows[at].next`. The limit may not be a cursor. Its
-[meaning](../src/Semantics.bend) is `S.trail`, which allows one step for
-each row and faults after that.
+array. Both cursors are mutable i64 locals and the limit is a different
+i64 name. The capture accepts only the test `at >= 0 && at < limit`, or
+`!=` in place of `<`, and the two steps `previous = at; at = rows[at].next`.
+The [meaning](../src/Semantics.bend) is `S.trail`. It starts from the
+current cursors, allows one step for each row and faults after that.
 
 ### Compiler event recording
 

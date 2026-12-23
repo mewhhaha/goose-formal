@@ -870,7 +870,7 @@ reproduced the native build's checked IR, 3,161 ordered function
 bindings and all 12,213,657 bytes of the compiler library.
 
 `type_link` joined later. It inserts a row into the ordered chain of its
-hash bucket and is the first proof with stores to two tables. The
+hash bucket and is the first proof that stores to two tables in one run. The
 numbers above predate it.
 
 ## Compiler events and node links

@@ -4,8 +4,8 @@ import ./Model.bend as M
 import ./OrderedLink.bend as O
 import ./Semantics.bend as S
 
-# The new row is linked into its hash bucket at its ordered place. No
-# other link and no other bucket changes.
+# The new row goes in front of the first row of its bucket's chain that
+# is not smaller. Only its link, the one before it and the bucket change.
 law type_link:
   for +buckets: List<&2,List<&2,Nat>>
   for +links: List<&2,List<&2,Nat>>

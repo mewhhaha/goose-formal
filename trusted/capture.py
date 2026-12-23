@@ -1571,6 +1571,7 @@ class Projection:
                             and keys == {f["ordinal"] for f in tables}
                             and all(f["table"]["mode"] == "dynamic" for f in tables),
                             "expected updates to separate dynamic tables only")
+                    require(len(self.functions) == 1, "updates to several tables cannot use a call")
                     entry["rewrites"] = sorted(keys)
                 else:
                     if output in self.pushes:
@@ -1581,6 +1582,7 @@ class Projection:
                         entry["edit_append"] = self.pushes[output]
                         tables = [f for f in tables if f["ordinal"] != self.pushes[output]]
                     require(len(references) == 1 and len(keys) == 1, "expected one exclusive fixed-length table")
+                    require("walk" not in entry, "expected a list search beside updates to two tables")
                     entry["revision"], = keys
                     if None in edited or any(f["table"]["mode"] == "mutable" for f in tables):
                         require(len(tables) == 1 and tables[0]["table"]["mode"] == "mutable",

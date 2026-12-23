@@ -30,7 +30,7 @@ def source(folder):
     other = next(n for n in nodes.values() if n["kind"] == 18 and n["type_id"] == nodes[nodes[
         nodes[starts[at["symbol"]]["right"]]["left"]]["left"]]["type_id"])
     reject_ir(ir, root, [
-        # Both cursors start before the loop and only the loop changes them.
+        # Both cursors are mutable i64 locals.
         (starts[previous["symbol"]], "flags", 256), (starts[at["symbol"]], "flags", 256),
         (starts[previous["symbol"]], "type_id", 4),
         # The test keeps the sign check in front of the order.
@@ -102,6 +102,7 @@ def signature(folder, receipt):
 
 SMALL = """struct Row { next: i64, hash: i64 }
 struct State { rows: Row[>..]&, own: Row[>..]&, small: i64[>..]&, n: i64 }
+fn twice(x: i64) -> i64 { return x + x; }
 fn both(s: State&, x: i64) { s.rows[x].next = x; s.own[x].next = x; }
 """
 FIND = """s.rows[x].next = -1; var last = -1; var at = s.own[x].next;
@@ -115,6 +116,9 @@ SHAPES = [
     ("s.rows[x].next = x; s.own[x].next = x; s.n = x;", "", False),
     ("s.rows[x].next = x; s.own[x].next = x; return x;", " -> i64", False),
     ("s.n = x; both(s, x);", "", False),
+    ("s.rows[x].next = twice(x); s.own[x].next = x;", "", False),
+    # The kernel has no profile for a search beside one written table.
+    (FIND.replace("s.own[x].next", "0") + "s.rows[x].next = at;", "", False),
     # Other loops over a chain do not have the meaning of this search.
     (FIND.replace("last = at; at = s.rows[at].next;", "at = s.rows[at].next; last = at;")
      + "s.own[x].next = last;", "", False),

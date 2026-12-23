@@ -99,4 +99,20 @@ const free = () => [[-1n, 0n], [-1n, 1n], [-1n, 2n]];
 for (const id of [-1n, 3n, 1n << 32n, -(1n << 63n)]) trap([[-1n, -1n]], free(), id, true);
 trap([], free(), 1n);
 assert(Object.values(count).every(n => n > 0));
+
+// The host check refuses tables that share memory or have a pool.
+const bad = [
+  ["shared header", () => page.writeUInt32LE(base + heads, record + 72)],
+  ["overlapping rows", () => page.writeUInt32LE(base + links + 32, heads)],
+  ["rows in the record", () => page.writeUInt32LE(base + record + 8, tails)],
+  ["header in the rows", () => page.writeUInt32LE(base + heads + 8, tails)],
+  ["pool", () => page.writeUInt32LE(1, tails + 20)],
+];
+for (const [label, change] of bad) {
+  setup([[-1n, -1n]], free());
+  change();
+  assert.throws(() => checkReceiver({signature, wasm}, api.memory, base + record, {
+    stack: base + 60000, limit: base + 65536,
+  }), RangeError, label);
+}
 console.log("Compared type_link", JSON.stringify(count));
