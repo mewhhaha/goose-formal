@@ -9,8 +9,8 @@ import shutil
 import subprocess
 
 from . import reference, slots
-from .capture import (TYPES, called_queries, leaves, nested_entry, nested_field, nested_queries, search_parameter,
-                      walk_parameter, walk_parameters)
+from .capture import (TYPES, called_queries, leaves, loop_budgets, nested_entry, nested_field, nested_queries,
+                      search_parameter, walk_parameter, walk_parameters)
 from .contracts import read_contracts, render, return_value
 from .layout import aggregate_loops, audit_layout, describe
 
@@ -1268,6 +1268,12 @@ def audit_inputs(kernel, signature, capture, function, target):
         if target is not None and (target.get("reserved_row_bytes") != 8 or target.get("reserved_rows")):
             raise ValueError("invalid spare row reservation")
     if target is not None:
+        rounds = {fn["function"]: fn["rounds"] for fn in capture["functions"][1:] if "rounds" in fn}
+        named = {item["function_index"]: item["name"] for item in target["callees"]}
+        listed = target.get("rounds", [])
+        if (set(rounds.values()) - {65} or root.get("rounds", 65) != 65 or len(set(listed)) != len(listed)
+                or [named.get(i) for i in listed] != [n for n in rounds if n in named.values()]):
+            raise ValueError("loops over integers differ from the source")
         entry = nested_entry(capture["functions"])
         queries = [entry] if entry else nested_queries(capture["functions"])
         if target.get("nested_calls") != (len(set(entry["nest"]["calls"])) if entry else None):
@@ -1834,7 +1840,7 @@ def copied_load_statement():
 
 
 def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=None, walks=None, span=False,
-                 breaks=False, nest=None):
+                 breaks=False, nest=None, budgets=None):
     """Match the whole theorem, including quantifiers and all premises.
 
     Reconstruct the expected BendTT terms from the checked signature, without
@@ -1956,6 +1962,13 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                 raise ValueError("missing loop bound for nested calls")
             runner = (f"(Wasm_3a_nested__calls Target_3a_code {slots} x{m} Target_3a_recursion "
                       f"+{nat(len(nest['params']))} {nat(nest['limit'])} +x{walk})")
+        elif budgets is not None:
+            if any(type(b) is not str and b[0] not in tables for b in budgets):
+                raise ValueError("missing loop bound for a nested loop")
+            visits = [nat(int(b[:-1])) if type(b) is str else constructor("Succ", f"(Semantics_3a_rows x{b[0]})")
+                      for b in budgets]
+            ids = vector([constructor("Wasm_3a_Groups", nat(i & 127), nat(i >> 7)) for i in wasm.get("rounds", [])])
+            runner = f"(Wasm_3a_nested__loops Target_3a_code {slots} x{m} {' '.join(visits)} {ids})"
         elif search is not None:
             if search not in tables or walk not in tables or walk == search or not wasm.get("recursive"):
                 raise ValueError("missing independent search bounds")
@@ -2148,7 +2161,8 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False):
     checks = (exact_checks(kernel, signature, target, contracts, post,
                            walk_parameter(root), search_parameter(root), walk_parameters(root),
                            "span" in root, root.get("search", False),
-                           {**nest["nest"], "params": nest["params"]} if nest else None) if signature else {})
+                           {**nest["nest"], "params": nest["params"]} if nest else None,
+                           loop_budgets(capture["functions"])) if signature else {})
     if pin:
         checks["interpreters"] = reference.audit(folder, kernel, target is not None, scope is not None)
     if "\nMask_3a_signed__zero :" in kernel:

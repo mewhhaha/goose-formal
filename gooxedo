@@ -240,7 +240,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "SignedConst.bend", "SignedConstMachine.bend",
                      "SignedAddress.bend", "SignedAddressMachine.bend", "Scale.bend", "Product.bend", "LeafStamp.bend",
                      "BitmapMask.bend", "BitmapSummary.bend", "BitmapMath.bend", "BitmapSource.bend",
-                     "NestSpec.bend", "NestModel.bend", "NestSource.bend", "NestAnswer.bend", "NestTotal.bend", "NestCode.bend", "NestFrame.bend", "NestFlow.bend",
+                     "IntervalSpec.bend", "IntervalModel.bend", "IntervalSource.bend", "IntervalTotal.bend", "IntervalAnswer.bend", "IntervalGuard.bend", "IntervalCode.bend", "IntervalFrame.bend", "IntervalWasm.bend", "EffectSpec.bend", "EffectModel.bend", "EffectSource.bend", "EffectAnswer.bend", "EffectTotal.bend", "EffectGuard.bend", "EffectCode.bend", "EffectFrame.bend", "EffectInner.bend", "EffectOuter.bend", "EffectWasm.bend", "NestSpec.bend", "NestModel.bend", "NestSource.bend", "NestAnswer.bend", "NestTotal.bend", "NestCode.bend", "NestFrame.bend", "NestFlow.bend",
                      "FreshModel.bend", "FreshSource.bend", "FreshMachine.bend",
                      "NestStep.bend", "NestTail.bend", "NestEnter.bend", "NestWasm.bend", "NestGuard.bend",
                      "BitmapSpec.bend", "BitmapSafety.bend", "BitmapWasm.bend", "BitmapPrefix.bend", "BitmapAgreement.bend", "BitmapWrap.bend", "BitmapModulo.bend",

@@ -954,9 +954,27 @@ children. Only a name needs its symbol and type rows.
 It also proves that this call, and every recursive call below it,
 meets the [condition of the search](src/NestGuard.bend).
 
+[`life_find`](examples/tables/interval) finds a root in one set. A set
+is a run of rows in another table, sorted by root. The
+[law](examples/tables/interval/LAWS.bend) describes the search that the
+source makes, so it also covers a run that is not sorted, where halving
+can miss a root. The [condition](examples/tables/interval/conditions.json)
+asks for the set's row and a run inside the other table.
+
+[`life_effect_recursive`](examples/tables/effect) follows the
+alternatives of a place. For each one whose root belongs to the frame,
+it walks the frame's cells and calls that search until one succeeds. The
+[law](examples/tables/effect/LAWS.bend) covers every table and every
+place and frame. The [condition](examples/tables/effect/conditions.json)
+asks for both rows, two finite chains with valid links, and
+[valid runs](docs/contracts.md#runs-of-rows) in all sets. It also proves
+that each search meets its own condition. See
+[a walk inside a walk](docs/wasm.md#a-walk-inside-a-walk) for the bounds
+on both loops.
+
 ### Check the iteration limit
 
-Except for the last five, the table walks above include a `cutoff` law. With the stated
+Except for the last seven, the table walks above include a `cutoff` law. With the stated
 input conditions, any finite run that returns a value agrees with the
 verified result. Once the number of visits exceeds the number of rows,
 all larger budgets also agree. The [counting proof](src/PathBound.bend)
