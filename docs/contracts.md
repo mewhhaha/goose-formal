@@ -293,6 +293,21 @@ host writes each requested view in order, returns normally and leaves
 module state unchanged. It covers the requests made by the program.
 Host failures and device delivery are outside the theorem.
 
+### Insert a row into a bucket
+
+[`type_link`](../examples/tables/type-link) puts one row into the chain of
+its hash bucket. Chains are in ascending row order, and a reindexed row
+goes back to its old place. Its [condition](../examples/tables/type-link/conditions.json)
+requires the row and at least one bucket. The bucket must be empty, end
+in front of the new row, or start a finite chain. The number of buckets
+does not need to be a power of two for the proof. A mask of any other
+length reaches only some of them.
+
+[`O.linked`](../src/OrderedLink.bend) defines the result. In the third
+case `O.gap` follows the chain while its rows are smaller than the new
+one, then the link of the new row and the one in front of it change.
+No hash, no other link and no other bucket changes.
+
 ### Beside a record update
 
 A void body that edits its record can also make one call to a stream

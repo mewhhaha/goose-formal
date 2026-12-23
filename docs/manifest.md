@@ -869,6 +869,10 @@ direct pairs, plus 15 via verified specializations. The Wasm build
 reproduced the native build's checked IR, 3,161 ordered function
 bindings and all 12,213,657 bytes of the compiler library.
 
+`type_link` joined later. It inserts a row into the ordered chain of its
+hash bucket and is the first proof with stores to two tables. The
+numbers above predate it.
+
 ## Compiler events and node links
 
 Full replay at `c2c4e89` checked **273 of 2,803** functions (9.74%).

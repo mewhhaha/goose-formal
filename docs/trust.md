@@ -251,6 +251,26 @@ current memory of fewer than 65536 pages. Header alias tags and global 11 are ze
 Exhaustion and page growth remain in the
 [reserved growth model](manifest.md#reserved-growth).
 
+### Several updated tables
+
+[`type_link`](../examples/tables/type-link) assigns to rows of two
+arrays of one exclusive record. `rewrites` in the receipt lists their
+fields. The kernel derives each listed layout again from its declaration
+and requires every store to name a column of a listed array. All observed
+fields must be listed, so a scalar field, a push, a resize or a read-only
+table beside them is refused. So is a call to such a function.
+
+Both arrays keep their length and address. The theorem assumes that the
+receiver, both headers and both payloads are pairwise disjoint, and that
+both headers have an empty pool field. `checkReceiver` checks these ranges.
+
+A search of the source loop may follow one link column of an updated
+array. The capture accepts only two cursors declared right before the
+loop, the test `at >= 0 && at < limit`, and the two steps
+`previous = at; at = rows[at].next`. The limit may not be a cursor. Its
+[meaning](../src/Semantics.bend) is `S.trail`, which allows one step for
+each row and faults after that.
+
 ### Compiler event recording
 
 The [event proofs](../examples/events.json) use a live, exclusive
