@@ -14,22 +14,25 @@ from changes import checked_rows, reject_ir, reject_wasm
 NAMES = {"life_storage_path", "check_function_cutoff", "opt_unwrap_wide_cast", "life_reached", "life_for_path", "validation_zero_layout", "cg_scalar_only_import", "life_frame_for"}
 
 
-def check_examples(folder, cases):
-    """Check both entry and actual capture, including rejected inputs."""
+def check_examples(folder, cases, model=False):
+    """Check both entry and actual capture, including rejected inputs. Optionally add the extracted model."""
     with tempfile.TemporaryDirectory() as work:
         case = Path(work) / "proof"
         shutil.copytree(folder, case)
         terms = ["import Base", "import ./Semantics.bend as S", "import ./Signed.bend as Z",
                  "import ./Goose.bend as G", "import ./Capture.bend as C"]
-        checks = [("answer", "C.tree()")]
+        checks = [("answer", "G.eval(C.tree(),C.inputs({args}),S.Exact{{}})")]
+        if model:
+            terms.append("import ./Model.bend as M")
+            checks.append(("model", "M.run({args})"))
         if (case / "Requires.bend").exists():
             terms.append("import ./Requires.bend as R")
-            checks.append(("allow", "R.entry()"))
+            checks.append(("allow", "G.eval(R.entry(),C.inputs({args}),S.Exact{{}})"))
         else:
             assert all(allowed is True for _, allowed, _ in cases)
         for i, (args, _, _) in enumerate(cases):
             for name, expr in checks:
-                terms.append(f"\ndef {name}{i}() -> S.Value:\n  G.eval({expr},C.inputs({args}),S.Exact{{}})")
+                terms.append(f"\ndef {name}{i}() -> S.Value:\n  {expr.format(args=args)}")
         (case / "Cases.bend").write_text("\n".join(terms) + "\n")
         subprocess.run(["bend", "Cases.bend", "-o", "Cases.bendtt"], check=True, cwd=case)
         book = ClosedBook((case / "Cases.bendtt").read_text())

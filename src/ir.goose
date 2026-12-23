@@ -53,6 +53,8 @@ let F_ROOT: i64 = 8796093022208;
 let F_CHECKED = 256;
 let F_WRAPPING_CAST = 512;
 let F_MULTI = 8388608;
+let F_FROM_END: i64 = 536870912;
+let F_TO_END: i64 = 1073741824;
 let F_DISPATCH: i64 = 8589934592;
 let S_FUNCTION = 1;
 let S_BUILTIN = 64;
@@ -64,8 +66,8 @@ struct Node {
     integer: i64 = 0, flags: i64 = 0, coerced: i64 = -1, captures: i64 = -1,
 }
 struct Token {
-    source: i64 = -1, line: i64 = -1, target: i64 = -1, len_name: bool = false, push_name: bool = false,
-    append_name: bool = false, literal_len: i64 = -1, literal_at: i64 = 0, stream: i64 = -1,
+    source: i64 = -1, line: i64 = -1, target: i64 = -1, len_name: bool = false, push_name: bool = false, resize_name: bool = false,
+    append_name: bool = false, format_name: bool = false, literal_len: i64 = -1, literal_at: i64 = 0, stream: i64 = -1,
     from_bits: i64 = -1, to_bits: i64 = -1, ctz: bool = false, discard: bool = false,
 }
 struct Symbol { flags: i64 = 0, declaration: i64 = -1, name: i64 = -1 }
@@ -143,7 +145,9 @@ fn read_token(r: json::Reader&, requests: u8[:][:], literals: u16[>..]&) -> Toke
             t.target = target_index(requests, s);
             t.len_name = s == "len";
             t.push_name = s == "push";
+            t.resize_name = s == "resize";
             t.append_name = s == "append";
+            t.format_name = s == "format";
             t.discard = s == "_";
             if s.len >= 2 && s[0] == 34 && s[s.len - 1] == 34 {
                 t.literal_at = literals.len;

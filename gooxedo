@@ -16,12 +16,13 @@ import tempfile
 from threading import Lock
 
 import checkpoints
+import proof_machine
 import proof_paths
 import proof_search
 import proof_writers
 from tools import ci_timing, extractor
 from trusted import bend as elaborator, modulecheck, syntax
-from trusted.capture import Selector, capture_root, replay_rows
+from trusted.capture import Selector, capture_root, described, replay_rows
 from trusted.contracts import describe, read_contracts, render, return_value, unique_keys
 from trusted.kernel import VERDICT, audit, digest, kernel_check, kernel_path
 from trusted.layout import checked_indices, layout
@@ -31,8 +32,6 @@ from trusted.wasm import decode
 
 ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / "build"
-# The fixed CI tool bundle and regression gate independently bind Clang.
-EXTRACT = BUILD / "extract"
 LOCAL_COMPILER = ROOT.parent / "goose-to-wasm/build/bin/goosew"
 SEMANTICS = ("Semantics.bend", "Goose.bend", "Refine.bend")
 PROOF_LIBRARY = ("Finite.bend", "Signed.bend", "Comparison.bend", "Bits.bend")
@@ -40,6 +39,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "TwoBits.bend", "Revision.bend", "WidthCache.bend", "PackedMemo.bend", "MemoField.bend", "ConstantWrap.bend",
                      "OperatorKey.bend", "OperatorMachine.bend", "TableRoles.bend",
                      "WalkAgreement.bend", "Visit.bend", "VisitSource.bend", "VisitCalls.bend",
+                     "MarkRow.bend", "MarkTail.bend", "MarkTailSource.bend", "MarkTailMachine.bend", "MarkChain.bend", "MarkChainSource.bend", "MarkChainMachine.bend",
                      "VisitMachine.bend", "LinearDecision.bend", "LinearSource.bend", "PathUse.bend", "WalkFrame.bend",
                      "EncodedScalar.bend", "Sentinel.bend",
                      "ByteEntry.bend", "ByteField.bend", "ByteFrame.bend", "ByteGuard.bend", "ByteRound.bend",
@@ -58,11 +58,15 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "ScanPatch.bend",
                      "ScanMachine.bend",
                      "ScanFlags.bend",
+                     "ScanEdge.bend",
                      "CacheRound.bend",
                      "CacheSource.bend", "CacheFrame.bend",
                      "CacheProgram.bend",
                      "CacheSteps.bend",
+                     "ByteCursor.bend", "ByteWord.bend", "WordMachine.bend",
                      "CacheInline.bend",
+                     "HashWords.bend",
+                     "HashFrame.bend",
                      "FieldAgreement.bend", "QueryAgreement.bend",
                      "SizeClass.bend", "SizePlan.bend", "SizeVisit.bend", "SizeMemo.bend", "SizeRoot.bend",
                      "SizeStart.bend", "SizeDecision.bend", "SizeQuery.bend", "SizeSource.bend", "SizeFrame.bend",
@@ -141,7 +145,11 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "GuardStart.bend", "GuardStore.bend", "GuardTotal.bend", "GuardTurn.bend", "GuardWalk.bend",
                      "MemoFlag.bend", "MemoFlagProbe.bend", "MemoFlagPublish.bend", "MemoFlagStore.bend",
                      "RunDispatch.bend", "RunEntry.bend", "RunMachine.bend", "RunMachineCode.bend", "RunModel.bend",
-                     "RunRule.bend", "RunSource.bend", "RunTotal.bend", "RunWasm.bend", "SharedSize.bend",
+                     "RunFrame.bend", "RunRule.bend", "RunSource.bend", "RunTotal.bend", "RunWasm.bend", "SharedSize.bend",
+                     "ImageGuard.bend", "StageCalls.bend", "StageCapture.bend", "StageChoice.bend", "StageCode.bend",
+                     "StageDispatch.bend", "StageEntry.bend", "StageExecution.bend", "StageFrame.bend",
+                     "StageMachine.bend", "StageModel.bend", "StageOutput.bend", "StageRefine.bend",
+                     "StageRule.bend", "StageSource.bend", "StageTotal.bend",
                      "GuardedSource.bend", "GuardedPath.bend", "NamespaceSource.bend", "RecordSelfSource.bend",
                      "SliceParamSource.bend",
                      "GuardedMachine.bend",
@@ -154,7 +162,9 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "ZeroLayoutSource.bend", "ZeroLayoutMachine.bend",
                      "ChildWalk.bend", "ChildFrame.bend", "ForPathSource.bend", "ForPathMachine.bend",
                      "ReachedSource.bend", "ReachedMachine.bend",
-                     "WideCastSource.bend", "WideCastMachine.bend",
+                     "WideCast.bend", "WideCastDecision.bend", "WideCastSource.bend", "WideCastMachine.bend",
+                     "IndexKey.bend", "IndexKeyChoice.bend", "IndexKeyMachine.bend", "IndexKeyMember.bend",
+                     "IndexKeySource.bend", "IndexKeyModel.bend", "IndexKeyTranslation.bend", "IndexKeySafety.bend",
                      "FunctionCutoffSource.bend", "FunctionCutoffMachine.bend",
                      "NSName.bend", "TokenRanges.bend", "NSAliasSource.bend",
                      "NameExecution.bend",
@@ -163,7 +173,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "ClassInvariant.bend",
                      "ClassQuery.bend", "ClassFields.bend", "ClassSound.bend", "ClassWarm.bend",
                      "ClassAgreement.bend",
-                     "RootNumber.bend",
+                     "RootNumber.bend", "Enlarge.bend", "RootTables.bend",
                      "KeyHash.bend", "KeyTranslation.bend", "KeySource.bend", "KeyValue.bend",
                      "KeyLoop.bend", "KeyWindow.bend", "KeyMachine.bend",
                      "RowMatch.bend", "RowRange.bend", "RowBound.bend", "RowChoice.bend",
@@ -177,9 +187,9 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "SpanMachine.bend", "SpanRun.bend", "SpanAgreement.bend",
                      "DownSweep.bend", "DownBound.bend", "DownSearch.bend", "DownMachine.bend",
                      "LastMark.bend", "MarkSearch.bend", "MarkMachine.bend",
-                     "NumericRange.bend", "NumericWalk.bend", "NumericModel.bend", "NumericChoice.bend",
-                     "NumericBound.bend", "NumericState.bend", "NumericLoop.bend", "NumericMachine.bend",
-                     "NumericBranches.bend",
+                     "NumericRange.bend", "NumericWalk.bend", "NumericForm.bend", "NumericModel.bend", "NumericChoice.bend",
+                     "CallResult.bend", "NumericBound.bend", "NumericState.bend", "NumericLoop.bend", "NumericMachine.bend",
+                     "NumericBranches.bend", "NumericResult.bend", "FloatCast.bend", "FloatSource.bend",
                      "ArrayCalls.bend", "ArrayCompare.bend", "ArrayFrame.bend", "ArrayGuard.bend",
                      "ArrayResult.bend", "CallPath.bend",
                      "ArrayDecision.bend", "ArrayChoice.bend", "ArrayRange.bend", "ArraySource.bend",
@@ -188,14 +198,14 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "Owner.bend", "Scalar.bend", "Lifetime.bend", "Lookup.bend", "Auto.bend", "Guard.bend",
                      "PathSearch.bend", "LinkedGuard.bend", "QueryByte.bend", "Assume.bend", "Mask.bend", "MaskPacking.bend", "MaskMachine.bend", "MaskWrite.bend", "Leb.bend",
                      "Groups.bend", "LebWrite.bend", "LebMachine.bend", "Complement.bend",
-                     "CompactGroups.bend", "FixedWriter.bend", "CursorGroups.bend", "CursorMachine.bend", "SignedOp.bend", "SignedOpMachine.bend",
+                     "CompactGroups.bend", "FixedWriter.bend", "FixedMachine.bend", "CursorGroups.bend", "CursorMachine.bend", "SignedOp.bend", "SignedOpMachine.bend",
                      "SignedConst.bend", "SignedConstMachine.bend",
                      "SignedAddress.bend", "SignedAddressMachine.bend", "Scale.bend", "Product.bend", "LeafStamp.bend",
                      "BitmapMask.bend", "BitmapSummary.bend", "BitmapMath.bend", "BitmapSource.bend",
                      "BitmapSpec.bend", "BitmapSafety.bend", "BitmapWasm.bend", "BitmapPrefix.bend", "BitmapAgreement.bend", "BitmapWrap.bend", "BitmapModulo.bend",
                      "Trailing.bend",
                      "Quotient.bend", "Shift.bend", "Division.bend", "Divide.bend", "Remainder.bend", "Unsigned.bend",
-                     "Decimal.bend", "DecimalGuard.bend",
+                     "Decimal.bend", "DecimalGuard.bend", "DecimalCapacity.bend", "DecimalLoop.bend", "DecimalWrite.bend", "DecimalSigned.bend", "Binding.bend",
                      "Literal.bend", "Grid.bend", "Rounding.bend", "FloatFold.bend", "DivideBound.bend", "MulLimit.bend",
                      "Sleb.bend", "SignedGroups.bend", "SignedWrite.bend", "SignedMachine.bend",
                      "Width.bend", "WidthMachine.bend", "Rows.bend", "RowPush.bend", "Event.bend", "EventInstruction.bend", "EventMachine.bend",
@@ -211,9 +221,9 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "Ring.bend", "ProbeTable.bend", "ProbeStep.bend", "ProbeSource.bend",
                      "Probing.bend", "ProbeExact.bend", "ProbeResult.bend",
                      "TypeHash.bend", "BucketIndex.bend", "Links.bend", "Chains.bend",
-                     "PathComplete.bend", "PathBound.bend", "PathLoop.bend", "NodeWalk.bend", "NodeMachine.bend", "PathSource.bend",
+                     "PathComplete.bend", "PathBound.bend", "PathLoop.bend", "WalkFinish.bend", "NodeWalk.bend", "NodeMachine.bend", "PathSource.bend",
                      "PathBranch.bend", "PathMachine.bend", "Token.bend", "TokenMachine.bend",
-                     "ByteMatch.bend", "SelectedFlow.bend", "StaticCompare.bend", "StaticViews.bend",
+                     "ByteMatch.bend", "SelectedFlow.bend", "StaticCompare.bend", "StaticViews.bend", "RecordCompare.bend", "OptionChain.bend", "OptionSource.bend",
                      "TokenLoop.bend", "TokenSite.bend", "TokenCall.bend", "TokenBranch.bend",
                      "ParserBounds.bend", "ParserLiteral.bend", "ParserMachine.bend", "LookMachine.bend",
                      "ByteScan.bend", "Each.bend", "Window.bend", "TokenWindow.bend", "WindowMachine.bend", "TokenCompare.bend", "KeywordMachine.bend",
@@ -433,10 +443,14 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                           **({"writer": captured.writer} if captured.writer else {}),
                           **({"output": True} if captured.output else {}),
                           **({"offset_ref": captured.offset_ref} if captured.offset_ref else {}),
+                          **({"word_cell": captured.word_cell} if captured.word_cell else {}),
                           **({"emission": captured.emission} if captured.emission else {}),
                           **({"link": captured.link} if captured.link else {}),
                           **({"revision": captured.revision} if captured.revision is not None else {}),
                           **({"stores": captured.stores} if captured.stores else {}),
+                          **({"resized": captured.resized} if captured.resized else {}),
+                          **({"edit_append": captured.edit_append} if captured.edit_append is not None else {}),
+                          **({"trace": captured.trace} if captured.trace is not None else {}),
                           **({"receiver": captured.receiver} if captured.receiver is not None else {}),
                           **({"projected": captured.projected} if captured.projected else {}),
                           **({"product": captured.product} if captured.product else {})},
@@ -450,7 +464,7 @@ def hashes(folder, target, version, contracts):
     if target is None:
         optional += WASM_FILES
     helpers = [name for name in (*PROOF_LIBRARY, *EXAMPLE_LIBRARIES, *optional) if (folder / name).exists()]
-    for name in ("BINDINGS.bend", "WriterTrace.bend"):
+    for name in ("BINDINGS.bend", "WriterTrace.bend", "MachineTrace.bend"):
         if (folder / name).exists():
             helpers.append(name)
     if target and (folder / "BACKEND.bend").exists():
@@ -482,7 +496,7 @@ def proof_file(directory, name, function):
 def copy_helpers(folder):
     """Include transitive proof dependencies from the library allowlist."""
     pending = [folder / name for name in (*USER_PROOFS, "BINDINGS.bend", "BACKEND.bend", "CALLS.bend", "WriterTrace.bend",
-                                         "Verify.bend", "Model.bend")
+                                         "MachineTrace.bend", "Verify.bend", "Model.bend")
                if (folder / name).is_file()]
     available = {*EXAMPLE_LIBRARIES, *WASM_FILES, *SUPPORT_FILES}
     while pending:
@@ -572,7 +586,7 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
             if captured.tables:
                 shutil.copyfile(ROOT / "src/Tables.bend", folder / "Tables.bend")
                 modules["Verify.bend"] = "import ./Tables.bend as Tables\n" + modules["Verify.bend"]
-            if not captured.results:
+            if not captured.results or captured.receiver is not None:
                 for name in ("RecordWrite.bend", "Store.bend", "Write.bend"):
                     shutil.copyfile(ROOT / "src" / name, folder / name)
                 modules["Verify.bend"] = "import ./RecordWrite.bend as RecordWrite\n" + modules["Verify.bend"]
@@ -653,6 +667,11 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
                                         captured, bool(contracts and contracts.calls))
             (folder / "WriterTrace.bend").write_text(trace)
     copy_helpers(folder)
+    if (folder / "BACKEND.bend").is_file() and re.search(
+            r"^import\s+\./MachineTrace\.bend\b", (folder / "BACKEND.bend").read_text(), re.M):
+        trace = proof_machine.proof(bend, folder, modules["Target.bend"], captured)
+        (folder / "MachineTrace.bend").write_text(trace)
+        copy_helpers(folder)
     return bend, tool, contracts, law_source
 
 
@@ -703,7 +722,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         "excluded": ["callers", "compiler correctness", "optimized code", "runtime behavior"],
     })
     for link in captured.evidence.get("intrinsics", {}).values():
-        if captured.output:
+        if captured.output or captured.trace is not None:
             receipt["assumptions"].append(
                 f"The host service {link['text']} writes the given bytes to its named stream in order, "
                 "returns normally and leaves module state unchanged.")
@@ -726,7 +745,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             "The dynamic byte buffer is live and exclusive, its elements are bytes, "
             "and successful allocation of the appended bytes is possible.")
     for i, layout in enumerate(captured.records):
-        description = ", ".join(f"{f['name']} at byte {f['offset']}" for f in layout["observed"])
+        description = described(layout)
         position = "leading" if not i else f"parameter {i + 1}"
         receipt["assumptions"].append(
             f"The {position} {layout['name']} reference is live, stable and correctly typed "
@@ -748,7 +767,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                     f"p{i} is a live byte buffer in element order. Its contents stay constant during the call.")
                 continue
             columns = ", ".join(f"{c['name']} at ordinal {c['ordinal']}" for c in table["columns"])
-            access = "writable exclusive" if table.get("append") or table.get("revise") or captured.link else "read-only"
+            access = "writable exclusive" if table.get("append") or table.get("revise") or table.get("grow") or captured.link else "read-only"
             receipt["assumptions"].append(
                 f"p{i} is a live {access} table of rows in declaration order. "
                 f"Each observed scalar has its declared bit width. Missing trailing values denote zero. "
@@ -768,6 +787,13 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                           if captured.results else "The result is the complete projected receiver. ")
             receipt["assumptions"].append(
                 separation + output + "The table length is unchanged. Earlier stores are visible to later loads.")
+        elif captured.resized:
+            receipt["assumptions"].append(
+                "The exclusive receiver embeds each enlarged array header. The receiver, payloads and pools are "
+                "pairwise disjoint. The result is the receiver projected onto every enlarged array. "
+                "Each array owns its pool, whose cursor is the end of its last element. "
+                "The cursor is at or above the pool floor. The remaining reservation holds every new element of "
+                "its own array and is within current memory of fewer than 65536 pages. Header alias tags are zero.")
         elif captured.link == "chain":
             receipt["assumptions"].append(
                 "The exclusive receiver, table header, payload and scratch are disjoint. "
@@ -786,7 +812,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "pairwise disjoint and disjoint from every other input. Table lengths are unchanged. "
                 "The result pairs the final projections of these records in parameter order, "
                 "including records that a path leaves unchanged.")
-        elif not captured.results and len(captured.records) > 1:
+        elif (not captured.results or captured.receiver is not None) and len(captured.records) > 1:
             if captured.receiver is None:
                 writable, = [i for i, r in enumerate(captured.records, 1) if not r["name"].startswith("const ")]
             else:
@@ -794,7 +820,12 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             receipt["assumptions"].append(
                 f"Record parameter {writable} is writable and disjoint from every other input, "
                 "including the headers and contents of any observed tables. "
-                "The result is the final projection of that record.")
+                + ("The result pairs the Boolean answer with the final projection of that record."
+                   if captured.results else "The result is the final projection of that record."))
+        elif captured.receiver is not None:
+            receipt["assumptions"].append(
+                "The referenced record is exclusive and disjoint from all other inputs. "
+                "The result pairs the Boolean answer with the final projection of that record.")
         elif captured.evidence["functions"][0].get("guarded_push"):
             receipt["assumptions"].append(
                 "The exclusive record stores disjoint array references. Only its append destination "
@@ -820,7 +851,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             receipt["assumptions"].append(
                 "The referenced global view descriptors and their bytes retain the values "
                 "computed by the checked startup path up to main.")
-        if (captured.returns_view or captured.output) and receipt["wasm"].get("static_views"):
+        if (captured.returns_view or captured.output or captured.trace is not None) and receipt["wasm"].get("static_views"):
             receipt["assumptions"].append(
                 "The referenced static bytes retain their module initialization values. "
                 "Literal views expose contents and length, excluding pointer identity and write permission.")
@@ -928,6 +959,11 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         if captured.returns_view:
             receipt["assumptions"].append(
                 "The originating slice ends below 2^32, so even its one-past pointer fits in i32.")
+        if captured.word_cell:
+            receipt["assumptions"].append(
+                "The exclusive eight-byte i64 cell fits in linear memory and holds its initial value in "
+                "little-endian order. It is disjoint from every byte slice, the result values and scratch. "
+                "The result pairs the returned values with the final cell.")
         if captured.reference:
             receipt["assumptions"].append(
                 "The exclusive 16-byte Wasm record is disjoint from the slice. "
@@ -1631,6 +1667,9 @@ def main():
     cmd.add_argument("checkout", type=Path, help="trusted goose-to-wasm checkout including its Node host")
     cmd.add_argument("modules", nargs="+", type=Path, help="Wasm module receipts")
     cmd.add_argument("-O", type=int, choices=(0, 2), default=2, help="optimization level for the compiler itself")
+    cmd = sub.add_parser("hoists", help="check every array load that a trusted selfhost checkout moves out of a loop")
+    cmd.add_argument("selfhost", type=Path, help="the compiler's selfhost directory")
+    cmd.add_argument("--cc", default=os.environ.get("CC", "clang"))
     cmd = sub.add_parser("optimizer", help="observe and check rewrites in a trusted selfhost checkout")
     cmd.add_argument("module", type=Path, help="trusted -O2 selfhost coverage receipt")
     cmd.add_argument("--cc", default="clang", help="build the instrumented native compiler")
@@ -1689,6 +1728,21 @@ def main():
         return
     if args.command == "hosted":
         hosted(args.checkout.resolve(), [p.resolve() for p in args.modules], args.O)
+        return
+    if args.command == "hoists":
+        from trusted import hoists
+        goosew, _ = compiler()
+        result = {}
+        folder, proof = frontend_proof("hoists", hoists.proofs(), hoists.LIBRARIES, result)
+        hoists.audit(proof)
+        result.update(hoists.measure(args.selfhost.resolve(), Path(goosew).resolve(), args.cc, BUILD))
+        result["proof_sha256"] = digest(proof.read_bytes())
+        path = folder / "hoists.json"
+        path.write_text(json.dumps(result, indent=2) + "\n")
+        for name, run in result["runs"].items():
+            print(f"{name} checked {run['loads']} moved loads and {run['uses']} accesses that use them.")
+        print("This assumes checked lifetimes and disjoint data regions. The emitted instructions are not checked here.")
+        print(path)
         return
     if args.command == "optimizer":
         from trusted import optimizer

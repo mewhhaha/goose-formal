@@ -46,15 +46,15 @@ def body(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) -> S.Val
   C.run(False{},S.Exact{},xs,ys,i,query(xs,ys,i),scan(xs,i))
 
 def projection(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
-  {N.model(P.input(xs,ys),S.word(i)) == body(xs,ys,i) : S.Value}:
+  {N.guard_model(P.input(xs,ys),S.word(i)) == body(xs,ys,i) : S.Value}:
   {==}
 
 def raw(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
-  {N.model(P.input(xs,ys),S.word(i)) == R.result(S.Exact{},xs,ys,i) : S.Value}:
-  Equal.trans(S.Value,N.model(P.input(xs,ys),S.word(i)),body(xs,ys,i),R.result(S.Exact{},xs,ys,i),projection(xs,ys,i),
+  {N.guard_model(P.input(xs,ys),S.word(i)) == R.result(S.Exact{},xs,ys,i) : S.Value}:
+  Equal.trans(S.Value,N.guard_model(P.input(xs,ys),S.word(i)),body(xs,ys,i),R.result(S.Exact{},xs,ys,i),projection(xs,ys,i),
     C.normal(S.Exact{},xs,ys,i,query(xs,ys,i),scan(xs,i),
       B.classifies(1n+S.rows(ys),1n+S.rows(xs),xs,ys,i),good(xs,i)))
 
 def exact(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+id: Nat) ->
-  {N.model(P.input(xs,ys),S.word64(id)) == R.result(S.Exact{},xs,ys,S.bits64(id)) : S.Value}:
+  {N.guard_model(P.input(xs,ys),S.word64(id)) == R.result(S.Exact{},xs,ys,S.bits64(id)) : S.Value}:
   raw(xs,ys,S.bits64(id))
