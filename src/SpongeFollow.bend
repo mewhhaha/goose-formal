@@ -1,7 +1,6 @@
 import Base
 import ./Semantics.bend as S
 import ./Signed.bend as Z
-import ./SpongeCode.bend as O
 import ./SpongeRound.bend as N
 import ./SpongeRun.bend as R
 import ./SpongeSeat.bend as E
@@ -99,10 +98,9 @@ def follow(k: Nat, +i: Nat, +r: Nat, +h: W.Slot, +xs: List<&2,Nat>, +ptr: Nat, +
       +fin = R.finish(p,xs,s,at)
       +low = Cmp.is_le(Z.compare(at,lim))
       +plain = body(n,m,xs,lim,s,at,Nat.add(at,1n),Nat.add(at,2n),Nat.add(at,3n),Nat.add(at,4n),Nat.add(at,5n),Nat.add(at,6n),Nat.add(at,7n),to)
-      +here = O.ready(r,h,xs,ptr,lim,a,b,c,d,w,at,ls)
       %Equal.sym(S.Value,R.blocks(1n+n,p,xs,lim,s,at),S.choose(S.bit(low),plain,fin),stepped(n,m,xs,lim,s,at)) :
         {value(p,xs,K.trips(1n+n,r,h,xs,ptr,lim,s,at,ls)) == _ : S.Value}
       %same(n,m,xs,lim,s,i,at,to,eq) : {value(p,xs,K.trips(1n+n,r,h,xs,ptr,lim,s,at,ls)) == S.choose(S.bit(low),_,fin) : S.Value}
       %spelled(n,m,xs,lim,s,at,to,done,follow(n,1n+i,r,h,xs,ptr,lim,fed,to,next,m,later(i,at,eq))) :
         {value(p,xs,K.trips(1n+n,r,h,xs,ptr,lim,s,at,ls)) == S.choose(S.bit(low),_,fin) : S.Value}
-      turned(Z.compare(at,lim),R.held(xs,at),R.held(xs,S.sum(64n,at,1n)),R.held(xs,S.sum(64n,at,2n)),R.held(xs,S.sum(64n,at,3n)),R.held(xs,S.sum(64n,at,4n)),R.held(xs,S.sum(64n,at,5n)),R.held(xs,S.sum(64n,at,6n)),R.held(xs,S.sum(64n,at,7n)),p,xs,s,at,here,done)
+      turned(Z.compare(at,lim),R.held(xs,at),R.held(xs,S.sum(64n,at,1n)),R.held(xs,S.sum(64n,at,2n)),R.held(xs,S.sum(64n,at,3n)),R.held(xs,S.sum(64n,at,4n)),R.held(xs,S.sum(64n,at,5n)),R.held(xs,S.sum(64n,at,6n)),R.held(xs,S.sum(64n,at,7n)),p,xs,s,at,ls,done)

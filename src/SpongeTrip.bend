@@ -124,14 +124,15 @@ def trip(+r: Nat, +h: W.Slot, +xs: List<&2,Nat>, +ptr: Nat, +lim: Nat, +a: Nat, 
       gate(R.held(xs,pos),gate(R.held(xs,S.sum(64n,pos,1n)),gate(R.held(xs,S.sum(64n,pos,2n)),gate(R.held(xs,S.sum(64n,pos,3n)),gate(R.held(xs,S.sum(64n,pos,4n)),gate(R.held(xs,S.sum(64n,pos,5n)),gate(R.held(xs,S.sum(64n,pos,6n)),gate(R.held(xs,S.sum(64n,pos,7n)),back(text(xs,pos),r,h,xs,ptr,lim,a,b,c,d,w,pos,ls,st)))))))))) : W.Flow}:
   chained(N.load0(),O.ops(),gate(R.held(xs,pos),gate(R.held(xs,S.sum(64n,pos,1n)),gate(R.held(xs,S.sum(64n,pos,2n)),gate(R.held(xs,S.sum(64n,pos,3n)),gate(R.held(xs,S.sum(64n,pos,4n)),gate(R.held(xs,S.sum(64n,pos,5n)),gate(R.held(xs,S.sum(64n,pos,6n)),gate(R.held(xs,S.sum(64n,pos,7n)),back(text(xs,pos),r,h,xs,ptr,lim,a,b,c,d,w,pos,ls,st))))))))),r,h,xs,ptr,lim,a,b,c,d,w,pos,ls,st,m,N.cut(),spelled(F.path(P.step(N.load0(),W.Run{O.ready(r,h,xs,ptr,lim,a,b,c,d,w,pos,ls),W.EmptyStack{},st},m)),R.place(56n,R.place(48n,R.place(40n,R.place(32n,R.place(24n,R.place(16n,R.place(8n,W.byte(xs,pos),W.byte(xs,S.sum(64n,pos,1n))),W.byte(xs,S.sum(64n,pos,2n))),W.byte(xs,S.sum(64n,pos,3n))),W.byte(xs,S.sum(64n,pos,4n))),W.byte(xs,S.sum(64n,pos,5n))),W.byte(xs,S.sum(64n,pos,6n))),W.byte(xs,S.sum(64n,pos,7n))),text(xs,pos),r,h,xs,ptr,lim,a,b,c,d,w,pos,ls,st,{==},from0(r,h,xs,ptr,lim,a,b,c,d,w,pos,ls,st,m)))
 
-# All trips on the numbers in the locals. A trap keeps nothing.
+# All trips on the numbers in the locals. The end keeps the locals from
+# before the last test. A trap keeps nothing.
 type Done is Data:
   Out{s: T.Sponge, at: Nat, ls: W.Locals}
   Stuck{}
 
-def flow(st: W.State, x: Done) -> W.Flow:
+def flow(+r: Nat, +h: W.Slot, +xs: List<&2,Nat>, +ptr: Nat, +lim: Nat, st: W.State, x: Done) -> W.Flow:
   match x:
-    case Out{s,at,ls}: W.Jump{0n,ls,st}
+    case Out{T.Lanes{+a,+b,+c,+d,+w},+pos,+ls}: W.Jump{0n,O.ready(r,h,xs,ptr,lim,a,b,c,d,w,pos,ls),st}
     case Stuck{}: W.Trap{}
 
 def kept(h: Bool, x: Done) -> Done: Bool.pick(Done,h,x,Stuck{})
@@ -140,7 +141,7 @@ def trips(k: Nat, +r: Nat, +h: W.Slot, +xs: List<&2,Nat>, +ptr: Nat, +lim: Nat, 
   match k s:
     case 0n _: Stuck{}
     case 1n+n T.Lanes{+a,+b,+c,+d,+w}:
-      Bool.pick(Done,Cmp.is_gt(Z.compare(pos,lim)),Out{T.Lanes{a,b,c,d,w},pos,O.ready(r,h,xs,ptr,lim,a,b,c,d,w,pos,ls)},
+      Bool.pick(Done,Cmp.is_gt(Z.compare(pos,lim)),Out{T.Lanes{a,b,c,d,w},pos,ls},
         kept(R.held(xs,pos),kept(R.held(xs,S.sum(64n,pos,1n)),kept(R.held(xs,S.sum(64n,pos,2n)),kept(R.held(xs,S.sum(64n,pos,3n)),kept(R.held(xs,S.sum(64n,pos,4n)),kept(R.held(xs,S.sum(64n,pos,5n)),kept(R.held(xs,S.sum(64n,pos,6n)),kept(R.held(xs,S.sum(64n,pos,7n)),trips(n,r,h,xs,ptr,lim,T.feed(T.Lanes{a,b,c,d,w},text(xs,pos)),S.sum(64n,pos,8n),N.end0(r,h,xs,ptr,lim,a,b,c,d,w,pos,ls,text(xs,pos))))))))))))
 
 def turn(k: Nat, +ops: W.Code, +ls: W.Locals, +st: W.State, +m: Nat) ->
@@ -160,12 +161,12 @@ def trapped(k: Nat, +ops: W.Code, +m: Nat) -> {F.path(W.rounds(k,ops,W.Trap{},m)
     case 0n: {==}
     case 1n+n: {==}
 
-def settle(out: Bool, h0: Bool, h1: Bool, h2: Bool, h3: Bool, h4: Bool, h5: Bool, h6: Bool, h7: Bool, +k: Nat, +ops: W.Code, +s: T.Sponge, +pos: Nat, +here: W.Locals, +next: W.Locals, +st: W.State, +m: Nat, +done: Done,
-           +rest: {F.path(W.rounds(k,ops,W.Jump{0n,next,st},m)) == flow(st,done) : W.Flow}) ->
-  {F.path(W.rounds(k,ops,Bool.pick(W.Flow,out,W.Jump{1n,here,st},gate(h0,gate(h1,gate(h2,gate(h3,gate(h4,gate(h5,gate(h6,gate(h7,W.Jump{0n,next,st}))))))))),m)) ==
-    flow(st,Bool.pick(Done,out,Out{s,pos,here},kept(h0,kept(h1,kept(h2,kept(h3,kept(h4,kept(h5,kept(h6,kept(h7,done)))))))))) : W.Flow}:
+def settle(out: Bool, h0: Bool, h1: Bool, h2: Bool, h3: Bool, h4: Bool, h5: Bool, h6: Bool, h7: Bool, +k: Nat, +ops: W.Code, +r: Nat, +h: W.Slot, +xs: List<&2,Nat>, +ptr: Nat, +lim: Nat, +a: Nat, +b: Nat, +c: Nat, +d: Nat, +w: Nat, +pos: Nat, +ls: W.Locals, +next: W.Locals, +st: W.State, +m: Nat, +done: Done,
+           +rest: {F.path(W.rounds(k,ops,W.Jump{0n,next,st},m)) == flow(r,h,xs,ptr,lim,st,done) : W.Flow}) ->
+  {F.path(W.rounds(k,ops,Bool.pick(W.Flow,out,W.Jump{1n,O.ready(r,h,xs,ptr,lim,a,b,c,d,w,pos,ls),st},gate(h0,gate(h1,gate(h2,gate(h3,gate(h4,gate(h5,gate(h6,gate(h7,W.Jump{0n,next,st}))))))))),m)) ==
+    flow(r,h,xs,ptr,lim,st,Bool.pick(Done,out,Out{T.Lanes{a,b,c,d,w},pos,ls},kept(h0,kept(h1,kept(h2,kept(h3,kept(h4,kept(h5,kept(h6,kept(h7,done)))))))))) : W.Flow}:
   match out h0 h1 h2 h3 h4 h5 h6 h7:
-    case True{} _ _ _ _ _ _ _ _: escaped(k,ops,here,st,m)
+    case True{} _ _ _ _ _ _ _ _: escaped(k,ops,O.ready(r,h,xs,ptr,lim,a,b,c,d,w,pos,ls),st,m)
     case False{} False{} _ _ _ _ _ _ _: trapped(k,ops,m)
     case False{} True{} False{} _ _ _ _ _ _: trapped(k,ops,m)
     case False{} True{} True{} False{} _ _ _ _ _: trapped(k,ops,m)
@@ -190,7 +191,7 @@ def once(k: Nat, +r: Nat, +h: W.Slot, +xs: List<&2,Nat>, +ptr: Nat, +lim: Nat, +
   P.rounds(k,ops,P.step(ops,W.Run{O.ready(r,h,xs,ptr,lim,a,b,c,d,w,pos,ls),W.EmptyStack{},st},m),m)
 
 def looped(k: Nat, +r: Nat, +h: W.Slot, +xs: List<&2,Nat>, +ptr: Nat, +lim: Nat, +s: T.Sponge, +pos: Nat, +ls: W.Locals, +st: W.State, +m: Nat, +same: N.Next(r,h,xs,ptr,lim,s,pos,ls)) ->
-  {F.path(W.rounds(k,O.ops(),W.Jump{0n,ls,st},m)) == flow(st,trips(k,r,h,xs,ptr,lim,s,pos,ls)) : W.Flow}:
+  {F.path(W.rounds(k,O.ops(),W.Jump{0n,ls,st},m)) == flow(r,h,xs,ptr,lim,st,trips(k,r,h,xs,ptr,lim,s,pos,ls)) : W.Flow}:
   match k s:
     case 0n _: {==}
     case 1n+ +n T.Lanes{+a,+b,+c,+d,+w}:
@@ -200,39 +201,7 @@ def looped(k: Nat, +r: Nat, +h: W.Slot, +xs: List<&2,Nat>, +ptr: Nat, +lim: Nat,
       +next = N.end0(r,h,xs,ptr,lim,a,b,c,d,w,pos,ls,v)
       Equal.trans(W.Flow,F.path(W.rounds(1n+n,O.ops(),W.Jump{0n,ls,st},m)),
         F.path(W.rounds(n,O.ops(),Bool.pick(W.Flow,Cmp.is_gt(Z.compare(pos,lim)),W.Jump{1n,O.ready(r,h,xs,ptr,lim,a,b,c,d,w,pos,ls),st},gate(R.held(xs,pos),gate(R.held(xs,S.sum(64n,pos,1n)),gate(R.held(xs,S.sum(64n,pos,2n)),gate(R.held(xs,S.sum(64n,pos,3n)),gate(R.held(xs,S.sum(64n,pos,4n)),gate(R.held(xs,S.sum(64n,pos,5n)),gate(R.held(xs,S.sum(64n,pos,6n)),gate(R.held(xs,S.sum(64n,pos,7n)),back(text(xs,pos),r,h,xs,ptr,lim,a,b,c,d,w,pos,ls,st)))))))))),m)),
-        flow(st,trips(1n+n,r,h,xs,ptr,lim,T.Lanes{a,b,c,d,w},pos,ls)),
+        flow(r,h,xs,ptr,lim,st,trips(1n+n,r,h,xs,ptr,lim,T.Lanes{a,b,c,d,w},pos,ls)),
         once(n,r,h,xs,ptr,lim,a,b,c,d,w,pos,ls,st,m,same),
-        settle(Cmp.is_gt(Z.compare(pos,lim)),R.held(xs,pos),R.held(xs,S.sum(64n,pos,1n)),R.held(xs,S.sum(64n,pos,2n)),R.held(xs,S.sum(64n,pos,3n)),R.held(xs,S.sum(64n,pos,4n)),R.held(xs,S.sum(64n,pos,5n)),R.held(xs,S.sum(64n,pos,6n)),R.held(xs,S.sum(64n,pos,7n)),n,O.ops(),T.Lanes{a,b,c,d,w},pos,O.ready(r,h,xs,ptr,lim,a,b,c,d,w,pos,ls),next,st,m,
+        settle(Cmp.is_gt(Z.compare(pos,lim)),R.held(xs,pos),R.held(xs,S.sum(64n,pos,1n)),R.held(xs,S.sum(64n,pos,2n)),R.held(xs,S.sum(64n,pos,3n)),R.held(xs,S.sum(64n,pos,4n)),R.held(xs,S.sum(64n,pos,5n)),R.held(xs,S.sum(64n,pos,6n)),R.held(xs,S.sum(64n,pos,7n)),n,O.ops(),r,h,xs,ptr,lim,a,b,c,d,w,pos,ls,next,st,m,
           trips(n,r,h,xs,ptr,lim,fed,to,next),looped(n,r,h,xs,ptr,lim,fed,to,next,st,m,N.next(r,h,xs,ptr,lim,a,b,c,d,w,pos,ls,v))))
-
-# The locals at the end still hold the sponge and the cursor.
-def Kept(+r: Nat, +h: W.Slot, +xs: List<&2,Nat>, +ptr: Nat, +lim: Nat, x: Done) -> Data:
-  match x:
-    case Out{s,at,ls}: N.Next(r,h,xs,ptr,lim,s,at,ls)
-    case Stuck{}: Unit
-
-def held(+r: Nat, +h: W.Slot, +xs: List<&2,Nat>, +ptr: Nat, +lim: Nat, out: Bool, h0: Bool, h1: Bool, h2: Bool, h3: Bool, h4: Bool, h5: Bool, h6: Bool, h7: Bool, +here: Done, +done: Done, first: Kept(r,h,xs,ptr,lim,here), rest: Kept(r,h,xs,ptr,lim,done)) ->
-  Kept(r,h,xs,ptr,lim,Bool.pick(Done,out,here,kept(h0,kept(h1,kept(h2,kept(h3,kept(h4,kept(h5,kept(h6,kept(h7,done)))))))))):
-  match out h0 h1 h2 h3 h4 h5 h6 h7:
-    case True{} _ _ _ _ _ _ _ _: first
-    case False{} False{} _ _ _ _ _ _ _: Unit{}
-    case False{} True{} False{} _ _ _ _ _ _: Unit{}
-    case False{} True{} True{} False{} _ _ _ _ _: Unit{}
-    case False{} True{} True{} True{} False{} _ _ _ _: Unit{}
-    case False{} True{} True{} True{} True{} False{} _ _ _: Unit{}
-    case False{} True{} True{} True{} True{} True{} False{} _ _: Unit{}
-    case False{} True{} True{} True{} True{} True{} True{} False{} _: Unit{}
-    case False{} True{} True{} True{} True{} True{} True{} True{} False{}: Unit{}
-    case False{} True{} True{} True{} True{} True{} True{} True{} True{}: rest
-
-def stays(k: Nat, +r: Nat, +h: W.Slot, +xs: List<&2,Nat>, +ptr: Nat, +lim: Nat, +s: T.Sponge, +pos: Nat, +ls: W.Locals) -> Kept(r,h,xs,ptr,lim,trips(k,r,h,xs,ptr,lim,s,pos,ls)):
-  match k s:
-    case 0n _: Unit{}
-    case 1n+n T.Lanes{+a,+b,+c,+d,+w}:
-      +v = text(xs,pos)
-      +to = S.sum(64n,pos,8n)
-      +fed = T.feed(T.Lanes{a,b,c,d,w},v)
-      +next = N.end0(r,h,xs,ptr,lim,a,b,c,d,w,pos,ls,v)
-      +n = n
-      held(r,h,xs,ptr,lim,Cmp.is_gt(Z.compare(pos,lim)),R.held(xs,pos),R.held(xs,S.sum(64n,pos,1n)),R.held(xs,S.sum(64n,pos,2n)),R.held(xs,S.sum(64n,pos,3n)),R.held(xs,S.sum(64n,pos,4n)),R.held(xs,S.sum(64n,pos,5n)),R.held(xs,S.sum(64n,pos,6n)),R.held(xs,S.sum(64n,pos,7n)),Out{T.Lanes{a,b,c,d,w},pos,O.ready(r,h,xs,ptr,lim,a,b,c,d,w,pos,ls)},trips(n,r,h,xs,ptr,lim,fed,to,next),
-        {==},stays(n,r,h,xs,ptr,lim,fed,to,next))
