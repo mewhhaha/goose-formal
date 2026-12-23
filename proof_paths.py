@@ -39,7 +39,7 @@ def replace(t, pivot, value):
 
 
 def full_width(t):
-    """Drop a truncation to the width that a literal's bits already have.
+    """Drop a truncation to a width that a literal already has.
 
     Source and machine then test a parameter against the same term. Both
     sides are closed, so the kernel sees them as equal.
@@ -48,6 +48,9 @@ def full_width(t):
         return t
     t = Term(t.name, tuple(map(full_width, t.args)))
     if t.name == "Bits_3a_truncate" and t.args[1].name == "Bits_3a_expand" and t.args[0] == t.args[1].args[1]:
+        return t.args[1]
+    if (t.name == "Bits_3a_low" and t.args[0].name == t.args[1].name == "#"
+            and t.args[1].args[0] < 1 << min(t.args[0].args[0], 8)):
         return t.args[1]
     return t
 
@@ -530,15 +533,37 @@ class Search:
 
     def decision(self, pivot):
         """The recorded outcome of a test that the path has already made."""
-        if not self.remember or pivot not in self.decided:
+        if not self.remember:
             return None
-        if pivot not in self.facts:
-            if pivot in self.repeated:
-                raise Unsupported("a kept decision was lost")
-            self.repeated.add(pivot)
-            raise Repeated()
+        if pivot not in self.decided:
+            return self.ranked(pivot)
+        self.keep(pivot)
         name, ctor, _ = self.facts[pivot]
         return pivot, Term("." + ctor), name
+
+    def keep(self, *pivots):
+        """Search again with these decisions as evidence, unless they already are."""
+        lost = [p for p in pivots if p not in self.facts]
+        if lost:
+            if self.repeated.issuperset(lost):
+                raise Unsupported("a kept decision was lost")
+            self.repeated.update(lost)
+            raise Repeated()
+
+    def ranked(self, pivot):
+        """An index that passed a signed check of both ends is a row number."""
+        if pivot.name != "Nat.cmp":
+            return None
+        index, size = pivot.args
+        lower = Term("Signed_3a_compare", (index, Term("#", (0,))))
+        upper = Term("Signed_3a_compare", (index, size))
+        if self.decided.get(lower) not in ("EQ", "GT") or self.decided.get(upper) != "LT":
+            return None
+        self.keep(lower, upper)
+        self.used_guards.add("edit")
+        first, ctor, _ = self.facts[lower]
+        return pivot, Term(".LT"), (f"E.ranked_from({ctor}{{}}, {index.pretty()}, {size.pretty()}, {{==}}, "
+                                    f"{first}, {self.facts[upper][0]})")
 
     def known(self):
         return [f"+{name}: {{{ctor}{{}} == {pivot.pretty()} : {kind}}}"
@@ -576,7 +601,8 @@ class Search:
             pivot, kind, cases = self.pivot(data)
             aligned = self.decision(pivot)
             if not aligned:
-                coverage = self.bounds(data, pivot) if self.prefix != "part" else None
+                # A stored row is found by the bare comparison, which ranked() settles.
+                coverage = self.bounds(data, pivot) if self.prefix != "part" and not self.remember else None
                 aligned = self.linked_zero(data, pivot) if not coverage else None
         if flags:
             value = self.flag_cases(data, flags, args)
@@ -676,7 +702,9 @@ def inspect(bend, run, source, modules, expected):
     """Ask the ordinary elaborator for the computational terms only."""
     with tempfile.TemporaryDirectory() as temp:
         dest = Path(temp)
-        for name in ("Goose", "Semantics", "Bits", "Signed", "Contracts", "Wasm", "RowEdit", "NarrowSum", "Arithmetic", "Mask", "Shift", "ListLinks", "Token"):
+        for name in ("Goose", "Semantics", "Bits", "Signed", "Contracts", "Wasm", "RowEdit", "NarrowSum",
+                     "Arithmetic", "Bounds", "Complement", "Groups", "Leb", "Guard", "Mask", "Refine", "Residue", "Shift",
+                     "Slices", "ListLinks", "Token"):
             shutil.copyfile(source / f"{name}.bend", dest / f"{name}.bend")
         (dest / "Capture.bend").write_text(modules["Capture.bend"])
         imports = IMPORTS + "import ./RowEdit.bend as RowEdit\n"

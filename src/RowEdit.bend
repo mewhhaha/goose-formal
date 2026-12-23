@@ -1,5 +1,6 @@
 import Base
 import ./Semantics.bend as S
+import ./Guard.bend as H
 import ./ListLinks.bend as K
 import ./NarrowSum.bend as N
 import ./Bits.bend as B
@@ -149,6 +150,31 @@ def narrow_sum(+n: Nat, +a: Nat, +b: Nat) -> {S.sum(n,a,b) == B.low(n,S.sum(n,a,
 
 def impossible(-T: Type, wrong: {True{} == False{} : Bool}) -> T:
   Empty.absurd(T,%wrong : Bool.pick(Type,_,Unit,Empty) Unit{})
+
+# A signed index that passed both checks names an existing row.
+def ranked(+c: Cmp, +lo: Cmp, +hi: Cmp, valid: H.Covered(Cmp.is_lt(c),lo,hi),
+           from: {False{} == Cmp.is_lt(lo) : Bool}, below: {LT{} == hi : Cmp}) -> {LT{} == c : Cmp}:
+  match c lo hi:
+    case LT{} _ _: {==}
+    case EQ{} LT{} _: impossible({LT{} == EQ{} : Cmp},Equal.sym(Bool,False{},True{},from))
+    case EQ{} EQ{} LT{}: Empty.absurd({LT{} == EQ{} : Cmp},valid)
+    case EQ{} EQ{} EQ{}: below
+    case EQ{} EQ{} GT{}: impossible({LT{} == EQ{} : Cmp},%below : {True{} == Cmp.is_lt(_) : Bool} {==})
+    case EQ{} GT{} LT{}: Empty.absurd({LT{} == EQ{} : Cmp},valid)
+    case EQ{} GT{} EQ{}: below
+    case EQ{} GT{} GT{}: impossible({LT{} == EQ{} : Cmp},%below : {True{} == Cmp.is_lt(_) : Bool} {==})
+    case GT{} LT{} _: impossible({LT{} == GT{} : Cmp},Equal.sym(Bool,False{},True{},from))
+    case GT{} EQ{} LT{}: Empty.absurd({LT{} == GT{} : Cmp},valid)
+    case GT{} EQ{} EQ{}: impossible({LT{} == GT{} : Cmp},%below : {True{} == Cmp.is_lt(_) : Bool} {==})
+    case GT{} EQ{} GT{}: below
+    case GT{} GT{} LT{}: Empty.absurd({LT{} == GT{} : Cmp},valid)
+    case GT{} GT{} EQ{}: impossible({LT{} == GT{} : Cmp},%below : {True{} == Cmp.is_lt(_) : Bool} {==})
+    case GT{} GT{} GT{}: below
+
+def ranked_from(+lo: Cmp, +i: Nat, +n: Nat, from: {False{} == Cmp.is_lt(lo) : Bool}, +first: {lo == Z.compare(i,0n) : Cmp},
+           below: {LT{} == Z.compare(i,n) : Cmp}) -> {LT{} == Nat.cmp(i,n) : Cmp}:
+  ranked(Nat.cmp(i,n),Z.compare(i,0n),Z.compare(i,n),H.covered(i,n),
+         %first : {False{} == Cmp.is_lt(_) : Bool} from,below)
 
 # A store leaves the other fields of its row as they were, also when it
 # has to extend a short row.
