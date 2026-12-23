@@ -5,6 +5,9 @@ import ir;
 // its arguments, even if a parameter is unused in the body.
 struct Binding { symbol: i64, ty: i64 }
 struct Context { ir: IR, bindings: const Binding[:], function: Node, cell: i64 }
+// An array parameter of an inlined helper, with the ordinal of the field
+// that it borrows.
+struct ArrayView { symbol: i64, ty: i64, field: i64 }
 struct IndexedFold {
     loop_id: i64, condition: i64, child: i64, action: i64, advance: i64,
     cursor: Binding, acc: Binding,
@@ -25,7 +28,7 @@ root struct Work {
     // answer is already bound to a local.
     nested_child: i64 = -1, answered: i64 = -1, answer: i64 = -1,
     pending: i64[>..], fields: i64[>..],
-    flags: i64[>..], shared: i64[>..]
+    flags: i64[>..], shared: i64[>..], views: ArrayView[>..]
 }
 
 // Thread the module flags read by this call graph through every
@@ -508,6 +511,12 @@ fn member(c: Context, n: Node, work: Work&, table: bool = false) -> i64, i64 {
 
 fn table_member(c: Context, base: Node, work: Work&) -> i64, i64 {
     let ir = c.ir;
+    let name = if base.kind == N_UNARY && base.integer == 23 && base.left >= 0 { ir.nodes[base.left] } else { base };
+    if work.views.len > 0 && name.kind == N_NAME && name.coerced < 0 && base.coerced < 0 {
+        for view in work.views {
+            if view.symbol == name.symbol && view.ty == name.ty { return c.cell, view.field; }
+        }
+    }
     if base.coerced < 0 && base.kind == N_UNARY && base.integer == 23 && base.left >= 0 {
         let owner = ir.nodes[base.left];
         if owner.ty >= 0 && ir.types[owner.ty].kind == 7 && ir.types[owner.ty].element == base.ty &&
@@ -2138,6 +2147,18 @@ fn resize_builtin(ir: IR, n: Node) -> bool {
            s.name >= 0 && ir.tokens[s.name].resize_name;
 }
 
+fn exclusive_array(ir: IR, ty: i64) -> bool {
+    return ty >= 0 && ir.types[ty].kind == 7 && ir.types[ty].flags == 0 && row_type(ir, ty) == I32;
+}
+
+// A void helper whose leading parameters are exclusive i32 arrays. Its
+// body is part of the caller, so no array reference reaches the model.
+fn array_call(ir: IR, n: Node) -> bool {
+    if n.kind != N_CALL || n.symbol < 0 || ir.symbols[n.symbol].declaration < 0 { return false; }
+    let f = ir.nodes[ir.symbols[n.symbol].declaration];
+    return f.kind == N_FUNCTION && f.first >= 0 && exclusive_array(ir, ir.nodes[f.first].ty);
+}
+
 // Any table update needs a checked successor for the following action.
 fn table_update(ir: IR, id: i64) -> bool {
     let n = ir.nodes[id];
@@ -2148,8 +2169,10 @@ fn table_update(ir: IR, id: i64) -> bool {
 // elements have no other live reference during the update.
 fn owned_array(c: Context, header: Node, work: Work&) -> i64, i64 {
     let ir = c.ir;
-    if header.kind != N_MEMBER || header.coerced >= 0 || row_type(ir, header.ty) != I32 ||
-       ir.types[header.ty].kind != 5 || ir.types[header.ty].flags != 0 {
+    let base = if header.kind == N_UNARY && header.integer == 23 && header.left >= 0 { ir.nodes[header.left] } else { header };
+    let view = base.kind == N_NAME && exclusive_array(ir, base.ty);
+    if header.coerced >= 0 || (!view && (header.kind != N_MEMBER || row_type(ir, header.ty) != I32 ||
+       ir.types[header.ty].kind != 5 || ir.types[header.ty].flags != 0)) {
         reject(ir, header, "expected an embedded i32 array");
     }
     let slot, key = table_member(c, header, work);
@@ -2264,11 +2287,130 @@ fn edit_trace(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     out.append(str(", v", c.cell, ", ", ordinal, "n)"));
 }
 
+// Statements after a branch are repeated on both of its sides, so an
+// assignment inside the branch simply shadows the earlier local. The next
+// statement is the last item of todo. Both stacks are restored on return.
+recursive fn array_actions(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, todo: i64[>..]&, work: Work&, out: u8[>..]&) {
+    if todo.len == 0 { out.append(str("v", cell)); return; }
+    let id = todo[todo.len - 1];
+    let n = ir.nodes[id];
+    todo.pop();
+    let base = todo.len;
+    if n.kind == N_BLOCK {
+        var item = n.first;
+        while item >= 0 { todo.push(item); item = ir.nodes[item].next; }
+        var low = base;
+        var high = todo.len - 1;
+        while low < high {
+            let swap = todo[low];
+            todo[low] = todo[high];
+            todo[high] = swap;
+            low++;
+            high--;
+        }
+        array_actions(ir, f, cell, bs, todo, work, out);
+    } else if n.kind == N_IF {
+        if n.left < 0 || n.right < 0 || ir.nodes[n.left].ty != BOOL || n.ty != 0 || n.coerced >= 0 {
+            reject(ir, n, "expected a void branch in an array update");
+        }
+        out.append("S.choose(");
+        expr(Context { ir, bs, f, cell }, n.left, work, out);
+        out.append(", ");
+        todo.push(n.right);
+        array_actions(ir, f, cell, bs, todo, work, out);
+        todo.pop();
+        out.append(", ");
+        if n.third >= 0 { todo.push(n.third); }
+        array_actions(ir, f, cell, bs, todo, work, out);
+        out.push(')');
+    } else if n.kind == N_VARIABLE || (n.kind == N_ASSIGN && n.left >= 0 && ir.nodes[n.left].kind == N_NAME) {
+        let assign = n.kind == N_ASSIGN;
+        let symbol = if assign { ir.nodes[n.left].symbol } else { n.symbol };
+        let ty = if assign { ir.nodes[n.left].ty } else { n.ty };
+        if n.right < 0 || symbol < 0 || ir.nodes[n.right].ty != ty || ty < BOOL || ty > U64 ||
+           (assign && (n.integer != 36 || n.symbol >= 0 || latest(bs, symbol) < 0)) ||
+           (!assign && (n.flags & F_MULTI) != 0) {
+            reject(ir, n, "expected a scalar local in an array update");
+        }
+        out.append("S.bind(");
+        expr(Context { ir, bs, f, cell }, n.right, work, out);
+        out.append(str(", +v", bs.len, " => "));
+        bs.push(Binding { symbol, ty });
+        array_actions(ir, f, cell, bs, todo, work, out);
+        bs.pop();
+        out.push(')');
+    } else {
+        let grow = resize_builtin(ir, n);
+        if !grow && !element_assignment(ir, n) { reject(ir, n, "expected an array update"); }
+        if base > 0 { out.append("S.chain("); }
+        if grow { resize_table(Context { ir, bs, f, cell }, n, work, out); }
+        else { edit_element(Context { ir, bs, f, cell }, n, work, out); }
+        if base > 0 {
+            out.append(str(", +v", cell, " => "));
+            array_actions(ir, f, cell, bs, todo, work, out);
+            out.push(')');
+        }
+    }
+    while todo.len > base { todo.pop(); }
+    todo.push(id);
+}
+
+// Each leading argument borrows a different array of the record. Scalar
+// arguments are evaluated once, in order, before the body.
+fn inline_arrays(c: Context, n: Node, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let f = ir.nodes[ir.symbols[n.symbol].declaration];
+    if work.views.len > 0 || f.left >= 0 || f.right < 0 || (f.flags & (16 | 8)) != 0 ||
+       n.left < 0 || ir.nodes[n.left].kind != N_NAME || ir.nodes[n.left].symbol != n.symbol {
+        reject(ir, n, "expected one direct array update");
+    }
+    var bs: Binding[>..] = [];
+    bs.append(c.bindings);
+    var views: ArrayView[>..] = [];
+    var arg = n.first;
+    var param = f.first;
+    while arg >= 0 && param >= 0 && exclusive_array(ir, ir.nodes[param].ty) {
+        let a = ir.nodes[arg];
+        if a.kind != N_UNARY || a.integer != 49 || a.coerced >= 0 || a.left < 0 || a.ty != ir.nodes[param].ty {
+            reject(ir, a, "expected an embedded array argument");
+        }
+        let slot, field = owned_array(c, ir.nodes[a.left], work);
+        for view in views {
+            if view.field == field { reject(ir, a, "expected distinct arrays"); }
+        }
+        views.push(ArrayView { ir.nodes[param].symbol, a.ty, field });
+        arg = a.next;
+        param = ir.nodes[param].next;
+    }
+    var close = 0;
+    while arg >= 0 && param >= 0 {
+        let p = ir.nodes[param];
+        if p.right >= 0 || p.ty != ir.nodes[arg].ty || p.ty < BOOL || p.ty > U64 {
+            reject(ir, p, "expected a scalar parameter");
+        }
+        // Later arguments still use the caller's bindings by symbol.
+        out.append("S.bind(");
+        expr(Context { ir, bs, c.function, c.cell }, arg, work, out);
+        out.append(str(", +v", bs.len, " => "));
+        bs.push(Binding { p.symbol, p.ty });
+        close++;
+        arg = ir.nodes[arg].next;
+        param = p.next;
+    }
+    if arg >= 0 || param >= 0 { reject(ir, n, "argument count mismatch"); }
+    work.views.append(views);
+    var todo: i64[>..] = [f.right];
+    array_actions(ir, c.function, c.cell, &bs, &todo, work, out);
+    while work.views.len > 0 { work.views.pop(); }
+    for i in close { out.push(')'); }
+}
+
 // One call or assignment on the current version of the record.
 fn edit_action(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     let ir = c.ir;
     let n = ir.nodes[id];
     if push_builtin(ir, n) { edit_push(c, n, work, out); return; }
+    if array_call(ir, n) { inline_arrays(c, n, work, out); return; }
     if output_call(ir, n) {
         edit_trace(c, id, work, out);
     } else if n.kind == N_CALL && effect_call(ir, id) {
