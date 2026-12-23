@@ -18,6 +18,7 @@ from threading import Lock
 import checkpoints
 import proof_machine
 import proof_paths
+import proof_loops
 import proof_recursion
 import proof_search
 import proof_writers
@@ -437,13 +438,20 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
     paths = [Path(p).resolve() for p in tables["sources"]]
     selectors = []
     indices = []
+    checked = []
     for request, path in zip(requests, targets):
         if paths.count(path) != 1:
             raise ValueError(f"expected exactly one checked module for {path}")
         index = paths.index(path)
         indices.append(index)
         node = lookup.select(request.function, request.params, index)
-        selectors.extend([request.function, str(node["id"])])
+        try:
+            checked.append(lookup.read(request.function, request.params, index))
+        except ValueError:
+            checked.append(None)  # The extractor explains it with a position.
+        # The plus sign selects the general reading of loops in the extractor.
+        general = "+" if checked[-1] is not None and checked[-1].evidence.get("general") else ""
+        selectors.extend([request.function, general + str(node["id"])])
     if archive:
         modulecheck.require_selection(tables, map(int, selectors[1::2]), tree, complete)
         (archive / "Checked.json").write_bytes(ir)
@@ -466,7 +474,8 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
     if paths[0] != source.resolve() or any(by_path.get(p) != value for p, value in initial.items()):
         raise ValueError("input changed during extraction")
     inputs = {name: by_path[p] for name, p in zip(tables["sources"], paths)}
-    checked = [lookup.capture(r.function, r.params, index) for r, index in zip(requests, indices)]
+    checked = [captured or lookup.read(r.function, r.params, index)
+               for captured, r, index in zip(checked, requests, indices)]
     if options:
         with tempfile.TemporaryDirectory(dir=BUILD) as directory:
             summary = Path(directory) / "stats.json"
@@ -613,7 +622,9 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
     manual = proof and proof.is_file() and re.search(r"^def\s+translation\s*\(", proof.read_text(), re.M)
     # A recursive query has a generated proof by induction on its calls.
     recursive = (proofs is None or proofs.is_file()) and proof_recursion.eligible(captured)
-    modules = captured.modules(manual_translation=bool(manual) or recursive)
+    # A loop over the rows of a table has one by induction on its rounds.
+    looping = (proofs is None or proofs.is_file()) and proof_loops.eligible(captured)
+    modules = captured.modules(manual_translation=bool(manual) or recursive or looping)
     if version >= 6:
         modules["CheckedRows.json"] = captured.rows_json()
     kinds = {n["kind"] for n in captured.evidence["nodes"]}
@@ -639,7 +650,7 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
             shutil.copyfile(proofs / "CALLS.bend", folder / "CALLS.bend")
     post = receipt.get("returns")
     expected = render(return_value(post, captured.evidence)) if post is not None else None
-    split = generate and (recursive or proof_paths.eligible(captured, contracts))
+    split = generate and (recursive or looping or proof_paths.eligible(captured, contracts))
     if target is not None:
         quoted, wasm = target
         (folder / "Module.wasm").write_bytes(wasm)
@@ -691,8 +702,8 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
             modules["Verify.bend"] = "import ./Product.bend as Product\n" + modules["Verify.bend"]
     if split:
         try:
-            if recursive:
-                proof, backend = proof_recursion.propose(bend, run, ROOT / "src", modules, model.decode(), captured,
+            if recursive or looping:
+                proof, backend = (proof_recursion if recursive else proof_loops).propose(bend, run, ROOT / "src", modules, model.decode(), captured,
                                                          contracts, expected, supplied_laws)
             else:
                 proof, backend = proof_paths.propose(bend, run, ROOT / "src", modules, captured,

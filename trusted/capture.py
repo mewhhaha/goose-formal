@@ -10,6 +10,7 @@ import json
 import re
 
 from . import slots
+from .general_loops import GeneralLoops
 from .loops import loop_limits, write_limits
 from .numeral import integer
 
@@ -157,8 +158,18 @@ class Selector:
         require(len(roots) == 1, "expected exactly one matching module")
         return _declaration(self._ir, roots[0], name, params, module)
 
-    def capture(self, name, params=None, module=0):
-        return capture_root(self._ir, self.select(name, params, module)["id"])
+    def capture(self, name, params=None, module=0, general=False):
+        return capture_root(self._ir, self.select(name, params, module)["id"], general=general)
+
+    def read(self, name, params=None, module=0):
+        """Capture a function by its shape, or else with the general rule for loops."""
+        try:
+            return self.capture(name, params, module)
+        except ValueError as error:
+            try:
+                return self.capture(name, params, module, general=True)
+            except ValueError:
+                raise error from None
 
 
 def select(ir, name, params=None, module=0):
@@ -1102,10 +1113,11 @@ def payloads(n):
     return groups
 
 
-class Projection:
+class Projection(GeneralLoops):
     """Capture each reachable function once. Slots are unique across frames."""
 
-    def __init__(self, ir, *, specialization=False, separate_masks=False):
+    def __init__(self, ir, *, specialization=False, separate_masks=False, general=False):
+        self.general = general
         self.specialization = specialization
         self.separate_masks = separate_masks
         self.pointer_bytes = ir.get("pointer_bytes")
@@ -2316,6 +2328,8 @@ class Projection:
             entry["output"] = True
             self.memory |= bool(statements or 12 in entry["params"])
             tree = self.output_trace(statements, scope)
+        elif self.has_general_loop(fn):
+            tree = self.loop_function(fn, statements, results, scope)
         elif (not entry["index"] and not params and results == [5]
               and [n["kind"] for n in statements] == [20, 33] and statements[0]["type_id"] == 0):
             entry["output"] = True
@@ -6508,13 +6522,24 @@ class Projection:
 
     @staticmethod
     def walk_table(entry, table):
+        source = Projection.table_source(entry, table)
+        Projection.bound_walk(entry, list(source))
+        entry["traversal"] = True
+        return source
+
+    @staticmethod
+    def table_source(entry, table):
         # The actual load determines the input that supplies the budget.
         sources = [(s, f["ordinal"]) for r, s in zip(projected_records(entry), record_slots(entry))
                    for f in r["observed"] if f.get("table") is table]
         require(len(sources) == 1, "expected a unique table for the cursor link")
-        Projection.bound_walk(entry, list(sources[0]))
-        entry["traversal"] = True
         return sources[0]
+
+    def is_scalar(self, ty):
+        return ty in TYPES and ty != 12
+
+    def is_bytes(self, ty):
+        return ty in TYPES and ty == 12 or byte_view(row(self.types, ty))
 
     def counted_link(self, fn, statements, results, scope):
         """A returning guard walks one immutable table for an invariant i64 count."""
@@ -9073,14 +9098,14 @@ class ReadTable:
         return item
 
 
-def capture(ir, name, params=None, module=0):
-    return Selector(ir).capture(name, params, module)
+def capture(ir, name, params=None, module=0, general=False):
+    return Selector(ir).capture(name, params, module, general)
 
 
-def capture_root(ir, root, *, specialization=False, separate_masks=False):
+def capture_root(ir, root, *, specialization=False, separate_masks=False, general=False):
     tables = {name: ReadTable(ir[name]) for name in TABLES}
     project = Projection(dict(tables, pointer_bytes=ir.get("pointer_bytes")), specialization=specialization,
-                         separate_masks=separate_masks)
+                         separate_masks=separate_masks, general=general)
     fn = project.function(row(project.nodes, root))
     name = fn["function"]
     # A helper is captured before its caller's written records are known.
@@ -9104,6 +9129,9 @@ def capture_root(ir, root, *, specialization=False, separate_masks=False):
         evidence["intrinsics"] = project.intrinsics
     if project.constants:
         evidence["constants"] = project.constants
+    if general:
+        require(any("loops" in f for f in project.functions.values()), "expected a loop")
+        evidence["general"] = True
     parameters = [12, 5, *fn["params"][1:]] if fn["reference"] else fn["params"]
     if records := projected_records(fn):
         fields = [f["type"] for record in records for f in leaves(record)]
@@ -9152,7 +9180,8 @@ def replay_rows(folder):
     # Older proofs quote x & ~y with two operations. Reproduce the
     # complete old projection, including the complement and its token.
     separate_masks = "S.AndNot64{}" not in (folder / "Capture.bend").read_text()
-    captured = capture_root(ir, checked["root"], separate_masks=separate_masks)
+    general = json.loads((folder / "capture.json").read_text()).get("general", False)
+    captured = capture_root(ir, checked["root"], separate_masks=separate_masks, general=general)
     require(captured.rows_json() == raw, "checked row inventory differs")
     regenerated = captured.modules()
     for name in ("Capture.bend", "capture.json"):

@@ -105,7 +105,7 @@ def main(args):
     for request in requests:
         try:
             module = paths.index((request.module or source).resolve())
-            captured = lookup.capture(request.function, request.params, module)
+            captured = lookup.read(request.function, request.params, module)
             # Use the representation that the receipt stores.
             evidence = json.loads(json.dumps(captured.evidence), object_pairs_hook=unique_keys)
             members[evidence["root"]] = member(request, evidence)

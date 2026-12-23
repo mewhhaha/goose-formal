@@ -156,7 +156,7 @@ def inventory(folder, wasm, tree=None, complete=True):
         for filename, sha in receipt["artifacts_sha256"].items():
             if filename.endswith(".bend") and filename not in local:
                 same(sha, shared.setdefault(filename, sha), "shared proof library " + filename)
-        projected = lookup.capture(name, receipt.get("params"), index)
+        projected = lookup.read(name, receipt.get("params"), index)
         same(projected.evidence["root"], root, "overload")
         if receipt["format"] >= 7:
             same(list(receipt["sources_sha256"]), ir["sources"], "source file order")
