@@ -46,24 +46,73 @@ def sized(+test: Bool,k: Nat,+xs: List<&2,List<&2,Nat>>) -> G.Expr:
 def loop(+test: Bool,n: Nat,+xs: List<&2,List<&2,Nat>>) -> G.Expr:
   G.walk(n,40n,sized(test,0n,xs),sized(test,1n,xs),sized(test,2n,xs),sized(test,3n,xs),sized(test,4n,xs))
 
-def enter(+k: M.Rule,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+f: Bool) ->
-  {G.eval(tree(checked(k)),G.Bind{28n,S.bit(f),G.Bind{1n,S.word(i),G.Bind{0n,Q.input(xs,ys),G.EmptyEnv{}}}},policy(k)) ==
+# The function with its walk left open. The walk unfolds only after
+# the first kind test has been read.
+def head(t: G.Expr,w: G.Expr) -> G.Expr:
+  match t:
+    case G.Block{G.If{a,b,G.Let{s,init,_}}}: G.Block{G.If{a,b,G.Let{s,init,w}}}
+    case _: G.Abort{}
+
+def inputs(xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,i: Nat,f: Bool) -> G.Env:
+  G.Bind{28n,S.bit(f),G.Bind{1n,S.word(i),G.Bind{0n,Q.input(xs,ys),G.EmptyEnv{}}}}
+
+def budgeted(+test: Bool,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+f: Bool) ->
+  {G.prepare(tree(test),inputs(xs,ys,i,f)) == head(tree(test),loop(test,1n+S.rows(xs),xs)) : G.Expr}:
+  match test:
+    case True{}: {==}
+    case False{}: {==}
+
+def before(+k: M.Rule,+w: G.Expr,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+f: Bool) ->
+  {G.execute(head(tree(checked(k)),w),inputs(xs,ys,i,f),policy(k)) ==
    S.choose(S.binary(S.Ne{},S.Exact{},T.kind(ys,i),S.word(8n)),M.no(xs,ys),
-     G.execute(loop(checked(k),1n+S.rows(xs),xs),
-       G.Bind{40n,state(xs,ys,i),G.Bind{28n,S.bit(f),G.Bind{1n,S.word(i),G.Bind{0n,Q.input(xs,ys),G.EmptyEnv{}}}}},policy(k))) : S.Value}:
+     G.execute(w,G.Bind{40n,state(xs,ys,i),inputs(xs,ys,i,f)},policy(k))) : S.Value}:
   match k:
     case M.Plain{S.Exact{}}: {==}
     case M.Plain{S.Modulo{m}}: {==}
     case M.Checked{}: {==}
 
+def enter(+k: M.Rule,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+f: Bool) ->
+  {G.eval(tree(checked(k)),inputs(xs,ys,i,f),policy(k)) ==
+   S.choose(S.binary(S.Ne{},S.Exact{},T.kind(ys,i),S.word(8n)),M.no(xs,ys),
+     G.execute(loop(checked(k),1n+S.rows(xs),xs),G.Bind{40n,state(xs,ys,i),inputs(xs,ys,i,f)},policy(k))) : S.Value}:
+  +t = tree(checked(k))
+  +w = loop(checked(k),1n+S.rows(xs),xs)
+  +env = inputs(xs,ys,i,f)
+  %Equal.sym(G.Expr,G.prepare(t,env),head(t,w),budgeted(checked(k),xs,ys,i,f)) :
+    {G.execute(_,env,policy(k)) ==
+     S.choose(S.binary(S.Ne{},S.Exact{},T.kind(ys,i),S.word(8n)),M.no(xs,ys),
+       G.execute(w,G.Bind{40n,state(xs,ys,i),env},policy(k))) : S.Value}
+  before(k,w,xs,ys,i,f)
+
 def scope(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+j: Nat,env: G.Env) -> G.Env:
   G.Bind{0n,Q.input(xs,ys),G.Bind{4n,S.word(j),G.Bind{40n,state(xs,ys,j),env}}}
 
-def here(k: M.Rule,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+j: Nat,env: G.Env) -> S.Value:
+def answer(k: M.Rule,b: G.Expr,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+j: Nat,env: G.Env) -> S.Value:
   match k:
-    case M.Plain{p}: G.execute(Q.body(False{},xs),Q.frame(xs,ys,j,scope(xs,ys,j,env)),p)
-    case M.Checked{}:
-      S.choose(B.allowed(xs,ys,j),G.execute(Q.body(True{},xs),Q.frame(xs,ys,j,scope(xs,ys,j,env)),S.Exact{}),S.Fault{})
+    case M.Plain{p}: G.execute(b,Q.frame(xs,ys,j,scope(xs,ys,j,env)),p)
+    case M.Checked{}: S.choose(B.allowed(xs,ys,j),G.execute(b,Q.frame(xs,ys,j,scope(xs,ys,j,env)),S.Exact{}),S.Fault{})
+
+def here(+k: M.Rule,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+j: Nat,env: G.Env) -> S.Value:
+  answer(k,Q.body(checked(k),xs),xs,ys,j,env)
+
+# Leave the body of the byte-record query open in one part of the walk.
+def swap(e: G.Expr,+b: G.Expr) -> G.Expr:
+  match e:
+    case G.Let{s,x,next}: G.Let{s,swap(x,b),swap(next,b)}
+    case G.First{x}: G.First{swap(x,b)}
+    case G.Share{x}: G.Share{swap(x,b)}
+    case G.Call{2n,G.Let{r,x,G.Let{k,y,G.If{test,_,stop}}}}: G.Call{2n,G.Let{r,x,G.Let{k,y,G.If{test,b,stop}}}}
+    case G.Call{2n,G.Let{r,x,G.Let{k,y,_}}}: G.Call{2n,G.Let{r,x,G.Let{k,y,b}}}
+    case other: other
+
+def open(+test: Bool,n: Nat,+xs: List<&2,List<&2,Nat>>,+b: G.Expr) -> G.Expr:
+  G.walk(n,40n,sized(test,0n,xs),swap(sized(test,1n,xs),b),swap(sized(test,2n,xs),b),swap(sized(test,3n,xs),b),sized(test,4n,xs))
+
+def closed(+test: Bool,+n: Nat,+xs: List<&2,List<&2,Nat>>) ->
+  {loop(test,n,xs) == open(test,n,xs,Q.body(test,xs)) : G.Expr}:
+  match test:
+    case True{}: {==}
+    case False{}: {==}
 
 # The captured walk repeats its condition in the arms that use the
 # updated receiver. Each copy is the same call on the same table.
@@ -79,14 +128,30 @@ def round(+c: S.Value,test: S.Value,last: S.Value,+j: S.Value,next: @+v:S.Value 
       S.chain(settled(c,j),+v => S.bind(S.second(v),+p => S.apply(~S.pair,S.bit(False{}),p))),
       S.bind(S.chain(settled(c,j),+v => S.bind(S.second(v),+p => moved(p,j))),next)),last)
 
-def one(+k: M.Rule,+n: Nat,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+j: Nat,+env: G.Env) ->
-  {G.execute(loop(checked(k),1n+n,xs),G.Bind{40n,state(xs,ys,j),env},policy(k)) ==
-   round(here(k,xs,ys,j,env),M.record(ys,j),M.last(xs,ys,j),S.word(j),
-     +v => G.execute(loop(checked(k),n,xs),G.Bind{40n,v,G.Bind{40n,state(xs,ys,j),env}},policy(k))) : S.Value}:
+def turned(+k: M.Rule,+n: Nat,+b: G.Expr,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+j: Nat,+env: G.Env) ->
+  {G.execute(open(checked(k),1n+n,xs,b),G.Bind{40n,state(xs,ys,j),env},policy(k)) ==
+   round(answer(k,b,xs,ys,j,env),M.record(ys,j),M.last(xs,ys,j),S.word(j),
+     +v => G.execute(open(checked(k),n,xs,b),G.Bind{40n,v,G.Bind{40n,state(xs,ys,j),env}},policy(k))) : S.Value}:
   match k:
     case M.Plain{S.Exact{}}: {==}
     case M.Plain{S.Modulo{m}}: {==}
     case M.Checked{}: {==}
+
+def one(+k: M.Rule,+n: Nat,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+j: Nat,+env: G.Env) ->
+  {G.execute(loop(checked(k),1n+n,xs),G.Bind{40n,state(xs,ys,j),env},policy(k)) ==
+   round(here(k,xs,ys,j,env),M.record(ys,j),M.last(xs,ys,j),S.word(j),
+     +v => G.execute(loop(checked(k),n,xs),G.Bind{40n,v,G.Bind{40n,state(xs,ys,j),env}},policy(k))) : S.Value}:
+  +b = Q.body(checked(k),xs)
+  +test = checked(k)
+  %Equal.sym(G.Expr,loop(test,1n+n,xs),open(test,1n+n,xs,b),closed(test,1n+n,xs)) :
+    {G.execute(_,G.Bind{40n,state(xs,ys,j),env},policy(k)) ==
+     round(here(k,xs,ys,j,env),M.record(ys,j),M.last(xs,ys,j),S.word(j),
+       +v => G.execute(loop(test,n,xs),G.Bind{40n,v,G.Bind{40n,state(xs,ys,j),env}},policy(k))) : S.Value}
+  %Equal.sym(G.Expr,loop(test,n,xs),open(test,n,xs,b),closed(test,n,xs)) :
+    {G.execute(open(test,1n+n,xs,b),G.Bind{40n,state(xs,ys,j),env},policy(k)) ==
+     round(here(k,xs,ys,j,env),M.record(ys,j),M.last(xs,ys,j),S.word(j),
+       +v => G.execute(_,G.Bind{40n,v,G.Bind{40n,state(xs,ys,j),env}},policy(k))) : S.Value}
+  turned(k,n,b,xs,ys,j,env)
 
 def called(+k: M.Rule,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+j: Nat,+f: Bool,+env: G.Env,
            flag: {G.lookup(env,28n) == S.bit(f) : S.Value}) ->
@@ -184,9 +249,6 @@ def walk(n: Nat,+k: M.Rule,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>
       %called(k,xs,ys,j,f,env,flag) :
         {value == round(_,test,last,S.word(j),+v => G.execute(loop(checked(k),m,xs),G.Bind{40n,v,env2},policy(k))) : S.Value}
       one(k,m,xs,ys,j,env)
-
-def inputs(xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,i: Nat,f: Bool) -> G.Env:
-  G.Bind{28n,S.bit(f),G.Bind{1n,S.word(i),G.Bind{0n,Q.input(xs,ys),G.EmptyEnv{}}}}
 
 # The captured program and the model agree on every input, with the
 # entry checks and without them.

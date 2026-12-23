@@ -147,15 +147,40 @@ def opened(xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,test: Bo
 def begin(+ys: List<&2,List<&2,Nat>>,+i: Nat) -> S.Value:
   T.fetch(S.table(ys),S.word(i),4n)
 
-def split(+test: Bool,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+env: G.Env) ->
-  {G.execute(body(test,xs),frame(xs,ys,i,env),p) ==
+# The body with its loop left open. The loop unfolds only after the
+# statements in front of it have been read.
+def head(t: G.Expr,w: G.Expr) -> G.Expr:
+  match t:
+    case G.Block{G.If{a,b,G.Let{i,start,G.If{c,d,G.If{e,f,G.Let{j,init,_}}}}}}:
+      G.Block{G.If{a,b,G.Let{i,start,G.If{c,d,G.If{e,f,G.Let{j,init,w}}}}}}
+    case _: G.Abort{}
+
+def budgeted(+test: Bool,+xs: List<&2,List<&2,Nat>>) ->
+  {body(test,xs) == head(tree(test),loop(test,1n+S.rows(xs))) : G.Expr}:
+  match test:
+    case True{}: {==}
+    case False{}: {==}
+
+def before(+test: Bool,+w: G.Expr,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+env: G.Env) ->
+  {G.execute(head(tree(test),w),frame(xs,ys,i,env),p) ==
    T.start(xs,ys,i,test,p,exit(test,4n,input(xs,ys),S.word(i),G.lookup(env,28n),p),
-     S.seq(begin(ys,i),G.execute(loop(test,1n+S.rows(xs)),G.Bind{31n,begin(ys,i),opened(xs,ys,i,test,p,env)},p))) : S.Value}:
+     S.seq(begin(ys,i),G.execute(w,G.Bind{31n,begin(ys,i),opened(xs,ys,i,test,p,env)},p))) : S.Value}:
   match test p:
     case True{} S.Exact{}: {==}
     case False{} S.Exact{}: {==}
     case True{} S.Modulo{m}: {==}
     case False{} S.Modulo{m}: {==}
+
+def split(+test: Bool,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+env: G.Env) ->
+  {G.execute(body(test,xs),frame(xs,ys,i,env),p) ==
+   T.start(xs,ys,i,test,p,exit(test,4n,input(xs,ys),S.word(i),G.lookup(env,28n),p),
+     S.seq(begin(ys,i),G.execute(loop(test,1n+S.rows(xs)),G.Bind{31n,begin(ys,i),opened(xs,ys,i,test,p,env)},p))) : S.Value}:
+  +w = loop(test,1n+S.rows(xs))
+  %Equal.sym(G.Expr,body(test,xs),head(tree(test),w),budgeted(test,xs)) :
+    {G.execute(_,frame(xs,ys,i,env),p) ==
+     T.start(xs,ys,i,test,p,exit(test,4n,input(xs,ys),S.word(i),G.lookup(env,28n),p),
+       S.seq(begin(ys,i),G.execute(w,G.Bind{31n,begin(ys,i),opened(xs,ys,i,test,p,env)},p))) : S.Value}
+  before(test,w,p,xs,ys,i,env)
 
 def entered(+inside: Bool,+test: Bool,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+j: Nat,+env: G.Env) ->
   {S.seq(S.within(inside,S.word(j)),G.execute(loop(test,1n+S.rows(xs)),
