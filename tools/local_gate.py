@@ -398,7 +398,8 @@ def execute(args, gate):
         return all([gate.finished(shard) is not None or gate.shard(shard) for shard in args.shards]), ", ".join(args.shards)
     if args.join:
         return gate.share_work(), "shards"
-    passed = gate.quick() and gate.run("smoke", ["make", "wasm"])
+    passed = (gate.quick() and gate.run("smoke", ["make", "wasm"])
+              and gate.run("flat_memory", ["python3", "tests/flat_memory.py"]))
     if not passed and args.stop:
         return False, None
     if not gate.share_work():

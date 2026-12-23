@@ -153,6 +153,8 @@ jobs:
         run: |
           python3 tools/ci_timing.py extractor make build/extract-wtime
           python3 tools/ci_timing.py smoke make wasm
+      - name: Check the memory model's laws and compare it with an engine
+        run: python3 tools/ci_timing.py flat-memory python3 tests/flat_memory.py
       - name: Record the tested tree
         id: tree
         run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"

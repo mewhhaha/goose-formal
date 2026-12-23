@@ -1430,6 +1430,9 @@ def compiler_runtime(name, folder):
     elif name in ("cg_scan_node_flag", "cg_scan_symbol_flag"):
         import scan_flags
         scan_flags.check(folder)
+    elif name == "cg_scan_region":
+        import scan_flags
+        scan_flags.region(folder)
     elif name == "opt_bound_proven":
         import scan_flags
         scan_flags.proven(folder)
@@ -4077,6 +4080,7 @@ def core_checks(work):
     import table_roles
     import marked_walk
     import table_budgets
+    import fall_through
     import record_positions
     import record_transfer
     import scan_flags
@@ -4128,6 +4132,8 @@ def core_checks(work):
     scan_flags.examples()
     condition_effects.verify()
     scan_flags.unsupported(work, GOOSEW)
+    fall_through.verify()
+    fall_through.refused(work, GOOSEW)
     record_positions.verify()
     record_positions.positions(work, GOOSEW)
     hash_type.embedded()

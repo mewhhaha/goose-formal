@@ -96,6 +96,11 @@ def element_bytes(ty):
     return 1 if ty == 1 else TYPES[ty][3] // 8
 
 
+def packed_bytes(table):
+    """A byte array is read as one view. A stored byte makes each byte a row."""
+    return table.get("row") == 6 and not table.get("revise")
+
+
 def integer_slice(t):
     return (t["kind"] == 6 and t["element"] in SCALAR_ROWS and t["flags"] == 4
             and t["array_kind"] == 5 and t["count"] == -1 and t["size"] == 8
@@ -220,7 +225,7 @@ def record_slots(function):
 # Terms that write to a record, a buffer or a table. tests/record_slices.py
 # lists every other term, so a new one has to be put on one side.
 WRITES = re.compile(r"\bG\.(Update|Advance|Append|PushRow|Revise|Resize|Push|StoreByte|SliceGroups|Settle"
-                    r"|GrowScalar|GrowRecord)\{")
+                    r"|GrowScalar|GrowRecord|Clear|Relay|Passes)\{")
 
 
 def slices_unchanged(function, bodies):
@@ -590,7 +595,7 @@ class Capture:
         record = "S.blank()" if self.trace is None else f"S.put({self.trace}n, S.bit(True{{}}), S.blank())"
         for i, field in reversed(list(enumerate(leaves(layout), first))):
             tag = ("buffer" if self.emission and self.emission["code"] == field["ordinal"] else
-                   "view" if field.get("table", {}).get("row") == 6 else
+                   "view" if packed_bytes(field.get("table", {})) else
                    "table" if "table" in field else "bit" if field["type"] == 1 else "word")
             record = f"S.put({field['ordinal']}n, S.{tag}(p{i}), {record})"
         if inner := nested_field(layout):
@@ -942,20 +947,20 @@ class Capture:
         """The row layout of an input that is a slice parameter. A record can hold a field of the same type."""
         return self.slice_tables.get(ty) if i >= len(self.fields) else None
 
-    def param_type(self, ty):
+    def param_type(self, index):
+        ty = self.parameters[index]
         if self.row_argument and ty == self.row_argument["id"]:
             return "List<&2, Nat>"
         if ty in self.slice_tables or ty == 12 and self.writer and self.writer.get("record"):
             return "List<&2, List<&2, Nat>>"
-        if ty not in TYPES:
-            for field in self.fields:
-                if field["type"] == ty and "table" in field:
-                    return "List<&2, Nat>" if field["table"]["row"] == 6 else "List<&2, List<&2, Nat>>"
+        fields = self.fields
+        if ty not in TYPES and index < len(fields) and "table" in fields[index]:
+            return "List<&2, Nat>" if packed_bytes(fields[index]["table"]) else "List<&2, List<&2, Nat>>"
         return "List<&2, Nat>" if ty == 12 and self.memory else TYPES[ty][1]
 
     def modules(self, *, manual_translation=False):
         names = [f"p{i}" for i in range(len(self.parameters))]
-        params = [f"{name}: {self.param_type(ty)}" for name, ty in zip(names, self.parameters)]
+        params = [f"{name}: {self.param_type(i)}" for i, name in enumerate(names)]
         args = ", ".join(names)
         env = "G.EmptyEnv{}"
         if self.reference:
@@ -1079,6 +1084,7 @@ class Projection:
         self.products = {}
         self.row_slices = {}
         self.records = {}
+        self.byte_reads = []
         # The extractor projects the union of the fields used for each
         # declaration. A const and an exclusive borrow share the layout.
         self.observed = {}
@@ -1191,9 +1197,11 @@ class Projection:
         raise ValueError("IR capture: unsupported root component")
 
     def record_parameter(self, ty):
-        """A plain record behind a reference. A text cursor is only supported as the first parameter."""
+        """A record or a shared growing array. A text cursor is only supported as the first parameter."""
         ref = row(self.types, ty)
         item = row(self.types, ref["element"]) if ref["kind"] == 7 else ref
+        if ref["kind"] == 7 and ref["flags"] == 4 and item["kind"] == 5 and item["element"] != 6:
+            return True
         return (ref["kind"] == 7 and item["kind"] == 8
                 and (ref["flags"] != 0 or row(self.nodes, item["declaration"])["flags"] & (1 << 43)
                      or [f["type_id"] for f in chain(self.nodes, item["first"])] != [12, 5]))
@@ -1591,11 +1599,11 @@ class Projection:
             return f"G.Member{{{borrowed[0]}n, 0n}}", borrowed[1]
         return self.member(base, scope, indexed=True)
 
-    def row_index(self, index, scope, scalar=False):
+    def row_index(self, index, scope, scalar=False, store=False):
         op = self.record(index)
         tab, table = self.table(row(self.nodes, index["left"]), scope)
-        require((table["row"] in SCALAR_ROWS) == scalar, "wrong table element shape")
-        require(table["row"] != 6 and index["kind"] == 22 and op["text"] == "["
+        require((table["row"] in (*SCALAR_ROWS, 6)) == scalar, "wrong table element shape")
+        require((table["row"] != 6 or store) and index["kind"] == 22 and op["text"] == "["
                 and index["integer"] == 0 and index["first"] == index["third"] == index["aux"] == -1
                 and index["type_id"] == table["row"]
                 and index["coerced_type"] == index["captures"] == index["symbol"] == -1
@@ -3909,7 +3917,7 @@ class Projection:
         for i in entry["stores"]:
             for field in references[i]["observed"]:
                 if table := field.get("table"):
-                    require(table["mode"] in ("dynamic", "mutable") and table["row"] != 6 and not table.get("append"),
+                    require(table["mode"] in ("dynamic", "mutable") and not packed_bytes(table) and not table.get("append"),
                             "unsupported table in a writable record")
         return tree
 
@@ -4558,7 +4566,7 @@ class Projection:
         union = merge and field["type_id"] == value["type_id"] == 5
         join = merge and field["type_id"] == value["type_id"] == 6
         add = action["integer"] == 26 and token["text"] == "+=" and field["type_id"] == value["type_id"] == 5
-        plain = action["integer"] == 36 and token["text"] == "=" and field["type_id"] == value["type_id"] in (1, 4, 5, 8)
+        plain = action["integer"] == 36 and token["text"] == "=" and field["type_id"] == value["type_id"] in (1, 4, 5, 6, 8)
         several = "stores" in self.functions[self.active_function(scope)["id"]]
         clear = (action["integer"] == 31 and token["text"] == "&=" and field["type_id"] == value["type_id"] == 5
                  and value["kind"] == 18 and value["integer"] == 48)
@@ -4568,7 +4576,7 @@ class Projection:
                 and (plain or mark or union or clear or widen or (add or join) and not several)
                 and field["coerced_type"] == field["captures"] == -1
                 and index["third"] == -1, "expected an integer or Boolean column assignment")
-        base, table = self.row_index(index, scope, scalar=element)
+        base, table = self.row_index(index, scope, scalar=element, store=element)
         owner = row(self.nodes, index["left"])
         if owner["kind"] == 18:
             owner = row(self.nodes, owner["left"])
@@ -6204,13 +6212,16 @@ class Projection:
                 pending.append((callee, row(self.nodes, callee["right"])))
         return False
 
-    def statements(self, fn, statements, results, scope, prefixes, *, nested=False):
+    def statements(self, fn, statements, results, scope, prefixes, *, nested=False, after=None):
+        """Capture a body that ends in a return. A block that can fall off its
+        end continues with `after`, the tree of the statements behind it."""
         # In a signed range, computing an end position is not a
         # byte read. A guard may reject it before any load is due.
         if not nested and any(n["kind"] == 29 and row(self.nodes, n["left"])["kind"] == 46
                               for n in statements):
             self.signed_ranges.add(fn["id"])
-        pending = iter(statements[:-1])
+        falls = after is not None and (not statements or statements[-1]["kind"] != 33)
+        pending = iter(statements if falls else statements[:-1])
         early_appends = 0
         for n in pending:
             self.record(n)
@@ -6328,19 +6339,21 @@ class Projection:
                 else:
                     items = list(chain(self.nodes, branch["first"]))
                     deep = "deep" in self.functions[fn["id"]]
-                    shared = items[-1]["kind"] == 27 and (
+                    shared = items[-1]["kind"] == 27 and statements[-1]["kind"] == 33 and (
                         n["next"] == statements[-1]["id"] or n["next"] == -1 or deep)
                     if shared:
                         # A nested guard can fall off its block. Reuse the
                         # enclosing return on exactly that path. The same
                         # return is checked outside the branch as well, so
                         # it cannot depend on the arm's fresh bindings.
-                        require(statements[-1]["kind"] == 33 and not self.append_counts.get(fn["id"]),
-                                "expected a final return after a nested guard")
+                        require(not self.append_counts.get(fn["id"]), "append before a nested guard")
                         # A bounded query has no effects, so it can repeat
                         # everything between the guard and that return.
                         items += statements[statements.index(n)+1:] if deep else [statements[-1]]
-                    require(items[-1]["kind"] == 33, "branch falls through")
+                    if items[-1]["kind"] != 33:
+                        require(not early_appends, "append beside a branch that falls through")
+                        rest = [*pending] if falls else [*pending, statements[-1]]
+                        return self.fallthrough(fn, cond, items, rest, results, scope, after if falls else None)
                     inside = []
                     # An early return and the fallthrough path are alternatives.
                     before = self.append_counts.get(fn["id"], 0)
@@ -6384,10 +6397,32 @@ class Projection:
                     prefixes.append(f"G.Let{{{slot}n, {updated},")
             else:
                 raise ValueError(f"IR capture: unsupported statement {n['id']}")
-        result = self.returned(fn, statements[-1], results, scope)
+        result = after if falls else self.returned(fn, statements[-1], results, scope)
         if early_appends:
             self.append_counts[fn["id"]] = max(early_appends, self.append_counts.get(fn["id"], 0))
         return result
+
+    def fallthrough(self, fn, cond, items, rest, results, scope, after):
+        """A guard whose block can fall off its end.
+
+        The statements behind it are captured once, in the outer scope, so
+        they cannot use a binding of the block. Both arms end in that tree.
+        """
+        def block(items, after):
+            steps = []
+            tree = self.statements(fn, items, results, set(scope), steps, nested=True, after=after)
+            for step in reversed(steps):
+                tree = f"{step}\n    {tree}}}"
+            return tree
+
+        require(fn["id"] not in self.revising and "word_cell" not in self.functions[fn["id"]],
+                "branch falls through in an update")
+        tail = block(rest, after) if rest else after
+        require(tail is not None, "missing final return")
+        require(len(tail) <= 16384, "too many paths behind a branch")
+        body = block(items, tail)
+        require(not self.append_counts.get(fn["id"]), "append beside a branch that falls through")
+        return f"G.If{{{cond}, G.Block{{{body}}}, {tail}}}"
 
     @staticmethod
     def bound_walk(entry, bound):
@@ -8654,7 +8689,7 @@ class Projection:
             require(n["aux"] == 5 and sym == -1 and n["integer"] == t["kind"],
                     "expected built-in i64 addition or subtraction")
             types = [row(nodes, n[side])["type_id"] for side in ("left", "right")]
-            require(all(tid in (4, 5) for tid in types), "expected i32 or i64 operands")
+            require(all(tid in (4, 5, 6) for tid in types), "expected i32, i64 or u8 operands")
             owners = {self.bindings[s]["owner"] for s in scope}
             if t["text"] == "+" and types == [5, 5] and len(owners) == 1:
                 # An inlined array helper is not a separate function.
@@ -8666,7 +8701,8 @@ class Projection:
             self.arithmetic = True
             op = "Plus" if t["text"] == "+" else "Minus"
             values = [term(n[side]) for side in ("left", "right")]
-            a, b = [f"G.Widen32{{{v}}}" if t == 4 else v for t, v in zip(types, values)]
+            a, b = [f"G.Widen32{{{v}}}" if t == 4 else f"G.WidenUnsigned{{8n, 64n, {v}}}" if t == 6 else v
+                    for t, v in zip(types, values)]
             return f"G.Compute{{S.{op}{{}}, False{{}}, {a}, {b}}}"
         if k == 19 and t["text"] in ("/", "%") and ty in (5, 9):
             quotient = t["text"] == "/"
@@ -8915,6 +8951,7 @@ class Projection:
             else:
                 data, layout = self.table(row(nodes, n["left"]), scope)
                 require(layout["row"] == 6, "expected byte storage")
+                self.byte_reads.append(layout)
             at = row(nodes, n["right"])
             token = self.record(at)
             if (byte_view(row(self.types, data_type)) and at["kind"] == 19 and token["text"] == "+"
@@ -8937,6 +8974,7 @@ class Projection:
             else:
                 data, table = self.table(base, scope)
                 require(table["row"] == 6, "expected a byte buffer")
+                self.byte_reads.append(table)
 
             def endpoint(bound):
                 require(bound["type_id"] in (4, 5), "invalid slice bound")
@@ -8993,6 +9031,7 @@ def capture_root(ir, root, *, specialization=False, separate_masks=False):
     name = fn["function"]
     # A helper is captured before its caller's written records are known.
     require("stores" in fn or not project.element_store, "expected an element store beside another written record")
+    require(not any(table.get("revise") for table in project.byte_reads), "expected a byte table that is only stored")
     flags = project.global_layout() if project.globals else []
     if project.output_globals:
         require(fn.get("output") and not flags, "unexpected output global")
