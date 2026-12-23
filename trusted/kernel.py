@@ -767,8 +767,10 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             header = nodes[base["left"]] if base["kind"] == 18 else base
             plain = (action["integer"] == 36 and tokens[action["token"]] == "="
                      and member["type_id"] == nodes[action["right"]]["type_id"] in ((1, 4, 5, 8) if keyed else (4, 5, 8)))
+            add = (action["integer"] == 26 and tokens[action["token"]] == "+="
+                   and member["type_id"] == nodes[action["right"]]["type_id"] == 5)
             if (action["symbol"] != -1 or member["kind"] != 21 or member["symbol"] not in fields
-                    or not (plain or flag_store(action, member, index, nodes, tokens))
+                    or not (plain or add or flag_store(action, member, index, nodes, tokens))
                     or index["kind"] != 22 or header["kind"] != 21 or header["symbol"] != field):
                 raise ValueError("invalid existing-row assignment")
             if (keyed or mode == "mutable") and (not record_owner or not receiver_member(header, nodes, record_owner, owners)):

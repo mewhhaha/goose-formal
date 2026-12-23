@@ -591,6 +591,15 @@ the summary bit only if the updated word is zero. They do not relate the caller'
 the call. The [checks](../tests/pair_writes.py) redirect the second store,
 test the word before its update and compare all of memory at runtime.
 
+[`set_contents`](../examples/bitmap/epoch/epoch.goose) advances an `i64`
+column with `+=`, in a row that a field of the record selects. The model
+reads the old value at the same index and adds with overflow as a fault,
+so the entry condition excludes overflow. The execution theorem holds for
+the wrapped sum. The [proof](../src/IslandCount.bend) covers an unchanged
+value, both counters and a selector that names no row. Other compound
+assignments to a column of a record row are rejected, except setting one
+bit of a `u32`.
+
 #### Tables of an embedded record
 
 [`hold`](../examples/bitmap/nested/nested.goose) finds the bit to change in

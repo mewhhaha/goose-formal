@@ -320,3 +320,55 @@ export function innerRead(name, call, memory, signature) {
   assert(updates && kept && faults);
   console.log(`${name} passed ${updates} updates, ${kept} calls without a slot and ${faults} bound faults.`);
 }
+
+// A change counts in the record, and also in the frame of the current
+// island. The selected row can be outside the table, which must trap.
+export function islandCount(name, call, memory, signature) {
+  const body = Buffer.from(memory.buffer);
+  const {projected, keyed} = signature;
+  assert.deepEqual(keyed, [0, 1]);
+  const at = Object.fromEntries(projected.observed.map(f => [f.name, f]));
+  const owner = 256, roots = 4096, frames = 8192, stride = 12;
+  const receipt = {signature, wasm: {}};
+  const saved = Buffer.from(body);
+  const values = [0n, 1n, -1n, 1n << 40n];
+  let counts = {same: 0, grown: 0, local: 0, killed: 0, faults: 0};
+  for (const n of [1, 3]) for (const m of [1, 3]) for (let root = 0; root <= n; ++root) {
+    for (const island of [-1n, 0n, 1n, 2n, 3n]) for (const value of values) for (const shift of [0, 1]) {
+      body.set(saved);
+      body.fill(0x5a, owner - 8, owner + projected.bytes + 8);
+      body.fill(0xa5, roots - 8, frames + 64);
+      for (const [field, data, length] of [[at.roots, roots, n], [at.frames, frames, m]]) {
+        body.fill(0, owner + field.offset, owner + field.offset + 24);
+        body.writeUInt32LE(data, owner + field.offset);
+        body.writeUInt32LE(length, owner + field.offset + 4);
+      }
+      for (let k = 0; k < n; ++k) body.writeBigInt64LE(values[(k + shift) % values.length], roots + stride * k);
+      for (let k = 0; k < m; ++k) body.writeBigInt64LE(BigInt(10 * k + 7), frames + stride * k + 4);
+      body.writeBigInt64LE(20n, owner + at.grown.offset);
+      body.writeBigInt64LE(30n, owner + at.killed.offset);
+      body.writeBigInt64LE(island, owner + at.island.offset);
+      const same = root < n && values[(root + shift) % values.length] === value;
+      const local = value !== 0n && island > 0n;
+      if (root >= n || !same && local && island >= BigInt(m)) {
+        assert.throws(() => call(owner, BigInt(root), value), /unreachable|unexpected import call/);
+        ++counts.faults;
+        continue;
+      }
+      const expected = Buffer.from(body);
+      if (same) ++counts.same;
+      else {
+        expected.writeBigInt64LE(value, roots + stride * root);
+        if (value === 0n) expected.writeBigInt64LE(31n, owner + at.killed.offset);
+        else expected.writeBigInt64LE(21n, owner + at.grown.offset);
+        if (local) expected.writeBigInt64LE(10n * island + 8n, frames + stride * Number(island) + 4);
+        ++counts[local ? "local" : value ? "grown" : "killed"];
+      }
+      checkReceiver(receipt, memory, owner, {addresses: {roots, frames}});
+      assert.equal(call(owner, BigInt(root), value), undefined);
+      assert(body.equals(expected));
+    }
+  }
+  assert(Object.values(counts).every(n => n));
+  console.log(`${name} passed`, counts);
+}

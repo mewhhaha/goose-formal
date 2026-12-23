@@ -2611,7 +2611,8 @@ class Projection:
         value = row(self.nodes, action["right"])
         mark = action["integer"] == 32 and token["text"] == "|=" and field["type_id"] == 8
         plain = action["integer"] == 36 and token["text"] == "=" and field["type_id"] == value["type_id"] in (1, 4, 5, 8)
-        require(slot in self.editable and action["symbol"] == -1 and (plain or mark)
+        add = action["integer"] == 26 and token["text"] == "+=" and field["type_id"] == value["type_id"] == 5
+        require(slot in self.editable and action["symbol"] == -1 and (plain or mark or add)
                 and field["coerced_type"] == field["captures"] == -1
                 and index["third"] == -1, "expected a bool, i32, u32 or i64 column assignment")
         base, table = self.row_index(index, scope)
@@ -2632,6 +2633,11 @@ class Projection:
             require(row(self.nodes, index["right"])["kind"] == 17, "expected an immutable index expression")
             old = self.term(field["id"], scope)
             rhs = f"G.Binary{{S.BitOr{{32n}}, {old}, {self.flag_mask(value)}}}"
+        elif add:
+            # The index is pure, so reading the old value selects the same row.
+            self.arithmetic = True
+            old = self.term(field["id"], scope)
+            rhs = f"G.Compute{{S.Plus{{}}, False{{}}, {old}, {self.term(value['id'], scope)}}}"
         else:
             rhs = self.term(value["id"], scope)
         if field["type_id"] == 1:

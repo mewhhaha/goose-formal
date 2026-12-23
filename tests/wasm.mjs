@@ -15,7 +15,7 @@ import { arrayDisjoint, codegenQuery } from "./codegen_queries.mjs";
 import { receiverQueries } from "./receiver_queries.mjs";
 import { scanPatch } from "./scan_patch.mjs";
 import { cacheRound, typeHash } from "./cache_round.mjs";
-import { cellMasks, idleGrowth, innerRead, liveCell, pairWrites } from "./pair_writes.mjs";
+import { cellMasks, idleGrowth, innerRead, islandCount, liveCell, pairWrites } from "./pair_writes.mjs";
 import { imageCaller, recursiveLayout } from "./recursive_layout.mjs";
 import { byteRecord } from "./byte_record.mjs";
 import { linearLookup } from "./linear_lookup.mjs";
@@ -3823,7 +3823,7 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
 } else if (["cache_sip_round", "cache_sp_i64", "cache_sp_u8"].includes(name)) {
   cacheRound(name, call, instance.exports.memory, signature);
 } else if (signature.keyed) {
-  ({set_live: liveCell, set_cell: cellMasks, reserve: idleGrowth, hold: innerRead}[name] ?? pairWrites)(name, call, instance.exports.memory, signature);
+  ({set_live: liveCell, set_cell: cellMasks, reserve: idleGrowth, hold: innerRead, set_contents: islandCount}[name] ?? pairWrites)(name, call, instance.exports.memory, signature);
 } else if (name === "life_fpw_hash_type") {
   typeHash(name, call, instance.exports.memory, signature);
 } else if (name === "cache_rotr32" || name === "cache_rotl64") {

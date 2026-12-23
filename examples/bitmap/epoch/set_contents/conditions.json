@@ -1,0 +1,10 @@
+[
+  {"function": "set_contents", "requires":
+    ["&&", ["<", "root", ["len", ["field", "l", "roots"]]],
+     ["||", ["==", ["cell", ["field", "l", "roots"], "root", "contents"], "value"],
+      ["if", ["==", "value", 0], ["add-safe", ["field", "l", "killed"], 1],
+       ["&&", ["add-safe", ["field", "l", "grown"], 1],
+        ["||", ["signed<=", ["field", "l", "island"], 0],
+         ["&&", ["<", ["field", "l", "island"], ["len", ["field", "l", "frames"]]],
+          ["add-safe", ["cell", ["field", "l", "frames"], ["field", "l", "island"], "epoch"], 1]]]]]]]}
+]

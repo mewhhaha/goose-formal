@@ -33,6 +33,9 @@ CHANGES = {
              ("use only negative slots", "2105024020054200530d00", "2105024020054200590d00"),
              ("store the symbol over an address", "41206a2104", "41046a2104"),
              ("set instead of clear", "2006427f85832105", "2006427f85842105")],
+    "set_contents": [("count a local change twice", "41046a2203100d29030042017c", "41046a2203100d29030042027c"),
+                     ("count in the frame of island 0", "2903004200570d00", "2903004200530d00"),
+                     ("add to the next column", "6c6a100d41046a", "6c6a100d41006a")],
     "reserve": [("skip the words growth one word early", "2001550d01", "2001590d01"),
                 ("skip the groups growth one word early", "590d01", "550d01"),
                 ("clear instead of set", "200284210a", "200283210a")],
@@ -63,6 +66,9 @@ REJECTED = {
     "ended": ("if cell < 0 { m.last = 1; let last = m.last; return; } " + WRITES, "expected a void action"),
     "local": ("if cell < 0 { let last = m.last; return; } " + WRITES, "expected a void action"),
     "row": ("if cell < 0 { " + HELD + "return; } " + WRITES, "expected a void action"),
+    # Only an i64 column can be advanced in place.
+    "narrow": ("m.keys[cell].root += 1; m.last = 2;", "i64 column assignment"),
+    "lowered": ("m.keys[cell].root -= 1; m.last = 2;", "i64 column assignment"),
     # A growth loop must be nothing but zero pushes to the same record.
     "filled": ("while m.words.len <= cell { m.words.push(1); } " + WRITES, "expected a zero push"),
     "counted": ("while m.last < cell { m.last += 1; } " + WRITES, "expected only pushes in a growth loop"),
@@ -77,7 +83,7 @@ REJECTED = {
 def verify():
     # The time goes to the checkers, which are separate processes.
     with ThreadPoolExecutor() as pool:
-        list(pool.map(prove, [ROOT / "examples/bitmap" / name / f"{name}.goose" for name in ("pair", "live", "grow", "nested")]))
+        list(pool.map(prove, [ROOT / "examples/bitmap" / name / f"{name}.goose" for name in ("pair", "live", "grow", "nested", "epoch")]))
     inner_unsupported()
     unsupported(ROOT / "examples/bitmap/pair/pair.goose")
 
@@ -244,7 +250,7 @@ def check(folder):
     if name == "hold":
         return check_inner(folder, receipt)
     signature = receipt["signature"]
-    assert signature["keyed"] == [0, 1, *([2] if name.startswith("set_") else [])] and "revision" not in signature
+    assert signature["keyed"] == [0, 1, *([2] if name in ("set_live", "set_cell") else [])] and "revision" not in signature
     subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
 
     ir, root, body = checked_rows(folder)
@@ -257,12 +263,15 @@ def check(folder):
             # A column of a record row. The flag cannot come from an integer.
             column, index = index, nodes[index["left"]]
             table = nodes[index["left"]]
-            changes.extend([(store, "integer", 32), (store, "symbol", root), (store, "right", index["right"]),
-                            (column, "type_id", 5), (column, "symbol", fields[0]), (index, "third", index["right"]),
-                            (index, "type_id", 5), (table, "symbol", fields[0]), (table, "type_id", 9)])
+            changes.extend([(store, "integer", 32), (store, "symbol", root), (store, "right", table["id"]),
+                            (column, "type_id", 4 if column["type_id"] == 5 else 5), (column, "symbol", fields[0]), (index, "third", index["right"]),
+                            (index, "type_id", 5), (table, "symbol", fields[1 if table["symbol"] == fields[0] else 0]), (table, "type_id", 9)])
+            if store["integer"] == 26:
+                # Neither a plain store nor a subtraction reads and adds.
+                changes.extend([(store, "integer", 36), (store, "integer", 27), (tokens[store["token"]], "text", "=")])
             continue
         if index["kind"] == 21:
-            changes.extend([(index, "symbol", fields[2]), (store, "integer", 38)])
+            changes.extend([(index, "symbol", fields[0]), (store, "integer", 38)])
             continue
         member = nodes[index["left"]]
         other = fields[1 - fields.index(member["symbol"])]
@@ -300,7 +309,7 @@ def check(folder):
     path = folder / "capture.json"
     original = path.read_bytes()
     try:
-        for keyed in ([0], [1], [1, 0], [0, 1, 2, 3], [0, 2], *([[0, 1]] if name.startswith("set_") else []), [0, 0, 1], [False, True], [], None):
+        for keyed in ([0], [1], [1, 0], [0, 1, 2, 3], [0, 2], *([[0, 1]] if name in ("set_live", "set_cell") else []), [0, 0, 1], [False, True], [], None):
             changed, claim = copy.deepcopy((evidence, signature))
             changed["functions"][0]["keyed"] = claim["keyed"] = keyed
             # Clear the matching write role too, so no other table disagrees.
@@ -331,6 +340,20 @@ def check(folder):
                     assert "growth" in str(error), error
                 else:
                     raise AssertionError(f"accepted {count} growth loops")
+
+        # An added column must be read and added, not replaced or subtracted.
+        for store in [n for n in evidence["nodes"] if n["kind"] == 36 and n["integer"] == 26
+                      and nodes[nodes[n["left"]]["left"]]["kind"] == 22]:
+            for key, wrong in (("integer", 36), ("integer", 27), ("symbol", root), ("right", nodes[nodes[store["left"]]["left"]]["left"])):
+                changed = copy.deepcopy(evidence)
+                next(n for n in changed["nodes"] if n["id"] == store["id"])[key] = wrong
+                path.write_text(json.dumps(changed))
+                try:
+                    kernel.audit(folder, receipt["wasm"], signature, name, receipt.get("contracts"))
+                except ValueError as error:
+                    assert "invalid existing-row assignment" in str(error), error
+                else:
+                    raise AssertionError(f"accepted an addition with another {key}")
 
         # Stores that no table recognizes must fail, not go unseen.
         stores = [n for n in evidence["nodes"] if n["kind"] == 36]
