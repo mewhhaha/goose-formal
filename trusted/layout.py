@@ -78,6 +78,8 @@ def skip_body(r, other=False):
             while r.byte() >= 128:
                 size -= 1
                 expect(size > 0, "overlong constant in an unentered loop")
+        elif op in (0x3f, 0x40):
+            expect(r.byte() == 0, "unsupported memory in an unentered loop")
         elif op == 0xfc:
             expect(r.u32() == 10 and r.byte() == r.byte() == 0, "unsupported bulk operation in an unentered loop")
         else:

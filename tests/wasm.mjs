@@ -3824,7 +3824,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   cacheRound(name, call, instance.exports.memory, signature);
 } else if (signature.keyed) {
   ({set_live: liveCell, set_cell: cellMasks, reserve: idleGrowth, hold: innerRead, set_contents: islandCount,
-    mark_cell: dirtyList, mark_root: dirtyList}[name] ?? pairWrites)(name, call, instance.exports.memory, signature);
+    mark_cell: dirtyList, mark_root: dirtyList, life_mark_dirty_gcell: dirtyList, life_mark_dirty_groot: dirtyList,
+  }[name] ?? pairWrites)(name, call, instance.exports.memory, signature, wasm);
 } else if (name === "life_fpw_hash_type") {
   typeHash(name, call, instance.exports.memory, signature);
 } else if (name === "cache_rotr32" || name === "cache_rotl64") {

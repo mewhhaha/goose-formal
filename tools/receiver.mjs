@@ -37,7 +37,7 @@ function storage(signature, wasm, memory, {stack, limit}) {
   return {view, region};
 }
 
-function checkTables(projected, receiver, revised, view, region, addresses) {
+function checkTables(projected, receiver, revised, view, region, addresses, arena) {
   const tables = [];
   for (const {name, ordinal, offset, table} of projected.observed) {
     if (!table) continue;
@@ -62,7 +62,15 @@ function checkTables(projected, receiver, revised, view, region, addresses) {
     }
     check(Number.isInteger(table.stride) && table.stride > 0, `invalid stride for ${name}`);
     // The proof of a push covers only an array that need not move.
-    check(!table.push || view.getUint32(header + 12, true) > rows, `no free row in ${name}`);
+    if (table.push && arena) {
+      const control = view.getUint32(header + 8, true);
+      region(`${name} control block`, control, 12);
+      const cursor = view.getUint32(control, true);
+      check(cursor === data + rows * table.stride, `wrong arena cursor for ${name}`);
+      check(view.getUint32(control + 8, true) <= cursor && cursor + table.stride <= control, `no free row in ${name}`);
+    } else if (table.push) {
+      check(view.getUint32(header + 12, true) > rows, `no free row in ${name}`);
+    }
     // Never wrap row counts or products to 32 bits during the checks.
     region(`${name} payload`, data, (rows + (table.push ? 1 : 0)) * table.stride);
     // The proofs read a Boolean column as zero or nonzero. The compiled
@@ -86,7 +94,7 @@ export function checkReceiver({signature, wasm}, memory, receiver, options = {})
         (keyed !== undefined || !projected.frame_offsets), "expected a single existing-row receiver");
   const {view, region} = storage(signature, wasm, memory, options);
   region("receiver", receiver, projected.bytes);
-  const tables = checkTables(projected, receiver, revised, view, region, options.addresses);
+  const tables = checkTables(projected, receiver, revised, view, region, options.addresses, wasm.push_arena);
   check(tables.filter(t => t.writable).length === revised.length, "expected every writable table");
   return tables;
 }

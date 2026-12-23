@@ -21,33 +21,33 @@ def written(+ok: Bool, +zs: List<&2,List<&2,Nat>>, +xs: List<&2,List<&2,Nat>>, +
 
 def raised(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat, +x: Nat) ->
   {S.within(Nat.is_lt(i,S.rows(xs)),S.Good{record(S.replaced(xs,i,3n,I.raised(x)),I.appended(ys,i))}) ==
-   update(I.raise(Nat.is_lt(i,S.rows(xs)),xs,i,x),xs,ys,I.item(i)) : S.Value}:
+   update(I.raise(Nat.is_lt(i,S.rows(xs)),xs,i,3n,x),xs,ys,I.item(i)) : S.Value}:
   +ok = Nat.is_lt(i,S.rows(xs))
   +zs = S.replaced(xs,i,3n,I.raised(x))
-  %I.raises(xs,i,x) : {S.within(ok,S.Good{record(zs,I.appended(ys,i))}) == update(_,xs,ys,I.item(i)) : S.Value}
+  %I.raises(xs,i,3n,x) : {S.within(ok,S.Good{record(zs,I.appended(ys,i))}) == update(_,xs,ys,I.item(i)) : S.Value}
   written(ok,zs,xs,ys,i)
 
 def writes(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat, +x: Nat) ->
   {S.within(Nat.is_lt(i,S.rows(xs)),S.Good{record(S.replaced(xs,i,3n,I.stored(x)),I.appended(ys,i))}) ==
-   update(I.raise(Nat.is_lt(i,S.rows(xs)),xs,i,x),xs,ys,I.item(i)) : S.Value}:
+   update(I.raise(Nat.is_lt(i,S.rows(xs)),xs,i,3n,x),xs,ys,I.item(i)) : S.Value}:
   +ok = Nat.is_lt(i,S.rows(xs))
   %Equal.sym(Nat,I.stored(x),I.raised(x),I.raising(x)) :
-    {S.within(ok,S.Good{record(S.replaced(xs,i,3n,_),I.appended(ys,i))}) == update(I.raise(ok,xs,i,x),xs,ys,I.item(i)) : S.Value}
+    {S.within(ok,S.Good{record(S.replaced(xs,i,3n,_),I.appended(ys,i))}) == update(I.raise(ok,xs,i,3n,x),xs,ys,I.item(i)) : S.Value}
   raised(xs,ys,i,x)
 
 def listing(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +i: Nat, +x: Nat, +fits: Bool,
             entered: I.Entered(Nat.is_lt(i,S.rows(xs)),fits)) ->
   {S.choose(I.test(Nat.is_lt(i,S.rows(xs)),I.column(xs,i,0n),S.binary(S.Eq{},S.Exact{},S.binary(S.BitAnd{8n},S.Exact{},S.within(Nat.is_lt(i,S.rows(xs)),S.word(x)),S.word(2n)),S.word(0n)),I.column(xs,i,1n),I.column(xs,i,2n)),
-     update(I.raise(Nat.is_lt(i,S.rows(xs)),xs,i,x),xs,ys,I.pending(fits,i)),S.Good{record(xs,ys)}) ==
+     update(I.raise(Nat.is_lt(i,S.rows(xs)),xs,i,3n,x),xs,ys,I.pending(fits,i)),S.Good{record(xs,ys)}) ==
    S.Good{Bool.pick(S.Atom,I.listed(Nat.is_eq(I.column(xs,i,0n),0n),Nat.is_eq(B.masked(8n,x,2n),0n),Nat.is_eq(I.column(xs,i,2n),I.column(xs,i,1n))),
      record(S.replaced(xs,i,3n,I.raised(x)),I.appended(ys,i)),record(xs,ys))} : S.Value}:
   (inside,fitted) = entered
   +ok = Nat.is_lt(i,S.rows(xs))
   +out : S.Value = S.Good{Bool.pick(S.Atom,I.listed(Nat.is_eq(I.column(xs,i,0n),0n),Nat.is_eq(B.masked(8n,x,2n),0n),Nat.is_eq(I.column(xs,i,2n),I.column(xs,i,1n))),
     record(S.replaced(xs,i,3n,I.raised(x)),I.appended(ys,i)),record(xs,ys))}
-  %fitted : {S.choose(I.test(ok,I.column(xs,i,0n),S.binary(S.Eq{},S.Exact{},S.binary(S.BitAnd{8n},S.Exact{},S.within(ok,S.word(x)),S.word(2n)),S.word(0n)),I.column(xs,i,1n),I.column(xs,i,2n)),update(I.raise(ok,xs,i,x),xs,ys,I.pending(_,i)),S.Good{record(xs,ys)}) == out : S.Value}
+  %fitted : {S.choose(I.test(ok,I.column(xs,i,0n),S.binary(S.Eq{},S.Exact{},S.binary(S.BitAnd{8n},S.Exact{},S.within(ok,S.word(x)),S.word(2n)),S.word(0n)),I.column(xs,i,1n),I.column(xs,i,2n)),update(I.raise(ok,xs,i,3n,x),xs,ys,I.pending(_,i)),S.Good{record(xs,ys)}) == out : S.Value}
   I.result(ok,I.column(xs,i,0n),Nat.is_eq(B.masked(8n,x,2n),0n),I.column(xs,i,1n),I.column(xs,i,2n),record(S.replaced(xs,i,3n,I.raised(x)),I.appended(ys,i)),record(xs,ys),
-    S.binary(S.Eq{},S.Exact{},S.binary(S.BitAnd{8n},S.Exact{},S.within(ok,S.word(x)),S.word(2n)),S.word(0n)),update(I.raise(ok,xs,i,x),xs,ys,I.item(i)),I.masked(ok,x,2n),raised(xs,ys,i,x),inside)
+    S.binary(S.Eq{},S.Exact{},S.binary(S.BitAnd{8n},S.Exact{},S.within(ok,S.word(x)),S.word(2n)),S.word(0n)),update(I.raise(ok,xs,i,3n,x),xs,ys,I.item(i)),I.masked(ok,x,2n),raised(xs,ys,i,x),inside)
 
 def L.mark_root(xs,ys,off,i,ok):
   match off:

@@ -17,4 +17,4 @@ def Target.execution(xs,ys,off,i,owner,roots,list,m):
       I.compiled(Nat.cmp(i,S.rows(xs)),I.column(xs,i,0n),Nat.is_eq(B.masked(8n,flags,2n),0n),I.column(xs,i,1n),I.column(xs,i,2n),
         S.Good{P.record(S.replaced(xs,i,3n,I.stored(flags)),I.appended(ys,i))},S.Good{P.record(xs,ys)},
         S.binary(S.Eq{},S.Exact{},S.binary(S.BitAnd{8n},S.Exact{},S.within(ok,S.word(flags)),S.word(2n)),S.word(0n)),
-        P.update(I.raise(ok,xs,i,flags),xs,ys,I.item(i)),I.masked(ok,flags,2n),P.writes(xs,ys,i,flags))
+        P.update(I.raise(ok,xs,i,3n,flags),xs,ys,I.item(i)),I.masked(ok,flags,2n),P.writes(xs,ys,i,flags))

@@ -625,6 +625,17 @@ and for a move to a larger allocation. Both are quoted as raw bytes, as
 listed push for these quotes and derives the listed arrays from the
 source nodes.
 
+A program that never enables regions keeps every growing array in its own
+arena, as the compiler does for `life_mark_dirty_gcell` and
+[`life_mark_dirty_groot`](../examples/lifetimes/dirty-root). The free row
+then starts at the cursor in the control block of the arena. The receipt
+assumes that the arena is exclusive, that the cursor is at the end of the
+last row and that one more row fits before the control block. The
+interpreter requires the element store, the cursor store and the length
+store in this order. This form has no raw branches. The audit infers the
+form from the number of raw quotes and rejects another claim, and
+`checkReceiver` compares the cursor with the end of the rows.
+
 #### Tables of an embedded record
 
 [`hold`](../examples/bitmap/nested/nested.goose) finds the bit to change in

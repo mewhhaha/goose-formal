@@ -47,6 +47,20 @@ CHANGES = {
                   ("set another flag", "41027241ff0171", "41017241ff0171"),
                   ("replace the flags", "41027241ff0171", "41027141ff0171"),
                   ("list the length", "200336020020022005", "200536020020022005")],
+    "life_mark_dirty_gcell": [("test another column of the row", "41266a410110fd17410110fd172d000045", "41256a410110fd17410110fd172d000045"),
+                              ("push to another array", "4198216a", "41b0216a"),
+                              ("reserve no bytes", "42042108", "42002108"),
+                              ("count two elements", "41016a2104", "41026a2104"),
+                              ("list the length", "200336020020052007", "200436020020052007"),
+                              ("leave the arena cursor", "20052007360200", "20052006360200"),
+                              ("store the length before the cursor", "2005200736020020022004360204", "2002200436020420052007360200"),
+                              ("lose the new length", "20022004360204", "20022004360200"),
+                              ("leave the flag clear", "41012103", "41002103")],
+    "life_mark_dirty_groot": [("list a root of class frame 0", "2802004100480541", "28020041004c0541"),
+                              ("test another flag", "41027141ff0171", "41017141ff0171"),
+                              ("set another flag", "41027241ff0171", "41017241ff0171"),
+                              ("replace the flags", "41027241ff0171", "41027141ff0171"),
+                              ("leave the arena cursor", "20052007360200", "20052006360200")],
     "reserve": [("skip the words growth one word early", "2001550d01", "2001590d01"),
                 ("skip the groups growth one word early", "590d01", "550d01"),
                 ("clear instead of set", "200284210a", "200283210a")],
@@ -259,7 +273,6 @@ def check_inner(folder, receipt):
 def check_push(folder, receipt):
     """One integer goes in a free row, after a store to another table."""
     name, signature = receipt["function"], receipt["signature"]
-    subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
     ir, root, body = checked_rows(folder)
     nodes, tokens = ir["nodes"], ir["tokens"]
     fields = body.records[0]["fields"]
@@ -318,6 +331,28 @@ def check_push(folder, receipt):
         rejected(other, "invalid pushes")
     finally:
         path.write_bytes(original)
+    # The number of raw branches tells which storage the push uses, even
+    # if the claim and the inputs of the theorem agree on the other one.
+    target = receipt["wasm"]
+    claim = target | {"push_arena": not target["push_arena"]}
+    book = folder / "Proof.bendtt"
+    original = book.read_text()
+    room = "(.Wasm_3a_Room, ((.%s, ()), ()))"
+    start = original.index("\nTarget_3a_inputs")
+    assert original.count(room % target["push_arena"], start) == 1
+    changed = original[:start] + original[start:].replace(room % target["push_arena"], room % claim["push_arena"])
+    try:
+        for text, expected in ((original, "unexpected Target.inputs"),
+                               (changed, "wrong storage for a pushed array")):
+            book.write_text(text)
+            try:
+                kernel.audit(folder, claim, signature, name, receipt.get("contracts"))
+            except ValueError as error:
+                assert expected in str(error), error
+            else:
+                raise AssertionError("accepted another storage for the pushed array")
+    finally:
+        book.write_text(original)
     reject_wasm(folder, receipt, CHANGES[name], "Target.execution", isolated=True)
 
 
@@ -327,6 +362,7 @@ def check(folder):
     if name == "hold":
         return check_inner(folder, receipt)
     if name in ("mark_cell", "mark_root"):
+        subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
         return check_push(folder, receipt)
     signature = receipt["signature"]
     assert signature["keyed"] == [0, 1, *([2] if name in ("set_live", "set_cell") else [])] and "revision" not in signature

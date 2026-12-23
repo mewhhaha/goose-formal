@@ -773,7 +773,13 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             names = " and ".join(f["name"] for f in captured.fields if f["ordinal"] in captured.keyed)
             pushed = " and ".join(f["name"] for f in captured.fields if f.get("table", {}).get("push"))
             growth = "Table lengths are unchanged. "
-            if pushed:
+            if pushed and receipt["wasm"].get("push_arena"):
+                growth = (f"{pushed} has an exclusive arena. Its cursor starts at the end of the last row, at or "
+                          "above the arena floor. One more row fits before the arena control block and within current "
+                          "memory of fewer than 65536 pages. That row and the control block are writable and disjoint "
+                          "from each other and everything above. A call can append one element in that row. "
+                          "No table moves and all other lengths are unchanged. ")
+            elif pushed:
                 growth = (f"On entry the capacity of {pushed} exceeds the length, and the row after the last one "
                           "is free and disjoint from everything above. A call can append one element there. "
                           "No table moves and all other lengths are unchanged. ")

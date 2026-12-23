@@ -1326,7 +1326,8 @@ def audit_inputs(kernel, signature, capture, function, target):
                     columns = constructor("Wasm_3a_Reserved", columns)
                 elif slice_edit or field["ordinal"] in (keyed or ()):
                     if table.get("push"):
-                        columns = columns.replace(constructor("Wasm_3a_Unknown"), constructor("Wasm_3a_Room"))
+                        columns = columns.replace(constructor("Wasm_3a_Unknown"),
+                                                  constructor("Wasm_3a_Room", constructor(str(target["push_arena"]))))
                     columns = constructor("Wasm_3a_SliceAt", nat(field["offset"], 8191), columns)
                 elif revision is not None and field["ordinal"] != revision:
                     columns = constructor("Wasm_3a_ReadOnly", columns)
@@ -1799,11 +1800,15 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False):
         module = (folder / "Module.wasm").read_bytes()
         if signature:
             audit_layout(module, target, capture["functions"])
-        # A push has two raw branches, for a segmented array and for a full one.
+        # A push has two raw branches, for a segmented array and for a full
+        # one. A push into an arena has none.
         root = capture["functions"][0] if signature else {}
         extra = audit_quotes(kernel) - root.get("idle_loops", 0)
-        if extra % 2 or extra < 2 * len(root.get("pushes", [])) or extra and "pushes" not in root:
+        arena = "pushes" in root and not extra
+        if extra % 2 or extra < 2 * len(() if arena else root.get("pushes", [])) or extra and "pushes" not in root:
             raise ValueError("raw instruction quotes differ from the source growth")
+        if target.get("push_arena") is not (arena if "pushes" in root else None):
+            raise ValueError("wrong storage for a pushed array")
         checks["encoded_instructions_sha256"] = audit_encoding(kernel, module, target)
         if "calls" in target or "Target_3a_linkage : " in kernel:
             checks["encoded_callees_sha256"] = audit_links(kernel, module, target)

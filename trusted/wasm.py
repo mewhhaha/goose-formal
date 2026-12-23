@@ -633,7 +633,8 @@ class Target:
                         columns = f"W.Reserved{{{columns}}}"
                     elif capture.slice_edit or field["ordinal"] in (capture.keyed or ()):
                         if table.get("push"):
-                            columns = columns.replace("W.Unknown{}", "W.Room{}")
+                            arena = "True" if self.metadata["push_arena"] else "False"
+                            columns = columns.replace("W.Unknown{}", f"W.Room{{{arena}{{}}}}")
                         columns = f"W.SliceAt{{{field['offset']}n, {columns}}}"
                     elif capture.revision is not None and field["ordinal"] != capture.revision:
                         columns = f"W.ReadOnly{{{columns}}}"
@@ -1176,6 +1177,9 @@ def decode(ir, captured, source, indices, module):
 
     visit(main)
     meta = located[main][1]
+    if "pushes" in functions[0]:
+        # An array with its own capacity has raw branches for a move.
+        meta["push_arena"] = bodies[main].code.count("W.Unentered{") == functions[0].get("idle_loops", 0)
     meta["memory"] = captured.memory
     if captured.returns_view:
         # Without a backing input, require an actual nonempty module

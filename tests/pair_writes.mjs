@@ -376,17 +376,23 @@ export function islandCount(name, call, memory, signature) {
 // A row joins a list at most once. The free row holds a pattern, so the
 // comparison of all memory shows the element, the length and the flag as
 // the only changes. A full array would move, which the proof excludes.
-export function dirtyList(name, call, memory, signature) {
+// The compiler's own lists live in an arena, whose cursor moves too.
+export function dirtyList(name, call, memory, signature, wasm) {
   const body = Buffer.from(memory.buffer);
   const {projected, keyed} = signature;
   const at = Object.fromEntries(projected.observed.map(f => [f.name, f]));
-  const cells = name === "mark_cell";
+  const arena = name.startsWith("life_"), cells = name.endsWith("cell");
+  assert.equal(wasm.push_arena, arena);
   const pushes = projected.observed.filter(f => f.table?.push).map(f => f.ordinal);
-  assert.deepEqual([keyed, pushes], cells ? [[0, 2], [2]] : [[1, 3], [3]]);
-  const table = cells ? at.cells : at.roots, list = cells ? at.dirty_cells : at.dirty_roots;
-  const owner = 256, rows = 4096, items = 8192, stride = 13, count = 3;
-  assert(table.table.stride === stride && list.table.stride === 4 && list.table.push === true);
-  const receipt = {signature, wasm: {}};
+  const table = cells ? at.cells : at.roots, prefix = arena ? "dirty_g" : "dirty_";
+  const list = at[prefix + (cells ? "cells" : "roots")];
+  assert.deepEqual([keyed, pushes], [[table.ordinal, list.ordinal], [list.ordinal]]);
+  const owner = 256, rows = 8192, items = 12288, control = 12544, count = 3, {stride} = table.table;
+  assert(stride === (arena ? cells ? 59 : 63 : 13) && list.table.stride === 4 && list.table.push === true);
+  const column = Object.fromEntries(table.table.columns.map(c => [c.name, c.offset]));
+  const held = column.refs ?? column.held ?? column.contents, live = column.live ?? column.live_refs ?? column.live_contents;
+  const mark = column.dirty ?? column.dirty_g ?? column.flags;
+  const receipt = {signature, wasm};
   const addresses = {[table.name]: rows, [list.name]: items};
   const saved = Buffer.from(body);
   const flags = cells ? [0, 1] : [0, 1, 2, 3, 0xfc, 0xff];
@@ -395,26 +401,36 @@ export function dirtyList(name, call, memory, signature) {
     body.fill(0, start, start + 24);
     body.writeUInt32LE(data, start);
     body.writeUInt32LE(length, start + 4);
-    body.writeUInt32LE(capacity, start + 12);
+    body.writeUInt32LE(arena ? control : capacity, start + (arena ? 8 : 12));
   };
+  const frames = [[0, -1], [1, -1], [-1, -1]];
+  if (column.class_frame) frames.push([0, 0], [0, 1], [0, -(2 ** 31)]);
   let listed = 0, kept = 0, faults = 0;
   for (const length of [0, 1, 5]) for (const spare of [1, 4]) for (const off of [0, 1]) {
     for (const i of [0n, 1n, 2n, 3n, -1n, 1n << 32n]) for (const flag of flags) {
-      for (const frame of [0, 1, -1]) for (const [live, held] of [[1, 1], [1, 0], [-1, 0], [0, 256]]) {
+      for (const [frame, outer] of frames) for (const [now, before] of [[1, 1], [1, 0], [-1, 0], [0, 256]]) {
         body.set(saved);
         body.fill(0x5a, owner - 8, owner + projected.bytes + 8);
-        body.fill(0xa5, rows - 8, rows + 64);
-        body.fill(0xa5, items - 8, items + 64);
+        body.fill(0xa5, rows - 8, rows + 256);
+        body.fill(0xa5, items - 8, control + 64);
+        const end = items + 4 * length, block = end + 4 * spare;
         header(table, rows, count, count);
         header(list, items, length, length + spare);
+        if (arena) {
+          // The block comes right after the free rows.
+          body.writeUInt32LE(block, owner + list.offset + 8);
+          body.writeUInt32LE(end, block);
+          body.writeUInt32LE(items, block + 8);
+        }
         body.writeUInt8(off, owner + at.discovery.offset);
         for (let k = 0; k < count; ++k) {
           // Every other row would be listed.
           const row = rows + stride * k, here = BigInt(k) === i;
-          body.writeInt32LE(here ? frame : 0, row);
-          body.writeInt32LE(here ? held : 1, row + 4);
-          body.writeInt32LE(here ? live : 2, row + 8);
-          body.writeUInt8(here ? flag : 0, row + 12);
+          body.writeInt32LE(here ? frame : 0, row + column.frame);
+          body.writeInt32LE(here ? before : 1, row + held);
+          body.writeInt32LE(here ? now : 2, row + live);
+          body.writeUInt8(here ? flag : 0, row + mark);
+          if (column.class_frame) body.writeInt32LE(here ? outer : -1, row + column.class_frame);
         }
         checkReceiver(receipt, memory, owner, {addresses});
         const valid = i >= 0n && i < BigInt(count);
@@ -424,9 +440,10 @@ export function dirtyList(name, call, memory, signature) {
           continue;
         }
         const expected = Buffer.from(body);
-        if (!off && frame === 0 && live !== held && !(cells ? flag : flag & 2)) {
-          expected.writeUInt8(cells ? 1 : flag | 2, rows + stride * Number(i) + 12);
-          expected.writeInt32LE(Number(i), items + 4 * length);
+        if (!off && frame === 0 && outer < 0 && now !== before && !(cells ? flag : flag & 2)) {
+          expected.writeUInt8(cells ? 1 : flag | 2, rows + stride * Number(i) + mark);
+          expected.writeInt32LE(Number(i), end);
+          if (arena) expected.writeUInt32LE(end + 4, block);
           expected.writeUInt32LE(length + 1, owner + list.offset + 4);
           ++listed;
         } else ++kept;
@@ -436,8 +453,22 @@ export function dirtyList(name, call, memory, signature) {
     }
   }
   header(list, items, 5, 5);
+  const allot = (block, cursor, floor) => {
+    if (!arena) return;
+    body.writeUInt32LE(block, owner + list.offset + 8);
+    body.writeUInt32LE(cursor, block);
+    body.writeUInt32LE(floor, block + 8);
+  };
+  allot(items + 20, items + 20, items);
   assert.throws(() => checkReceiver(receipt, memory, owner), /no free row in dirty_/);
+  if (arena) {
+    allot(control, items + 24, items);
+    assert.throws(() => checkReceiver(receipt, memory, owner), /wrong arena cursor for dirty_/);
+    allot(control, items + 20, items + 24);
+    assert.throws(() => checkReceiver(receipt, memory, owner), /no free row in dirty_/);
+  }
   header(list, rows - 4 * 5, 5, 6);
+  allot(control, rows, rows - 4 * 5);
   assert.throws(() => checkReceiver(receipt, memory, owner), /payload overlaps/);
   assert(listed && kept && faults);
   console.log(`${name} passed ${listed} pushes, ${kept} unchanged records and ${faults} bound faults.`);
