@@ -21,7 +21,7 @@ import proof_paths
 import proof_recursion
 import proof_search
 import proof_writers
-from tools import ci_timing, extractor
+from tools import ci_timing, extractor, workers
 from trusted import bend as elaborator, modulecheck, syntax
 from trusted.capture import Selector, capture_root, described, replay_rows
 from trusted.contracts import describe, read_contracts, render, return_value, unique_keys
@@ -208,6 +208,10 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "ConstantBound.bend", "ConstantBoundSource.bend", "ConstantBoundMachine.bend", "ConstantBoundSafety.bend",
                      "ArrayPath.bend", "ArrayPathChoice.bend", "ArrayPathMachine.bend",
                      "ArrayPathModel.bend", "ArrayPathTranslation.bend", "ArrayPathSafety.bend", "ArrayPathCalls.bend",
+                     "ArrayPathValue.bend", "ArrayPathEntry.bend", "ArrayPathShape.bend", "AnswerCall.bend",
+                     "LenTarget.bend", "LenTargetWorld.bend", "LenTargetMachine.bend", "LenTargetMember.bend", "LenTargetToken.bend",
+                     "LenTargetWasm.bend", "LenTargetResult.bend", "LenTargetPath.bend", "LenTargetName.bend", "LenTargetSource.bend",
+                     "LenTargetSafety.bend", "LenTargetCalls.bend",
                      "FunctionCutoffSource.bend", "FunctionCutoffMachine.bend",
                      "NSName.bend", "TokenRanges.bend", "NSAliasSource.bend",
                      "NameExecution.bend",
@@ -221,6 +225,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "RootLists.bend", "RootStore.bend", "RootRules.bend", "RootAdd.bend", "RootCopy.bend",
                      "RootWalk.bend", "RootTree.bend", "RootEnter.bend", "RootPath.bend", "RootShare.bend",
                      "RootRound.bend", "RootPlain.bend", "RootGuard.bend", "RootOuter.bend",
+                     "NumberList.bend", "NumberWalk.bend", "NumberSource.bend", "NumberSafety.bend",
                      "SourceMap.bend", "PagedMap.bend", "PagedMachine.bend",
                      "PagedLaws.bend", "PagedEntry.bend",
                      "KeyHash.bend", "KeyTranslation.bend", "KeySource.bend", "KeyValue.bend",
@@ -236,9 +241,11 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "SpanMachine.bend", "SpanRun.bend", "SpanAgreement.bend",
                      "DownSweep.bend", "DownBound.bend", "DownSearch.bend", "DownMachine.bend",
                      "SlotAppend.bend", "SlotSource.bend", "SlotRows.bend", "SlotSafety.bend", "SlotCalls.bend", "SlotLaws.bend", "SlotMachine.bend",
+                     "PrefixSearch.bend", "RowSlot.bend", "GuardRow.bend", "GuardRowSource.bend", "GuardRowSearch.bend", "GuardRowMachine.bend", "GuardRowLaws.bend",
+                     "LengthRow.bend", "LengthRowSource.bend", "LengthRowSearch.bend", "LengthRowMachine.bend", "LengthRowLaws.bend",
                      "LastMark.bend", "MarkSearch.bend", "MarkMachine.bend",
                      "NumericRange.bend", "NumericWalk.bend", "NumericForm.bend", "NumericModel.bend", "NumericChoice.bend",
-                     "LiteralTree.bend", "LiteralResult.bend", "LiteralCall.bend", "LiteralScalar.bend", "FloatTreeCall.bend", "FloatLiteralTree.bend", "FloatLiteralResult.bend", "FloatLiteralCall.bend", "FloatLiteralWalk.bend",
+                     "FloatBytes.bend", "LiteralTree.bend", "LiteralResult.bend", "LiteralCall.bend", "LiteralScalar.bend", "FloatTreeCall.bend", "FloatLiteralTree.bend", "FloatLiteralResult.bend", "FloatLiteralCall.bend", "FloatLiteralWalk.bend",
                      "Visits.bend", "BottomTree.bend", "BottomResult.bend", "DepthCall.bend", "Recursion.bend", "FloatTree.bend", "FloatTreeResult.bend", "NumericWord.bend",
                      "CallResult.bend", "NumericBound.bend", "NumericState.bend", "NumericLoop.bend", "NumericMachine.bend",
                      "NumericBranches.bend", "NumericResult.bend", "FloatCast.bend", "FloatSource.bend",
@@ -255,12 +262,13 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "SignedAddress.bend", "SignedAddressMachine.bend", "Scale.bend", "Product.bend", "LeafStamp.bend",
                      "BitmapMask.bend", "BitmapSummary.bend", "BitmapMath.bend", "BitmapSource.bend",
                      "IntervalSpec.bend", "IntervalModel.bend", "IntervalSource.bend", "IntervalTotal.bend", "IntervalAnswer.bend", "IntervalGuard.bend", "IntervalCode.bend", "IntervalFrame.bend", "IntervalWasm.bend", "DeferSpec.bend", "DeferModel.bend", "DeferSource.bend", "DeferTotal.bend", "DeferCode.bend", "DeferFrame.bend", "DeferInner.bend", "DeferOuter.bend", "DeferWasm.bend", "EffectSpec.bend", "EffectModel.bend", "EffectSource.bend", "EffectAnswer.bend", "EffectTotal.bend", "EffectGuard.bend", "EffectCode.bend", "EffectFrame.bend", "EffectInner.bend", "EffectOuter.bend", "EffectWasm.bend", "NestSpec.bend", "NestModel.bend", "NestSource.bend", "NestAnswer.bend", "NestTotal.bend", "NestCode.bend", "NestFrame.bend", "NestFlow.bend",
+                     "HeapSpec.bend", "HeapModel.bend", "HeapSource.bend", "HeapAnswer.bend", "HeapTotal.bend", "HeapCode.bend", "HeapFrame.bend", "HeapStep.bend", "HeapKids.bend", "HeapWasm.bend",
                      "FreshModel.bend", "FreshSource.bend", "FreshMachine.bend",
-                     "NestStep.bend", "NestTail.bend", "NestEnter.bend", "NestWasm.bend", "NestGuard.bend",
+                     "NestReply.bend", "NestStep.bend", "NestTail.bend", "NestEnter.bend", "NestWasm.bend", "NestGuard.bend",
                      "BitmapSpec.bend", "BitmapSafety.bend", "BitmapWasm.bend", "BitmapPrefix.bend", "BitmapAgreement.bend", "BitmapWrap.bend", "BitmapModulo.bend",
                      "Trailing.bend",
                      "Quotient.bend", "Shift.bend", "Division.bend", "Divide.bend", "Remainder.bend", "Unsigned.bend",
-                     "Decimal.bend", "DecimalGuard.bend", "DecimalCapacity.bend", "DecimalLoop.bend", "DecimalWrite.bend", "DecimalSigned.bend", "Binding.bend",
+                     "Decimal.bend", "DecimalGuard.bend", "DecimalCapacity.bend", "DecimalLoop.bend", "DecimalWrite.bend", "DecimalSigned.bend", "DecimalParts.bend", "AppendSteps.bend", "Binding.bend",
                      "Literal.bend", "Grid.bend", "Rounding.bend", "FloatFold.bend", "DivideBound.bend", "MulLimit.bend",
                      "Sleb.bend", "SignedGroups.bend", "SignedWrite.bend", "SignedMachine.bend",
                      "Width.bend", "WidthMachine.bend", "Rows.bend", "RowPush.bend", "Event.bend", "EventInstruction.bend", "EventMachine.bend",
@@ -274,6 +282,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "TypeSync.bend", "TypeSyncResult.bend", "TypeSyncSize.bend", "TypeSyncLoops.bend", "TypeSyncTotal.bend",
                      "TypeChains.bend", "TypeSyncChains.bend", "ArraySymbol.bend", "Parts.bend",
                      "LebCall.bend", "DecimalSite.bend", "DecimalCall.bend", "DecimalUnsigned.bend", "DecimalMinus.bend", "DecimalNumber.bend",
+                     "DecimalField.bend", "DecimalName.bend", "DecimalCaller.bend",
                      "Fields.bend", "FieldCalls.bend", "Octet.bend", "Immediate.bend",
                      "ImmediateMachine.bend", "Memarg.bend", "MemargMachine.bend", "Arithmetic.bend",
                      "Residue.bend", "SignedOrder.bend", "SignedMath.bend",
@@ -300,7 +309,7 @@ FORMAT = 8
 KERNEL_INIT = Lock()
 
 
-def independent(fn, items):
+def independent(fn, items, *, shared=False):
     """Run isolated proof jobs, preserving request order and propagating failures."""
     jobs = int(os.environ.get("GOOXEDO_JOBS", "1"))
     if jobs < 1:
@@ -308,11 +317,8 @@ def independent(fn, items):
     if jobs == 1:
         yield from map(fn, items)
         return
-    pool = ThreadPoolExecutor(max_workers=jobs)
-    try:
-        yield from pool.map(fn, items)
-    finally:
-        pool.shutdown(wait=True, cancel_futures=True)
+    # Only threads share KERNEL_INIT, which guards Bend's first kernel build.
+    yield from workers.ordered(fn, items, jobs, shared=shared or not os.environ.get("BENDTT"))
 
 
 def run(*args, data=None, cwd=None, env=None):
@@ -513,6 +519,9 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                           **({"stores": captured.stores} if captured.stores else {}),
                           **({"resized": captured.resized} if captured.resized else {}),
                           **({"lists": captured.lists} if captured.lists is not None else {}),
+                          **({"collected": {"parameter": captured.record_positions[captured.receiver],
+                                            "list": captured.collected}}
+                             if captured.collected is not None else {}),
                           **({"edit_append": captured.edit_append} if captured.edit_append is not None else {}),
                           **({"trace": captured.trace} if captured.trace is not None else {}),
                           **({"rewrites": captured.rewrites} if captured.rewrites else {}),
@@ -916,6 +925,14 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "The exclusive receiver, the dynamic headers, their live payloads and scratch are pairwise disjoint. "
                 "The result is the receiver projected onto every updated table. "
                 "No table changes its length or moves. Earlier stores are visible to later loads.")
+        elif captured.collected is not None:
+            place = captured.record_positions[captured.receiver] + 1
+            receipt["assumptions"].append(
+                f"Parameter {place} is an exclusive growing array that owns its pool. Its header, elements and pool are "
+                "pairwise disjoint and disjoint from every other input. The pool cursor is the end of the last element, "
+                "at or above the pool floor. The remaining reservation holds every appended element and is within "
+                "current memory of fewer than 65536 pages. The header alias tag is zero. "
+                "The result is the complete updated array.")
         elif captured.link == "chain":
             receipt["assumptions"].append(
                 "The exclusive receiver, table header, payload and scratch are disjoint. "
@@ -983,7 +1000,8 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             receipt["assumptions"].append(
                 "The referenced global view descriptors and their bytes retain the values "
                 "computed by the checked startup path up to main.")
-        if ((captured.returns_view or captured.output or captured.trace is not None
+        fragments = "sequence" in (captured.emission or {}) or bool((captured.writer or {}).get("deferred"))
+        if ((captured.returns_view or captured.output or captured.trace is not None or fragments
              or captured.records and captured.writer) and receipt["wasm"].get("static_views")):
             receipt["assumptions"].append(
                 "The referenced static bytes retain their module initialization values. "
@@ -1272,6 +1290,7 @@ def reproduce(receipt, request, extraction):
         # hashed the saved book independently. Require the exact same
         # proof bytes and all other artifacts before accepting either.
         compare(receipt, fresh, "recompiled receipt")
+        return fresh
 
 
 def report_reference(receipts):
@@ -1309,8 +1328,9 @@ def replay_module(path, archive, kernel_only, current, check_calls, plan=None, *
                                  library="--library" in archive["flags"],
                                  hosted_pages=modulecheck.hosted_pages(archive["flags"]))
         jobs = zip(records, requests, extracted, strict=True)
-        for _ in independent(lambda job: reproduce(*job), jobs):
-            pass
+        replayed = independent(lambda job: reproduce(*job), jobs)
+        # A forked worker completes its own copy of the receipt. Return that one.
+        extracted = [(*job[:3], fresh) for job, fresh in zip(extracted, replayed, strict=True)]
     if check_calls or check_group:
         print(*modulecheck.call_obligations(path.parent, rebuilt, group=check_group), sep="\n")
     report_reference(records)
@@ -1413,7 +1433,10 @@ def verify_batch(requests, extractions, archive, progress, wasm, tree, complete,
         request, extraction = job
         return verify(*extraction, request.proofs, request.contracts, archive, progress)
 
-    for result in independent(verify_one, zip(requests, extractions, strict=True)):
+    # Finish the other proofs after a rejection, so one run names every bad proof.
+    outcomes = independent(workers.attempt(verify_one, ValueError), zip(requests, extractions, strict=True),
+                           shared=progress is not None)
+    for result in workers.settled(outcomes, ValueError):
         report(*result)
     if archive:
         return index_batch(archive, wasm, tree, complete, check_calls, check_group)

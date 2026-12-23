@@ -6,6 +6,7 @@ import ./Model.bend as M
 import ./IndexKey.bend as K
 import ./ArrayPath.bend as A
 import ./ArrayPathModel.bend as Q
+import ./ArrayPathValue.bend as V
 
 # Both walks run the same body in different scopes. Prove the walk for
 # an arbitrary scope, then name the two results in the caller's code.
@@ -113,9 +114,9 @@ def finished(+r: S.Value, +s: S.Value, +k: S.Value, +w: S.Value, +x: S.Value, +o
 # The caller with the first result named is the function that the
 # specification proof binds to that result.
 def continued(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<&2,List<&2,Nat>>, +fs: List<&2,List<&2,Nat>>, +a: Nat, +b: Nat, +c: Bool, +i: Nat, +x: S.Value, +out: S.Value,
-              ok: {S.bind(x,+v => Q.tail(xs,ys,zs,fs,a,b,c,v)) == out : S.Value}) ->
-  {caller(scope(Q.program(xs,ys,zs),Q.facts(fs),Q.state(a,b,c),S.word(i)),x,
-     M.callee0(Q.program(xs,ys,zs),child(scope(Q.program(xs,ys,zs),Q.facts(fs),Q.state(a,b,c),S.word(i)),x))) == out : S.Value}:
+              ok: {S.bind(x,+v => V.tail(~M.callee0,Q.program(xs,ys,zs),xs,ys,zs,fs,a,b,c,v)) == out : S.Value}) ->
+  {caller(scope(Q.program(xs,ys,zs),V.facts(fs),V.state(a,b,c),S.word(i)),x,
+     M.callee0(Q.program(xs,ys,zs),child(scope(Q.program(xs,ys,zs),V.facts(fs),V.state(a,b,c),S.word(i)),x))) == out : S.Value}:
   ok
 
 def started(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<&2,List<&2,Nat>>, +i: Nat) ->
@@ -123,7 +124,7 @@ def started(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<&2
   Q.derefs(S.visits(S.table(xs)),xs,ys,zs,i,i)
 
 def inputs(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<&2,List<&2,Nat>>, +fs: List<&2,List<&2,Nat>>, +a: Nat, +b: Nat, +c: Bool, +i: Nat) ->
-  {scope(Q.program(xs,ys,zs),Q.facts(fs),Q.state(a,b,c),S.word(i)) == C.inputs(xs,ys,zs,fs,a,b,c,i) : G.Env}:
+  {scope(Q.program(xs,ys,zs),V.facts(fs),V.state(a,b,c),S.word(i)) == C.inputs(xs,ys,zs,fs,a,b,c,i) : G.Env}:
   {==}
 
 def source(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<&2,List<&2,Nat>>, +fs: List<&2,List<&2,Nat>>, +a: Nat, +b: Nat, +c: Bool, +i: Nat, +p: S.Policy) ->
@@ -131,5 +132,5 @@ def source(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<&2,
   +x = K.unwrap(S.visits(S.table(xs)),xs,i)
   +out = A.result(xs,ys,zs,fs,b,c,i)
   %inputs(xs,ys,zs,fs,a,b,c,i) : {G.eval(C.tree(),_,p) == out : S.Value}
-  finished(Q.program(xs,ys,zs),Q.facts(fs),Q.state(a,b,c),S.word(i),x,out,p,started(xs,ys,zs,i),
-    continued(xs,ys,zs,fs,a,b,c,i,x,out,Q.joined(xs,ys,zs,fs,a,b,c,i)))
+  finished(Q.program(xs,ys,zs),V.facts(fs),V.state(a,b,c),S.word(i),x,out,p,started(xs,ys,zs,i),
+    continued(xs,ys,zs,fs,a,b,c,i,x,out,V.joined(~M.callee0,Q.program(xs,ys,zs),xs,ys,zs,fs,a,b,c,i,+t => Q.derefs(1n+S.rows(xs),xs,ys,zs,t,t))))

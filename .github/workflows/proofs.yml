@@ -124,7 +124,9 @@ jobs:
           python3 tests/ci_memo.py
           python3 tests/check_calls.py
           python3 tests/direct_runs.py
+          python3 tests/slot_cases.py
           python3 tests/local_gate.py
+          python3 tests/workers.py
           python3 tools/ci_gate.py plan
       - *pins
       # Only runs on main can write a cache that other branches can read.

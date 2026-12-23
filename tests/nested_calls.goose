@@ -50,10 +50,14 @@ recursive fn other_cutoff(p: Program&, node: i64, depth: i64, goal: i64) -> bool
     return other_cutoff(p, n.other, depth + 1, goal);
 }
 
+// Two calls run before the walk, the first only for a link that is not
+// negative.
 recursive fn call_first(p: Program&, node: i64, goal: i64, depth: i64) -> bool {
     if node < 0 || depth > 2 { return false; }
     let n: const Node& = p.nodes[node];
-    if call_first(p, n.other, goal, depth + 1) { return true; }
+    if n.kind == goal { return true; }
+    if n.other >= 0 && call_first(p, n.other, goal, depth + 1) { return true; }
+    if call_first(p, n.next, goal + 1, depth + 1) { return true; }
     var child = n.first;
     while child >= 0 {
         if call_first(p, child, goal, depth + 1) { return true; }
@@ -84,4 +88,41 @@ recursive fn two_answers(p: Program&, node: i64, goal: i64, depth: i64) -> bool 
         child = p.nodes[child].next;
     }
     return two_answers(p, n.other, goal, depth + 1);
+}
+
+// Both calls are in the walk.
+recursive fn only_inside(p: Program&, node: i64, goal: i64, depth: i64) -> bool {
+    if node < 0 || depth > 2 { return false; }
+    let n: const Node& = p.nodes[node];
+    var child = n.first;
+    while child >= 0 {
+        if only_inside(p, child, goal, depth + 1) || only_inside(p, child, goal + 1, depth + 1) { return true; }
+        child = p.nodes[child].next;
+    }
+    return n.kind == goal;
+}
+
+// Both calls come before the walk.
+recursive fn only_before(p: Program&, node: i64, goal: i64, depth: i64) -> bool {
+    if node < 0 || depth > 2 { return false; }
+    let n: const Node& = p.nodes[node];
+    if only_before(p, n.other, goal, depth + 1) || only_before(p, n.next, goal, depth + 1) { return true; }
+    var child = n.first;
+    while child >= 0 {
+        if p.nodes[child].kind == goal { return true; }
+        child = p.nodes[child].next;
+    }
+    return false;
+}
+
+// Another call chooses where the walk starts.
+recursive fn first_link(p: Program&, node: i64, goal: i64, depth: i64) -> bool {
+    if node < 0 || depth > 2 { return false; }
+    let n: const Node& = p.nodes[node];
+    var child = if first_link(p, n.other, goal, depth + 1) { n.first } else { n.next };
+    while child >= 0 {
+        if first_link(p, child, goal, depth + 1) { return true; }
+        child = p.nodes[child].next;
+    }
+    return n.kind == goal;
 }

@@ -145,8 +145,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.ShortFold{owner,cursor,acc,tmp,enforce(gate,rules),enforce(step,rules)}
     case G.Fold{owner,cursor,acc,tmp,gate,step}:
       G.Fold{owner,cursor,acc,tmp,enforce(gate,rules),enforce(step,rules)}
-    case G.Relay{owner,field,cursor,tmp,gate,step}:
-      G.Relay{owner,field,cursor,tmp,enforce(gate,rules),enforce(step,rules)}
+    case G.Relay{owner,source,field,cursor,tmp,gate,step}:
+      G.Relay{owner,source,field,cursor,tmp,enforce(gate,rules),enforce(step,rules)}
     case G.Step{out, state, body, rest}:
       G.Step{out,state,enforce(body,rules),enforce(rest,rules)}
     case G.SignedShr{x,y}:
@@ -251,6 +251,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.To32{enforce(x, rules)}
     case G.To64{x}:
       G.To64{enforce(x, rules)}
+    case G.FloatBytes{x}:
+      G.FloatBytes{enforce(x, rules)}
     case G.Demote{x}:
       G.Demote{enforce(x, rules)}
     case G.Promote{x}:

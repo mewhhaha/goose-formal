@@ -537,7 +537,8 @@ text of every 64-bit input. As for other writers, the buffer must have
 free space after its last byte and no active alias list. The proof
 assumes 20 free bytes for `cc_u64` and 64 for `cc_number`. The second
 number is a rough bound, since no text is longer than 20 bytes. Growing
-the buffer remains open, and so do most callers of `cc_number`. The
+the buffer remains open. [Three callers](#appends-through-an-output-field)
+of `cc_number` are proved so far. The
 [source proofs](../examples/emission/decimal) and the compiled proofs
 end at the same bytes, so the two agree. For `cc_number` this includes
 the signed minimum.
@@ -593,6 +594,87 @@ empty prefix and after 17 earlier bytes.
 ```sh
 python3 tests/signed_decimal.py path/to/default-coverage --page-wasm path/to/compiler/Module.wasm
 ```
+
+### Appends through an output field
+
+`cc_region_argument`, `cc_restore` and `cc_emit_local_field_store`
+return nothing. They append C text to the `out` field of their record,
+as literals, as names that the caller passes and as calls of
+`cc_number`. The proof covers the exact bytes in order for every input,
+including both arms of each condition and the early return.
+
+- `cc_restore` subtracts two saved positions. Its
+  [conditions file](../examples/emission/field/restore/conditions.json)
+  requires that the difference fits in an `i64`, unless the function
+  returns first. The compiled proof does not need this.
+- `cc_emit_local_field_store` takes its name as a slice of any length.
+  Its output has room for the fixed text, 64 bytes for every number and
+  two copies of the name.
+
+As for the other writers, the free space is an assumption and the
+output has no active alias list.
+
+`cc_region_call` appends one row to another field of the same record,
+and only for a known function. The machine starts from the reserved
+table, so the target puts that table before the record's other fields.
+[region_call.py](../tests/region_call.py) compares all of memory in Node
+and rejects changed instructions.
+
+`W.field_writer` runs the quoted body and appends literals directly. At
+a call of `cc_number` it reserves 64 bytes and records the argument, the
+header and the bytes so far. It does not run the call. The recorded
+calls run afterwards, each in a fresh frame, and their bytes are joined
+in order. An append that is not finished before a call is a fault.
+
+Lengths and addresses are relative to the last call, so none may survive
+one. The caller drops them from its locals. A call below a condition or
+a loop is a fault, and so are operands below a block and a helper whose
+own body calls a number writer. The same holds for the source: the
+captured record keeps the bytes it had on entry, so both extractors
+reject a condition or an argument that reads the output field. See
+[field_order.py](../tests/field_order.py).
+
+[DecimalField](../src/DecimalField.bend) proves the joined bytes
+with the called body as a variable. [DecimalCaller](../src/DecimalCaller.bend)
+supplies the proof of `cc_number`, so its loop is not run again for each
+call. [DecimalParts](../src/DecimalParts.bend) proves the same bytes for
+the source, from a list of literals, names, numbers and optional parts.
+
+The captured tree contains a copy of `cc_number` for every call. An
+evaluation of the whole tree repeats the earlier copies for every later
+one, and the kernel then needs many minutes. Two devices avoid this:
+
+- The called bodies are variables while the tree is cut into its
+  appends. [AppendSteps](../src/AppendSteps.bend) joins any number
+  of appends, each with its own proof, into the text of the whole body.
+  `cc_emit_local_field_store` uses it for its two lists of appends. A
+  new caller needs its list of steps and one fact per step.
+- The reduction of an argument to 64 bits is done once. `Steps.moved`
+  and `Caller.moved` compare the inputs of two runs and never run them.
+
+Each proof also supplies its own `translation`. The full check of
+`cc_restore` fell from 11.6 to 2.7 minutes. The one of
+`cc_emit_local_field_store` takes 2.4 minutes. Before, it ran out of
+memory.
+
+[The test](../tests/field_writers.py) runs the bodies in Node and
+compares the text, the header, the pool and the memory outside the
+released frame. It then changes one instruction at a time, such as a
+literal's address, an argument or a condition. Each change gives other
+output in Node and must break a named lemma.
+
+```sh
+./gooxedo batch "$SELFHOST/main.goose" examples/compiler.json --only cc_region_argument --only cc_restore --only cc_emit_local_field_store --wasm -O2
+python3 tests/field_writers.py path/to/each-proof-folder
+```
+
+`cc_id`, `cc_type` and `cc_undef` append a name and a number to their own
+output argument. `W.buffer_writer` runs them by the same rules, with the
+bytes already in that argument kept out of the state. A target may use
+static views here, for the fixed text. `DecimalName.bend` holds the
+shared proof of the tests, the call and the last byte.
+[buffer_writers.py](../tests/buffer_writers.py) compares all of memory in
+Node and rejects changed instructions.
 
 ## Optimizer overflow checks
 
@@ -1071,8 +1153,9 @@ past the rows. A proof about an unknown table then keeps 130 folded.
 The function must return a `bool` and take one table record followed by
 at least two `i64` arguments. The cutoff must compare the last argument
 with a literal of at most 1024, on its own or in an `||`. Two or more
-recursive calls must pass the same record, at least one in the loop and
-one after it.
+recursive calls must pass the same record, at least one of them in the
+loop and at least one outside it. The latter can come before or after
+the loop, also in the test of an `if`.
 
 The [step lemmas](../src/NestStep.bend) cover one iteration with an
 unknown result for the nested call. The [tail lemmas](../src/NestTail.bend)
@@ -1082,6 +1165,14 @@ siblings. [Native checks](../tests/nested_calls.mjs) compare 10,904 calls
 with a separate search, including chains at the cutoff. The
 [mutation checks](../tests/nested_calls.py) change each kind of child,
 the depth, the early answer and the cutoff.
+
+[`cg_heap_expr_mentions_sym`](../examples/tables/heap_sym/LAWS.bend)
+makes three of its calls before the loop, each behind the test of a
+link. The [operand lemmas](../src/HeapKids.bend) prove one such call from
+an unknown answer and an unknown rest of the function, and apply it three
+times. The [induction](../src/HeapWasm.bend) covers whole calls and
+started walks in one statement. [Native checks](../tests/heap_search.mjs)
+compare 11,358 calls with a separate search.
 
 [`validation_fresh_local`](../examples/tables/fresh/LAWS.bend) starts
 this search from its last `return` and has no loop of its own. Its
@@ -1251,9 +1342,10 @@ its range unchanged.
 [RecordMemory](../src/RecordMemory.bend) relates the model's records to
 such bytes. A record at `base` is `Placed` in memory if every number and
 Boolean fits its width and a load at `base + offset` returns it. A pointer
-to a dynamic array header is the number of its address. For packed slices
-and array headers inside the record, `Placed` only requires their 8 or 24
-bytes to be inside memory.
+to a dynamic array header is the number of its address. A packed slice is
+two 32-bit words, its address and its length. An array header inside the
+record starts with the same words, and its tag at offset 20 must be zero.
+`Placed` says nothing about its other words or about the elements.
 
 - `current` and `fixed` give the exact result of the model's `i64.load`
   and `i32.load8_u` steps on a mutable and a constant record, and
@@ -1273,12 +1365,13 @@ bytes to be inside memory.
   `memory.grow`, such as its result and its limit, aren't described.
 
 These laws cover a record of the machine state `Editing` or a constant
-record. They assume that the list holds bytes, so its elements are below
-256, and that addresses fit u32, which holds for every address inside a
-32-bit memory. No function receipt uses them so far. Not covered yet:
+record without an array that is being appended to. They assume that the
+list holds bytes, so its elements are below 256, and that addresses fit
+u32, which holds for every address inside a 32-bit memory. No function
+receipt uses them so far. Not covered yet:
 
-- what packed slices and array headers hold, and the words of a header
-  that `i32.load` reads from the record;
+- the words of an array header inside the record that `i32.load` reads,
+  other than its tag (`fixed_tag`, `current_tag`);
 - 16-bit and 32-bit stores;
 - 32-bit loads with a static offset from a mutable record, and from a
   constant record for offsets above 16 or while a buffer or table is
@@ -1298,8 +1391,8 @@ pointer `base`, and `replay` applies these writes to memory.
   `memory.copy` within the frame.
 - `replayed` proves that the new chain describes memory after the same
   bytes are stored at `base + offset`, and `reserved` that this doesn't
-  trap. `engine` shows that an engine stores the same bytes for a number
-  with these digits, so for bytes below 256.
+  trap. `engine` shows that a numeric store in an engine writes the same
+  bytes if they are the number's digits, so for bytes below 256.
 - `read` gives the exact result of a load of two or eight bytes, which is
   a fault if one of them was never written. `loaded` proves that memory
   holds the bytes that a load or copy reads.
@@ -1312,6 +1405,31 @@ store stays inside the frame, so by `frame` in FlatMemory the rest of
 memory keeps its bytes. Not covered yet are copies of a string constant,
 `i64.store` and the clearing loop, and frames that hold rows, records or
 table columns. The output buffer isn't described either.
+
+[TableMemory](../src/TableMemory.bend) describes a read-only table as rows
+that lie one stride apart, each with the bytes of its observed columns,
+and a byte slice as consecutive bytes. The assumptions on bytes and
+addresses are the same.
+
+- `indexed` gives the exact result of the step that adds a scaled index to
+  the base of a table. It fails unless the scale is the stride and the
+  index is in range, and otherwise points to `base + index * stride`.
+  `indexed_byte` does so for rows of one byte. `select` proves that memory
+  holds the row with that index there.
+- `column`, `column_field`, `column_part` and `column_part_field` give the
+  exact results of loads from a row. By `find` in RecordMemory, memory
+  holds the same number. A Boolean column must hold 0 or 1.
+- `byte` and `byte_first` give the exact result of loading a byte of a
+  slice, and `character` proves that memory holds it.
+
+Not covered yet:
+
+- tables that the function writes, and pointers into other tables while it
+  writes a table or a buffer;
+- the narrowing of a signed index;
+- the header behind a pointer to a dynamic array;
+- a law that joins a descriptor's address and length with the table or
+  bytes at that address.
 
 [The test](../tests/flat_memory.py) compares loads and stores of the
 byte memory with Node's engine, checks an example and breaks the definitions.
@@ -1375,6 +1493,23 @@ longer. The source capture carries that limit up through each caller
 that passes the text on. The range check shifts the largest i64
 right by 0, 10, 20, 30 or 40. The evaluator keeps such a value as a
 limit with fewer bits, never as a written-out number.
+
+### Bytes of a floating-point value
+
+[`float_bits`](../examples/floats/bits/BACKEND.bend) stores an f64 in its
+own stack frame and reads it back byte by byte. The evaluator for such a
+function keeps the frame apart from any record. The frame holds a list of
+bytes, starts empty and must be released before the result is observed.
+`f32.store` and `f64.store` write the bytes of the bit pattern, and a
+load or store outside the frame faults. A loop over the bytes gets 17
+rounds, one more than the longest loop the source capture accepts. The
+[runtime test](../tests/float_bits.mjs) passes 1,171 bit patterns through
+a Wasm adapter, with NaN payloads, and checks that the memory below the
+stack pointer does not change.
+
+The [setters](../examples/floats/setter/BACKEND.bend) of tokens and nodes
+inline that function and store the bits in an integer field. One proof
+covers both. Their test checks every byte around the field.
 
 ### Whole blocks and a tail
 

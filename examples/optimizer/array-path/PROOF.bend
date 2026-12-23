@@ -10,6 +10,7 @@ import ./ArrayPath.bend as A
 import ./ArrayPathModel.bend as Model
 import ./ArrayPathTranslation.bend as T
 import ./ArrayPathSafety.bend as P
+import ./ArrayPathEntry.bend as Entry
 import ./ArrayPathCalls.bend as N
 
 def translation(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<&2,List<&2,Nat>>, +fs: List<&2,List<&2,Nat>>,
@@ -26,7 +27,7 @@ def L.path(xs,ys,zs,fs,a,b,c,i):
 def Safety.total(xs,ys,zs,fs,a,b,c,i,ok):
   +out = A.result(xs,ys,zs,fs,b,c,i)
   %Equal.sym(S.Value,M.run(xs,ys,zs,fs,a,b,c,i),out,Model.agreement(xs,ys,zs,fs,a,b,c,i)) : P.Total(_)
-  P.total(xs,ys,zs,fs,a,b,c,i,ok)
+  Entry.total(xs,ys,zs,fs,a,b,c,i,ok)
 
 def example(w: (&i: Nat -> P.Holds(G.eval(R.entry(),C.inputs(Nil{},Nil{},Nil{},Nil{},0n,0n,False{},i),S.Exact{})))) ->
   (&xs:List<&2,List<&2,Nat>> -> &ys:List<&2,List<&2,Nat>> -> &zs:List<&2,List<&2,Nat>> -> &fs:List<&2,List<&2,Nat>> ->
@@ -36,7 +37,7 @@ def example(w: (&i: Nat -> P.Holds(G.eval(R.entry(),C.inputs(Nil{},Nil{},Nil{},N
     case (i,ok): (Nil{},Nil{},Nil{},Nil{},0n,0n,False{},i,ok)
 
 def Safety.satisfiable():
-  example(P.satisfiable())
+  example(Entry.satisfiable())
 
 def Safety.calls(xs,ys,zs,fs,a,b,c,i,ok):
   N.calls(xs,ys,zs,fs,a,b,c,i)
