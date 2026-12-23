@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 import re
 
+from . import slots
 from .capture import TYPES, parameter_name
 from .layout import describe
 from .numeral import integer
@@ -447,7 +448,7 @@ class Checked:
             return "name", token
         if k == 18:
             # The type checker inserts dereferences for borrowed records.
-            if (n["integer"] == 49 and n["flags"] & (1 << 34) and self.nodes[left]["kind"] == 17
+            if (n["integer"] == 49 and n["flags"] & (1 << 34) and self.nodes[left]["kind"] in (17, 21)
                     and n["token"] == self.nodes[left]["token"]):
                 return self.shape(left)
             if n["integer"] == 49 and token[1] == "[" and self.nodes[left]["kind"] == 22:
@@ -579,6 +580,12 @@ class Checked:
         require(parsed == expected, f"{f['function']} differs from checked syntax")
         return [name] if exported else []
 
+    def check_slot_helper(self, helper):
+        """A template instance has no spelling of its own. Compare the template."""
+        parser = self.parser(self.nodes[helper])
+        name = slots.spelling(parser.tokens, parser.i)
+        require(name == self.tokens[self.nodes[helper]["token"]]["text"], "slot helper name differs from source")
+
     def check_intrinsic(self, root, link):
         decl = self.nodes[root]
         parser = self.parser(decl)
@@ -607,6 +614,8 @@ def check_syntax(evidence, rows, data, target=None):
     checked = Checked(evidence, rows, sources)
     functions = evidence["functions"]
     exports = [checked.check_function(f, target is not None) for f in functions]
+    if "extension" in functions[0]:
+        checked.check_slot_helper(functions[0]["extension"]["helper"])
     if target is not None:
         # audit_layout independently reads each export list from Module.wasm.
         # Inlining can remove callees. Only compare bodies still present.

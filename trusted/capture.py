@@ -8,6 +8,7 @@ Bend interpreter resolves the symbols and executes the captured operations.
 from dataclasses import dataclass
 import json
 
+from . import slots
 from .numeral import integer
 
 
@@ -347,6 +348,8 @@ class Capture:
             return f"W.grow{8 * self.writer['growth']}({args})"
         if "span" in self.evidence["functions"][0]:
             return f"W.span({args}, {bound}n)"
+        if self.extension:
+            return f"W.run_extension({args})"
         if publishes(self.evidence["functions"][0]):
             return f"W.walk_answer({args}, p{bound})" if bound is not None else f"W.run_answer({args})"
         return f"W.walk({args}, p{bound})" if bound is not None else f"W.run({args})"
@@ -419,6 +422,10 @@ class Capture:
     @property
     def receiver(self):
         return self.evidence["functions"][0].get("receiver")
+
+    @property
+    def extension(self):
+        return self.evidence["functions"][0].get("extension")
 
     @property
     def link(self):
@@ -605,6 +612,8 @@ class Projection:
         self.editable = set()
         self.read_tables = set()
         self.edits = {}
+        # A Boolean callee read a table of the record this root writes.
+        self.guard_reads = False
         self.revising = set()
         self.signed_ranges = set()
         self.scalar_exits = set()
@@ -837,8 +846,12 @@ class Projection:
                 root = self.functions[next(iter(self.functions))]
                 require(root.get("emission", {}).get("locals") != ordinal,
                         "read of locals after allocation")
+                reader = self.functions[self.bindings[row(self.nodes, deref["left"])["symbol"]]["owner"]]
+                query = (reader is not root and reader["results"] == [1] and len(root["slots"]) > 0
+                         and root["slots"][0] in self.editable)
+                self.guard_reads |= query
                 require(root["results"] or root.get("guarded_push") or root.get("emission") or root.get("link")
-                        or slot in self.editable or slot in self.read_tables,
+                        or slot in self.editable or slot in self.read_tables or query,
                         "table access in an update")
                 if not present:
                     info["table"] = self.table_layout(ty)
@@ -1535,7 +1548,12 @@ class Projection:
                 if n["next"] != -1:
                     prefixes.append(f"G.Let{{{output}n, {tree},")
             observed = references[record_output(entry)]["observed"]
-            if any("table" in f for f in observed):
+            require("extension" in entry or not self.guard_reads, "table read by a guard outside a slot write")
+            if "extension" in entry:
+                require(self.edits[output] == {"extension"} and [f["type"] for f in observed if "table" not in f] == [5]
+                        and len(observed) == 2 and len(references) == 1 and "revision" not in entry,
+                        "expected only a slot write to one table and its count")
+            elif any("table" in f for f in observed):
                 edited = self.edits.get(output, set())
                 tables = [f for f in observed if "table" in f]
                 keys = edited - {None}
@@ -1738,7 +1756,7 @@ class Projection:
             writer = statements[2 if len(kinds) == 4 else 1]
         else:
             return False
-        if writer["first"] < 0:
+        if writer["first"] < 0 or self.generic_helper(writer):
             return False
         arg = row(self.nodes, writer["first"])
         if arg["kind"] != 21:
@@ -2430,6 +2448,8 @@ class Projection:
                   if n["third"] != -1 else f"G.Name{{{slot}n}}")
             return f"G.If{{{guard}, {yes}, {no}}}"
         if n["kind"] == 20:
+            if self.generic_helper(n):
+                return self.slot_write(n, scope, slot)
             call = self.call(n, scope, results=[], effect=True)
             callee = self.functions[row(self.symbols, n["symbol"])["node"]]
             require(callee.get("projected") and not callee.get("guarded_push")
@@ -2466,6 +2486,60 @@ class Projection:
             tag = "SignedSub" if ty == 5 else "Sub"
             value = f"G.Binary{{S.{tag}{{}}, G.Member{{{slot}n, {key}n}}, {value}}}"
         return f"G.Update{{{slot}n, {key}n, {value}}}"
+
+    def generic_helper(self, call):
+        """A void instance of a template whose leading argument is a field."""
+        decl = row(self.symbols, call["symbol"])["node"]
+        if decl < 0 or call["first"] < 0 or row(self.nodes, call["first"])["kind"] != 21:
+            return False
+        origin = row(self.nodes, decl)["origin"]
+        return origin >= 0 and bool(row(self.nodes, origin)["flags"] & 128)
+
+    def slot_write(self, call, scope, slot):
+        """Fill the spare row at the count, or append one, then count it."""
+        entry = self.functions[next(iter(self.functions))]
+        symbol = row(self.symbols, call["symbol"])
+        fn = row(self.nodes, symbol["node"])
+
+        def get(i):
+            n = row(self.nodes, i)
+            self.record(n)
+            if n["kind"] == 20 and n["id"] != call["id"]:
+                used = row(self.symbols, n["symbol"])
+                require(used["flags"] == 65 and used["node"] == -1
+                        and row(self.tokens, used["name_token"])["text"] == self.record(n)["text"],
+                        "expected a builtin in a slot helper")
+            return n
+
+        require(len(self.active) == 1 and "extension" not in entry and slot in self.editable
+                and symbol["flags"] & 1 and fn["symbol"] == symbol["id"]
+                and row(self.nodes, call["left"])["symbol"] == symbol["id"]
+                and self.record(row(self.nodes, call["left"]))["text"] == self.record(fn)["text"],
+                "expected one slot helper on the only record")
+        owner = row(self.nodes, row(self.nodes, entry["root"])["first"])["symbol"]
+        data, count, item, word = slots.arguments(get, call, owner)
+        array = row(self.types, data["type_id"])
+        refs = array, row(self.types, word)
+        for ty in refs:
+            self.components[ty["id"]] = ty
+        slots.body(get, lambda n: row(self.tokens, n["token"])["text"], fn, *refs)
+        tab, table = self.member(data, scope, indexed=True)
+        base, key, _ = self.member(count, scope)
+        require(base == slot and table["mode"] == "dynamic" and table["row"] == slots.ITEM,
+                "expected a dynamic i64 table of the receiver")
+        table["append"] = table["revise"] = True
+        table["columns"] = [{"name": "value", "type": 5, "offset": 0, "ordinal": 0}]
+        field = entry["projected"]["fields"].index(data["symbol"])
+        entry["extension"] = {"table": field, "count": key, "helper": fn["id"], "call": call["id"]}
+        self.edits.setdefault(slot, set()).add("extension")
+        self.arithmetic = True
+        value = self.term(item["id"], scope)
+        at = f"G.Member{{{slot}n, {key}n}}"
+        change = f"G.Pair{{{at}, G.Pair{{G.Integer{{0n}}, {value}}}}}"
+        rows = (f"G.If{{G.Binary{{S.SignedLt{{}}, {at}, G.Length{{{tab}}}}}, "
+                f"G.Revise{{{tab}, {change}}}, G.PushRow{{{tab}, G.RowCell{{{value}, G.EmptyRow{{}}}}}}}}")
+        step = f"G.Compute{{S.Plus{{}}, False{{}}, {at}, G.Integer{{1n}}}}"
+        return f"G.Let{{{slot}n, G.Update{{{slot}n, {field}n, {rows}}}, G.Update{{{slot}n, {key}n, {step}}}}}"
 
     def edit_column(self, action, token, field, scope, slot):
         """A store through the unique mutable borrow changes one existing row."""

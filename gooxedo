@@ -438,6 +438,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                           **({"link": captured.link} if captured.link else {}),
                           **({"revision": captured.revision} if captured.revision is not None else {}),
                           **({"receiver": captured.receiver} if captured.receiver is not None else {}),
+                          **({"extension": captured.extension} if captured.extension else {}),
                           **({"projected": captured.projected} if captured.projected else {}),
                           **({"product": captured.product} if captured.product else {})},
         }))
@@ -797,6 +798,10 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             receipt["assumptions"].append(
                 "The exclusive record stores disjoint array references. Only its append destination "
                 "can change. The result is that table after evaluating the guard.")
+        elif captured.extension:
+            receipt["assumptions"].append(
+                "The record is exclusive. Its fields, the table header and rows, allocator metadata and "
+                "scratch are pairwise disjoint. The result is the final table and scalar fields.")
         elif not captured.results:
             receipt["assumptions"].append(
                 "The referenced record is exclusive and disjoint from all other inputs. "

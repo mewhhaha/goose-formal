@@ -4235,6 +4235,78 @@ def run_links(+code: Code, +ls: Locals, m: Nat) -> S.Value:
   start = link_start(ls,initial(get(ls,0n)),get(ls,0n),get(ls,1n),get(ls,2n))
   observe(drive(~link_advance,~link_loop,code,start,m,10n,10n,allowance(code)))
 
+# A record that reuses a spare row or appends one, and then updates its
+# scalar fields. Linking keeps the table and the fields apart, so a load
+# after either write sees the current version.
+def extend_step(+inst: Instr, +stack: Stack, +ls: Locals, +st: State, +fields: Slot,
+                +xs: List<&2,List<&2,Nat>>, +edit: Slot, m: Nat, budget: Nat) -> Flow:
+  match inst stack:
+    case Load32{0n} Push{Mutable{ptr,at,old},s}:
+      push(loaded32(field(fields,at)),ls,s,Linking{st,fields,xs,edit})
+    case Store64{} Push{Long{x},Push{Existing{i,Reserved{cols},at},s}}:
+      revise_cell(cols,at,8n,x,i,ls,s,st,fields,xs,edit)
+    case i s: link_step(i,s,ls,st,fields,xs,edit,m,budget)
+
+def extend_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
+  match state:
+    case Linking{st,fields,rows,edit}: extend_step(i,s,ls,st,fields,rows,edit,m,budget)
+    case _: Trap{}
+
+# The receiver as a read-only callee sees it before the first write.
+def frozen(fields: Slot, +xs: List<&2,List<&2,Nat>>) -> Slot:
+  match fields:
+    case Entry{off,key,Header{h,Rows{p,stride,Reserved{cols},old}},rest}:
+      Cell{off,Header{h,Rows{p,stride,cols,xs}},frozen(rest,xs)}
+    case Entry{off,key,Long{x},rest}: Cell{off,Long{x},frozen(rest,xs)}
+    case _: Unknown{}
+
+# A linked predicate may borrow the receiver while the table and the
+# arena are untouched. Run its whole body with its own loop budget. It
+# contains no store, and observe checks the stack pointer it restores.
+def extend_call(body: Code, arity: Nat, stack: Stack, state: State, ls: Locals, m: Nat, normal: Flow) -> Flow:
+  match arity stack state:
+    case 2n Push{Long{x},Push{Mutable{ptr,0n,old},EmptyStack{}}}
+         Linking{Writing{Saved{},Nil{},Nil{},0n,0n,cap,area},+fields,+xs,Unknown{}}:
+      +body = body
+      +ls = ls
+      args : Locals = SetAt{1n,Long{x},SetAt{0n,Record{ptr,0n,frozen(fields,xs)},shared(ls)}}
+      after : State = Linking{Writing{Saved{},Nil{},Nil{},0n,0n,cap,area},fields,xs,Unknown{}}
+      Bool.pick(Flow,reads_only(body),return_bit(walk(body,args,m,xs),ls,after),Trap{})
+    case _ _ _: normal
+
+# Start from the single writable record. Its only table supplies the
+# reserved row, and every other observed field is a scalar.
+def extend_start(+ls: Locals, receiver: Slot) -> Flow:
+  match receiver:
+    case Mutable{ptr,0n,Entry{off,key,Header{h,Rows{p,+stride,Reserved{+cols},+xs}},rest}}:
+      cells : Slot = Entry{off,key,Header{h,Rows{p,stride,Reserved{cols},xs}},rest}
+      Run{ls,EmptyStack{},Linking{row_writer(stride,cols,xs),cells,xs,Unknown{}}}
+    case _: Trap{}
+
+def extended(fields: Slot, table: S.Value) -> S.Value:
+  match fields:
+    case Entry{off,key,Header{h,rows},rest}: S.put(key,table,snapshot(rest))
+    case _: S.Fault{}
+
+# Exactly one of the two writes may have happened. An appended row must
+# be complete and published, and must fill its whole reservation.
+def extension(state: State, change: Slot, xs: List<&2,List<&2,Nat>>) -> S.Value:
+  match state change:
+    case Writing{Saved{},Nil{},Nil{},0n,0n,cap,Area{0n,mem,Building{width,1n,layout,cols,rows,Nil{},False{},Nil{}}}} edit:
+      revised(xs,edit)
+    case Writing{Saved{},Nil{},Nil{},1n,+pos,+cap,Area{0n,mem,Building{width,1n,layout,cols,rows,Nil{},False{},row <> Nil{}}}} Unknown{}:
+      S.within(Bool.and(Nat.is_eq(pos,cap),Nat.is_eq(cap,width)),S.table(S.extend_cells(rows,row)))
+    case _ _: S.Fault{}
+
+def observe_extension(f: Flow) -> S.Value:
+  match f:
+    case Run{ls,EmptyStack{},Linking{st,fields,xs,edit}}: extended(fields,extension(st,edit,xs))
+    case Fork{b,yes,no}: S.choose(S.bit(b),observe_extension(yes),observe_extension(no))
+    case _: S.Fault{}
+
+def run_extension(+code: Code, +ls: Locals, m: Nat) -> S.Value:
+  observe_extension(dispatch(~extend_advance,~link_loop,~extend_call,code,extend_start(ls,get(ls,0n)),m,10n,10n,allowance(code)))
+
 # Constant-fill loops use the ordinary instruction evaluator, including
 # both linked resolver helpers. The enclosing blocks are discharged
 # below. A back edge must publish one complete element and an exit must

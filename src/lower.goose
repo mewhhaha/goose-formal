@@ -1881,6 +1881,50 @@ fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = 
     out.append(str("))), v", slot, ", ", key, "n)"));
 }
 
+// A generic helper that stores at the count or appends, and then counts.
+// It borrows the table and the count as two fields of one record. Only
+// recognize the shape here. The checker compares its whole body.
+fn slot_helper(ir: IR, n: Node) -> bool {
+    if n.kind != N_CALL || n.symbol < 0 || n.first < 0 { return false; }
+    let decl = ir.symbols[n.symbol].declaration;
+    if decl < 0 || ir.nodes[n.first].kind != N_MEMBER || ir.nodes[n.first].next < 0 { return false; }
+    let count = ir.nodes[ir.nodes[n.first].next];
+    if count.kind != N_UNARY || count.integer != 49 || count.left < 0 || count.next < 0 { return false; }
+    let f = ir.nodes[decl];
+    if f.kind != N_FUNCTION || f.left >= 0 || f.right < 0 || ir.nodes[f.right].first < 0 { return false; }
+    let choice = ir.nodes[ir.nodes[f.right].first];
+    if choice.kind != N_IF || choice.third < 0 || choice.next < 0 { return false; }
+    let step = ir.nodes[choice.next];
+    let arm = ir.nodes[choice.third];
+    return step.kind == N_ASSIGN && step.integer == 34 && step.next < 0 &&
+           arm.kind == N_BLOCK && arm.first >= 0 && push_builtin(ir, ir.nodes[arm.first]);
+}
+
+fn slot_write(c: Context, n: Node, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let data = ir.nodes[n.first];
+    let count = ir.nodes[ir.nodes[data.next].left];
+    let item = ir.nodes[ir.nodes[data.next].next];
+    if row_type(ir, data.ty) != I64 || ir.types[data.ty].flags != 0 || item.next >= 0 ||
+       item.kind != N_NAME || item.ty != I64 || count.ty != I64 {
+        reject(ir, n, "expected an exclusive i64 table, its count and a local item");
+    }
+    let slot, table = member(c, data, work, true);
+    let owner, key = member(c, count, work);
+    if slot != c.cell || owner != c.cell { reject(ir, n, "slot write to a different record"); }
+    work.row_push = true;
+    work.arithmetic = true;
+    let at = str("S.member(v", slot, ", ", key, "n)");
+    let rows = str("S.member(v", slot, ", ", table, "n)");
+    out.append(str("S.chain(S.update(S.choose(S.binary(S.SignedLt{}, S.Exact{}, ", at, ", S.length(", rows,
+                   ")), S.apply(~S.revise, ", rows, ", S.apply(~S.pair, ", at, ", S.apply(~S.pair, S.word(0n), "));
+    expr(c, ir.nodes[data.next].next, work, out);
+    out.append(str("))), S.apply(~S.push_row, ", rows, ", R.cons("));
+    expr(c, ir.nodes[data.next].next, work, out);
+    out.append(str(", R.empty()))), v", slot, ", ", table, "n), +v", slot, " => "));
+    out.append(str("S.update(S.calculate(S.Plus{}, False{}, S.Exact{}, ", at, ", S.word(1n)), v", slot, ", ", key, "n))"));
+}
+
 // Each action consumes one version and returns its successor. Guarded
 // branches that skip a write return the incoming version unchanged.
 recursive fn edit(c: Context, id: i64, work: Work&, out: u8[>..]&) {
@@ -1913,6 +1957,8 @@ recursive fn edit(c: Context, id: i64, work: Work&, out: u8[>..]&) {
             item = action.next;
         }
         for i in close { out.push(')'); }
+    } else if slot_helper(ir, n) {
+        slot_write(c, n, work, out);
     } else if n.kind == N_CALL && effect_call(ir, id) {
         let callee = ir.nodes[ir.symbols[n.symbol].declaration];
         let output = edit_slot(ir, callee);
