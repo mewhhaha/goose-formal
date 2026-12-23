@@ -559,7 +559,8 @@ def argument_types(fn, params, capture):
         if fn.get("reference") and ty == fn["reference"]["name"]:
             kind = "cursor"
         if ty == "i64&" and ((fn.get("link") == "cells" and position in (1, 2))
-                              or ("offset_ref" in fn and position == 1)):
+                              or ("offset_ref" in fn and position == 1)
+                              or ("word_cell" in fn and position == fn["word_cell"][0])):
             kind = "i64"
         require(param["owner"] == fn["root"] and param["name"] not in args,
                 "invalid parameter binding")

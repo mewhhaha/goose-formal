@@ -678,6 +678,11 @@ class Target:
                 slot = "W.Ref{record, ptr0, p0, p1}"
             if capture.offset_ref and i == 1:
                 slot = "W.RefWord{record, 0n, p1}"
+            if capture.word_cell:
+                if i == capture.word_cell[0]:
+                    slot = f"W.Mutable{{record, 0n, W.Entry{{0n, 0n, {slot}, W.Position{{}}}}}}"
+                elif i == 0 and t == 12:
+                    slot = slot.replace("W.Packed{", "W.DirectSlice{")
             if capture.link == "cells" and i in (1, 2):
                 slot = f"W.RefWord{{record{i}, {8 * (i - 1)}n, p{i}}}"
             index = i - int(bool(capture.reference) and i > 0) + len(capture.records) - first

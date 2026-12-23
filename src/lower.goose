@@ -532,7 +532,100 @@ fn column_key(ir: IR, row: Node, access: Node) -> i64 {
 }
 
 fn stateful(ir: IR, f: Node) -> bool {
-    return f.first >= 0 && (cursor_type(ir, ir.nodes[f.first].ty) || writer(ir, f) || edits(ir, f));
+    return f.first >= 0 && (cursor_type(ir, ir.nodes[f.first].ty) || word_cell(ir, f) >= 0 ||
+                           writer(ir, f) || edits(ir, f));
+}
+
+fn word_reference(ir: IR, ty: i64) -> bool {
+    if ty < 0 { return false; }
+    let r = ir.types[ty];
+    return r.kind == 7 && r.flags == 0 && r.element == I64;
+}
+
+// The position of the sole exclusive i64& in a function with results. Its
+// current value is one more binding, and every return carries the last one.
+fn word_cell(ir: IR, f: Node) -> i64 {
+    if f.left < 0 { return -1; }
+    var id = f.first;
+    var slot: i64 = 0;
+    var found: i64 = -1;
+    while id >= 0 {
+        let ty = ir.nodes[id].ty;
+        if word_reference(ir, ty) {
+            if found >= 0 { return -1; }
+            found = slot;
+        } else if ty >= 0 && ir.types[ty].kind == 7 { return -1; }
+        id = ir.nodes[id].next;
+        slot++;
+    }
+    return found;
+}
+
+fn parameter(ir: IR, f: Node, position: i64) -> Node {
+    var id = f.first;
+    for i in position { id = ir.nodes[id].next; }
+    return ir.nodes[id];
+}
+
+// The bits used by an unsigned value gathered from the low end: a widened
+// narrower word, or such a value with another word shifted just above it.
+recursive fn gathered(ir: IR, n: Node) -> i64 {
+    if n.symbol >= 0 || n.coerced >= 0 || (n.ty != U32 && n.ty != U64) { return 0; }
+    if n.kind == N_CAST {
+        let from = ir.nodes[n.left].ty;
+        if (n.flags & F_WRAPPING_CAST) != 0 || from < U8 || from >= n.ty { return 0; }
+        return 8 << (from - U8);
+    }
+    if n.kind != N_BINARY || n.integer != 50 || n.aux != n.ty { return 0; }
+    let shift = ir.nodes[n.right];
+    if shift.kind != N_BINARY || shift.integer != 43 || shift.ty != n.ty || shift.aux != n.ty ||
+       shift.symbol >= 0 || shift.coerced >= 0 || ir.nodes[shift.left].kind != N_CAST { return 0; }
+    let count = ir.nodes[shift.right];
+    let low = gathered(ir, ir.nodes[n.left]);
+    let high = gathered(ir, ir.nodes[shift.left]);
+    if low == 0 || high == 0 || count.kind != N_INTEGER || count.ty != I64 || count.coerced >= 0 ||
+       count.integer != low || low + high > (8 << (n.ty - U8)) { return 0; }
+    return low + high;
+}
+
+// Two fresh names for the results of one direct call.
+fn pair_bindings(ir: IR, n: Node) -> Node, Node {
+    if n.first < 0 || ir.nodes[n.first].next < 0 || ir.nodes[n.right].kind != N_CALL {
+        reject(ir, n, "expected a pair from a direct call");
+    }
+    let a = ir.nodes[n.first];
+    let b = ir.nodes[a.next];
+    if a.kind != N_BINDING || b.kind != N_BINDING || b.next >= 0 || a.symbol != n.symbol ||
+        b.symbol < 0 || (a.flags & F_VAR) != 0 || (b.flags & F_VAR) != 0 {
+        reject(ir, n, "expected two immutable bindings");
+    }
+    return a, b;
+}
+
+// A name is the cell only if it is the parameter itself. A local
+// reference or a copy of its value has a different symbol.
+fn cell_name(c: Context, id: i64) -> bool {
+    let at = word_cell(c.ir, c.function);
+    if at < 0 || c.cell < 0 || id < 0 { return false; }
+    let n = c.ir.nodes[id];
+    let p = parameter(c.ir, c.function, at);
+    return n.kind == N_NAME && n.symbol == p.symbol && n.ty == p.ty && n.coerced < 0;
+}
+
+fn cell_update(c: Context, n: Node, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    if n.ty != 0 || n.coerced >= 0 || n.symbol >= 0 || n.right < 0 || ir.nodes[n.right].ty != I64 {
+        reject(ir, n, "expected an i64 assignment through the cursor");
+    }
+    if n.integer == 36 {
+        expr(c, n.right, work, out);
+    } else if n.integer == 26 || n.integer == 27 {
+        work.arithmetic = true;
+        out.append(if n.integer == 26 { "S.calculate(S.Plus{}, " } else { "S.calculate(S.Minus{}, " });
+        out.append(str("False{}, S.Exact{}, v", c.cell, ", "));
+        expr(c, n.right, work, out);
+        out.push(')');
+    } else { reject(ir, n, "unsupported cursor assignment"); }
 }
 
 // Select one return convention for the entire function, including
@@ -735,6 +828,7 @@ fn binary_op(ir: IR, n: Node, shift_count: bool = false) -> const u8[:] {
 // byte read. Use checked i64 arithmetic for its guard and indices.
 fn signed_range(ir: IR, f: Node) -> bool {
     if f.right < 0 { return false; }
+    if word_cell(ir, f) >= 0 { return true; }
     var at = ir.nodes[f.right].first;
     while at >= 0 {
         let n = ir.nodes[at];
@@ -945,6 +1039,8 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         reject(ir, n, "unbound name or unsupported global");
     } else if n.kind == N_BOOL && n.ty == BOOL {
         out.append(if n.integer == 0 { "S.bit(False{})" } else { "S.bit(True{})" });
+    } else if n.kind == N_UNARY && n.integer == 23 && n.ty == I64 && cell_name(c, n.left) {
+        out.append(str("v", c.cell));
     } else if n.kind == N_UNARY && n.integer == 22 && n.ty == I64 && n.left >= 0 {
         let v = ir.nodes[n.left];
         if v.ty != I64 || v.coerced >= 0 || n.symbol >= 0 {
@@ -1135,6 +1231,12 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.append(str("S.binary(S.", op, "{", 8 << (n.ty - U8), "n}, S.Exact{}, "));
         expr(c, n.left, work, out); out.append(", ");
         expr(c, n.right, work, out); out.push(')');
+    } else if n.kind == N_BINARY && n.integer == 50 && gathered(ir, n) > 0 {
+        // The low operand is below the shift, so the OR never carries.
+        let high = ir.nodes[n.right];
+        out.append(str("S.binary(S.Join{", ir.nodes[high.right].integer, "n, True{}}, S.Exact{}, "));
+        expr(c, n.left, work, out); out.append(", ");
+        expr(c, high.left, work, out); out.push(')');
     } else if n.kind == N_BINARY && (n.integer == 49 || n.integer == 50) && n.symbol < 0 &&
               n.ty == U32 && n.aux == U32 && ir.nodes[n.left].ty == U32 && ir.nodes[n.right].ty == I64 {
         let bit = flag_bit(ir, ir.nodes[n.right]);
@@ -1447,6 +1549,8 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             else { out.append(str("fn", s.declaration, "(")); }
             var arg_id = n.first;
             var param_id = f.first;
+            let shared_cell = word_cell(ir, f);
+            var position: i64 = 0;
             while arg_id >= 0 && param_id >= 0 {
                 let formal = ir.types[ir.nodes[param_id].ty];
                 let actual = ir.types[ir.nodes[arg_id].ty];
@@ -1457,7 +1561,10 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                    !(formal.flags == 4 && formal.array_kind == 5 && byte_slice(formal) &&
                      byte_slice(ir.types[ir.nodes[arg_id].ty])) { reject(ir, n, "argument conversion"); }
                 if arg_id != n.first { out.append(", "); }
-                if mutates && !edits(ir, f) && arg_id == n.first {
+                if shared_cell == position {
+                    if !cell_name(c, arg_id) { reject(ir, n, "expected reborrow of the i64 cursor"); }
+                    out.append(str("v", c.cell));
+                } else if mutates && shared_cell < 0 && !edits(ir, f) && arg_id == n.first {
                     if ir.nodes[arg_id].kind != N_NAME || ir.nodes[arg_id].symbol != ir.nodes[c.function.first].symbol {
                         reject(ir, n, "expected reborrow of the exclusive reference");
                     }
@@ -1490,6 +1597,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                 }
                 arg_id = ir.nodes[arg_id].next;
                 param_id = ir.nodes[param_id].next;
+                position++;
             }
             if arg_id >= 0 || param_id >= 0 { reject(ir, n, "wrong argument count"); }
             flag_args(work.shared, n.first >= 0, false, out);
@@ -4236,7 +4344,8 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     var bindings: Binding[>..] = [];
     let output_slot = edit_slot(ir, f);
     work.revising = returns_receiver(ir, f);
-    var cell = if output_slot >= 0 { output_slot } else if stateful(ir, f) { 0 } else { -1 };
+    var cell = if output_slot >= 0 { output_slot } else if word_cell(ir, f) >= 0 { word_cell(ir, f) }
+                   else if stateful(ir, f) { 0 } else { -1 };
     if cell >= 0 { work.memory = true; }
     out.append(str("def fn", index, "("));
     var id = f.first;
@@ -4365,15 +4474,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         expr(Context { ir, bindings, f, cell }, n.right, work, out, effect);
         out.push(10);
         if (n.flags & F_MULTI) != 0 {
-            if n.first < 0 || ir.nodes[n.first].next < 0 || ir.nodes[n.right].kind != N_CALL {
-                reject(ir, n, "expected a pair from a direct call");
-            }
-            let a = ir.nodes[n.first];
-            let b = ir.nodes[a.next];
-            if a.kind != N_BINDING || b.kind != N_BINDING || b.next >= 0 || a.symbol != n.symbol ||
-                b.symbol < 0 || (a.flags & F_VAR) != 0 || (b.flags & F_VAR) != 0 {
-                reject(ir, n, "expected two immutable bindings");
-            }
+            let a, b = pair_bindings(ir, n);
             if effect {
                 // Capture the call once. All subsequent field accesses
                 // see the returned state, even in later call arguments.
@@ -5468,6 +5569,31 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
                 while bindings.len > saved { bindings.pop(); }
                 out.append(",\n    ");
             }
+        } else if n.kind == N_VARIABLE && (n.flags & F_MULTI) != 0 && word_cell(ir, f) >= 0 && effect_call(ir, n.right) {
+            // The callee returns its results with the new cursor. Later
+            // statements see the new cursor and never the old one.
+            let a, b = pair_bindings(ir, n);
+            let outcome = bindings.len;
+            out.append("S.bind(");
+            expr(c, n.right, work, out, true);
+            bindings.push(Binding { -1, ir.nodes[n.right].ty });
+            cell = bindings.len;
+            out.append(str(", +v", outcome, " => S.bind(S.second(v", outcome, "), +v", cell, " => "));
+            bindings.push(Binding { -1, parameter(ir, f, word_cell(ir, f)).ty });
+            let results = bindings.len;
+            out.append(str("S.bind(S.first(v", outcome, "), +v", results, " => "));
+            bindings.push(Binding { -1, ir.nodes[n.right].ty });
+            out.append(str("S.bind(S.first(v", results, "), +v", bindings.len, " => "));
+            bindings.push(Binding { a.symbol, a.ty });
+            out.append(str("S.bind(S.second(v", results, "), +v", bindings.len, " => "));
+            bindings.push(Binding { b.symbol, b.ty });
+            close += 4;
+        } else if n.kind == N_ASSIGN && cell_name(c, n.left) {
+            out.append("S.bind(");
+            cell_update(c, n, work, out);
+            cell = bindings.len;
+            out.append(str(", +v", cell, " => "));
+            bindings.push(Binding { -1, ir.nodes[n.left].ty });
         } else if n.kind == N_ASSIGN && n.left >= 0 && ir.nodes[n.left].kind == N_NAME {
             let carry = work.revising && returns_receiver(ir, f, n.right);
             out.append(if carry { "S.chain(" } else { "S.bind(" });
@@ -5748,12 +5874,13 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
             id = ir.nodes[id].next;
             continue;
         }
-        let value_type = if (link_mode(ir, f) == 1 || slice_groups(ir, f)) && ir.types[ty].kind == 7 { I64 } else { ty };
+        let cell = word_reference(ir, ty) && word_cell(ir, f) >= 0;
+        let value_type = if cell { I64 } else if (link_mode(ir, f) == 1 || slice_groups(ir, f)) && ir.types[ty].kind == 7 { I64 } else { ty };
         out.append(str("+p", i, ": ", bend_type(value_type, memory)));
         let convert = if ty == BOOL { "bit" } else if ty == I8 { "i8" } else if ty == I16 { "i16" }
             else if ty == F32 { "f32" } else if ty == F64 { "f64" } else if ty == BYTES {
             if memory { "view" } else { "extent" }
-        } else if (ty == I64 || ty == U64) && (has_loop(ir, f) || arithmetic || growth_loop(ir, f)) {
+        } else if (cell || ty == I64 || ty == U64) && (has_loop(ir, f) || arithmetic || growth_loop(ir, f)) {
             "word64"
         } else { "word" };
         args.append(str("S.", convert, "(p", i, ")"));

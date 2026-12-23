@@ -861,6 +861,17 @@ def audit_inputs(kernel, signature, capture, function, target):
                 or streams or capture.get("signed_arithmetic") or root.get("counter_loop")):
             raise ValueError("invalid cursor offset reference")
         params = [root["slice_id"], 5, 5]
+    word_cell = root.get("word_cell")
+    if "word_cell" in root:
+        position, kind = word_cell
+        cell, = [c for c in capture.get("components", []) if c["id"] == kind]
+        if (type(position) is not int or type(kind) is not int or kind in TYPES
+                or params.count(kind) != 1 or params[position] != kind or not root["results"] or not memory
+                or tuple(cell[k] for k in ("kind", "element", "size", "flags", "storage")) != (7, 5, 4, 0, 0)
+                or ref or writer or projected or streams or argument or root.get("product")
+                or "slice_result" in root or root.get("counter_loop")):
+            raise ValueError("invalid i64 cursor reference")
+        params = [5 if i == position else t for i, t in enumerate(params)]
     if "slice_id" in root:
         kind = root["slice_id"]
         if ref or writer or projected or not memory or kind in TYPES or kind not in params:
@@ -887,6 +898,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             or signature.get("globals", []) != flags
             or signature.get("writer") != writer or signature.get("projected") != projected
             or signature.get("output") is not streams or signature.get("offset_ref") != offset_ref
+            or signature.get("word_cell") != word_cell
             or signature.get("emission") != root.get("emission")
             or signature.get("link") != link
             or signature.get("revision") != revision
@@ -1159,6 +1171,13 @@ def audit_inputs(kernel, signature, capture, function, target):
             slot = constructor("Wasm_3a_" + kind, name)
         if offset_ref and i == 1:
             slot = constructor("Wasm_3a_RefWord", f"x{record}", nat(0), name)
+        if word_cell and i == word_cell[0]:
+            # The distinguished tail selects a result paired with the final
+            # cell. It cannot arise from an ordinary record's field list.
+            entry = constructor("Wasm_3a_Entry", nat(0), nat(0), slot, constructor("Wasm_3a_Position"))
+            slot = constructor("Wasm_3a_Mutable", f"x{record}", nat(0), entry)
+        elif word_cell and i == 0 and t == 12:
+            slot = constructor("Wasm_3a_DirectSlice", pointer, f"(Semantics_3a_count {name})", name)
         if link == "cells" and i in (1, 2):
             slot = constructor("Wasm_3a_RefWord", f"x{record+i}", nat(8 * (i - 1)), name)
         index = nat(i - int(bool(ref) and i > 1) + len(groups) - len(fields))
@@ -1166,7 +1185,7 @@ def audit_inputs(kernel, signature, capture, function, target):
         frame = constructor("Wasm_3a_SetAt", index, slot, frame)
     input_definition(kernel, "Capture", formals, "Goose_3a_Env", env)
     if target is not None:
-        pointers_end = next_table if projected else record + int(bool(ref or offset_ref))
+        pointers_end = next_table if projected else record + int(bool(ref or offset_ref or word_cell))
         machine.extend((f"x{i}", "Nat") for i in range(len(params), pointers_end + len(images)))
         if target.get("result_abi") == "indirect":
             dest = f"x{len(machine)}"
@@ -1203,7 +1222,7 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
     memory = signature["memory"]
     if wasm is not None and wasm["memory"] != memory:
         raise ValueError("inconsistent memory profile")
-    predicate = not signature.get("reference") and signature.get("revision") is None and signature["results"] == [1]
+    predicate = not signature.get("reference") and not signature.get("word_cell") and signature.get("revision") is None and signature["results"] == [1]
     result = "(Maybe -.Q2 -Bool)" if predicate else "Semantics_3a_Value"
     payload = "Bool" if predicate else "Semantics_3a_Atom"
     answer_tag = ".Some" if predicate else ".Semantics_3a_Good"
@@ -1286,7 +1305,7 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
         actuals = [f"+x{i}" if (memory and t == 12) or (i in tables and tables[i]["row"] == 6)
                    else f"x{i}" for i, t in enumerate(params)]
         pointers = (sum(t == 12 or t in slices for t in params) + sum(1 + int(t["mode"] == "dynamic") for t in tables.values())
-                    + int(bool(signature.get("reference") or signature.get("offset_ref"))) + len(records)
+                    + int(bool(signature.get("reference") or signature.get("offset_ref") or signature.get("word_cell"))) + len(records)
                     + (2 if signature.get("link") == "cells" else 0)
                     + len(wasm.get("static_views", [])) + int(wasm.get("result_abi") == "indirect"))
         actuals += [f"x{count+i}" for i in range(pointers)]

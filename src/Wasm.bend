@@ -174,6 +174,9 @@ type Slot is Data:
   Float64{bits: Nat}
   Extended{bits: Nat}
   Raised{width: Nat, bits: Nat}
+  # Bytes gathered into a u32. The payload starts at bit low and the
+  # whole value is below 2^high, so an OR at bit high has no carry.
+  Limb{low: Nat, high: Nat, bits: Nat}
   LowMask{}
   AllOnes32{}
   Long{word: Nat}
@@ -1649,6 +1652,7 @@ def or_operand(x: Slot) -> Slot:
     case Large{n}: Full32{n}
     case Mask{}: Full32{255n}
     case LowMask{}: Pattern{B.expand([127n,127n,3n],32n)}
+    case Limb{k,_,n}: Full32{B.low(32n,B.shift(k,n))}
     case AllOnes32{}: Pattern{B.expand([127n,127n,127n,127n,15n],32n)}
     case v: v
 
@@ -2121,6 +2125,14 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Full32{B.join(16n, lo, hi)}, s}, state}
     case Or32{} Push{Half{lo}, Push{Raised{16n, hi}, s}}:
       Run{ls, Push{Full32{B.join(16n, lo, hi)}, s}, state}
+    case Shl32{} Push{Offset{16n}, Push{Small{x}, s}}:
+      Run{ls, Push{Limb{16n, 24n, x}, s}, state}
+    case Shl32{} Push{Offset{24n}, Push{Small{x}, s}}:
+      Run{ls, Push{Limb{24n, 32n, x}, s}, state}
+    case Or32{} Push{Limb{16n, 24n, hi}, Push{Half{lo}, s}}:
+      Run{ls, Push{Limb{0n, 24n, B.join(16n, lo, hi)}, s}, state}
+    case Or32{} Push{Limb{24n, 32n, hi}, Push{Limb{0n, 24n, lo}, s}}:
+      Run{ls, Push{Full32{B.join(24n, lo, hi)}, s}, state}
     case Extend32{} Push{Small{x}, s}:
       Run{ls, Push{Long{x}, s}, state}
     case Extend32{} Push{Pattern{bits}, s}:
@@ -2925,6 +2937,10 @@ def observe(f: Flow) -> S.Value:
       S.choose(S.bit(exact),appended(idx,materialized_rows(added,xs)),S.Fault{})
     case Run{ls, EmptyStack{}, Editing{Saved{}, fields}}:
       snapshot(fields)
+    # An i64& cell is the only field, with Position marking its end. The
+    # returned values are paired with the word it holds on this exit.
+    case Run{ls, stack, Editing{Saved{}, Entry{0n, 0n, v, Position{}}}}:
+      S.apply(~S.pair, result(stack), scalar(v))
     case Run{ls, EmptyStack{}, Writing{Saved{}, prefix, suffix, length, cursor, spare, Area{0n, bytes, image}}}:
       observe_write(image,prefix,suffix,length,cursor,spare)
     case Run{ls, stack, Returning{Plain{Saved{}}, out, scratch, 0n}}:

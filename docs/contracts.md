@@ -135,6 +135,31 @@ executes. The [caller proof](../examples/reader/CALLS.bend) uses the
 first read's success bit to justify the update. It works even when the
 Wasm optimizer inlines the helper.
 
+### An i64 position shared across reads
+
+A function that returns values can also take one exclusive `i64&`, such
+as the position in the compiler's [cache readers](../examples/cache/get).
+The model takes the word it holds on entry and pairs every result with
+the word it holds on exit. In a condition, the parameter's name is its
+entry value.
+
+```sh
+selfhost=../goose-to-wasm/selfhost
+./gooxedo verify "$selfhost/main.goose" cache_get_u32 examples/cache/get/u32 \
+  --module "$selfhost/cache.goose" --contracts examples/cache/get/u32/conditions.json --wasm
+```
+
+The condition requires a nonnegative position with room for four more
+bytes below 2^63. The position need not be inside the slice. If fewer
+than four bytes remain, the reader returns zero and `false` and leaves
+the position alone. The eight-byte reader makes two such reads. With
+four to seven bytes remaining it still returns zero and `false`, but
+the position has moved by four. Its [law](../examples/cache/get/u64/LAWS.bend)
+states this case.
+
+A second reference parameter, a wrapping or narrower update, and a call
+that passes anything except the parameter itself are rejected.
+
 ## Signed arithmetic
 
 For [this Goose function](../examples/arithmetic/arithmetic.goose), the
