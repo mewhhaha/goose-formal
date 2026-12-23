@@ -1696,6 +1696,10 @@ def audit_inputs(kernel, signature, capture, function, target):
         for item in root["row_slices"]:
             if item["id"] in TYPES or item["id"] not in params or item != row_slice(capture, item["id"]):
                 raise ValueError("record slice differs from its declaration")
+    # A condition on a call reads the callee's own list of slices.
+    for fn in capture["functions"][1:]:
+        if any(item["id"] not in fn["params"] or item != row_slice(capture, item["id"]) for item in fn.get("row_slices", [])):
+            raise ValueError("record slice differs from its declaration in a callee")
     if "integer_slices" in root:
         types = {t["id"]: t for t in capture["components"]}
         for kind, element in root["integer_slices"]:

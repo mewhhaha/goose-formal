@@ -1825,7 +1825,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                 out.append("S.length("); expr(c, n.first, work, out); out.push(')');
             } else {
                 let slot, pos = table_member(c, ir.nodes[n.first], work);
-                out.append(str("S.length(S.member(v", slot, ", ", pos, "n))"));
+                out.append("S.length("); table_name(slot, pos, out); out.push(')');
             }
         } else {
             if (s.flags & S_FUNCTION) == 0 || s.declaration < 0 || n.left < 0 || ir.nodes[n.left].kind != N_NAME ||

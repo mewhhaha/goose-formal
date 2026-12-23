@@ -679,7 +679,8 @@ receipt states what a caller has to supply: the rows are in linear
 memory, end by 2^32 and hold in-range bit patterns at the observed
 offsets. A walk along a link has one trip for each row and a final one,
 [the same limit](contracts.md#paths-in-either-direction) in Goose and
-in Wasm. Such a slice cannot stand beside a record reference yet, and a
+in Wasm. The walk has to be in the function itself, not in a callee,
+and has to bind the row before it reads a field. Such a slice cannot stand beside a record reference yet, and a
 writable slice of records is not modelled.
 
 ### Writing consecutive instructions

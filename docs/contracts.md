@@ -685,8 +685,9 @@ Name the parameter instead of a field.
 
 A path through a slice only accepts the test `true`. The condition
 follows the link with one test for each row and a final one, so a path
-that repeats a row runs out of tests and never gives true. The other
-conditions on links still expect the table of a record.
+that repeats a row runs out of tests and never gives true. It is an
+error rather than false, so negating the condition doesn't admit it
+either. The other conditions on links still expect the table of a record.
 
 Use `linked-rows` when following a chain also requires a lookup in a
 second table. For example, [the lifetime checker](../examples/lifetimes/has-class)

@@ -9,6 +9,7 @@ from changes import checked_rows, reject_ir, reject_wasm
 from trusted import capture, contracts, kernel
 
 
+ROOT = Path(__file__).resolve().parents[1]
 NAMES = {"life_field_killed"}
 CHANGES = {
     "enter": [("lose the row count", "4220882108", "4221882108")],
@@ -21,7 +22,7 @@ CHANGES = {
 }
 
 
-def refuse(label, call, expected):
+def refuse(label, call, expected="contract: "):
     try:
         call()
     except ValueError as exc:
@@ -44,8 +45,8 @@ def source(folder):
     link = nodes[nodes[record["first"]]["next"]]
     reject_ir(ir, root, [
         (view, "flags", 0), (view, "array_kind", 6), (view, "storage", 1), (record, "size", 40),
-        (link, "integer", 16), (link, "type_id", 6), (index, "type_id", 5), (index, "left", index["right"]),
-        (step, "integer", 27), (nodes[step["right"]], "symbol", nodes[link["next"]]["id"] + 1),
+        (link, "integer", 16), (link, "type_id", record["id"]), (index, "type_id", 5), (index, "left", index["right"]),
+        (step, "integer", 27), (nodes[step["right"]], "symbol", root),
         (walk, "next", -1), (borrow, "flags", borrow["flags"] | 1),
     ])
 
@@ -79,7 +80,18 @@ def evidence(folder, record):
     ]
     for label, change in changes:
         refuse(label, lambda: audit(change), "record slice")
-    refuse("no slice", lambda: audit(lambda fn: fn.pop("row_slices")), "")
+    def callee(fn_columns):
+        cap = copy.deepcopy(original)
+        fn = copy.deepcopy(cap["functions"][0])
+        fn["index"] = 1
+        fn["row_slices"][0]["table"]["columns"] = fn_columns
+        cap["functions"].append(fn)
+        kernel.audit_inputs(proof, signature, cap, record["function"], record["wasm"])
+
+    columns = original["functions"][0]["row_slices"][0]["table"]["columns"]
+    callee(columns)
+    refuse("swapped columns in a callee", lambda: callee(columns[::-1]), "in a callee")
+    refuse("no slice", lambda: audit(lambda fn: fn.pop("row_slices")), "unknown input type")
     refuse("a different signature",
            lambda: kernel.audit_inputs(proof, {**signature, "row_slices": []}, original, record["function"],
                                        record["wasm"]), "slice signature")
@@ -101,7 +113,7 @@ def evidence(folder, record):
         after = before.replace(marker, f"x4 {kernel.nat(1)})")
         assert proof.count(before) == 1
         refuse(name, lambda: statements(proof.replace(before, after)), f"unexpected {label} statement")
-    print("Rejected", len(changes) + 2, "slice layouts and three trip limits")
+    print("Rejected", len(changes) + 3, "slice layouts and three trip limits")
 
 
 def conditions(folder):
@@ -124,18 +136,43 @@ def conditions(folder):
     invalid += [["earlier", "kills", "next"], ["rows-within", "kills", "next", "kills"],
                 ["follow", "kills", "next", "first", True], path[:-1]]
     for expr in invalid:
-        refuse(expr, lambda: parse(expr), "")
+        refuse(expr, lambda: parse(expr))
     # A 32-bit link is sign extended before the walk tests it.
     narrow = copy.deepcopy(captured.evidence)
     narrow["functions"][0]["row_slices"][0]["table"]["columns"][1]["type"] = 4
     wide, short = (repr(parse(path, e).entry) for e in (captured.evidence, narrow))
     assert "Widen32" not in wide and short.count("Widen32") == 1
+    # Another type with the same name must not supply the columns.
+    alike = copy.deepcopy(captured.evidence)
+    slices = alike["functions"][0]["row_slices"]
+    slices.append(copy.deepcopy(slices[0]))
+    slices[1]["id"] += 1
+    slices[1]["table"]["columns"][1].update(type=4, ordinal=2)
+    assert parse(path, alike).entry == parse(path).entry
     print("Rejected two changed and", len(invalid), "ill-typed paths through a slice")
+
+
+def layouts():
+    """Evaluate the source and the model of functions with two slices, on equal rows."""
+    goals = {
+        "edge_weight": [("[],[],0n", -1), ("[[4n,3n,0n]],[],0n", 0), ("[[4n,3n,0n]],[[9n,1n,77n]],0n", 77),
+                        ("[[4n,3n,0n],[5n,3n,1n]],[[9n,1n,77n],[8n,0n,78n]],1n", 78),
+                        ("[[4n,3n,0n]],[[9n,1n,77n]],1n", -1)],
+        "swapped_parent": [("[],[[4n,3n,0n]],0n", -1), ("[[5n,3n,0n]],[],0n", 5),
+                           ("[[5n,3n,0n],[6n,3n,0n]],[[4n,3n,0n]],1n", 6)],
+    }
+    for name, cases in goals.items():
+        run = subprocess.run([ROOT / "gooxedo", "goals", ROOT / "tests/row_slices.goose", name],
+                             check=True, capture_output=True, text=True)
+        folder = Path(run.stdout.splitlines()[-1])
+        values = {n: "S.Good{S.Limit{True{}, 0n}}" if n < 0 else f"S.Good{{S.Word{{{n}n}}}}" for _, n in cases}
+        check_examples(folder, [(args, True, values[n]) for args, n in cases], model=True)
 
 
 def check(folder):
     record = json.loads((folder / "receipt.json").read_bytes())
     subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
+    layouts()
     source(folder)
     evidence(folder, record)
     conditions(folder)

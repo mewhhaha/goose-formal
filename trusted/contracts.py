@@ -7,7 +7,7 @@ The kernel audit checks the exact definitions against these terms.
 from dataclasses import dataclass
 import json
 
-from .capture import projected_records, slice_tables
+from .capture import projected_records
 
 
 BINARY = {"&&": "And", "||": "Or", "==": "Eq", "!=": "Ne",
@@ -247,7 +247,7 @@ def condition(expr, args):
         require(len(expr) == 3 and all(isinstance(s, str) for s in expr[1:]),
                 "field expects a parameter and field name")
         key = tuple(expr[1:])
-        require(key in args, f"unknown or unobserved field {expr[1]}.{expr[2]}")
+        require(len(args.get(key, ())) == 3, f"unknown or unobserved field {expr[1]}.{expr[2]}")
         kind, slot, ordinal = args[key]
         return kind, ("G.Member", slot, ordinal)
     if op == "bitmap":
@@ -636,7 +636,8 @@ def unique_keys(items):
 def argument_types(fn, params, capture):
     args = {}
     records = projected_records(fn)
-    rows = {item["name"]: slice_tables(fn)[item["id"]] for item in fn.get("row_slices", [])}
+    # Two types can share a name, so find a slice's columns by type ID.
+    rows = {item["id"]: item["table"] for item in fn.get("row_slices", [])}
     for position, param in enumerate(params):
         ty = param["type"]
         kind = {"bool": "bit", "const u8[:]": "bytes", "u8[:]": "bytes", "i64": "i64",
@@ -644,7 +645,8 @@ def argument_types(fn, params, capture):
                 "i16": "i16", "i32": "i32", "u8": "word", "u16": "word", "u32": "word", "u64": "word", "f64": "f64"}.get(ty)
         if fn.get("reference") and ty == fn["reference"]["name"]:
             kind = "cursor"
-        if ty in rows:
+        table = rows.get(fn["params"][position])
+        if table:
             kind = "table"
         if ty == "i64&" and ((fn.get("link") == "cells" and position in (1, 2))
                               or ("offset_ref" in fn and position == 1)
@@ -653,7 +655,7 @@ def argument_types(fn, params, capture):
         require(param["owner"] == fn["root"] and param["name"] not in args,
                 "invalid parameter binding")
         args[param["name"]] = (kind, param["slot"])
-        for col in rows.get(ty, {}).get("columns", []):
+        for col in table["columns"] if table else []:
             args[(param["name"], col["name"])] = (SCALAR_DOMAINS[col["type"]], col["ordinal"])
         if position < len(records) and ty == records[position]["name"]:
             for field in records[position]["observed"]:
