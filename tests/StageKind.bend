@@ -97,6 +97,31 @@ def stored_calls() ->
 def stage_class_one() -> witness(stored_rows(18n),1n,0n,stored_rows(18n)):
   ({==},{==},{==},{==})
 
+# A tagged fixed array has size and self replies, but no image reply.
+# The miss adds the false image code (bit 2) to row 1, preserving row 0.
+def fixed_rows(flags: Nat) -> List<&2,List<&2,Nat>>:
+  [[3n],S.set_cell(S.set_cell(array(0n,0n),24n,1n),25n,flags)]
+
+def fixed_lookup() ->
+  {X.lookup(fixed_rows(17n),1n) == None{} : Maybe<&2,D.Class>} &
+  {X.lookup(fixed_rows(21n),1n) == Some{D.Class0{}} : Maybe<&2,D.Class>}:
+  ({==},{==})
+
+def fixed_reply(+flags: Nat) -> Type:
+  +reply : X.Reply = X.Flagged{False{},fixed_rows(21n)}
+  {X.run(S.Exact{},[],fixed_rows(flags),1n) == reply : X.Reply} &
+  {M.callee3(S.Good{D.record([],fixed_rows(flags))},S.word(1n)) == X.value([],reply) : S.Value}
+
+def fixed_calls() -> fixed_reply(17n) & fixed_reply(21n):
+  (({==},{==}),({==},{==}))
+
+def fixed_miss() -> witness(fixed_rows(17n),1n,0n,fixed_rows(21n)):
+  ({==},{==},{==},{==})
+
+# Query the table returned by fixed_miss. A false hit keeps both rows.
+def fixed_hit() -> witness(fixed_rows(21n),1n,0n,fixed_rows(21n)):
+  ({==},{==},{==},{==})
+
 def image() -> witness([array(1n,0n)],0n,2n,[S.set_cell(array(1n,0n),25n,8n)]):
   ({==},{==},{==},{==})
 

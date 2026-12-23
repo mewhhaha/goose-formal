@@ -64,6 +64,10 @@ const witness = ["two-row grow", 1, 1, [[0, 17]], [[0, 1]]];
 // class one. The grow query returns zero without updating either row.
 const classOne = ["two-row class one", 1, 0, [], [[0, 18]]];
 
+// The first call stores a false image reply on the fixed array.
+// The second uses the returned rows, including the size and self bits.
+const fixed = ["two-row fixed image", 1, 0, [[1, 21]], [[1, 17]]];
+
 // Keep the same two rows, changing only the parent memo between
 // the positive image witness and the negative input control.
 const image = ["two-row image", 1, 2, [], [[1, 8]]];
@@ -143,6 +147,7 @@ function exercise(raw, tests, mode = null, elementStorage = 0n) {
 exercise(original, cases);
 exercise(original, [witness], grow);
 exercise(original, [classOne], grow, 1n);
+exercise(original, [fixed], 0);
 exercise(original, [image, negative], variable);
 for (const [name, at, before, after, result, writes] of edits) {
   const raw = Buffer.from(original);
@@ -154,5 +159,5 @@ for (const [name, at, before, after, result, writes] of edits) {
   assert.notDeepEqual([expected, changes], [result, writes]);
   exercise(raw, [[name, key, result, writes, initial]], mode);
 }
-console.log("cc_stage_kind", index, digest, cases.length + 4, "cases twice with exact memory, aliases and stack,",
+console.log("cc_stage_kind", index, digest, cases.length + 5, "cases twice with exact memory, aliases and stack,",
             edits.length, "changed outcomes");

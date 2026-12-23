@@ -1032,7 +1032,7 @@ A negative key returns zero. Grow and grow-shrink arrays call
 on the element read from the **returned** receiver. The other path calls
 `cc_image_type` (2798). Both optimized modules have the same 610
 instruction bytes and linked bodies. The test checks the full encoding
-and links, 30 runtime cases twice per profile and fourteen altered copies
+and links, 31 runtime cases twice per profile and fourteen altered copies
 per profile. Forwarding the parent instead of the element inside
 `cc_self_run` moves the false memo write while preserving the answer.
 
@@ -1042,7 +1042,7 @@ transports ranked layout to the selected element after a false reply.
 [StageKind](../tests/StageKind.bend) proves the linked branch structure
 for arbitrary budgets. For a live caller row and a false self reply,
 `recheck` connects the entry's selected layout condition to the size
-gate at slots 14 and 15 on the returned table. Eight concrete witnesses
+gate at slots 14 and 15 on the returned table. Ten concrete witnesses
 compare the extracted model, the captured IR and the IR with call
 checks enabled. Each compares both the result and the updated receiver.
 The empty table, two-row grow and two-row cached image witnesses also
@@ -1053,6 +1053,14 @@ with nonzero storage. Its memo flags 18 encode a false self reply and
 size class 1, matching the direct size rule. The caller returns 0 with
 both rows unchanged. The runtime test checks this same input twice
 on each profile. The proof covers the functional result only.
+
+For the fixed array at key 1, `fixed_miss` starts with tag 1 and flags
+17. The image query returns false and changes the flags to 21, preserving
+the size and self replies and the integer at key 0. On the returned
+table, `fixed_hit` reads that cached false reply and leaves both rows
+unchanged. Both calls return 0. The runtime test repeats this sequence
+on each profile. The two functional witnesses do not prove framed
+execution of the image miss or the false fallback.
 
 `cut` isolates the `If32` after `cc_self_run` in the linked branch.
 Given the input locals, a live row and a resumed false reply, `reread`
