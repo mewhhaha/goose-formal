@@ -6147,6 +6147,75 @@ def run_lists(+code: Code, +ls: Locals, m: Nat, +links: Nat) -> S.Value:
   start : Flow = Run{ls,EmptyStack{},initial(get(ls,0n))}
   observe_enlarged(dispatch(~list_advance,~walk_loop,~receiver_call,code,start,m,links,links,allowance(code)))
 
+# A function can also append numbers to one growing i64 array while it
+# reads other records. The array is field zero of its own receiver. Each
+# number is stored directly at the cursor, so no frame is involved.
+def number_cell(value: Slot) -> List<&2,S.Cell>:
+  match value:
+    case Long{x}: [S.Scalar{x}]
+    case Extended{x}: [S.Scalar{x}]
+    case _: Nil{}
+
+def holds_numbers(value: Slot) -> Bool:
+  match value:
+    case Inline{Rows{ptr,8n,Growable{key,Column{0n,0n,Word{},Unknown{}}},xs}}: True{}
+    case _: False{}
+
+# One store initializes the whole element, after the free space at the
+# cursor was checked for exactly one.
+def store_number(cells: List<&2,S.Cell>, +key: Nat, +at: Nat, fields: Slot, sp: Slot, ls: Locals, s: Stack) -> Flow:
+  match cells fields:
+    case x <> Nil{} Cell{+owner,Enlarge{Room{agreed,length,count}},+rest}:
+      +n = S.rows(rows_in(field(rest,key)))
+      place = Bool.and(Nat.is_eq(key,owner),holds_numbers(field(rest,key)))
+      current = Bool.and(agreed,Bool.and(Nat.is_eq(at,n),Bool.and(Nat.is_eq(length,n),Nat.is_eq(count,1n))))
+      Fork{place,Run{ls,s,Editing{sp,Cell{owner,Enlarge{Copied{current,[x],False{}}},rest}}},Trap{}}
+    case _ _: Trap{}
+
+def number_step(+inst: Instr, +stack: Stack, +ls: Locals, +sp: Slot, +fields: Slot, m: Nat, budget: Nat) -> Flow:
+  match inst stack:
+    case Store64{} Push{v,Push{Enlarge{Edge{key,width,at}},s}}:
+      store_number(number_cell(v),key,at,fields,sp,ls,s)
+    case i s: list_step(i,s,ls,sp,fields,m,budget)
+
+def number_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
+  match state:
+    case Editing{sp,fields}: number_step(i,s,ls,sp,fields,m,budget)
+    case _: Trap{}
+
+# A counted loop would run apart from this state and be discarded.
+def still_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
+  match body:
+    case Step{Get{i},Step{Get{c},tail}}: Trap{}
+    case other: loop_result(other,ls,state,first)
+
+def gather_round(body: Code, +cursor: Nat, at: Slot, ls: Locals, fields: Slot, m: Nat) -> Round:
+  start : Flow = Run{SetAt{cursor,at,ls},EmptyStack{},Editing{Saved{},fields}}
+  round_of(drive(~number_advance,~still_loop,body,start,m,0n,0n,0n),cursor)
+
+# The list is in a table that this function only reads. Its length bounds
+# the visits, and running out of them is a fault.
+def gather(fuel: Nat, +body: Code, +cursor: Nat, at: Slot, +ls: Locals, fields: Slot, +m: Nat) -> S.Value:
+  match fuel:
+    case 0n: S.Fault{}
+    case 1n+n:
+      +round = gather_round(body,cursor,at,ls,fields,m)
+      after_round(round,gather(n,body,cursor,round_cursor(round),ls,round_fields(round),m))
+
+def gather_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, visits: Nat) -> Flow:
+  match body state:
+    case Step{Get{+cursor},Step{Const64{0n},Step{LtS64{},Step{BrIf{1n},tail}}}} Editing{Saved{},+fields}:
+      +ls = ls
+      +tail = tail
+      +scope = forget(tail,cursor,ls)
+      turn : Code = Step{Get{cursor},Step{Const64{0n},Step{LtS64{},Step{BrIf{1n},tail}}}}
+      relay_result(gather(visits,turn,cursor,get(ls,cursor),scope,fields,m),SetAt{cursor,Unknown{},scope},fields)
+    case other st: still_loop(other,ls,st,first,m,visits)
+
+def run_collect(+code: Code, +ls: Locals, m: Nat, out: Nat, +visits: Nat) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},initial(get(ls,out))}
+  observe_enlarged(drive(~number_advance,~gather_loop,code,start,m,visits,visits,0n))
+
 # Constant-fill loops use the ordinary instruction evaluator, including
 # both linked resolver helpers. The enclosing blocks are discharged
 # below. A back edge must publish one complete element and an exit must
@@ -6877,7 +6946,7 @@ def index_tables(fields: Slot, +result: S.Value) -> Bool:
     case Entry{at,ordinal,Header{h,Rows{p,w,Growable{key,cols},xs}},rest}:
       Bool.and(has_table(S.member(result,ordinal)),index_tables(rest,result))
     case Entry{at,ordinal,value,rest}: index_tables(rest,result)
-    case Unknown{}: completes(result)
+    case Unknown{}: True{}
     case _: False{}
 
 def index_merged(fields: Slot, +result: S.Value) -> Slot:
@@ -6890,12 +6959,18 @@ def index_merged(fields: Slot, +result: S.Value) -> Slot:
 def index_done(+result: S.Value, ls: Locals, s: Stack, st: State, +fields: Slot) -> Flow:
   Fork{index_tables(fields,result),Run{ls,s,index_state(st,index_merged(fields,result),Unknown{})},Trap{}}
 
+# Only the tables show whether the update faulted.
+def index_shown(view: Slot, done: Flow) -> Flow:
+  match view:
+    case Unknown{}: Trap{}
+    case _: done
+
 def index_call(body: Code, arity: Nat, stack: Stack, state: State, ls: Locals, m: Nat, normal: Flow) -> Flow:
   match arity stack state:
     case 2n Push{Long{x},Push{Mutable{r,0n,old},s}} Linking{st,Entry{at,ordinal,value,rest},Nil{},edit}:
       +fields : Slot = Entry{at,ordinal,value,rest}
       args : Locals = SetAt{1n,Long{x},SetAt{0n,Mutable{r,0n,index_view(fields)},BaseLocals{}}}
-      index_done(walk(body,args,m,index_budget(fields,Nil{})),ls,s,st,fields)
+      index_shown(index_view(fields),index_done(walk(body,args,m,index_budget(fields,Nil{})),ls,s,st,fields))
     case _ _ _: normal
 
 # One visit of the loop that copies the row in the frame to every new

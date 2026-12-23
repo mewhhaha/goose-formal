@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import traceback
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1333,6 +1334,9 @@ def compiler_runtime(name, folder):
     elif name == "check_copy_roots":
         import root_copy
         root_copy.check(folder)
+    elif name == "cg_result_types":
+        import number_list
+        number_list.check(folder)
     elif name in ("life_par_sr_set", "life_par_ss_set"):
         import paged_writer
         paged_writer.check(folder)
@@ -1356,6 +1360,9 @@ def compiler_runtime(name, folder):
     elif name in ("life_find", "life_effect_recursive"):
         import nested_scans
         nested_scans.check(folder)
+    elif name == "cg_heap_expr_mentions_sym":
+        import heap_search
+        heap_search.check(folder)
     elif name == "check_in_defer_body":
         import defer_body
         defer_body.check(folder)
@@ -1609,19 +1616,25 @@ def compiler_examples(work, only=None):
     def runtime(item):
         name, folder = item
         case = f"compiler_runtime:{name}"
-        with phase("example-runtime", case=case):
-            compiler_runtime(name, folder)
+        try:
+            with phase("example-runtime", case=case):
+                compiler_runtime(name, folder)
+        except Exception:
+            traceback.print_exc()
+            raise
         return case
 
+    from tools import workers
+    # Name every failed oracle, not only the first one.
+    guarded = workers.attempt(runtime, Exception)
     if jobs > 1:
-        from concurrent.futures import ThreadPoolExecutor
         # Each oracle has a distinct verified folder and uses private copies
-        # for mutations. Limit concurrent Node/Bend processes on CI runners.
+        # for mutations. Most of it is Python, so threads would use one core.
         # Consume in plan order and join all workers before the shared cases.
-        with ThreadPoolExecutor(max_workers=min(jobs, 4)) as pool:
-            done = list(pool.map(runtime, folders.items()))
+        outcomes = workers.ordered(guarded, folders.items(), min(jobs, 4))
     else:
-        done = [runtime(item) for item in folders.items()]
+        outcomes = map(guarded, folders.items())
+    done = list(workers.settled(outcomes, AssertionError))
     for name, check, *args in COMPILER_CASES:
         if only is None or name in only:
             case = f"{check.__name__}:{name}"
@@ -3135,6 +3148,7 @@ def gate_checks(work):
 def module_checks(work):
     import linkage
     linkage.check_receipts(work, lambda *args: run(CLI, *args))
+    linkage.check_swap(work)
     # Two indistinguishable implementations still need distinct bindings.
     # Prove both under one build, including the private function.
     source = work / "two.goose"
@@ -4234,6 +4248,8 @@ def writer_checks(work):
     writers(work)
     import after_walk
     after_walk.fixture(GOOSEW)
+    import number_list
+    number_list.fixture(GOOSEW)
     import cached_search
     cached_search.check(GOOSEW)
     import record_output
