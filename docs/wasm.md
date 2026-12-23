@@ -1007,6 +1007,13 @@ operations under the usual input width assumptions. The runtime tests
 call the captured body at unaligned addresses and at the end of memory,
 compare the result with JavaScript's `DataView` and check all memory.
 
+A longer chain such as `a | b << 8 | c << 16 | d << 24` is a sequence of
+disjoint joins when every operand is widened from a narrower unsigned
+type and every shift equals the number of bits already gathered. The
+source capture checks those widths and counts. The Wasm evaluator tracks
+the same bounds on the partly assembled word. Any other shift stays an
+ordinary OR in the source, or has no rule in the evaluator.
+
 ## Floating-point payloads
 
 The binary readers use `gs_f32_from_bits` and `gs_f64_from_bits`.
@@ -1060,6 +1067,17 @@ The record model assumes the specified layout and interpretation of
 64-bit memory operations. The runtime test compares every byte of linear
 memory with the expected post-state, including unaligned records and
 records at the end of memory.
+
+### A mutable word
+
+The [cache readers](../examples/cache/get) update an i64 through its
+address. The evaluator keeps the cell separate from the byte slice, and
+its address is an arbitrary variable in the theorem. Every load and
+store has to use offset zero of that address. The observed result pairs
+the returned values with the final word, on early returns too. The
+caller must supply a cell disjoint from the slice. The
+[runtime test](../tests/byte_cursor.mjs) reads each input again through a
+`DataView`, with unaligned cells and inputs, and compares all bytes around both.
 
 ## Linking a row and changing the endpoints
 

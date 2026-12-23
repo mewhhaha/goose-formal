@@ -130,6 +130,7 @@ def arms_at(+x: W.Slot,+s: W.Stack,+a: W.Code,+b: W.Code,+t: W.Code,+m: Nat,+ls:
     case W.Float64{_}: reject_at(t,m,limit)
     case W.Extended{_}: reject_at(t,m,limit)
     case W.Raised{_,_}: reject_at(t,m,limit)
+    case W.Limb{_,_,_}: reject_at(t,m,limit)
     case W.LowMask{}: reject_at(t,m,limit)
     case W.AllOnes32{}: reject_at(t,m,limit)
     case W.Long{_}: reject_at(t,m,limit)

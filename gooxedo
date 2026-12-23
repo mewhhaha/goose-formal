@@ -61,7 +61,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "CacheSource.bend", "CacheFrame.bend",
                      "CacheProgram.bend",
                      "CacheSteps.bend",
-                     "CacheInline.bend",
+                     "ByteCursor.bend", "ByteWord.bend", "WordMachine.bend", "CacheInline.bend",
                      "FieldAgreement.bend", "QueryAgreement.bend",
                      "SizeClass.bend", "SizePlan.bend", "SizeVisit.bend", "SizeMemo.bend", "SizeRoot.bend",
                      "SizeStart.bend", "SizeDecision.bend", "SizeQuery.bend", "SizeSource.bend", "SizeFrame.bend",
@@ -432,6 +432,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                           **({"writer": captured.writer} if captured.writer else {}),
                           **({"output": True} if captured.output else {}),
                           **({"offset_ref": captured.offset_ref} if captured.offset_ref else {}),
+                          **({"word_cell": captured.word_cell} if captured.word_cell else {}),
                           **({"emission": captured.emission} if captured.emission else {}),
                           **({"link": captured.link} if captured.link else {}),
                           **({"revision": captured.revision} if captured.revision is not None else {}),
@@ -919,6 +920,11 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         if captured.returns_view:
             receipt["assumptions"].append(
                 "The originating slice ends below 2^32, so even its one-past pointer fits in i32.")
+        if captured.word_cell:
+            receipt["assumptions"].append(
+                "The exclusive eight-byte i64 cell fits in linear memory and holds its initial value in "
+                "little-endian order. It is disjoint from every byte slice, the result values and scratch. "
+                "The result pairs the returned values with the final cell.")
         if captured.reference:
             receipt["assumptions"].append(
                 "The exclusive 16-byte Wasm record is disjoint from the slice. "

@@ -16,6 +16,7 @@ import { declDiverges, guardedWalk, initializer, lifetimeWalk } from "./narrow_w
 import { arrayDisjoint, codegenQuery } from "./codegen_queries.mjs";
 import { receiverQueries } from "./receiver_queries.mjs";
 import { scanPatch } from "./scan_patch.mjs";
+import { byteCursor } from "./byte_cursor.mjs";
 import { cacheRound } from "./cache_round.mjs";
 import { imageCaller, recursiveLayout } from "./recursive_layout.mjs";
 import { byteRecord } from "./byte_record.mjs";
@@ -3839,6 +3840,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   }
   assert(admitted > 0 && outside > 0);
   console.log(`${name} passed ${admitted} checked casts and ${outside} Wasm-only truncations.`);
+} else if (/^cache_get_(u8|u32|i32|u64)$/.test(name)) {
+  byteCursor(name, call, instance.exports.memory);
 } else if (["cache_sip_round", "cache_sp_i64", "cache_sp_u8"].includes(name)) {
   cacheRound(name, call, instance.exports.memory, signature);
 } else if (name === "cache_rotr32" || name === "cache_rotl64") {
