@@ -270,7 +270,8 @@ a negative cursor as such a search. Counted loops are refused. Neither it nor a 
 memory, and each pass may assign only temporaries, which start unknown.
 The visits are limited to one more than the rows of the linked table,
 which is named in the receipt's signature. A search that would need more
-visits traps. Global 1, the arena cursor, must have its entry value after each step.
+visits traps. Global 1, the arena cursor, must have its entry value after
+each step.
 
 The new row is built in the function's stack frame. Every column must be a
 four-byte integer. The cells must be stored in order without a gap and the
