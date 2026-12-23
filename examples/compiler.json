@@ -310,6 +310,8 @@
   {"function": "cg_memo_bits", "module": "codegen.goose", "proofs": "memo/bits", "contracts": "memo/bits/conditions.json"},
   {"function": "cg_memo_get", "module": "codegen.goose", "proofs": "memo/get", "contracts": "memo/get/conditions.json"},
   {"function": "cg_byte_record", "module": "codegen.goose", "proofs": "memo/byte_record", "contracts": "memo/byte_record/conditions.json"},
+  {"function": "cg_frame_owner", "module": "codegen.goose", "proofs": "memo/frame_owner", "contracts": "memo/frame_owner/conditions.json"},
+  {"function": "cg_record_image", "module": "codegen.goose", "proofs": "memo/record_image", "contracts": "memo/record_image/conditions.json"},
   {"function": "cg_type_kind", "module": "codegen.goose", "proofs": "tables/kind"},
   {"function": "cc_kind", "module": "codegen_c_storage.goose", "proofs": "tables/kind"},
   {"function": "life_value_roots", "module": "checker_lifetimes.goose",
@@ -927,6 +929,7 @@
   {"function": "opt_index_key_into", "module": "optimizer.goose", "proofs": "optimizer/index-key", "contracts": "optimizer/index-key/conditions.json"},
   {"function": "check_function_cutoff", "module": "checker.goose", "proofs": "tables/function-cutoff", "contracts": "tables/function-cutoff/conditions.json"},
   {"function": "parse_find_ns_alias", "module": "parser.goose", "proofs": "parser/ns-alias", "contracts": "parser/ns-alias/conditions.json"},
+  {"function": "check_resolve_component", "module": "checker.goose", "proofs": "checker/resolve-component", "contracts": "checker/resolve-component/conditions.json"},
   {"function": "life_next_live", "module": "checker_lifetimes.goose", "proofs": "bitmap/scan", "contracts": "bitmap/scan/live.json"},
   {"function": "life_next_holder", "module": "checker_lifetimes.goose", "proofs": "bitmap/scan", "contracts": "bitmap/scan/holder.json"},
   {"function": "life_next_local_holder", "module": "checker_lifetimes.goose", "proofs": "bitmap/scan", "contracts": "bitmap/scan/local_holder.json"},
@@ -2130,5 +2133,7 @@
   {"function": "gp_effective_jobs", "module": "parallel.goose", "proofs": "platform/jobs"},
   {"function": "gp_default_jobs", "module": "parallel.goose", "proofs": "platform/serial"},
   {"function": "gp_watch_daemon_check", "module": "watch.goose", "proofs": "platform/unavailable"},
-  {"function": "life_is_holder_cell", "module": "checker_lifetimes.goose", "proofs": "bitmap/holder", "contracts": "bitmap/holder/conditions.json"}
+  {"function": "life_is_holder_cell", "module": "checker_lifetimes.goose", "proofs": "bitmap/holder", "contracts": "bitmap/holder/conditions.json"},
+  {"function": "validation_contains_binding", "module": "checker_validation.goose", "proofs": "tables/nested", "contracts": "tables/nested/conditions.json"},
+  {"function": "validation_fresh_local", "module": "checker_validation.goose", "proofs": "tables/fresh", "contracts": "tables/fresh/conditions.json"}
 ]

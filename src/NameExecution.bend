@@ -25,19 +25,15 @@ def find(code: W.Code) -> W.Code:
     case W.Step{_,next}: find(next)
     case W.Block{body,next}: Edge.found(find(body),find(next))
     case W.Loop{body,_}: find(body)
-    case W.If32{_,_,next}: find(next)
+    case W.If32{yes,_,next}: Edge.found(find(yes),find(next))
     case W.If64{_,_,next}: find(next)
     case W.IfVoid{_,next}: find(next)
     case W.IfElse{_,_,next}: find(next)
     case W.End{}: W.End{}
 
-def select(code: W.Code) -> W.Code:
-  match code:
-    case W.Step{W.ReadFrame{},tail}: find(tail)
-    case other: other
-
+# With no call, the target is the comparison itself.
 def routine() -> W.Code:
-  select(Target.code())
+  Edge.found(find(Target.code()),Target.code())
 
 def inner(code: W.Code) -> W.Code:
   match code:

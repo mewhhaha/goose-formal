@@ -162,3 +162,67 @@ def join(+a: Bool, +b: Bool, +taken: Bool, +yes: Exit, +no: Exit) ->
     case True{} False{} _: {==}
     case True{} True{} True{}: retained(yes)
     case True{} True{} False{}: retained(no)
+
+# A loop tests i < n before every turn. A turn is a series of steps with
+# arbitrary effects, and reads decides which of them index the array.
+# That covers branches, inner loops and an early continue. Stopped also
+# means leaving the loop. The length must still be n at each access.
+def probe(ok: Bool, reads: Bool, s: Nat) -> Exit:
+  match reads:
+    case True{}: guard(ok,s)
+    case False{}: Next{s}
+
+def steps(~reads: Nat -> Nat -> Nat -> Bool, ~step: Nat -> Nat -> Nat -> Exit,
+          count: Nat, +ok: Bool, +i: Nat, r: Exit) -> Exit:
+  match count:
+    case 0n: r
+    case 1n+ +k:
+      match r:
+        case Next{+s}: steps(~reads,~step,k,ok,i,then(probe(ok,reads(i,k,s),s),t => step(i,k,t)))
+        case Bounds{s}: Bounds{s}
+        case Stopped{s}: Stopped{s}
+
+def turn(~reads: Nat -> Nat -> Nat -> Bool, ~step: Nat -> Nat -> Nat -> Exit,
+         count: Nat, skip: Bool, test: Bool, ok: Bool, +i: Nat, s: Nat) -> Exit:
+  match test:
+    case False{}: Stopped{s}
+    case True{}: steps(~reads,~step,count,Bool.or(skip,ok),i,Next{s})
+
+def loop(~reads: Nat -> Nat -> Nat -> Bool, ~step: Nat -> Nat -> Nat -> Exit,
+         turns: Nat, +count: Nat, +skip: Bool, +i: Nat, +n: Nat, r: Exit) -> Exit:
+  match turns:
+    case 0n: r
+    case 1n+k:
+      match r:
+        case Next{s}:
+          loop(~reads,~step,k,count,skip,1n+i,n,turn(~reads,~step,count,skip,Nat.is_lt(i,n),Nat.is_lt(i,n),i,s))
+        case Bounds{s}: Bounds{s}
+        case Stopped{s}: Stopped{s}
+
+def Turn(~reads: Nat -> Nat -> Nat -> Bool, ~step: Nat -> Nat -> Nat -> Exit,
+         +count: Nat, +ok: Bool, +i: Nat, +s: Nat) -> Type:
+  {turn(~reads,~step,count,False{},ok,ok,i,s) == turn(~reads,~step,count,True{},ok,ok,i,s) : Exit}
+
+def turned(~reads: Nat -> Nat -> Nat -> Bool, ~step: Nat -> Nat -> Nat -> Exit,
+           +count: Nat, +ok: Bool, +i: Nat, +s: Nat) -> Turn(~reads,~step,count,ok,i,s):
+  match ok:
+    case False{}: {==}
+    case True{}: {==}
+
+def Counted(~reads: Nat -> Nat -> Nat -> Bool, ~step: Nat -> Nat -> Nat -> Exit,
+            +turns: Nat, +count: Nat, +i: Nat, +n: Nat, +r: Exit) -> Type:
+  {loop(~reads,~step,turns,count,False{},i,n,r) == loop(~reads,~step,turns,count,True{},i,n,r) : Exit}
+
+def counted(~reads: Nat -> Nat -> Nat -> Bool, ~step: Nat -> Nat -> Nat -> Exit,
+            +turns: Nat, +count: Nat, +i: Nat, +n: Nat, +r: Exit) -> Counted(~reads,~step,turns,count,i,n,r):
+  match turns r:
+    case 0n _: {==}
+    case 1n+_ Bounds{_}: {==}
+    case 1n+_ Stopped{_}: {==}
+    case 1n+k Next{s}:
+      %turned(~reads,~step,count,Nat.is_lt(i,n),i,s) :
+        {loop(~reads,~step,k,count,False{},1n+i,n,
+              turn(~reads,~step,count,False{},Nat.is_lt(i,n),Nat.is_lt(i,n),i,s)) ==
+         loop(~reads,~step,k,count,True{},1n+i,n,_) : Exit}
+      counted(~reads,~step,k,count,1n+i,n,
+              turn(~reads,~step,count,False{},Nat.is_lt(i,n),Nat.is_lt(i,n),i,s))

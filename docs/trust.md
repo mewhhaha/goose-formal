@@ -1015,6 +1015,15 @@ arity of three at both call sites, the `i64` and `bool` parameter types,
 and the absence of nested queries. `Wasm.mode_query` uses the bounds of an
 ordinary recursive table query, because the mode does not limit the path.
 
+### Callers of a recursive query
+
+A caller lists the loops inside its callees (`leaves`), the recursions it
+calls (`nested`), its own loops over a table (`cursors`) and other called
+functions without a loop (`wrappers`). The kernel compares these lists
+with laws about each callee's code. A missing or misplaced index is an
+error. The linker replaces the leaves first and the recursions after
+them, each with a budget taken from the current tables.
+
 ## Versions and provenance
 
 The checkpoint used goose-to-wasm `2ac92981326333b71a1e6b3c911c69171c149cca`,
