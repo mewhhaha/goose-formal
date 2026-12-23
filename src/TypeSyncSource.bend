@@ -587,3 +587,44 @@ def called(+env: G.Env, +base: Nat, guard: Bool, +r: S.Atom, +policy: S.Policy, 
       %same : {S.bind(_,+v => G.execute(G.unfold(16n,False{},program(base,True{}),G.Bind{0n,_,env}),G.Bind{0n,v,env},policy)) ==
         I.whole(True{},policy,S.Good{r}) : S.Value}
       captured(env,base,True{},r,policy)
+
+# What the update asks of the record, as its caller checks it.
+def rule() -> G.Expr:
+  G.Binary{S.Or{},G.Binary{S.Eq{},G.Member{0n,18n},G.Length{G.Member{0n,5n}}},
+    G.Binary{S.And{},G.Binary{S.Eq{},G.Length{G.Member{0n,17n}},G.Member{0n,18n}},
+      G.Binary{S.And{},G.Binary{S.Lt{},G.Member{0n,18n},G.Length{G.Member{0n,5n}}},
+        G.Binary{S.And{},G.Binary{S.Eq{},G.SignedShr{G.Length{G.Member{0n,5n}},G.Integer{30n}},G.Integer{0n}},
+          G.Binary{S.Or{},G.Binary{S.SignedLt{},G.Length{G.Member{0n,16n}},G.Length{G.Member{0n,5n}}},G.Below{0n,16n,1n,False{},G.Member{0n,18n}}}}}}}
+
+def asked(+r: S.Value, +policy: S.Policy) -> S.Value:
+  G.execute(rule(),G.Bind{0n,r,G.EmptyEnv{}},policy)
+
+def checked(+base: Nat, guard: Bool) -> G.Expr:
+  match guard:
+    case False{}: program(base,False{})
+    case True{}: G.If{rule(),program(base,True{}),G.Abort{}}
+
+def updated(guard: Bool, +policy: S.Policy, +r: S.Value) -> S.Value:
+  match guard:
+    case False{}: I.whole(False{},policy,r)
+    case True{}: S.choose(asked(r,policy),I.whole(True{},policy,r),S.Fault{})
+
+def entry(+base: Nat, guard: Bool) -> G.Expr:
+  G.Let{0n,G.Name{0n},checked(base,guard)}
+
+def checking(+env: G.Env, +base: Nat, +r: S.Atom, +policy: S.Policy) ->
+  {S.choose(asked(S.Good{r},policy),G.eval(program(base,True{}),G.Bind{0n,S.Good{r},env},policy),S.Fault{}) ==
+   S.bind(S.Good{r},+v => G.execute(G.unfold(16n,False{},checked(base,True{}),G.Bind{0n,S.Good{r},env}),G.Bind{0n,v,env},policy)) : S.Value}:
+  {==}
+
+def entered_by(+env: G.Env, +base: Nat, guard: Bool, +r: S.Atom, +policy: S.Policy, same: {S.Good{r} == G.lookup(env,0n) : S.Value}) ->
+  {G.execute(G.unfold(16n,False{},entry(base,guard),env),env,policy) == updated(guard,policy,S.Good{r}) : S.Value}:
+  match guard:
+    case False{}: called(env,base,False{},r,policy,same)
+    case True{}:
+      %same : {S.bind(_,+v => G.execute(G.unfold(16n,False{},checked(base,True{}),G.Bind{0n,_,env}),G.Bind{0n,v,env},policy)) ==
+        updated(True{},policy,S.Good{r}) : S.Value}
+      %checking(env,base,r,policy) : {_ == updated(True{},policy,S.Good{r}) : S.Value}
+      %Equal.sym(S.Value,G.eval(program(base,True{}),G.Bind{0n,S.Good{r},env},policy),I.whole(True{},policy,S.Good{r}),captured(env,base,True{},r,policy)) :
+        {S.choose(asked(S.Good{r},policy),_,S.Fault{}) == updated(True{},policy,S.Good{r}) : S.Value}
+      {==}

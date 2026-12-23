@@ -7080,7 +7080,6 @@ def index_held(value: Slot, +i: Nat, at: Nat) -> Slot:
 # The caller itself only reads.
 def rebuilt_writes(i: Instr) -> Bool:
   match i:
-    case WriteSP{}: True{}
     case WriteFrame{}: True{}
     case RestoreAliases{}: True{}
     case ResetBuckets{}: True{}
@@ -7106,7 +7105,7 @@ def rebuilt_step(+i: Instr, s: Stack, +ls: Locals, +st: State, +fields: Slot, +e
     # Read the current row, never the one behind the pointer.
     case Load64{} Push{Existing{r,RowData{w,Growable{key,cols}},at},t}:
       push(index_held(field(fields,key),r,at),ls,t,index_state(st,fields,edit))
-    case op t: Fork{rebuilt_writes(op),Trap{},index_step(op,t,ls,st,fields,edit,m,budget)}
+    case op t: Bool.pick(Flow,rebuilt_writes(op),Trap{},index_step(op,t,ls,st,fields,edit,m,budget))
 
 def rebuilt_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
   match state:
