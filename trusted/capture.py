@@ -5813,13 +5813,16 @@ class Projection:
                 pending.append((callee, row(self.nodes, callee["right"])))
         return False
 
-    def statements(self, fn, statements, results, scope, prefixes, *, nested=False):
+    def statements(self, fn, statements, results, scope, prefixes, *, nested=False, after=None):
+        """Capture a body that ends in a return. A block that can fall off its
+        end continues with `after`, the tree of the statements behind it."""
         # In a signed range, computing an end position is not a
         # byte read. A guard may reject it before any load is due.
         if not nested and any(n["kind"] == 29 and row(self.nodes, n["left"])["kind"] == 46
                               for n in statements):
             self.signed_ranges.add(fn["id"])
-        pending = iter(statements[:-1])
+        falls = after is not None and (not statements or statements[-1]["kind"] != 33)
+        pending = iter(statements if falls else statements[:-1])
         early_appends = 0
         for n in pending:
             self.record(n)
@@ -5937,19 +5940,21 @@ class Projection:
                 else:
                     items = list(chain(self.nodes, branch["first"]))
                     deep = "deep" in self.functions[fn["id"]]
-                    shared = items[-1]["kind"] == 27 and (
+                    shared = items[-1]["kind"] == 27 and statements[-1]["kind"] == 33 and (
                         n["next"] == statements[-1]["id"] or n["next"] == -1 or deep)
                     if shared:
                         # A nested guard can fall off its block. Reuse the
                         # enclosing return on exactly that path. The same
                         # return is checked outside the branch as well, so
                         # it cannot depend on the arm's fresh bindings.
-                        require(statements[-1]["kind"] == 33 and not self.append_counts.get(fn["id"]),
-                                "expected a final return after a nested guard")
+                        require(not self.append_counts.get(fn["id"]), "append before a nested guard")
                         # A bounded query has no effects, so it can repeat
                         # everything between the guard and that return.
                         items += statements[statements.index(n)+1:] if deep else [statements[-1]]
-                    require(items[-1]["kind"] == 33, "branch falls through")
+                    if items[-1]["kind"] != 33:
+                        require(not early_appends, "append beside a branch that falls through")
+                        rest = [*pending] if falls else [*pending, statements[-1]]
+                        return self.fallthrough(fn, cond, items, rest, results, scope, after if falls else None)
                     inside = []
                     # An early return and the fallthrough path are alternatives.
                     before = self.append_counts.get(fn["id"], 0)
@@ -5993,10 +5998,32 @@ class Projection:
                     prefixes.append(f"G.Let{{{slot}n, {updated},")
             else:
                 raise ValueError(f"IR capture: unsupported statement {n['id']}")
-        result = self.returned(fn, statements[-1], results, scope)
+        result = after if falls else self.returned(fn, statements[-1], results, scope)
         if early_appends:
             self.append_counts[fn["id"]] = max(early_appends, self.append_counts.get(fn["id"], 0))
         return result
+
+    def fallthrough(self, fn, cond, items, rest, results, scope, after):
+        """A guard whose block can fall off its end.
+
+        The statements behind it are captured once, in the outer scope, so
+        they cannot use a binding of the block. Both arms end in that tree.
+        """
+        def block(items, after):
+            steps = []
+            tree = self.statements(fn, items, results, set(scope), steps, nested=True, after=after)
+            for step in reversed(steps):
+                tree = f"{step}\n    {tree}}}"
+            return tree
+
+        require(fn["id"] not in self.revising and "word_cell" not in self.functions[fn["id"]],
+                "branch falls through in an update")
+        tail = block(rest, after) if rest else after
+        require(tail is not None, "missing final return")
+        require(len(tail) <= 16384, "too many paths behind a branch")
+        body = block(items, tail)
+        require(not self.append_counts.get(fn["id"]), "append beside a branch that falls through")
+        return f"G.If{{{cond}, G.Block{{{body}}}, {tail}}}"
 
     @staticmethod
     def bound_walk(entry, bound):
