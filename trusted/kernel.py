@@ -1136,6 +1136,7 @@ def borrowed_array(capture, record):
     name = tokens[nodes[item["declaration"]]["token"]] if item["kind"] == 8 else TYPES.get(item["id"], ("",))[0]
     # A symbol is a number and a field is a node, so this key matches neither.
     field = ("array", array["id"])
+    enlarged = "collected" in capture["functions"][0] and not ref["flags"]
     views = {}
     for fn in capture["functions"]:
         for param in siblings(nodes[fn["root"]]["first"], nodes):
@@ -1143,7 +1144,7 @@ def borrowed_array(capture, record):
             if borrow.get("kind") == 7 and borrow["element"] == array["id"]:
                 views[param["symbol"]] = field, param["type_id"]
     expected = [{"ordinal": 0, "offset": 0, "type": array["id"], "name": "",
-                 "table": table_layout(field, nodes, tokens, types, views=views, outer=array)}]
+                 "table": table_layout(field, nodes, tokens, types, enlarged=enlarged, views=views, outer=array)}]
     if {**record, "observed": expected} != {
             "id": ref["id"], "name": ("const " if ref["flags"] else "") + name + "[>..]&",
             "element": array["id"], "declaration": -1, "bytes": 24, "fields": [array["id"]], "sizes": [24],
@@ -1224,7 +1225,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
         if append:
             if ty not in (4, 5):
                 raise ValueError("unsupported scalar row write")
-            return {"mode": mode, "row": ty, "stride": stride, "fields": [], "append": True,
+            return {"mode": mode, "row": ty, "stride": stride, "fields": [], "grow" if enlarged else "append": True,
                     "columns": [{"ordinal": 0, "offset": 0, "type": ty, "name": "value"}]}
         layout = {"mode": mode, "row": ty, "stride": stride, "fields": [], "columns": columns}
         # The caller refuses a store to a table that is not listed as revised.
@@ -2088,6 +2089,15 @@ def audit_inputs(kernel, signature, capture, function, target):
                               or any(k in root for k in ("link", "guarded_push", "emission", "row_argument", "walk", "edit_append", "trace",
                                                     "extension"))):
         raise ValueError("invalid array enlargement profile")
+    collected = root.get("collected")
+    if any("collected" in fn for fn in capture["functions"][1:]):
+        raise ValueError("nested pushes to a borrowed array")
+    if "collected" in root and (type(collected) is not list or len(collected) > 1
+                                or any(type(c) is not list or [type(v) for v in c] != [int, int] for c in collected)
+                                or not projected or root["results"] or receiver is None or capture.get("globals")
+                                or set(root) - {"root", "function", "source", "index", "params", "slots", "results", "reference",
+                                                "projected", "receiver", "traversal", "collected"}):
+        raise ValueError("invalid pushes to a borrowed array")
     appended = [root["edit_append"]] if "edit_append" in root else []
     if any("edit_append" in f for f in capture["functions"][1:]):
         raise ValueError("nested append without a row reservation")
@@ -2206,7 +2216,21 @@ def audit_inputs(kernel, signature, capture, function, target):
                            or f["table"].get("append") for f in tables)
                     or any(t not in TYPES or t == 12 for t in params[len(fields):])):
                 raise ValueError("invalid layout for an update of several tables")
-        grown = [f["ordinal"] for f in fields if f.get("table", {}).get("grow")]
+        if collected is not None:
+            # The array is the only field of the written record. Every other
+            # record is a distinct type and is only read.
+            first, members = groups[receiver]
+            if (records[receiver]["declaration"] != -1 or records[receiver]["name"] != "i64[>..]&"
+                    or [f["table"].get("grow") for f in members] != [True]
+                    or len({r["id"] for r in records}) != len(records)
+                    or any(f.get("table", {}).get(k) for i, f in enumerate(fields) if i != first
+                           for k in ("grow", "append", "revise"))
+                    or any(t not in TYPES or t == 12 for t in params[len(fields):])
+                    or signature.get("collected") != {"parameter": positions[receiver], "list": collected}):
+                raise ValueError("invalid array of collected numbers")
+        elif signature.get("collected") is not None:
+            raise ValueError("invalid array of collected numbers")
+        grown = [f["ordinal"] for f in fields if f.get("table", {}).get("grow") and collected is None]
         if grown != (resized or []) or (resized is not None and (
                 len(records) != 1 or records[0]["name"].startswith("const ") or len(grown) != len(fields)
                 or any(t not in TYPES or t == 12 for t in params[len(fields):]))):
@@ -2410,7 +2434,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             if ((not root["results"] or receiver is not None) and not root.get("guarded_push")
                     and not emission and not link and revision is None and extension is None
                     and resized is None and not stores and not writer and keyed is None
-                    and rewrites is None and rebuild is None):
+                    and rewrites is None and rebuild is None and collected is None):
                 # The sole output is a scalar record. An observed table
                 # may only occur on a different, read-only record.
                 output = receiver if receiver is not None else writable[0]
@@ -2922,6 +2946,17 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             runner = f"(Wasm_3a_run__resizes +Target_3a_code +{slots} x{m})"
             if signature.get("lists") is not None:
                 runner = f"(Wasm_3a_run__lists +Target_3a_code +{slots} x{m} +{nat(signature['lists'], 8191)})"
+        elif signature.get("collected") is not None:
+            position = nat(signature["collected"]["parameter"])
+            visits = nat(0)
+            if signature["collected"]["list"]:
+                (source, ordinal), = signature["collected"]["list"]
+                bounds = [i for i, (r, f) in enumerate((r, f) for r, layout in enumerate(records) for f in leaves(layout))
+                          if (r, f["ordinal"]) == (source, ordinal) and "through" not in f]
+                if source == signature["receiver"] or len(bounds) != 1 or bounds[0] not in tables:
+                    raise ValueError("invalid loop bound beside a borrowed array")
+                visits = constructor("Succ", f"(Semantics_3a_rows x{bounds[0]})")
+            runner = f"(Wasm_3a_run__collect +Target_3a_code +{slots} x{m} {position} +{visits})"
         elif signature.get("link") == "chain":
             runner = f"(Wasm_3a_run__edits Target_3a_code {slots} x{m} x0)"
         elif signature.get("link"):

@@ -221,6 +221,9 @@ fn writes_parameter(ir: IR, f: Node, symbol: i64) -> bool {
                 base = b.left;
             }
         } else if n.kind == N_CALL && n.symbol >= 0 {
+            // A push to a borrowed array names the array directly.
+            if push_builtin(ir, n) && n.first >= 0 && ir.nodes[n.first].kind == N_NAME &&
+               ir.nodes[n.first].symbol == path.receiver { return true; }
             let at = ir.symbols[n.symbol].declaration;
             if at < 0 { continue; }
             let callee = ir.nodes[at];
@@ -3114,6 +3117,17 @@ fn follows_list(ir: IR, n: Node) -> bool {
     return test.kind == N_BINARY && test.integer == 42;
 }
 
+// Move the definitions of the list walks in front of the function that uses them.
+fn place_helpers(start: i64, work: Work&, out: u8[>..]&) {
+    if work.helpers.len == 0 { return; }
+    var entry: u8[>..] = [];
+    entry.append(out[start..]);
+    out.resize(start, 0);
+    out.append(work.helpers);
+    out.append(entry);
+    work.helpers.resize(0, 0);
+}
+
 // A list walk with one update of the record at every row. The row and the
 // link are read first, so the update may append to the table of the list.
 // The rows linked before the first visit bound the walk.
@@ -3153,8 +3167,12 @@ fn list_relay(c: Context, n: Node, work: Work&, out: u8[>..]&) -> i64 {
         close++;
         id = local.next;
     }
+    // The update can only come first if it leaves the list alone.
+    let ahead = ir.nodes[id].next >= 0 && ir.nodes[ir.nodes[id].next].kind == N_ASSIGN;
+    let action_id = if ahead { id } else { ir.nodes[id].next };
+    if ahead { id = ir.nodes[id].next; }
     let move = ir.nodes[id];
-    if move.kind != N_ASSIGN || move.integer != 36 || move.symbol >= 0 || move.next < 0 || move.left < 0 || move.right < 0 ||
+    if move.kind != N_ASSIGN || move.integer != 36 || move.symbol >= 0 || (move.next < 0) != ahead || move.left < 0 || move.right < 0 ||
        ir.nodes[move.left].kind != N_NAME || ir.nodes[move.left].symbol != cursor.symbol {
         reject(ir, move, "expected the next row of the list");
     }
@@ -3172,17 +3190,17 @@ fn list_relay(c: Context, n: Node, work: Work&, out: u8[>..]&) -> i64 {
         reject(ir, row, "expected the row at the cursor");
     }
     let slot, key = table_member(c, ir.nodes[row.left], work);
-    if slot != c.cell { reject(ir, row, "expected a list in the exclusive record"); }
-    let action = ir.nodes[move.next];
-    if action.next >= 0 { reject(ir, action, "expected one update for each row"); }
+    if (slot != c.cell) != ahead { reject(ir, row, "expected a list in the exclusive record"); }
+    let action = ir.nodes[action_id];
+    if !ahead && action.next >= 0 { reject(ir, action, "expected one update for each row"); }
     let at = latest(c.bindings, cursor.symbol);
     var moved: Binding[>..] = [];
     moved.append(bs);
-    // The update runs after the cursor moved and must not read it.
-    moved[at].symbol = -1;
+    // An update that runs after the cursor moved must not read it.
+    if !ahead { moved[at].symbol = -1; }
     step.append("S.apply(~S.pair, ");
     let update = Context { ir, moved, c.function, c.cell };
-    id = move.next;
+    id = action_id;
     var guards: i64 = 0;
     while ir.nodes[id].kind == N_IF {
         let branch = ir.nodes[id];
@@ -3399,13 +3417,34 @@ fn push_integer(c: Context, n: Node, work: Work&, out: u8[>..]&) {
     out.append(str(", R.empty())), v", c.cell, ", ", key, "n)"));
 }
 
+// Append one i64 to a borrowed array. An i32 is widened as in an assignment.
+fn collect_number(c: Context, n: Node, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let receiver = ir.nodes[n.first];
+    if n.third >= 0 || n.right >= 0 || n.coerced >= 0 || receiver.coerced >= 0 || receiver.next < 0 ||
+       ir.types[ir.types[receiver.ty].element].element != I64 || ir.types[receiver.ty].flags != 0 ||
+       record_local(c, receiver) != c.cell {
+        reject(ir, n, "expected a push to the collected array");
+    }
+    let item = ir.nodes[receiver.next];
+    if item.next >= 0 || item.coerced >= 0 || (item.ty != I64 && item.ty != I32) { reject(ir, item, "expected a signed number"); }
+    work.memory = true;
+    out.append(str("S.update(S.apply(~S.push_row, S.member(v", c.cell, ", 0n), S.apply(~S.row_cell, "));
+    if item.ty == I32 { out.append("S.widen32("); }
+    expr(c, receiver.next, work, out);
+    if item.ty == I32 { out.push(')'); }
+    out.append(str(", S.Good{S.PendingRow{Nil{}}})), v", c.cell, ", 0n)"));
+}
+
 // One call or assignment on the current version of the record.
 fn edit_action(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     let ir = c.ir;
     let n = ir.nodes[id];
     if push_builtin(ir, n) {
         let embedded = n.first >= 0 && ir.types[ir.nodes[n.first].ty].kind == 5;
-        if embedded && scalar_element(row_type(ir, ir.nodes[n.first].ty)) { push_integer(c, n, work, out); }
+        if n.first >= 0 && ir.nodes[n.first].kind == N_NAME && array_reference(ir, ir.nodes[n.first].ty) {
+            collect_number(c, n, work, out);
+        } else if embedded && scalar_element(row_type(ir, ir.nodes[n.first].ty)) { push_integer(c, n, work, out); }
         else if embedded { push_table(c, n, work, out); }
         else { edit_push(c, n, work, out); }
         return;
@@ -3644,8 +3683,10 @@ recursive fn edit_sequence(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, first:
         if action.next == stop { edit(ir, f, cell, bs, item, work, out); }
         else if action.kind == N_VARIABLE {
             let value = if action.right >= 0 { ir.nodes[action.right] } else { action };
+            // Only a size that the next loop doubles and the cursor of a list walk can be mutable.
+            let walked = ir.nodes[action.next].kind == N_WHILE && follows_list(ir, ir.nodes[action.next]);
             if action.right < 0 || action.symbol < 0 || action.ty != value.ty || (action.flags & F_MULTI) != 0 ||
-               ((action.flags & F_VAR) != 0 && work.origin < 0) ||
+               ((action.flags & F_VAR) != 0 && work.origin < 0 && !walked) ||
                (row_value(ir, value) < 0 && (action.ty < BOOL || action.ty > U64)) {
                 reject(ir, action, "expected an immutable local in an update");
             }
@@ -7895,14 +7936,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         }
         if cell == 0 && edit_stages(ir, f, index, id, bindings, start, work, out) { return; }
         if computed_edits(ir, f, id, bindings, cell, work, out) {
-            if work.helpers.len > 0 {
-                var entry: u8[>..] = [];
-                entry.append(out[start..]);
-                out.resize(start, 0);
-                out.append(work.helpers);
-                out.append(entry);
-                work.helpers.resize(0, 0);
-            }
+            place_helpers(start, work, out);
             return;
         }
         if record_parameters(ir, f) > 1 {
@@ -7954,6 +7988,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         out.append(str("v", cell));
         for i in cell { out.push(')'); }
         out.append("\n\n");
+        place_helpers(start, work, out);
         return;
     }
     while id >= 0 && ir.nodes[id].kind == N_VARIABLE {

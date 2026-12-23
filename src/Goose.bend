@@ -95,7 +95,7 @@ type Expr is Data:
   Recur{}
   ShortFold{owner: Nat, cursor: Nat, acc: Nat, tmp: Nat, gate: Expr, step: Expr}
   Fold{owner: Nat, cursor: Nat, acc: Nat, tmp: Nat, gate: Expr, step: Expr}
-  Relay{owner: Nat, field: Nat, cursor: Nat, tmp: Nat, gate: Expr, step: Expr}
+  Relay{owner: Nat, source: Nat, field: Nat, cursor: Nat, tmp: Nat, gate: Expr, step: Expr}
   ScratchByte{byte: Nat, padding: Nat}
   CursorPrefix{result: Nat}
   ZeroBytes{count: Nat}
@@ -415,7 +415,7 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.Fault{}
     case Fold{owner,cursor,acc,tmp,gate,step}:
       S.Fault{}
-    case Relay{owner,field,cursor,tmp,gate,step}:
+    case Relay{owner,source,field,cursor,tmp,gate,step}:
       S.Fault{}
     case Each{src, item, index, acc, body, finish}:
       S.Fault{}
@@ -622,7 +622,7 @@ def expands(e: Expr, +fixed: Bool, +tables: Bool) -> Bool:
       True{}
     case Each{src, item, index, acc, body, finish}:
       True{}
-    case Relay{owner,field,cursor,tmp,gate,step}:
+    case Relay{owner,source,field,cursor,tmp,gate,step}:
       True{}
     case Update{symbol, ordinal, value}:
       expands(value,fixed,tables)
@@ -842,8 +842,8 @@ def unfold(+n: Nat, +scoped: Bool, e: Expr, +env: Env) -> Expr:
         passes(fuel,record,slot,unfold(1n+k,scoped,test,env),unfold(1n+k,scoped,step,env),unfold(1n+k,scoped,next,env)))
     # The rows linked at the first visit bound the visits, also when the
     # updates append to that table.
-    case _ Relay{+owner,field,cursor,tmp,gate,step}:
-      fuel = S.visits(S.member(lookup(env,owner),field))
+    case _ Relay{+owner,source,field,cursor,tmp,gate,step}:
+      fuel = S.visits(S.member(lookup(env,source),field))
       relay(fuel,owner,cursor,tmp,unfold(n,scoped,gate,env),unfold(n,scoped,step,env))
     # A signed half-open range over an immutable slice parameter.
     # The extent bounds the expansion. The signed guard, individual

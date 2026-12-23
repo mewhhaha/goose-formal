@@ -16,12 +16,12 @@ def walk(e: G.Expr) -> G.Expr:
 
 def gate(e: G.Expr) -> G.Expr:
   match e:
-    case G.Relay{owner,field,cursor,tmp,test,step}: test
+    case G.Relay{owner,source,field,cursor,tmp,test,step}: test
     case _: G.Abort{}
 
 def step(e: G.Expr) -> G.Expr:
   match e:
-    case G.Relay{owner,field,cursor,tmp,test,step}: step
+    case G.Relay{owner,source,field,cursor,tmp,test,step}: step
     case _: G.Abort{}
 
 # The same function with other code in place of the walk.
