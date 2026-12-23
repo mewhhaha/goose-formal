@@ -19,6 +19,7 @@ which reject results from another tree, plan or toolchain.
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import contextlib
 import fcntl
 import io
 import json
@@ -26,6 +27,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -195,6 +197,24 @@ class Gate:
         self.rows, self.others, self.here, self.started = [], 0, 0, time.monotonic()
         self.lock, self.pulling = threading.Lock(), threading.Lock()
         self.token, self.settle = f"{os.getpid()}-{os.urandom(4).hex()}", 5
+        self.running, self.stopped = set(), False
+
+    def stop(self, *_):
+        """End the workers of every stage. Each stage then shares its verdicts and gives up."""
+        self.stopped = True
+        for stage in list(self.running):
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(stage.pid, signal.SIGKILL)
+
+    def launch(self, command, **options):
+        """Run a stage in its own process group, so that no worker outlives it."""
+        with subprocess.Popen(command, start_new_session=True, **options) as stage:
+            self.running.add(stage)
+            if self.stopped:
+                self.stop()
+            code = stage.wait()
+            self.running.discard(stage)
+        return code
 
     def run(self, name, command, extra=()):
         """Run one stage with its own record folder and keep its good verdicts."""
@@ -207,13 +227,15 @@ class Gate:
         timed = ["python3", "tools/ci_timing.py", name.replace("_", "-"), *command]
         start = time.monotonic()
         with log.open("wb") as stream:
-            code = subprocess.run(timed, cwd=REPO, env=env, stdout=stream, stderr=subprocess.STDOUT).returncode
+            code = self.launch(timed, cwd=REPO, env=env, stdout=stream, stderr=subprocess.STDOUT)
         count = ci_memo.select(new, offer, failed=code != 0)
         ci_memo.merge([offer], self.store)
         try:
             push(self.verdicts, offer, self.store)
         except OSError as error:
             print(f"Couldn't share the new verdicts: {error}")
+        if self.stopped:
+            raise SystemExit(f"Stopped during {name}, {count} new verdicts kept")
         hits = len(reused.read_text().splitlines()) if reused.exists() else 0
         self.rows.append((name, code == 0, count, hits))
         print(f"{'passed' if code == 0 else 'FAILED'} {name} in {time.monotonic() - start:.0f} s, "
@@ -321,6 +343,8 @@ class Gate:
     def work(self):
         """Take shards until every one has passed or failed somewhere."""
         while True:
+            if self.stopped:
+                raise SystemExit("Stopped")
             if self.args.stop and self.failures():
                 return
             shard, more = self.next()
@@ -458,6 +482,8 @@ def main():
             (args.cache / "store").mkdir(parents=True, exist_ok=True)
             (args.cache / "packs").mkdir(exist_ok=True)
         gate = Gate(args, environment(), commit, tree)
+        for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(number, gate.stop)
         passed, scope = execute(args, gate)
         text = gate.summary(passed, scope)
     (args.logs / "summary.md").write_text(text + "\n")
