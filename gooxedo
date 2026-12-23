@@ -172,7 +172,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "ClassInvariant.bend",
                      "ClassQuery.bend", "ClassFields.bend", "ClassSound.bend", "ClassWarm.bend",
                      "ClassAgreement.bend",
-                     "RootNumber.bend", "Enlarge.bend", "RootTables.bend",
+                     "RootNumber.bend", "Enlarge.bend", "RootTables.bend", "SourceMap.bend",
                      "KeyHash.bend", "KeyTranslation.bend", "KeySource.bend", "KeyValue.bend",
                      "KeyLoop.bend", "KeyWindow.bend", "KeyMachine.bend",
                      "RowMatch.bend", "RowRange.bend", "RowBound.bend", "RowChoice.bend",
