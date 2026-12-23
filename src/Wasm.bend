@@ -1995,8 +1995,14 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Ceiling{}, s}, state}
     case Pages{} s:
       Run{ls, Push{PageCount{}, s}, state}
-    case Shl32{} Push{Small{16n}, Push{PageCount{}, s}}:
-      Run{ls, Push{Capacity{}, s}, state}
+    # A count that a branch chose from two constants stays small. No rule
+    # in this group tests the count itself, so it can remain symbolic.
+    case Shl32{} Push{Small{n}, Push{Small{x}, s}}:
+      Run{ls,Push{Full32{B.low(32n,B.shift(B.low(5n,n),x))},s},state}
+    case Shl32{} Push{Small{n}, Push{Flag{b}, s}}:
+      Run{ls,Push{Full32{B.low(32n,B.shift(B.low(5n,n),Bool.pick(Nat,b,1n,0n)))},s},state}
+    case Shl32{} Push{Small{n}, Push{PageCount{}, s}}:
+      Bool.pick(Flow,Nat.is_eq(n,16n),Run{ls,Push{Capacity{},s},state},Trap{})
     # i32.const size, i32.add at a fresh relative frame base saved
     # by local.tee. No general addition on Large or nonzero offsets.
     case FrameAdd{size} Push{Frame{0n},EmptyStack{}}:
@@ -3844,6 +3850,15 @@ def depth_query(code: Code, ls: Locals, m: Nat, target: Immediate, +table: List<
                 key: Nat, record: S.Value, links: List<&2,List<&2,Nat>>) -> S.Value:
   start : Flow = Run{ls,EmptyStack{},Revising{Saved{},table,0n,Unknown{}}}
   linked = descend_as(S.clone_budget(S.rows(table)),1n+S.rows(links),target,3n,code)
+  revision_result(exec(linked,start,m),key,record)
+
+# A third argument selects the mode of a query, and every child receives
+# it unchanged. It does not bound the recursion, so the type table does.
+def mode_query(code: Code, ls: Locals, m: Nat, target: Immediate, table: List<&2,List<&2,Nat>>,
+               key: Nat, record: S.Value, links: List<&2,List<&2,Nat>>) -> S.Value:
+  +rows = table
+  start : Flow = Run{ls,EmptyStack{},Revising{Saved{},rows,0n,Unknown{}}}
+  linked = descend_as(1n+S.rows(rows),1n+S.rows(links),target,3n,code)
   revision_result(exec(linked,start,m),key,record)
 
 # Both child sites use the same direct function. Give each invocation

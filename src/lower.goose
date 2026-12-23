@@ -18,6 +18,7 @@ struct BreakScan {
 root struct Work {
     constants: i64[>..], lifting: bool = false,
     scans: BreakScan[>..], depth: i64 = -1, indexed_child: i64 = -1,
+    finding: bool = false, outer: Binding = Binding { -1, -1 },
     ordinal: i64 = 0, row_push: bool = false, memory: bool = false, arithmetic: bool = false,
     revising: bool = false, stages: i64 = 0, counted_link: bool = false, guard_literal: i64 = -1,
     guarded_scan: bool = false, fold: i64 = -1, cursor: i64 = -1, acc: i64 = -1,
@@ -1703,11 +1704,11 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             if (f.left < 0 && n.ty != 0) || (f.left >= 0 && ir.nodes[f.left].next < 0 && ir.nodes[f.left].ty != n.ty) {
                 reject(ir, n, "call result conversion");
             }
-            let recursive_edge = (work.search >= 0 || work.depth >= 0 || work.nested_child == id) &&
+            let recursive_edge = (work.search >= 0 || work.depth >= 0 || work.finding || work.nested_child == id) &&
                                  n.symbol == c.function.symbol;
             if recursive_edge && work.nested_child == id {
                 if !same_receiver(c, n) { reject(ir, n, "expected direct recursion on the same receiver"); }
-            } else if recursive_edge && work.depth >= 0 {
+            } else if recursive_edge && (work.depth >= 0 || work.finding) {
                 if id != work.indexed_child { direct_scan(c, n, work); }
             } else if recursive_edge {
                 if !same_receiver(c, n) || ir.nodes[n.first].next < 0 ||
@@ -4207,6 +4208,16 @@ fn scan_child(ir: IR, f: Node, call: Node, depth: i64) -> Node {
         reject(ir, call, "expected recursion on the same receiver");
     }
     let child = ir.nodes[next_required(ir, ir.nodes[call.first].next, N_MEMBER, call)];
+    if depth < 0 {
+        // A cached search hands its Boolean mode to every child unchanged.
+        let param = ir.nodes[owner.next].next;
+        if (child.ty != I32 && child.ty != I64) || child.coerced >= 0 || (param < 0) != (child.next < 0) ||
+           (param >= 0 && (!counter(ir.nodes[child.next], ir.nodes[param].symbol, BOOL) ||
+                           ir.nodes[child.next].next >= 0)) {
+            reject(ir, call, "expected a child key and the same search mode");
+        }
+        return child;
+    }
     let add = ir.nodes[next_required(ir, child.next, N_BINARY, call)];
     let one = ir.nodes[next_required(ir, add.right, N_INTEGER, add)];
     if (child.ty != I32 && child.ty != I64) || child.coerced >= 0 ||
@@ -4367,6 +4378,171 @@ fn emit_break_scans(ir: IR, index: i64, start: i64, body_start: i64, work: Work&
                    work.links, "n))), 1n, v0, v1, v2, S.bit(False{})"));
     for value in work.constants { out.append(str(",", value, "n")); }
     out.push(')');
+}
+
+recursive fn mentions(ir: IR, id: i64, symbol: i64) -> bool {
+    if id < 0 { return false; }
+    let n = ir.nodes[id];
+    return (n.kind == N_NAME && n.symbol == symbol) || mentions(ir, n.left, symbol) || mentions(ir, n.right, symbol) ||
+           mentions(ir, n.third, symbol) || mentions(ir, n.first, symbol) || mentions(ir, n.next, symbol);
+}
+
+// A fold returns only its accumulator and receiver. Its cursor has to live
+// in the block of the loop, unused by the rest of that block, or a later
+// read would see the value from before the loop.
+fn loop_cursor(ir: IR, id: i64, symbol: i64) {
+    let scan = ir.nodes[id];
+    var item = if symbol >= 0 { ir.symbols[symbol].declaration } else { -1 };
+    if item >= 0 && ir.nodes[item].kind != N_VARIABLE { item = -1; }
+    while item >= 0 && item != id { item = ir.nodes[item].next; }
+    if item != id || mentions(ir, scan.next, symbol) { reject(ir, scan, "loop cursor outlives its loop"); }
+}
+
+// One loop over a borrowed link row. A hit assigns a literal and breaks.
+// The traversal only reports whether it stopped, and the assignment is
+// applied once, to the flag as it was before the loop.
+fn search_slots(ir: IR, f: Node, bs: const Binding[:], id: i64, work: Work&, out: u8[>..]&) -> Binding {
+    let scan = ir.nodes[id];
+    let body = ir.nodes[next_required(ir, scan.right, N_BLOCK, scan)];
+    let row = ir.nodes[next_required(ir, body.first, N_VARIABLE, body)];
+    let branch = ir.nodes[next_required(ir, row.next, N_IF, row)];
+    let yes = ir.nodes[next_required(ir, branch.right, N_BLOCK, branch)];
+    let set = ir.nodes[next_required(ir, yes.first, N_ASSIGN, yes)];
+    let stop = ir.nodes[next_required(ir, set.next, N_BREAK, set)];
+    let bit = ir.nodes[next_required(ir, set.right, N_BOOL, set)];
+    let acc = ir.nodes[next_required(ir, set.left, N_NAME, set)];
+    let advance = ir.nodes[next_required(ir, branch.next, N_ASSIGN, branch)];
+    let current = ir.nodes[next_required(ir, advance.left, N_NAME, advance)];
+    let link = ir.nodes[next_required(ir, advance.right, N_MEMBER, advance)];
+    let pos = latest(bs, current.symbol);
+    let value = latest(bs, acc.symbol);
+    if work.scans.len != 0 || work.keys < 0 || scan.next >= 0 || scan.ty != 0 || scan.coerced >= 0 ||
+       body.coerced >= 0 || branch.left < 0 || branch.ty != 0 || branch.third >= 0 || branch.coerced >= 0 ||
+       set.integer != 36 || set.ty != 0 || set.coerced >= 0 || bit.ty != BOOL || bit.coerced >= 0 ||
+       stop.next >= 0 || stop.symbol != id || stop.ty != 0 ||
+       advance.next >= 0 || advance.integer != 36 || advance.coerced >= 0 ||
+       pos < 0 || value < 0 || pos == value || (current.ty != I32 && current.ty != I64) ||
+       !counter(current, bs[pos].symbol, bs[pos].ty) || !counter(acc, bs[value].symbol, BOOL) {
+        reject(ir, scan, "expected a cursor and one break after a recursive hit");
+    }
+    loop_cursor(ir, id, current.symbol);
+    let result = ir.nodes[next_required(ir, ir.symbols[acc.symbol].declaration, N_VARIABLE, acc)];
+    if (result.flags & (F_VAR | F_MULTI)) != F_VAR || row.symbol < 0 || row.right < 0 || row.coerced >= 0 ||
+       (row.flags & (F_VAR | F_MULTI)) != 0 || row.ty != ir.nodes[row.right].ty || row_value(ir, ir.nodes[row.right]) < 0 {
+        reject(ir, row, "expected a mutable result and a borrowed link row");
+    }
+    let at = ir.nodes[row_value(ir, ir.nodes[row.right])];
+    let slot, links = table_member(Context { ir, bs, f, -1 }, ir.nodes[at.left], work);
+    if slot != latest(bs, ir.nodes[f.first].symbol) || links == work.keys ||
+       !counter(ir.nodes[at.right], current.symbol, current.ty) {
+        reject(ir, row, "expected the row at the cursor in a separate link table");
+    }
+    work.links = links;
+    // Find the child under an optional filter and an optional negation.
+    let cond = ir.nodes[branch.left];
+    if cond.kind != N_BINARY || cond.integer != 52 || cond.right < 0 || returns_receiver(ir, f, cond.left) {
+        reject(ir, cond, "expected a read-only filter before the child query");
+    }
+    let hit = ir.nodes[cond.right];
+    let child = next_required(ir, if hit.kind == N_UNARY && hit.integer == 47 { hit.left } else { cond.right }, N_CALL, cond);
+    let key = scan_child(ir, f, ir.nodes[child], -1);
+    for part in 2 {
+        let column = if part == 0 { key } else { link };
+        let base = ir.nodes[next_required(ir, column.left, N_UNARY, column)];
+        if base.integer != 23 || base.left < 0 || !counter(ir.nodes[base.left], row.symbol, row.ty) {
+            reject(ir, column, "expected a column of the borrowed row");
+        }
+    }
+    // The only other local a step may read is the borrowed type row.
+    for b in bs {
+        if b.symbol < 0 || b.symbol == current.symbol || !mentions(ir, scan.right, b.symbol) { continue; }
+        let decl = ir.nodes[ir.symbols[b.symbol].declaration];
+        if decl.kind != N_VARIABLE || decl.right < 0 || row_value(ir, ir.nodes[decl.right]) < 0 { continue; }
+        work.outer = b;
+    }
+    let k = work.ordinal;
+    let tmp = bs.len;
+    out.append(str("S.chain(visit", k, "(v", latest(bs, ir.nodes[f.first].symbol), ", v", pos));
+    if work.outer.symbol >= 0 { out.append(str(", v", latest(bs, work.outer.symbol))); }
+    out.append(str("), +v", tmp, " => S.bind(S.second(v", tmp, "), +v", tmp + 1, " => S.apply(~S.pair, S.choose(S.first(v", tmp,
+                   "), S.bit(", if bit.integer == 0 { "False" } else { "True" }, "{}), v", value, "), v", tmp + 1, ")))"));
+    work.scans.push(BreakScan { id, branch.left, child, branch.next, bs[pos], bs[value] });
+    return bs[value];
+}
+
+// Query and scan share one definition and one schedule. The array child
+// has the rank of any field child. Only a miss reads the next link, and
+// it reads it through the receiver that the child returned.
+fn emit_search(ir: IR, index: i64, start: i64, body_start: i64, work: Work&, out: u8[>..]&) {
+    let f = ir.nodes[index];
+    let owner = ir.nodes[f.first];
+    if work.shared.len != 0 || work.scans.len != 1 || work.keys < 0 || work.links < 0 || work.fold >= 0 {
+        reject(ir, f, "expected an array query and one field search");
+    }
+    let scan = work.scans[0];
+    let param = ir.nodes[owner.next].next;
+    var entry: u8[>..] = [];
+    entry.append(out[body_start..]);
+    out.resize(start, 0);
+    let k = work.ordinal;
+    // The key or cursor is v1. A Boolean mode, then the outer row, follow.
+    var bs: Binding[>..] = [Binding { owner.symbol, owner.ty }, scan.cursor];
+    var mode: u8[>..] = [];
+    var more: u8[>..] = [];
+    var signature: u8[>..] = [];
+    var closure: u8[>..] = [];
+    if param >= 0 {
+        bs.push(Binding { ir.nodes[param].symbol, BOOL });
+        mode.append(",v2");
+        more.append(", +v2: S.Value");
+    }
+    if work.outer.symbol >= 0 {
+        signature.append(str(", +v", bs.len, ": S.Value"));
+        closure.append(str(",v", bs.len));
+        bs.push(work.outer);
+    }
+    let args = str("(+v0: S.Value, +v1: S.Value", more, signature);
+    let calls = str("(v0,v1", mode, closure);
+    let size = bs.len;
+    let row = ir.nodes[ir.nodes[ir.nodes[scan.loop_id].right].first];
+    // The recursive call passes its own mode argument to the child.
+    let direct = str("child: @+r: S.Value -> @+i: S.Value -> ", if param >= 0 { "@+b: S.Value -> " } else { "" }, "S.Value");
+    let into = if param >= 0 { ",+r => +i => +b => " } else { ",+r => +i => " };
+    let given = if param >= 0 { ",b" } else { "" };
+    out.append(str("def test", k, args, ") -> S.Value:\n  "));
+    expr(Context { ir, bs, f, -1 }, ir.nodes[scan.loop_id].left, work, out);
+    out.append(str("\n\ndef read", k, args, ") -> S.Value:\n  "));
+    expr(Context { ir, bs, f, -1 }, row.right, work, out);
+    out.append(str("\n\ndef adjust", k, args, ", ", direct, ") -> S.Value:\n  S.bind(read", k, calls, "), +v", size, " =>\n    S.chain("));
+    bs.push(Binding { row.symbol, row.ty });
+    work.indexed_child = scan.child;
+    emit_query(Context { ir, bs, f, -1 }, scan.test, work, out);
+    work.indexed_child = -1;
+    out.append(str(", +pair => S.bind(S.second(pair), +v", size + 1, " => S.apply(~S.pair, pair, S.choose(S.first(pair), v1, "));
+    bs.push(Binding { owner.symbol, owner.ty });
+    let next = local_assignment(Context { ir, bs, f, -1 }, ir.nodes[scan.advance], -1, work, out);
+    if next.symbol != scan.cursor.symbol { reject(ir, ir.nodes[scan.advance], "unexpected cursor"); }
+    out.append(")))))\n\n");
+    out.append(str("def start", k, "(+v0: S.Value, +v1: S.Value", more, ", ", direct, ", visit", k,
+                   ": @+r: S.Value -> @+i: S.Value -> ", if closure.len > 0 { "@+t: S.Value -> " } else { "" }, "S.Value) -> S.Value:\n"));
+    out.append(entry);
+    let rest = if closure.len > 0 { ",S.Fault{}" } else { "" };
+    let name = str("query", k);
+    out.append(str("\n\ndef ", name, "(plan: S.Schedule, +v0: S.Value, +v1: S.Value", more, signature, ") -> S.Value:\n",
+                   "  match plan:\n    case S.Exhausted{}: S.Fault{}\n    case S.NoChild{}: S.Fault{}\n",
+                   "    case S.Query{S.Visit{+sub,+tail}}:\n",
+                   "      start", k, "(v0,v1", mode, into, name, "(sub,r,i", given, rest, "),"));
+    out.append(str(if closure.len > 0 { "+r => +i => +t => " } else { "+r => +i => " }, name, "(S.Visit{sub,tail},r,i", mode,
+                   if closure.len > 0 { ",t" } else { "" }, "))\n",
+                   "    case S.Visit{sub,rest}:\n",
+                   "      S.choose(test", k, calls, "),\n",
+                   "        S.chain(adjust", k, calls, into, name, "(sub,r,i", given, rest, ")), +step =>\n",
+                   "          S.choose(S.first(S.first(step)), S.first(step),\n",
+                   "            S.bind(S.second(step), +next => S.bind(S.second(S.first(step)), +r => ",
+                   name, "(rest,r,next", mode, closure, "))))),\n",
+                   "        S.apply(~S.pair, S.bit(False{}), v0))\n    case _: S.Fault{}\n\n",
+                   "def fn", index, "(+v0: S.Value, +v1: S.Value", more, ") -> S.Value:\n  ", name,
+                   "(S.schedule(S.visits(S.member(v0, ", work.keys, "n)), S.visits(S.member(v0, ", work.links, "n))), v0, v1", mode, rest, ")"));
 }
 
 // The first local is the signed cursor. Each remaining loop-carried
@@ -4552,6 +4728,7 @@ fn fold_slots(ir: IR, f: Node, bs: const Binding[:], id: i64, work: Work&, out: 
     if work.fold >= 0 || (f.flags & 16) == 0 || iteration.left < 0 || ir.nodes[iteration.left].ty != BOOL ||
        iteration.third >= 0 || !work.revising { reject(ir, iteration, "expected a single recursive field fold"); }
     if work.depth >= 0 { return scan_slots(ir, f, bs, id, work, out); }
+    if work.finding { return search_slots(ir, f, bs, id, work, out); }
     let body = ir.nodes[next_required(ir, iteration.right, N_BLOCK, iteration)];
     if body.first >= 0 && (ir.nodes[body.first].kind != N_VARIABLE || revised_init(ir, ir.nodes[body.first])) {
         return indexed_slots(ir, f, bs, id, work, out);
@@ -4576,6 +4753,7 @@ fn fold_slots(ir: IR, f: Node, bs: const Binding[:], id: i64, work: Work&, out: 
        row.symbol < 0 || row_value(ir, ir.nodes[row.right]) < 0 || row.ty != ir.nodes[row.right].ty {
         reject(ir, iteration, "expected signed cursor, independent accumulator and child result");
     }
+    loop_cursor(ir, id, current.symbol);
     work.fold = id;
     work.acc = acc.symbol;
     work.cursor = current.symbol;
@@ -5708,6 +5886,11 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         work.depth = bindings[2].symbol;
         work.lifting = true;
     }
+    if cell < 0 && work.revising && (f.flags & 16) != 0 && (bindings.len == 2 || bindings.len == 3) &&
+       projected(ir, bindings[0].ty) && bindings[1].ty == I64 && (bindings.len == 2 || bindings[2].ty == BOOL) &&
+       f.left >= 0 && ir.nodes[f.left].next < 0 && ir.nodes[f.left].ty == BOOL && choice_loop(ir, f.right) {
+        work.finding = true;
+    }
     if cell < 0 && !work.revising && (f.flags & 16) != 0 && bindings.len == 2 &&
        bindings[1].ty == I64 && projected(ir, bindings[0].ty) && f.left >= 0 &&
        ir.nodes[f.left].ty == BOOL && ir.nodes[f.left].next < 0 && id >= 0 &&
@@ -5888,6 +6071,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     if work.depth >= 0 {
         emit_break_scans(ir, index, start, body_start, work, out);
     }
+    if work.finding { emit_search(ir, index, start, body_start, work, out); }
     if work.indexed.len > 0 { emit_indexed(ir, index, start, body_start, work, out); }
     out.append("\n\n");
 }

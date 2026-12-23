@@ -66,11 +66,13 @@ def ranked_layout(expr, args):
                 "expected a distinct signed depth parameter")
         expr = expr[:4] + expr[5:9]
     region = expr[0] == "ranked-region"
-    image = clone or region or expr[0] == "ranked-image"
-    require(len(expr) == 7 + image + 2 * region,
+    storage = expr[0] == "ranked-storage"
+    image = clone or region or storage or expr[0] == "ranked-image"
+    require(len(expr) == 7 + image + 2 * (region or storage),
             f"{expr[0]} expects types, nodes, key, containers, links and padding" +
             (", followed by an array rule" if image else "") +
-            (", tuple and width cache" if region else ""))
+            (", tuple and width cache" if region else "") +
+            (", tuple and fixed mode" if storage else ""))
     _, types, nodes, key, tags, links, pad = expr[:7]
     ty, ts = condition(types, args)
     ny, ns = condition(nodes, args)
@@ -120,6 +122,17 @@ def ranked_layout(expr, args):
                     cache[3], column(types, cache[4], True))
             return "bit", ("G.RankedRegion", *ts[1:], ns[2], args[key][1], shape, arrays,
                            product[1], column(types, product[2], False), memo)
+        if storage:
+            product, fixed = expr[8:]
+            require(isinstance(product, list) and len(product) == 3 and product[0] == "tuple"
+                    and type(product[1]) is int and 0 <= product[1] <= 8191
+                    and len({*tags[2:4], rule[1], product[1]}) == 4,
+                    "expected tuple with a separate kind tag and a first column")
+            require(isinstance(fixed, list) and len(fixed) == 2 and fixed[0] == "fixed"
+                    and type(fixed[1]) is int and 0 <= fixed[1] <= 8191 and fixed[1] not in rule[3:5],
+                    "expected a distinct fixed array mode")
+            return "bit", ("G.RankedStorage", *ts[1:], ns[2], args[key][1], shape, arrays,
+                           product[1], column(types, product[2], False), fixed[1])
         if clone:
             require(isinstance(items, list) and len(items) == 3 and items[0] == "tuple"
                     and type(items[1]) is int and 0 <= items[1] <= 8191
@@ -195,7 +208,7 @@ def condition(expr, args):
     op = expr[0]
     if op == "counted-prefix":
         return counted_prefix(expr, args)
-    if op in ("ranked-layout", "ranked-image", "ranked-region", "ranked-clone"):
+    if op in ("ranked-layout", "ranked-image", "ranked-region", "ranked-clone", "ranked-storage"):
         return ranked_layout(expr, args)
     if op == "mask":
         require(len(expr) == 4 and type(expr[1]) is int and expr[1] in (8, 16, 32, 64),
@@ -476,6 +489,7 @@ def describe(expr):
     operands = [describe(e) for e in expr[1:]]
     if op in ("u64.ctz", "u64.shl", "u64.shr", "ranked-layout", "ranked-image", "containers",
               "bitmap", "links", "arrays", "ranked-region", "tuple", "width-cache", "ranked-clone", "owners",
+              "ranked-storage", "fixed",
               "counted-prefix", "guarded-rows", "search-via", "via"):
         return f"{op}({', '.join(operands)})"
     if op in ("add-safe", "sub-safe", "mul-safe", "div-safe", "i64.add", "i64.sub", "i64.mul", "i64.div", "i64.rem", "u64.div", "u64.rem", "i64.shr", "i64.and"):

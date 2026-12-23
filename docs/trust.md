@@ -946,6 +946,15 @@ Only a caller that establishes it can use the conditional success theorem.
 The optimized execution equality compares the projected final receiver
 as well as the Boolean, including image and size updates on a clone miss.
 
+### Recursive queries with a mode argument
+
+`cc_relative_fields` passes a third, Boolean argument unchanged to its
+array call and to the call in its field loop. The projection requires
+that both edges forward the parameter itself. The kernel check fixes the
+arity of three at both call sites, the `i64` and `bool` parameter types,
+and the absence of nested queries. `Wasm.mode_query` uses the bounds of an
+ordinary recursive table query, because the mode does not limit the path.
+
 ## Versions and provenance
 
 The checkpoint used goose-to-wasm `2ac92981326333b71a1e6b3c911c69171c149cca`,

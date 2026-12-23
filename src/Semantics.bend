@@ -2414,3 +2414,41 @@ def clone_entry(shape: Layout,arrays: Arrays,tuple: Nat,first: Nat,owner: Nat,gr
       bit(clone(schedule(clone_budget(rows(ys)),1n+rows(xs)),shape,arrays,tuple,first,owner,growing,
         False{},xs,ys,start,d))
     case _ _ _: Fault{}
+
+# A storage query follows the element of a closed array: a fixed array,
+# or a limited one with a count. An open array ends the path, so a record
+# may own a growing array of its own type.
+def storage_edge(arrays: Arrays,fixed: Nat,+row: List<&2,Nat>,child: @+v: Value -> Bool,fields: Bool) -> Bool:
+  match arrays:
+    case Elements{k,tag,m,_,b,n,key}:
+      +mode = cell(row,m)
+      open = Bool.not(Bool.or(Nat.is_eq(mode,fixed),
+        Bool.and(Nat.is_eq(mode,b),Cmp.is_ge(Z.compare(cell(row,n),0n)))))
+      Bool.pick(Bool,Nat.is_eq(cell(row,k),tag),Bool.or(open,child(word(cell(row,key)))),fields)
+
+# Every reachable child is out of range or a rankable row with an i32 key.
+# Records, variants and tuples all skip padding. A direct child and the
+# field scan share one budget, as in the query itself. The rank ignores
+# the cache, so it is conservative for a query that starts with a hit.
+def storage(plan: Schedule,+shape: Layout,+arrays: Arrays,+tuple: Nat,+first: Nat,+fixed: Nat,
+            +xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,start: Value) -> Bool:
+  match plan start:
+    case Query{Visit{+sub,+tail}} Good{Word{+i}}:
+      +row = row_at(ys,i)
+      +outside = Bool.or(Cmp.is_lt(Z.compare(i,0n)),Cmp.is_ge(Z.compare(i,rows(ys))))
+      Bool.or(outside,Bool.and(Bool.not(Z.high(31n,i)),storage_edge(arrays,fixed,row,
+        +key => storage(sub,shape,arrays,tuple,first,fixed,xs,ys,key),
+        storage(Visit{sub,tail},shape,arrays,tuple,first,fixed,xs,ys,region_head(shape,tuple,first,xs,row)))))
+    case Visit{sub,rest} Good{Word{+i}}:
+      layout_links(shape,xs,i,
+        +key => storage(sub,shape,arrays,tuple,first,fixed,xs,ys,key),
+        +j => storage(rest,shape,arrays,tuple,first,fixed,xs,ys,j))
+    case Visit{_,_} Good{Limit{True{},0n}}: True{}
+    case _ _: False{}
+
+def ranked_storage(shape: Layout,arrays: Arrays,tuple: Nat,first: Nat,fixed: Nat,
+                   nodes: Value,types: Value,start: Value) -> Value:
+  match nodes types:
+    case Good{Table{+xs}} Good{Table{+ys}}:
+      bit(storage(schedule(1n+rows(ys),1n+rows(xs)),shape,arrays,tuple,first,fixed,xs,ys,start))
+    case _ _: Fault{}
