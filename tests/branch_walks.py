@@ -14,10 +14,11 @@ from changes import checked_rows, reject_ir, reject_wasm
 NAMES = {"life_storage_path", "check_function_cutoff", "opt_unwrap_wide_cast", "life_reached", "life_for_path", "validation_zero_layout", "cg_scalar_only_import", "life_frame_for"}
 
 
-def check_examples(folder, cases, model=False, evaluate=False):
+def check_examples(folder, cases, model=False, evaluate=False, predicate=False):
     """Check both entry and actual capture, including rejected inputs. Optionally add the extracted model.
 
-    An answer is a normal form, or with evaluate a closed Bend term.
+    An answer is a normal form, or with evaluate a closed Bend term. A model
+    that is a predicate gives a Maybe<&2,Bool>.
     """
     with tempfile.TemporaryDirectory() as work:
         case = Path(work) / "proof"
@@ -27,12 +28,15 @@ def check_examples(folder, cases, model=False, evaluate=False):
         checks = [("answer", "G.eval(C.tree(),C.inputs({args}),S.Exact{{}})")]
         if model:
             terms.append("import ./Model.bend as M")
-            checks.append(("model", "M.run({args})"))
+            checks.append(("model", "truth(M.run({args}))" if predicate else "M.run({args})"))
         if (case / "Requires.bend").exists():
             terms.append("import ./Requires.bend as R")
             checks.append(("allow", "G.eval(R.entry(),C.inputs({args}),S.Exact{{}})"))
         else:
             assert all(allowed is True for _, allowed, _ in cases)
+        if predicate:
+            terms.append("\ndef truth(r: Maybe<&2,Bool>) -> S.Value:\n  match r:\n"
+                         "    case None{}: S.Fault{}\n    case Some{b}: S.bit(b)")
         for i, (args, _, answer) in enumerate(cases):
             if evaluate:
                 terms.append(f"\ndef expected{i}() -> S.Value:\n  {answer}")

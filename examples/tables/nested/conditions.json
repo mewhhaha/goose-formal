@@ -1,0 +1,6 @@
+[
+  {"function": "validation_contains_binding", "requires":
+    ["&&", ["!", ["negative", "depth"]],
+      ["&&", ["||", ["negative", "node"], ["<", "node", ["len", ["field", "p", "nodes"]]]],
+        ["child-lists", ["field", "p", "nodes"], "first", "next", ["left", "right", "third"]]]]}
+]

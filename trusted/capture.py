@@ -247,6 +247,30 @@ def nested_queries(functions):
     return nested
 
 
+def nested_entry(functions):
+    """The one callee that recurses under a depth cutoff, for its caller.
+
+    The caller has no budget for a loop of its own. Such a loop traps in
+    the linked Wasm, so no proof about it can succeed.
+    """
+    root = functions[0]
+    nested = [f for f in functions[1:] if "nest" in f]
+    if not nested:
+        return None
+    layout = root.get("projected")
+    require(len(nested) == 1 and layout and not layout.get("others") and root["results"] in ([1], [5])
+            and not any(root.get(k) is not None for k in ("nest", "fold", "descent", "revision", "writer", "link",
+                                            "output", "emission", "reference", "product"))
+            and not any(k in f for f in functions[1:] for k in ("fold", "descent", "revision")),
+            "expected a read-only caller of one nested search")
+    f = nested[0]
+    require(f["projected"]["id"] == layout["id"] and f["params"] == [layout["id"], *[5] * (len(f["params"]) - 1)]
+            and f["results"] == [1] and f.get("walk", [None])[0] == f["slots"][0]
+            and root.get("walk") == [root["slots"][0], f["walk"][1]],
+            "nested receiver or traversal mismatch")
+    return f
+
+
 def search_parameter(function):
     """The type table supplies the outer budget of a recursive search."""
     if "descent" not in function:
@@ -289,6 +313,14 @@ class Capture:
             return f"W.output({args}, {out}n, {err}n)"
         bound = walk_parameter(self.evidence["functions"][0])
         keys = search_parameter(self.evidence["functions"][0])
+        if nest := self.evidence["functions"][0].get("nest"):
+            require(bound is not None and len(self.tables) == 1, "expected one table for the nested loops")
+            return (f"W.nested_calls({args}, {prefix}recursion(), "
+                    f"{len(self.evidence['functions'][0]['params'])}n, {nest['limit']}n, p{bound})")
+        if entry := nested_entry(self.evidence["functions"]):
+            index = target["nested"][0]
+            return (f"W.nested_entry({args}, {prefix}target{index}(), {prefix}callee{index}(), "
+                    f"{len(entry['params'])}n, {entry['nest']['limit']}n, p{bound})")
         if keys is not None:
             require(bound is not None and keys != bound, "expected independent type and field budgets")
             return f"W.search({args}, {prefix}recursion(), p{keys}, p{bound})"
@@ -1568,6 +1600,9 @@ class Projection:
                     and statements[-2]["kind"] == 28 and statements[-3]["kind"] == 27):
                 entry["descent"] = {"loop": statements[-2]["id"], "targets": [],
                                     "row": statements[0]["symbol"]}
+            if (projected and fn["flags"] & 16 and key not in self.revising and len(references) == 1
+                    and results == [1] and len(entry["params"]) > 2 and set(entry["params"][1:]) == {5}):
+                entry["nest"] = {"limit": self.depth_limit(statements[0], params[-1]), "calls": []}
             tree = self.statements(fn, statements, results, scope, prefixes)
         if key in self.revising or "revision" in entry:
             # Observations are shared across reborrows. Only an assignment
@@ -1592,6 +1627,12 @@ class Projection:
                     and plan["links"] != plan["keys"], "expected two recursive search edges")
             tree = (f"G.Ranked{{{entry['slots'][0]}n, {plan['keys']}n, "
                     f"{plan['links']}n, {tree}}}")
+        if "nest" in entry:
+            plan = entry["nest"]
+            require(len(set(plan["calls"])) == len(plan["calls"]) > 0 and "revision" not in entry
+                    and entry.get("walk", [None])[0] == entry["slots"][0],
+                    "expected nested calls and a loop over one table")
+            tree = f"G.Deep{{{entry['slots'][0]}n, {entry['walk'][1]}n, {plan['limit']}n, {tree}}}"
         if "fold" in entry:
             require(entry["fold"]["links"] != entry["revision"], "recursive fold cannot mutate its links")
             index = entry["index"]
@@ -4053,6 +4094,49 @@ class Projection:
         return (f"G.Let{{{slot}n, {seed}, G.Walk{{{root}n, {field}n, {slot}n, "
                 f"G.Boolean{{True{{}}}}, {stop}, {found}, {step}, G.Abort{{}}}}}}")
 
+    def depth_limit(self, guard, param):
+        """The first statement returns when the last parameter passes a literal.
+
+        A call at depth zero can then nest this many calls. The literal only
+        sizes the expansion. A call below it faults in the tree and traps in
+        the linked Wasm. A wrong size can hide an answer, but not change it.
+        The totality proof under an entry condition rules out such faults.
+        """
+        get = lambda i: row(self.nodes, i)
+        require(guard["kind"] == 27 and guard["third"] == -1, "expected a recursion depth cutoff")
+        tests = [get(guard["left"])]
+        while tests[-1]["kind"] == 19 and self.record(tests[-1])["text"] == "||":
+            n = tests.pop()
+            tests += [get(n["left"]), get(n["right"])]
+        for n in tests:
+            if n["kind"] == 19 and self.record(n)["text"] == ">":
+                x, k = get(n["left"]), get(n["right"])
+                if (x["kind"] == 17 and x["symbol"] == param["symbol"] and k["kind"] == 12
+                        and k["type_id"] == 5 and 0 <= k["integer"] <= 1024):
+                    return k["integer"] + 2
+        raise ValueError("IR capture: expected a recursion depth cutoff")
+
+    def walk_guards(self, fn, guards, results, scope):
+        """Consecutive returning guards, tested in order before the next link."""
+        stop, found = "G.Boolean{False{}}", None
+        for guard in reversed(guards):
+            self.record(guard)
+            block = row(self.nodes, guard["right"])
+            self.record(block)
+            require(guard["kind"] == 27 and guard["type_id"] == 0 and guard["third"] == -1
+                    and guard["coerced_type"] == guard["captures"] == -1
+                    and row(self.nodes, guard["left"])["type_id"] == 1
+                    and block["kind"] == 11 and block["next"] == -1 and block["first"] >= 0,
+                    "expected an early return from a table walk")
+            answer = f"G.Block{{{self.returned(fn, row(self.nodes, block['first']), results, scope)}}}"
+            require(found in (None, answer), "expected the same answer from every guard")
+            found = answer
+        # Each test appears once. A guard can make a recursive call.
+        for guard in reversed(guards):
+            test = self.term(guard["left"], scope)
+            stop = test if guard is guards[-1] else f"G.If{{{test}, G.Boolean{{True{{}}}}, {stop}}}"
+        return stop, found
+
     def search_fields(self, fn, statements, loop, results, scope):
         """A search recurses at a type row or while testing a field row."""
         get = lambda i: row(self.nodes, i)
@@ -4343,7 +4427,9 @@ class Projection:
         require(body, "expected a table link")
         stop, found = "G.Boolean{False{}}", "G.Abort{}"
         if len(body) > 1:
-            stop, found = self.walk_exit(fn, loop, body[:-1], results, scope)
+            several = len(body) > 2 and all(n["kind"] == 27 for n in body[:-1])
+            stop, found = (self.walk_guards(fn, body[:-1], results, scope) if several else
+                           self.walk_exit(fn, loop, body[:-1], results, scope))
         change = body[-1]
         if change["kind"] == 36 and change["integer"] in (27, 35):
             # A post-decrement reads the current element before moving
@@ -4860,9 +4946,16 @@ class Projection:
                     "expected a child key from the current row")
             recursive = fn
             search["targets"].append(n["id"])
+        nest = self.functions.get(fn["id"], {}).get("nest")
+        if fn["id"] in self.active and nest is not None:
+            require(recursive is None and all(a["type_id"] in (4, 5) for a in args[1:]),
+                    "expected a nested call with integer arguments")
+            recursive = fn
+            nest["calls"].append(n["id"])
         if recursive is not None:
             depth = "depth" in self.functions[recursive["id"]].get("fold", {})
-            require(fn["id"] == recursive["id"] and fn["id"] in self.active and len(args) == (3 if depth else 2)
+            require(fn["id"] == recursive["id"] and fn["id"] in self.active
+                    and len(args) == (len(self.functions[fn["id"]]["params"]) if nest else 3 if depth else 2)
                     and args[0]["kind"] == 17 and args[0]["symbol"] == row(self.nodes, fn["first"])["symbol"],
                     "expected direct recursion on the original receiver")
             target = self.functions[fn["id"]]

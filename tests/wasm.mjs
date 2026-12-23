@@ -11,6 +11,8 @@ import { rowSearches, rowSearch } from "./row_search.mjs";
 import { spans, compareSlices } from "./span.mjs";
 import { namespaceAliases } from "./ns_alias.mjs";
 import { resolveComponent } from "./resolve_component.mjs";
+import { nestedCalls } from "./nested_calls.mjs";
+import { nestedEntry } from "./nested_entry.mjs";
 import { checkRowPush } from "./row_push.mjs";
 import { declDiverges, guardedWalk, initializer, lifetimeWalk } from "./narrow_walks.mjs";
 import { arrayDisjoint, codegenQuery } from "./codegen_queries.mjs";
@@ -1053,6 +1055,10 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   namespaceAliases(call, programTables, instance.exports, wasm);
 } else if (name === "check_resolve_component") {
   resolveComponent(call, programTables, instance.exports);
+} else if (name === "validation_contains_binding") {
+  nestedCalls(call, programTables, instance.exports);
+} else if (name === "validation_fresh_local") {
+  nestedEntry(call, programTables, instance.exports);
 } else if (name === "cg_decl_diverges") {
   declDiverges(call, programTables);
 } else if (["life_storage_path", "check_function_cutoff", "opt_unwrap_wide_cast", "life_reached", "life_for_path", "validation_zero_layout", "cg_scalar_only_import", "life_frame_for"].includes(name)) {

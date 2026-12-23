@@ -1019,6 +1019,66 @@ predict every byte of memory after each call. The
 [mutation checks](../tests/resolve_component.py) change the exit, the
 compared token, each written column and both flags.
 
+### Recursion under a depth cutoff
+
+[`validation_contains_binding`](../examples/tables/nested/LAWS.bend) has
+a loop with a recursive call in each iteration and three more recursive
+calls after it. Its first statement returns once the last argument, the
+depth, is above 128. A call at depth zero can therefore nest 129 times
+below itself, whatever the table holds.
+
+[`nested_calls`](../src/Wasm.bend) runs the whole body with that many
+nested copies. Each copy gets a full set of loop iterations, one more
+than the table has rows, because every call starts a new list of
+siblings. The number of nested copies and of iterations are separate, so
+a cycle of siblings traps only the call that runs it. The statement
+names the cutoff, the number of arguments and the table, and the
+[auditor](../trusted/kernel.py) compares all three with the source. All
+four calls must target the function itself, one of them inside the loop.
+
+In the source this is [`Deep`](../src/Goose.bend). A negative
+depth can need more copies than this. The extra call then faults in the
+source and traps in the Wasm, although the compiled function may answer.
+The entry condition excludes negative depths, and the totality proof
+shows that no admitted call faults.
+[`paced`](../src/Semantics.bend) returns the cutoff after it has read
+past the rows. A proof about an unknown table then keeps 130 folded.
+
+The function must return a `bool` and take one table record followed by
+at least two `i64` arguments. The cutoff must compare the last argument
+with a literal of at most 1024, on its own or in an `||`. Two or more
+recursive calls must pass the same record, at least one in the loop and
+one after it.
+
+The [step lemmas](../src/NestStep.bend) cover one iteration with an
+unknown result for the nested call. The [tail lemmas](../src/NestTail.bend)
+do the same for the final expression, and the
+[induction](../src/NestWasm.bend) runs over the depth and the remaining
+siblings. [Native checks](../tests/nested_calls.mjs) compare 10,904 calls
+with a separate search, including chains at the cutoff. The
+[mutation checks](../tests/nested_calls.py) change each kind of child,
+the depth, the early answer and the cutoff.
+
+[`validation_fresh_local`](../examples/tables/fresh/LAWS.bend) starts
+this search from its last `return` and has no loop of its own. Its
+statement uses [`nested_entry`](../src/Wasm.bend), which gives that one
+call the same nested copies and loop iterations as a direct call. That
+includes a call made by a helper function. A loop in the caller itself
+would trap at once. The auditor finds the search in the caller's checked
+source. It compares the cutoff, the number of arguments and the loop's
+table with the statement, and the number of recursive calls with the
+Wasm. A caller can enter only one such search function. It must return a
+`bool` or an `i64`, and it cannot write.
+
+Both proofs share the [source](../src/NestSource.bend) and
+[instruction](../src/NestWasm.bend) lemmas of the search. A
+[small file](../examples/tables/fresh/BINDINGS.bend) in each proof names
+its copy of the search and the slots of its arguments. The
+[guards before the call](../src/FreshMachine.bend) are a separate proof.
+[Native checks](../tests/nested_entry.mjs) compare 10,049 calls with a
+separate reading of the source, and the
+[mutation checks](../tests/nested_entry.py) change each guard and argument.
+
 ## Integer reads
 
 `make words` checks the compiled integer readers against a

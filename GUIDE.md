@@ -893,9 +893,29 @@ After such a loop the function may assign i32, u32 and i64 columns of
 one table, either directly or in a guard with no `else`. An i64 column
 also accepts an i32 value or `&=` with a complemented mask.
 
+[`validation_contains_binding`](examples/tables/nested) calls itself for
+every sibling in a list of children, then for three more children in
+its final `return`. It looks for a variable with a given symbol and
+stops at nested functions and imports. The
+[law](examples/tables/nested/LAWS.bend) covers every table, row, symbol
+and depth, but it allows only 130 nested calls. A negative depth can
+need more, and the law then promises no answer.
+The function cuts off its own depth above 128. That bounds the nesting,
+but a cycle of siblings can still run forever. The
+[condition](examples/tables/nested/conditions.json) therefore asks for a
+nonnegative depth and finite lists of children, and a
+[separate proof](src/NestTotal.bend) shows that every such call answers.
+
+[`validation_fresh_local`](examples/tables/fresh) checks a name's symbol
+and type, then starts that search from another node. Its
+[law](examples/tables/fresh/LAWS.bend) covers every input, and a missing
+row is a fault. The [condition](examples/tables/fresh/conditions.json)
+asks for the expression's row, an optional owner and finite lists of
+children. Only a name needs its symbol and type rows.
+
 ### Check the iteration limit
 
-Except for the last three, the table walks above include a `cutoff` law. With the stated
+Except for the last five, the table walks above include a `cutoff` law. With the stated
 input conditions, any finite run that returns a value agrees with the
 verified result. Once the number of visits exceeds the number of rows,
 all larger budgets also agree. The [counting proof](src/PathBound.bend)

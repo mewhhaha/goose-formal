@@ -62,6 +62,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.OpenTable{record,field,target,other}
     case G.Earlier{record, field, key, narrow}:
       G.Earlier{record,field,key,narrow}
+    case G.ChildLists{record, field, first, next, others}:
+      G.ChildLists{record,field,first,next,others}
     case G.Bitmap{record, data, summary, after}:
       G.Bitmap{record,data,summary,after}
     case G.ValidViews{record, field, lo, hi, bytes}:
@@ -97,6 +99,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.RankedTree{record,keys,links,enforce(body,rules)}
     case G.DepthTree{record,keys,links,body}:
       G.DepthTree{record,keys,links,enforce(body,rules)}
+    case G.Deep{record,links,limit,body}:
+      G.Deep{record,links,limit,enforce(body,rules)}
     case G.Expanded{body}:
       G.Expanded{enforce(body,rules)}
     case G.Ranked{record,keys,links,body}:

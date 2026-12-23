@@ -25,6 +25,7 @@ type Expr is Data:
   Column{table: Expr, address: Expr}
   OpenTable{record: Nat, field: Nat, target: Nat, other: Nat}
   Earlier{record: Nat, field: Nat, key: Nat, narrow: Bool}
+  ChildLists{record: Nat, field: Nat, first: Nat, next: Nat, others: List<&2,Nat>}
   Bitmap{record: Nat, data: Nat, summary: Nat, after: Nat}
   ValidViews{record: Nat, field: Nat, lo: Nat, hi: Nat, bytes: Nat}
   RankedLayout{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout}
@@ -64,6 +65,7 @@ type Expr is Data:
   Loop{limit: Nat, out: Nat, state: Nat, body: Expr}
   RankedTree{record: Nat, keys: Nat, links: Nat, body: Expr}
   DepthTree{record: Nat, keys: Nat, links: Nat, body: Expr}
+  Deep{record: Nat, links: Nat, limit: Nat, body: Expr}
   Expanded{body: Expr}
   Ranked{record: Nat, keys: Nat, links: Nat, body: Expr}
   Recur{}
@@ -254,6 +256,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.open_table(S.member(lookup(env,record),field),S.member(lookup(env,target),other))
     case Earlier{record, field, key, narrow}:
       S.earlier(S.member(lookup(env,record),field),key,narrow)
+    case ChildLists{record, field, first, next, others}:
+      S.child_lists(S.member(lookup(env,record),field),first,next,others)
     case Bitmap{record, data, summary, after}:
       +x = lookup(env,record)
       S.bitmap(S.member(x,data),S.member(x,summary),lookup(env,after))
@@ -294,6 +298,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case RankedTree{record,keys,links,body}:
       S.Fault{}
     case DepthTree{record,keys,links,body}:
+      S.Fault{}
+    case Deep{record,links,limit,body}:
       S.Fault{}
     case Expanded{body}:
       execute(body,env,policy)
@@ -471,6 +477,8 @@ def needs_expansion(e: Expr, +fixed: Bool) -> Bool:
     case RankedTree{record,keys,links,body}:
       True{}
     case DepthTree{record,keys,links,body}:
+      True{}
+    case Deep{record,links,limit,body}:
       True{}
     case Ranked{record,keys,links,body}:
       True{}
@@ -676,6 +684,12 @@ def unfold(+n: Nat, +scoped: Bool, e: Expr, +env: Env) -> Expr:
       +depth = S.visits(S.member(owner,keys))
       +visits = S.visits(S.member(owner,links))
       descend(depth_budget(depth),visits,resolve(body,depth,visits))
+    # The function tests its own depth argument, so the number of nested
+    # calls does not depend on a table. Every call gets a fresh traversal
+    # of the link table. A call below the limit cannot execute.
+    case _ Deep{record,links,limit,body}:
+      +visits = S.visits(S.member(lookup(env,record),links))
+      descend(S.paced(visits,limit),visits,body)
     case 0n Ranked{_,_,_,_}:
       Abort{}
     case 1n+ +k Ranked{record,keys,links,+body}:

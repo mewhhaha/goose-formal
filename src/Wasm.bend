@@ -3596,6 +3596,64 @@ def search(code: Code, ls: Locals, m: Nat, target: Immediate, table: List<&2,Lis
   start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
   observe(exec(descend(1n+S.rows(table),1n+S.rows(links),target,code),start,m))
 
+# An unrolled backedge is an empty loop. Repeat the current values of the
+# low locals there, as resume_locals does for a counted loop, so a visit
+# does not depend on the assignments of the visits before it. Loops that
+# were not unrolled belong to the address resolver.
+def relinked(first: Flow) -> Flow:
+  match first:
+    case Run{ls,EmptyStack{},state}: Run{prefix(16n,ls),EmptyStack{},state}
+    case _: Trap{}
+
+def revisit(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
+  match body:
+    case End{}: relinked(first)
+    case other: bounded(other,ls,state,first,m,limit)
+
+# The function cuts off its own depth argument. Every nested call, in the
+# loop or in a tail expression, gets a fresh budget for its own loop.
+def nested_exec(code: Code, f: Flow, m: Nat) -> Flow:
+  machine(~revisit,code,f,m,10n,10n,scratch())
+
+def nested_calls(code: Code, ls: Locals, m: Nat, target: Immediate, +arity: Nat, limit: Nat,
+                 +links: List<&2,List<&2,Nat>>) -> S.Value:
+  +ls = ls
+  start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
+  observe(nested_exec(descend_as(S.paced(1n+S.rows(links),limit),1n+S.rows(links),target,arity,code),start,m))
+
+def entry_loop(root: Bool, body: Code, tail: Code) -> Code:
+  match root:
+    case True{}: Block{exhausted(),tail}
+    case False{}: Loop{body,tail}
+
+# Give every call of the search the same linked copies, also one in the
+# body of another callee. The root has no budget for a loop of its own, so
+# such a loop traps. Callees, such as the address resolver, keep theirs.
+def search_entries(c: Code, +target: Immediate, +arity: Nat, +child: Code, +root: Bool) -> Code:
+  match c:
+    case End{}: End{}
+    case Step{op,t}: Step{op,search_entries(t,target,arity,child,root)}
+    case Block{b,t}: Block{search_entries(b,target,arity,child,root),search_entries(t,target,arity,child,root)}
+    case Loop{b,t}: entry_loop(root,search_entries(b,target,arity,child,root),search_entries(t,target,arity,child,root))
+    case Call{+i,+n,b,t}:
+      Call{i,n,Bool.pick(Code,same_index(i,target),Bool.pick(Code,Nat.is_eq(n,arity),child,exhausted()),
+        search_entries(b,target,arity,child,False{})),search_entries(t,target,arity,child,root)}
+    case IfVoid{b,t}: IfVoid{search_entries(b,target,arity,child,root),search_entries(t,target,arity,child,root)}
+    case IfElse{x,y,t}:
+      IfElse{search_entries(x,target,arity,child,root),search_entries(y,target,arity,child,root),search_entries(t,target,arity,child,root)}
+    case If32{x,y,t}:
+      If32{search_entries(x,target,arity,child,root),search_entries(y,target,arity,child,root),search_entries(t,target,arity,child,root)}
+    case If64{x,y,t}:
+      If64{search_entries(x,target,arity,child,root),search_entries(y,target,arity,child,root),search_entries(t,target,arity,child,root)}
+
+# A caller of such a function gives each entry the budgets of a root call.
+def nested_entry(code: Code, ls: Locals, m: Nat, +target: Immediate, callee: Code, +arity: Nat, limit: Nat,
+                 +links: List<&2,List<&2,Nat>>) -> S.Value:
+  +ls = ls
+  start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
+  child : Code = descend_as(S.paced(1n+S.rows(links),limit),1n+S.rows(links),target,arity,callee)
+  observe(nested_exec(search_entries(code,target,arity,child,True{}),start,m))
+
 def recursive(code: Code, ls: Locals, m: Nat, target: Immediate, table: List<&2,List<&2,Nat>>,
               key: Nat, record: S.Value, links: List<&2,List<&2,Nat>>) -> S.Value:
   +rows = table

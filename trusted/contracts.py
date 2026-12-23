@@ -267,6 +267,19 @@ def condition(expr, args):
         hi, right = link_column(args, expr[1], expr[3])
         require(left == right == ("True",), "valid-views expects two signed i32 columns")
         return "bit", ("G.ValidViews", *table[1:], lo, hi, data[2])
+    if op == "child-lists":
+        require(len(expr) == 5 and isinstance(expr[4], list),
+                "child-lists expects a table, first and next columns and a list of other child columns")
+        domain, table = condition(expr[1], args)
+        require(domain == "table" and table[0] == "G.Member", "child-lists expects an observed table")
+        links = [link_column(args, expr[1], key) for key in (*expr[2:4], *expr[4])]
+        require(all(narrow == ("True",) for _, narrow in links), "child-lists expects i32 link columns")
+        first, following, *more = [ordinal for ordinal, _ in links]
+        require(len({first, following, *more}) == len(links), "child-lists expects distinct columns")
+        others = ("Nil",)
+        for ordinal in reversed(more):
+            others = ("Con", ordinal, others)
+        return "bit", ("G.ChildLists", *table[1:], first, following, others)
     if op in ("earlier", "acyclic", "follow", "linked-rows", "guarded-rows", "search-via"):
         arity = {"earlier": 3, "linked-rows": 6, "guarded-rows": 7, "search-via": 7}.get(op, 5)
         require(len(expr) == arity, f"wrong operand count for {op}")
@@ -465,7 +478,7 @@ def describe(expr):
     if not isinstance(expr, list):
         return json.dumps(expr)
     op = expr[0]
-    operands = [describe(e) for e in expr[1:]]
+    operands = [describe(e) for e in expr[1:4 if op == "child-lists" else None]]
     if op in ("u64.ctz", "u64.shl", "u64.shr", "ranked-layout", "ranked-image", "containers",
               "bitmap", "links", "arrays", "ranked-region", "tuple", "width-cache", "ranked-clone", "owners",
               "counted-prefix", "guarded-rows", "search-via", "via"):
@@ -496,6 +509,8 @@ def describe(expr):
     if op == "valid-views":
         tab, lo, hi, data = operands
         return f"valid_views({tab}.{lo}, {tab}.{hi}, {data})"
+    if op == "child-lists":
+        return f"child_lists({operands[0]}.{operands[1]}, {operands[2]}, [{', '.join(expr[4])}])"
     if op == "earlier":
         return f"earlier({operands[0]}.{operands[1]})"
     if op == "cell":
