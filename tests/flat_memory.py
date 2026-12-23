@@ -87,6 +87,18 @@ def unwritten() -> {W.step(W.LoadPair{},W.Push{W.Frame{9n},W.EmptyStack{}},W.Bas
 
 def replayed() -> {K.replay(frame(),2n,W.zeros(20n)) == F.put(10n,[7n,8n],W.zeros(20n)) : List<&2,Nat>}:
   K.replayed([7n,8n],8n,K.Fresh{},2n,W.zeros(20n))
+
+def matched() -> {F.store(M.short(M.Unsigned{2055n}),10n,2055n,W.zeros(20n)) == F.Stored{K.replay(frame(),2n,W.zeros(20n))} : F.Access}:
+  K.engine(M.short(M.Unsigned{2055n}),2055n,[7n,8n],10n,W.zeros(20n),{==},{==})
+
+def held() -> {F.bytes(10n,2n,K.replay(frame(),2n,W.zeros(20n))) == [7n,8n] : List<&2,Nat>}:
+  K.loaded(2n,8n,frame(),2n,W.zeros(20n),K.reserved(2n,8n,2n,16n,K.Fresh{},W.zeros(20n),{==},{==}))
+
+def copied() -> {W.step(W.Copy{},W.Push{W.Small{2n},W.Push{W.Frame{8n},W.Push{W.Frame{9n},W.EmptyStack{}}}},W.BaseLocals{},
+                        K.state(rest(),16n,frame()),0n) ==
+                 W.Fork{True{},W.Run{W.BaseLocals{},W.EmptyStack{},K.state(rest(),16n,K.Wrote{10n,8n,K.Wrote{9n,7n,frame()}})},
+                   W.Trap{}} : W.Flow}:
+  K.copy(2n,8n,9n,rest(),16n,frame(),W.BaseLocals{},W.EmptyStack{},0n)
 """
 
 # Each changed definition, in this work or in the model, and the law that
@@ -114,6 +126,7 @@ MUTANTS = [
     ("Wasm", "ok = Nat.is_le(Nat.add(at, S.count(xs)), top)", "ok = Nat.is_le(at, top)", "stored"),
     ("Wasm", "put_bytes(xs, 1n+at, SetAt{at, Small{x}, mem})", "SetAt{at, Small{x}, put_bytes(xs, 1n+at, mem)}", "logged"),
     ("Wasm", "cons_byte(get(mem, at), fetch(n, 1n+at, mem))", "cons_byte(get(mem, at), fetch(n, at, mem))", "fetched"),
+    ("FrameMemory", "case Low{x}: [B.low(8n,B.low(32n,x))]", "case Low{x}: [x]", "write"),
     ("FrameMemory", "case Wrote{i,x,rest}: newer(Nat.is_eq(at,i)", "case Wrote{i,x,rest}: newer(Nat.is_le(at,i)", "looked"),
 ]
 

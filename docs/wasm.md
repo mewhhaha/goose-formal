@@ -1238,32 +1238,45 @@ bytes to be inside memory.
   `memory.grow`, such as its result and its limit, aren't described.
 
 These laws cover a record of the machine state `Editing` or a constant
-record. They say nothing yet about 16-bit and 32-bit stores, 32-bit loads
-with a static offset from a mutable record, 64-bit accesses with a
-different alignment hint, what slices and tables hold, records that end in
-a single word (`Position`) or contain host writes, several writable
-records and calls. The model can't load or replace a stored
--1, so the laws end there. No function receipt uses them so far. They take
-a list of bytes, so its elements must be below 256, and the address must
-fit u32, which holds for every address inside a 32-bit memory.
+record. They assume that the list holds bytes, so its elements are below
+256, and that addresses fit u32, which holds for every address inside a
+32-bit memory. No function receipt uses them so far. Not covered yet:
 
-[FrameMemory](../src/FrameMemory.bend) does the same for the bytes that a
-function which builds text keeps in its stack frame. The model records
-them as a chain of writes at offsets from the incoming stack pointer
-`base`, and `replay` applies these writes to memory. `write` gives the
-exact result of each store step, `replayed` proves that the new chain
-describes memory after storing the same bytes at `base + offset`, and
-`reserved` that this store doesn't trap. `read` gives the exact result of
-a load of two or eight bytes, which is a fault if any of them was never
-written, and `loaded` proves that memory holds the bytes it returns.
-`resized` shows that moving the stack pointer changes no byte.
+- what packed slices and array headers hold, and the words of a header
+  that `i32.load` reads from the record;
+- 16-bit and 32-bit stores;
+- 32-bit loads with a static offset from a mutable record, and from a
+  constant record for offsets above 16 or while a buffer or table is
+  being written;
+- 64-bit accesses with a different alignment hint;
+- records that end in a single word (`Position`) or contain host writes,
+  several writable records, and calls;
+- a field after -1 was stored in it, which the model can't load or replace.
+
+[FrameMemory](../src/FrameMemory.bend) describes the bytes that a function
+which builds text keeps in its stack frame. The model records them as a
+chain of writes at offsets from the outermost function's incoming stack
+pointer `base`, and `replay` applies these writes to memory.
+
+- `write` gives the exact result of the stores listed in `Save`, which are
+  `i32.store8`, `i32.store16` and `memory.fill`. `copy` does so for a
+  `memory.copy` within the frame.
+- `replayed` proves that the new chain describes memory after the same
+  bytes are stored at `base + offset`, and `reserved` that this doesn't
+  trap. `engine` shows that an engine stores the same bytes for a number
+  with these digits, so for bytes below 256.
+- `read` gives the exact result of a load of two or eight bytes, which is
+  a fault if one of them was never written. `loaded` proves that memory
+  holds the bytes that a load or copy reads.
+- `resized` shows that moving the stack pointer changes no byte.
 
 These laws assume that `base` plus the frame's size is inside memory,
-which the function's stack check establishes, and that nothing else
-writes to the frame. Every store stays inside the frame, so by `frame` in
-FlatMemory the rest of memory keeps its bytes. Frames that hold copied
-rows, records or table columns, and the output buffer beside the frame,
-aren't covered.
+which the emitted stack check enforces, and that nothing else writes to
+the frame, also not to a part that was freed and allocated again. Every
+store stays inside the frame, so by `frame` in FlatMemory the rest of
+memory keeps its bytes. Not covered yet are copies of a string constant,
+`i64.store` and the clearing loop, and frames that hold rows, records or
+table columns. The output buffer isn't described either.
 
 [The test](../tests/flat_memory.py) compares loads and stores of the
 byte memory with Node's engine, checks an example and breaks the definitions.

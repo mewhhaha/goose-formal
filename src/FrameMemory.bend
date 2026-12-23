@@ -10,7 +10,7 @@ import ./Write.bend as T
 
 # A function that builds text keeps bytes in its stack frame. The model
 # records them as a chain of writes, newest first, at offsets from the
-# stack pointer that the function was entered with.
+# stack pointer that the outermost function was entered with.
 type Trail is Data:
   Fresh{}
   Wrote{at: Nat, byte: Nat, before: Trail}
@@ -305,6 +305,7 @@ def stored(+xs: List<&2,Nat>, +at: Nat, r: Rest, +top: Nat, +t: Trail, +ls: W.Lo
 type Save is Data:
   Byte{value: Nat}
   Bit{value: Bool}
+  Low{value: Nat}
   Pair{low: Nat, high: Nat}
   Zeros{}
   WideBit{value: Bool}
@@ -314,6 +315,7 @@ def data(k: Save) -> List<&2,Nat>:
   match k:
     case Byte{x}: [x]
     case Bit{b}: [Bool.pick(Nat,b,1n,0n)]
+    case Low{x}: [B.low(8n,B.low(32n,x))]
     case Pair{x,y}: [x,y]
     case Zeros{}: [0n,0n]
     case WideBit{b}: [Bool.pick(Nat,b,1n,0n),0n]
@@ -323,6 +325,7 @@ def save(k: Save) -> W.Instr:
   match k:
     case Byte{_}: W.StoreByte{}
     case Bit{_}: W.StoreByte{}
+    case Low{_}: W.StoreByte{}
     case Pair{_,_}: W.StorePair{}
     case Zeros{}: W.StorePair{}
     case WideBit{_}: W.StoreHalf{}
@@ -332,6 +335,7 @@ def operands(k: Save, at: Nat, s: W.Stack) -> W.Stack:
   match k:
     case Byte{x}: W.Push{W.Small{x},W.Push{W.Frame{at},s}}
     case Bit{b}: W.Push{W.Flag{b},W.Push{W.Frame{at},s}}
+    case Low{x}: W.Push{W.Offset{x},W.Push{W.Frame{at},s}}
     case Pair{x,y}: W.Push{W.Parcel{[x,y]},W.Push{W.Frame{at},s}}
     case Zeros{}: W.Push{W.Flag{False{}},W.Push{W.Frame{at},s}}
     case WideBit{b}: W.Push{W.Flag{b},W.Push{W.Frame{at},s}}
@@ -343,6 +347,7 @@ def write(k: Save, +at: Nat, +r: Rest, +top: Nat, +t: Trail, +ls: W.Locals, +s: 
   match k:
     case Byte{+x}: stored([x],at,r,top,t,ls,s)
     case Bit{+b}: stored([Bool.pick(Nat,b,1n,0n)],at,r,top,t,ls,s)
+    case Low{+x}: stored([B.low(8n,B.low(32n,x))],at,r,top,t,ls,s)
     case Pair{+x,+y}: stored([x,y],at,r,top,t,ls,s)
     case Zeros{}: stored([0n,0n],at,r,top,t,ls,s)
     case WideBit{+b}: stored([Bool.pick(Nat,b,1n,0n),0n],at,r,top,t,ls,s)
@@ -429,6 +434,51 @@ def read(wide: Bool, +at: Nat, r: Rest, +top: Nat, +t: Trail, +ls: W.Locals, +s:
       got(8n,at,c,top,t,ls,s,state(Rest{sp,buf,ys,n,pos,cap,c},top,t))
     case False{} Rest{+sp,+buf,+ys,+n,+pos,+cap,+c}:
       got(2n,at,c,top,t,ls,s,state(Rest{sp,buf,ys,n,pos,cap,c},top,t))
+
+# An engine stores a number as its digits. If these are the bytes that
+# the model writes, so each is below 256, both write the same memory.
+def engine(+w: T.Width, +x: Nat, +xs: List<&2,Nat>, +p: Nat, +memory: List<&2,Nat>, same: {F.digits(w,x) == xs : List<&2,Nat>},
+           fits: {F.fits(p,T.bytes(w),memory) == True{} : Bool}) ->
+  {F.store(w,p,x,memory) == F.Stored{F.put(p,xs,memory)} : F.Access}:
+  %same : {F.store(w,p,x,memory) == F.Stored{F.put(p,_,memory)} : F.Access}
+  F.choose(F.Stored{F.put(p,F.digits(w,x),memory)},F.fits(p,T.bytes(w),memory),fits)
+
+# Copies into the frame, from the frame or from the string constant. The
+# model reads every byte before it writes the first.
+def moved(xs: Maybe<&2,List<&2,Nat>>, ok: Bool, +at: Nat, +r: Rest, +top: Nat, +t: Trail, +ls: W.Locals, +s: W.Stack) -> W.Flow:
+  match xs ok:
+    case Some{ys} True{}: put(ys,at,r,top,t,ls,s)
+    case _ _: W.Trap{}
+
+def wrote(xs: Maybe<&2,List<&2,Nat>>, ok: Bool, +at: Nat, +r: Rest, +top: Nat, +t: Trail, +ls: W.Locals, +s: W.Stack) ->
+  {W.write_bytes(Bool.pick(W.Slot,ok,parcel(xs),W.Unknown{}),W.Frame{at},ls,s,state(r,top,t)) ==
+   moved(xs,ok,at,r,top,t,ls,s) : W.Flow}:
+  match xs ok:
+    case None{} True{}: {==}
+    case None{} False{}: {==}
+    case Some{+ys} True{}: stored(ys,at,r,top,t,ls,s)
+    case Some{_} False{}: {==}
+
+def copied(+n: Nat, +src: Nat, +at: Nat, +c: Text, +r: Rest, +top: Nat, +t: Trail, +ls: W.Locals, +s: W.Stack) ->
+  {W.write_bytes(W.snapshot_bytes(n,W.Frame{src},W.Area{top,locals(t),text(c)}),W.Frame{at},ls,s,state(r,top,t)) ==
+   moved(reads(n,src,t),Nat.is_le(Nat.add(src,n),top),at,r,top,t,ls,s) : W.Flow}:
+  %Equal.sym(W.Slot,W.snapshot_bytes(n,W.Frame{src},W.Area{top,locals(t),text(c)}),
+      Bool.pick(W.Slot,Nat.is_le(Nat.add(src,n),top),W.fetch(n,src,locals(t)),W.Unknown{}),snapped(n,src,c,top,t)) :
+    {W.write_bytes(_,W.Frame{at},ls,s,state(r,top,t)) ==
+     moved(reads(n,src,t),Nat.is_le(Nat.add(src,n),top),at,r,top,t,ls,s) : W.Flow}
+  %Equal.sym(W.Slot,W.fetch(n,src,locals(t)),parcel(reads(n,src,t)),fetched(n,src,t)) :
+    {W.write_bytes(Bool.pick(W.Slot,Nat.is_le(Nat.add(src,n),top),_,W.Unknown{}),W.Frame{at},ls,s,state(r,top,t)) ==
+     moved(reads(n,src,t),Nat.is_le(Nat.add(src,n),top),at,r,top,t,ls,s) : W.Flow}
+  wrote(reads(n,src,t),Nat.is_le(Nat.add(src,n),top),at,r,top,t,ls,s)
+
+def copy(+n: Nat, +src: Nat, +at: Nat, r: Rest, +top: Nat, +t: Trail, +ls: W.Locals, +s: W.Stack, +m: Nat) ->
+  {W.step(W.Copy{},W.Push{W.Small{n},W.Push{W.Frame{src},W.Push{W.Frame{at},s}}},ls,state(r,top,t),m) ==
+   moved(reads(n,src,t),Nat.is_le(Nat.add(src,n),top),at,r,top,t,ls,s) : W.Flow}:
+  match r:
+    case Rest{+sp,+buf,+ys,+k,+pos,+cap,Bare{}}:
+      copied(n,src,at,Bare{},Rest{sp,buf,ys,k,pos,cap,Bare{}},top,t,ls,s)
+    case Rest{+sp,+buf,+ys,+k,+pos,+cap,Constant{+a,+b,+c,+zs}}:
+      copied(n,src,at,Constant{a,b,c,zs},Rest{sp,buf,ys,k,pos,cap,Constant{a,b,c,zs}},top,t,ls,s)
 
 # Moving the stack pointer changes the size of the frame and no byte.
 def resized(r: Rest, +size: Nat, +top: Nat, +t: Trail, +ls: W.Locals, +s: W.Stack, +m: Nat, +budget: Nat) ->
