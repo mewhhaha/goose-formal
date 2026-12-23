@@ -1509,6 +1509,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             runner = f"(Wasm_3a_run__edits Target_3a_code {slots} x{m} x0)"
         elif signature.get("link"):
             runner = f"(Wasm_3a_run__links +Target_3a_code +{slots} x{m})"
+        elif signature.get("writer", {}).get("fixed"):
+            runner = f"(Wasm_3a_fixed__writer +Target_3a_code +{slots} x{m})"
         elif signature.get("writer", {}).get("scratch_call"):
             runner = f"(Wasm_3a_signed__const +Target_3a_code {slots} x{m})"
         elif signature.get("writer", {}).get("scratch_blocks"):

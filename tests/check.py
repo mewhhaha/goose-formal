@@ -1265,6 +1265,9 @@ def compiler_runtime(name, folder):
     elif name in ("wb_signed_op", "wb_i32", "wb_i64", "wa_const", "wa_add", "cg_const_integer", "cg_scale_index"):
         import signed_ops
         signed_ops.check(folder)
+    elif name in ("cg_allocator_body", "cg_float_wrap_body", "cg_header_publish_body", "cg_prefix_mapping_body"):
+        import fixed_writers
+        fixed_writers.check(folder)
     elif name in ("wb_slice_s", "wb_slice_u"):
         import cursor_groups
         cursor_groups.check(folder)

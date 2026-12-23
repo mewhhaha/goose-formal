@@ -384,6 +384,11 @@ with any callee conditions inserted. Full replay regenerates the proof.
 [Compact signed groups](src/CompactGroups.bend) agree with the integer
 encoder for every input bit list.
 
+Add `--wasm -O2` to check the optimized bodies as well. Then `BACKEND.bend`
+imports `./MachineTrace.bend`, which [another generator](proof_machine.py)
+derives from the quoted instructions. The [Wasm notes](docs/wasm.md#fixed-writer-sequences)
+describe the proof and its limits.
+
 ### Decimal digits
 
 The [unsigned writer](examples/emission/decimal) fills a zeroed local

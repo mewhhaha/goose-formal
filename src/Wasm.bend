@@ -4143,6 +4143,182 @@ def constant_result(code: Code,ls: Locals,m: Nat) -> S.Value:
       S.choose(S.bit(Nat.is_eq(x,0n)),S.buffer(xs),both)
     case body args: write_constant(body,args,m)
 
+# Constants passed to an outlined writer keep their compact immediate.
+# Compute on the two's complement bits, low bit first, so no literal
+# expands to a unary natural. Nil means that the slot is not a literal.
+def literal64(v: Slot) -> List<&2,Bool>:
+  match v:
+    case Long{n}: B.digits(64n,n)
+    case Limit{negative,k}: B.endpoint(negative,k)
+    case Power{k}: B.unit64(k)
+    case Pattern{+bits}: Bool.pick(List<&2,Bool>,Nat.is_eq(B.width(bits),64n),bits,Nil{})
+    case _: Nil{}
+
+def literal32_bits(v: Slot) -> List<&2,Bool>:
+  match v:
+    case Flag{b}: B.digits(32n,Bool.pick(Nat,b,1n,0n))
+    case Small{n}: B.digits(32n,n)
+    case Large{n}: B.digits(32n,n)
+    case Full32{n}: B.digits(32n,n)
+    case Offset{n}: B.digits(32n,n)
+    case AllOnes32{}: B.ones(32n)
+    case Pattern{+bits}: Bool.pick(List<&2,Bool>,Nat.is_eq(B.width(bits),32n),bits,Nil{})
+    case _: Nil{}
+
+# The most significant unequal bit decides the order. At the sign
+# bit a one denotes the smaller number.
+def signed_below(xs: List<&2,Bool>,ys: List<&2,Bool>,less: Bool) -> Bool:
+  match xs ys:
+    case +x <> Nil{} y <> Nil{}: Bool.pick(Bool,Bool.xor(x,y),x,less)
+    case x <> xs +y <> ys: signed_below(xs,ys,Bool.pick(Bool,Bool.xor(x,y),y,less))
+    case _ _: False{}
+
+def literal_binary(i: Instr,a: List<&2,Bool>,b: List<&2,Bool>) -> Slot:
+  match i:
+    case LtS64{}: Flag{signed_below(a,b,False{})}
+    case GeS64{}: Flag{Bool.not(signed_below(a,b,False{}))}
+    case LtS32{}: Flag{signed_below(a,b,False{})}
+    case GeS32{}: Flag{Bool.not(signed_below(a,b,False{}))}
+    case And64{}: Pattern{B.intersect(a,b)}
+    case And32{}: Pattern{B.intersect(a,b)}
+    case Or64{}: Pattern{B.union(a,b)}
+    case _: Unknown{}
+
+# The kernel evaluates by name. Matching each bit before it is stored
+# keeps a later use from repeating the arithmetic that produced it.
+def settle_bits(bits: List<&2,Bool>,next: List<&2,Bool> -> Flow) -> Flow:
+  match bits:
+    case Nil{}: next(Nil{})
+    case True{} <> rest: settle_bits(rest,known => next(True{} <> known))
+    case False{} <> rest: settle_bits(rest,known => next(False{} <> known))
+
+def settle_byte(n: Nat,next: Nat -> Flow) -> Flow:
+  match n:
+    case 0n: next(0n)
+    case 1n+k: settle_byte(k,known => next(1n+known))
+
+def settle_bytes(xs: List<&2,Nat>,next: List<&2,Nat> -> Flow) -> Flow:
+  match xs:
+    case Nil{}: next(Nil{})
+    case x <> rest: settle_byte(x,known => settle_bytes(rest,tail => next(known <> tail)))
+
+def push_literal(v: Slot,ls: Locals,s: Stack,st: State) -> Flow:
+  match v:
+    case Pattern{bits}: settle_bits(bits,known => push(Pattern{known},ls,s,st))
+    case Small{n}: settle_byte(n,known => push(Small{known},ls,s,st))
+    case Flag{True{}}: push(Flag{True{}},ls,s,st)
+    case Flag{False{}}: push(Flag{False{}},ls,s,st)
+    case _: Trap{}
+
+# The width belongs to the instruction. Both operands must have it.
+def literal_pair(i: Instr,n: Nat,+a: List<&2,Bool>,+b: List<&2,Bool>,ls: Locals,s: Stack,st: State) -> Flow:
+  +n = n
+  ok = Bool.and(Nat.is_eq(B.width(a),n),Nat.is_eq(B.width(b),n))
+  push_literal(Bool.pick(Slot,ok,literal_binary(i,a,b),Unknown{}),ls,s,st)
+
+def literal_unary(n: Nat,+bits: List<&2,Bool>,result: Slot,ls: Locals,s: Stack,st: State) -> Flow:
+  push_literal(Bool.pick(Slot,Nat.is_eq(B.width(bits),n),result,Unknown{}),ls,s,st)
+
+# An aligned word in the live frame is eight little-endian bytes.
+def literal_bytes64(n: Nat,+bits: List<&2,Bool>) -> List<&2,Nat>:
+  match n:
+    case 0n: Nil{}
+    case 1n+k: B.value(B.truncate(8n,bits)) <> literal_bytes64(k,B.skip(8n,bits))
+
+def joined_bytes(xs: List<&2,Nat>) -> Nat:
+  match xs:
+    case Nil{}: 0n
+    case x <> rest: B.join(8n,x,joined_bytes(rest))
+
+def loaded_word(v: Slot) -> Slot:
+  match v:
+    case Parcel{xs}: Long{joined_bytes(xs)}
+    case _: Unknown{}
+
+def store_literal(+bits: List<&2,Bool>,at: Nat,ls: Locals,s: Stack,st: State) -> Flow:
+  done = settle_bytes(literal_bytes64(8n,bits),known => write_bytes(Parcel{known},Frame{at},ls,s,st))
+  Fork{Nat.is_eq(B.width(bits),64n),done,Trap{}}
+
+# A byte address computed from the cursor must stay in the live frame.
+def literal_address(+at: Nat,ls: Locals,s: Stack,st: State) -> Flow:
+  match st:
+    case Writing{sp,buf,ys,n,pos,cap,Area{+top,mem,image}}:
+      Fork{Nat.is_lt(at,top),Run{ls,Push{Frame{at},s},Writing{sp,buf,ys,n,pos,cap,Area{top,mem,image}}},Trap{}}
+    case _: Trap{}
+
+def literal_op(i: Instr,s: Stack,ls: Locals,+st: State) -> Flow:
+  match i s:
+    case Wrap64{} Push{v,rest}:
+      +bits = literal64(v)
+      literal_unary(64n,bits,Pattern{B.truncate(32n,bits)},ls,rest,st)
+    case ExtendS32{} Push{v,rest}:
+      +bits = literal32_bits(v)
+      literal_unary(32n,bits,Pattern{B.signed32(bits)},ls,rest,st)
+    case And32{} Push{Mask{},Push{v,rest}}:
+      +bits = literal32_bits(v)
+      literal_unary(32n,bits,Small{B.value(B.truncate(8n,bits))},ls,rest,st)
+    case ShrS64{} Push{Long{7n},Push{v,rest}}:
+      +bits = literal64(v)
+      literal_unary(64n,bits,Pattern{B.pad(64n,B.at(63n,bits),B.skip(7n,bits))},ls,rest,st)
+    case Add32{} Push{Offset{n},Push{Frame{at},rest}}:
+      literal_address(Nat.add(at,n),ls,rest,st)
+    case Load64{} Push{Frame{at},rest}:
+      push(loaded_word(block_load(8n,Frame{at},st)),ls,rest,st)
+    case Store64{} Push{v,Push{Frame{at},rest}}:
+      store_literal(literal64(v),at,ls,rest,st)
+    case LtS64{} Push{b,Push{a,rest}}: literal_pair(LtS64{},64n,literal64(a),literal64(b),ls,rest,st)
+    case GeS64{} Push{b,Push{a,rest}}: literal_pair(GeS64{},64n,literal64(a),literal64(b),ls,rest,st)
+    case And64{} Push{b,Push{a,rest}}: literal_pair(And64{},64n,literal64(a),literal64(b),ls,rest,st)
+    case Or64{} Push{b,Push{a,rest}}: literal_pair(Or64{},64n,literal64(a),literal64(b),ls,rest,st)
+    case LtS32{} Push{b,Push{a,rest}}: literal_pair(LtS32{},32n,literal32_bits(a),literal32_bits(b),ls,rest,st)
+    case GeS32{} Push{b,Push{a,rest}}: literal_pair(GeS32{},32n,literal32_bits(a),literal32_bits(b),ls,rest,st)
+    case And32{} Push{b,Push{a,rest}}: literal_pair(And32{},32n,literal32_bits(a),literal32_bits(b),ls,rest,st)
+    case _ _: Trap{}
+
+# The ordinary rules go first. Except for the two cases in literal_step,
+# only an instruction they reject can use the literal rules.
+def literal_retry(f: Flow,i: Instr,s: Stack,ls: Locals,st: State) -> Flow:
+  match f:
+    case Trap{}: literal_op(i,s,ls,st)
+    case other: other
+
+def literal_rules(+i: Instr,+s: Stack,+ls: Locals,+st: State,m: Nat,budget: Nat) -> Flow:
+  literal_retry(advance_step(i,s,ls,st,m,budget),i,s,ls,st)
+
+# Outside a row under construction the ordinary rules reject this
+# store, but only after inspecting the caller's bytes. Those can be
+# variables here, so select the literal rule first. A constant of
+# 512 or more starts as bits instead of a long unary natural. The
+# ordinary rules still handle the masks of the unsigned encoder. Both
+# forms denote the same 64 bits.
+def literal_step(i: Instr,s: Stack,ls: Locals,st: State,m: Nat,budget: Nat) -> Flow:
+  match i s st:
+    case Store64{} Push{Long{x},Push{Frame{at},rest}} Writing{sp,buf,ys,n,pos,cap,Area{top,mem,Unknown{}}}:
+      store_literal(B.digits(64n,x),at,ls,rest,Writing{sp,buf,ys,n,pos,cap,Area{top,mem,Unknown{}}})
+    case Extended64{Groups{low,4n++high}} s st:
+      push_literal(Pattern{B.expand([low,4n+high],64n)},ls,s,st)
+    case i s st: literal_rules(i,s,ls,st,m,budget)
+
+# A loop in the signed encoder runs once per emitted group. Another
+# pass cannot allocate a frame or move the scratch pointer.
+def literal_turn(remaining: Nat,body: Code,ls: Locals,state: State,m: Nat) -> Flow:
+  drive(~literal_step,~nested,body,Run{ls,EmptyStack{},state},m,0n,0n,0n)
+
+def literal_loop(body: Code,ls: Locals,state: State,first: Flow,m: Nat,limit: Nat) -> Flow:
+  match body:
+    case Block{Step{Get{i},tail},rest}:
+      rounds_by(~literal_turn,limit,Block{Step{Get{i},tail},rest},Jump{0n,ls,state},m)
+    case other: bounded(other,ls,state,first,m,limit)
+
+def fixed_in(+code: Code,f: Flow,m: Nat,budget: Nat) -> Flow:
+  drive(~literal_step,~literal_loop,code,f,m,10n,10n,budget)
+
+# A fixed sequence of writer calls nests frames above the caller's.
+# The budget is the checked peak of all simultaneously live frames.
+def fixed_writer(+code: Code,+ls: Locals,m: Nat) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
+  observe(fixed_in(code,start,m,reservation(code)))
+
 # A pair of writes reloads the field pointer twice. Execute each
 # address calculation and its checked helper calls in order. Only
 # the header pointer can be observed before either writer runs.

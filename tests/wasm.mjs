@@ -24,6 +24,7 @@ import { byteRecord } from "./byte_record.mjs";
 import { linearLookup } from "./linear_lookup.mjs";
 import { lifetimeRoot, rootClass } from "./lifetime_roots.mjs";
 import { expose } from "./expose.mjs";
+import { fixedWriter, fixedWriters } from "./fixed_writers.mjs";
 import { checkReceiver, checkRecordOutput } from "../tools/receiver.mjs";
 
 // Reinterpret float results inside Wasm. Passing an f32 to JS first
@@ -4831,7 +4832,7 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     rejected++;
   }
   console.log(name, passed, "writes and", rejected, "expected bounds traps");
-} else if (name in wordOps || name in memarg || ["wa_op", "wb_u", "wb_s", "wb_signed_op", "wb_i32", "wb_i64", "wa_const", "wa_add", "cg_const_integer", "cg_scale_index", "wb_op", "wb_mem", "wb_pair", "wb_triplet", "wb_copy", "wb_fill"].includes(name)) {
+} else if (name in wordOps || name in memarg || ["wa_op", "wb_u", "wb_s", "wb_signed_op", "wb_i32", "wb_i64", "wa_const", "wa_add", "cg_const_integer", "cg_scale_index", "wb_op", "wb_mem", "wb_pair", "wb_triplet", "wb_copy", "wb_fill", ...fixedWriters].includes(name)) {
   const memory = instance.exports.memory.buffer;
   const actual = Buffer.from(memory);
   const expected = Buffer.from(actual);
@@ -4847,7 +4848,9 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
                    cg_scale_index: 12,
                    ws_ptr: 12, ws_count: 12, ws_len: 13, wa_op: 1, wa_truth: 2,
                    wa_load: 12, wa_store: 12, wc_load: 12, wc_store: 12,
-                   ws_load: 31, ws_store: 31};
+                   ws_load: 31, ws_store: 31,
+                   cg_allocator_body: 278, cg_float_wrap_body: 394, cg_header_publish_body: 407,
+                   cg_prefix_mapping_body: 353};
   const width = literal?.length ?? immediate ?? reserve[name] ??
     (name in wordOps ? 1 : integer ? 10 : name === "wb_pair" ? 2 : 3);
   const vectors = [];
@@ -4879,6 +4882,14 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     assert.equal(signature.globals[0].name, "cg_wide");
     for (const [args, encoded] of lebVectors(false)) {
       for (const bit of [0, 1]) vectors.push([args, [...memarg[name][bit], ...encoded], bit]);
+    }
+  } else if (fixedWriters.includes(name)) {
+    if (name === "cg_float_wrap_body") {
+      assert.equal(signature.globals, undefined);
+      vectors.push([[], fixedWriter(name, false)]);
+    } else {
+      assert.equal(signature.globals[0].name, "cg_wide");
+      for (const bit of [0, 1]) vectors.push([[], fixedWriter(name, Boolean(bit)), bit]);
     }
   } else if (name in wordOps) {
     assert.equal(signature.globals[0].name, "cg_wide");
