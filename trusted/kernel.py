@@ -1976,7 +1976,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             raise ValueError("invalid spare row reservation")
     if target is not None:
         rounds = {fn["function"]: fn["rounds"] for fn in capture["functions"][1:] if "rounds" in fn}
-        named = {item["function_index"]: item["name"] for item in target["callees"]}
+        named = {item["function_index"]: item["name"] for item in target.get("callees", [])}
         listed = target.get("rounds", [])
         if (set(rounds.values()) - {65} or root.get("rounds", 65) != 65 or len(set(listed)) != len(listed)
                 or [named.get(i) for i in listed] != [n for n in rounds if n in named.values()]):
