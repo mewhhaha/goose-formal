@@ -1,4 +1,4 @@
-"""Reject proofs whose operands encode as different Wasm instructions."""
+"""Reject proofs over Wasm that an engine runs differently from the interpreter."""
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 import json
@@ -14,7 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from trusted import kernel, reference
 from trusted.kernel import constructor, nat, vector
-from trusted.layout import Reader, layout
+from trusted.layout import Reader, helper_signature, layout
+from trusted.wasm import Body
 
 
 def reject(why, action, *args):
@@ -166,13 +167,16 @@ def ranges():
     """Compare every boundary of the audit with BendTT's evaluation of the encoder."""
     good, outside = list(faithful()), "operand outside its encoded range"
     for tag, fields, _ in good:
-        kernel.audit_operands(define("code", step(tag, fields)), "code")
+        kernel.audit_code(define("code", step(tag, fields)), "code")
     for tag, fields, *_ in ALIASES + OUTSIDE:
-        reject(outside, kernel.audit_operands, define("code", step(tag, fields)), "code")
-    call = lambda *pair: constructor("Wasm_3a_Call", quote(pair), nat(2), END, END)
-    kernel.audit_operands(define("code", call(127, 127)), "code")
+        reject(outside, kernel.audit_code, define("code", step(tag, fields)), "code")
+    call = lambda low, high, body: constructor("Wasm_3a_Call", quote((low, high)), nat(2), body, END)
+    found = kernel.audit_code(define("code", call(127, 127, "Target_3a_callee16383")), "code")
+    assert found[1] == {("callee", 16383)}
+    for body in (END, "Target_3a_callee3", "Target_3a_other5"):
+        reject("unrecognized Wasm callee", kernel.audit_code, define("code", call(5, 0, body)), "code")
     for pair in ((128, 0), (0, 128)):
-        reject(outside, kernel.audit_operands, define("code", call(*pair)), "code")
+        reject(outside, kernel.audit_code, define("code", call(*pair, END)), "code")
 
     # New operands must be given a range here before a proof can use them.
     instr = (ROOT / "src/Wasm.bend").read_text().split("\ntype Instr is Data:\n")[1].split("\n\n")[0]
@@ -199,25 +203,26 @@ def hidden():
     bad = step("Set", (128,))
     split = define("code", "(Target_3a_code__first Target_3a_code__second)")
     first = define("code__first", step("Get", (0,), "x0"), hole=True)
-    kernel.audit_operands(split + first + define("code__second", step("Drop", ())), "code")
+    kernel.audit_code(split + first + define("code__second", step("Drop", ())), "code")
     outside = "Set operand outside its encoded range"
-    reject(outside, kernel.audit_operands, split + first + define("code__second", bad), "code")
-    reject(outside, kernel.audit_operands,
+    reject(outside, kernel.audit_code, split + first + define("code__second", bad), "code")
+    reject(outside, kernel.audit_code,
            split + define("code__first", step("Set", (128,), "x0"), hole=True) + define("code__second", END), "code")
     for operand in ("(Nat.add " + nat(100) + " " + nat(28) + ")", "Target_3a_operand", "x0"):
         term = step("Set", (0,)).replace(nat(0), operand, 1)
-        reject("unrecognized Set operand", kernel.audit_operands, define("code", term), "code")
+        reject("unrecognized Set operand", kernel.audit_code, define("code", term), "code")
     for term in ("(Wasm_3a_rewind " + bad + " " + END + ")", "Model_3a_code", "x0"):
-        reject("unrecognized Wasm code term", kernel.audit_operands, define("code", term), "code")
+        reject("unrecognized Wasm code term", kernel.audit_code, define("code", term), "code")
     for book in ("", define("code", END) * 2, define("code", END) + define("code", END).replace("\n", "\nopaque ", 1)):
-        reject("unrecognized Wasm code definition", kernel.audit_operands, book, "code")
+        reject("unrecognized Wasm code definition", kernel.audit_code, book, "code")
     print("Rejected computed operands, foreign code terms and ambiguous definitions")
 
 
-def refused(command, receipt, why):
-    result = subprocess.run([ROOT / "gooxedo", command[0], receipt, *command[1:]], capture_output=True, text=True)
-    if result.returncode != 1 or why not in result.stderr:
-        raise AssertionError(f"forged receipt with {command}: {result}")
+def refused(receipt, why, *commands):
+    for command in commands or (["replay", "--kernel-only"],):
+        result = subprocess.run([ROOT / "gooxedo", command[0], receipt, *command[1:]], capture_output=True, text=True)
+        if result.returncode != 1 or why not in result.stderr:
+            raise AssertionError(f"forged receipt with {command}: {result}")
 
 
 def pinned(result, folder, target, signature, function, scope, post):
@@ -226,8 +231,40 @@ def pinned(result, folder, target, signature, function, scope, post):
     return claims, {**checks, "interpreters": reference.audit(folder, book, True, scope is not None)}
 
 
-def forge(work, name, source, body, code, answer, unlink=False):
-    """Prove a claim about f over a replaced body that a Wasm engine runs differently."""
+def code(*steps):
+    """Render Bend code from instructions, nested bodies and calls."""
+    out = "W.End{}"
+    for tag, *args in reversed(steps):
+        if tag == "Call":
+            index, arity = args
+            out = f"W.Call{{{bend((index & 127, index >> 7))}, {arity}n, callee{index}(), {out}}}"
+        elif args and isinstance(args[0], list):
+            out = f"W.{tag}{{{', '.join(code(*body) for body in args)}, {out}}}"
+        else:
+            out = f"W.Step{{W.{tag}{{{', '.join(map(bend, args))}}}, {out}}}"
+    return out
+
+
+def rebuild(module, edits):
+    out, reader = bytearray(module[:8]), Reader(module)
+    reader.i = 8
+    while reader.i < len(module):
+        kind, section = reader.byte(), reader.part().data
+        if kind in edits:
+            table = Reader(section)
+            count, body = edits[kind](table.u32(), table)
+            section = bytes([*uleb(count), *body])
+        out += bytes([kind, *uleb(len(section))]) + section
+    return bytes(out)
+
+
+def forge(work, name, source, attack, answer):
+    """Prove a claim about f over a replaced body that a Wasm engine runs differently.
+
+    The attack receives the quoted target, its module layout and the exports.
+    It returns the local groups, bytes and Bend code of f with other edits of
+    module sections.
+    """
     path = work / f"{name}.goose"
     path.write_text(source)
     loader = SourceFileLoader("forged_gooxedo", str(ROOT / "gooxedo"))
@@ -236,37 +273,21 @@ def forge(work, name, source, body, code, answer, unlink=False):
     loader.exec_module(cli)
     model, capture, (quoted, module), record = cli.extract(path, "f", 2)
     binary, index = layout(module), quoted.metadata["function_index"]
-    exports = {}
-    for i in range(binary.imported, binary.imported + len(binary.bodies)):
-        exports.update(dict.fromkeys(binary.body(i)[2]["exports"], i))
-    local, data = body(exports)
-
-    out, reader = bytearray(module[:8]), Reader(module)
-    reader.i = 8
-    while reader.i < len(module):
-        kind, section = reader.byte(), reader.part().data
-        if kind == 10:
-            table = Reader(section)
-            bodies = [table.take(table.u32()) for _ in range(table.u32())]
-            bodies[index - binary.imported] = bytes([*local, *data])
-            section = bytes(uleb(len(bodies))) + b"".join(bytes(uleb(len(b))) + b for b in bodies)
-        out += bytes([kind, *uleb(len(section))]) + section
-    forged = bytes(out)
-    quoted.metadata.update(layout(forged).body(index)[2])
+    exports = {name: i for i, names in binary.exports.items() for name in names}
     target = quoted.bodies[index]
-    target.code, target.instructions, target.split = code(exports), bytes(data), None
-    if unlink:
-        # The receipt names no calls and the proof has no law about them.
-        modules = quoted.modules
+    target.split = None
+    local, data, target.code, edits, added = attack(quoted, binary, exports)
+    target.instructions = bytes(data)
 
-        def unlinked(*args):
-            text, files = modules(*args)
-            changed = re.sub(r"law linkage:.*?def linkage\(\):\n  \{==\}\n", "", text, flags=re.S)
-            assert changed != text
-            for key in ("calls", "callees"):
-                quoted.metadata.pop(key, None)
-            return changed, files
-        quoted.modules, target.calls = unlinked, []
+    def bodies(count, table):
+        found = [table.take(table.u32()) for _ in range(count)]
+        found[index - binary.imported] = bytes([*local, *data])
+        found.extend(added)
+        return len(found), b"".join(bytes(uleb(len(b))) + b for b in found)
+    forged = rebuild(module, {**edits, 10: bodies})
+    parsed = layout(forged)
+    for entry in (quoted.metadata, *quoted.metadata.get("callees", [])):
+        entry.update(parsed.body(entry["function_index"])[2])
     run = ("const m = await WebAssembly.compile(require('fs').readFileSync(0));"
            "const host = new Proxy({}, {get: () => new Proxy({}, {get: () => () => 0})});"
            "console.log(String((await WebAssembly.instantiate(m, host)).exports.f(7n)));")
@@ -275,32 +296,32 @@ def forge(work, name, source, body, code, answer, unlink=False):
         raise AssertionError(f"forged module did not return {answer}: {result}")
 
     # Build the receipt as if these audits did not exist. BendTT accepts it.
-    checked, full = kernel.audit_operands, cli.audit
-    kernel.audit_operands = lambda *_: None
-    if unlink:
-        cli.audit = lambda *args, pin: pinned(full(*args), *args)
+    checked, full = kernel.audit_code, cli.audit
+    kernel.audit_code = lambda *_: None
+    cli.audit = lambda *args, pin: pinned(full(*args), *args)
     try:
         folder, _ = cli.verify(model, capture, (quoted, forged), record, None)
     finally:
-        kernel.audit_operands, cli.audit = checked, full
+        kernel.audit_code, cli.audit = checked, full
     folder = Path(folder)
     return folder if folder.is_file() else folder / "receipt.json", forged
+
+
+IDENTITY = "export fn f(x: i64) -> i64 {\n    return x;\n}\n"
+COMMANDS = (["replay", "--kernel-only"], ["replay"], ["predicate", "--wasm"])
 
 
 def absorbed(work):
     """Prove f(x) = x over bytes that a Wasm engine runs as f(x) = 5."""
     # In the second and third local.set, 128 continues the LEB. An engine
     # reads one large local index and skips i64.const together with it.
-    ops = [("Get", 0), ("Set", 26), ("Const64", 5), ("Get", 0), ("Set", 128), ("Const64", 33), ("Drop",),
-           ("Get", 0), ("Set", 128), ("Const64", 32), ("Drop",), ("Drop",), ("Get", 26)]
+    steps = [("Get", 0), ("Set", 26), ("Const64", 5), ("Get", 0), ("Set", 128), ("Const64", 33), ("Drop",),
+             ("Get", 0), ("Set", 128), ("Const64", 32), ("Drop",), ("Drop",), ("Get", 26)]
     data = bytes.fromhex("2000211a42052000218042211a2000218042201a1a201a0b")
-    steps = ["W.Step{W." + tag + "{" + "".join(f"{n}n" for n in args) + "}" for tag, *args in ops]
-    code = ", ".join([*steps, "W.End{}"]) + "}" * len(ops)
-    receipt, forged = forge(work, "identity", "export fn f(x: i64) -> i64 {\n    return x;\n}\n",
-                            lambda _: ([*uleb(1), *uleb(9000), 0x7e], data), lambda _: code, b"5")
+    receipt, forged = forge(work, "operands", IDENTITY,
+                            lambda *_: ([*uleb(1), *uleb(9000), 0x7e], data, code(*steps), {}, []), b"5")
     outside = "Set operand outside its encoded range"
-    for command in (["replay", "--kernel-only"], ["replay"], ["predicate", "--wasm"]):
-        refused(command, receipt, outside)
+    refused(receipt, outside, *COMMANDS)
 
     # The same audit covers a callee's instructions.
     book = (receipt.parent / "Proof.bendtt").read_text()
@@ -308,29 +329,124 @@ def absorbed(work):
     callee = book.replace("Target_3a_code", "Target_3a_callee9").replace("Target_3a_encoding :", "Target_3a_encoding9 :")
     for text, i in ((book, None), (callee, 9)):
         reject(outside, kernel.audit_encoding, text, forged, meta, i)
-    print("Rejected a proof of f(x) = x over Wasm that returns 5, in replay and predicate checks")
+    print("Rejected operands that turn f(x) = x into f(x) = 5, in replay and predicate checks")
 
 
 def unlinked(work):
     """Prove f(x) = x over a call to g(x) = 3 * x, whose body the proof replaces."""
-    source = ("export fn g(x: i64) -> i64 {\n    return x * 3;\n}\n"
-              "export fn f(x: i64) -> i64 {\n    return x;\n}\n")
+    def attack(quoted, binary, exports):
+        g, modules = exports["g"], quoted.modules
 
-    def code(exports):
-        pair = f"W.Groups{{{exports['g'] & 127}n, {exports['g'] >> 7}n}}"
-        return f"W.Step{{W.Get{{0n}}, W.Call{{{pair}, 1n, W.Step{{W.Get{{0n}}, W.End{{}}}}, W.End{{}}}}}}"
-    receipt, _ = forge(work, "unlinked", source, lambda exports: ([0], [32, 0, 16, *uleb(exports["g"]), 11]),
-                       code, b"21", unlink=True)
-    for command in (["replay", "--kernel-only"], ["replay"], ["predicate", "--wasm"]):
-        refused(command, receipt, "missing Wasm call bindings")
-    print("Rejected a proof that replaces a callee and leaves the call out of its receipt")
+        def changed(*args):
+            text, files = modules(*args)
+            # The receipt names no calls and the proof has no law about them.
+            short = re.sub(r"law linkage:.*?def linkage\(\):\n  \{==\}\n", "", text, flags=re.S)
+            assert short != text
+            del quoted.metadata["calls"], quoted.metadata["callees"]
+            body = f"def callee{g}() -> W.Code:\n  {code(('Get', 0))}\n\n"
+            return short.replace("def code() ->", body + "def code() ->", 1), files
+        quoted.modules = changed
+        return [0], [32, 0, 16, *uleb(g), 11], code(("Get", 0), ("Call", g, 1)), {}, []
+    source = "export fn g(x: i64) -> i64 {\n    return x * 3;\n}\n" + IDENTITY
+    receipt, _ = forge(work, "unlinked", source, attack, b"21")
+    refused(receipt, "missing Wasm call bindings", *COMMANDS)
+    print("Rejected a call that the receipt leaves out")
+
+
+def runtime_globals(aliases):
+    """Add the runtime's mutable i32 globals up to index 11."""
+    def edit(count, table):
+        assert count < 12
+        extra = [b"\x7f\x01\x41" + bytes([aliases * (i == 11)]) + b"\x0b" for i in range(count, 12)]
+        return 12, table.data[table.i:] + b"".join(extra)
+    return edit
+
+
+def aliased(work):
+    """Prove f(x) = x over a branch on global 11, which starts at one."""
+    data = bytes.fromhex("230b047e42050520000b0b")
+    steps = code(("ReadAliases",), ("If64", [("Const64", 5)], [("Get", 0)]))
+    receipt, forged = forge(work, "aliased", IDENTITY, lambda *_: ([0], data, steps, {6: runtime_globals(1)}, []), b"5")
+    refused(receipt, "forwarding list global 11 must start at zero")
+
+    # An honest initial value still needs the assumption in the receipt.
+    meta, start = json.loads(receipt.read_bytes())["wasm"], b"\x7f\x01\x41\x01\x0b"
+    at = forged.rindex(start, 0, meta["body_offset"])
+    honest = forged[:at] + start.replace(b"\x41\x01", b"\x41\x00") + forged[at + len(start):]
+    functions = {meta["function_index"]: ({"ReadAliases"}, set())}
+    reject("missing runtime forwarding assumption", kernel.audit_profile, honest, meta, functions, {})
+    kernel.audit_profile(honest, {**meta, "empty_channels": True}, functions, {})
+    print("Rejected a nonzero forwarding list and an unstated assumption about it")
+
+
+def returned(work):
+    """Prove f(x) = x with a value that a function without results returns."""
+    def attack(quoted, binary, _):
+        helper = binary.imported + len(binary.bodies)
+        resolver = helper + 1
+        types = []
+
+        def signatures(count, table):
+            types.extend([count, count + 1])
+            return count + 2, table.data[table.i:] + bytes.fromhex("60027f7f0060027f7f017f")
+
+        def declared(count, table):
+            return count + 2, table.data[table.i:] + bytes([*uleb(types[0]), *uleb(types[1])])
+        void = bytes.fromhex("20000f0b")
+        # The branch out of the block drops the operand that is left over in
+        # the interpreter or missing in an engine.
+        body = bytes([65, 0, 65, 1, 65, 0, 16, *uleb(helper)]) + bytes.fromhex("2101024020010f0b000b")
+        quoted.bodies = {
+            helper: Body(void, code(("Get", 0), ("ReturnOne",)), []),
+            resolver: Body(body, code(("False32",), ("True32",), ("False32",), ("Call", helper, 2), ("Set", 1),
+                                      ("Block", [("Get", 1), ("ReturnOne",)]), ("Unreachable",)), []),
+            quoted.metadata["function_index"]: quoted.bodies[quoted.metadata["function_index"]]}
+        calls = [[resolver, 2], [helper, 2]]
+        quoted.bodies[quoted.metadata["function_index"]].calls = calls
+        quoted.metadata.update(
+            calls=calls, index_encoding="uleb2", empty_channels=True, empty_pages=True,
+            callees=[{"function_index": helper, **helper_signature((b"\x7f\x7f", b""))},
+                     {"function_index": resolver, **helper_signature((b"\x7f\x7f", b"\x7f"))}])
+        # Save the page mark first, so that the page resolver's premise holds.
+        data = (bytes.fromhex("23012102230821034100410010") + bytes(uleb(resolver))
+                + bytes.fromhex("047e20000542050b0b"))
+        steps = code(("ReadSP",), ("Set", 2), ("ReadMark",), ("Set", 3), ("False32",), ("False32",),
+                     ("Call", resolver, 2), ("If64", [("Get", 0)], [("Const64", 5)]))
+        return [1, 3, 0x7f], data, steps, {1: signatures, 3: declared, 6: runtime_globals(0)}, [b"\0" + void, b"\0" + body]
+    receipt, _ = forge(work, "returned", IDENTITY, attack, b"5")
+    refused(receipt, "return outside single-result helper")
+    print("Rejected a value returned by a function without results")
+
+
+def recursion():
+    """An empty leaf may only stand for a call inside its own function."""
+    def profile(calls, **fields):
+        target = {"function_index": 0, "callees": [{"function_index": i} for i in calls if i], **fields}
+        kernel.audit_profile(b"", target, {i: (set(), set(found)) for i, found in calls.items()}, {})
+    call, leaf = (lambda i: ("callee", i)), (lambda i: ("return", i))
+    entry = [call(1), call(2)]
+    profile({0: [call(1)], 1: [call(2)], 2: []})
+    profile({0: [call(0), *entry], 1: [leaf(1), call(3)], 2: [leaf(2)], 3: []}, nested=[1, 2], recursive=True)
+    unbound = "unbound recursive Wasm call"
+    for calls in ({0: [call(0)]}, {0: [call(1)], 1: [call(0)]}, {0: [call(1)], 1: [call(1)]}, {0: [call(1)], 1: [leaf(1)]},
+                  {0: [leaf(1)], 1: []}, {0: [call(7)]}):
+        reject(unbound, profile, calls)
+    reject(unbound, lambda: profile({0: [call(1)], 1: [call(0)]}, recursive=True))
+    crossed = "nested query calls another recursive query"
+    for calls in ({0: entry, 1: [leaf(1), call(2)], 2: [leaf(2)]},
+                  {0: entry, 1: [leaf(1), call(3)], 2: [leaf(2)], 3: [call(2)]}):
+        reject(crossed, lambda: profile(calls, nested=[1, 2]))
+    print("Rejected unbound recursive calls and nested queries that call each other")
 
 
 def check(work):
     ranges()
     hidden()
+    recursion()
     absorbed(work)
     unlinked(work)
+    aliased(work)
+    returned(work)
 
 
 if __name__ == "__main__":

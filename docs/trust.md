@@ -90,9 +90,17 @@ instructions with operands. A new instruction needs its range in the
 
 A call in the proof also carries the body that the interpreter runs. The
 replay check requires the list of calls and callees in the receipt and
-compares each body with the module. Receipts before format 8 have no
-interpreter fingerprints, so neither check protects them. Pass
-`--require-current` to refuse them.
+compares each body with the module.
+
+Three rules of the decoder protect assumptions of the interpreter, and
+the replay check repeats them. Only the page resolver may return early.
+A recursive call stands for its own function, and one nested query
+cannot call another. A body that reads the forwarding list needs global
+11 to start at zero, and outside a writer the receipt must state that
+assumption.
+
+These checks rely on the interpreter fingerprints. Receipts before
+format 8 have none. Pass `--require-current` to refuse them.
 
 A successful encoding alone says nothing about which bytes the
 function will write when it runs.
