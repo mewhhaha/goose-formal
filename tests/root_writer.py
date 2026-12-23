@@ -9,10 +9,12 @@ import tempfile
 from branch_walks import check_examples
 from changes import checked_rows, reject_ir, reject_wasm
 from closed_terms import ClosedBook
+from scan_flags import translated
 from trusted import capture, kernel, wasm
 from trusted.layout import Reader
 
 
+ROOT = Path(__file__).resolve().parents[1]
 MINUS = (1 << 32) - 1
 
 
@@ -143,6 +145,31 @@ def names(work, compiler):
             raise AssertionError(f"accepted a {name} without an array")
         call["first"] = kept
     print("Told array operations from user functions of the same name")
+
+
+RESIZED = """root struct Tables { items: i32[>..], other: i32[>..] }
+fn local(t: Tables&, i: i64, v: i64) { let n = i + 1; t.items.resize(n, -1); t.items[i] = v as i32; }
+fn returns(t: Tables&, i: i64, v: i64) {
+    if i < 0 { t.items.resize(1, -1); t.items[0] = v as i32; return; }
+    t.items[i] = v as i32;
+}
+fn branch(t: Tables&, i: i64, v: i64) {
+    let n = i + 1;
+    if i >= t.items.len { t.items.resize(n, -1); }
+    t.items[i] = v as i32;
+}
+"""
+
+
+def continued(work):
+    """The model and the source must agree on a statement that follows a resize."""
+    source = work / "resized.goose"
+    source.write_text(RESIZED)
+    for name in ("local", "returns", "branch"):
+        goals = subprocess.check_output([ROOT / "gooxedo", "goals", source, name, "--library"],
+                                        stderr=subprocess.DEVNULL, text=True)
+        translated(Path(goals.strip()))
+    print("Translated three updates after a resize")
 
 
 def check(folder):

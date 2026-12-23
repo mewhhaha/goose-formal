@@ -4952,8 +4952,7 @@ fn returning_edits(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, branch: Node, 
         let n = ir.nodes[id];
         let last = ir.nodes[n.next].next < 0;
         if !last {
-            let refresh = column_assignment(ir, n) || refreshes(ir, id);
-            out.append(if refresh { "S.chain(" } else { "S.bind(" });
+            out.append(if table_update(ir, id) { "S.chain(" } else { "S.bind(" });
         }
         edit(ir, f, cell, bs, id, work, out);
         if !last {
@@ -5036,8 +5035,7 @@ fn computed_edits(ir: IR, f: Node, first: i64, bs: Binding[>..]&, cell: i64,
             out.append(str(", +v", bs.len, " => "));
             bs.push(next);
         } else {
-            let refresh = column_assignment(ir, n) || refreshes(ir, id);
-            out.append(if refresh { "S.chain(" } else { "S.bind(" });
+            out.append(if table_update(ir, id) { "S.chain(" } else { "S.bind(" });
             edit(ir, f, cell, bs, id, work, out);
             out.append(str(", +v", cell, " => "));
         }

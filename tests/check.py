@@ -3957,6 +3957,7 @@ def core_checks(work):
     hash_type.embedded()
     record_answers.verify(work, GOOSEW)
     root_writer.names(work, GOOSEW)
+    root_writer.continued(work)
     defaults.verify()
 
 
