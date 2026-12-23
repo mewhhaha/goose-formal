@@ -1,0 +1,6 @@
+[
+  {
+    "function": "driver_size",
+    "requires": ["signed>=", ["len", "text"], 0]
+  }
+]

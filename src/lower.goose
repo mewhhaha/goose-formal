@@ -5757,6 +5757,18 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
             out.append(str("S.bind(S.second(v", results, "), +v", bindings.len, " => "));
             bindings.push(Binding { b.symbol, b.ty });
             close += 4;
+        } else if n.kind == N_VARIABLE && (n.flags & F_MULTI) != 0 && n.right >= 0 && !effect_call(ir, n.right) {
+            // Keep the pair in a binding of its own, so that the call runs once.
+            let a, b = pair_bindings(ir, n);
+            let outcome = bindings.len;
+            out.append("S.bind(");
+            expr(c, n.right, work, out);
+            bindings.push(Binding { -1, ir.nodes[n.right].ty });
+            out.append(str(", +v", outcome, " => S.bind(S.first(v", outcome, "), +v", bindings.len, " => "));
+            bindings.push(Binding { a.symbol, a.ty });
+            out.append(str("S.bind(S.second(v", outcome, "), +v", bindings.len, " => "));
+            bindings.push(Binding { b.symbol, b.ty });
+            close += 2;
         } else if n.kind == N_ASSIGN && cell_name(c, n.left) {
             out.append("S.bind(");
             cell_update(c, n, work, out);

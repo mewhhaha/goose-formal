@@ -47,3 +47,8 @@ def whole(xs: List<&2,Nat>, +n: Nat, +some: Bool) -> S.Atom:
       Bool.pick(S.Atom,digit(x),
         Bool.pick(S.Atom,Z.high(63n,next),result(0n,False{},False{}),whole(rest,next,True{})),
         result(n,some,False{}))
+
+# The length is compared as a signed word, so a logical length of 2^63
+# or more reads as an empty text.
+def signed(+xs: List<&2,Nat>) -> List<&2,Nat>:
+  Bool.pick(List<&2,Nat>,Cmp.is_lt(Z.compare(0n,S.count(xs))),xs,Nil{})

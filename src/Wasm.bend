@@ -2092,6 +2092,9 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Full32{B.high(16n, x)}, s}, state}
     case Shr32{} Push{Offset{24n}, Push{Full32{x}, s}}:
       Run{ls, Push{Full32{B.high(24n, x)}, s}, state}
+    # Shifting 2^k - 1 right by n leaves 2^(k - n) - 1, or zero.
+    case ShrS64{} Push{Long{n}, Push{Limit{False{},k}, s}}:
+      Run{ls, Push{Limit{False{},Nat.sub(k,B.low(6n,n))}, s}, state}
     case ShrS64{} Push{Long{n}, Push{Wide{x}, s}}:
       Run{ls, Push{Wide{S.signed_shift(x,B.low(6n,n))}, s}, state}
     case Wrap64{} Push{Octet{x}, s}:
@@ -2263,6 +2266,11 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Flag{Nat.is_ge(i, n)}, s}, state}
     case Ge64{} Push{Length{n}, Push{Index{i, limit}, s}}:
       Run{ls, Push{Flag{Nat.is_ge(i, n)}, s}, state}
+    # The packed length of a slice is a u32, extended with zeros.
+    case GeS64{} Push{Length{n}, Push{Long{i}, s}}:
+      Run{ls, Push{Flag{Cmp.is_ge(Z.compare(i,n))}, s}, state}
+    case Ge64{} Push{Length{n}, Push{Long{i}, s}}:
+      Run{ls, Push{Flag{Nat.is_ge(i,n)}, s}, state}
     case Gt64{} Push{Length{n}, Push{Long{i}, s}}:
       Run{ls, Push{Flag{greater(i, n)}, s}, state}
     case LtS64{} Push{Power{bits}, Push{Long{v}, s}}:
@@ -2848,6 +2856,8 @@ def result(stack: Stack) -> S.Value:
     case Push{Region{base, at, size, data}, EmptyStack{}}:
       S.Good{S.View{at, size, data}}
     # The second declared result is at the top of the operand stack.
+    case Push{Flag{b}, Push{Shifted64{x,n}, EmptyStack{}}}:
+      S.Good{S.Pair{S.Word{shifted_value(x,n)},S.Bit{b}}}
     case Push{Long{b}, Push{Long{a}, EmptyStack{}}}:
       S.Good{S.Pair{S.Word{a},S.Word{b}}}
     case Push{Long{i}, Push{view, EmptyStack{}}}:

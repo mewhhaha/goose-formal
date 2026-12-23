@@ -5,10 +5,12 @@ import ./Signed.bend as Z
 import ./Wasm.bend as W
 
 # The compiled decimal reader, without its code. The cursor is either the
-# caller's own reference or one word lent from the caller's frame.
+# caller's own reference or one word lent from the caller's frame. A
+# caller that lends the word can also pass only the front of its text.
 type Home is Data:
   Shared{record: Nat, old: Nat}
   Lent{}
+  Front{len: Nat}
 
 def cell(v: Nat) -> W.Slot:
   W.Entry{0n,0n,W.Long{v},W.Position{}}
@@ -16,20 +18,35 @@ def cell(v: Nat) -> W.Slot:
 def address(home: Home) -> W.Slot:
   match home:
     case Shared{record,old}: W.Mutable{record,0n,cell(old)}
-    case Lent{}: W.Frame{0n}
+    case _: W.Frame{0n}
+
+def text(home: Home, +xs: List<&2,Nat>, ptr: Nat) -> W.Slot:
+  match home:
+    case Front{len}: W.Region{ptr,0n,len,xs}
+    case _: W.DirectSlice{ptr,S.count(xs),xs}
+
+def measure(home: Home, xs: List<&2,Nat>) -> W.Slot:
+  match home:
+    case Front{len}: W.Length{len}
+    case _: W.Long{S.count(xs)}
+
+def origin(home: Home, xs: List<&2,Nat>, ptr: Nat) -> W.Slot:
+  match home:
+    case Front{len}: W.Address{ptr,0n,xs}
+    case _: W.Pointer{ptr,xs}
 
 def holding(home: Home, v: Nat) -> W.State:
   match home:
     case Shared{record,old}: W.Editing{W.Saved{},cell(v)}
-    case Lent{}: W.Copying{W.Saved{},8n,W.Cell{0n,W.Long{v},W.Unknown{}}}
+    case _: W.Copying{W.Saved{},8n,W.Cell{0n,W.Long{v},W.Unknown{}}}
 
 # Local 3 holds the starting position, 4 the value, 5 the length and 8
 # the data address. The others are temporaries.
 def ready(+xs: List<&2,Nat>, +ptr: Nat, +home: Home, start: Nat, n: Nat, +ls: W.Locals) -> W.Locals:
-  W.SetAt{8n,W.Pointer{ptr,xs},W.SetAt{7n,W.get(ls,7n),W.SetAt{6n,W.get(ls,6n),
-    W.SetAt{5n,W.Long{S.count(xs)},W.SetAt{4n,W.Long{n},W.SetAt{3n,W.Long{start},
+  W.SetAt{8n,origin(home,xs,ptr),W.SetAt{7n,W.get(ls,7n),W.SetAt{6n,W.get(ls,6n),
+    W.SetAt{5n,measure(home,xs),W.SetAt{4n,W.Long{n},W.SetAt{3n,W.Long{start},
     W.SetAt{2n,W.get(ls,2n),W.SetAt{1n,address(home),
-    W.SetAt{0n,W.DirectSlice{ptr,S.count(xs),xs},ls}}}}}}}}}
+    W.SetAt{0n,text(home,xs,ptr),ls}}}}}}}}}
 
 # The low byte of the 32-bit difference, as the masked digit.
 def digit(+b: Nat) -> Nat:

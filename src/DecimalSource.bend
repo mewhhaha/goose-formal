@@ -7,11 +7,13 @@ import ./Semantics.bend as S
 type Place is Data:
   Alone{}
   Number{}
+  Size{}
 
 def base(place: Place) -> Nat:
   match place:
     case Alone{}: 0n
     case Number{}: 2n
+    case Size{}: 6n
 
 # The captured loop of a decimal reader. Its bindings are the text, the
 # cursor, the starting position, the value and the digit, numbered from k.
@@ -48,9 +50,13 @@ def raw(+n: Nat, +place: Place, +e: G.Env, +p: S.Policy) -> Raw(place,n,e,p):
   match n place:
     case 0n Alone{}: {==}
     case 0n Number{}: {==}
+    case 0n Size{}: {==}
     case 1n+ +i Alone{}:
       %raw(i,Alone{},next(0n,e,p),p) : {G.execute(G.descend(1n+i,0n,body(0n)),e,p) == turn(0n,i,e,p,_) : S.Value}
       {==}
     case 1n+ +i Number{}:
       %raw(i,Number{},next(2n,e,p),p) : {G.execute(G.descend(1n+i,0n,body(2n)),e,p) == turn(2n,i,e,p,_) : S.Value}
+      {==}
+    case 1n+ +i Size{}:
+      %raw(i,Size{},next(6n,e,p),p) : {G.execute(G.descend(1n+i,0n,body(6n)),e,p) == turn(6n,i,e,p,_) : S.Value}
       {==}

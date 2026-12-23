@@ -4593,7 +4593,7 @@ class Projection:
         A subslice is never longer than its base. The bound only limits how
         long execution may run, and running out of trips is a fault.
         """
-        if "word_cell" not in target or "span" not in target:
+        if "cursor_span" not in target:
             return
         arg = args[target["slots"].index(target["span"])]
         if arg["kind"] == 23:
@@ -4604,7 +4604,7 @@ class Projection:
         require(binding["slot"] in entry["slots"] and entry.setdefault("span", binding["slot"]) == binding["slot"],
                 "conflicting slice traversal bounds")
         walk_parameter(entry)
-        entry["traversal"] = True
+        entry["traversal"] = entry["cursor_span"] = True
 
     def cursor_bound(self, fn, test, scope):
         """The slice parameter in the leading cursor < bytes.len test."""
@@ -4621,6 +4621,8 @@ class Projection:
         require(len(sources) == 1 and entry.setdefault("span", sources[0]) == sources[0],
                 "expected a direct byte slice parameter")
         walk_parameter(entry)
+        # Callers of this function inherit the same bound.
+        entry["cursor_span"] = True
         return sources[0]
 
     def cursor_loop(self, fn, loop, after, results, scope):
