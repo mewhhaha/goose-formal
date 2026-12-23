@@ -1006,7 +1006,9 @@ def audit_extension(capture):
     types = {t["id"]: t for t in capture.get("components", [])}
     if (set(plan) != {"table", "count", "helper", "call"} or not record or "others" in record
             or record["name"].startswith("const ") or root["results"] or root["params"] != [record["id"], 5]
-            or any(k in root for k in ("revision", "receiver", "guarded_push", "emission", "link", "append_field", "edit_append", "trace", "resized", "stores"))
+            or any(k in root for k in ("revision", "receiver", "guarded_push", "emission", "link", "append_field", "edit_append", "trace", "resized", "stores",
+                                  "walks", "writer", "output", "product", "row_argument", "fold", "descent", "lists"))
+            or root["reference"] is not None
             or any(f["results"] != [1] or f.get("projected", {}).get("element") != record["element"]
                    for f in capture["functions"][1:])):
         raise ValueError("invalid slot write profile")
@@ -1016,11 +1018,12 @@ def audit_extension(capture):
     slots.body(nodes.__getitem__, lambda n: tokens[n["token"]], helper, types[data["type_id"]], types[word])
     void = [n["id"] for n in nodes.values() if n["kind"] == 20 and n["type_id"] == 0]
     stores = {n["id"] for n in nodes.values() if n["kind"] == 36 and n["type_id"] == 0
-              and nodes[n["left"]]["kind"] == 21}
+              and nodes[n["left"]]["kind"] in {21, 22}}
+    reuse = nodes[nodes[nodes[helper["right"]]["first"]]["right"]]["first"]
     if (call["symbol"] != helper["symbol"] or item["symbol"] != nodes[param["next"]]["symbol"]
             or [plan["table"], plan["count"]] != [record["fields"].index(n["symbol"]) for n in (data, count)]
             or [f["ordinal"] for f in record["observed"]] != sorted((plan["table"], plan["count"]))
-            or void != [call["id"]] or stores):
+            or void != [call["id"]] or stores != {reuse}):
         raise ValueError("slot write differs from the captured call")
 
 
