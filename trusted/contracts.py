@@ -7,7 +7,7 @@ The kernel audit checks the exact definitions against these terms.
 from dataclasses import dataclass
 import json
 
-from .capture import projected_records, record_positions, slice_tables
+from .capture import packed_bytes, projected_records, record_positions, slice_tables
 
 
 BINARY = {"&&": "And", "||": "Or", "==": "Eq", "!=": "Ne",
@@ -784,7 +784,7 @@ def argument_types(fn, params, capture):
                 require(member not in args, "ambiguous projected field")
                 if "record" in field:
                     continue  # Conditions cannot name the fields of an embedded record.
-                domain = ("bytes" if field.get("table", {}).get("row") == 6 else
+                domain = ("bytes" if packed_bytes(field.get("table", {})) else
                           "table" if "table" in field else SCALAR_DOMAINS[field["type"]])
                 args[member] = (domain, param["slot"], field["ordinal"])
                 if "table" in field:

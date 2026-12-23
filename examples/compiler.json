@@ -1987,6 +1987,8 @@
    "contracts": "codegen/scan-node-flag/conditions.json"},
   {"function": "cg_scan_symbol_flag", "module": "codegen.goose", "proofs": "codegen/scan-symbol-flag",
    "contracts": "codegen/scan-symbol-flag/conditions.json"},
+  {"function": "cg_scan_region", "module": "codegen.goose", "proofs": "codegen/scan-region",
+   "contracts": "codegen/scan-region/conditions.json"},
   {"function": "cg_scan_print_root", "module": "codegen.goose", "proofs": "codegen/scan-print",
    "contracts": "codegen/scan-print/conditions.json"},
   {"function": "cg_scan_edge", "module": "codegen.goose", "proofs": "codegen/scan-edge",

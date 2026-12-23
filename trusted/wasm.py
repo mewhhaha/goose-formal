@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 
 from .capture import (called_queries, chain, leaves, limited_queries, nested_entry, nested_queries,
-                      output_bytes, projected_records, row, value_positions)
+                      output_bytes, packed_bytes, projected_records, row, value_positions)
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
                      initialized_output, output_imports, saves_page_mark, scan_binding, skip_body)
 from .obligations import offset_cases
@@ -620,7 +620,7 @@ class Target:
         parameters = capture.parameters
         memory_import = "import ./Memory.bend as Memory\n" if capture.memory else ""
         names = [f"p{i}" for i in range(len(parameters))]
-        params = [f"{name}: {capture.param_type(ty)}" for name, ty in zip(names, parameters)]
+        params = [f"{name}: {capture.param_type(i)}" for i, name in enumerate(names)]
         args = ", ".join(names)
         locals_ = "W.EmptyPages{}" if self.metadata.get("empty_pages") else "W.BaseLocals{}"
         for entry in self.metadata.get("output_globals", []):
@@ -663,7 +663,7 @@ class Target:
                         columns = f"W.SliceAt{{{field['offset']}n, {columns}}}"
                     elif capture.revision is not None and field["ordinal"] != capture.revision:
                         columns = f"W.ReadOnly{{{columns}}}"
-                    if table["row"] == 6:
+                    if packed_bytes(table):
                         params[i] = "+" + params[i]
                         slot = f"W.Packed{{data{i}, S.count(p{i}), p{i}}}"
                     else:
@@ -1198,7 +1198,7 @@ def decode(ir, captured, source, indices, module):
            or captured.results in ([i, 1] for i in range(2, 12)), "unsupported result signature")
     functions = captured.evidence["functions"]
     returned_slice = captured.returns_view and len(captured.results) == 1 and not captured.product
-    buffers = captured.parameters.count(12) + sum(t["row"] == 6 for t in captured.tables.values())
+    buffers = captured.parameters.count(12) + sum(packed_bytes(t) for t in captured.tables.values())
     reader, meta = locate(ir, functions[0], source, indices, module)
     main = meta["function_index"]
     search = functions[0].get("descent")

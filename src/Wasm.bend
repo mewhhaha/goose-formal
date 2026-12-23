@@ -1841,12 +1841,36 @@ def replace_slice(change: Slot, offset: Nat, ordinal: Nat, value: Slot, rest: Sl
       Entry{offset,ordinal,Header{h,Rows{ptr,stride,SliceAt{pos,columns},S.replaced(xs,i,k,x)}},rest}
     case _ _: Unknown{}
 
+# A flag column holds 0 or 1, so it cannot receive an arbitrary byte.
+def byte_cell(kind: Width, change: Slot) -> Slot:
+  match kind:
+    case Byte{}: change
+    case _: Unknown{}
+
+def byte_column(columns: Slot, +at: Nat, +value: Nat, +i: Nat) -> Slot:
+  match columns:
+    case Column{off,key,kind,more}:
+      Bool.pick(Slot,Nat.is_eq(off,at),byte_cell(kind,Changed{i,key,value}),byte_column(more,at,value,i))
+    case _: Unknown{}
+
+# A Small operand is one byte, so its low eight bits are the value itself.
+# The element of a byte array takes the operand as it is, like any other
+# stored byte. A column of a wider row names the low bits, because the
+# source describes an update there by its eight-bit operation.
+def byte_change(columns: Slot, +at: Nat, +value: Nat, +i: Nat) -> Slot:
+  match columns:
+    case Column{off,key,Byte{},Unknown{}}:
+      Bool.pick(Slot,Nat.is_eq(off,at),Changed{i,key,value},Unknown{})
+    case Column{off,key,kind,more}: byte_column(Column{off,key,kind,more},at,B.low(8n,value),i)
+    case _: Unknown{}
+
 def slice_change(v: Slot, width: Nat, at: Nat, i: Nat, layout: Slot) -> Slot:
   match v width:
     case Long{x} 8n: select_column(layout,at,8n,x,i)
     case value 4n: edit32(value,layout,at,i)
     case Flag{b} 1n: select_column(layout,at,1n,Bool.pick(Nat,b,1n,0n),i)
-    case Small{x} 1n: select_column(layout,at,1n,B.low(8n,x),i)
+    case Small{x} 1n: byte_change(layout,at,x,i)
+    case Mask{} 1n: byte_change(layout,at,255n,i)
     case _ _: Unknown{}
 
 def changed_slice(+changed: Slot, fields: Slot, +key: Nat) -> Slot:

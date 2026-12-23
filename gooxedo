@@ -66,7 +66,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "DeclFrame.bend", "DeclCheck.bend", "DeclLoop.bend",
                      "ScanPatch.bend",
                      "ScanMachine.bend",
-                     "ScanFlags.bend",
+                     "ScanFlags.bend", "ScanRegion.bend",
                      "ScanEdge.bend",
                      "CacheRound.bend",
                      "CacheSource.bend", "CacheFrame.bend",
@@ -835,7 +835,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "Module globals follow the Wasm32 declaration layout without component aliases.")
     if captured.projected:
         for i, table in captured.tables.items():
-            if table["row"] == 6:
+            if table["row"] == 6 and not table.get("revise"):
                 output = captured.emission and captured.fields[i]["ordinal"] == captured.emission["code"]
                 effect = ("The call appends to it and leaves its existing bytes unchanged." if output
                           else "Its contents stay constant during the call.")
