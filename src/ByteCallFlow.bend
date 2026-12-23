@@ -74,7 +74,6 @@ def landed(+s: W.Stack,+st: W.State,+old: W.Locals,+xs: List<&2,List<&2,Nat>>,+l
     case W.Push{t,W.EmptyStack{}} W.Writing{a,b,c,d,e,f,g}: odd({G.path(W.resume(W.Run{old,W.Push{t,W.EmptyStack{}},W.Writing{a,b,c,d,e,f,g}},ls)) == shut(r,ls) : W.Flow},xs,r,ok)
     case W.Push{t,W.EmptyStack{}} W.Borrowed{a,b,c}: odd({G.path(W.resume(W.Run{old,W.Push{t,W.EmptyStack{}},W.Borrowed{a,b,c}},ls)) == shut(r,ls) : W.Flow},xs,r,ok)
     case W.Push{t,W.EmptyStack{}} W.Returning{a,b,c,d}: odd({G.path(W.resume(W.Run{old,W.Push{t,W.EmptyStack{}},W.Returning{a,b,c,d}},ls)) == shut(r,ls) : W.Flow},xs,r,ok)
-    case W.Push{t,W.EmptyStack{}} W.Stores{a,b}: odd({G.path(W.resume(W.Run{old,W.Push{t,W.EmptyStack{}},W.Stores{a,b}},ls)) == shut(r,ls) : W.Flow},xs,r,ok)
 
 # A completed call, whatever path it took through its own code.
 def resumed(+f: W.Flow,+xs: List<&2,List<&2,Nat>>,+ls: W.Locals,+r: H.Reply,ok: {C.observe(xs,f) == H.value(xs,r) : S.Value}) ->

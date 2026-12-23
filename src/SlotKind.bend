@@ -115,4 +115,7 @@ def exact(t: W.Slot) -> {t == slot(kind(t),t) : W.Slot}:
     case W.Saved{}: {==}
     case W.Mask{}: {==}
     case W.Unknown{}: {==}
-    case W.Owned{_,_}: {==}
+    case W.Limb{_,_,_}: {==}
+    case W.Growable{_,_}: {==}
+    case W.Enlarge{_}: {==}
+    case W.Written{_,_,_}: {==}
