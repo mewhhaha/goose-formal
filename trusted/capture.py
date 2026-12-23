@@ -4514,6 +4514,10 @@ class Projection:
             # Rows hold integers. A bool is stored as the byte 1 or 0.
             self.flag_columns.add(slot)
             rhs = f"G.If{{{rhs}, G.Integer{{1n}}, G.Integer{{0n}}}}"
+        if rhs.startswith(("G.Literal32{", "G.Boundary{")):
+            # The number behind a constant such as -1 is too large for a
+            # proof to compare. A pair with zero keeps its compact form.
+            rhs = f"G.Pair{{{rhs}, G.Integer{{0n}}}}"
         change = f"G.Pair{{{i}, G.Pair{{G.Integer{{{column}n}}, {rhs}}}}}"
         return f"G.Update{{{slot}n, {key}n, G.Revise{{{base}, {change}}}}}"
 

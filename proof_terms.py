@@ -249,6 +249,7 @@ class Book:
         self.blocked = {}
         self.opaque = set()
         self.depth = 0
+        self.sequential = False
         self.fuel = 120_000
         self.nodes = 700_000
         for fn, body in self.raw.items():
@@ -377,6 +378,11 @@ class Book:
         # argument. Preserve the type name when reifying that choice.
         if fn in self.types and not args:
             return Term(fn)
+        # A bind repeats its value in the continuation. While the value is
+        # open, keep the call itself, which Bend unfolds to the same term.
+        if self.sequential and fn in ("Semantics_3a_bind", "Semantics_3a_stage"):
+            if type(self.force(args[-2])) is Term:
+                return self.wrap_call(fn, args)
         if fn == "Wasm_3a_get":
             slot = self.local_slot(*args)
             if slot is not None:

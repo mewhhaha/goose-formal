@@ -834,6 +834,8 @@ def replace_field(old: Slot, new: Slot, wide: Bool, at: Nat, ordinal: Nat, rest:
       Entry{at, ordinal, Limit{True{}, k}, rest}
     case Full32{x} Full32{n} False{}:
       Entry{at, ordinal, Full32{n}, rest}
+    case Full32{x} AllOnes32{} False{}:
+      Entry{at, ordinal, AllOnes32{}, rest}
     case Small{x} Small{n} False{}:
       Entry{at, ordinal, Small{n}, rest}
     case Flag{x} Flag{b} False{}:
@@ -915,6 +917,8 @@ def scalar(v: Slot) -> S.Value:
       S.word(n)
     case Full32{n}:
       S.word(n)
+    case AllOnes32{}:
+      S.Good{S.Flags{B.expand([127n,127n,127n,127n,15n],32n)}}
     case Flag{b}:
       S.bit(b)
     case _:
@@ -1833,8 +1837,20 @@ def edit32(value: Slot, cols: Slot, at: Nat, i: Nat) -> Slot:
     case Small{x}: select_column(cols,at,4n,B.low(32n,x),i)
     case Full32{x}: select_column(cols,at,4n,B.low(32n,x),i)
     case Pattern{bits}: select_column(cols,at,4n,B.value(B.truncate(32n,bits)),i)
-    case AllOnes32{}: select_column(cols,at,4n,B.value(B.expand([127n,127n,127n,127n,15n],32n)),i)
     case _: Unknown{}
+
+# A constant such as -1 keeps its compact form in the change. The entry
+# holds the row, the field and the constant.
+def compact_change(change: Slot, value: Slot) -> Slot:
+  match change:
+    case Changed{i,k,_}: Entry{i,k,value,Unknown{}}
+    case _: Unknown{}
+
+def compact_atom(value: Slot) -> S.Atom:
+  match value:
+    case Limit{negative,k}: S.Limit{negative,k}
+    case AllOnes32{}: S.Flags{B.expand([127n,127n,127n,127n,15n],32n)}
+    case _: S.EmptyRecord{}
 
 def replace_slice(change: Slot, offset: Nat, ordinal: Nat, value: Slot, rest: Slot) -> Slot:
   match change value:
@@ -1842,6 +1858,12 @@ def replace_slice(change: Slot, offset: Nat, ordinal: Nat, value: Slot, rest: Sl
       Entry{offset,ordinal,Rows{ptr,stride,SliceAt{pos,columns},S.replaced(xs,i,k,x)},rest}
     case Changed{i,k,x} Inline{Rows{ptr,stride,SliceAt{pos,columns},xs}}:
       Entry{offset,ordinal,Inline{Rows{ptr,stride,SliceAt{pos,columns},S.replaced(xs,i,k,x)}},rest}
+    case Entry{i,k,v,Unknown{}} Rows{ptr,stride,SliceAt{pos,columns},xs}:
+      Entry{offset,ordinal,Rows{ptr,stride,SliceAt{pos,columns},S.replaced_by(xs,i,k,compact_atom(v))},rest}
+    case Entry{i,k,v,Unknown{}} Inline{Rows{ptr,stride,SliceAt{pos,columns},xs}}:
+      Entry{offset,ordinal,Inline{Rows{ptr,stride,SliceAt{pos,columns},S.replaced_by(xs,i,k,compact_atom(v))}},rest}
+    case Entry{i,k,v,Unknown{}} Header{h,Rows{ptr,stride,SliceAt{pos,columns},xs}}:
+      Entry{offset,ordinal,Header{h,Rows{ptr,stride,SliceAt{pos,columns},S.replaced_by(xs,i,k,compact_atom(v))}},rest}
     case Append{Filling{x}} Inline{Rows{ptr,stride,SliceAt{pos,Column{0n,0n,width,Append{Spare{arena}}}},xs}}:
       Entry{offset,ordinal,Inline{Rows{ptr,stride,SliceAt{pos,Column{0n,0n,width,Append{Placed{arena,x}}}},xs}},rest}
     case Append{Moved{}} Inline{Rows{ptr,stride,SliceAt{pos,Column{0n,0n,width,Append{Placed{True{},x}}}},xs}}:
@@ -1855,7 +1877,8 @@ def replace_slice(change: Slot, offset: Nat, ordinal: Nat, value: Slot, rest: Sl
 def slice_change(v: Slot, width: Nat, at: Nat, i: Nat, layout: Slot) -> Slot:
   match v width:
     case Long{x} 8n: select_column(layout,at,8n,x,i)
-    case Limit{True{},k} 8n: select_column(layout,at,8n,B.boundary(True{},k),i)
+    case Limit{negative,k} 8n: compact_change(select_column(layout,at,8n,0n,i),Limit{negative,k})
+    case AllOnes32{} 4n: compact_change(select_column(layout,at,4n,0n,i),AllOnes32{})
     case value 4n: edit32(value,layout,at,i)
     case Flag{b} 1n: select_column(layout,at,1n,Bool.pick(Nat,b,1n,0n),i)
     case Small{x} 1n: select_column(layout,at,1n,B.low(8n,x),i)
@@ -2021,9 +2044,9 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
         case Editing{sp,fields}:
           slice_store(cols,at,8n,Long{v},i,sp,fields,ls,s)
         case _: Trap{}
-    case Store64{} Push{Limit{True{},k},Push{Existing{i,RowData{stride,cols},at},s}}:
+    case Store64{} Push{Limit{negative,k},Push{Existing{i,RowData{stride,cols},at},s}}:
       match state:
-        case Editing{sp,fields}: slice_store(cols,at,8n,Limit{True{},k},i,sp,fields,ls,s)
+        case Editing{sp,fields}: slice_store(cols,at,8n,Limit{negative,k},i,sp,fields,ls,s)
         case _: Trap{}
     case Store32{off} Push{v,Push{Existing{i,RowData{stride,cols},at},s}}:
       match state:

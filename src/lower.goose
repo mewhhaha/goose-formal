@@ -2562,6 +2562,13 @@ fn open_step(sum: bool, ty: i64, work: Work&, out: u8[>..]&) {
 
 // The record and table stay at the same address. An update to an
 // existing row must see all the earlier writes in this branch.
+fn compact_constant(value: const u8[:]) -> bool {
+    for name in ["S.boundary(", "S.literal32("] {
+        if value.len > name.len && value[0..name.len] == name { return true; }
+    }
+    return false;
+}
+
 fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = -1) {
     let ir = c.ir;
     let field = ir.nodes[n.left];
@@ -2610,7 +2617,9 @@ fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = 
         expr(c, n.right, work, out);
         out.push(')');
     } else if narrow {
+        out.append("S.apply(~S.pair, ");
         emit_low(ir, ir.nodes[n.right], out);
+        out.append(", S.word(0n))");
     } else if step {
         open_step(n.integer == 26, field.ty, work, out);
         expr(c, n.left, work, out);
@@ -2638,10 +2647,19 @@ fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = 
         out.append(", ");
         expr(c, mask.left, work, out);
         out.push(')');
-    } else {
-        if widen { out.append("S.widen32("); }
+    } else if widen {
+        out.append("S.widen32(");
         expr(c, n.right, work, out);
-        if widen { out.push(')'); }
+        out.push(')');
+    } else {
+        // The number behind a constant such as -1 is too large for a proof
+        // to compare. A pair with zero keeps its compact form.
+        var value: u8[>..] = [];
+        expr(c, n.right, work, value);
+        let constant = compact_constant(value);
+        if constant { out.append("S.apply(~S.pair, "); }
+        out.append(value);
+        if constant { out.append(", S.word(0n))"); }
     }
     out.append(str("))), v", slot, ", ", key, "n)"));
 }

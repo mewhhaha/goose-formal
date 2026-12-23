@@ -60,6 +60,25 @@ def stored_field(term):
     return (table.args[0], *words, cell.args[1])
 
 
+# Tables after a store. The second one holds a constant such as -1.
+STORES = ("Semantics_3a_replaced", "Semantics_3a_replaced__by")
+
+
+def kept_field(term):
+    """The value of a field that the last store to its table did not replace."""
+    if term.name != "Semantics_3a_cell" or term.args[0].name != "Semantics_3a_row__at":
+        return None
+    (table, row), column = term.args[0].args, term.args[1]
+    if table.name not in STORES:
+        return None
+    rows, changed, field, value = table.args
+    if field.name != "#" or column.name != "#" or field == column:
+        return None
+    before = Term("Semantics_3a_cell", (Term("Semantics_3a_row__at", (rows, row)), column))
+    lemma = "E.field_by" if table.name.endswith("__by") else "E.field"
+    return before, lemma, (rows, changed, field, value, row, column)
+
+
 class Repeated(Exception):
     """A decision is needed again below the branch that made it."""
 
@@ -295,14 +314,23 @@ class Search:
                     args = term.args
                     table = Term(".Semantics_3a_Table", (Term("Semantics_3a_replaced", args),))
                     lemma, value = "E.checked", Term(".Semantics_3a_Good", (table,))
+                elif term.name == "Semantics_3a_set__constant":
+                    args = term.args
+                    table = Term(".Semantics_3a_Table", (Term("Semantics_3a_replaced__by", args),))
+                    lemma, value = "E.constant", Term(".Semantics_3a_Good", (table,))
                 elif args := stored_field(term):
                     lemma, value = "E.stored", self.book.quote(self.book.invoke("RowEdit_3a_written", args))
-                elif term.name == "Semantics_3a_rows" and term.args[0].name == "Semantics_3a_replaced":
+                elif term.name == "Semantics_3a_rows" and term.args[0].name in STORES:
                     args = term.args[0].args
-                    lemma, after = "E.length", Term("Semantics_3a_rows", args[:1])
+                    lemma = "E.length_by" if term.args[0].name.endswith("__by") else "E.length"
+                    after = Term("Semantics_3a_rows", args[:1])
+                elif kept := kept_field(term):
+                    after, lemma, args = kept
+                    self.used_guards.add("edit")
+                    return term, after, f"{lemma}({', '.join(x.pretty() for x in args)}, {{==}})"
                 else:
                     continue
-                if lemma != "E.length":
+                if not lemma.startswith("E.length"):
                     inside = Term("Nat.cmp", (args[1], Term("Semantics_3a_rows", args[:1])))
                     after = Term("Semantics_3a_within", (Term("Cmp.is__lt", (inside,)), value))
                 self.used_guards.add("edit")
@@ -679,6 +707,11 @@ import ./Assume.bend as U
         imports += "import ./Requires.bend as Requires\nimport ./Query.bend as Q\n"
     binders = ", ".join(names + (["allowed"] if entry else []))
     repeat = "".join(f"  +{n} = {n}\n" for n in names)
+    remember = writes_record(capture)
+    if remember:
+        # Every store is computed again on each path below it.
+        book.sequential = True
+        book.fuel, book.nodes = 10 * book.fuel, 10 * book.nodes
     env = book.invoke("Capture_3a_inputs", tuple(map(abstract, names)))
     tree = book.invoke("Capture_3a_tree", ())
     exact = wrap("Semantics_3a_Exact")
@@ -703,10 +736,6 @@ import ./Assume.bend as U
         if capture.predicate
         else book.invoke("Semantics_3a_word", (wrap("Zero"),))
     )
-    remember = writes_record(capture)
-    if remember:
-        # Every store is computed again on each path below it.
-        book.fuel, book.nodes = 10 * book.fuel, 10 * book.nodes
     total = Search(book, params, "total", capture.predicate, remember)
     result = total.obligation("Safety.total", guarded(actual, outside))
     if entry:
@@ -822,10 +851,8 @@ def propose(bend, run, source, modules, capture, contracts, expected, supplied_l
             sys.setrecursionlimit(max(limit, 20000))
             return proof(book, capture, contracts, expected, "Target.bend" in modules, supplied_laws)
         except RecursionError as exc:
-            if __import__("os").environ.get("DBG"): __import__("traceback").print_exc(limit=-40)
             raise Unsupported("branch search reached the recursion limit") from exc
         except (IndexError, KeyError, StopIteration, Neutral) as exc:
-            if __import__("os").environ.get("DBG"): __import__("traceback").print_exc(limit=-40)
             raise Unsupported("branch search could not reduce the exported program") from exc
         finally:
             sys.setrecursionlimit(limit)
