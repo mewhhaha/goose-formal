@@ -353,8 +353,20 @@ def set_word(xs: List<&2,List<&2,Nat>>, index: Nat, column: Nat, value: Value) -
     case Good{Word{x}}: set_row(xs,index,column,x)
     case _: Fault{}
 
+# The number stored for a word of all ones. No store into an empty table
+# succeeds, so that case is arbitrary. Taking the table as an argument
+# stops a symbolic store from ever expanding 2^64 - 1 in unary.
+def ones_in(xs: List<&2,List<&2,Nat>>, width: Nat) -> Nat:
+  match xs:
+    case Nil{}: 0n
+    case row <> rest: Z.mask(width)
+
+def all_ones(xs: List<&2,List<&2,Nat>>) -> Nat:
+  ones_in(xs,64n)
+
 def revise(out: Atom, change: Atom) -> Value:
   match out change:
+    case Table{+xs} Pair{Word{i},Pair{Word{c},Limit{True{},0n}}}: set_row(xs,i,c,all_ones(xs))
     case Table{xs} Pair{Word{i},Pair{Word{c},v}}: set_word(xs,i,c,decoded(Good{v}))
     case _ _: Fault{}
 
@@ -397,6 +409,12 @@ def resize_rows(+xs: List<&2,List<&2,Nat>>, +target: Nat, +cells: List<&2,Cell>)
   +n = rows(xs)
   within(enlarges(n,target),
     table(join_rows(xs,repeated_cells(shortfall(n,target),cells))))
+
+# Removing every row keeps the array, so a later resize starts at zero.
+def clear(array: Value) -> Value:
+  match array:
+    case Good{Table{xs}}: table(Nil{})
+    case _: Fault{}
 
 def resize(array: Atom, change: Atom) -> Value:
   match array change:
@@ -1044,6 +1062,21 @@ def earlier(table: Value, key: Nat, narrow: Bool) -> Value:
     case _:
       Fault{}
 
+# The same test of every row with one limit for the whole table.
+def beneath(xs: List<&2,List<&2,Nat>>, +limit: Nat, +key: Nat, +narrow: Bool) -> Bool:
+  match xs:
+    case Nil{}:
+      True{}
+    case row <> more:
+      Bool.and(prior(link(narrow,cell(row,key)),limit),beneath(more,limit,key,narrow))
+
+def below(limit: Value, table: Value, key: Nat, narrow: Bool) -> Value:
+  match limit table:
+    case Good{Word{n}} Good{Table{xs}}:
+      bit(beneath(xs,n,key,narrow))
+    case _ _:
+      Fault{}
+
 # Every cell of an i32 column is a 32-bit pattern. This holds for each
 # table in memory, but a list of naturals can also hold larger cells.
 def short_column(xs: List<&2,List<&2,Nat>>, +key: Nat) -> Bool:
@@ -1201,6 +1234,30 @@ def follow(n: Nat, +xs: List<&2,List<&2,Nat>>, +key: Nat, +narrow: Bool,
       Bool.pick(Value,stops(gate,Z.compare(i,0n)),word(i),
         within(Nat.is_lt(i,rows(xs)),Bool.pick(Value,follows(row_gate(gate),i,row),
           follow(k,xs,key,narrow,gate,link(narrow,cell(row,key))),word(i))))
+
+# Whether an ordered search has yet to reach its limit. The other form
+# looks for the limit itself.
+def ahead(below: Bool, +limit: Nat, +i: Nat) -> Bool:
+  Bool.and(Cmp.is_ge(Z.compare(i,0n)),
+    Bool.pick(Bool,below,Cmp.is_lt(Z.compare(i,limit)),Nat.is_ne(i,limit)))
+
+# Search a linked list with one index trailing behind. The answer is the
+# row before the stop and the stop itself, either of which can be
+# negative. A cycle or a missing row has no result.
+def trail_from(n: Nat, +xs: List<&2,List<&2,Nat>>, +key: Nat, +below: Bool, +limit: Nat,
+               +previous: Atom, +i: Nat) -> Value:
+  match n:
+    case 0n: Fault{}
+    case 1n+k:
+      Bool.pick(Value,ahead(below,limit,i),
+        within(Nat.is_lt(i,rows(xs)),trail_from(k,xs,key,below,limit,Word{i},cell(row_at(xs,i),key))),
+        Good{Pair{previous,Word{i}}})
+
+def trail(table: Value, key: Nat, below: Bool, limit: Value, previous: Value, start: Value) -> Value:
+  match table limit previous start:
+    case Good{Table{+xs}} Good{Word{x}} Good{p} Good{Word{i}}:
+      trail_from(1n+rows(xs),xs,key,below,x,p,i)
+    case _ _ _ _: Fault{}
 
 def path_end(start: Value, table: Value, key: Nat, narrow: Bool, gate: Gate) -> Value:
   match start table:
@@ -1717,11 +1774,13 @@ def debit(policy: Policy, negative: Bool, a: Nat, b: Nat) -> Value:
       subtract(p, a, b)
 
 def multiply(width: Nat, a: Nat, b: Nat) -> Nat:
-  match a:
-    case 0n:
+  match a b:
+    case 0n _:
       0n
-    case 1n+i:
-      Nat.mod(Nat.mul(1n+i,b),Z.weight(width))
+    case 1n+i 0n:
+      0n
+    case 1n+i 1n+j:
+      Nat.mod(Nat.mul(1n+i,1n+j),Z.weight(width))
 
 # Keep an immediate as a short bit vector until the variable operand
 # is available. Hash.literal_product proves the same modular product.

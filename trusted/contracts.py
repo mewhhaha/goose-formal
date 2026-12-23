@@ -480,6 +480,13 @@ def condition(expr, args):
             return "bit", ("G.Search", *table[1:], *column, *compared, args[name][1], start)
         gate = row_test(test, args, expr[1])
         return "bit", ("G.Chain", *table[1:], *column, gate, start)
+    if op == "below":
+        require(len(expr) == 4, "below expects a table, a column and an i64 limit")
+        domain, table = condition(expr[1], args)
+        kind, limit = condition(expr[3], args)
+        require(domain == "table" and table[0] == "G.Member" and kind == "i64",
+                "below expects an observed table and an i64 limit")
+        return "bit", ("G.Below", *table[1:], *link_column(args, expr[1], expr[2]), limit)
     if op == "cell":
         require(len(expr) == 4 and type(expr[3]) is str, "cell expects a table, index and column")
         tab, field = condition(expr[1], args)
@@ -694,6 +701,8 @@ def describe(expr):
         return f"child_lists({operands[0]}.{operands[1]}, {operands[2]}, [{', '.join(expr[4])}])"
     if op == "earlier":
         return f"earlier({operands[0]}.{operands[1]})"
+    if op == "below":
+        return f"below({operands[0]}.{operands[1]}, {operands[2]})"
     if op == "rows-within":
         return f"rows_within({operands[0]}.{operands[1]}, {operands[2]})"
     if op == "cell":

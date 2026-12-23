@@ -1439,6 +1439,12 @@ def compiler_runtime(name, folder):
     elif name in ("cg_scan_patch", "cg_scan_print_root"):
         import scan_patch
         scan_patch.check(folder)
+    elif name == "type_link":
+        import type_link
+        type_link.check(folder)
+    elif name == "type_index_sync":
+        import type_index
+        type_index.check(folder)
     elif name in ("cg_scan_edge", "cg_scan_capture_edge"):
         import scan_edge
         scan_edge.check(folder)

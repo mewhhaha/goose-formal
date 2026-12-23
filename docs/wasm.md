@@ -2121,6 +2121,40 @@ the full parent path as a bound even for a successful early return.
 These are statements about finite interpreter runs. The Wasm binary
 has no budget counter.
 
+### Searching an updated table
+
+[`type_link`](../examples/tables/type-link/BACKEND.bend) searches a chain
+after its first store, with one cursor for the current row and one for
+the row before it. `W.walk` runs the loop with one visit for each row and
+one for the exit test. A row address refers to a field of the record, not
+to a copy of the table, so each load sees the stores before it.
+
+[`TypeLinkMachine`](../src/TypeLinkMachine.bend) splits the body at the
+loop. The proof first runs the code in front of it, then shows by
+induction that each pass is one step of `S.trail_from`, then runs the
+last two stores from the row where the search ended. The optimized body
+writes the sentinel -1 as a word of 64 ones. [Live tests](../tests/type_link.mjs)
+link five rows in every order, with one to sixteen buckets, and compare
+the whole page after each call.
+
+### Rebuilding an index
+
+[`type_index_sync`](../examples/tables/type-index/BACKEND.bend) runs under
+`W.run_index`. One table is read, one is cleared, enlarged and refilled, and
+one gains rows. A nested call to `type_link` runs the callee's own
+body on the two updated tables. The number of types plus one bounds the
+visits of each loop, and the proof shows that no loop reaches this bound.
+
+[`TypeIndexMachine`](../src/TypeIndexMachine.bend) cuts the body into
+the three loops and the code between them. Each loop has a lemma for one
+visit, stated for symbolic tables, and an induction over the visits. The
+proof keeps the hash as an opaque value: its four numbers are arguments
+with an equality, so that the kernel never expands a product of 64 bits.
+[Live tests](../tests/type_index.mjs) rebuild and extend indexes in real
+memory, with colliding, empty and already synchronized sets, and compare
+every row. [Changed bodies](../tests/type_index.py) fail at the lemma for
+the changed bound, hash or link.
+
 ## Assumptions and limits
 
 - Both initial verification and standalone replay read the saved module's
