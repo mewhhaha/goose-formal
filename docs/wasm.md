@@ -1286,6 +1286,25 @@ memory keeps its bytes. Not covered yet are copies of a string constant,
 `i64.store` and the clearing loop, and frames that hold rows, records or
 table columns. The output buffer isn't described either.
 
+[TableMemory](../src/TableMemory.bend) describes a read-only table as rows
+that lie one stride apart, each with the bytes of its columns, and a byte
+slice as consecutive bytes.
+
+- `indexed` gives the exact result of the step that adds a scaled index to
+  the base of a table. It fails unless the scale is the stride and the
+  index is in range, and otherwise points to `base + index * stride`.
+  `select` proves that memory holds the row with that index there.
+- `column`, `column_field` and `column_part` give the exact results of
+  loads from a row. By `find` in RecordMemory, memory holds the same
+  number.
+- `byte` and `byte_first` give the exact result of loading a byte of a
+  slice, and `character` proves that memory holds it.
+
+A Boolean column must hold 0 or 1. Not covered yet are tables and slices
+that the function writes, the narrowing of a signed index, and the words
+that describe a slice: that a descriptor in memory holds the base and
+length which the model uses is still an assumption.
+
 [The test](../tests/flat_memory.py) compares loads and stores of the
 byte memory with Node's engine, checks an example and breaks the definitions.
 

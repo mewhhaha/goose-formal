@@ -13,6 +13,7 @@ EXAMPLE = """import Base
 import ./FlatMemory.bend as F
 import ./FrameMemory.bend as K
 import ./RecordMemory.bend as M
+import ./TableMemory.bend as L
 import ./Wasm.bend as W
 
 def shared() -> M.Value:
@@ -99,10 +100,33 @@ def copied() -> {W.step(W.Copy{},W.Push{W.Small{2n},W.Push{W.Frame{8n},W.Push{W.
                  W.Fork{True{},W.Run{W.BaseLocals{},W.EmptyStack{},K.state(rest(),16n,K.Wrote{10n,8n,K.Wrote{9n,7n,frame()}})},
                    W.Trap{}} : W.Flow}:
   K.copy(2n,8n,9n,rest(),16n,frame(),W.BaseLocals{},W.EmptyStack{},0n)
+
+# A table of two rows at address 1: a byte at offset 0 and a 16-bit number
+# at offset 1 of four bytes.
+def columns() -> L.Columns:
+  L.Column{0n,0n,W.Byte{},L.Column{1n,1n,W.Unsigned16{},L.Last{}}}
+
+def rows() -> List<&2,List<&2,Nat>>:
+  [[5n,258n],[6n,3n]]
+
+def table() -> L.Rows(rows(),columns(),4n,1n,[9n,5n,2n,1n,9n,6n,3n,0n,9n]):
+  (((({==},Unit{}),{==}),(({==},{==}),Unit{})),(((({==},Unit{}),{==}),(({==},{==}),Unit{})),Unit{}))
+
+def second() -> M.Placed(L.row(columns(),[6n,3n]),5n,[9n,5n,2n,1n,9n,6n,3n,0n,9n]):
+  L.select(rows(),1n,columns(),4n,1n,[9n,5n,2n,1n,9n,6n,3n,0n,9n],{==},table())
+
+def column() -> {W.step(W.LoadU16{},W.Push{L.pointer(5n,1n,4n,columns(),[6n,3n]),W.EmptyStack{}},W.BaseLocals{},W.Plain{W.Saved{}},0n) ==
+                 W.Run{W.BaseLocals{},W.Push{W.Half{3n},W.EmptyStack{}},W.Plain{W.Saved{}}} : W.Flow}:
+  L.column_part(columns(),[6n,3n],M.LoadU16{},5n,1n,4n,W.BaseLocals{},W.EmptyStack{},W.Plain{W.Saved{}},0n)
+
+def character() -> M.Reads(M.span(False{}),8n,3n,[9n,9n,7n,8n]):
+  L.character([7n,8n],1n,2n,[9n,9n,7n,8n],{==},({==},({==},Unit{})))
 """
 
 # Each changed definition, in this work or in the model, and the law that
 # has to fail.
+# Laws of TableMemory. The others are in files that FrameMemory imports.
+LAST = ("valued", "indexed", "byte", "select")
 MUTANTS = [
     ("FlatMemory", "case d <> ds _ <> xs: d <> over(ds,xs)", "case d <> ds _ <> xs: d <> xs", "over_size"),
     ("FlatMemory", "case 1n+_ Nil{}: []\n    case 1n+k x <> xs: x <> put(k,data,xs)",
@@ -127,6 +151,10 @@ MUTANTS = [
     ("Wasm", "put_bytes(xs, 1n+at, SetAt{at, Small{x}, mem})", "SetAt{at, Small{x}, put_bytes(xs, 1n+at, mem)}", "logged"),
     ("Wasm", "cons_byte(get(mem, at), fetch(n, 1n+at, mem))", "cons_byte(get(mem, at), fetch(n, at, mem))", "fetched"),
     ("FrameMemory", "case Low{x}: [B.low(8n,B.low(32n,x))]", "case Low{x}: [x]", "write"),
+    ("Wasm", "    case Unsigned16{}:\n      Half{v}", "    case Unsigned16{}:\n      Signed16{v}", "valued"),
+    ("Wasm", "at = Nat.add(base,Nat.mul(index,stride))", "at = Nat.add(base,index)", "indexed"),
+    ("Wasm", "Push{Small{byte(data, i)}, s}", "Push{Small{byte(data, 0n)}, s}", "byte"),
+    ("TableMemory", "Rows(rest,cs,stride,Nat.add(base,stride),memory)", "Rows(rest,cs,stride,base,memory)", "select"),
     ("FrameMemory", "case Wrote{i,x,rest}: newer(Nat.is_eq(at,i)", "case Wrote{i,x,rest}: newer(Nat.is_le(at,i)", "looked"),
 ]
 
@@ -140,17 +168,17 @@ with tempfile.TemporaryDirectory() as work:
     for path in SOURCES.glob("*.bend"):
         shutil.copyfile(path, folder / path.name)
     (folder / "Example.bend").write_text(EXAMPLE)
-    for name in ("FlatMemory", "RecordMemory", "FrameMemory", "Example"):
+    for name in ("FlatMemory", "RecordMemory", "FrameMemory", "TableMemory", "Example"):
         result = bend(folder, name + ".bend", "--verdict")
         assert not result.returncode and result.stdout.strip() == "ALL PROOFS CHECK", result
     for name, old, new, law in MUTANTS:
         source = (SOURCES / f"{name}.bend").read_text()
         assert source.count(old) == 1, old
         (folder / f"{name}.bend").write_text(source.replace(old, new))
-        result = bend(folder, "FlatMemory.bend" if name == "FlatMemory" else "FrameMemory.bend")
+        result = bend(folder, "FlatMemory.bend" if name == "FlatMemory" else "TableMemory.bend" if law in LAST else "FrameMemory.bend")
         assert result.returncode and f"Location: {law}\n" in result.stdout + result.stderr, (old, result)
         (folder / f"{name}.bend").write_text(source)
-    print(f"Checked three files and an example, and rejected {len(MUTANTS)} broken variants.")
+    print(f"Checked four files and an example, and rejected {len(MUTANTS)} broken variants.")
     result = bend(folder, "FlatMemory.bend", "-o", "memory.mjs")
     assert not result.returncode, result
     # These two count down by twos, which takes too long for large numbers.
