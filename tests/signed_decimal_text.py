@@ -1,6 +1,7 @@
 """Run python3 tests/signed_decimal_text.py for the pure #197 sign layer.
 
-The unsigned function is a parameter. This checks no compiler or writer body.
+Check both the parameterized sign laws and their pure decimal instantiation.
+This checks no compiler or writer body.
 """
 import os
 from pathlib import Path
@@ -30,7 +31,12 @@ def check(folder):
         statement = terms[case + "64"].splitlines()[0]
         assert f"({case.capitalize()} +{kernel.nat(63)} " in statement
     assert {"positive", "negative", "nonzero"} <= terms.keys()
-    print("BendTT checked signed decimal sign and prefix", kernel.digest(book.encode()))
+    assert terms["unsigned"].splitlines()[0] == (
+        f"unsigned : ∀+x0 : Nat -> ∀x1 : (Signed_3a_Below {kernel.nat(0)} x0) -> "
+        f"∀x2 : (Signed_3a_Below x0 (Signed_3a_weight {kernel.nat(64)})) -> (Digits x0 +(emit x0)) ="
+    )
+    assert {"positive64", "negative64", "collect", "DecimalLoop_3a_rotate"} <= terms.keys()
+    print("BendTT checked signed decimal sign, prefix and digits", kernel.digest(book.encode()))
 
     # Change just the implementation in each copy. Require a type mismatch
     # at the stated law, never a parsing failure or an exhausted kernel.
@@ -41,6 +47,10 @@ def check(folder):
         ("render", "Semantics_3a_concat x2 (x5", "Semantics_3a_concat (.Nil, ()) (x5", "positive"),
         ("magnitude", "Nat.sub", "Nat.add", "negative"),
         ("magnitude", "Signed_3a_weight", "Signed_3a_mask", "negative"),
+        ("gather", "Nat.div", "Nat.mod", "collect"),
+        ("gather", "Nat.mod", "Nat.div", "collect"),
+        ("gather", "Nat.add " + kernel.nat(48), "Nat.add " + kernel.nat(49), "collect"),
+        ("emit", "gather " + kernel.nat(20), "gather " + kernel.nat(19), "unsigned"),
     ]:
         term = terms[name]
         assert term.count(before) == 1
@@ -49,6 +59,7 @@ def check(folder):
         assert result.returncode == 1 and result.stdout.startswith(
             f"SOME PROOFS FAIL\nIn {law}:\nexpected: ") and "\nobserved: " in result.stdout, law
     print("Rejected changed zero, sign, prefix, subtraction and sign weight")
+    print("Rejected changed quotient, remainder, digit byte and place count")
 
 
 if __name__ == "__main__":
