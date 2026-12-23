@@ -2812,6 +2812,8 @@ checked definitions, retaining every use, type and body. To review a
 library change, run `python3 -m trusted.reference` and compare the
 candidate entries with `trusted/reference.json`. Keep earlier entries
 when adding a reviewed version so existing receipts remain replayable.
+Remove them only when a flaw lets a proof describe other behavior, as for
+the Wasm interpreters before the current one.
 
 ### Captured program and inputs
 
