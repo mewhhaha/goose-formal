@@ -2149,7 +2149,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                    ir.nodes[ir.nodes[declared].right].kind != N_ARRAY { reject(ir, n, "expected an array literal that never changes"); }
                 // The array ends with the function, so its bytes cannot be the answer.
                 let answer = ir.types[c.function.ty].element;
-                if answer < BOOL || answer > F64 { reject(ir, n, "expected a scalar result beside the bytes of a local"); }
+                if answer < 0 || answer > F64 { reject(ir, n, "expected no view as the result beside the bytes of a local"); }
                 // The only element of the array is bound under its name.
                 let values = latest(c.bindings, ir.nodes[n.first].symbol);
                 if values < 0 || c.bindings[values].ty != ir.nodes[n.first].ty { reject(ir, n, "expected a local array"); }

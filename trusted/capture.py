@@ -2438,8 +2438,8 @@ class Projection:
                 entry["nest"] = {"limit": self.depth_limit(statements[0], params[-1]), "calls": []}
             tree = self.statements(fn, statements, results, scope, prefixes)
         # The array ends with the function, so its bytes cannot be the answer.
-        require("G.FloatBytes{" not in tree or len(results) == 1 and results[0] in range(1, 12),
-                "expected a scalar result beside the bytes of a local")
+        require("G.FloatBytes{" not in tree or all(ty in range(1, 12) for ty in results),
+                "expected no view as the result beside the bytes of a local")
         found = (self.idle_loops, self.inner_tables, len(self.free_rows)) != before
         require(self.idle_loops == before[0] or key == next(iter(self.functions)) and "idle_loops" in entry,
                 "a growth loop needs the entry condition of the checked function")

@@ -63,7 +63,7 @@ def shapes(work, compiler):
     for text in (leak + "fn main() { print(1); }\n",
                  leak.replace("bits(", "view(") + "fn bits(x: f64) -> i64 { return view(x)[0] as i64; }\nfn main() { print(1); }\n"):
         tree, reason = captured(text)
-        assert tree is None and "scalar result" in reason, reason
+        assert tree is None and "no view as the result" in reason, reason
     wrong = {
         "too many trips": (loop, "for i in 0..17 {"),
         "another start": (loop, "for i in 1..8 {"),
