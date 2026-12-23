@@ -48,7 +48,7 @@ RUNTIME_SECONDS = {
     20, "check_numeric_value_type": 20, "cg_scan_patch": 20, "gp_grow_tokens": 20,
     "gp_grow_opt_fact_deltas": 20, "gp_grow_cc_results": 20, "gp_grow_opt_proofs": 20, "gp_grow_cc_names":
     20, "cg_get": 20, "parse_at_const_assert": 20, "lin_var_named": 20, "life_assume_hash": 20, "life_field_killed": 20, "life_isl_enc_cls_ord": 30,
-    "life_isl_can_decode_root": 30,
+    "life_isl_can_decode_root": 30, "life_push_future": 90, "push_instantiation": 90,
     "check_constant_wrap": 20, "cg_decl_diverges": 20, "cg_allocator_body": 40, "cg_float_wrap_body": 40,
     "cg_header_publish_body": 40, "cg_prefix_mapping_body": 40, "cg_resolver_body": 40, "gp_grow_parse_imports": 20,
     "gp_grow_cg_scan_patches": 20, "gp_grow_cg_fixups": 20, "gp_grow_opt_u8": 20, "gp_grow_opt_i32": 20,

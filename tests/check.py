@@ -1509,6 +1509,9 @@ def compiler_runtime(name, folder):
     elif name == "opt_add_nonneg":
         import slot_append
         slot_append.check(folder, GOOSEW)
+    elif name in ("push_instantiation", "life_push_future"):
+        import row_slot
+        row_slot.check(folder, GOOSEW if name == "push_instantiation" else None)
     elif name in ("check_place_root", "check_reference_kind", "append_child"):
         node_walks.check(folder)
     elif name in ("operation_field_operand", "operation_array_operand"):
