@@ -1856,12 +1856,12 @@ fn stored_records(ir: IR, f: Node) -> u8[>..] {
 }
 
 // Find the only record an action writes. An action that can write several
-// records, or leave the function, must carry its continuation instead.
+// records, bind a local, or leave the function carries its continuation.
 recursive fn action_record(c: Context, id: i64) -> i64 {
     let ir = c.ir;
     if id < 0 { return -1; }
     let n = ir.nodes[id];
-    if n.kind == N_RETURN { return SEVERAL; }
+    if n.kind == N_RETURN || n.kind == N_VARIABLE { return SEVERAL; }
     if n.kind == N_IF {
         let yes = action_record(c, n.right);
         let no = action_record(c, n.third);

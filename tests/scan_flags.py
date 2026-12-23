@@ -128,6 +128,11 @@ struct Row { value: i64 }
 struct Rows { rows: Row[:], used: i64 }
 fn same(a: State&, b: State&) { a.current = 1; b.current = 2; }
 fn put(log: Log&, state: State&) { log.last = 1; state.current = 2; }
+fn inner(log: Log&, state: State&, c: bool) { if c { let x = log.last; log.last = 3; state.current = x; } }
+fn once(log: Log&, state: State&, c: bool) { if c { let x = state.extra; state.current = x; } log.last = 1; }
+fn stops(log: Log&, state: State&, c: bool) { if c { let x = log.last; state.current = x; return; } log.last = 4; }
+fn compound(log: Log&, state: State&) { log.last += 1; state.current -= 2; }
+fn merge(t: Rows&, i: i64, m: i64) { t.rows[i].value |= m; }
 fn nested(log: Log&, state: State&) { put(log,state); }
 fn looped(log: Log&, state: State&) { for i in 0..3 { log.last = i; } state.current = 2; }
 fn local(log: Log&, state: State&) { var x = 1; x = 2; log.last = x; state.current = x; }
@@ -137,7 +142,17 @@ fn local(log: Log&, state: State&) { var x = 1; x = 2; log.last = x; state.curre
     def root(name):
         node, = [n for n in ir["nodes"] if n["kind"] == 3 and ir["tokens"][n["token"]]["text"] == name]
         return node["id"]
-    assert capture.capture_root(ir, root("put")).stores == [0, 1]
+    # The checked model covers both the projection and the extractor. No laws are needed.
+    cli = Path(__file__).resolve().parents[1] / "gooxedo"
+    for name in ("put", "inner", "once", "stops", "compound", "merge"):
+        body = capture.capture_root(ir, root(name))
+        assert body.stores == ([0, 1] if name != "merge" else [])
+        evidence = body.evidence
+        subprocess.run([cli, "goals", bad, name, "--wasm", "-O2"], check=True, capture_output=True)
+        if name == "merge":
+            kernel.projected_fields(evidence, body.projected)
+        else:
+            kernel.stored_fields(evidence)
     for name, why in (("same", "expected one writable record"), ("nested", "nested update of several records"),
                       ("looped", "expected a record update"), ("local", "expected an unconverted immutable scalar")):
         reject(why, lambda: capture.capture_root(ir, root(name)))

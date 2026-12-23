@@ -2375,7 +2375,7 @@ class Projection:
             slot = self.bind(fn, n, 10, scope)
             return f"G.Let{{{slot}n, {value}, {self.store_actions(fn, later, scope, owned, rest, result)}}}"
         targets = self.written_slots([n])
-        if len(targets) == 1 and not self.leaves(n):
+        if len(targets) == 1 and not self.continues(n):
             slot, = targets
             require(slot in owned, "write outside the exclusive records")
             value = self.edit_action(n, scope, slot)
@@ -2399,12 +2399,12 @@ class Projection:
             arms.append(self.store_actions(fn, list(chain(self.nodes, block["first"])), scope, owned, rest, result))
         return f"G.If{{{guard}, {arms[0]}, {arms[1]}}}"
 
-    def leaves(self, n):
-        """Whether an action can return from the function."""
+    def continues(self, n):
+        """Whether an action binds a local or returns, and so needs what follows it."""
         todo = [n]
         while todo:
             n = todo.pop()
-            if n["kind"] == 33:
+            if n["kind"] in (10, 33):
                 return True
             if n["kind"] == 11:
                 todo.extend(chain(self.nodes, n["first"]))

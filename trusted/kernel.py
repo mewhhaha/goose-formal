@@ -634,7 +634,8 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             plain = (action["integer"] == 36 and tokens[action["token"]] == "="
                      and member["type_id"] == nodes[action["right"]]["type_id"] in (4, 5, 8))
             if (action["symbol"] != -1 or member["kind"] != 21 or member["symbol"] not in fields
-                    or not (plain or flag_store(action, member, index, nodes, tokens))
+                    or not (plain or flag_store(action, member, index, nodes, tokens)
+                            or flag_union(action, member, index, nodes, tokens))
                     or index["kind"] != 22 or header["kind"] != 21 or header["symbol"] != field):
                 raise ValueError("invalid existing-row assignment")
             if mode == "mutable" and (not record_owner or not receiver_member(header, nodes, record_owner, owners)):
@@ -651,6 +652,21 @@ def flag_union(action, member, index, nodes, tokens):
     return (action["integer"] == 32 and tokens[action["token"]] == "|="
             and member["type_id"] == nodes[action["right"]]["type_id"] == 5
             and nodes[index["right"]]["kind"] == 17)
+
+
+def scalar_store(action, member, nodes, tokens):
+    """A built-in assignment to a scalar field, with the operators the projection models."""
+    op, ty = tokens[action["token"]], member["type_id"]
+    if action["symbol"] != -1:
+        return False
+    if op == "--":
+        return ty in (5, 9) and action["right"] == -1
+    if action["right"] == -1 or nodes[action["right"]]["type_id"] != ty:
+        return False
+    return (op == "=" and action["integer"] == 36 and ty in (1, 5, 6, 9)
+            or op == "+=" and action["integer"] == 26 and ty in (5, 9)
+            or op == "^=" and action["integer"] == 33 and ty == 9
+            or op == "-=" and ty in (5, 9))
 
 
 def stored_fields(capture):
@@ -685,17 +701,17 @@ def stored_fields(capture):
         member = nodes[action["left"]]
         if member["kind"] == 17 and member["symbol"] in locals_:
             continue
-        plain = (action["integer"] == 36 and tokens[action["token"]] == "="
-                 and member["type_id"] == nodes[action["right"]]["type_id"])
         if action["symbol"] != -1 or member["kind"] != 21:
             raise ValueError("invalid assignment to an exclusive record")
         index = nodes[member["left"]]
         if index["kind"] == 18:
-            if not plain or member["type_id"] not in (1, 5, 6, 9) or not owned(member):
+            if not scalar_store(action, member, nodes, tokens) or not owned(member):
                 raise ValueError("invalid field assignment to an exclusive record")
             continue
         base = nodes[index["left"]]
         header = nodes[base["left"]] if base["kind"] == 18 else base
+        plain = (action["integer"] == 36 and tokens[action["token"]] == "="
+                 and member["type_id"] == nodes[action["right"]]["type_id"])
         if (index["kind"] != 22 or header["kind"] != 21 or not owned(header)
                 or not (plain and member["type_id"] in (4, 5, 8)
                         or flag_store(action, member, index, nodes, tokens)
