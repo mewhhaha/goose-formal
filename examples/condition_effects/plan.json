@@ -1,0 +1,6 @@
+[
+  {"function":"put", "proofs":"../receiver_walk/put", "contracts":"../receiver_walk/put/conditions.json"},
+  {"function":"mark", "proofs":"../receiver_walk/mark", "contracts":"../receiver_walk/mark/conditions.json"},
+  {"function":"link", "contracts":"link.json", "returns":["cell",["field","p","types"],"id","key"]},
+  {"function":"enter", "proofs":"enter", "contracts":"enter/conditions.json"}
+]

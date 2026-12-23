@@ -1,0 +1,16 @@
+[
+  {"function": "life_effect_recursive", "requires":
+    ["&&", ["&&", ["<", "places", ["len", ["field", "l", "sets"]]], ["<", "frame", ["len", ["field", "l", "frames"]]]],
+      ["&&", ["linked-rows", ["field", "l", "alts"], "next", ["cell", ["field", "l", "sets"], "places", "first"], "root", ["field", "l", "roots"]],
+        ["&&", ["linked-rows", ["field", "l", "cells"], "next_parameter",
+                 ["cell", ["field", "l", "frames"], "frame", "first_parameter"], "refs", ["field", "l", "sets"]],
+          ["valid-runs", ["field", "l", "sets"], "first", "count", ["field", "l", "alts"]]]]]},
+  {"function": "life_find", "requires":
+    ["&&", ["<", "set", ["len", ["field", "l", "sets"]]],
+      ["||", ["==", ["widen", ["cell", ["field", "l", "sets"], "set", "count"]], 0],
+        ["&&", ["&&", ["!", ["negative", ["cell", ["field", "l", "sets"], "set", "first"]]],
+                      ["!", ["negative", ["cell", ["field", "l", "sets"], "set", "count"]]]],
+          ["<=", ["+", ["widen", ["cell", ["field", "l", "sets"], "set", "first"]],
+                       ["widen", ["cell", ["field", "l", "sets"], "set", "count"]]],
+                 ["len", ["field", "l", "alts"]]]]]]}
+]

@@ -59,6 +59,7 @@ def faithful():
     for n in (0, 127):
         yield "Ones64", (n,), [66, 0, 34, *uleb(n), 66, 127, 133]
         yield "Load32", (n,), [40, 2, *uleb(n)]
+        yield "Unread", (n,), [40, 0, *uleb(n)]
         yield "Store32", (n,), [54, 2, *uleb(n)]
     for n in (0, 63, 64, 127):
         yield "Const64", (n,), [66, *sleb(n)]
@@ -112,6 +113,7 @@ ALIASES = [
     *((tag, (128,), [op, 128]) for tag, op in (("Get", 32), ("Set", 33), ("Tee", 34), ("Br", 12), ("BrIf", 13))),
     ("Ones64", (128,), [66, 0, 34, 128, 66, 127, 133]),
     ("Load32", (128,), [40, 2, 128]),
+    ("Unread", (128,), [40, 0, 128]),
     ("Store32", (128,), [54, 2, 128]),
     *((tag, (pair,), [16, *data]) for tag in ("DeadCall", "WriteBytes")
       for pair, data in (((128, 0), [128]), ((5, 128), [133, 128]))),
