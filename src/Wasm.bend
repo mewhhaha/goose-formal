@@ -4751,6 +4751,16 @@ def looped(code: Code, ls: Locals, m: Nat, width: Nat, trips: Trips, callees: Ca
   start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
   observe(looped_within(with_trips(code,width,trips,callees),start,m,allowance(code)))
 
+# The same for a caller of queries that call themselves. Each entry of such a
+# query has the given number of calls, and every call at most `visits` rounds
+# in its own loop.
+def looped_calling(code: Code, ls: Locals, m: Nat, width: Nat, trips: Trips, callees: Callees,
+                   qs: List<&2,Query>, visits: Nat) -> S.Value:
+  +code = code
+  +ls = ls
+  start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
+  observe(looped_within(with_trips(attached(code,qs,visits),width,trips,callees),start,m,allowance(code)))
+
 def recursive(code: Code, ls: Locals, m: Nat, target: Immediate, table: List<&2,List<&2,Nat>>,
               key: Nat, record: S.Value, links: List<&2,List<&2,Nat>>) -> S.Value:
   +rows = table

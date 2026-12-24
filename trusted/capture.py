@@ -740,6 +740,19 @@ class Capture:
             record = f"S.put({inner['ordinal']}n, {record}, S.blank())"
         return record
 
+    def loop_arguments(self, target):
+        """The width and the limits of a query with a limit for each loop."""
+        limits = query_loops(self.evidence["functions"])
+        if limits is None:
+            return None
+
+        def call(name, *fields):
+            fields = [re.sub(r"^input", "p", f) for f in fields]
+            return f"{name}({', '.join(fields)})" if name.startswith("S.") else f"{name}{{{', '.join(fields)}}}"
+        return write_limits(target["loops"], *limits, call=call,
+                            number=lambda n, term: f"{n}n" + (f"+{term}" if term else ""),
+                            plus=lambda a, b: f"Nat.add({a}, {b})")
+
     def machine(self, prefix, vals, target):
         args = f"{prefix}code(), {prefix}inputs({vals}), m"
         if self.offset_ref:
@@ -758,6 +771,8 @@ class Capture:
 
             items = [f"W.Query{{{prefix}target{index}(), {len(query['params'])}n, {bounded(query)}}}"
                      for index, query in zip(target.get("limited", []), queries, strict=True)]
+            if (limits := self.loop_arguments(target)) is not None:
+                return f"W.looped_calling({args}, {', '.join(limits)}, [{', '.join(items)}], {visits})"
             if not deep:
                 return f"W.calling({args}, [{', '.join(items)}], {visits})"
             code = f"W.attached({prefix}code(), [{', '.join(items)}], {visits})" if items else f"{prefix}code()"
@@ -773,14 +788,7 @@ class Capture:
             index = target["nested"][0]
             return (f"W.nested_entry({args}, {prefix}target{index}(), {prefix}callee{index}(), "
                     f"{len(entry['params'])}n, {entry['nest']['limit']}n, p{bound})")
-        if (limits := query_loops(self.evidence["functions"])) is not None:
-            root, callees = limits
-            def call(name, *fields):
-                fields = [re.sub(r"^input", "p", f) for f in fields]
-                return f"{name}({', '.join(fields)})" if name.startswith("S.") else f"{name}{{{', '.join(fields)}}}"
-            limits = write_limits(target["loops"], root, callees, call=call,
-                                  number=lambda n, term: f"{n}n" + (f"+{term}" if term else ""),
-                                  plus=lambda a, b: f"Nat.add({a}, {b})")
+        if (limits := self.loop_arguments(target)) is not None:
             return f"W.looped({args}, {', '.join(limits)})"
         if (budgets := loop_budgets(self.evidence["functions"])) is not None:
             budgets = ", ".join(b if type(b) is str else f"1n+S.rows(p{b[0]})" for b in budgets)
@@ -11021,6 +11029,8 @@ def capture_root(ir, root, *, specialization=False, separate_masks=False, genera
     for key, table in tables.items():
         checked[key] = [table.used[i] for i in sorted(table.used)]
     walk_parameters(evidence["functions"][0])
+    require("walks" not in fn or "deep" in fn or not limited_queries(evidence["functions"]),
+            "a recursive query over another table than its caller needs a limit for each loop")
     return Capture(parameters, fn["results"], project.definitions, evidence, checked)
 
 
