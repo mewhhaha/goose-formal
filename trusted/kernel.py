@@ -9,7 +9,7 @@ import shutil
 import subprocess
 
 from . import reference, slots
-from .capture import (REPORTERS, SCALAR_ROWS, TYPES, by_value, called_queries, element_bytes, holds_variables, leaves,
+from .capture import (REPORTERS, SCALAR_CELLS, SCALAR_ROWS, TYPES, by_value, called_queries, element_bytes, holds_variables, leaves,
                       limited_queries, loop_budgets, nested_entry, nested_field, nested_queries, new_columns, only_reads, places,
                       projected_records, query_bound, query_loops,
                       read_only, record_positions, search_parameter, self_calls, slice_tables, slices_unchanged,
@@ -1302,6 +1302,26 @@ def borrowed_array(capture, record):
     return expected
 
 
+def borrowed_number(capture, record):
+    """Rebuild the single field of a number or a Boolean passed by exclusive reference.
+
+    Only a function read one statement at a time may have such a parameter.
+    """
+    types = {item["id"]: item for item in capture.get("components", [])}
+    ref, cell = types.get(record["id"]), record["element"]
+    if (not ref or tuple(ref[k] for k in ("kind", "element", "size", "flags", "storage", "tail", "length_storage"))
+            != (7, cell, 4, 0, 0, -1, -1) or "steps" not in (capture["functions"][0].get("emission") or {})):
+        raise ValueError("invalid reference to a number")
+    width = SCALAR_CELLS[cell]
+    expected = [{"ordinal": 0, "offset": 0, "type": cell, "name": ""}]
+    if record != {
+            "id": ref["id"], "name": TYPES[cell][0] + "&", "element": cell, "declaration": -1, "bytes": width,
+            "fields": [cell], "sizes": [width], "observed": expected,
+            **({"others": record["others"]} if "others" in record else {})}:
+        raise ValueError("inconsistent reference to a number")
+    return expected
+
+
 def table_layout(field, nodes, tokens, types, writable=False, revision=False, record_owner=None, owners=(), rewritten=(),
                  rebuild=None, enlarged=False, views=None, outer=None, keyed=False, extended=False, looped=False, queried=None,
                  stepped=False):
@@ -1890,6 +1910,8 @@ def projected_fields(capture, record, stored=None):
     if record["declaration"] == -1:
         if stored is not None:
             raise ValueError("unsupported write to a growing array argument")
+        if record["element"] in SCALAR_CELLS:
+            return borrowed_number(capture, record)
         return borrowed_array(capture, record)
     nodes = {n["id"]: n for n in capture["nodes"]}
     tokens = {t["id"]: t["text"] for t in capture["tokens"]}

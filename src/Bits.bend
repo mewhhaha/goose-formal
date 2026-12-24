@@ -963,6 +963,13 @@ def signed_below(xs: List<&2,Bool>,ys: List<&2,Bool>,less: Bool) -> Bool:
     case x <> xs +y <> ys: signed_below(xs,ys,Bool.pick(Bool,Bool.xor(x,y),y,less))
     case _ _: False{}
 
+# The same for unsigned words, where a one is larger at every place.
+def unsigned_below(xs: List<&2,Bool>,ys: List<&2,Bool>,less: Bool) -> Bool:
+  match xs ys:
+    case +x <> xs +y <> ys: unsigned_below(xs,ys,Bool.pick(Bool,Bool.xor(x,y),y,less))
+    case Nil{} Nil{}: less
+    case _ _: False{}
+
 def signed32(+bits: List<&2,Bool>) -> List<&2,Bool>:
   pad(64n,at(31n,bits),truncate(32n,bits))
 

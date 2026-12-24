@@ -221,7 +221,7 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Agreement.bend", "Memo.bend", "MemoRo
                      "NameExecution.bend",
                      "NSAliasMachine.bend",
                      "ResolveSource.bend", "ResolveMachine.bend", "ResolveSteps.bend",
-                     "Trail.bend", "TrailRow.bend", "Append.bend", "ArraySearch.bend", "TextRoom.bend", "TextCalls.bend", "StoredNumber.bend",
+                     "Trail.bend", "TrailRow.bend", "Append.bend", "ArraySearch.bend", "TextRoom.bend", "TextCalls.bend", "StoredNumber.bend", "Literal.bend",
                      "SizeFresh.bend", "FreshSchedule.bend", "FreshStore.bend", "ClassWrite.bend",
                      "ClassInvariant.bend",
                      "ClassQuery.bend", "ClassFields.bend", "ClassSound.bend", "ClassWarm.bend",

@@ -1,5 +1,6 @@
 """Compare the source reader for updates of one record with native runs of random functions.
 
+Some functions change local variables, also inside a branch.
 The captured model is evaluated in Bend and has to give the record, and the
 answer, that the plain Wasm build prints. A fault only loses an answer.
 """
@@ -89,7 +90,16 @@ class Gen:
         s = {k: list(v) for k, v in s.items()}
         for _ in range(r.randrange(1, 5)):
             kind = r.choices(["store", "let", "if", "early"], [6, 3, 3 if depth else 0, 1.5 if back is not None else 0])[0]
-            if kind == "store":
+            if kind == "store" and r.random() < 0.3:
+                # A local that a branch may change and that is read after it.
+                if not s["var"] or r.random() < 0.3:
+                    n = self.name()
+                    out.append(f"var {n}: i64 = {self.value(s)};")
+                    s["var"].append(n)
+                    s["num"] += [n] * 2
+                else:
+                    out.append(f"{r.choice(s['var'])} = {self.value(s)};")
+            elif kind == "store":
                 out.append(self.store(s, rows))
             elif kind == "let" and r.random() < 0.55:
                 n = self.name()
@@ -138,7 +148,7 @@ class Gen:
 
     def function(self, name):
         ty = self.rng.choice(["", "", "", "", "", "", "i64", "bool", "i32"])
-        s = {"num": [], "flag": [], "i32": []}
+        s = {"num": [], "flag": [], "i32": [], "var": []}
         body = self.block(s, 2, not ty, ty)
         tail = f" return {self.answer(s, ty)};" if ty else ""
         return f"fn {name}(b: Book&, i: i64, j: i64){' -> ' + ty if ty else ''} {{ {body}{tail} }}\n", ty
@@ -336,7 +346,6 @@ REFUSED = [
     ("b: Book&", "let z = getglob(); addr(b); b.m = z;"),
     ("b: Book&", "let z = noisy(4); addr(b); b.m = z;"),
     ("b: Book&", "defer { b.n = 7; } addr(b); b.m = b.n;"),
-    ("b: Book&", "var z = 1; z = 2; addr(b); b.m = z;"),
     ("b: Book&", "let r = b.rows[0]; b.rows[0].key = 3; b.m = r.key;"),
     ("b: Book&", "b.rows[0] = b.rows[1]; addr(b);"),
     ("b: Book&", "b.rows.pop(); b.n = 1;"),
@@ -362,6 +371,7 @@ ACCEPTED = [
     ("b: Book&", "addr(b); let z = bump(b) + b.n; b.m = z;"),
     ("b: Book&", "addr(b); setrow(b, bump(b));"),
     ("b: Book&", "b.rows.clear(); addr(b);"),
+    ("b: Book&", "var z = 1; z = 2; addr(b); b.m = z;"),
     ("b: Book&", "b.rows[0].byte = b.n as u8; b.rows[0].small = b.m as i32; addr(b);"),
 ]
 

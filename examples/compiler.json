@@ -2364,5 +2364,7 @@
   {"function": "check_defer_pointee", "module": "checker.goose", "auto": true, "contracts": "step_writers/check_defer_pointee.json"},
   {"function": "watch_set_last_probe_sid", "module": "watch.goose", "auto": true, "contracts": "step_writers/watch_set_last_probe_sid.json"},
   {"function": "wchk_mapped_type", "module": "checker.goose", "auto": true, "contracts": "step_writers/wchk_mapped_type.json"},
-  {"function": "cg_ws_res_first_fn", "module": "codegen.goose", "auto": true}
+  {"function": "cg_ws_res_first_fn", "module": "codegen.goose", "auto": true},
+  {"function": "cg_const_divisor", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_const_divisor.json"},
+  {"function": "cc_const_scalar_elem", "module": "codegen_c.goose", "auto": true, "contracts": "step_writers/cc_const_scalar_elem.json"}
 ]

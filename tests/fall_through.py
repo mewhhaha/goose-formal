@@ -62,7 +62,7 @@ def verify():
 
 
 def refused(work, compiler):
-    """A tail that would grow without bound or change a table. Only the general rule reads a loop in a tail."""
+    """A tail that would grow without bound. Only the general rule reads a loop in a tail."""
     many = "\n".join(f"    if b {{ x = {i}; y = {i + 1}; }}" for i in range(16))
     bad = work / "falls.goose"
     bad.write_text(f"""struct State {{ used: i64, extra: i64 }}
@@ -81,6 +81,12 @@ fn grows(a: i64, b: bool) -> i64 {{
 }}
 struct Row {{ a: i64, b: i64 }}
 struct Table {{ rows: Row[>..]&, used: i64 }}
+fn fills(t: Table&, a: i64, b: bool) -> i64 {{
+    var x = a; var y = a;
+{many}
+    t.used = x;
+    return y;
+}}
 fn end(a: i64, b: bool, c: bool) -> i64 {{
     var x = a; var y = 2;
     if b {{ y = 3; if c {{ x = 5; y = 6; }} }}
@@ -116,7 +122,7 @@ fn shadows(a: i64, b: bool, c: bool) -> i64 {{
         goals = subprocess.check_output([ROOT / "gooxedo", "goals", bad, name, "--wasm", "-O2"], stderr=subprocess.DEVNULL, text=True)
         scan_flags.translated(Path(goals.strip()))
     for name, why in (("loops", "loop in returning guard"), ("grows", "too many paths behind a branch"),
-                      ("inside", "table effect"), ("before", "append")):
+                      ("fills", "too many paths behind a branch")):
         try:
             capture.capture_root(ir, root(name))
         except ValueError as exc:
@@ -125,4 +131,8 @@ fn shadows(a: i64, b: bool, c: bool) -> i64 {{
             raise AssertionError(f"accepted {name}")
         run = subprocess.run([ROOT / "gooxedo", "model", bad, name], capture_output=True, text=True)
         assert run.returncode == (0 if name == "loops" else 1) and "Traceback" not in run.stderr, run.stderr
-    print("refused table effects and unbounded copies behind a branch")
+    # The rule for writers of one record reads these one statement at a time.
+    for name in ("inside", "before"):
+        assert capture.capture_root(ir, root(name)).reading == "=", name
+        subprocess.run([ROOT / "gooxedo", "model", bad, name], check=True, stdout=subprocess.DEVNULL)
+    print("refused unbounded copies behind a branch")

@@ -1100,6 +1100,26 @@ run a compiled function with wrong plans, addresses and instructions.
 
 [Adding a statement kind](statement-kinds.md) lists what a new statement needs.
 
+### A number as an output
+
+[`cg_const_divisor`](../examples/step_writers/cg_const_divisor.json) and
+[`cc_const_scalar_elem`](../examples/step_writers/cc_const_scalar_elem.json)
+return a Boolean and write a second result through `i64&` or `u64&`. The
+capture reads such a reference as a record whose only field is the number,
+so everything about writers of one record holds for it. The theorem gives
+the number after the call on every path, also where the function returns
+without a store. The receipt assumes that the number overlaps none of the
+records that the function reads. The kernel takes the width from the type
+of the reference and refuses a record of this form in any other rule.
+A function with two such outputs is not covered.
+
+These functions also change local variables. A store to a local rebinds its
+name, and a branch that stores to one carries the rest of the body with it.
+
+The model lets a `u64` difference fault when it borrows, with two exceptions
+that wrap as in the machine: a shift count, of which only the low bits
+matter, and `0 - x`, which Goose code uses for the negated word.
+
 ### Updates of one record in any order
 
 [`life_clear_kills`](../examples/record_writers/life_clear_kills.json)

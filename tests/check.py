@@ -1218,6 +1218,7 @@ def compiler_runtime(name, folder):
     import record_slices
     import record_writers
     import stored_records
+    import scalar_outputs
     import text_writers
     import row_search
     import row_slices
@@ -1611,6 +1612,8 @@ def compiler_runtime(name, folder):
         buffer_writers.check(folder)
     elif name in text_writers.CASES:
         text_writers.check(folder)
+    elif name in scalar_outputs.CHANGES:
+        scalar_outputs.check(folder)
     elif name in field_writers.CASES:
         field_writers.check(folder)
     elif name in region_call.CASES:
@@ -4415,6 +4418,8 @@ def writer_checks(work):
     procedure_sources.check(GOOSEW)
     import step_sources
     step_sources.check(GOOSEW)
+    import scalar_outputs
+    scalar_outputs.models(GOOSEW)
     import entry_conditions
     entry_conditions.check(GOOSEW)
     import module_variables

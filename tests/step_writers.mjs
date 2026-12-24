@@ -16,9 +16,13 @@ function reset(record, values = {}) {
 }
 const word = x => BigInt.asIntN(32, x);
 // Declared in selfhost/model.goose.
-const TY_INT = 3n, F_BOUND_TYPE = 1n << 28n;
 const TY_ARRAY = 5n, TY_STRUCT = 8n, TY_ENUM = 9n;
 const first = (rows, id) => id >= 0n && id < BigInt(rows.length) ? rows[Number(id)] : 2147483647n;
+const TY_BOOL = 2n, TY_INT = 3n, TY_FLOAT = 4n, TF_UNSIGNED = 1n, F_BOUND_TYPE = 1n << 28n;
+const N_INTEGER = 12n, N_FLOAT = 13n, N_BOOL = 15n, N_UNARY = 18n, T_MINUS = 22n;
+const kind = (p, id) => id < 0n || id >= BigInt(p.types.length) ? 0n : p.types[Number(id)].kind;
+// `(1 << n) - 1` with the shift count and the overflow of the machine.
+const mask = n => BigInt.asIntN(64, (1n << (n & 63n)) - 1n);
 const UPDATES = {
   coro_reset([c]) { reset(c); },
   watch_chk_clear_syn_cache([module]) { reset(module); },
@@ -65,6 +69,55 @@ const UPDATES = {
     bounds.path_imm = 0n;
     return 1;
   },
+  cg_const_divisor([p, out], id, rhs) {
+    if (rhs < 0n || kind(p, id) !== TY_INT) return 0;
+    const type = at(p.types, id);
+    if (type.storage !== 0n || type.index_type >= 0n) return 0;
+    const node = at(p.nodes, rhs), v = node.integer, bits = type.count;
+    if (node.kind !== N_INTEGER || v === 0n) return 0;
+    if ((type.flags & TF_UNSIGNED) !== 0n) {
+      if (v < 0n && (bits < 64n || node.type_id !== id)) return 0;
+      if (bits < 64n && v > mask(bits)) return 0;
+    } else if (v < 0n || bits < 64n && v > mask(bits - 1n)) {
+      return 0;
+    }
+    out.value = v;
+    return 1;
+  },
+  cc_const_scalar_elem([p, out], node, mode) {
+    let n = at(p.nodes, node);
+    const neg = n.kind === N_UNARY && n.integer === T_MINUS && n.left >= 0n;
+    if (neg) {
+      if (mode === 1n && p.debug) return 0;
+      n = at(p.nodes, n.left);
+    }
+    const ty = n.type_id < 0n ? 0n : kind(p, n.type_id);
+    const word = BigInt.asUintN(64, n.integer);
+    if (mode === 1n) {
+      if (!(n.kind === N_INTEGER || !neg && n.kind === N_BOOL)) return 0;
+      if (!(ty === TY_INT || !neg && ty === TY_BOOL)) return 0;
+      out.value = BigInt.asIntN(64, neg ? -word : word);
+      return 1;
+    }
+    if (n.kind !== N_FLOAT || ty !== TY_FLOAT || at(p.types, n.type_id).count !== 64n) return 0;
+    // An infinity or a value that is not a number has no constant.
+    if ((word >> 52n & 0x7ffn) === 0x7ffn) return 0;
+    out.value = BigInt.asIntN(64, neg ? word ^ 1n << 63n : word);
+    return 1;
+  },
+};
+// Values that a table field often has, so that many calls get past the tests.
+const COMMON = {
+  cg_const_divisor: {
+    kind: [TY_INT, N_INTEGER], storage: [0n], index_type: [-1n], count: [8n, 16n, 32n, 64n],
+    integer: [-(1n << 63n), -1n, 0n, 1n, 127n, 128n, 255n, 256n, 65535n, 65536n,
+      (1n << 31n) - 1n, 1n << 31n, (1n << 32n) - 1n, 1n << 32n],
+  },
+  cc_const_scalar_elem: {
+    kind: [N_INTEGER, N_UNARY, N_UNARY, N_FLOAT, N_FLOAT, N_BOOL, TY_INT, TY_FLOAT, TY_BOOL], count: [64n, 64n, 32n],
+    integer: [T_MINUS, T_MINUS, T_MINUS, 0n, 5n, -1n, -(1n << 63n), 0x3ff0n << 48n, 0x7ff0n << 48n,
+      (0x7ff0n << 48n) - 1n, (0x7ff0n << 48n) + 1n, -(0x10n << 48n), -(0x10n << 48n) - 1n, (1n << 63n) - 1n],
+  },
 };
 export const stepWriters = Object.keys(UPDATES);
 
@@ -87,13 +140,17 @@ export function stepWriter(name, call, instance, {signature, wasm}) {
   const records = [signature.projected, ...signature.projected.others ?? []];
   assert.equal(wasm.spare_bytes ?? 0, 0, "no code buffer");
   const params = signature.parameters.slice(records.reduce((n, r) => n + r.observed.length, 0));
-  const value = type => {
+  const common = COMMON[name] ?? {};
+  const value = (type, field) => {
+    if (field in common && pick(8)) return common[field][pick(common[field].length)];
     if (type === 1) return BigInt(pick(2));
     if (type === 6) return BigInt(pick(256));
     if (pick(40)) return [-2n, -1n, -1n, 0n, 0n, 1n, 2n, 3n, 3n, 3n, 1n << 28n][pick(11)];
     const limit = 2n ** (type === 4 ? 31n : 63n);
     return [-limit, 1n - limit, limit - 2n, limit - 1n][pick(4)];
   };
+  const behind = signature.written >= records.length;
+  assert(!behind || signature.emission.written === records.length - 1, "only the last record stands apart");
   const counts = {returns: 0, faults: 0}, answers = new Set(), page = 16384;
   // The compiled code names a module variable by its address.
   const own = records.map(r => r.variables ? 1024 : null);
@@ -110,8 +167,10 @@ export function stepWriter(name, call, instance, {signature, wasm}) {
       for (const field of observed) {
         const pos = base + field.offset;
         if (!field.table) {
-          state[field.name] = value(field.type);
-          places.push(() => [[field.type, pos, state[field.name]]]);
+          // A borrowed number is a record with one field that has no name.
+          const key = field.name || "value";
+          state[key] = value(field.type, key);
+          places.push(() => [[field.type, pos, state[key]]]);
           continue;
         }
         const {mode, stride, columns, fields, row: element} = field.table, length = pick(5), spare = stride * (free.get(field.offset) ?? 0);
@@ -124,7 +183,7 @@ export function stepWriter(name, call, instance, {signature, wasm}) {
         memory.fill(0, pool, pool + 16);
         memory.writeUInt32LE(data, pool + 8);
         state[field.name] =
-          Array.from({length}, () => fields.length ? Object.fromEntries(columns.map(c => [c.name, value(c.type)])) : value(element));
+          Array.from({length}, () => fields.length ? Object.fromEntries(columns.map(c => [c.name, value(c.type, c.name)])) : value(element));
         tables.push(bytes => {
           bytes.writeUInt32LE(state[field.name].length, header + 4);
           bytes.writeUInt32LE(data + state[field.name].length * stride, pool);
@@ -146,7 +205,7 @@ export function stepWriter(name, call, instance, {signature, wasm}) {
       for (const cells of places) for (const [type, pos, v] of cells()) store(bytes, type, pos, v);
     };
     write(memory);
-    const expected = Buffer.from(memory), args = params.map(value);
+    const expected = Buffer.from(memory), args = params.map(type => value(type));
     let answer, fault = false;
     try {
       answer = UPDATES[name](model, ...args);
@@ -154,7 +213,13 @@ export function stepWriter(name, call, instance, {signature, wasm}) {
       if (!(error instanceof Fault)) throw error;
       fault = true;
     }
-    const invoke = () => call(...bases.filter((_, i) => own[i] === null), ...args.map((v, i) => params[i] === 5 ? v : Number(v)));
+    const passed = args.map((v, i) => params[i] === 5 ? v : Number(v)), given = bases.filter((_, i) => own[i] === null);
+    // The written record can stand behind other arguments.
+    if (behind) {
+      assert.equal(given.length, bases.length, "module variables have no argument");
+      passed.splice(signature.written - bases.length + 1, 0, given.pop());
+    }
+    const invoke = () => call(...given, ...passed);
     if (fault) {
       assert.throws(invoke, /unreachable|unexpected import call/);
       counts.faults++;
