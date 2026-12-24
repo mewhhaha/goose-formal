@@ -928,6 +928,7 @@
   {"function": "check_proven_nonnull", "module": "checker.goose", "auto": true, "contracts": "checker/recursive/proven-nonnull.json"},
   {"function": "cg_index_effects", "module": "codegen.goose", "auto": true, "contracts": "codegen/recursive/index-effects.json"},
   {"function": "cc_has_yield", "module": "codegen_c.goose", "auto": true, "contracts": "codegen/recursive/has-yield.json"},
+  {"function": "opt_length_le", "module": "optimizer.goose", "auto": true, "contracts": "optimizer/length-le/conditions.json"},
   {"function": "opt_has_defer", "module": "optimizer.goose", "auto": true, "contracts": "optimizer/recursive/has-defer.json"},
   {"function": "check_literal_tree", "module": "checker.goose", "proofs": "checker/literal-tree",
    "contracts": "checker/literal-tree/conditions.json"},

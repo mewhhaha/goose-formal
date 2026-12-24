@@ -1956,7 +1956,8 @@ def owed(+n: Nat, stage: Nat, +f: Nat, +all: Nat, {budgets}, {state}) -> Bool:
             body += (f"    case True{{}} True{{}} {' '.join('+b' + str(i) for i in range(2, len(given)))}: "
                      f"Empty.absurd(Rec.Yes({rest}),Rec.apart({at},{hyps[1]},Rec.spent({routes_},{routes_},{show(table)},{at},{hyps[0]})))\n")
         else:
-            out += decided(plan, name, params, end, plan.level(stage, var("n1"), var("f"), plan.exact, *plan.state(stage)), facts)
+            out.extend(decided(plan, name, params, end,
+                               plan.level(stage, var("n1"), var("f"), plan.exact, *plan.state(stage)), facts))
             passed = ", ".join(params)
             body += f"    case {' '.join(['True{}'] * len(given))}: {name}_level({passed}, {', '.join(p for _, p in facts)})\n"
         out.append(f"""def {name}({text}) -> Rec.Yes({result}):

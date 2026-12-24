@@ -773,7 +773,7 @@ keeps a token number in `left`, so a condition that follows `left` from
 every row does not cover such a tree.
 
 A query of this kind needs no handwritten proof when its condition is a
-single `ends`, it calls only itself and the plan gives no expected
+single `ends` or it marks its rows as described below, it calls only itself and the plan gives no expected
 result. It may hold one loop, and the first child must come from its own
 row. With `"auto": true` in the plan
 or `--auto`, the [recursive proof generator](../proof_recursion.py)
@@ -791,6 +791,42 @@ routes that every such proof uses. The generator runs outside the trusted
 part. When it finds no proof, for example because the condition leaves
 out a link that the query follows, it names the tests on the way to the
 fault it could not exclude.
+
+### Marked rows
+
+[`opt_length_le`](../examples/optimizer/length-le/conditions.json) follows
+relations that can form a cycle, so no condition on the paths would do. It
+keeps the rows that it is using in the bits of its last argument:
+
+```goose
+for i in 0..bs.elen {
+    let bit = 1 << i;
+    if (seen & bit) != 0 { continue; }
+    let e: const OptLenEq& = bs.eqs[i];
+    if e.a_sym == a_sym && e.a_field == a_field &&
+       opt_length_le(bs, e.b_sym, e.b_field, b_sym, b_field, seen | bit) { return true; }
+}
+```
+
+The query needs `i64` arguments besides its record, a loop from zero to a
+count in the record, and a body that starts with the bit and the test
+that skips a marked row. More immutable locals and skipping tests may
+follow, and then guards that all return the same answer. Only the tests of
+the guards can hold nested calls. As above, the rows of the table bound
+the calls, and a call past the bound faults.
+
+The generator proves that this never happens. Each nested call marks a row
+that was free, so it leaves one free row less, see
+[Marks.bend](../src/Marks.bend). The condition has to say that the count
+fits both the table and the 64 bits of the marks:
+
+```json
+["&&", ["<=", ["field", "bs", "elen"], 64],
+       ["<=", ["field", "bs", "elen"], ["len", ["field", "bs", "eqs"]]]]
+```
+
+The compiler keeps at most 8 relations. The arguments may be any numbers,
+and marks that are set at the start only make the search smaller.
 
 ### Descending links
 
