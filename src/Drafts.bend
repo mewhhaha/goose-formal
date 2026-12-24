@@ -120,3 +120,33 @@ def held(h: Held) -> {W.scalar(slot(h)) == value(h) : S.Value}:
   match h:
     case Natural{n}: {==}
     case AllOnes{}: {==}
+
+# Enter the function with its frame size and its locals written out.
+def opened(+code: W.Code, +ls: W.Locals, +m: Nat, +budget: Nat, +locals: W.Locals,
+           size: {W.allowance(code) == budget : Nat}, all: {W.declared(code,ls) == locals : W.Locals}) ->
+  {W.run_drafted(code,ls,m) == W.observe_draft(W.draft_run(code,W.Run{locals,W.EmptyStack{},W.Stores{W.prepare(ls,W.Plain{W.Saved{}}),W.Plain{W.Saved{}}}},m,budget)) : S.Value}:
+  %size : {W.run_drafted(code,ls,m) == W.observe_draft(W.draft_run(code,W.Run{locals,W.EmptyStack{},W.Stores{W.prepare(ls,W.Plain{W.Saved{}}),W.Plain{W.Saved{}}}},m,_)) : S.Value}
+  %all : {W.run_drafted(code,ls,m) == W.observe_draft(W.draft_run(code,W.Run{_,W.EmptyStack{},W.Stores{W.prepare(ls,W.Plain{W.Saved{}}),W.Plain{W.Saved{}}}},m,W.allowance(code))) : S.Value}
+  {==}
+
+# The source evaluates its prepared tree, one shared binding at a time.
+def prepared(+tree: G.Expr, +env: G.Env, +m: Nat, +ready: G.Expr, same: {G.prepare(tree,env) == ready : G.Expr}) ->
+  {G.eval(tree,env,S.Modulo{m}) == G.execute(ready,env,S.Modulo{m}) : S.Value}:
+  %same : {G.eval(tree,env,S.Modulo{m}) == G.execute(_,env,S.Modulo{m}) : S.Value}
+  {==}
+
+def bound(+slot: Nat, +value: G.Expr, +rest: G.Expr, +env: G.Env, +m: Nat) ->
+  {S.chain(G.execute(value,env,S.Modulo{m}), +v => G.execute(rest,G.Bind{slot,v,env},S.Modulo{m})) ==
+   G.execute(G.Let{slot,G.Share{value},rest},env,S.Modulo{m}) : S.Value}:
+  {==}
+
+# Join the entry, the statements and the prepared source.
+def joined(+code: W.Code, +whole: W.Code, +ls: W.Locals, +m: Nat, +run: S.Value, +value: S.Value, +source: S.Value,
+           same: {whole == code : W.Code},
+           entry: {W.run_drafted(whole,ls,m) == run : S.Value},
+           steps: {run == value : S.Value},
+           tree: {source == value : S.Value}) ->
+  {W.run_drafted(code,ls,m) == source : S.Value}:
+  %same : {W.run_drafted(_,ls,m) == source : S.Value}
+  Equal.trans(S.Value,W.run_drafted(whole,ls,m),run,source,entry,
+    Equal.trans(S.Value,run,value,source,steps,Equal.sym(S.Value,source,value,tree)))

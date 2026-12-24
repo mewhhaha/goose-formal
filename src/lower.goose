@@ -2725,7 +2725,7 @@ fn draft_body(ir: IR, f: Node, bs: Binding[>..]&, first: i64, work: Work&, out: 
             out.append(str(", +v", bs.len, " => "));
             cell = bs.len;
             bs.push(Binding { n.symbol, n.ty });
-        } else { cell = draft_step(ir, f, cell, bs, id, work, out); }
+        } else { cell = draft_step(ir, f, cell, bs, id, true, work, out); }
         close++;
         id = n.next;
     }
@@ -2738,7 +2738,7 @@ fn draft_body(ir: IR, f: Node, bs: Binding[>..]&, first: i64, work: Work&, out: 
 }
 
 // Bind a scalar or the next version of the record. The caller closes it.
-recursive fn draft_step(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, id: i64, work: Work&, out: u8[>..]&) -> i64 {
+recursive fn draft_step(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, id: i64, shared: bool, work: Work&, out: u8[>..]&) -> i64 {
     let n = ir.nodes[id];
     if n.kind == N_VARIABLE {
         if n.symbol < 0 || n.right < 0 || n.ty != ir.nodes[n.right].ty || (n.flags & (F_VAR | F_MULTI)) != 0 ||
@@ -2750,7 +2750,9 @@ recursive fn draft_step(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, id: i64, 
         return cell;
     }
     if cell < 0 { reject(ir, n, "expected a local record"); }
-    out.append("S.chain(");
+    // A branch decides between its versions first. Only the next version
+    // behind the whole statement is shared.
+    out.append(if shared { "S.chain(" } else { "S.bind(" });
     draft_change(ir, f, cell, bs, id, work, out);
     out.append(str(", +v", bs.len, " => "));
     let next = bs[cell];
@@ -2768,7 +2770,7 @@ recursive fn draft_change(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, id: i64
         var item = n.first;
         var close = 0;
         while item >= 0 {
-            latest_cell = draft_step(ir, f, latest_cell, bs, item, work, out);
+            latest_cell = draft_step(ir, f, latest_cell, bs, item, false, work, out);
             close++;
             item = ir.nodes[item].next;
         }

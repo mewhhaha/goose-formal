@@ -724,8 +724,8 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
                 proof, backend = proof_recursion.propose(bend, run, ROOT / "src", modules, model.decode(), captured,
                                                          contracts, expected, supplied_laws)
             elif captured.built and "local" in captured.built:
-                total = contracts is None and post is None and not supplied_laws
-                proof, backend = proof_drafts.propose(bend, run, ROOT / "src", modules, captured, total)
+                total = not (contracts and contracts.calls) and post is None and not supplied_laws
+                proof, backend = proof_drafts.propose(bend, run, ROOT / "src", modules, captured, contracts, total)
                 proof = proof or proof_search.script(captured, contracts, post, supplied_laws)
             else:
                 proof, backend = proof_paths.propose(bend, run, ROOT / "src", modules, captured,

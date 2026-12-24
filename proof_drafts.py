@@ -10,6 +10,7 @@ Bend checks every lemma. A wrong proposal proves nothing.
 import re
 
 import proof_paths
+import proof_search
 from proof_terms import Term, Unsupported
 
 END = ("W.End", [], "{")
@@ -175,7 +176,7 @@ class Drafts:
 
 # How one stored field is generalized. A 32-bit field stays a number
 # until an arm stores the constant -1.
-TYPES = {"held": "D.Held", "dword": "Nat", "word": "Nat", "flag": "Bool"}
+TYPES = {"held": "D.Held", "dword": "Nat", "word": "Nat", "byte": "Nat", "flag": "Bool"}
 
 
 def kind(slots):
@@ -186,6 +187,8 @@ def kind(slots):
         return "held"
     if names <= {W + "Long"}:
         return "word"
+    if names <= {W + "Small"}:
+        return "byte"
     if names <= {W + "Flag"}:
         return "flag"
     raise Unsupported("unsupported stored field " + ", ".join(s.pretty()[:60] for s in slots))
@@ -203,7 +206,7 @@ def held(slot, kind):
 def stored(x, kind):
     if kind == "held":
         return Term("D.slot", (x,))
-    return Term(W + {"dword": "Full32", "word": "Long", "flag": "Flag"}[kind], (x,))
+    return Term(W + {"dword": "Full32", "word": "Long", "byte": "Small", "flag": "Flag"}[kind], (x,))
 
 
 def atom(x, kind):
@@ -235,8 +238,10 @@ def proof(book, capture, target, names, kinds):
     d = Drafts(book, capture, target, names, kinds)
     env = d.reduce("Capture_3a_inputs", *(name(n) for n in names if re.fullmatch(r"p\d+", n)))
     tree = d.reduce("Capture_3a_tree")
+    blocks = 0
     while tree.name == G + "Block":
         (tree,) = tree.args
+        blocks += 1
     # Each statement that stores something ends one piece of code.
     steps = []
     while tree.name == G + "Let":
@@ -347,11 +352,7 @@ def proof(book, capture, target, names, kinds):
         known = {**kinds, **dict(ps)}
         pivots = pivots_of(node, known)
 
-        def abstracted(t):
-            for var, old, _ in pivots:
-                t = replaced(t, old, name(var))
-            return t
-
+        abstracted = abstraction(pivots)
         scope = shapes[k - 1][6].pretty() if k else env.pretty()
         opened_ = f"at{k - 1}({d.args}, {', '.join(n for n, _ in previous[5])})" if k else opened.pretty()
         goal = f"S.chain(G.execute(value{k}(), {scope}, {m}), next)"
@@ -410,8 +411,29 @@ def proof(book, capture, target, names, kinds):
             out.append(head + f"delivered({', '.join(n for n, _ in params)})")
             continue
         out.append(head + follow(d, shapes, k, count, scope, m, "".join(f", {n}" for n, _ in qs)))
+    # Join the pieces by name. Comparing both whole programs would follow
+    # every path through them again.
+    ls, start = f"Target.inputs({', '.join(names[:-1])})", "start(rest0())"
+    begun = declared.pretty()
+    ready = f"W.Run{{{begun}, W.EmptyStack{{}}, W.Stores{{W.prepare({ls}, W.Plain{{W.Saved{{}}}}), W.Plain{{W.Saved{{}}}}}}}}"
+    entered = f"D.finish(outside(),W.draft_run(body,{opened.pretty()},m,{budget}),m,{budget})"
     out.append(
-        f"def Target.execution({', '.join(names)}):\n" + "".join(f"  +{n} = {n}\n" for n in names) + "  " + follow(d, shapes, 0, count, env.pretty(), m, "")
+        f"def entry(+body: W.Code, {d.binders}) ->\n  {{W.observe_draft(W.draft_run(start(body),{ready},m,{budget})) == {entered} : S.Value}}:\n  {{==}}"
+    )
+    inputs = f"C.inputs({', '.join(n for n in names if re.fullmatch('p[0-9]+', n))})"
+    run_ = entered.replace("draft_run(body,", "draft_run(part0(rest1()),")
+    value = f"S.chain(G.execute(value0(), {env.pretty()}, {m}), v => G.execute(tree1(), G.Bind{{{slot.pretty()}, v, {env.pretty()}}}, {m}))"
+    out.append(f"def steps({d.binders}) ->\n  {{{run_} == {value} : S.Value}}:\n  {follow(d, shapes, 0, count, env.pretty(), m, '')}")
+    out.append(
+        f"def source({d.binders}) ->\n  {{G.eval(C.tree(),{inputs},{m}) == {value} : S.Value}}:\n"
+        f"  D.prepared(C.tree(),{inputs},m,{'G.Block{' * blocks}tree0(){'}' * blocks},{{==}})"
+    )
+    out.append(
+        f"def Target.execution({', '.join(names)}):\n" + "".join(f"  +{n} = {n}\n" for n in names)
+        + f"  D.joined(Target.code(),{start},{ls},m,\n    {run_},\n    {value},\n    G.eval(C.tree(),{inputs},{m}),{{==}},\n"
+        f"    Equal.trans(S.Value,W.run_drafted({start},{ls},m),W.observe_draft(W.draft_run({start},{ready},m,{budget})),\n      {run_},\n"
+        f"      D.opened({start},{ls},m,{budget},{begun},{{==}},{{==}}),entry(rest0(),{d.args})),\n"
+        f"    steps({d.args}),source({d.args}))"
     )
     return "\n\n".join(out) + "\n"
 
@@ -437,13 +459,22 @@ def pivots_of(node, known):
         seen = [test]
         while seen:
             x = seen.pop()
-            flag = x.name.startswith("$") and known[x.name[1:]] == "Bool"
+            flag = x.name == "Semantics_3a_safe" or x.name.startswith("$") and known[x.name[1:]] == "Bool"
             if x.name in COMPARED or flag:
                 if all(p[1] != x for p in found):
                     found.append((f"c{len(found)}", x, "Bool" if flag else "Cmp"))
             elif x.name != "#":
                 seen += x.args
     return found
+
+
+def abstraction(pivots):
+    def change(t):
+        for var, old, _ in pivots:
+            t = replaced(t, old, name(var))
+        return t
+
+    return change
 
 
 def split(book, node, pivots, indent, close):
@@ -466,31 +497,40 @@ def split(book, node, pivots, indent, close):
 
 
 def results(book, value):
-    """Read the arms of a source value in the form of leaves()."""
-    if value.name == "Semantics_3a_choose":
-        test, yes, no = value.args
-        if test.name != S + "Good" or test.args[0].name != S + "Bit":
-            raise Unsupported("open test in a drafted statement: " + test.pretty()[:200])
-        return test.args[0].args[0], results(book, yes), results(book, no)
-    for i, a in enumerate(value.args):
-        # A strict operation waits for a choice below it.
-        if a.name == "Semantics_3a_choose" and not value.name.startswith("."):
-            test, *arms = a.args
-            arms = [Term(value.name, (*value.args[:i], x, *value.args[i + 1 :])) for x in arms]
-            return results(book, Term(a.name, (test, *(book.quote(book.unquote(x)) for x in arms))))
-    if value.name != S + "Good" or value.args[0].name not in (S + "Field", S + "EmptyRecord"):
-        raise Unsupported("a drafted statement without a record: " + value.pretty()[:200])
-    fields = []
+    """Read the arms of a source value in the form of leaves().
+
+    A strict operation waits for the first choice or check below it.
+    """
+    if value.name in (S + "Good", S + "Fault"):
+        return value
+    for t in subterms(value):
+        if t.name == "Semantics_3a_choose" and t.args[0].name == S + "Good" and t.args[0].args[0].name == S + "Bit":
+            test = t.args[0].args[0].args[0]
+        elif t.name == "Semantics_3a_checked":
+            test = t.args[0]
+        else:
+            continue
+        if test.name not in (".True", ".False"):
+            return test, *(
+                results(book, book.quote(book.unquote(replaced(value, test, Term(c))))) for c in (".True", ".False")
+            )
+    raise Unsupported("open source value: " + value.pretty()[:300])
+
+
+def fields_of(value):
     row = value.args[0]
+    fields = []
     while row.name == S + "Field":
-        fields.append((row.args[0].args[0], row.args[1]))
+        if row.args[0].args[0] != len(fields):
+            raise Unsupported("a record with missing fields")
+        fields.append(row.args[1])
         row = row.args[2]
-    if [i for i, _ in fields] != list(range(len(fields))):
-        raise Unsupported("a record with missing fields")
-    return Term(".row", tuple(a for _, a in fields))
+    if row.name != S + "EmptyRecord":
+        raise Unsupported("a drafted statement without a record: " + value.pretty()[:200])
+    return fields
 
 
-def totality(book, capture):
+def totality(book, capture, requires):
     """Prove the source side the same way, one statement at a time."""
     names = [f"p{i}" for i in range(len(capture.parameters))]
     kinds = {n: capture.param_type(i) for i, n in enumerate(names)}
@@ -507,74 +547,134 @@ def totality(book, capture):
     while tree.name == G + "Let":
         steps.append((tree.args[0], tree.args[1]))
         tree = tree.args[2]
+    slot = steps[0][0]
+    if any(s != slot for s, _ in steps):
+        raise Unsupported("another binding beside a local record")
     binders = ", ".join(f"+{n}: {kinds[n]}" for n in names)
     args = ", ".join(names)
     out = [
         "import Base\nimport ./Semantics.bend as S\nimport ./Goose.bend as G\nimport ./Signed.bend as Z\n"
-        "import ./Bits.bend as B\nimport ./Capture.bend as C\nimport ./Safety.bend as Safety\nimport ./LAWS.bend as L",
+        "import ./Bits.bend as B\nimport ./Capture.bend as C\nimport ./Safety.bend as Safety\nimport ./LAWS.bend as L"
+        + ("\nimport ./Requires.bend as Requires\nimport ./Assume.bend as U\nimport ./Query.bend as Q" if requires else ""),
         "def Total(value: S.Value) -> Type:\n  (&answer:S.Atom -> {value == S.Good{answer} : S.Value})",
     ]
-    rest = f"tree{len(steps)}()"
-    out.append(f"def {rest} -> G.Expr:\n  {tree.pretty()}")
-    for k in range(len(steps) - 1, -1, -1):
-        out.append(f"def value{k}() -> G.Expr:\n  {steps[k][1].pretty()}")
-        out.append(f"def tree{k}() -> G.Expr:\n  G.Let{{{steps[k][0].pretty()}, value{k}(), tree{k + 1}()}}")
+    final = tree
+    for k in range(len(steps), -1, -1):
+        if k < len(steps):
+            out.append(f"def value{k}() -> G.Expr:\n  {steps[k][1].pretty()}")
+            tree = f"G.Let{{{slot.pretty()}, value{k}(), tree{k + 1}()}}"
+        out.append(f"def tree{k}() -> G.Expr:\n  {tree if type(tree) is str else tree.pretty()}")
+    last = f"tree{len(steps)}()"
+
+    # Each part of the entry condition excludes the fault of one statement.
+    conditions = []
+    if requires:
+        rest = reduce("Requires_3a_entry")
+        while rest.name == G + "Binary" and rest.args[0] == Term(S + "And"):
+            conditions.append(rest.args[1])
+            rest = rest.args[2]
+        conditions.append(rest)
+    truths = [reduce("Goose_3a_execute", c, env, exact) for c in conditions]
+    holds = lambda text: f"{{{text} == S.bit(True{{}}) : S.Value}}"
+    truth = lambda j: f"G.execute(condition{j}(), {env.pretty()}, S.Exact{{}})"
+    premise = [holds(truth(j)) for j in range(len(conditions))]
+    entering = []
+    for j, condition in enumerate(conditions):
+        out.append(f"def condition{j}() -> G.Expr:\n  {condition.pretty()}")
+    for j in range(len(conditions) - 1):
+        node = results(book, truths[j])
+        pivots = pivots_of(node, kinds)
+        first = abstraction(pivots)(truths[j]).pretty()
+
+        def close(leaf):
+            if leaf.name == S + "Fault":
+                return f"U.absurd({holds('S.Fault{}')} & {holds('b')}, S.Fault{{}}, ok, no => no)"
+            return f"U.both_hold({leaf.args[0].args[0].pretty()}, b, ok)"
+
+        choice = "".join(f"+{v}: {t}, " for v, _, t in pivots)
+        body = split(book, over(node, abstraction(pivots)), pivots, "  ", close)
+        out.append(f"def both{j}({choice}{binders}, +b: S.Value, ok: {holds(f'S.binary_with(S.And{{}}, S.Exact{{}}, {first}, b)')}) ->\n"
+                   f"  {holds(first)} & {holds('b')}:\n{body}")
+        rest = chain(
+            [lambda e, i=i: f"S.binary_with(S.And{{}}, S.Exact{{}}, {truth(i)}, {e})" for i in range(j + 1, len(conditions) - 1)],
+            truth(len(conditions) - 1),
+        )
+        calls = "".join(f"{old.pretty()}, " for _, old, _ in pivots)
+        entering.append((rest, f"both{j}({calls}{args}, {rest}, "))
+
     scope, before = env, []
-    later = []
-    for k, (slot, expr) in enumerate(steps):
+    later, spent = [], set()
+    for k, (_, expr) in enumerate(steps):
         value = reduce("Goose_3a_execute", expr, scope, exact)
         node = results(book, value)
-        rows = ends_of(node)
-        fields = []
-        for i, column in enumerate(zip(*(r.args for r in rows))):
+        rows = [fields_of(r) for r in ends_of(node) if r.name != S + "Fault"]
+        fields, cells = [], []
+        for i, column in enumerate(zip(*rows, strict=True)):
             shape = {a.name for a in column}
             t = {S + "Word": "Nat", S + "Bit": "Bool"}.get(*shape) if len(shape) == 1 else None
-            fields.append((f"h{i}", t or "S.Atom"))
+            # A field that no arm has changed yet is still the argument.
+            if len(set(column)) == 1 and all(x.name[1:] in names for x in subterms(column[0]) if x.name.startswith("$")):
+                cells.append(column[0])
+                continue
+            fields.append((i, f"h{i}", t or "S.Atom"))
+            cells.append(Term(S + ("Word" if t == "Nat" else "Bit"), (name(f"h{i}"),)) if t else name(f"h{i}"))
+        fresh = [(n, t) for _, n, t in fields]
 
-        def cells(row):
-            return ", ".join((a.args[0] if t != "S.Atom" else a).pretty() for a, (_, t) in zip(row.args, fields))
+        def reached(leaf):
+            if leaf.name == S + "Fault":
+                return "(S.Bit{True{}}, ok)"
+            row = fields_of(leaf)
+            return f"next_({', '.join((row[i].args[0] if t != 'S.Atom' else row[i]).pretty() for i, _, t in fields)})"
 
-        parameters = ", ".join(f"+{n}: {t}" for n, t in fields)
-        row = chain(
-            [lambda e, i=i, n=n, t=t: Term(S + "Field", (Term("#", (i,)), name(n) if t == "S.Atom" else Term(S + ("Word" if t == "Nat" else "Bit"), (name(n),)), e)) for i, (n, t) in enumerate(fields)],
-            Term(S + "EmptyRecord"),
-        )
-        row = Term(S + "Good", (row,))
-        out.append(f"def row{k}({parameters}) -> S.Value:\n  {row.pretty()}")
-        quantified = " -> ".join(f"@+{n}:{t}" for n, t in fields)
-        current = ", ".join(n for n, _ in fields)
-        out.append(f"def Claim{k}(-next: @+v:S.Value -> S.Value) -> Type:\n  {quantified} -> Total(next(row{k}({current})))")
+        row = Term(S + "Good", (chain([lambda e, i=i, a=a: Term(S + "Field", (Term("#", (i,)), a, e)) for i, a in enumerate(cells)], Term(S + "EmptyRecord")),))
+        quantified = "".join(f"@+{n}:{t} -> " for n, t in fresh)
+        out.append(f"def Claim{k}(-next: @+v:S.Value -> S.Value, {binders}) -> Type:\n  {quantified}(&answer:S.Atom -> {{next({row.pretty()}) == S.Good{{answer}} : S.Value}})")
         known = {**kinds, **dict(before)}
         pivots = pivots_of(node, known)
-
-        def abstracted(t):
-            for var, old, _ in pivots:
-                t = replaced(t, old, name(var))
-            return t
-
+        abstracted = abstraction(pivots)
+        # The check that can fail is the one that a condition rules out.
+        checks = {old for _, old, _ in pivots if old.name == "Semantics_3a_safe"}
+        used = [j for j, t in enumerate(truths) if j not in spent and checks & set(subterms(t))][:1]
+        if any(r.name == S + "Fault" for r in ends_of(node)) and not used:
+            raise Unsupported("a statement can fault and no condition excludes it: " + value.pretty()[:200])
+        spent.update(used)
+        ok = "".join(f", ok: {holds(abstracted(truths[j]).pretty())}" for j in used)
         params = "".join(f", +{n}: {known[n]}" for n in known)
         actual = "".join(f", {n}" for n in known)
         choice = "".join(f"+{v}: {t}, " for v, _, t in pivots)
-        body = split(book, over(node, abstracted), pivots, "  ", lambda leaf: f"next_({cells(leaf)})")
-        out.append(f"def arms{k}({choice}-next: @+v:S.Value -> S.Value{params}, next_: Claim{k}(next)) ->\n  Total(S.chain({abstracted(value).pretty()}, next)):\n{body}")
+        body = split(book, over(node, abstracted), pivots, "  ", reached)
+        out.append(f"def arms{k}({choice}-next: @+v:S.Value -> S.Value{params}{ok}, next_: Claim{k}(next, {args})) ->\n  Total(S.chain({abstracted(value).pretty()}, next)):\n{body}")
         calls = "".join(f"{old.pretty()}, " for _, old, _ in pivots)
         # Earlier records stay in the environment, but no name finds them.
         older = [f"u{i}" for i in range(k - 1)]
         head = "".join(f", +{u}: S.Value" for u in older) + "".join(f", +{n}: {t}" for n, t in before)
-        later.append((k, scope, head, f"arms{k}({calls}v => G.execute(tree{k + 1}(), G.Bind{{{slot.pretty()}, v, {scope.pretty()}}}, S.Exact{{}}){actual}, ", older, before, fields))
+        call = f"arms{k}({calls}v => G.execute(tree{k + 1}(), G.Bind{{{slot.pretty()}, v, {scope.pretty()}}}, S.Exact{{}}){actual}{''.join(f', ok{j}' for j in used)}, "
+        later.append((k, scope, head, call, older, scope.args[1].pretty() if k else None, [n for n, _ in fresh], sorted(spent)))
         scope = Term(G + "Bind", (slot, row, chain([lambda e, i=i: Term(G + "Bind", (slot, name(f"u{i}"), e)) for i in reversed(range(k))], env)))
-        before = fields
-    value = reduce("Goose_3a_execute", tree, scope, exact)
-    older = "".join(f", +u{i}: S.Value" for i in range(len(steps) - 1))
-    head = older + "".join(f", +{n}: {t}" for n, t in before)
-    out.append(f"def from{len(steps)}({binders}{head}) ->\n  Total(G.execute({rest}, {scope.pretty()}, S.Exact{{}})):\n  ({value.args[0].pretty()},{{==}})")
-    for k, scope, head, call, older, before, fields in reversed(later):
-        fresh = [f"x{i}" for i in range(len(fields))]
-        passed = [*names, *older, *([f"row{k - 1}({', '.join(n for n, _ in before)})"] if k else []), *fresh]
-        body = f"{call}{' => '.join([*fresh, f'from{k + 1}(' + ', '.join(passed) + ')'])})"
-        out.append(f"def from{k}({binders}{head}) ->\n  Total(G.execute(tree{k}(), {scope.pretty()}, S.Exact{{}})):\n  {body}")
-    out.append(f"def L.defined({args}):\n  from0({args})")
-    out.append(f"def Safety.total({args}):\n  L.defined({args})")
+        before = fresh
+    premises = lambda gone: "".join(f", ok{j}: {premise[j]}" for j in range(len(premise)) if j not in gone)
+    value = reduce("Goose_3a_execute", final, scope, exact)
+    head = "".join(f", +u{i}: S.Value" for i in range(len(steps) - 1)) + "".join(f", +{n}: {t}" for n, t in before)
+    out.append(f"def from{len(steps)}({binders}{head}{premises(spent)}) ->\n  Total(G.execute({last}, {scope.pretty()}, S.Exact{{}})):\n  ({value.args[0].pretty()},{{==}})")
+    for i, (k, scope, head, call, older, row, fresh, gone) in reversed(list(enumerate(later))):
+        earlier = later[i - 1][-1] if i else []
+        passed = [*names, *older, *([row] if k else []), *(f"x{n}" for n in fresh), *(f"ok{j}" for j in range(len(premise)) if j not in gone)]
+        body = f"{call}{''.join(f'x{n} => ' for n in fresh)}from{k + 1}({', '.join(passed)}))"
+        out.append(f"def from{k}({binders}{head}{premises(earlier)}) ->\n  Total(G.execute(tree{k}(), {scope.pretty()}, S.Exact{{}})):\n  {body}")
+    if requires:
+        # One part of the condition at a time, because a match needs a parameter.
+        body = f"from0({', '.join([args, *(f'ok{j}' for j in range(len(entering))), 'rest'])})"
+        for j, (rest, _) in reversed(list(enumerate(entering))):
+            known = "".join(f", ok{i}: {premise[i]}" for i in range(j))
+            out.append(f"def enter{j}({binders}{known}, pair: {premise[j]} & {holds(rest)}) ->\n  Total(G.execute(tree0(), {env.pretty()}, S.Exact{{}})):\n  (ok{j}, rest) = pair\n  {body}")
+            body = f"enter{j}({', '.join([args, *(f'ok{i}' for i in range(j))])}, {entering[j][1]}rest))"
+        repeat = "".join(f"  +{n} = {n}\n" for n in names)
+        out.append(f"def L.defined({args}, allowed):\n{repeat}  {re.sub(r'[(, ]rest[)]', lambda m: m[0].replace('rest', 'allowed'), body)}")
+        out.append(f"def Safety.total({args}, allowed):\n  L.defined({args}, allowed)")
+        out.append(proof_search.witness(capture, names, requires))
+    else:
+        out.append(f"def L.defined({args}):\n  from0({args})")
+        out.append(f"def Safety.total({args}):\n  L.defined({args})")
     return "\n\n".join(out) + "\n"
 
 
@@ -599,11 +699,11 @@ def follow(d, shapes, k, count, scope, m, args):
     )
 
 
-def propose(bend, run, source, modules, capture, total):
-    """Prove the source side as well if no condition and no answer is given."""
+def propose(bend, run, source, modules, capture, contracts, total):
+    """Prove the source side as well if no answer is given."""
     book = proof_paths.inspect(bend, run, source, modules, None)
     kinds = {f"p{i}": capture.param_type(i) for i in range(len(capture.parameters))}
     names = [*kinds, *capture.record_pointers, *capture.table_pointers, "dest", "m"]
     kinds.update((n, "Nat") for n in names if n not in kinds)
     target = modules.get("Target.bend")
-    return proof_paths.reduce(lambda: (total and totality(book, capture), target and proof(book, capture, target, names, kinds)))
+    return proof_paths.reduce(lambda: (total and totality(book, capture, contracts and contracts.scope["entry"]["requires"]), target and proof(book, capture, target, names, kinds)))

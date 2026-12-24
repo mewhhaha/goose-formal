@@ -1382,8 +1382,12 @@ class Projection:
             tree = f"{step} {tree}}}"
         return f"G.Let{{{slot}n, {start}, {tree}}}"
 
-    def draft_steps(self, fn, actions, scope, slot):
-        """One binding for each statement. Every change makes the next version of the record."""
+    def draft_steps(self, fn, actions, scope, slot, shared=True):
+        """One binding for each statement. Every change makes the next version of the record.
+
+        A branch decides between its versions first. Only the next version
+        behind the whole statement is shared.
+        """
         steps = []
         for n in actions:
             if n["kind"] == 10:
@@ -1394,7 +1398,8 @@ class Projection:
                 value = self.term(n["right"], scope)
                 steps.append(f"G.Let{{{self.bind(fn, n, 10, scope)}n, {value},")
             else:
-                steps.append(f"G.Let{{{slot}n, G.Share{{{self.draft_change(fn, n, scope, slot)}}},")
+                change = self.draft_change(fn, n, scope, slot)
+                steps.append(f"G.Let{{{slot}n, {f'G.Share{{{change}}}' if shared else change},")
         return steps
 
     def draft_change(self, fn, n, scope, slot):
@@ -1404,7 +1409,7 @@ class Projection:
             require(n["first"] >= 0, "empty change of a local record")
             inner = set(scope)
             tree = f"G.Name{{{slot}n}}"
-            for step in reversed(self.draft_steps(fn, list(chain(self.nodes, n["first"])), inner, slot)):
+            for step in reversed(self.draft_steps(fn, list(chain(self.nodes, n["first"])), inner, slot, False)):
                 tree = f"{step} {tree}}}"
             return f"G.Block{{{tree}}}"
         if n["kind"] == 27:

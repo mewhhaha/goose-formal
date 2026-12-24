@@ -11,7 +11,8 @@ export function buildsRecord(name, signature) {
 
 export function builtRecords(name, call, memory, stack) {
   const bytes = Buffer.from(memory.buffer);
-  const a = 1011, b = 1111, dest = 1211;
+  const a = 9011, b = 9111, dest = 9211;
+  const used = new Set();
   let calls = 0;
   const put = (at, v) => {
     bytes.writeInt32LE(v.from, at);
@@ -22,16 +23,17 @@ export function builtRecords(name, call, memory, stack) {
   };
   const got = at => ({from: bytes.readInt32LE(at), size: bytes.readInt32LE(at + 4), tag: bytes.readBigInt64LE(at + 8),
                       open: bytes[at + 16], last: bytes[at + 17]});
-  // Only the 18 bytes of the result and the free stack below it may change.
+  // Only the 18 bytes of the result and the function's own frame may change.
   const check = (args, expected, at = dest) => {
-    bytes.fill(0x67, 1000, 1400);
+    bytes.fill(0x67, 9000, 9400);
     args.records?.forEach(([where, v]) => put(where, v));
     const before = Buffer.from(bytes), top = stack?.value;
     assert.equal(call(...args.values, at), at);
     assert.deepEqual(got(at), expected);
     assert.equal(stack?.value, top);
     before.copy(bytes, at, at, at + 18);
-    assert(bytes.subarray(1000, 1400).equals(before.subarray(1000, 1400)));
+    assert(bytes.subarray(8192).equals(before.subarray(8192)));
+    for (let i = 0; i < 8192; i++) if (bytes[i] !== before[i]) used.add(i);
     calls++;
   };
   const values = [];
@@ -53,5 +55,9 @@ export function builtRecords(name, call, memory, stack) {
     check({records: [[a, x]], values: [a, limit]}, out);
   }
   assert(calls);
+  // The frame holds one copy of the record, always at the same place.
+  const frame = [...used];
+  assert.equal(frame.length > 0, ["merge", "settle"].includes(name));
+  assert(frame.length === 0 || Math.max(...frame) - Math.min(...frame) < 18);
   console.log(name, "passed", calls, "calls that return a record");
 }
