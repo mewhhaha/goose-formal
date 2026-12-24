@@ -769,6 +769,10 @@ def subview(view: Atom, bounds: Atom) -> Value:
     case View{offset, size, data} Pair{Word{+lo}, Word{+hi}}:
       within(Nat.is_le(hi, size), within(Nat.is_le(lo, hi),
         Good{View{Nat.add(offset, lo), Nat.sub(hi, lo), data}}))
+    # A part of a byte array that the same function also appends to.
+    case Buffer{+data, Nil{}} Pair{Word{+lo}, Word{+hi}}:
+      within(Nat.is_le(hi, count(data)), within(Nat.is_le(lo, hi),
+        Good{View{lo, Nat.sub(hi, lo), data}}))
     case _ _:
       Fault{}
 

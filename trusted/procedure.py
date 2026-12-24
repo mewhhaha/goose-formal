@@ -320,7 +320,7 @@ class Planner:
         for kind, i in [m for item in items for m in item["mentions"]] + after:
             first.setdefault(i, kind)
         for i, at in items[0]["headers"].items():
-            if first.get(i) == "Get" and (part == CELLS or at == Planner.field(part, code)):
+            if first.get(i) == "Get" and (part in (CELLS, READING) or at == Planner.field(part, code)):
                 return i, at
         return None
 
