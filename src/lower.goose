@@ -615,6 +615,9 @@ fn record_local(c: Context, arg: Node) -> i64 {
             id = param.next;
             slot += 1;
         }
+        // The latest version of a changeable local record.
+        let local = latest(c.bindings, arg.symbol);
+        if local >= 0 && c.bindings[local].ty == arg.ty && built_record(ir, c.function, arg.ty) { return local; }
     }
     reject(ir, arg, "expected a direct record reborrow");
     return -1;
@@ -1806,6 +1809,10 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             out.append(", "); expr(c, item, work, out); out.push(')');
             item = ir.nodes[item].next;
         }
+    } else if n.kind == N_PRODUCT && built_record(ir, c.function, n.ty) {
+        record_literal(c, n, work, out);
+    } else if (n.kind == N_NAME || n.kind == N_UNARY && n.integer == 23) && built_record(ir, c.function, n.ty) {
+        whole_record(c, n, work, out);
     } else if n.kind == N_PRODUCT && cursor_value(ir, n.ty) && n.first >= 0 {
         let data = ir.nodes[n.first];
         if data.next < 0 { reject(ir, n, "missing cursor field"); }
@@ -2830,6 +2837,191 @@ fn emit_setter(c: Context, id: i64, work: Work&, out: u8[>..]&) {
         reject(c.ir, n, "expected a setter on the same receiver");
     }
     expr(c, id, work, out, true);
+}
+
+// The only result is a plain record of numbers and Booleans.
+fn built_record(ir: IR, f: Node, ty: i64) -> bool {
+    if f.left < 0 || ir.nodes[f.left].next >= 0 || ir.nodes[f.left].ty != ty || !value_record(ir, ty) ||
+       cursor_value(ir, ty) { return false; }
+    var field = ir.types[ty].first;
+    while field >= 0 {
+        let kind = ir.nodes[field].ty;
+        if !scalar_element(kind) && kind != BOOL && kind != U8 { return false; }
+        field = ir.nodes[field].next;
+    }
+    return ir.types[ty].first >= 0;
+}
+
+// A negated literal in the i32 range keeps its i64 type.
+fn field_value(c: Context, id: i64, ty: i64, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let value = ir.nodes[id];
+    if ty == I32 && value.ty == I64 { emit_low(ir, value, out); return; }
+    if value.ty != ty { reject(ir, value, "conversion in a field of a returned record"); }
+    expr(c, id, work, out);
+}
+
+// A copy of a complete record, from a local or a parameter. It reads every field.
+fn whole_record(c: Context, n: Node, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    if n.coerced >= 0 || (n.kind == N_UNARY && n.left < 0) { reject(ir, n, "expected a complete record"); }
+    let name = if n.kind == N_NAME { n } else { ir.nodes[n.left] };
+    if n.kind == N_UNARY && (!projected(ir, name.ty) || ir.types[name.ty].element != n.ty) {
+        reject(ir, n, "expected a record of the returned type");
+    }
+    let slot = record_local(c, name);
+    var field = ir.types[n.ty].first;
+    while field >= 0 && name.symbol >= 0 && ir.nodes[ir.symbols[name.symbol].declaration].kind == N_PARAM {
+        work.fields.push(field);
+        field = ir.nodes[field].next;
+    }
+    work.memory = true;
+    out.append(str("v", slot));
+}
+
+fn draft_binding(ir: IR, f: Node, n: Node) -> bool {
+    n.kind == N_VARIABLE && (n.flags & (F_VAR | F_MULTI)) == F_VAR && built_record(ir, f, n.ty)
+}
+
+// The body changes a local record and returns it.
+fn drafts(ir: IR, f: Node, id: i64) -> bool {
+    var item = id;
+    while item >= 0 {
+        if draft_binding(ir, f, ir.nodes[item]) { return true; }
+        item = ir.nodes[item].next;
+    }
+    return false;
+}
+
+// Early returns, then one local record. Each statement behind it makes
+// the next version of that record.
+fn draft_body(ir: IR, f: Node, bs: Binding[>..]&, first: i64, work: Work&, out: u8[>..]&) {
+    var cell: i64 = -1;
+    var id = first;
+    var close = 0;
+    while id >= 0 && ir.nodes[id].kind != N_RETURN {
+        let n = ir.nodes[id];
+        let body = if n.kind == N_IF && n.right >= 0 { ir.nodes[n.right] } else { n };
+        if cell < 0 && n.kind == N_IF {
+            if n.ty != 0 || n.coerced >= 0 || n.third >= 0 || n.left < 0 || ir.nodes[n.left].ty != BOOL ||
+               body.kind != N_BLOCK || body.first < 0 { reject(ir, n, "expected an early return"); }
+            out.append("S.choose(");
+            expr(Context { ir, bs, f, -1 }, n.left, work, out);
+            out.append(", ");
+            emit_result(Context { ir, bs, f, -1 }, body.first, work, out);
+            out.append(", ");
+        } else if draft_binding(ir, f, n) {
+            if cell >= 0 || n.right < 0 || ir.nodes[n.right].ty != n.ty { reject(ir, n, "expected one local record"); }
+            out.append("S.bind(");
+            expr(Context { ir, bs, f, -1 }, n.right, work, out);
+            out.append(str(", +v", bs.len, " => "));
+            cell = bs.len;
+            bs.push(Binding { n.symbol, n.ty });
+        } else { cell = draft_step(ir, f, cell, bs, id, true, work, out); }
+        close++;
+        id = n.next;
+    }
+    if id < 0 || cell < 0 { reject(ir, f, "missing return of the local record"); }
+    let ret = ir.nodes[id];
+    let last = if ret.first >= 0 { ir.nodes[ret.first] } else { ret };
+    if last.kind != N_NAME || last.symbol != bs[cell].symbol { reject(ir, ret, "expected the local record as the result"); }
+    emit_result(Context { ir, bs, f, -1 }, id, work, out);
+    for i in close { out.push(')'); }
+}
+
+// Bind a scalar or the next version of the record. The caller closes it.
+recursive fn draft_step(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, id: i64, shared: bool, work: Work&, out: u8[>..]&) -> i64 {
+    let n = ir.nodes[id];
+    if n.kind == N_VARIABLE {
+        if n.symbol < 0 || n.right < 0 || n.ty != ir.nodes[n.right].ty || (n.flags & (F_VAR | F_MULTI)) != 0 ||
+           n.ty < BOOL || n.ty > U64 { reject(ir, n, "expected an immutable scalar beside a local record"); }
+        out.append("S.bind(");
+        expr(Context { ir, bs, f, -1 }, n.right, work, out);
+        out.append(str(", +v", bs.len, " => "));
+        bs.push(Binding { n.symbol, n.ty });
+        return cell;
+    }
+    if cell < 0 { reject(ir, n, "expected a local record"); }
+    // A branch decides between its versions first. Only the next version
+    // behind the whole statement is shared.
+    out.append(if shared { "S.chain(" } else { "S.bind(" });
+    draft_change(ir, f, cell, bs, id, work, out);
+    out.append(str(", +v", bs.len, " => "));
+    let next = bs[cell];
+    bs.push(next);
+    return bs.len - 1;
+}
+
+recursive fn draft_change(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, id: i64, work: Work&, out: u8[>..]&) {
+    let n = ir.nodes[id];
+    if n.ty != 0 || n.coerced >= 0 { reject(ir, n, "expected a change of a local record"); }
+    if n.kind == N_BLOCK && n.first >= 0 {
+        // The statements of one block, which ends with the latest version.
+        let saved = bs.len;
+        var latest_cell = cell;
+        var item = n.first;
+        var close = 0;
+        while item >= 0 {
+            latest_cell = draft_step(ir, f, latest_cell, bs, item, false, work, out);
+            close++;
+            item = ir.nodes[item].next;
+        }
+        out.append(str("v", latest_cell));
+        for i in close { out.push(')'); }
+        while bs.len > saved { bs.pop(); }
+        return;
+    }
+    if n.kind == N_IF && n.left >= 0 && ir.nodes[n.left].ty == BOOL && n.right >= 0 {
+        out.append("S.choose(");
+        expr(Context { ir, bs, f, -1 }, n.left, work, out);
+        out.append(", ");
+        draft_change(ir, f, cell, bs, n.right, work, out);
+        out.append(", ");
+        if n.third < 0 { out.append(str("v", cell)); } else { draft_change(ir, f, cell, bs, n.third, work, out); }
+        out.push(')');
+        return;
+    }
+    if n.kind != N_ASSIGN || n.left < 0 || n.right < 0 || n.symbol >= 0 || ir.nodes[n.left].kind != N_MEMBER {
+        reject(ir, n, "expected a change of a local record");
+    }
+    let target = ir.nodes[n.left];
+    let slot, key = member(Context { ir, bs, f, -1 }, target, work);
+    if slot != cell { reject(ir, target, "expected a field of the local record"); }
+    out.append("S.update(");
+    if n.integer != 36 {
+        if n.integer == 26 && target.ty == I32 { out.append("S.calculate_at(31n, S.Plus{}, False{}, S.Exact{}, "); }
+        else if n.integer == 26 && target.ty == I64 { out.append("S.calculate(S.Plus{}, False{}, S.Exact{}, "); }
+        else if n.integer == 32 && (target.ty == U8 || target.ty == U32 || target.ty == U64) {
+            out.append(str("S.binary(S.BitOr{", integer_width(target.ty), "n}, S.Exact{}, "));
+        } else { reject(ir, n, "unsupported change of a field"); }
+        if n.integer == 26 { work.arithmetic = true; }
+        out.append(str("S.member(v", slot, ", ", key, "n), "));
+    }
+    field_value(Context { ir, bs, f, -1 }, n.right, target.ty, work, out);
+    if n.integer != 36 { out.push(')'); }
+    out.append(str(", v", slot, ", ", key, "n)"));
+}
+
+// Every field has one initializer, in declaration order.
+fn record_literal(c: Context, n: Node, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    var part = n.first;
+    var field = ir.types[n.ty].first;
+    var count = 0;
+    while part >= 0 && field >= 0 {
+        let p = ir.nodes[part];
+        let f = ir.nodes[field];
+        if p.kind != N_BINDING || p.symbol != field || p.ty != f.ty || p.right < 0 { reject(ir, n, "expected every field in declaration order"); }
+        out.append(str("S.put(", count, "n, "));
+        field_value(c, p.right, f.ty, work, out);
+        out.append(", ");
+        part = p.next;
+        field = f.next;
+        count++;
+    }
+    if part >= 0 || field >= 0 { reject(ir, n, "expected every field in declaration order"); }
+    out.append("S.blank()");
+    for i in count { out.push(')'); }
 }
 
 fn emit_result(c: Context, id: i64, work: Work&, out: u8[>..]&) {
@@ -10130,6 +10322,15 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
             bindings.push(Binding { -1, ir.nodes[f.first].ty });
             id = branch.next;
         }
+    }
+    if cell < 0 && !work.revising && drafts(ir, f, id) {
+        out.append("  ");
+        for i in bindings.len { out.append(str("S.seq(v", i, ", ")); }
+        let count = bindings.len;
+        draft_body(ir, f, bindings, id, work, out);
+        for i in count { out.push(')'); }
+        out.append("\n\n");
+        return;
     }
     if !stage_counted_guard(ir, index, id, bindings, cell, start, work, out) {
         out.append("  ");

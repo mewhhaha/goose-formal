@@ -17,6 +17,7 @@ from threading import Lock
 
 import checkpoints
 import proof_machine
+import proof_drafts
 import proof_paths
 import proof_loops
 import proof_recursion
@@ -304,7 +305,7 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Agreement.bend", "Memo.bend", "MemoRo
                      "TypeHash.bend", "BucketIndex.bend", "Links.bend", "SliceChain.bend", "Chains.bend",
                      "PathComplete.bend", "PathBound.bend", "PathLoop.bend", "WalkFinish.bend", "NodeWalk.bend", "NodeMachine.bend", "PathSource.bend",
                      "PathBranch.bend", "PathMachine.bend", "Token.bend", "TokenMachine.bend",
-                     "ByteMatch.bend", "SelectedFlow.bend", "StaticCompare.bend", "StaticViews.bend", "RecordCompare.bend", "OptionChain.bend", "OptionSource.bend",
+                     "ByteMatch.bend", "SelectedFlow.bend", "Drafts.bend", "StaticCompare.bend", "StaticViews.bend", "RecordCompare.bend", "OptionChain.bend", "OptionSource.bend",
                      "TokenLoop.bend", "TokenSite.bend", "TokenCall.bend", "TokenBranch.bend",
                      "ParserBounds.bend", "ParserLiteral.bend", "ParserMachine.bend", "LookMachine.bend",
                      "ByteScan.bend", "Each.bend", "Window.bend", "TokenWindow.bend", "WindowMachine.bend", "TokenCompare.bend", "KeywordMachine.bend",
@@ -587,7 +588,8 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                           **({"receiver": captured.receiver} if captured.receiver is not None else {}),
                           **({"extension": captured.extension} if captured.extension else {}),
                           **({"projected": captured.projected} if captured.projected else {}),
-                          **({"product": captured.product} if captured.product else {})},
+                          **({"product": captured.product} if captured.product else {}),
+                          **({"built": captured.built} if captured.built else {})},
         }))
     return results
 
@@ -773,6 +775,10 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
             elif looping:
                 proof, backend = proof_loops.propose(bend, run, ROOT / "src", modules, model.decode(), captured,
                                                      contracts, expected, supplied_laws, target and target[0].metadata)
+            elif captured.built and "local" in captured.built:
+                total = not (contracts and contracts.calls) and post is None and not supplied_laws
+                proof, backend = proof_drafts.propose(bend, run, ROOT / "src", modules, captured, contracts, total)
+                proof = proof or proof_search.script(captured, contracts, post, supplied_laws)
             else:
                 proof, backend = proof_paths.propose(bend, run, ROOT / "src", modules, captured,
                                                      contracts, expected, supplied_laws,
