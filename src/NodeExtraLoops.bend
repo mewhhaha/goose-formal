@@ -107,3 +107,37 @@ def swap(inner: W.Code) -> W.Code:
 
 def swapped() -> {swap(direct()) == N.code() : W.Code}:
   {==}
+
+# The same code with another body for the search, so that a proof about the
+# code around a search does not run it.
+def asks(i: W.Immediate, +query: W.Code, +body: W.Code) -> W.Code:
+  match i:
+    case W.Groups{19n,1n}: query
+    case _: body
+
+def ask(code: W.Code, +query: W.Code) -> W.Code:
+  match code:
+    case W.End{}: W.End{}
+    case W.Step{i,tail}: W.Step{i,ask(tail,query)}
+    case W.Call{+i,arity,callee,tail}: W.Call{i,arity,asks(i,query,callee),ask(tail,query)}
+    case W.Block{inner,tail}: W.Block{ask(inner,query),ask(tail,query)}
+    case W.Loop{inner,tail}: W.Loop{ask(inner,query),ask(tail,query)}
+    case W.IfElse{yes,no,tail}: W.IfElse{ask(yes,query),ask(no,query),ask(tail,query)}
+    case W.If32{yes,no,tail}: W.If32{ask(yes,query),ask(no,query),ask(tail,query)}
+    case W.If64{yes,no,tail}: W.If64{ask(yes,query),ask(no,query),ask(tail,query)}
+    case W.IfVoid{yes,tail}: W.IfVoid{ask(yes,query),ask(tail,query)}
+
+def asked() -> {ask(N.code(),N.search()) == N.code() : W.Code}:
+  {==}
+
+def slot_rows(+p: N.Place, +slots: List<&2,List<&2,Nat>>) -> W.Slot:
+  W.Rows{N.data(p,1n),4n,W.Growable{24n,N.number_columns()},slots}
+
+# The locals of the first block, and what the first search leaves behind.
+def ready(+id: Nat, +p: N.Place, +fs: W.Slot) -> W.Locals:
+  W.SetAt{17n,W.Frame{4096n},W.SetAt{16n,W.Frame{0n},W.SetAt{16n,W.Frame{8288n},W.SetAt{15n,W.Frame{0n},N.entry(id,p,fs)}}}}
+
+def replied(+id: Nat, +p: N.Place, +fs: W.Slot, +slots: List<&2,List<&2,Nat>>, +j: Nat) -> W.Flow:
+  +table : W.Slot = W.Header{N.head(p,1n),slot_rows(p,slots)}
+  W.Run{W.SetAt{6n,slot_rows(p,slots),W.SetAt{16n,table,W.SetAt{16n,table,ready(id,p,fs)}}},W.Push{W.Long{j},W.EmptyStack{}},
+    W.Linking{W.Copying{W.Saved{},8288n,W.Unknown{}},fs,Nil{},W.Unknown{}}}
