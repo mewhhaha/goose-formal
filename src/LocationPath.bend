@@ -118,19 +118,18 @@ def least(+a: Nat,+b: Nat,+eq: {Nat.is_le(a,b) == True{} : Bool}) -> G.Le(a,b):
   Sm.at_most(a,b,truth(Nat.is_le(a,b),eq))
 
 # The bounds of a path that lies inside the text.
-def Fine(+text: List<&2,Nat>,+a: Nat,+b: Nat,+cap: Nat) -> Type:
-  +n = size(a,b)
-  {Nat.is_le(Nat.add(a,n),S.count(text)) == True{} : Bool} &
-  ({Nat.is_le(n,cap) == True{} : Bool} & {S.count(path(text,a,n)) == n : Nat})
-
-def fine(+text: List<&2,Nat>,+a: Nat,+b: Nat,+u: {Nat.is_le(a,S.sum(64n,a,b)) == True{} : Bool},+v: {Nat.is_le(S.sum(64n,a,b),S.count(text)) == True{} : Bool}) ->
-  Fine(text,a,b,Nat.add(130n,S.count(text))):
+def ends(+text: List<&2,Nat>,+a: Nat,+b: Nat,u: {Nat.is_le(a,S.sum(64n,a,b)) == True{} : Bool},v: {Nat.is_le(S.sum(64n,a,b),S.count(text)) == True{} : Bool}) ->
+  {Nat.is_le(Nat.add(a,size(a,b)),S.count(text)) == True{} : Bool}:
   +s = S.sum(64n,a,b)
-  +n = size(a,b)
-  +c = S.count(text)
-  +e = back(a,s,truth(Nat.is_le(a,s),u))
+  %Equal.sym(Nat,Nat.add(a,size(a,b)),s,back(a,s,truth(Nat.is_le(a,s),u))) : {Nat.is_le(_,S.count(text)) == True{} : Bool}
+  v
+
+def inner(+a: Nat,+n: Nat,+c: Nat,+eq: {Nat.is_le(Nat.add(a,n),c) == True{} : Bool}) -> G.Le(n,c):
+  G.chain(n,Nat.add(a,n),c,D.after_prefix(a,n),least(Nat.add(a,n),c,eq))
+
+def fitting(+a: Nat,+n: Nat,+c: Nat,+eq: {Nat.is_le(Nat.add(a,n),c) == True{} : Bool}) -> {Nat.is_le(n,Nat.add(130n,c)) == True{} : Bool}:
   +all = Nat.add(130n,c)
-  (%Equal.sym(Nat,Nat.add(a,n),s,e) : {Nat.is_le(_,c) == True{} : Bool} v,
-   Equal.sym(Bool,True{},Nat.is_le(n,all),M.allowed(n,all,
-     G.chain(n,s,all,%e : G.Le(n,_) D.after_prefix(a,n),G.chain(s,c,all,least(s,c,v),D.after_prefix(130n,c))))),
-   cut(a,n,text,%Equal.sym(Nat,Nat.add(a,n),s,e) : G.Le(_,c) least(s,c,v)))
+  Equal.sym(Bool,True{},Nat.is_le(n,all),M.allowed(n,all,G.chain(n,c,all,inner(a,n,c,eq),D.after_prefix(130n,c))))
+
+def length(+text: List<&2,Nat>,+a: Nat,+n: Nat,+eq: {Nat.is_le(Nat.add(a,n),S.count(text)) == True{} : Bool}) -> {S.count(path(text,a,n)) == n : Nat}:
+  cut(a,n,text,least(Nat.add(a,n),S.count(text),eq))
