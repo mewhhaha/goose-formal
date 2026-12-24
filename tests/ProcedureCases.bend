@@ -161,3 +161,93 @@ def pushed_refused() ->
 def pushed_honest() ->
   {pushed([W.Get{2n},W.WriteFrame{}],28n) == S.Good{S.Field{0n,S.Table{[[42n],[9n]]},S.EmptyRecord{}}} : S.Value}:
   {==}
+
+# A record beside the written one is only read. Local 0 is written here,
+# and local 1 has a number at 0 and a table at 8 that nothing may change.
+def beside(fields: W.Slot) -> W.Locals:
+  W.SetAt{1n,W.Record{7000n,0n,fields},receiver(W.Cell{0n,W.Long{7n},W.Cell{8n,bytes(),W.Unknown{}}})}
+
+def lent() -> W.Locals:
+  beside(W.ReadOnly{W.Cell{0n,W.Long{5n},W.Cell{8n,numbers(8000n,9000n),W.Unknown{}}}})
+
+def scalars(body: W.Code, n: Nat) -> S.Value:
+  W.run_beside(0n,0n,body,lent(),0n,kept(n),[0n,1n],8n,0n)
+
+def after(n: Nat) -> S.Value:
+  S.Good{S.Field{0n,S.Word{n},S.Field{1n,S.Buffer{[],[]},S.EmptyRecord{}}}}
+
+def beside_honest() ->
+  {scalars(alone([W.Get{0n},W.Get{1n},W.Load64{},W.Store64{}]),4n) == after(5n) : S.Value}:
+  {==}
+
+def beside_store_refused() ->
+  {scalars(alone([W.Get{1n},W.Get{0n},W.Load64{},W.Store64{}]),4n) == S.Fault{} : S.Value}:
+  {==}
+
+# The address of the first row of the table that is only read.
+def lent_row_address() -> List<&2,W.Instr>:
+  [W.Get{1n},W.Small32{8n},W.Add32{},W.Load32{0n},W.Load64{},W.Wrap64{},W.Const64{0n},W.Wrap64{},W.Small32{3n},W.Shl32{},W.Add32{}]
+
+def beside_row_honest() ->
+  {scalars(W.Step{W.Get{0n},steps(lent_row_address(),alone([W.Load64{},W.Store64{}]))},14n) == after(42n) : S.Value}:
+  {==}
+
+def beside_row_refused() ->
+  {scalars(steps(lent_row_address(),alone([W.Const64{9n},W.Store64{}])),13n) == S.Fault{} : S.Value}:
+  {==}
+
+# Dropping a row stores a shorter length. The header is found the same way
+# in both records.
+def drop_row(at: Nat) -> W.Code:
+  alone([W.Get{at},W.Small32{8n},W.Add32{},W.Load32{0n},W.Tee{5n},W.Load32{8n},W.Get{5n},W.Load32{8n},W.Load32{0n},W.Const64{8n},
+    W.Wrap64{},W.Sub32{},W.Store32{0n},W.Get{5n},W.Get{5n},W.Load32{4n},W.True32{},W.Sub32{},W.Store32{4n}])
+
+def dropped(at: Nat) -> S.Value:
+  +fields : W.Slot = W.Cell{0n,W.Long{5n},W.Cell{8n,numbers(8000n,9000n),W.Unknown{}}}
+  W.run_beside(0n,0n,drop_row(at),
+    W.SetAt{1n,W.Record{7000n,0n,W.ReadOnly{fields}},receiver(W.Cell{0n,W.Long{7n},W.Cell{8n,numbers(2000n,3000n),W.Unknown{}}})},0n,
+    W.Switch{W.Dropping{8n},W.Keep{19n,W.Arrived{}}},[0n,1n],8n,0n)
+
+def beside_drop_honest() ->
+  {dropped(0n) == S.Good{S.Field{0n,S.Word{7n},S.Field{1n,S.Table{Nil{}},S.EmptyRecord{}}}} : S.Value}:
+  {==}
+
+def beside_drop_refused() -> {dropped(1n) == S.Fault{} : S.Value}:
+  {==}
+
+# A callee writes through its first parameter. Only the written record
+# may stand there.
+def beside_call(first: Nat, second: Nat, callee: W.Code, at: List<&2,Nat>, inner: Nat) -> S.Value:
+  W.run_beside(0n,1n,W.Step{W.Get{first},W.Step{W.Get{second},W.Call{W.Groups{0n,0n},2n,callee,W.End{}}}},lent(),0n,
+    W.Switch{W.Buffer{},W.Keep{2n,W.LendWhole{at,[0n],[0n],0n,kept(inner),W.Arrived{}}}},[0n,1n],8n,0n)
+
+def copy() -> W.Code:
+  alone([W.Get{0n},W.Get{1n},W.Load64{},W.Store64{}])
+
+def beside_call_honest() ->
+  {beside_call(0n,1n,copy(),[0n],4n) == after(5n) : S.Value}:
+  {==}
+
+def beside_call_refused() ->
+  {beside_call(1n,0n,copy(),[0n],4n) == S.Fault{} : S.Value}:
+  {==}
+
+# A callee that gets the written record must not write the other one.
+def beside_callee_refused() ->
+  {beside_call(0n,1n,alone([W.Get{1n},W.Get{0n},W.Load64{},W.Store64{}]),[0n],4n) == S.Fault{} : S.Value}:
+  {==}
+
+# The same record is refused as the written one, and accepted without the mark.
+def store_other() -> W.Code:
+  alone([W.Get{1n},W.Const64{9n},W.Store64{}])
+
+def beside_opened(fields: W.Slot) -> S.Value:
+  W.run_beside(1n,0n,store_other(),beside(fields),0n,kept(3n),[0n,1n],8n,0n)
+
+def beside_opened_honest() ->
+  {beside_opened(W.Cell{0n,W.Long{5n},W.Cell{8n,bytes(),W.Unknown{}}}) == after(9n) : S.Value}:
+  {==}
+
+def beside_opened_refused() ->
+  {beside_opened(W.ReadOnly{W.Cell{0n,W.Long{5n},W.Cell{8n,bytes(),W.Unknown{}}}}) == S.Fault{} : S.Value}:
+  {==}
