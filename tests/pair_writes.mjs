@@ -473,3 +473,198 @@ export function dirtyList(name, call, memory, signature, wasm) {
   assert(listed && kept && faults);
   console.log(`${name} passed ${listed} pushes, ${kept} unchanged records and ${faults} bound faults.`);
 }
+
+// The compiler's life_set_live, run on random states against a model
+// written from the source. The model keeps sets of cells and derives every
+// bitmap and summary from them, so it has no masks to get wrong.
+export function setLive(name, call, memory, signature, wasm) {
+  const start = memory.grow(8) * 65536;
+  const body = Buffer.from(memory.buffer);
+  const {projected} = signature;
+  const at = Object.fromEntries(projected.observed.map(f => [f.name, f]));
+  const pushes = projected.observed.filter(f => f.table?.push).map(f => f.ordinal);
+  assert.equal(name, "life_set_live");
+  assert.deepEqual(pushes, [at.dirty_gcells.ordinal, at.dirty_groots.ordinal]);
+  const owner = start + 256, count = 4200, words = 66, groups = 2, slots = 130, free = 4;
+  const column = (table, key) => at[table].table.columns.find(c => c.name === key).offset;
+  const lengths = {
+    roots: 3, cells: count, frames: 3, cell_keys: count, live_bits: words, live_words: groups, holder_bits: words,
+    live_holder_bits: words, live_holder_words: groups, local_holder_bits: words, local_holder_words: groups,
+    live_glob_holder_bits: 3, "ro.holder_glob_idx": 5, dirty_gcells: 2, dirty_groots: 1,
+  };
+  // Arrays lie one after another with a gap that no call may touch. Each
+  // list has free rows and then the arena block that holds its cursor.
+  const address = {}, block = {}, shared = owner + projected.bytes + 16;
+  let end = shared + 48;
+  for (const [key, length] of Object.entries(lengths)) {
+    address[key] = end;
+    end += at[key].table.stride * length;
+    if (at[key].table.push) { block[key] = end + 4 * free; end = block[key] + 16; }
+    end = (end + 23) & ~7;
+  }
+  assert(end <= body.length, `the state needs ${end} bytes`);
+  const receipt = {signature, wasm};
+  const saved = Buffer.from(body.subarray(0, end + 64));
+  const row = (table, i) => address[table] + at[table].table.stride * i;
+  const field = key => owner + at[key].offset;
+  const i32 = (table, i, key) => row(table, i) + column(table, key);
+  let seed = 12345;
+  const random = n => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
+  const picked = [0, 1, 7, 63, 64, 130, 4095, 4096, 4159, 4199];
+
+  // Write a table and its summary from the set of its cells.
+  function bitmap(target, bits, summary, cells) {
+    const full = Array(words).fill(0n);
+    for (const cell of cells) full[Math.floor(cell / 64)] += 2n ** BigInt(cell % 64);
+    full.forEach((x, i) => target.writeBigUInt64LE(x, row(bits, i)));
+    if (summary) for (let g = 0; g < groups; ++g) {
+      let sum = 0n;
+      for (let k = 0; k < 64 && 64 * g + k < words; ++k) if (full[64 * g + k]) sum += 2n ** BigInt(k);
+      target.writeBigUInt64LE(sum, row(summary, g));
+    }
+  }
+  const state = {live: new Set(), held: new Set(), local: new Set(), holders: new Set(), slots: new Set()};
+  const pairs = [["live_bits", "live_words", "live"], ["live_holder_bits", "live_holder_words", "held"],
+                 ["local_holder_bits", "local_holder_words", "local"]];
+  const plus = (target, place, n = 1n) => target.writeBigInt64LE(BigInt.asIntN(64, target.readBigInt64LE(place) + n), place);
+
+  function reset() {
+    body.set(saved);
+    body.fill(0x5a, owner - 8, owner + projected.bytes + 8);
+    body.fill(0xa5, address.roots - 8, end);
+    for (const [key, length] of Object.entries(lengths)) {
+      // The shared part of the receiver points to its array header.
+      const header = at[key].table.mode === "dynamic" ? shared : field(key);
+      if (header === shared) body.writeUInt32LE(shared, field(key));
+      body.fill(0, header, header + 24);
+      body.writeUInt32LE(address[key], header);
+      body.writeUInt32LE(length, header + 4);
+      if (!block[key]) { body.fill(0, address[key], row(key, length)); continue; }
+      body.writeUInt32LE(block[key], field(key) + 8);
+      body.writeUInt32LE(row(key, length), block[key]);
+      body.writeUInt32LE(address[key], block[key] + 8);
+    }
+    for (const key of ["cell_clock", "global_epoch", "holder_grow_epoch", "global_live_epoch", "par_groot_mutated"]) {
+      body.writeBigInt64LE(BigInt(random(1000)), field(key));
+    }
+    body.writeUInt8(random(4) ? 0 : 1, field("discovery"));
+    body.writeUInt8(random(2), field("par_val_worker"));
+    body.writeBigInt64LE([0n, 1n, 2n, -1n][random(4)], field("island"));
+    [-1, 0, 63, 64, 129].forEach((x, i) => body.writeInt32LE(x, row("ro.holder_glob_idx", i)));
+    for (let i = 0; i < 3; ++i) {
+      body.writeInt32LE(random(2), i32("roots", i, "frame"));
+      body.writeInt32LE(random(2) - 1, i32("roots", i, "class_frame"));
+      body.writeInt32LE(random(2), i32("roots", i, "contents"));
+      body.writeInt32LE(random(2), i32("roots", i, "live_contents"));
+      body.writeUInt8([0, 1, 2, 0xff][random(4)], i32("roots", i, "flags"));
+    }
+    for (const set of Object.values(state)) set.clear();
+    const plain = random(3) === 0;
+    for (const cell of picked) {
+      const global = plain ? 0 : random(2), on = random(2);
+      body.writeUInt8(global, i32("cell_keys", cell, "global"));
+      body.writeInt32LE([-1, 0, 1, 2, 3, 4, 5][random(7)], i32("cells", cell, "symbol"));
+      body.writeInt32LE(random(2), i32("cells", cell, "frame"));
+      body.writeInt32LE(random(3), i32("cells", cell, "root"));
+      body.writeInt32LE(random(2), i32("cells", cell, "refs"));
+      body.writeInt32LE(random(2), i32("cells", cell, "live_refs"));
+      body.writeUInt8(on, i32("cells", cell, "live"));
+      body.writeUInt8(random(2), i32("cells", cell, "dirty_g"));
+      if (random(4)) state.holders.add(cell);
+      if (!on) continue;
+      state.live.add(cell);
+      if (state.holders.has(cell)) { state.held.add(cell); if (!global) state.local.add(cell); }
+    }
+    for (let i = 0; i < 129; i += 1 + random(40)) state.slots.add(i);
+    // Often zero, as in a module without live globals.
+    const shown = [...state.live].filter(cell => body.readUInt8(i32("cell_keys", cell, "global"))).length;
+    body.writeBigInt64LE(BigInt(shown), field("global_live_count"));
+    draw(body);
+  }
+  function draw(target) {
+    for (const [bits, summary, key] of pairs) bitmap(target, bits, summary, state[key]);
+    bitmap(target, "holder_bits", null, state.holders);
+    for (let w = 0; w < 3; ++w) {
+      let full = 0n;
+      for (const i of state.slots) if (Math.floor(i / 64) === w) full += 2n ** BigInt(i % 64);
+      target.writeBigUInt64LE(full, row("live_glob_holder_bits", w));
+    }
+  }
+  function push(target, key, value) {
+    const length = target.readUInt32LE(field(key) + 4), place = row(key, length);
+    target.writeInt32LE(value, place);
+    target.writeUInt32LE(place + 4, block[key]);
+    target.writeUInt32LE(length + 1, field(key) + 4);
+  }
+  // The effects in the order of the source.
+  const seen = {unchanged: 0, set: 0, cleared: 0, summaries: 0, islands: 0, cells: 0, roots: 0};
+  function step(old, target, cell, live) {
+    const get = (table, i, key) => old.readInt32LE(i32(table, i, key));
+    const flag = (table, i, key) => old.readUInt8(i32(table, i, key));
+    if (flag("cells", cell, "live") === live) { ++seen.unchanged; return; }
+    const outer = get("cells", cell, "frame") === 0, discovery = old.readUInt8(field("discovery"));
+    const global = flag("cell_keys", cell, "global"), change = key => live ? state[key].add(cell) : state[key].delete(cell);
+    if (old.readUInt8(field("par_val_worker")) && outer) plus(target, field("par_groot_mutated"));
+    if (global) {
+      plus(target, field("global_epoch"));
+      plus(target, field("global_live_count"), live ? 1n : -1n);
+      const symbol = get("cells", cell, "symbol");
+      const slot = symbol >= 0 && symbol < lengths["ro.holder_glob_idx"] ? old.readInt32LE(row("ro.holder_glob_idx", symbol)) : -1;
+      if (slot >= 0) live ? state.slots.add(slot) : state.slots.delete(slot);
+    }
+    if (!discovery && outer) plus(target, field("global_live_epoch"));
+    plus(target, field("cell_clock"));
+    target.writeUInt8(live, i32("cells", cell, "live"));
+    change("live");
+    const word = Math.floor(cell / 64);
+    if (![...state.live].some(c => Math.floor(c / 64) === word)) ++seen.summaries;
+    if (state.holders.has(cell)) {
+      change("held");
+      if (!global) change("local");
+      if (live && !discovery) {
+        plus(target, field("holder_grow_epoch"));
+        const island = Number(old.readBigInt64LE(field("island")));
+        if (island > 0) { plus(target, i32("frames", island, "local_grow_epoch")); ++seen.islands; }
+        if (outer) {
+          plus(target, field("global_live_epoch"));
+          if (!flag("cells", cell, "dirty_g") && get("cells", cell, "live_refs") !== get("cells", cell, "refs")) {
+            target.writeUInt8(1, i32("cells", cell, "dirty_g"));
+            push(target, "dirty_gcells", cell);
+            ++seen.cells;
+          }
+          const root = get("cells", cell, "root"), flags = flag("roots", root, "flags");
+          if (get("roots", root, "frame") === 0 && get("roots", root, "class_frame") < 0 && !(flags & 2)
+              && get("roots", root, "live_contents") !== get("roots", root, "contents")) {
+            target.writeUInt8(flags + 2, i32("roots", root, "flags"));
+            push(target, "dirty_groots", root);
+            ++seen.roots;
+          }
+        }
+      }
+    }
+    draw(target);
+    ++seen[live ? "set" : "cleared"];
+  }
+  const compare = (cell, live) => {
+    const old = Buffer.from(body), expected = Buffer.from(body);
+    step(old, expected, cell, live);
+    assert.equal(call(owner, BigInt(cell), live), undefined);
+    assert(body.equals(expected), `cell ${cell} set to ${live}`);
+  };
+  for (let turn = 0; turn < 600; ++turn) {
+    reset();
+    checkReceiver(receipt, memory, owner, {addresses: address});
+    // A few calls in a row, so that words lose their last bit.
+    for (let k = 0; k < 3; ++k) compare(picked[random(picked.length)], random(2));
+  }
+  assert(Object.values(seen).every(n => n), JSON.stringify(seen));
+  // Outside the tables the call traps.
+  let faults = 0;
+  for (const cell of [BigInt(count), -1n, 1n << 32n]) {
+    reset();
+    assert.throws(() => call(owner, cell, 1), /unreachable|unexpected import call/);
+    ++faults;
+  }
+  body.set(saved);
+  console.log(`${name} passed`, seen, `and ${faults} bound faults`);
+}

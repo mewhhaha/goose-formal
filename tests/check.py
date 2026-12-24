@@ -544,6 +544,11 @@ def changed_list(work, folder):
     pair_writes.check_push(folder, json.loads((folder / "receipt.json").read_bytes()))
 
 
+def changed_live(work, folder):
+    import pair_writes
+    pair_writes.check_live(folder)
+
+
 def changed_mark_limit(work, folder):
     case = work / "mark_past_end"
     shutil.copytree(folder, case)
@@ -1314,7 +1319,9 @@ def compiler_runtime(name, folder):
         bottom.check(folder)
     elif name in ("cc_loop_path", "cg_replayable", "check_empty_tree", "check_branch_array_literal", "check_proven_nonnull",
                   "opt_diverges", "type_holds_linear", "cg_index_effects", "cc_has_yield", "opt_has_defer",
-                  "model_top_const_eq", "model_may_same_type", "cg_private_place"):
+                  "model_top_const_eq", "model_may_same_type", "cg_private_place",
+                  "cg_heap_expr_mentions_global", "cg_heap_expr_has_call_or_mut", "cg_snapshot_field",
+                  "cg_heap_type_has_ref_or_slice", "cg_may_contain_owner", "cg_field_defaults", "type_has_field_defaults"):
         import recursive_queries
         recursive_queries.check(folder)
     elif name == "check_literal_tree":
@@ -1654,6 +1661,7 @@ COMPILER_CASES = (
     ("life_mark_set", changed_mark_limit),
     ("life_mark_dirty_gcell", changed_list),
     ("life_mark_dirty_groot", changed_list),
+    ("life_set_live", changed_live),
     ("life_reset_validation", changed_epoch),
     ("cg_static_prefix", changed_threshold),
     ("parse_at_fatal_eof", changed_cursor_guard),

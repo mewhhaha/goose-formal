@@ -1647,18 +1647,18 @@ theorem checks all four bytes. A frozen cache leaves the row unchanged.
 
 A read-only query may call itself if its entry guard bounds an i64
 depth, or if its first local after any guards reads the row at one of
-its numbers. The source model and the Wasm model each
-replace a nested call with a copy of the body that has one call less,
-and with a fault once none is left. Both take the number of calls from
-the same guard constant, or from the row count of
-that table plus one. A wrong number can fail a proof but cannot make a
-false one pass, because running out faults and the safety theorem
-excludes faults. The kernel audit checks that every recursive call in
-the Wasm body names the proved function and passes all its arguments:
-three if the entry guard gives the bound, or the record and one to four
-numbers if the rows do. It also compares their number with the captured
-source calls. The Wasm model has no limit on the machine stack, as for
-other calls.
+its numbers. The source model and the Wasm model each replace a nested
+call with a copy of the body that has one call less, and with a fault
+once none is left. Both take the number of calls from the same guard
+constant, or from the row count of that table plus one. A query with a
+loop among its statements takes the rows. A wrong number can fail a
+proof but cannot make a false one pass, because running out faults and
+the safety theorem excludes faults. The kernel audit checks that every
+recursive call in the Wasm body names the proved function and passes all
+its arguments: three if the entry guard gives the bound, or the record
+and one to four numbers if the rows do. It also compares their number
+with the captured source calls. The Wasm model has no limit on the
+machine stack, as for other calls.
 
 A read-only predicate on the same record may call these queries, also
 if it is one of them. Its capture lists each one by function index with its own number of calls,

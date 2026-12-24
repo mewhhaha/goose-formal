@@ -119,6 +119,31 @@ def conditions():
     ends = ["ends", nodes, "node", good[5]]
     assert condition(ends, args) == ("bit", ("G.Ends", 0, 4, condition(good, args)[1][3], 1))
     wrong += [ends[:-1], [*ends, 1], [*ends[:2], "flag", ends[3]], [*ends[:3], []], ["ends", *good[1:]], ["visits", *ends[1:]]]
+    # A route can depend on one bit, set or clear.
+    flagged = lambda op, column, bit: [*ends[:3], [[[op, column, bit], ["left", nodes]]]]
+    for op, gate in (("bit-set", "S.BitSet"), ("bit-clear", "S.BitClear")):
+        assert condition(flagged(op, "left", 19), args)[1][3][1][1] == (gate, 1, 19)
+        wrong += [flagged(op, "kind", 19), flagged(op, "left", 64)]
+    # Paths through two tables, with the routes from each of them.
+    tour = [*ends, [names, [[True, ["node", nodes]]]]]
+    _, (tag, slot, field, other, hops, start) = condition(tour, args)
+    assert (tag, slot, field, other, start) == ("G.Tours", 0, 4, 5, 1)
+    found = []
+    while hops != ("Nil",):
+        _, (_, second, onto, (_, _, _, returns)), hops = hops
+        found.append((second, onto, returns))
+    assert found == [(no, no, yes), (no, no, yes), (no, yes, yes), (yes, no, yes)], found
+    assert describe(tour).endswith("; from t.names: true: node in t.nodes)"), describe(tour)
+    # A route that stops leaves both tables.
+    stopped = [*ends, [names, [[True, ["node", nodes], "stop"]]]]
+    last = condition(stopped, args)[1][4]
+    while last[2] != ("Nil",):
+        last = last[2]
+    assert last[1][:3] == ("S.Hop", yes, no) and last[1][3][3] == no and "node in t.nodes, stop" in describe(stopped)
+    back = [True, ["node", nodes]]
+    wrong += [[*ends, []], [*ends, [names]], [*ends, [names, []]], [*ends, [nodes, [left]]], [*ends[:3], [left], [names, [back]]],
+              [*ends, [names, [left]]], [*ends, ["node", [back]]], [*ends, [["field", "u", "nodes"], [back]]], [*tour, 1],
+              [*ends[:3], [[*left, "stop"]]], [*ends, [names, [[True, "stop"]]]]]
     for expr in wrong:
         try:
             condition(expr, args)
@@ -239,6 +264,14 @@ def check(work, compiler):
         assert "reads a slot that the call binds" in str(exc), exc
     else:
         raise AssertionError("accepted numbers that change places beside a loop")
+    # With one row and a depth, a loop among the statements leaves the bound
+    # to the rows. Without the loop the depth is the bound.
+    text = NESTED.replace("a: i64, ", "").replace("a < 0 || ", "").replace("(t, a, ", "(t, ").replace("n.left == a", "n.kind == 2")
+    loop = text[text.index("    var child"):text.index("    return n.kind")]
+    for text, bound in [(text, "S.visits(S.member(v0, 0n))"), (text.replace(loop, ""), "S.allowed(8n,v1)")]:
+        deep = project(text).evidence["functions"][0]["deep"]
+        assert ("table" in deep) != ("last" in deep) and ("table" in deep) == ("visits" in bound)
+        assert f"deep0({bound}," in extract(text), text
     # Without a call to itself, a function marked recursive needs no bound.
     call = "    if n.kind == 1 { return query(t, n.left) && query(t, n.right); }\n"
     plain = ROWS.replace(call, "")

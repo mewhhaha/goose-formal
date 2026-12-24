@@ -270,6 +270,7 @@ def same(+e: G.Expr,+m: R.Moves,+new: G.Env,+old: G.Env,+p: S.Policy,+ok: {R.goo
     case G.ShortCells{+a,+b,+c}: refuse(G.ShortCells{a,b,c},m,new,old,p,ok)
     case G.Reaches{+a,+b,+c,+d,+e,+f}: refuse(G.Reaches{a,b,c,d,e,f},m,new,old,p,ok)
     case G.Ends{+a,+b,+c,+d}: refuse(G.Ends{a,b,c,d},m,new,old,p,ok)
+    case G.Tours{+a,+b,+c,+d,+e}: refuse(G.Tours{a,b,c,d,e},m,new,old,p,ok)
     case G.ValidRuns{+a,+b,+c,+d,+e}: refuse(G.ValidRuns{a,b,c,d,e},m,new,old,p,ok)
     case G.RankedPrefix{+a,+b,+c,+d,+e,+f}: refuse(G.RankedPrefix{a,b,c,d,e,f},m,new,old,p,ok)
     case G.Trail{+a,+b,+c,+d,+e,+f,+g}: refuse(G.Trail{a,b,c,d,e,f,g},m,new,old,p,ok)
