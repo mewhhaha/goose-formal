@@ -1,0 +1,13 @@
+[
+  {
+    "function": "operation_unsigned_leaf",
+    "params": "Program&,i64",
+    "requires": ["&&", ["ends", ["field", "p", "types"], "type_id", [
+     [["==", "kind", 5], ["element", ["field", "p", "types"], "required"]],
+     [["==", "kind", 8], ["first", ["field", "p", "nodes"]]]
+    ], [["field", "p", "nodes"], [
+     [true, ["next", ["field", "p", "nodes"]]],
+     [["bit-clear", "flags", 19], ["type_id", ["field", "p", "types"], "required"]]
+    ]]], ["signed>=", "type_id", 0]]
+  }
+]

@@ -25,7 +25,7 @@ import proof_search
 import proof_writers
 from tools import ci_timing, extractor, workers
 from trusted import bend as elaborator, byte_machine, modulecheck, syntax
-from trusted.capture import Selector, by_value, capture_root, described, replay_rows
+from trusted.capture import Selector, by_value, capture_root, described, query_bound, replay_rows
 from trusted.contracts import describe, read_contracts, render, return_value, unique_keys
 from trusted.kernel import VERDICT, audit, digest, kernel_check, kernel_path
 from trusted.layout import checked_indices, layout
@@ -253,7 +253,7 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Agreement.bend", "Memo.bend", "MemoRo
                      "LastMark.bend", "MarkSearch.bend", "MarkMachine.bend",
                      "NumericRange.bend", "NumericWalk.bend", "NumericForm.bend", "NumericModel.bend", "NumericChoice.bend",
                      "FloatBytes.bend", "LiteralTree.bend", "LiteralResult.bend", "LiteralCall.bend", "LiteralScalar.bend", "FloatTreeCall.bend", "FloatLiteralTree.bend", "FloatLiteralResult.bend", "FloatLiteralCall.bend", "FloatLiteralWalk.bend",
-                     "Visits.bend", "BottomTree.bend", "BottomResult.bend", "DepthCall.bend", "Recursion.bend", "LoopedCall.bend", "Marks.bend", "FloatTree.bend", "FloatTreeResult.bend", "NumericWord.bend",
+                     "Visits.bend", "BottomTree.bend", "BottomResult.bend", "DepthCall.bend", "Recursion.bend", "FrameRecursion.bend", "DepthLimit.bend", "LoopedCall.bend", "Marks.bend", "FloatTree.bend", "FloatTreeResult.bend", "NumericWord.bend",
                      "CallResult.bend", "NumericBound.bend", "NumericState.bend", "NumericLoop.bend", "NumericMachine.bend",
                      "NumericBranches.bend", "NumericResult.bend", "FloatCast.bend", "FloatSource.bend",
                      "ArrayCalls.bend", "ArrayCompare.bend", "ArrayFrame.bend", "ArrayGuard.bend",
@@ -1268,8 +1268,16 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             ceiling = ("at or below global 10 and " if limits & 1 else "")
             if limits & 2:
                 ceiling += "at or below 8 MiB and "
+            size = f"{scratch}-byte writable scratch area"
+            if receipt["wasm"].get("recursive"):
+                # Nested calls stack their frames, and each one needs its own.
+                root = captured.evidence["functions"][0]
+                calls, table = query_bound(root, root)
+                limit = f"one more than the rows of p{table}" if calls is None else str(calls)
+                size = (f"writable scratch area with {scratch} bytes for each call of {root['function']} that is active "
+                        f"at the same time (counting the first call, there can be at most {limit}),")
             receipt["assumptions"].append(
-                f"Global 0 starts a disjoint {scratch}-byte writable scratch area ending {ceiling}"
+                f"Global 0 starts a disjoint {size} ending {ceiling}"
                 "within the current memory of fewer than 65536 pages. Scratch contents may change.")
         if captured.returns_view:
             receipt["assumptions"].append(

@@ -9482,12 +9482,15 @@ fn plain_statements(ir: IR, first: i64) -> bool {
     return true;
 }
 
+// What a query with a bound on its nested calls can answer.
+fn flag_or_number(ty: i64) -> bool { return ty == BOOL || ty == I64; }
+
 // Without a depth, the rows of a table bound the calls. After any guards
 // the query binds the row at one of its numbers, or reads its first local from it.
 // Return the expression that reads the row.
 fn row_bound(ir: IR, f: Node) -> i64 {
     var id = ir.nodes[f.right].first;
-    if (f.flags & 16) == 0 || id < 0 || f.first < 0 || f.left < 0 || ir.nodes[f.left].ty != BOOL ||
+    if (f.flags & 16) == 0 || id < 0 || f.first < 0 || f.left < 0 || !flag_or_number(ir.nodes[f.left].ty) ||
        ir.nodes[f.left].next >= 0 || !projected(ir, ir.nodes[f.first].ty) { return -1; }
     var numbers = 0;
     var last: i64 = -1;
@@ -9521,7 +9524,7 @@ fn row_bound(ir: IR, f: Node) -> i64 {
 // query. The model reads the number of calls left from the depth.
 fn last_depth(ir: IR, f: Node) -> i64 {
     var id = ir.nodes[f.right].first;
-    if (f.flags & 16) == 0 || id < 0 || f.first < 0 || f.left < 0 || ir.nodes[f.left].ty != BOOL ||
+    if (f.flags & 16) == 0 || id < 0 || f.first < 0 || f.left < 0 || !flag_or_number(ir.nodes[f.left].ty) ||
        ir.nodes[f.left].next >= 0 || !projected(ir, ir.nodes[f.first].ty) { return -1; }
     let node = ir.nodes[f.first].next;
     if node < 0 || ir.nodes[node].next < 0 { return -1; }

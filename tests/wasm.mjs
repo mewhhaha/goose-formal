@@ -183,7 +183,7 @@ const profiled = wasm.empty_pages ? expose(expose(globals, 6, 3, "u"), 8, 3, "a"
   : wasm.spare_bytes || wasm.spare_lengths || wasm.empty_channels || wasm.growth_stride
     ? expose(globals, 11, 3, "a") : globals;
 const listed = loopFunctions[name]?.list ? expose(expose(profiled, 3, 3, "n"), 9, 3, "e") : profiled;
-const module = new WebAssembly.Module((wasm.growth_stride || wasm.procedure) && wasm.scratch_bytes
+const module = new WebAssembly.Module((wasm.growth_stride || wasm.procedure || wasm.recursive) && wasm.scratch_bytes
   ? expose(listed, 10, 3, "l") : listed);
 const imports = {};
 for (const dependency of WebAssembly.Module.imports(module)) {
@@ -298,11 +298,17 @@ function programTables(nodes, types, symbols, destinations) {
   rows(48, 1133, 112, symbols, [["token", 0], ["type", 8], ["node", 16], ["flags", 40], ["next", 48], ["owner", 56], ["index", 72],
                                  ["parent", 96], ["component", 104]]);
   if (destinations) rows(53, 1173, 67, destinations, [["type", 0], ["elements", 24, 8]], c);
-  const readOnly = run => {
+  // A function with a stack frame may write to `room` bytes of the stack.
+  const readOnly = (run, room = 0) => {
     const before = Buffer.from(bytes);
     run();
     assert.equal(instance.exports.memory.buffer, memory);
     assert.equal(instance.exports.a.value, 0);
+    if (room) {
+      const {value} = instance.exports.s;
+      assert(value + room <= start);
+      bytes.copy(before, value, value, value + room);
+    }
     assert(bytes.equals(before));
   };
   return {p, c, bytes, rows, readOnly};
@@ -1114,7 +1120,21 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
 } else if (name in loopFunctions) {
   loopFunction(name, call, programTables, instance.exports, dir, wasm.scratch_bytes);
 } else if (name in recursiveQueries) {
-  recursiveQuery(name, call, programTables);
+  // A trap leaves the stack pointer inside the frames that it cut off.
+  const {s} = instance.exports, top = s?.value;
+  const framed = (...values) => {
+    let after = top;
+    try {
+      const answer = call(...values);
+      after = s.value;
+      return answer;
+    } finally {
+      s.value = top;
+      assert.equal(after, top);
+    }
+  };
+  const {l} = instance.exports, size = wasm.scratch_bytes;
+  recursiveQuery(name, size ? framed : call, programTables, size && {size, most: Math.floor((l.value - top) / size)});
 } else if (name === "check_bottom") {
   bottomCheck(call, programTables);
 } else if (name === "check_float_constant_tree") {

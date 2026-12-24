@@ -967,7 +967,7 @@ def backedge():
         # Nested queries can take the place of the direct edge.
         found = "stop" in fold
         wide = depth or found and len(capture.evidence["functions"][0]["params"]) == 3
-        if self.metadata.get("recursive") and (capture.predicate or depth or "direct" in fold
+        if self.metadata.get("recursive") and (capture.predicate or depth or deep or "direct" in fold
                                                or self.metadata.keys() & {"descent", "layered"}):
             recursion += """law direct:
   {E.direct_child(code(),recursion()) == True{} : Bool}
@@ -1418,8 +1418,11 @@ def scratch_literal(size):
     return f"{size}n" if size < 256 else f"W.number({groups(size)})"
 
 
-def frame_peaks(bodies, main, least=0):
+def frame_peaks(bodies, main, least=0, recursive=None):
     """Each body's own frame, and its simultaneously live frames in total.
+
+    A recursive query counts for one of its calls, because the runner gives
+    each nested call a frame of its own.
 
     Siblings reuse the callee region. A body that touches the scratch
     pointer counts for the least size, with or without a known prologue.
@@ -1440,6 +1443,8 @@ def frame_peaks(bodies, main, least=0):
     def peak(index):
         if index in sizes:
             return sizes[index]
+        if index in active and index == recursive:
+            return 0
         expect(index not in active, "recursive scratch reservation")
         active.add(index)
         code = "".join(bodies[index].code.split())
@@ -1455,8 +1460,8 @@ def frame_peaks(bodies, main, least=0):
     return own, sizes
 
 
-def frame_reservation(bodies, main):
-    return max(48, frame_peaks(bodies, main)[1][main])
+def frame_reservation(bodies, main, recursive=None):
+    return max(48, frame_peaks(bodies, main, recursive=recursive)[1][main])
 
 
 def decode(ir, captured, source, indices, module):
@@ -1482,7 +1487,7 @@ def decode(ir, captured, source, indices, module):
         numbers = len(fn["params"]) - 1
         expect(fn["params"] == [fn["projected"]["id"], *[5] * numbers] and fn["slots"] == list(range(1 + numbers))
                and (numbers == 2 if "last" in deep else 1 <= numbers <= (5 if "marks" in deep else 4))
-               and fn["results"] == [1]
+               and fn["results"] in ([1], [5])
                and "fold" not in fn and not search and fn.get("revision") is None and "result_abi" not in meta,
                "invalid depth-limited query ABI")
     elif search:
@@ -1771,7 +1776,7 @@ def decode(ir, captured, source, indices, module):
     if resolver and not captured.writer:
         meta["empty_channels"] = True
     if any("W.ReadFrame{}" in b.code or "W.WriteFrame{}" in b.code for b in bodies.values()):
-        meta["scratch_bytes"] = frame_reservation(bodies, main)
+        meta["scratch_bytes"] = frame_reservation(bodies, main, main if deep and not limited else None)
         global_limit = any("W.ReadLimit{}" in b.code for b in bodies.values())
         fixed_limit = any("W.Literal32{[0n, 0n, 0n, 4n]}" in b.code for b in bodies.values())
         meta["frame_limits"] = int(global_limit) + 2 * int(fixed_limit)
@@ -1795,8 +1800,12 @@ def decode(ir, captured, source, indices, module):
         if tail:
             expect(bodies[main].code.count("W.Loop{") == 1, "expected one field loop in a tail query")
             meta["layered"] = list(nested.values())
-        expect(meta["calls"].count([main, len(functions[0]["params"])]) == expected and "scratch_bytes" not in meta,
-               "expected one Wasm call per recursive call without scratch allocation" if deep else
+        if deep and "scratch_bytes" in meta:
+            # Only the query itself may have a frame, one for each call.
+            expect(not limited and "marks" not in deep and [i for i, b in bodies.items() if re.search(r"W\.(?:Read|Write)Frame\{\}", b.code)] == [main],
+                   "unexpected frame beside a recursive query")
+        expect(meta["calls"].count([main, len(functions[0]["params"])]) == expected and (deep or "scratch_bytes" not in meta),
+               "expected one Wasm call per recursive call" if deep else
                "expected four direct recursive calls without scratch allocation" if depth else
                "expected three direct recursive calls without scratch allocation" if aggregate else
                "expected two direct recursive calls without scratch allocation" if direct else

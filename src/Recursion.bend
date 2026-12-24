@@ -18,15 +18,48 @@ import ./LinkedGuard.bend as Link
 type Reply is Data:
   Failed{}
   Truth{answer: Bool}
+  Count{answer: Nat}
+  # A constant such as -1, which the models keep by its bits.
+  Edge{negative: Bool, bits: Nat}
 
 def of(r: Reply) -> S.Value:
   match r:
     case Failed{}: S.Fault{}
     case Truth{b}: S.bit(b)
+    case Count{n}: S.word(n)
+    case Edge{b,k}: S.boundary(b,k)
 
 def bit(r: Maybe<&2,Bool>) -> Reply:
   match r:
     case Some{b}: Truth{b}
+    case None{}: Failed{}
+
+# The same for a query that answers a number.
+def number(v: S.Value) -> Maybe<&2,Nat>:
+  match v:
+    case S.Good{S.Word{n}}: Some{n}
+    case _: None{}
+
+def count(r: Maybe<&2,Nat>) -> Reply:
+  match r:
+    case Some{n}: Count{n}
+    case None{}: Failed{}
+
+# The same for a query that can also answer such a constant.
+type Numeral is Data:
+  Exactly{answer: Nat}
+  Constant{negative: Bool, bits: Nat}
+
+def numeral(v: S.Value) -> Maybe<&2,Numeral>:
+  match v:
+    case S.Good{S.Word{n}}: Some{Exactly{n}}
+    case S.Good{S.Limit{b,k}}: Some{Constant{b,k}}
+    case _: None{}
+
+def counted(r: Maybe<&2,Numeral>) -> Reply:
+  match r:
+    case Some{Exactly{n}}: Count{n}
+    case Some{Constant{b,k}}: Edge{b,k}
     case None{}: Failed{}
 
 # Totality and the kind of an answer as Booleans, so that a proof can
@@ -78,6 +111,57 @@ def kept_bit(v: S.Value,ok: Yes(is_bit(v))) -> {of(bit(S.predicate(v))) == v : S
     case S.Good{S.Bit{_}}: {==}
     case S.Good{S.Word{+a}}: Empty.absurd({S.Fault{} == S.Good{S.Word{a}} : S.Value},never(ok))
     case S.Good{S.Limit{+a,+b}}: Empty.absurd({S.Fault{} == S.Good{S.Limit{a,b}} : S.Value},never(ok))
+    case S.Good{S.Power{+a}}: Empty.absurd({S.Fault{} == S.Good{S.Power{a}} : S.Value},never(ok))
+    case S.Good{S.Flags{+a}}: Empty.absurd({S.Fault{} == S.Good{S.Flags{a}} : S.Value},never(ok))
+    case S.Good{S.Int{+a,+b}}: Empty.absurd({S.Fault{} == S.Good{S.Int{a,b}} : S.Value},never(ok))
+    case S.Good{S.Float{+a,+b}}: Empty.absurd({S.Fault{} == S.Good{S.Float{a,b}} : S.Value},never(ok))
+    case S.Good{S.View{+a,+b,+c}}: Empty.absurd({S.Fault{} == S.Good{S.View{a,b,c}} : S.Value},never(ok))
+    case S.Good{S.Pair{+a,+b}}: Empty.absurd({S.Fault{} == S.Good{S.Pair{a,b}} : S.Value},never(ok))
+    case S.Good{S.Buffer{+a,+b}}: Empty.absurd({S.Fault{} == S.Good{S.Buffer{a,b}} : S.Value},never(ok))
+    case S.Good{S.Table{+a}}: Empty.absurd({S.Fault{} == S.Good{S.Table{a}} : S.Value},never(ok))
+    case S.Good{S.Row{+a}}: Empty.absurd({S.Fault{} == S.Good{S.Row{a}} : S.Value},never(ok))
+    case S.Good{S.PendingRow{+a}}: Empty.absurd({S.Fault{} == S.Good{S.PendingRow{a}} : S.Value},never(ok))
+    case S.Good{S.EmptyRecord{}}: Empty.absurd({S.Fault{} == S.Good{S.EmptyRecord{}} : S.Value},never(ok))
+    case S.Good{S.Field{+a,+b,+c}}: Empty.absurd({S.Fault{} == S.Good{S.Field{a,b,c}} : S.Value},never(ok))
+
+def is_word(v: S.Value) -> Bool:
+  match v:
+    case S.Fault{}: True{}
+    case S.Good{S.Word{_}}: True{}
+    case _: False{}
+
+def kept_word(v: S.Value,ok: Yes(is_word(v))) -> {of(count(number(v))) == v : S.Value}:
+  match v:
+    case S.Fault{}: {==}
+    case S.Good{S.Word{_}}: {==}
+    case S.Good{S.Bit{+a}}: Empty.absurd({S.Fault{} == S.Good{S.Bit{a}} : S.Value},never(ok))
+    case S.Good{S.Limit{+a,+b}}: Empty.absurd({S.Fault{} == S.Good{S.Limit{a,b}} : S.Value},never(ok))
+    case S.Good{S.Power{+a}}: Empty.absurd({S.Fault{} == S.Good{S.Power{a}} : S.Value},never(ok))
+    case S.Good{S.Flags{+a}}: Empty.absurd({S.Fault{} == S.Good{S.Flags{a}} : S.Value},never(ok))
+    case S.Good{S.Int{+a,+b}}: Empty.absurd({S.Fault{} == S.Good{S.Int{a,b}} : S.Value},never(ok))
+    case S.Good{S.Float{+a,+b}}: Empty.absurd({S.Fault{} == S.Good{S.Float{a,b}} : S.Value},never(ok))
+    case S.Good{S.View{+a,+b,+c}}: Empty.absurd({S.Fault{} == S.Good{S.View{a,b,c}} : S.Value},never(ok))
+    case S.Good{S.Pair{+a,+b}}: Empty.absurd({S.Fault{} == S.Good{S.Pair{a,b}} : S.Value},never(ok))
+    case S.Good{S.Buffer{+a,+b}}: Empty.absurd({S.Fault{} == S.Good{S.Buffer{a,b}} : S.Value},never(ok))
+    case S.Good{S.Table{+a}}: Empty.absurd({S.Fault{} == S.Good{S.Table{a}} : S.Value},never(ok))
+    case S.Good{S.Row{+a}}: Empty.absurd({S.Fault{} == S.Good{S.Row{a}} : S.Value},never(ok))
+    case S.Good{S.PendingRow{+a}}: Empty.absurd({S.Fault{} == S.Good{S.PendingRow{a}} : S.Value},never(ok))
+    case S.Good{S.EmptyRecord{}}: Empty.absurd({S.Fault{} == S.Good{S.EmptyRecord{}} : S.Value},never(ok))
+    case S.Good{S.Field{+a,+b,+c}}: Empty.absurd({S.Fault{} == S.Good{S.Field{a,b,c}} : S.Value},never(ok))
+
+def is_numeral(v: S.Value) -> Bool:
+  match v:
+    case S.Fault{}: True{}
+    case S.Good{S.Word{_}}: True{}
+    case S.Good{S.Limit{_,_}}: True{}
+    case _: False{}
+
+def kept_numeral(v: S.Value,ok: Yes(is_numeral(v))) -> {of(counted(numeral(v))) == v : S.Value}:
+  match v:
+    case S.Fault{}: {==}
+    case S.Good{S.Word{_}}: {==}
+    case S.Good{S.Bit{+a}}: Empty.absurd({S.Fault{} == S.Good{S.Bit{a}} : S.Value},never(ok))
+    case S.Good{S.Limit{_,_}}: {==}
     case S.Good{S.Power{+a}}: Empty.absurd({S.Fault{} == S.Good{S.Power{a}} : S.Value},never(ok))
     case S.Good{S.Flags{+a}}: Empty.absurd({S.Fault{} == S.Good{S.Flags{a}} : S.Value},never(ok))
     case S.Good{S.Int{+a,+b}}: Empty.absurd({S.Fault{} == S.Good{S.Int{a,b}} : S.Value},never(ok))
@@ -184,12 +268,16 @@ def back(r: Reply,+ls: W.Locals) -> W.Flow:
   match r:
     case Failed{}: W.Trap{}
     case Truth{b}: W.Run{ls,W.Push{W.Flag{b},W.EmptyStack{}},W.Plain{W.Saved{}}}
+    case Count{n}: W.Run{ls,W.Push{W.Long{n},W.EmptyStack{}},W.Plain{W.Saved{}}}
+    case Edge{b,k}: W.Run{ls,W.Push{W.Limit{b,k},W.EmptyStack{}},W.Plain{W.Saved{}}}
 
 def resumed(r: Reply,+f: W.Flow,+ls: W.Locals,ok: Out.Returns(of(r),ls,W.EmptyStack{},P.path(W.resume(f,ls)))) ->
   Same(W.resume(f,ls),back(r,ls)):
   match r:
     case Failed{}: ok
     case Truth{_}: ok
+    case Count{_}: ok
+    case Edge{_,_}: ok
 
 def call(+root: Bool,+todo: List<&2,Rest>,+f: W.Flow,+ls: W.Locals,+r: Reply,+m: Nat,+visits: Nat,ok: {Out.exact(f) == of(r) : S.Value}) ->
   {see(root,carry(todo,W.resume(f,ls),m,visits)) == see(root,carry(todo,back(r,ls),m,visits)) : S.Value}:
@@ -308,6 +396,17 @@ def present_bit(r: Maybe<&2,Bool>,ok: Yes(answered(of(bit(r))))) -> (&b: Bool ->
 def given_bit(+v: S.Value,kind: Yes(is_bit(v)),ok: Yes(answered(v))) -> (&b: Bool -> {S.predicate(v) == Some{b} : Maybe<&2,Bool>}):
   present_bit(S.predicate(v),%Equal.sym(S.Value,of(bit(S.predicate(v))),v,kept_bit(v,kind)) : Yes(answered(_)) ok)
 
+# The same for a query that answers a number.
+def given_word(v: S.Value,kind: Yes(is_word(v)),ok: Yes(answered(v))) -> (&a: S.Atom -> {v == S.Good{a} : S.Value}):
+  match v:
+    case S.Good{+a}: (a,{==})
+    case S.Fault{}: Empty.absurd((&a: S.Atom -> {S.Fault{} == S.Good{a} : S.Value}),never(ok))
+
+def given_numeral(v: S.Value,kind: Yes(is_numeral(v)),ok: Yes(answered(v))) -> (&a: S.Atom -> {v == S.Good{a} : S.Value}):
+  match v:
+    case S.Good{+a}: (a,{==})
+    case S.Fault{}: Empty.absurd((&a: S.Atom -> {S.Fault{} == S.Good{a} : S.Value}),never(ok))
+
 # A route that has ended is served, and one without a row is not. The
 # number of steps left may be open.
 def over(+o: Bool,n: Nat,todo: List<&2,S.Route>,+es: List<&2,S.Route>,+r: S.Value) -> {True{} == S.walked(o,n,todo,es,r,S.Ended{}) : Bool}:
@@ -395,20 +494,28 @@ def trimmed(+todo: List<&2,Rest>,+f: W.Flow,+r: Reply,+m: Nat,+visits: Nat,ok: {
   alike(False{},carry(todo,f,m,visits),carry(trim(todo),f,m,visits),trims(todo,f,f,m,visits,{==}))
 
 # A flow that holds a reply shows the same reply to the entry.
-def bit_of(r: Reply) -> Yes(is_bit(of(r))):
+def is_reply(v: S.Value) -> Bool:
+  match v:
+    case S.Good{S.Word{_}}: True{}
+    case S.Good{S.Limit{_,_}}: True{}
+    case v: is_bit(v)
+
+def reply_of(r: Reply) -> Yes(is_reply(of(r))):
   match r:
     case Failed{}: {==}
     case Truth{_}: {==}
+    case Count{_}: {==}
+    case Edge{_,_}: {==}
 
-def bit_like(+v: S.Value,+r: Reply,ok: {v == of(r) : S.Value}) -> Yes(is_bit(v)):
-  %Equal.sym(S.Value,v,of(r),ok) : Yes(is_bit(_))
-  bit_of(r)
+def reply_like(+v: S.Value,+r: Reply,ok: {v == of(r) : S.Value}) -> Yes(is_reply(v)):
+  %Equal.sym(S.Value,v,of(r),ok) : Yes(is_reply(_))
+  reply_of(r)
 
 def Shows(f: W.Flow,r: Reply) -> Data:
   {W.observe(f) == of(r) : S.Value}
 
 def unlike(+f: W.Flow,+r: Reply,ok: {Out.unknown() == of(r) : S.Value}) -> Shows(f,r):
-  Empty.absurd(Shows(f,r),never(bit_like(Out.unknown(),r,ok)))
+  Empty.absurd(Shows(f,r),never(reply_like(Out.unknown(),r,ok)))
 
 def cells(x: A.Cell,sp: A.Cell,+ls: W.Locals) -> W.Flow:
   W.Run{ls,W.Push{A.slot(x),W.EmptyStack{}},W.Plain{A.slot(sp)}}
@@ -417,19 +524,28 @@ def shown_cells(x: A.Cell,sp: A.Cell,+ls: W.Locals,+r: Reply,ok: {Out.result(x,s
   match x sp:
     case A.Integer{+n} A.Integer{+n2}: unlike(cells(A.Integer{n},A.Integer{n2},ls),r,ok)
     case A.Integer{+n} A.Boolean{+b2}: unlike(cells(A.Integer{n},A.Boolean{b2},ls),r,ok)
-    case A.Integer{+n} A.Pointer{}: Empty.absurd(Shows(cells(A.Integer{n},A.Pointer{},ls),r),never(bit_like(S.word(n),r,ok)))
+    case A.Integer{_} A.Pointer{}: ok
+    case A.Integer{+n} A.Edge{+k2,+j2}: unlike(cells(A.Integer{n},A.Edge{k2,j2},ls),r,ok)
     case A.Integer{+n} A.Other{+s2}: unlike(cells(A.Integer{n},A.Other{s2},ls),r,ok)
     case A.Boolean{+b} A.Integer{+n2}: unlike(cells(A.Boolean{b},A.Integer{n2},ls),r,ok)
     case A.Boolean{+b} A.Boolean{+b2}: unlike(cells(A.Boolean{b},A.Boolean{b2},ls),r,ok)
     case A.Boolean{_} A.Pointer{}: ok
+    case A.Boolean{+b} A.Edge{+k2,+j2}: unlike(cells(A.Boolean{b},A.Edge{k2,j2},ls),r,ok)
     case A.Boolean{+b} A.Other{+s2}: unlike(cells(A.Boolean{b},A.Other{s2},ls),r,ok)
     case A.Pointer{} A.Integer{+n2}: unlike(cells(A.Pointer{},A.Integer{n2},ls),r,ok)
     case A.Pointer{} A.Boolean{+b2}: unlike(cells(A.Pointer{},A.Boolean{b2},ls),r,ok)
     case A.Pointer{} A.Pointer{}: unlike(cells(A.Pointer{},A.Pointer{},ls),r,ok)
+    case A.Pointer{} A.Edge{+k2,+j2}: unlike(cells(A.Pointer{},A.Edge{k2,j2},ls),r,ok)
     case A.Pointer{} A.Other{+s2}: unlike(cells(A.Pointer{},A.Other{s2},ls),r,ok)
+    case A.Edge{+k,+j} A.Integer{+n2}: unlike(cells(A.Edge{k,j},A.Integer{n2},ls),r,ok)
+    case A.Edge{+k,+j} A.Boolean{+b2}: unlike(cells(A.Edge{k,j},A.Boolean{b2},ls),r,ok)
+    case A.Edge{_,_} A.Pointer{}: ok
+    case A.Edge{+k,+j} A.Edge{+k2,+j2}: unlike(cells(A.Edge{k,j},A.Edge{k2,j2},ls),r,ok)
+    case A.Edge{+k,+j} A.Other{+s2}: unlike(cells(A.Edge{k,j},A.Other{s2},ls),r,ok)
     case A.Other{+s} A.Integer{+n2}: unlike(cells(A.Other{s},A.Integer{n2},ls),r,ok)
     case A.Other{+s} A.Boolean{+b2}: unlike(cells(A.Other{s},A.Boolean{b2},ls),r,ok)
     case A.Other{+s} A.Pointer{}: unlike(cells(A.Other{s},A.Pointer{},ls),r,ok)
+    case A.Other{+s} A.Edge{+k2,+j2}: unlike(cells(A.Other{s},A.Edge{k2,j2},ls),r,ok)
     case A.Other{+s} A.Other{+s2}: unlike(cells(A.Other{s},A.Other{s2},ls),r,ok)
 
 def outside(f: W.Flow,+r: Reply,ok: {Out.exact(f) == of(r) : S.Value}) -> {W.observe(f) == of(r) : S.Value}:
@@ -666,8 +782,8 @@ def room_at(+c: Cmp,+safe: Bool,ok: {Cmp.is_gt(c) == False{} : Bool} -> {safe ==
 def word_below(+k: Nat,+d: Nat,ok: Yes(word_at(k,d))) -> Z.Below(d,Z.weight(k)):
   is_below(d,Z.weight(k),ok)
 
-def small(+limit: Nat,fit: Z.Below(limit,Z.weight(7n))) -> Z.Below(limit,Z.weight(Nat.add(56n,7n))):
-  Pos.widen(56n,7n,limit,fit)
+def small(+limit: Nat,fit: Z.Below(limit,Z.weight(8n))) -> Z.Below(limit,Z.weight(Nat.add(55n,8n))):
+  Pos.widen(55n,8n,limit,fit)
 
 # The bounds of a concrete limit are `small(limit,Unit{})`.
 def room(+d: Nat,+limit: Nat,fit: Z.Below(limit,Z.weight(63n)) & Z.Below(limit,Z.weight(63n)),

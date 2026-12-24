@@ -1,0 +1,10 @@
+[
+  {
+    "function": "check_pattern_last",
+    "params": "Program&,i64",
+    "requires": ["&&", ["ends", ["field", "p", "nodes"], "node", [
+     [["==", "kind", 46], ["right", ["field", "p", "nodes"], "required"]],
+     [["==", "kind", 18], ["left", ["field", "p", "nodes"], "required"]]
+    ]], ["signed>=", "node", 0]]
+  }
+]

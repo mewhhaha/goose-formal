@@ -1036,6 +1036,9 @@ class Loop(Search):
 
 
 class Plan:
+    # A callee that calls itself answers true or false.
+    answer, kind = "Bool", "bit"
+
     def __init__(self, book, types):
         self.book = book
         self.types = types

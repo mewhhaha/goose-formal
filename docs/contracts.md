@@ -824,7 +824,7 @@ condition of a function that it calls, the generator proves that each such
 call meets it, at every level. It may hold two loops, for which the condition has to
 be a single `ends`, and the first child must come from its own row. A
 number that a call adds one to must have passed a test like `depth > 64`
-with a limit below 127, which keeps the sum in range. The query can also
+with a limit below 254, which keeps the sum in range. The query can also
 mark its rows as described [below](#marked-rows). With `"auto": true` in
 the plan or `--auto`, the [recursive proof generator](../proof_recursion.py)
 writes the laws for all levels of calls by induction on their number:
@@ -837,7 +837,22 @@ writes the laws for all levels of calls by induction on their number:
 
 It proves definedness and compilation, as for other automatic proofs.
 [Recursion.bend](../src/Recursion.bend) holds the lemmas on replies and
-routes that every such proof uses. The generator runs outside the trusted
+routes that every such proof uses. A query may copy its row, as
+`let n = p.nodes[node]` does. Each call then needs a stack frame, and
+[FrameRecursion.bend](../src/FrameRecursion.bend) has the lemmas that
+restore the frame of the caller. The receipt names the stack space.
+
+The answer can be a flag or an `i64`, as in
+[`check_pattern_first`](../examples/checker/recursive/pattern-first.json).
+The generator also covers a query with a [depth limit](#recursion-with-a-depth-limit)
+that has no loop and calls itself with `depth + 1`, such as
+[`model_resizable_array_in`](../examples/checker/recursive/resizable-array.json).
+Its condition is an `ends` for the start row and, joined by `&&`,
+`["signed>=", "depth", 0]`. The proof counts the calls from the depth and
+the rows on the path from the `ends`. [DepthLimit.bend](../src/DepthLimit.bend)
+has these lemmas.
+
+The generator runs outside the trusted
 part. When it finds no proof, for example because the condition leaves
 out a link that the query follows, it names the tests on the way to the
 fault it could not exclude.

@@ -660,8 +660,8 @@ def limited_queries(functions):
     require(layout and not layout.get("others") and root["results"] == [1]
             and all(root.get(k) is None or root.get(k) is False for k in kinds)
             and not any(k in f for f in functions[1:] for k in ("nest", "fold", "descent", "descent_query", "tail_query", "receiver_walk"))
-            and all(f.get("projected", {}).get("id") == layout["id"] for f in queries),
-            "expected a read-only predicate as the caller of recursive queries")
+            and all(f.get("projected", {}).get("id") == layout["id"] and f["results"] == [1] for f in queries),
+            "expected read-only predicates as the recursive queries and their caller")
     return queries
 
 
@@ -801,7 +801,10 @@ class Capture:
                 return f"W.calling({args}, [{', '.join(items)}], {visits})"
             code = f"W.attached({prefix}code(), [{', '.join(items)}], {visits})" if items else f"{prefix}code()"
             root = self.evidence["functions"][0]
-            return (f"W.limited_calls({code}, {prefix}inputs({vals}), m, {prefix}recursion(), {len(root['params'])}n, "
+            if "scratch_bytes" in target:
+                require(not items, "a stack frame beside a query with other recursive queries")
+            runner = "W.limited_frames" if "scratch_bytes" in target else "W.limited_calls"
+            return (f"{runner}({code}, {prefix}inputs({vals}), m, {prefix}recursion(), {len(root['params'])}n, "
                     f"{bounded(root)}, {visits})")
         keys = search_parameter(self.evidence["functions"][0])
         if nest := self.evidence["functions"][0].get("nest"):
@@ -3261,10 +3264,10 @@ class Projection(GeneralLoops):
                     and statements[-2]["kind"] == 28 and statements[-3]["kind"] == 27):
                 entry["descent"] = {"loop": statements[-2]["id"], "targets": [],
                                     "row": statements[0]["symbol"]}
-            elif (projected and fn["flags"] & 16 and key not in self.revising and results == [1]
+            elif (projected and fn["flags"] & 16 and key not in self.revising and results in ([1], [5])
                     and entry["params"] == [projected["id"], 5, 5] and (last := self.last_depth(params, statements)) is not None):
                 entry["deep"] = {"last": last, "targets": []}
-            elif (projected and fn["flags"] & 16 and key not in self.revising and results == [1]
+            elif (projected and fn["flags"] & 16 and key not in self.revising and results in ([1], [5])
                     and 1 < len(entry["params"]) < 6 and set(entry["params"][1:]) == {5} and "descent" not in entry
                     and (len(params) < 4 or self.depth_limit(statements[0], params[-1]) is None)
                     and (index := self.row_bound(params, statements)) is not None):

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 const IMPORT = 1, FUNCTION = 3, STRUCT = 5, ENUM = 7, ALIAS = 9, VARIABLE = 10, BLOCK = 11, INTEGER = 12,
   FLOATING = 13, STRING = 14, BOOLEAN = 15, NULL = 16, NAME = 17, UNARY = 18, CALL = 20, MEMBER = 21, INDEX = 22, ARRAY = 24, FILL = 25, IF = 27,
   WHILE = 28, FOR = 29, LOOP = 30, MATCH = 31, ARM = 32, RETURN = 33, BREAK = 34, CONTINUE = 35, ASSIGN = 36,
-  FUNCTION_VALUE = 43, EMPTY = 47, MULTIPLE = 51, DEFER = 59, YIELD = 62;
+  FUNCTION_VALUE = 43, EMPTY = 47, MULTIPLE = 51, DEFER = 59, YIELD = 62, RANGE = 46, CONST_FOR = 53, CONST_IF = 60, MINUS = 22;
 const PLAIN = [INTEGER, FLOATING, STRING, BOOLEAN, NULL, EMPTY];
 const STAR = 23, REFERENCE = 49, TAIL = 64, DEFAULT = 1 << 24, SLICE = 6, REF = 7, OPTIONAL = 2;
 const EARLY = 1 << 25, DIVERGES = 2 ** 36, BUILTIN = 64, LINEAR = 8, TYPE_ARRAY = 5, TYPE_STRUCT = 8;
@@ -213,6 +213,78 @@ export const recursiveQueries = {
       return n.kind === MATCH && !child(nodes, n.first, i => !nonnull(tables, at(nodes, i).right)) && n.first >= 0;
     },
   },
+  // Each call of these keeps a copy of its row in a stack frame.
+  check_pattern_literal: {
+    kinds: [INTEGER, INTEGER, UNARY, RANGE, RANGE, NAME], path: [{kind: INTEGER}, {kind: RANGE, right: 0}, "left"],
+    integers: [MINUS, MINUS, STAR],
+    answer: function pattern({nodes}, i) {
+      const n = at(nodes, i);
+      if (n.kind === INTEGER) return true;
+      if (n.kind === UNARY && n.integer === MINUS) return at(nodes, n.left).kind === INTEGER;
+      return n.kind === RANGE && pattern({nodes}, n.left) && pattern({nodes}, n.right);
+    },
+  },
+  // These answer a number, which is the token of a row in most cases.
+  check_pattern_first: {
+    kinds: [INTEGER, NAME, NAME, UNARY, RANGE, RANGE, RANGE], path: [{kind: INTEGER, token: 77}, {kind: RANGE, right: 0}, "left"],
+    columns: below => ({token: below(50) - 1, aux: below(5) - 1}),
+    answer: function start({nodes}, i) {
+      const n = at(nodes, i);
+      if (n.kind === RANGE) return start({nodes}, n.left);
+      return n.kind === NAME && n.aux > 1 ? n.integer : n.token;
+    },
+  },
+  check_pattern_last: {
+    kinds: [INTEGER, NAME, UNARY, RANGE, RANGE], path: [{kind: NAME, token: 78}, {kind: RANGE, left: 0}, "right"],
+    columns: below => ({token: below(50) - 1}),
+    answer: function end({nodes}, i) {
+      const n = at(nodes, i);
+      if (n.kind === RANGE) return end({nodes}, n.right);
+      return n.kind === UNARY ? end({nodes}, n.left) : n.token;
+    },
+  },
+  check_tail_contains: {
+    kinds: [BLOCK, BLOCK, IF, MATCH, ARM, ARM, NAME],
+    loop: [{kind: MATCH}, {kind: ARM, right: 0}, {kind: ARM, right: 1}],
+    leaves: [{kind: NAME}, {kind: INTEGER}], numbers: i => [[i, i], [i, 0], [i, 1], [i, i - 1], [i, i - 3]],
+    answer: function contains({nodes}, i, target) {
+      if (i < 0) return false;
+      if (i === target) return true;
+      const n = at(nodes, i), inner = i => contains({nodes}, i, target);
+      if (n.kind === BLOCK && n.flags & TAIL) return inner(n.last);
+      if (n.kind === IF) return inner(n.right) || inner(n.third);
+      return n.kind === MATCH && child(nodes, n.first, i => at(nodes, i).kind === ARM && inner(at(nodes, i).right));
+    },
+  },
+  check_obvious_void_body: {
+    kinds: [BLOCK, BLOCK, IF, MATCH, ARM, WHILE, FOR, CONST_FOR, ASSIGN, MULTIPLE, VARIABLE, EMPTY, RETURN, NAME],
+    loop: [{kind: MATCH}, {kind: ARM, right: 0}, {kind: ARM, right: 1}],
+    leaves: [{kind: EMPTY}, {kind: NAME}],
+    answer: function empty({nodes}, i) {
+      if (i < 0) return true;
+      const n = at(nodes, i), inner = i => empty({nodes}, i);
+      if (n.kind === BLOCK) return !(n.flags & TAIL) || inner(n.last);
+      if (n.kind === IF) return inner(n.right) && inner(n.third);
+      if (n.kind === MATCH) return !child(nodes, n.first, i => !inner(at(nodes, i).right));
+      return [WHILE, FOR, CONST_FOR, ASSIGN, MULTIPLE, VARIABLE, EMPTY].includes(n.kind) || n.kind === RETURN && n.first < 0;
+    },
+  },
+  check_valueless_tail: {
+    kinds: [BLOCK, BLOCK, IF, MATCH, ARM, CONST_IF, WHILE, NAME, NAME],
+    loop: [{kind: MATCH}, {kind: ARM, right: 0}, {kind: ARM, right: 1}],
+    leaves: [{kind: NAME}, {kind: WHILE}],
+    answer: function valueless({nodes}, i) {
+      if (i < 0) return false;
+      const n = at(nodes, i), inner = i => valueless({nodes}, i);
+      if (n.kind === FOR || n.kind === WHILE) return true;
+      if (n.kind === IF) return n.third < 0 || inner(n.right) || inner(n.third);
+      if (n.kind === BLOCK) return !(n.flags & TAIL) || inner(n.last);
+      if (n.kind === MATCH) {
+        return child(nodes, n.first, i => at(nodes, i).kind === ARM ? inner(at(nodes, i).right) : at(nodes, i).kind === CONST_IF && inner(i));
+      }
+      return n.kind === CONST_IF && (inner(n.right) || inner(n.third));
+    },
+  },
   cg_index_effects: {
     kinds: [CALL, STRING, BLOCK, IF, MATCH, LOOP, WHILE, FOR, RETURN, ASSIGN, VARIABLE, ...Array(40).fill(INDEX)],
     loop: [{kind: ARRAY}, {kind: NAME}, {kind: CALL}],
@@ -335,6 +407,25 @@ export const recursiveQueries = {
       return t.kind === TYPE_STRUCT && child(nodes, t.first, i => at(nodes, i).flags !== PAD && (at(nodes, i).right >= 0 || inner(at(nodes, i).type)));
     },
   },
+  operation_unsigned_leaf: {
+    types: [{kind: INT}, {kind: INT, flags: UNSIGNED}],
+    answer: function unsigned({nodes, types}, i) {
+      const t = at(types, i), inner = i => unsigned({nodes, types}, i);
+      if (t.kind === INT) return (t.flags & UNSIGNED) !== 0;
+      if (t.kind === TYPE_ARRAY) return inner(t.element);
+      return t.kind === TYPE_STRUCT && child(nodes, t.first, i => at(nodes, i).flags !== PAD && inner(at(nodes, i).type));
+    },
+  },
+  // Its answer is the row of a growing array, or -1.
+  model_resizable_array_in: {
+    types: [{kind: INT}, {kind: TYPE_ARRAY, array: 3}], tails: true, numbers: i => [[i, 0], [i, 63], [i, 64], [i, 65], [i, -9]],
+    answer: function resizable({nodes, types}, i, depth) {
+      if (i < 0 || depth > 64) return -1;
+      const t = at(types, i);
+      if (t.kind === TYPE_ARRAY) return t.array === 3 || t.array === 4 ? i : -1;
+      return t.kind === TYPE_STRUCT && t.tail >= 0 ? resizable({nodes, types}, at(nodes, t.tail).type, depth + 1) : -1;
+    },
+  },
   type_has_field_defaults: {
     types: [{kind: INT}, {kind: SLICE}],
     answer: function declared({nodes, types}, i) {
@@ -348,9 +439,12 @@ export const recursiveQueries = {
   },
 };
 
+// How compiled code returns a flag or a number.
+const result = value => typeof value === "number" ? BigInt(value) : Number(value);
+
 // Types that lead to earlier ones through their element or their fields.
-function typeQuery(name, call, programTables) {
-  const {types: [inner, last], answer, numbers = i => [[i]]} = recursiveQueries[name];
+function typeQuery(name, call, programTables, frame) {
+  const {types: [inner, last], tails, answer, numbers = i => [[i]]} = recursiveQueries[name];
   let seed = 7, yes = 0, no = 0, faults = 0;
   const below = n => (seed = seed * 48271 % 2147483647) % n;
   const few = (...values) => values[below(8)] ?? values[0];
@@ -368,10 +462,10 @@ function typeQuery(name, call, programTables) {
           faults++;
           continue;
         }
-        assert.equal(call(p, ...given.map(BigInt)), Number(expected), `numbers ${given}`);
-        expected ? yes++ : no++;
+        assert.equal(call(p, ...given.map(BigInt)), result(expected), `numbers ${given}`);
+        expected === false || expected === -1 ? no++ : yes++;
       }
-    });
+    }, frame.size * (types.length + 1));
   }
 
   const node = row => ({kind: 10, flags: 0, first: -1, next: -1, left: -1, right: -1, third: -1, type: -1, ...row});
@@ -398,7 +492,7 @@ function typeQuery(name, call, programTables) {
         kind: [VOID, BOOL, INT, FLOAT, TYPE_ARRAY, TYPE_ARRAY, TYPE_ARRAY, SLICE, REF, TYPE_FN, TYPE_TUPLE,
                TYPE_ENUM, TYPE_ENUM, TYPE_STRUCT, TYPE_STRUCT, TYPE_STRUCT, TYPE_STRUCT, TYPE_STRUCT][below(18)],
         element: link(), ...listed, count: few(1, 0, -1), size: few(8, 8, 8, -1), array: few(0, 0, 1, 2, 3, 4), storage: few(0, 1),
-        length: few(-1, 0), tail: few(-1, -1, -1, 0),
+        length: few(-1, 0), tail: tails ? (below(60) ? listed.first : 1 << 20) : few(-1, -1, -1, 0), flags: few(0, 0, UNSIGNED),
       }));
     }
     check(nodes, types);
@@ -408,19 +502,27 @@ function typeQuery(name, call, programTables) {
   for (const end of [13, 14, 1 << 20]) {
     const nodes = [], types = [...start, type(last)];
     const fields = Array.from({length: 700}, (_, i) => ({type: i < 699 ? 13 : end}));
-    types.push(type({kind: TYPE_STRUCT, ...record(nodes, fields)}));
+    const list = record(nodes, fields);
+    types.push(type({kind: TYPE_STRUCT, ...list, tail: tails ? list.first + 699 : -1}));
     check(nodes, types, 12);
   }
   // A path through many types, from field to field.
   const nodes = [], types = [...start, type(last)];
-  while (types.length < 700) types.push(type({kind: TYPE_STRUCT, ...record(nodes, [{type: types.length - 1}])}));
+  const longest = Math.min(700, frame.most - 1);
+  while (types.length < longest) {
+    const list = record(nodes, [{type: types.length - 1}]);
+    types.push(type({kind: TYPE_STRUCT, ...list, tail: tails ? list.first : -1}));
+  }
   check(nodes, types);
+  assert(yes && no && faults, `one-sided inputs for ${name}`);
   console.log(name, yes, "accepted and", no, "other types,", faults, "out-of-range traps");
 }
 
-export function recursiveQuery(name, call, programTables) {
-  if (recursiveQueries[name].types) return typeQuery(name, call, programTables);
-  const {kinds, answer, loop, leaves = [], table = "nodes", flags, columns, numbers = i => [[i]], symbols,
+// A query with stack frames has room for `most` of them below the limit. The
+// proof reserves one for each row and one for the last call.
+export function recursiveQuery(name, call, programTables, frame = {size: 0, most: Infinity}) {
+  if (recursiveQueries[name].types) return typeQuery(name, call, programTables, frame);
+  const {kinds, answer, loop, leaves = [], table = "nodes", flags, columns, numbers = i => [[i]], symbols, integers = [STAR, STAR, REFERENCE, REFERENCE],
     path = loop ? null : [{kind: NAME}, {kind: MEMBER, right: 1 << 20}, "left"]} = recursiveQueries[name];
   let seed = 7, yes = 0, no = 0, faults = 0;
   const below = n => (seed = seed * 48271 % 2147483647) % n;
@@ -447,10 +549,10 @@ export function recursiveQuery(name, call, programTables) {
           faults++;
           continue;
         }
-        assert.equal(call(p, ...given.map(BigInt)), Number(expected), `numbers ${given}`);
-        expected ? yes++ : no++;
+        assert.equal(call(p, ...given.map(BigInt)), result(expected), `numbers ${given}`);
+        expected === false || expected === -1 ? no++ : yes++;
       }
-    });
+    }, frame.size * (nodes.length + 1));
   }
 
   // Every link leads to an earlier row, is absent, or leaves the table. A
@@ -463,7 +565,7 @@ export function recursiveQuery(name, call, programTables) {
         return loop && below(3) ? -1 : i - 1 - below(Math.min(i + 1, loop ? 12 : 4));
       };
       nodes.push({
-        kind: kinds[below(kinds.length)], integer: [STAR, STAR, REFERENCE, REFERENCE, below(40)][below(5)],
+        kind: kinds[below(kinds.length)], integer: integers[below(integers.length + 1)] ?? below(40),
         ...Object.fromEntries(LINKS.map(k => [k, link()])),
         ...loop && {type: below(4) - 1 + (below(60) === 0 ? 9 : 0), flags: (below(2) && TAIL) + (below(2) && DEFAULT)},
         ...flags && {
@@ -490,9 +592,11 @@ export function recursiveQuery(name, call, programTables) {
     // A path through every row, in both directions.
     const [last, step, link] = path;
     const chain = [last];
-    while (chain.length < 700) chain.push({...step, [link]: chain.length - 1});
+    const longest = Math.min(700, frame.most - 1);
+    while (chain.length < longest) chain.push({...step, [link]: chain.length - 1});
     check(chain);
-    check(chain.map((_, i) => i === 699 ? last : {...step, [link]: i + 1}));
+    check(chain.map((_, i) => i === longest - 1 ? last : {...step, [link]: i + 1}));
   }
+  assert(yes && no && faults, `one-sided inputs for ${name}`);
   console.log(name, yes, "accepted and", no, "other rows,", faults, "out-of-range traps");
 }

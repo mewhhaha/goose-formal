@@ -9,6 +9,8 @@ type Cell is Data:
   Integer{n: Nat}
   Boolean{b: Bool}
   Pointer{}
+  # A constant such as -1, which the interpreter keeps by its bits.
+  Edge{negative: Bool, bits: Nat}
   Other{s: W.Slot}
 
 def cell(s: W.Slot) -> Cell:
@@ -16,6 +18,7 @@ def cell(s: W.Slot) -> Cell:
     case W.Long{n}: Integer{n}
     case W.Flag{b}: Boolean{b}
     case W.Saved{}: Pointer{}
+    case W.Limit{b,k}: Edge{b,k}
     case x: Other{x}
 
 def slot(s: Cell) -> W.Slot:
@@ -23,6 +26,7 @@ def slot(s: Cell) -> W.Slot:
     case Integer{n}: W.Long{n}
     case Boolean{b}: W.Flag{b}
     case Pointer{}: W.Saved{}
+    case Edge{b,k}: W.Limit{b,k}
     case Other{x}: x
 
 def inverse(+s: W.Slot) -> {slot(cell(s)) == s : W.Slot}:
@@ -131,6 +135,7 @@ def result(v: Cell, sp: Cell) -> S.Value:
   match v sp:
     case Integer{n} Pointer{}: S.word(n)
     case Boolean{b} Pointer{}: S.bit(b)
+    case Edge{b,k} Pointer{}: S.boundary(b,k)
     case _ _: S.Fault{}
 
 # Observe only leaves that can safely resume the caller. A fault or
@@ -145,6 +150,7 @@ def push(v: S.Atom, ls: W.Locals, saved: W.Stack) -> W.Flow:
   match v:
     case S.Word{n}: W.Run{ls,W.Push{W.Long{n},saved},W.Plain{W.Saved{}}}
     case S.Bit{b}: W.Run{ls,W.Push{W.Flag{b},saved},W.Plain{W.Saved{}}}
+    case S.Limit{b,k}: W.Run{ls,W.Push{W.Limit{b,k},saved},W.Plain{W.Saved{}}}
     case _: W.Trap{}
 
 def restore(v: W.Slot, sp: W.Slot, ls: W.Locals, saved: W.Stack) -> W.Flow:
@@ -162,12 +168,20 @@ def answer(+x: Cell, +sp: Cell, +ls: W.Locals, +s: W.Stack) ->
     case Integer{_} Pointer{} W.Push{_,_}: {==}
     case Boolean{_} Pointer{} W.EmptyStack{}: {==}
     case Boolean{_} Pointer{} W.Push{_,_}: {==}
+    case Edge{_,_} Pointer{} W.EmptyStack{}: {==}
+    case Edge{_,_} Pointer{} W.Push{_,_}: {==}
     case Integer{_} Integer{_} _: Unit{}
     case Integer{_} Boolean{_} _: Unit{}
+    case Integer{_} Edge{_,_} _: Unit{}
     case Integer{_} Other{_} _: Unit{}
     case Boolean{_} Integer{_} _: Unit{}
     case Boolean{_} Boolean{_} _: Unit{}
+    case Boolean{_} Edge{_,_} _: Unit{}
     case Boolean{_} Other{_} _: Unit{}
+    case Edge{_,_} Integer{_} _: Unit{}
+    case Edge{_,_} Boolean{_} _: Unit{}
+    case Edge{_,_} Edge{_,_} _: Unit{}
+    case Edge{_,_} Other{_} _: Unit{}
     case Pointer{} _ _: Unit{}
     case Other{_} _ _: Unit{}
 

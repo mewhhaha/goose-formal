@@ -1682,7 +1682,32 @@ and one to four numbers if the rows do. It also compares their number
 with the captured source calls. The Wasm model has no limit on the
 machine stack, as for other calls.
 
-A read-only predicate on the same record may call these queries, also
+A query that copies its row keeps the copy in a stack frame while it
+calls itself, as [`check_tail_contains`](../examples/checker/recursive/tail-contains.json)
+does. `W.limited_frames` then starts each nested call without a frame, so
+the addresses in it count from zero again. This describes the real stack,
+because the call allocates its frame above that of its caller. The model
+faults unless the arguments are the record and plain numbers, since an
+address in the frame of the caller would mean another place in the call.
+It also faults unless the call gives back both stack pointers as they
+were and answers with a flag, a 64-bit number or a constant such as -1.
+None of these can hold an address. Only then does the caller get its copied
+row back. A loop that holds only an empty block marks the nested body for
+the model, so a query faults if its code or a callee has such a loop.
+
+The receipt states the bytes of one frame. The region that must be free
+at global 0 is that size times the number of calls that are active at the
+same time, which the proof only bounds by one more than the rows of the
+table. A program with a small stack and a deep tree can need more than it
+has. A query with a depth limit counts its calls from the limit instead.
+The theorem says nothing about such a run. Its prologue traps if it
+compares the frame with global 10, as the compiler's stack check does.
+Only the query itself may have a frame, not its callees, and it may not
+call other recursive queries.
+[Small bodies](../tests/frame_calls.py) check each of these rules.
+
+A read-only predicate on the same record may call these queries if they
+answer with a flag, also
 if it is one of them. Its capture lists each one by function index with its own number of calls,
 taken from the guard or from the row count, and the Wasm model attaches a
 bounded copy of the body at every call to that index. A caller that
