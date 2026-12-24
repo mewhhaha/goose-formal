@@ -4420,6 +4420,8 @@ def writer_checks(work):
     loop_sources.verify(GOOSEW)
     import loop_limits
     loop_limits.fixture(GOOSEW)
+    import loop_attacks
+    loop_attacks.verify()
     import loop_calls
     loop_calls.verify(GOOSEW)
     import local_lists
