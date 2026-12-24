@@ -4223,6 +4223,7 @@ def core_checks(work):
     import fall_through
     import record_positions
     import record_values
+    import built_records
     import record_transfer
     import scan_flags
     import hash_type
@@ -4281,6 +4282,10 @@ def core_checks(work):
         (record_values.verify,),
         (record_values.unsupported, work, GOOSEW),
         (record_values.conditions, work),
+        (built_records.copies,),
+        (built_records.verify,),
+        (built_records.unsupported, work, GOOSEW),
+        (built_records.wrong_answers, work),
         (hash_type.embedded,),
         (pair_writes.verify,),
         (record_answers.verify, work, GOOSEW),

@@ -1859,6 +1859,35 @@ An indirect result needs 16 writable bytes disjoint from all inputs.
 Both words start uninitialized in the model. Observation requires the
 original result address and both fields.
 
+Other functions return a [record with any number of scalar fields](../examples/built_records/records.goose).
+The caller supplies its address as the last argument. `run_built` starts
+with every field unset. A field keeps its declared offset and width until
+its first store, and a store with another width, into the middle of a
+field or outside the record fails. The result must be the same address,
+and a field that was never stored makes the answer a fault.
+
+A function can also copy a record into its frame, change the copy and
+return it. The frame then starts with that record. `run_drafted` gives
+the frame the same unset layout, checks that the record fits, and moves
+whole records only by a `memory.copy` of exactly the record's size. A
+load or store in the frame must meet a field at its offset and width. The
+frame must be released before the function returns. All locals of the body
+exist from the start with an unknown value, so a branch that skips an
+assignment leaves the same list of locals as one that makes it.
+
+The capture accepts one such local. Every statement of the function
+changes it, or is an `if` that does, and the last one returns it. Loops,
+calls, a second local record, nested records and 16-bit fields are
+refused, and so is every write to anything else. The proof has one short
+lemma for each statement, with the code and the program behind it left
+open, so its size grows with the number of statements and not with the
+number of paths. [`proof_drafts.py`](../proof_drafts.py) writes these
+lemmas, and [Drafts.bend](../src/Drafts.bend) joins them. The compiler's
+`life_isl_make_alt`, `life_merged` and `life_isl_shift_val` are proved this
+way. The [tests](../tests/built_records.py) forge layouts, change the
+compiled code and call every function in a real engine. See the
+[assumptions about the result address](trust.md#the-address-of-a-returned-record).
+
 [`subreader`](../examples/subreader/BACKEND.bend) also returns a success
 flag and updates a parent cursor. In the tested builds the compiler
 uses 32 bytes of temporary storage at `-O0` and 48 at `-O2`. The interpreter

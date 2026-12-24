@@ -2064,6 +2064,24 @@ the plan. In the [compiler plan](../examples/compiler.json),
 paths. `cg_terminal` applies a single definition of divergence to a
 node and its two children.
 
+### Returning a record
+
+A function that returns a record needs one value for each field, by name
+and in the order of the declaration:
+
+```json
+["record", ["from", 7], ["size", ["if", ["signed>", "a", "b"], "a", "b"]],
+           ["tag", "tag"], ["open", false], ["last", ["==", "a", "b"]]]
+```
+
+A missing field, another order or a value of another type is refused. This
+includes fields that the source fills with a default. `["i32.cast", x]`
+narrows an i64 and faults outside the i32 range, as the cast does in the
+source. Combine it with a `fits-i32` condition. With `"auto": true` and no
+returned value, the proof states that the result is defined and that the
+compiled function returns the same record. The [example](../examples/built_records/plan.json)
+has both kinds.
+
 ## Linked table queries
 
 A guard can justify a second lookup using a column of the first row.

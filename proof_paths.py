@@ -716,6 +716,8 @@ def eligible(capture, contracts):
     """Keep the specialized arithmetic lemmas for simple guarded reads."""
     if capture.report is not None:
         return not (contracts and contracts.calls and not contracts.entry)
+    if capture.built:
+        return not (contracts and contracts.calls)
     if writes_record(capture):
         return True
     if (
@@ -789,7 +791,7 @@ def execution(book, capture, wasm):
     reporter = wasm.get("report")
     images = [f"image{i}" for i, _ in enumerate(wasm.get("static_views", []))] if reporter is not None else []
     views = [f"ptr{i}" for i, t in enumerate(capture.parameters) if t == 12] if reporter is not None else []
-    vs = [*names, *views, *capture.record_pointers, *capture.table_pointers, *images]
+    vs = [*names, *views, *capture.record_pointers, *capture.table_pointers, *images, *(["dest"] if capture.built else [])]
     ps = [*vs, "m"]
     machine = Search(book, {**dict.fromkeys(ps, "Nat"), **params}, "part", capture.predicate, remember=writes_record(capture))
     modulus = abstract("m")
@@ -797,7 +799,8 @@ def execution(book, capture, wasm):
     code = book.invoke("Target_3a_code", ())
     if reporter is None:
         # A function with a result can also return its updated record.
-        runner = "Wasm_3a_run__answer" if capture.receiver is not None and capture.results else "Wasm_3a_run"
+        runner = ("Wasm_3a_run__built" if capture.built else
+                  "Wasm_3a_run__answer" if capture.receiver is not None and capture.results else "Wasm_3a_run")
         compiled = book.invoke(runner, (code, locals_, modulus))
     else:
         index = book.unquote(Term("#", (reporter,)))
