@@ -1300,7 +1300,7 @@ def compiler_runtime(name, folder):
     elif name == "opt_float_value":
         import float_value
         float_value.check(folder)
-    elif name in ("float_bits", "set_token_float", "set_node_float"):
+    elif name in ("float_bits", "set_token_float", "set_node_float", "wb_f32", "wb_f64"):
         import float_bits
         float_bits.check(folder)
     elif name == "check_bottom":
@@ -1559,6 +1559,9 @@ def compiler_runtime(name, folder):
         field_writers.check(folder)
     elif name in region_call.CASES:
         region_call.check(folder)
+    elif name in ("cc_ref_temp", "cc_ref_start", "cc_temporary_ref"):
+        import field_counters
+        field_counters.check(folder)
     elif name in list_links.CASES:
         list_links.check(folder)
     elif name in grow32.NAMES:
