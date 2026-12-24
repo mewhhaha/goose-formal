@@ -141,9 +141,9 @@ def random_conditions(seed, count):
         return ["while", keys, TABLE, starts, going, steps, check, *last]
 
     # A step sees the new values of the keys before it, and only of those.
-    ahead, count = ["i64.add", "a", 1], ["i64.add", "a", 0]
-    yield ["while", ["a", "b"], TABLE, ["from", 0], ["signed<", "a", "to"], [ahead, count], True, ["==", "b", "to"]]
-    yield ["while", ["b", "a"], TABLE, [0, "from"], ["signed<", "a", "to"], [count, ahead], True, ["==", "b", "to"]]
+    ahead, same = ["i64.add", "a", 1], ["i64.add", "a", 0]
+    yield ["while", ["a", "b"], TABLE, ["from", 0], ["signed<", "a", "to"], [ahead, same], True, ["==", "b", "to"]]
+    yield ["while", ["b", "a"], TABLE, [0, "from"], ["signed<", "a", "to"], [same, ahead], True, ["==", "b", "to"]]
     for _ in range(count):
         tree = loop(["from", "to"], rng.randrange(3), list("abcdefghi"))
         yield rng.choice([tree, ["!", tree], ["||", tree, ["==", "from", 1]], ["&&", tree, tree]])
