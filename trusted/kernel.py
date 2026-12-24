@@ -2120,7 +2120,7 @@ def audit_procedure(capture, root, emission, groups, target):
     fns = capture["functions"]
     records = projected_records(root)
     written = written_record(root)
-    if (type(written) is not int or not 0 <= written < len(groups) or records[written]["name"].startswith("const ")
+    if (type(written) is not int or not 0 <= written < len(groups) or read_only(records[written])
             or any(len({r[key] for r in records}) != len(records) for key in ("id", "element"))
             or any(f.get("table", {}).get(k) for i, (_, group) in enumerate(groups) if i != written
                    for f in group for k in ("append", "revise", "grow", "push"))):

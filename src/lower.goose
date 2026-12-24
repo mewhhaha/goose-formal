@@ -10483,7 +10483,7 @@ fn emit_field_call(c: Context, id: i64, bytes: bool, work: Work&, out: u8[>..]&,
             out.append(str("v", slot));
         } else {
             let ty = given.ty;
-            if ty != formal.ty || (ty != I64 && (bytes || (ty != BOOL && !(ir.steps && step_value(ty)))) && !(bytes && ty >= 0 && byte_slice(ir.types[ty]))) {
+            if ty != formal.ty || (ty != I64 && ty != BOOL && !(ir.steps && !bytes && step_value(ty)) && !(bytes && ty >= 0 && byte_slice(ir.types[ty]))) {
                 reject(ir, n, "expected i64 writer operand");
             }
             if bytes && prior >= 0 { field_operand(c, arg, work); }

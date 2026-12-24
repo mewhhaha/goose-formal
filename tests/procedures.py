@@ -50,8 +50,26 @@ ACCEPTED = [
     [BEFORE, (DEPTH, "f.depth = sized(p, f, 2) + f.depth;")],
     [AFTER, ("f.labels.push(kind)", "f.labels.push(sized(p, f, 2))")],
 ]
+# Read one statement at a time, because no shape of a code emitter fits.
+ROW = ("record(f, opcode, 0);", "record(f, opcode, f.depth);")
+STEPPED = [
+    [ROW],
+    [("    byte(f.code, opcode);", "    byte(f.spare, opcode);")],
+    # Nothing is recorded.
+    [(FIRST, "    byte(f.code, 1);"), (BRANCH, "if kind == 3 { byte(f.code, 2); }")],
+    # A callee names a length before it records.
+    [(BRANCH, "let at = saved(f, kind);"),
+     ("fn target(", "inline fn saved(f: Body&, value: i64) -> i64 {\n    let at = f.code.len; record(f, value, 0);\n"
+                    "    byte(f.code, value); return at;\n}\nfn target(")],
+    [ROW, (BRANCH, "if kind < f.events.len { f.events[kind].start += 1; f.events[kind].operand = f.code.len as i32; }")],
+]
 # Every copy is a valid program. Both readers have to refuse it.
 REFUSED = [
+    ([ROW, (DEPTH, "f.events.push(Event { start: deeper(f, 1) as i32, operand: kind as i32, opcode: kind as u8 });")], "unsupported push initializer"),
+    ([ROW, (BRANCH, "if kind < f.events.len { f.events[kind].start = deeper(f, 1) as i32; }")], "effect in an assignment to a row"),
+    ([ROW, (BRANCH, "if kind < f.events.len { f.events[kind].start += 1; f.events[deeper(f, 1)].operand = 1; }")], "nested record emission"),
+    ([ROW, (BRANCH, "if kind < f.events.len { let e: const Event& = f.events[kind]; f.events.push(Event { start: kind as i32, operand: kind as i32, opcode: kind as u8 }); f.depth = e.start as i64; }")], "a row is borrowed from a table that changes"),
+    ([ROW, (BRANCH, "if kind < f.events.len { f.events[kind].start += deeper(f, 1) as i32; }")], "effect in an assignment to a row"),
     ([SECOND], "expected records of different types"),
     ([PLAIN, (DEPTH, "p.limit = 2;")], "table access in an update"),
     ([PLAIN, (DEPTH, "p.sizes.push(1);")], "table access in an update"),
@@ -68,21 +86,14 @@ REFUSED = [
     ([SECOND, (DEPTH, "other.depth = f.depth + 1;")], "table access in an update"),
     ([(FIRST, "    let g: Body& = f;\n    control(g, 11);")], "expected an immutable i64 name"),
     ([(POP, POP + "    byte(f.spare, 1);\n")], "different output fields"),
-    ([("    byte(f.code, opcode);", "    byte(f.spare, opcode);")], "unrelated emission table"),
     ([(POP, "    f.depth = f.labels.pop();\n")], "unsupported builtin call"),
     ([("f.labels.push(kind)", "f.labels.push(f.labels.pop())")], "unsupported builtin call"),
     ([(FIRST, "    var n: i64 = 1;\n    n = n + 1;\n    control(f, n);")], "expected an immutable i64 name"),
     ([(BRANCH, "while f.depth < 3 { control(f, 5); f.depth = f.depth + 1; }")], "expected a direct emission call"),
-    # Without any event the record of events is missing.
-    ([(FIRST, "    byte(f.code, 1);"), (BRANCH, "if kind == 3 { byte(f.code, 2); }")], "unrelated emission table"),
     ([(DEPTH, "f.labels.clear();")], "expected a direct emission call"),
     ([(DEPTH, "f.labels[0] = 1;")], "expected a scalar field update"),
     ([(FIRST, "    defer control(f, 11);")], "expected a direct emission call"),
-    ([("record(f, opcode, 0);", "record(f, opcode, f.depth);")], "expected scalar names or literals"),
     ([(BRANCH, "if kind == 3 { target(f, 4); }"), ("fn target", "recursive fn target")], "table access in an update"),
-    ([(BRANCH, "let at = saved(f, kind);"),
-      ("fn target(", "inline fn saved(f: Body&, value: i64) -> i64 {\n    let at = f.code.len; record(f, value, 0);\n"
-                     "    byte(f.code, value); return at;\n}\nfn target(")], "expected a direct emission call"),
 ]
 # One changed instruction each, and the lemma that has to fail.
 CHANGES = {"cg_end": {
@@ -125,14 +136,14 @@ def read(goosew, changes):
 
 
 def sources(goosew):
-    trials = [(c, None) for c in ACCEPTED] + REFUSED
+    trials = [(c, None) for c in ACCEPTED + STEPPED] + REFUSED
     with ThreadPoolExecutor(4) as pool:
         for (changes, why), (error, second) in zip(trials, pool.map(lambda t: read(goosew, t[0]), trials)):
             if why is None:
                 assert error is None and second, (changes, error, second)
             else:
                 assert error and why in error and not second, (changes, error, second)
-    print("Read", len(ACCEPTED), "procedures and refused", len(REFUSED), "edited copies")
+    print("Read", len(ACCEPTED + STEPPED), "procedures and refused", len(REFUSED), "edited copies")
 
 
 def bodies():
