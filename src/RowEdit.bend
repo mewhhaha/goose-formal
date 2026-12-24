@@ -136,6 +136,12 @@ def length(+xs: List<&2,List<&2,Nat>>, i: Nat, k: Nat, v: Nat) ->
       %length(t,n,k,v) : {1n+S.rows(t) == 1n+_ : Nat}
       {==}
 
+# A table keeps a known number of rows over any number of stores.
+def still(+xs: List<&2,List<&2,Nat>>, +i: Nat, +k: Nat, +v: Nat, +n: Nat, same: {n == S.rows(xs) : Nat}) ->
+  {n == S.rows(S.replaced(xs,i,k,v)) : Nat}:
+  %length(xs,i,k,v) : {n == _ : Nat}
+  same
+
 def padding(n: Nat) -> {n == Nat.add(n,0n) : Nat}:
   match n:
     case 0n: {==}
@@ -227,6 +233,11 @@ def length_by(+xs: List<&2,List<&2,Nat>>, +i: Nat, +k: Nat, +v: S.Atom) ->
   {S.rows(xs) == S.rows(S.replaced_by(xs,i,k,v)) : Nat}:
   %same(xs,i,k,v) : {S.rows(xs) == S.rows(_) : Nat}
   length(xs,i,k,S.compact_word(v))
+
+def still_by(+xs: List<&2,List<&2,Nat>>, +i: Nat, +k: Nat, +v: S.Atom, +n: Nat, same: {n == S.rows(xs) : Nat}) ->
+  {n == S.rows(S.replaced_by(xs,i,k,v)) : Nat}:
+  %length_by(xs,i,k,v) : {n == _ : Nat}
+  same
 
 def field_by(+xs: List<&2,List<&2,Nat>>, +i: Nat, +k: Nat, +v: S.Atom, +j: Nat, +c: Nat,
              +other: {Nat.is_eq(k,c) == False{} : Bool}) ->

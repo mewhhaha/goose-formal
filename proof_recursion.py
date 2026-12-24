@@ -16,11 +16,11 @@ from pathlib import Path
 
 import proof_search
 from proof_paths import _reduction_lock, replace, terms
-from proof_terms import Book, Neutral, Term, Unsupported
+from proof_terms import FUNCTION, Book, Neutral, Term, Unsupported
 
 ALIASES = {
     "Semantics": "S", "Goose": "G", "Wasm": "W", "Bits": "B", "Signed": "Z", "Model": "M", "Capture": "C",
-    "Target": "T", "Recursion": "Rec", "CallResult": "Out", "Requires": "Req",
+    "Target": "T", "Recursion": "Rec", "CallResult": "Out", "Requires": "Req", "RowEdit": "E",
 }
 IMPORTS = """import Base
 import ./Semantics.bend as S
@@ -103,6 +103,9 @@ class Text:
             return name[1:]
         if name == "#":
             return f"{term.args[0]}n"
+        if name == FUNCTION:
+            bound, body = term.args
+            return f"(+{bound.name[1:]} => {self.show(body)})"
         if name == ".Succ":
             return "1n+" + self.show(term.args[0])
         if name.startswith("Semantics_3a_apply:"):
