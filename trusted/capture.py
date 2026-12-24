@@ -4486,6 +4486,9 @@ class Projection:
             elif n["kind"] == 20:
                 if n["type_id"] != 0 or n["symbol"] < 0 or row(self.symbols, n["symbol"])["node"] < 0:
                     return False
+                # A callee that takes one of the record's arrays appends to it.
+                if any(a["kind"] == 21 and row(self.types, a["type_id"])["kind"] in (6, 7) for a in chain(self.nodes, n["first"])):
+                    return False
             elif n["kind"] not in (10, 33):
                 return False
         return True
