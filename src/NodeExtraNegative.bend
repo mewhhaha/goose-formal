@@ -25,8 +25,12 @@ def replied(+h: X.Hash, +hash: T.Hashed(h), +nodes: List<&2,List<&2,Nat>>, +slot
   Q.found(h,hash,nodes,slots,direct,extras,count,id,p,m,ready,T.answered(h,hash,slots,extras,id,ready),D.answer(slots,extras,id,B.shape(slots,S.rows(extras),
     %Equal.sym(Bool,S.ready(slots,S.rows(extras)),True{},ready) : {S.bit(_) == S.bit(True{}) : S.Value} {==})))
 
+def row(+h: X.Hash, +slots: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +id: Nat, slot: T.Slot(h,slots,extras,id)) -> {Nat.is_lt(X.position(h,slots,extras,id),S.rows(slots)) == True{} : Bool}:
+  (exact,within) = slot
+  within
+
 def inside(+h: X.Hash, +hash: T.Hashed(h), +slots: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +id: Nat, +ready: T.Ready(slots,S.rows(extras))) -> {Nat.is_lt(X.position(h,slots,extras,id),S.rows(slots)) == True{} : Bool}:
-  Pair.snd({D.start(1n+S.rows(slots),slots,extras,id,S.Exact{}) == S.word(X.position(h,slots,extras,id)) : S.Value},{Nat.is_lt(X.position(h,slots,extras,id),S.rows(slots)) == True{} : Bool},T.answered(h,hash,slots,extras,id,ready))
+  row(h,slots,extras,id,T.answered(h,hash,slots,extras,id,ready))
 
 def Ends(+query: W.Code, +h: X.Hash, +nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2,Nat>>, +direct: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +count: Nat, +id: Nat, +p: N.Place, +m: Nat) -> Type:
   G.Ran(query,nodes,slots,direct,extras,count,id,p,m,X.answer(B.get(slots,X.position(h,slots,extras,id)),S.rows(extras),X.record(nodes,slots,direct,extras,count),X.hashed(h,nodes,slots,direct,extras,count,id)))
