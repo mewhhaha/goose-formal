@@ -500,6 +500,12 @@ class Book:
                 width, a, b = (x.args[0] for x in expr.args)
                 return natural(a & b & ((1 << width) - 1))
             return expr
+        # A stored small constant already has the width of its field.
+        if fn == "Bits_3a_low":
+            width, value = map(self.quote, args)
+            if width.name == value.name == "#" and value.args[0] < min(256, 1 << min(width.args[0], 8)):
+                return natural(value.args[0])
+            return Term(fn, (width, value))
         if fn.startswith(("Bits_3a_", "Signed_3a_")):
             return self.wrap_call(fn, args)
         if fn not in self.functions:

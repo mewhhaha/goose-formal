@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 
 from . import procedure
-from .capture import (by_value, called_queries, chain, leaves, limited_queries, nested_entry, nested_queries,
+from .capture import (by_value, called_queries, chain, leaves, limited_queries, nested_entry, nested_queries, new_columns,
                       output_bytes, packed_bytes, projected_records, read_only, record_positions, row,
                       self_calls, value_positions)
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
@@ -812,7 +812,15 @@ class Target:
             index = len(capture.evidence["functions"][0]["params"])
             names.append("dest")
             params.append("dest: Nat")
-            locals_ = f"W.SetAt{{{index}n, W.Dest{{dest, 0n}}, {locals_}}}"
+            slot = "W.Dest{dest, 0n}"
+            if capture.built:
+                fields = "W.Unknown{}"
+                for col in reversed(new_columns(capture.built)):
+                    # Each field holds its own column until its first store.
+                    unset = column_slots([{**col, "offset": 0, "ordinal": 0}])
+                    fields = f"W.Entry{{{col['offset']}n, {col['ordinal']}n, {unset}, {fields}}}"
+                slot = f"W.Mutable{{dest, 0n, {fields}}}"
+            locals_ = f"W.SetAt{{{index}n, {slot}, {locals_}}}"
         params = ["+" + p if p.partition(":")[0] in twice else p for p in params]
         binder = "".join(f"  for {param.lstrip('+')}\n" for param in params)
         vals = ", ".join(names)
@@ -1373,7 +1381,7 @@ def frame_reservation(bodies, main):
 
 
 def decode(ir, captured, source, indices, module):
-    expect(captured.output or captured.offset_ref or captured.writer or captured.product or (captured.projected and not captured.results)
+    expect(captured.output or captured.offset_ref or captured.writer or captured.product or captured.built or (captured.projected and not captured.results)
            or (len(captured.results) == 1 and captured.returns_view)
            or captured.results in ([1], [4], [5], [6], [7], [8], [9], [11], [9, 9], [12, 1])
            or captured.results in ([i, 1] for i in range(2, 12)), "unsupported result signature")
@@ -1509,7 +1517,7 @@ def decode(ir, captured, source, indices, module):
         strings = {n["token"] for n in captured.evidence["nodes"] if n["kind"] == 14}
         if any(t["id"] in strings and t["text"] != '""' for t in captured.evidence["tokens"]):
             tag = (captured.results == [5] and captured.projected and buffers == 1
-                   and not captured.link and not captured.emission and not captured.product)
+                   and not captured.link and not captured.emission and not captured.product and not captured.built)
             expect((captured.results == [1] or tag or returned_slice or captured.writer and captured.projected)
                    and not captured.globals
                    and not captured.reference and captured.revision is None,
