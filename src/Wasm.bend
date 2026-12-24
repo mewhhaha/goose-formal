@@ -8700,17 +8700,27 @@ def first_field(code: Code) -> Nat:
 def note_query(+value: S.Value, ls: Locals, s: Stack, state: State) -> Flow:
   Fork{is_word(value),Run{ls,Push{Long{number_of(value)},s},state},Trap{}}
 
-def note_called(+body: Code, arity: Nat, stack: Stack, state: State, ls: Locals, m: Nat, normal: Flow) -> Flow:
+# What a call asks for, if it is a query with a number on the record.
+type Question is Data:
+  Asked{key: Nat, ptr: Nat, stack: Stack, state: State, fields: Slot, edit: Slot}
+  Unasked{}
+
+def note_question(arity: Nat, stack: Stack, state: State) -> Question:
   match arity stack state:
-    case 2n Push{Long{x},Push{Mutable{r,0n,old},s}} Linking{st,Entry{+at,+ordinal,+value,+rest},Nil{},edit}:
-      +fields : Slot = Entry{at,ordinal,value,rest}
+    case 2n Push{Long{x},Push{Mutable{r,0n,old},s}} Linking{st,Entry{at,ordinal,value,rest},Nil{},edit}:
+      Asked{x,r,s,st,Entry{at,ordinal,value,rest},edit}
+    case _ _ _: Unasked{}
+
+def note_called(question: Question, +body: Code, ls: Locals, m: Nat, normal: Flow) -> Flow:
+  match question:
+    case Asked{x,r,s,st,+fields,edit}:
       +record : Slot = Record{r,0n,note_view(fields)}
       visits = record_visits(record,first_field(body))
       note_query(run_with(body,SetAt{1n,Long{x},SetAt{0n,record,BaseLocals{}}},m,visits),ls,s,index_state(st,fields,edit))
-    case _ _ _: normal
+    case Unasked{}: normal
 
 def note_call(body: Code, arity: Nat, stack: Stack, state: State, ls: Locals, m: Nat, normal: Flow) -> Flow:
-  note_called(body,arity,stack,state,ls,m,normal)
+  note_called(note_question(arity,stack,state),body,ls,m,normal)
 
 # The counters of a loop keep their value from one visit to the next.
 # Every other local that the loop assigns is unknown at each visit.
