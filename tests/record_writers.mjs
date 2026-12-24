@@ -40,6 +40,18 @@ const UPDATES = {
       } else if (k === 7n) less(l, "format_holds");
     }
   },
+  life_body_or_globals(l, b, off) {
+    const {globals, global_count} = at(l.bodies, b), end = add(globals, global_count);
+    const index = l["ro.holder_glob_idx"];
+    for (let g = globals; g < end; g++) {
+      const symbol = at(l.body_globals, g).value;
+      if (symbol < 0n || symbol >= BigInt(index.length)) continue;
+      const holder = at(index, symbol).value;
+      if (holder < 0n) continue;
+      const word = at(l.body_glob_bits, add(off, holder >> 6n));
+      word.value = BigInt.asIntN(64, word.value | 1n << (holder & 63n));
+    }
+  },
   // The functions of examples/loop_writers.
   drain(s, end) {
     while (s.used > end) {

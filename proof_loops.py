@@ -51,9 +51,9 @@ class LoopBook(Book):
             rounds = self.quote(args[0])
             if rounds != Term("#", (0,)) and not (self.known and rounds.name == "#") and not (rounds.name == ".Succ" and rounds.args[0].name.startswith("$")):
                 return self.wrap_call(fn, args)
-        if fn == "Bits_3a_disjoin" and self.quote(args[0]) == Term("#", (64,)):
-            # Its definition for 64 bits, which the emitted code uses directly.
-            return super().invoke("Bits_3a_word__or", args)
+        if fn == "Bits_3a_word__or" and self.quote(args[0]) == Term("#", (64,)):
+            # The name that `joined` gives a union of 64 bits.
+            fn = "Bits_3a_disjoin"
         return super().invoke(fn, args)
 
 
@@ -321,8 +321,9 @@ def lowers(term, x):
 
 def small(term):
     """The value of a calculation with numbers far below every limit, if it is one."""
-    if term.name == "Bits_3a_low" and term.args[0] == Term("#", (64,)):
-        return term.args[1] if term.args[1].name == "#" else None
+    if term.name == "Bits_3a_low" and term.args[0].name == term.args[1].name == "#":
+        width, value = (a.args[0] for a in term.args)
+        return term.args[1] if value < 2 ** min(width, 64) else None
     if term.name not in ("Bits_3a_extend", "Semantics_3a_multiply", "Semantics_3a_sum", "Semantics_3a_difference",
                          "Semantics_3a_safe", "Signed_3a_compare", "Signed_3a_high"):
         return None
