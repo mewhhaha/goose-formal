@@ -32,7 +32,7 @@ root struct Work {
     // answer is already bound to a local.
     nested_child: i64 = -1, answered: i64 = -1, answer: i64 = -1,
     // Walks inside a bounded query, and the most locals that one keeps.
-    walks: i64 = 0, walk_locals: i64 = 0,
+    child_walks: i64 = 0, walk_locals: i64 = 0,
     // Loops over integers, and one walk inside another with its return.
     rounds: i64 = 0, inner_walk: i64 = -1, inner_return: i64 = -1, inner: Binding[>..],
     pending: i64[>..], fields: i64[>..],
@@ -5232,12 +5232,12 @@ fn fill_walks(work: const Work&, code: const u8[:], out: u8[>..]&) {
         let b = code[i];
         i++;
         if b == DEEP_ENTRY {
-            if work.walks > 0 {
-                out.append(str(work.walks, "n, 0n, "));
+            if work.child_walks > 0 {
+                out.append(str(work.child_walks, "n, 0n, "));
                 for j in work.walk_locals { out.append("S.Fault{}, "); }
             }
         } else if b == DEEP_WALK {
-            out.append(str(work.walks - 1 - code[i], "n"));
+            out.append(str(work.child_walks - 1 - code[i], "n"));
             i++;
         } else if b == DEEP_PADS {
             for j in work.walk_locals - code[i] { out.append("S.Fault{}, "); }
@@ -5276,14 +5276,14 @@ fn emit_deep_walk(c: Context, decl: Node, work: Work&, out: u8[>..]&) {
     let test = ir.nodes[decl.next];
     if (decl.flags & F_MULTI) != 0 || decl.symbol < 0 || decl.right < 0 || (decl.ty != I32 && decl.ty != I64) ||
        ir.nodes[decl.right].ty != decl.ty || test.left < 0 || ir.nodes[test.left].ty != BOOL || test.third >= 0 ||
-       test.right < 0 || ir.nodes[test.right].kind != N_BLOCK || c.cell >= 0 || work.walks >= 16 {
+       test.right < 0 || ir.nodes[test.right].kind != N_BLOCK || c.cell >= 0 || work.child_walks >= 16 {
         reject(ir, decl, "expected a walk with a signed cursor in a recursive query");
     }
     var params: i64 = 0;
     var param = f.first;
     while param >= 0 { params += 1; param = ir.nodes[param].next; }
-    let walk = work.walks;
-    work.walks += 1;
+    let walk = work.child_walks;
+    work.child_walks += 1;
     let pos = c.bindings.len;
     let locals = pos + 1 - params;
     if locals > work.walk_locals { work.walk_locals = locals; }
@@ -8687,7 +8687,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         var heading: u8[>..] = [];
         heading.append(out[start..body_start]);
         out.resize(start, 0);
-        let staged = work.walks > 0;
+        let staged = work.child_walks > 0;
         out.append(str("def deep", work.ordinal, "(n: Nat, "));
         if staged {
             out.append("stage: Nat, visits: Nat, ");
@@ -8697,12 +8697,12 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         if limit >= 0 { out.append(", +v2: S.Value"); }
         out.append(if staged { ") -> S.Value:\n  match n stage visits:\n    case 0n _ _: " } else { ") -> S.Value:\n  match n:\n    case 0n: " });
         out.append(str("S.seq(v0,S.seq(v1,", if limit >= 0 { "S.seq(v2,S.Fault{})" } else { "S.Fault{}" }, "))\n"));
-        for walk in work.walks {
+        for walk in work.child_walks {
             var section: u8[>..] = [];
             walk_section(code, walk, section);
             fill_walks(work, section, out);
         }
-        if staged { out.append(str("    case 1n+ +n ", work.walks, "n _:\n    ")); } else { out.append("    case 1n+ +n:\n    "); }
+        if staged { out.append(str("    case 1n+ +n ", work.child_walks, "n _:\n    ")); } else { out.append("    case 1n+ +n:\n    "); }
         for b in body {
             out.push(b);
             if b == 10 { out.append("    "); }
