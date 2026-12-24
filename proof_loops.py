@@ -999,6 +999,8 @@ class Loop(Search):
         at, size = test.args[2], lemma.size
         x = at.name[1:]
         size = most(lemma, x)
+        if longer(size) not in self.clear and not lemma.tallies[x] and longer(Term(".Succ", (size,))) in self.clear:
+            raise Tallied(lemma, x, 1)
         if longer(size) not in self.clear:
             self.uncounted(longer(size))
         following, fact = f"z{index}{x}", f"t{index}{x}"
@@ -1253,6 +1255,8 @@ class Loop(Search):
                 return f"Count.none({size})"
             if at == one:
                 raise Tallied(lemma, x, 1)
+            if at == zero:
+                return f"Count.lower({size},1n+{size},Count.reflexive({size}))"
         raise Tallied(lemma, x, None)
 
     def room(self, lemma, rounds, at, x, again):
