@@ -472,8 +472,9 @@ byte buffer. The model of `format_token_location` therefore assumes that the
 buffer's header, bytes and allocator metadata are disjoint from the
 record, its table headers and its tables. `W.Apart` marks such an output,
 and the capture requests it only for a loop that counts over one text.
-The length of that text bounds the visits. The receipt states both the
-separation and the usual free space for the appended bytes.
+The length of that text bounds the visits. The receipt states the
+separation, as for every writer beside records, and the free space: 130
+bytes and the length of the whole text, not only of the path.
 
 ### Compiler event recording
 

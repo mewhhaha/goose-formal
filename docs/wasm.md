@@ -688,7 +688,8 @@ these numbers directly from the bytes before the token.
 Its [conditions file](../examples/driver/location/conditions.json)
 requires nothing for an unknown token or file. A known file must have its
 path inside the text, and its first byte must be neither negative nor
-behind the token, which lies in the text. The compiled proof does not
+behind the token, which lies in the text. A token in front of its file
+would print line 1 and column 1, but the theorem leaves it out. The compiled proof does not
 need this. It covers every record, token and buffer, also when an
 unchecked sum wraps or an access traps.
 
@@ -697,13 +698,15 @@ entry `turns` in the evidence names the field whose length
 bounds the visits, and the runner allows that length plus eleven. The
 function reads the text after it has written bytes. `W.Apart` marks an
 output that is disjoint from all tables of the record, which is an
-assumption about the caller. Only such an output allows these reads.
+assumption about the caller. No other output allows a read of byte
+texts after a write.
 
 The end of the slice `text[a..a + n]` is an unchecked sum. In a function
 whose slices have signed bounds, both extractors turn it into a sum of 64
 bits, exact in the source model and wrapping in the comparison with
 Wasm. A mathematical sum would make the comparison false for sums from
-2^64 on. The extractors now find such slices inside conditions and loops too.
+2^64 on. The bounds count as signed if the function has a loop over a
+signed range, which may stand inside a branch or a block.
 
 The proof runs the loop for a variable number of visits.
 [LocationLoop](../src/LocationLoop.bend) covers one visit,

@@ -869,10 +869,6 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         receipt["assumptions"].append(
             "The dynamic byte buffer is live and exclusive, its elements are bytes, "
             "and successful allocation of the appended bytes is possible.")
-        if "turns" in captured.writer:
-            receipt["assumptions"].append(
-                "The buffer's header, bytes and allocator metadata are disjoint from the record, "
-                "its table headers and its tables, so appended bytes change nothing the function reads.")
     for i, layout in enumerate(captured.records):
         description = described(layout)
         place = captured.record_positions[i]
