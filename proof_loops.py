@@ -1505,7 +1505,7 @@ def inspect(bend, run, source_folder, modules, model, predicate=True):
             if f"{name}.bend" in modules:
                 (folder / f"{name}.bend").write_text(modules[f"{name}.bend"])
         if "Target.bend" in modules:
-            code = re.findall(r"^def (?:(?:code|callee\d+)(?:_(?:first|second|part\d+|rest\d+))?|(?:return|target)\d+|inputs)"
+            code = re.findall(r"^def (?:(?:code|callee\d+)(?:_(?:first|second|part\d+|rest\d+))?|(?:return|target)\d+|inputs|plan)"
                               r"\(.*\n(?:  .*\n)+", modules["Target.bend"], re.MULTILINE)
             (folder / "Target.bend").write_text(
                 "import Base\nimport ./Wasm.bend as W\nimport ./Semantics.bend as S\n\n" + "\n".join(code))

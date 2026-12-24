@@ -9751,6 +9751,35 @@ def procedure_run(depth: Nat, fuel: Nat, walk: Walk, +r: Nat, +fields: Slot, +ke
       procedure_run(1n+depth,n,Walk{Back{land_whole(result,fields,want,free,s),ls,top,room},code,after,rest},r,fields,keys,m,limit)
     case _ _ _: S.Fault{}
 
+# The same for a function with loops. A choice inside a part costs no turn
+# here: a loop can make one in each round, and no number of turns that
+# follows from the code covers them all.
+def looped_run(depth: Nat, fuel: Nat, walk: Walk, +r: Nat, +fields: Slot, +keys: List<&2,Nat>, +m: Nat, +limit: Nat) -> S.Value:
+  match depth fuel walk:
+    case _ _ Walk{Resting{s,ls,0n,room},End{},Arrived{},Nil{}}: procedure_result(s,fields,keys)
+    case +depth +n Walk{Active{Fork{b,yes,no},+part,+top,+room},+code,+plan,+rest}:
+      S.choose(S.bit(b),looped_run(depth,n,Walk{Active{yes,part,top,room},code,plan,rest},r,fields,keys,m,limit),
+        looped_run(depth,n,Walk{Active{no,part,top,room},code,plan,rest},r,fields,keys,m,limit))
+    case depth 1n+n Walk{Active{Run{ls,s,st},part,top,room},code,plan,rest}:
+      looped_run(depth,n,active_step(plan,code,rest,part,ls,s,st,top,room,m),r,fields,keys,m,limit)
+    case depth 1n+n Walk{Active{Jump{d,ls,st},part,top,room},code,plan,rest}:
+      looped_run(depth,n,active_jump(d,rest,part,ls,st,top,room),r,fields,keys,m,limit)
+    case depth 1n+n Walk{Settling{Contents{S.Good{a},top,room},part,s,ls},code,plan,rest}:
+      looped_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,settled_fields(part,fields,a),keys,m,limit)
+    case depth 1n+n Walk{Settling{Values{entries,top,room},part,s,ls},code,plan,rest}:
+      looped_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,settled_entries(part,fields,entries),keys,m,limit)
+    case depth 1n+n Walk{Settling{Unchanged{top,room},part,s,ls},code,plan,rest}:
+      looped_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,fields,keys,m,limit)
+    case depth 1n+n Walk{Resting{s,ls,top,room},code,plan,rest}:
+      looped_run(depth,n,resting_step(plan,code,rest,s,ls,top,room,r,fields,m,limit),r,fields,keys,m,limit)
+    case depth 1n+n Walk{Back{Landed{new,s},ls,top,room},code,plan,rest}:
+      looped_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,new,keys,m,limit)
+    case 1n++depth 1n+n Walk{Starting{LendWhole{+want,inner,+free,k,+plan,_},+fn,input,s,ls,+top,room},code,after,rest}:
+      result = looped_run(depth,Nat.add(code_size(fn),plan_size(plan)),
+        Walk{Resting{EmptyStack{},input,0n,k},fn,plan,Nil{}},r,borrowed_fields(fields,want,free),inner,m,Nat.sub(limit,top))
+      looped_run(1n+depth,n,Walk{Back{land_whole(result,fields,want,free,s),ls,top,room},code,after,rest},r,fields,keys,m,limit)
+    case _ _ _: S.Fault{}
+
 # Loops that only read run inside one part, copied as often as their limits
 # say. The stack and the number of turns are those of the original code,
 # since a turn never enters a loop.
@@ -9761,7 +9790,7 @@ def procedure_looped(+depth: Nat, +code: Code, +ls: Locals, base: Slot, +m: Nat,
     case Record{_,0n,ReadOnly{_}}: S.Fault{}
     case Record{r,0n,fields}:
       S.within(Nat.is_le(stack_need(code),limit),
-        procedure_run(depth,Nat.add(code_size(code),plan_size(plan)),Walk{Resting{EmptyStack{},ls,0n,room},copies,plan,Nil{}},r,fields,keys,m,limit))
+        looped_run(depth,Nat.add(code_size(code),plan_size(plan)),Walk{Resting{EmptyStack{},ls,0n,room},copies,plan,Nil{}},r,fields,keys,m,limit))
     case _: S.Fault{}
 
 def run_looped(+at: Nat, +depth: Nat, +code: Code, +ls: Locals, +m: Nat, +plan: Plan, +keys: List<&2,Nat>, +room: Nat, +limit: Nat,
