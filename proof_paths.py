@@ -11,12 +11,13 @@ import re
 import shutil
 import sys
 import tempfile
+from functools import reduce
 from itertools import product
 from pathlib import Path
 from threading import Lock
 
 import proof_search
-from proof_terms import FUNCTION, Book, Neutral, Term, Unsupported, variables, wrap
+from proof_terms import FUNCTION, Book, Neutral, Term, Unsupported, natural, variables, wrap
 
 
 _reduction_lock = Lock()
@@ -185,7 +186,14 @@ class Search:
 
     def simplify(self, t):
         if t not in self.reduced:
-            self.reduced[t] = full_width(self.book.quote(self.book.unquote(t)))
+            result = t
+            while True:
+                reduced = self.book.quote(self.book.unquote(result))
+                result = full_width(reduced)
+                # A literal that lost its truncation can settle another test.
+                if result == reduced:
+                    break
+            self.reduced[t] = result
         return self.reduced[t]
 
     def pivot(self, data):
@@ -709,7 +717,12 @@ def writes_record(capture):
     root = capture.evidence["functions"][0]
     return bool(capture.projected
                 and (capture.receiver is not None if capture.results else capture.keyed is not None)
-                and not root.get("idle_loops") and not root.get("pushes") and not capture.emission)
+                and not root.get("idle_loops") and not root.get("pushes") and not capture.emission) or stepwise(capture)
+
+
+def stepwise(capture):
+    """A function that was read one statement at a time, with the callees that write its record."""
+    return bool(capture.emission and capture.emission.get("steps"))
 
 
 def eligible(capture, contracts):
@@ -749,7 +762,7 @@ def inspect(bend, run, source, modules, expected):
         dest = Path(temp)
         for name in ("Goose", "Semantics", "Bits", "Signed", "Contracts", "Wasm", "RowEdit", "NarrowSum",
                      "Arithmetic", "Bounds", "Complement", "Groups", "Leb", "Guard", "Mask", "Refine", "Residue", "Shift",
-                     "Slices", "ListLinks", "Token"):
+                     "Slices", "ListLinks", "Token", "ProcedureRun"):
             shutil.copyfile(source / f"{name}.bend", dest / f"{name}.bend")
         (dest / "Capture.bend").write_text(modules["Capture.bend"])
         imports = IMPORTS + "import ./RowEdit.bend as RowEdit\n"
@@ -762,7 +775,7 @@ def inspect(bend, run, source, modules, expected):
             # Keep the finite leaves of nested queries and the executable
             # fragments of split encodings, without any byte proofs.
             code = re.findall(
-                r"^def (?:(?:code|callee\d+)(?:_(?:first|second|part\d+|rest\d+))?|return\d+|inputs)"
+                r"^def (?:(?:code|callee\d+)(?:_(?:first|second|part\d+|rest\d+))?|return\d+|inputs|plan)"
                 r"\(.*\n(?:  .*\n)+",
                 modules["Target.bend"],
                 re.MULTILINE,
@@ -772,7 +785,7 @@ def inspect(bend, run, source, modules, expected):
                 + "\n".join(code)
             )
             (dest / "Target.bend").write_text(program)
-            imports += "import ./Target.bend as Target\n"
+            imports += "import ./Target.bend as Target\nimport ./ProcedureRun.bend as ProcedureRun\n"
         if expected is not None:
             imports += f"\ndef expected() -> G.Expr:\n  {expected}\n"
         (dest / "Inspect.bend").write_text(imports)
@@ -912,7 +925,9 @@ import ./Assume.bend as U
         modulus = abstract("m")
         locals_ = book.invoke("Target_3a_inputs", tuple(map(abstract, vs)))
         code = book.invoke("Target_3a_code", ())
-        if reporter is None:
+        if stepwise(capture):
+            compiled, run = started(book, capture, wasm, vs)
+        elif reporter is None:
             # A function with a result can also return its updated record.
             runner = "Wasm_3a_run__answer" if capture.receiver is not None and capture.results else "Wasm_3a_run"
             compiled = book.invoke(runner, (code, locals_, modulus))
@@ -921,8 +936,13 @@ import ./Assume.bend as U
             compiled = book.invoke("Wasm_3a_run__reported", (code, locals_, modulus, index))
         source_value = evaluate(tree, wrap("Semantics_3a_Modulo", modulus))
         term = machine.obligation("Target.execution", book.quote(compiled), book.quote(source_value))
+        if stepwise(capture):
+            helpers, term = joined(capture, wasm, vs, machine.params, term, *run)
+            machine.helpers.extend(helpers)
         duplicate = "".join(f"  +{n} = {n}\n" for n in ps)
         start = IMPORTS + "import ./Wasm.bend as W\nimport ./Target.bend as Target\n"
+        if stepwise(capture):
+            start += "import ./ProcedureRun.bend as P\n"
         if "owner" in machine.used_guards:
             start += "import ./Tables.bend as T\n"
         if "shift" in machine.used_guards:
@@ -949,6 +969,42 @@ import ./Assume.bend as U
             + "\n"
         )
     return "\n\n".join(script) + "\n", backend
+
+
+def started(book, capture, wasm, names):
+    """The run of a procedure below its stack check, and the arguments of the lemma that joins the two."""
+    how = wasm["procedure"]
+    keys = [f["ordinal"] for f in capture.written_fields]
+    place = capture.record_positions[capture.written] if len(capture.records) > 1 else 0
+    locals_ = book.invoke("Target_3a_inputs", tuple(map(abstract, names)))
+    base = book.quote(book.invoke("Wasm_3a_get", (locals_, natural(place))))
+    if base.name != ".Wasm_3a_Record" or base.args[2].name != ".Wasm_3a_Cell":
+        raise Unsupported("expected the written record among the parameters")
+    record, _, fields = base.args
+    program = [book.invoke("Target_3a_" + name, ()) for name in ("code", "plan")]
+    order = reduce(lambda rest, key: wrap("Con", natural(key), rest), reversed(keys), wrap("Nil"))
+    begun = book.invoke("ProcedureRun_3a_begun", (
+        natural(how["depth"]), program[0], locals_, abstract("m"), program[1], order,
+        natural(wasm["spare_bytes"]), natural(how["stack"]), book.unquote(record), book.unquote(fields)))
+    return begun, (keys, place, record, fields)
+
+
+def joined(capture, wasm, names, types, run, keys, place, record, fields):
+    """Join the stack check, the record's place and the run. Each is a lemma, so the kernel evaluates it once."""
+    how, args = wasm["procedure"], ", ".join([*names, "m"])
+    binders = ", ".join(f"+{n}: {types[n]}" for n in [*names, "m"])
+    inputs = f"Target.inputs({', '.join(names)})"
+    source = f"G.eval(C.tree(),C.inputs({', '.join(n for n in types if re.fullmatch(r'p[0-9]+', n))}),S.Modulo{{m}})"
+    given = (f"{how['depth']}n,Target.code(),{inputs},m,Target.plan(),[{', '.join(f'{k}n' for k in keys)}],"
+             f"{wasm['spare_bytes']}n,{how['stack']}n,{record.pretty()}")
+    lemma = "opened(" if len(capture.records) == 1 else f"opened_beside({place}n,"
+    helpers = [
+        f"def place({binders}) ->\n  {{W.get({inputs},{place}n) == W.Record{{{record.pretty()},0n,{fields.pretty()}}} : W.Slot}}:\n  {{==}}",
+        f"def stack() -> {{Nat.is_le(W.stack_need(Target.code()),{how['stack']}n) == True{{}} : Bool}}:\n  {{==}}",
+        f"def ran({binders}) ->\n  {{P.begun({given},{fields.pretty()}) ==\n    {source} : S.Value}}:\n  {run}",
+    ]
+    return helpers, (f"P.{lemma}{given},{','.join(x.pretty() for x in fields.args)},\n    {source},"
+                     f"place({args}),stack(),ran({args}))")
 
 
 def propose(bend, run, source, modules, capture, contracts, expected, supplied_laws=False, wasm=None):

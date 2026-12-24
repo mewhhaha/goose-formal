@@ -461,6 +461,15 @@ class Book:
             "Semantics_3a_difference",
         ):
             return self.wrap_call(fn, args)
+        # A small literal, such as the kind of a new row, has no sign bit
+        # and fits every width. Its range tests have only one outcome.
+        if fn in ("Signed_3a_high", "Bits_3a_extend"):
+            expr = self.wrap_call(fn, args)
+            if all(a.name == "#" for a in expr.args):
+                value = expr.args[-1].args[0]
+                if value < 1 << min(*(a.args[0] for a in expr.args[:-1]), 8):
+                    return wrap("False") if fn == "Signed_3a_high" else natural(value)
+            return expr
         if fn.startswith(("Bits_3a_", "Signed_3a_")):
             return self.wrap_call(fn, args)
         if fn not in self.functions:

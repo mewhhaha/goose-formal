@@ -8398,6 +8398,8 @@ def whole_slot(v: Slot, record: Slot) -> Slot:
     case Record{_,0n,RowData{_,_}}: Unknown{}
     case Record{q,0n,ReadOnly{fields}}: Record{q,0n,ReadOnly{fields}}
     case Record{_,0n,_}: record
+    # The same address, left behind by a part that opened single fields.
+    case Mutable{_,0n,_}: record
     case Long{x}: Long{x}
     case Full32{x}: Full32{x}
     case Small{x}: Small{x}

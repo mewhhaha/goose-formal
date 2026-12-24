@@ -10,7 +10,7 @@ import subprocess
 
 from . import reference, slots
 from .capture import (REPORTERS, SCALAR_ROWS, TYPES, by_value, called_queries, element_bytes, leaves, limited_queries, loop_budgets,
-                      nested_entry, nested_field, nested_queries, only_reads, query_bound, read_only, record_positions,
+                      nested_entry, nested_field, nested_queries, only_reads, projected_records, query_bound, read_only, record_positions,
                       search_parameter, slice_tables, slices_unchanged, stored_references, value_positions,
                       walk_parameter, walk_parameters)
 from .contracts import read_contracts, render, return_value
