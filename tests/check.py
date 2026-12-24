@@ -4141,6 +4141,54 @@ def changed_store(work, folder):
     print("A re-encoded store of the wrong cursor position failed execution equivalence")
 
 
+def check_jobs():
+    jobs = int(os.environ.get("CI_CHECK_JOBS", "1"))
+    if not 1 <= jobs <= 4:
+        raise ValueError("CI_CHECK_JOBS must be between 1 and 4")
+    return jobs
+
+
+def changed_selection(work):
+    select = work / "select"
+    shutil.copytree(ROOT / "examples/select", select)
+    mistranslation(work, verify(select / "select.goose", "select", select))
+    selection = verify(select / "select.goose", "select", select, "--wasm", "-O0")
+    run("node", ROOT / "tests/wasm.mjs", selection)
+    replay_checks(work, selection, select / "select.goose")
+
+
+def overlapping(work, checks):
+    """Run independent checks side by side, and name each one that fails.
+
+    A check comes with its arguments. Everywhere in them, `work` becomes a
+    folder of its own. Only CI overlaps checks. Each one then has its own
+    process and one proof worker, so it shares neither files nor patched state.
+    """
+    from tools import workers
+    jobs = check_jobs()
+
+    def run_check(item):
+        fn, *args = item
+        name = f"{fn.__module__}_{fn.__name__}"
+        folder = work / name
+        folder.mkdir()
+        if jobs > 1:
+            os.environ["GOOXEDO_JOBS"] = "1"
+        try:
+            with phase("core", case=f"core_checks:{name}"):
+                fn(*(folder if arg is work else arg for arg in args))
+        except Exception:
+            traceback.print_exc()
+            raise
+
+    if jobs == 1:
+        for item in checks:
+            run_check(item)
+        return
+    for _ in workers.settled(workers.ordered(workers.attempt(run_check, Exception), checks, jobs), AssertionError):
+        pass
+
+
 def core_checks(work):
     import wasm_immediates
     import wasm_control
@@ -4168,60 +4216,55 @@ def core_checks(work):
     import linkage
     import private_loops
     import field_order
-    wasm_immediates.check(work)
-    wasm_control.check(work)
-    wasm_rules.check(work)
-    forged_operands.check(work)
-    linkage.check(work, GOOSEW)
-    field_order.check()
-    binary.check(work, GOOSEW)
-    private_loops.verify()
-    select = work / "select"
-    shutil.copytree(ROOT / "examples/select", select)
-    mistranslation(work, verify(select / "select.goose", "select", select))
-    selection = verify(select / "select.goose", "select", select, "--wasm", "-O0")
-    run("node", ROOT / "tests/wasm.mjs", selection)
-    replay_checks(work, selection, select / "select.goose")
-    returning_branches(work)
-    module_flags(work)
-    law_files(work)
-    draft_checks(work)
-    output_law(work)
-    checkpoints(work)
-    automatic_checks(work)
-    automatic_table(work)
-    dependent_queries(work)
-    compact_masks(work)
     import fixed_writers
-    fixed_writers.check_constants(work)
     import conditional_pair
-    updates = work / "conditional-pair"
-    updates.mkdir()
-    conditional_pair.check(updates)
-    layout_flags.verify()
-    receiver_queries.verify()
-    layout_choices.verify()
-    layout_updates.verify()
-    table_roles.verify()
-    marked_walk.verify()
-    table_budgets.verify(GOOSEW)
-    record_transfer.verify(work, GOOSEW)
-    scan_flags.examples()
-    condition_effects.verify()
-    scan_flags.unsupported(work, GOOSEW)
-    fall_through.verify()
-    fall_through.refused(work, GOOSEW)
-    record_positions.verify()
-    record_positions.positions(work, GOOSEW)
-    record_values.verify()
-    record_values.unsupported(work, GOOSEW)
-    record_values.conditions(work)
-    hash_type.embedded()
-    pair_writes.verify()
-    record_answers.verify(work, GOOSEW)
-    root_writer.names(work, GOOSEW)
-    root_writer.continued(work)
-    defaults.verify()
+    overlapping(work, [
+        (wasm_immediates.check, work),
+        (wasm_control.check, work),
+        (wasm_rules.check, work),
+        (forged_operands.check, work),
+        (linkage.check, work, GOOSEW),
+        (field_order.check,),
+        (binary.check, work, GOOSEW),
+        (private_loops.verify,),
+        (changed_selection, work),
+        (returning_branches, work),
+        (module_flags, work),
+        (law_files, work),
+        (draft_checks, work),
+        (output_law, work),
+        (checkpoints, work),
+        (automatic_checks, work),
+        (automatic_table, work),
+        (dependent_queries, work),
+        (compact_masks, work),
+        (fixed_writers.check_constants, work),
+        (conditional_pair.check, work),
+        (layout_flags.verify,),
+        (receiver_queries.verify,),
+        (layout_choices.verify,),
+        (layout_updates.verify,),
+        (table_roles.verify,),
+        (marked_walk.verify,),
+        (table_budgets.verify, GOOSEW),
+        (record_transfer.verify, work, GOOSEW),
+        (scan_flags.examples,),
+        (condition_effects.verify,),
+        (scan_flags.unsupported, work, GOOSEW),
+        (fall_through.verify,),
+        (fall_through.refused, work, GOOSEW),
+        (record_positions.verify,),
+        (record_positions.positions, work, GOOSEW),
+        (record_values.verify,),
+        (record_values.unsupported, work, GOOSEW),
+        (record_values.conditions, work),
+        (hash_type.embedded,),
+        (pair_writes.verify,),
+        (record_answers.verify, work, GOOSEW),
+        (root_writer.names, work, GOOSEW),
+        (root_writer.continued, work),
+        (defaults.verify,),
+    ])
 
 
 ARITHMETIC_CHECKS = (decimal_writer, unsigned_division, signed_products, decimal_digits, signed_division,
@@ -4240,9 +4283,7 @@ def arithmetic_check(name, work):
 def arithmetic_checks(work):
     # Only CI overlaps these. Each check gets its own process and directory,
     # so it shares neither files nor patched state. Any failure propagates.
-    jobs = int(os.environ.get("CI_ARITHMETIC_JOBS", "1"))
-    if not 1 <= jobs <= 4:
-        raise ValueError("CI_ARITHMETIC_JOBS must be between 1 and 4")
+    jobs = check_jobs()
     if jobs == 1:
         for check in ARITHMETIC_CHECKS:
             with phase("arithmetic", case=f"arithmetic_checks:{check.__name__}"):

@@ -149,7 +149,7 @@ def environment():
     jobs = str(os.cpu_count())
     env.update(PATH=f"{TOOLS}/bend/bin:{env['PATH']}", BEND_DIR=str(TOOLS / "bend/bend2"), BENDTT=str(TOOLS / "bendtt"),
                GOOSEW=str(GOOSE / "build/bin/goosew"), SELFHOST=str(GOOSE / "selfhost"), CC=env.get("CC", "clang-18"),
-               BEND_NO_TELEMETRY="1", PYTHONUNBUFFERED="1", GOOXEDO_JOBS=jobs, CI_ARITHMETIC_JOBS=jobs, CI_ROW_JOBS="3")
+               BEND_NO_TELEMETRY="1", PYTHONUNBUFFERED="1", GOOXEDO_JOBS=jobs, CI_CHECK_JOBS=jobs, CI_ROW_JOBS="3")
     return env
 
 

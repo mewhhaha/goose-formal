@@ -317,7 +317,7 @@ jobs:
         id: shard
         env:
           CI_ROW_JOBS: '3'
-          CI_ARITHMETIC_JOBS: '4'
+          CI_CHECK_JOBS: '4'
           SHARD: ${{ matrix.shard }}
         run: python3 tools/ci_timing.py "$SHARD" python3 tools/ci_gate.py run regression "$SHARD"
       - *verdicts
