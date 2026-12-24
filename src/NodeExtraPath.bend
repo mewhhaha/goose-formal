@@ -59,7 +59,7 @@ def hit(+nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2,Nat>>, +direct: L
 
 def miss_route() -> K.Route:
   K.Turn{5n,False{},K.Turn{5n,False{},K.Turn{6n,True{},K.Turn{1n,True{},K.Turn{0n,True{},
-    K.Turn{10n,False{},K.Turn{1n,True{},K.Turn{1n,True{},K.Turn{35n,True{},K.Turn{0n,True{},K.Ahead{}}}}}}}}}}
+    K.Turn{10n,False{},K.Turn{1n,True{},K.Turn{1n,True{},K.Turn{35n,True{},K.Turn{0n,True{},K.Ahead{}}}}}}}}}}}
 
 # The checks of the append compare the number of rows with itself.
 def Current(+n: Nat) -> Data:

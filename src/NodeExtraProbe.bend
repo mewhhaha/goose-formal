@@ -4,7 +4,7 @@ import ./Bits.bend as B
 import ./Bucket.bend as K
 import ./Iteration.bend as I
 import ./NodeExtraMachine.bend as N
-import ./ProbeSource.bend as U
+import ./ProbeWalk.bend as U
 import ./ProbeTable.bend as T
 import ./Query.bend as Q
 import ./Semantics.bend as S
