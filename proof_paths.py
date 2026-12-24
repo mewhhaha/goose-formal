@@ -19,7 +19,7 @@ from threading import Lock
 import proof_search
 from proof_stages import Stages
 from proof_terms import FUNCTION, Book, Neutral, Term, Unsupported, natural, variables, wrap
-from trusted.capture import spare_room
+from trusted.capture import spare_room, walk_parameter
 
 
 _reduction_lock = Lock()
@@ -729,7 +729,17 @@ def writes_record(capture):
     root = capture.evidence["functions"][0]
     return bool(capture.projected
                 and (capture.receiver is not None if capture.results else capture.keyed is not None)
-                and not root.get("idle_loops") and not root.get("pushes") and not capture.emission) or stepwise(capture)
+                and not root.get("idle_loops") and not root.get("pushes") and not capture.emission) or (
+                    edits_table(capture) or stepwise(capture))
+
+
+def edits_table(capture):
+    """A function without a result, loops or pushes that changes the rows or the length of one table."""
+    root = capture.evidence["functions"][0]
+    return bool(capture.projected and not capture.results and not capture.writer and not capture.emission and not capture.link
+                and (capture.revision is not None and len(capture.fields) == 1 or capture.resized and capture.lists is None)
+                and "G.Clear{" not in "".join(capture.definitions) and not root.get("pushes") and not root.get("idle_loops")
+                and walk_parameter(root) is None and len(capture.records) == 1)
 
 
 def stepwise(capture):
@@ -822,6 +832,11 @@ def execution(book, capture, wasm):
     code = book.invoke("Target_3a_code", ())
     if stepwise(capture):
         compiled, run = started(book, capture, wasm, vs)
+    elif edits_table(capture) and capture.resized:
+        compiled = book.invoke("Wasm_3a_run__resizes", (code, locals_, modulus))
+    elif edits_table(capture):
+        rows = book.invoke("Wasm_3a_run__edits", (code, locals_, modulus, abstract("p0")))
+        compiled = book.invoke("Semantics_3a_put", (natural(capture.revision), rows, book.invoke("Semantics_3a_blank", ())))
     elif reporter is None:
         # A function with a result can also return its updated record.
         runner = "Wasm_3a_run__answer" if capture.receiver is not None and capture.results else "Wasm_3a_run"
