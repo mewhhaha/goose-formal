@@ -3,8 +3,10 @@
 Every changed instruction gives other output in Node, and the proof must
 fail at the named lemma.
 """
+from concurrent.futures import ThreadPoolExecutor
 import copy
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -13,9 +15,28 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from changes import checked_rows, reject_ir, reject_wasm
 from trusted import kernel, layout
+from trusted.contracts import read_contracts
 
 # Lemma, label, original bytes and changed bytes.
-CHANGES = []
+CHANGES = [
+    ("LocationLoop.turn", "another newline byte", "2d0000410a46", "2d0000410b46"),
+    ("LocationLoop.turn", "lines counted twice", "200c42017c210c", "200c42027c210c"),
+    ("LocationLoop.turn", "columns counted twice", "200d42017c210d", "200d42027c210d"),
+    ("LocationLoop.turn", "a column that starts at two", "4201210d0c01", "4202210d0c01"),
+    ("LocationLoop.turn", "a loop that stops one byte late", "200e200f590d01", "200e200f550d01"),
+    ("LocationRest.prepares", "the path's length as the start of the text", "41106a410810fd17", "41086a410810fd17"),
+    ("LocationPath.copies", "a negative path", "200e200d7d", "200d200e7d"),
+    ("LocationLine.colon", "a semicolon after the path", "0b0b2002411810fd172104413a", "0b0b2002411810fd172104413b"),
+    ("LocationDigits.body", "digits that start at one",
+     "41306a3a0000200c420a80220c50450d000b20060440200741016b2207412d3a00000b200520076b2105200420072005"
+     "41f10510fe172002",
+     "41316a3a0000200c420a80220c50450d000b20060440200741016b2207412d3a00000b200520076b2105200420072005"
+     "41f10510fe172002"),
+    ("LocationWrite.back", "the line in place of the column", "200d210c", "200c210c"),
+    ("LocationCases.asks", "an unknown first token", "2001420053", "2001420057"),
+    ("LocationCases.asks", "another text for an unknown token", "42c18c82809001", "42c28c82809001"),
+    ("LocationCases.unplaced", "another text for a token without a file", "42bfd981808001", "42c0d981808001"),
+]
 
 
 def audited(folder, record):
@@ -23,6 +44,7 @@ def audited(folder, record):
     raw = (folder / "capture.json").read_bytes()
     proof = (folder / "Proof.bendtt").read_text()
     module = (folder / "Module.wasm").read_bytes()
+    conditions = read_contracts(folder / "contracts.json", json.loads(raw))
 
     def audit(change=lambda source, receipt: None):
         source, receipt = json.loads(raw), copy.deepcopy(record)
@@ -30,7 +52,7 @@ def audited(folder, record):
         signature, target = receipt["signature"], receipt["wasm"]
         kernel.audit_inputs(proof, signature, source, record["function"], target)
         layout.audit_layout(module, target, source["functions"])
-        kernel.exact_checks(proof, signature, target, None, None)
+        kernel.exact_checks(proof, signature, target, conditions, None)
 
     def writers(source, receipt):
         return source["functions"][0]["writer"], receipt["signature"]["writer"]
@@ -92,8 +114,10 @@ def check(folder):
     audited(folder, record)
     shapes(folder)
     subprocess.run(["node", HERE / "location_text.mjs", str(index), str(start), json.dumps(changes)], input=data, check=True)
-    for goal in dict.fromkeys(change[0] for change in CHANGES):
-        reject_wasm(folder, record, [change[1:] for change in CHANGES if change[0] == goal], goal=goal, isolated=True)
+    goals = dict.fromkeys(change[0] for change in CHANGES)
+    with ThreadPoolExecutor(int(os.environ.get("GOOXEDO_JOBS", "1"))) as pool:
+        list(pool.map(lambda goal: reject_wasm(folder, record, [change[1:] for change in CHANGES if change[0] == goal],
+                                               goal=goal, isolated=True), goals))
 
 
 if __name__ == "__main__":
