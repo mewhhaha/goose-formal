@@ -105,7 +105,7 @@ export function lengthMinimum(call, programTables, globals) {
   const pick = xs => xs[below(xs.length)];
   const totals = {found: 0, related: 0, none: 0, fault: 0};
   const names = [0n, 1n, 2n, 3n, -1n, max];
-  for (let round = 0; round < 600; round++) {
+  for (let round = 0; round < 1200; round++) {
     const eqs = Array.from({length: below(7)}, () => [pick(names), pick([-1n, -1n, 0n]), pick(names), pick([-1n, -1n, 0n]), below(2)]);
     const mins = Array.from({length: below(5)}, () => [pick(names), pick([-1n, 0n]), pick([min, 0n, 1n, 2n, 3n, max])]);
     const {bytes, c, rows} = programTables([], [], []);

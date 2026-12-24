@@ -1433,19 +1433,20 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
 import ./Guard.bend as H
 import ./Countdown.bend as Count
 import ./Falling.bend as Falling
-import ./Capped.bend as Capped
 import ./Model.bend as M
 import ./Capture.bend as C
 import ./Safety.bend as Safety
 import ./LAWS.bend as L
 """ + ("import ./Requires.bend as Requires\n" if condition else "") + (proof_calls.SOURCE if callee else "")
-        + SIGNS + answers_of(EXTRA + HELPERS, capture.predicate), callee.source if callee else "", same, *checked, answers, f"""
+        + SIGNS + answers_of(EXTRA + HELPERS, capture.predicate), *([callee.source] if callee else []), same, *checked, answers, f"""
 def {law}({given}):
 {repeat}  {defined}
 
 {alias}def translation({formal}) -> {{M.run({names}) == {value} : {result}}}:
   same({names})
 """, *([witness(plan, capture, condition)] if condition else [])])
+    if "Capped." in script:
+        script = script.replace("import ./Falling.bend as Falling\n", "import ./Falling.bend as Falling\nimport ./Capped.bend as Capped\n")
     if target is None:
         return script, None
     # The addresses of the inputs follow the inputs.
@@ -1463,7 +1464,6 @@ import ./Capture.bend as C
 import ./Guard.bend as H
 import ./Countdown.bend as Count
 import ./Falling.bend as Falling
-import ./Capped.bend as Capped
 import ./LoopFrames.bend as Frames
 {proof_calls.MACHINE + SIGNS + callee.machine if callee else SIGNS}
 {runs}
