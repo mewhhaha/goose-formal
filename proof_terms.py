@@ -102,7 +102,7 @@ class Reader:
 FUNCTION = "function"
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, eq=False)
 class Term:
     name: str
     args: tuple = ()
@@ -116,6 +116,27 @@ class Term:
     def __hash__(self):
         return self.digest
 
+    def __eq__(self, other):
+        """Compare each pair of shared parts once."""
+        if self is other:
+            return True
+        if type(other) is not Term or self.digest != other.digest:
+            return False
+        seen, waiting = set(), [(self, other)]
+        while waiting:
+            a, b = waiting.pop()
+            if a is b or (id(a), id(b)) in seen:
+                continue
+            if a.digest != b.digest or a.name != b.name or len(a.args) != len(b.args):
+                return False
+            seen.add((id(a), id(b)))
+            if a.name == "#":
+                if a.args != b.args:
+                    return False
+            else:
+                waiting.extend(zip(a.args, b.args))
+        return True
+
     def pretty(self):
         if self.name.startswith("$"):
             return self.name[1:]
@@ -123,6 +144,8 @@ class Term:
             return self.name
         if self.name == "#":
             return str(self.args[0]) + "n"
+        if self.name == ".Succ":
+            return "1n+" + self.args[0].pretty()
         ctor = self.name.startswith(".")
         name = self.name.removeprefix(".").replace("__", "_")
         for ns, short in [
