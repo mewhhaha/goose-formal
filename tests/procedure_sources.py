@@ -33,7 +33,11 @@ inline fn choice(f: Body&, value: i64) { if value > 2 { byte(f.code, 9); byte(f.
 inline fn bump(f: Body&, value: i64) -> i64 { f.depth = f.depth + value; control(f, 13); return f.depth; }
 inline fn small(f: Body&, value: i64) -> bool { byte(f.code, 14); if value > 2 { return false; } f.depth = value; return true; }
 inline fn size(p: const Prog&, f: Body&, value: i64) -> i64 { control(f, value); return p.sizes[0] + f.depth; }
+inline fn note(f: Body&, dest: i64[>..]&, text: const u8[:], value: i64) { let at = f.code.len; f.code.append(text); dest.push(at + value); }
+inline fn mark(f: Body&, dest: Event[>..]&, value: i64) { f.depth = dest.len; dest.push(Event { start: f.labels.len as i32, operand: value as i32 }); }
+inline fn title(f: Body&, text: const u8[:]) -> i64 { note(f, f.labels, text, 1); return f.labels.len; }
 """
+TEXT = b"hey"
 COLUMNS = [("start", "i32"), ("operand", "i32"), ("opcode", "u8")]
 # An operand with an effect of its own is finished before the next effect.
 FIXED = ["f.depth = (bump(f, 1) + f.depth) + bump(f, 1);",
@@ -44,16 +48,20 @@ INPUTS = [(rec, kind) for rec in (False, True) for kind in (0, 1, 3, 4)]
 
 
 class Gen:
-    def __init__(self, rng, callees, beside):
-        """The record that is only read comes before the edited one, after it, or not at all."""
-        self.rng, self.beside, self.fresh = rng, beside, 0
-        self.callees = [c for c in callees if beside or not c[2]]
+    def __init__(self, rng, callees, beside, worded):
+        """The record that is only read comes before the edited one, after it, or not at all.
+
+        A worded function also gets a slice of bytes, which it can append
+        or hand on, and calls helpers that take a table of the record.
+        """
+        self.rng, self.beside, self.fresh, self.worded = rng, beside, 0, worded
+        self.callees = [c for c in callees if (beside or not c[2]) and (worded or not c[3])]
         # Half of the functions also build, change and read whole rows.
         self.rows = rng.choice([(0, 0, 0), (3, 3, 2)])
 
     def call(self, callee, names):
-        name, _, beside = callee
-        return f"{name}({arguments(beside)}, {self.value(names, not self.rows[0])})"
+        name, _, beside, worded = callee
+        return f"{name}({arguments(beside)}, {self.value(names, not self.rows[0])}{', text' if worded else ''})"
 
     def value(self, names, simple=False):
         r = self.rng
@@ -83,14 +91,21 @@ class Gen:
         """Statements. A final list may return early."""
         r, out, names = self.rng, [], list(names)
         for _ in range(r.randrange(1, 5)):
-            kind = r.choices(["control", "byte", "push", "pop", "depth", "flag", "let", "if", "early", "local", "whole", "row", "cell", "view"],
-                             [5, 3, 3, 2, 3, 1, 3, 4 if depth else 0, 2 if final and depth else 0, 2, 2, *self.rows])[0]
+            kind = r.choices(["control", "byte", "push", "pop", "depth", "flag", "let", "if", "early", "local", "whole", "row", "cell", "view", "word"],
+                             [5, 3, 3, 2, 3, 1, 3, 4 if depth else 0, 2 if final and depth else 0, 2, 2, *self.rows, 6 * self.worded])[0]
             if kind == "control":
                 out.append(f"control(f, {self.value(names, True)});")
             elif kind == "byte":
                 out.append(f"{r.choice(['byte(f.code', 'choice(f'])}, {self.value(names, True)});")
             elif kind == "push":
                 out.append(f"f.labels.push({self.value(names)});")
+            elif kind == "word":
+                self.fresh += 1
+                step = r.choice(["f.code.append(text)", f"note(f, f.labels, text, {self.value(names, True)})",
+                                 f"mark(f, f.events, {self.value(names, True)})", f"let n{self.fresh} = title(f, text)"])
+                if step.startswith("let"):
+                    names.append(f"n{self.fresh}")
+                out.append(step + ";")
             elif kind == "pop":
                 out.append("f.labels.pop();")
             elif kind == "depth":
@@ -148,7 +163,8 @@ class Gen:
         if results and giving and self.rng.random() < 0.3:
             tail = f" return {self.call(self.rng.choice(giving), [])};"
         taken = arguments(self.beside).replace("p", "p: const Prog&").replace("f", "f: Body&")
-        return f"fn {name}({taken}, kind: i64){' -> i64' if results else ''} {{ {first}; {body}{tail} }}\n"
+        taken += ", kind: i64" + ", text: const u8[:]" * self.worded
+        return f"fn {name}({taken}){' -> i64' if results else ''} {{ {first}; {body}{tail} }}\n"
 
 
 def arguments(beside):
@@ -159,25 +175,27 @@ def program(seed, count):
     rng, text, names = random.Random(seed), HEADER, []
     for at, body in enumerate(FIXED):
         text += f"fn t{at}(f: Body&, kind: i64) {{ control(f, 11); {body} }}\n"
-        names.append((f"t{at}", False, None))
+        names.append((f"t{at}", False, None, False))
     for at in range(len(FIXED), count):
         results = rng.random() < 0.4
         beside = rng.choice([None, "before", "after"])
-        text += Gen(rng, names[-3:], beside).function(f"t{at}", results)
-        names.append((f"t{at}", results, beside))
+        worded = rng.random() < 0.3
+        text += Gen(rng, names[-3:], beside, worded).function(f"t{at}", results)
+        names.append((f"t{at}", results, beside, worded))
     runs = "fn show(f: Body&, got: i64) { print(\"R\"); print(got); print(f.record_events); print(f.depth);" \
            " for e in f.events { print(\"E\"); print(e.start); print(e.operand); print(e.opcode); }" \
            " for c in f.code { print(\"C\"); print(c); } for l in f.labels { print(\"L\"); print(l); } }\n"
     main = "fn main() {\n"
-    for at, (name, results, beside) in enumerate(names):
+    for at, (name, results, beside, worded) in enumerate(names):
+        given = arguments(beside) + ", kind" + f', "{TEXT.decode()}"' * worded
         for rec, kind in INPUTS:
             main += (f"  run{at}({str(rec).lower()}, {kind});\n")
         runs += (f"fn run{at}(rec: bool, kind: i64) {{ var ev: Event[>..] = [Event {{ start: 1, operand: 2, opcode: 3 }}, Event {{ start: 4, operand: 5, opcode: 6 }}]; var co: u8[>..] = [65]; var sp: u8[>..] = [];"
                  " var la: i64[>..] = [2, 5, 1, 0, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3];"
                  " var f = Body { events: ev, record_events: rec, code: co, spare: sp, labels: la, depth: 4 };"
                  " var si: i64[>..] = [6, 1]; var p = Prog { limit: 3, unused: 8, sizes: si, wide: true };"
-                 + (f" let got = {name}({arguments(beside)}, kind); show(f, got); }}\n" if results else
-                    f" {name}({arguments(beside)}, kind); show(f, 0); }}\n"))
+                 + (f" let got = {name}({given}); show(f, got); }}\n" if results else
+                    f" {name}({given}); show(f, 0); }}\n"))
     return text, runs + main + "}\n", names
 
 
@@ -248,7 +266,7 @@ def run(seed, count, goosew):
         words = {t["id"]: t["text"] for t in ir["tokens"]}
         roots = {words[n["token"]]: n["id"] for n in ir["nodes"] if n["kind"] == 3}
         why, used, parts, errors = {}, 0, [], []
-        for at, (name, results, beside) in enumerate(names):
+        for at, (name, results, beside, worded) in enumerate(names):
             try:
                 body = capture.capture_root(ir, roots[name])
             except ValueError as error:
@@ -282,6 +300,10 @@ def run(seed, count, goosew):
                                                  ("wide", "S.Bit{True{}}")])
                 inputs = {None: given, "before": others + given, "after": given + others}[beside] + [f"{kind}n"]
                 slots = {None: [start], "before": [read, start], "after": [start, read]}[beside] + [f"S.Word{{{kind}n}}"]
+                if worded:
+                    letters = "[" + ", ".join(f"{c}n" for c in TEXT) + "]"
+                    inputs.append(letters)
+                    slots.append(f"S.View{{0n, {len(TEXT)}n, {letters}}}")
                 env = "G.EmptyEnv{}"
                 for slot, term in enumerate(slots):
                     env = f"G.Bind{{{slot}n, S.Good{{{term}}}, {env}}}"

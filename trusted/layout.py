@@ -278,6 +278,8 @@ def checked_indices(ir, binary, stats):
 
 def checked_signature(function, actual):
     references = {r["id"]: r["name"] for r in borrows(function)}
+    if "same" in function:
+        references[function["params"][function["same"][0]]] = function["same"][2]
     if arg := function.get("row_argument"):
         expect(function["params"][1:] == [arg["id"]] and function["results"] == [5],
                "invalid by-value row ABI")
