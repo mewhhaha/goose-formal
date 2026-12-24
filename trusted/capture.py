@@ -1531,6 +1531,7 @@ class Projection(GeneralLoops):
         self.symbols = ir["symbols"]
         self.bindings = {}
         self.local_rows = {}
+        self.row_results = {}
         self.local_lists = {}
         self.live_rows = {}
         self.borrowed_rows = {}
@@ -2435,7 +2436,7 @@ class Projection(GeneralLoops):
             self.memory = True
         return self.row_slices[t["id"]]
 
-    def table(self, n, scope):
+    def table(self, n, scope, visited=False):
         self.record(n)
         require(n["coerced_type"] == n["captures"] == -1, "table conversion")
         if n["kind"] == 18:
@@ -2445,7 +2446,10 @@ class Projection(GeneralLoops):
                     "expected implicit array dereference")
         else:
             base = n
-            require(row(self.types, n["type_id"])["kind"] in (5, 6) or n["kind"] == 17 and (n["symbol"] in self.views or n["symbol"] in self.same),
+            ty = row(self.types, n["type_id"])
+            # A loop over the elements names a reference to an array without a dereference.
+            whole = visited and n["kind"] == 21 and ty["kind"] == 7 and row(self.types, ty["element"])["kind"] == 5
+            require(ty["kind"] in (5, 6) or whole or n["kind"] == 17 and (n["symbol"] in self.views or n["symbol"] in self.same),
                     "expected table storage")
         if base["kind"] == 17 and base["symbol"] in self.local_lists:
             return self.local_list(base, scope)
@@ -3004,6 +3008,9 @@ class Projection(GeneralLoops):
                 require(byte_view(row(self.types, ty)) and n["next"] == -1, "expected one mutable slice")
                 slice_result = ty
                 self.memory = True
+            elif not results and self.functions and not self.steps and row(self.types, ty)["kind"] == 7:
+                self.row_results[key] = {"type": self.const_row(ty), "table": None}
+                require(n["next"] == -1, "expected one row as a result")
             else:
                 self.check_type(ty)
             results.append(ty)
@@ -3212,6 +3219,9 @@ class Projection(GeneralLoops):
             entry["built"] = built
         if slice_result is not None:
             entry["slice_result"] = slice_result
+        if key in self.row_results:
+            item = row(self.types, row(self.types, results[0])["element"])
+            entry["row_result"] = [results[0], f"const {self.record(row(self.nodes, item['declaration']))['text']}&"]
         if projected:
             entry["projected"] = projected
             if same:
@@ -11584,11 +11594,63 @@ class Projection(GeneralLoops):
         return prefix + [f"G.Let{{{a}n, G.First{{G.Name{{{temp}n}}}},",
                          f"G.Let{{{b}n, G.Second{{G.Name{{{temp}n}}}},"]
 
+    def const_row(self, ty):
+        """The type of a read-only reference to a row."""
+        typ = row(self.types, ty)
+        require(typ["kind"] == 7 and typ["flags"] == 4 and typ["size"] == 4 and typ["storage"] == 0
+                and typ["tail"] == typ["length_storage"] == -1
+                and row(self.types, typ["element"])["kind"] == 8, "expected a read-only reference to a row")
+        self.components[ty] = typ
+        return ty
+
+    def returned_row(self, fn, value, scope):
+        """A query that returns a reference to one row. Nothing changes the table, so it is the row's value."""
+        entry = self.row_results[fn["id"]]
+        require(value["type_id"] == entry["type"] and value["coerced_type"] == value["captures"] == -1,
+                "wrong return types")
+        self.record(value)
+        if value["kind"] == 20:
+            tree = self.call(value, scope)
+            table = self.row_results[row(self.symbols, value["symbol"])["node"]]["table"]
+        else:
+            index = row(self.nodes, value["left"])
+            require(value["kind"] == 18 and value["integer"] == 49 and value["symbol"] == -1
+                    and index["kind"] == 22 and index["token"] == value["token"]
+                    and index["type_id"] == row(self.types, entry["type"])["element"],
+                    "expected an implicit borrow of the indexed row")
+            tab, table = self.row_index(index, scope)
+            tree = f"G.Index{{{tab}, {self.row_key(index, scope)}}}"
+        require(entry["table"] in (None, table) and (entry["table"] is None or entry["table"] is table),
+                "expected rows of one table")
+        entry["table"] = table
+        return f"G.Return{{{tree}}}"
+
+    def called_column(self, access, scope):
+        """A field of the row that a call returns, or None."""
+        deref = row(self.nodes, access["left"])
+        call = row(self.nodes, deref["left"]) if deref["kind"] == 18 and deref["integer"] == 23 else deref
+        if call is deref or call["kind"] != 20 or row(self.types, call["type_id"])["kind"] != 7:
+            return None
+        self.record(deref)
+        self.record(call)
+        require(call["coerced_type"] == call["captures"] == deref["coerced_type"] == deref["captures"] == access["coerced_type"] == access["captures"] == -1
+                and deref["type_id"] == row(self.types, call["type_id"])["element"], "expected implicit dereference")
+        tree = self.call(call, scope)
+        table = self.row_results.get(row(self.symbols, call["symbol"])["node"], {}).get("table")
+        require(table is not None, "expected a call that returns a row")
+        slot = self.next_slot()
+        self.bindings[-1 - call["id"]] = {"slot": slot, "type": "row", "owner": self.active[-1], "name": None, "node": call["id"]}
+        ordinal = self.observe_column(access, table)
+        return f"G.Let{{{slot}n, {tree}, {self.column_value(access['type_id'], f'G.Member{{{slot}n, {ordinal}n}}')}}}"
+
     def returned(self, fn, ret, results, scope):
         self.record(ret)
         require(ret["kind"] == 33 and ret["symbol"] == fn["symbol"] and ret["next"] == -1,
                 "expected final local return")
         values = list(chain(self.nodes, ret["first"]))
+        if fn["id"] in self.row_results:
+            require(len(values) == 1, "wrong return types")
+            return self.returned_row(fn, values[0], scope)
         actual = [v["type_id"] for v in values]
         # A u8 magnitude is unchanged when widened to i64. A tail call that
         # shares a cell returns its pair whole, so it cannot sign-extend.
@@ -11841,7 +11903,10 @@ class Projection(GeneralLoops):
         require(lent is None or "word_cell" in target, "expected a callee that updates the local")
         self.forward_span(target, args, scope)
         self.list_callee(n, target, self.functions[self.active[-1]])
-        self.bound_from_call(target, args, self.functions[self.active[-1]], scope)
+        # A text that a callee returns is known only after that callee was read.
+        unread = any(self.returns_unread(a) for a in args)
+        if not unread:
+            self.bound_from_call(target, args, self.functions[self.active[-1]], scope)
         values = []
         cell = target["word_cell"][0] if "word_cell" in target else None
         borrowed = {} if cell is not None else borrowed_parameters(target)
@@ -11892,6 +11957,8 @@ class Projection(GeneralLoops):
                     owner["traversal"] = True
             values.append(f"G.Name{{{slot}n}}" if emission != "text" else
                           f"G.Update{{{slot}n, {nested['code']}n, G.Name{{{prior}n}}}}")
+        if unread:
+            self.bound_from_call(target, args, self.functions[self.active[-1]], scope)
         require(len(args) == len(target["params"]) and
                 all(a["type_id"] == ty or (a["type_id"] in (4, 6, 7, 8) and ty == 5) or
                     (ty == target.get("frozen_slice_id") and byte_view(row(self.types, a["type_id"])))
@@ -12366,6 +12433,8 @@ class Projection(GeneralLoops):
                 return self.column(n, base, scope)
             if local := self.local_column(n, base, scope):
                 return local
+            if (called := self.called_column(n, scope)) is not None:
+                return called
             slot, field, projected = self.member(n, scope)
             if projected:
                 return f"G.Member{{{slot}n, {field}n}}"

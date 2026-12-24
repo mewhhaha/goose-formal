@@ -333,7 +333,84 @@ def verify_items(goosew):
     refuse("a use of another name", lambda item, at, use: use.update(symbol=at["symbol"]))
 
 
+ROW_RESULTS = """struct Row { a: i64, b: i32 }
+root struct Tab { depth: i64, rows: Row[>..], nums: i64[>..], other: Row[>..] }
+fn at(t: const Tab&, i: i64) -> const Row& { if i < t.rows.len && i != 2 { return t.rows[i]; } return t.rows[3]; }
+fn again(t: const Tab&, i: i64) -> const Row& { if i == 1 { return t.rows[2]; } return at(t, i); }
+"""
+SEARCH = "for r in t.rows { if r.a == 9 { return 0; } }"
+ROW_BODIES = [
+    "return at(t, x).a + 1;",
+    "return at(t, 1).a + (at(t, x).b as i64);",
+    "if again(t, x).a == 3 { return 7; } return again(t, x).b as i64;",
+    "var n = 0; for r, i in t.rows { n += again(t, i).a + r.a; } return n;",
+    "for v, i in xs { if at(t, i).a == x { return i; } } return 9;",
+]
+ROW_REFUSED = {
+    "rows of two tables": "fn bad(t: const Tab&, i: i64) -> const Row& { if i == 0 { return t.other[0]; } return t.rows[i]; }",
+    "a row beside a number": "fn bad2(t: const Tab&, i: i64) -> const Row&, i64 { return t.rows[i], i; }",
+    "a recursive query": "recursive fn bad3(t: const Tab&, i: i64) -> const Row& { if i == 0 { return t.rows[0]; } return bad3(t, i - 1); }",
+}
+
+
+def verify_row_results(goosew):
+    """A field of the row that a query returns is read as the field of that row."""
+    names = [f"t{i}" for i in range(len(ROW_BODIES))]
+    signature = "(t: const Tab&, xs: const i64[:], x: i64) -> i64"
+    text = ROW_RESULTS + "".join(f"fn {n}{signature} {{ {SEARCH} {b} }}\n" for n, b in zip(names, ROW_BODIES))
+    main = ("fn main() { var t = Tab { depth: 2, rows: [], nums: [], other: [] };"
+            + "".join(f" t.rows.push(Row {{ a: {a}, b: {b} }});" for a, b in ROWS)
+            + f" let xs: i64[..] = {XS};\n" + "".join(f" print({n}(t, xs[..], {x}));\n" for n in names for x in INPUTS) + "}\n")
+    read, why, faults, wrong = run(goosew, text, main, names)
+    assert read == len(names) and not faults and not wrong, (read, why, faults, wrong)
+    helper = "fn raw(t: const Tab&, i: i64) -> const Row& { return t.rows[i]; }\n"
+    read, why, faults, _ = run(goosew, ROW_RESULTS + helper + f"fn t0{signature} {{ {SEARCH} let n = raw(t, x).a; return 1; }}\n", "", ["t0"], [5])
+    assert (read, faults) == (1, 1), f"a row out of range has a value: {why}"
+    for label, helper in ROW_REFUSED.items():
+        name = re.search(r"(\w+)\(", helper)[1]
+        use = f"let r, n = {name}(t, x); return r.a + n;" if ", i64 {" in helper else f"return {name}(t, x).a;"
+        read, *_ = run(goosew, ROW_RESULTS + f"{helper}\nfn t0{signature} {{ {SEARCH} {use} }}\n", "", ["t0"], [1])
+        assert not read, f"accepted {label}"
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "l.goose"
+        path.write_text(text)
+        ir = json.loads(subprocess.check_output([goosew, "--library", "--check", "--dump-ir", path]))
+    words = {t["id"]: t["text"] for t in ir["tokens"]}
+    roots = {words[n["token"]]: n["id"] for n in ir["nodes"] if n["kind"] == 3}
+    original = capture.capture_root(ir, roots["t2"], general=True).evidence
+
+    def base(change):
+        archive = copy.deepcopy(original)
+        nodes, types = ({n["id"]: n for n in archive[k]} for k in ("nodes", "components"))
+        member = next(n for n in nodes.values() if n["kind"] == 21 and nodes[n["left"]]["kind"] == 18
+                      and nodes[nodes[n["left"]]["left"]]["kind"] == 20)
+        returns = [nodes[n["first"]] for n in nodes.values() if n["kind"] == 33 and nodes[n["first"]]["kind"] == 18]
+        change(member, returns, nodes, types)
+        return kernel.indexed_base(member, nodes, {}, types)
+
+    index = base(lambda *_: None)
+    assert index["kind"] == 22
+    changes = {
+        "a returned value that borrows nothing": lambda m, rs, ns, ts: rs[0].update(integer=23),
+        "a returned row that is no element": lambda m, rs, ns, ts: rs[0].update(left=m["id"]),
+        "a writable row": lambda m, rs, ns, ts: ts[rs[0]["type_id"]].update(flags=0),
+        "a second result": lambda m, rs, ns, ts: rs[0].update(next=rs[1]["id"]),
+        "a result of another type": lambda m, rs, ns, ts: rs[0].update(type_id=5),
+        "a row of another table": lambda m, rs, ns, ts: ns[ns[rs[0]["left"]]["left"]].update(symbol=m["symbol"]),
+    }
+    for label, change in changes.items():
+        try:
+            base(change)
+        except ValueError as error:
+            assert "row" in str(error), (label, error)
+        else:
+            raise AssertionError(f"accepted {label}")
+    print("Compared functions that return a row with their native runs")
+
+
 def verify(goosew, seeds=(1,), count=40):
+    verify_row_results(goosew)
     verify_items(goosew)
     verify_bytes(goosew)
     names = [f"t{i}" for i in range(len(FAULTS))]

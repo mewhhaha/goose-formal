@@ -2011,6 +2011,46 @@ with laws about each callee's code. A missing or misplaced index is an
 error. The linker replaces the leaves first and the recursions after
 them, each with a budget taken from the current tables.
 
+### Queries that return a row
+
+A read-only query can return `const Row&`, and its caller can read fields of
+the result, as in `node_extra_get(p, i).origin`. Nothing changes a table
+while such a function runs, so both readers take the reference as the value
+of the row. Every `return` must borrow an indexed row of the same table, or
+pass on the row of another such query. The replay check finds the table by
+following those returns itself, and compares the columns that the callers
+read. A checked function can't be such a query, because its result has no
+form in the Wasm model. A recursive query can't return a row.
+
+### Loops over a table that a row or record refers to
+
+`for t, id in p.types` also works when `types` is a reference to an array.
+Both readers refuse a function that changes a visited table inside the loop,
+and the replay check looks for such a change in the checked source too. A table may grow
+after the loop, as in `check_note_literal_use`.
+
+### Proofs without the total statement
+
+Many functions fault for some inputs that no caller passes, and writing the
+condition that rules those inputs out can take longer than the rest of the
+proof. A plan entry with `"partial": true`, or the option `--partial`, leaves
+it out. Then the theorem says for every input that the compiled code gives
+the same result as the source, faults included. It does not say for which
+inputs the source has a result. A loop that is still running when its limit
+is reached counts as no result here, in the source and in the code alike.
+[`examples/agreed.json`](../examples/agreed.json) lists the compiler functions
+that are proved this way. They are not in the compiler plan and not in its
+count, and the module check does not use them.
+
+`Safety.total` is missing from such a proof, and `certified` says that each
+answer of the source is the answer of the code. LAWS.bend has one law, that
+the model equals the captured tree for all inputs. The receipt carries
+`"partial": true`, and the replay check compares the statements with that
+mark, so neither kind of proof passes for the other. The option can't be
+combined with a condition or a stated result, which would need the total
+statement. Recursive queries and functions that build a local record don't
+support it yet.
+
 ### Read-only functions with any loops
 
 A function that only reads can have `while` loops, `for` loops over an

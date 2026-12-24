@@ -408,6 +408,8 @@ class Request:
     assumes: str | None = None
     # Whether to skip the known shapes and capture each loop with the general rule.
     general: bool = False
+    # Whether to compare the code with the source without stating when the source has an answer.
+    partial: bool = False
 
 
 def read_plan(plan, source):
@@ -419,18 +421,19 @@ def read_plan(plan, source):
         if (not isinstance(item, dict) or "function" not in item
                 or ("proofs" in item) == ("auto" in item or "returns" in item)
                 or ("auto" in item and item["auto"] is not True)
-                or ("general" in item and item["general"] is not True)
+                or any(k in item and item[k] is not True for k in ("general", "partial"))
+                or "partial" in item and ("auto" not in item or item.keys() & {"contracts", "returns"})
                 or ("returns" in item and item["returns"] is None)
-                or item.keys() - {"function", "proofs", "auto", "module", "params", "contracts", "returns", "assumes", "general"}
+                or item.keys() - {"function", "proofs", "auto", "module", "params", "contracts", "returns", "assumes", "general", "partial"}
                 or any(not isinstance(v, str) or (k != "params" and not v.strip())
-                       for k, v in item.items() if k not in ("auto", "returns", "general"))):
+                       for k, v in item.items() if k not in ("auto", "returns", "general", "partial"))):
             raise ValueError(f"invalid proof request at index {i}")
         module = source.parent / item["module"] if "module" in item else None
         contracts = plan.parent / item["contracts"] if "contracts" in item else None
         proofs = plan.parent / item["proofs"] if "proofs" in item else None
         post = proof_search.expand_result(item.get("returns"))
         requests.append(Request(item["function"], item.get("params"), module, proofs, contracts, post, item.get("assumes"),
-                                "general" in item))
+                                "general" in item, "partial" in item))
     return keep_apart(requests)
 
 
@@ -441,8 +444,9 @@ def keep_apart(requests):
 
 
 def extract(source, function, optimization=None, params=None, module=None, returns=None, library=False, hosted_pages=None,
-            assumes=None, general=False):
-    request = Request(function, params, Path(module) if module else None, returns=returns, assumes=assumes, general=general)
+            assumes=None, general=False, partial=False):
+    request = Request(function, params, Path(module) if module else None, returns=returns, assumes=assumes, general=general,
+                      partial=partial)
     return extract_many(source, [request], optimization, library=library, hosted_pages=hosted_pages)[0]
 
 
@@ -587,6 +591,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
             **shared, "function": request.function, "params": request.params,
             **({"returns": request.returns} if request.returns is not None else {}),
             **({"general": True} if request.general else {}),
+            **({"partial": True} if request.partial else {}),
             **({"module": tables["sources"][index]} if index else {}),
             "signature": {"parameters": captured.parameters, "results": captured.results,
                           "memory": captured.memory, "reference": captured.reference,
@@ -757,7 +762,7 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
             shutil.copyfile(proofs / "CALLS.bend", folder / "CALLS.bend")
     post = receipt.get("returns")
     expected = render(return_value(post, captured.evidence)) if post is not None else None
-    split = generate and (recursive or looping or proof_paths.eligible(captured, contracts))
+    split = generate and (recursive or looping or "partial" in receipt or proof_paths.eligible(captured, contracts))
     if target is not None:
         quoted, wasm = target
         (folder / "Module.wasm").write_bytes(wasm)
@@ -813,6 +818,8 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
             modules["Verify.bend"] = "import ./Product.bend as Product\n" + modules["Verify.bend"]
     if split:
         try:
+            if "partial" in receipt and (recursive or captured.built and "local" in captured.built):
+                raise proof_paths.Unsupported("this shape needs the total statement")
             if recursive:
                 proof, backend, calls = proof_recursion.propose(bend, run, ROOT / "src", modules, model.decode(), captured,
                                                                 contracts, expected, supplied_laws)
@@ -821,7 +828,8 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
                     manual_calls = True
             elif looping:
                 proof, backend = proof_loops.propose(bend, run, ROOT / "src", modules, model.decode(), captured,
-                                                     contracts, expected, supplied_laws, target and target[0].metadata)
+                                                     contracts, expected, supplied_laws, target and target[0].metadata,
+                                                     "partial" in receipt)
             elif captured.built and "local" in captured.built:
                 total = not (contracts and contracts.calls) and post is None and not supplied_laws
                 proof, backend = proof_drafts.propose(bend, run, ROOT / "src", modules, captured, contracts, total)
@@ -829,7 +837,7 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
             else:
                 proof, backend = proof_paths.propose(bend, run, ROOT / "src", modules, captured,
                                                      contracts, expected, supplied_laws,
-                                                     target and target[0].metadata)
+                                                     target and target[0].metadata, "partial" in receipt)
         except proof_paths.Unsupported as error:
             if not draft:
                 raise
@@ -849,8 +857,11 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
         shutil.copyfile(proofs, folder / "LAWS.bend")
         law_source = (folder / "LAWS.bend").read_text()
         proof += "\n" + proof_search.fill_laws(law_source, captured)
-    require_total(modules, captured, target, proof, contracts, manual_calls)
-    if proofs is None:
+    if "partial" in receipt:
+        if contracts or post is not None or not generate:
+            raise ValueError("a proof without the total statement takes no condition and no expected result")
+    require_total(modules, captured, target, proof, contracts, manual_calls, "partial" in receipt)
+    if "partial" not in receipt and proofs is None:
         modules["LAWS.bend"] = proof_search.laws(modules["Safety.bend"], captured, contracts, expected)
     if generate:
         modules["PROOF.bend"] = proof
@@ -907,7 +918,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
     if version >= 6:
         replay_rows(folder)
     claims, checks = audit(folder, receipt.get("wasm"), receipt["signature"], receipt["function"],
-                           receipt.get("contracts"), post, pin=version >= 8)
+                           receipt.get("contracts"), post, pin=version >= 8, partial="partial" in receipt)
     if proofs is None:
         automatic_claims(claims, checks, post)
     for path, fingerprint in receipt["sources_sha256"].items():
@@ -936,6 +947,10 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             receipt["assumptions"].append(f"The source intrinsic {link['text']} preserves all payload bits.")
     if contracts and contracts.entry:
         receipt["assumptions"].append("Callers must establish the entry precondition in contracts.json.")
+    if "partial" in receipt:
+        receipt["assumptions"].append(
+            "The theorem does not say for which inputs the source has an answer. "
+            "For the others both the source and the modeled code stop without one.")
     if captured.writer and captured.writer.get("growth"):
         stride = captured.writer["growth"]
         if captured.writer.get("record"):
@@ -1400,7 +1415,8 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
 
 
 def automatic_claims(claims, checks, post):
-    expected = {"defined": checks["total"]}
+    # Without the total statement the law says that the model and the captured tree agree.
+    expected = {"defined": checks["total"] if "total" in checks else checks["translation"]}
     if post is not None:
         expected["returns"] = checks["returns"]
     compare(expected, claims, "automatic laws")
@@ -1412,7 +1428,8 @@ def report_scope(record):
     if "returns" in record:
         print("Returns " + describe(record["returns"]))
     elif "proofs" in record and record["proofs"] is None:
-        print("Automatic totality proof. No user postcondition was supplied.")
+        print("The code gives every answer of the source. When there is one is not stated." if "partial" in record else
+              "Automatic totality proof. No user postcondition was supplied.")
     if "contracts" in record:
         scope = record["contracts"]
         if scope["entry"] is not None:
@@ -1510,13 +1527,16 @@ def audit_archive(path, kernel_only, current):
         raise ValueError("missing function signature")
     if "returns" in receipt and (version < 7 or receipt["returns"] is None or receipt["proofs"] is not None):
         raise ValueError("invalid automatic postcondition")
+    if "partial" in receipt and (receipt["partial"] is not True or receipt.keys() & {"contracts", "returns"}):
+        raise ValueError("invalid mark of a partial proof")
     compare(VERDICT, receipt["verdict"], "verdict")
     wasm = receipt.get("wasm")
     compare(receipt["artifacts_sha256"], hashes(folder, wasm, version, "contracts" in receipt), "artifact")
     if kernel_only:
         kernel_check(folder)
     claims, checks = audit(folder, wasm, receipt["signature"] if version >= 4 else None,
-                           receipt["function"], receipt.get("contracts"), receipt.get("returns"), pin=version >= 8)
+                           receipt["function"], receipt.get("contracts"), receipt.get("returns"), pin=version >= 8,
+                           partial="partial" in receipt)
     if version >= 6:
         replay_rows(folder)
     if version >= 7:
@@ -1554,7 +1574,7 @@ def original_request(receipt):
         compare(sha, digest(Path(filename).read_bytes()), filename)
     module = Path(receipt["module"]) if "module" in receipt else None
     return Request(receipt["function"], receipt.get("params"), module, proofs, conditions, receipt.get("returns"),
-                   *receipt.get("assumes", [None]), "general" in receipt)
+                   *receipt.get("assumes", [None]), "general" in receipt, "partial" in receipt)
 
 
 def reproduce(receipt, request, extraction):
@@ -2027,7 +2047,7 @@ def replay(path, kernel_only, current, check_calls=False, checkout=None, *, chec
     request = original_request(receipt)
     extraction = extract(Path(receipt["source"]).resolve(), request.function,
                          receipt.get("wasm", {}).get("optimization"), request.params, request.module, request.returns,
-                         general=request.general, library="--library" in receipt["flags"],
+                         general=request.general, partial=request.partial, library="--library" in receipt["flags"],
                          hosted_pages=modulecheck.hosted_pages(receipt["flags"]), assumes=request.assumes)
     reproduce(receipt, request, extraction)
     report_reference([receipt])
@@ -2067,7 +2087,7 @@ def bytes_check(paths):
                 print(error, file=sys.stderr)
                 return name, "a proof"
             audit(folder, record["wasm"], record["signature"], name, record.get("contracts"), record.get("returns"),
-                  pin=True)
+                  pin=True, partial="partial" in record)
             byte_machine.check_statement(proof.read_text(), byte_machine.wide(record))
         return name, None
 
@@ -2133,6 +2153,8 @@ def main():
             cmd.add_argument("--general", action="store_true",
                              help="capture every loop with the general rule, even if its shape is known")
         if name == "verify":
+            cmd.add_argument("--partial", action="store_true",
+                             help="prove only that the code gives each answer of the source, not when there is one")
             cmd.add_argument("proofs", nargs="?", type=Path, help="Bend law file or directory containing laws and proofs")
             cmd.add_argument("--auto", action="store_true", help="prove totality without a proof directory")
         elif name == "goals":
@@ -2489,7 +2511,7 @@ def main():
                 elaborate(folder, bend, kernel_path(), proof, False, None, None,
                           f"predicate for {record['function']}")
                 audit(folder, record["wasm"], record["signature"], record["function"],
-                      record.get("contracts"), record.get("returns"), pin=True)
+                      record.get("contracts"), record.get("returns"), pin=True, partial="partial" in record)
                 if not re.search(r"^Check_3a_emitted : ", proof.read_text(), re.M):
                     raise ValueError("missing source-to-Wasm theorem")
             else:
@@ -2544,8 +2566,10 @@ def main():
                 post = proof_search.expand_result(json.loads(args.returns, object_pairs_hook=unique_keys))
                 if post is None:
                     parser.error("--returns requires a JSON expression")
+            if getattr(args, "partial", False) and (not args.auto or args.contracts or post is not None):
+                parser.error("--partial takes --auto without --contracts or --returns")
             requests = [Request(args.function, args.params, args.module, args.proofs, args.contracts, post, args.assumes,
-                                args.general)]
+                                args.general, getattr(args, "partial", False))]
         extractions = extract_many(source, requests, level, archive, tree, complete, args.library)
 
         if args.command == "goals":

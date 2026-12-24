@@ -1106,6 +1106,24 @@ def execution(book, capture, wasm, target):
     return named_numbers(script) if stepwise(capture) and clears_many(capture) else script
 
 
+def agreement(book, capture, target, wasm):
+    """Prove that the model, the captured tree and the code agree, without the inputs that have an answer."""
+    params = {f"p{i}": capture.param_type(i) for i in range(len(capture.parameters))}
+    names = ", ".join(params)
+    script, same = [IMPORTS + "import ./Model.bend as M\nimport ./LAWS.bend as L\n"], "{==}"
+    if writes_record(capture):
+        book.sequential = True
+        book.fuel, book.nodes = 10 * book.fuel, 10 * book.nodes
+    if clears_many(capture):
+        env = book.invoke("Capture_3a_inputs", tuple(map(abstract, params)))
+        actual = book.invoke("Goose_3a_eval", (book.invoke("Capture_3a_tree", ()), env, wrap("Semantics_3a_Exact")))
+        script += translated(book, params, book.quote(actual))
+        same = f"translation({names})"
+    repeat = "".join(f"  +{n} = {n}\n" for n in params)
+    script.append(f"def L.defined({names}):\n{repeat}  {same}")
+    return "\n\n".join(script) + "\n", execution(book, capture, wasm, target) if target else None
+
+
 def proof(book, capture, contracts, expected, target, supplied_laws=False, wasm=None):
     params = {f"p{i}": capture.param_type(i) for i in range(len(capture.parameters))}
     names = list(params)
@@ -1517,8 +1535,10 @@ def joined(book, capture, wasm, names, types, run, keys, place, record, fields, 
                      f"place({args}),stack(),ran({args}))")
 
 
-def propose(bend, run, source, modules, capture, contracts, expected, supplied_laws=False, wasm=None):
+def propose(bend, run, source, modules, capture, contracts, expected, supplied_laws=False, wasm=None, partial=False):
     book = inspect(bend, run, source, modules, expected)
+    if partial:
+        return bounded(lambda: agreement(book, capture, modules.get("Target.bend"), wasm))
     return bounded(lambda: proof(book, capture, contracts, expected, modules.get("Target.bend"), supplied_laws, wasm))
 
 

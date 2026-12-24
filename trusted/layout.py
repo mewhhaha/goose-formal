@@ -297,6 +297,8 @@ def checked_indices(ir, binary, stats):
 
 def checked_signature(function, actual):
     references = {r["id"]: r["name"] for r in borrows(function)}
+    if "row_result" in function:
+        references.setdefault(*function["row_result"])
     if "same" in function:
         references[function["params"][function["same"][0]]] = function["same"][2]
     if arg := function.get("row_argument"):
@@ -328,7 +330,8 @@ def checked_signature(function, actual):
 
 def describe(function):
     product = function.get("product") or function.get("built")
-    results = ["u8[:]" if function.get("slice_result") == i else
+    rows = dict([function["row_result"]]) if "row_result" in function else {}
+    results = ["u8[:]" if function.get("slice_result") == i else rows[i] if i in rows else
                product["name"] if product and i == product["id"] else TYPES[i][0]
                for i in function["results"]]
     return {"name": function["function"], "results": results,

@@ -459,7 +459,7 @@ class GeneralLoops:
             slot = None  # The parameter stands for a table of the record.
         if slot is not None and self.is_bytes(base["type_id"]):
             return self.term(base["id"], scope), None, slot
-        data, layout = self.table(base, scope)
+        data, layout = self.table(base, scope, visited=True)
         return data, layout, slot
 
     def list_callee(self, call, target, caller):
@@ -475,6 +475,12 @@ class GeneralLoops:
             self.placed.add(key)
         loops = caller.setdefault("loops", [])
         self.open_loops.get(caller["root"], loops).append({"callee": target["root"]})
+
+    def returns_unread(self, arg):
+        """Whether an argument is a text from a function that no call has read yet."""
+        if arg["kind"] != 20 or not self.is_bytes(arg["type_id"]) or arg["symbol"] < 0:
+            return False
+        return self.symbols[arg["symbol"]]["node"] not in self.functions
 
     def bound_from_call(self, target, args, caller, scope):
         """Take the limit of a loop over a slice from the call, in terms of the caller's inputs.
@@ -510,7 +516,7 @@ class GeneralLoops:
             elif base and base["kind"] in (18, 21):
                 _, layout = self.table(base, {*self.bindings})
                 shared = caller is root or (caller.get("projected") and root.get("projected")
-                                            and caller["projected"]["id"] == root["projected"]["id"])
+                                            and caller["projected"]["element"] == root["projected"]["element"])
                 if shared:
                     record, field = self.table_source(caller, layout)
                     tables.append(["rows", record if caller is root else root["slots"][0], field])

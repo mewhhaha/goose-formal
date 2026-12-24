@@ -450,6 +450,9 @@ def small(term):
         return term.args[1] if value < 2 ** min(width, 64) else None
     if term.name == "Bits_3a_masked" and term.args[2] == Term("#", (0,)) and term.args[0].name == "#":
         return term.args[2]  # Whatever the first number is, which can be a hash.
+    if term.name == "Bits_3a_single" and all(a.name == "#" for a in term.args):
+        bit, value = (a.args[0] for a in term.args)
+        return None if value >> bit & 1 else Term("#", (0,))
     if term.name in ("Bits_3a_exclusive", "Bits_3a_high") and all(a.name == "#" and a.args[0] < 8192 for a in term.args):
         # A hash of zero is zero.
         first, *values = (a.args[0] for a in term.args)
@@ -768,7 +771,7 @@ class Loop(Search):
         same = f"Nat.is_eq({','.join(map(self.text.show, test.args[0].args))})"
         equal = f"Count.equal({shown},{number},sure)"
         if test.args[0].args[0] != value:
-            equal = f"Equal.sym(Nat,{number},{shown},Count.equal({number},{shown},sure))"
+            equal = f"Equal.sym(Nat,{shown},{number},Count.equal({number},{shown},sure))"
         body = "  match test:\n"
         before, key = self.seen, f"seen{self.tests.setdefault(test, len(self.tests))}"
         for case in (".True", ".False"):
@@ -2192,7 +2195,8 @@ def eligible(capture):
     return "loops" in capture.evidence["functions"][0]
 
 
-def propose(bend, run, source_folder, modules, model, capture, contracts, expected, supplied_laws=False, target=None):
+def propose(bend, run, source_folder, modules, model, capture, contracts, expected, supplied_laws=False, target=None,
+            partial=False):
     """Write PROOF.bend and BACKEND.bend for a query with loops."""
     recursive = proof_calls.eligible(capture)
     if recursive and supplied_laws or expected is not None:
@@ -2201,9 +2205,9 @@ def propose(bend, run, source_folder, modules, model, capture, contracts, expect
     with _reduction_lock:
         limit = sys.getrecursionlimit()
         try:
-            sys.setrecursionlimit(max(limit, 20000))
+            sys.setrecursionlimit(max(limit, 80000))
             callee = recursive and proof_calls.Callee(bend, run, source_folder, modules, model, capture, contracts)
-            return proof(book, types, capture, contracts, supplied_laws, target, target_names(modules), callee)
+            return proof(book, types, capture, contracts, supplied_laws, target, target_names(modules), callee, partial)
         except RecursionError as error:
             raise Unsupported("the search for a loop proof reached the recursion limit") from error
         except (IndexError, KeyError, StopIteration, Neutral) as error:
@@ -2383,7 +2387,7 @@ def witness(plan, capture, condition):
     raise Unsupported("no simple input meets the condition")
 
 
-def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=(), callee=None):
+def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=(), callee=None, partial=False):
     plan = Plan(book, types)
     Rounds.stepped, Rounds.pieces = bool(capture.emission), None
     if callee:
@@ -2417,7 +2421,8 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
         checked = [induct(plan, "calls", params, guarded, source(exact), "S.Value", (guarded, source(exact)))]
     elif contracts and contracts.calls:
         checked = guards(plan, params, source, present, allowed if condition else None)
-    answers = induct(plan, "answers", params, total, Term(".True"), "Bool")
+    # Without the total statement nothing says when the source has an answer.
+    answers = "" if partial else induct(plan, "answers", params, total, Term(".True"), "Bool")
     plan.given = {}
     value = f"G.eval(C.tree(),C.inputs({names}),S.Exact{{}})"
     if capture.predicate:
@@ -2433,6 +2438,9 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
         checked.append(f"def Safety.calls({given}):\n{repeat}  calls({', '.join([names, *held])})\n")
     defined = (f"given(M.run({names}),flag({entry}),allows({entry},ok),answers({', '.join([names, *held])}))" if condition else
                f"answered(M.run({names}),answers({names}))")
+    laws = f"def {law}({given}):\n{repeat}  {defined}\n\n{alias}"
+    if partial:
+        checked = []
     script = "\n".join([
         IMPORTS + """import ./Query.bend as Q
 import ./Guard.bend as H
@@ -2446,12 +2454,9 @@ import ./Safety.bend as Safety
 import ./LAWS.bend as L
 """ + ("import ./Requires.bend as Requires\n" if condition else "") + (proof_calls.SOURCE if callee else "import ./Requires.bend as Req\nimport ./Contracts.bend as K\n" if checked else "")
         + SIGNS + answers_of(EXTRA + HELPERS, capture.predicate), *([callee.source] if callee else []), same, *checked, answers, f"""
-def {law}({given}):
-{repeat}  {defined}
-
-{alias}def translation({formal}) -> {{M.run({names}) == {value} : {result}}}:
+{"" if partial else laws}def translation({formal}) -> {{M.run({names}) == {value} : {result}}}:
   same({names})
-""", *([witness(plan, capture, condition)] if condition else [])])
+""" + (f"\ndef L.defined({names}):\n{repeat}  translation({names})\n" if partial else ""), *([witness(plan, capture, condition)] if condition else [])])
     if "Unfold." in script:
         script = script.replace("import ./Falling.bend as Falling\n", "import ./Falling.bend as Falling\nimport ./Unfolding.bend as Unfold\n")
     if "Midway." in script:

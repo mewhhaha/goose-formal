@@ -305,6 +305,7 @@ jobs:
       regression_library: ${{ steps.shard.outputs.regression_library }}
       regression_frontend: ${{ steps.shard.outputs.regression_frontend }}
       regression_rows: ${{ steps.shard.outputs.regression_rows }}
+      regression_agreed: ${{ steps.shard.outputs.regression_agreed }}
       regression_examples_1: ${{ steps.shard.outputs.regression_examples_1 }}
       regression_examples_2: ${{ steps.shard.outputs.regression_examples_2 }}
       regression_examples_3: ${{ steps.shard.outputs.regression_examples_3 }}

@@ -58,7 +58,12 @@ def conditional_run(writer, contracts, placed=None):
                 and contracts and contracts.entry)
 
 
-def require_total(modules, capture, target, proof, contracts=None, manual_calls=False):
+def require_total(modules, capture, target, proof, contracts=None, manual_calls=False, partial=False):
+    """State when the source has an answer, and that the compiled code then has the same one.
+
+    With `partial` only the second part is stated. LAWS.bend then says that
+    the model and the captured tree agree for every input.
+    """
     names = [f"p{i}" for i in range(len(capture.parameters))]
     context = "".join(f"  for +{n}: {capture.param_type(i)}\n"
                       for i, n in enumerate(names))
@@ -105,6 +110,20 @@ law {law}:
 {context}{premise}  {{G.eval(K.enforce(C.tree(), Requires.{rules}()), C.inputs({args}), S.Exact{{}}) ==
     G.eval(C.tree(), C.inputs({args}), S.Exact{{}}) : S.Value}}
 """
+    if partial:
+        modules["Safety.bend"] = "import Base\n"
+        whole = f"G.eval(C.tree(), C.inputs({args}), S.Exact{{}})"
+        if capture.predicate:
+            whole = f"S.predicate({whole})"
+        modules["LAWS.bend"] = f"""import Base
+import ./Semantics.bend as S
+import ./Model.bend as Model
+import ./Goose.bend as G
+import ./Capture.bend as C
+
+law defined:
+{context.replace("for +", "for ")}  {{Model.run({args}) == {whole} : {result}}}
+"""
     imports = "import ./Safety.bend as Safety\n"
     if contracts:
         imports += "import ./Requires.bend as Requires\n"
@@ -141,12 +160,24 @@ law {law}:
             step = "Safety.calls(t, i, allowed)" if entry else "Safety.calls(t, i)"
             body = offset_cases(capture, step)
         check += f"\ndef Safety.calls({total_args}):\n{body}\n"
-    if not re.search(r"^def Safety\.total\s*\(", proof, re.M):
+    if not partial and not re.search(r"^def Safety\.total\s*\(", proof, re.M):
         check += f"""
 def Safety.total({total_args}):
 {automatic(capture, names[:len(capture.parameters)])}
 """
     params = ", ".join(names + ["m"])
+    if partial:
+        modules["Verify.bend"] = check + f"""
+law certified:
+{context}  for +m: Nat
+  for answer: {payload}
+  for ok: {equality}
+  {{{machine} == {success} : {result}}}
+
+def certified({params}, answer, ok):
+  {transport}({params}, answer, ok)
+"""
+        return
     modules["Verify.bend"] = check + f"""
 law certified:
 {context}  for +m: Nat

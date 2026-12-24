@@ -47,7 +47,9 @@ FIXED = ["f.depth = (bump(f, 1) + f.depth) + bump(f, 1);",
          "let c = f.events[1]; f.events[1] = Event { start: kind as i32, operand: 9 }; f.events[0].opcode = 8;"
          " f.depth = c.start as i64 * 100 + c.operand as i64 * 10 + c.opcode as i64; f.labels.push(f.events[1].start as i64 + f.depth);",
          # An i64 parameter takes a shorter number as it is.
-         "control(f, f.events[1].opcode); f.depth = bump(f, f.events[0].operand); let n = saved(f, f.events[0].opcode); f.labels.push(n);"]
+         "control(f, f.events[1].opcode); f.depth = bump(f, f.events[0].operand); let n = saved(f, f.events[0].opcode); f.labels.push(n);",
+         # A table can grow after a loop over it.
+         "for e in f.events { if e.start == kind { return; } } f.events.push(Event { start: kind as i32, operand: kind as i32 });"]
 INPUTS = [(rec, kind) for rec in (False, True) for kind in (0, 1, 3, 4)]
 
 

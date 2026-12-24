@@ -63,7 +63,7 @@ def checked_folder(receipt, source, name):
     record = json.loads(receipt.read_text())
     if record["function"] != name:
         raise AssertionError("wrong function in receipt")
-    if "total" not in record["checks"] or "certified" not in record["checks"]:
+    if "certified" not in record["checks"] or ("total" in record["checks"]) == ("partial" in record):
         raise AssertionError("receipt is missing totality or agreement")
     if record["sources_sha256"][str(source.resolve())] != hashlib.sha256(source.read_bytes()).hexdigest():
         raise AssertionError("receipt is for a different source")
@@ -4450,6 +4450,8 @@ def writer_checks(work):
     each_condition.verify()
     import loop_sources
     loop_sources.verify(GOOSEW)
+    import partial_proofs
+    partial_proofs.check(work)
     import loop_limits
     loop_limits.fixture(GOOSEW)
     import loop_attacks
@@ -4478,6 +4480,22 @@ def row_push(work):
     subprocess.run([sys.executable, ROOT / "tests/row_push.py", GOOSEW, SELFHOST], check=True)
 
 
+def agreed(work):
+    """Prove the compiler functions of examples/agreed.json, whose code gives every answer
+    of the source, but for which nothing says when there is an answer."""
+    plan = ROOT / "examples/agreed.json"
+    names = [request["function"] for request in json.loads(plan.read_text())]
+    planned = {request["function"] for request in json.loads(COMPILER_PLAN.read_text())}
+    if repeated := planned & set(names):
+        raise AssertionError(f"proved in full too: {sorted(repeated)}")
+    folders = batch(SELFHOST / "main.goose", plan)
+    for name, folder in folders.items():
+        if json.loads((folder / "receipt.json").read_text()).get("partial") is not True:
+            raise AssertionError(f"{name}: not marked as a partial proof")
+        run("node", ROOT / "tests/wasm.mjs", folder)
+    print(len(names), "more compiler functions give every answer of their source")
+
+
 def wasm_functions(work):
     import wasm_functions as functions
     functions.check(work, SELFHOST)
@@ -4492,7 +4510,7 @@ def final_checks(work):
 
 
 STANDARD_CHECKS = (core_checks, arithmetic_checks, frontend_suite, library_checks, writer_checks)
-SELFHOST_CHECKS = (compiler_reads, row_push, growth, interner, moved_loads, wasm_functions)
+SELFHOST_CHECKS = (compiler_reads, row_push, growth, interner, moved_loads, wasm_functions, agreed)
 
 
 if __name__ == "__main__":
