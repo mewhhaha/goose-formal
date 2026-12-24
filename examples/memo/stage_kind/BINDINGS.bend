@@ -267,7 +267,7 @@ def stage_answer() -> Nat:
 def stage_tag() -> Nat:
   1n
 
-def stage_self() -> Nat:
+def self_index() -> Nat:
   2n
 
 def stage_image() -> Nat:

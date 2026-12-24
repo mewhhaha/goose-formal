@@ -1011,6 +1011,42 @@ procedures](../tests/procedure_sources.py) the captured source must give
 the record that the compiled program prints, and so must the model of the
 second reader.
 
+### Updates of one record in any order
+
+[`life_clear_kills`](../examples/record_writers/life_clear_kills.json)
+and [`life_assume_link_nc`](../examples/record_writers/life_assume_link_nc.json)
+set scalar fields of one record and fields of existing rows in its tables.
+Stores, immutable names, branches and early returns may come in any order.
+Every statement is applied to the record that the statements before it
+left, so a later read sees an earlier store and a name keeps the value from
+its own line. Pushes, loops, a second writable record and a name for a row
+are not part of this rule. A function that returns a value beside the
+record may store only scalar fields.
+
+The model gives every table rows of its own. Two reference fields of a
+record may name one array in Goose, as in `Rec { xs: q, ys: q }`, and a
+store through `ys` then changes what `xs` reads. The theorem does not cover
+that. It assumes that the receiver, every table header and payload and
+scratch are pairwise disjoint, and the receipt says so. `checkReceiver` checks
+these ranges for a record in memory, and the engine tests below confirm that
+it refuses a shared array.
+
+A constant such as -1 stays in a compact form until something reads it,
+because Bend writes numbers out in unary. `S.replaced_by` stores such a
+constant, and `RowEdit.same` proves that it gives the same table as a store
+of the number itself. [Store tests](../tests/StoreWidths.bend) check that
+an instruction which covers less or more than the field at its address is
+refused.
+
+These functions have generated proofs (`"auto": true`). The generator is
+not trusted. It proposes rewrites from [RowEdit.bend](../src/RowEdit.bend),
+and the kernel checks the finished proof. Most of these functions need an
+entry condition, because a missing row or an overflowing counter faults.
+[Small functions](../tests/record_writers.goose) cover two equal indices, a
+name read before its field is overwritten, a branch that falls through and
+an early return. [Engine tests](../tests/record_writers.mjs) run the compiled
+functions beside the same updates in JavaScript and compare the whole page.
+
 ### Passing a growing array
 
 A parameter such as `const u8[>..]&` or `Row[>..]&` holds the address of
@@ -1543,16 +1579,17 @@ theorem checks all four bytes. A frozen cache leaves the row unchanged.
 ### Recursion with a depth limit
 
 A read-only query may call itself if its entry guard bounds an i64
-depth, or if its first local after any guards reads the row at its
-index. The source model and the Wasm model each
+depth, or if its first local after any guards reads the row at one of
+its numbers. The source model and the Wasm model each
 replace a nested call with a copy of the body that has one call less,
 and with a fault once none is left. Both take the number of calls from
 the same guard constant, or from the row count of
 that table plus one. A wrong number can fail a proof but cannot make a
 false one pass, because running out faults and the safety theorem
 excludes faults. The kernel audit checks that every recursive call in
-the Wasm body names the proved function and passes three arguments, or
-two without a depth. It also compares their number with the captured
+the Wasm body names the proved function and passes all its arguments:
+three if the entry guard gives the bound, or the record and one to four
+numbers if the rows do. It also compares their number with the captured
 source calls. The Wasm model has no limit on the machine stack, as for
 other calls.
 
@@ -1629,6 +1666,22 @@ that both edges forward the parameter itself. The kernel check fixes the
 arity of three at both call sites, the `i64` and `bool` parameter types,
 and the absence of nested queries. `Wasm.mode_query` uses the bounds of an
 ordinary recursive table query, because the mode does not limit the path.
+
+### Tail queries with nested searches
+
+`cc_relative_tail_struct` calls itself once a level, outside its field
+loop, and asks four other recursive queries. Some of those ask others in
+turn, so five are linked. The capture allows this only when every query
+uses the caller's two tables. `layered` in the receipt lists how many calls
+each query makes to itself. The check compares those counts with the
+captured source, and a law about each query's code finds its field loop.
+
+`Wasm.layered` links the innermost queries first. Each query gets a depth
+and field budget from the row counts of the caller's tables. An own call
+stays open only inside its function, and any other open call becomes a
+trap. `Wasm.tail_query` then links the function itself with the same
+budgets. The [linkage proof](../src/TailLink.bend) shows that no part of
+the program is left out.
 
 ### Callers of a recursive query
 

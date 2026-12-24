@@ -1,5 +1,5 @@
 import Base
-import ./Capture.bend as T
+import ./BINDINGS.bend as N
 import ./Goose.bend as G
 import ./LinkedGuard.bend as J
 import ./RegionCache.bend as C
@@ -15,19 +15,19 @@ import ./SizeFrame.bend as P
 import ./SizeTotal.bend as U
 
 def input(r: S.Value,key: S.Value,env: G.Env) -> G.Env:
-  G.Bind{1n,key,G.Bind{0n,r,env}}
+  G.Bind{N.region_slot(1n),key,G.Bind{N.region_slot(0n),r,env}}
 
 def cursor(g: V.Group) -> Nat:
   match g:
-    case V.Structs{}: 43n
-    case V.Tuples{}: 46n
-    case V.Enums{}: 49n
+    case V.Structs{}: N.region_slot(43n)
+    case V.Tuples{}: N.region_slot(46n)
+    case V.Enums{}: N.region_slot(49n)
 
 def loop(g: V.Group,n: Nat,links: Nat,sub: G.Expr) -> G.Expr:
   match g:
-    case V.Structs{}: G.fold(n,0n,43n,2n,44n,T.gate0a(),G.plug(T.step0a(),links,sub))
-    case V.Tuples{}: G.fold(n,0n,46n,2n,47n,T.gate0b(),G.plug(T.step0b(),links,sub))
-    case V.Enums{}: G.fold(n,0n,49n,2n,50n,T.gate0c(),G.plug(T.step0c(),links,sub))
+    case V.Structs{}: G.fold(n,N.region_slot(0n),N.region_slot(43n),N.region_slot(2n),N.region_slot(44n),N.region_structs_gate(),G.plug(N.region_structs_step(),links,sub))
+    case V.Tuples{}: G.fold(n,N.region_slot(0n),N.region_slot(46n),N.region_slot(2n),N.region_slot(47n),N.region_tuples_gate(),G.plug(N.region_tuples_step(),links,sub))
+    case V.Enums{}: G.fold(n,N.region_slot(0n),N.region_slot(49n),N.region_slot(2n),N.region_slot(50n),N.region_enums_gate(),G.plug(N.region_enums_step(),links,sub))
 
 def Need(check: Bool,s: S.Schedule,m: Nat,xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,at: D.Cursor) -> Data:
   {Bool.pick(Bool,check,H.valid(s,m,xs,ys,at),True{}) == True{} : Bool}
@@ -40,13 +40,13 @@ def Call(+check: Bool,+s: S.Schedule,+code: G.Expr,+p: S.Policy,+xs: List<&2,Lis
 
 def Walk(+check: Bool,+s: S.Schedule,+code: G.Expr,+p: S.Policy,+g: V.Group,+xs: List<&2,List<&2,Nat>>,+total: Nat) -> Type:
   @+ys: List<&2,List<&2,Nat>> -> @+j: Nat -> @+a: Nat -> @+env: G.Env ->
-  @r: {G.lookup(env,0n) == V.receiver(xs,ys) : S.Value} ->
-  @i: {G.lookup(env,cursor(g)) == S.word(j) : S.Value} -> @v: {G.lookup(env,2n) == S.word(a) : S.Value} ->
+  @r: {G.lookup(env,N.region_slot(0n)) == V.receiver(xs,ys) : S.Value} ->
+  @i: {G.lookup(env,cursor(g)) == S.word(j) : S.Value} -> @v: {G.lookup(env,N.region_slot(2n)) == S.word(a) : S.Value} ->
   @count: {S.rows(ys) == total : Nat} -> @ok: Need(check,s,V.tag(g),xs,ys,D.At{V.index(g,j)}) ->
   {G.execute(code,env,p) == C.value(xs,R.run(s,p,V.tag(g),xs,ys,D.At{V.index(g,j)},a)) : S.Value}
 
 def advance(+g: V.Group,+t: S.Value,env: G.Env) -> G.Env:
-  G.Bind{0n,S.second(S.first(t)),G.Bind{2n,S.first(S.first(t)),
+  G.Bind{N.region_slot(0n),S.second(S.first(t)),G.Bind{N.region_slot(2n),S.first(S.first(t)),
     G.Bind{cursor(g),S.second(t),G.Bind{1n+cursor(g),t,env}}}}
 
 def back(g: V.Group,p: S.Policy,rest: G.Expr,env: G.Env,+t: S.Value) -> S.Value:
@@ -102,25 +102,25 @@ def turn(+g: V.Group,+p: S.Policy,child: G.Expr,rest: G.Expr,+env: G.Env,
 
 def gate(g: V.Group) -> G.Expr:
   match g:
-    case V.Structs{}: T.gate0a()
-    case V.Tuples{}: T.gate0b()
-    case V.Enums{}: T.gate0c()
+    case V.Structs{}: N.region_structs_gate()
+    case V.Tuples{}: N.region_tuples_gate()
+    case V.Enums{}: N.region_enums_gate()
 
 def step(g: V.Group,child: G.Expr) -> G.Expr:
   match g:
-    case V.Structs{}: G.plug(T.step0a(),0n,child)
-    case V.Tuples{}: G.plug(T.step0b(),0n,child)
-    case V.Enums{}: G.plug(T.step0c(),0n,child)
+    case V.Structs{}: G.plug(N.region_structs_step(),0n,child)
+    case V.Tuples{}: G.plug(N.region_tuples_step(),0n,child)
+    case V.Enums{}: G.plug(N.region_enums_step(),0n,child)
 
 def visit(+g: V.Group,child: G.Expr,rest: G.Expr) -> G.Expr:
   +tmp : Nat = 1n+cursor(g)
   G.If{gate(g),G.Let{tmp,step(g,child),G.Let{cursor(g),G.Second{G.Name{tmp}},
-    G.Let{2n,G.First{G.First{G.Name{tmp}}},G.Let{0n,G.Second{G.First{G.Name{tmp}}},rest}}}},
-    G.Pair{G.Name{2n},G.Name{0n}}}
+    G.Let{N.region_slot(2n),G.First{G.First{G.Name{tmp}}},G.Let{N.region_slot(0n),G.Second{G.First{G.Name{tmp}}},rest}}}},
+    G.Pair{G.Name{N.region_slot(2n)},G.Name{N.region_slot(0n)}}}
 
 def split(+g: V.Group,+p: S.Policy,+child: G.Expr,+rest: G.Expr,+env: G.Env) ->
   {G.execute(visit(g,child,rest),env,p) ==
-    turn(g,p,child,rest,env,G.lookup(env,0n),G.lookup(env,cursor(g)),G.lookup(env,2n)) : S.Value}:
+    turn(g,p,child,rest,env,G.lookup(env,N.region_slot(0n)),G.lookup(env,cursor(g)),G.lookup(env,N.region_slot(2n))) : S.Value}:
   match g p:
     case V.Structs{} S.Exact{}: {==}
     case V.Structs{} S.Modulo{m}: {==}
@@ -374,13 +374,13 @@ def simulate(+check: Bool,+s: S.Schedule,+t: S.Schedule,+p: S.Policy,+g: V.Group
     +body = run(g,p,code,rest,env,xs,ys,i,a,Nat.is_lt(i,S.rows(xs)))
     +goal = C.value(xs,R.run(S.Visit{s,t},p,V.tag(g),xs,ys,D.At{i},a))
     %Equal.sym(S.Value,G.execute(visit(g,code,rest),env,p),
-      turn(g,p,code,rest,env,G.lookup(env,0n),G.lookup(env,cursor(g)),G.lookup(env,2n)),split(g,p,code,rest,env)) :
+      turn(g,p,code,rest,env,G.lookup(env,N.region_slot(0n)),G.lookup(env,cursor(g)),G.lookup(env,N.region_slot(2n))),split(g,p,code,rest,env)) :
       {_ == goal : S.Value}
-    %Equal.sym(S.Value,G.lookup(env,0n),owner,r) :
-      {turn(g,p,code,rest,env,_,G.lookup(env,cursor(g)),G.lookup(env,2n)) == goal : S.Value}
+    %Equal.sym(S.Value,G.lookup(env,N.region_slot(0n)),owner,r) :
+      {turn(g,p,code,rest,env,_,G.lookup(env,cursor(g)),G.lookup(env,N.region_slot(2n))) == goal : S.Value}
     %Equal.sym(S.Value,G.lookup(env,cursor(g)),S.word(j),c) :
-      {turn(g,p,code,rest,env,owner,_,G.lookup(env,2n)) == goal : S.Value}
-    %Equal.sym(S.Value,G.lookup(env,2n),S.word(a),v) :
+      {turn(g,p,code,rest,env,owner,_,G.lookup(env,N.region_slot(2n))) == goal : S.Value}
+    %Equal.sym(S.Value,G.lookup(env,N.region_slot(2n)),S.word(a),v) :
       {turn(g,p,code,rest,env,owner,S.word(j),_) == goal : S.Value}
     %Equal.sym(S.Value,turn(g,p,code,rest,env,owner,S.word(j),S.word(a)),S.choose(test(g,S.word(j)),body,old),
       aligned(g,p,code,rest,env,xs,ys,j,a)) : {_ == goal : S.Value}

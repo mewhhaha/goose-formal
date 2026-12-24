@@ -6,6 +6,7 @@ import tempfile
 
 from branch_walks import check_examples
 from changes import checked_rows, reject_ir, reject_wasm
+from trusted import kernel
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -87,6 +88,53 @@ CASES |= {
 }
 
 
+def shape(kind, element=None, count=0, declaration=None, flags=0, array=0, storage=0, length=None, pool=None, index=None):
+    """A type with the columns that the comparisons of two types read."""
+    element, declaration, length, pool, index = (
+        "Z.weight(63n)" if i is None else f"{i}n" for i in (element, declaration, length, pool, index))
+    return (f"[{kind}n,{element},{count}n,{declaration},0n,{flags}n,0n,0n,0n,{array}n,{storage}n,{length},0n,{pool},{index}]")
+
+
+def variable(owner, type=2, flags=0):
+    """A symbol with the columns that cg_private_place reads."""
+    return f"[0n,{'Z.weight(63n)' if type is None else f'{type}n'},0n,0n,0n,{flags}n,0n,{owner}n]"
+
+
+EQUAL = rows(
+    shape(3, count=32), shape(3, count=32), shape(3, count=64), shape(3, count=32, flags=1), shape(7, 0), shape(7, 1), shape(7, 2),
+    shape(5, 0, count=4, array=1), shape(5, 1, count=4, array=1), shape(5, 1, count=5, array=1), shape(8, declaration=1),
+    shape(8, declaration=1), shape(8, declaration=2), shape(7, 13), shape(6, 99), shape(6, 0), shape(7, 0, flags=2), shape(2), shape(2))
+SAME = rows(
+    shape(9, declaration=1), shape(9, declaration=2), shape(9, declaration=1), shape(8, declaration=5, pool=0),
+    shape(8, declaration=5), shape(8, declaration=5), shape(8, declaration=6), shape(3, count=32), shape(3, count=32),
+    shape(3, count=64), shape(3, count=16, storage=1), shape(5, 7), shape(5, 9), shape(5, 8), shape(5, 7, array=1),
+    shape(8, declaration=5, pool=99), shape(8, declaration=5, pool=6), shape(5, 99))
+PRIVATE = rows(
+    node(NAME, symbol=0), node(NAME, symbol=1), node(NAME, symbol=2), node(NAME, symbol=3), node(NAME, symbol=4), node(NAME),
+    node(MEMBER, 0), node(INDEX, 6), node(MEMBER, 0, type=0), node(MEMBER, 1), node(NAME, symbol=9), node(MEMBER, 99),
+    node(CALL), node(NAME, symbol=0, type=9), node(NAME, symbol=5))
+VARIABLES = rows(variable(3), variable(4), variable(3, flags=2), variable(3, type=0), variable(3, type=None), variable(3, flags=128))
+# These pass more than one number. Two of them compare two rows, with a
+# depth that ends the comparison after 64 levels.
+CASES |= {
+    "model_top_const_eq": [(f"{EQUAL},{a},{b}n,{depth}n", allowed, answer) for a, b, depth, allowed, answer in [
+        ("0n", 1, 0, True, True), ("0n", 2, 0, True, False), ("0n", 3, 0, True, False), ("4n", 5, 0, True, True),
+        ("4n", 6, 0, True, False), ("7n", 8, 0, True, True), ("7n", 9, 0, True, False), ("10n", 11, 0, True, True),
+        ("10n", 12, 0, True, False), ("4n", 16, 0, True, False), ("17n", 18, 0, True, True), ("4n", 5, 63, True, True),
+        ("4n", 5, 64, True, False), ("0n", 1, 65, True, False), ("Z.weight(63n)", 1, 0, True, False),
+        ("13n", 13, 0, False, True), ("13n", 4, 0, False, False), ("14n", 15, 0, False, FAULT), ("0n", 99, 0, False, FAULT)]],
+    "model_may_same_type": [(f"{SAME},{a}n,{b}n,{depth}n", allowed, answer) for a, b, depth, allowed, answer in [
+        (0, 2, 0, True, True), (0, 1, 0, True, False), (0, 3, 0, True, True), (0, 4, 0, True, False), (3, 4, 0, True, False),
+        (4, 5, 0, True, True), (4, 6, 0, True, False), (7, 8, 0, True, True), (7, 9, 0, True, False), (7, 10, 0, True, True),
+        (7, 4, 0, True, False), (11, 13, 0, True, True), (11, 12, 0, True, False), (11, 14, 0, True, False),
+        (11, 13, 64, True, False), (16, 4, 0, True, True), (15, 4, 0, False, FAULT), (11, 17, 0, False, FAULT)]],
+    "cg_private_place": [(f"{PRIVATE},{TYPES},{VARIABLES},3n,{i}n", allowed, answer) for i, allowed, answer in [
+        (0, True, True), (1, True, False), (2, True, False), (3, True, False), (4, True, True), (5, True, False),
+        (6, True, True), (7, True, True), (8, True, False), (9, True, False), (10, True, False), (11, False, FAULT),
+        (12, True, False), (13, True, True), (14, True, False)]] + [(f"{CYCLE},{TYPES},{VARIABLES},3n,0n", False, FAULT)],
+}
+
+
 # In each of these a child comes before its next one, and a row 99 does
 # not exist. A condition asks for all links that a visit could follow.
 CASES |= {
@@ -129,6 +177,11 @@ CASES |= {
     ], {0: False, 1: True, 2: True, 3: False, 5: False, 6: False, 7: False, 8: (False, FAULT), 9: True, 10: True}),
 }
 CHANGES = {
+    "model_top_const_eq": [("array kind", "420552", "420c52"), ("reference kind", "420752", "420c52"), ("flag kind", "420251", "420351")],
+    "model_may_same_type": [
+        ("array kind", "420552", "420c52"), ("record kind", "420852", "420c52"), ("next depth", "42017c", "42027c"),
+    ],
+    "cg_private_place": [("member kind", "421551", "421451"), ("name kind", "421152", "421052"), ("symbol flags", "42820183", "42800183")],
     "opt_diverges": [
         ("right branch", "1741286a4104", "1741246a4104"), ("builtin", "420451", "420651"), ("break kind", "422251", "422451"),
     ],
@@ -196,10 +249,35 @@ def capture_checks(folder):
     reject_ir(ir, root, changes)
 
 
+def arity_checks(folder, record):
+    """The kernel audit rejects a call or a signature with another number of arguments."""
+    module = (folder / "Module.wasm").read_bytes()
+    proof = (folder / "Proof.bendtt").read_text()
+    fn = json.loads((folder / "capture.json").read_bytes())["functions"][0]
+    target, deep = record["wasm"], fn["deep"]
+    kernel.audit_links(proof, module, target, deep=deep)
+    count, own = len(target["parameters"]), target["function_index"]
+    direct = next(line for line in proof.splitlines() if line.startswith("Target_3a_direct : "))
+    calls = [[i, n + (i == own)] for i, n in target["calls"]]
+    for name, text, changed in [
+            ("one parameter less", proof, {**target, "parameters": target["parameters"][:-1]}),
+            ("one parameter more", proof, {**target, "parameters": [*target["parameters"], "i64"]}),
+            ("a call with one more argument", proof, {**target, "calls": calls}),
+            ("no direct call", proof.replace(direct, direct.replace(f"+{kernel.nat(count)}", f"+{kernel.nat(count + 1)}")
+                                             if count > 3 else ""), target)]:
+        try:
+            kernel.audit_links(text, module, changed, deep=deep)
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted {name}")
+    print("Rejected 4 other argument counts")
+
+
 def missing_route(record, name):
     """A condition that leaves out a link the query follows gets no proof."""
     conditions = json.loads((ROOT / f"examples/{name}.json").read_text())
-    conditions[0]["requires"][3].pop()
+    requires = conditions[0]["requires"]
+    (requires if requires[0] == "ends" else requires[-1])[3].pop()
     with tempfile.TemporaryDirectory() as work:
         path = Path(work) / "conditions.json"
         path.write_text(json.dumps(conditions))
@@ -214,8 +292,9 @@ def check(folder):
     name = record["function"]
     subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
     capture_checks(folder)
+    arity_checks(folder, record)
     conditions = {"cg_replayable": "codegen/recursive/replayable", "cc_has_yield": "codegen/recursive/has-yield",
-                  "opt_diverges": "optimizer/recursive/diverges"}
+                  "opt_diverges": "optimizer/recursive/diverges", "model_top_const_eq": "codegen/recursive/top-const-eq"}
     if name in conditions:
         missing_route(record, conditions[name])
     check_examples(folder, CASES[name])

@@ -22,7 +22,7 @@ def rest(size: G.Expr) -> G.Expr:
     G.Pair{G.Boolean{True{}}, G.Name{0n}}, element(size)}}
 
 def self(code: G.Expr) -> G.Expr:
-  G.Share{G.Call{N.stage_self(), G.Let{N.run_owner(), G.Name{0n}, G.Let{N.run_id(), G.Name{1n}, code}}}}
+  G.Share{G.Call{N.self_index(), G.Let{N.run_owner(), G.Name{0n}, G.Let{N.run_id(), G.Name{1n}, code}}}}
 
 def ending(+slot: Nat,yes: Nat,no: Nat) -> G.Expr:
   G.Let{0n, G.Second{G.Name{slot}}, G.If{G.First{G.Name{slot}},

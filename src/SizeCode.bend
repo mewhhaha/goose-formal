@@ -5,7 +5,7 @@ import ./CodeSplit.bend as A
 import ./Target.bend as T
 
 def main() -> W.Code:
-  A.body(T.fold_body())
+  A.body(T.cc_size_class_body())
 
 def branch() -> W.Code:
   A.block(44n,main())
@@ -28,16 +28,16 @@ def ops() -> W.Code:
 def whole(loop: W.Code) -> W.Code:
   f = A.swap(5n,fields(),W.Block{loop,W.End{}})
   b = A.swap(1n,branch(),A.swap(1n,seven(),A.swap(1n,five(),f)))
-  A.swap(0n,T.fold_body(),A.swap(44n,main(),b))
+  A.swap(0n,T.cc_size_class_body(),A.swap(44n,main(),b))
 
 def body(child: W.Code) -> W.Code:
-  W.relink(ops(),T.fold_index(),child,0n)
+  W.relink(ops(),T.cc_size_class_index(),child,0n)
 
 def step(child: W.Code,next: W.Code) -> W.Code:
   W.rewind(body(child),next)
 
 def relink(+links: Nat,+child: W.Code) ->
-  {W.relink(T.fold_body(),T.fold_index(),child,links) ==
+  {W.relink(T.cc_size_class_body(),T.cc_size_class_index(),child,links) ==
    whole(W.unroll(links,body(child))) : W.Code}:
   {==}
 
@@ -57,7 +57,7 @@ def visits(n: Nat,+s: S.Schedule,+child: W.Code,+ok: {code(s) == child : W.Code}
       {==}
 
 def linked(n: Nat,+links: Nat) -> W.Code:
-  W.descend(n,links,T.fold_index(),T.fold_body())
+  W.descend(n,links,T.cc_size_class_index(),T.cc_size_class_body())
 
 def schedule(n: Nat,+links: Nat) ->
   {code(S.schedule(n,links)) == linked(n,links) : W.Code}:

@@ -854,9 +854,13 @@ def replace_field(old: Slot, new: Slot, wide: Bool, at: Nat, ordinal: Nat, rest:
   match old new wide:
     case Long{x} Long{n} True{}:
       Entry{at, ordinal, Long{n}, rest}
-    # Preserve i64.const -1 in compact form when resetting a word.
-    case Long{x} Limit{True{}, 0n} True{}:
-      Entry{at, ordinal, Limit{True{}, 0n}, rest}
+    # Preserve i64.const -1 and -2 in compact form when resetting a word.
+    case Long{x} Limit{True{}, k} True{}:
+      Entry{at, ordinal, Limit{True{}, k}, rest}
+    case Limit{True{}, j} Long{n} True{}:
+      Entry{at, ordinal, Long{n}, rest}
+    case Limit{True{}, j} Limit{True{}, k} True{}:
+      Entry{at, ordinal, Limit{True{}, k}, rest}
     case Small{x} Small{n} False{}:
       Entry{at, ordinal, Small{n}, rest}
     case Flag{x} Flag{b} False{}:
@@ -930,12 +934,16 @@ def scalar(v: Slot) -> S.Value:
     # A borrowed table in the record has no store. Neither has its address.
     case Header{h,Rows{ptr,stride,cols,xs}}:
       S.table(xs)
-    case Limit{True{}, 0n}:
-      S.boundary(True{}, 0n)
+    case Limit{True{}, k}:
+      S.boundary(True{}, k)
     case Long{n}:
       S.word(n)
     case Small{n}:
       S.word(n)
+    case Full32{n}:
+      S.word(n)
+    case AllOnes32{}:
+      S.Good{S.Flags{B.expand([127n,127n,127n,127n,15n],32n)}}
     case Flag{b}:
       S.bit(b)
     case _:
@@ -1861,12 +1869,31 @@ def edit32(value: Slot, cols: Slot, at: Nat, i: Nat) -> Slot:
     case Pattern{bits}: select_column(cols,at,4n,B.value(B.truncate(32n,bits)),i)
     case _: Unknown{}
 
+# A constant such as -1 keeps its compact form in the change. The entry
+# holds the row, the field and the constant.
+def compact_change(change: Slot, value: Slot) -> Slot:
+  match change:
+    case Changed{i,k,_}: Entry{i,k,value,Unknown{}}
+    case _: Unknown{}
+
+def compact_atom(value: Slot) -> S.Atom:
+  match value:
+    case Limit{negative,k}: S.Limit{negative,k}
+    case AllOnes32{}: S.Flags{B.expand([127n,127n,127n,127n,15n],32n)}
+    case _: S.EmptyRecord{}
+
 def replace_slice(change: Slot, offset: Nat, ordinal: Nat, value: Slot, rest: Slot) -> Slot:
   match change value:
     case Changed{i,k,x} Rows{ptr,stride,SliceAt{pos,columns},xs}:
       Entry{offset,ordinal,Rows{ptr,stride,SliceAt{pos,columns},S.replaced(xs,i,k,x)},rest}
     case Changed{i,k,x} Inline{Rows{ptr,stride,SliceAt{pos,columns},xs}}:
       Entry{offset,ordinal,Inline{Rows{ptr,stride,SliceAt{pos,columns},S.replaced(xs,i,k,x)}},rest}
+    case Entry{i,k,v,Unknown{}} Rows{ptr,stride,SliceAt{pos,columns},xs}:
+      Entry{offset,ordinal,Rows{ptr,stride,SliceAt{pos,columns},S.replaced_by(xs,i,k,compact_atom(v))},rest}
+    case Entry{i,k,v,Unknown{}} Inline{Rows{ptr,stride,SliceAt{pos,columns},xs}}:
+      Entry{offset,ordinal,Inline{Rows{ptr,stride,SliceAt{pos,columns},S.replaced_by(xs,i,k,compact_atom(v))}},rest}
+    case Entry{i,k,v,Unknown{}} Header{h,Rows{ptr,stride,SliceAt{pos,columns},xs}}:
+      Entry{offset,ordinal,Header{h,Rows{ptr,stride,SliceAt{pos,columns},S.replaced_by(xs,i,k,compact_atom(v))}},rest}
     case Append{Filling{x}} Inline{Rows{ptr,stride,SliceAt{pos,Column{0n,0n,width,Append{Spare{arena}}}},xs}}:
       Entry{offset,ordinal,Inline{Rows{ptr,stride,SliceAt{pos,Column{0n,0n,width,Append{Placed{arena,x}}}},xs}},rest}
     case Append{Moved{}} Inline{Rows{ptr,stride,SliceAt{pos,Column{0n,0n,width,Append{Placed{True{},x}}}},xs}}:
@@ -1903,6 +1930,8 @@ def byte_change(columns: Slot, +at: Nat, +value: Nat, +i: Nat) -> Slot:
 def slice_change(v: Slot, width: Nat, at: Nat, i: Nat, layout: Slot) -> Slot:
   match v width:
     case Long{x} 8n: select_column(layout,at,8n,x,i)
+    case Limit{negative,k} 8n: compact_change(select_column(layout,at,8n,0n,i),Limit{negative,k})
+    case AllOnes32{} 4n: compact_change(select_column(layout,at,4n,0n,i),AllOnes32{})
     case value 4n: edit32(value,layout,at,i)
     case Flag{b} 1n: select_column(layout,at,1n,Bool.pick(Nat,b,1n,0n),i)
     case Small{x} 1n: byte_change(layout,at,x,i)
@@ -1921,6 +1950,7 @@ def changed_slice(+changed: Slot, fields: Slot, +key: Nat) -> Slot:
 def slice_word(v: Slot, descriptor: Slot) -> Slot:
   match v descriptor:
     case Limit{True{},0n} Rows{ptr,stride,cols,xs}: Long{S.all_ones(xs)}
+    case Limit{True{},0n} Inline{Rows{ptr,stride,cols,xs}}: Long{S.all_ones(xs)}
     case Limit{True{},0n} Header{h,Rows{ptr,stride,cols,xs}}: Long{S.all_ones(xs)}
     case other _: other
 
@@ -2118,6 +2148,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls,Push{Existing{i,cols,1n},s},state}
     case Add32{} Push{Small{at},Push{Existing{i,cols,0n},s}}:
       Run{ls,Push{Existing{i,cols,at},s},state}
+    case Add32{} Push{Large{at},Push{Existing{i,cols,0n},s}}:
+      Run{ls,Push{Existing{i,cols,at},s},state}
     case Load64{} Push{Existing{i,RowData{stride,cols},at},s}:
       match state:
         case Revising{sp,+xs,top,data}:
@@ -2137,10 +2169,9 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
         case Editing{sp,fields}:
           slice_store(cols,at,8n,Long{v},i,sp,fields,ls,s)
         case _: Trap{}
-    case Store64{} Push{Limit{True{},0n},Push{Existing{i,RowData{stride,cols},at},s}}:
+    case Store64{} Push{Limit{negative,k},Push{Existing{i,RowData{stride,cols},at},s}}:
       match state:
-        case Editing{sp,fields}:
-          slice_store(cols,at,8n,Limit{True{},0n},i,sp,fields,ls,s)
+        case Editing{sp,fields}: slice_store(cols,at,8n,Limit{negative,k},i,sp,fields,ls,s)
         case _: Trap{}
     case Store32{off} Push{v,Push{Existing{i,RowData{stride,cols},at},s}}:
       match state:
@@ -2516,6 +2547,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Full32{S.sum(32n,a,b)}, s}, state}
     case Add32{} Push{Small{b}, Push{Full32{a}, s}}:
       Run{ls, Push{Full32{S.sum(32n,a,b)}, s}, state}
+    case Add32{} Push{Flag{True{}}, Push{Full32{a}, s}}:
+      Run{ls, Push{Full32{S.sum(32n,a,1n)}, s}, state}
     case Shl32{} Push{Full32{n}, Push{Full32{x}, s}}:
       Run{ls, Push{Full32{B.low(32n,B.shift(B.low(5n,n),x))}, s}, state}
     case Shl32{} Push{Full32{n}, Push{Small{x}, s}}:
@@ -4271,13 +4304,17 @@ def revision_result(f: Flow, +key: Nat, +record: S.Value) -> S.Value:
       S.choose(S.bit(b),revision_result(yes,key,record),revision_result(no,key,record))
     case _: S.Fault{}
 
-# A Boolean query can publish into scalar fields of one exclusive
-# record. Pair its answer with the whole record at the same exit.
+# A function can update scalar fields of one exclusive record and
+# return one number or Boolean. Pair its answer with the whole record at the same exit.
 # The original global must have been restored, as in observe.
 def claim(stack: Stack, state: State) -> S.Value:
   match stack state:
     case Push{Flag{b},EmptyStack{}} Editing{Saved{},fields}:
       S.apply(~S.pair,S.bit(b),snapshot(fields))
+    case Push{Long{x},EmptyStack{}} Editing{Saved{},fields}:
+      S.apply(~S.pair,S.word(x),snapshot(fields))
+    case Push{Full32{x},EmptyStack{}} Editing{Saved{},fields}:
+      S.apply(~S.pair,S.word(x),snapshot(fields))
     case _ _: S.Fault{}
 
 def observe_answer(f: Flow) -> S.Value:
@@ -4611,6 +4648,30 @@ def embedded(c: Code,+ids: List<&2,Immediate>,+depth: Nat,+visits: Nat) -> Code:
     case If64{x,y,t}:
       If64{embedded(x,ids,depth,visits),embedded(y,ids,depth,visits),embedded(t,ids,depth,visits)}
 
+# A query of a tail search can contain further queries. Expand the
+# innermost ones first, each with the budgets of the original tables.
+# A back-reference stays only where relink replaces it: in the body of
+# its own recursive function. Any other one is a trap, so no recursive
+# call can be left out of the execution.
+def layered(c: Code,+own: List<&2,Immediate>,+ids: List<&2,Immediate>,+depth: Nat,+visits: Nat) -> Code:
+  match c:
+    case End{}: End{}
+    case Step{op,t}: Step{op,layered(t,own,ids,depth,visits)}
+    case Block{b,t}: Block{layered(b,own,ids,depth,visits),layered(t,own,ids,depth,visits)}
+    case Loop{b,t}: Loop{layered(b,own,ids,depth,visits),layered(t,own,ids,depth,visits)}
+    case Call{+i,n,End{},t}:
+      Call{i,n,Bool.pick(Code,tracked(own,i),End{},exhausted()),layered(t,own,ids,depth,visits)}
+    case Call{+i,+n,+b,t}:
+      Call{i,n,Bool.pick(Code,tracked(ids,i),descend_as(depth,visits,i,n,layered(b,[i],ids,depth,visits)),
+        layered(b,[],ids,depth,visits)),layered(t,own,ids,depth,visits)}
+    case IfVoid{b,t}: IfVoid{layered(b,own,ids,depth,visits),layered(t,own,ids,depth,visits)}
+    case IfElse{x,y,t}:
+      IfElse{layered(x,own,ids,depth,visits),layered(y,own,ids,depth,visits),layered(t,own,ids,depth,visits)}
+    case If32{x,y,t}:
+      If32{layered(x,own,ids,depth,visits),layered(y,own,ids,depth,visits),layered(t,own,ids,depth,visits)}
+    case If64{x,y,t}:
+      If64{layered(x,own,ids,depth,visits),layered(y,own,ids,depth,visits),layered(t,own,ids,depth,visits)}
+
 def nested_queries(code: Code,ls: Locals,m: Nat,ids: List<&2,Immediate>,+ys: List<&2,List<&2,Nat>>,
                    key: Nat,record: S.Value,+xs: List<&2,List<&2,Nat>>) -> S.Value:
   start : Flow = Run{ls,EmptyStack{},Revising{Saved{},ys,0n,Unknown{}}}
@@ -4671,6 +4732,16 @@ def search_framed(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>, 
   +limit : Nat = 1n+S.rows(links)
   start : Flow = Run{ls,EmptyStack{},Revising{Saved{},table,0n,Unknown{}}}
   revision_result(machine(~framed_loop,ops,start,m,limit,limit,allowance(ops)),key,record)
+
+def tail_query(code: Code,ls: Locals,m: Nat,+target: Immediate,+ids: List<&2,Immediate>,table: List<&2,List<&2,Nat>>,
+               key: Nat,record: S.Value,links: List<&2,List<&2,Nat>>) -> S.Value:
+  +ys = table
+  +xs = links
+  +depth : Nat = 1n+S.rows(ys)
+  +visits : Nat = 1n+S.rows(xs)
+  start : Flow = Run{ls,EmptyStack{},Revising{Saved{},ys,0n,Unknown{}}}
+  linked = descend(depth,visits,target,layered(code,[target],ids,depth,visits))
+  revision_result(limited(linked,start,m,visits),key,record)
 
 def run_framed(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>, key: Nat, record: S.Value) -> S.Value:
   +xs = table

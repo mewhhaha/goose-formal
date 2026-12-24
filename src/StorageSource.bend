@@ -1,12 +1,11 @@
 import Base
-import ./Capture.bend as T
+import ./BINDINGS.bend as N
 import ./ClonePlan.bend as L
 import ./Contracts.bend as K
 import ./Goose.bend as G
 import ./ImageTypeRule.bend as X
 import ./LayoutSchedule.bend as O
 import ./RegionCacheSource.bend as Y
-import ./Requires.bend as Q
 import ./Semantics.bend as S
 import ./SizeClass.bend as D
 import ./StorageCache.bend as C
@@ -38,8 +37,8 @@ def loop(+check: Bool,+n: Nat,+links: Nat,+sub: S.Schedule,+child: G.Expr,+same:
       {==}
 
 def frame(check: Bool) -> G.Expr:
-  +body = T.region0(T.fold0())
-  Bool.pick(G.Expr,check,K.enforce(body,Q.rules()),body)
+  +body = N.storage_region()
+  Bool.pick(G.Expr,check,K.enforce(body,N.storage_rules()),body)
 
 def plug(+check: Bool,+links: Nat,+child: G.Expr) ->
   {G.plug(frame(check),links,child) == F.region(check,12n,child,F.loop(links,links,child)) : G.Expr}:
@@ -100,65 +99,11 @@ def induction(+check: Bool,+s: S.Schedule,+query: Bool,+p: S.Policy,+xs: List<&2
 
 # Keep the recursion budget symbolic while relating the two unrollings.
 def execute(+check: Bool,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,
-            +n: Nat,+s: S.Schedule,+eq: {S.schedule(n,1n+S.rows(xs)) == s : S.Schedule},ok: H.Need(check,s,xs,ys,D.At{i})) ->
-  {G.execute(tree(check,1n+S.rows(xs),n),F.input(Y.input(xs,ys),S.word(i),G.EmptyEnv{}),C.policy(check,p)) ==
+            +n: Nat,+s: S.Schedule,+eq: {S.schedule(n,1n+S.rows(xs)) == s : S.Schedule},+outer: G.Env,ok: H.Need(check,s,xs,ys,D.At{i})) ->
+  {G.execute(tree(check,1n+S.rows(xs),n),F.input(Y.input(xs,ys),S.word(i),outer),C.policy(check,p)) ==
    X.value(xs,R.run(s,C.policy(check,p),xs,ys,D.At{i})) : S.Value}:
-  +frame = F.input(Y.input(xs,ys),S.word(i),G.EmptyEnv{})
+  +frame = F.input(Y.input(xs,ys),S.word(i),outer)
   +goal = X.value(xs,R.run(s,C.policy(check,p),xs,ys,D.At{i}))
   %rejoin(check,S.rows(xs),n) : {G.execute(_,frame,C.policy(check,p)) == goal : S.Value}
   %Equal.sym(S.Schedule,S.schedule(n,1n+S.rows(xs)),s,eq) : {G.execute(expand(check,_),frame,C.policy(check,p)) == goal : S.Value}
-  induction(check,s,True{},p,xs,(%eq : {L.valid(_,True{}) == True{} : Bool} L.schedule(n,S.rows(xs))))(ys,i,G.EmptyEnv{},ok)
-
-# Compare syntax and argument bindings before evaluation. The checked
-# execution therefore covers the full tree under the actual call rules.
-def project(+actual: G.Expr,+env: G.Env,+p: S.Policy,+body: G.Expr,+scope: G.Env,+q: S.Policy,
-            +xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+s: S.Schedule,
-            syntax: {G.Block{body} == G.prepare(actual,env) : G.Expr},args: {scope == env : G.Env},policy: {q == p : S.Policy},
-            done: {G.execute(body,scope,q) == X.value(xs,R.run(s,q,xs,ys,D.At{i})) : S.Value}) ->
-  {G.eval(actual,env,p) == X.value(xs,R.run(s,p,xs,ys,D.At{i})) : S.Value}:
-  %syntax : {G.execute(_,env,p) == X.value(xs,R.run(s,p,xs,ys,D.At{i})) : S.Value}
-  %args : {G.execute(body,_,p) == X.value(xs,R.run(s,p,xs,ys,D.At{i})) : S.Value}
-  %policy : {G.execute(body,scope,_) == X.value(xs,R.run(s,_,xs,ys,D.At{i})) : S.Value}
-  done
-
-def expanded(+check: Bool,+env: G.Env) ->
-  {G.Block{tree(check,S.visits(S.member(G.lookup(env,0n),4n)),S.visits(S.member(G.lookup(env,0n),5n)))} ==
-   G.prepare(G.Block{G.Ranked{0n,5n,4n,frame(check)}},env) : G.Expr}:
-  match check:
-    case False{}: {==}
-    case True{}: {==}
-
-# Compare the tree marker before substituting the two numeric budgets.
-def prepare(+check: Bool,+actual: G.Expr,+env: G.Env,+links: Nat,+n: Nat,
-            shape: {G.Block{G.Ranked{0n,5n,4n,frame(check)}} == actual : G.Expr},
-            depth: {n == S.visits(S.member(G.lookup(env,0n),5n)) : Nat},
-            length: {links == S.visits(S.member(G.lookup(env,0n),4n)) : Nat}) ->
-  {G.Block{tree(check,links,n)} == G.prepare(actual,env) : G.Expr}:
-  +y = S.visits(S.member(G.lookup(env,0n),4n))
-  +goal : G.Expr = G.Block{tree(check,links,n)}
-  %shape : {goal == G.prepare(_,env) : G.Expr}
-  %expanded(check,env) : {goal == _ : G.Expr}
-  %depth : {goal == G.Block{tree(check,y,_)} : G.Expr}
-  %length : {goal == G.Block{tree(check,_,n)} : G.Expr}
-  {==}
-
-def entry(+check: Bool,+actual: G.Expr,+env: G.Env,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,
-          +i: Nat,+n: Nat,+s: S.Schedule,shape: {G.Block{G.Ranked{0n,5n,4n,frame(check)}} == actual : G.Expr},
-          args: {F.input(Y.input(xs,ys),S.word(i),G.EmptyEnv{}) == env : G.Env},
-          depth: {n == S.visits(S.member(G.lookup(env,0n),5n)) : Nat},
-          length: {1n+S.rows(xs) == S.visits(S.member(G.lookup(env,0n),4n)) : Nat},
-          plan: {S.schedule(n,1n+S.rows(xs)) == s : S.Schedule},policy: {C.policy(check,p) == p : S.Policy},
-          ok: H.Need(check,s,xs,ys,D.At{i})) ->
-  {G.eval(actual,env,p) == X.value(xs,R.run(s,p,xs,ys,D.At{i})) : S.Value}:
-  +links : Nat = 1n+S.rows(xs)
-  project(actual,env,p,tree(check,links,n),F.input(Y.input(xs,ys),S.word(i),G.EmptyEnv{}),C.policy(check,p),xs,ys,i,s,
-    prepare(check,actual,env,links,n,shape,depth,length),args,policy,execute(check,p,xs,ys,i,n,s,plan,ok))
-
-def source(+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
-  {G.eval(T.tree(),T.inputs(xs,ys,i),p) == R.result(p,xs,ys,i) : S.Value}:
-  entry(False{},T.tree(),T.inputs(xs,ys,i),p,xs,ys,i,1n+S.rows(ys),R.plan(xs,ys),{==},{==},{==},{==},{==},{==},{==})
-
-def checked(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,ok: {H.allowed(xs,ys,i) == True{} : Bool}) ->
-  {G.eval(K.enforce(T.tree(),Q.rules()),T.inputs(xs,ys,i),S.Exact{}) == R.result(S.Exact{},xs,ys,i) : S.Value}:
-  entry(True{},K.enforce(T.tree(),Q.rules()),T.inputs(xs,ys,i),S.Exact{},xs,ys,i,1n+S.rows(ys),R.plan(xs,ys),
-    {==},{==},{==},{==},{==},{==},ok)
+  induction(check,s,True{},p,xs,(%eq : {L.valid(_,True{}) == True{} : Bool} L.schedule(n,S.rows(xs))))(ys,i,outer,ok)

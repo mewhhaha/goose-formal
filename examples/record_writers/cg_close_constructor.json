@@ -1,0 +1,8 @@
+[
+  {"function": "cg_close_constructor",
+   "requires": ["||",
+                 ["!", "opened"],
+                 ["&&",
+                   ["<", "state", ["len", ["field", "f", "constructions"]]],
+                   ["sub-safe", ["cell", ["field", "f", "constructions"], "state", "open"], 1]]]}
+]
