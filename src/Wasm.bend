@@ -2888,6 +2888,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Flag{Z.fits(bits, v)}, s}, state}
     case GtS64{} Push{Limit{False{}, bits}, Push{Long{v}, s}}:
       Run{ls, Push{Flag{Bool.not(Z.fits(bits, v))}, s}, state}
+    case GtS64{} Push{Limit{True{}, bits}, Push{Long{v}, s}}:
+      Run{ls, Push{Flag{Cmp.is_gt(S.against(bits,v))}, s}, state}
     case Power64{bits} s:
       Run{ls, Push{Power{bits}, s}, state}
     # A nonnegative three-group i64 literal fits in the pointer half.

@@ -227,7 +227,8 @@ FAULTS = [
 
 # Loops over a text, which is a parameter before or after the record. In `prefix`
 # the callee loops over a part of the text that is longer in every round.
-BYTES = """fn find(s: const u8[:], x: i64) -> i64 { for c, i in s { if (c as i64) == x { return i; } } return -1; }
+BYTES = """let NOTHING: i64 = -1;
+fn find(s: const u8[:], x: i64) -> i64 { for c, i in s { if (c as i64) == x { return i; } } return NOTHING; }
 fn sum(s: const u8[:], x: i64) -> i64 { var n = x; for c in s { n += c as i64; } return n; }
 fn runs(s: const u8[:], x: i64) -> i64 { var n = 0; for c, i in s { for d, j in s { if j >= i { break; } if c == d { n += 1; } } } return n + x; }
 fn both(s: const u8[:], u: const u8[:], x: i64) -> i64 { var n = 0; for c, i in s { for d, j in u { if c == d { n += i + j; } } } return n + x; }

@@ -2055,6 +2055,14 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                         return;
                     }
                 }
+                if n.ty == I64 && value.kind == N_UNARY && value.integer == 22 && value.ty == I64 &&
+                   value.coerced < 0 && value.symbol < 0 && value.left >= 0 {
+                    let one = ir.nodes[value.left];
+                    if one.kind == N_INTEGER && one.ty == I64 && one.coerced < 0 && one.integer == 1 {
+                        out.append("S.boundary(True{}, 0n)");
+                        return;
+                    }
+                }
             }
         }
         reject(ir, n, "unbound name or unsupported global");
