@@ -8585,11 +8585,11 @@ def note_edge(+key: Nat, pool: Nat, +length: Nat, +bytes: Nat, fields: Slot, ls:
     case _: Trap{}
 
 # A word of a row as it is now, whenever its address was computed.
-def noted_value(value: Slot, +i: Nat, +at: Nat) -> Slot:
+def note_read(value: Slot, +i: Nat, +at: Nat, ls: Locals, s: Stack, st: State) -> Flow:
   match value:
     case Header{h,Rows{p,w,Growable{key,cols},+xs}}:
-      Bool.pick(Slot,Nat.is_lt(i,S.rows(xs)),loaded32(field(project(cols,S.row_at(xs,i)),at)),Unknown{})
-    case _: Unknown{}
+      Fork{Nat.is_lt(i,S.rows(xs)),push(loaded32(field(project(cols,S.row_at(xs,i)),at)),ls,s,st),Trap{}}
+    case _: Trap{}
 
 # An assignment needs the record without an unfinished push.
 def note_entry(change: Slot, fields: Slot, +key: Nat, ls: Locals, s: Stack, st: State, edit: Slot) -> Flow:
@@ -8649,7 +8649,7 @@ def note_step(+i: Instr, +s: Stack, +ls: Locals, +st: State, +fields: Slot, +edi
     case Store32{0n} Push{+v,Push{Frame{at},t}}: note_word(noted_cell(4n,v),at,4n,v,ls,t,st,fields,edit)
     case Store64{} Push{+v,Push{Frame{at},t}}: note_word(noted_cell(8n,v),at,8n,v,ls,t,st,fields,edit)
     case Load32{off} Push{Existing{row,RowData{w,Growable{key,cols}},at},t}:
-      push(noted_value(field(fields,key),row,Nat.add(at,off)),ls,t,index_state(st,fields,edit))
+      note_read(field(fields,key),row,Nat.add(at,off),ls,t,index_state(st,fields,edit))
     case Store32{off} Push{v,Push{Existing{row,RowData{w,Growable{key,cols}},at},t}}:
       note_entry(edit32(v,cols,Nat.add(at,off),row),fields,key,ls,t,st,edit)
     case Store32{0n} Push{+v,Push{Enlarge{Edge{key,stride,length}},t}}:
@@ -8798,9 +8798,19 @@ def note_fuel(body: Code, ls: Locals, state: State) -> Nat:
     case Linking{st,fields,Nil{},edit}: 2n+Nat.add(note_limit(body,ls),note_rows(fields))
     case _: 0n
 
+# The first locals as they are, without the writes before them. So a loop
+# does not depend on the way to it. Any later local is unknown.
+def note_window(n: Nat, +ls: Locals) -> Locals:
+  match n:
+    case 0n: BaseLocals{}
+    case 1n+i:
+      +i = i
+      SetAt{i,get(ls,i),note_window(i,ls)}
+
 def note_rounds(~handle: Code -> Locals -> State -> Flow -> Nat -> Nat -> Flow,
                  +body: Code, +ls: Locals, +state: State, m: Nat) -> Flow:
-  note_laps(~handle,note_fuel(body,ls,state),Onto{ls,state},body,note_counters(body),forget(body,200n,ls),m,note_top(state))
+  scope : Locals = note_window(32n,forget(body,200n,ls))
+  note_laps(~handle,note_fuel(body,ls,state),Onto{ls,state},body,note_counters(body),scope,m,note_top(state))
 
 # The compiler clears a zeroed area once more, word by word. A visit may
 # only store a zero into that area and count on. The rules see whether the
