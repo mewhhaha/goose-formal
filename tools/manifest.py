@@ -91,9 +91,20 @@ def observations(ir, root):
     return dict(callees=sorted(calls), other_calls=other, operators=operators, casts=casts, coercions=coercions)
 
 
+def read(ir, root):
+    """Capture a function by its shape, or else with the general rule for loops, like Selector.read."""
+    try:
+        return capture_root(ir, root)
+    except ValueError as error:
+        try:
+            return capture_root(ir, root, general=True)
+        except ValueError:
+            raise error from None
+
+
 def diagnose(ir, root, sources):
     try:
-        cap = capture_root(ir, root)
+        cap = read(ir, root)
     except ValueError as exc:
         tables = {name: ReadTable(ir[name]) for name in TABLES}
         trace = Trace(dict(tables, pointer_bytes=ir.get("pointer_bytes")))
