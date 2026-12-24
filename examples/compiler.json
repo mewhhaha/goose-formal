@@ -246,6 +246,7 @@
   {"function": "life_isl_find_lsym_ord", "module": "checker_lifetimes.goose", "contracts": "loops/life_isl_find_lsym_ord.json", "auto": true},
   {"function": "cc_ordinal_type", "module": "codegen_c.goose", "contracts": "loops/cc_ordinal_type.json", "auto": true},
   {"function": "cc_dispatch_parameter", "module": "codegen_c.goose", "contracts": "loops/cc_dispatch_parameter.json", "auto": true},
+  {"function": "cc_param_symbol", "module": "codegen_c.goose", "contracts": "loops/cc_param_symbol.json", "auto": true},
   {"function": "cg_frame_prefix", "module": "codegen.goose", "contracts": "loops/cg_frame_prefix.json", "auto": true},
   {"function": "life_set_is_shallow_for", "module": "checker_lifetimes.goose", "contracts": "loops/life_set_is_shallow_for.json", "auto": true},
   {"function": "cc_place_type", "module": "codegen_c_storage.goose", "contracts": "loops/cc_place_type.json", "auto": true, "general": true},

@@ -152,6 +152,9 @@ def generalise(types, lemma, new, fresh):
     def cover(a, b, ty, seen):
         if a == b:
             return a
+        if a.name == b.name == "Bits_3a_extend" and a.args[:2] == b.args[:2] and (a.args[2], b.args[2]) in pairs:
+            # The program keeps a link as it is, and the condition its widened copy.
+            return Term(a.name, (*a.args[:2], pairs[a.args[2], b.args[2]]))
         chain = a.name in (".Wasm_3a_SetAt", ".Goose_3a_Bind")
         if (a.name != b.name or len(a.args) != len(b.args) or a.name == "#" or a.name.startswith("$")
                 or not a.args or ty == "Nat" or chain and (a.args[0] != b.args[0] or a.args[0] in seen)):
@@ -648,8 +651,9 @@ class Loop(Search):
             wide = Term("Bits_3a_extend", (Term("#", (31,)), Term("#", (32,)), test.args[0]))
             at = Term("Signed_3a_compare", (wide, test.args[1]))
             show = self.text.show
-            if wide in self.settled or wide in self.negative or pair and any(
-                    t.name == at.name and t.args[0] == wide and t != at for side in (left, right) for t in terms(side)):
+            decided = any(Term(name, (at,)) in self.seen for name in ("Cmp.is__lt", "Cmp.is__ge")) or at in self.seen
+            asked = [t for side in (left, right) for t in terms(side) if t.name == at.name and t.args[0] == wide]
+            if wide in self.settled or wide in self.negative or decided or at in asked or pair and asked:
                 return test, at, f"Equal.sym(Cmp,{show(test)},{show(at)},Link.zero({show(test.args[0])}))"
         return pair
 
@@ -1071,7 +1075,7 @@ class Loop(Search):
 
     def covers(self, lemma, sides):
         """Whether one statement can hold for both, or what follows the loop differs."""
-        merged, kinds = generalise(self.plan.types, lemma, sides, count(10**6))
+        merged, kinds, _ = generalise(self.plan.types, lemma, sides, count(10**6))
         follows = set().union(*(variables(ahead(t)) for t in merged))
         # A number that is -1 at first and an index later has two forms.
         return not any(ty == "S.Atom" or ty == "S.Value" and x in follows for x, ty in kinds.items())

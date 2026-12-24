@@ -119,7 +119,7 @@ class Gen:
             head, first = f"for {n} in 0..xs.len", f"let {self.name()} = xs[{n}];"
         elif kind == "while":
             inner["at"].append(n)
-            step = f"{n} += 1;"
+            step = f"{n}++;" if self.fresh % 2 else f"{n} += 1;"
             body = self.block(inner, depth, False).replace("continue;", "break;")
             test = f"{n} < t.nums.len" + (f" && ({self.cond(s)})" if r.random() < 0.3 else "")
             return f"var {n} = {r.choice(['0', '1'])}; while {test} {{ let {self.name()} = t.nums[{n}]; {body} {step} }}"
