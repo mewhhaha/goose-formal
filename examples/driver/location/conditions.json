@@ -1,2 +1,11 @@
-[{"function": "format_token_location", "requires":
-  ["||", ["||", ["||", ["negative", "token"], ["signed>=", "token", ["len", ["field", "p", "tokens"]]]], ["&&", ["<=", ["cell", ["field", "p", "tokens"], "token", "source"], 65535], [">=", ["cell", ["field", "p", "tokens"], "token", "source"], ["len", ["field", "p", "sources"]]]]], ["&&", ["signed>=", ["len", ["field", "p", "text"]], 0], ["&&", ["&&", ["signed>=", ["cell", ["field", "p", "sources"], ["cell", ["field", "p", "tokens"], "token", "source"], "path_start"], 0], ["&&", ["signed>=", ["cell", ["field", "p", "sources"], ["cell", ["field", "p", "tokens"], "token", "source"], "path_len"], 0], ["<=", ["+", ["cell", ["field", "p", "sources"], ["cell", ["field", "p", "tokens"], "token", "source"], "path_start"], ["cell", ["field", "p", "sources"], ["cell", ["field", "p", "tokens"], "token", "source"], "path_len"]], ["len", ["field", "p", "text"]]]]], ["&&", ["signed>=", ["cell", ["field", "p", "sources"], ["cell", ["field", "p", "tokens"], "token", "source"], "text_start"], 0], ["&&", ["signed<=", ["cell", ["field", "p", "sources"], ["cell", ["field", "p", "tokens"], "token", "source"], "text_start"], ["widen", ["cell", ["field", "p", "tokens"], "token", "start"]]], ["<=", ["widen", ["cell", ["field", "p", "tokens"], "token", "start"]], ["len", ["field", "p", "text"]]]]]]]]}]
+[
+  {"function": "format_token_location", "requires":
+    ["||", ["||", ["||", ["negative", "token"], ["signed>=", "token", ["len", ["field", "p", "tokens"]]]],
+      ["&&", ["<=", ["cell", ["field", "p", "tokens"], "token", "source"], 65535], [">=", ["cell", ["field", "p", "tokens"], "token", "source"], ["len", ["field", "p", "sources"]]]]],
+      ["&&", ["signed>=", ["len", ["field", "p", "text"]], 0],
+        ["&&", ["<=", ["+", ["cell", ["field", "p", "sources"], ["cell", ["field", "p", "tokens"], "token", "source"], "path_start"],
+                     ["cell", ["field", "p", "sources"], ["cell", ["field", "p", "tokens"], "token", "source"], "path_len"]], ["len", ["field", "p", "text"]]],
+          ["&&", ["signed>=", ["cell", ["field", "p", "sources"], ["cell", ["field", "p", "tokens"], "token", "source"], "text_start"], 0],
+            ["&&", ["signed<=", ["cell", ["field", "p", "sources"], ["cell", ["field", "p", "tokens"], "token", "source"], "text_start"], ["widen", ["cell", ["field", "p", "tokens"], "token", "start"]]],
+              ["<=", ["widen", ["cell", ["field", "p", "tokens"], "token", "start"]], ["len", ["field", "p", "text"]]]]]]]]}
+]

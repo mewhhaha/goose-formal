@@ -75,7 +75,8 @@ def above(+k: Nat,+x: Nat,p: Z.Below(x,Z.weight(k))) -> Z.Below(1n+x,Z.weight(1n
   %A.swap(1n+m,m) : Z.Below(x,_)
   A.room(x,1n+m,m,p)
 
-def raised(+extra: Nat,+k: Nat,+x: Nat,+clear: Clear(k,x)) -> Ex.Less(1n+x,Z.weight(Nat.add(extra,1n+k))):
+def raised(+extra: Nat,+k: Nat,+w: Nat,+x: Nat,size: {Nat.add(extra,1n+k) == w : Nat},+clear: Clear(k,x)) -> Ex.Less(1n+x,Z.weight(w)):
+  %size : Ex.Less(1n+x,Z.weight(_))
   Ex.fact(1n+x,Z.weight(Nat.add(extra,1n+k)),Po.widen(extra,1n+k,1n+x,above(k,x,small(k,x,clear))))
 
 def plain(+x: Nat,+clear: Clear(31n,x)) -> {B.extend(31n,32n,x) == x : Nat}:
