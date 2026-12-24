@@ -271,19 +271,8 @@ fn fills_field(ir: IR, n: Node, receiver: i64) -> bool {
 // exclusive records may stand beside it if the body only reads them.
 fn written_slot(ir: IR, f: Node) -> i64 {
     var found = -1;
-    var records = 0;
-    var last = -1;
     var id = f.first;
     var slot = 0;
-    while id >= 0 {
-        let p = ir.nodes[id];
-        if projected(ir, p.ty) && ir.types[p.ty].flags == 0 { records++; last = slot; }
-        id = p.next;
-        slot++;
-    }
-    if records < 2 { return last; }
-    id = f.first;
-    slot = 0;
     while id >= 0 {
         let p = ir.nodes[id];
         if projected(ir, p.ty) && ir.types[p.ty].flags == 0 && writes_parameter(ir, f, p.symbol) {
@@ -8439,7 +8428,7 @@ recursive fn emission_kind(ir: IR, id: i64, depth: i64) -> i64 {
            ir.nodes[ir.nodes[third].next].next < 0 { return SAVED_LOCAL; }
     }
     if buffer_choice(ir, first) { return CHOSEN_BUFFER; }
-    return if emits(ir, first, depth - 1) { PROCEDURE } else { NOT_EMISSION };
+    return if written_slot(ir, ir.nodes[root]) >= 0 && emits(ir, first, depth - 1) { PROCEDURE } else { NOT_EMISSION };
 }
 
 // Whether a statement list writes instructions, in a branch or not.
@@ -8571,10 +8560,9 @@ fn pop_builtin(ir: IR, n: Node) -> bool {
 // same record. Every step gets the record left by the step before it.
 fn emit_procedure(c: Context, start: i64, work: Work&, out: u8[>..]&) -> bool {
     let ir = c.ir;
-    if start < 0 || c.function.first < 0 || (c.function.flags & 16) != 0 || !projected(ir, ir.nodes[c.function.first].ty) ||
-       !emits(ir, start, 32) { return false; }
+    if start < 0 || c.function.first < 0 || (c.function.flags & 16) != 0 || !projected(ir, ir.nodes[c.function.first].ty) { return false; }
     let slot = written_slot(ir, c.function);
-    if slot < 0 { return false; }
+    if slot < 0 || !emits(ir, start, 32) { return false; }
     var param = c.function.first;
     while param >= 0 {
         let ty = ir.nodes[param].ty;
