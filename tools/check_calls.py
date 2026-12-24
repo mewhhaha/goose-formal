@@ -19,7 +19,7 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from trusted import modulecheck
-from trusted.capture import Selector
+from trusted.capture import Selector, capture_root
 from trusted.contracts import parse_contracts, unique_keys
 
 
@@ -83,6 +83,32 @@ def problems(members, origins, only=()):
     return errors, unplanned
 
 
+def instances(ir, members, origins):
+    """Name every called instance that the module check can't take from its origin.
+
+    It accepts a leaf predicate over byte views (specializations.py) and a
+    generated signed minimum (scalar.py), and nothing else.
+    """
+    errors = []
+    called = {call["root"]: call["function"] for m in members.values() for call in m["calls"]}
+    for root, name in sorted(called.items()):
+        if root in members or root not in origins:
+            continue
+        try:
+            variant = capture_root(ir, root, specialization=True)
+            functions = variant.evidence["functions"]
+            template = origins[root] not in members and functions[0].get("type_args") == [["T", 5]]
+            leaf = variant.results == [1] and variant.parameters and set(variant.parameters) == {12}
+            if len(functions) == 1 and (name == "min" and template or origins[root] in members and leaf):
+                continue
+            why = "only byte predicates and a signed minimum may be instances"
+        except ValueError as error:
+            why = str(error)
+        callers = [m["function"] for m in members.values() if any(call["root"] == root for call in m["calls"])]
+        errors.append(f"{', '.join(callers)} call an instance of {name} (root {root}) that has no proof: {why}")
+    return errors
+
+
 def main(args):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("function", nargs="*", help="only report calls made by these functions")
@@ -114,6 +140,8 @@ def main(args):
     origins = {n["id"]: n["origin"] for n in ir["nodes"] if n["kind"] == 3 and n.get("origin", -1) >= 0}
     found, unplanned = problems(members, origins, options.function)
     errors.extend(found)
+    if not options.function:
+        errors.extend(instances(ir, members, origins))
     if errors:
         print(f"{len(errors)} problems with calls between planned functions\n" + "\n".join(errors), file=sys.stderr)
         return 1
