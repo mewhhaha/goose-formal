@@ -11,9 +11,11 @@ import ./Wasm.bend as W
 type Around is Data:
   Around{depth: Nat, record: Nat, keys: List<&2,Nat>, m: Nat, limit: Nat}
 
-# The run waits in front of a call.
+# The run waits in front of a call, has split on a test, or is over.
 type Stop is Data:
   Waiting{fuel: Nat, plan: W.Plan, code: W.Code, rest: List<&2,W.Route>, stack: W.Stack, locals: W.Locals, top: Nat, room: Nat, fields: W.Slot}
+  Forked{test: Bool, yes: Stop, no: Stop}
+  Finished{result: S.Value}
   Astray{}
 
 def lends(plan: W.Plan) -> Bool:
@@ -29,6 +31,10 @@ def lends(plan: W.Plan) -> Bool:
 # The same steps as the runner, up to the next call.
 def pause(fuel: Nat, walk: W.Walk, +fields: W.Slot, +f: Around) -> Stop:
   match fuel walk f:
+    case _ W.Walk{W.Resting{s,ls,0n,room},W.End{},W.Arrived{},Nil{}} Around{d,r,keys,m,limit}: Finished{W.procedure_result(s,fields,keys)}
+    case 1n+n W.Walk{W.Active{W.Fork{b,yes,no},+part,+top,+room},+code,+plan,+rest} +f:
+      +n = n
+      Forked{b,pause(n,W.Walk{W.Active{yes,part,top,room},code,plan,rest},fields,f),pause(n,W.Walk{W.Active{no,part,top,room},code,plan,rest},fields,f)}
     case 1n+n W.Walk{W.Active{W.Run{ls,s,st},part,top,room},code,plan,rest} Around{d,r,keys,+m,limit}:
       pause(n,W.active_step(plan,code,rest,part,ls,s,st,top,room,m),fields,Around{d,r,keys,m,limit})
     case 1n+n W.Walk{W.Active{W.Jump{d,ls,st},part,top,room},code,plan,rest} f:
@@ -48,17 +54,19 @@ def pause(fuel: Nat, walk: W.Walk, +fields: W.Slot, +f: Around) -> Stop:
 def waits(p: Stop) -> Bool:
   match p:
     case Waiting{_,plan,_,_,_,_,_,_,_}: lends(plan)
-    case Astray{}: False{}
+    case _: False{}
 
 def running(fuel: Nat, walk: W.Walk, fields: W.Slot, f: Around) -> S.Value:
   match f:
     case Around{d,r,keys,m,limit}: W.procedure_run(d,fuel,walk,r,fields,keys,m,limit)
 
 # The run from a stop, with the call still ahead.
-def ahead(p: Stop, f: Around) -> S.Value:
+def ahead(p: Stop, +f: Around) -> S.Value:
   match p:
+    case Forked{b,yes,no}: S.choose(S.bit(b),ahead(yes,f),ahead(no,f))
+    case Finished{v}: v
     case Waiting{fuel,plan,code,rest,s,ls,top,room,fields}: running(1n+fuel,W.Walk{W.Resting{s,ls,top,room},code,plan,rest},fields,f)
-    case Astray{}: S.Fault{}
+    case _: S.Fault{}
 
 # The test that the callee's room and stack suffice.
 def fits(p: Stop, f: Around) -> Bool:
@@ -86,7 +94,7 @@ def lent(plan: W.Plan, code: W.Code, +s: W.Stack, ls: W.Locals, +fields: W.Slot,
 def callee(p: Stop, f: Around) -> S.Value:
   match p:
     case Waiting{fuel,plan,code,rest,s,ls,top,room,fields}: lent(plan,code,s,ls,fields,f)
-    case Astray{}: S.Fault{}
+    case _: S.Fault{}
 
 def landing(plan: W.Plan, +fields: W.Slot, stack: W.Stack, result: S.Value) -> W.Landing:
   match plan:
@@ -123,12 +131,12 @@ def behind(+plan: W.Plan, code: W.Code, more: List<&2,W.Route>, s: W.Stack, ls: 
 def resumed(p: Stop, result: S.Value, f: Around) -> S.Value:
   match p:
     case Waiting{fuel,plan,code,rest,s,ls,top,room,+fields}: running(fuel,behind(plan,code,rest,s,ls,top,room,fields,result),fields,f)
-    case Astray{}: S.Fault{}
+    case _: S.Fault{}
 
 def next(p: Stop, result: S.Value, f: Around) -> Stop:
   match p:
     case Waiting{fuel,plan,code,rest,s,ls,top,room,+fields}: pause(fuel,behind(plan,code,rest,s,ls,top,room,fields,result),fields,f)
-    case Astray{}: Astray{}
+    case _: Astray{}
 
 def Yes(b: Bool) -> Type:
   match b:
@@ -226,4 +234,6 @@ def called(p: Stop, +f: Around, +out: S.Value, +ok: {fits(p,f) == True{} : Bool}
       +frame : Around = Around{d,r,keys,m,limit}
       %result : {ahead(here,frame) == resumed(here,_,frame) : S.Value}
       step(fuel,plan,code,rest,s,ls,top,room,fields,d,r,keys,m,limit,ok,lending,truly(W.lend_fits(plan,code,top,room,limit),ok))
+    case Forked{_,_,_} _: match lending:
+    case Finished{_} _: match lending:
     case Astray{} _: match lending:
