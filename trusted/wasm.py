@@ -638,7 +638,7 @@ class Target:
     metadata: dict
     bodies: dict
 
-    def modules(self, capture, manual=False):
+    def modules(self, capture, manual=False, conditional=False):
         parameters = capture.parameters
         memory_import = "import ./Memory.bend as Memory\n" if capture.memory else ""
         names = [f"p{i}" for i in range(len(parameters))]
@@ -1055,15 +1055,21 @@ def limits():
         hole = "S.predicate(_)" if capture.predicate else "_"
         reusable = binder.replace("for ", "for +")
         arguments = ", ".join(names + ["m"])
-        implementation = "" if manual else f"def execution({arguments}):\n{body}\n"
+        given = ", allowed" if conditional else ""
+        implementation = "" if manual else f"def execution({arguments}{given}):\n{body}\n"
         prefix = "Target." if manual else ""
         invocation = capture.machine(prefix, vals, self.metadata)
         # A separate backend closes this goal in Verify, where preservation
         # already transports Model.run through the source translation proof.
         transfer = (f"preservation({args}, m, answer, ok)" if manual
                     else f"R.{lemma}(C.tree(), C.inputs({args}), m, answer, ok)")
-        finish = f"""def {prefix}compiled({arguments}, answer, ok):
-  %Equal.sym(S.Value, {invocation}, {goose}, {prefix}execution({arguments})) : {{{hole} == {success} : {result}}}
+        # The source prints a number of a table as it is stored, the machine
+        # prints its 64 bits. The condition may be needed to equate them.
+        premise = (f"  for allowed: {{G.eval(Requires.entry(), C.inputs({args}), S.Exact{{}}) == S.bit(True{{}}) : S.Value}}\n"
+                   if conditional else "")
+        requires = "import ./Requires.bend as Requires\n" if conditional else ""
+        finish = f"""def {prefix}compiled({arguments}{given}, answer, ok):
+  %Equal.sym(S.Value, {invocation}, {goose}, {prefix}execution({arguments}{given})) : {{{hole} == {success} : {result}}}
   {transfer}
 """
         # An existing-row proof can execute on arbitrary words first, then
@@ -1091,7 +1097,7 @@ import ./Model.bend as Model
 import ./Refine.bend as R
 import ./Wasm.bend as W
 import ./Encode.bend as E
-{memory_import}
+{requires}{memory_import}
 {definitions}
 
 def inputs({", ".join(params)}) -> W.Locals:
@@ -1111,12 +1117,12 @@ def scratch():
 
 {limits}{recursion}law execution:
 {binder}  for m: Nat
-  {{{wasm} == {goose} : S.Value}}
+{premise}  {{{wasm} == {goose} : S.Value}}
 
 {implementation}
 law compiled:
 {reusable}  for +m: Nat
-  for answer: {payload}
+{premise}  for answer: {payload}
   for ok: {{Model.run({args}) == {success} : {result}}}
   {{{observed} == {success} : {result}}}
 

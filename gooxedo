@@ -28,7 +28,7 @@ from trusted.capture import Selector, by_value, capture_root, described, replay_
 from trusted.contracts import describe, read_contracts, render, return_value, unique_keys
 from trusted.kernel import VERDICT, audit, digest, kernel_check, kernel_path
 from trusted.layout import checked_indices, layout
-from trusted.obligations import require_total
+from trusted.obligations import conditional_run, require_total
 from trusted.wasm import decode
 
 
@@ -730,7 +730,7 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
         # The path search relates an error report to the source on its own.
         derived = not generate and captured.report is not None and not (proofs / "BACKEND.bend").is_file()
         external = split or derived or backend is not None or (not generate and (proofs / "BACKEND.bend").is_file())
-        modules["Target.bend"], finish = quoted.modules(captured, external)
+        modules["Target.bend"], finish = quoted.modules(captured, external, conditional_run(captured.writer, contracts))
         imports = "import ./Target.bend as Target\n"
         if external:
             if backend is not None:

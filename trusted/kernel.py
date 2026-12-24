@@ -16,6 +16,7 @@ from .capture import (REPORTERS, SCALAR_ROWS, TYPES, by_value, called_queries, e
 from .contracts import read_contracts, render, return_value
 from .layout import Reader, aggregate_loops, audit_layout, describe, layout, skip_body
 from .loops import write_limits
+from .obligations import conditional_run
 
 
 VERDICT = "ALL PROOFS CHECK"
@@ -3198,9 +3199,9 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
     def answers(term, i):
         return f"{{{term} == ({answer_tag}, (x{i}, ())) : {result}}}"
 
-    def transfer(inputs, runner, reuse):
-        i = len(inputs)
-        return (bind(inputs, reuse) + f"∀x{i} : {payload} -> ∀x{i+1} : {answers(model, i)} -> "
+    def transfer(inputs, runner, reuse, guarded=False):
+        i = len(inputs) + int(guarded)
+        return (bind(inputs, reuse) + (f"∀x{len(inputs)} : {condition} -> " if guarded else "") + f"∀x{i} : {payload} -> ∀x{i+1} : {answers(model, i)} -> "
                 + answers(observe(runner), i))
 
     conditional = bool(contracts and contracts.entry)
@@ -3525,9 +3526,13 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                 raise ValueError("unexpected record beside the bytes of a floating-point value")
             name = "write__values" if signature.get("writer") else "run__values"
             runner = f"(Wasm_3a_{name} +Target_3a_code +{slots} x{m})"
-        expected["Target_3a_execution"] = (bind(inputs)
+        # Only a writer that prints a number of a table may need the condition
+        # to run like the source, see obligations.conditional_run.
+        guarded = conditional_run(signature.get("writer"), contracts)
+        premise = f"∀x{len(inputs)} : {condition} -> " if guarded else ""
+        expected["Target_3a_execution"] = (bind(inputs) + premise
             + f"{{{runner} == {evaluate(m)} : Semantics_3a_Value}}")
-        expected["Target_3a_compiled"] = transfer(inputs, runner, True)
+        expected["Target_3a_compiled"] = transfer(inputs, runner, True, guarded)
     i = len(inputs) + int(conditional)
     expected["certified"] = (domain(inputs) + f"(Exists -{payload} -λ-x{i} => "
                              + f"(Pair -{answers(model, i)} -{answers(observe(runner), i)}))")
