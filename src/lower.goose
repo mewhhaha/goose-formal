@@ -10828,6 +10828,11 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
         emit_function(ir, index, work, bodies);
         stages = work.stages;
         if index == root { row_argument = work.row_argument; byte_field = work.byte_field; sequence = work.sequence; procedure = work.procedure; trace = work.trace; field_writer = work.field_writer; }
+        // A callee can hold the only writes to the byte field of the record.
+        if ir.steps && work.byte_field >= 0 {
+            if byte_field >= 0 && byte_field != work.byte_field { reject(ir, ir.nodes[index], "different output field"); }
+            byte_field = work.byte_field;
+        }
         if work.stored_bytes >= 0 {
             if stored_bytes >= 0 && stored_bytes != work.stored_bytes { reject(ir, ir.nodes[index], "stores to different byte tables"); }
             stored_bytes = work.stored_bytes;
