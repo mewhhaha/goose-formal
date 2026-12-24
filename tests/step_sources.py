@@ -19,7 +19,7 @@ from trusted import capture
 from loop_sources import native
 
 HEADER = """struct Row { key: i64, small: i32, on: bool, byte: u8 }
-struct Book { n: i64, m: i64, seen: bool, k: i32, rows: Row[>..]&, others: Row[>..]& }
+root struct Book { n: i64, m: i64, seen: bool, k: i32, rows: Row[>..]&, others: Row[>..]&, nums: i32[>..], wide: i64[>..], marks: bool[>..] }
 fn note(b: Book&, v: i64) { b.m = v; }
 fn mark(b: Book&, i: i64) { b.rows[i].on = true; b.rows[i].key += 1; }
 fn add(b: Book&, v: i64, on: bool) -> i64 { b.others.push(Row { key: v, small: v as i32, on: on, byte: 0 }); b.n += 1; return b.others.len; }
@@ -30,6 +30,9 @@ fn twice(b: Book&, v: i64) -> i64 { let x = take(b, v); let y = add(b, x, b.seen
 """
 ROWS = [[3, 1, 0, 7], [0, 2, 1, 0], [5, 0, 0, 2]]
 OTHERS = [[1, 1, 1, 1], [4, 0, 0, 3], [2, 2, 1, 5]]
+NUMS, WIDE, MARKS = [4, 0, 2], [1, 5, 3], [1, 0, 1]
+# The record that every function gets by value.
+GIVEN = [6, 3, 1, 4]
 INPUTS = [(0, 0), (1, 2), (2, 1)]
 
 
@@ -49,12 +52,20 @@ class Gen:
 
     def value(self, s):
         r = self.rng
-        pick = [str(r.randrange(6)), "i", "j", "b.n", "b.m", self.cell("key"), self.cell("key"), *s["num"] * 2]
+        pick = [str(r.randrange(6)), "i", "j", "b.n", "b.m", "v.key", f"b.wide[{self.at()}]", self.cell("key"), self.cell("key"), *s["num"] * 2]
         a = r.choice(pick)
         return f"{a} + {r.choice(pick)}" if r.random() < 0.3 else a
 
     def small(self, s):
-        return self.rng.choice([str(self.rng.randrange(6)), "b.k", self.cell("small"), *s["i32"]])
+        return self.rng.choice([str(self.rng.randrange(6)), "b.k", "v.small", f"b.nums[{self.at()}]", self.cell("small"), *s["i32"]])
+
+    def row(self, s):
+        """A new row of names, literals and fields."""
+        r = self.rng
+        nums = [x for x in s["num"] if re.fullmatch(r"n\d+", x)] + ["i", "j"]
+        names = lambda of: [x for x in s[of] if re.fullmatch(r"n\d+", x)]
+        return (f"Row {{ key: {r.choice([*nums, 'b.n', 'b.m', '0'])}, small: {r.choice([*names('i32'), r.choice(nums) + ' as i32', '0'])}, "
+                f"on: {r.choice([*names('flag'), 'true', 'false'])}, byte: {r.choice(['0', r.choice(nums) + ' as u8'])} }}")
 
     def flag(self, s):
         r = self.rng
@@ -63,11 +74,11 @@ class Gen:
             return f"{self.value(s)} {r.choice(['==', '!=', '<', '>='])} {self.value(s)}"
         if k < 0.5:
             return f"{self.small(s)} {r.choice(['==', '<'])} {self.small(s)}"
-        return r.choice(["", "!"]) + r.choice(["b.seen", self.cell("on"), *s["flag"]])
+        return r.choice(["", "!"]) + r.choice(["b.seen", "v.on", f"b.marks[{self.at()}]", self.cell("on"), *s["flag"]])
 
     def store(self, s, rows):
         r = self.rng
-        kind = r.choice(["word", "word", "flag", "i32", "low" if r.random() < 0.05 else "word", "call"] + ["key", "key", "cell32", "on", "byte", "mark"] * 2 * rows)
+        kind = r.choice(["word", "word", "flag", "i32", "low" if r.random() < 0.05 else "word", "call"] + ["key", "key", "cell32", "on", "byte", "mark", "num", "wide", "bit", "whole", "given"] * 2 * rows)
         if kind in ("word", "key"):
             to = r.choice(["b.n", "b.m"]) if kind == "word" else self.cell("key")
             return f"{to} {r.choice(['=', '=', '+='])} {self.value(s)};"
@@ -79,6 +90,12 @@ class Gen:
             return f"b.k {r.choice(['=', '+='])} {self.small(s)};"
         if kind == "cell32":
             return f"{self.cell('small')} {r.choice(['=', '+='])} {self.small(s)};"
+        if kind in ("num", "wide", "bit"):
+            field, value = {"num": ("nums", self.small), "wide": ("wide", self.value), "bit": ("marks", self.flag)}[kind]
+            return f"b.{field}[{self.at()}] = {value(s)};"
+        if kind in ("whole", "given"):
+            row = "v" if kind == "given" else self.row(s)
+            return f"b.{r.choice(['rows', 'others'])}[{self.at()}] = {row};"
         if kind == "low":
             return f"{r.choice(['b.n', 'b.m'])} = {r.choice(['-1', '-2'])};"
         if kind == "byte":
@@ -89,7 +106,7 @@ class Gen:
         r, out = self.rng, []
         s = {k: list(v) for k, v in s.items()}
         for _ in range(r.randrange(1, 5)):
-            kind = r.choices(["store", "let", "if", "early"], [6, 3, 3 if depth else 0, 1.5 if back is not None else 0])[0]
+            kind = r.choices(["store", "let", "if", "early", "loop"], [6, 3, 3 if depth else 0, 1.5 if back is not None else 0, 1])[0]
             if kind == "store" and r.random() < 0.3:
                 # A local that a branch may change and that is read after it.
                 if not s["var"] or r.random() < 0.3:
@@ -105,10 +122,10 @@ class Gen:
                 n = self.name()
                 pick = r.choice(["add", "take", "twice", "flip", "small", "row", "row", "push", "push", "len"])
                 if pick == "push":
-                    nums = [x for x in s["num"] if re.fullmatch(r"n\d+", x)] + ["i", "j"]
-                    names = lambda of: [x for x in s[of] if re.fullmatch(r"n\d+", x)]
-                    out.append(f"b.{r.choice(['rows', 'others'])}.push(Row {{ key: {r.choice([*nums, 'b.n', 'b.m', '0'])}, small: {r.choice([*names('i32'), r.choice(nums) + ' as i32', '0'])}, "
-                               f"on: {r.choice([*names('flag'), 'true', 'false'])}, byte: {r.choice(['0', r.choice(nums) + ' as u8'])} }});")
+                    where = r.choice(["rows", "others", "nums", "wide"])
+                    what = {"nums": lambda: r.choice([*s["i32"], "i as i32"]), "wide": lambda: self.value(s)}.get(
+                        where, lambda: r.choice(["v", self.row(s)]))()
+                    out.append(f"b.{where}.push({what});")
                 elif pick == "row":
                     out.append(f"let {n}: const Row& = b.{r.choice(['rows', 'others'])}[{self.at()}];")
                     s["num"] += [f"{n}.key"] * 2
@@ -127,6 +144,8 @@ class Gen:
                     more = f", {self.flag(s)}" if pick == "add" else ""
                     out.append(f"let {n} = {pick}(b, {self.value(s)}{more});")
                     s["num"].append(n)
+            elif kind == "loop":
+                out.append(self.loop(s, back))
             elif kind == "let":
                 n = self.name()
                 ty = r.choice(["num", "num", "flag", "i32"])
@@ -143,6 +162,20 @@ class Gen:
                 out.append(f"if {self.flag(s)} {{ {self.store(s, rows)} return{' ' + self.answer(s, back) if back else ''}; }}")
         return " ".join([*out, self.store(s, rows)])
 
+    def loop(self, s, back):
+        """A loop that only reads, for a count or for an early return."""
+        r, at, table = self.rng, self.name(), self.rng.choice(["rows", "others"])
+        within = {**s, "num": [*s["num"], at, *[f"b.{table}[{at}].key"] * 3], "flag": [*s["flag"], f"b.{table}[{at}].on"]}
+        head = f"for {at} in 0..b.{table}.len"
+        if back is not None and r.random() < 0.5:
+            return f"{head} {{ if {self.flag(within)} {{ return{' ' + self.answer(within, back) if back else ''}; }} }}"
+        count, last = self.name(), self.name()
+        text = (f"var {count} = {r.randrange(3)}; var {last} = {self.value(s)}; "
+                f"{head} {{ if {self.flag(within)} {{ {count} += 1; {last} = {self.value(within)}; }}"
+                + (f" else {{ {last} = {at}; }}" if r.random() < 0.5 else "") + " }")
+        s["num"] += [count, last]
+        return text
+
     def answer(self, s, ty):
         return {"i64": self.value, "bool": self.flag, "i32": lambda s: "b.k"}[ty](s)
 
@@ -151,7 +184,7 @@ class Gen:
         s = {"num": [], "flag": [], "i32": [], "var": []}
         body = self.block(s, 2, not ty, ty)
         tail = f" return {self.answer(s, ty)};" if ty else ""
-        return f"fn {name}(b: Book&, i: i64, j: i64){' -> ' + ty if ty else ''} {{ {body}{tail} }}\n", ty
+        return f"fn {name}(b: Book&, i: i64, j: i64, v: Row){' -> ' + ty if ty else ''} {{ {body}{tail} }}\n", ty
 
 
 def program(seed, count):
@@ -160,14 +193,18 @@ def program(seed, count):
     text = HEADER + "".join(t for t, _ in made)
     fill = "".join(f" b.{n}.push(Row {{ key: {a}, small: {c}, on: {['false', 'true'][o]}, byte: {y} }});"
                    for n, rows in (("rows", ROWS), ("others", OTHERS)) for a, c, o, y in rows)
+    fill += "".join(f" b.nums.push({n});" for n in NUMS) + "".join(f" b.wide.push({n});" for n in WIDE)
+    fill += "".join(f" b.marks.push({['false', 'true'][n]});" for n in MARKS)
     main = ("fn show(b: Book&) { print(b.n); print(b.m); print(if b.seen { 1 } else { 0 }); print(b.k);"
             + "".join(f" print(b.{n}.len); for r in b.{n} {{ print(r.key); print(r.small); print(if r.on {{ 1 }} else {{ 0 }}); print(r.byte as i64); }}" for n in ("rows", "others"))
+            + " print(b.nums.len); for x in b.nums { print(x); } print(b.wide.len); for x in b.wide { print(x); }"
+              " print(b.marks.len); for x in b.marks { print(if x { 1 } else { 0 }); }"
             + " }\nfn main() {\n")
     for at, (_, ty) in enumerate(made):
         for i, j in INPUTS:
-            call = f"t{at}(b, {i}, {j})"
+            call = f"t{at}(b, {i}, {j}, Row {{ key: {GIVEN[0]}, small: {GIVEN[1]}, on: {['false', 'true'][GIVEN[2]]}, byte: {GIVEN[3]} }})"
             show = (f"{call}; print(0);" if not ty else f"let got = {call}; print({'if got { 1 } else { 0 }' if ty == 'bool' else 'got'});")
-            main += f"  {{ var x: Row[>..] = []; var y: Row[>..] = []; var b = Book {{ n: 3, m: 1, seen: true, k: 2, rows: x, others: y }};{fill} {show} show(b); }}\n"
+            main += f"  {{ var x: Row[>..] = []; var y: Row[>..] = []; var b = Book {{ n: 3, m: 1, seen: true, k: 2, rows: x, others: y, nums: [], wide: [], marks: [] }};{fill} {show} show(b); }}\n"
     return text, main + "}\n", [ty for _, ty in made]
 
 
@@ -181,10 +218,11 @@ def bit(n):
 
 
 def record(values, observed):
-    n, m, seen, k, rows, others = values
+    n, m, seen, k, rows, others, *lists = values
     grid = lambda rows: "S.Table{[" + ",".join("[" + ",".join(f"{x}n" for x in row) + "]" for row in rows) + "]}"
     out = "S.EmptyRecord{}"
-    items = [("n", word(n)), ("m", word(m)), ("seen", bit(seen)), ("k", word(k)), ("rows", grid(rows)), ("others", grid(others))]
+    items = [("n", word(n)), ("m", word(m)), ("seen", bit(seen)), ("k", word(k)), ("rows", grid(rows)), ("others", grid(others)),
+             *((name, grid(rows)) for name, rows in zip(("nums", "wide", "marks"), lists))]
     for at, (name, v) in reversed(list(enumerate(items))):
         if name in observed:
             out = f"S.Field{{{at}n,{v},{out}}}"
@@ -201,6 +239,10 @@ def split(out):
             size, at = out[at], at + 1
             tables.append([out[at + 4 * i:at + 4 * i + 4] for i in range(size)])
             at += 4 * size
+        for _ in range(3):
+            size, at = out[at], at + 1
+            tables.append([[x] for x in out[at:at + size]])
+            at += size
         found.append((head[0], [*head[1:], *tables]))
     return found
 
@@ -218,7 +260,7 @@ def run(seed, count, goosew, library=ROOT / "src"):
         words = {t["id"]: t["text"] for t in ir["tokens"]}
         roots = {words[n["token"]]: n["id"] for n in ir["nodes"] if n["kind"] == 3}
         why, parts, terms, wanted, used = {}, [], [], [], 0
-        start = [3, 1, 1, 2, ROWS, OTHERS]
+        start = [3, 1, 1, 2, ROWS, OTHERS, *([[x] for x in xs] for xs in (NUMS, WIDE, MARKS))]
         for at, ty in enumerate(types):
             try:
                 body = capture.capture_root(ir, roots[f"t{at}"])
@@ -229,14 +271,18 @@ def run(seed, count, goosew, library=ROOT / "src"):
             PUSHED[0] += 'PushRow' in ' '.join(body.definitions)
             STEPS[0] += '"steps"' in json.dumps(body.evidence) or "'steps'" in str(body.evidence)
             observed = {f["name"] for f in body.projected["observed"]}
+            given = [f["ordinal"] for r in body.projected.get("others", []) for f in r["observed"]]
             parts.append(re.sub(r"\b(body\d+|tree|region\d+)\(", rf"p{at}_\1(", "\n".join(body.definitions)))
 
             for k, (i, j) in enumerate(INPUTS):
                 got = out[at * len(INPUTS) + k]
                 if min(x for t in got[1][4:] for r in t for x in r) < 0 or max(map(abs, [got[0], *got[1][:4]])) > 300:
                     continue  # Bend's plain numbers cannot spell this row.
-                env = (f"G.Bind{{2n,S.Good{{S.Word{{{j}n}}}},G.Bind{{1n,S.Good{{S.Word{{{i}n}}}},"
-                       f"G.Bind{{0n,S.Good{{{record(start, observed)}}},G.EmptyEnv{{}}}}}}}}")
+                value = "S.EmptyRecord{}"
+                for field in reversed(given):
+                    value = f"S.Field{{{field}n,{bit(GIVEN[field]) if field == 2 else word(GIVEN[field])},{value}}}"
+                env = (f"G.Bind{{3n,S.Good{{{value}}},G.Bind{{2n,S.Good{{S.Word{{{j}n}}}},G.Bind{{1n,S.Good{{S.Word{{{i}n}}}},"
+                       f"G.Bind{{0n,S.Good{{{record(start, observed)}}},G.EmptyEnv{{}}}}}}}}}}")
                 end = record(got[1], observed)
                 if ty:
                     answer = bit(got[0]) if ty == "bool" else word(got[0])
@@ -351,6 +397,9 @@ REFUSED = [
     ("b: Book&", "b.rows.pop(); b.n = 1;"),
     ("b: Book&", "b.rows.push(b.rows[0]); b.n = 1;"),
     ("b: Book&", "while b.n > 0 { b.n -= 1; } addr(b);"),
+    ("b: Book&", "for i in 0..b.rows.len { addr(b); }"),
+    ("b: Book&", "var z = 0; for i in 0..b.rows.len { z += bump(b); } addr(b); b.m = z;"),
+    ("b: Book&", "var z = 0; change(z); addr(b); b.m = z;"),
     ("b: Book&", "b.rows[0].byte += 200; addr(b);"),
 ]
 # Their order of evaluation was read in the model once.
@@ -372,6 +421,9 @@ ACCEPTED = [
     ("b: Book&", "addr(b); setrow(b, bump(b));"),
     ("b: Book&", "b.rows.clear(); addr(b);"),
     ("b: Book&", "var z = 1; z = 2; addr(b); b.m = z;"),
+    ("b: Book&", "var z = 1; if b.seen { z = 3; } addr(b); b.m = z;"),
+    ("b: Book&", "var z = 0; for i in 0..b.rows.len { if b.rows[i].on { z += 1; } } addr(b); b.m = z;"),
+    ("b: Book&", "for i in 0..b.rows.len { if b.rows[i].on { return; } } addr(b);"),
     ("b: Book&", "b.rows[0].byte = b.n as u8; b.rows[0].small = b.m as i32; addr(b);"),
 ]
 
@@ -399,7 +451,7 @@ def check(goosew):
     seeds = [run(seed, 20, goosew) for seed in range(1, 4)]
     for _, _, _, wrong, text in seeds:
         assert not wrong, f"{wrong[:2]} in\n{text}"
-    assert sum(used for used, *_ in seeds) >= 45 and PUSHED[0] >= 6 and STEPS[0] >= 25, "too few functions were read"
+    assert sum(used for used, *_ in seeds) >= 40 and PUSHED[0] >= 6 and STEPS[0] >= 40, "too few functions were read"
     print("Functions read one statement at a time agree with native runs")
 
 

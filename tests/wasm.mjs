@@ -184,7 +184,8 @@ const profiled = wasm.empty_pages ? expose(expose(globals, 6, 3, "u"), 8, 3, "a"
   : wasm.spare_bytes || wasm.spare_lengths || wasm.empty_channels || wasm.growth_stride
     ? expose(globals, 11, 3, "a") : globals;
 const listed = loopFunctions[name]?.list ? expose(expose(profiled, 3, 3, "n"), 9, 3, "e") : profiled;
-const module = new WebAssembly.Module((wasm.growth_stride || wasm.procedure || wasm.recursive) && wasm.scratch_bytes
+// The module of a small example has a fixed end of the stack in place of this variable.
+const module = new WebAssembly.Module((wasm.growth_stride || wasm.procedure || wasm.recursive) && wasm.scratch_bytes && name !== "restart"
   ? expose(listed, 10, 3, "l") : listed);
 const imports = {};
 for (const dependency of WebAssembly.Module.imports(module)) {

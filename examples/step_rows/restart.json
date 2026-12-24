@@ -1,0 +1,45 @@
+[
+ {
+  "function": "restart",
+  "requires": [
+   "&&",
+   [
+    "<",
+    "i",
+    [
+     "len",
+     [
+      "field",
+      "b",
+      "flags"
+     ]
+    ]
+   ],
+   [
+    "||",
+    [
+     "cell",
+     [
+      "field",
+      "b",
+      "flags"
+     ],
+     "i",
+     "value"
+    ],
+    [
+     "<",
+     "i",
+     [
+      "len",
+      [
+       "field",
+       "b",
+       "rows"
+      ]
+     ]
+    ]
+   ]
+  ]
+ }
+]

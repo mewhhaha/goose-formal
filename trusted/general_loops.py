@@ -88,7 +88,9 @@ class GeneralLoops:
 
     def has_general_loop(self, fn):
         # A recursive query keeps the loop rule of its own shape.
-        return (self.general and not fn["flags"] & 16
+        # A record procedure reads the loops of its queries this way too.
+        chosen = self.general or self.steps and self.functions and fn["id"] != next(iter(self.functions))
+        return (chosen and not fn["flags"] & 16
                 and any(n["kind"] in (28, 29, 30) for n in self.below(self.node(fn["right"]))))
 
     def loop_function(self, fn, statements, results, scope):
@@ -203,7 +205,13 @@ class GeneralLoops:
             return f"G.If{{{test}, {yes}, {no}}}"
         require(not tail, "statement behind a jump")
         if n["kind"] == 33:
-            if place.written is None:
+            if place.written is None and not place.results:
+                # The caller of this statement list supplies the record.
+                require(n["symbol"] == fn["symbol"] and n["type_id"] == 0 and place.valued
+                        and all(n[k] == -1 for k in ("next", "first", "left", "right", "third", "captures")),
+                        "expected a return without a value")
+                answer = "G.Integer{0n}"
+            elif place.written is None:
                 answer = self.returned(fn, n, place.results, scope)
             else:
                 require(n["symbol"] == fn["symbol"] and all(n[k] == -1 for k in ("next", "left", "right", "third", "captures")),
@@ -335,7 +343,7 @@ class GeneralLoops:
         limit, wrapper = self.loop_limit(entry, table)
         found = {"limit": limit, "loops": held}
         place.loops.append(found)
-        live = sorted({*(self.bindings[s]["slot"] for s in scope), *place.hidden})
+        live = sorted({*(self.bindings[s]["slot"] for s in scope if s not in self.same), *place.hidden})
         same = [(s, name(s)) for s in live]
         hidden = (*place.hidden, *own)
         again = rebind([*same, *steps], "G.Recur{}")
@@ -411,6 +419,8 @@ class GeneralLoops:
     def loop_table(self, base, scope):
         """The term of a table or slice, its layout and the parameter of a slice."""
         slot = self.bindings[base["symbol"]]["slot"] if base["kind"] == 17 and base["symbol"] in scope else None
+        if base["symbol"] in self.same:
+            slot = None  # The parameter stands for a table of the record.
         if slot is not None and self.is_bytes(base["type_id"]):
             return self.term(base["id"], scope), None, slot
         data, layout = self.table(base, scope)

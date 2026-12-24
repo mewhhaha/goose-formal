@@ -246,7 +246,7 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Precedence.bend", "Agreement.bend", "
                      "PagedLaws.bend", "PagedEntry.bend",
                      "KeyHash.bend", "KeyTranslation.bend", "KeySource.bend", "KeyValue.bend",
                      "KeyLoop.bend", "KeyWindow.bend", "KeyMachine.bend",
-                     "RowMatch.bend", "RowRange.bend", "RowBound.bend", "Countdown.bend", "Falling.bend", "Capped.bend", "TextPart.bend", "TextPartCode.bend", "LoopFrames.bend", "WorkList.bend", "WorkSearch.bend", "RowChoice.bend",
+                     "RowMatch.bend", "RowRange.bend", "RowBound.bend", "Countdown.bend", "Falling.bend", "Capped.bend", "Midway.bend", "TextPart.bend", "TextPartCode.bend", "LoopFrames.bend", "WorkList.bend", "WorkSearch.bend", "RowChoice.bend",
                      "RowWalk.bend", "RowProjection.bend", "RowRead.bend", "RowStep.bend",
                      "RowSearch.bend", "RowBranch.bend", "RowState.bend", "RowLoop.bend",
                      "RowBackend.bend",
@@ -959,6 +959,12 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             continue
         place = declared(captured.record_positions[i])
         position = "leading" if place == 1 else f"parameter {place}"
+        if by_value(layout) and "steps" in (captured.emission or {}):
+            receipt["assumptions"].append(
+                f"The {position} {layout['name']} value arrives as the address of a complete, live copy that stays "
+                "constant during the call. It lies apart from the written record, its tables and their free space. "
+                f"Its projected inputs in declaration order are {description or 'empty'}.")
+            continue
         if by_value(layout):
             receipt["assumptions"].append(
                 f"The {position} {layout['name']} value arrives as the address of a complete record that stays "

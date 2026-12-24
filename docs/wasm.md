@@ -1082,7 +1082,10 @@ passes the address of a complete record, as it does for a `const`
 reference, and that address can be the caller's own row. A copy and the
 original can't be told apart as long as nothing writes, so the capture and
 the kernel refuse every write beside such a parameter, in the function
-and in its callees. A [record that is appended](../examples/row_push/arguments)
+and in its callees. The rule that reads one statement at a time is the
+exception: there the receipt asks for a copy that lies apart from the
+written record, the value can become a whole row, and no such function
+hands it on. A [record that is appended](../examples/row_push/arguments)
 has its own profile. The [examples](../examples/record_values/records.goose) and
 [tests](../tests/record_values.py) cover values before and behind a
 reference, two values at the same address, and forged receipts. A

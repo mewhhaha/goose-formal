@@ -24,6 +24,14 @@ const kind = (p, id) => id < 0n || id >= BigInt(p.types.length) ? 0n : p.types[N
 // `(1 << n) - 1` with the shift count and the overflow of the machine.
 const mask = n => BigInt.asIntN(64, (1n << (n & 63n)) - 1n);
 const UPDATES = {
+  // The functions of examples/step_rows.
+  exchange([b, v], i) { b.count = at(b.rows, i).key; b.rows[Number(i)] = {...v}; },
+  restart([b], i, key) {
+    if (at(b.flags, i)) return;
+    at(b.rows, i);
+    b.rows[Number(i)] = {key, small: 0n, on: 1n};
+    b.flags[Number(i)] = 1n;
+  },
   coro_reset([c]) { reset(c); },
   watch_chk_clear_syn_cache([module]) { reset(module); },
   driver_stats_clear([module]) { reset(module, {ws_stats_valid: 0n, ws_stats_functions: 0n}); },
@@ -198,7 +206,7 @@ export function stepWriter(name, call, instance, {signature, wasm}) {
     if (stack) {
       // The scratch area ends exactly where the receipt lets it end.
       instance.exports.s.value = frame;
-      instance.exports.l.value = frame + stack;
+      if (name !== "restart") instance.exports.l.value = frame + stack;
     }
     const write = bytes => {
       for (const table of tables) table(bytes);

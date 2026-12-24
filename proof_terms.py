@@ -548,8 +548,9 @@ class Book:
                 v = self.force(v)
                 if type(v) is Closure:
                     expr, env = v.expr, v.env
-                elif type(v) is Term and v.name == FUNCTION and len(stack) == 1:
-                    return self.force(self.applied(v, stack.pop()))
+                elif type(v) is Term and v.name == FUNCTION and stack:
+                    # A quoted function takes its arguments one at a time.
+                    expr, env = ("var", 0), (self.applied(v, stack.pop()),)
                 else:
                     raise Unsupported("not a function")
             elif op == "tag":
