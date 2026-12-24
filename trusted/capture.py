@@ -1643,26 +1643,34 @@ class Projection(GeneralLoops):
                                  "name": name["text"]}
         return f"G.Name{{{self.globals[sym]['slot']}n}}"
 
-    def variable_layout(self, fields):
-        """The sizes of the module variables and their offsets from the first address of the module.
+    def data_places(self):
+        """The declaration token, size and address of the module's data, in the order of the declarations.
 
         A declaration of an unknown kind ends the list, since every later address depends on it.
         """
-        places, address = {}, 1024
+        address = 1024
         for i in range(len(self.symbols)):
             symbol = row(self.symbols, i)
-            if symbol["owner"] != -1 or not symbol["flags"] & 2 or symbol["type_id"] < 0:
+            if not symbol["flags"] & 2 or symbol["type_id"] < 0:
                 continue
+            # The record of the variables has symbols of its own behind all others.
+            if self.module_record is not None and symbol["owner"] == self.module_record:
+                break
             decl = row(self.nodes, symbol["node"])
-            require(symbol["flags"] in (2, 10) and decl["kind"] == 10 and decl["symbol"] == i
+            require(symbol["owner"] == -1 and symbol["flags"] in (2, 10) and decl["kind"] == 10 and decl["symbol"] == i
                     and decl["type_id"] == symbol["type_id"], "unsupported module data declaration")
             try:
                 size, align = self.global_size(row(self.types, symbol["type_id"]))
             except ValueError:
                 break
             address += -address % align
-            places[decl["token"]] = size, address - 1024
+            require(size > 0 and address + size <= 1 << 32, "invalid module allocation")
+            yield i, decl["token"], size, address
             address += size
+
+    def variable_layout(self, fields):
+        """The sizes of the module variables and their offsets from the first address of the module."""
+        places = {token: (size, address - 1024) for _, token, size, address in self.data_places()}
         found = [places.get(f["token"], (0, None)) for f in fields]
         return [size for size, _ in found], [offset for _, offset in found]
 
