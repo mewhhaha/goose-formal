@@ -1406,6 +1406,25 @@ def scalar_store(action, member, nodes, tokens):
             or op == "-=" and ty in (5, 9))
 
 
+def record_probe(root, nodes, loops):
+    """The one loop of a record update moves an i64 cursor over the rows of a table."""
+    probe = root.get("probe")
+    if type(probe) is not dict or set(probe) != {"loop", "cursor"} or loops != [probe["loop"]] or root["stores"] != [0]:
+        return False
+    loop, seed = nodes[probe["loop"]], nodes[probe["cursor"]]
+    read = nodes[nodes[loop["left"]]["left"]]
+    moves = [n["id"] for n in nodes.values() if n["kind"] == 36 and nodes[n["left"]]["kind"] == 17]
+    last = nodes[nodes[loop["right"]]["first"]]
+    for _ in nodes:
+        if last["next"] == -1:
+            break
+        last = nodes[last["next"]]
+    return (loop["kind"] == 28 and seed["kind"] == 10 and seed["flags"] & 1 and seed["type_id"] == 5
+            and seed["next"] == loop["id"] and read["kind"] == 22 and nodes[read["right"]]["kind"] == 17
+            and nodes[read["right"]]["symbol"] == seed["symbol"] and moves == [last["id"]]
+            and nodes[last["left"]]["symbol"] == seed["symbol"])
+
+
 def stored_fields(capture):
     """Bind every assignment to one of several exclusive records.
 
@@ -1414,6 +1433,10 @@ def stored_fields(capture):
     nodes = {n["id"]: n for n in capture["nodes"]}
     tokens = {t["id"]: t["text"] for t in capture["tokens"]}
     root = capture["functions"][0]
+    made = root.get("row_constructor", {"item": -1, "declaration": -1})
+    if (type(made) is not dict or set(made) != {"item", "declaration"}
+            or "row_constructor" in root and nodes[made["item"]]["type_id"] != nodes[made["declaration"]]["type_id"]):
+        raise ValueError("invalid constructed row of an exclusive record")
     projected = root["projected"]
     records = [projected, *projected.get("others", [])]
     owners = {i: set() for i in root["stores"]}
@@ -1442,7 +1465,8 @@ def stored_fields(capture):
     # that writes, also through another function, may not repeat the write.
     for _ in bodies:
         writers |= {s for s, body in bodies.items() if any(n["kind"] == 20 and n["symbol"] in writers for n in body)}
-    if any(n["kind"] in (28, 29, 30) for s in writers for n in bodies[s]):
+    loops = [n["id"] for s in writers for n in bodies[s] if n["kind"] in (28, 29, 30)]
+    if loops and not record_probe(root, nodes, loops):
         raise ValueError("unsupported loop over several exclusive records")
 
     def owned(member):
@@ -1468,8 +1492,15 @@ def stored_fields(capture):
         header = nodes[base["left"]] if base["kind"] == 18 else base
         plain = (action["integer"] == 36 and tokens[action["token"]] == "="
                  and member["type_id"] == nodes[action["right"]]["type_id"])
+        item = nodes.get(action["right"], {})
+        # Only an update of a single record can store a whole row or merge
+        # a value of the column's type.
+        single = len(records) == 1 and (
+            element and plain and item["kind"] == 26 and made["item"] == item["id"]
+            or nodes[index["right"]]["kind"] == 17 and member["type_id"] == item["type_id"]
+            and (action["integer"], tokens[action["token"]], member["type_id"]) in ((32, "|=", 8), (26, "+=", 4)))
         if (index["kind"] != 22 or header["kind"] != 21 or not owned(header)
-                or not (plain and member["type_id"] in (4, 5, 6, 8)
+                or not (single or plain and member["type_id"] in (4, 5, 6, 8)
                         or flag_store(action, member, index, nodes, tokens)
                         or flag_union(action, member, index, nodes, tokens))):
             raise ValueError("invalid row assignment to an exclusive record")
@@ -2046,14 +2077,19 @@ def audit_inputs(kernel, signature, capture, function, target):
                                or root.get("revision") is not None):
         raise ValueError("invalid output record selection")
     stores = root.get("stores")
-    if "stores" in root and (type(stores) is not list or len(stores) < 2 or not projected or root["results"]
+    if "stores" in root and (type(stores) is not list or not stores or not projected or root["results"]
+                             or (len(stores) == 1) != ("others" not in projected)
                              or any(type(i) is not int for i in stores) or stores != sorted(set(stores))
-                             or any(k in root for k in ("receiver", "revision", "link", "emission", "guarded_push", "walk",
+                             or any(k in root for k in ("receiver", "revision", "link", "emission", "guarded_push",
                                                         "row_argument", "writer", "product", "output", "offset_ref",
                                                         "slice_id", "integer_slices", "row_slices", "fold", "descent",
                                                         "resized", "edit_append", "trace", "extension"))
+                             or len(stores) == 1 and len(capture["functions"]) != 1
+                             or ("walk" in root) != ("probe" in root)
                              or any("stores" in fn for fn in capture["functions"][1:])):
         raise ValueError("invalid selection of several written records")
+    if "probe" in root and stores != [0]:
+        raise ValueError("unexpected probe of a table")
     link = root.get("link")
     revision = root.get("revision")
     trace = root.get("trace")
@@ -2323,6 +2359,8 @@ def audit_inputs(kernel, signature, capture, function, target):
             embedded.append(inner)
             groups.append((len(fields), observed))
             fields.extend(observed)
+        if stores == [0] and len({f["table"]["row"] for f in fields if "table" in f}) != sum("table" in f for f in fields):
+            raise ValueError("slices of one row type can share rows")
         if positions != list(range(len(records))) and any(
                 k in root for k in ("revision", "resized", "extension", "guarded_push", "append_field", "descent",
                                     "descent_query", "fold", "nest", "link", "emission", "row_argument")):
@@ -2831,6 +2869,9 @@ def audit_inputs(kernel, signature, capture, function, target):
                                 or writer and (writer.get("loop_bound") or writer.get("growth"))):
                 value = f"(Semantics_3a_word64 {name})"
                 name = f"(Semantics_3a_bits64 {name})"
+            if t in (4, 8) and root.get("stores") == [0]:
+                value = f"(Semantics_3a_word32 {name})"
+                name = f"(Semantics_3a_bits32 {name})"
             slot = constructor("Wasm_3a_" + kind, name)
         if offset_ref and i == 1:
             slot = constructor("Wasm_3a_RefWord", f"x{record}", nat(0), name)
@@ -3157,6 +3198,9 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             index, = [i for i, f in enumerate(signature["projected"]["observed"]) if f["ordinal"] == rebuild["extent"]]
             run = "rebuilt" if signature["results"] else "index"
             runner = f"(Wasm_3a_run__{run} +Target_3a_code +{slots} x{m} x{index})"
+        elif signature.get("stores") == [0]:
+            visits = ZERO if walk is None else constructor("Succ", f"(Semantics_3a_rows x{walk})")
+            runner = f"(Wasm_3a_run__mixed +Target_3a_code +{slots} x{m} {visits})"
         elif signature.get("stores"):
             runner = f"(Wasm_3a_run__stores +Target_3a_code +{slots} x{m})"
         elif signature.get("resized") is not None:

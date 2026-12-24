@@ -243,6 +243,8 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "SlotAppend.bend", "SlotSource.bend", "SlotRows.bend", "SlotSafety.bend", "SlotCalls.bend", "SlotLaws.bend", "SlotMachine.bend", "RowPlace.bend",
                      "PrefixSearch.bend", "RowSlot.bend", "GuardRow.bend", "GuardRowSource.bend", "GuardRowSearch.bend", "GuardRowMachine.bend", "GuardRowLaws.bend",
                      "LengthRow.bend", "LengthRowSource.bend", "LengthRowSearch.bend", "LengthRowMachine.bend", "LengthRowLaws.bend",
+                     "FactRow.bend", "FactRowCells.bend", "FactRowProbe.bend", "FactRowVisit.bend", "FactRowRun.bend", "FactRowMachine.bend",
+                     "FactRowSource.bend", "FactRowWalk.bend", "FactRowTree.bend", "FactRowLaws.bend", "FactRowSafety.bend",
                      "LastMark.bend", "MarkSearch.bend", "MarkMachine.bend",
                      "NumericRange.bend", "NumericWalk.bend", "NumericForm.bend", "NumericModel.bend", "NumericChoice.bend",
                      "FloatBytes.bend", "LiteralTree.bend", "LiteralResult.bend", "LiteralCall.bend", "LiteralScalar.bend", "FloatTreeCall.bend", "FloatLiteralTree.bend", "FloatLiteralResult.bend", "FloatLiteralCall.bend", "FloatLiteralWalk.bend",
@@ -978,6 +980,9 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         elif captured.stores:
             names = ", ".join(str(captured.record_positions[i] + 1) for i in captured.stores)
             receipt["assumptions"].append(
+                "The referenced record is exclusive. Its fields, slice headers and slice contents are pairwise "
+                "disjoint and disjoint from every other input. Slice lengths are unchanged. "
+                "The result is the final projection of every read or written field." if captured.stores == [0] else
                 f"Record parameters {names} are exclusive. Their fields, table headers and table contents are "
                 "pairwise disjoint and disjoint from every other input. Table lengths are unchanged. "
                 "The result pairs the final projections of these records in parameter order, "

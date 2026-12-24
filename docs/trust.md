@@ -814,6 +814,33 @@ addition of 256 fits and feeds the same word operation. The three
 field-update proofs concern the behavior of these compiler routines.
 They make no claim about the strength of the hash.
 
+### Updating several slices of one record
+
+[`opt_collect_fact`](../examples/optimizer/collect-fact/LAWS.bend) finds
+a row through a table of hash slots, and then updates the row or stores a
+new one. The signature lists `stores` as `[0]`: the first parameter is
+the only record and the only thing written. This form is for a function
+with a loop, a constructed row or stores into two slices. It calls no
+query. Any other update of one record keeps its older model.
+
+- The function can have one loop, a probe. An `i64` cursor selects a row
+  in the loop's test, and only the last statement of the body moves it.
+  The body can write only before it returns. The model allows one visit
+  for each row and one more, in the source and in the Wasm run. A probe
+  that needs more visits is a fault.
+- A constructed row replaces an existing row one column at a time. The
+  compiled code builds the row in its own stack frame and copies it. The
+  Wasm model accepts the copy only if the stored cells fill the row
+  without a gap.
+- `+=` on an `i32` column is checked for overflow in the source. Every
+  compound assignment reads the row again after the stores before it.
+- An `i32` or `u32` argument enters both models as its low 32 bits,
+  because that is what a store keeps.
+- Two slices with the same row type could share rows, so the auditor
+  rejects them. The callers must keep the record, its slice headers and
+  the contents of its slices disjoint. `checkStores` in
+  [receiver.mjs](../tools/receiver.mjs) checks those ranges before a call.
+
 ### Updating several records
 
 A procedure can also write more than one of its record parameters, as in
@@ -843,7 +870,8 @@ The kernel rebuilds the list's roles from the archive. Each assignment
 must reach its field or row through a parameter of the record it
 changes. All record parameters must refer to different structs. A callee
 that itself writes several records, a loop in the function's own body and
-an append are outside this model.
+an append are outside this model. A single written record has
+[its own form](#updating-several-slices-of-one-record) with one loop.
 
 In the Wasm model each written record has a separate state, and every
 pointer carries the number of its record. A load, store or address
