@@ -1493,6 +1493,9 @@ def decode(ir, captured, source, indices, module):
             meta["procedure"] = procedure.plan(captured, bodies, located, indices, main,
                                                lambda index: writer_space(ir, functions, index), frame_peaks(bodies, main, 48))
             meta["spare_bytes"] = meta["procedure"]["room"]
+            if appends := emission.get("appends"):
+                positions = value_positions(functions[0])
+                meta["spare_lengths"] = [len(captured.fields) + positions.index(i) for i in appends]
         else:
             meta["spare_bytes"] = sum(spaces) if "calls" in emission else emission["capacity"]
     for i, table in captured.tables.items():

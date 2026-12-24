@@ -9006,6 +9006,30 @@ fn pop_builtin(ir: IR, n: Node) -> bool {
     return s.flags == (S_FUNCTION | S_BUILTIN) && s.declaration < 0 && s.name >= 0 && ir.tokens[s.name].pop_name;
 }
 
+fn append_builtin(ir: IR, n: Node) -> bool {
+    if n.kind != N_CALL || n.symbol < 0 || n.first < 0 { return false; }
+    let s = ir.symbols[n.symbol];
+    return s.flags == (S_FUNCTION | S_BUILTIN) && s.declaration < 0 && s.name >= 0 && ir.tokens[s.name].append_name;
+}
+
+fn length_builtin(ir: IR, n: Node) -> bool {
+    if n.kind != N_CALL || n.symbol < 0 || n.first < 0 { return false; }
+    let s = ir.symbols[n.symbol];
+    return s.flags == (S_FUNCTION | S_BUILTIN) && s.declaration < 0 && s.name >= 0 && ir.tokens[s.name].len_name;
+}
+
+// The position of the parameter with this name.
+fn named_parameter(ir: IR, f: Node, symbol: i64) -> i64 {
+    var id = f.first;
+    var slot = 0;
+    while id >= 0 {
+        if ir.nodes[id].symbol == symbol { return slot; }
+        id = ir.nodes[id].next;
+        slot++;
+    }
+    return -1;
+}
+
 // The scalars that a function read one statement at a time may take or return.
 fn step_value(ty: i64) -> bool { return ty == BOOL || ty == I32 || ty == I64; }
 
@@ -9020,7 +9044,7 @@ fn emit_procedure(c: Context, start: i64, work: Work&, out: u8[>..]&) -> bool {
     var param = c.function.first;
     while param >= 0 {
         let ty = ir.nodes[param].ty;
-        if ty != I64 && ty != BOOL && !(ir.steps && step_value(ty)) && !projected(ir, ty) { return false; }
+        if ty != I64 && ty != BOOL && !(ir.steps && (step_value(ty) || ty >= 0 && byte_slice(ir.types[ty]))) && !projected(ir, ty) { return false; }
         param = ir.nodes[param].next;
     }
     work.written = slot;
@@ -9127,6 +9151,22 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
             out.append("S.chain(");
             edit_action(Context { ir, bindings, f, work.written }, at, work, out);
             out.append(str(", +v", work.written, " => "));
+            close++;
+        } else if ir.steps && append_builtin(ir, n) {
+            let first = ir.nodes[n.first];
+            if n.ty != 0 || n.coerced >= 0 || first.kind != N_MEMBER || !buffer_type(ir, first.ty) || first.next < 0 ||
+               ir.nodes[first.next].next >= 0 { reject(ir, n, "expected an append to a byte field"); }
+            let slot, key = member(ctx, first, work, true);
+            if slot != work.written { reject(ir, n, "append outside the written record"); }
+            let text = ir.nodes[first.next];
+            let from = if text.kind == N_NAME { named_parameter(ir, f, text.symbol) } else { -1 };
+            if from < 0 || text.coerced >= 0 || !byte_slice(ir.types[text.ty]) || parameter(ir, f, from).ty != text.ty {
+                reject(ir, text, "expected a byte slice parameter");
+            }
+            if work.byte_field >= 0 && work.byte_field != first.symbol { reject(ir, n, "different output field"); }
+            work.byte_field = first.symbol;
+            out.append(str("S.chain(S.update(S.settle(S.apply(~S.splice, S.member(v", work.written, ", ", key, "n), v", from,
+                           ")), v", work.written, ", ", key, "n), +v", work.written, " => "));
             close++;
         } else if push_builtin(ir, n) || pop_builtin(ir, n) {
             let pushes = push_builtin(ir, n);
@@ -9648,7 +9688,7 @@ fn push_item(c: Context, item_id: i64, element: i64, work: Work&, out: u8[>..]&)
         } else if (part.ty == I64 || part.ty == I32 || part.ty == U8) && value.ty == part.ty &&
                   ((value.kind == N_INTEGER && value.integer == 0) ||
                    ((value.kind == N_NAME || value.kind == N_MEMBER ||
-                     (value.kind == N_CALL && work.origin >= 0)) && part.ty == I64) ||
+                     (value.kind == N_CALL && (work.origin >= 0 || ir.steps && length_builtin(ir, value)))) && part.ty == I64) ||
                    (value.kind == N_CAST && part.ty == I32 &&
                     (value.flags & F_WRAPPING_CAST) == 0 && value.left >= 0 &&
                     (ir.nodes[value.left].kind == N_NAME || ir.nodes[value.left].kind == N_CALL) &&

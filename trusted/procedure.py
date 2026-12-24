@@ -157,6 +157,9 @@ class Trace:
         elif kind in LOAD:
             address = self.pop()
             use(address)
+            if self.rows and kind == "Load64" and address and address[0] == "at" and self.tables[address[1]] == "code":
+                # The open buffer has no header that is read as a whole.
+                writes.append(CELLS)
             if self.rows and address and address[0] == "at":
                 # The header leads to the rows and to the arena. A column is a number.
                 part = {0: "rows", 8: "pool"}.get(op[1] if len(op) > 1 else 0) if len(address) == 3 else None

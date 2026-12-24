@@ -1978,7 +1978,7 @@ def audit_procedure(capture, root, emission, groups, target):
         # Any record. Only the tables that change need a header with an arena.
         changed = {*emission["pushes"], *emission["pops"], *emission.get("revises", ())}
         if (set(emission) != {"allocates", "procedure", "steps", "calls", "pushes", "pops", "stores", "revises", "rows"}
-                | ({"written"} if len(groups) > 1 else set()) | ({"code"} if "code" in emission else set())
+                | ({"written"} if len(groups) > 1 else set()) | {k for k in ("code", "appends") if k in emission}
                 or emission["allocates"] is not False or emission["procedure"] is not True or emission["steps"] is not True
                 or root["results"] not in ([], [1], [4], [5])
                 or not changed <= set(tables) or code in changed
@@ -1992,7 +1992,11 @@ def audit_procedure(capture, root, emission, groups, target):
                 or sorted(set(emission["revises"])) != [k for k, t in tables.items() if t.get("revise")]
                 or any(t.get(k) for t in tables.values() for k in ("grow", "push"))
                 or sorted(set(emission["pops"])) != taken
-                or any(k not in observed or k in tables for k in emission["stores"])):
+                or any(k not in observed or k in tables for k in emission["stores"])
+                or "appends" in emission and (
+                    "code" not in emission or not isinstance(emission["appends"], list) or not emission["appends"]
+                    or any(type(i) is not int or i not in value_positions(root) or root["params"][i] != 12
+                           for i in emission["appends"]))):
             raise ValueError("invalid record procedure")
     elif (set(emission) != {"allocates", "procedure", "calls", "pushes", "pops", "stores", "events", "code", "rows"}
             | ({"written"} if len(groups) > 1 else set())
@@ -2028,7 +2032,8 @@ def audit_procedure(capture, root, emission, groups, target):
             or target.get("spare_bytes") != plan["room"]
             or not isinstance(free, list) or [k for k, n in free] != sorted({k for k, n in free})
             or any(offsets.get(k) not in grown or type(n) is not int or not 0 < n < 256 for k, n in free)
-            or any(k in target for k in ("spare_lengths", "reserved_local_bytes", "reserved_row_bytes",
+            or target.get("spare_lengths", []) != spare_slices(root)
+            or any(k in target for k in ("reserved_local_bytes", "reserved_row_bytes",
                                          "reserved_rows", "emission_sites"))):
         raise ValueError("invalid reservation for an emission procedure")
 
@@ -2036,6 +2041,22 @@ def audit_procedure(capture, root, emission, groups, target):
 def written_record(function):
     """The record that an emission procedure writes, among all its records."""
     return (function.get("emission") or {}).get("written", 0)
+
+
+def spare_slices(function):
+    """The inputs of the byte slices that a procedure appends. All record fields come first."""
+    fields = sum(len(r["observed"]) for r in projected_records(function))
+    positions = value_positions(function)
+    return [fields + positions.index(i) for i in function["emission"].get("appends", ())]
+
+
+def free_bytes(wasm):
+    """The free bytes assumed by an appending body: a number, and the length of each appended slice."""
+    room = nat(wasm["spare_bytes"], 8191)
+    for j, pos in enumerate(wasm.get("spare_lengths", [])):
+        count = f"(Semantics_3a_count x{pos})"
+        room = f"(Nat.add {room} {count})" if j or wasm["spare_bytes"] else count
+    return room
 
 
 def procedure_call(slots, m, signature, wasm):
@@ -2047,7 +2068,7 @@ def procedure_call(slots, m, signature, wasm):
     if len(records) > 1:
         run = f"run__beside +{nat(signature['written'])}"
     return (f"(Wasm_3a_{run} +{nat(wasm['procedure']['depth'])} +Target_3a_code +{slots} +x{m} "
-            f"+Target_3a_plan +{keys} +{nat(wasm['spare_bytes'], 8191)} +{nat(wasm['procedure']['stack'], 8191)})")
+            f"+Target_3a_plan +{keys} +{free_bytes(wasm)} +{nat(wasm['procedure']['stack'], 8191)})")
 
 
 def emission_call(slots, m, observed, wasm):

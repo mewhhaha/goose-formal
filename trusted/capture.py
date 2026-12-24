@@ -773,7 +773,7 @@ class Capture:
             keys = "[" + ", ".join(f"{f['ordinal']}n" for f in self.written_fields) + "]"
             run = "run_procedure(" if len(self.records) == 1 else f"run_beside({self.record_positions[self.written]}n, "
             return (f"W.{run}{how['depth']}n, {args}, {prefix}plan(), {keys}, "
-                    f"{target['spare_bytes']}n, {how['stack']}n)")
+                    f"{spare_room(target)}, {how['stack']}n)")
         if self.emission and "calls" in self.emission:
             return f"W.run_emission({args}, {emission_sites(target)}, {self.field_keys}, {target['spare_bytes']}n)"
         if self.emission and "sequence" in self.emission:
@@ -2983,7 +2983,8 @@ class Projection:
         if value["kind"] == 12 and value["type_id"] == ty and value["integer"] == 0:
             require(token["text"] == "0", "expected zero initializer")
             return "G.Integer{0n}"
-        call = value["kind"] == 20 and ty == 5 and "extent" in self.functions[self.active[-1]]
+        call = value["kind"] == 20 and ty == 5 and ("extent" in self.functions[self.active[-1]]
+                                                    or self.steps and self.builtin(value, "len"))
         if not default and ty == value["type_id"] and (call or (value["kind"], ty) in ((17, 4), (17, 5), (21, 5))):
             return self.term(value["id"], scope)
         if value["kind"] == 18 and ty in (4, 5):
@@ -3348,7 +3349,7 @@ class Projection:
         root = self.functions[next(iter(self.functions))]
         effect = entry["emission"] = {"allocates": False, "procedure": True, "calls": [], "pushes": [], "pops": [], "stores": []}
         if self.steps:
-            effect.update(steps=True, revises=[], held=[])
+            effect.update(steps=True, revises=[], held=[], appends=[])
         if written is not None:
             records = projected_records(entry)
             require(len({r["element"] for r in records}) == len(records), "expected records of different types")
@@ -3369,7 +3370,10 @@ class Projection:
             changed = {*effect["pushes"], *effect["pops"], *effect["revises"]}
             # A name for a row stands for the values it had at its declaration.
             require(not changed & set(effect.pop("held")), "a row is borrowed from a table that changes")
-            require(changed | set(effect["stores"]) or effect["calls"], "expected a change of the record")
+            require(changed | set(effect["stores"]) or effect["calls"] or effect["appends"], "expected a change of the record")
+            effect["appends"].sort()
+            if not effect["appends"]:
+                del effect["appends"]
             require(all(t["mode"] == "dynamic" or t["mode"] == "inline" and k not in changed for k, t in tables.items())
                     and ("code" not in effect or tables[effect["code"]]["row"] == 6 and not tables[effect["code"]].get("append")
                          and effect["code"] not in changed), "unsupported table in a record procedure")
@@ -3503,6 +3507,9 @@ class Projection:
                 spend({ordinal: 1})
                 steps.append(f"G.Let{{{receiver}n, G.Share{{G.Update{{{receiver}n, {ordinal}n, G.PushRow{{{tab}, {payload}}}}}}}, ")
                 continue
+            if n["kind"] == 20 and self.steps and self.builtin(n, "append"):
+                steps.append(self.append_slice(n, scope, entry))
+                continue
             if n["kind"] == 20 and self.builtin(n, "pop"):
                 args = list(chain(self.nodes, n["first"]))
                 self.record(row(self.nodes, n["left"]))
@@ -3548,6 +3555,34 @@ class Projection:
                 return done(f"G.Return{{{answer(number)}}}")
         require(not final or not entry["results"], "missing final return")
         return done(answer())
+
+    def append_slice(self, call, scope, entry):
+        """Append a whole byte slice parameter to a byte field of the record."""
+        receiver, effect = record_slots(entry)[record_output(entry)], entry["emission"]
+        args = list(chain(self.nodes, call["first"]))
+        self.record(row(self.nodes, call["left"]))
+        require(len(args) == 2 and call["type_id"] == 0 and call["coerced_type"] == call["captures"] == -1
+                and args[0]["kind"] == 21 and row(self.types, args[0]["type_id"])["flags"] == 0,
+                "expected an append to a byte field")
+        tab, table = self.member(args[0], scope, indexed=True)
+        fields = projected_records(entry)[record_output(entry)]["fields"]
+        require(table["row"] == 6 and table["mode"] == "dynamic" and args[0]["symbol"] in fields,
+                "expected an append to a byte field")
+        key = fields.index(args[0]["symbol"])
+        require(tab == f"G.Member{{{receiver}n, {key}n}}", "append outside the written record")
+        text = args[1]
+        self.record(text)
+        require(text["kind"] == 17 and text["symbol"] in scope and text["coerced_type"] == text["captures"] == -1
+                and self.bindings[text["symbol"]]["type"] in ("const u8[:]", "u8[:]")
+                and row(self.nodes, self.bindings[text["symbol"]]["node"])["kind"] == 4
+                and row(self.nodes, self.bindings[text["symbol"]]["node"])["type_id"] == text["type_id"],
+                "expected a byte slice parameter")
+        require(effect.setdefault("code", key) == key, "different output fields in emission calls")
+        # The caller has to provide the room, so a callee cannot append yet.
+        require(entry is self.functions[next(iter(self.functions))], "a called procedure appends a slice")
+        effect["appends"].append(entry["slots"].index(self.bindings[text["symbol"]]["slot"]))
+        return (f"G.Let{{{receiver}n, G.Update{{{receiver}n, {key}n, "
+                f"G.Settle{{G.Append{{{tab}, G.Name{{{self.bindings[text['symbol']]['slot']}n}}}}}}}}, ")
 
     def instruct(self, fn, node, role, scope, entry, steps, spend, used):
         """Append one call's effect on the receiver. Return the term of its number."""
