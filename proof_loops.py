@@ -302,7 +302,7 @@ class Loop(Search):
         self.text = Rounds(self.params, prefix, "", plan.book.types)
         self.lemmas = lemmas
         # The loops whose induction hypothesis is available.
-        self.inside = inside
+        self.within = inside
         self.by_index = {lemma.index: lemma for lemma in lemmas.values()}
         self.used = {}
         # The first goal without a proof.
@@ -380,12 +380,12 @@ class Loop(Search):
             if (self.kind == "Bool" and test.name == "Semantics_3a_safe" and test.args[2] in self.clear
                     and test == self.exact("up", test.args[2])):
                 return self.length(left, right, test, longer(test.args[2]))
-            if self.kind == "Bool" and self.inside and self.tallies(test):
+            if self.kind == "Bool" and self.within and self.tallies(test):
                 return self.tallied(left, right, test)
-            if self.kind == "Bool" and self.inside and (index := self.below(test)) is not None:
+            if self.kind == "Bool" and self.within and (index := self.below(test)) is not None:
                 show = self.text.show(test)
                 return self.rewrite(left, right, test, Term(".LT"), f"Equal.sym(Cmp,{show},LT{{}},in{index})")
-            if self.kind == "Bool" and self.inside and self.counts((left, right), test):
+            if self.kind == "Bool" and self.within and self.counts((left, right), test):
                 return self.counted(left, right, test)
         return super().step(left, right)
 
@@ -435,13 +435,13 @@ class Loop(Search):
 
     def below(self, test):
         """This loop, if it goes down and the test compares its next index with the end of its table."""
-        i = self.inside[0]
+        i = self.within[0]
         lemma = self.by_index[i]
         return i if lemma.way == "down" and test == Term("Nat.cmp", (var(f"y{i}"), lemma.size)) else None
 
     def counts(self, sides, test):
         """Whether a test compares the index of this loop with the end of its table, or with zero on the way down."""
-        lemma = self.by_index[self.inside[0]]
+        lemma = self.by_index[self.within[0]]
         at, end = test.args if test.name in ("Nat.cmp", "Signed_3a_compare") else (None, None)
         if at is None or at.name[1:] not in lemma.open or lemma.size is None:
             return False
@@ -463,7 +463,7 @@ class Loop(Search):
 
     def counted(self, left, right, test):
         """Before the end of the table, the next index is exact and has one round less."""
-        index = self.inside[0]
+        index = self.within[0]
         lemma = self.by_index[index]
         at, size = test.args[0], lemma.size
         if size not in self.clear:
@@ -529,7 +529,7 @@ class Loop(Search):
 
     def tallies(self, test):
         """Whether a test asks if a variable of this loop can go up by one."""
-        lemma = self.by_index[self.inside[0]]
+        lemma = self.by_index[self.within[0]]
         if test.name != "Semantics_3a_safe" or lemma.size is None:
             return False
         at = test.args[2]
@@ -542,7 +542,7 @@ class Loop(Search):
 
     def tallied(self, left, right, test):
         """The increased variable is an i64, because it can't pass the length by more than one."""
-        index = self.inside[0]
+        index = self.within[0]
         lemma = self.by_index[index]
         at, size = test.args[2], lemma.size
         if longer(size) not in self.clear:
@@ -644,7 +644,7 @@ class Loop(Search):
         given = dict(zip(lemma.params, args))
         for a in args:
             self.text.count(a)
-        again = rounds == var(f"r{lemma.index}") and lemma.index in self.inside
+        again = rounds == var(f"r{lemma.index}") and lemma.index in self.within
         facts = [*self.relation(lemma, rounds, given, again), *outer_facts(self.by_index, lemma)]
         if again:
             shown = [*(self.text.show(given[x]) for x in lemma.open), *facts]
@@ -666,12 +666,12 @@ class Loop(Search):
 
     def relation(self, lemma, rounds, given, again):
         """The facts about the remaining rounds and the variables that count them."""
-        return [*self.reached(lemma, rounds, given, again), *(self.total(lemma, rounds, given[x], x, again) for x in lemma.tallies)]
+        return [*self.reached(lemma, rounds, given, again), *(self.tally(lemma, rounds, given[x], x, again) for x in lemma.tallies)]
 
-    def total(self, lemma, rounds, at, x, again):
+    def tally(self, lemma, rounds, at, x, again):
         """The fact that a variable has not counted more than the finished rounds."""
         fact, size = f"t{lemma.index}{x}", self.text.show(lemma.size)
-        if again and lemma.index == self.inside[0]:
+        if again and lemma.index == self.within[0]:
             if at == var(f"z{lemma.index}{x}"):
                 return fact
             if at == var(x):
@@ -698,26 +698,28 @@ class Loop(Search):
         order = lambda index: show(Term("Signed_3a_compare", (index, Term("#", (0,)))))
         facts.update({f"+{n}": f"{{Cmp.is_lt({order(index)}) == False{{}} : Bool}}" for index, n in self.settled.items()})
         facts.update({f"+{n}": f"{{{order(index)} == LT{{}} : Cmp}}" for index, n in self.negative.items()})
-        for i in self.inside:
+        for i in self.within:
             lemma = self.by_index[i]
             if lemma.counter:
                 # Up to the test of the index, the round has not used one up.
-                own = i == self.inside[0] and f"y{i}" not in free
+                own = i == self.within[0] and f"y{i}" not in free
                 facts[f"b{i}"] = left(lemma, *((f"1n+r{i}", lemma.counter) if own else (f"r{i}", f"y{i}")))
-                if lemma.way == "down" and not own and i == self.inside[0]:
+                if lemma.way == "down" and not own and i == self.within[0]:
                     facts[f"+in{i}"] = f"{{Nat.cmp(y{i},{show(lemma.size)}) == LT{{}} : Cmp}}"
-            if i == self.inside[0]:
+            if i == self.within[0]:
                 for x in lemma.tallies:
                     done = f"z{i}{x}" in free
                     facts[f"t{i}{x}"] = tally(lemma, f"r{i}" if done else f"1n+r{i}", f"z{i}{x}" if done else x)
             facts[f"h{i}"] = hypothesis(self.by_index, lemma, f"r{i}")
+        for test, (name, case, kind) in self.seen.items():
+            facts[f"+{name}"] = f"{{{case}{{}} == {show(test)} : {kind}}}"
         facts = [(n, t) for n, t in facts.items() if re.search(rf"\b{n.strip('+')}\b", body)]
         # The types of the hypotheses can mention more than the goal does.
         free |= set(re.findall(r"\w+", " ".join(t for _, t in facts)))
         return [p for p in self.params if p in self.base or p in free], [(n.strip("+"), t) for n, t in facts]
 
     def binders(self, values, facts):
-        copied = {*self.clear.values(), *self.settled.values(), *self.negative.values()}
+        copied = {*self.clear.values(), *self.settled.values(), *self.negative.values(), *(n for n, _, _ in self.seen.values())}
         return ([f"+{v}: {self.params[v]}" for v in values]
                 + [f"{'+' if n in copied or n.startswith('in') else ''}{n}: {t}" for n, t in facts])
 
