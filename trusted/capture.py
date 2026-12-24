@@ -2939,7 +2939,7 @@ class Projection(GeneralLoops):
                 entry["deep"] = {"last": last, "targets": []}
             elif (projected and fn["flags"] & 16 and key not in self.revising and results == [1]
                     and 1 < len(entry["params"]) < 6 and set(entry["params"][1:]) == {5} and "descent" not in entry
-                    and (len(params) == 2 or self.depth_limit(statements[0], params[-1]) is None)
+                    and (len(params) < 4 or self.depth_limit(statements[0], params[-1]) is None)
                     and (index := self.row_bound(params, statements)) is not None):
                 tab, _ = self.row_index(index, scope)
                 entry["deep"] = {"table": next(f["ordinal"] for f in projected["observed"]
@@ -3159,8 +3159,11 @@ class Projection(GeneralLoops):
         return self.cursor_index(body, name["symbol"])
 
     def last_depth(self, params, statements):
-        """Read the last depth that a query visits from an entry guard `... || depth > K`."""
-        if not self.plain_statements(statements):
+        """Read the last depth that a query visits from an entry guard `... || depth > K`.
+
+        A query that ends with a loop over children counts its calls by the rows.
+        """
+        if not self.plain_statements(statements) or any(n["kind"] == 28 for n in statements):
             return None
         test = row(self.nodes, statements[0]["left"]) if statements[0]["kind"] == 27 else None
         if test is None or test["kind"] != 19 or test["integer"] != 53:

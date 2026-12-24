@@ -762,8 +762,11 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
     if split:
         try:
             if recursive:
-                proof, backend = proof_recursion.propose(bend, run, ROOT / "src", modules, model.decode(), captured,
-                                                         contracts, expected, supplied_laws)
+                proof, backend, calls = proof_recursion.propose(bend, run, ROOT / "src", modules, model.decode(), captured,
+                                                                contracts, expected, supplied_laws)
+                if calls is not None:
+                    modules["CALLS.bend"] = calls
+                    manual_calls = True
             elif looping:
                 proof, backend = proof_loops.propose(bend, run, ROOT / "src", modules, model.decode(), captured,
                                                      contracts, expected, supplied_laws, target and target[0].metadata)
