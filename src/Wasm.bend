@@ -8110,6 +8110,9 @@ def observe_list(f: Flow) -> S.Value:
     case Fork{b,yes,no}: S.choose(S.bit(b),observe_list(yes),observe_list(no))
     case _: S.Fault{}
 
+def listed_within(code: Code, f: Flow, m: Nat, budget: Nat) -> Flow:
+  drive(~work_advance,~work_loop,code,f,m,10n,10n,budget)
+
 def listing(+code: Code, +ls: Locals, +m: Nat, width: Nat, trips: Trips, callees: Callees) -> S.Value:
   start : Flow = Run{ls,EmptyStack{},work_state(ListBefore{},Nil{},0n,Unknown{},prepare(ls,initial(get(ls,0n))))}
-  observe_list(drive(~work_advance,~work_loop,with_trips(code,width,trips,callees),start,m,10n,10n,allowance(code)))
+  observe_list(listed_within(with_trips(code,width,trips,callees),start,m,allowance(code)))
