@@ -1460,7 +1460,7 @@ class Projection:
 
     def array_name(self, n, scope):
         """A name of a borrowed array, or None. The array is field zero of its slot."""
-        if n["kind"] != 17 or n["symbol"] not in scope:
+        if n["kind"] != 17 or n["symbol"] not in scope or n["symbol"] in self.same:
             return None
         ref = row(self.types, n["type_id"])
         if ref["kind"] != 7 or row(self.types, ref["element"])["kind"] != 5:

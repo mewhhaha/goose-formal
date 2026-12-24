@@ -1037,6 +1037,28 @@ address of its rows cannot change while this part is open. The model
 assumes that scalar fields, headers, rows and allocator metadata are
 pairwise disjoint, and the receipt lists this.
 
+A byte field can get a whole slice at once, as in `p.messages.append(message)`.
+The slice has to be a parameter of the function, or one that a caller hands
+on unchanged. The buffer then needs as many free bytes as the slice is
+long. The kernel derives that sum from `appends` in the evidence, and the
+receipt states it and that the slice lies apart from everything written.
+
+A parameter after the record can be one of the record's own growing
+tables, as `dest` in `record_diagnostic(p, p.warnings, ...)`. Then `p` and
+`dest` lead to the same rows. Both readers treat `dest` as another name for
+the field, so the model never holds two versions of the table. The
+first call in the program decides which field that is. The evidence keeps
+it as `same`, the receipt says that the theorem covers no other table, and
+the kernel checks that every captured call passes this field of the record
+it lends. Two calls in one graph that pass different fields are refused.
+In the compiled code the parameter and the field are two ways to the
+address of one table header. The theorem takes this address for both.
+When a part opens, the plan can let a local that holds the address of a
+header read the field again (`Rebind`). The runner compares the two
+addresses first and faults if they differ. A local keeps only the address
+between two parts, never the rows. [Tests](../tests/table_parameters.py)
+run a compiled function with wrong plans, addresses and instructions.
+
 [Adding a statement kind](statement-kinds.md) lists what a new statement needs.
 
 ### Updates of one record in any order
