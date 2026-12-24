@@ -214,7 +214,7 @@ def audited(folder, receipt):
     for key, value in [("depth", -1), ("depth", 256), ("room", plan["room"] + 1), ("stack", -1), ("stack", 8192),
                        ("rows", [[5, 1]]), ("rows", [[0, 0]]), ("rows", [[0, 256]]), ("rows", [[0, 1], [0, 1]]), ("extra", 1)]:
         refused("invalid reservation", evidence, {**target, "procedure": {**plan, key: value}})
-    for key, value in [("spare_bytes", 0), ("spare_lengths", []), ("reserved_rows", 1), ("emission_sites", []), ("procedure", None)]:
+    for key, value in [("spare_bytes", 0), ("spare_lengths", [0]), ("reserved_rows", 1), ("emission_sites", []), ("procedure", None)]:
         refused("invalid reservation", evidence, {**target, key: value})
     print("Rejected changed effects, calls and reservations")
 

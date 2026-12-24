@@ -10,6 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from changes import checked_rows, reject_ir, reject_wasm
 from receiver_queries import compare
+import row_push
+from tools import extractor
 from trusted import capture, kernel
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -111,6 +113,20 @@ def stale_reads(folder):
     print("Bend rejected two stale reads and a lost update")
 
 
+def steps(work, ir, name, root, reason):
+    """Both readers agree on a publication that only the rule for one statement at a time can read."""
+    assert capture.capture_root(ir, root).reading == "="
+    work.mkdir()
+    for path in (ROOT / "src").glob("*.bend"):
+        shutil.copy(path, work)
+    data = json.dumps(ir).encode()
+    extract = [*map(str, extractor.command(len(data))), name]
+    known = subprocess.run([*extract, str(root)], input=data, capture_output=True)
+    assert known.returncode and reason in known.stderr.decode(), (name, known)
+    model = subprocess.check_output([*extract, f"={root}"], input=data)
+    row_push.translation(work, ir, root, model)
+
+
 def unsupported(work, compiler):
     source = work / "answers.goose"
     source.write_text(UNSUPPORTED)
@@ -118,11 +134,14 @@ def unsupported(work, compiler):
     for name, why, reason in [
         ("both", "expected one writable record", "expected one writable record in a Boolean query"),
         ("alias", "update aliases another argument", "publication must reborrow only the returned record"),
-        ("ignored", "call effect mismatch", "record publication outside a tail call"),
+        ("ignored", None, "record publication outside a tail call"),
         ("other", "update must reborrow the same receiver", "publication must reborrow only the returned record"),
-        ("many", "too many paths in a Boolean query", "too many paths in a Boolean query"),
+        ("many", None, "too many paths in a Boolean query"),
     ]:
         root, = [n for n in ir["nodes"] if n["kind"] == 3 and ir["tokens"][n["token"]]["text"] == name]
+        if why is None:
+            steps(work / name, ir, name, root["id"], reason)
+            continue
         try:
             capture.capture_root(ir, root["id"])
         except ValueError as exc:
@@ -136,7 +155,7 @@ def unsupported(work, compiler):
     assert len(capture.capture_root(ir, root["id"]).modules()["Capture.bend"]) > 16384
     model = subprocess.check_output([ROOT / "gooxedo", "model", source, "long", "--library"], text=True)
     assert len(model) > 16384
-    print("Both projections rejected five unsupported publications")
+    print("Both projections rejected three unsupported publications and read two more one statement at a time")
 
 
 def weakened(folder):
