@@ -89,7 +89,7 @@ class Gen:
         r, out = self.rng, []
         s = {k: list(v) for k, v in s.items()}
         for _ in range(r.randrange(1, 5)):
-            kind = r.choices(["store", "let", "if", "early"], [6, 3, 3 if depth else 0, 1.5 if back is not None else 0])[0]
+            kind = r.choices(["store", "let", "if", "early", "loop"], [6, 3, 3 if depth else 0, 1.5 if back is not None else 0, 1])[0]
             if kind == "store" and r.random() < 0.3:
                 # A local that a branch may change and that is read after it.
                 if not s["var"] or r.random() < 0.3:
@@ -127,6 +127,8 @@ class Gen:
                     more = f", {self.flag(s)}" if pick == "add" else ""
                     out.append(f"let {n} = {pick}(b, {self.value(s)}{more});")
                     s["num"].append(n)
+            elif kind == "loop":
+                out.append(self.loop(s, back))
             elif kind == "let":
                 n = self.name()
                 ty = r.choice(["num", "num", "flag", "i32"])
@@ -142,6 +144,20 @@ class Gen:
             else:
                 out.append(f"if {self.flag(s)} {{ {self.store(s, rows)} return{' ' + self.answer(s, back) if back else ''}; }}")
         return " ".join([*out, self.store(s, rows)])
+
+    def loop(self, s, back):
+        """A loop that only reads, for a count or for an early return."""
+        r, at, table = self.rng, self.name(), self.rng.choice(["rows", "others"])
+        within = {**s, "num": [*s["num"], at, *[f"b.{table}[{at}].key"] * 3], "flag": [*s["flag"], f"b.{table}[{at}].on"]}
+        head = f"for {at} in 0..b.{table}.len"
+        if back is not None and r.random() < 0.5:
+            return f"{head} {{ if {self.flag(within)} {{ return{' ' + self.answer(within, back) if back else ''}; }} }}"
+        count, last = self.name(), self.name()
+        text = (f"var {count} = {r.randrange(3)}; var {last} = {self.value(s)}; "
+                f"{head} {{ if {self.flag(within)} {{ {count} += 1; {last} = {self.value(within)}; }}"
+                + (f" else {{ {last} = {at}; }}" if r.random() < 0.5 else "") + " }")
+        s["num"] += [count, last]
+        return text
 
     def answer(self, s, ty):
         return {"i64": self.value, "bool": self.flag, "i32": lambda s: "b.k"}[ty](s)
@@ -351,6 +367,9 @@ REFUSED = [
     ("b: Book&", "b.rows.pop(); b.n = 1;"),
     ("b: Book&", "b.rows.push(b.rows[0]); b.n = 1;"),
     ("b: Book&", "while b.n > 0 { b.n -= 1; } addr(b);"),
+    ("b: Book&", "for i in 0..b.rows.len { addr(b); }"),
+    ("b: Book&", "var z = 0; for i in 0..b.rows.len { z += bump(b); } addr(b); b.m = z;"),
+    ("b: Book&", "var z = 0; change(z); addr(b); b.m = z;"),
     ("b: Book&", "b.rows[0].byte += 200; addr(b);"),
 ]
 # Their order of evaluation was read in the model once.
@@ -372,6 +391,9 @@ ACCEPTED = [
     ("b: Book&", "addr(b); setrow(b, bump(b));"),
     ("b: Book&", "b.rows.clear(); addr(b);"),
     ("b: Book&", "var z = 1; z = 2; addr(b); b.m = z;"),
+    ("b: Book&", "var z = 1; if b.seen { z = 3; } addr(b); b.m = z;"),
+    ("b: Book&", "var z = 0; for i in 0..b.rows.len { if b.rows[i].on { z += 1; } } addr(b); b.m = z;"),
+    ("b: Book&", "for i in 0..b.rows.len { if b.rows[i].on { return; } } addr(b);"),
     ("b: Book&", "b.rows[0].byte = b.n as u8; b.rows[0].small = b.m as i32; addr(b);"),
 ]
 

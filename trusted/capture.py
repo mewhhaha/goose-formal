@@ -10,6 +10,7 @@ import json
 import re
 
 from . import slots
+from . import general_loops
 from .general_loops import GeneralLoops
 from .loops import loop_limits, stores_words, write_limits
 from .numeral import integer
@@ -749,7 +750,7 @@ def query_loops(functions):
     # The fields of the records come before the other arguments.
     slices, records, lengths = slice_tables(root), record_positions(root), {}
     for i, ty in enumerate(root["params"]):
-        if i in records:
+        if i in records or i in root.get("same", [])[:1]:
             continue
         text = ty == 12 or ty in (root.get("slice_id"), root.get("frozen_slice_id"))
         if text or ty in slices:
@@ -881,6 +882,19 @@ class Capture:
             record = f"S.put({inner['ordinal']}n, {record}, S.blank())"
         return record
 
+    def procedure_run(self, target, prefix, args, limits=()):
+        """The run of a procedure along its plan, with the limits of its loops if it has any."""
+        how = target["procedure"]
+        keys = "[" + ", ".join(f"{f['ordinal']}n" for f in self.written_fields) + "]"
+        variables = self.records[self.written].get("variables")
+        require(not variables or not limits, "loops beside module variables")
+        # The record of module variables is no parameter of the code.
+        place = f"{self.record_positions[self.written] - holds_variables(self.evidence['functions'][0])}n, "
+        run = ("run_module(" if variables else f"run_looped({place}" if limits else
+               "run_procedure(" if len(self.records) == 1 else f"run_beside({place}")
+        return (f"W.{run}{how['depth']}n, {args}, {prefix}plan(), {keys}, "
+                f"{', '.join([spare_room(target), str(how['stack']) + 'n', *limits])})")
+
     def loop_arguments(self, target):
         """The width and the limits of a query with a limit for each loop."""
         limits = query_loops(self.evidence["functions"])
@@ -933,6 +947,8 @@ class Capture:
             return (f"W.nested_entry({args}, {prefix}target{index}(), {prefix}callee{index}(), "
                     f"{len(entry['params'])}n, {entry['nest']['limit']}n, p{bound})")
         if (limits := self.loop_arguments(target)) is not None:
+            if self.emission:
+                return self.procedure_run(target, prefix, args, limits)
             runner = "listing" if any("work_list" in f for f in self.evidence["functions"]) else "looped"
             return f"W.{runner}({args}, {', '.join(limits)})"
         if (budgets := loop_budgets(self.evidence["functions"])) is not None:
@@ -1036,14 +1052,7 @@ class Capture:
         if self.link:
             return f"W.run_links({args})"
         if self.emission and self.emission.get("procedure"):
-            how = target["procedure"]
-            keys = "[" + ", ".join(f"{f['ordinal']}n" for f in self.written_fields) + "]"
-            shift = holds_variables(self.evidence["functions"][0])
-            run = ("run_module(" if self.records[self.written].get("variables") else
-                   "run_procedure(" if len(self.records) == 1 else
-                   f"run_beside({self.record_positions[self.written] - shift}n, ")
-            return (f"W.{run}{how['depth']}n, {args}, {prefix}plan(), {keys}, "
-                    f"{spare_room(target)}, {how['stack']}n)")
+            return self.procedure_run(target, prefix, args)
         if self.emission and "calls" in self.emission:
             return f"W.run_emission({args}, {emission_sites(target)}, {self.field_keys}, {target['spare_bytes']}n)"
         if self.emission and "sequence" in self.emission:
@@ -2434,7 +2443,7 @@ class Projection(GeneralLoops):
                     "expected implicit array dereference")
         else:
             base = n
-            require(row(self.types, n["type_id"])["kind"] in (5, 6) or n["kind"] == 17 and n["symbol"] in self.views,
+            require(row(self.types, n["type_id"])["kind"] in (5, 6) or n["kind"] == 17 and (n["symbol"] in self.views or n["symbol"] in self.same),
                     "expected table storage")
         if base["kind"] == 17 and base["symbol"] in self.local_lists:
             return self.local_list(base, scope)
@@ -4280,6 +4289,9 @@ class Projection(GeneralLoops):
                             or self.steps and value["type_id"] in (1, 4) and entry["results"] == [value["type_id"]],
                             "expected a returned number")
                     return done(f"G.Return{{{answer(self.term(value['id'], scope))}}}")
+            if self.steps and value is None and self.only_computes(n, scope):
+                self.compute_locals(fn, n, scope, entry, steps, answer, final)
+                continue
             if n["kind"] == 27:
                 require(n["type_id"] == 0 and n["coerced_type"] == n["captures"] == -1 and n["right"] >= 0
                         and row(self.nodes, n["left"])["type_id"] == 1, "expected a boolean guard and a body")
@@ -4433,6 +4445,46 @@ class Projection(GeneralLoops):
                 return done(f"G.Return{{{answer(number)}}}")
         require(not final or not entry["results"], "missing final return")
         return done(answer())
+
+    def only_computes(self, n, scope):
+        """Whether a statement changes nothing but locals: a loop, an assignment to a name, or an if around them."""
+        if n["kind"] not in (27, 28, 29, 36):
+            return False
+        inside = [*self.below(n)]
+        changes = [m for m in inside if m["kind"] == 36]
+        if any(row(self.nodes, m["left"])["kind"] != 17 for m in changes) or any(
+                m["kind"] == 20 and self.emission_role(m) in EMITTED for m in inside):
+            return False
+        return any(m["kind"] in (28, 29) for m in inside) or any(row(self.nodes, m["left"])["symbol"] in scope for m in changes)
+
+    def compute_locals(self, fn, n, scope, entry, steps, answer, final):
+        """Run such a statement as one value: the locals that it changes.
+
+        If it can return, the value is a pair of a flag and either the answer
+        or those locals. The record stays as it is, and the statements behind
+        it are read once.
+        """
+        inside = [*self.below(n)]
+        changed = sorted({self.bindings[row(self.nodes, m["left"])["symbol"]]["slot"] for m in inside
+                          if m["kind"] == 36 and row(self.nodes, m["left"])["symbol"] in scope})
+        returns = any(m["kind"] == 33 for m in inside)
+        require(final or not returns, "return inside a nested branch")
+        if "loops" not in entry:
+            require(not entry["index"], "expected loops in the checked function")
+            self.start_loops(fn)
+        done = f"G.Pair{{G.Boolean{{False{{}}}}, {general_loops.state(changed)}}}" if returns else general_loops.state(changed)
+        # The sentinel in place of an enclosing loop gives a loop found here a value.
+        tree = self.loop_statements(fn, [n], scope.copy(), general_loops.Place(
+            entry["results"], entry["loops"], end=done, loop=n, valued=returns))
+        self.open_loops[fn["id"]] = entry["loops"]
+        slot = self.hidden_slot(fn, -1 - n["left"], n)
+        steps.append(f"G.Let{{{slot}n, {tree}, ")
+        value = f"G.Name{{{slot}n}}"
+        if returns:
+            value = f"G.Second{{{value}}}"
+            result = answer(value if entry["results"] else None)
+            steps.append(f"G.If{{G.First{{G.Name{{{slot}n}}}}, G.Return{{{result}}}, ")
+        steps.extend(f"G.Let{{{k}n, {part}, " for k, part in general_loops.parts(changed, value))
 
     def append_slice(self, call, scope, entry):
         """Append a whole byte slice parameter to a byte field of the record."""
