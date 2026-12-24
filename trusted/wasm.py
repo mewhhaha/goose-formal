@@ -88,7 +88,7 @@ class Static:
     empty_views: bool = False
     views: set | None = None
     streams: list | None = None
-    # Error messages are as long as stream payloads.
+    # Error messages and the literals of a writer are as long as stream payloads.
     messages: bool = False
 
 
@@ -247,6 +247,8 @@ def instruction(r, op, images=None, byte_result=False, runtime=False):
             # The length of an inline field of a packed record. The
             # model has no such buffer, so running this load is a fault.
             return f"Unread{{{offset}n}}"
+        if (align, offset) == (0, 0):
+            return "LoadBytes32{}" if op == 0x28 else "StoreBytes32{}"
         expect(align == 2 and offset in (0, 4, 8, 12, 16, 20), "unsupported i32 field access")
         tag = "Load32" if op == 0x28 else "Store32"
         return f"{tag}{{{offset}n}}"
@@ -731,6 +733,8 @@ class Target:
                         tag == "Wide" and (capture.counter_loop or capture.writer.get("loop_bound")
                                            or capture.writer.get("growth"))):
                     value = f"S.bits64({value})"
+                if t in (4, 8) and capture.stores == [0]:
+                    value = f"S.bits32({value})"
                 slot = f"W.{tag}{{{value}}}"
             if capture.writer and i == 0 and capture.writer.get("record"):
                 images = packed_images(self.metadata.get("growth_images", []))
@@ -1040,7 +1044,7 @@ def limits():
         # every conversion. A helper mismatch fails the final execution proof.
         words = ""
         if manual and (capture.revision is not None or capture.stores) and "S.bits64(" in locals_:
-            raw = re.sub(r"S\.bits64\((p\d+)\)", r"\1", locals_)
+            raw = re.sub(r"S\.bits(?:64|32)\((p\d+)\)", r"\1", locals_)
             words = f"\ndef word_inputs({', '.join(params)}) -> W.Locals:\n  {raw}\n"
         if roles:
             common = list(params)
@@ -1102,12 +1106,25 @@ def writer_space(ir, functions, index=0):
     limits = {f["root"]: f.get("writer", {}).get("loop_bound") for f in functions}
     # Blocks of a record field writer. Their conditions can appear between
     # calls and need not return.
-    fields = {nodes[functions[0]["root"]]["right"]} if "sequence" in functions[0].get("emission", {}) else set()
+    fields = {nodes[f["root"]]["right"] for f in functions if "sequence" in f.get("emission", {})}
+    counting = {f["root"] for f in functions if "counted" in f.get("emission", {})}
 
     def reservation(root):
         if root in sizes:
             return sizes[root]
         inputs = {p["symbol"]: i for i, p in enumerate(chain(nodes, nodes[root]["first"]))}
+
+        def image_size(arg):
+            """The size of a local floating-point array whose bytes are named, or None."""
+            decl = nodes[ir["symbols"][arg["symbol"]]["node"]] if arg["kind"] == 17 else arg
+            view = nodes[decl["right"]] if decl["kind"] == 10 else arg
+            if view["kind"] != 20 or not ir["symbols"][view["symbol"]]["flags"] & 64:
+                return None
+            # A view that changes could name another array when it is written.
+            expect(decl["kind"] != 10 or not decl["flags"] & 1, "expected a view that never changes")
+            ty = ir["types"][nodes[view["first"]]["type_id"]]
+            expect(ty["kind"] == 5 and ty["element"] in (10, 11) and ty["count"] == 1, "expected one floating-point element")
+            return ty["size"]
 
         def length_of(arg):
             expect(arg["kind"] == 17 and arg["symbol"] in inputs
@@ -1117,9 +1134,15 @@ def writer_space(ir, functions, index=0):
 
         def lengths_of(args):
             """The bytes of all literals, and the slices of unknown length."""
-            literals = [a for a in args if a["kind"] == 14]
-            return (sum(len(output_bytes(ir["tokens"][a["token"]]["text"])) for a in literals),
-                    [length_of(a) for a in args if a["kind"] != 14])
+            fixed, lengths = 0, []
+            for arg in args:
+                if arg["kind"] == 14:
+                    fixed += len(output_bytes(ir["tokens"][arg["token"]]["text"]))
+                elif (size := image_size(arg)) is not None:
+                    fixed += size
+                else:
+                    lengths.append(length_of(arg))
+            return fixed, lengths
 
         def amount(stmt):
             expect(stmt["kind"] == 20, "expected writer call")
@@ -1128,12 +1151,18 @@ def writer_space(ir, functions, index=0):
             target = ir["symbols"][stmt["symbol"]]
             args = list(chain(nodes, stmt["first"]))
             if target["flags"] & 64:
-                ty = ir["types"][args[1]["type_id"]]
-                if ty["kind"] == 6:
-                    return lengths_of([args[1]])
-                # For format this is the width of its integer in bits. No
-                # decimal text is longer.
-                return (1 if ty["id"] == 6 else ty["count"]), []
+                total, used = 0, []
+                for arg in args[1:]:
+                    ty = ir["types"][arg["type_id"]]
+                    if ty["kind"] == 6:
+                        fixed, lengths = lengths_of([arg])
+                    else:
+                        # For format this is the width of its integer in
+                        # bits. No decimal text is longer.
+                        fixed, lengths = (1 if ty["id"] == 6 else ty["count"]), []
+                    total += fixed
+                    used += lengths
+                return total, used
             added, used = reservation(target["node"])
             fixed, lengths = lengths_of([args[i] for i in used])
             return added + fixed, lengths
@@ -1155,7 +1184,17 @@ def writer_space(ir, functions, index=0):
             size = early = 0
             lengths = []
             for stmt in chain(nodes, nodes[body]["first"]):
+                source = nodes[stmt["right"]] if stmt["kind"] == 10 and stmt["right"] >= 0 else None
+                if source and source["kind"] == 20 and ir["symbols"][source["symbol"]]["node"] in counting:
+                    # The saved number comes with the text of its writer.
+                    added, used = amount(source)
+                    size += added
+                    lengths.extend(used)
+                    continue
                 if stmt["kind"] in (10, 36) or stmt["id"] in fills:
+                    continue
+                if root in counting and stmt["kind"] == 27 and nodes[nodes[stmt["right"]]["first"]]["kind"] == 33:
+                    # An early return of a number writes nothing.
                     continue
                 if stmt["kind"] == 27 and fields and body in fields:
                     actions = list(chain(nodes, nodes[stmt["right"]]["first"]))
@@ -1166,13 +1205,22 @@ def writer_space(ir, functions, index=0):
                         early = max(early, size + added)
                     else:
                         size += added
-                elif stmt["kind"] == 33 and stmt["first"] < 0:
+                elif stmt["kind"] == 33 and (stmt["first"] < 0 or root in counting):
+                    # A counting writer returns its saved number last.
                     expect(fields and body in fields, "unexpected empty writer return")
                 elif stmt["kind"] == 27:
                     actions = list(chain(nodes, nodes[stmt["right"]]["first"]))
-                    if actions[-1]["kind"] == 33 and len(actions) == 2:
-                        added, used = amount(actions[0])
+                    if actions and actions[-1]["kind"] == 33:
+                        added = 0
+                        for action in actions[:-1]:
+                            if action["kind"] == 20:
+                                fixed, used = amount(action)
+                                added += fixed
+                                lengths.extend(used)
                         early = max(early, size + added)
+                    else:
+                        added, used = choice(stmt["id"])
+                        size += added
                         lengths.extend(used)
                 elif stmt["kind"] == 33:
                     added, used = choice(stmt["first"])
@@ -1369,6 +1417,7 @@ def decode(ir, captured, source, indices, module):
                    and not captured.reference and captured.revision is None,
                    "static views require a read-only predicate, i64 tag or byte view")
             images.views = set()
+            images.messages = bool(captured.writer)
 
     marks = set()
 
@@ -1437,7 +1486,7 @@ def decode(ir, captured, source, indices, module):
         expect(buffers == 1 or (buffers == 0 and returned_slice and images and images.views),
                "returned view needs one input buffer or static literals")
     if images and images.views:
-        meta["static_views"] = [module.image(a, n, output="streams" in meta or "report" in meta) for a, n in sorted(images.views)]
+        meta["static_views"] = [module.image(a, n, output="streams" in meta or images.messages) for a, n in sorted(images.views)]
     emission = captured.emission
     if emission and "sequence" in emission:
         # The flat proof inputs place the record's fields first.

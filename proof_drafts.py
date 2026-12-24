@@ -706,4 +706,4 @@ def propose(bend, run, source, modules, capture, contracts, total):
     names = [*kinds, *capture.record_pointers, *capture.table_pointers, "dest", "m"]
     kinds.update((n, "Nat") for n in names if n not in kinds)
     target = modules.get("Target.bend")
-    return proof_paths.reduce(lambda: (total and totality(book, capture, contracts and contracts.scope["entry"]["requires"]), target and proof(book, capture, target, names, kinds)))
+    return proof_paths.bounded(lambda: (total and totality(book, capture, contracts and contracts.scope["entry"]["requires"]), target and proof(book, capture, target, names, kinds)))

@@ -504,7 +504,7 @@ def audit_layout(module, target, functions):
                 or fn["results"] in ([1], [12], [fn.get("slice_result", -1)]))
                and (not fn.get("writer") or beside or deferred)
                and not fn.get("reference") and fn.get("revision") is None
-               and image == parsed.image(image["address"], len(image["bytes"]), output=output or traced or reported),
+               and image == parsed.image(image["address"], len(image["bytes"]), output=output or traced or reported or beside),
                "saved byte view differs from the module data section")
     for image in target.get("growth_images", []):
         expect(functions[0].get("writer", {}).get("record") and

@@ -2,6 +2,7 @@
 
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
+import copy
 import json
 from pathlib import Path
 import subprocess
@@ -153,8 +154,97 @@ def check_swap(work):
     print("Rejected the proof of a function whose private body was exchanged")
 
 
+DEAD = """
+var off: bool = false;
+var on = true;
+var none = 0;
+var set: bool = false;
+fn work(x: i64) -> i64 { return x + 1; }
+fn test(x: i64) -> bool { return x > 3; }
+fn change(flag: bool&) { flag = true; }
+export fn turn() { change(set); }
+export fn go(x: i64) -> i64 {
+    var y = x;
+    if off { y = work(y); }
+    if !on || off && test(y) { y = work(y); } else { y += 2; }
+    if set && test(y) { y = work(y); }
+    if test(y) && off { y += 3; }
+    return if on { y } else { work(y) };
+}
+export fn stop(x: i64) -> i64 {
+    while off { work(x); }
+    let copied = off;
+    if copied || none > 0 { return work(x); }
+    if !off || test(x) { return x; }
+    return work(x);
+}
+"""
+
+
+# A mutable reference can change a local or module variable declared with let.
+CHANGED = """
+let kept = false;
+let shared = false;
+fn work(x: i64) -> i64 { return x + 1; }
+fn change(flag: bool&) { flag = true; }
+export fn turn() { change(shared); }
+export fn go(x: i64) -> i64 {
+    let local = false;
+    change(local);
+    var y = x;
+    if kept { y = work(y); }
+    if shared { y = work(y); }
+    if local { y = work(y); }
+    return y;
+}
+"""
+
+
+def changed_lets(work, compiler):
+    folder = Path(tempfile.mkdtemp(dir=work))
+    source = folder / "changed.goose"
+    source.write_text(CHANGED)
+    ir = json.loads(subprocess.run([compiler, "--library", "-O0", "--check", "--dump-ir", source], check=True,
+                                   capture_output=True).stdout)
+    names = {ir["tokens"][n["token"]]["text"]: n["id"] for n in ir["nodes"] if n["kind"] == linkage.FUNCTION}
+    indices = {names[name]: at for at, name in enumerate(("work", "change", "turn", "go"))}
+    found, _, _ = linkage.source_calls(ir, indices, {})
+    assert found[3] == [1, 0, 0], f"wrong calls beside changed variables: {found[3]}"
+    print("Kept the calls behind immutable variables that a reference changes")
+
+
+def dead_branches(work, compiler):
+    """The compiler drops the branches of a module variable that nothing assigns."""
+    folder = Path(tempfile.mkdtemp(dir=work))
+    source = folder / "dead.goose"
+    source.write_text(DEAD)
+    flags = ["--library", "-O0"]
+    subprocess.run([compiler, *flags, source, "--wasm-stats", folder / "stats.json", "-o", folder / "Module.wasm"],
+                   check=True, stdout=subprocess.DEVNULL)
+    ir = json.loads(subprocess.run([compiler, *flags, "--check", "--dump-ir", source], check=True,
+                                   capture_output=True).stdout)
+    binary = layout((folder / "Module.wasm").read_bytes())
+    indices = checked_indices(ir, binary, json.loads((folder / "stats.json").read_bytes()))
+    linkage.check(ir, binary, indices, 0)
+    # With other starting values the same code leaves out calls that count.
+    for name in ("off", "on"):
+        changed = copy.deepcopy(ir)
+        decl, = (n for n in changed["nodes"] if n["kind"] == linkage.VARIABLE and changed["tokens"][n["token"]]["text"] == name)
+        value = changed["nodes"][decl["right"]]
+        value["integer"] = 1 - value["integer"]
+        try:
+            linkage.check(changed, binary, indices, 0)
+        except ValueError as error:
+            assert "in source order it is" in str(error), error
+        else:
+            assert False, f"accepted missing calls under {name}"
+    print("Left out the calls behind module variables that nothing assigns, and no others")
+
+
 def check(work, compiler):
     source = HERE / "linkage.goose"
+    dead_branches(work, compiler)
+    changed_lets(work, compiler)
     for level in (0, 1, 2):
         folder = Path(tempfile.mkdtemp(dir=work))
         flags = ["--library", f"-O{level}"]

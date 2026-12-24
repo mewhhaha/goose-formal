@@ -582,6 +582,59 @@ def inspect(bend, run, source, modules, expected):
         return Book((dest / "Inspect.bendtt").read_text())
 
 
+def execution(book, capture, wasm):
+    """Compare the compiled body with the source on every path."""
+    params = {f"p{i}": capture.param_type(i) for i in range(len(capture.parameters))}
+    names = list(params)
+    # Execution is unconditional. Even on excluded rows, both
+    # machines must agree, including agreement on a fault.
+    reporter = wasm.get("report")
+    images = [f"image{i}" for i, _ in enumerate(wasm.get("static_views", []))] if reporter is not None else []
+    views = [f"ptr{i}" for i, t in enumerate(capture.parameters) if t == 12] if reporter is not None else []
+    vs = [*names, *views, *capture.record_pointers, *capture.table_pointers, *images, *(["dest"] if capture.built else [])]
+    ps = [*vs, "m"]
+    machine = Search(book, {**dict.fromkeys(ps, "Nat"), **params}, "part", predicate=capture.predicate)
+    modulus = abstract("m")
+    locals_ = book.invoke("Target_3a_inputs", tuple(map(abstract, vs)))
+    code = book.invoke("Target_3a_code", ())
+    if capture.built:
+        compiled = book.invoke("Wasm_3a_run__built", (code, locals_, modulus))
+    elif reporter is None:
+        compiled = book.invoke("Wasm_3a_run", (code, locals_, modulus))
+    else:
+        index = book.unquote(Term("#", (reporter,)))
+        compiled = book.invoke("Wasm_3a_run__reported", (code, locals_, modulus, index))
+    env = book.invoke("Capture_3a_inputs", tuple(map(abstract, names)))
+    tree = book.invoke("Capture_3a_tree", ())
+    source_value = book.invoke("Goose_3a_eval", (tree, env, wrap("Semantics_3a_Modulo", modulus)))
+    term = machine.obligation("Target.execution", book.quote(compiled), book.quote(source_value))
+    duplicate = "".join(f"  +{n} = {n}\n" for n in ps)
+    start = IMPORTS + "import ./Wasm.bend as W\nimport ./Target.bend as Target\n"
+    if "owner" in machine.used_guards:
+        start += "import ./Tables.bend as T\n"
+    if "shift" in machine.used_guards:
+        start += "import ./Trailing.bend as Trailing\n"
+    if "decimal" in machine.used_guards:
+        start += "import ./DecimalGuard.bend as Digit\n"
+    if "unsigned" in machine.used_guards:
+        start += "import ./Unsigned.bend as U\n"
+    if "D.zero" in machine.used_guards:
+        start += "import ./LinkedGuard.bend as D\n"
+    if "byte" in machine.used_guards:
+        start += "import ./QueryByte.bend as Y\n"
+    return (
+        "\n\n".join(
+            [
+                start,
+                *machine.definitions,
+                *machine.helpers,
+                f"def Target.execution({', '.join(ps)}):\n{duplicate}  {term}",
+            ]
+        )
+        + "\n"
+    )
+
+
 def proof(book, capture, contracts, expected, target, supplied_laws=False, wasm=None):
     params = {f"p{i}": capture.param_type(i) for i in range(len(capture.parameters))}
     names = list(params)
@@ -685,62 +738,22 @@ import ./Assume.bend as U
         script[0] += "import ./LinkedGuard.bend as D\n"
     if "byte" in guards:
         script[0] += "import ./QueryByte.bend as Y\n"
-    backend = None
-    if target:
-        # Execution is unconditional. Even on excluded rows, both
-        # machines must agree, including agreement on a fault.
-        reporter = wasm.get("report")
-        images = [f"image{i}" for i, _ in enumerate(wasm.get("static_views", []))] if reporter is not None else []
-        views = [f"ptr{i}" for i, t in enumerate(capture.parameters) if t == 12] if reporter is not None else []
-        vs = [*names, *views, *capture.record_pointers, *capture.table_pointers, *images, *(["dest"] if capture.built else [])]
-        ps = [*vs, "m"]
-        machine = Search(book, {**dict.fromkeys(ps, "Nat"), **params}, "part", predicate=capture.predicate)
-        modulus = abstract("m")
-        locals_ = book.invoke("Target_3a_inputs", tuple(map(abstract, vs)))
-        code = book.invoke("Target_3a_code", ())
-        if capture.built:
-            compiled = book.invoke("Wasm_3a_run__built", (code, locals_, modulus))
-        elif reporter is None:
-            compiled = book.invoke("Wasm_3a_run", (code, locals_, modulus))
-        else:
-            index = book.unquote(Term("#", (reporter,)))
-            compiled = book.invoke("Wasm_3a_run__reported", (code, locals_, modulus, index))
-        source_value = evaluate(tree, wrap("Semantics_3a_Modulo", modulus))
-        term = machine.obligation("Target.execution", book.quote(compiled), book.quote(source_value))
-        duplicate = "".join(f"  +{n} = {n}\n" for n in ps)
-        start = IMPORTS + "import ./Wasm.bend as W\nimport ./Target.bend as Target\n"
-        if "owner" in machine.used_guards:
-            start += "import ./Tables.bend as T\n"
-        if "shift" in machine.used_guards:
-            start += "import ./Trailing.bend as Trailing\n"
-        if "decimal" in machine.used_guards:
-            start += "import ./DecimalGuard.bend as Digit\n"
-        if "unsigned" in machine.used_guards:
-            start += "import ./Unsigned.bend as U\n"
-        if "D.zero" in machine.used_guards:
-            start += "import ./LinkedGuard.bend as D\n"
-        if "byte" in machine.used_guards:
-            start += "import ./QueryByte.bend as Y\n"
-        backend = (
-            "\n\n".join(
-                [
-                    start,
-                    *machine.definitions,
-                    *machine.helpers,
-                    f"def Target.execution({', '.join(ps)}):\n{duplicate}  {term}",
-                ]
-            )
-            + "\n"
-        )
+    backend = execution(book, capture, wasm) if target else None
     return "\n\n".join(script) + "\n", backend
 
 
 def propose(bend, run, source, modules, capture, contracts, expected, supplied_laws=False, wasm=None):
     book = inspect(bend, run, source, modules, expected)
-    return reduce(lambda: proof(book, capture, contracts, expected, "Target.bend" in modules, supplied_laws, wasm))
+    return bounded(lambda: proof(book, capture, contracts, expected, "Target.bend" in modules, supplied_laws, wasm))
 
 
-def reduce(search):
+def backend(bend, run, source, modules, capture, wasm):
+    """Propose the target agreement alone, beside a manual proof of the source laws."""
+    book = inspect(bend, run, source, modules, None)
+    return bounded(lambda: execution(book, capture, wasm))
+
+
+def bounded(search):
     # BendTT represents naturals and lists as nested constructor pairs, so an
     # offset of a few thousand bytes in a record takes as many frames.
     # The recursion limit is shared by all threads. Keep another search

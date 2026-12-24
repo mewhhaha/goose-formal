@@ -1241,8 +1241,13 @@ def compiler_runtime(name, folder):
         import array_argument
         array_argument.check(folder)
     elif name == "cc_zero_initializer":
+        import emission_stack
+        emission_stack.verify()
         import record_output
         record_output.check(folder)
+    elif name == "cg_normalize":
+        import normalize
+        normalize.check(folder)
     elif name in control_words.NAMES:
         control_words.check(folder)
     elif name == "cg_ws_pack_hflags":
@@ -1300,13 +1305,14 @@ def compiler_runtime(name, folder):
     elif name == "opt_float_value":
         import float_value
         float_value.check(folder)
-    elif name in ("float_bits", "set_token_float", "set_node_float"):
+    elif name in ("float_bits", "set_token_float", "set_node_float", "wb_f32", "wb_f64"):
         import float_bits
         float_bits.check(folder)
     elif name == "check_bottom":
         import bottom
         bottom.check(folder)
-    elif name in ("cc_loop_path", "cg_replayable"):
+    elif name in ("cc_loop_path", "cg_replayable", "check_empty_tree", "check_branch_array_literal", "check_proven_nonnull",
+                  "opt_diverges", "type_holds_linear", "cg_index_effects", "cc_has_yield", "opt_has_defer"):
         import recursive_queries
         recursive_queries.check(folder)
     elif name == "check_literal_tree":
@@ -1525,9 +1531,15 @@ def compiler_runtime(name, folder):
     elif name == "opt_add_nonneg":
         import slot_append
         slot_append.check(folder, GOOSEW)
+    elif name in ("push_instantiation", "life_push_future"):
+        import row_slot
+        row_slot.check(folder, GOOSEW if name == "push_instantiation" else None)
     elif name == "opt_add_guard_raw":
         import guard_append
         guard_append.check(folder, GOOSEW)
+    elif name == "opt_collect_fact":
+        import collect_fact
+        collect_fact.check(folder, GOOSEW)
     elif name == "opt_add_len_eq_raw":
         import length_append
         length_append.check(folder)
@@ -1556,6 +1568,9 @@ def compiler_runtime(name, folder):
         field_writers.check(folder)
     elif name in region_call.CASES:
         region_call.check(folder)
+    elif name in ("cc_ref_temp", "cc_ref_start", "cc_temporary_ref"):
+        import field_counters
+        field_counters.check(folder)
     elif name in list_links.CASES:
         list_links.check(folder)
     elif name in grow32.NAMES:
