@@ -1,0 +1,7 @@
+[
+  {"function": "watch_chk_note_call",
+   "requires": ["||", ["!", ["field", "module", "watch_chk_rec_active"]],
+                 ["||", ["==", ["len", ["field", "module", "watch_chk_rec_frames"]], 0],
+                   ["||", ["negative", "sym"],
+                     ["&&", ["fits-i32", "sym"], ["fits-i32", "tok"]]]]]}
+]

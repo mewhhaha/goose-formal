@@ -1,0 +1,5 @@
+[
+  {"function": "wchk_mapped_type",
+   "requires": ["||", ["negative", "store_tid"],
+                 ["<", ["widen", "store_tid"], ["len", ["field", "module", "watch_chk_type_map"]]]]}
+]

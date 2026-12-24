@@ -10,8 +10,8 @@ from pathlib import Path
 import re
 
 from . import procedure
-from .capture import (by_value, called_queries, chain, leaves, limited_queries, nested_entry, nested_queries, new_columns,
-                      output_bytes, packed_bytes, projected_records, read_only, record_positions, row,
+from .capture import (by_value, called_queries, chain, holds_variables, leaves, limited_queries, nested_entry, nested_queries,
+                      new_columns, output_bytes, packed_bytes, places, projected_records, read_only, record_positions, row,
                       self_calls, value_positions)
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
                      initialized_output, output_imports, saves_page_mark, scan_binding, skip_body)
@@ -41,6 +41,8 @@ def locate(ir, function, source, indices, module):
                "unsupported Wasm32 cursor layout")
 
     for record in projected_records(function):
+        if record.get("variables"):
+            continue  # The machine doesn't pass this record.
         expect(ir["pointer_bytes"] == 4
                and ir["types"][record["id"]]["size"] == (record["bytes"] if by_value(record) else 4),
                "expected a Wasm32 record reference")
@@ -93,6 +95,10 @@ class Static:
     streams: list | None = None
     # Error messages and the literals of a writer are as long as stream payloads.
     messages: bool = False
+    # The addresses of the module variables that the function observes.
+    variables: frozenset = frozenset()
+    # Quote a load and a store of the same eight bytes as one copy.
+    copies: bool = False
 
 
 def short_negative(*groups):
@@ -152,6 +158,11 @@ def instruction(r, op, images=None, byte_result=False, runtime=False):
                 if second >= 192:
                     r.byte()
                 return f"Static32{{{n & 127}n, {second & 127}n, 0n}}"
+        if images and ((n & 127) + ((second & 127) << 7)) in images.variables:
+            if second < 64 or second >= 192 and r.data[r.i:r.i+1] == b"\0":
+                if second >= 192:
+                    r.byte()
+                return f"Variable32{{{n & 127}n, {second & 127}n, 0n}}"
         if 2 <= second < 64:
             return f"Large32{{{groups((n & 127) + (second << 7))}}}"
         if second >= 192 and r.data[r.i:r.i+1] == b"\0":
@@ -185,6 +196,8 @@ def instruction(r, op, images=None, byte_result=False, runtime=False):
         address = (n & 127) + ((second & 127) << 7) + (third << 14)
         if images and 0 < third < 64 and address in images.flags:
             return f"Static32{{{n & 127}n, {second & 127}n, {third}n}}"
+        if images and 0 < third < 64 and address in images.variables:
+            return f"Variable32{{{n & 127}n, {second & 127}n, {third}n}}"
         if (n, second, third) == (255, 255, 3):
             return "Mask16{}"
         # A scalar in this range requires no data segment. Only the
@@ -399,6 +412,11 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
             # Encode checks the original four bytes at this position.
             r.i += 3
             ops.append("W.Step{W.AndNot64{}")
+        elif images and images.copies and op == 0x29 and r.data[r.i:r.i+5] == b"\0\0\x37\0\0":
+            # An eight-byte row is moved from the frame to its place without
+            # memory.copy. Encode checks the six bytes of both instructions.
+            r.i += 5
+            ops.append("W.Step{W.CopyEight{}")
         elif byte_result and op == 0x72 and r.data[r.i:r.i+4] == b"\x41\xff\x01\x71":
             # Encode checks the three instructions together. Keep ordinary
             # OR separate in helpers that accumulate a full 32-bit mask.
@@ -738,7 +756,9 @@ class Target:
             if capture.evidence["functions"][0].get("guarded_push"):
                 # The machine starts from the reserved table of the first cell.
                 order.sort(key=lambda item: not item[1].get("table", {}).get("append"))
+            moved = dict(places(layout, self.metadata["variable_step"])) if layout.get("variables") else {}
             for i, field in reversed(order):
+                offset = moved[1024 + field["offset"]] if moved else field["offset"]
                 if table := field.get("table"):
                     columns = column_slots(table["columns"])
                     if "procedure" in self.metadata and index != capture.written:
@@ -751,18 +771,18 @@ class Target:
                             columns = f"W.Reserved{{{columns}}}"
                     elif capture.rebuild:
                         if field["ordinal"] != capture.rebuild["extent"]:
-                            columns = f"W.Growable{{{field['offset']}n, {columns}}}"
+                            columns = f"W.Growable{{{offset}n, {columns}}}"
                     elif table.get("append"):
                         if count := self.metadata.get("reserved_rows"):
                             columns = f"W.Batch{{{count}n, {columns}}}"
                         columns = f"W.Reserved{{{columns}}}"
                     elif table.get("grow"):
-                        columns = f"W.Growable{{{field['offset']}n, {columns}}}"
+                        columns = f"W.Growable{{{offset}n, {columns}}}"
                     elif capture.slice_edit or capture.rewrites or index in capture.stores or field["ordinal"] in (capture.keyed or ()):
                         if table.get("push"):
                             arena = "True" if self.metadata["push_arena"] else "False"
                             columns = columns.replace("W.Unknown{}", f"W.Append{{W.Spare{{{arena}{{}}}}}}")
-                        columns = f"W.SliceAt{{{field['offset']}n, {columns}}}"
+                        columns = f"W.SliceAt{{{offset}n, {columns}}}"
                     elif (capture.revision is not None and field["ordinal"] != capture.revision
                           and not (index and "record" in (capture.emission or {}))):
                         columns = f"W.ReadOnly{{{columns}}}"
@@ -787,9 +807,9 @@ class Target:
                     stored = field["reference"]["offset"]
                     inner = f"W.Cell{{{field['offset']}n, {slot}, {inner}}}"
                 elif not writable:
-                    cells = f"W.Cell{{{field['offset']}n, {slot}, {cells}}}"
+                    cells = f"W.Cell{{{offset}n, {slot}, {cells}}}"
                 else:
-                    cells = f"W.Entry{{{field['offset']}n, {field['ordinal']}n, {slot}, {cells}}}"
+                    cells = f"W.Entry{{{offset}n, {field['ordinal']}n, {slot}, {cells}}}"
             if stored is not None:
                 expect(not writable, "stored reference in a written record")
                 cells = f"W.Cell{{{stored}n, W.Record{{inner{index}, 0n, {inner}}}, {cells}}}"
@@ -867,6 +887,14 @@ class Target:
             if capture.link == "cells" and i in (1, 2):
                 slot = f"W.RefWord{{record{i}, {8 * (i - 1)}n, p{i}}}"
             slots[capture.value_slot(i)] = slot
+        if holds_variables(capture.evidence["functions"][0]):
+            # The first parameter is no local. The code names its fields by address.
+            listed = "W.NoPlace{}"
+            for a, at in reversed(places(capture.records[0], self.metadata["variable_step"])):
+                expect(a < 1 << 20, "variable address exceeds three signed LEB groups")
+                listed = f"W.Place{{{a & 127}n, {a >> 7 & 127}n, {a >> 14}n, {at}n, {listed}}}"
+            locals_ = f"W.VariablesAt{{{listed}, {slots.pop(0)}, {locals_}}}"
+            slots = {i - 1: slot for i, slot in slots.items()}
         # The machine looks for its written record from the last parameter down to the first.
         for index, slot in sorted(slots.items()):
             locals_ = f"W.SetAt{{{index}n, {slot}, {locals_}}}"
@@ -877,7 +905,8 @@ class Target:
             names.append(f"image{i}")
             params.append(f"image{i}: Nat")
         if self.metadata.get("result_abi") == "indirect":
-            index = len(capture.evidence["functions"][0]["params"])
+            entry = capture.evidence["functions"][0]
+            index = len(entry["params"]) - holds_variables(entry)
             names.append("dest")
             params.append("dest: Nat")
             slot = "W.Dest{dest, 0n}"
@@ -1631,7 +1660,7 @@ def decode(ir, captured, source, indices, module):
         expect(fn["root"] in indices and indices[fn["root"]] not in nested, "recursive callee has no Wasm binding")
         limited.append(indices[fn["root"]])
         nested[limited[-1]] = len(fn["deep"]["targets"])
-    arities = {indices[fn["root"]]: len(fn["params"]) for fn in functions if fn["root"] in indices}
+    arities = {indices[fn["root"]]: len(fn["params"]) - holds_variables(fn) for fn in functions if fn["root"] in indices}
     if aggregate:
         branches = recursive["branches"]
         targets = {b["target"] for b in branches}
@@ -1642,8 +1671,16 @@ def decode(ir, captured, source, indices, module):
     active = set()
     reporter = None
     empty_views = any(n["kind"] == 14 for n in captured.evidence["nodes"])
+    variables = ({a for a, _ in places(captured.records[0], 1)} if holds_variables(functions[0]) else set())
     images = (Static({g["address"] for g in captured.globals}, set(), empty_views)
-              if captured.writer or captured.globals or empty_views else None)
+              if captured.writer or captured.globals or empty_views or variables else None)
+    if variables:
+        expect(images.flags.isdisjoint(variables), "a module variable is read in two ways")
+        images.variables = variables
+    if "steps" in (captured.emission or {}) and any(
+            t.get("append") and t["fields"] and t["stride"] == 8 for t in captured.tables.values()):
+        images = images or Static(set(), set(), empty_views)
+        images.copies = True
 
     if captured.output:
         meta["streams"] = output_imports(module)
@@ -1783,8 +1820,12 @@ def decode(ir, captured, source, indices, module):
             spare, lengths = writer_space(ir, functions, index)
             expect(not lengths and spare == room, "unsupported byte reservation")
         if emission.get("procedure"):
+            if variables:
+                meta["variable_step"] = module.variable_step([located[i][1] for i in bodies])
+                moved = dict(places(captured.records[0], meta["variable_step"]))
             meta["procedure"] = procedure.plan(captured, bodies, located, indices, main,
-                                               lambda index: writer_space(ir, functions, index), frame_peaks(bodies, main, 48))
+                                               lambda index: writer_space(ir, functions, index), frame_peaks(bodies, main, 48),
+                                               moved if variables else None)
             meta["spare_bytes"] = meta["procedure"]["room"]
             if appends := emission.get("appends"):
                 positions = value_positions(functions[0])
@@ -1851,6 +1892,8 @@ def decode(ir, captured, source, indices, module):
     if captured.reference:
         meta["record"] = {"bytes": 16, "slice_offset": 0, "position_offset": 8}
     meta["callees"] = [located[i][1] for i in bodies if i != main]
+    if variables:
+        meta["variable_step"] = module.variable_step([meta, *meta["callees"]])
     meta["calls"] = bodies[main].calls
     if nest:
         expect(meta["calls"].count([main, len(functions[0]["params"])]) == len(nest["calls"])

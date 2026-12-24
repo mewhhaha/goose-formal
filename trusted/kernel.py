@@ -9,8 +9,9 @@ import shutil
 import subprocess
 
 from . import reference, slots
-from .capture import (REPORTERS, SCALAR_ROWS, TYPES, by_value, called_queries, element_bytes, leaves, limited_queries, loop_budgets,
-                      nested_entry, nested_field, nested_queries, new_columns, only_reads, projected_records, query_bound, query_loops,
+from .capture import (REPORTERS, SCALAR_ROWS, TYPES, by_value, called_queries, element_bytes, holds_variables, leaves,
+                      limited_queries, loop_budgets, nested_entry, nested_field, nested_queries, new_columns, only_reads, places,
+                      projected_records, query_bound, query_loops,
                       read_only, record_positions, search_parameter, self_calls, slice_tables, slices_unchanged,
                       stored_references, text_turns, value_positions, walk_parameter, walk_parameters)
 from .contracts import read_contracts, render, return_value
@@ -166,6 +167,7 @@ OPERANDS = {
     "Extended64": (PAIR, signed_pair),
     "Small32": (BYTE, lambda n: n < 256),
     "Static32": (BYTE * 3, lambda a, b, c: a < 128 and b < 128 and c < 64 and (b > 0 or c > 0 or a < 64)),
+    "Variable32": (BYTE * 3, lambda a, b, c: a < 128 and b < 128 and c < 64 and (b > 0 or c > 0 or a < 64)),
     "EmptyView": (BYTE * 3, lambda *xs: payloads(xs)),
     "StaticView": (BYTE * 4, lambda a, b, c, width: max(a, b, c) < 128 and width < 4096),
     "Power64": (BYTE, lambda bits: bits < 63),
@@ -1301,7 +1303,8 @@ def borrowed_array(capture, record):
 
 
 def table_layout(field, nodes, tokens, types, writable=False, revision=False, record_owner=None, owners=(), rewritten=(),
-                 rebuild=None, enlarged=False, views=None, outer=None, keyed=False, extended=False, looped=False, queried=None):
+                 rebuild=None, enlarged=False, views=None, outer=None, keyed=False, extended=False, looped=False, queried=None,
+                 stepped=False):
     """Derive stride, offsets and column ordinals from archived declarations."""
     views = views or {}
     outer = outer or types[nodes[field]["type_id"]]
@@ -1331,10 +1334,13 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
                 or any(t["storage"] or t["tail"] != -1 or t["length_storage"] != -1
                        for t in (outer, array, record))):
             raise ValueError("invalid byte storage")
+        if stepped and any(array_calls("clear", nodes, tokens, field, views)):
+            return {"mode": mode, "row": 6, "stride": 1, "fields": [], "clear": True,
+                    "columns": [{"ordinal": 0, "offset": 0, "type": 6, "name": "value"}]}
         return {"mode": mode, "row": 6, "stride": 1, "fields": [], "columns": []}
-    if record["id"] in (4, 5, 8, 9):
+    if record["id"] in (4, 5, 8, 9) or record["id"] == 1 and stepped:
         ty = record["id"]
-        stride = TYPES[ty][3] // 8
+        stride = element_bytes(ty)
         if (tuple(record[k] for k in ("kind", "count", "flags")) != TYPES[ty][2:]
                 or record["size"] != stride
                 or any(t["storage"] or t["tail"] != -1 or t["length_storage"] != -1
@@ -1856,6 +1862,29 @@ def referenced_fields(capture, record, ordinal, start, components, nodes, tokens
     return found
 
 
+def audit_variables(capture, record):
+    """Check that the module variables lie apart, in the order of their declarations.
+
+    Their sizes and addresses follow from the checked rows, which the replay
+    and the module check read again.
+    """
+    end = 0
+    offsets, sizes = record["frame_offsets"], record["sizes"]
+    known = [i for i, at in enumerate(offsets) if at is not None]
+    if record["variables"] is not True or known != list(range(len(known))) or not (
+            len(offsets) == len(sizes) == len(record["fields"]) == len(set(record["fields"]))):
+        raise ValueError("invalid module variables")
+    for i in known:
+        if type(offsets[i]) is not int or type(sizes[i]) is not int or offsets[i] < end or sizes[i] <= 0:
+            raise ValueError("overlapping module variables")
+        end = offsets[i] + sizes[i]
+    if record["bytes"] != end or any(f["offset"] != offsets[f["ordinal"]] for f in record["observed"]):
+        raise ValueError("inconsistent module variables")
+    entry = capture["functions"][0]
+    if entry.get("projected", {}).get("id") != record["id"] or entry["params"][0] != record["id"]:
+        raise ValueError("the module variables are not the first parameter")
+
+
 def projected_fields(capture, record, stored=None):
     """Check all field extents and rebuild the ordered set of member reads."""
     if record["declaration"] == -1:
@@ -1898,7 +1927,17 @@ def projected_fields(capture, record, stored=None):
     if len(referenced) + len(through) > 1 or referenced and stored is not None:
         raise ValueError("unsupported fields behind stored references")
     flat = []
+    variables = "variables" in record
+    if variables:
+        audit_variables(capture, record)
+        if through or referenced:
+            raise ValueError("unsupported part of a module variable")
     for i, (field, size) in enumerate(zip(record["fields"], record["sizes"], strict=True)):
+        if variables:
+            # Only the rows of the variables that the function uses are kept.
+            if field not in used:
+                continue
+            offset, current = record["frame_offsets"][i], field
         node = nodes[field]
         if (node["kind"] != 6 or field != current or node["integer"] != (i * 4 if root else offset)
                 or type(size) is not int or size <= 0):
@@ -1908,6 +1947,8 @@ def projected_fields(capture, record, stored=None):
             if size != item["size"]:
                 raise ValueError("root component size mismatch")
             align = component_alignment(item, nodes)
+            if variables and offset % align:
+                raise ValueError("misaligned module variable")
             offset += -offset % align
             widest = max(widest, align)
             offsets.append(offset)
@@ -1947,7 +1988,7 @@ def projected_fields(capture, record, stored=None):
                                              [record["fields"][k] for k in rewrites],
                                              rebuild and record["fields"][rebuild["count"]],
                                              "resized" in entry, views, keyed=keyed, extended=extended,
-                                             looped="loops" in entry,
+                                             looped="loops" in entry, stepped="steps" in (entry.get("emission") or {}),
                                              queried=capture if entry.get("emission", {}).get("record") is not None else None)
                 # List updates and writers of several records check their own stores and table roles.
                 if (not entry.get("link") and "stores" not in entry
@@ -1988,6 +2029,10 @@ def projected_fields(capture, record, stored=None):
             expected.append(info)
         offset += size
         current = node["next"]
+    if variables:
+        if expected != record["observed"]:
+            raise ValueError("inconsistent module variables")
+        return expected
     if root:
         offset += -offset % widest
         if offsets != record["frame_offsets"]:
@@ -2161,7 +2206,7 @@ def whole_row(nodes, item, table, constructor):
 
 def packed_bytes(table):
     """A byte array is read as one view. A stored byte makes each byte a row."""
-    return table.get("row") == 6 and not table.get("revise")
+    return table.get("row") == 6 and not table.get("revise") and not table.get("clear")
 
 
 def audit_extension(capture):
@@ -2339,14 +2384,19 @@ def audit_procedure(capture, root, emission, groups, target):
     if "steps" in emission:
         # Any record. Only the tables that change need a header with an arena.
         changed = {*emission["pushes"], *emission["pops"], *emission.get("revises", ())}
+        cleared = [k for k in tables if any(array_calls("clear", nodes, tokens, members[k]))]
         if (set(emission) != {"allocates", "procedure", "steps", "calls", "pushes", "pops", "stores", "revises", "rows"}
-                | ({"written"} if len(groups) > 1 else set()) | {k for k in ("code", "appends") if k in emission}
+                | ({"written"} if len(groups) > 1 else set()) | {k for k in ("code", "appends", "clears") if k in emission}
                 or emission["allocates"] is not False or emission["procedure"] is not True or emission["steps"] is not True
                 or root["results"] not in ([], [1], [4], [5])
                 or not changed <= set(tables) or code in changed
                 or "code" in emission and (code not in tables or tables[code]["row"] != 6 or tables[code]["mode"] != "dynamic")
-                or any(t["mode"] != "dynamic" if k in changed else t["mode"] not in ("dynamic", "inline")
+                or any(t["mode"] != "dynamic" if k in emission["pops"] else t["mode"] not in ("dynamic", "inline")
                        for k, t in tables.items())
+                or emission.get("clears", []) != cleared or "clears" in emission and not cleared
+                or any((tables[k]["row"] == 6) != (tables[k].get("clear") is True) for k in cleared)
+                or any(t.get("clear") for k, t in tables.items() if k not in cleared)
+                or code in cleared
                 or any(t["row"] == 6 for k, t in tables.items() if k in changed)
                 or not isinstance(calls, list) or any(c.get("kind") not in ("whole", "bytes", "constant") for c in calls)
                 or grown != sorted(set(emission["pushes"])) or any(type(n) is not int or n < 1 for k, n in emission["rows"])
@@ -2469,8 +2519,11 @@ def procedure_call(slots, m, signature, wasm):
     written = written_record(signature)
     keys = vector(nat(f["ordinal"], 8191) for f in records[written]["observed"])
     run = "run__procedure"
-    if len(records) > 1:
-        run = f"run__beside +{nat(signature['written'])}"
+    if records[written].get("variables"):
+        run = "run__module"
+    elif len(records) > 1:
+        # The record of module variables is no parameter of the code.
+        run = f"run__beside +{nat(signature['written'] - holds_variables(signature))}"
     return (f"(Wasm_3a_{run} +{nat(wasm['procedure']['depth'])} +Target_3a_code +{slots} +x{m} "
             f"+Target_3a_plan +{keys} +{free_bytes(wasm)} +{nat(wasm['procedure']['stack'], 8191)})")
 
@@ -2891,7 +2944,8 @@ def audit_inputs(kernel, signature, capture, function, target):
                        or any(len({r[key] for r in records}) != len(records) for key in ("id", "element"))):
             raise ValueError("invalid written record index")
         if (ref or not memory or [params[i] for i in positions] != [r["id"] for r in records]
-                or not root["results"] and receiver is None and not stores and not writer
+                # audit_procedure finds the record that a stepwise function writes.
+                or not root["results"] and receiver is None and not stores and not writer and "steps" not in (root.get("emission") or {})
                 and len(writable) != (2 if link == "list" else 1)
                 or any("others" in r for r in records[1:])):
             raise ValueError("invalid projected record argument")
@@ -3259,6 +3313,11 @@ def audit_inputs(kernel, signature, capture, function, target):
         frame = constructor("Wasm_3a_ImageAt", nat(a & 127), nat(a >> 7 & 127),
                             nat(a >> 14), f"x{next_table + pos}", vector(map(nat, image["bytes"])), frame)
     bound = {}
+    if holds_variables(root) and (flags or images or (target or {}).get("output_globals") or writer
+                                  or emission and not emission.get("procedure")
+                                  or link or "built" in root):
+        raise ValueError("unsupported data beside module variables")
+    moved = {f["offset"]: at for f, (_, at) in zip(records[0]["observed"], places(records[0], target["variable_step"]))} if target is not None and holds_variables(root) else {}
     procedure = emission if emission and emission.get("procedure") else None
     for position, (first, observed) in enumerate(groups):
         written = emission and position == written_record(root)
@@ -3273,6 +3332,7 @@ def audit_inputs(kernel, signature, capture, function, target):
         cells = inner = constructor("Wasm_3a_Unknown")
         reserved = None
         for i, field in reversed(list(enumerate(observed, first))):
+            offset = nat(moved[field["offset"]] if moved and position == 0 else field["offset"], 8191)
             table = field.get("table")
             tag = ("buffer" if written and emission.get("code") == field["ordinal"] else
                    "view" if table and packed_bytes(table) else
@@ -3283,7 +3343,6 @@ def audit_inputs(kernel, signature, capture, function, target):
             if masked:
                 tag = "word64"
             ordinal = nat(field["ordinal"], 8191)
-            offset = nat(field["offset"], 8191)
             arg = f"+x{i}" if tag == "view" else f"x{i}"
             value = f"(Semantics_3a_put {ordinal} (Semantics_3a_{tag} {arg}) {value})"
             # Source proofs have no target module. Their absence of a Wasm
@@ -3302,7 +3361,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                         columns = constructor("Wasm_3a_Reserved", columns)
                 elif rebuild:
                     if field["ordinal"] != rebuild["extent"]:
-                        columns = constructor("Wasm_3a_Growable", nat(field["offset"], 8191), columns)
+                        columns = constructor("Wasm_3a_Growable", offset, columns)
                     if any(k in target for k in ("reserved_rows", "reserved_row_bytes")):
                         raise ValueError("unexpected row reservation in a table rebuild")
                 elif table.get("append"):
@@ -3316,13 +3375,13 @@ def audit_inputs(kernel, signature, capture, function, target):
                         columns = constructor("Wasm_3a_Batch", nat(count), columns)
                     columns = constructor("Wasm_3a_Reserved", columns)
                 elif table.get("grow"):
-                    columns = constructor("Wasm_3a_Growable", nat(field["offset"], 8191), columns)
+                    columns = constructor("Wasm_3a_Growable", offset, columns)
                 elif slice_edit or rewrites or stores and mutable or field["ordinal"] in (keyed or ()):
                     if table.get("push"):
                         columns = columns.replace(constructor("Wasm_3a_Unknown"),
                                                   constructor(
                                                       "Wasm_3a_Append", constructor("Wasm_3a_Spare", constructor(str(target["push_arena"])))))
-                    columns = constructor("Wasm_3a_SliceAt", nat(field["offset"], 8191), columns)
+                    columns = constructor("Wasm_3a_SliceAt", offset, columns)
                 elif revision is not None and field["ordinal"] != revision and not (queried and written):
                     columns = constructor("Wasm_3a_ReadOnly", columns)
                 ptr = addresses[i]
@@ -3487,6 +3546,15 @@ def audit_inputs(kernel, signature, capture, function, target):
         index = values[i - len(fields)] if projected else i - int(bool(ref) and i > 1)
         env = constructor("Goose_3a_Bind", nat(index), value, env)
         bound[index] = slot
+    if target is not None and holds_variables(root):
+        # The code has no parameter for this record. It names each variable by its address.
+        listed = constructor("Wasm_3a_NoPlace")
+        for a, at in reversed(places(records[0], target["variable_step"])):
+            if a >= 1 << 20:
+                raise ValueError("invalid address of a module variable")
+            listed = constructor("Wasm_3a_Place", nat(a & 127), nat(a >> 7 & 127), nat(a >> 14), nat(at, 8191), listed)
+        frame = constructor("Wasm_3a_VariablesAt", listed, bound.pop(0), frame)
+        bound = {i - 1: slot for i, slot in bound.items()}
     for index, slot in sorted(bound.items()):
         frame = constructor("Wasm_3a_SetAt", nat(index), slot, frame)
     input_definition(kernel, "Capture", formals, "Goose_3a_Env", env)
@@ -3504,7 +3572,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                     fields = constructor("Wasm_3a_Entry", nat(col["offset"], 8191), nat(col["ordinal"], 8191),
                                          unset, fields)
                 slot = constructor("Wasm_3a_Mutable", dest, nat(0), fields)
-            frame = constructor("Wasm_3a_SetAt", nat(len(root["params"])), slot, frame)
+            frame = constructor("Wasm_3a_SetAt", nat(len(root["params"]) - holds_variables(root)), slot, frame)
         if "same" in root:
             # The table occurs twice, so its inputs are marked for reuse.
             twice = set(re.findall(r"\bx[0-9]+\b", header))

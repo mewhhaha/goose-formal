@@ -339,7 +339,6 @@ REFUSED = [
     ("b: Book&", "var z = 1; z = 2; addr(b); b.m = z;"),
     ("b: Book&", "let r = b.rows[0]; b.rows[0].key = 3; b.m = r.key;"),
     ("b: Book&", "b.rows[0] = b.rows[1]; addr(b);"),
-    ("b: Book&", "b.rows.clear(); addr(b);"),
     ("b: Book&", "b.rows.pop(); b.n = 1;"),
     ("b: Book&", "b.rows.push(b.rows[0]); b.n = 1;"),
     ("b: Book&", "while b.n > 0 { b.n -= 1; } addr(b);"),
@@ -362,6 +361,7 @@ ACCEPTED = [
     ("b: Book&", "if bump(b) > 1 { b.m = 1; } addr(b);"),
     ("b: Book&", "addr(b); let z = bump(b) + b.n; b.m = z;"),
     ("b: Book&", "addr(b); setrow(b, bump(b));"),
+    ("b: Book&", "b.rows.clear(); addr(b);"),
     ("b: Book&", "b.rows[0].byte = b.n as u8; b.rows[0].small = b.m as i32; addr(b);"),
 ]
 

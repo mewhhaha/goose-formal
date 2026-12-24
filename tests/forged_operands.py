@@ -111,6 +111,7 @@ def faithful():
             yield "Extended64", ((low, high),), [66, *sleb(n)]
     for a, b, c in ((0, 0, 1), (127, 127, 63)):
         yield "Static32", (a, b, c), [65, *sleb(a + (b << 7) + (c << 14))]
+        yield "Variable32", (a, b, c), [65, *sleb(a + (b << 7) + (c << 14))]
     for a, b, c in ((0, 0, 1), (127, 127, 63), (127, 127, 127)):
         n = a + (b << 7) + (c << 14)
         yield "EmptyView", (a, b, c), [66, *sleb(n)]
@@ -162,6 +163,9 @@ ALIASES = [
     ("Static32", (64, 0, 0), [65, *sleb(-64)]),
     ("Static32", (0, 0, 64), [65, *sleb(-(1 << 20))]),
     ("Static32", (0, 0, 128), [65, 128, 128, 128]),
+    ("Variable32", (64, 0, 0), [65, *sleb(-64)]),
+    ("Variable32", (0, 0, 64), [65, *sleb(-(1 << 20))]),
+    ("Variable32", (0, 0, 128), [65, 128, 128, 128]),
     ("ListReady", (128, 1, 2), list_ready(128, 1, 2)),
     ("OpenList", (128, *LIST[1:]), open_list(128, *LIST[1:])),
     ("OpenList", (*LIST[:2], 128, *LIST[3:]), open_list(*LIST[:2], 128, *LIST[3:])),

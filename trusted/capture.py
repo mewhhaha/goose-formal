@@ -13,6 +13,7 @@ from . import slots
 from .general_loops import GeneralLoops
 from .loops import loop_limits, stores_words, write_limits
 from .numeral import integer
+from .variables import with_record
 
 
 # Type IDs in goosew selfhost/model.goose, checked against the type table.
@@ -110,8 +111,8 @@ def element_bytes(ty):
 
 
 def packed_bytes(table):
-    """A byte array is read as one view. A stored byte makes each byte a row."""
-    return table.get("row") == 6 and not table.get("revise")
+    """A byte array is read as one view. A stored byte or a clear makes each byte a row."""
+    return table.get("row") == 6 and not table.get("revise") and not table.get("clear")
 
 
 def integer_slice(t):
@@ -175,16 +176,26 @@ class Selector:
         return capture_root(self._ir, self.select(name, params, module)["id"], general=general)
 
     def read(self, name, params=None, module=0, general=False):
-        """Capture a function by its shape, or else with the general rule for loops."""
+        """Capture a function by its shape, or else with the general rule for loops.
+
+        Only a function that both refuse is read with module variables as
+        the fields of a record.
+        """
         if general:
             return self.capture(name, params, module, general=True)
         try:
             return self.capture(name, params, module)
         except ValueError as error:
-            try:
-                return self.capture(name, params, module, general=True)
-            except ValueError:
-                raise error from None
+            root = self.select(name, params, module)["id"]
+            for ir, loops in ((self._ir, True), (None, False), (None, True)):
+                ir = ir or with_record(self._ir, root)
+                if ir is None:
+                    break
+                try:
+                    return capture_root(ir, root, general=loops)
+                except ValueError:
+                    pass
+            raise error from None
 
 
 def select(ir, name, params=None, module=0):
@@ -303,6 +314,23 @@ def slices_unchanged(function, bodies):
     return not slices or not projected_records(function) or not WRITES.search(bodies)
 
 
+def holds_variables(function):
+    """Whether the first parameter is the record of the module variables, which the machine doesn't pass."""
+    return any(record.get("variables") for record in projected_records(function))
+
+
+def places(record, step):
+    """The address of each observed module variable and its offset in the machine's record.
+
+    Bend counts offsets in unary, so the variables are moved next to each
+    other. The step is larger than every offset in the code. So no pointer
+    to one variable reaches another one, which memory holds elsewhere.
+    """
+    fields = [f for f in record["observed"] if "through" not in f]
+    require(len(fields) == len(record["observed"]), "unsupported part of a module variable")
+    return [(1024 + f["offset"], step * (i + 1)) for i, f in enumerate(fields)]
+
+
 def leading_records(function):
     positions = record_positions(function)
     return positions == list(range(len(positions)))
@@ -359,7 +387,7 @@ def record_output(function):
 # Calls in a procedure that write instruction bytes, alone or with an event.
 EMITTED = {"code", "choice", "record", "saved", "whole"}
 # The changes of a procedure that its evidence lists by field.
-STEP_EFFECTS = ("pushes", "pops", "stores", "revises")
+STEP_EFFECTS = ("pushes", "pops", "stores", "revises", "clears")
 
 
 def publishes(function):
@@ -995,7 +1023,10 @@ class Capture:
         if self.emission and self.emission.get("procedure"):
             how = target["procedure"]
             keys = "[" + ", ".join(f"{f['ordinal']}n" for f in self.written_fields) + "]"
-            run = "run_procedure(" if len(self.records) == 1 else f"run_beside({self.record_positions[self.written]}n, "
+            shift = holds_variables(self.evidence["functions"][0])
+            run = ("run_module(" if self.records[self.written].get("variables") else
+                   "run_procedure(" if len(self.records) == 1 else
+                   f"run_beside({self.record_positions[self.written] - shift}n, ")
             return (f"W.{run}{how['depth']}n, {args}, {prefix}plan(), {keys}, "
                     f"{spare_room(target)}, {how['stack']}n)")
         if self.emission and "calls" in self.emission:
@@ -1075,11 +1106,13 @@ class Capture:
         """The mark that asks the extractor for the same reading of the function.
 
         A plus sign selects the general reading of loops, an equals sign the
-        reading of one statement at a time.
+        reading of one statement at a time. A dollar sign comes first when
+        module variables are read as the fields of a record.
         """
+        shared = "$" if holds_variables(self.evidence["functions"][0]) else ""
         if self.evidence.get("general"):
-            return "+"
-        return "=" if "steps" in (self.emission or {}) else ""
+            return shared + "+"
+        return shared + ("=" if "steps" in (self.emission or {}) else "")
 
     @property
     def globals(self):
@@ -1456,6 +1489,8 @@ class Projection(GeneralLoops):
         self.specialization = specialization
         self.separate_masks = separate_masks
         self.pointer_bytes = ir.get("pointer_bytes")
+        # The declaration of the record that holds the module variables.
+        self.module_record = ir.get("module_record")
         self.nodes = ir["nodes"]
         self.tokens = ir["tokens"]
         self.types = ir["types"]
@@ -1809,6 +1844,7 @@ class Projection(GeneralLoops):
             "fields": [f["id"] for f in fields], "sizes": sizes,
             "observed": self.observed.setdefault(table["id"], []),
             **({"frame_offsets": offsets} if owner else {}),
+            **({"variables": True} if decl["id"] == self.module_record else {}),
         }
         return self.records[ty]
 
@@ -1907,12 +1943,46 @@ class Projection(GeneralLoops):
                                  "name": name["text"]}
         return f"G.Name{{{self.globals[sym]['slot']}n}}"
 
+    def data_places(self):
+        """The declaration token, size and address of the module's data, in the order of the declarations.
+
+        A declaration of an unknown kind ends the list, since every later address depends on it.
+        """
+        address = 1024
+        for i in range(len(self.symbols)):
+            symbol = row(self.symbols, i)
+            if not symbol["flags"] & 2 or symbol["type_id"] < 0:
+                continue
+            # The record of the variables has symbols of its own behind all others.
+            if self.module_record is not None and symbol["owner"] == self.module_record:
+                break
+            decl = row(self.nodes, symbol["node"])
+            require(symbol["owner"] == -1 and symbol["flags"] in (2, 10) and decl["kind"] == 10 and decl["symbol"] == i
+                    and decl["type_id"] == symbol["type_id"], "unsupported module data declaration")
+            try:
+                size, align = self.global_size(row(self.types, symbol["type_id"]))
+            except ValueError:
+                break
+            address += -address % align
+            require(size > 0 and address + size <= 1 << 32, "invalid module allocation")
+            yield i, decl["token"], size, address
+            address += size
+
+    def variable_layout(self, fields):
+        """The sizes of the module variables and their offsets from the first address of the module."""
+        places = {token: (size, address - 1024) for _, token, size, address in self.data_places()}
+        found = [places.get(f["token"], (0, None)) for f in fields]
+        return [size for size, _ in found], [offset for _, offset in found]
+
     def record_layout(self, table, capture=True):
         require(table["kind"] == 8 and table["flags"] == 0, "expected ordinary record")
         decl = row(self.nodes, table["declaration"])
         fields = list(chain(self.nodes, table["first"]))
         require(decl["kind"] == 5 and decl["type_id"] == table["id"]
                 and decl["first"] == table["first"] and fields, "invalid record declaration")
+        if decl["id"] == self.module_record:
+            sizes, offsets = self.variable_layout(fields)
+            return decl, fields, sizes, offsets, max(o + n for o, n in zip(offsets, sizes) if o is not None), 8
         # A root has one pointer per field in the checked table. The
         # emitted frame instead contains the components themselves.
         owner = bool(decl["flags"] & (1 << 43))
@@ -2019,6 +2089,7 @@ class Projection(GeneralLoops):
         if "observed" in ref:
             ty = field["type_id"]
             offset = ref["frame_offsets"][ordinal] if "frame_offsets" in ref else field["integer"]
+            require(offset is not None, "unknown address of a module variable")
             info = {"ordinal": ordinal, "type": ty, "name": token["text"], "offset": offset}
             if name["symbol"] not in self.drafts:
                 for user in self.active:
@@ -2109,7 +2180,7 @@ class Projection(GeneralLoops):
         if self.functions:
             return self.given.get(fn["id"])
         rows = self.nodes.source
-        for n in rows if isinstance(rows, list) else rows.values():
+        for n in rows.values() if isinstance(rows, dict) else rows:
             if n["kind"] == 20 and n["symbol"] == fn["symbol"] and n["first"] >= 0:
                 n = row(self.nodes, n["id"])
                 args = list(chain(self.nodes, n["first"]))
@@ -2258,7 +2329,7 @@ class Projection(GeneralLoops):
             require(item["size"] == 1 and mode in ("inline", "dynamic"), "invalid byte buffer")
             self.memory = True
             return {"mode": mode, "row": 6, "stride": 1, "fields": [], "columns": []}
-        if item["id"] in (4, 5, 8, 9) or item["id"] == 1 and mode == "slice":
+        if item["id"] in (4, 5, 8, 9) or item["id"] == 1 and (mode == "slice" or self.steps):
             self.check_type(item["id"])
             width = element_bytes(item["id"])
             require(item["size"] == width, "invalid integer element width")
@@ -4042,7 +4113,7 @@ class Projection(GeneralLoops):
         root = self.functions[next(iter(self.functions))]
         effect = entry["emission"] = {"allocates": False, "procedure": True, "calls": [], "pushes": [], "pops": [], "stores": []}
         if self.steps:
-            effect.update(steps=True, revises=[], held=[], appends=[])
+            effect.update(steps=True, revises=[], held=[], appends=[], clears=[])
         if written is not None:
             records = projected_records(entry)
             require(len({r["element"] for r in records}) == len(records), "expected records of different types")
@@ -4060,14 +4131,16 @@ class Projection(GeneralLoops):
         effect["rows"] = sorted([k, v] for k, v in room.items())
         tables = {f["ordinal"]: f["table"] for f in projected_records(entry)[record_output(entry)]["observed"] if f.get("table")}
         if self.steps:
-            changed = {*effect["pushes"], *effect["pops"], *effect["revises"]}
+            changed = {*effect["pushes"], *effect["pops"], *effect["revises"], *effect["clears"]}
             # A name for a row stands for the values it had at its declaration.
             require(not changed & set(effect.pop("held")), "a row is borrowed from a table that changes")
             require(changed | set(effect["stores"]) or effect["calls"] or effect["appends"], "expected a change of the record")
             effect["appends"].sort()
             if not effect["appends"]:
                 del effect["appends"]
-            require(all(t["mode"] == "dynamic" or t["mode"] == "inline" and k not in changed for k, t in tables.items())
+            if not effect["clears"]:
+                del effect["clears"]
+            require(all(t["mode"] == "dynamic" or t["mode"] == "inline" and k not in effect["pops"] for k, t in tables.items())
                     and ("code" not in effect or tables[effect["code"]]["row"] == 6 and not tables[effect["code"]].get("append")
                          and effect["code"] not in changed), "unsupported table in a record procedure")
             return tree
@@ -4182,7 +4255,8 @@ class Projection(GeneralLoops):
                 continue
             if n["kind"] == 20 and self.builtin(n, "push"):
                 ref, item, tab, table = self.push_target(n, scope)
-                require((table["row"] == 5 or self.steps and (table["fields"] or table["row"] == 4)) and table["mode"] == "dynamic",
+                require((table["row"] == 5 or self.steps and (table["fields"] or table["row"] == 4))
+                        and table["mode"] in (("dynamic", "inline") if self.steps else ("dynamic",)),
                         "expected a push of an i64 number")
                 self.lift(fn, item, scope, entry, steps, spend, whole=True)
                 payload = self.push_item(item, table, scope, entry)
@@ -4216,6 +4290,24 @@ class Projection(GeneralLoops):
                 table["columns"] = [{"name": "value", "type": 5, "offset": 0, "ordinal": 0}]
                 entry["emission"]["pops"].append(ordinal)
                 steps.append(f"G.Let{{{receiver}n, G.Update{{{receiver}n, {ordinal}n, G.DropRow{{{tab}}}}}, ")
+                continue
+            if n["kind"] == 20 and self.steps and self.builtin(n, "clear"):
+                args = list(chain(self.nodes, n["first"]))
+                self.record(row(self.nodes, n["left"]))
+                require(len(args) == 1 and n["type_id"] == 0 and n["third"] == n["right"] == n["coerced_type"] == n["captures"] == -1,
+                        "expected an array update")
+                tab, table = self.member(args[0], scope, indexed=True)
+                fields = projected_records(entry)[record_output(entry)]["fields"]
+                require(args[0]["symbol"] in fields and row(self.types, args[0]["type_id"])["flags"] == 0,
+                        "expected an exclusive growing array")
+                ordinal = fields.index(args[0]["symbol"])
+                require(tab == f"G.Member{{{receiver}n, {ordinal}n}}", "expected a table of the written record")
+                entry["emission"]["clears"].append(ordinal)
+                if table["row"] == 6:
+                    # Its rows take the place of the view of its bytes.
+                    table["clear"] = True
+                    table["columns"] = [{"name": "value", "type": 6, "offset": 0, "ordinal": 0}]
+                steps.append(f"G.Let{{{receiver}n, G.Update{{{receiver}n, {ordinal}n, G.Clear{{{tab}}}}}, ")
                 continue
             call, bound = n, None
             if n["kind"] == 10 and self.steps and row(self.types, n["type_id"])["kind"] == 7:
@@ -4899,7 +4991,8 @@ class Projection(GeneralLoops):
         receiver, item = args
         tab, table = self.member(receiver, scope, indexed=True)
         result = row(self.types, call["type_id"])
-        require(table["mode"] == "dynamic" and row(self.types, receiver["type_id"])["flags"] == 0
+        require((table["mode"] == "dynamic" or self.steps and table["mode"] == "inline")
+                and row(self.types, receiver["type_id"])["flags"] == 0
                 and result["kind"] == 7 and result["element"] == table["row"] and result["flags"] == 0,
                 "expected a mutable dynamic array")
         return receiver, item, tab, table
@@ -12193,7 +12286,7 @@ class ReadTable:
 
     def __init__(self, source):
         self.source = source
-        self.limit = len(source) if isinstance(source, list) else max(source, default=-1) + 1
+        self.limit = max(source, default=-1) + 1 if isinstance(source, dict) else len(source)
         self.used = {}
 
     def __len__(self):
@@ -12234,7 +12327,7 @@ def capture_root(ir, root, *, specialization=False, separate_masks=False, genera
 
 def project_root(ir, root, *, specialization=False, separate_masks=False, general=False, steps=False):
     tables = {name: ReadTable(ir[name]) for name in TABLES}
-    project = Projection(dict(tables, pointer_bytes=ir.get("pointer_bytes")), specialization=specialization,
+    project = Projection(dict(tables, pointer_bytes=ir.get("pointer_bytes"), module_record=ir.get("module_record")), specialization=specialization,
                          separate_masks=separate_masks, general=general, steps=steps)
     fn = project.function(row(project.nodes, root))
     name = fn["function"]
@@ -12242,7 +12335,7 @@ def project_root(ir, root, *, specialization=False, separate_masks=False, genera
         frame_queries(list(project.functions.values()))
     # A helper is captured before its caller's written records are known.
     require("stores" in fn or not project.element_store, "expected an element store beside another written record")
-    require(not any(table.get("revise") for table in project.byte_reads), "expected a byte table that is only stored")
+    require(not any(table.get("revise") or table.get("clear") for table in project.byte_reads), "expected a byte table that is only stored")
     flags = project.global_layout() if project.globals else []
     if project.output_globals:
         require(fn.get("output") and not flags, "unexpected output global")
@@ -12258,6 +12351,11 @@ def project_root(ir, root, *, specialization=False, separate_masks=False, genera
         evidence["inlined"] = project.inlined
     if project.arithmetic:
         evidence["signed_arithmetic"] = True
+    for record in projected_records(fn):
+        if record.get("variables"):
+            # The size of each variable is checked with its type.
+            for field in record["observed"]:
+                project.components.setdefault(field["type"], row(project.types, field["type"]))
     if project.components:
         evidence["components"] = list(project.components.values())
     if project.intrinsics:
@@ -12294,6 +12392,8 @@ def project_root(ir, root, *, specialization=False, separate_masks=False, genera
         evidence["globals"] = flags
         parameters = [*parameters, *([1] * len(flags))]
     checked = {"root": root, "pointer_bytes": project.pointer_bytes}
+    if holds_variables(evidence["functions"][0]):
+        checked["module_record"] = project.module_record
     for key, table in tables.items():
         checked[key] = [table.used[i] for i in sorted(table.used)]
     walk_parameters(evidence["functions"][0])
@@ -12310,7 +12410,7 @@ def replay_rows(folder):
     """
     raw = (folder / "CheckedRows.json").read_text()
     checked = json.loads(raw)
-    ir = {"pointer_bytes": checked["pointer_bytes"]}
+    ir = {"pointer_bytes": checked["pointer_bytes"], "module_record": checked.get("module_record")}
     for key in TABLES:
         table = {}
         for item in checked[key]:

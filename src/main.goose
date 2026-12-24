@@ -1,8 +1,9 @@
 import lower;
+import variables;
 
 // Parse the checked tables once for a list of name and node-ID pairs.
 // A single name without its ID still selects from the entry module.
-// A plus sign before the ID asks for the reading one statement at a time.
+// Marks before the ID choose the reading.
 fn main() {
     let argv = args();
     if argv.len < 2 || (argv.len > 2 && argv.len % 2 == 0) {
@@ -28,13 +29,24 @@ fn main() {
         let id = if requests.len == 1 { "" } else { requests[i + 1] };
         // A plus sign in front of the ID selects the general capture of loops,
         // an equals sign the capture of one statement at a time.
-        let general = id.len > 0 && id[0] == '+';
-        let steps = id.len > 0 && id[0] == '=';
-        let selected = if general || steps { id[1..] } else { id };
+        // A dollar sign before that reads module variables as fields of a record.
+        let shared = id.len > 0 && id[0] == '$';
+        let mode = if shared { id[1..] } else { id };
+        let general = mode.len > 0 && mode[0] == '+';
+        let steps = mode.len > 0 && mode[0] == '=';
+        let selected = if general || steps { mode[1..] } else { mode };
+        let before = TableSizes { nodes: nodes.len, symbols: symbols.len, types: types.len };
+        var edits: NodeEdit[>..] = [];
+        if shared {
+            let root = find_function(IR { nodes, tokens, symbols, types, literals, reports, steps }, target_index(requests, requests[i]), selected);
+            if !add_variables(nodes, tokens, symbols, types, root, edits) { fail("expected a use of a module variable"); }
+            while reports.len < nodes.len { reports.push(false); }
+        }
         var same: Same[>..] = [];
         if steps { find_same(IR { nodes, tokens, symbols, types, literals, reports, steps }, same); }
         let ir = IR { nodes, tokens, symbols, types, literals, reports, steps, same };
         lower(ir, target_index(requests, requests[i]), selected, general, out);
+        if shared { remove_variables(nodes, symbols, types, before, edits); reports.resize(nodes.len); }
         i += 2;
     }
     write_stdout(out);

@@ -1,0 +1,6 @@
+[
+  {"function": "check_defer_pointee",
+   "requires": ["||", ["negative", "type_id"],
+                 ["||", ["==", ["field", "c", "type_build_depth"], 0],
+                   ["<", "type_id", ["len", ["field", "p", "types"]]]]]}
+]
