@@ -2,6 +2,7 @@ import Base
 import ./Bits.bend as B
 import ./Leb.bend as D
 import ./LebMachine.bend as H
+import ./Parts.bend as Parts
 import ./Semantics.bend as S
 import ./Target.bend as Target
 import ./Wasm.bend as W
@@ -105,3 +106,14 @@ def whole(+fn: W.Code, +ls: W.Locals, +m: Nat, +size: Nat, +to: S.Value, frame: 
 def ran(+base: W.Locals, +xs: List<&2,Nat>, +x: Nat, +ptr: Nat, +m: Nat) ->
   {W.run(code(),H.arguments_in(base,ptr,xs,B.low(64n,x)),m) == S.Good{S.Buffer{xs,D.encode(10n,B.low(64n,x))}} : S.Value}:
   whole(code(),H.arguments_in(base,ptr,xs,B.low(64n,x)),m,space(),S.Good{S.Buffer{xs,D.encode(10n,B.low(64n,x))}},{==},correct_in(base,xs,x,ptr,m))
+
+# The same for a caller's own copy of the writer. Its code and the
+# result stay opaque while the two are joined.
+def moved(+fn: W.Code, +own: W.Code, same: {fn == own : W.Code}, +ls: W.Locals, +m: Nat, +to: S.Value, run: {W.run(own,ls,m) == to : S.Value}) ->
+  {W.run(fn,ls,m) == to : S.Value}:
+  %Equal.sym(W.Code,fn,own,same) : {W.run(_,ls,m) == to : S.Value}
+  run
+
+def called(+fn: W.Code, same: {fn == code() : W.Code}, +xs: List<&2,Nat>, +x: Nat, +ptr: Nat, +m: Nat) ->
+  {W.run(fn,H.arguments_in(W.BaseLocals{},ptr,xs,B.low(64n,x)),m) == S.Good{S.Buffer{xs,D.encode(10n,B.low(64n,x))}} : S.Value}:
+  moved(fn,code(),same,H.arguments_in(W.BaseLocals{},ptr,xs,B.low(64n,x)),m,S.Good{S.Buffer{xs,D.encode(10n,B.low(64n,x))}},ran(W.BaseLocals{},xs,x,ptr,m))

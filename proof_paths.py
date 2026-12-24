@@ -1068,13 +1068,17 @@ def called(book, capture, wasm, target, machine, names, slots):
         meaning = f"parts({', '.join(types)})"
 
     def agreed(result):
+        ended, step = proof_callees.shortened(result, types, before)
+        if step:
+            return (f"Equal.trans(S.Value,{result.pretty()},\n    {ended.pretty()},\n    {source},\n    {step},\n"
+                    f"    {agreed(ended)})")
         same = machine.obligation("Target.execution", result, value)
         return (f"Equal.trans(S.Value,{result.pretty()},\n    {value.pretty()},\n    {source},\n    {same},\n"
                 f"    Equal.sym(S.Value,{source},{value.pretty()},{meaning}))")
 
     helpers, term = joined(book, capture, wasm, slots, types, agreed, keys, place, record, fields, parts, stages)
     start = (IMPORTS + "import ./Wasm.bend as W\nimport ./Target.bend as Target\nimport ./ProcedureRun.bend as P\n"
-             + proof_callees.IMPORTS + (proof_callees.MACHINES if callees.recorded else "")
+             + proof_callees.IMPORTS + (proof_callees.MACHINES if callees.recorded else "") + (proof_callees.ALONE if callees.alone else "")
              + ("import ./RowEdit.bend as E\n" if "edit" in machine.used_guards else ""))
     duplicate = "".join(f"  +{n} = {n}\n" for n in types)
     return "\n\n".join([start, *callees.helpers, *machine.definitions, *machine.helpers, *before, *helpers,
@@ -1101,8 +1105,11 @@ def staged(book, how, types, wasm, given, args, names, record, fields, order, pa
         f"def inputs({binders}) ->\n  {{{walk.args[0].args[1].pretty()} == Target.inputs({', '.join(names)}) : W.Locals}}:\n  {{==}}",
         f"def planned() -> {{{walk.args[2].pretty()} == Target.plan() : W.Plan}}:\n  {{==}}",
     ]
-    joined = (f"P.spelled({given},{fields.pretty()},{fuel}n,{head},{walk.args[0].args[1].pretty()},{walk.args[2].pretty()},\n"
-              f"    {result.pretty()},turns(),same(),inputs({args}),planned(),\n    {proof})")
+    end = stages.ended(result)
+    helpers.append(f"def last({binders}) ->\n  {{{end.pretty()} ==\n   {result.pretty()} : S.Value}}:\n  {{==}}")
+    joined = (f"Equal.trans(S.Value,P.begun({given},{fields.pretty()}),{end.pretty()},{result.pretty()},\n"
+              f"    P.spelled({given},{fields.pretty()},{fuel}n,{head},{walk.args[0].args[1].pretty()},{walk.args[2].pretty()},\n"
+              f"    {end.pretty()},turns(),same(),inputs({args}),planned(),\n    {proof}),last({args}))")
     return helpers, joined, result
 
 

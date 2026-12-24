@@ -24,7 +24,9 @@ def check(folder):
     nodes, fields, emission = ir["nodes"], body.projected["fields"], body.emission
     assert emission["procedure"] and not emission["stores"]
     evidence, changes = json.loads((folder / "capture.json").read_bytes()), []
-    record = {int(symbol) for symbol, use in evidence["symbols"].items() if use["owner"] == root and use["slot"] == 0}
+    # The written record can stand behind others that are only read.
+    place = body.record_positions[body.written] if len(body.records) > 1 else 0
+    record = {int(symbol) for symbol, use in evidence["symbols"].items() if use["owner"] == root and use["slot"] == place}
     # Another field may not take the place of the code that a call writes to.
     for node in nodes.values():
         if node["symbol"] == fields[emission["code"]]:

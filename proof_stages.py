@@ -15,6 +15,8 @@ from proof_terms import Term, Unsupported, wrap
 
 RUN = "Wasm_3a_procedure__run"
 LIMIT = 400
+# The most turns of one lemma. More of them make the kernel repeat work.
+STRIDE = 6
 STARTING = ".Wasm_3a_Starting"
 CODES = {f".Wasm_3a_{x}" for x in ("Step", "Block", "Loop", "If32", "If64", "IfVoid", "IfElse", "Call")}
 
@@ -58,12 +60,20 @@ def ahead_of(code, names):
     return Term(code.name, tuple(ahead_of(x, names) for x in code.args))
 
 
+def more(fuel, turns):
+    """The fuel for some turns more."""
+    for _ in range(turns):
+        fuel = Term(".Succ", (fuel,))
+    return fuel
+
+
 class Stages:
     def __init__(self, book, types):
         self.book, self.types = book, types
         self.binders = ", ".join(f"+{n}: {t}" for n, t in types.items())
         self.args = ", ".join(types)
         self.codes, self.unfolded, self.helpers, self.count = {}, {}, [], 0
+        self.ends = {}
 
     def shorten(self, code):
         """The code as the run sees it."""
@@ -92,9 +102,11 @@ class Stages:
         depth, record, fields, keys, m, limit = frame
         return Term(RUN, (depth, fuel, walk, record, fields, keys, m, limit))
 
-    def turn(self, walk, frame):
-        """The value after one turn, with the remaining fuel as a variable."""
-        fuel = wrap("Succ", Term("$fuel"))
+    def turn(self, walk, frame, stride=1):
+        """The value after some turns, with the remaining fuel as a variable."""
+        fuel = Term("$fuel")
+        for _ in range(stride):
+            fuel = wrap("Succ", fuel)
         depth, record, fields, keys, m, limit = map(self.book.unquote, frame)
         value = self.book.invoke(RUN, (depth, fuel, self.book.unquote(walk), record, fields, keys, m, limit))
         return self.book.quote(value)
@@ -102,7 +114,7 @@ class Stages:
     def ahead(self, value):
         """The runs that a value still waits for."""
         if value.name == RUN:
-            if value.args[1] != Term("$fuel"):
+            if value.args[1] != Term("$fuel") or value.args[2].name == "Bool.pick":
                 raise Unsupported("the run waits for a test: " + value.pretty()[:300])
             return [value]
         if value.name == "Semantics_3a_choose" and any(RUN == x.name for x in value.args[1:]):
@@ -114,20 +126,16 @@ class Stages:
         if self.count > LIMIT or fuel < 1:
             raise Unsupported("the run has too many turns")
         at, self.count = self.count, self.count + 1
-        value = self.turn(walk, frame)
-        runs = self.ahead(value)
-        results = [self.prove(fuel - 1, run.args[2], (run.args[0], *run.args[3:])) for run in runs]
+        stride, value, runs, (kept, opened, test) = self.leap(fuel, walk, frame)
+        for run in runs:
+            self.pieces(run.args[2])
+        results = [self.prove(fuel - stride, run.args[2], (run.args[0], *run.args[3:])) for run in runs]
         # The code that the next turns still see is a variable of this one.
         spelled = [self.spell(run.args[2]) for run in runs]
-        kept = {}
-        for run in runs:
-            for code in self.pieces(run.args[2]):
-                kept.setdefault(code, Term(f"$c{len(kept)}"))
-        kept, opened, test = self.view(walk, frame, value, runs, kept)
         for code in kept:
             self.named(code)
         real = {name: self.codes[code] for code, name in kept.items()}
-        one = Term(".Succ", (Term("$fuel"),))
+        one = more(Term("$fuel"), stride)
         variables = "".join(f", +{name.name[1:]}: W.Code" for name in real) + ", +fuel: Nat"
 
         def goal(kept, names=()):
@@ -153,18 +161,47 @@ class Stages:
             closed = replaced(fits, {name: code for name, code in real.items()})
             self.helpers.append(f"def fits{at}() -> {{True{{}} == {closed.pretty()} : Bool}}:\n  {{==}}")
         self.helpers.append(f"def turn{at}({self.binders}{variables}) ->\n  {goal(kept)}:\n  {proof}{{==}}")
-        left = Term("#", (fuel - 1,))
+        left = Term("#", (fuel - stride,))
         following = {run: self.run(left, walk, (run.args[0], *run.args[3:])) for run, walk in zip(runs, spelled)}
         middle, result = replaced(value, following), replaced(value, {run: r for run, (_, r) in zip(runs, results)})
         proofs = iter(name for name, _ in results)
-        here = self.run(Term(".Succ", (left,)), self.spell(walk), frame)
+        here, end = self.run(more(left, stride), self.spell(walk), frame), self.ended(result)
         step = f"turn{at}({', '.join([*self.types, *(code.pretty() for code in real.values()), left.pretty()])}{given})"
-        body = (f"Equal.trans(S.Value,{here.pretty()},\n    {middle.pretty()},\n    {result.pretty()},\n"
-                f"    {step},\n    {self.joined(middle, result, proofs)})")
-        self.helpers.append(f"def from{at}({self.binders}) ->\n  {{{here.pretty()} ==\n   {result.pretty()} : S.Value}}:\n  {body}")
+        body = (f"Equal.trans(S.Value,{here.pretty()},\n    {middle.pretty()},\n    {end.pretty()},\n"
+                f"    {step},\n    {self.joined(middle, end, proofs)})")
+        self.helpers.append(f"def from{at}({self.binders}) ->\n  {{{here.pretty()} ==\n   {end.pretty()} : S.Value}}:\n  {body}")
         return f"from{at}({self.args})", result
 
-    def view(self, walk, frame, value, runs, kept):
+    def leap(self, fuel, walk, frame):
+        """As many turns as the run takes by itself, and what they leave."""
+        for stride in range(min(STRIDE, fuel), 0, -1):
+            value = self.turn(walk, frame, stride)
+            try:
+                runs, kept = self.ahead(value), {}
+                for run in runs:
+                    for code in self.following(run.args[2]):
+                        kept.setdefault(code, Term(f"$c{len(kept)}"))
+                return stride, value, runs, self.view(walk, frame, value, runs, kept, stride)
+            except Unsupported:
+                if stride == 1:
+                    raise
+        raise Unsupported("the run has too many turns")
+
+    def ended(self, result):
+        """The end of a run with a name for each of its values, which many lemmas repeat.
+
+        Lemmas are joined by terms that are spelled the same. Otherwise
+        both checkers run the steps in them again.
+        """
+        if result.name == "Semantics_3a_choose":
+            test, *ends = result.args
+            return Term(result.name, (test, *map(self.ended, ends)))
+        if result not in self.ends:
+            self.ends[result] = Term(f"end{len(self.ends)}", tuple(Term("$" + n) for n in self.types))
+            self.helpers.append(f"def end{len(self.ends) - 1}({self.binders}) -> S.Value:\n  {result.pretty()}")
+        return self.ends[result]
+
+    def view(self, walk, frame, value, runs, kept, stride=1):
         """Name the code of this turn, and list the code whose first statement the runner looks at."""
         code, after = walk.args[1], sorted((c for c in kept if c != walk.args[1]), key=extent, reverse=True)
         if not code.args:
@@ -180,7 +217,7 @@ class Stages:
             names = dict(kept)
             for tail in [*opened, *(t for c in split for t in tails(c) if t.args)]:
                 names.setdefault(tail, Term(f"$c{len(names)}"))
-            same, test = self.closed(walk, frame, value, runs, {c: n for c, n in names.items() if c not in opened})
+            same, test = self.closed(walk, frame, value, runs, {c: n for c, n in names.items() if c not in opened}, stride)
             if same:
                 return names, sorted(opened, key=extent, reverse=True), test
         raise Unsupported("a turn depends on the code behind it")
@@ -204,14 +241,14 @@ class Stages:
         state = called(state, lambda body: kept.get(body, body))
         return Term(walk.name, (state, ahead_of(code, kept), plan, rest))
 
-    def closed(self, walk, frame, value, runs, kept):
+    def closed(self, walk, frame, value, runs, kept, stride=1):
         """Whether the turn gives the same without a look at the kept code.
 
         A call first compares the callee's stack with the limit. Return
         that test as well, since it needs the callee's code.
         """
         start, end = self.open(walk, value, runs, kept)
-        found = self.turn(start, frame)
+        found = self.turn(start, frame, stride)
         if found == end:
             return True, None
         if found.name == RUN and found.args[2].name == "Bool.pick":
@@ -221,17 +258,18 @@ class Stages:
         return False, None
 
     def joined(self, before, after, proofs):
-        if before == after:
-            return "{==}"
         if before.name == RUN:
             return next(proofs)
+        if before == after or before.name != "Semantics_3a_choose" or after.name != before.name:
+            return "{==}"
         test, a, b = before.args
         _, c, d = after.args
         yes = self.joined(a, c, proofs)
         no = self.joined(b, d, proofs)
         return f"P.both({','.join(x.pretty() for x in (test, a, c, b, d))},{yes},{no})"
 
-    def pieces(self, walk):
+    def following(self, walk):
+        """The code that a walk still sees."""
         state, code, plan, rest = walk.args
         found = [code]
         if state.name == STARTING:
@@ -239,9 +277,13 @@ class Stages:
         while rest.name == ".Con":
             found.append(rest.args[0].args[0])
             rest = rest.args[1]
+        return [piece for piece in found if piece.args]
+
+    def pieces(self, walk):
+        found = self.following(walk)
         for piece in found:
             self.named(piece)
-        return [piece for piece in found if piece.args]
+        return found
 
     def definitions(self):
         out = []

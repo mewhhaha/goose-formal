@@ -19,7 +19,8 @@ APPEND = "Semantics_3a_append"
 CHOOSE = "Semantics_3a_choose"
 EXECUTE = "Goose_3a_execute"
 LENDS = {".Wasm_3a_" + x for x in ("LendEvents", "LendSaved", "LendBytes", "LendConstant", "LendChoice")}
-LOGGED, UNSIGNED, DIGITS = "N.logged", "Parts.unsigned", "Constant.digits"
+JOINED = "Semantics_3a_joined"
+LOGGED, UNSIGNED, DIGITS, ENCODED = "N.logged", "Parts.unsigned", "Constant.digits", "Leb.encode"
 # The byte in front of the operand of a recorded access.
 ACCESSES = {"cg_get": 32, "cg_set": 33}
 
@@ -27,14 +28,18 @@ ACCESSES = {"cg_get": 32, "cg_set": 33}
 IMPORTS = """import ./Emission.bend as N
 import ./Parts.bend as Parts
 import ./ConstantCall.bend as Constant
+import ./Immediate.bend as IM
 """
-MACHINES = """import ./EmissionMachine.bend as HM
+MACHINES = """import ./AccessCall.bend as Get
 import ./EventMachine.bend as EM
-import ./FieldCalls.bend as F
 import ./Fields.bend as FM
 import ./LebCall.bend as Call
 import ./LebMachine.bend as LM
 import ./SignedAddressMachine.bend as AM
+"""
+ALONE = """import ./CallMachine.bend as CM
+import ./Leb.bend as Leb
+import ./LebAlone.bend as Alone
 """
 
 
@@ -119,6 +124,11 @@ def constant(code, value, wide):
     return good(Term(".Semantics_3a_Buffer", (code, Term(".Con", (first, Term(DIGITS, (value, wide)))))))
 
 
+def instruction(code, tag, value):
+    """The result of an instruction with one number that is not known."""
+    return good(Term(".Semantics_3a_Buffer", (code, Term(".Con", (tag, Term(UNSIGNED, (value,)))))))
+
+
 def elements(term):
     out = []
     while term.name == ".Con":
@@ -197,7 +207,7 @@ class Callees:
 
     def __init__(self, book, capture, wasm, target):
         self.book, self.capture = book, capture
-        book.opaque.update((LOGGED, UNSIGNED, DIGITS))
+        book.opaque.update((LOGGED, UNSIGNED, DIGITS, ENCODED))
         self.names = {c["function_index"]: c["name"] for c in wasm["callees"]}
         # The caller's code keeps the names of its callees, apart from the runtime's.
         self.codes = {i: book.quote(book.invoke(f"Target_3a_callee{i}", ())) for i, n in self.names.items()}
@@ -206,7 +216,7 @@ class Callees:
         book.opaque.update(name.name for name in self.indices)
         self.helpers, self.count, self.shapes = [], 0, {}
         self.writer = re.search(r"^def (writer\d+)\(", target, re.M)
-        self.recorded = False
+        self.recorded, self.alone = False, False
 
     def flags(self, term):
         """The open flags that a callee reads itself."""
@@ -265,6 +275,24 @@ class Callees:
         given = Term(name, (output.args[1], value, output.args[0], Term("$m"), *(Term("$" + f) for f in flags)))
         return constant(output.args[1], value, wide), given.pretty()
 
+    def digits(self, index, whole):
+        """The compiled number writer for any value. The caller masks it."""
+        value, output = local(whole.args[1], 1).args[0], local(whole.args[1], 0)
+        if value.name != "Bits_3a_low" or value.args[0] != number(64):
+            raise Unsupported("a number is not masked for its writer")
+        if not any(h.startswith("def digits(") for h in self.helpers):
+            if not self.writer:
+                raise Unsupported("a number needs the code of its writer")
+            self.alone = True
+            self.helpers += [
+                f"def digits_code() -> {{Target.callee{index}() == Target.{self.writer[1]}() : W.Code}}:\n  {{==}}",
+                f"def digits(+xs: List<&2,Nat>, +x: Nat, +ptr: Nat, +m: Nat) ->\n"
+                f"  {{W.run(Target.callee{index}(),LM.arguments_in(W.BaseLocals{{}},ptr,xs,B.low(64n,x)),m) == S.Good{{S.Buffer{{xs,Leb.encode(10n,B.low(64n,x))}}}} : S.Value}}:\n"
+                f"  Alone.called(Target.callee{index}(),digits_code(),xs,x,ptr,m)"]
+        # Bend runs the writer to compare another name for its digits.
+        result = good(Term(".Semantics_3a_Buffer", (output.args[1], Term(ENCODED, (number(10), value)))))
+        return result, Term("digits", (output.args[1], value.args[1], output.args[0], Term("$m"))).pretty()
+
     def lemma(self, types, statement, flags, proof="{==}"):
         name = f"fact{self.count}"
         self.count += 1
@@ -295,11 +323,16 @@ class Callees:
             # The lemma, the call and its result are spelled alike. The kernel
             # then compares them without a look at the callee.
             given = (events, enabled, code, params, slot, pointer, data0, header0, data2, header2, Term("$m"))
-            lent = Term("HM.fields", (Term("HM.row"), events, code, enabled, params, data0, header0, data2, header2))
-            locals_ = whole.args[1]
-            whole = replaced(whole, locals_, replaced(locals_, fields, lent))
+            lent = Term("Get.input", (events, enabled, code, params, slot, pointer, data0, header0, data2, header2))
+            whole = replaced(whole, whole.args[1], lent)
             told = Term("N.accessed", (events, enabled, params, code, number(tag), slot))
             return result, told, whole, Term(f"access{index}", given).pretty()
+        elif name == "wb_u" and variables(local(whole.args[1], 1)):
+            # The writer's loop does not end for a number that is not known.
+            result, proof = self.digits(index, whole)
+            value, output = local(whole.args[1], 1).args[0], local(whole.args[1], 0)
+            lent = Term("LM.arguments_in", (Term(".Wasm_3a_BaseLocals"), output.args[0], output.args[1], value))
+            return result, result, replaced(whole, whole.args[1], lent), proof
         else:
             result, flags = self.direct(replaced(call, hole, self.codes[index]))
             proof = "{==}"
@@ -322,9 +355,8 @@ class Callees:
         state = ("+events: List<&2,List<&2,Nat>>, +on: Bool, +code: List<&2,Nat>, +params: Nat, +slot: Nat, +r: Nat, "
                  "+d: Nat, +h: Nat, +b: Nat, +k: Nat, +m: Nat")
         given, inner = "events,on,code,params,slot,r,d,h,b,k,m", f"events,on,code,params,slot,{tag}n"
-        fields = "W.SetAt{1n,W.Long{slot},W.SetAt{0n,W.Record{r,0n,HM.fields(HM.row(),events,code,on,params,d,h,b,k)},W.BaseLocals{}}}"
+        fields = "Get.input(events,on,code,params,slot,r,d,h,b,k)"
         writer = f"FM.Procedure{{Call.code(),9n+{name}_more(),W.BaseLocals{{}}}}"
-        source, after = f"EM.source({inner})", f"N.accessed(events,on,params,code,{tag}n,slot)"
         self.helpers += [
             f"def {name}_more() -> Nat:\n  Nat.sub(LM.allowance({code}),9n)",
             f"""def {name}_in(+fuel: Nat, {state}) ->
@@ -332,11 +364,8 @@ class Callees:
    EM.paths_in({inner},{writer},fuel,k,m) : S.Value}}:
   {{==}}""",
             f"""def {name}({state}) ->
-  {{W.emit({code},{fields},m,11n) == {after} : S.Value}}:
-  HM.linked({code},{fields},m,EM.paths_in({inner},{writer},10n,k,m),
-    {source},{after},{name}_in(10n,{given}),
-    HM.finished_with({writer},{tag}n,events,on,code,params,slot,k,m,F.all_at({name}_more(),W.BaseLocals{{}},EM.fields({tag}n,slot),k,m)),
-    N.registered({inner}))"""]
+  {{W.emit({code},{fields},m,11n) == N.accessed(events,on,params,code,{tag}n,slot) : S.Value}}:
+  Get.accessed({name}_more(),{code},{tag}n,{given},{name}_in(10n,{given}))"""]
 
 
 class Lending(Stages):
@@ -429,15 +458,15 @@ class Lending(Stages):
         opening = self.unfolding(walk.args[1], exposed) if self.named(walk.args[1]) else None
         left = Term("#", (fuel - 1,))
         here = self.run(Term(".Succ", (left,)), self.spell(walk), frame)
-        middle = self.run(left, self.spell(after), frame)
+        middle, last = self.run(left, self.spell(after), frame), self.ended(answer)
         given = [*self.types, spelled.pretty(), *(self.named(c).pretty() for c in real.values()),
                  self.named(walk.args[1]).pretty(), left.pretty()]
         called = replaced(whole, hole, spelled)
         step = (f"turn{at}({', '.join(given)}, {opening}(), fits{at}(),\n"
                 f"      Equal.sym(S.Value,{called.pretty()},{result.pretty()},{fact}))")
         self.helpers.append(
-            f"def from{at}({self.binders}) ->\n  {{{here.pretty()} ==\n   {answer.pretty()} : S.Value}}:\n"
-            f"  Equal.trans(S.Value,{here.pretty()},\n    {middle.pretty()},\n    {answer.pretty()},\n    {step},\n    {proof})")
+            f"def from{at}({self.binders}) ->\n  {{{here.pretty()} ==\n   {last.pretty()} : S.Value}}:\n"
+            f"  Equal.trans(S.Value,{here.pretty()},\n    {middle.pretty()},\n    {last.pretty()},\n    {step},\n    {proof})")
         return f"from{at}({self.args})", answer
 
 
@@ -475,7 +504,7 @@ class Body:
 
     def prepared(self, tree, environment):
         """The captured tree after its loops are unrolled, and the same for each callee."""
-        self.known = set(self.callees.names.values())
+        self.known = {*self.callees.names.values(), "wb_op"}
         shape = self.shape(tree)
         self.real = {}
         for index, body in list(self.bodies.items()):
@@ -545,6 +574,12 @@ class Body:
             result = constant(code, value.args[0], wide)
             fact = f"Constant.source({code.pretty()},{value.args[0].pretty()},{wide.pretty()})"
             return result, self.callees.lemma(self.types, f"{{{here.pretty()} ==\n   {result.pretty()} : S.Value}}", [], fact)
+        if result is None and name == "wb_op":
+            buffer, tag, value = (bound(environment, slot).args[0] for slot in self.parameters[index])
+            byte = self.book.quote(self.book.invoke("Bits_3a_low", (self.book.unquote(number(8)), self.book.unquote(tag))))
+            result = instruction(buffer, byte, value)
+            fact = f"IM.instruction({buffer.pretty()},{tag.pretty()},{value.pretty()})"
+            return result, self.callees.lemma(self.types, f"{{{here.pretty()} ==\n   {result.pretty()} : S.Value}}", [], fact)
         if result is None:
             raise Unsupported(f"no result is known for the call of {name}")
         return result, self.callees.lemma(self.types, f"{{{here.pretty()} ==\n   {result.pretty()} : S.Value}}", flags)
@@ -570,6 +605,32 @@ class Body:
             given = "".join(f", {spelled.pretty()}" for spelled in holes.values())
             proof = (f"{prefix}{n}({args}{given},\n    Equal.sym(S.Value,{real.pretty()},{result.pretty()},{fact}),\n    {proof})")
         return helpers, proof
+
+
+def shortened(value, types, helpers):
+    """The end of a run with an inlined instruction as one value, and a proof that it is the same.
+
+    The compiled code stores a short number itself. A long one goes to
+    the number writer, whose bytes then name the instruction.
+    """
+    if value.name != CHOOSE:
+        return value, None
+    test, yes, no = value.args
+    if yes.name == CHOOSE and yes.args[1].name == ".Semantics_3a_Good" and (
+            found := next((t for t in subterms(yes.args[1]) if t.name == JOINED and t.args[1].name == ENCODED), None)):
+        (code, tag), number_ = found.args[0].args, found.args[1].args[1].args[1]
+        record = yes.args[1].args[0]
+        rows, on, params = (member(record, i).args[0] for i in (0, 1, 25))
+        end = replaced(yes.args[1], found, Term("Semantics_3a_concat", (code, Term(".Con", (tag.args[0], Term(UNSIGNED, (number_,)))))))
+        binds, name = ", ".join(f"+{n}: {t}" for n, t in types.items()), f"instruction{len(helpers)}"
+        given = ",".join(x.pretty() for x in (rows, on, params, code, tag.args[0], number_))
+        helpers.append(f"def {name}({binds}) ->\n  {{{value.pretty()} ==\n   {end.pretty()} : S.Value}}:\n"
+                       f"  CM.instruction({given},{yes.args[1].pretty()},CM.slowly({given}))")
+        return end, f"{name}({', '.join(types)})"
+    (a, first), (b, second) = shortened(yes, types, helpers), shortened(no, types, helpers)
+    if not first and not second:
+        return value, None
+    return Term(CHOOSE, (test, a, b)), (f"P.both({','.join(x.pretty() for x in (test, yes, a, no, b))},{first or '{==}'},{second or '{==}'})")
 
 
 def parameters(tree, functions, found):
@@ -678,7 +739,7 @@ class Conditions:
         self.args = ", ".join([*types, *self.given])
         self.project()
         self.buffer = writer
-        self.sizes = 0
+        self.sizes, self.rooms, self.whole = 0, {}, {}
 
     def split(self, value):
         """The tests that all have to hold, in order."""
@@ -724,19 +785,35 @@ class Conditions:
             return "{==}"
         if value.name != "Semantics_3a_count":
             raise Unsupported(f"no condition says that {value.pretty()} fits in 32 bits")
-        spare, proof = self.room(value.args[0])
-        return f"Room.fits({value.pretty()},Room.start({spare}n,{value.pretty()},{LIMIT},{proof}))"
+        spare, name, at = self.room(value.args[0])
+        given = ", ".join([*self.types, LIMIT, f"bounded{at}({self.args})"])
+        return f"Room.fits({value.pretty()},Room.start({spare}n,{value.pretty()},{LIMIT},{name}({given})))"
 
     def room(self, code):
-        """The bytes that may still follow, and a proof that they fit."""
+        """The bytes that may still follow, a lemma that they fit, and the test that it starts from."""
+        if code in self.rooms:
+            return self.rooms[code]
+        name, args = f"room{len(self.rooms)}", ", ".join([*self.types, "cap", "small"])
         if code.name == "Semantics_3a_concat":
             before, added = code.args
-            spare, proof = self.room(before)
+            spare, last, at = self.room(before)
             size, short = self.size(added)
             if size > spare:
                 raise Unsupported("the entry condition leaves too few bytes for the code")
-            left = spare - size
-            return left, f"Room.grown({before.pretty()},{added.pretty()},{size}n,{left}n,{LIMIT},{short},{proof})"
+            name, left = f"room{len(self.rooms)}", spare - size
+            proof = f"Room.grown({before.pretty()},{added.pretty()},{size}n,{left}n,cap,{short},{last}({args}))"
+        else:
+            left, at = self.bound(code)
+            proof = f"Room.inside({self.whole[at]},cap,small)"
+        # Bend writes out a limit that it compares, so the limit is a variable.
+        simple = "".join(f"+{n}: {t}, " for n, t in self.types.items())
+        self.helpers.append(f"def {name}({simple}+cap: Nat, +small: {{Nat.is_lt({self.whole[at]},cap) == True{{}} : Bool}}) ->\n"
+                            f"  Z.Below(Nat.add({left}n,S.count({code.pretty()})),cap):\n  {proof}")
+        self.rooms[code] = left, name, at
+        return self.rooms[code]
+
+    def bound(self, code):
+        """The test that limits the length of the first bytes."""
         length = Term("Semantics_3a_count", (code,))
         for i, test in enumerate(self.tests):
             if test.name == "Bool.not" and test.args[0].name == "Signed_3a_high" and test.args[0].args[0] == number(31):
@@ -746,9 +823,10 @@ class Conditions:
                 if total.name == "Nat.add" and total.args[0].name == "#":
                     spare, total = spare + total.args[0].args[0], total.args[1]
                 if total == length:
-                    whole = f"Nat.add({spare}n,{length.pretty()})"
-                    return spare, (f"Room.inside({whole},{LIMIT},Equal.trans(Bool,Nat.is_lt({whole},{LIMIT}),{test.pretty()},True{{}},"
-                                   f"Equal.sym(Bool,{test.pretty()},Nat.is_lt({whole},{LIMIT}),Z.within(31n,{whole})),test{i}({self.args})))")
+                    self.whole[i] = f"Nat.add({spare}n,{length.pretty()})"
+                    self.helpers.append(f"def bounded{i}({self.binds}) -> {{Nat.is_lt({self.whole[i]},{LIMIT}) == True{{}} : Bool}}:\n"
+                                        f"  Room.short({self.whole[i]},test{i}({self.args}))")
+                    return spare, i
         raise Unsupported("no condition bounds the length of the code: " + "; ".join(t.pretty() for t in self.tests))
 
     def size(self, added):
@@ -790,7 +868,6 @@ TOTAL = """import ./Contracts.bend as K
 import ./Event.bend as Event
 import ./EventInstruction.bend as I
 import ./EmissionRoom.bend as Room
-import ./Immediate.bend as IM
 import ./Model.bend as Model
 import ./Query.bend as Q
 import ./Requires.bend as Requires
