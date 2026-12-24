@@ -37,3 +37,35 @@ fn unwind(s: Stack&, kind: i32) {
         if s.rows[s.used].kind == kind { s.last -= 1; }
     }
 }
+
+root struct Grid { rows: Row[>..], bits: u64[>..], last: i64, seen: bool }
+
+// Rounds store into the rows that they go over.
+fn mark(g: Grid&, kind: i32) {
+    for i in 0..g.rows.len {
+        if g.rows[i].kind == kind { g.rows[i].next = i; g.rows[i].mark = true; }
+    }
+}
+
+// One round reads what it stored, and another field of the row stays.
+fn shift(g: Grid&, kind: i32) {
+    for i in 0..g.rows.len {
+        if g.rows[i].mark { g.rows[i].kind = kind; g.seen = true; }
+        else { g.rows[i].next = 0; g.rows[i].mark = g.rows[i].next == 0; }
+    }
+}
+
+// The last store can end the function.
+fn take(g: Grid&, kind: i32) {
+    for i in 0..g.rows.len {
+        if g.rows[i].kind == kind { g.rows[i].mark = true; g.last = i; return; }
+    }
+    g.last = -1;
+}
+
+// Every round changes the same word of another table.
+fn cover(g: Grid&, at: i64) {
+    for i in 0..g.rows.len {
+        if g.rows[i].mark { g.bits[at] |= (1 as u64) << (i & 63); }
+    }
+}

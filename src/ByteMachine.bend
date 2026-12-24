@@ -194,29 +194,29 @@ def branch(x: Nat, yes: Flow, no: Flow) -> Flow:
   Bool.pick(Flow,Nat.is_eq(x,0n),no,yes)
 
 # Fuel bounds how often a loop starts. Without fuel the result is Stuck.
-def run(code: W.Code, fuel: Nat, f: Flow) -> Flow:
-  match code fuel f:
-    case W.End{} _ f: f
+def run(fuel: Nat, code: W.Code, f: Flow) -> Flow:
+  match fuel code f:
+    case _ W.End{} f: f
     case _ _ Jump{d,env,memory,sp}: Jump{d,env,memory,sp}
     case _ _ Trap{}: Trap{}
     case _ _ Stuck{}: Stuck{}
-    case W.Step{i,next} fuel Run{env,s,memory,sp}: run(next,fuel,step(i,s,env,memory,sp))
-    case W.Block{body,next} +fuel Run{env,s,memory,sp}:
-      run(next,fuel,leave(run(body,fuel,Run{env,Empty{},memory,sp}),s))
-    case W.Loop{_,_} 0n Run{_,_,_,_}: Stuck{}
-    case W.Loop{+body,+next} 1n+ +k Run{env,+s,memory,sp}:
-      +first = run(body,1n+k,Run{env,Empty{},memory,sp})
-      ended(first,run(W.Loop{body,next},k,repeated(first,s)),run(next,1n+k,leave(first,s)))
-    case W.IfVoid{yes,next} +fuel Run{+env,Push{I32{x},+s},+memory,+sp}:
-      run(next,fuel,leave(branch(x,run(yes,fuel,Run{env,Empty{},memory,sp}),Run{env,Empty{},memory,sp}),s))
-    case W.IfElse{yes,no,next} +fuel Run{+env,Push{I32{x},+s},+memory,+sp}:
-      run(next,fuel,leave(branch(x,run(yes,fuel,Run{env,Empty{},memory,sp}),run(no,fuel,Run{env,Empty{},memory,sp})),s))
-    case W.If32{yes,no,next} +fuel Run{+env,Push{I32{x},+s},+memory,+sp}:
-      run(next,fuel,joined(branch(x,run(yes,fuel,Run{env,s,memory,sp}),run(no,fuel,Run{env,s,memory,sp})),s))
-    case W.If64{yes,no,next} +fuel Run{+env,Push{I32{x},+s},+memory,+sp}:
-      run(next,fuel,joined(branch(x,run(yes,fuel,Run{env,s,memory,sp}),run(no,fuel,Run{env,s,memory,sp})),s))
-    case W.Call{_,+n,body,next} +fuel Run{+env,+s,memory,sp}:
-      run(next,fuel,back(run(body,fuel,enter(n,s,Base{},memory,sp)),env,dropped(n,s)))
+    case fuel W.Step{i,next} Run{env,s,memory,sp}: run(fuel,next,step(i,s,env,memory,sp))
+    case +fuel W.Block{body,next} Run{env,s,memory,sp}:
+      run(fuel,next,leave(run(fuel,body,Run{env,Empty{},memory,sp}),s))
+    case 0n W.Loop{_,_} Run{_,_,_,_}: Stuck{}
+    case 1n+ +k W.Loop{+body,+next} Run{env,+s,memory,sp}:
+      +first = run(1n+k,body,Run{env,Empty{},memory,sp})
+      run(1n+k,next,ended(first,run(k,W.Loop{body,W.End{}},repeated(first,s)),leave(first,s)))
+    case +fuel W.IfVoid{yes,next} Run{+env,Push{I32{x},+s},+memory,+sp}:
+      run(fuel,next,leave(branch(x,run(fuel,yes,Run{env,Empty{},memory,sp}),Run{env,Empty{},memory,sp}),s))
+    case +fuel W.IfElse{yes,no,next} Run{+env,Push{I32{x},+s},+memory,+sp}:
+      run(fuel,next,leave(branch(x,run(fuel,yes,Run{env,Empty{},memory,sp}),run(fuel,no,Run{env,Empty{},memory,sp})),s))
+    case +fuel W.If32{yes,no,next} Run{+env,Push{I32{x},+s},+memory,+sp}:
+      run(fuel,next,joined(branch(x,run(fuel,yes,Run{env,s,memory,sp}),run(fuel,no,Run{env,s,memory,sp})),s))
+    case +fuel W.If64{yes,no,next} Run{+env,Push{I32{x},+s},+memory,+sp}:
+      run(fuel,next,joined(branch(x,run(fuel,yes,Run{env,s,memory,sp}),run(fuel,no,Run{env,s,memory,sp})),s))
+    case +fuel W.Call{_,+n,body,next} Run{+env,+s,memory,sp}:
+      run(fuel,next,back(run(fuel,body,enter(n,s,Base{},memory,sp)),env,dropped(n,s)))
     case _ _ Run{_,_,_,_}: Stuck{}
 
 # What a caller sees of a run: the results, the memory and the pointer.

@@ -77,7 +77,8 @@ def check(report, module):
         leaf, = (r for r in links if r["function"] == "min")
         minimum(leaf, module, *build)
         links.remove(leaf)
-    assert len(links) == 2 and all(r["function"] == "same_bytes" for r in links)
+    writes = any(f["function"] == "wb_f64" for f in archive["functions"])
+    assert sorted(r["function"] for r in links) == ["same_bytes"] * 2 + ["wb_raw"] * writes
     print(json.dumps(links))
     raw = (module.parent / "Module.wasm").read_bytes()
     members = {r["root"]: r for r in archive["functions"]}
@@ -102,21 +103,23 @@ def check(report, module):
             raise AssertionError("accepted a different declaration")
         finally:
             ir["nodes"][root]["origin"] = origin
-        # Reverse the length equality, preserving the function type,
-        # instruction sizes, declaration and source location.
+        # Reverse the length equality, or copy as many bytes as the address
+        # says. Both keep the function type, instruction sizes, declaration
+        # and source location.
         _, _, meta = binary.body(link["wasm_index"])
         start, end = meta["instruction_offset"], meta["end_offset"]
-        pattern = bytes.fromhex("422088510d00")
+        pattern, at, wrong = {"same_bytes": ("422088510d00", 3, 0x52), "wb_raw": ("2003fc0a0000", 1, 0x02)}[link["function"]]
+        pattern = bytes.fromhex(pattern)
         assert raw.count(pattern, start, end) == 1
         edited = bytearray(raw)
-        edited[raw.index(pattern, start, end) + 3] = 0x52
+        edited[raw.index(pattern, start, end) + at] = wrong
         try:
             compare_variant(ir, layout(bytes(edited)), indices, archive, members, module.parent, link["root"])
         except ValueError as exc:
             assert "specialization Wasm body" in str(exc), exc
         else:
             raise AssertionError("an altered specialization inherited the original proof")
-    print("Both changed length comparisons were rejected")
+    print(f"{len(links)} changed bodies were rejected")
 
 
 if __name__ == "__main__":

@@ -16,11 +16,13 @@ from pathlib import Path
 
 import proof_search
 from proof_paths import _reduction_lock, replace, terms
-from proof_terms import Book, Neutral, Term, Unsupported
+from proof_terms import FUNCTION, Book, Neutral, Term, Unsupported
+from proof_terms import variables as all_variables
 
 ALIASES = {
     "Semantics": "S", "Goose": "G", "Wasm": "W", "Bits": "B", "Signed": "Z", "Model": "M", "Capture": "C",
     "Target": "T", "Recursion": "Rec", "CallResult": "Out", "Requires": "Req", "Marks": "Marks",
+    "RowEdit": "E",
     "Contracts": "K",
 }
 IMPORTS = """import Base
@@ -67,7 +69,8 @@ def var(name):
 
 
 def variables(term):
-    return {t.name[1:] for t in terms(term) if t.name.startswith("$")}
+    """Every variable in a term, also in a continuation that waits for a value."""
+    return {name[1:] for name in all_variables(term)}
 
 
 def head(term):
@@ -113,16 +116,22 @@ class Text:
             return name[1:]
         if name == "#":
             return f"{term.args[0]}n"
+        if name == FUNCTION:
+            bound, body = term.args
+            return f"(+{bound.name[1:]} => {self.show(body)})"
         if name == ".Succ":
             return "1n+" + self.show(term.args[0])
         if name.startswith("Semantics_3a_apply:"):
             return call("S.apply", "~S." + name.split(":")[1].replace("__", "_"), *map(self.show, term.args))
         if name.startswith(RUN):
             code, flow, m, limit, inner, budget = term.args
+            if limit == inner == Term("#", (10,)):
+                # The callers with a limit for each loop, see proof_calls.py.
+                return call("W.looped_within", *map(self.show, (code, flow, m, budget)))
             if limit != inner or budget.name != "#":
                 raise Unsupported("a nested call inside a partial run")
             if name == self.framed:
-                return call("W.framed", *map(self.show, (code, flow, m, limit, budget)))
+                return call("W.apart_run", *map(self.show, (code, flow, m, limit, budget)))
             if budget != Term("#", (48,)):
                 raise Unsupported("a nested call inside a partial run")
             return call("W.limited", *map(self.show, (code, flow, m, limit)))
@@ -636,16 +645,14 @@ class Search:
         body = f"  %{self.known(right, stage, args)} : {self.goal(left, var('_'))}\n"
         here = ", ".join(map(show, (var("kc"), var("all"), *map(var, self.plan.passed))))
         rest = f"loop{stage}_rest({here})"
-        flow = self.plan.runs(f"W.unroll({show(visits)},loop{stage}_body(kc,all))",
-                              self.plan.starts(stage, show(start.args[0])), "all")
-        rec, room = ("Fr", self.plan.room) if self.plan.frame else ("Rec", "")
+        flow = self.plan.runs(f"W.unroll({show(visits)},loop{stage}_body(kc,all))", self.plan.starts(stage, show(start.args[0])))
         value = show(self.plan.reply_value(right, stage, args).args[0])
         root = "True{}" if observe.name == "Wasm_3a_observe" else "False{}"
         if middle != whole:
             rest = f"[{','.join(rests(whole, show))}]"
-            fact = f"{rec}.trimmed({rest},{flow},{value},m,all{room},{fact})"
+            fact = f"{self.plan.lemmas}.trimmed({rest},{flow},{value},m,{self.plan.limit},{fact})"
         if root == "True{}":
-            fact = f"Rec.outside({rec}.carry({rest},{flow},m,all{room}),{value},{fact})"
+            fact = f"Rec.outside({self.plan.lemmas}.carry({rest},{flow},m,{self.plan.limit}),{value},{fact})"
         body += f"  {fact}\n"
         values, facts = self.scope((left, right), body)
         name = self.helper(self.binders(values, facts), self.goal(left, right), body)
@@ -686,9 +693,9 @@ class Search:
             motive = self.goal(left, replace(right, walk, var("_")))
             body += f"  %{self.known(walk, self.plan.loops, args)} : {motive}\n"
         root = "True{}" if observe.name == "Wasm_3a_observe" else "False{}"
-        fn, state, room = ("Fr", f"{show(caller.args[0])},", self.plan.room) if caller else ("Rec", "", "")
-        body += (f"  {fn}.passes({root},[{','.join(todo)}],{state}{show(run)},{show(locals_)},{show(value.args[0])},m,"
-                 f"{show(run.args[3])}{room},{show(goal_right)},{fact},{rest})\n")
+        state = f"{show(caller.args[0])}," if caller else ""
+        body += (f"  {self.plan.lemmas}.passes({root},[{','.join(todo)}],{state}{show(run)},{show(locals_)},{show(value.args[0])},m,"
+                 f"{self.plan.limit},{show(goal_right)},{fact},{rest})\n")
         values, facts = self.scope((left, right), body)
         name = self.helper(self.binders(values, facts), goal, body)
         return call(name, *values, *(n for n, _ in facts))
@@ -714,11 +721,13 @@ class Plan:
     stage is the entry of a call.
     """
 
-    # The bytes of the stack frame that each call has, and the same as text.
-    frame, room = None, ""
+    # The bytes of the stack frame that each call has.
+    frame = None
 
-    def __init__(self, book, capture, model, tree=None, constants=False):
+    def __init__(self, book, capture, model, tree=None, constants=False, within=None):
         self.book = book
+        self.within = within
+        self.lemmas = "Rec" if within is None else "Nested"
         book.fuel, book.nodes = 30_000_000, 60_000_000
         self.model = model
         self.types = {f"p{i}": capture.param_type(i) for i in range(len(capture.parameters))}
@@ -1183,8 +1192,8 @@ class Plan:
         self.recursion = self.book.quote(self.book.invoke("Target_3a_recursion", ()))
         if framed:
             self.frame = self.normal(Term("Wasm_3a_frame__size", (self.code,)))
-            self.room = f",{self.frame.args[0]}n"
-            run = self.normal(Term("Wasm_3a_framed", (var("code"), var("flow"), var("m"), Term("#", (1,)), self.frame)))
+            self.lemmas = "Fr"
+            run = self.normal(Term("Wasm_3a_apart__run", (var("code"), var("flow"), var("m"), Term("#", (1,)), self.frame)))
             self.book.framed = run.name
         self.locals = self.plain(self.book.quote(self.book.invoke("Target_3a_inputs", tuple(map(var, [*self.names, *pointers])))))
         slots, rest = [], self.locals
@@ -1198,16 +1207,26 @@ class Plan:
         # Loops of the callees that the code links keep their own bound.
         self.rounds = var("all") if self.loops else Term("#", (1,))
         child = Term(".Wasm_3a_Loop", (Term("Wasm_3a_apart__marker"), var("kc"))) if framed else var("kc")
+        # The last arguments of a run: this bound and the frame, or the
+        # allowance for frames below a caller with a limit for each loop.
+        self.limit = f"{self.within}n" if self.within is not None else "all" if self.loops else "1n"
+        if self.frame:
+            self.limit += f",{self.frame.args[0]}n"
         self.linked = self.normal(Term("Wasm_3a_relink__as", (
             self.code, self.recursion, Term("#", (arity,)), child, self.rounds)))
 
     def run(self, code, locals_, state=None):
-        args = code, self.started(locals_, state), var("m"), self.rounds
-        return Term("Wasm_3a_framed", (*args, self.frame)) if self.frame else Term("Wasm_3a_limited", args)
+        args = code, self.started(locals_, state), var("m")
+        if self.within is not None:
+            return Term("Wasm_3a_looped__within", (*args, Term("#", (self.within,))))
+        if self.frame:
+            return Term("Wasm_3a_apart__run", (*args, self.rounds, self.frame))
+        return Term("Wasm_3a_limited", (*args, self.rounds))
 
-    def runs(self, code, flow, visits):
-        """The text of a run, which a query with a frame starts in its own way."""
-        return f"W.{'framed' if self.frame else 'limited'}({code},{flow},m,{visits}{self.room})"
+    def runs(self, code, flow):
+        """The text of a run, in the way that fits the query and its caller."""
+        kind = "apart_run" if self.frame else "limited" if self.within is None else "looped_within"
+        return f"W.{kind}({code},{flow},m,{self.limit})"
 
     def started(self, locals_, state=None):
         plain = Term(".Wasm_3a_Plain", (Term(".Wasm_3a_Saved"),))
@@ -1620,9 +1639,8 @@ def execution(plan):
     rounds = plain(plan.rounds)
     started = f"{'entry_inputs' if plan.reduced else 'T.inputs'}({inputs})"
     grow = [f"+{n}: {t}" for n, t in more.items()]
-    rec = "Fr" if plan.frame else "Rec"
-    rounds_left = lambda j, n: (f"{rec}.carry(loop{j}_rest(kc,all,{inputs}),"
-                                f"{plan.runs(f'W.unroll({n},loop{j}_body(kc,all))', plan.starts(j, 'ls'), 'all')},m,all{plan.room})")
+    rounds_left = lambda j, n: (f"{plan.lemmas}.carry(loop{j}_rest(kc,all,{inputs}),"
+                                f"{plan.runs(f'W.unroll({n},loop{j}_body(kc,all))', plan.starts(j, 'ls'))},m,{plan.limit})")
     walk = lambda stage, n, f: "User." + typed(plan, stage, n, f, "S.Modulo{m}", plain)
     known = lambda search: lambda walk, stage, args: (
         call("User.replied", "k", *more, "m", *map(search.text.show, args)) if stage == loops else
@@ -1641,13 +1659,13 @@ def execution(plan):
     levels = []
     for name, observe, locals_, text in (
             ("inner", "CallResult_3a_exact", plan.nested_locals, f"nested_inputs({inputs})"),
-            ("outer", "Wasm_3a_observe", plan.locals, started)):
+            ("outer", "Wasm_3a_observe", plan.locals, started))[:1 if plan.within is not None else 2]:
         params = {**base, **plan.types, **pointers, "m": "Nat"}
         search, proof = search_level(name, params, Term(observe, (plan.run(plan.linked, locals_),)),
                                      plan.level(loops, var("k"), None, plan.modulo, *plan.state(loops)))
         fn = "Out.exact" if name == "inner" else "W.observe"
         levels += [*search.text.definitions, *search.helpers, f"""def {name}_level({", ".join(search.binders(params, search.facts()))}) ->
-  {{{fn}({plan.runs(f"linked({listed('kc', more)})", f"started({text})", rounds)}) == {walk(loops, "1n+k", "0n")} : S.Value}}:
+  {{{fn}({plan.runs(f"linked({listed('kc', more)})", f"started({text})")}) == {walk(loops, "1n+k", "0n")} : S.Value}}:
   {proof}
 """]
     # A loop can need more of its locals to show what it keeps of them.
@@ -1717,7 +1735,8 @@ def execution(plan):
         return call(f"{name}_fits{i}", *params, "fits")
 
     fits = []
-    inner, outer = claims("inner", "k"), claims("outer", "n")
+    inner = claims("inner", "k")
+    outer = claims("outer", "n") if plan.within is None else []
     turns = {j: claims(f"loop{j}", "n", j) for j in range(loops)}
     # A list may have grown for a loop whose claims were already written.
     known_ = {j: len(x) for j, x in plan.needed.items()}
@@ -1741,7 +1760,7 @@ def nested_inputs({formal}) -> W.Locals:
   W.Run{{ls,W.EmptyStack{{}},W.Plain{{W.Saved{{}}}}}}
 
 def Told({listed("+kc: W.Code", grow, "+k: Nat", formal, "+m: Nat")}) -> Data:
-  {{Out.exact({plan.runs("kc", f"started(nested_inputs({inputs}))", rounds)}) == Rec.of(Rec.{plan.wrap}({call("User.reply", "k", *more, "S.Modulo{m}", *here)})) : S.Value}}
+  {{Out.exact({plan.runs("kc", f"started(nested_inputs({inputs}))")}) == Rec.of(Rec.{plan.wrap}({call("User.reply", "k", *more, "S.Modulo{m}", *here)})) : S.Value}}
 """
     out.append(head)
     for j in range(loops):
@@ -1780,7 +1799,7 @@ def Round{j}(+kc: W.Code, +all: Nat, +k: Nat, +f: Nat, {state}, +ls: W.Locals, +
 """)
     out += [*levels, *fits]
     entered = f"""      %Equal.sym(S.Value,Rec.of(Rec.{plan.wrap}({call("User.reply", "1n+k", *more, "S.Modulo{m}", *here)})),{walk(loops, "1n+k", "0n")},{call("User.replied", "1n+k", *more, "m", *here)}) :
-        {{Out.exact({plan.runs(call("child", "1n+k", *more), f"started(nested_inputs({inputs}))", rounds)}) == _ : S.Value}}
+        {{Out.exact({plan.runs(call("child", "1n+k", *more), f"started(nested_inputs({inputs}))")}) == _ : S.Value}}
       inner_level({", ".join([call("child", "k", *more), *more, "k", inputs, "m", *inner])})
 """
     if loops:
@@ -1818,6 +1837,8 @@ def nested(n: Nat, stage: Nat, f: Nat, {whole}, +m: Nat, +fits: {call("Fits", "s
     case 0n: {{==}}
     case 1n+ +k:
 {entered}""")
+    if plan.within is not None:
+        return "\n\n".join(out)
     bound = f"  +all = Rec.more({plain(plan.visits)})\n" if loops else ""
     code = call("child", "n", *more)
     source_ = call("User.source", "1n+n", *more, "S.Modulo{m}", *map(plain, plan.inputs), "G.EmptyEnv{}")
@@ -1831,13 +1852,13 @@ def nested(n: Nat, stage: Nat, f: Nat, {whole}, +m: Nat, +fits: {call("Fits", "s
         last = f"""{head}  entered({listed("n", more, plan.entry(plain), plan.pointers, "m")})
 """
         head = f"""def entered({listed("+n: Nat", grow, formal, "+m: Nat")}) ->
-  {{W.observe({plan.runs(f"linked({listed(code, more)})", f"started({started})", rounds)}) == {source_} : S.Value}}:
+  {{W.observe({plan.runs(f"linked({listed(code, more)})", f"started({started})")}) == {source_} : S.Value}}:
 """
     if plan.last is not None:
         last = limited_execution(plan, inputs, formal, started, rounds, copied, source_, plain)
     out.append(f"""{head}  %Equal.sym(S.Value,{source_},{walk(loops, "1n+n", "0n")},
     {agreed}) :
-    {{W.observe({plan.runs(f"linked({listed(code, more)})", f"started({started})", rounds)}) == _ : S.Value}}
+    {{W.observe({plan.runs(f"linked({listed(code, more)})", f"started({started})")}) == _ : S.Value}}
   outer_level({", ".join([code, *more, "n", inputs, "m", *outer])})
 """)
     out += [last] if last else []
@@ -1857,7 +1878,7 @@ def limited_execution(plan, inputs, formal, started, rounds, copied, source, pla
         raise Unsupported("expected a table beside a depth limit")
     counts = [calls_left(plan, f"S.rows({table})"), calls_left(plan, names[plan.names.index(plan.depth) - 1])]
     known = [f"Equal.sym(Nat,{c},{plan.last + 2}n,Lim.known({c[14:].rsplit(',', 1)[0]},{plan.last + 2}n))" for c in counts]
-    run = lambda calls: f"W.observe({plan.runs(f'child({calls})', f'started({started})', rounds)})"
+    run = lambda calls: f"W.observe({plan.runs(f'child({calls})', f'started({started})')})"
     ends = lambda calls: source.replace("1n+n", calls, 1)
     return f"""def bounded(+n: Nat, +c: Nat, +d: Nat, {formal}, +m: Nat, same_c: {{1n+n == c : Nat}}, same_d: {{1n+n == d : Nat}}) ->
   {{{run("c")} == {ends("d")} : S.Value}}:
@@ -2022,6 +2043,15 @@ def start({typed_}, {owed}, +enough: Rec.Yes(Rec.within(1n+{rows},1n+n1)), +allo
     {start.replace(",wide,ok,", f",wide,Marks.begun({limit},{rows},{seen},1n+n1,on,enough),")}))
 """)
     same_ = "Rec.within_same(1n+n)"
+    if plan.within is not None:
+        bounded = re.sub(r"\ball\b", f"1n+{rows}", typed(plan, 1, f"1n+{rows}", "0n", "S.Exact{}", show))
+        out.append(f"""def allowed({formal}, +ok: Rec.Yes(Marks.granted({show(entry)}))) -> Rec.Yes(Rec.answered({bounded})):
+  +n = {rows}
+  +all = Rec.more(n)
+  start(n, all, {here}, {same_},
+    total(1n+n, 0n, all, all, {here}, 0n, {same_}), {same_}, ok)
+""")
+        return "\n\n".join(out)
     law = conclusion(plan, show, 1, supplied_laws, show(entry), f"""start(n, all, {here}, {same_},
       total(1n+n, 0n, all, all, {here}, 0n, {same_}), {same_},
       %Equal.sym(S.Value,{show(entry)},S.bit(True{{}}),ok) : Rec.Yes(Marks.granted(_)) {{==}})""")

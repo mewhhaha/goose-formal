@@ -69,9 +69,14 @@ type Expr is Data:
   EmptyView{}
   Literal{bytes: List<&2,Nat>}
   Append{buffer: Expr, bytes: Expr}
+  # A growing local array before its first element.
+  NoRows{}
   EmptyRow{}
   MaskWord{width: Nat}
   RowCell{value: Expr, rest: Expr}
+  # A new record, one declared field at a time.
+  EmptyFields{}
+  Fields{ordinal: Nat, value: Expr, rest: Expr}
   PushRow{table: Expr, row: Expr}
   Revise{table: Expr, change: Expr}
   Resize{table: Expr, change: Expr}
@@ -486,12 +491,18 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.buffer(Nil{})
     case Append{x, y}:
       S.apply(~S.splice, execute(x, env, policy), execute(y, env, policy))
+    case NoRows{}:
+      S.table(Nil{})
     case EmptyRow{}:
       S.Good{S.PendingRow{Nil{}}}
     case MaskWord{width}:
       S.boundary(False{},width)
     case RowCell{x, y}:
       S.apply(~S.row_cell, execute(x, env, policy), execute(y, env, policy))
+    case EmptyFields{}:
+      S.blank()
+    case Fields{i, x, y}:
+      S.put(i, execute(x, env, policy), execute(y, env, policy))
     case PushRow{x, y}:
       S.apply(~S.push_row, execute(x, env, policy), execute(y, env, policy))
     case Revise{x, y}:
@@ -666,6 +677,8 @@ def expands(e: Expr, +fixed: Bool, +tables: Bool) -> Bool:
     case Append{buffer, bytes}:
       Bool.or(expands(buffer,fixed,tables),expands(bytes,fixed,tables))
     case RowCell{x, y}:
+      Bool.or(expands(x,fixed,tables),expands(y,fixed,tables))
+    case Fields{i, x, y}:
       Bool.or(expands(x,fixed,tables),expands(y,fixed,tables))
     case PushRow{x, y}:
       Bool.or(expands(x,fixed,tables),expands(y,fixed,tables))
@@ -949,6 +962,8 @@ def unfold(+n: Nat, +scoped: Bool, e: Expr, +env: Env) -> Expr:
       Append{unfold(n,scoped,buffer,env), unfold(n,scoped,bytes,env)}
     case _ RowCell{x, y}:
       RowCell{unfold(n,scoped,x,env), unfold(n,scoped,y,env)}
+    case _ Fields{i, x, y}:
+      Fields{i, unfold(n,scoped,x,env), unfold(n,scoped,y,env)}
     case _ PushRow{x, y}:
       PushRow{unfold(n,scoped,x,env), unfold(n,scoped,y,env)}
     case _ Revise{x, y}:
