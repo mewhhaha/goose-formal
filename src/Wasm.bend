@@ -4616,6 +4616,144 @@ def nested_loops(code: Code, ls: Locals, m: Nat, outer: Nat, inner: Nat, ids: Li
   start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
   observe(nested_within(budgeted(code,outer,inner,ids),start,m,allowance(code)))
 
+# The limits of all loops in one body, in the order of the code. `inside`
+# holds the loops of this loop's body and `rest` the loops after it. A kept
+# loop has no limit here and runs under the rules for loops in a callee.
+type Trips is Data:
+  NoTrips{}
+  Trip{count: Nat, inside: Trips, rest: Trips}
+  Kept{rest: Trips}
+
+# The number of locals and the limits of some direct or indirect callees.
+type Callees is Data:
+  NoCallee{}
+  Callee{index: Immediate, width: Nat, trips: Trips, rest: Callees}
+
+def trip_count(trips: Trips) -> Nat:
+  match trips:
+    case NoTrips{}: 0n
+    case Trip{n,inside,rest}: n
+    case Kept{rest}: 0n
+
+def trips_inside(trips: Trips) -> Trips:
+  match trips:
+    case NoTrips{}: NoTrips{}
+    case Trip{n,inside,rest}: inside
+    case Kept{rest}: NoTrips{}
+
+def trips_after(trips: Trips) -> Trips:
+  match trips:
+    case NoTrips{}: NoTrips{}
+    case Trip{n,inside,rest}: rest
+    case Kept{rest}: rest
+
+def is_kept(trips: Trips) -> Bool:
+  match trips:
+    case Kept{rest}: True{}
+    case _: False{}
+
+# The limits that are left behind the loops of a piece of code. A call has
+# its own limits.
+def trips_left(c: Code, trips: Trips) -> Trips:
+  match c:
+    case End{}: trips
+    case Step{op,t}: trips_left(t,trips)
+    case Block{b,t}: trips_left(t,trips_left(b,trips))
+    case Loop{b,t}: trips_left(t,trips_after(trips))
+    case Call{i,n,b,t}: trips_left(t,trips)
+    case IfVoid{b,t}: trips_left(t,trips_left(b,trips))
+    case IfElse{x,y,t}: trips_left(t,trips_left(y,trips_left(x,trips)))
+    case If32{x,y,t}: trips_left(t,trips_left(y,trips_left(x,trips)))
+    case If64{x,y,t}: trips_left(t,trips_left(y,trips_left(x,trips)))
+
+def has_trips(+i: Immediate, callees: Callees) -> Bool:
+  match callees:
+    case NoCallee{}: False{}
+    case Callee{h,width,trips,t}: Bool.or(same_index(i,h),has_trips(i,t))
+
+def callee_trips(+i: Immediate, callees: Callees) -> Trips:
+  match callees:
+    case NoCallee{}: NoTrips{}
+    case Callee{h,width,trips,t}: Bool.pick(Trips,same_index(i,h),trips,callee_trips(i,t))
+
+def callee_width(+i: Immediate, callees: Callees) -> Nat:
+  match callees:
+    case NoCallee{}: 0n
+    case Callee{h,width,trips,t}: Bool.pick(Nat,same_index(i,h),width,callee_width(i,t))
+
+# Every round starts at such a mark. Valid code has no loop that only reads
+# a local, because the value would be left on the stack.
+def round_mark(width: Nat, next: Code) -> Code:
+  Loop{Step{Get{width},End{}},next}
+
+def recent(n: Nat, +ls: Locals, base: Locals) -> Locals:
+  match n:
+    case 0n: base
+    case 1n+ +i: SetAt{i,get(ls,i),recent(i,ls,base)}
+
+# Keep the current value of every local and forget the assignments before.
+# All rounds then start from locals of the same form. A local at or above
+# the width reads as unknown.
+def new_round(+width: Nat, +ls: Locals) -> Locals:
+  recent(width,ls,shared(ls))
+
+def round_start(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
+  match body:
+    case Step{Get{width},End{}}: Run{new_round(width,ls),EmptyStack{},state}
+    case other: bounded(other,ls,state,first,m,limit)
+
+# Copies of a loop body. The block takes the place of the loop's label, so a
+# branch to it starts the next round and an outward branch crosses as many
+# labels as before.
+def rounds_left(n: Nat, +width: Nat, +body: Code) -> Code:
+  match n:
+    case 0n: exhausted()
+    case 1n+k: Block{body,round_mark(width,rounds_left(k,width,body))}
+
+# The original body must end with an unconditional branch to the loop. It
+# then never falls out of the loop, and the code behind it is unreachable.
+def all_rounds(b: Code, +n: Nat, +width: Nat, body: Code) -> Code:
+  Bool.pick(Code,returns(b),round_mark(width,rounds_left(n,width,body)),exhausted())
+
+# Copy each loop body as often as its limit says, on every entry. The code
+# traps when it needs another copy. A listed callee gets its own limits.
+# Other callees, such as the address resolver, keep their loops.
+def with_trips(c: Code, +width: Nat, +trips: Trips, +callees: Callees) -> Code:
+  match c:
+    case End{}: End{}
+    case Step{op,t}: Step{op,with_trips(t,width,trips,callees)}
+    case Block{+b,t}: Block{with_trips(b,width,trips,callees),with_trips(t,width,trips_left(b,trips),callees)}
+    case Loop{+b,t}:
+      Bool.pick(Code,is_kept(trips),Loop{b,with_trips(t,width,trips_after(trips),callees)},
+        all_rounds(b,trip_count(trips),width,with_trips(b,width,trips_inside(trips),callees)))
+    case Call{+i,n,+b,t}:
+      Call{i,n,Bool.pick(Code,has_trips(i,callees),with_trips(b,callee_width(i,callees),callee_trips(i,callees),callees),b),
+        with_trips(t,width,trips,callees)}
+    case IfVoid{+b,t}: IfVoid{with_trips(b,width,trips,callees),with_trips(t,width,trips_left(b,trips),callees)}
+    case IfElse{+x,+y,t}:
+      +after = trips_left(x,trips)
+      IfElse{with_trips(x,width,trips,callees),with_trips(y,width,after,callees),with_trips(t,width,trips_left(y,after),callees)}
+    case If32{+x,+y,t}:
+      +after = trips_left(x,trips)
+      If32{with_trips(x,width,trips,callees),with_trips(y,width,after,callees),with_trips(t,width,trips_left(y,after),callees)}
+    case If64{+x,+y,t}:
+      +after = trips_left(x,trips)
+      If64{with_trips(x,width,trips,callees),with_trips(y,width,after,callees),with_trips(t,width,trips_left(y,after),callees)}
+
+# The budget is the largest frame that the code may allocate.
+def looped_within(code: Code, f: Flow, m: Nat, budget: Nat) -> Flow:
+  machine(~round_start,code,f,m,10n,10n,budget)
+
+# Run a function whose loops all have a limit. A wrong limit can only lose
+# an answer, because a loop that needs more rounds traps. A loop without a
+# limit gets no round at all. The same holds for the width: a local that is
+# left out reads as unknown after a round.
+def looped(code: Code, ls: Locals, m: Nat, width: Nat, trips: Trips, callees: Callees) -> S.Value:
+  +code = code
+  +ls = ls
+  start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
+  observe(looped_within(with_trips(code,width,trips,callees),start,m,allowance(code)))
+
 def recursive(code: Code, ls: Locals, m: Nat, target: Immediate, table: List<&2,List<&2,Nat>>,
               key: Nat, record: S.Value, links: List<&2,List<&2,Nat>>) -> S.Value:
   +rows = table
@@ -6263,6 +6401,7 @@ def stored_cell(value: Slot) -> List<&2,S.Cell>:
   match value:
     case AllOnes32{}: [S.Ones{32n}]
     case Offset{x}: [S.Scalar{B.low(32n,x)}]
+    case Full32{x}: [S.Scalar{x}]
     case _: Nil{}
 
 def fill_store(cells: List<&2,S.Cell>, +key: Nat, +stride: Nat, fields: Slot, sp: Slot, ls: Locals, s: Stack) -> Flow:
@@ -6332,6 +6471,16 @@ def assign_row(change: Slot, +fields: Slot, +key: Nat, sp: Slot, ls: Locals, s: 
 def grown_cell(value: Slot, i: Nat, at: Nat) -> Slot:
   match value:
     case Inline{Rows{ptr,stride,Growable{key,cols},xs}}: loaded32(field(project(cols,S.row_at(xs,i)),at))
+    case _: Unknown{}
+
+def loaded64(value: Slot) -> Slot:
+  match value:
+    case Long{x}: Long{x}
+    case _: Unknown{}
+
+def grown_word(value: Slot, i: Nat, at: Nat) -> Slot:
+  match value:
+    case Inline{Rows{ptr,stride,Growable{key,cols},xs}}: loaded64(field(project(cols,S.row_at(xs,i)),at))
     case _: Unknown{}
 
 def enlarge_step(+inst: Instr, +stack: Stack, +ls: Locals, +sp: Slot, +fields: Slot, m: Nat, budget: Nat) -> Flow:
@@ -6599,6 +6748,8 @@ def list_step(+inst: Instr, +stack: Stack, +ls: Locals, +sp: Slot, +fields: Slot
     case WriteSP{} s: Trap{}
     case Load32{off} Push{Existing{i,RowData{stride,Growable{+key,cols}},at},s}:
       current_field(field(fields,key),i,cols,Nat.add(at,off),sp,fields,ls,s)
+    case Load64{} Push{Existing{i,RowData{stride,Growable{+key,cols}},at},s}:
+      run_field(grown_word(field(fields,key),i,at),sp,fields,ls,s)
     case Store32{off} Push{v,Push{Frame{at},s}}:
       staged(sp,Nat.add(at,off),stored_cell(v),fields,ls,s)
     # A head that is still the constant -1, before a head from a table.
@@ -6883,35 +7034,107 @@ def run_lists(+code: Code, +ls: Locals, m: Nat, +links: Nat) -> S.Value:
   start : Flow = Run{ls,EmptyStack{},initial(get(ls,0n))}
   observe_enlarged(dispatch(~list_advance,~walk_loop,~receiver_call,code,start,m,links,links,allowance(code)))
 
-# A function can also append numbers to one growing i64 array while it
-# reads other records. The array is field zero of its own receiver. Each
-# number is stored directly at the cursor, so no frame is involved.
+# A function can also append to one growing array while it reads other
+# records. The array is field zero of its own receiver. A number is
+# stored directly at the cursor. A row is staged in the frame first.
 def number_cell(value: Slot) -> List<&2,S.Cell>:
   match value:
     case Long{x}: [S.Scalar{x}]
     case Extended{x}: [S.Scalar{x}]
+    case Limit{True{},0n}: [S.Ones{64n}]
     case _: Nil{}
 
-def holds_numbers(value: Slot) -> Bool:
+def flag_cell(value: Slot) -> List<&2,S.Cell>:
   match value:
-    case Inline{Rows{ptr,8n,Growable{key,Column{0n,0n,Word{},Unknown{}}},xs}}: True{}
+    case Flag{b}: [S.Scalar{Bool.pick(Nat,b,1n,0n)}]
+    case _: Nil{}
+
+def same_width(a: Width, b: Width) -> Bool:
+  match a b:
+    case Word{} Word{}: True{}
+    case Dword{} Dword{}: True{}
+    case Boolean{} Boolean{}: True{}
+    case _ _: False{}
+
+def width_bytes(width: Width) -> Nat:
+  match width:
+    case Word{}: 8n
+    case Dword{}: 4n
+    case Boolean{}: 1n
+    case _: 0n
+
+def array_columns(value: Slot) -> Slot:
+  match value:
+    case Inline{Rows{ptr,stride,Growable{key,cols},xs}}: cols
+    case _: Unknown{}
+
+def holds_numbers(value: Slot, width: Width) -> Bool:
+  match value:
+    case Inline{Rows{ptr,stride,Growable{key,Column{0n,0n,+own,Unknown{}}},xs}}:
+      Bool.and(same_width(own,width),Nat.is_eq(stride,width_bytes(own)))
     case _: False{}
 
 # One store initializes the whole element, after the free space at the
 # cursor was checked for exactly one.
-def store_number(cells: List<&2,S.Cell>, +key: Nat, +at: Nat, fields: Slot, sp: Slot, ls: Locals, s: Stack) -> Flow:
+def store_number(cells: List<&2,S.Cell>, width: Width, +key: Nat, +at: Nat, fields: Slot, sp: Slot, ls: Locals, s: Stack) -> Flow:
   match cells fields:
     case x <> Nil{} Cell{+owner,Enlarge{Room{agreed,length,count}},+rest}:
       +n = S.rows(rows_in(field(rest,key)))
-      place = Bool.and(Nat.is_eq(key,owner),holds_numbers(field(rest,key)))
+      place = Bool.and(Nat.is_eq(key,owner),holds_numbers(field(rest,key),width))
       current = Bool.and(agreed,Bool.and(Nat.is_eq(at,n),Bool.and(Nat.is_eq(length,n),Nat.is_eq(count,1n))))
       Fork{place,Run{ls,s,Editing{sp,Cell{owner,Enlarge{Copied{current,[x],False{}}},rest}}},Trap{}}
+    case _ _: Trap{}
+
+# The column that a store at this address fills has to be the next one in
+# declaration order and as wide as the store.
+def column_at(cols: Slot, n: Nat, +count: Nat, +at: Nat, width: Width) -> Bool:
+  match cols n:
+    case Column{off,key,own,more} 0n: Bool.and(Nat.is_eq(off,at),Bool.and(Nat.is_eq(key,count),same_width(own,width)))
+    case Column{off,key,own,more} 1n+k: column_at(more,k,count,at,width)
+    case _ _: False{}
+
+def staged_column(draft: Slot, new: List<&2,S.Cell>, +width: Width, +at: Nat, +fields: Slot, ls: Locals, s: Stack) -> Flow:
+  match draft new:
+    case Enlarge{Draft{+size,+cells}} x <> Nil{}:
+      +count = cell_count(cells)
+      next = Bool.and(column_at(array_columns(field(fields,0n)),count,count,at,width),Nat.is_le(Nat.add(width_bytes(width),at),size))
+      Fork{next,Run{ls,s,Editing{Enlarge{Draft{size,append_cell(cells,x)}},fields}},Trap{}}
+    case _ _: Trap{}
+
+# The columns follow each other without a gap and end with the row, so a
+# complete draft sets every byte of it.
+def packed_row(cols: Slot, +n: Nat, +at: Nat, count: Nat, stride: Nat) -> Bool:
+  match cols:
+    case Column{off,key,+width,more}:
+      Bool.and(Bool.and(Nat.is_eq(off,at),Nat.is_eq(key,n)),packed_row(more,1n+n,Nat.add(width_bytes(width),at),count,stride))
+    case Unknown{}: Bool.and(Nat.is_eq(n,count),Nat.is_eq(at,stride))
+    case _: False{}
+
+def push_draft(draft: Slot, +key: Nat, +at: Nat, +size: Nat, fields: Slot, ls: Locals, s: Stack) -> Flow:
+  match draft fields:
+    case Enlarge{Draft{top,+cells}} Cell{+owner,Enlarge{Room{agreed,length,count}},+rest}:
+      +n = S.rows(rows_in(field(rest,key)))
+      whole = Bool.and(Nat.is_eq(size,stride_of(field(rest,key))),
+        packed_row(array_columns(field(rest,key)),0n,0n,cell_count(cells),size))
+      current = Bool.and(agreed,Bool.and(Nat.is_eq(at,n),Bool.and(Nat.is_eq(length,n),Nat.is_eq(count,1n))))
+      Fork{Bool.and(Nat.is_eq(key,owner),whole),
+        Run{ls,s,Editing{Enlarge{Draft{top,Nil{}}},Cell{owner,Enlarge{Copied{current,cells,False{}}},rest}}},Trap{}}
     case _ _: Trap{}
 
 def number_step(+inst: Instr, +stack: Stack, +ls: Locals, +sp: Slot, +fields: Slot, m: Nat, budget: Nat) -> Flow:
   match inst stack:
     case Store64{} Push{v,Push{Enlarge{Edge{key,width,at}},s}}:
-      store_number(number_cell(v),key,at,fields,sp,ls,s)
+      store_number(number_cell(v),Word{},key,at,fields,sp,ls,s)
+    case Store32{0n} Push{v,Push{Enlarge{Edge{key,width,at}},s}}:
+      store_number(stored_cell(v),Dword{},key,at,fields,sp,ls,s)
+    case Store64{} Push{v,Push{Frame{at},s}}:
+      staged_column(sp,number_cell(v),Word{},at,fields,ls,s)
+    case Store32{off} Push{v,Push{Frame{at},s}}:
+      staged_column(sp,stored_cell(v),Dword{},Nat.add(off,at),fields,ls,s)
+    case StoreByte{} Push{v,Push{Frame{at},s}}:
+      staged_column(sp,flag_cell(v),Boolean{},at,fields,ls,s)
+    case Copy{} Push{Small{size},Push{Frame{0n},Push{Enlarge{Edge{key,width,at}},s}}}:
+      push_draft(sp,key,at,size,fields,ls,s)
     case i s: list_step(i,s,ls,sp,fields,m,budget)
 
 def number_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
@@ -6938,6 +7161,23 @@ def gather(fuel: Nat, +body: Code, +cursor: Nat, at: Slot, +ls: Locals, fields: 
       +round = gather_round(body,cursor,at,ls,fields,m)
       after_round(round,gather(n,body,cursor,round_cursor(round),ls,round_fields(round),m))
 
+# A search of the written array from a given index. A visit has no store,
+# so all of them see the same rows, and none can go past the last row.
+def element_search(+turn: Code, +tail: Code, +cursor: Nat, +ls: Locals, +sp: Slot, +fields: Slot, m: Nat) -> Flow:
+  +scope = forget(tail,cursor,ls)
+  fuel : Nat = 1n+S.rows(rows_in(field(fields,0n)))
+  Bool.pick(Flow,reads_only(turn),
+    searched(search_list(fuel,turn,cursor,get(ls,cursor),scope,Editing{sp,fields},m),
+      SetAt{cursor,Unknown{},scope},Editing{sp,fields}),Trap{})
+
+def element_visits(+body: Code, ls: Locals, state: State, first: Flow, m: Nat) -> Flow:
+  match body state:
+    case Step{Get{+i},Step{Get{+n},Step{Ge64{},Step{BrIf{1n},+tail}}}} Editing{sp,fields}:
+      element_search(Step{Get{i},Step{Get{n},Step{Ge64{},Step{BrIf{1n},tail}}}},tail,i,ls,sp,fields,m)
+    case Step{Get{+i},Step{Get{+n},Step{GeS64{},Step{BrIf{1n},+tail}}}} Editing{sp,fields}:
+      element_search(Step{Get{i},Step{Get{n},Step{GeS64{},Step{BrIf{1n},tail}}}},tail,i,ls,sp,fields,m)
+    case other st: still_loop(other,ls,st,first,m,0n)
+
 def gather_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, visits: Nat) -> Flow:
   match body state:
     case Step{Get{+cursor},Step{Const64{0n},Step{LtS64{},Step{BrIf{1n},tail}}}} Editing{Saved{},+fields}:
@@ -6946,11 +7186,11 @@ def gather_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, visit
       +scope = forget(tail,cursor,ls)
       turn : Code = Step{Get{cursor},Step{Const64{0n},Step{LtS64{},Step{BrIf{1n},tail}}}}
       relay_result(gather(visits,turn,cursor,get(ls,cursor),scope,fields,m),SetAt{cursor,Unknown{},scope},fields)
-    case other st: still_loop(other,ls,st,first,m,visits)
+    case other st: element_visits(other,ls,st,first,m)
 
 def run_collect(+code: Code, +ls: Locals, m: Nat, out: Nat, +visits: Nat) -> S.Value:
   start : Flow = Run{ls,EmptyStack{},initial(get(ls,out))}
-  observe_enlarged(drive(~number_advance,~gather_loop,code,start,m,visits,visits,0n))
+  observe_enlarged(drive(~number_advance,~gather_loop,code,start,m,visits,visits,allowance(code)))
 
 # Constant-fill loops use the ordinary instruction evaluator, including
 # both linked resolver helpers. The enclosing blocks are discharged

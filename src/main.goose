@@ -26,7 +26,9 @@ fn main() {
     while i < requests.len {
         if i > 0 { out.push(0); }
         let selected = if requests.len == 1 { "" } else { requests[i + 1] };
-        lower(ir, target_index(requests, requests[i]), selected, out);
+        // A plus sign in front of the ID selects the general capture of loops.
+        let general = selected.len > 0 && selected[0] == '+';
+        lower(ir, target_index(requests, requests[i]), if general { selected[1..] } else { selected }, general, out);
         i += 2;
     }
     write_stdout(out);

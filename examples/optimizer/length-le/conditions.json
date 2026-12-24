@@ -1,0 +1,6 @@
+[
+  {"function": "opt_length_le", "requires":
+    ["if", ["&&", ["==", "a_sym", "b_sym"], ["==", "a_field", "b_field"]], true,
+      ["&&", ["<=", ["field", "bs", "elen"], 64],
+             ["<=", ["field", "bs", "elen"], ["len", ["field", "bs", "eqs"]]]]]}
+]

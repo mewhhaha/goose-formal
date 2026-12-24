@@ -14,6 +14,7 @@ from .capture import (by_value, called_queries, chain, leaves, limited_queries, 
                       output_bytes, packed_bytes, projected_records, read_only, row, self_calls, value_positions)
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
                      initialized_output, output_imports, saves_page_mark, scan_binding, skip_body)
+from .loops import compiled_shape, local_width, source_shape
 from .obligations import offset_cases
 
 
@@ -901,7 +902,7 @@ def direct():
             recursion = recursion.replace("E.direct_child(", "E.depth_child(")
         if deep:
             recursion = recursion.replace("E.direct_child(code(),recursion())", self_call(
-                "code()", "recursion()", len(capture.evidence["functions"][0]["params"])))
+                "code()", "recursion()", capture.evidence["functions"][0]))
         if nest:
             count = len(capture.evidence["functions"][0]["params"])
             for law, inside, loops in (("E.self_call(code(),recursion(),False{})", "False", "True"),
@@ -918,11 +919,11 @@ def scan_loop():
   {{==}}
 
 """
-        for i in limited:
+        for i, query in zip(limited, limited_queries(capture.evidence["functions"])):
             definitions = (f"def target{i}() -> W.Immediate:\n  {groups(i)}\n\n"
                            f"def return{i}() -> W.Code:\n  W.End{{}}\n\n" + definitions)
             recursion += f"""law direct{i}:
-  {{{self_call(f"callee{i}()", f"target{i}()", arities[i])} == True{{}} : Bool}}
+  {{{self_call(f"callee{i}()", f"target{i}()", query)} == True{{}} : Bool}}
 
 def direct{i}():
   {{==}}
@@ -987,8 +988,10 @@ def backedge{i}():
 
 """
                 if counts[i] == 2 or below is not None:
+                    child = (f"E.site_as(callee{i}(),target{i}(),{arities[i]}n,False{{}},True{{}})" if arities[i] > 3 else
+                             f"E.direct_child(callee{i}(),target{i}())")
                     recursion += f"""law direct{i}:
-  {{E.direct_child(callee{i}(),target{i}()) == True{{}} : Bool}}
+  {{{child} == True{{}} : Bool}}
 
 def direct{i}():
   {{==}}
@@ -1273,8 +1276,15 @@ def writer_space(ir, functions, index=0):
     return reservation(functions[index]["root"])
 
 
-def self_call(code, index, arity):
-    """The test for a call of a function to itself, outside its loops."""
+def self_call(code, index, query):
+    """The test for a call of a bounded query to itself.
+
+    A query that marks its rows makes its calls in the loop over them, and
+    any other query makes at least one outside its loops.
+    """
+    arity = len(query["params"])
+    if "marks" in query["deep"]:
+        return f"E.site_as({code},{index},{arity}n,False{{}},True{{}})"
     if arity > 3:
         return f"E.site_as({code},{index},{arity}n,True{{}},False{{}})"
     return f"E.{'depth' if arity == 3 else 'direct'}_child({code},{index})"
@@ -1351,7 +1361,7 @@ def decode(ir, captured, source, indices, module):
         fn = functions[0]
         numbers = len(fn["params"]) - 1
         expect(fn["params"] == [fn["projected"]["id"], *[5] * numbers] and fn["slots"] == list(range(1 + numbers))
-               and (numbers == 2 if "last" in deep else 1 <= numbers <= 4)
+               and (numbers == 2 if "last" in deep else 1 <= numbers <= (5 if "marks" in deep else 4))
                and fn["results"] == [1]
                and "fold" not in fn and not search and fn.get("revision") is None and "result_abi" not in meta,
                "invalid depth-limited query ABI")
@@ -1725,6 +1735,31 @@ def decode(ir, captured, source, indices, module):
               if "rounds" in f and indices.get(f["root"]) in bodies]
     if rounds:
         meta["rounds"] = rounds
+    if any("loops" in f for f in functions):
+        # A function without a body of its own here was copied into its callers.
+        # Compare the nesting for a clear message. A loop that gets another
+        # loop's limit or none can only lose an answer.
+        for body in bodies.values():
+            # A product with a computed right operand, such as 2 * (i + 1), is
+            # dynamic. Both views encode i64.mul, and Encode checks the bytes.
+            if body.split is None:
+                body.code = re.sub(r"(W\.Step\{W\.(?:Add|Sub)64\{\},\s*W\.Step\{W\.)Mul64\{\}", r"\1Product64{}", body.code)
+        copied = {}
+        for f in reversed(functions[1:]):
+            i = indices.get(f["root"])
+            if i is not None and i not in bodies:
+                nesting = (source_shape(f["loops"], copied) if f.get("loops") else
+                           compiled_shape(sequence(module.body(i)[0], lambda _: 0)))
+                if nesting:
+                    copied[f["root"]] = nesting
+        expect(compiled_shape(bodies[main].code) == source_shape(functions[0].get("loops", []), copied),
+               "the compiled loops differ from the loops in the source")
+        looping = [(indices[f["root"]], f) for f in functions[1:] if f.get("loops") and f["root"] not in copied]
+        expect(all(i in bodies and compiled_shape(bodies[i].code) == source_shape(f["loops"], copied) for i, f in looping),
+               "the compiled loops of a callee differ from the loops in the source")
+        meta["loops"] = {"width": local_width(bodies[main].code),
+                         "callees": [[i, f["root"], local_width(bodies[i].code)] for i, f in looping],
+                         "copied": [[root, len(nesting)] for root, nesting in copied.items()]}
     if meta["calls"]:
         meta["index_encoding"] = "uleb2"
     return Target(meta, bodies)

@@ -791,7 +791,8 @@ no expected result. It may hold one loop, for which the condition has to
 be a single `ends`, and the first child must come from its own row. A
 number that a call adds one to must have passed a test like `depth > 64`
 with a limit below 127, which keeps the sum in range. A query with a loop
-cannot have such a number yet. With `"auto": true` in the plan
+cannot have such a number yet. The query can also mark its rows as
+described [below](#marked-rows). With `"auto": true` in the plan
 or `--auto`, the [recursive proof generator](../proof_recursion.py)
 writes the laws for all levels of calls by induction on their number:
 
@@ -807,6 +808,44 @@ routes that every such proof uses. The generator runs outside the trusted
 part. When it finds no proof, for example because the condition leaves
 out a link that the query follows, it names the tests on the way to the
 fault it could not exclude.
+
+### Marked rows
+
+[`opt_length_le`](../examples/optimizer/length-le/conditions.json) follows
+relations that can form a cycle, so no condition on the paths would do. It
+keeps the rows that it is using in the bits of its last argument:
+
+```goose
+for i in 0..bs.elen {
+    let bit = 1 << i;
+    if (seen & bit) != 0 { continue; }
+    let e: const OptLenEq& = bs.eqs[i];
+    if e.a_sym == a_sym && e.a_field == a_field &&
+       opt_length_le(bs, e.b_sym, e.b_field, b_sym, b_field, seen | bit) { return true; }
+}
+```
+
+The query needs one to five `i64` arguments besides its record, where the
+last one holds the marks, a loop from zero to a count in the record, and a body that starts with the bit and the test
+that skips a marked row. More immutable locals and skipping tests may
+follow, and then guards that all return the same answer. Only the tests of
+the guards can hold nested calls. As above, the rows of the table bound
+the calls, and a call past the bound faults.
+
+The generator proves that this never happens for `opt_length_le`. It follows
+the code that the compiler emits for that query, so another query of this
+form may be captured and still need a wider generator or a manual proof. Each nested call marks a row
+that was free, so it leaves one free row less, see
+[Marks.bend](../src/Marks.bend). The condition has to say that the count
+fits both the table and the 64 bits of the marks:
+
+```json
+["&&", ["<=", ["field", "bs", "elen"], 64],
+       ["<=", ["field", "bs", "elen"], ["len", ["field", "bs", "eqs"]]]]
+```
+
+The compiler keeps at most 8 relations. The arguments may be any numbers,
+and marks that are set at the start only make the search smaller.
 
 ### Descending links
 
@@ -1392,6 +1431,31 @@ width of its own, so it cannot be the start.
 [`check_in_defer_body`](../examples/tables/defer_body/conditions.json)
 uses one such walk for the entries of an inline table, from the count in
 a record field minus one, and another for the enclosing functions.
+
+### A condition on every round of a loop
+
+`["each", key, table, start, end, check]` asks for `check` at every i64
+from `start` up to, but not including, `end`. The key is a new name that
+only `check` can use. [`life_only_static`](../examples/loops/life_only_static.json)
+uses it to ask that every alternative of a set is inside its table.
+
+`["while", keys, table, starts, test, steps, check]` follows a loop whose
+steps aren't a plain count. The keys get the values of `starts`. While
+`test` holds, `check` must hold too, and each key moves to its step. For
+one key, write the name, start and step without a list. With several, a
+step sees the new values of the keys before it, as assignments in a loop
+body do. An eighth argument is a condition on the values that end the
+loop. [`cc_dispatch_parameter`](../examples/loops/cc_dispatch_parameter.json)
+follows a list of fields and counts them at the same time.
+
+The number of rows in `table` bounds the rounds, with one more for the
+final test. A longer run makes the condition a fault, so neither a cycle
+nor a table that is too short for the loop is ever accepted. `each` is a
+short form of `while`. Unlike [`along`](#a-condition-on-every-step-of-a-walk),
+both repeat their rounds in the way a
+[general loop](trust.md#read-only-functions-with-any-loops) does, so the
+automatic proof can follow the condition and the function together. The
+[tests](../tests/each_condition.py) compare them with a plain reading.
 
 ### A search of hash slots
 
@@ -2140,6 +2204,8 @@ a parameter or a JSON array with the operation first.
 | `["child-lists", table, first, next, [column, ...]]` | Every row has a finite list of children, and each other child is negative or a row |
 | `["along", key, table, test, check, step]` | [Each step of a walk](#a-condition-on-every-step-of-a-walk) that starts at the key meets `check` while `test` holds |
 | `["along", key, table, test, check, step, start]` | The same for a new key that [starts at an i64 expression](#a-condition-on-every-step-of-a-walk) |
+| `["each", key, table, start, end, check]` | [Every index in a range](#a-condition-on-every-round-of-a-loop) from `start` up to `end` meets `check` |
+| `["while", keys, table, starts, test, steps, check]` | [Every round of a loop](#a-condition-on-every-round-of-a-loop) with one or more changing values meets `check`. An eighth argument is a condition on the last values |
 | `["acyclic", table, column, start, test]` | [The selected path](#paths-in-either-direction) stays in bounds and never repeats |
 | `["follow", table, column, start, test]` | Signed i64 endpoint for a [row test](#paths-in-either-direction). A missing row or a continuing cycle faults. |
 | `["ranked-layout", types, nodes, key, containers, links, padding]` | Bounded [recursive field and type paths](#ranked-layouts), independent of memo contents. |
