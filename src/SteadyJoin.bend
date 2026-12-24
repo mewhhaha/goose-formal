@@ -202,6 +202,7 @@ def arms(+x: W.Slot,+s: W.Stack,+a: W.Code,+b: W.Code,+t: W.Code,+m: Nat,+ls: W.
     case W.Mask{}: reject(t,m,limit)
     case W.Unknown{}: reject(t,m,limit)
     case W.DeferredCall{_,_,_,_,_}: reject(t,m,limit)
+    case W.Apart{}: reject(t,m,limit)
 
 def i32(+a: W.Code,+b: W.Code,+t: W.Code,+f: W.Flow,+m: Nat,+limit: Nat,
         proofs: Joins(J.EnterIf32{a,b},t,f,m,limit) & Joins(J.EnterIf64{a,b},t,f,m,limit) &
