@@ -351,6 +351,8 @@ def _match_calls(folder, functions, compiler=None, *, build=False, transfer_only
         callers[root] = (item["function"], capture["functions"][1:], rules, summaries)
         if "report" in capture["functions"][0]:
             errors.append(f"{item['function']} (root {root}) ends at an unproved call of {', '.join(receipt['assumes'])}")
+    if errors:
+        raise ValueError("unresolved call obligations\n" + "\n".join(errors))
 
     variants = {}
     if compiler is not None:

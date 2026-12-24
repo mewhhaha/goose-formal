@@ -5,6 +5,7 @@ import ./ScalarCall.bend as A
 import ./SelectedFlow.bend as P
 import ./CallPath.bend as Path
 import ./CallResult.bend as Out
+import ./Signed.bend as Z
 
 # Lemmas for generated proofs about functions that call themselves. A
 # nested call is one opaque reply, in the source and in the Wasm code.
@@ -241,3 +242,284 @@ def lost(+o: Bool,n: Nat,todo: List<&2,S.Route>,+es: List<&2,S.Route>,+r: S.Valu
     case 0n S.Route{_,_,_} <> _: {==}
     case 1n+_ Nil{}: {==}
     case 1n+_ S.Route{_,_,_} <> _: {==}
+
+# The locals of a loop are open. What each round leaves the same of them
+# is a chain of single locals, which these lemmas read.
+def item(i: Nat,ls: W.Locals) -> W.Slot:
+  match i ls:
+    case 0n W.SetAt{_,v,_}: v
+    case 1n+i W.SetAt{_,_,ls}: item(i,ls)
+    case _ _: W.Unknown{}
+
+def under(n: Nat,ls: W.Locals) -> W.Locals:
+  match n ls:
+    case 1n+n W.SetAt{_,_,ls}: under(n,ls)
+    case _ ls: ls
+
+def slot(+i: Nat,+xs: W.Locals,+ys: W.Locals,ok: {xs == ys : W.Locals}) -> {item(i,xs) == item(i,ys) : W.Slot}:
+  %ok : {item(i,xs) == item(i,_) : W.Slot}
+  {==}
+
+def below(+n: Nat,+xs: W.Locals,+ys: W.Locals,ok: {xs == ys : W.Locals}) -> {under(n,xs) == under(n,ys) : W.Locals}:
+  %ok : {under(n,xs) == under(n,_) : W.Locals}
+  {==}
+
+# Each round of a loop stands in its own blocks, most with nothing after
+# them. Without those, every round leaves the same work to the caller.
+def nothing(f: W.Flow,+m: Nat,+visits: Nat) -> Same(W.limited(W.End{},f,m,visits),f):
+  match f:
+    case W.Fork{+b,yes,no}: {==}
+    case W.Run{_,_,_}: {==}
+    case W.Jump{_,_,_}: {==}
+    case W.Exited{_,_}: {==}
+    case W.Trap{}: {==}
+
+def trim(todo: List<&2,Rest>) -> List<&2,Rest>:
+  match todo:
+    case Nil{}: Nil{}
+    case Then{W.End{}} <> more: trim(more)
+    case x <> more: x <> trim(more)
+
+def trims(todo: List<&2,Rest>,+f: W.Flow,+g: W.Flow,+m: Nat,+visits: Nat,+ok: Same(f,g)) ->
+  Same(carry(todo,f,m,visits),carry(trim(todo),g,m,visits)):
+  match todo:
+    case Nil{}: ok
+    case Then{W.End{}} <> more:
+      trims(more,W.limited(W.End{},f,m,visits),g,m,visits,
+        Equal.trans(W.Flow,P.path(W.limited(W.End{},f,m,visits)),P.path(f),P.path(g),nothing(f,m,visits),ok))
+    case Then{W.Step{+a,+b}} <> more:
+      trims(more,W.limited(W.Step{a,b},f,m,visits),W.limited(W.Step{a,b},g,m,visits),m,visits,step(Then{W.Step{a,b}},f,g,m,visits,ok))
+    case Then{W.Block{+a,+b}} <> more:
+      trims(more,W.limited(W.Block{a,b},f,m,visits),W.limited(W.Block{a,b},g,m,visits),m,visits,step(Then{W.Block{a,b}},f,g,m,visits,ok))
+    case Then{W.Loop{+a,+b}} <> more:
+      trims(more,W.limited(W.Loop{a,b},f,m,visits),W.limited(W.Loop{a,b},g,m,visits),m,visits,step(Then{W.Loop{a,b}},f,g,m,visits,ok))
+    case Then{W.Call{+a,+b,+c,+d}} <> more:
+      trims(more,W.limited(W.Call{a,b,c,d},f,m,visits),W.limited(W.Call{a,b,c,d},g,m,visits),m,visits,step(Then{W.Call{a,b,c,d}},f,g,m,visits,ok))
+    case Then{W.IfVoid{+a,+b}} <> more:
+      trims(more,W.limited(W.IfVoid{a,b},f,m,visits),W.limited(W.IfVoid{a,b},g,m,visits),m,visits,step(Then{W.IfVoid{a,b}},f,g,m,visits,ok))
+    case Then{W.IfElse{+a,+b,+c}} <> more:
+      trims(more,W.limited(W.IfElse{a,b,c},f,m,visits),W.limited(W.IfElse{a,b,c},g,m,visits),m,visits,step(Then{W.IfElse{a,b,c}},f,g,m,visits,ok))
+    case Then{W.If32{+a,+b,+c}} <> more:
+      trims(more,W.limited(W.If32{a,b,c},f,m,visits),W.limited(W.If32{a,b,c},g,m,visits),m,visits,step(Then{W.If32{a,b,c}},f,g,m,visits,ok))
+    case Then{W.If64{+a,+b,+c}} <> more:
+      trims(more,W.limited(W.If64{a,b,c},f,m,visits),W.limited(W.If64{a,b,c},g,m,visits),m,visits,step(Then{W.If64{a,b,c}},f,g,m,visits,ok))
+    case Unblock{} <> more:
+      trims(more,W.leave(f),W.leave(g),m,visits,step(Unblock{},f,g,m,visits,ok))
+    case Keep{+s} <> more:
+      trims(more,W.restore(s,f),W.restore(s,g),m,visits,step(Keep{s},f,g,m,visits,ok))
+
+def trimmed(+todo: List<&2,Rest>,+f: W.Flow,+r: Reply,+m: Nat,+visits: Nat,ok: {Out.exact(carry(trim(todo),f,m,visits)) == of(r) : S.Value}) ->
+  {Out.exact(carry(todo,f,m,visits)) == of(r) : S.Value}:
+  %ok : {Out.exact(carry(todo,f,m,visits)) == _ : S.Value}
+  alike(False{},carry(todo,f,m,visits),carry(trim(todo),f,m,visits),trims(todo,f,f,m,visits,{==}))
+
+# A flow that holds a reply shows the same reply to the entry.
+def bit_of(r: Reply) -> Yes(is_bit(of(r))):
+  match r:
+    case Failed{}: {==}
+    case Truth{_}: {==}
+
+def bit_like(+v: S.Value,+r: Reply,ok: {v == of(r) : S.Value}) -> Yes(is_bit(v)):
+  %Equal.sym(S.Value,v,of(r),ok) : Yes(is_bit(_))
+  bit_of(r)
+
+def Shows(f: W.Flow,r: Reply) -> Data:
+  {W.observe(f) == of(r) : S.Value}
+
+def unlike(+f: W.Flow,+r: Reply,ok: {Out.unknown() == of(r) : S.Value}) -> Shows(f,r):
+  Empty.absurd(Shows(f,r),never(bit_like(Out.unknown(),r,ok)))
+
+def cells(x: A.Cell,sp: A.Cell,+ls: W.Locals) -> W.Flow:
+  W.Run{ls,W.Push{A.slot(x),W.EmptyStack{}},W.Plain{A.slot(sp)}}
+
+def shown_cells(x: A.Cell,sp: A.Cell,+ls: W.Locals,+r: Reply,ok: {Out.result(x,sp) == of(r) : S.Value}) -> Shows(cells(x,sp,ls),r):
+  match x sp:
+    case A.Integer{+n} A.Integer{+n2}: unlike(cells(A.Integer{n},A.Integer{n2},ls),r,ok)
+    case A.Integer{+n} A.Boolean{+b2}: unlike(cells(A.Integer{n},A.Boolean{b2},ls),r,ok)
+    case A.Integer{+n} A.Pointer{}: Empty.absurd(Shows(cells(A.Integer{n},A.Pointer{},ls),r),never(bit_like(S.word(n),r,ok)))
+    case A.Integer{+n} A.Other{+s2}: unlike(cells(A.Integer{n},A.Other{s2},ls),r,ok)
+    case A.Boolean{+b} A.Integer{+n2}: unlike(cells(A.Boolean{b},A.Integer{n2},ls),r,ok)
+    case A.Boolean{+b} A.Boolean{+b2}: unlike(cells(A.Boolean{b},A.Boolean{b2},ls),r,ok)
+    case A.Boolean{_} A.Pointer{}: ok
+    case A.Boolean{+b} A.Other{+s2}: unlike(cells(A.Boolean{b},A.Other{s2},ls),r,ok)
+    case A.Pointer{} A.Integer{+n2}: unlike(cells(A.Pointer{},A.Integer{n2},ls),r,ok)
+    case A.Pointer{} A.Boolean{+b2}: unlike(cells(A.Pointer{},A.Boolean{b2},ls),r,ok)
+    case A.Pointer{} A.Pointer{}: unlike(cells(A.Pointer{},A.Pointer{},ls),r,ok)
+    case A.Pointer{} A.Other{+s2}: unlike(cells(A.Pointer{},A.Other{s2},ls),r,ok)
+    case A.Other{+s} A.Integer{+n2}: unlike(cells(A.Other{s},A.Integer{n2},ls),r,ok)
+    case A.Other{+s} A.Boolean{+b2}: unlike(cells(A.Other{s},A.Boolean{b2},ls),r,ok)
+    case A.Other{+s} A.Pointer{}: unlike(cells(A.Other{s},A.Pointer{},ls),r,ok)
+    case A.Other{+s} A.Other{+s2}: unlike(cells(A.Other{s},A.Other{s2},ls),r,ok)
+
+def outside(f: W.Flow,+r: Reply,ok: {Out.exact(f) == of(r) : S.Value}) -> {W.observe(f) == of(r) : S.Value}:
+  match f:
+    case W.Fork{True{},yes,no}: outside(yes,r,ok)
+    case W.Fork{False{},yes,no}: outside(no,r,ok)
+    case W.Trap{}: ok
+    case W.Run{+ls,W.Push{+v,W.EmptyStack{}},W.Plain{+sp}}:
+      %A.inverse(v) : {W.observe(W.Run{ls,W.Push{_,W.EmptyStack{}},W.Plain{sp}}) == of(r) : S.Value}
+      %A.inverse(sp) : {W.observe(W.Run{ls,W.Push{A.slot(A.cell(v)),W.EmptyStack{}},W.Plain{_}}) == of(r) : S.Value}
+      shown_cells(A.cell(v),A.cell(sp),ls,r,ok)
+    case W.Run{+ls,W.EmptyStack{},+st}: unlike(W.Run{ls,W.EmptyStack{},st},r,ok)
+    case W.Run{+ls,W.Push{+x,W.Push{+y,+more}},+st}: unlike(W.Run{ls,W.Push{x,W.Push{y,more}},st},r,ok)
+    case W.Run{+ls,W.Push{+x,W.EmptyStack{}},W.FinalAppend{+a,+b,+c}}: unlike(W.Run{ls,W.Push{x,W.EmptyStack{}},W.FinalAppend{a,b,c}},r,ok)
+    case W.Run{+ls,W.Push{+x,W.EmptyStack{}},W.Revising{+a,+b,+c,+d}}: unlike(W.Run{ls,W.Push{x,W.EmptyStack{}},W.Revising{a,b,c,d}},r,ok)
+    case W.Run{+ls,W.Push{+x,W.EmptyStack{}},W.Linking{+a,+b,+c,+d}}: unlike(W.Run{ls,W.Push{x,W.EmptyStack{}},W.Linking{a,b,c,d}},r,ok)
+    case W.Run{+ls,W.Push{+x,W.EmptyStack{}},W.Copying{+a,+b,+c}}: unlike(W.Run{ls,W.Push{x,W.EmptyStack{}},W.Copying{a,b,c}},r,ok)
+    case W.Run{+ls,W.Push{+x,W.EmptyStack{}},W.Editing{+a,+b}}: unlike(W.Run{ls,W.Push{x,W.EmptyStack{}},W.Editing{a,b}},r,ok)
+    case W.Run{+ls,W.Push{+x,W.EmptyStack{}},W.Writing{+a,+b,+c,+d,+e,+g,+h}}: unlike(W.Run{ls,W.Push{x,W.EmptyStack{}},W.Writing{a,b,c,d,e,g,h}},r,ok)
+    case W.Run{+ls,W.Push{+x,W.EmptyStack{}},W.Borrowed{+a,+b,+c}}: unlike(W.Run{ls,W.Push{x,W.EmptyStack{}},W.Borrowed{a,b,c}},r,ok)
+    case W.Run{+ls,W.Push{+x,W.EmptyStack{}},W.Returning{+a,+b,+c,+d}}: unlike(W.Run{ls,W.Push{x,W.EmptyStack{}},W.Returning{a,b,c,d}},r,ok)
+    case W.Run{+ls,W.Push{+x,W.EmptyStack{}},W.Stores{+a,+b}}: unlike(W.Run{ls,W.Push{x,W.EmptyStack{}},W.Stores{a,b}},r,ok)
+    case W.Jump{+a,+b,+c}: unlike(W.Jump{a,b,c},r,ok)
+    case W.Exited{+a,+b}: unlike(W.Exited{a,b},r,ok)
+
+# One round for each row, and one for the end of the loop.
+def more(n: Nat) -> Nat:
+  1n+n
+
+# Budgets of an induction that never run out before what they bound.
+def within(a: Nat,b: Nat) -> Bool:
+  match a b:
+    case 0n _: True{}
+    case 1n+a 1n+b: within(a,b)
+    case 1n+_ 0n: False{}
+
+def within_same(n: Nat) -> Yes(within(n,n)):
+  match n:
+    case 0n: {==}
+    case 1n+n: within_same(n)
+
+def less(n: Nat,m: Nat,ok: Yes(within(1n+n,m))) -> Yes(within(n,m)):
+  match n m:
+    case 0n _: {==}
+    case 1n+a 0n: ok
+    case 1n+a 1n+b: less(a,b,ok)
+
+def landed(at: S.Place) -> Bool:
+  match at:
+    case S.Found{_,_}: True{}
+    case _: False{}
+
+# What a condition on the paths from a row says about the row itself and
+# about each of its routes, taken alone.
+def present(at: S.Place) -> Bool:
+  match at:
+    case S.Missing{}: False{}
+    case _: True{}
+
+def gone(at: S.Place) -> Bool:
+  match at:
+    case S.Ended{}: True{}
+    case _: False{}
+
+def onward(+m: Nat,j: Nat,todo: List<&2,S.Route>,+es: List<&2,S.Route>,+r: S.Value,+i: Nat,+row: List<&2,Nat>) -> Bool:
+  match j todo:
+    case 0n S.Route{gate,steps,returns} <> _:
+      S.walked(False{},m,es,es,r,S.depart(S.follows(gate,i,row),steps,r,returns,S.Found{i,row}))
+    case 1n+j _ <> more: onward(m,j,more,es,r,i,row)
+    case _ Nil{}: True{}
+
+def leads(+m: Nat,+j: Nat,+es: List<&2,S.Route>,+r: S.Value,at: S.Place) -> Bool:
+  match at:
+    case S.Found{+i,+row}: onward(m,j,es,es,r,i,row)
+    case _: True{}
+
+def standing(n: Nat,todo: List<&2,S.Route>,+es: List<&2,S.Route>,+r: S.Value,at: S.Place,
+             ok: Yes(S.walked(False{},n,todo,es,r,at))) -> Yes(present(at)):
+  match n todo at:
+    case _ _ S.Ended{}: {==}
+    case _ _ S.Found{_,_}: {==}
+    case 0n Nil{} S.Missing{}: ok
+    case 1n+_ Nil{} S.Missing{}: ok
+    case 0n S.Route{_,_,_} <> _ S.Missing{}: ok
+    case 1n+_ S.Route{_,_,_} <> _ S.Missing{}: ok
+
+def spent(todo: List<&2,S.Route>,+es: List<&2,S.Route>,+r: S.Value,at: S.Place,
+          ok: Yes(S.walked(False{},0n,todo,es,r,at))) -> Yes(gone(at)):
+  match todo at:
+    case _ S.Ended{}: {==}
+    case Nil{} S.Found{_,_}: ok
+    case S.Route{_,_,_} <> _ S.Found{_,_}: ok
+    case Nil{} S.Missing{}: ok
+    case S.Route{_,_,_} <> _ S.Missing{}: ok
+
+def left_of(a: Bool,b: Bool,ok: Yes(Bool.and(a,b))) -> Yes(a):
+  match a:
+    case True{}: {==}
+    case False{}: ok
+
+def right_of(a: Bool,b: Bool,ok: Yes(Bool.and(a,b))) -> Yes(b):
+  match a:
+    case True{}: ok
+    case False{}: Empty.absurd(Yes(b),never(ok))
+
+def leaving(j: Nat,+m: Nat,todo: List<&2,S.Route>,+es: List<&2,S.Route>,+r: S.Value,+i: Nat,+row: List<&2,Nat>,
+            +ok: Yes(S.walked(False{},1n+m,todo,es,r,S.Found{i,row}))) -> Yes(onward(m,j,todo,es,r,i,row)):
+  match j todo:
+    case 0n Nil{}: {==}
+    case 1n+_ Nil{}: {==}
+    case 0n S.Route{+gate,+steps,+returns} <> +more:
+      left_of(S.walked(False{},m,es,es,r,S.depart(S.follows(gate,i,row),steps,r,returns,S.Found{i,row})),
+        S.walked(False{},1n+m,more,es,r,S.Found{i,row}),ok)
+    case 1n+j S.Route{+gate,+steps,+returns} <> +more:
+      leaving(j,m,more,es,r,i,row,
+        right_of(S.walked(False{},m,es,es,r,S.depart(S.follows(gate,i,row),steps,r,returns,S.Found{i,row})),
+          S.walked(False{},1n+m,more,es,r,S.Found{i,row}),ok))
+
+def led(+j: Nat,+m: Nat,+es: List<&2,S.Route>,+r: S.Value,at: S.Place,
+        +ok: Yes(S.walked(False{},1n+m,es,es,r,at))) -> Yes(leads(m,j,es,r,at)):
+  match at:
+    case S.Ended{}: {==}
+    case S.Missing{}: {==}
+    case S.Found{+i,+row}: leaving(j,m,es,es,r,i,row,ok)
+
+def apart(at: S.Place,on: Yes(landed(at)),off: Yes(gone(at))) -> Empty:
+  match at:
+    case S.Ended{}: never(on)
+    case S.Missing{}: never(on)
+    case S.Found{_,_}: never(off)
+
+# A goal follows from some of the facts that a proof was given.
+def some(xs: List<&2,Bool>) -> Bool:
+  match xs:
+    case Nil{}: False{}
+    case x <> xs: unless(x,some(xs))
+
+def chosen(keep: List<&2,Bool>,xs: List<&2,Bool>) -> List<&2,Bool>:
+  match keep xs:
+    case True{} <> keep x <> xs: x <> chosen(keep,xs)
+    case False{} <> keep _ <> xs: chosen(keep,xs)
+    case _ _: Nil{}
+
+def picked(keep: List<&2,Bool>,xs: List<&2,Bool>,ok: Yes(some(chosen(keep,xs)))) -> Yes(some(xs)):
+  match keep xs:
+    case Nil{} Nil{}: ok
+    case Nil{} x <> xs: Empty.absurd(Yes(some(x <> xs)),never(ok))
+    case True{} <> _ Nil{}: ok
+    case False{} <> _ Nil{}: ok
+    case True{} <> _ True{} <> _: {==}
+    case True{} <> keep False{} <> xs: picked(keep,xs,ok)
+    case False{} <> _ True{} <> _: {==}
+    case False{} <> keep False{} <> xs: picked(keep,xs,ok)
+
+def truth(+b: Bool,ok: {True{} == b : Bool}) -> Yes(b):
+  Equal.sym(Bool,True{},b,ok)
+
+# A signed index that passed `0 <= i && i < n` is below n as a number too.
+def upward(c: Cmp,ok: {True{} == Bool.not(Cmp.is_lt(c)) : Bool}) -> {True{} == Cmp.is_ge(c) : Bool}:
+  match c:
+    case LT{}: ok
+    case EQ{}: {==}
+    case GT{}: {==}
+
+def inside_signs(a: Bool,b: Bool,+i: Nat,+n: Nat,up: {True{} == Cmp.is_ge(Z.order(a,False{},i,0n)) : Bool},
+                 below: {True{} == Cmp.is_lt(Z.order(a,b,i,n)) : Bool}) -> {True{} == Cmp.is_lt(Nat.cmp(i,n)) : Bool}:
+  match a b:
+    case False{} False{}: below
+    case False{} True{}: Empty.absurd({True{} == Cmp.is_lt(Nat.cmp(i,n)) : Bool},never(Equal.sym(Bool,True{},False{},below)))
+    case True{} _: Empty.absurd({True{} == Cmp.is_lt(Nat.cmp(i,n)) : Bool},never(Equal.sym(Bool,True{},False{},up)))
+
+def inside(+i: Nat,+n: Nat,up: {True{} == Cmp.is_ge(Z.compare(i,0n)) : Bool},below: {True{} == Cmp.is_lt(Z.compare(i,n)) : Bool}) ->
+  {True{} == Cmp.is_lt(Nat.cmp(i,n)) : Bool}:
+  inside_signs(Z.high(63n,i),Z.high(63n,n),i,n,up,below)

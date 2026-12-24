@@ -29,7 +29,7 @@ inline fn record(f: Body&, opcode: i64, operand: i64) {
 inline fn control(f: Body&, opcode: i64) { record(f, opcode, 0); byte(f.code, opcode); }
 inline fn local(f: Body&, value: i64) -> i64 { let at = f.labels.len; f.labels.push(value); return at; }
 inline fn saved(f: Body&, value: i64) -> i64 { let at = local(f, value); record(f, 33, at); byte(f.code, at); return at; }
-inline fn choice(f: Body&, value: i64) { if value > 2 { byte(f.code, 9); return; } byte(f.code, 7); byte(f.code, value); }
+inline fn choice(f: Body&, value: i64) { if value > 2 { byte(f.code, 9); byte(f.code, value); return; } byte(f.code, 7); byte(f.code, value); }
 inline fn bump(f: Body&, value: i64) -> i64 { f.depth = f.depth + value; control(f, 13); return f.depth; }
 inline fn small(f: Body&, value: i64) -> bool { byte(f.code, 14); if value > 2 { return false; } f.depth = value; return true; }
 inline fn size(p: const Prog&, f: Body&, value: i64) -> i64 { control(f, value); return p.sizes[0] + f.depth; }

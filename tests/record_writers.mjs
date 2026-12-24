@@ -2,6 +2,7 @@
 // JavaScript. The receipt says where the fields and rows are, and every
 // other byte of the page has to stay the same.
 import assert from "node:assert/strict";
+import { checkReceiver } from "../tools/receiver.mjs";
 
 const LOW = -(2n ** 63n), HIGH = 2n ** 63n - 1n;
 const BITS = {4: 32n, 5: 64n};
@@ -92,7 +93,22 @@ function store(bytes, type, pos, value) {
   else bytes.writeBigInt64LE(value, pos);
 }
 
-export function recordWriter(name, call, instance, signature) {
+// Goose allows two reference fields to name one array. The model gives each
+// field rows of its own, so the layout check has to refuse such a record.
+function refuseShared(receipt, memory, record) {
+  const view = new DataView(memory.buffer);
+  const headers = receipt.signature.projected.observed.filter(f => f.table).map(({offset, table}) =>
+    table.mode === "dynamic" ? view.getUint32(record + offset, true) : record + offset);
+  const [first, second] = headers.filter(h => view.getUint32(h + 4, true) > 0);
+  if (second === undefined) return 0;
+  const own = view.getUint32(second, true);
+  view.setUint32(second, view.getUint32(first, true), true);
+  assert.throws(() => checkReceiver(receipt, memory, record), /overlaps/);
+  view.setUint32(second, own, true);
+  return 1;
+}
+
+export function recordWriter(name, call, instance, signature, wasm) {
   const memory = Buffer.from(instance.exports.memory.buffer);
   const {observed, bytes: size} = signature.projected;
   // The record stands for its observed fields in the list of parameters.
@@ -110,6 +126,7 @@ export function recordWriter(name, call, instance, signature) {
   const record = 8203, tables = record + size + 61;
   const counts = {returns: 0, faults: 0, outside: 0};
   const changed = new Set();
+  let shared = 0;
   for (let run = 0; run < 20000; run++) {
     // Neighbours of the record and of every row hold a pattern.
     let next = tables;
@@ -132,7 +149,7 @@ export function recordWriter(name, call, instance, signature) {
       memory.writeUInt32LE(next, header);
       memory.writeUInt32LE(rows, header + 4);
       memory.writeUInt32LE(rows, header + 8);
-      memory.fill(0, header + 12, header + 20);
+      memory.fill(0, header + 12, header + 24);
       model[field.name] = Array.from({length: rows}, (_, i) => {
         const row = {};
         for (const column of columns) {
@@ -146,6 +163,10 @@ export function recordWriter(name, call, instance, signature) {
     }
     assert(next < tables + 9000 && next < memory.length);
     for (const [type, pos, read] of places) store(memory, type, pos, read());
+    if (signature.keyed?.length) {
+      checkReceiver({signature, wasm}, instance.exports.memory, record);
+      shared += refuseShared({signature, wasm}, instance.exports.memory, record);
+    }
     const before = Buffer.from(memory), old = places.map(([, , read]) => read());
     const args = params.map(value);
     let answer, fault = false;
@@ -170,6 +191,7 @@ export function recordWriter(name, call, instance, signature) {
     assert.equal(Buffer.compare(memory, before), 0, `${name}(${args}) left other memory`);
     counts.returns++;
   }
+  if (signature.keyed?.length && observed.filter(f => f.table).length > 1) assert(shared > 0, "no shared array was tried");
   assert(counts.returns >= 500, `${name} returned only ${counts.returns} times`);
   console.log(name, "matched", counts, "and changed", [...changed].sort().join(", "));
 }
