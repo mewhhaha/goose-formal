@@ -1110,12 +1110,13 @@ assignment, a reference to the copy and a call that takes it.
 
 The compiled code copies such a row to its stack frame. The part `Holding`
 accepts one copy of exactly one complete row, from the start of a row that
-exists. When the part closes, the frame up to the end of the copy is closed
-for the rest of the run: its addresses only lead to the copied values, a
-store through one of them faults, and an address on the operand stack is
-forgotten. Behind the copy the frame can be used as before. When the stack
-pointer goes back, the copy is forgotten too. As with other frames, the
-frame must lie apart from the record and its tables.
+exists. When the part closes, every local that led into the frame only leads
+to the copied values, and frame addresses on the operand stack are forgotten.
+No instruction that follows may read the stack pointer, also not in a block
+or in a function that is called. So no address is left that a store to the
+frame accepts, and the copy stays as it is until the end. One function can
+hold one copy. As with other frames, the frame must lie apart from the record
+and its tables.
 
 The compiled run may hold the scalar fields and the existing rows of all
 tables at once, as the part `Cells`. A store has to hit one column of one

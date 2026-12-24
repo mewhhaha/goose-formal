@@ -581,7 +581,7 @@ def framed_row_reopened_refused() ->
   {==}
 
 # A part that holds the copied row leaves it to the parts behind it. The frame
-# up to the end of the copy is then closed for every store.
+# is then closed for every store.
 def held_row(body: List<&2,W.Instr>, behind: W.Plan) -> S.Value:
   W.run_procedure(0n,alone(app(framing(),body)),with_table(W.Unknown{}),0n,W.Switch{W.Holding{},W.Keep{19n,behind}},[0n,1n],8n,48n)
 
@@ -644,13 +644,50 @@ def held_twice_refused() ->
     W.Switch{W.Holding{},W.Keep{14n,then_read(4n)}}) == S.Fault{} : S.Value}:
   {==}
 
-# Behind the copy nothing is known, and a closed frame holds nothing.
 def held_end_refused() ->
   {held_row(app([W.Get{1n},W.Small32{8n},W.Add32{},W.Load64{}],close_held()),then_read(6n)) == S.Fault{} : S.Value}:
   {==}
 
-def held_closed_refused() ->
-  {held_row(app(close_held(),[W.Get{1n},W.Load64{}]),then_read(4n)) == S.Fault{} : S.Value}:
+# Moving the pointer back writes nothing. Only code that asks for the
+# pointer again could write to the frame, also in a block or a callee.
+def held_closed_honest() ->
+  {held_row(app(close_held(),[W.Get{1n},W.Load64{}]),then_read(4n))
+    == S.Good{S.Pair{S.Word{42n},S.Field{0n,S.Word{7n},S.Field{1n,S.Table{[[42n]]},S.EmptyRecord{}}}}} : S.Value}:
+  {==}
+
+# Open the frame again and write to its first byte.
+def spoiled(+at: Nat) -> List<&2,W.Instr>:
+  [W.ReadFrame{},W.Tee{at},W.Small32{16n},W.Add32{},W.WriteFrame{},W.Get{at},W.True32{},W.StoreByte{}]
+
+def held_body(body: W.Code, limit: Nat, behind: W.Plan) -> S.Value:
+  W.run_procedure(0n,steps(framing(),body),with_table(W.Unknown{}),0n,W.Switch{W.Holding{},W.Keep{19n,behind}},[0n,1n],8n,limit)
+
+def held_reopened_refused() ->
+  {held_body(alone(app(close_held(),app(spoiled(1n),app([W.Get{1n},W.Load64{}],close_held())))),48n,
+    W.Switch{W.Buffer{},W.Keep{14n,W.Arrived{}}}) == S.Fault{} : S.Value}:
+  {==}
+
+def held_block_refused() ->
+  {held_body(W.Step{W.Get{1n},W.Block{alone(app(close_held(),spoiled(1n))),alone(W.Load64{} <> close_held())}},48n,
+    W.Switch{W.Buffer{},W.Keep{5n,W.Arrived{}}}) == S.Fault{} : S.Value}:
+  {==}
+
+def held_callee(body: List<&2,W.Instr>) -> S.Value:
+  held_body(W.Step{W.Get{1n},W.Call{W.Groups{0n,0n},1n,alone(body),alone(app([W.Get{1n},W.Load64{}],close_held()))}},96n,
+    W.Switch{W.Buffer{},W.Keep{6n,W.Arrived{}}})
+
+def held_callee_honest() ->
+  {held_callee(Nil{}) == held_row(app([W.Get{1n},W.Load64{}],close_held()),then_read(4n)) : S.Value}:
+  {==}
+
+def held_callee_refused() ->
+  {held_callee(app([W.Get{0n},W.WriteFrame{}],spoiled(0n))) == S.Fault{} : S.Value}:
+  {==}
+
+# An address behind the copy can't lead back into it.
+def held_behind_refused() ->
+  {held_row(app(app([W.Get{1n},W.Small32{8n},W.Add32{},W.True32{},W.Sub32{},W.True32{},W.StoreByte{}],[W.Get{1n},W.Load64{}]),close_held()),
+    W.Switch{W.Buffer{},W.Keep{11n,W.Arrived{}}}) == S.Fault{} : S.Value}:
   {==}
 
 # An address on the operand stack from before the copy leads nowhere.
