@@ -94,12 +94,12 @@ def after(+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+ls: W.Locals,+code: W.Co
     case D.Sized{D.Class2{},ys}: skip(a,xs,ys,i,ls,code,m,owner,key,zero,count)
     case D.Sized{D.Class1{},ys}: enter(a,xs,ys,i,A.tables(R.owner(a,xs),ls),code,m,owner,key,inside,count,scan)
 
-def route(+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+ls: W.Locals,+code: W.Code,+m: Nat,+r: D.Reply,+kind: Bool,
+def route(+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+ls: W.Locals,+code: W.Code,+m: Nat,+r: D.Reply,+kind: Bool,
           owner: {W.get(ls,0n) == R.owner(a,xs) : W.Slot},key: {W.get(ls,1n) == W.Long{i} : W.Slot},
           zero: {W.get(ls,3n) == W.Flag{False{}} : W.Slot},inside: {Nat.is_lt(i,S.rows(R.initial(a))) == True{} : Bool},
-          count: H.Held(H.Count{},S.rows(R.initial(a)),r),scan: B.Goal(a,xs,i,m,code)) ->
-  Pending(a,xs,i,view(code,Q.route(R.owner(a,xs),xs,R.initial(a),i,ls,r,kind),m,1n+S.rows(xs)),
-    Bool.pick(X.Reply,kind,G.after(xs,i,r),G.write(R.initial(a),i,Some{False{}}))):
+          length: {S.rows(ys) == S.rows(R.initial(a)) : Nat},count: H.Held(H.Count{},S.rows(R.initial(a)),r),scan: B.Goal(a,xs,i,m,code)) ->
+  Pending(a,xs,i,view(code,Q.route(R.owner(a,xs),xs,ys,i,ls,r,kind),m,1n+S.rows(xs)),
+    Bool.pick(X.Reply,kind,G.after(xs,i,r),G.write(ys,i,Some{False{}}))):
   match kind:
-    case False{}: skip(a,xs,R.initial(a),i,ls,code,m,owner,key,zero,{==})
+    case False{}: skip(a,xs,ys,i,ls,code,m,owner,key,zero,length)
     case True{}: after(a,xs,i,ls,code,m,r,owner,key,zero,inside,count,scan)

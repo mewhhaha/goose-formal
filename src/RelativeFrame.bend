@@ -1,5 +1,5 @@
 import Base
-import ./Capture.bend as T
+import ./BINDINGS.bend as N
 import ./Goose.bend as G
 import ./RelativeCache.bend as K
 import ./Semantics.bend as S
@@ -7,7 +7,7 @@ import ./Semantics.bend as S
 # One query with its two recursive positions left open. The part after
 # the choice of the memo shift reads that shift as a variable.
 def core(+check: Bool,child: G.Expr,fields: G.Expr) -> G.Expr:
-  G.Let{7n, G.Call{1n, G.Let{4n, G.Name{0n}, G.Let{5n, G.Name{1n}, G.Let{6n, G.Name{3n}, K.guard(check,1n,T.body1())}}}},
+  G.Let{7n, G.Call{1n, G.Let{4n, G.Name{0n}, G.Let{5n, G.Name{1n}, G.Let{6n, G.Name{3n}, K.guard(check,1n,N.relative_get())}}}},
     G.If{G.Binary{S.Ne{}, G.Name{7n}, G.Integer{0n}}, G.Block{G.Return{G.Pair{G.Binary{S.Eq{}, G.Name{7n}, G.Integer{2n}}, G.Name{0n}}}},
     G.Let{8n, G.Let{8n, G.Name{1n}, G.Second{G.Pair{G.Index{G.Member{0n, 5n}, G.Name{8n}}, G.Name{8n}}}},
     G.Let{9n, G.Boolean{False{}},
@@ -19,7 +19,7 @@ def core(+check: Bool,child: G.Expr,fields: G.Expr) -> G.Expr:
     G.Pair{G.Name{9n}, G.Name{0n}}}}}}}}}}},
     G.Let{0n, G.Second{G.Name{18n}},
     G.Let{9n, G.First{G.Name{18n}},
-    G.Let{0n, G.Call{3n, G.Let{19n, G.Name{0n}, G.Let{20n, G.Name{1n}, G.Let{21n, G.Name{3n}, G.Let{22n, G.Name{9n}, K.guard(check,3n,T.body3())}}}}},
+    G.Let{0n, G.Call{3n, G.Let{19n, G.Name{0n}, G.Let{20n, G.Name{1n}, G.Let{21n, G.Name{3n}, G.Let{22n, G.Name{9n}, K.guard(check,3n,N.relative_set())}}}}},
     G.Return{G.Pair{G.Name{9n}, G.Name{0n}}}}}}}}}}}
 
 def region(+check: Bool,child: G.Expr,fields: G.Expr) -> G.Expr:
@@ -28,11 +28,11 @@ def region(+check: Bool,child: G.Expr,fields: G.Expr) -> G.Expr:
     G.Let{3n, G.If{G.Name{2n}, G.Integer{10n}, G.Name{3n}}, core(check,child,fields)}}}
 
 def loop(n: Nat,links: Nat,child: G.Expr) -> G.Expr:
-  G.short_fold(n,0n,10n,15n,16n,T.gate0(),G.plug(T.step0(),links,child))
+  G.short_fold(n,0n,10n,15n,16n,N.relative_gate(),G.plug(N.relative_step(),links,child))
 
 def visit(child: G.Expr,rest: G.Expr) -> G.Expr:
   +out : G.Expr = G.Pair{G.Name{15n},G.Name{0n}}
-  G.If{T.gate0(),G.Let{16n,G.plug(T.step0(),0n,child),G.Let{10n,G.Second{G.Name{16n}},
+  G.If{N.relative_gate(),G.Let{16n,G.plug(N.relative_step(),0n,child),G.Let{10n,G.Second{G.Name{16n}},
     G.Let{15n,G.First{G.First{G.Name{16n}}},G.Let{0n,G.Second{G.First{G.Name{16n}}},G.If{G.Name{15n},out,rest}}}}},out}
 
 def input(r: S.Value,i: S.Value,b: S.Value,env: G.Env) -> G.Env:

@@ -9,8 +9,9 @@ from itertools import product
 from pathlib import Path
 import re
 
+from . import procedure
 from .capture import (by_value, called_queries, chain, leaves, limited_queries, nested_entry, nested_queries,
-                      output_bytes, packed_bytes, projected_records, read_only, row, value_positions)
+                      output_bytes, packed_bytes, projected_records, read_only, row, self_calls, value_positions)
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
                      initialized_output, output_imports, saves_page_mark, scan_binding, skip_body)
 from .loops import compiled_shape, local_width, source_shape
@@ -425,12 +426,16 @@ class EncodingSplit:
     fragment: str
 
     @classmethod
-    def choose(cls, cuts, offset, size):
+    def choose(cls, cuts, offset, size, code):
         # Balance the two reductions by encoded length, even when the
         # largest block is nested inside a short prologue and epilogue.
         choices = ((start, end, ops, i) for starts, end, ops in cuts for i, start in enumerate(starts))
-        start, end, ops, i = min(choices, key=lambda x: abs(2 * (x[1] - x[0]) - size))
-        return cls(start - offset, end - offset, quote_sequence(ops[i:]))
+        # A repeated fragment would leave its place in the code open.
+        for start, end, ops, i in sorted(choices, key=lambda x: abs(2 * (x[1] - x[0]) - size)):
+            fragment = quote_sequence(ops[i:])
+            if code.count(fragment) == 1:
+                return cls(start - offset, end - offset, fragment)
+        raise ValueError("Wasm capture: no unique encoding split")
 
     def proof(self, code, data, label):
         # Keep the fragment opaque to the prefix proof. The final law
@@ -484,7 +489,7 @@ class EncodingChain:
     edges: list
 
     @classmethod
-    def choose(cls, cuts, offset, size):
+    def choose(cls, cuts, offset, size, code):
         # The longest instruction sequence often sits inside a return block.
         # Minimize the largest reduction, including its enclosing code.
         def cost(info):
@@ -591,8 +596,16 @@ class Body:
         # A two-part proof repeats the trailing byte list in both halves.
         # Large nested blocks can exceed kernel fuel before 4 KiB.
         kind = EncodingChain if len(instructions) > 3 * ENCODING_PART else EncodingSplit
-        split = kind.choose(cuts, offset, len(instructions)) if cuts else None
+        split = kind.choose(cuts, offset, len(instructions), code) if cuts else None
         return cls(instructions, code, calls, split)
+
+    def rename(self, old, new):
+        """Rename a linked body in the code and in the parts quoted from it."""
+        self.code = self.code.replace(old, new)
+        if isinstance(self.split, EncodingSplit):
+            self.split.fragment = self.split.fragment.replace(old, new)
+        elif self.split:
+            self.split.ops = [op.replace(old, new) for op in self.split.ops]
 
     def declaration(self, index):
         suffix = str(index) if index is not None else ""
@@ -661,7 +674,13 @@ class Target:
             for i, field in reversed(order):
                 if table := field.get("table"):
                     columns = column_slots(table["columns"])
-                    if capture.rebuild:
+                    if "procedure" in self.metadata:
+                        count = dict(self.metadata["procedure"]["rows"]).get(field["offset"], 0)
+                        if count > 1:
+                            columns = f"W.Batch{{{count}n, {columns}}}"
+                        if count:
+                            columns = f"W.Reserved{{{columns}}}"
+                    elif capture.rebuild:
                         if field["ordinal"] != capture.rebuild["extent"]:
                             columns = f"W.Growable{{{field['offset']}n, {columns}}}"
                     elif table.get("append"):
@@ -833,7 +852,7 @@ class Target:
         nested = self.metadata.get("nested", []) + limited
         arities = {b["function_index"]: len(b["parameters"]) for b in self.metadata["callees"]}
         # In depth-first order an ordinary call is followed by all its
-        # own recursive leaves. Different queries cannot call each other.
+        # own recursive leaves. Two queries never call each other in turn.
         counts = {i: self.bodies[i].calls.count([i, arities[i]]) for i in nested}
         entry = nested_entry(capture.evidence["functions"])
         remaining = dict.fromkeys(nested, 0)
@@ -855,7 +874,7 @@ class Target:
 def backedge():
   {==}
 
-""" if self.metadata.get("recursive") and "descent" not in self.metadata and not deep else ""
+""" if self.metadata.get("recursive") and not self.metadata.keys() & {"descent", "layered"} and not deep else ""
         fold = capture.evidence["functions"][0].get("fold", {})
         depth = "depth" in fold
         nest = "nest" in capture.evidence["functions"][0]
@@ -865,7 +884,7 @@ def backedge():
         found = "stop" in fold
         wide = depth or found and len(capture.evidence["functions"][0]["params"]) == 3
         if self.metadata.get("recursive") and (capture.predicate or depth or "direct" in fold
-                                               or "descent" in self.metadata):
+                                               or self.metadata.keys() & {"descent", "layered"}):
             recursion += """law direct:
   {E.direct_child(code(),recursion()) == True{} : Bool}
 
@@ -875,8 +894,11 @@ def direct():
 """
         if wide:
             recursion = recursion.replace("E.self_call(code(),recursion(),False{})", "E.depth_edge(code(),recursion())")
-        if wide or "last" in capture.evidence["functions"][0].get("deep", {}):
+        if wide:
             recursion = recursion.replace("E.direct_child(", "E.depth_child(")
+        if deep:
+            recursion = recursion.replace("E.direct_child(code(),recursion())", self_call(
+                "code()", "recursion()", len(capture.evidence["functions"][0]["params"])))
         if nest:
             count = len(capture.evidence["functions"][0]["params"])
             for law, inside, loops in (("E.self_call(code(),recursion(),False{})", "False", "True"),
@@ -896,9 +918,8 @@ def scan_loop():
         for i in limited:
             definitions = (f"def target{i}() -> W.Immediate:\n  {groups(i)}\n\n"
                            f"def return{i}() -> W.Code:\n  W.End{{}}\n\n" + definitions)
-            child = "depth" if arities[i] == 3 else "direct"
             recursion += f"""law direct{i}:
-  {{E.{child}_child(callee{i}(),target{i}()) == True{{}} : Bool}}
+  {{{self_call(f"callee{i}()", f"target{i}()", arities[i])} == True{{}} : Bool}}
 
 def direct{i}():
   {{==}}
@@ -912,7 +933,7 @@ def direct{i}():
             # Queries with a field loop need no back-reference. The rest
             # call themselves.
             walks = (below if below is not None else
-                     nested if "cursor" in self.metadata or "descent" in self.metadata else [])
+                     nested if self.metadata.keys() & {"cursor", "descent", "layered"} else [])
             if below is not None:
                 entries += f"def leaves() -> List<&2,W.Immediate>:\n  [{', '.join(groups(i) for i in below)}]\n\n"
             loops = [f"callee{i}" for i in (*walks, *self.metadata.get("cursors", []))]
@@ -924,7 +945,7 @@ def straight{i}():
   {{==}}
 
 """
-            if "cursor" in self.metadata:
+            if "cursor" in self.metadata or "layered" in self.metadata:
                 loops.insert(0, "code")
             if loops:
                 for label in loops:
@@ -938,6 +959,8 @@ def {law}():
 """
                 for i in walks:
                     entries += f"def target{i}() -> W.Immediate:\n  {groups(i)}\n\n"
+                    if counts.get(i):
+                        entries += f"def return{i}() -> W.Code:\n  W.End{{}}\n\n"
             for i in nested if walks is not nested else ():
                 entries += (f"def target{i}() -> W.Immediate:\n  {groups(i)}\n\n"
                             f"def return{i}() -> W.Code:\n  W.End{{}}\n\n")
@@ -975,6 +998,7 @@ def direct{i}():
         roles = {}
         if self.metadata.get("recursive") and not deep:
             root = ("nest" if nest else "clone" if depth else "search" if found else "descent" if "descent" in self.metadata
+                    else "tail" if "layered" in self.metadata
                     else "region" if nested else "image" if capture.predicate else "fold")
             roles[root] = ("code", "recursion")
         if nested:
@@ -983,7 +1007,7 @@ def direct{i}():
             if len(classifiers) == 1:
                 label = "code" if classifiers[0] == main else f"callee{classifiers[0]}"
                 definitions += f"\n\ndef image_type_body() -> W.Code:\n  {label}()"
-        for i in [*nested, *self.metadata.get("leaves", [])]:
+        for i in () if "layered" in self.metadata else [*nested, *self.metadata.get("leaves", [])]:
             role = ("nest" if entry and i in nested else
                     "descent" if i in nested and "leaves" in self.metadata else
                     "image" if counts.get(i) == 2 else "fold" if counts.get(i) else "query")
@@ -991,7 +1015,15 @@ def direct{i}():
         for role, (body, index) in roles.items():
             definitions += (f"\n\ndef {role}_body() -> W.Code:\n  {body}()"
                             f"\n\ndef {role}_index() -> W.Immediate:\n  {index}()")
-        if "image" in roles:
+        # The same proofs also serve callers with several such queries, so
+        # give each compiled source function its own name as well.
+        named = {b["name"]: b["function_index"] for b in reversed([self.metadata, *self.metadata["callees"]])
+                 if not b.get("runtime") and re.fullmatch(r"[a-z][a-z0-9_]*", b["name"])}
+        for name, index in sorted(named.items()) if roles else ():
+            label = "code" if index == main else f"callee{index}"
+            definitions += (f"\n\ndef {name}_body() -> W.Code:\n  {label}()"
+                            f"\n\ndef {name}_index() -> W.Immediate:\n  {groups(index)}")
+        if "image" in roles or "layered" in self.metadata:
             mutable = "True" if capture.revision is not None else "False"
             definitions += f"\n\ndef image_mutable() -> Bool:\n  {mutable}{{}}"
         # A query that calls itself up to a depth keeps the name of its
@@ -1046,6 +1078,9 @@ def limits():
                 del common[3]
                 arguments_[3] = "0n" if depth else "False{}"
             words += f"\ndef headers({', '.join(common)}) -> W.Locals:\n  inputs({', '.join(arguments_)})\n"
+        plan = ""
+        if "procedure" in self.metadata:
+            plan = f"\ndef plan() -> W.Plan:\n  {self.metadata['procedure']['plan']}\n"
         program = f"""import Base
 import ./Semantics.bend as S
 import ./Goose.bend as G
@@ -1059,7 +1094,7 @@ import ./Encode.bend as E
 
 def inputs({", ".join(params)}) -> W.Locals:
   {locals_}
-{words}
+{words}{plan}
 law linkage:
   {{E.calls(code()) == [{links}] : List<&2, E.Binding>}}
 
@@ -1235,6 +1270,13 @@ def writer_space(ir, functions, index=0):
     return reservation(functions[index]["root"])
 
 
+def self_call(code, index, arity):
+    """The test for a call of a function to itself, outside its loops."""
+    if arity > 3:
+        return f"E.site_as({code},{index},{arity}n,True{{}},False{{}})"
+    return f"E.{'depth' if arity == 3 else 'direct'}_child({code},{index})"
+
+
 def scratch_literal(size):
     # Keep byte-sized theorem statements identical. Larger peaks must
     # themselves fit the aligned, positive two-group frame representation.
@@ -1243,8 +1285,12 @@ def scratch_literal(size):
     return f"{size}n" if size < 256 else f"W.number({groups(size)})"
 
 
-def frame_reservation(bodies, main):
-    """Sum simultaneously live frames. Siblings reuse the callee region."""
+def frame_peaks(bodies, main, least=0):
+    """Each body's own frame, and its simultaneously live frames in total.
+
+    Siblings reuse the callee region. A body that touches the scratch
+    pointer counts for the least size, with or without a known prologue.
+    """
     prologue = re.compile(r"W\.Step\{W\.ReadFrame\{\},W\.Step\{W\.Tee\{[0-9]+n\},"
                           r"W\.Step\{W\.(?:Small32\{([0-9]+)n\},W\.Step\{W\.Add32\{\},"
                           r"|FrameAdd\{W\.Groups\{([0-9]+)n,([0-9]+)n\}\},)")
@@ -1255,7 +1301,7 @@ def frame_reservation(bodies, main):
             return int(small)
         return frame_amount(int(low), int(high))
 
-    sizes = {}
+    own, sizes = {}, {}
     active = set()
 
     def peak(index):
@@ -1264,14 +1310,20 @@ def frame_reservation(bodies, main):
         expect(index not in active, "recursive scratch reservation")
         active.add(index)
         code = "".join(bodies[index].code.split())
-        local = max(map(amount, prologue.findall(code)), default=0)
+        framed = least if re.search(r"W\.(?:Read|Write)Frame\{\}", code) else 0
+        local = own[index] = max([framed, *map(amount, prologue.findall(code))])
         calls = set(map(int, re.findall(r"callee([0-9]+)\(\)", code)))
         child = max(map(peak, calls), default=0)
         active.remove(index)
         sizes[index] = local + child
         return sizes[index]
 
-    return max(48, peak(main))
+    peak(main)
+    return own, sizes
+
+
+def frame_reservation(bodies, main):
+    return max(48, frame_peaks(bodies, main)[1][main])
 
 
 def decode(ir, captured, source, indices, module):
@@ -1287,15 +1339,16 @@ def decode(ir, captured, source, indices, module):
     search = functions[0].get("descent")
     nest = functions[0].get("nest")
     descent = functions[0].get("descent_query")
-    deep = functions[0].get("deep")
-    recursive = functions[0].get("fold") or search or descent or nest or deep
+    deep, tail = functions[0].get("deep"), functions[0].get("tail_query")
+    recursive = functions[0].get("fold") or search or descent or nest or deep or tail
     aggregate = "branches" in functions[0].get("fold", {})
     depth = "depth" in functions[0].get("fold", {})
     found = "stop" in functions[0].get("fold", {})
     if deep:
         fn = functions[0]
-        shape = [fn["params"], fn["slots"]]
-        expect(shape == ([[fn["projected"]["id"], 5, 5], [0, 1, 2]] if "last" in deep else [[fn["projected"]["id"], 5], [0, 1]])
+        numbers = len(fn["params"]) - 1
+        expect(fn["params"] == [fn["projected"]["id"], *[5] * numbers] and fn["slots"] == list(range(1 + numbers))
+               and (numbers == 2 if "last" in deep else 1 <= numbers <= 4)
                and fn["results"] == [1]
                and "fold" not in fn and not search and fn.get("revision") is None and "result_abi" not in meta,
                "invalid depth-limited query ABI")
@@ -1335,6 +1388,12 @@ def decode(ir, captured, source, indices, module):
                and fn["slots"] == [0, 1] and fn.get("walk") == [0, descent["links"]]
                and fn.get("revision") == descent["keys"] != descent["links"]
                and "result_abi" not in meta, "invalid recursive receiver query ABI")
+    elif tail:
+        fn = functions[0]
+        expect(fn["params"] == [fn["projected"]["id"], 5] and fn["results"] == [1]
+               and fn["slots"] == [0, 1] and fn.get("walk") == [0, tail["links"]]
+               and fn.get("revision") == tail["keys"] != tail["links"]
+               and "result_abi" not in meta, "invalid tail query ABI")
     elif found:
         fn = functions[0]
         expect(fn["params"][:2] == [fn["projected"]["id"], 5] and fn["params"][2:] in ([], [1])
@@ -1361,7 +1420,7 @@ def decode(ir, captured, source, indices, module):
     nested = {}
     for fn in nested_queries(functions):
         expect(fn["root"] in indices, "recursive callee has no Wasm binding")
-        nested[indices[fn["root"]]] = 2 if "descent" in fn else 1 if "fold" in fn or "descent_query" in fn else 0
+        nested[indices[fn["root"]]] = 1 if "descent_query" in fn else self_calls(fn)
     entry = nested_entry(functions)
     if entry:
         expect(entry["root"] in indices, "recursive callee has no Wasm binding")
@@ -1459,9 +1518,11 @@ def decode(ir, captured, source, indices, module):
             if i in nested:
                 # A nested leaf must refer to this body, never to the
                 # outer caller or to a different recursive query.
-                expect(calls.count([i, arities[i]]) == nested[i] and not any(k in nested and k != i for k, _ in calls)
-                       and "result_abi" not in entry, "invalid nested recursive calls")
-                bodies[i].code = bodies[i].code.replace(f"callee{i}()", f"return{i}()")
+                # Only the queries of a tail search can contain others.
+                expect(calls.count([i, arities[i]]) == nested[i] and "result_abi" not in entry
+                       and (tail or not any(k in nested and k != i for k, _ in calls)),
+                       "invalid nested recursive calls")
+                bodies[i].rename(f"callee{i}()", f"return{i}()")
             active.remove(i)
         meta = located[i][1]
         return len(meta["parameters"]) + int(meta.get("result_abi") == "indirect")
@@ -1489,7 +1550,9 @@ def decode(ir, captured, source, indices, module):
         if lengths:
             meta["spare_lengths"] = [i + len(captured.fields) - 1 for i in lengths]
     elif emission:
-        if "calls" in emission:
+        if emission.get("procedure"):
+            targets, spaces = [], []
+        elif "calls" in emission:
             sites, targets, spaces = {}, [], []
             for item in emission["calls"]:
                 fn = functions[item["function"]]
@@ -1513,9 +1576,16 @@ def decode(ir, captured, source, indices, module):
         for index, room in zip(targets, spaces, strict=True):
             spare, lengths = writer_space(ir, functions, index)
             expect(not lengths and spare == room, "unsupported byte reservation")
-        meta["spare_bytes"] = sum(spaces) if "calls" in emission else emission["capacity"]
+        if emission.get("procedure"):
+            meta["procedure"] = procedure.plan(captured, bodies, located, indices, main,
+                                               lambda index: writer_space(ir, functions, index), frame_peaks(bodies, main, 48))
+            meta["spare_bytes"] = meta["procedure"]["room"]
+        else:
+            meta["spare_bytes"] = sum(spaces) if "calls" in emission else emission["capacity"]
     for i, table in captured.tables.items():
         if table.get("append") and not captured.rebuild:
+            if emission and emission.get("procedure"):
+                continue
             if emission and captured.fields[i]["ordinal"] == emission.get("locals"):
                 meta["reserved_local_bytes"] = table["stride"]
                 continue
@@ -1556,9 +1626,10 @@ def decode(ir, captured, source, indices, module):
         if "W.ReturnOne{}" in body.code:
             expect(located[i][1]["name"] == "$resolve_pages", "return outside single-result helper")
         if "W.RestoreAliases{}" in body.code:
-            expect((captured.tables or captured.writer) and resolver, "unexpected forwarding list restore")
+            expect((captured.tables or captured.writer or captured.receiver is not None) and resolver, "unexpected forwarding list restore")
         if "W.ReadAliases{}" in body.code and not captured.writer:
-            expect(located[i][1].get("runtime") or (captured.tables and resolver),
+            expect(located[i][1].get("runtime")
+                   or ((captured.tables or captured.receiver is not None) and resolver),
                    "forwarding list read outside resolver profile")
     if resolver and not captured.writer:
         meta["empty_channels"] = True
@@ -1584,6 +1655,9 @@ def decode(ir, captured, source, indices, module):
             # A call in a loop would need the link table's budget as well.
             expect("W.Loop{" not in bodies[main].code, "unexpected loop in a recursive receiver query")
             meta["descent"] = True
+        if tail:
+            expect(bodies[main].code.count("W.Loop{") == 1, "expected one field loop in a tail query")
+            meta["layered"] = list(nested.values())
         expect(meta["calls"].count([main, len(functions[0]["params"])]) == expected and "scratch_bytes" not in meta,
                "expected one Wasm call per recursive call without scratch allocation" if deep else
                "expected four direct recursive calls without scratch allocation" if depth else
@@ -1596,7 +1670,7 @@ def decode(ir, captured, source, indices, module):
                and not meta.get("result_abi"), "unbound recursive query")
         meta["limited"] = limited
     elif nested:
-        expect(nested.keys() <= bodies.keys() and "scratch_bytes" not in meta and (not recursive or aggregate or found or descent)
+        expect(nested.keys() <= bodies.keys() and "scratch_bytes" not in meta and (not recursive or aggregate or found or descent or tail)
                and not meta.get("result_abi"), "unbound nested recursive query")
         if aggregate:
             expect(all(meta["calls"].count([i, 2]) == count + 1 for i, count in nested.items()),
@@ -1632,6 +1706,10 @@ def decode(ir, captured, source, indices, module):
             meta["cursor"] = True
         if entry:
             meta["nested_calls"], = nested.values()
+        if tail:
+            # Every query has a field loop. All count the same link table.
+            expect(all(bodies[i].code.count("W.Loop{") == (3 if count == 3 else 1)
+                       for i, count in nested.items()), "expected the field loops of each nested query")
         if scan := scan_binding(functions):
             # Require an actual scan body, with its own loop and the
             # recursive fold call. The resolver's loops are not its own.

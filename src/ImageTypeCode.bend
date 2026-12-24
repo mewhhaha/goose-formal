@@ -17,11 +17,11 @@ def decision() -> W.Code:
   A.block(22n,main())
 
 def size(a: W.Code) -> W.Code:
-  W.Step{W.Get{0n},W.Step{W.Get{1n},W.Call{T.fold_index(),2n,a,
+  W.Step{W.Get{0n},W.Step{W.Get{1n},W.Call{T.cc_size_class_index(),2n,a,
     W.Step{W.Const64{1n},W.Step{W.Eq64{},W.End{}}}}}}
 
 def image(b: W.Code) -> W.Code:
-  W.Step{W.Get{0n},W.Step{W.Get{1n},W.Call{T.image_index(),2n,b,W.End{}}}}
+  W.Step{W.Get{0n},W.Step{W.Get{1n},W.Call{T.cc_image_fields_index(),2n,b,W.End{}}}}
 
 def zero() -> W.Code:
   W.Step{W.False32{},W.End{}}

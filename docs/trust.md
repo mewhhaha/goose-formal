@@ -929,8 +929,9 @@ The result is the caller's record with the final code and events. The
 kernel finds the parameter a call writes from the captured declarations,
 wherever it stands in the argument list. It rejects a call whose
 destination is another record or field, a changed field list and a changed
-callee role. Loops, branches, returned values and writes to other fields
-are outside this model, and so is a caller that writes a second record.
+callee role. Loops and a caller that writes a second record are outside this
+model. Branches, returned numbers and other fields have
+[a rule of their own](#procedures-on-one-record).
 
 In the Wasm model a call that takes the record runs on the record, and one
 that takes the buffer runs on the buffer alone, including the bytes the
@@ -944,6 +945,90 @@ Growth is not modeled. The receipt lists both assumptions.
 independently encoded instructions and events. The [rejection
 tests](../tests/emission_calls.py) change operands, opcodes, destinations
 and the order of calls.
+
+### Procedures on one record
+
+[`cg_end`](../examples/events/end/LAWS.bend) writes the end of a block and
+drops the innermost label. [`cg_begin`](../examples/events/begin/LAWS.bend)
+opens one, stores a new number for it and returns that number. Such a
+function takes one exclusive record and
+runs its statements in order. A statement may be a call that writes code,
+a push or a pop of an i64 table, an update of a scalar field, an
+immutable i64 name or a branch. The function may return early, and it may
+return one number. Its value is the record that it leaves. Loops, a second
+record, a mutable name and an assignment to a table element are refused.
+Both readers of the checked IR apply the rule on their own.
+
+The compiled body holds several parts of the record at once: the code
+buffer, a table that grows, one that loses a row, or the scalar fields.
+`run_procedure` in [Wasm.bend](../src/Wasm.bend) opens one of them at a
+time and puts it back before the next. A plan beside the quoted code says
+where the parts change and which part each callee borrows. The plan is not
+trusted. The runner faults when an instruction touches memory outside the
+open part, so a wrong plan makes the execution law false. It also faults
+
+- when a pointer to a row is used as a pointer to the record, in a store or
+  as an argument;
+- when a branch or the end of a block would lose an operand;
+- when the scratch pointer moves while a table loses a row;
+- when a call pushes on another table than the one its caller expects;
+- when a call writes an output stream, which the record cannot show;
+- when a call needs more scratch bytes than the receipt states. Any body
+  that uses the scratch pointer counts for at least 48.
+
+The free bytes, the free rows of each table and the scratch bytes are
+assumptions, and the receipt lists them. The kernel checks that they
+concern only the fields that can grow. It derives the popped tables and
+the written fields from the captured statements. The free rows may exceed
+what one run needs, because the count adds up branches that exclude each
+other. Growth is not modeled.
+
+[Runtime tests](../tests/procedures.mjs) reserve exactly what the receipt
+states and compare the whole page. The [other tests](../tests/procedures.py)
+compile edited sources that both readers must refuse, [hide
+effects](../tests/procedure_attacks.py) from the runner, change the audited
+evidence and single instructions, and run
+[compiled bodies with wrong plans](../tests/ProcedureCases.bend) beside
+the same bodies with an honest plan. For [random
+procedures](../tests/procedure_sources.py) the captured source must give
+the record that the compiled program prints. That test covers the capture,
+not the second reader.
+
+### Updates of one record in any order
+
+[`life_clear_kills`](../examples/record_writers/life_clear_kills.json)
+and [`life_assume_link_nc`](../examples/record_writers/life_assume_link_nc.json)
+set scalar fields of one record and fields of existing rows in its tables.
+Stores, immutable names, branches and early returns may come in any order.
+Every statement is applied to the record that the statements before it
+left, so a later read sees an earlier store and a name keeps the value from
+its own line. Pushes, loops, a second writable record and a name for a row
+are not part of this rule. A function that returns a value beside the
+record may store only scalar fields.
+
+The model gives every table rows of its own. Two reference fields of a
+record may name one array in Goose, as in `Rec { xs: q, ys: q }`, and a
+store through `ys` then changes what `xs` reads. The theorem does not cover
+that. It assumes that the receiver, every table header and payload and
+scratch are pairwise disjoint, and the receipt says so. `checkReceiver` checks
+these ranges for a record in memory, and the engine tests below confirm that
+it refuses a shared array.
+
+A constant such as -1 stays in a compact form until something reads it,
+because Bend writes numbers out in unary. `S.replaced_by` stores such a
+constant, and `RowEdit.same` proves that it gives the same table as a store
+of the number itself. [Store tests](../tests/StoreWidths.bend) check that
+an instruction which covers less or more than the field at its address is
+refused.
+
+These functions have generated proofs (`"auto": true`). The generator is
+not trusted. It proposes rewrites from [RowEdit.bend](../src/RowEdit.bend),
+and the kernel checks the finished proof. Most of these functions need an
+entry condition, because a missing row or an overflowing counter faults.
+[Small functions](../tests/record_writers.goose) cover two equal indices, a
+name read before its field is overwritten, a branch that falls through and
+an early return. [Engine tests](../tests/record_writers.mjs) run the compiled
+functions beside the same updates in JavaScript and compare the whole page.
 
 ### Passing a growing array
 
@@ -1477,16 +1562,17 @@ theorem checks all four bytes. A frozen cache leaves the row unchanged.
 ### Recursion with a depth limit
 
 A read-only query may call itself if its entry guard bounds an i64
-depth, or if its first local after any guards reads the row at its
-index. The source model and the Wasm model each
+depth, or if its first local after any guards reads the row at one of
+its numbers. The source model and the Wasm model each
 replace a nested call with a copy of the body that has one call less,
 and with a fault once none is left. Both take the number of calls from
 the same guard constant, or from the row count of
 that table plus one. A wrong number can fail a proof but cannot make a
 false one pass, because running out faults and the safety theorem
 excludes faults. The kernel audit checks that every recursive call in
-the Wasm body names the proved function and passes three arguments, or
-two without a depth. It also compares their number with the captured
+the Wasm body names the proved function and passes all its arguments:
+three if the entry guard gives the bound, or the record and one to four
+numbers if the rows do. It also compares their number with the captured
 source calls. The Wasm model has no limit on the machine stack, as for
 other calls.
 
@@ -1563,6 +1649,22 @@ that both edges forward the parameter itself. The kernel check fixes the
 arity of three at both call sites, the `i64` and `bool` parameter types,
 and the absence of nested queries. `Wasm.mode_query` uses the bounds of an
 ordinary recursive table query, because the mode does not limit the path.
+
+### Tail queries with nested searches
+
+`cc_relative_tail_struct` calls itself once a level, outside its field
+loop, and asks four other recursive queries. Some of those ask others in
+turn, so five are linked. The capture allows this only when every query
+uses the caller's two tables. `layered` in the receipt lists how many calls
+each query makes to itself. The check compares those counts with the
+captured source, and a law about each query's code finds its field loop.
+
+`Wasm.layered` links the innermost queries first. Each query gets a depth
+and field budget from the row counts of the caller's tables. An own call
+stays open only inside its function, and any other open call becomes a
+trap. `Wasm.tail_query` then links the function itself with the same
+budgets. The [linkage proof](../src/TailLink.bend) shows that no part of
+the program is left out.
 
 ### Callers of a recursive query
 

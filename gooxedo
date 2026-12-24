@@ -45,7 +45,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "VisitMachine.bend", "LinearDecision.bend", "LinearSource.bend", "PathUse.bend", "WalkFrame.bend",
                      "EncodedScalar.bend", "Sentinel.bend",
                      "ByteEntry.bend", "ByteField.bend", "ByteFrame.bend", "ByteGuard.bend", "ByteRound.bend",
-                     "ByteCallCode.bend", "ByteCallEntry.bend", "ByteCallFlow.bend", "ByteCallLoop.bend", "ByteCallTurn.bend", "ByteShape.bend",
+                     "ByteCallCode.bend", "ByteCallEntry.bend", "ByteCallFlow.bend", "ByteCallLoop.bend", "ByteCallTurn.bend", "ByteShape.bend", "ConstantRow.bend",
                      "FrameOwner.bend", "ByteCallSource.bend", "FrameOwnerCode.bend", "FrameOwnerEntry.bend", "FrameOwnerLast.bend",
                      "FrameOwnerMachine.bend", "FrameOwnerModel.bend", "FrameOwnerSafety.bend", "FrameOwnerSource.bend",
                      "FrameOwnerStart.bend", "FrameOwnerTurn.bend", "RoundFlow.bend", "SlotKind.bend",
@@ -180,15 +180,16 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "RelativeCache.bend", "RelativeCases.bend", "RelativeCode.bend", "RelativeDispatch.bend",
                      "RelativeEnter.bend", "RelativeEntry.bend", "RelativeExecution.bend", "RelativeFetch.bend",
                      "RelativeFields.bend", "RelativeFrame.bend", "RelativeKind.bend", "RelativeLoop.bend",
-                     "RelativeProbe.bend", "RelativeQuery.bend", "RelativeRule.bend", "RelativeSource.bend",
-                     "RelativeStable.bend", "RelativeStart.bend", "RelativeStore.bend", "RelativeTest.bend",
+                     "RelativeProbe.bend", "RelativeQuery.bend", "RelativeRoot.bend", "RelativeRule.bend", "RelativeSource.bend",
+                     "RelativeStable.bend", "RelativeText.bend", "RelativeStart.bend", "RelativeStore.bend", "RelativeTest.bend",
                      "RelativeTotal.bend", "RelativeVisit.bend", "RelativeWasm.bend",
                      "StorageAdvance.bend", "StorageAgree.bend", "StorageArray.bend", "StorageBranch.bend",
                      "StorageCache.bend", "StorageCases.bend", "StorageCode.bend", "StorageDispatch.bend",
                      "StorageEnter.bend", "StorageEntry.bend", "StorageExecution.bend", "StorageFetch.bend",
                      "StorageFields.bend", "StorageFrame.bend", "StorageGraph.bend", "StorageLoop.bend",
-                     "StorageProbe.bend", "StorageQuery.bend", "StorageRule.bend", "StorageSlot.bend",
+                     "StorageProbe.bend", "StorageQuery.bend", "StorageRoot.bend", "StorageRule.bend", "StorageSlot.bend",
                      "StorageSource.bend", "StorageStable.bend", "StorageStart.bend", "StorageStore.bend",
+                     "StorageText.bend",
                      "StorageTest.bend", "StorageTotal.bend", "StorageVisit.bend", "StorageWasm.bend",
                      "GuardedSource.bend", "GuardedPath.bend", "NamespaceSource.bend", "RecordSelfSource.bend",
                      "SliceParamSource.bend",
@@ -259,7 +260,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "UnsignedQuery.bend", "ScalarCall.bend",
                      "TypeSize.bend", "SizeMachine.bend", "QueryBranch.bend", "Paged.bend", "FlagField.bend",
                      "Owner.bend", "Scalar.bend", "Lifetime.bend", "Lookup.bend", "Auto.bend", "Guard.bend",
-                     "PathSearch.bend", "LinkedGuard.bend", "QueryByte.bend", "Assume.bend", "Mask.bend", "MaskPacking.bend", "MaskMachine.bend", "MaskWrite.bend", "Leb.bend",
+                     "PathSearch.bend", "LinkedGuard.bend", "QueryByte.bend", "RowEdit.bend", "Assume.bend", "Mask.bend", "MaskPacking.bend", "MaskMachine.bend", "MaskWrite.bend", "Leb.bend",
                      "Groups.bend", "LebWrite.bend", "LebMachine.bend", "Complement.bend",
                      "CompactGroups.bend", "FixedWriter.bend", "FixedMachine.bend", "CountedMachine.bend", "CursorGroups.bend", "CursorMachine.bend", "SignedOp.bend", "SignedOpMachine.bend",
                      "SignedConst.bend", "SignedConstMachine.bend",
@@ -304,7 +305,19 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "ParserBounds.bend", "ParserLiteral.bend", "ParserMachine.bend", "LookMachine.bend",
                      "ByteScan.bend", "Each.bend", "Window.bend", "TokenWindow.bend", "WindowMachine.bend", "TokenCompare.bend", "KeywordMachine.bend",
                      "CompareMachine.bend", "Names.bend", "NameMachine.bend", "Intern.bend",
-                     "Rehash.bend", "Vacancy.bend", "Relocation.bend", "Capacity.bend", "Occupancy.bend", "Buckets.bend")
+                     "Rehash.bend", "Vacancy.bend", "Relocation.bend", "Capacity.bend", "Occupancy.bend", "Buckets.bend",
+                     "MemoStable.bend", "NestedModel.bend", "RegionGraphLater.bend", "RegionRoot.bend", "Rename.bend",
+                     "RenameQuery.bend", "RenameRun.bend", "RenameSlots.bend", "SelfCall.bend", "TailAgree.bend",
+                     "TailCache.bend", "TailCalls.bend", "TailCases.bend", "TailCount.bend", "TailFrames.bend",
+                     "TailGraph.bend", "TailHistory.bend", "TailLevel.bend", "TailLoop.bend", "TailMemo.bend",
+                     "TailModel.bend", "TailNested.bend", "TailParts.bend", "TailPlain.bend", "TailQueries.bend",
+                     "TailRoot.bend", "TailRooted.bend", "TailRule.bend", "TailRun.bend", "TailSafety.bend",
+                     "TailScan.bend", "TailSource.bend", "TailTotal.bend", "TailValue.bend",
+                     "CallCode.bend", "CallExecution.bend", "RegionInduction.bend", "SearchCall.bend",
+                     "StorageInduction.bend", "TailBody.bend", "WidthEffect.bend", "TailCall.bend", "TailCode.bend", "TailEnds.bend",
+                     "TailEnter.bend", "TailExecution.bend", "TailFields.bend", "TailFlow.bend", "TailGrow.bend",
+                     "TailLink.bend", "TailProbe.bend", "TailReply.bend", "TailSearch.bend", "TailSteps.bend",
+                     "TailStore.bend", "TailTests.bend", "TailWalk.bend", "TailWasm.bend")
 SUPPORT_FILES = ("Memory.bend", "Records.bend", "RecordWrite.bend", "Tables.bend", "Store.bend",
                  "Bounds.bend", "Slices.bend", "Packing.bend", "Scan.bend", "Loop.bend")
 USER_PROOFS = ("LAWS.bend", "PROOF.bend")
@@ -895,7 +908,9 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             receipt["assumptions"].append(
                 f"Byte {flag['address']} contains p{i} as 0 or 1 and is disjoint from all writes. "
                 "Module globals follow the Wasm32 declaration layout without component aliases.")
+    procedure = captured.emission if (captured.emission or {}).get("procedure") else None
     if captured.projected:
+        taken = procedure["pops"] if procedure else []
         for i, table in captured.tables.items():
             if table["row"] == 6 and not table.get("revise"):
                 output = captured.emission and captured.fields[i]["ordinal"] == captured.emission["code"]
@@ -904,11 +919,15 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 receipt["assumptions"].append(f"p{i} is a live byte buffer in element order. {effect}")
                 continue
             columns = ", ".join(f"{c['name']} at ordinal {c['ordinal']}" for c in table["columns"])
-            access = "writable exclusive" if table.get("append") or table.get("revise") or table.get("grow") or captured.link else "read-only"
+            access = "writable exclusive" if table.get("append") or table.get("revise") or table.get("grow") or captured.link or captured.fields[i]["ordinal"] in taken else "read-only"
             receipt["assumptions"].append(
                 f"p{i} is a live {access} table of rows in declaration order. "
                 f"Each observed scalar has its declared bit width. Missing trailing values denote zero. "
                 f"Observed columns are {columns or 'none'}.")
+        if procedure:
+            receipt["assumptions"].append(
+                ("The result pairs the returned number with the receiver projected onto its observed fields after the call."
+                 if captured.results else "The result is the receiver projected onto its observed fields after the call."))
         if captured.revision is not None:
             output = ("The result pairs the scalar answer with the receiver projected onto the entire updated table. "
                       if captured.results else "The result is the receiver projected onto the entire updated table. ")
@@ -1138,6 +1157,21 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 f"of the {captured.row_argument['name']} value. Its {len(table['fields'])} fields "
                 "are supplied in declaration order as canonical bit patterns. The copy is disjoint "
                 "from the record, array, arena metadata and reserved destination.")
+        if procedure and target is not None:
+            free = dict(receipt["wasm"]["procedure"]["rows"])
+            for i, table in captured.tables.items():
+                field = captured.fields[i]
+                if count := free.get(field["offset"]):
+                    receipt["assumptions"].append(
+                        f"The arena of p{i} has {count * table['stride']} free bytes for {count} new rows of field "
+                        f"{field['name']}. Its cursor is at the end of the last row, at or above the arena floor. The free "
+                        "rows fit below the arena control block and within current memory, and the length can increase by "
+                        f"{count} without u32 overflow. The free rows, cursor and header length are writable and disjoint "
+                        "from existing rows, scratch and other live fields. The table base stays where it is.")
+                elif field["ordinal"] in taken:
+                    receipt["assumptions"].append(
+                        f"The arena cursor of p{i}, field {field['name']}, is at the end of its last row. The cursor and the "
+                        "header length are writable and disjoint from the rows, scratch and other live fields.")
         if count := receipt["wasm"].get("reserved_rows"):
             size = receipt["wasm"]["reserved_row_bytes"]
             receipt["assumptions"].append(
@@ -1172,6 +1206,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 f"The {len(data['bytes'])} bytes at address {data['address']} still contain "
                 "the module's initialized data and are disjoint from all writable memory regions.")
         if scratch := receipt["wasm"].get("scratch_bytes"):
+            scratch = max(scratch, receipt["wasm"].get("procedure", {}).get("stack", 0))
             limits = receipt["wasm"].get("frame_limits", 1)
             ceiling = ("at or below global 10 and " if limits & 1 else "")
             if limits & 2:
@@ -1219,7 +1254,8 @@ def report_scope(record):
             if "returns" in scope["entry"]:
                 print("Verified cursor result " + describe(scope["entry"]["returns"]))
         for rule in scope["calls"]:
-            print(f"Checked calls to {rule['function']} against " + describe(rule["requires"]))
+            where = "on entry " if "checked" in rule else ""
+            print(f"Checked calls to {rule['function']} {where}against " + describe(rule["requires"]))
             if "returns" in rule:
                 print(f"Proved substitution for {rule['function']} returning " + describe(rule["returns"]))
 
