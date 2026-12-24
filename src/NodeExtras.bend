@@ -62,8 +62,12 @@ def capacity(n: Nat) -> Nat:
       +k = k
       Z.twice(1n+k)
 
+# Enter every row in a table that has only zeros.
+def refill(+h: Hash, +size: Nat, +extras: List<&2,List<&2,Nat>>) -> List<&2,List<&2,Nat>>:
+  rehash(S.rows(extras),h,zeros(size),extras,0n)
+
 def rebuilt(+h: Hash, +slots: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>) -> List<&2,List<&2,Nat>>:
-  rehash(S.rows(extras),h,zeros(capacity(S.rows(slots))),extras,0n)
+  refill(h,capacity(S.rows(slots)),extras)
 
 # Rebuild at half load.
 def crowded(+slots: List<&2,List<&2,Nat>>, +count: Nat) -> Bool:

@@ -68,14 +68,20 @@ def rounds(n: Nat, +checked: Bool, +r: S.Value, +i: S.Value) -> S.Value:
 def double(+r: S.Value, +field: Nat) -> S.Value:
   S.binary(S.SignedMul{False{}},S.Exact{},S.length(S.member(r,field)),S.word(2n))
 
+def sized(+length: S.Value) -> S.Value:
+  S.choose(S.binary(S.Eq{},S.Exact{},length,S.word(0n)),S.word(32n),S.binary(S.SignedMul{False{}},S.Exact{},length,S.word(2n)))
+
 def capacity(+r: S.Value) -> S.Value:
-  S.choose(S.binary(S.Eq{},S.Exact{},S.length(S.member(r,6n)),S.word(0n)),S.word(32n),double(r,6n))
+  sized(S.length(S.member(r,6n)))
 
 def refilled(+checked: Bool, +r: S.Value) -> S.Value:
   S.chain(S.bind(S.word(0n),+i => rounds(S.visits(S.member(r,8n)),checked,r,i)),+r => r)
 
+def rebuild(+checked: Bool, +r: S.Value, +size: S.Value) -> S.Value:
+  S.bind(size,+size => S.chain(cleared(r),+r => S.chain(larger(r,6n,size),+r => refilled(checked,r))))
+
 def rebuilt(+checked: Bool, +r: S.Value) -> S.Value:
-  S.bind(capacity(r),+size => S.chain(cleared(r),+r => S.chain(larger(r,6n,size),+r => refilled(checked,r))))
+  rebuild(checked,r,capacity(r))
 
 def crowded(+r: S.Value) -> S.Value:
   S.binary(S.SignedGe{},S.Exact{},S.binary(S.SignedMul{False{}},S.Exact{},S.member(r,9n),S.word(2n)),S.length(S.member(r,6n)))
