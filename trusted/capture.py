@@ -297,6 +297,22 @@ def slices_unchanged(function, bodies):
     return not slices or not projected_records(function) or not WRITES.search(bodies)
 
 
+def holds_variables(function):
+    """Whether the first parameter is the record of the module variables, which the machine doesn't pass."""
+    return any(record.get("variables") for record in projected_records(function))
+
+
+def places(record):
+    """The address of each observed module variable and its offset in the machine's record.
+
+    Bend counts offsets in unary, so the variables are moved next to each
+    other. Each keeps a part of its own, larger than any variable.
+    """
+    fields = [f for f in record["observed"] if "through" not in f]
+    require(len(fields) == len(record["observed"]), "unsupported part of a module variable")
+    return [(1024 + f["offset"], 32 * i) for i, f in enumerate(fields)]
+
+
 def leading_records(function):
     positions = record_positions(function)
     return positions == list(range(len(positions)))
@@ -1515,6 +1531,7 @@ class Projection(GeneralLoops):
             "fields": [f["id"] for f in fields], "sizes": sizes,
             "observed": self.observed.setdefault(table["id"], []),
             **({"frame_offsets": offsets} if owner else {}),
+            **({"variables": True} if decl["id"] == self.module_record else {}),
         }
         return self.records[ty]
 

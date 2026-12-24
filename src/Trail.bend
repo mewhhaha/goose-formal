@@ -39,6 +39,7 @@ def base(ls: W.Locals, k: W.Locals -> Type) -> Type:
     case W.GlobalView{a,b,c,xs,rest}: k(W.GlobalView{a,b,c,xs,rest})
     case W.ImageAt{a,b,c,ptr,xs,rest}: k(W.ImageAt{a,b,c,ptr,xs,rest})
     case W.FlagAt{a,b,c,x,rest}: k(W.FlagAt{a,b,c,x,rest})
+    case W.VariablesAt{places,record,rest}: k(W.VariablesAt{places,record,rest})
     case W.SetAt{i,v,rest}: k(W.SetAt{i,v,rest})
 
 def called(c: W.Invocation, k: W.Invocation -> Type) -> Type:
@@ -175,6 +176,7 @@ def based(ls: W.Locals, -k: W.Locals -> Type, ok: base(ls,k)) -> k(ls):
     case W.GlobalView{a,b,c,xs,rest}: ok
     case W.ImageAt{a,b,c,ptr,xs,rest}: ok
     case W.FlagAt{a,b,c,x,rest}: ok
+    case W.VariablesAt{places,record,rest}: ok
     case W.SetAt{i,v,rest}: ok
 
 def entered(c: W.Invocation, -k: W.Invocation -> Type, ok: called(c,k)) -> k(c):

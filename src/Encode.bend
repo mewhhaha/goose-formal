@@ -206,6 +206,10 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       65n <> positive(W.Groups{a, b}, tail)
     case W.Static32{a, b, c}:
       65n <> Nat.add(128n,a) <> Nat.add(128n,b) <> c <> tail
+    case W.Variable32{a, b, 0n}:
+      65n <> positive(W.Groups{a, b}, tail)
+    case W.Variable32{a, b, c}:
+      65n <> Nat.add(128n,a) <> Nat.add(128n,b) <> c <> tail
     case W.Double64{}:
       126n <> tail
     case W.Product64{}:

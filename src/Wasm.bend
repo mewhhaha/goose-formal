@@ -56,6 +56,7 @@ type Instr is Data:
   StoreF32{}
   StoreF64{}
   Static32{lo: Nat, mid: Nat, hi: Nat}
+  Variable32{lo: Nat, mid: Nat, hi: Nat}
   Mul64{}
   Product64{}
   Double64{}
@@ -394,6 +395,12 @@ type Slot is Data:
   # reference loaded through it. The number selects its state in Stores.
   Owned{owner: Nat, address: Slot}
 
+# Where the module variables of a function lie: the digits of an address and
+# the offset of the variable in the record that holds them all.
+type Places is Data:
+  NoPlace{}
+  Place{low: Nat, mid: Nat, high: Nat, at: Nat, rest: Places}
+
 type Locals is Data:
   BaseLocals{}
   # The page resolver has no spans and its saved mark is zero.
@@ -406,6 +413,7 @@ type Locals is Data:
   GlobalView{low: Nat, mid: Nat, high: Nat, bytes: List<&2,Nat>, prev: Locals}
   ImageAt{low: Nat, mid: Nat, high: Nat, ptr: Nat, bytes: List<&2,Nat>, prev: Locals}
   FlagAt{low: Nat, mid: Nat, high: Nat, bit: Bool, prev: Locals}
+  VariablesAt{places: Places, record: Slot, prev: Locals}
   SetAt{index: Nat, value: Slot, prev: Locals}
 
 type Stack is Data:
@@ -534,6 +542,8 @@ def get(locals: Locals, +index: Nat) -> Slot:
       Unknown{}
     case FlagAt{a, b, c, bit, prev}:
       Unknown{}
+    case VariablesAt{places, record, prev}:
+      Unknown{}
     case SetAt{i, v, prev}:
       Bool.pick(Slot, Nat.is_eq(index, i), v, get(prev, index))
 
@@ -559,6 +569,27 @@ def read_flag(ls: Locals, +a: Nat, +b: Nat, +c: Nat) -> Slot:
     case FlagAt{x, y, z, bit, prev}:
       same = Bool.and(Nat.is_eq(a,x), Bool.and(Nat.is_eq(b,y), Nat.is_eq(c,z)))
       Bool.pick(Slot, same, Flag{bit}, read_flag(prev, a, b, c))
+    case VariablesAt{places, record, prev}:
+      read_flag(prev, a, b, c)
+
+# The address of a module variable. Any other address has no value here, so
+# a number that only looks like one ends the run.
+def place(places: Places, +a: Nat, +b: Nat, +c: Nat, +ptr: Nat, +fields: Slot) -> Slot:
+  match places:
+    case NoPlace{}:
+      Unknown{}
+    case Place{x, y, z, at, rest}:
+      same = Bool.and(Nat.is_eq(a,x), Bool.and(Nat.is_eq(b,y), Nat.is_eq(c,z)))
+      Bool.pick(Slot, same, Record{ptr, at, fields}, place(rest, a, b, c, ptr, fields))
+
+def variable(ls: Locals, +a: Nat, +b: Nat, +c: Nat) -> Slot:
+  match ls:
+    case SetAt{i, v, prev}:
+      variable(prev, a, b, c)
+    case VariablesAt{places, Record{ptr,0n,fields}, prev}:
+      place(places, a, b, c, ptr, fields)
+    case _:
+      Unknown{}
 
 # Match the entire initialized interval. The body supplies the packed
 # address and length. Only the module's active segments supply the bytes.
@@ -567,6 +598,8 @@ def read_view(ls: Locals, +a: Nat, +b: Nat, +c: Nat, +n: Nat) -> Slot:
     case SetAt{i, v, prev}:
       read_view(prev,a,b,c,n)
     case FlagAt{x, y, z, bit, prev}:
+      read_view(prev,a,b,c,n)
+    case VariablesAt{places, record, prev}:
       read_view(prev,a,b,c,n)
     case GlobalView{x, y, z, xs, prev}:
       read_view(prev,a,b,c,n)
@@ -1810,6 +1843,8 @@ def pages(ls: Locals) -> Bool:
       True{}
     case FlagAt{a,b,c,x,prev}:
       pages(prev)
+    case VariablesAt{places,record,prev}:
+      pages(prev)
     case _:
       False{}
 
@@ -2250,6 +2285,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       scalar_store(1n,0n,Push{Flag{b},Push{Frontier{at,n},s}},ls,state)
     case Static32{lo, mid, hi} s:
       Run{ls, Push{Static{lo, mid, hi}, s}, state}
+    case Variable32{lo, mid, hi} s:
+      push(variable(ls, lo, mid, hi), ls, s, state)
     case LoadPair{} Push{Frame{at}, s}:
       push(block_load(2n, Frame{at}, state), ls, s, state)
     case StoreHalf{} Push{Flag{b},Push{Frame{at},s}}:

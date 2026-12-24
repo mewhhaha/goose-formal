@@ -8,7 +8,7 @@ a second time, and both must agree.
 from dataclasses import dataclass, field
 
 from . import binary
-from .capture import TYPES, borrows, parameter_name, row
+from .capture import TYPES, borrows, holds_variables, parameter_name, row
 
 
 def expect(ok, why):
@@ -290,7 +290,7 @@ def checked_signature(function, actual):
         return bytes(0x7f if t in (1, 2, 3, 4, 6, 7, 8) or t in references else codes.get(t, 0x7e)
                      for t in types)
 
-    params = abi(function["params"])
+    params = abi(function["params"][holds_variables(function):])
     results = function["results"]
     if product := function.get("product"):
         expect(results in ([product["id"]], [product["id"], 1]), "unexpected product result")
