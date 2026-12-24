@@ -181,6 +181,38 @@ export fn stop(x: i64) -> i64 {
 """
 
 
+# A mutable reference can change a local or module variable declared with let.
+CHANGED = """
+let kept = false;
+let shared = false;
+fn work(x: i64) -> i64 { return x + 1; }
+fn change(flag: bool&) { flag = true; }
+export fn turn() { change(shared); }
+export fn go(x: i64) -> i64 {
+    let local = false;
+    change(local);
+    var y = x;
+    if kept { y = work(y); }
+    if shared { y = work(y); }
+    if local { y = work(y); }
+    return y;
+}
+"""
+
+
+def changed_lets(work, compiler):
+    folder = Path(tempfile.mkdtemp(dir=work))
+    source = folder / "changed.goose"
+    source.write_text(CHANGED)
+    ir = json.loads(subprocess.run([compiler, "--library", "-O0", "--check", "--dump-ir", source], check=True,
+                                   capture_output=True).stdout)
+    names = {ir["tokens"][n["token"]]["text"]: n["id"] for n in ir["nodes"] if n["kind"] == linkage.FUNCTION}
+    indices = {names[name]: at for at, name in enumerate(("work", "change", "turn", "go"))}
+    found, _, _ = linkage.source_calls(ir, indices, {})
+    assert found[3] == [1, 0, 0], f"wrong calls beside changed variables: {found[3]}"
+    print("Kept the calls behind immutable variables that a reference changes")
+
+
 def dead_branches(work, compiler):
     """The compiler drops the branches of a module variable that nothing assigns."""
     folder = Path(tempfile.mkdtemp(dir=work))
@@ -212,6 +244,7 @@ def dead_branches(work, compiler):
 def check(work, compiler):
     source = HERE / "linkage.goose"
     dead_branches(work, compiler)
+    changed_lets(work, compiler)
     for level in (0, 1, 2):
         folder = Path(tempfile.mkdtemp(dir=work))
         flags = ["--library", f"-O{level}"]
