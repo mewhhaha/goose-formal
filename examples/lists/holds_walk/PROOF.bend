@@ -2,6 +2,7 @@ import Base
 import ./Bits.bend as B
 import ./Bounds.bend as A
 import ./Capture.bend as C
+import ./Contracts.bend as Checks
 import ./Countdown.bend as Count
 import ./Goose.bend as G
 import ./LAWS.bend as Laws
@@ -1372,3 +1373,286 @@ def Safety.total(p0,p1,p2,p3,ok):
 # One type that holds nothing else, and no nodes or known answers.
 def Safety.satisfiable():
   ([],([[1n]],([],(0n,{==}))))
+
+# The call meets the entry condition of the loop's function. It is the
+# condition of this function with other names, so the same proofs hold.
+def asked_first(rules: Checks.Rules) -> G.Expr:
+  match rules:
+    case Checks.CheckCall{_,x,_}: x
+    case _: G.Abort{}
+
+def condition() -> G.Expr:
+  asked_first(Requires.rules())
+
+def call_env(+r: S.Value, +ty: S.Value, +i: S.Value, e: G.Env) -> G.Env:
+  G.Bind{5n,i,G.Bind{4n,ty,G.Bind{3n,r,e}}}
+
+def call_allowed_test() -> G.Expr:
+  G.Binary{S.SignedGe{}, G.Name{6n}, G.Integer{0n}}
+
+def call_stop() -> G.Expr:
+  G.Not{G.Binary{S.SignedLt{}, G.Widen32{G.Column{G.Member{3n, 4n}, G.Pair{G.Name{6n}, G.Integer{10n}}}}, G.Length{G.Member{3n, 5n}}}}
+
+def call_step() -> G.Expr:
+  G.Widen32{G.Column{G.Member{3n, 4n}, G.Pair{G.Name{6n}, G.Integer{6n}}}}
+
+def call_nodes(k: Nat) -> G.Expr:
+  G.walk(k,6n,call_allowed_test(),call_stop(),G.Boolean{False{}},call_step(),G.Boolean{True{}})
+
+def call_body(+ps: List<&2,List<&2,Nat>>, +ts: List<&2,List<&2,Nat>>, +hs: List<&2,List<&2,Nat>>) -> G.Expr:
+  G.unfold(12n,False{},table_test(condition()),call_env(record(ps,ts,hs),S.word(0n),S.word(0n),G.EmptyEnv{}))
+
+def call_raw_nodes(k: Nat, +ps: List<&2,List<&2,Nat>>, +ts: List<&2,List<&2,Nat>>, +hs: List<&2,List<&2,Nat>>, +j: S.Value, +m: G.Env, +child: G.Expr,
+              +same: {G.lookup(m,3n) == record(ps,ts,hs) : S.Value}) ->
+  {G.execute(G.plug(call_nodes(k),0n,child),G.Bind{6n,j,m},S.Exact{}) == follow(k,ps,ts,hs,j) : S.Value}:
+  match k:
+    case 0n: {==}
+    case 1n+ +n:
+      +x = S.widen32(col(ps,j,6n))
+      %call_raw_nodes(n,ps,ts,hs,x,G.Bind{6n,j,m},child,same) :
+        {G.execute(G.plug(call_nodes(1n+n),0n,child),G.Bind{6n,j,m},S.Exact{}) ==
+         S.choose(S.binary(S.SignedGe{},S.Exact{},j,S.word(0n)),
+           S.choose(S.invert(S.binary(S.SignedLt{},S.Exact{},S.widen32(col(ps,j,10n)),S.length(S.table(ts)))),S.bit(False{}),S.seq(x,_)),
+           S.bit(True{})) : S.Value}
+      %Equal.sym(S.Value,G.lookup(m,3n),record(ps,ts,hs),same) :
+        {S.choose(S.binary(S.SignedGe{},S.Exact{},j,S.word(0n)),
+           S.choose(S.invert(S.binary(S.SignedLt{},S.Exact{},S.widen32(S.apply(~S.column,S.member(_,4n),S.apply(~S.pair,j,S.word(10n)))),S.length(S.member(_,5n)))),S.bit(False{}),
+             S.seq(S.widen32(S.apply(~S.column,S.member(_,4n),S.apply(~S.pair,j,S.word(6n)))),
+               G.execute(G.plug(call_nodes(n),0n,child),G.Bind{6n,S.widen32(S.apply(~S.column,S.member(_,4n),S.apply(~S.pair,j,S.word(6n)))),G.Bind{6n,j,m}},S.Exact{}))),
+           S.bit(True{})) ==
+         S.choose(S.binary(S.SignedGe{},S.Exact{},j,S.word(0n)),
+           S.choose(S.invert(S.binary(S.SignedLt{},S.Exact{},S.widen32(col(ps,j,10n)),S.length(S.table(ts)))),S.bit(False{}),
+             S.seq(x,G.execute(G.plug(call_nodes(n),0n,child),G.Bind{6n,x,G.Bind{6n,j,m}},S.Exact{}))),
+           S.bit(True{})) : S.Value}
+      {==}
+
+def call_raw_rounds(k: Nat, +ps: List<&2,List<&2,Nat>>, +ts: List<&2,List<&2,Nat>>, +hs: List<&2,List<&2,Nat>>, +ty: S.Atom, +i: S.Value, +e: G.Env) ->
+  {G.execute(G.descend(k,0n,call_body(ps,ts,hs)),call_env(record(ps,ts,hs),S.Good{ty},i,e),S.Exact{}) == rounds(k,ps,ts,hs,i) : S.Value}:
+  match k:
+    case 0n: {==}
+    case 1n+ +n:
+      +m = call_env(record(ps,ts,hs),S.Good{ty},i,e)
+      +next = S.calculate(S.Plus{},False{},S.Exact{},i,S.word(1n))
+      %call_raw_rounds(n,ps,ts,hs,ty,next,m) :
+        {G.execute(G.descend(1n+n,0n,call_body(ps,ts,hs)),m,S.Exact{}) ==
+          S.choose(S.binary(S.SignedLt{},S.Exact{},i,S.length(S.table(ts))),S.choose(fit(ps,ts,hs,i),S.seq(next,_),S.bit(False{})),S.bit(True{})) : S.Value}
+      %call_raw_nodes(1n+S.rows(ps),ps,ts,hs,col(ts,i,4n),m,G.descend(n,0n,call_body(ps,ts,hs)),{==}) :
+        {G.execute(G.descend(1n+n,0n,call_body(ps,ts,hs)),m,S.Exact{}) ==
+          S.choose(S.binary(S.SignedLt{},S.Exact{},i,S.length(S.table(ts))),S.choose(type_fits(ts,i,_),
+            S.seq(next,G.execute(G.descend(n,0n,call_body(ps,ts,hs)),call_env(record(ps,ts,hs),S.Good{ty},next,m),S.Exact{})),S.bit(False{})),S.bit(True{})) : S.Value}
+      {==}
+
+def top_calls(a: G.Expr, b: G.Expr) -> G.Expr:
+  G.Block{G.If{G.Binary{S.SignedLt{},G.Name{1n},G.Integer{0n}},G.Block{G.Return{G.Boolean{False{}}}},
+    G.If{G.Binary{S.SignedLt{},G.Name{1n},G.Length{G.Member{0n,21n}}},
+      G.Block{G.Let{2n,G.Binary{S.BitAnd{64n},G.Column{G.Member{0n,21n},G.Pair{G.Name{1n},G.Integer{0n}}},G.Integer{3n}},
+        G.If{G.Binary{S.Ne{},G.Name{2n},G.Integer{0n}},G.Block{G.Return{G.Binary{S.Eq{},G.Name{2n},G.Integer{2n}}}},G.Return{a}}}},
+      G.Return{b}}}}
+
+def cond(q: G.Expr) -> G.Expr:
+  G.Binary{S.And{},G.Binary{S.And{},G.Binary{S.SignedGe{},G.Name{4n},G.Integer{0n}},G.Binary{S.SignedLt{},G.Name{4n},G.Length{G.Member{3n,5n}}}},
+    G.Let{3n,G.Name{3n},G.Let{4n,G.Name{4n},G.Let{5n,G.Integer{0n},q}}}}
+
+def checked(q: G.Expr, a: G.Expr) -> G.Expr:
+  G.Call{1n,G.Let{3n,G.Name{0n},G.Let{4n,G.Name{1n},G.If{cond(q),
+    G.Block{G.Let{5n,G.PushRow{G.NoRows{},G.RowCell{G.Name{4n},G.EmptyRow{}}},G.Let{6n,G.Integer{0n},renames([3n,4n,5n,6n],a)}}},G.Abort{}}}}}
+
+def call_source() -> {Checks.enforce(C.tree(),Requires.rules()) ==
+    top_calls(checked(G.LimitedRows{3n,5n,table_test(condition())},G.LimitedRows{3n,5n,raw()}),checked(G.LimitedRows{3n,5n,table_test(condition())},G.LimitedRows{3n,5n,raw()})) : G.Expr}:
+  {==}
+
+def call_inside(+rec: S.Atom, +x: S.Atom, +e: G.Env) -> G.Env:
+  G.Bind{4n,S.Good{x},G.Bind{3n,S.Good{rec},e}}
+
+def call_sized(+rec: S.Atom, +x: S.Atom, +q: G.Expr, +e: G.Env) -> G.Expr:
+  G.Expanded{G.descend(S.visits(S.member(S.Good{rec},5n)),0n,G.unfold(16n,False{},q,call_env(S.Good{rec},S.Good{x},S.word(0n),call_inside(rec,x,e))))}
+
+def call_prepared(+rec: S.Atom, +x: S.Atom, +q: G.Expr, +a: G.Expr) ->
+  {G.prepare(top_calls(checked(G.LimitedRows{3n,5n,q},G.LimitedRows{3n,5n,a}),checked(G.LimitedRows{3n,5n,q},G.LimitedRows{3n,5n,a})),inputs(rec,x)) ==
+   top_calls(checked(call_sized(rec,x,q,G.Bind{2n,flag(rec,x),inputs(rec,x)}),sized(rec,x,a,G.Bind{2n,flag(rec,x),inputs(rec,x)})),
+     checked(call_sized(rec,x,q,inputs(rec,x)),sized(rec,x,a,inputs(rec,x)))) : G.Expr}:
+  {==}
+
+def call_fields(+ps: List<&2,List<&2,Nat>>, +ts: List<&2,List<&2,Nat>>, +hs: List<&2,List<&2,Nat>>) -> S.Atom:
+  S.Field{4n,S.Table{ps},S.Field{5n,S.Table{ts},S.Field{21n,S.Table{hs},S.EmptyRecord{}}}}
+
+def call_shaped(+ps: List<&2,List<&2,Nat>>, +ts: List<&2,List<&2,Nat>>, +hs: List<&2,List<&2,Nat>>, +x: S.Atom, +e: G.Env) ->
+  {G.unfold(16n,False{},table_test(condition()),call_env(S.Good{call_fields(ps,ts,hs)},S.Good{x},S.word(0n),e)) == call_body(ps,ts,hs) : G.Expr}:
+  {==}
+
+# The value of the condition where the call stands.
+def Meets(+q: G.Expr, +rec: S.Atom, +x: S.Atom, +e: G.Env) -> Type:
+  {S.binary(S.And{},S.Exact{},S.binary(S.And{},S.Exact{},S.binary(S.SignedGe{},S.Exact{},S.Good{x},S.word(0n)),
+     S.binary(S.SignedLt{},S.Exact{},S.Good{x},S.length(S.member(S.Good{rec},5n)))),
+     G.execute(q,call_env(S.Good{rec},S.Good{x},S.word(0n),call_inside(rec,x,e)),S.Exact{})) == S.bit(True{}) : S.Value}
+
+def allowed_call(+ps: List<&2,List<&2,Nat>>, +ts: List<&2,List<&2,Nat>>, +hs: List<&2,List<&2,Nat>>, +w: Nat, +e: G.Env,
+                 ok: {G.eval(Requires.entry(),G.Bind{1n,S.word(w),G.Bind{0n,record(ps,ts,hs),G.EmptyEnv{}}},S.Exact{}) == S.bit(True{}) : S.Value}) ->
+  Meets(G.Expanded{G.descend(1n+S.rows(ts),0n,call_body(ps,ts,hs))},call_fields(ps,ts,hs),S.Word{w},e):
+  %Equal.sym(S.Value,G.execute(G.descend(1n+S.rows(ts),0n,call_body(ps,ts,hs)),call_env(record(ps,ts,hs),S.word(w),S.word(0n),call_inside(call_fields(ps,ts,hs),S.Word{w},e)),S.Exact{}),
+      rounds(1n+S.rows(ts),ps,ts,hs,S.word(0n)),call_raw_rounds(1n+S.rows(ts),ps,ts,hs,S.Word{w},S.word(0n),call_inside(call_fields(ps,ts,hs),S.Word{w},e))) :
+    {S.binary(S.And{},S.Exact{},S.binary(S.And{},S.Exact{},S.binary(S.SignedGe{},S.Exact{},S.word(w),S.word(0n)),
+       S.binary(S.SignedLt{},S.Exact{},S.word(w),S.length(S.table(ts)))),_) == S.bit(True{}) : S.Value}
+  %allowed_whole(ps,ts,hs,w) : {_ == S.bit(True{}) : S.Value}
+  ok
+
+def call_named(+ps: List<&2,List<&2,Nat>>, +ts: List<&2,List<&2,Nat>>, +hs: List<&2,List<&2,Nat>>, +x: S.Atom, +e: G.Env) ->
+  {call_sized(call_fields(ps,ts,hs),x,table_test(condition()),e) == G.Expanded{G.descend(1n+S.rows(ts),0n,call_body(ps,ts,hs))} : G.Expr}:
+  %call_shaped(ps,ts,hs,x,call_inside(call_fields(ps,ts,hs),x,e)) :
+    {call_sized(call_fields(ps,ts,hs),x,table_test(condition()),e) == G.Expanded{G.descend(1n+S.rows(ts),0n,_)} : G.Expr}
+  {==}
+
+def call_checked0(+q: G.Expr, +d: G.Expr, +rec: S.Atom, +w: Nat) ->
+  {S.choose(S.binary(S.And{},S.Exact{},S.binary(S.And{},S.Exact{},S.binary(S.SignedGe{},S.Exact{},S.word(w),S.word(0n)),
+     S.binary(S.SignedLt{},S.Exact{},S.word(w),S.length(S.member(S.Good{rec},5n)))),
+     G.execute(q,call_env(S.Good{rec},S.word(w),S.word(0n),call_inside(rec,S.Word{w},inputs(rec,S.Word{w}))),S.Exact{})),
+     G.execute(d,base(S.Good{rec},S.Word{w},S.Table{[[w]]},S.Word{0n},outside(rec,S.Word{w},inputs(rec,S.Word{w}))),S.Exact{}),S.Fault{}) == G.execute(checked(q,G.Expanded{d}),inputs(rec,S.Word{w}),S.Exact{}) : S.Value}:
+  {==}
+
+def call_passes0(+q: G.Expr, +d: G.Expr, +rec: S.Atom, +w: Nat, +z: S.Value,
+                ok: Meets(q,rec,S.Word{w},inputs(rec,S.Word{w})),
+                same: {G.execute(d,base(S.Good{rec},S.Word{w},S.Table{[[w]]},S.Word{0n},outside(rec,S.Word{w},inputs(rec,S.Word{w}))),S.Exact{}) == z : S.Value}) ->
+  {G.execute(checked(q,G.Expanded{d}),inputs(rec,S.Word{w}),S.Exact{}) == z : S.Value}:
+  +x : S.Atom = S.Word{w}
+  +v = S.binary(S.And{},S.Exact{},S.binary(S.And{},S.Exact{},S.binary(S.SignedGe{},S.Exact{},S.Good{x},S.word(0n)),
+     S.binary(S.SignedLt{},S.Exact{},S.Good{x},S.length(S.member(S.Good{rec},5n)))),
+     G.execute(q,call_env(S.Good{rec},S.Good{x},S.word(0n),call_inside(rec,x,inputs(rec,S.Word{w}))),S.Exact{}))
+  +a = G.execute(d,base(S.Good{rec},x,S.Table{[[w]]},S.Word{0n},outside(rec,x,inputs(rec,S.Word{w}))),S.Exact{})
+  %call_checked0(q,d,rec,w) : {_ == z : S.Value}
+  %Equal.sym(S.Value,v,S.bit(True{}),ok) : {S.choose(_,a,S.Fault{}) == z : S.Value}
+  same
+
+def call_checked1(+q: G.Expr, +d: G.Expr, +rec: S.Atom, +w: Nat, +b: S.Atom) ->
+  {S.choose(S.binary(S.And{},S.Exact{},S.binary(S.And{},S.Exact{},S.binary(S.SignedGe{},S.Exact{},S.word(w),S.word(0n)),
+     S.binary(S.SignedLt{},S.Exact{},S.word(w),S.length(S.member(S.Good{rec},5n)))),
+     G.execute(q,call_env(S.Good{rec},S.word(w),S.word(0n),call_inside(rec,S.Word{w},G.Bind{2n,S.Good{b},inputs(rec,S.Word{w})})),S.Exact{})),
+     G.execute(d,base(S.Good{rec},S.Word{w},S.Table{[[w]]},S.Word{0n},outside(rec,S.Word{w},G.Bind{2n,S.Good{b},inputs(rec,S.Word{w})})),S.Exact{}),S.Fault{}) == G.execute(checked(q,G.Expanded{d}),G.Bind{2n,S.Good{b},inputs(rec,S.Word{w})},S.Exact{}) : S.Value}:
+  {==}
+
+def call_passes1(+q: G.Expr, +d: G.Expr, +rec: S.Atom, +w: Nat, +z: S.Value, +b: S.Atom,
+                ok: Meets(q,rec,S.Word{w},G.Bind{2n,S.Good{b},inputs(rec,S.Word{w})}),
+                same: {G.execute(d,base(S.Good{rec},S.Word{w},S.Table{[[w]]},S.Word{0n},outside(rec,S.Word{w},G.Bind{2n,S.Good{b},inputs(rec,S.Word{w})})),S.Exact{}) == z : S.Value}) ->
+  {G.execute(checked(q,G.Expanded{d}),G.Bind{2n,S.Good{b},inputs(rec,S.Word{w})},S.Exact{}) == z : S.Value}:
+  +x : S.Atom = S.Word{w}
+  +v = S.binary(S.And{},S.Exact{},S.binary(S.And{},S.Exact{},S.binary(S.SignedGe{},S.Exact{},S.Good{x},S.word(0n)),
+     S.binary(S.SignedLt{},S.Exact{},S.Good{x},S.length(S.member(S.Good{rec},5n)))),
+     G.execute(q,call_env(S.Good{rec},S.Good{x},S.word(0n),call_inside(rec,x,G.Bind{2n,S.Good{b},inputs(rec,S.Word{w})})),S.Exact{}))
+  +a = G.execute(d,base(S.Good{rec},x,S.Table{[[w]]},S.Word{0n},outside(rec,x,G.Bind{2n,S.Good{b},inputs(rec,S.Word{w})})),S.Exact{})
+  %call_checked1(q,d,rec,w,b) : {_ == z : S.Value}
+  %Equal.sym(S.Value,v,S.bit(True{}),ok) : {S.choose(_,a,S.Fault{}) == z : S.Value}
+  same
+
+def call_entered(+f: G.Expr, +g: G.Expr, +rec: S.Atom, +w: Nat, +z: S.Value,
+                 same: @+v: S.Atom -> {G.execute(f,G.Bind{2n,S.Good{v},inputs(rec,S.Word{w})},S.Exact{}) == z : S.Value},
+                 also: {G.execute(g,inputs(rec,S.Word{w}),S.Exact{}) == z : S.Value}) ->
+  {G.execute(top_calls(f,g),inputs(rec,S.Word{w}),S.Exact{}) == settled(S.Good{rec},S.Good{S.Word{w}},z) : S.Value}:
+  +m = inputs(rec,S.Word{w})
+  +x : S.Value = S.Good{S.Word{w}}
+  +h = S.member(S.Good{rec},21n)
+  +c = S.binary(S.BitAnd{64n},S.Exact{},S.apply(~S.column,h,S.apply(~S.pair,x,S.word(0n))),S.word(3n))
+  +t : G.Expr = G.If{G.Binary{S.Ne{},G.Name{2n},G.Integer{0n}},G.Block{G.Return{G.Binary{S.Eq{},G.Name{2n},G.Integer{2n}}}},G.Return{f}}
+  branch(S.binary(S.SignedLt{},S.Exact{},x,S.word(0n)),S.bit(False{}),
+    S.choose(S.binary(S.SignedLt{},S.Exact{},x,S.length(h)),S.bind(c,+v => G.execute(t,G.Bind{2n,v,m},S.Exact{})),G.execute(g,m,S.Exact{})),
+    S.bit(False{}),
+    S.choose(S.binary(S.SignedLt{},S.Exact{},x,S.length(h)),S.bind(c,+v => S.choose(S.binary(S.Ne{},S.Exact{},v,S.word(0n)),S.binary(S.Eq{},S.Exact{},v,S.word(2n)),z)),z),
+    {==},
+    branch(S.binary(S.SignedLt{},S.Exact{},x,S.length(h)),S.bind(c,+v => G.execute(t,G.Bind{2n,v,m},S.Exact{})),G.execute(g,m,S.Exact{}),
+      S.bind(c,+v => S.choose(S.binary(S.Ne{},S.Exact{},v,S.word(0n)),S.binary(S.Eq{},S.Exact{},v,S.word(2n)),z)),z,
+      under(c,+v => G.execute(t,G.Bind{2n,v,m},S.Exact{}),+v => S.choose(S.binary(S.Ne{},S.Exact{},v,S.word(0n)),S.binary(S.Eq{},S.Exact{},v,S.word(2n)),z),
+        +v => branch(S.binary(S.Ne{},S.Exact{},S.Good{v},S.word(0n)),S.binary(S.Eq{},S.Exact{},S.Good{v},S.word(2n)),G.execute(f,G.Bind{2n,S.Good{v},m},S.Exact{}),
+          S.binary(S.Eq{},S.Exact{},S.Good{v},S.word(2n)),z,{==},same(v))),
+      also))
+
+def call_finish(+c: G.Expr, +d: G.Expr, +rec: S.Atom, +w: Nat, +z: S.Value,
+                fits: @+e: G.Env -> Meets(c,rec,S.Word{w},e), fitting: @+e: G.Env -> Meets(c,rec,S.Word{w},e),
+                same: @+e: G.Env -> {G.execute(d,base(S.Good{rec},S.Word{w},S.Table{[[w]]},S.Word{0n},outside(rec,S.Word{w},e)),S.Exact{}) == z : S.Value},
+                also: @+e: G.Env -> {G.execute(d,base(S.Good{rec},S.Word{w},S.Table{[[w]]},S.Word{0n},outside(rec,S.Word{w},e)),S.Exact{}) == z : S.Value}) ->
+  {G.execute(top_calls(checked(c,G.Expanded{d}),checked(c,G.Expanded{d})),inputs(rec,S.Word{w}),S.Exact{}) == settled(S.Good{rec},S.Good{S.Word{w}},z) : S.Value}:
+  call_entered(checked(c,G.Expanded{d}),checked(c,G.Expanded{d}),rec,w,z,
+    +b => call_passes1(c,d,rec,w,z,b,fits(G.Bind{2n,S.Good{b},inputs(rec,S.Word{w})}),same(G.Bind{2n,S.Good{b},inputs(rec,S.Word{w})})),
+    call_passes0(c,d,rec,w,z,fitting(inputs(rec,S.Word{w})),also(inputs(rec,S.Word{w}))))
+
+def call_joined(+q: G.Expr, +r: G.Expr, +a: G.Expr, +b: G.Expr, +c: G.Expr, +d: G.Expr,
+                one: {q == c : G.Expr}, two: {r == c : G.Expr}, three: {a == d : G.Expr}, four: {b == d : G.Expr}) ->
+  {top_calls(checked(q,a),checked(r,b)) == top_calls(checked(c,d),checked(c,d)) : G.Expr}:
+  %one : {top_calls(checked(q,a),checked(r,b)) == top_calls(checked(_,d),checked(c,d)) : G.Expr}
+  %two : {top_calls(checked(q,a),checked(r,b)) == top_calls(checked(q,d),checked(_,d)) : G.Expr}
+  %three : {top_calls(checked(q,a),checked(r,b)) == top_calls(checked(q,_),checked(r,d)) : G.Expr}
+  %four : {top_calls(checked(q,a),checked(r,b)) == top_calls(checked(q,a),checked(r,_)) : G.Expr}
+  {==}
+
+def call_steps(+e: G.Expr, +t: G.Expr, +s: G.Expr, +u: G.Expr, +m: G.Env, +v: S.Value,
+               one: {e == t : G.Expr}, two: {G.prepare(t,m) == s : G.Expr}, three: {s == u : G.Expr}, ok: {G.execute(u,m,S.Exact{}) == v : S.Value}) ->
+  {G.execute(G.prepare(e,m),m,S.Exact{}) == v : S.Value}:
+  %Equal.sym(G.Expr,e,t,one) : {G.execute(G.prepare(_,m),m,S.Exact{}) == v : S.Value}
+  %Equal.sym(G.Expr,G.prepare(t,m),s,two) : {G.execute(_,m,S.Exact{}) == v : S.Value}
+  %Equal.sym(G.Expr,s,u,three) : {G.execute(_,m,S.Exact{}) == v : S.Value}
+  ok
+
+def call_any(+rec: S.Atom, +w: Nat, +c: G.Expr,
+             +one: {call_sized(rec,S.Word{w},table_test(condition()),G.Bind{2n,flag(rec,S.Word{w}),inputs(rec,S.Word{w})}) == c : G.Expr},
+             +two: {call_sized(rec,S.Word{w},table_test(condition()),inputs(rec,S.Word{w})) == c : G.Expr},
+             fits: @+e: G.Env -> Meets(c,rec,S.Word{w},e), fitting: @+e: G.Env -> Meets(c,rec,S.Word{w},e)) ->
+  {G.execute(G.prepare(Checks.enforce(C.tree(),Requires.rules()),inputs(rec,S.Word{w})),inputs(rec,S.Word{w}),S.Exact{}) ==
+   settled(S.Good{rec},S.Good{S.Word{w}},looped(rec,w)) : S.Value}:
+  +x : S.Atom = S.Word{w}
+  +m = inputs(rec,x)
+  +n : G.Env = G.Bind{2n,flag(rec,x),m}
+  +k = S.visits(S.member(S.Good{rec},5n))
+  +d = G.descend(k,0n,mains(rec))
+  +t = table_test(condition())
+  +q : G.Expr = G.LimitedRows{3n,5n,t}
+  +l : G.Expr = G.LimitedRows{3n,5n,raw()}
+  call_steps(Checks.enforce(C.tree(),Requires.rules()),top_calls(checked(q,l),checked(q,l)),
+    top_calls(checked(call_sized(rec,x,t,n),sized(rec,x,raw(),n)),checked(call_sized(rec,x,t,m),sized(rec,x,raw(),m))),
+    top_calls(checked(c,G.Expanded{d}),checked(c,G.Expanded{d})),m,settled(S.Good{rec},S.Good{x},looped(rec,w)),
+    call_source(),call_prepared(rec,x,t,raw()),
+    call_joined(call_sized(rec,x,t,n),call_sized(rec,x,t,m),sized(rec,x,raw(),n),sized(rec,x,raw(),m),c,G.Expanded{d},
+      one,two,shaped(rec,x,n),shaped(rec,x,m)),
+    call_finish(c,d,rec,w,looped(rec,w),fits,fitting,+e => loop0(k,rec,x,S.Table{[[w]]},S.Word{0n},outside(rec,x,e)),+e => loop0(k,rec,x,S.Table{[[w]]},S.Word{0n},outside(rec,x,e))))
+
+def call_ran(+ps: List<&2,List<&2,Nat>>, +ts: List<&2,List<&2,Nat>>, +hs: List<&2,List<&2,Nat>>, +w: Nat,
+             +ok: {G.eval(Requires.entry(),G.Bind{1n,S.word(w),G.Bind{0n,record(ps,ts,hs),G.EmptyEnv{}}},S.Exact{}) == S.bit(True{}) : S.Value}) ->
+  {G.execute(G.prepare(Checks.enforce(C.tree(),Requires.rules()),inputs(S.Field{4n,S.Table{ps},S.Field{5n,S.Table{ts},S.Field{21n,S.Table{hs},S.EmptyRecord{}}}},S.Word{w})),inputs(S.Field{4n,S.Table{ps},S.Field{5n,S.Table{ts},S.Field{21n,S.Table{hs},S.EmptyRecord{}}}},S.Word{w}),S.Exact{}) ==
+   settled(S.Good{S.Field{4n,S.Table{ps},S.Field{5n,S.Table{ts},S.Field{21n,S.Table{hs},S.EmptyRecord{}}}}},S.Good{S.Word{w}},looped(S.Field{4n,S.Table{ps},S.Field{5n,S.Table{ts},S.Field{21n,S.Table{hs},S.EmptyRecord{}}}},w)) : S.Value}:
+  +rec : S.Atom = S.Field{4n,S.Table{ps},S.Field{5n,S.Table{ts},S.Field{21n,S.Table{hs},S.EmptyRecord{}}}}
+  +x : S.Atom = S.Word{w}
+  call_any(rec,w,G.Expanded{G.descend(1n+S.rows(ts),0n,call_body(ps,ts,hs))},
+    call_named(ps,ts,hs,x,G.Bind{2n,flag(rec,x),inputs(rec,x)}),call_named(ps,ts,hs,x,inputs(rec,x)),
+    +e => allowed_call(ps,ts,hs,w,e,ok),+e => allowed_call(ps,ts,hs,w,e,ok))
+
+def call_glue(+a: S.Value, +b: S.Value, +p: S.Value, +q: S.Value, +v: S.Value, one: {a == p : S.Value}, two: {b == q : S.Value},
+              three: {a == v : S.Value}, four: {b == v : S.Value}) -> {p == q : S.Value}:
+  %one : {_ == q : S.Value}
+  %two : {a == _ : S.Value}
+  %Equal.sym(S.Value,a,v,three) : {_ == b : S.Value}
+  %Equal.sym(S.Value,b,v,four) : {v == _ : S.Value}
+  {==}
+
+def call_same(+ps: List<&2,List<&2,Nat>>, +ts: List<&2,List<&2,Nat>>, +hs: List<&2,List<&2,Nat>>, +w: Nat,
+              +ok: {G.eval(Requires.entry(),G.Bind{1n,S.word(w),G.Bind{0n,record(ps,ts,hs),G.EmptyEnv{}}},S.Exact{}) == S.bit(True{}) : S.Value}) ->
+  {G.eval(Checks.enforce(C.tree(),Requires.rules()),G.Bind{1n,S.Good{S.Word{w}},G.Bind{0n,S.put(4n,S.table(ps),S.put(5n,S.table(ts),S.put(21n,S.table(hs),S.blank()))),G.EmptyEnv{}}},S.Exact{}) ==
+   G.eval(C.tree(),G.Bind{1n,S.Good{S.Word{w}},G.Bind{0n,S.put(4n,S.table(ps),S.put(5n,S.table(ts),S.put(21n,S.table(hs),S.blank()))),G.EmptyEnv{}}},S.Exact{}) : S.Value}:
+  +rec : S.Atom = S.Field{4n,S.Table{ps},S.Field{5n,S.Table{ts},S.Field{21n,S.Table{hs},S.EmptyRecord{}}}}
+  +m = inputs(rec,S.Word{w})
+  +u : G.Env = G.Bind{1n,S.Good{S.Word{w}},G.Bind{0n,S.put(4n,S.table(ps),S.put(5n,S.table(ts),S.put(21n,S.table(hs),S.blank()))),G.EmptyEnv{}}}
+  +e = Checks.enforce(C.tree(),Requires.rules())
+  call_glue(G.execute(G.prepare(e,m),m,S.Exact{}),G.execute(G.prepare(C.tree(),m),m,S.Exact{}),G.eval(e,u,S.Exact{}),G.eval(C.tree(),u,S.Exact{}),
+    settled(S.Good{rec},S.Good{S.Word{w}},looped(rec,w)),program(e,ps,ts,hs,w),program(C.tree(),ps,ts,hs,w),call_ran(ps,ts,hs,w,ok),ran(rec,w))
+
+# The type stays a name here, so that no check spells out its 64 bits.
+def call_lifted(+ps: List<&2,List<&2,Nat>>, +ts: List<&2,List<&2,Nat>>, +hs: List<&2,List<&2,Nat>>, +w: Nat, +v: S.Value, same: {S.Good{S.Word{w}} == v : S.Value},
+                +ok: {G.eval(Requires.entry(),G.Bind{1n,S.word(w),G.Bind{0n,record(ps,ts,hs),G.EmptyEnv{}}},S.Exact{}) == S.bit(True{}) : S.Value}) ->
+  {G.eval(Checks.enforce(C.tree(),Requires.rules()),G.Bind{1n,v,G.Bind{0n,S.put(4n,S.table(ps),S.put(5n,S.table(ts),S.put(21n,S.table(hs),S.blank()))),G.EmptyEnv{}}},S.Exact{}) ==
+   G.eval(C.tree(),G.Bind{1n,v,G.Bind{0n,S.put(4n,S.table(ps),S.put(5n,S.table(ts),S.put(21n,S.table(hs),S.blank()))),G.EmptyEnv{}}},S.Exact{}) : S.Value}:
+  %same : {G.eval(Checks.enforce(C.tree(),Requires.rules()),G.Bind{1n,_,G.Bind{0n,S.put(4n,S.table(ps),S.put(5n,S.table(ts),S.put(21n,S.table(hs),S.blank()))),G.EmptyEnv{}}},S.Exact{}) ==
+    G.eval(C.tree(),G.Bind{1n,_,G.Bind{0n,S.put(4n,S.table(ps),S.put(5n,S.table(ts),S.put(21n,S.table(hs),S.blank()))),G.EmptyEnv{}}},S.Exact{}) : S.Value}
+  call_same(ps,ts,hs,w,ok)
+
+def Safety.calls(p0,p1,p2,p3,allowed):
+  +p0 = p0
+  +p1 = p1
+  +p2 = p2
+  +p3 = p3
+  %named(p0,p1,p2,p3) : {G.eval(Checks.enforce(C.tree(),Requires.rules()),_,S.Exact{}) == G.eval(C.tree(),_,S.Exact{}) : S.Value}
+  call_lifted(p0,p1,p2,S.bits64(p3),S.word64(p3),word(p3),allowed)
