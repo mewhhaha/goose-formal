@@ -1712,6 +1712,11 @@ function with an `i64` result returns it beside that trace. The result has to
 be a constant or a local when an error is reported. The caller itself only
 reads its record.
 
+The path search proves the agreement of source and target on its own, also
+beside a manual proof of the source laws. [`region_sum`](../examples/reports/region_sum)
+needs such a proof: its guard `left > MAX - right` excludes the overflow of
+`left + right`.
+
 Such a theorem says when an error is reported, for which token and with which
 message. It says nothing about the effect of `diagnose`, so it is incomplete.
 Its receipt names the open call under `assumes`, and so must its plan entry.
