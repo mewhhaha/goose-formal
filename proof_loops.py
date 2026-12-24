@@ -1756,8 +1756,9 @@ def opened(plan, name, params, whole, right, kind, source, proof, first, side=1,
     facing = facing or show(whole[0])
     goal = lambda value: f"{{{facing} == {value} : {kind}}}" if side else f"{{{value} == {facing} : {kind}}}"
     before = []
-    calls = plan.long and whole[side] == source and proof_unfolding.calls_first(start)
-    named = calls and not reached and not first
+    direct = plan.long and whole[side] == source
+    calls = direct and proof_unfolding.calls_first(start)
+    named = direct and not reached and not first
     if reached:
         pass
     elif first:
@@ -1769,7 +1770,7 @@ def opened(plan, name, params, whole, right, kind, source, proof, first, side=1,
         # Tests come before the loop.
         reached = f"{name}_value({names})"
         before.append(f"def {name}_value({formal}) -> {kind}:\n  {show(right)}")
-    if plan.long and whole[side] == source:
+    if direct:
         before += proof_unfolding.expanded(name + "_expanded", params, tree, inputs, expanded, plan.normal, show)
         evaluation = f"Unfold.evaluated({show(tree)},{show(inputs)},{show(policy)},{show(expanded)},{name}_expanded({names}))"
         opening = f"  %Equal.sym({kind},{show(source)},{show(around(expanded))},{evaluation}) :\n    {{_ == {reached} : {kind}}}\n"
@@ -1784,6 +1785,14 @@ def opened(plan, name, params, whole, right, kind, source, proof, first, side=1,
     if calls:
         before += proof_unfolding.reached(name + "_reached", {**{v.name[1:]: "G.Expr" for v in loops.values()}, **params},
                                           start, inputs, policy, show(end), plan.normal, show, named)
+    elif named:
+        # Name both sides, so that `source` below compares two names. See proof_unfolding.reached.
+        values = ", ".join([*(v.name[1:] for v in loops.values()), names])
+        before += [
+            f"def {name}_reached_start({variables_}{formal}) -> G.Expr:\n  {show(start)}",
+            f"def {name}_reached_end0({variables_}{formal}) -> {kind}:\n  {show(end)}",
+            f"def {name}_reached({variables_}{formal}) ->\n  {{G.execute({name}_reached_start({values}),{show(inputs)},{show(policy)})"
+            f" == {name}_reached_end0({values}) : {kind}}}:\n  {{==}}"]
     else:
         before.append(f"def {name}_reached({variables_}{formal}) ->\n  {{{show(around(start))} == {show(end)} : {kind}}}:\n  {{==}}")
     before += [
