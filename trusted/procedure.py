@@ -365,12 +365,26 @@ def plan(captured, bodies, located, indices, main, space, frames):
         for index, _ in bodies[compiled].calls:
             if index not in callees:
                 name = names[index]
-                callees[index] = "resolve" if name.startswith("$resolve") else "none"
+                callees[index] = ("resolve" if name.startswith("$resolve") else inlined(index) or "none")
         planner = Planner(tables, callees)
         steps, _ = planner.steps(planner.items(nodes(parse(bodies[compiled].code))), None, code)
         room = reserved(emission)
         # A callee runs above the frame of its caller.
         return steps, room, planner.opened, depth, max(peaks[compiled], own[compiled] + stack)
+
+    def inlined(index):
+        """A writer that is called from the inlined body of another callee."""
+        fn = next((f for f in functions if indices.get(f["root"]) == index), None)
+        if fn is None or fn["results"] or fn.get("emission") or fn.get("writer", {}).get("name") != "u8[>..]&":
+            return None
+        kind = "constant" if len(fn["params"]) == 2 and framed(index) else "bytes"
+        spare, lengths = space(fn["index"])
+        return None if lengths else lend({"kind": kind, "function": fn["index"]}, fn, index)[0]
+
+    def framed(index, seen=()):
+        """Whether a compiled function or one of its callees moves the scratch pointer."""
+        return "W.ReadFrame" in bodies[index].code or any(
+            framed(i, (*seen, index)) for i, _ in bodies[index].calls if i in bodies and i not in seen)
 
     def reserved(emission):
         """Bytes appended by the source, over every call that it makes."""
