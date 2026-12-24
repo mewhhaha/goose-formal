@@ -77,6 +77,20 @@ def fixture(goosew):
             first([[0, 1, end, end], [0, end, 1, end]], None),  # sibling cycle
             first([[0, end, end, 0]], False),
         ],
+        # Without a cutoff on the last argument, the rows bound the calls.
+        "no_cutoff": [
+            first(chain, False),
+            first([[0, 1, end, end], [0, end, 1, end]], None),  # sibling cycle
+            first([[0, end, end, 0]], None),
+            first([[0, 5, end, end]], None),
+        ],
+        "other_cutoff": [  # its depth comes before the goal
+            reaches(chain, False, goal=0),
+            reaches([[0, end, end, 5]], None, goal=0),
+            reaches([[0, end, end, 5]], False, goal=3),
+            reaches([[0, end, end, 0]], None, goal=0),  # one row allows two calls, and the cutoff needs more
+        ],
+        "both_tests": [first(chain, None)],  # a negative link still reads a row
     }
     sys.setrecursionlimit(20000)  # the expanded recursion is one nested term
     for name, rows in cases.items():
@@ -87,12 +101,10 @@ def fixture(goosew):
     words = {t["id"]: t["text"] for t in ir["tokens"]}
     roots = {words[n["token"]]: n["id"] for n in ir["nodes"] if n["kind"] == 3}
     refused = {
-        "no_cutoff": ("expected a recursion depth cutoff",) * 2,
-        "other_cutoff": ("expected a recursion depth cutoff",) * 2,
-        "both_tests": ("expected a recursion depth cutoff",) * 2,
         "only_inside": (None, "expected nested calls in the walk and outside it"),
         "only_before": (None, "expected nested calls in the walk and outside it"),
         "first_link": (None, "nested call in the first link of the walk"),
+        "swaps": ("an argument reads a slot that the call binds", None),
         "two_answers": ("expected the same answer from every guard", None),
     }
     for name, (reason, message) in refused.items():

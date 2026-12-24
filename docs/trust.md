@@ -1721,6 +1721,45 @@ with laws about each callee's code. A missing or misplaced index is an
 error. The linker replaces the leaves first and the recursions after
 them, each with a budget taken from the current tables.
 
+### Read-only functions with any loops
+
+A function that only reads can have `while` loops, `for` loops over an
+i64 range, a slice or a table, and any nesting of these with `break`,
+`continue`, `return`, assignments and branches. Selection first tries
+the shapes described above. Only when none of them fits does it capture
+the whole call graph [one statement at a time](../trusted/general_loops.py),
+which the evidence records as `general`.
+A plan entry with `"general": true`, or the option `--general`, asks for
+this reading even if a known shape fits. The automatic proof needs that
+for [`cc_place_type`](../examples/loops/cc_place_type.json), whose loop
+also fits a shape that has only handwritten proofs.
+
+Every loop runs a limited number of rounds, taken from the inputs: one
+for each element of the slice or row of the table that it moves through,
+and one for the last test. The capture picks the slice or table that the
+loop runs over, or else the first one read at an index the loop changes. Running
+out is a fault in the source model and a trap in the
+[Wasm model](wasm.md#a-limit-for-each-loop). A limit that doesn't fit the loop
+can therefore lose a proof, but not make a wrong one pass. `loops` in the
+capture lists these limits in source order, and the kernel compares them
+with the limits of the compiled code.
+
+A round starts by binding every live name again, in one fixed order. This
+changes no value. It gives the state the same form before each round, so
+the [generator](../proof_loops.py) can find the induction statements by
+running one round and generalizing the result. It proves by induction
+that the model agrees with the source, that every admitted input returns
+and that the compiled code gives the same answer.
+
+Not covered are writes, table growth, records built by the
+function, and loops that move through nothing the inputs bound.
+
+[Generated programs](../tests/loop_sources.py) compare the captured
+meaning with native runs, including programs that have to fault.
+[Runtime tests](../tests/loop_functions.mjs) compare the compiled
+[compiler functions](../examples/loops) with their source on random
+tables, including indices outside a table.
+
 ## Versions and provenance
 
 The checkpoint used goose-to-wasm `2ac92981326333b71a1e6b3c911c69171c149cca`,

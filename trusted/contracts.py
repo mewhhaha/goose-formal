@@ -411,6 +411,49 @@ def condition(expr, args):
         walk = ("G.Walk", *bound[1:], args[name][1], test, ("G.Not", predicate),
                 ("G.Boolean", ("False",)), step, ("G.Boolean", ("True",)))
         return "bit", ("G.Let", slot, first, walk) if start else walk
+    if op == "each":
+        # Every index of a half-open range meets a condition.
+        require(len(expr) == 6 and type(expr[1]) is str, "each expects a name, table, start, end and condition")
+        _, name, table, start, end, predicate = expr
+        require(condition(end, args)[0] == "i64" or type(end) is int and 0 <= end <= 8191, "each expects i64 bounds")
+        return condition(["while", name, table, start, ["signed<", name, end], ["i64.add", name, 1], predicate], args)
+    if op == "while":
+        # New names get their starts, and as long as a test holds, a condition
+        # holds too and each name gets its step. A step sees the new values of
+        # the names before it. The last values can have a condition of their
+        # own. The rows of the table bound the rounds, plus one final test, and
+        # a longer run is a fault. Each round binds all names again, as a loop
+        # in a body does, so that a proof can follow both.
+        require(len(expr) in (7, 8), "while expects names, a table, starts, a test, steps and a condition")
+        _, names, table, starts, going, steps, predicate, *last = expr
+        if type(names) is str:
+            names, starts, steps = [names], [starts], [steps]
+        require(all(type(x) is list for x in (names, starts, steps)) and 0 < len(names) == len(starts) == len(steps),
+                "while expects a start and a step for each name")
+        kind, bound = condition(table, args)
+        require(kind == "table" and bound[0] == "G.Member", "while expects an observed table")
+        require(len(set(names)) == len(names)
+                and all(type(x) is str and x.isidentifier() and x not in ("true", "false") and x not in args for x in names),
+                "while expects new names for its values")
+        live = sorted({args[key][1] for key in args if isinstance(key, str)})
+        slots = [1 + live[-1] + i for i in range(len(names))]
+        inner = {**args, **{x: ("i64", slot) for x, slot in zip(names, slots)}}
+        firsts, following = [condition(e, args) for e in starts], [condition(e, inner) for e in steps]
+        require(all(kind == "i64" or type(e) is int and 0 <= e <= 8191
+                    for (kind, _), e in zip(firsts + following, starts + steps)), "while expects i64 starts and steps")
+        going, test, end = (condition(e, inner) for e in (going, predicate, *(last or [True])))
+        require(going[0] == test[0] == end[0] == "bit", "while expects Boolean conditions")
+
+        def rebind(values, tree):
+            for slot, (_, value) in reversed(list(zip(slots, values))):
+                tree = ("G.Let", slot, value, tree)
+            for old in reversed(live):
+                tree = ("G.Let", old, ("G.Name", old), tree)
+            return tree
+
+        more = ("G.If", test[1], rebind(following, ("G.Recur",)), ("G.Boolean", ("False",)))
+        return "bit", rebind(firsts, ("G.LimitedRows", *bound[1:], (
+            "G.If", going[1], more, end[1])))
     if op == "after-i32-store":
         require(len(expr) == 6, "after-i32-store expects table, index, column, value and condition")
         domain, table = condition(expr[1], args)
@@ -705,6 +748,14 @@ def describe(expr):
                  for test, *steps in routes]
         bound = f", {limit[0]} <= {limit[1]}" if limit else ""
         return f"{op}({describe(table)}[{start}]{bound}, {'; '.join(paths)})"
+    if op == "while":
+        _, names, _, starts, _, steps, _, *last = expr
+        if type(names) is str:
+            names, starts, steps = [names], [starts], [steps]
+        moves = ", ".join(f"{x} from {describe(a)} by {describe(b)}" for x, a, b in zip(names, starts, steps))
+        tab, test, check = (describe(expr[i]) for i in (2, 4, 6))
+        end = f"; then {describe(last[0])}" if last else ""
+        return f"while({moves}; {test}; at most {tab}: {check}{end})"
     operands = [describe(e) for e in expr[1:4 if op == "child-lists" else None]]
     if op in ("u64.ctz", "u64.shl", "u64.shr", "ranked-layout", "ranked-image", "containers",
               "bitmap", "links", "arrays", "ranked-region", "tuple", "width-cache", "ranked-clone", "owners",
@@ -732,6 +783,9 @@ def describe(expr):
         key, tab, test, check, following, *start = operands
         first = f"{key} from {start[0]}" if start else key
         return f"along({first} = {following} while {test}, at most {tab}: {check})"
+    if op == "each":
+        key, tab, start, end, check = operands
+        return f"each({key} in {start}..{end}, at most {tab}: {check})"
     if op == "probe":
         slots, rows, column, key, start, free, found = operands
         return (f"probe({slots} from {start} for {rows}[$entry].{column} == {key}, "

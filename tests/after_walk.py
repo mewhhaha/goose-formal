@@ -100,11 +100,10 @@ def fixture(goosew):
             raise AssertionError(f"captured {name}")
         model = subprocess.run([ROOT / "gooxedo", "model", "--library", source, name], capture_output=True, text=True)
         assert model.returncode and "after a walk" in model.stderr, model
-    # Both refuse a walk in a block of a recursive function. A name that a
-    # later loop needs again is refused by the extractor alone. A loop
-    # whose visits would be counted in another table is refused by the capture.
+    # A name that a later loop needs again is refused by the extractor alone.
+    # A loop whose visits would be counted in another table is refused by the
+    # capture.
     limits = {
-        "calls_itself": "loop in returning guard",
         "breaks_twice": "loop after a walk with several exits",
         "walks_inside": None,
         "scans_words": None,
@@ -118,6 +117,12 @@ def fixture(goosew):
             assert reason is None, f"captured {name}"
         model = subprocess.run([ROOT / "gooxedo", "model", "--library", source, name], capture_output=True, text=True)
         assert model.returncode and "Traceback" not in model.stderr, (name, model)
+    # Both read a walk in a block of a recursive function. Each level of its
+    # calls starts the walk again, with a visit for every row.
+    captured = "\n".join(map(str, capture.capture_root(ir, roots["calls_itself"]).definitions))
+    model = subprocess.run([ROOT / "gooxedo", "model", "--library", source, "calls_itself"], capture_output=True, text=True, check=True).stdout
+    assert captured.count("G.Walk{") == 1 and "G.Limited{9n" in captured
+    assert "deep0(S.allowed(9n,v1),1n" in model and "deep0(1n+n, 0n, S.visits(S.member(v0, 0n))" in model, model
     print("Capture and extractor refused", len(refused) + len(limits), "other continuations")
 
 

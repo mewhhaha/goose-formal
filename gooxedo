@@ -18,6 +18,7 @@ from threading import Lock
 import checkpoints
 import proof_machine
 import proof_paths
+import proof_loops
 import proof_recursion
 import proof_search
 import proof_writers
@@ -44,7 +45,7 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Agreement.bend", "Memo.bend", "MemoRo
                      "VisitMachine.bend", "LinearDecision.bend", "LinearSource.bend", "PathUse.bend", "WalkFrame.bend",
                      "EncodedScalar.bend", "Sentinel.bend",
                      "ByteEntry.bend", "ByteField.bend", "ByteFrame.bend", "ByteGuard.bend", "ByteRound.bend",
-                     "ByteCallCode.bend", "ByteCallEntry.bend", "ByteCallFlow.bend", "ByteCallLoop.bend", "ByteCallTurn.bend", "ByteShape.bend",
+                     "ByteCallCode.bend", "ByteCallEntry.bend", "ByteCallFlow.bend", "ByteCallLoop.bend", "ByteCallTurn.bend", "ByteShape.bend", "ConstantRow.bend",
                      "FrameOwner.bend", "ByteCallSource.bend", "FrameOwnerCode.bend", "FrameOwnerEntry.bend", "FrameOwnerLast.bend",
                      "FrameOwnerMachine.bend", "FrameOwnerModel.bend", "FrameOwnerSafety.bend", "FrameOwnerSource.bend",
                      "FrameOwnerStart.bend", "FrameOwnerTurn.bend", "RoundFlow.bend", "SlotKind.bend",
@@ -232,7 +233,7 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Agreement.bend", "Memo.bend", "MemoRo
                      "PagedLaws.bend", "PagedEntry.bend",
                      "KeyHash.bend", "KeyTranslation.bend", "KeySource.bend", "KeyValue.bend",
                      "KeyLoop.bend", "KeyWindow.bend", "KeyMachine.bend",
-                     "RowMatch.bend", "RowRange.bend", "RowBound.bend", "RowChoice.bend",
+                     "RowMatch.bend", "RowRange.bend", "RowBound.bend", "Countdown.bend", "Falling.bend", "LoopFrames.bend", "RowChoice.bend",
                      "RowWalk.bend", "RowProjection.bend", "RowRead.bend", "RowStep.bend",
                      "RowSearch.bend", "RowBranch.bend", "RowState.bend", "RowLoop.bend",
                      "RowBackend.bend",
@@ -250,7 +251,7 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Agreement.bend", "Memo.bend", "MemoRo
                      "LastMark.bend", "MarkSearch.bend", "MarkMachine.bend",
                      "NumericRange.bend", "NumericWalk.bend", "NumericForm.bend", "NumericModel.bend", "NumericChoice.bend",
                      "FloatBytes.bend", "LiteralTree.bend", "LiteralResult.bend", "LiteralCall.bend", "LiteralScalar.bend", "FloatTreeCall.bend", "FloatLiteralTree.bend", "FloatLiteralResult.bend", "FloatLiteralCall.bend", "FloatLiteralWalk.bend",
-                     "Visits.bend", "BottomTree.bend", "BottomResult.bend", "DepthCall.bend", "Recursion.bend", "FloatTree.bend", "FloatTreeResult.bend", "NumericWord.bend",
+                     "Visits.bend", "BottomTree.bend", "BottomResult.bend", "DepthCall.bend", "Recursion.bend", "Marks.bend", "FloatTree.bend", "FloatTreeResult.bend", "NumericWord.bend",
                      "CallResult.bend", "NumericBound.bend", "NumericState.bend", "NumericLoop.bend", "NumericMachine.bend",
                      "NumericBranches.bend", "NumericResult.bend", "FloatCast.bend", "FloatSource.bend",
                      "ArrayCalls.bend", "ArrayCompare.bend", "ArrayFrame.bend", "ArrayGuard.bend",
@@ -369,6 +370,8 @@ class Request:
     returns: object | None = None
     # The unproved function whose call ends the proof. None if there is none.
     assumes: str | None = None
+    # Whether to skip the known shapes and capture each loop with the general rule.
+    general: bool = False
 
 
 def read_plan(plan, source):
@@ -380,16 +383,18 @@ def read_plan(plan, source):
         if (not isinstance(item, dict) or "function" not in item
                 or ("proofs" in item) == ("auto" in item or "returns" in item)
                 or ("auto" in item and item["auto"] is not True)
+                or ("general" in item and item["general"] is not True)
                 or ("returns" in item and item["returns"] is None)
-                or item.keys() - {"function", "proofs", "auto", "module", "params", "contracts", "returns", "assumes"}
+                or item.keys() - {"function", "proofs", "auto", "module", "params", "contracts", "returns", "assumes", "general"}
                 or any(not isinstance(v, str) or (k != "params" and not v.strip())
-                       for k, v in item.items() if k not in ("auto", "returns"))):
+                       for k, v in item.items() if k not in ("auto", "returns", "general"))):
             raise ValueError(f"invalid proof request at index {i}")
         module = source.parent / item["module"] if "module" in item else None
         contracts = plan.parent / item["contracts"] if "contracts" in item else None
         proofs = plan.parent / item["proofs"] if "proofs" in item else None
         post = proof_search.expand_result(item.get("returns"))
-        requests.append(Request(item["function"], item.get("params"), module, proofs, contracts, post, item.get("assumes")))
+        requests.append(Request(item["function"], item.get("params"), module, proofs, contracts, post, item.get("assumes"),
+                                "general" in item))
     return keep_apart(requests)
 
 
@@ -400,8 +405,8 @@ def keep_apart(requests):
 
 
 def extract(source, function, optimization=None, params=None, module=None, returns=None, library=False, hosted_pages=None,
-            assumes=None):
-    request = Request(function, params, Path(module) if module else None, returns=returns, assumes=assumes)
+            assumes=None, general=False):
+    request = Request(function, params, Path(module) if module else None, returns=returns, assumes=assumes, general=general)
     return extract_many(source, [request], optimization, library=library, hosted_pages=hosted_pages)[0]
 
 
@@ -472,23 +477,22 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
     paths = [Path(p).resolve() for p in tables["sources"]]
     selectors = []
     indices = []
-    early = []
+    checked = []
     for request, path in zip(requests, targets):
         if paths.count(path) != 1:
             raise ValueError(f"expected exactly one checked module for {path}")
         index = paths.index(path)
         indices.append(index)
         node = lookup.select(request.function, request.params, index)
-        # Whether the shapes of capture.py cover the function decides how both read it.
         try:
-            captured = lookup.capture(request.function, request.params, index)
+            checked.append(lookup.read(request.function, request.params, index, request.general))
         except ValueError:
-            captured = None
-        early.append(captured)
-        steps = captured is not None and "steps" in (captured.emission or {})
-        selectors.extend([request.function, "+" * steps + str(node["id"])])
+            checked.append(None)  # The extractor explains it with a position.
+        # How capture.py read the function decides how the extractor reads it.
+        mark = "" if checked[-1] is None else checked[-1].reading
+        selectors.extend([request.function, mark + str(node["id"])])
     if archive:
-        modulecheck.require_selection(tables, [int(i.lstrip("+")) for i in selectors[1::2]], tree, complete)
+        modulecheck.require_selection(tables, [int(i.lstrip("+=")) for i in selectors[1::2]], tree, complete)
         (archive / "Checked.json").write_bytes(ir)
     extractor_sha = digest(command[0].read_bytes())
     try:
@@ -496,7 +500,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
     except ValueError as error:
         if len(requests) != 1:
             raise
-        root = tables["nodes"][int(selectors[1].lstrip("+"))]
+        root = tables["nodes"][int(selectors[1].lstrip("+="))]
         token = tables["tokens"][root["token"]]
         where = f"{targets[0]}:{token['line']}:{token['column']}"
         raise ValueError(f"{where}: {requests[0].function}: {error}") from error
@@ -509,7 +513,8 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
     if paths[0] != source.resolve() or any(by_path.get(p) != value for p, value in initial.items()):
         raise ValueError("input changed during extraction")
     inputs = {name: by_path[p] for name, p in zip(tables["sources"], paths)}
-    checked = [captured or lookup.capture(r.function, r.params, index) for captured, r, index in zip(early, requests, indices)]
+    checked = [captured or lookup.read(r.function, r.params, index, r.general)
+               for captured, r, index in zip(checked, requests, indices)]
     for request, captured in zip(requests, checked):
         reporter = captured.reporter if captured.report is not None else None
         if request.assumes != reporter:
@@ -542,6 +547,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
         results.append((model, captured, target, {
             **shared, "function": request.function, "params": request.params,
             **({"returns": request.returns} if request.returns is not None else {}),
+            **({"general": True} if request.general else {}),
             **({"module": tables["sources"][index]} if index else {}),
             "signature": {"parameters": captured.parameters, "results": captured.results,
                           "memory": captured.memory, "reference": captured.reference,
@@ -667,7 +673,9 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
     manual = proof and proof.is_file() and re.search(r"^def\s+translation\s*\(", proof.read_text(), re.M)
     # A recursive query has a generated proof by induction on its calls.
     recursive = (proofs is None or proofs.is_file()) and proof_recursion.eligible(captured)
-    modules = captured.modules(manual_translation=bool(manual) or recursive)
+    # A loop over the rows of a table has one by induction on its rounds.
+    looping = (proofs is None or proofs.is_file()) and proof_loops.eligible(captured)
+    modules = captured.modules(manual_translation=bool(manual) or recursive or looping)
     if version >= 6:
         modules["CheckedRows.json"] = captured.rows_json()
     kinds = {n["kind"] for n in captured.evidence["nodes"]}
@@ -693,7 +701,7 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
             shutil.copyfile(proofs / "CALLS.bend", folder / "CALLS.bend")
     post = receipt.get("returns")
     expected = render(return_value(post, captured.evidence)) if post is not None else None
-    split = generate and (recursive or proof_paths.eligible(captured, contracts))
+    split = generate and (recursive or looping or proof_paths.eligible(captured, contracts))
     if target is not None:
         quoted, wasm = target
         (folder / "Module.wasm").write_bytes(wasm)
@@ -752,6 +760,9 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
             if recursive:
                 proof, backend = proof_recursion.propose(bend, run, ROOT / "src", modules, model.decode(), captured,
                                                          contracts, expected, supplied_laws)
+            elif looping:
+                proof, backend = proof_loops.propose(bend, run, ROOT / "src", modules, model.decode(), captured,
+                                                     contracts, expected, supplied_laws, target and target[0].metadata)
             else:
                 proof, backend = proof_paths.propose(bend, run, ROOT / "src", modules, captured,
                                                      contracts, expected, supplied_laws,
@@ -1394,7 +1405,7 @@ def original_request(receipt):
         compare(sha, digest(Path(filename).read_bytes()), filename)
     module = Path(receipt["module"]) if "module" in receipt else None
     return Request(receipt["function"], receipt.get("params"), module, proofs, conditions, receipt.get("returns"),
-                   *receipt.get("assumes", []))
+                   *receipt.get("assumes", [None]), "general" in receipt)
 
 
 def reproduce(receipt, request, extraction):
@@ -1867,7 +1878,7 @@ def replay(path, kernel_only, current, check_calls=False, checkout=None, *, chec
     request = original_request(receipt)
     extraction = extract(Path(receipt["source"]).resolve(), request.function,
                          receipt.get("wasm", {}).get("optimization"), request.params, request.module, request.returns,
-                         library="--library" in receipt["flags"],
+                         general=request.general, library="--library" in receipt["flags"],
                          hosted_pages=modulecheck.hosted_pages(receipt["flags"]), assumes=request.assumes)
     reproduce(receipt, request, extraction)
     report_reference([receipt])
@@ -1970,6 +1981,8 @@ def main():
             cmd.add_argument("--params", help="select an overload by comma-separated parameter types")
             cmd.add_argument("--assumes", metavar="NAME",
                              help="end an incomplete proof at the call of this unproved function")
+            cmd.add_argument("--general", action="store_true",
+                             help="capture every loop with the general rule, even if its shape is known")
         if name == "verify":
             cmd.add_argument("proofs", nargs="?", type=Path, help="Bend law file or directory containing laws and proofs")
             cmd.add_argument("--auto", action="store_true", help="prove totality without a proof directory")
@@ -2344,7 +2357,8 @@ def main():
         return
     if args.command == "model":
         sys.stdout.buffer.write(extract(args.source.resolve(), args.function, params=args.params,
-                                        module=args.module, library=args.library, assumes=args.assumes)[0])
+                                        module=args.module, library=args.library, assumes=args.assumes,
+                                        general=args.general)[0])
     else:
         if args.O is not None and not args.wasm:
             parser.error("-O requires --wasm")
@@ -2381,7 +2395,8 @@ def main():
                 post = proof_search.expand_result(json.loads(args.returns, object_pairs_hook=unique_keys))
                 if post is None:
                     parser.error("--returns requires a JSON expression")
-            requests = [Request(args.function, args.params, args.module, args.proofs, args.contracts, post, args.assumes)]
+            requests = [Request(args.function, args.params, args.module, args.proofs, args.contracts, post, args.assumes,
+                                args.general)]
         extractions = extract_many(source, requests, level, archive, tree, complete, args.library)
 
         if args.command == "goals":
