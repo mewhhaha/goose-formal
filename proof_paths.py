@@ -176,6 +176,9 @@ def row_edit(book, term):
         return term.args[1], "E.narrow_sum", term.args[1].args, ()
     elif kept := kept_field(term):
         return *kept, ("{==}",)
+    elif (term.name == "Nat.cmp" and all(t.name == "Semantics_3a_rows" for t in term.args)
+            and term.args[1].args[0].name == "Semantics_3a_extend__cells" and term.args[1].args[0].args[0] == term.args[0].args[0]):
+        return Term(".LT"), "E.newest", term.args[1].args[0].args, ()
     else:
         return None
     inside = Term("Nat.cmp", (args[1], Term("Semantics_3a_rows", args[:1])))

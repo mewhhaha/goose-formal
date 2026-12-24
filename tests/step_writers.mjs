@@ -15,6 +15,24 @@ function reset(record, values = {}) {
   Object.assign(record, values);
 }
 const word = x => BigInt.asIntN(32, x);
+// A checked conversion to 32 bits, which stops when the number does not fit.
+function narrow(x) { if (word(x) !== x) throw new Fault(); return x; }
+// The number of an entry, which is added when it has none.
+function intern(numbers, entries, id) {
+  const known = at(numbers, id);
+  if (known >= 0n) return known;
+  const next = BigInt(entries.length);
+  numbers[Number(id)] = next;
+  entries.push(narrow(id));
+  return next;
+}
+// The optimized code does not check this sum.
+const next = x => BigInt.asIntN(64, x + 1n);
+// Reuse the row behind the used ones, or add one.
+function put(rows, used, row) {
+  if (used < BigInt(rows.length)) { at(rows, used); rows[Number(used)] = row; }
+  else rows.push(row);
+}
 // Declared in selfhost/model.goose.
 const TY_ARRAY = 5n, TY_STRUCT = 8n, TY_ENUM = 9n;
 const first = (rows, id) => id >= 0n && id < BigInt(rows.length) ? rows[Number(id)] : 2147483647n;
@@ -60,6 +78,28 @@ const UPDATES = {
   wchk_mapped_type([module], store_tid) {
     return store_tid < 0n ? -1n : at(module.watch_chk_type_map, store_tid);
   },
+  cc_split_mark_fn([st], nid) {
+    if (!at(st.fn_seen, nid)) { st.fn_seen[Number(nid)] = 1n; st.fns.push(narrow(nid)); }
+  },
+  cc_split_mark_glob([p, st], sid) {
+    const mark = id => { st.glob_seen[Number(id)] = 1n; st.globs.push(narrow(id)); };
+    if (at(st.glob_seen, sid)) return;
+    mark(sid);
+    const owner = at(p.symbols, sid).component_owner;
+    if (owner >= 0n && !at(st.glob_seen, owner)) mark(owner);
+  },
+  cc_split_intern_type([st], id) { return intern(st.type_map, st.types, id); },
+  cc_split_intern_local([st], id) { return intern(st.loc_map, st.loc_syms, id); },
+  cg_destination([f], type_id, header, lifetime, elements, normal, escape, entry, construction) {
+    let state = construction;
+    if (state < 0n) state = BigInt(f.constructions.push({open: 0n}) - 1);
+    const open0 = at(f.constructions, state).open;
+    return BigInt(f.construction_destinations.push(
+      {type_id, header, lifetime, elements, normal, escape, construction: state, open0,
+       publication: -1n, entry, start: -1n}) - 1);
+  },
+  opt_push_map([o], from, to) { put(o.maps, o.maps_len, {from, to}); o.maps_len = next(o.maps_len); },
+  opt_push_node_map([o], from, to) { put(o.node_maps, o.node_maps_len, {from, to}); o.node_maps_len = next(o.node_maps_len); },
   cg_ws_res_first_fn([module], packed) {
     const names = ["cg_ws_seg_first_fn", "cg_ws_abort_first_fn"];
     return first(module[names[Number(packed & 3n)] ?? "cg_ws_sig_first_fn"], packed >> 2n);

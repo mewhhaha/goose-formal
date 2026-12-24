@@ -2372,5 +2372,12 @@
   {"function": "wchk_mapped_type", "module": "checker.goose", "auto": true, "contracts": "step_writers/wchk_mapped_type.json"},
   {"function": "cg_ws_res_first_fn", "module": "codegen.goose", "auto": true},
   {"function": "cg_const_divisor", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_const_divisor.json"},
-  {"function": "cc_const_scalar_elem", "module": "codegen_c.goose", "auto": true, "contracts": "step_writers/cc_const_scalar_elem.json"}
+  {"function": "cc_const_scalar_elem", "module": "codegen_c.goose", "auto": true, "contracts": "step_writers/cc_const_scalar_elem.json"},
+  {"function": "cc_split_mark_fn", "module": "codegen_c_split.goose", "auto": true, "contracts": "step_writers/cc_split_mark_fn.json"},
+  {"function": "cc_split_mark_glob", "module": "codegen_c_split.goose", "auto": true, "contracts": "step_writers/cc_split_mark_glob.json"},
+  {"function": "cc_split_intern_type", "module": "codegen_c_split.goose", "auto": true, "contracts": "step_writers/cc_split_intern_type.json"},
+  {"function": "cc_split_intern_local", "module": "codegen_c_split.goose", "auto": true, "contracts": "step_writers/cc_split_intern_local.json"},
+  {"function": "cg_destination", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_destination.json"},
+  {"function": "opt_push_map", "module": "optimizer.goose", "auto": true, "contracts": "step_writers/opt_push_map.json"},
+  {"function": "opt_push_node_map", "module": "optimizer.goose", "auto": true, "contracts": "step_writers/opt_push_node_map.json"}
 ]

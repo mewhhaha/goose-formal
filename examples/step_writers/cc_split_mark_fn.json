@@ -1,0 +1,37 @@
+[
+ {
+  "function": "cc_split_mark_fn",
+  "requires": [
+   "&&",
+   [
+    "<",
+    "nid",
+    [
+     "len",
+     [
+      "field",
+      "st",
+      "fn_seen"
+     ]
+    ]
+   ],
+   [
+    "||",
+    [
+     "cell",
+     [
+      "field",
+      "st",
+      "fn_seen"
+     ],
+     "nid",
+     "value"
+    ],
+    [
+     "fits-i32",
+     "nid"
+    ]
+   ]
+  ]
+ }
+]
