@@ -184,15 +184,16 @@ export function checkRecordOutput({signature, wasm}, memory, pointers, destinati
   return tables;
 }
 
-// Several records may change in one call. Supply the actual ABI pointers
-// in parameter order. Every record, header and payload needs its own region.
+// Several records may change in one call, or several slices of one record.
+// Supply the actual ABI pointers in parameter order. Every record, header and payload needs its own region.
 // Pass a {data, length} pair in slices for each byte slice argument. Slices
 // may overlap each other, but none of the regions above.
 export function checkStores({signature, wasm}, memory, pointers, options = {}) {
   const {stores, projected} = signature;
-  check(Array.isArray(stores) && stores.length > 1 && projected?.others?.length > 0 && !signature.results.length,
-    "expected several written records");
-  const records = [projected, ...projected.others];
+  const several = stores?.length > 1 && projected?.others?.length > 0;
+  const single = stores?.length === 1 && stores[0] === 0 && projected && !projected.others;
+  check(Array.isArray(stores) && (several || single) && !signature.results.length, "expected written records");
+  const records = [projected, ...projected.others ?? []];
   check(Array.isArray(pointers) && pointers.length === records.length &&
     stores.every(i => Number.isInteger(i) && i >= 0 && i < records.length), "wrong record pointers");
   const {view, region} = storage(signature, wasm, memory, options);

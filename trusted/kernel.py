@@ -1411,6 +1411,25 @@ def scalar_store(action, member, nodes, tokens):
             or op == "-=" and ty in (5, 9))
 
 
+def record_probe(root, nodes, loops):
+    """The one loop of a record update moves an i64 cursor over the rows of a table."""
+    probe = root.get("probe")
+    if type(probe) is not dict or set(probe) != {"loop", "cursor"} or loops != [probe["loop"]] or root["stores"] != [0]:
+        return False
+    loop, seed = nodes[probe["loop"]], nodes[probe["cursor"]]
+    read = nodes[nodes[loop["left"]]["left"]]
+    moves = [n["id"] for n in nodes.values() if n["kind"] == 36 and nodes[n["left"]]["kind"] == 17]
+    last = nodes[nodes[loop["right"]]["first"]]
+    for _ in nodes:
+        if last["next"] == -1:
+            break
+        last = nodes[last["next"]]
+    return (loop["kind"] == 28 and seed["kind"] == 10 and seed["flags"] & 1 and seed["type_id"] == 5
+            and seed["next"] == loop["id"] and read["kind"] == 22 and nodes[read["right"]]["kind"] == 17
+            and nodes[read["right"]]["symbol"] == seed["symbol"] and moves == [last["id"]]
+            and nodes[last["left"]]["symbol"] == seed["symbol"])
+
+
 def stored_fields(capture):
     """Bind every assignment to one of several exclusive records.
 
@@ -1419,6 +1438,10 @@ def stored_fields(capture):
     nodes = {n["id"]: n for n in capture["nodes"]}
     tokens = {t["id"]: t["text"] for t in capture["tokens"]}
     root = capture["functions"][0]
+    made = root.get("row_constructor", {"item": -1, "declaration": -1})
+    if (type(made) is not dict or set(made) != {"item", "declaration"}
+            or "row_constructor" in root and nodes[made["item"]]["type_id"] != nodes[made["declaration"]]["type_id"]):
+        raise ValueError("invalid constructed row of an exclusive record")
     projected = root["projected"]
     records = [projected, *projected.get("others", [])]
     owners = {i: set() for i in root["stores"]}
@@ -1447,7 +1470,8 @@ def stored_fields(capture):
     # that writes, also through another function, may not repeat the write.
     for _ in bodies:
         writers |= {s for s, body in bodies.items() if any(n["kind"] == 20 and n["symbol"] in writers for n in body)}
-    if any(n["kind"] in (28, 29, 30) for s in writers for n in bodies[s]):
+    loops = [n["id"] for s in writers for n in bodies[s] if n["kind"] in (28, 29, 30)]
+    if loops and not record_probe(root, nodes, loops):
         raise ValueError("unsupported loop over several exclusive records")
 
     def owned(member):
@@ -1473,8 +1497,15 @@ def stored_fields(capture):
         header = nodes[base["left"]] if base["kind"] == 18 else base
         plain = (action["integer"] == 36 and tokens[action["token"]] == "="
                  and member["type_id"] == nodes[action["right"]]["type_id"])
+        item = nodes.get(action["right"], {})
+        # Only an update of a single record can store a whole row or merge
+        # a value of the column's type.
+        single = len(records) == 1 and (
+            element and plain and item["kind"] == 26 and made["item"] == item["id"]
+            or nodes[index["right"]]["kind"] == 17 and member["type_id"] == item["type_id"]
+            and (action["integer"], tokens[action["token"]], member["type_id"]) in ((32, "|=", 8), (26, "+=", 4)))
         if (index["kind"] != 22 or header["kind"] != 21 or not owned(header)
-                or not (plain and member["type_id"] in (4, 5, 6, 8)
+                or not (single or plain and member["type_id"] in (4, 5, 6, 8)
                         or flag_store(action, member, index, nodes, tokens)
                         or flag_union(action, member, index, nodes, tokens))):
             raise ValueError("invalid row assignment to an exclusive record")
@@ -1730,6 +1761,46 @@ def projected_fields(capture, record, stored=None):
     return expected + flat
 
 
+def audit_offset_writer(nodes, types, fn, declared):
+    """Check a helper that writes a number into its caller's scratch bytes.
+
+    It may change only the bytes and the offset that it is passed, and every
+    call has to pass a local array and a local number. Returns its stores.
+    """
+    data, offset, _ = (p["symbol"] for p in siblings(nodes[fn["root"]]["first"], nodes))
+    cell = types.get(fn["offset_ref"], {})
+    if (fn["results"] or fn.get("reference") is not None or fn["params"] != [fn["slice_id"], fn["offset_ref"], 5]
+            or tuple(cell.get(k) for k in ("kind", "element", "flags", "storage")) != (7, 5, 0, 0)
+            or fn["slice_id"] in TYPES or fn["slice_id"] in types
+            or set(fn) != {"root", "function", "source", "index", "params", "slots", "results", "reference",
+                           "slice_id", "offset_ref"}):
+        raise ValueError("invalid scratch writer")
+    stores, work = set(), [nodes[fn["root"]]["right"]]
+    while work:
+        n = nodes.get(work.pop())
+        if n is None:
+            continue
+        work += [n[k] for k in ("left", "right", "third", "first", "next")]
+        if n["kind"] == 36:
+            target = nodes[n["left"]]
+            base = nodes[target["left"]] if target["kind"] == 22 else {}
+            if not (target["kind"] == 17 and (target["symbol"] == offset or target["symbol"] in declared)
+                    or base.get("kind") == 17 and base["symbol"] == data):
+                raise ValueError("a scratch writer changes something else")
+            stores.add(n["id"])
+    calls = [n for n in nodes.values() if n["kind"] == 20 and n["symbol"] == nodes[fn["root"]]["symbol"]]
+    for call in calls:
+        first, second, _ = siblings(call["first"], nodes)
+        cell = nodes.get(second["left"], {})
+        array = nodes.get(declared.get(first["symbol"], {}).get("right"), {})
+        if (first["kind"] != 17 or array.get("kind") != 25 or second["kind"] != 18 or second["integer"] != 49
+                or cell.get("kind") != 17 or declared.get(cell["symbol"], {}).get("type_id") != 5):
+            raise ValueError("a scratch writer needs a local array and a local offset")
+    if not calls:
+        raise ValueError("a scratch writer without a call")
+    return stores
+
+
 def audit_output(capture, root):
     """Check a void writer that reads records, and return its buffer's position.
 
@@ -1744,7 +1815,9 @@ def audit_output(capture, root):
     effects = ("receiver", "revision", "link", "emission", "guarded_push", "stores", "offset_ref", "word_cell",
                "resized", "edit_append", "extension", "append_field", "keyed", "pushes", "lists")
     ref, array = types.get(writer["id"]), types.get(writer["element"])
-    if (set(writer) - {"slice_id"} != {"name", "id", "element", "position"} or writer["name"] != "u8[>..]&"
+    frames = any("scratch_blocks" in f.get("writer", {}) for f in capture["functions"])
+    if (writer.get("frames", False) is not frames
+            or set(writer) - {"slice_id", "frames"} != {"name", "id", "element", "position"} or writer["name"] != "u8[>..]&"
             or type(position) is not int or not 0 <= position < len(params) or params.count(writer["id"]) != 1
             or params[position] != writer["id"] or root["results"] or root.get("reference") is not None
             or not capture["uses_memory"] or not ref or not array
@@ -1754,12 +1827,16 @@ def audit_output(capture, root):
             or set(root) - {"root", "function", "source", "index", "params", "slots", "results", "reference",
                             "writer", "projected"}):
         raise ValueError("invalid output buffer beside a record")
-    buffers = {}
+    declared = {n["symbol"]: n for n in nodes.values() if n["kind"] == 10 and n["flags"] & 1}
+    buffers, scratch = {}, set()
     for fn in capture["functions"]:
         for param in siblings(nodes[fn["root"]]["first"], nodes):
             if param["type_id"] == writer["id"]:
                 buffers[param["symbol"]] = fn["root"]
         own = fn.get("writer")
+        if "offset_ref" in fn:
+            scratch |= audit_offset_writer(nodes, types, fn, declared)
+            continue
         if fn is not root and own and (fn["results"] or fn.get("reference") is not None or "growth" in own
                                        or any(own.get(k) != writer[k] for k in ("name", "id", "element"))):
             raise ValueError("a helper has to write the caller's own buffer")
@@ -1767,11 +1844,17 @@ def audit_output(capture, root):
             raise ValueError("a function without a result has to write the output buffer")
         if fn.get("reference") is not None or any(k in fn for k in effects):
             raise ValueError("a query beside an output buffer may not change its records")
+    # Every other call without a result writes through its first argument.
+    offsets = {nodes[f["root"]]["symbol"] for f in capture["functions"] if "offset_ref" in f}
+    for n in nodes.values():
+        if n["kind"] == 20 and n["type_id"] == 0 and n["symbol"] not in offsets:
+            target = nodes.get(n["first"], {})
+            if target.get("kind") != 17 or target["symbol"] not in buffers:
+                raise ValueError("a call writes to something else than the output buffer")
     # A store may reach a mutable local, the bytes of an array that a local
     # owns, or a byte of the buffer. A view of a record's bytes is no local array.
-    declared = {n["symbol"]: n for n in nodes.values() if n["kind"] == 10 and n["flags"] & 1}
     for n in nodes.values():
-        if n["kind"] != 36:
+        if n["kind"] != 36 or n["id"] in scratch:
             continue
         target = nodes.get(n["left"], {})
         if target.get("kind") == 17 and target["symbol"] in declared:
@@ -2113,14 +2196,19 @@ def audit_inputs(kernel, signature, capture, function, target):
                                or root.get("revision") is not None):
         raise ValueError("invalid output record selection")
     stores = root.get("stores")
-    if "stores" in root and (type(stores) is not list or len(stores) < 2 or not projected or root["results"]
+    if "stores" in root and (type(stores) is not list or not stores or not projected or root["results"]
+                             or (len(stores) == 1) != ("others" not in projected)
                              or any(type(i) is not int for i in stores) or stores != sorted(set(stores))
-                             or any(k in root for k in ("receiver", "revision", "link", "emission", "guarded_push", "walk",
+                             or any(k in root for k in ("receiver", "revision", "link", "emission", "guarded_push",
                                                         "row_argument", "writer", "product", "output", "offset_ref",
                                                         "slice_id", "integer_slices", "row_slices", "fold", "descent",
                                                         "resized", "edit_append", "trace", "extension"))
+                             or len(stores) == 1 and len(capture["functions"]) != 1
+                             or ("walk" in root) != ("probe" in root)
                              or any("stores" in fn for fn in capture["functions"][1:])):
         raise ValueError("invalid selection of several written records")
+    if "probe" in root and stores != [0]:
+        raise ValueError("unexpected probe of a table")
     link = root.get("link")
     revision = root.get("revision")
     trace = root.get("trace")
@@ -2390,6 +2478,8 @@ def audit_inputs(kernel, signature, capture, function, target):
             embedded.append(inner)
             groups.append((len(fields), observed))
             fields.extend(observed)
+        if stores == [0] and len({f["table"]["row"] for f in fields if "table" in f}) != sum("table" in f for f in fields):
+            raise ValueError("slices of one row type can share rows")
         if positions != list(range(len(records))) and any(
                 k in root for k in ("revision", "resized", "extension", "guarded_push", "append_field", "descent",
                                     "descent_query", "fold", "nest", "link", "emission", "row_argument")):
@@ -2906,6 +2996,9 @@ def audit_inputs(kernel, signature, capture, function, target):
                                 or writer and (writer.get("loop_bound") or writer.get("growth"))):
                 value = f"(Semantics_3a_word64 {name})"
                 name = f"(Semantics_3a_bits64 {name})"
+            if t in (4, 8) and root.get("stores") == [0]:
+                value = f"(Semantics_3a_word32 {name})"
+                name = f"(Semantics_3a_bits32 {name})"
             slot = constructor("Wasm_3a_" + kind, name)
         if offset_ref and i == 1:
             slot = constructor("Wasm_3a_RefWord", f"x{record}", nat(0), name)
@@ -3234,6 +3327,9 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             index, = [i for i, f in enumerate(signature["projected"]["observed"]) if f["ordinal"] == rebuild["extent"]]
             run = "rebuilt" if signature["results"] else "index"
             runner = f"(Wasm_3a_run__{run} +Target_3a_code +{slots} x{m} x{index})"
+        elif signature.get("stores") == [0]:
+            visits = ZERO if walk is None else constructor("Succ", f"(Semantics_3a_rows x{walk})")
+            runner = f"(Wasm_3a_run__mixed +Target_3a_code +{slots} x{m} {visits})"
         elif signature.get("stores"):
             runner = f"(Wasm_3a_run__stores +Target_3a_code +{slots} x{m})"
         elif signature.get("resized") is not None:
@@ -3260,6 +3356,9 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             entry = constructor("Wasm_3a_Run", slots, constructor("Wasm_3a_EmptyStack"), state)
             runner = (f"(Wasm_3a_observe (Wasm_3a_limited__in Target_3a_code {entry} x{m} +{nat(10)} "
                       "(Wasm_3a_allowance Target_3a_code)))")
+            if signature["writer"].get("frames"):
+                runner = (f"(Wasm_3a_observe (Wasm_3a_fixed__in +Target_3a_code {entry} x{m} "
+                          "(Wasm_3a_reservation Target_3a_code)))")
         elif signature.get("writer", {}).get("fixed"):
             runner = f"(Wasm_3a_fixed__writer +Target_3a_code +{slots} x{m})"
         elif signature.get("writer", {}).get("deferred"):
