@@ -867,6 +867,11 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         receipt["assumptions"].append(
             "The dynamic byte buffer is live and exclusive, its elements are bytes, "
             "and successful allocation of the appended bytes is possible.")
+    if any("work_list" in fn for fn in captured.evidence["functions"]):
+        receipt["assumptions"].append(
+            "A channel of the data stack is free when the local array is opened. The channel and the frame do not "
+            "overlap the inputs or each other, and every push finds room in the channel and in memory. "
+            "The program stops when a push finds no room.")
     for i, layout in enumerate(captured.records):
         description = described(layout)
         place = captured.record_positions[i]

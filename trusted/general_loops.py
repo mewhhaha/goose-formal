@@ -172,8 +172,8 @@ class GeneralLoops:
         items = self.siblings(value["first"])
         require(n["flags"] & 1 and value["type_id"] == n["type_id"] and value["coerced_type"] == value["captures"] == -1
                 and all(value[k] == -1 for k in ("left", "right", "third")) and len(items) <= 1
-                and ty["kind"] == 5 and ty["array_kind"] == 3 and ty["element"] in (4, 5),
-                "expected a growing local array of integers")
+                and ty["kind"] == 5 and ty["array_kind"] == 3 and ty["element"] == 5,
+                "expected a growing local array of i64")
         label = self.node(n["left"])
         self.record(label)
         element = self.node(label["left"])

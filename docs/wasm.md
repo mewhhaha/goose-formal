@@ -1356,6 +1356,43 @@ way as it would be in the callee.
 The [examples](../tests/loop_limits.py) run compiled nested, sequential
 and called loops and check that a limit with one round too few faults.
 
+### Growing local arrays
+
+A query with loops can keep one local array of `i64` that grows, such as
+the list of types that a search still has to visit. The capture treats it
+as a value: a table with one column, which every `push` binds again to the
+table with one more row. `len`, an index and `for` over the array are the
+ordinary reads of a table.
+
+The compiled code takes a channel of the data stack and puts a header in
+the frame of the function. The runner `listing` in
+[Wasm.bend](../src/Wasm.bend) keeps the array beside the state of all
+other instructions. [`wasm.py`](../trusted/wasm.py) quotes the long opening
+sequence as `OpenList` and its end as `ListReady`.
+[Encode.bend](../src/Encode.bend) writes out all their bytes, and the
+theorem `encoding` compares these with the emitted function. The audit
+requires different locals for the values that the rules follow separately.
+
+* A push stores the element, then the length and the cursor. Between these
+  steps the array cannot be read.
+* The cursor and the length that the code loaded before a push do not count
+  as current after it. A round of a loop forgets both.
+* No other instruction may write memory. After the channel is returned, the
+  code may not read memory either.
+* The run must return the channel that it took, or return before it takes
+  one, and the answer must be a number or a flag.
+* A second array, a removal, or an array that leaves the function has no rule.
+
+The rules assume that a channel is free, that it does not overlap the
+frame or the inputs, and that a push finds room. Otherwise the program
+stops with an error, it does not return another answer. The receipt lists
+this assumption.
+
+[WorkList.bend](../src/WorkList.bend) has the invariant for loops that stop
+at the end of such an array: its elements are different rows of a table, so
+it never has more rows than that table. [WorkSearch.bend](../src/WorkSearch.bend)
+describes a loop that looks for a number in the array.
+
 ## Integer reads
 
 `make words` checks the compiled integer readers against a

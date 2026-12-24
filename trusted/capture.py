@@ -232,7 +232,7 @@ def projected_records(function):
 # The evidence of functions that only read. A record passed by value allows
 # nothing else, so a new kind of update is refused beside one by default.
 READS = {"root", "function", "source", "index", "params", "slots", "results", "reference", "projected",
-         "type_args", "traversal", "walk", "walks", "row_slices", "integer_slices", "loops"}
+         "type_args", "traversal", "walk", "walks", "row_slices", "integer_slices", "loops", "work_list"}
 
 
 def only_reads(functions):
