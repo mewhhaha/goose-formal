@@ -247,6 +247,8 @@ def substitute(term, before, after):
 class Book:
     def __init__(self, text):
         self.raw = dict(re.findall(r"^(\S+) : [^\n]* =\n  ([^\n]+)$", text, re.MULTILINE))
+        # The name of the runner for calls with stack frames, once it is known.
+        self.framed = None
         self.types = set(re.findall(r"^(\S+) : \*[^\n]* =$", text, re.MULTILINE))
         # Parse lazily. Neither proof terms nor dependent types need to
         # be interpreted. Stopping at an unknown input leaves an open call.

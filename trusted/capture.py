@@ -770,7 +770,10 @@ class Capture:
                 return f"W.calling({args}, [{', '.join(items)}], {visits})"
             code = f"W.attached({prefix}code(), [{', '.join(items)}], {visits})" if items else f"{prefix}code()"
             root = self.evidence["functions"][0]
-            return (f"W.limited_calls({code}, {prefix}inputs({vals}), m, {prefix}recursion(), {len(root['params'])}n, "
+            if "scratch_bytes" in target:
+                require(not items, "a stack frame beside a query with other recursive queries")
+            runner = "W.limited_frames" if "scratch_bytes" in target else "W.limited_calls"
+            return (f"{runner}({code}, {prefix}inputs({vals}), m, {prefix}recursion(), {len(root['params'])}n, "
                     f"{bounded(root)}, {visits})")
         keys = search_parameter(self.evidence["functions"][0])
         if nest := self.evidence["functions"][0].get("nest"):

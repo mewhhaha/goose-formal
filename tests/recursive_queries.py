@@ -202,11 +202,11 @@ CASES |= {
 }
 
 
-def described(kind, element=None, count=1, declaration=None, first=None, array=0, storage=0, size=8, length=None, tail=None):
+def described(kind, element=None, count=1, declaration=None, first=None, array=0, storage=0, size=8, length=None, tail=None, flags=0):
     """A type with the columns that the queries over its fields read."""
     element, declaration, first, size, length, tail = (
         "Z.weight(63n)" if i is None else f"{i}n" for i in (element, declaration, first, size, length, tail))
-    return (f"[{kind}n,{element},{count}n,{declaration},{first},0n,0n,{size},0n,{array}n,{storage}n,{length},0n,0n,0n,0n,{tail}]")
+    return (f"[{kind}n,{element},{count}n,{declaration},{first},{flags}n,0n,{size},0n,{array}n,{storage}n,{length},0n,0n,0n,0n,{tail}]")
 
 
 PAD, KEPT = "Z.weight(19n)", "Z.weight(43n)"
@@ -251,6 +251,46 @@ CASES |= {
     "type_has_field_defaults": typed({
         0: False, 3: False, 4: True, 5: False, 6: True, 7: False, 8: True, 9: (False, FAULT), 11: True, 12: False,
         15: (False, FAULT), 18: False, 99: (False, FAULT)}) + BROKEN,
+}
+# Each call of these keeps its row in a stack frame.
+WHILE, CONST_IF, RANGE, MINUS = 28, 60, 46, 22
+TAILS = [
+    node(NAME), node(NAME), node(BLOCK, last=0, flags=TAIL), node(BLOCK, last=0), node(IF, right=0, third=1),
+    node(MATCH, first=6), node(ARM, right=1, next=7), node(ARM, right=0), node(MATCH, first=9), node(NAME, right=0),
+    node(MATCH, first=11), node(ARM, right=1, next=99), node(MATCH, first=99), node(BLOCK, last=5, flags=TAIL)]
+SIGNS = rows(node(10, type=0, next=1), node(10, type=1), node(10, flags=PAD, type=1, next=3), node(10, type=0), node(10, type=99))
+SIGNED = rows(
+    described(3), described(3, flags=1), described(5, element=1), described(8, first=0), described(8, first=2), described(8, first=4),
+    described(5), described(7, element=1), described(5, element=3))
+CASES |= {
+    "check_pattern_literal": loops([
+        node(INTEGER), node(NAME), node(UNARY, 0, integer=MINUS), node(UNARY, 1, integer=MINUS), node(UNARY, 0, integer=23),
+        node(RANGE, 0, 2), node(RANGE, 1, 0), node(RANGE, 0, 99), node(UNARY, 99, integer=MINUS), node(UNARY, 99), node(RANGE),
+        node(RANGE, 5, 5),
+    ], {0: True, 1: False, 2: True, 3: False, 4: False, 5: True, 6: False, 7: (False, FAULT), 8: (False, FAULT),
+        9: (False, False), 10: (False, FAULT), 11: True, 99: (False, FAULT)}),
+    "check_tail_contains": [(f"{rows(*TAILS)},{i},{target}n", allowed, answer) for i, target, allowed, answer in [
+        ("2n", 0, True, True), ("2n", 1, True, False), ("3n", 0, True, False), ("3n", 3, True, True), ("4n", 1, True, True),
+        ("4n", 0, True, True), ("4n", 2, True, False), ("5n", 0, True, True), ("5n", 2, True, False), ("8n", 0, True, False),
+        ("10n", 1, False, True), ("10n", 0, False, FAULT), ("12n", 0, False, FAULT), ("13n", 0, True, True),
+        ("Z.weight(63n)", 0, True, False)]],
+    "check_obvious_void_body": loops([
+        node(NAME), node(EMPTY), node(BLOCK, last=1, flags=TAIL), node(BLOCK, last=0), node(BLOCK, last=0, flags=TAIL),
+        node(BLOCK, flags=TAIL), node(IF, right=1), node(IF, right=1, third=0), node(IF, right=0), node(MATCH, first=10),
+        node(ARM, right=1, next=11), node(ARM, right=2), node(MATCH, first=13), node(ARM, right=0, next=10), node(MATCH),
+        node(RETURN), node(RETURN, first=0), node(MATCH, first=99),
+    ], {0: False, 1: True, 2: True, 3: True, 4: False, 5: True, 6: True, 7: False, 8: False, 9: True, 12: False, 14: True,
+        15: True, 16: False, 17: (False, FAULT)}),
+    "check_valueless_tail": loops([
+        node(NAME), node(WHILE), node(IF, right=0), node(IF, right=0, third=0), node(IF, right=1, third=0), node(BLOCK),
+        node(BLOCK, last=0, flags=TAIL), node(MATCH, first=8), node(ARM, right=0, next=9), node(ARM, right=1),
+        node(MATCH, first=11), node(CONST_IF, right=1), node(MATCH, first=13), node(NAME, right=1), node(CONST_IF, right=0, third=1),
+        node(CONST_IF, right=0), node(MATCH, first=99),
+    ], {0: False, 1: True, 2: True, 3: False, 4: True, 5: True, 6: False, 7: True, 10: True, 12: False, 14: True, 15: False,
+        16: (False, FAULT)}),
+    "operation_unsigned_leaf": [(f"{SIGNS},{SIGNED},{i}n", *(a if isinstance(a, tuple) else (True, a))) for i, a in {
+        0: False, 1: True, 2: True, 3: True, 4: False, 5: (False, FAULT), 6: (False, FAULT), 7: False, 8: True,
+        99: (False, FAULT)}.items()],
 }
 CHANGES = {
     "model_top_const_eq": [("array kind", "420552", "420c52"), ("reference kind", "420752", "420c52"), ("flag kind", "420251", "420351")],
@@ -334,6 +374,21 @@ CHANGES = {
         ("next field", "1741206a4104", "1741246a4104"), ("padding", "42808020", "42808040"),
         ("answer after the fields", "0b0b410021020c00", "0b0b410121020c00"),
     ],
+    "check_pattern_literal": [
+        ("range kind", "422e52", "422f52"), ("second end", "1741286a", "1741246a"), ("a frame that stays", "20032400", "20042400"),
+    ],
+    "check_tail_contains": [
+        ("next arm", "1741206a4104", "1741246a4104"), ("arm kind", "422051", "422151"), ("a frame that stays", "20042400", "20052400"),
+    ],
+    "check_obvious_void_body": [
+        ("next arm", "1741206a4104", "1741246a4104"), ("empty kind", "422f51", "422e51"), ("a frame that stays", "20032400", "20042400"),
+    ],
+    "check_valueless_tail": [
+        ("next arm", "1741206a4104", "1741246a4104"), ("arm kind", "422051", "422151"), ("a frame that stays", "20032400", "20042400"),
+    ],
+    "operation_unsigned_leaf": [
+        ("next field", "1741206a4104", "1741246a4104"), ("array kind", "420552", "420652"), ("a frame that stays", "20032400", "20042400"),
+    ],
 }
 
 
@@ -408,7 +463,9 @@ def check(folder):
                   # The next field, the first row of an enum and the declaration of a type.
                   "cg_field_defaults": ["codegen/recursive/field-defaults", True, 0],
                   "type_has_field_defaults": ["codegen/recursive/declared-defaults"],
-                  "cg_snapshot_field": ["codegen/recursive/snapshot-field", False, 0]}
+                  "cg_snapshot_field": ["codegen/recursive/snapshot-field", False, 0],
+                  "check_pattern_literal": ["checker/recursive/pattern-literal"],
+                  "check_valueless_tail": ["checker/recursive/valueless-tail"]}
     if name in conditions:
         missing_route(record, *conditions[name])
     check_examples(folder, CASES[name])

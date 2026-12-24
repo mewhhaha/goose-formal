@@ -541,7 +541,7 @@ def audit_links(kernel, module, target, functions=None, deep=None, limited=()):
                 or type(main) is not int or not 0 <= main < 16384
                 or len(target["parameters"]) != arity or target["parameters"][1:] != ["i64", *rest]
                 or target["results"] not in (["i64"], ["bool"])
-                or target.get("result_abi") or "scratch_bytes" in target
+                or target.get("result_abi") or "scratch_bytes" in target and (not deep or target.get("limited"))
                 or target["calls"].count([main, arity]) != expected):
             raise ValueError("invalid recursive function binding")
         if nested and not descent and not deep and not layered:
@@ -3323,7 +3323,13 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                 arity, *bound = deep
                 if entries:
                     code = f"(Wasm_3a_attached {code} +{vector(entries)} +{visits})"
-                runner = (f"(Wasm_3a_limited__calls {code} +{slots} x{m} Target_3a_recursion {nat(arity)} "
+                fn = "Wasm_3a_limited__calls"
+                if "scratch_bytes" in wasm:
+                    # Each call of the query has a stack frame of its own.
+                    if entries:
+                        raise ValueError("a stack frame beside a query with other recursive queries")
+                    fn, code = "Wasm_3a_limited__frames", f"+{code}"
+                runner = (f"({fn} {code} +{slots} x{m} Target_3a_recursion {nat(arity)} "
                           f"{bounded(*bound)} +{visits})")
         elif nest is not None and "nested_calls" in wasm:
             if walk not in tables or wasm.get("recursive"):

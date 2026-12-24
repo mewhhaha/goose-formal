@@ -837,7 +837,10 @@ writes the laws for all levels of calls by induction on their number:
 
 It proves definedness and compilation, as for other automatic proofs.
 [Recursion.bend](../src/Recursion.bend) holds the lemmas on replies and
-routes that every such proof uses. The generator runs outside the trusted
+routes that every such proof uses. A query may copy its row, as
+`let n = p.nodes[node]` does. Each call then needs a stack frame, and
+[FrameRecursion.bend](../src/FrameRecursion.bend) has the lemmas that
+restore the frame of the caller. The receipt names the stack space. The generator runs outside the trusted
 part. When it finds no proof, for example because the condition leaves
 out a link that the query follows, it names the tests on the way to the
 fault it could not exclude.

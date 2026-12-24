@@ -4500,6 +4500,62 @@ def limited_calls(code: Code, +ls: Locals, m: Nat, target: Immediate, arity: Nat
   start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
   observe(limited(descend_as(calls,visits,target,arity,code),start,m,visits))
 
+# A query that copies a row keeps the copy in a stack frame while it calls
+# itself. The nested call starts with a frame of its own, whose addresses
+# count from zero again. Give it nothing that names the frame of its
+# caller, and give the caller its frame back only when the call has
+# restored both stack pointers and returned a flag. The marker is an empty
+# loop around the nested body, which no compiled loop looks like, because
+# every loop of the query itself has been unrolled.
+def apart_marker() -> Code:
+  Block{End{},End{}}
+
+def passable(value: Slot) -> Bool:
+  match value:
+    case Record{_,0n,_}: True{}
+    case Long{_}: True{}
+    case _: False{}
+
+def passed(ls: Locals) -> Bool:
+  match ls:
+    case SetAt{_,value,rest}: Bool.and(passable(value),passed(rest))
+    case _: True{}
+
+def alone(first: Flow) -> Flow:
+  match first:
+    case Run{+ls,EmptyStack{},Copying{Saved{},_,_}}:
+      Bool.pick(Flow,passed(ls),Run{ls,EmptyStack{},Plain{Saved{}}},Trap{})
+    case _: Trap{}
+
+def apart(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
+  match body:
+    case Block{End{},End{}}: alone(first)
+    case other: bounded(other,ls,state,first,m,limit)
+
+def give_back(+caller: State, f: Flow) -> Flow:
+  match f:
+    case Fork{b,yes,no}: Fork{b,give_back(caller,yes),give_back(caller,no)}
+    case Run{ls,Push{Flag{b},rest},Plain{Saved{}}}: Run{ls,Push{Flag{b},rest},caller}
+    case _: Trap{}
+
+def rejoined(body: Code, arity: Nat, stack: Stack, state: State, ls: Locals, m: Nat, normal: Flow) -> Flow:
+  match body:
+    case Loop{Block{End{},End{}},_}: give_back(state,normal)
+    case _: normal
+
+# The budget is the frame of one call. Every call has as much of its own.
+def framed(code: Code, f: Flow, m: Nat, +limit: Nat, budget: Nat) -> Flow:
+  dispatch(~advance_step,~apart,~rejoined,code,f,m,limit,limit,budget)
+
+def descend_apart(depth: Nat, +visits: Nat, +target: Immediate, +arity: Nat, +body: Code) -> Code:
+  match depth:
+    case 0n: exhausted()
+    case 1n+n: relink_as(body,target,arity,Loop{apart_marker(),descend_apart(n,visits,target,arity,body)},visits)
+
+def limited_frames(+code: Code, +ls: Locals, m: Nat, target: Immediate, arity: Nat, calls: Nat, +visits: Nat) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
+  observe(framed(descend_apart(calls,visits,target,arity,code),start,m,visits,frame_size(code)))
+
 # A callee that calls itself, with its number of arguments and of calls.
 type Query is Data:
   Query{index: Immediate, arity: Nat, calls: Nat}
