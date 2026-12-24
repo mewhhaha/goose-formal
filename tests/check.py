@@ -1245,6 +1245,9 @@ def compiler_runtime(name, folder):
         emission_stack.verify()
         import record_output
         record_output.check(folder)
+    elif name == "cg_normalize":
+        import normalize
+        normalize.check(folder)
     elif name in control_words.NAMES:
         control_words.check(folder)
     elif name == "cg_ws_pack_hflags":

@@ -786,8 +786,10 @@ class Capture:
             slots = f"{prefix}inputs({vals})"
             code = f"{prefix}code()"
             state = f"W.initial(W.get({slots},{output_position(self.evidence['functions'][0])}n))"
-            return (f"W.observe(W.limited_in({code},W.Run{{{slots},W.EmptyStack{{}},{state}}},"
-                    f"m,10n,W.allowance({code})))")
+            start = f"W.Run{{{slots},W.EmptyStack{{}},{state}}}"
+            if self.writer.get("frames"):
+                return f"W.observe(W.fixed_in({code},{start},m,W.reservation({code})))"
+            return f"W.observe(W.limited_in({code},{start},m,10n,W.allowance({code})))"
         if self.writer and self.writer.get("fixed"):
             return f"W.fixed_writer({args})"
         if self.writer and self.writer.get("deferred"):
@@ -2525,6 +2527,9 @@ class Projection:
             tree = self.writer_body(fn, statements, scope, slots[writer["position"]], writer)
             require(not any(k in writer for k in ("loop_bound", "scratch_blocks", "scratch_loops")),
                     "unsupported loop or scratch array beside a record")
+            if not entry["index"] and any("scratch_blocks" in f.get("writer", {}) for f in self.functions.values()):
+                # The scratch array of a callee is a frame above the caller's.
+                writer["frames"] = True
         elif (projected and not results and not entry["index"] and len(references) == 1
                 and entry["params"][1:] == [5, 5]
                 and [v["kind"] for v in statements] == [27, 10, 10, 27, 10, 10, 28, 36]):
@@ -5698,6 +5703,22 @@ class Projection:
                 and value["integer"] == 0 and self.record(value)["text"] == "0", "expected one scalar zero push")
         return f"G.GrowScalar{{{slots[0]}n,{slots[1]}n}}"
 
+    def writes_through(self, n):
+        """Whether a condition writes the buffer and always continues after it."""
+        if n["kind"] != 27:
+            return False
+        calls, pending = False, [n]
+        while pending:
+            n = pending.pop()
+            if n["kind"] == 33 or n["kind"] == 10:
+                return False
+            calls |= n["kind"] == 20
+            if n["kind"] == 11:
+                pending.extend(chain(self.nodes, n["first"]))
+            elif n["kind"] == 27:
+                pending.extend(row(self.nodes, n[k]) for k in ("right", "third") if n[k] >= 0)
+        return calls
+
     def writer_body(self, fn, statements, scope, out, writer, state=None):
         """Keep loop control and all updates in the captured syntax tree."""
         prefixes = []
@@ -5729,6 +5750,11 @@ class Projection:
                 break
             if k == 27:
                 self.record(n)
+                if self.writes_through(n):
+                    # Both arms run on to the next statement with the buffer
+                    # they leave behind.
+                    prefixes.append(f"G.Let{{{out}n, {self.writer_choice(fn, n, scope, out)},")
+                    continue
                 block = row(self.nodes, n["right"])
                 self.record(block)
                 require(n["type_id"] == 0 and n["third"] == -1 and block["kind"] == 11
@@ -6737,7 +6763,8 @@ class Projection:
         statements = list(chain(self.nodes, n["first"]))
         if statements and statements[0]["kind"] == 10:
             return self.scratch_prefix(fn, n, statements, scope, out)
-        calls = [self.write_action(s, scope) for s in statements]
+        calls = [self.writer_choice(fn, s, scope, out) if self.writes_through(s) else self.write_action(s, scope)
+                 for s in statements]
         tree = f"G.Name{{{out}n}}"
         for call in reversed(calls):
             tree = f"G.Let{{{out}n, {call}, {tree}}}"
@@ -6861,11 +6888,18 @@ class Projection:
         label = row(self.nodes, n["left"])
         self.record(label)
         require(sym["node"] == -1 and label["kind"] == 17 and label["symbol"] == n["symbol"]
-                and len(args) == 2, "expected a byte writer builtin")
+                and len(args) >= 2, "expected a byte writer builtin")
         slot, _ = self.ref_name(args[0], scope)
         name = row(self.tokens, sym["name_token"])["text"]
+        if name == "format" and (len(args) > 2 or args[1]["kind"] != 17):
+            require(n["type_id"] == 0, "expected a void format call")
+            return self.format_parts(args, slot, scope)
+        require(len(args) == 2, "expected a byte writer builtin")
         if name == "append":
             arg = args[1]
+            if arg["kind"] == 14 and arg["type_id"] == 12:
+                require(n["type_id"] == 0 and arg["captures"] == arg["coerced_type"] == -1, "invalid byte literal")
+                return f"G.Append{{G.Name{{{slot}n}}, {self.term(arg['id'], scope)}}}"
             self.record(arg)
             require(n["type_id"] == 0 and arg["kind"] == 17 and arg["symbol"] in scope
                     and arg["captures"] == arg["coerced_type"] == -1, "expected a byte array or slice name")
@@ -6890,6 +6924,36 @@ class Projection:
                 and ret["kind"] == 7 and ret["element"] == 6 and ret["flags"] == 0,
                 "expected the byte push builtin")
         return f"G.Push{{G.Name{{{slot}n}}, {self.term(args[1]['id'], scope)}}}"
+
+    def format_parts(self, args, slot, scope):
+        """Append each literal and signed number in turn.
+
+        Later parts are read after earlier ones are written, so none of
+        them may look at the buffer.
+        """
+        buffer, *parts = args
+        steps = []
+        for part in parts:
+            self.record(part)
+            require(part["captures"] == part["coerced_type"] == -1, "format part conversion")
+            pending = [part["id"]]
+            while pending:
+                item = row(self.nodes, pending.pop())
+                require(item["kind"] != 17 or item["symbol"] != buffer["symbol"], "format part reads its buffer")
+                pending.extend(item[k] for k in ("left", "right", "third") if item[k] >= 0)
+                pending.extend(child["id"] for child in chain(self.nodes, item["first"]))
+            if part["kind"] == 14 and part["type_id"] == 12:
+                steps.append(f"G.Append{{G.Name{{{slot}n}}, {self.term(part['id'], scope)}}}")
+                continue
+            require(part["type_id"] == 5, "expected a literal or an i64 in formatted text")
+            self.check_type(5)
+            value = self.term(part["id"], scope)
+            temp = self.temporary({"id": self.bindings[buffer["symbol"]]["owner"]}, part)
+            steps.append(f"G.Let{{{temp}n, {value}, G.Append{{G.Name{{{slot}n}}, G.SignedText{{{temp}n}}}}}}")
+        tree = steps.pop()
+        for step in reversed(steps):
+            tree = f"G.Let{{{slot}n, {step}, {tree}}}"
+        return tree
 
     def guarded_scan(self, fn, arm, outer, saved):
         """A guarded local reduction with a cursor and Boolean flags.
