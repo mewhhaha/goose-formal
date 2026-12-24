@@ -10,19 +10,23 @@ import ./Semantics.bend as S
 
 # A word absorbed by the 128-bit hash. A large marker constant stays
 # in bits, while a table supplies an ordinary word. Hash.seeded proves
-# that XOR with the bits is XOR with the number they represent.
+# that XOR with the bits is XOR with the number they represent. The
+# signed literal -1 is its own marker, a word with every bit set.
 type Item is Data:
   Marker{bits: List<&2,Bool>}
+  Ones{}
   Cell{value: Nat}
 
 def value(t: Item) -> S.Value:
   match t:
     case Marker{bits}: S.Good{S.Flags{bits}}
+    case Ones{}: S.boundary(True{},0n)
     case Cell{x}: S.word(x)
 
 def mix(x: Nat,t: Item) -> Nat:
   match t:
     case Marker{bits}: S.seeded(64n,bits,x)
+    case Ones{}: B.xor_negative(x,0n)
     case Cell{y}: B.exclusive(64n,x,y)
 
 # Four lanes and the number of words absorbed so far.
@@ -53,6 +57,7 @@ def closed(lanes: C.Lanes,+k: Nat,+t: Item,+p: S.Policy) ->
   {finish(S.Good{C.state(lanes,U.words(k))},value(t),p) == S.Good{atom(after(lanes,k,t))} : S.Value}:
   match lanes t:
     case C.Four{a,b,c,d} Marker{bits}: {==}
+    case C.Four{a,b,c,d} Ones{}: {==}
     case C.Four{a,b,c,d} Cell{x}: {==}
 
 # The round has already run. Its last XOR and the word count follow.
@@ -123,6 +128,8 @@ def called(h: State,+t: Item) ->
   match h t:
     case Hash{+a,+b,+c,+d,+k} Marker{+bits}:
       begin(a,b,c,d,k,Marker{bits},S.Flags{bits},S.seeded(64n,bits,d),{==},{==},{==})
+    case Hash{+a,+b,+c,+d,+k} Ones{}:
+      begin(a,b,c,d,k,Ones{},S.Limit{True{},0n},B.xor_negative(d,0n),{==},{==},{==})
     case Hash{+a,+b,+c,+d,+k} Cell{+x}:
       begin(a,b,c,d,k,Cell{x},S.Word{x},B.exclusive(64n,d,x),{==},{==},{==})
 
@@ -186,6 +193,8 @@ def absorbed(h: State,t: Item,+env: G.Env,+p: S.Policy,+code: G.Expr,round: Roun
   match h t:
     case Hash{+a,+b,+c,+d,+k} Marker{+bits}:
       step(a,b,c,d,k,Marker{bits},S.Flags{bits},S.seeded(64n,bits,d),env,p,code,{==},{==},{==},round)
+    case Hash{+a,+b,+c,+d,+k} Ones{}:
+      step(a,b,c,d,k,Ones{},S.Limit{True{},0n},B.xor_negative(d,0n),env,p,code,{==},{==},{==},round)
     case Hash{+a,+b,+c,+d,+k} Cell{+x}:
       step(a,b,c,d,k,Cell{x},S.Word{x},B.exclusive(64n,d,x),env,p,code,{==},{==},{==},round)
 

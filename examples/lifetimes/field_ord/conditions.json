@@ -1,0 +1,17 @@
+[
+  {"function": "life_fpw_field_ord", "requires":
+    ["||", ["||", ["signed<", "field_node", 0], ["signed>=", "field_node", ["len", ["field", "ctx", "global_node_canon"]]]],
+      ["||", ["signed>=", ["widen", ["cell", ["field", "ctx", "global_node_canon"], "field_node", "value"]], 0],
+        ["&&", ["<", "field_node", ["len", ["field", "ctx", "nodes"]]],
+          ["||",
+            ["||", ["signed<", ["widen", ["cell", ["field", "ctx", "nodes"], "field_node", "token"]], 0],
+              ["signed>=", ["widen", ["cell", ["field", "ctx", "nodes"], "field_node", "token"]], ["len", ["field", "ctx", "tokens"]]]],
+            ["&&",
+              ["signed>=", ["widen", ["cell", ["field", "ctx", "tokens"], ["widen", ["cell", ["field", "ctx", "nodes"], "field_node", "token"]], "end"]], 0],
+              ["&&",
+                ["<=", ["widen", ["cell", ["field", "ctx", "tokens"], ["widen", ["cell", ["field", "ctx", "nodes"], "field_node", "token"]], "start"]],
+                  ["widen", ["cell", ["field", "ctx", "tokens"], ["widen", ["cell", ["field", "ctx", "nodes"], "field_node", "token"]], "end"]]],
+                ["<=", ["widen", ["cell", ["field", "ctx", "tokens"], ["widen", ["cell", ["field", "ctx", "nodes"], "field_node", "token"]], "end"]],
+                  ["len", ["field", "ctx", "text"]]]]]]]]]},
+  {"function": "cache_sp_bytes", "requires": ["signed>=", ["len", "data"], 0]}
+]
