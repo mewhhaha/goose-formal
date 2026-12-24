@@ -474,19 +474,30 @@ def arity_checks(folder, record):
     print("Rejected 4 other argument counts")
 
 
-def missing_route(record, name, second=False, at=-1):
-    """A condition that leaves out a link the query follows gets no proof."""
+def missing_route(record, name, second=False, at=-1, start=False):
+    """A condition that leaves out a link the query follows, or its tests on the start, gets no proof."""
     conditions = json.loads((ROOT / f"examples/{name}.json").read_text())
     requires = conditions[0]["requires"]
     ends = requires[1] if requires[0] == "&&" else requires
-    (ends[4][1] if second else ends[3]).pop(at)
+    routes = ends[4][1] if second else ends[3]
+    if start:
+        conditions[0]["requires"] = ends
+    elif len(routes) > 1:
+        routes.pop(at)
+    else:
+        # The only route keeps its links, but starts at rows of no kind.
+        assert routes[0][0][:2] == ["==", "kind"]
+        routes[0][0][2] = 99
     with tempfile.TemporaryDirectory() as work:
         path = Path(work) / "conditions.json"
         path.write_text(json.dumps(conditions))
         result = subprocess.run([ROOT / "gooxedo", "verify", record["source"], record["function"], "--module", record["module"],
                                  "--auto", "--wasm", "-O2", "--contracts", path], capture_output=True, text=True)
-    assert result.returncode and "Safety.total: found no proof that the condition excludes a fault" in result.stderr, result.stderr
-    print("Refused a condition without one of the links")
+    # Without the test on the depth, the generator does not start.
+    refusal = "and `signed>= 0` for the depth" if start and conditions[0]["params"].count("i64") == 2 else (
+        "Safety.total: found no proof that the condition excludes a fault")
+    assert result.returncode and refusal in result.stderr, result.stderr
+    print("Refused a condition without", "a test on the start" if start else "one of the links")
 
 
 def check(folder):
@@ -502,12 +513,16 @@ def check(folder):
                   "type_has_field_defaults": ["codegen/recursive/declared-defaults"],
                   "cg_snapshot_field": ["codegen/recursive/snapshot-field", False, 0],
                   "check_pattern_literal": ["checker/recursive/pattern-literal"],
+                  "check_pattern_first": ["checker/recursive/pattern-first"],
                   "check_pattern_last": ["checker/recursive/pattern-last"],
+                  "model_resizable_array_in": ["checker/recursive/resizable-array"],
                   "check_valueless_tail": ["checker/recursive/valueless-tail"],
                   "check_tail_contains": ["checker/recursive/tail-contains"],
                   "check_obvious_void_body": ["checker/recursive/obvious-void-body"],
                   "operation_unsigned_leaf": ["checker/recursive/unsigned-leaf", True]}
     if name in conditions:
         missing_route(record, *conditions[name])
+    if name in ("check_pattern_first", "model_resizable_array_in"):
+        missing_route(record, *conditions[name], start=True)
     check_examples(folder, CASES[name])
     reject_wasm(folder, record, CHANGES[name], goal="inner_level")

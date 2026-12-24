@@ -496,7 +496,7 @@ class Search:
                 number = other.args[0].args[1]
                 same = Term(test.name, (Term("Nat.cmp", (number, value)),))
                 lemma = f"Rec.equal_test({', '.join(map(self.text.show, (field, number, value)))},{name})"
-                return test, same, f"Equal.sym(Bool,{self.text.show(same)},{self.text.show(test)},{lemma})"
+                return test, same, f"Equal.sym(Bool,{self.text.show(test)},{self.text.show(same)},{lemma})"
             if self.total and other.args[0].args[1] == field:
                 first = other.args[0].args[0]
                 lemma = f"Rec.equal_test({', '.join(map(self.text.show, (first, field, value)))},{name})"

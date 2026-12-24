@@ -1706,7 +1706,8 @@ Only the query itself may have a frame, not its callees, and it may not
 call other recursive queries.
 [Small bodies](../tests/frame_calls.py) check each of these rules.
 
-A read-only predicate on the same record may call these queries, also
+A read-only predicate on the same record may call these queries if they
+answer with a flag, also
 if it is one of them. Its capture lists each one by function index with its own number of calls,
 taken from the guard or from the row count, and the Wasm model attaches a
 bounded copy of the body at every call to that index. A caller that

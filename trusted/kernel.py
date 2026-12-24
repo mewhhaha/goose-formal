@@ -2626,7 +2626,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                 or not 2 <= len(root["params"]) <= (6 if "marks" in deep else 5) or root["slots"] != list(range(len(root["params"])))
                 or root["params"] != [projected["id"], *[5] * (len(root["params"]) - 1)]
                 or set(deep) - {"marks"} != {"last" if "last" in deep else "table", "targets"}
-                or "marks" in deep and (deep["marks"] is not True or "last" in deep) or "last" in deep and len(root["params"]) != 3
+                or "marks" in deep and (deep["marks"] is not True or "last" in deep or root["results"] != [1]) or "last" in deep and len(root["params"]) != 3
                 or any(type(deep[k]) is not int or not 0 <= deep[k] < 254 for k in deep if k not in ("targets", "marks"))
                 or not deep["targets"] or len(set(deep["targets"])) != len(deep["targets"])):
             raise ValueError("wrong depth-limited receiver, parameters or calls")
