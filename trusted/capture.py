@@ -1326,6 +1326,8 @@ class Projection(GeneralLoops):
         self.specialization = specialization
         self.separate_masks = separate_masks
         self.pointer_bytes = ir.get("pointer_bytes")
+        # The declaration of the record that holds the module variables.
+        self.module_record = ir.get("module_record")
         self.nodes = ir["nodes"]
         self.tokens = ir["tokens"]
         self.types = ir["types"]
@@ -1611,12 +1613,38 @@ class Projection(GeneralLoops):
                                  "name": name["text"]}
         return f"G.Name{{{self.globals[sym]['slot']}n}}"
 
+    def variable_layout(self, fields):
+        """The sizes of the module variables and their offsets from the first address of the module.
+
+        A declaration of an unknown kind ends the list, since every later address depends on it.
+        """
+        places, address = {}, 1024
+        for i in range(len(self.symbols)):
+            symbol = row(self.symbols, i)
+            if symbol["owner"] != -1 or not symbol["flags"] & 2 or symbol["type_id"] < 0:
+                continue
+            decl = row(self.nodes, symbol["node"])
+            require(symbol["flags"] in (2, 10) and decl["kind"] == 10 and decl["symbol"] == i
+                    and decl["type_id"] == symbol["type_id"], "unsupported module data declaration")
+            try:
+                size, align = self.global_size(row(self.types, symbol["type_id"]))
+            except ValueError:
+                break
+            address += -address % align
+            places[decl["token"]] = size, address - 1024
+            address += size
+        found = [places.get(f["token"], (0, None)) for f in fields]
+        return [size for size, _ in found], [offset for _, offset in found]
+
     def record_layout(self, table, capture=True):
         require(table["kind"] == 8 and table["flags"] == 0, "expected ordinary record")
         decl = row(self.nodes, table["declaration"])
         fields = list(chain(self.nodes, table["first"]))
         require(decl["kind"] == 5 and decl["type_id"] == table["id"]
                 and decl["first"] == table["first"] and fields, "invalid record declaration")
+        if decl["id"] == self.module_record:
+            sizes, offsets = self.variable_layout(fields)
+            return decl, fields, sizes, offsets, max(o + n for o, n in zip(offsets, sizes) if o is not None), 8
         # A root has one pointer per field in the checked table. The
         # emitted frame instead contains the components themselves.
         owner = bool(decl["flags"] & (1 << 43))
@@ -1720,6 +1748,7 @@ class Projection(GeneralLoops):
         if "observed" in ref:
             ty = field["type_id"]
             offset = ref["frame_offsets"][ordinal] if "frame_offsets" in ref else field["integer"]
+            require(offset is not None, "unknown address of a module variable")
             info = {"ordinal": ordinal, "type": ty, "name": token["text"], "offset": offset}
             for user in self.active:
                 self.field_uses[user].add((ref["element"], ordinal))
@@ -1809,7 +1838,7 @@ class Projection(GeneralLoops):
         if self.functions:
             return self.given.get(fn["id"])
         rows = self.nodes.source
-        for n in rows if isinstance(rows, list) else rows.values():
+        for n in rows.values() if isinstance(rows, dict) else rows:
             if n["kind"] == 20 and n["symbol"] == fn["symbol"] and n["first"] >= 0:
                 n = row(self.nodes, n["id"])
                 args = list(chain(self.nodes, n["first"]))
@@ -11525,7 +11554,7 @@ class ReadTable:
 
     def __init__(self, source):
         self.source = source
-        self.limit = len(source) if isinstance(source, list) else max(source, default=-1) + 1
+        self.limit = max(source, default=-1) + 1 if isinstance(source, dict) else len(source)
         self.used = {}
 
     def __len__(self):
@@ -11566,7 +11595,7 @@ def capture_root(ir, root, *, specialization=False, separate_masks=False, genera
 
 def project_root(ir, root, *, specialization=False, separate_masks=False, general=False, steps=False):
     tables = {name: ReadTable(ir[name]) for name in TABLES}
-    project = Projection(dict(tables, pointer_bytes=ir.get("pointer_bytes")), specialization=specialization,
+    project = Projection(dict(tables, pointer_bytes=ir.get("pointer_bytes"), module_record=ir.get("module_record")), specialization=specialization,
                          separate_masks=separate_masks, general=general, steps=steps)
     fn = project.function(row(project.nodes, root))
     name = fn["function"]
