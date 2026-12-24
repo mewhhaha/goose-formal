@@ -211,6 +211,7 @@
   {"function": "life_isl_enc_cls_ord", "module": "checker_lifetimes.goose", "proofs": "slice_queries/class_ordinal", "contracts": "slice_queries/class_ordinal/conditions.json"},
   {"function": "life_isl_can_decode_root", "module": "checker_lifetimes.goose", "contracts": "stored_records/can_decode/conditions.json", "auto": true},
   {"function": "life_only_static", "module": "checker_lifetimes.goose", "contracts": "loops/life_only_static.json", "auto": true},
+  {"function": "life_pop_holds", "module": "checker_lifetimes.goose", "contracts": "loops/life_pop_holds.json", "auto": true},
   {"function": "ws_callees_subset", "module": "watch_session.goose", "contracts": "loops/ws_callees_subset.json", "auto": true},
   {"function": "coro_for_find", "module": "model.goose", "contracts": "loops/coro_for_find.json", "auto": true},
   {"function": "coro_oneof_find", "module": "model.goose", "contracts": "loops/coro_oneof_find.json", "auto": true},

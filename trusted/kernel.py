@@ -969,7 +969,7 @@ def pushed_tables(capture, record, nodes):
     tokens = {t["id"]: t["text"] for t in capture["tokens"]}
     types = {t["id"]: t for t in capture["components"]}
     owners = record_owners(capture, record, nodes)
-    idle = idle_growth(nodes, tokens)
+    idle = set() if any("loops" in fn for fn in capture["functions"]) else idle_growth(nodes, tokens)
     found = []
     for i, push in nodes.items():
         if push["kind"] != 20 or tokens[push["token"]] != "push" or i in idle:
@@ -1155,7 +1155,7 @@ def borrowed_array(capture, record):
 
 
 def table_layout(field, nodes, tokens, types, writable=False, revision=False, record_owner=None, owners=(), rewritten=(),
-                 rebuild=None, enlarged=False, views=None, outer=None, keyed=False, extended=False):
+                 rebuild=None, enlarged=False, views=None, outer=None, keyed=False, extended=False, looped=False):
     """Derive stride, offsets and column ordinals from archived declarations."""
     views = views or {}
     outer = outer or types[nodes[field]["type_id"]]
@@ -1175,7 +1175,8 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             raise ValueError("invalid mutable row type")
     else:
         raise ValueError("invalid table reference")
-    idle = idle_growth(nodes, tokens) if keyed else ()
+    # A function with modelled loops has no loop that only grows an array.
+    idle = idle_growth(nodes, tokens) if keyed and not looped else ()
     # The helper of a slot write appends through its own parameter.
     append = extended or any(call["id"] not in idle for call in array_calls("push", nodes, tokens, field, views))
     record = types[array["element"]]
@@ -1708,7 +1709,8 @@ def projected_fields(capture, record, stored=None):
                 info["table"] = table_layout(field, nodes, tokens, components, writable, revision, record, owners,
                                              [record["fields"][k] for k in rewrites],
                                              rebuild and record["fields"][rebuild["count"]],
-                                             "resized" in entry, views, keyed=keyed, extended=extended)
+                                             "resized" in entry, views, keyed=keyed, extended=extended,
+                                             looped="loops" in entry)
                 # List updates and writers of several records check their own stores and table roles.
                 if (not entry.get("link") and "stores" not in entry
                         and not info["table"].keys() & {"revise", "append", "grow"}
@@ -2300,17 +2302,17 @@ def audit_inputs(kernel, signature, capture, function, target):
                 or target["calls"].count([target["function_index"], len(root["params"])]) != 2 - bool(queries)):
             raise ValueError("recursive search differs from the source traversal")
     keyed = root.get("keyed")
-    if "keyed" in root and (type(keyed) is not list or not keyed or any(type(k) is not int for k in keyed)
+    if "keyed" in root and (type(keyed) is not list or any(type(k) is not int for k in keyed)
                             or keyed != sorted(set(keyed)) or not projected or root["results"]
                             or link or revision is not None or receiver is not None
                             or any(k in root for k in ("guarded_push", "emission", "row_argument", "walk", "resized",
                                                   "stores", "edit_append", "trace", "extension", "lists"))):
         raise ValueError("invalid update of several tables")
     # Each loop aborts the model if entered and traps in the quoted code.
-    loops = sum(n["kind"] == 28 for n in capture["nodes"]) if keyed is not None else 0
+    loops = sum(n["kind"] == 28 for n in capture["nodes"]) if keyed is not None and "loops" not in root else 0
     if type(root.get("idle_loops", 0)) is not int or root.get("idle_loops", 0) != loops:
         raise ValueError("unlisted growth loop")
-    if "pushes" in root and (keyed is None or not root["pushes"] or repr(root["pushes"]) != repr(
+    if "pushes" in root and (keyed is None or "loops" in root or not root["pushes"] or repr(root["pushes"]) != repr(
             pushed_tables(capture, projected, {n["id"]: n for n in capture["nodes"]}))):
         raise ValueError("invalid pushes beside several tables")
     slice_edit = False

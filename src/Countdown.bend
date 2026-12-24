@@ -5,6 +5,7 @@ import ./ByteWord.bend as Y
 import ./Bits.bend as L
 import ./ConstantWrap.bend as X
 import ./Edges.bend as E
+import ./Enlarge.bend as N
 import ./LinkedGuard.bend as K
 import ./Positive.bend as P
 import ./RootPath.bend as R
@@ -15,7 +16,7 @@ import ./SignedOrder.bend as O
 # A loop over the elements of a table starts with one round more than the
 # table has elements. Its index and its remaining rounds always add up to
 # that number, so the rounds cannot run out before the index reaches the end.
-def Left(rounds: Nat, +at: Nat, +size: Nat) -> Type:
+def Left(rounds: Nat, +at: Nat, +size: Nat) -> Data:
   match rounds:
     case 0n:
       Empty
@@ -23,7 +24,7 @@ def Left(rounds: Nat, +at: Nat, +size: Nat) -> Type:
       {Nat.add(at,rest) == size : Nat}
 
 # Before the end, the next index is exact and the invariant holds again.
-def Turn(inside: Cmp, exact: Bool, +next: Nat, +rest: Nat, +size: Nat) -> Type:
+def Turn(inside: Cmp, exact: Bool, +next: Nat, +rest: Nat, +size: Nat) -> Data:
   match inside exact:
     case LT{} True{}:
       Left(rest,next,size)
@@ -121,6 +122,16 @@ def next(+rest: Nat, +at: Nat, +size: Nat, +small: {Z.high(63n,size) == False{} 
   turn(at,rest,
     %Equal.sym(Nat,Nat.add(at,rest),size,left) : {Z.high(63n,_) == False{} : Bool}
     small)
+
+# A value that passed a test for equality with a constant can be replaced.
+def equal(a: Nat, b: Nat, ok: {Nat.is_eq(a,b) == True{} : Bool}) -> {b == a : Nat}:
+  match a b:
+    case 0n 0n: {==}
+    case 0n 1n+j: Empty.absurd({1n+j == 0n : Nat},N.conflict(ok))
+    case 1n+i 0n: Empty.absurd({0n == 1n+i : Nat},N.conflict(ok))
+    case 1n+i 1n+j:
+      %equal(i,j,ok) : {1n+j == 1n+_ : Nat}
+      {==}
 
 # A loop that counts down from the length has one round more than its index.
 def Down(rounds: Nat, +at: Nat, +size: Nat) -> Type:
@@ -318,25 +329,3 @@ def below_zero(+k: Nat) -> {Z.high(k,S.difference(1n+k,0n,1n)) == True{} : Bool}
 
 def minus_one() -> {Z.compare(S.difference(64n,0n,1n),0n) == LT{} : Cmp}:
   negative(S.difference(64n,0n,1n),below_zero(63n))
-
-# One number cannot equal two different constants.
-def Truth(b: Bool) -> Type:
-  match b:
-    case True{}:
-      Unit
-    case False{}:
-      Empty
-
-def other(n: Nat, a: Nat, b: Nat, same: {True{} == Cmp.is_eq(Nat.cmp(n,a)) : Bool},
-          differ: {False{} == Cmp.is_eq(Nat.cmp(a,b)) : Bool}) -> {False{} == Cmp.is_eq(Nat.cmp(n,b)) : Bool}:
-  match n a b:
-    case 0n 0n b:
-      differ
-    case 0n 1n+i b:
-      Empty.absurd({False{} == Cmp.is_eq(Nat.cmp(0n,b)) : Bool},%same : Truth(_) Unit{})
-    case 1n+k 0n b:
-      Empty.absurd({False{} == Cmp.is_eq(Nat.cmp(1n+k,b)) : Bool},%same : Truth(_) Unit{})
-    case 1n+k 1n+i 0n:
-      {==}
-    case 1n+k 1n+i 1n+j:
-      other(k,i,j,same,differ)
