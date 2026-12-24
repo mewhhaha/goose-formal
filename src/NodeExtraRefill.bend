@@ -78,3 +78,74 @@ def sought(+h: X.Hash, +hash: Q.Hashed(h), +o: A.Site, +g: List<&2,List<&2,Nat>>
   F.finds(h,hash,D.left(o,g),u,m,{==},
     %Equal.sym(List<&2,List<&2,Nat>>,U.rows(u),D.rows(o),same) : P.Few(S.rows(_)) few,
     %Equal.sym(List<&2,List<&2,Nat>>,U.rows(u),D.rows(o),same) : Q.Ready(g,S.rows(_)) ready,enough(o,g))
+
+# The table after a visit is the one that the source gets for this row.
+def stored(+g: List<&2,List<&2,Nat>>, +j: Nat, +i: Nat, +few: P.Few(i)) -> {D.after(g,j,i) == X.put(g,j,1n+i) : List<&2,List<&2,Nat>>}:
+  %R.entry(i,few) : {D.after(g,j,i) == X.put(g,j,_) : List<&2,List<&2,Nat>>}
+  R.put(g,j,B.low(32n,S.sum(64n,i,1n)))
+
+def Next(+o: A.Site, +g: List<&2,List<&2,Nat>>, +i: Nat, +edit: W.Slot, +m: Nat, +new: List<&2,List<&2,Nat>>) -> Type:
+  Laps.Goes(D.visit(o,g,i,edit,m),[6n],D.scope(o),D.before(o,new,1n+i,D.copied(o,i)))
+
+def filled(entry: Nat, +o: A.Site, +g: List<&2,List<&2,Nat>>, +i: Nat, +edit: W.Slot, +m: Nat, +j: Nat, row: D.Row(o,i,True{}), +sought: D.Sought(o,g,i,m,j,entry),
+           +below: {Nat.is_lt(j,S.rows(g)) == True{} : Bool}) -> D.Goes(o,g,i,edit,m,j):
+  match entry:
+    case 0n: D.fills(o,g,i,edit,m,j,row,sought,R.reversed(Nat.cmp(j,S.rows(g)),below),below)
+    case 1n+r: D.repeats(o,g,i,edit,m,j,row,sought,R.reversed(Nat.cmp(j,S.rows(g)),below),below)
+
+def counted(+i: Nat, +few: P.Few(i)) -> {S.sum(64n,i,1n) == 1n+i : Nat}:
+  E.successor(63n,i,P.low(i,few))
+
+def inside(+h: X.Hash, +g: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +key: Nat, slot: Q.Slot(h,g,ys,key)) -> {Nat.is_lt(X.position(h,g,ys,key),S.rows(g)) == True{} : Bool}:
+  (exact,less) = slot
+  less
+
+def within(+h: X.Hash, +hash: Q.Hashed(h), +g: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +key: Nat, +ready: Q.Ready(g,S.rows(ys))) -> {Nat.is_lt(X.position(h,g,ys,key),S.rows(g)) == True{} : Bool}:
+  inside(h,g,ys,key,Q.answered(h,hash,g,ys,key,ready))
+
+# What a visit does, for either sign of the row's node.
+def turned(b: Bool, +h: X.Hash, +hash: Q.Hashed(h), +o: A.Site, +g: List<&2,List<&2,Nat>>, +i: Nat, +edit: W.Slot, +m: Nat, +few: P.Few(S.rows(D.rows(o))), +small: P.Few(i),
+           +less: {Nat.is_lt(i,S.rows(D.rows(o))) == True{} : Bool}, +sign: {Z.high(31n,T.get(D.rows(o),i)) == b : Bool}, +ready: Q.Ready(g,S.rows(D.rows(o)))) ->
+  Next(o,g,i,edit,m,Bool.pick(List<&2,List<&2,Nat>>,b,X.put(g,position(h,o,g,i),1n+i),g)):
+  match b:
+    case False{}:
+      %counted(i,small) : Laps.Goes(D.visit(o,g,i,edit,m),[6n],D.scope(o),D.before(o,g,_,D.copied(o,i)))
+      D.skips(o,g,i,edit,m,row(o,i,False{},less,sign))
+    case True{}:
+      +j = position(h,o,g,i)
+      %counted(i,small) : Laps.Goes(D.visit(o,g,i,edit,m),[6n],D.scope(o),D.before(o,X.put(g,j,1n+i),_,D.copied(o,i)))
+      %stored(g,j,i,small) : Laps.Goes(D.visit(o,g,i,edit,m),[6n],D.scope(o),D.before(o,_,S.sum(64n,i,1n),D.copied(o,i)))
+      filled(T.get(g,j),o,g,i,edit,m,j,row(o,i,True{},less,sign),sought(h,hash,o,g,i,m,few,ready),within(h,hash,g,D.rows(o),D.key(o,i),ready))
+
+# What the frame holds at the end.
+def framed(n: Nat, +o: A.Site, +i: Nat, +edit: W.Slot) -> W.Slot:
+  match n:
+    case 0n: edit
+    case 1n+k: framed(k,o,1n+i,D.copied(o,i))
+
+def Refilled(+k: Nat, +n: Nat, +h: X.Hash, +o: A.Site, +g: List<&2,List<&2,Nat>>, +i: Nat, +edit: W.Slot, +m: Nat) -> Type:
+  {D.laps(k,D.visit(o,g,i,edit,m),o,m) == behind(o,X.rehash(n,h,g,D.rows(o),i),S.rows(D.rows(o)),framed(n,o,i,edit)) : W.Flow}
+
+def ended(+k: Nat, +h: X.Hash, +o: A.Site, +g: List<&2,List<&2,Nat>>, +i: Nat, +edit: W.Slot, +m: Nat, +sum: {i == S.rows(D.rows(o)) : Nat}) -> Refilled(k,0n,h,o,g,i,edit,m):
+  %sum : {D.laps(k,D.visit(o,g,i,edit,m),o,m) == behind(o,g,_,edit) : W.Flow}
+  Laps.off(~W.note_inner,D.visit(o,g,i,edit,m),k,L.enter(),[6n],D.scope(o),m,8288n,behind(o,g,i,edit),
+    leaves(o,g,i,edit,m,%sum : {Nat.is_ge(i,_) == True{} : Bool} A.least(i)))
+
+def again(+k: Nat, +n: Nat, +h: X.Hash, +o: A.Site, +g: List<&2,List<&2,Nat>>, +i: Nat, +edit: W.Slot, +m: Nat, ok: Next(o,g,i,edit,m,X.enter(h,g,D.rows(o),i)),
+          ih: Refilled(k,n,h,o,X.enter(h,g,D.rows(o),i),1n+i,D.copied(o,i),m)) -> Refilled(1n+k,1n+n,h,o,g,i,edit,m):
+  +new = X.enter(h,g,D.rows(o),i)
+  Equal.trans(W.Flow,D.laps(1n+k,D.visit(o,g,i,edit,m),o,m),D.laps(k,D.visit(o,new,1n+i,D.copied(o,i),m),o,m),behind(o,X.rehash(n,h,new,D.rows(o),1n+i),S.rows(D.rows(o)),framed(n,o,1n+i,D.copied(o,i))),
+    Laps.again(~W.note_inner,D.visit(o,g,i,edit,m),k,L.enter(),[6n],D.scope(o),m,8288n,D.before(o,new,1n+i,D.copied(o,i)),ok),ih)
+
+def refills(k: Nat, n: Nat, +w: Nat, +depth: Y.Depth(w), +h: X.Hash, +hash: Q.Hashed(h), +o: A.Site, +g: List<&2,List<&2,Nat>>, +i: Nat, +edit: W.Slot, +m: Nat, +few: P.Few(S.rows(D.rows(o))),
+            +sum: {Nat.add(n,i) == S.rows(D.rows(o)) : Nat}, +kept: Y.Kept(w,g,S.rows(D.rows(o)),P.ahead(n,D.rows(o),i)), +room: {Nat.is_le(n,k) == True{} : Bool}) -> Refilled(k,n,h,o,g,i,edit,m):
+  match k n:
+    case +k 0n: ended(k,h,o,g,i,edit,m,sum)
+    case 0n 1n+ +n: Empty.absurd(Refilled(0n,1n+n,h,o,g,i,edit,m),E.conflict(room))
+    case 1n+ +k 1n+ +n:
+      +less = H.before(n,i,S.rows(D.rows(o)),sum)
+      +small = V.shrunk(30n,i,S.rows(D.rows(o)),less,few)
+      again(k,n,h,o,g,i,edit,m,
+        turned(Z.high(31n,T.get(D.rows(o),i)),h,hash,o,g,i,edit,m,few,small,less,{==},Y.ready(w,depth,g,S.rows(D.rows(o)),P.ahead(1n+n,D.rows(o),i),kept)),
+        refills(k,n,w,depth,h,hash,o,X.enter(h,g,D.rows(o),i),1n+i,D.copied(o,i),m,few,H.next(n,i,S.rows(D.rows(o)),sum),
+          Y.kept(Z.high(31n,T.get(D.rows(o),i)),w,h,g,D.rows(o),i,P.ahead(n,D.rows(o),1n+i),small,less,{==},kept),room))
