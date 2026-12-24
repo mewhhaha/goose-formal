@@ -48,7 +48,9 @@ def source(folder):
     # A changed value is a legal program with another tree.
     tree = body.modules()["Capture.bend"]
     assert len(stores) == 8
-    zero = sign["right"]
+    # A node has one place in a tree, so the change needs a literal of its own.
+    zero = max(nodes) + 1
+    nodes[zero] = {**nodes[sign["right"]], "id": zero}
     for node in (starts[at["symbol"]], *stores):
         node["right"], prior = zero, node["right"]
         assert capture_root(ir, root).modules()["Capture.bend"] != tree
