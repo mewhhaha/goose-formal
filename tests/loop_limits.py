@@ -204,7 +204,9 @@ def evidence():
     refuse(lambda f: f.update(deep={"table": 2}), functions=(root, callee, query))
     refuse(lambda f: f.update(loops=[]), where=2, functions=(root, callee, query))
     refuse(lambda f: f.update(walk=[3, 2]), where=1, functions=(root, callee, query))
-    print("Refused 31 lists of loop limits")
+    for key in ("stores", "resized", "lists", "counter_loop", "span", "rounds"):
+        refuse(lambda f: f.update({key: 0}), where=2, functions=(root, callee, query))
+    print("Refused 37 lists of loop limits")
 
 
 if __name__ == "__main__":

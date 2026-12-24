@@ -84,3 +84,58 @@ export function lengthQuery(call, programTables, globals) {
   assert(Object.values(totals).every(n => n > 100), JSON.stringify(totals));
   console.log("opt_length_le matched", JSON.stringify(totals), "with up to", longest, "calls");
 }
+
+// Whether a stored length of at least `needed` leads to the array. The table
+// is read before the relations, and only while they are needed.
+function hasMin(mins, used, eqs, limit, to, needed) {
+  if (to[0] < 0n || needed <= 0n) return false;
+  for (let i = 0n; i < used; i++) {
+    if (i >= BigInt(mins.length)) throw new RangeError(`row ${i}`);
+    const [sym, field, least] = mins[Number(i)];
+    if (least >= needed && (sym === to[0] && field === to[1] ||
+        limit > 0n && lengthLe(eqs, limit, [sym, field], to, 0n, {calls: 0}))) return true;
+  }
+  return false;
+}
+
+export function lengthMinimum(call, programTables, globals) {
+  const min = -(1n << 63n), max = ~min;
+  let seed = 1975;
+  const below = n => (seed = seed * 48271 % 2147483647) % n;
+  const pick = xs => xs[below(xs.length)];
+  const totals = {found: 0, related: 0, none: 0, fault: 0};
+  const names = [0n, 1n, 2n, 3n, -1n, max];
+  for (let round = 0; round < 600; round++) {
+    const eqs = Array.from({length: below(7)}, () => [pick(names), pick([-1n, -1n, 0n]), pick(names), pick([-1n, -1n, 0n]), below(2)]);
+    const mins = Array.from({length: below(5)}, () => [pick(names), pick([-1n, 0n]), pick([min, 0n, 1n, 2n, 3n, max])]);
+    const {bytes, c, rows} = programTables([], [], []);
+    rows(12, 1311, 25, mins, [[0, 0], [1, 8], [2, 17]], c);
+    rows(16, 1271, 36, eqs, [[0, 0], [1, 8], [2, 17], [3, 25], [4, 34, 8]], c);
+    for (const used of [BigInt(mins.length), BigInt(mins.length), 0n, 1n, min, BigInt(mins.length) + 1n]) {
+      for (const limit of [BigInt(eqs.length), 0n, -1n, BigInt(eqs.length) + 1n]) {
+        bytes.writeBigInt64LE(used, c + 76);
+        bytes.writeBigInt64LE(limit, c + 84);
+        const before = Buffer.from(bytes);
+        const to = [pick(names), pick([-1n, 0n])], needed = pick([min, 0n, 1n, 1n, 2n, 3n, max]);
+        const run = () => call(c, ...to, needed);
+        const label = `opt_has_len_min_raw(${to}, ${needed}), rows ${used} and ${limit}`;
+        let expected;
+        try {
+          expected = hasMin(mins, used, eqs, limit, to, needed);
+        } catch (error) {
+          assert(error instanceof RangeError, error);
+          assert.throws(run, /unreachable|unexpected import call/, label);
+          totals.fault++;
+          continue;
+        }
+        assert.equal(run(), Number(expected), label);
+        assert.equal(globals.a.value, 0);
+        assert(bytes.equals(before), label);
+        const direct = mins.slice(0, used < 0n ? 0 : Number(used)).some(m => m[0] === to[0] && m[1] === to[1] && m[2] >= needed);
+        totals[!expected ? "none" : direct ? "found" : "related"]++;
+      }
+    }
+  }
+  assert(Object.values(totals).every(n => n > 100), JSON.stringify(totals));
+  console.log("opt_has_len_min_raw matched", JSON.stringify(totals));
+}

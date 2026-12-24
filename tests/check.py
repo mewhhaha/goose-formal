@@ -1533,6 +1533,9 @@ def compiler_runtime(name, folder):
     elif name == "opt_length_le":
         import length_le
         length_le.check(folder, GOOSEW)
+    elif name == "opt_has_len_min_raw":
+        import length_minimum
+        length_minimum.check(folder)
     elif name == "opt_sym_const_ub":
         import constant_bound
         constant_bound.check(folder, GOOSEW)

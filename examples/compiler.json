@@ -950,6 +950,7 @@
   {"function": "cg_index_effects", "module": "codegen.goose", "auto": true, "contracts": "codegen/recursive/index-effects.json"},
   {"function": "cc_has_yield", "module": "codegen_c.goose", "auto": true, "contracts": "codegen/recursive/has-yield.json"},
   {"function": "opt_length_le", "module": "optimizer.goose", "auto": true, "contracts": "optimizer/length-le/conditions.json"},
+  {"function": "opt_has_len_min_raw", "module": "optimizer.goose", "auto": true, "contracts": "optimizer/has-length-min/conditions.json"},
   {"function": "opt_has_defer", "module": "optimizer.goose", "auto": true, "contracts": "optimizer/recursive/has-defer.json"},
   {"function": "opt_diverges", "module": "optimizer.goose", "auto": true, "contracts": "optimizer/recursive/diverges.json"},
   {"function": "type_holds_linear", "module": "model.goose", "auto": true, "contracts": "codegen/recursive/holds-linear.json"},
