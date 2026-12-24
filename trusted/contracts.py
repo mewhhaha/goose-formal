@@ -527,6 +527,10 @@ def condition(expr, args):
         # State the range test independently of the checked cast.
         low = ("G.Narrow", 32, *terms)
         return "bit", ("G.Binary", ("S.Eq",), ("G.Widen32", low), *terms)
+    if op == "i32.cast":
+        require(kinds == ["i64"], "i32.cast expects one i64")
+        # Outside the i32 range the cast faults, as it does in the source.
+        return "i32", ("G.Cast32", *terms)
     if op == "widen" and kinds == ["i16"]:
         return "i32", ("G.Widen16", *terms)
     if op == "widen" and kinds == ["i32"]:
@@ -803,11 +807,33 @@ def argument_types(fn, params, capture):
     return args
 
 
+def built_result(expr, built, args, capture):
+    """Specify a returned record by one value for each field, in declaration order."""
+    nodes, tokens = ({r["id"]: r for r in capture[k]} for k in ("nodes", "tokens"))
+    names = [tokens[nodes[i]["token"]]["text"] for i in built["fields"]]
+    require(isinstance(expr, list) and expr[:1] == ["record"]
+            and all(isinstance(e, list) and len(e) == 2 for e in expr[1:])
+            and [e[0] for e in expr[1:]] == names,
+            f"a returned record must give every field in order: {', '.join(names)}")
+    term = ("G.EmptyFields",)
+    for i, ty in reversed(list(enumerate(built["types"]))):
+        value = expr[i + 1][1]
+        kind, field = condition(value, args)
+        kinds = {1: ("bit",), 4: ("i32",), 5: ("i64",)}.get(ty, ("word",))
+        require(kind in kinds or ty in (4, 5) and type(value) is int and 0 <= value < 1 << (31 if ty == 4 else 63),
+                f"unexpected type of the value for {names[i]}")
+        term = ("G.Fields", i, field, term)
+    return term
+
+
 def return_value(expr, capture, index=0):
     """Build the expected result independently of the function body."""
     root = capture["functions"][index]
     slots = {p["slot"]: p for p in capture["symbols"].values()}
     params = [slots[i] for i in root["slots"]]
+    if "built" in root:
+        require(index == 0, "a returned record needs its own proof")
+        return built_result(expr, root["built"], argument_types(root, params, capture), capture)
     require(not root.get("reference") and root.get("revision") is None
             and root.get("receiver") is None and len(root["results"]) == 1,
             "returns expects one scalar result without updated receiver state")

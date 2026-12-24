@@ -320,6 +320,8 @@ class Checked:
                          if s["flags"] & 64 and s["name_token"] in self.tokens}
         self.row_constructors = {c["item"]: c["declaration"] for f in evidence["functions"]
                                  for k in ("row_constructor", "fill_constructor") if (c := f.get(k))}
+        self.row_constructors.update((c["item"], c["declaration"]) for f in evidence["functions"]
+                                     for c in f.get("built", {}).get("literals", []))
         self.types = {t["id"]: t for t in rows["types"]}
         for f in evidence["functions"]:
             for c in f.get("packed_constructors", []):
@@ -559,7 +561,7 @@ class Checked:
                        ((self.shape(p["right"]),) if p["right"] >= 0 else ())
                        for p in self.children(decl["first"]))
         results = tuple("u8[:]" if f.get("slice_result") == k else TYPES[k][0] if k in TYPES
-                        else f["product"]["name"] for k in f["results"])
+                        else (f.get("product") or f["built"])["name"] for k in f["results"])
         if type_args:
             # Compare the template spelling as well as the inferred
             # concrete types. The body is still checked expression by expression.

@@ -825,10 +825,45 @@ def read_current(at: Nat, wide: Bool, ls: Locals, stack: Stack, state: State) ->
     case _:
       Trap{}
 
+# A field of a new record holds its layout until the first store. The
+# layout is no value, so neither a load nor a result accepts it.
+def first_value(width: Width, value: Slot, wide: Bool) -> Slot:
+  match width value wide:
+    case Word{} Long{n} True{}: Long{n}
+    case Word{} Limit{True{}, k} True{}: Limit{True{}, k}
+    case Byte{} Small{n} False{}: Small{n}
+    case Boolean{} Flag{b} False{}: Flag{b}
+    case _ _ _: Unknown{}
+
+def fill_field(value: Slot, at: Nat, ordinal: Nat, rest: Slot) -> Slot:
+  match value:
+    case Unknown{}: Unknown{}
+    case known: Entry{at, ordinal, known, rest}
+
+# A store of four bytes. A narrow store above writes one byte, so it must
+# never reach a field of this width.
+def dword_value(value: Slot) -> Slot:
+  match value:
+    case Offset{x}: Full32{B.low(32n,x)}
+    case Full32{x}: Full32{x}
+    case Small{x}: Full32{B.low(32n,x)}
+    case Flag{b}: Full32{Bool.pick(Nat,b,1n,0n)}
+    case AllOnes32{}: AllOnes32{}
+    case _: Unknown{}
+
+def fill_dword(old: Slot, value: Slot, at: Nat, ordinal: Nat, rest: Slot) -> Slot:
+  match old:
+    case Column{0n, 0n, Dword{}, Unknown{}}: fill_field(dword_value(value), at, ordinal, rest)
+    case Full32{x}: fill_field(dword_value(value), at, ordinal, rest)
+    case AllOnes32{}: fill_field(dword_value(value), at, ordinal, rest)
+    case _: Unknown{}
+
 # A typed store must hit the first byte of a known field. The operation
 # fails on a missing address, partial overwrite or incompatible value.
 def replace_field(old: Slot, new: Slot, wide: Bool, at: Nat, ordinal: Nat, rest: Slot) -> Slot:
   match old new wide:
+    case Column{0n, 0n, width, Unknown{}} value wide:
+      fill_field(first_value(width, value, wide), at, ordinal, rest)
     case Long{x} Long{n} True{}:
       Entry{at, ordinal, Long{n}, rest}
     # Preserve i64.const -1 in compact form when resetting a word.
@@ -854,6 +889,15 @@ def overwrite(fields: Slot, +at: Nat, +value: Slot, +wide: Bool) -> Slot:
       Bool.pick(Slot, Nat.is_eq(offset, at),
         replace_field(old, value, wide, offset, ordinal, rest),
         keep_field(offset, ordinal, old, overwrite(rest, at, value, wide)))
+    case _:
+      Unknown{}
+
+def overwrite32(fields: Slot, +at: Nat, +value: Slot) -> Slot:
+  match fields:
+    case Entry{+offset, +ordinal, +old, +rest}:
+      Bool.pick(Slot, Nat.is_eq(offset, at),
+        fill_dword(old, value, offset, ordinal, rest),
+        keep_field(offset, ordinal, old, overwrite32(rest, at, value)))
     case _:
       Unknown{}
 
@@ -913,6 +957,10 @@ def scalar(v: Slot) -> S.Value:
       S.word(n)
     case Small{n}:
       S.word(n)
+    case Full32{n}:
+      S.word(n)
+    case AllOnes32{}:
+      S.Good{S.Flags{B.expand([127n,127n,127n,127n,15n],32n)}}
     case Flag{b}:
       S.bit(b)
     case _:
@@ -2167,6 +2215,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       match state:
         case Editing{sp,fields}:
           slice_store(cols,at,1n,v,i,sp,fields,ls,s)
+        case _: Trap{}
+    case Store32{off} Push{v, Push{Mutable{ptr, at, initial}, s}}:
+      match state:
+        case Editing{sp, fields}: stored(overwrite32(fields, Nat.add(at, off), v), sp, ls, s)
         case _: Trap{}
     case Store32{offset} s:
       scalar_store(4n,offset,s,ls,state)
@@ -4263,6 +4315,26 @@ def answer_in(+code: Code, +ls: Locals, m: Nat, limit: Nat) -> S.Value:
 
 def run_answer(code: Code, ls: Locals, m: Nat) -> S.Value:
   answer_in(code,ls,m,10n)
+
+# A record result is written at an address that the caller supplies. The
+# function returns that same address, after a store to every field.
+def built(stack: Stack, state: State) -> S.Value:
+  match stack state:
+    case Push{Mutable{ptr,0n,initial},EmptyStack{}} Editing{Saved{},fields}: snapshot(fields)
+    case _ _: S.Fault{}
+
+def opened_result(ls: Locals) -> Flow:
+  +ls = ls
+  Run{ls,EmptyStack{},prepare(ls,Plain{Saved{}})}
+
+def observe_built(f: Flow) -> S.Value:
+  match f:
+    case Run{ls,stack,state}: built(stack,state)
+    case Fork{b,yes,no}: S.choose(S.bit(b),observe_built(yes),observe_built(no))
+    case _: S.Fault{}
+
+def run_built(+code: Code, +ls: Locals, m: Nat) -> S.Value:
+  observe_built(limited_in(code,opened_result(ls),m,10n,allowance(code)))
 
 def walk_answer(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>) -> S.Value:
   answer_in(code,ls,m,1n+S.rows(table))

@@ -220,7 +220,7 @@ def projected_records(function):
 # The evidence of functions that only read. A record passed by value allows
 # nothing else, so a new kind of update is refused beside one by default.
 READS = {"root", "function", "source", "index", "params", "slots", "results", "reference", "projected",
-         "type_args", "traversal", "walk", "walks", "row_slices", "integer_slices"}
+         "type_args", "traversal", "walk", "walks", "row_slices", "integer_slices", "built"}
 
 
 def only_reads(functions):
@@ -231,6 +231,12 @@ def only_reads(functions):
 def by_value(record):
     """A record parameter without a reference. The machine still passes its address."""
     return record["id"] == record["element"]
+
+
+def new_columns(layout):
+    """The columns of a returned record, which its fields hold until they are stored."""
+    return [{"offset": at, "ordinal": i, "type": ty}
+            for i, (at, ty) in enumerate(zip(layout["offsets"], layout["types"], strict=True))]
 
 
 def read_only(record):
@@ -799,6 +805,9 @@ class Capture:
             return f"S.put({self.embedded['ordinal']}n, W.run({args}), S.blank())"
         if self.extension:
             return f"W.run_extension({args})"
+        if "built" in self.evidence["functions"][0]:
+            require(bound is None, "unexpected walk in a function that returns a record")
+            return f"W.run_built({args})"
         if publishes(self.evidence["functions"][0]):
             return f"W.walk_answer({args}, p{bound})" if bound is not None else f"W.run_answer({args})"
         if walk_parameters(self.evidence["functions"][0]) is not None:
@@ -867,6 +876,10 @@ class Capture:
     @property
     def product(self):
         return self.evidence["functions"][0].get("product")
+
+    @property
+    def built(self):
+        return self.evidence["functions"][0].get("built")
 
     @property
     def returns_view(self):
@@ -1170,6 +1183,7 @@ class Projection:
         self.intrinsics = {}
         self.printing = False
         self.products = {}
+        self.built = {}
         self.row_slices = {}
         self.records = {}
         self.byte_reads = []
@@ -1262,6 +1276,53 @@ class Projection:
             self.record(field)
         self.memory = True
         return {"name": name, "id": ty, "fields": [f["id"] for f in fields]}
+
+    def built_record(self, ty):
+        """The layout of a plain record of numbers and Booleans that the function returns."""
+        table = row(self.types, ty)
+        decl, fields, sizes, offsets, size, _ = self.record_layout(table)
+        require(not decl["flags"] & (1 << 43), "expected a plain record as the result")
+        widths = {1: 1, 4: 4, 5: 8, 6: 1, 8: 4, 9: 8}
+        for field, width in zip(fields, sizes, strict=True):
+            require(widths.get(field["type_id"]) == width, "unsupported field in a returned record")
+            self.check_type(field["type_id"])
+        self.components[ty] = table
+        self.memory = True
+        return {"name": self.record(decl)["text"], "id": ty, "declaration": decl["id"],
+                "fields": [f["id"] for f in fields], "types": [f["type_id"] for f in fields],
+                "offsets": offsets, "bytes": size, "literals": []}
+
+    def record_literal(self, n, scope):
+        """A new record. Every field has one initializer, in declaration order."""
+        layout = self.built[n["type_id"]]
+        label = row(self.nodes, n["left"])
+        decl = row(self.nodes, row(self.types, n["type_id"])["declaration"])
+        parts = list(chain(self.nodes, n["first"]))
+        require(self.record(label)["text"] == self.record(decl)["text"] and label["kind"] == 38
+                and label["type_id"] == n["type_id"] and [p["symbol"] for p in parts] == layout["fields"],
+                "expected every field in declaration order")
+        layout["literals"].append({"item": n["id"], "declaration": decl["id"]})
+        values = []
+        for part, ty in zip(parts, layout["types"], strict=True):
+            if part["token"] == -1:
+                self.projection[part["id"]] = part
+            else:
+                self.record(part)
+            value = row(self.nodes, part["right"])
+            require(part["kind"] == 48 and part["type_id"] == ty and part["flags"] in (0, 1 << 24)
+                    and part["coerced_type"] == part["captures"] == -1, "unsupported field initializer")
+            if part["flags"]:
+                default = row(self.nodes, row(self.nodes, part["symbol"])["right"])
+                self.record(default)
+                require((default["kind"], default["token"]) == (value["kind"], value["token"]), "wrong field default")
+            # A negated literal in the i32 range keeps its i64 type.
+            narrow = (ty, value["type_id"]) == (4, 5)
+            require(narrow or value["type_id"] == ty, "conversion in a field initializer")
+            values.append(self.low_literal(value["id"]) if narrow else self.term(value["id"], scope))
+        tree = "G.EmptyFields{}"
+        for i, value in reversed(list(enumerate(values))):
+            tree = f"G.Fields{{{i}n, {value}, {tree}}}"
+        return tree
 
     def root_alignment(self, item):
         """Slot alignment for the supported Wasm32 root-owner components."""
@@ -2287,12 +2348,16 @@ class Projection:
                 and sym["node"] == key and sig["kind"] == 10 and sig["declaration"] == key
                 and sig["first"] == fn["first"], "unsupported function signature")
         results = []
-        product = slice_result = None
+        product = built = slice_result = None
         for n in chain(self.nodes, fn["left"]):
             self.record(n)
             ty = n["type_id"]
             if not results and row(self.types, ty)["kind"] == 8:
-                product = self.products[ty] = self.cursor_value(ty)
+                if [f["type_id"] for f in chain(self.nodes, row(self.types, ty)["first"])] == [12, 5]:
+                    product = self.products[ty] = self.cursor_value(ty)
+                else:
+                    require(not self.functions and n["next"] == -1, "expected one record result of the checked function")
+                    built = self.built[ty] = self.built_record(ty)
             elif not results and mutable_bytes(row(self.types, ty)):
                 require(byte_view(row(self.types, ty)) and n["next"] == -1, "expected one mutable slice")
                 slice_result = ty
@@ -2480,6 +2545,8 @@ class Projection:
             entry["writer"] = writer
         if product:
             entry["product"] = product
+        if built:
+            entry["built"] = built
         if slice_result is not None:
             entry["slice_result"] = slice_result
         if projected:
@@ -2755,6 +2822,8 @@ class Projection:
         # write, a copy and the original can't be told apart.
         require(not any(map(by_value, projected_records(entry))) or results and not self.revising
                 and only_reads(self.functions.values()), "expected no writes beside a record passed by value")
+        require(not built or not self.revising and only_reads(self.functions.values()),
+                "expected no writes beside a returned record")
         # These profiles still find their record in the first slot.
         require(leading_records(entry) or key not in self.revising and not any(
             k in entry for k in ("revision", "resized", "extension", "guarded_push", "append_field", "descent",
@@ -9195,11 +9264,13 @@ class Projection:
                 values = f"Con{{{b}n, {values}}}"
             return f"G.Literal{{{values}}}"
         require(n["coerced_type"] == -1 and n["captures"] == -1
-                and (ty in TYPES or (k in (20, 26) and ty in self.products)
+                and (ty in TYPES or (k in (20, 26) and ty in self.products) or k == 26 and ty in self.built
                      or (k == 23 and mutable_bytes(row(self.types, ty)) and byte_view(row(self.types, ty)))),
                 f"unsupported type or coercion at node {i}")
         if (value := self.integer_term(n, t, scope)) is not None:
             return value
+        if k == 26 and ty in self.built:
+            return self.record_literal(n, scope)
         if k == 26 and ty in self.products:
             label = row(nodes, n["left"])
             self.record(label)

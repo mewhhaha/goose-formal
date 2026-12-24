@@ -10,7 +10,7 @@ import subprocess
 
 from . import reference, slots
 from .capture import (REPORTERS, SCALAR_ROWS, TYPES, by_value, called_queries, element_bytes, leaves, limited_queries, loop_budgets,
-                      nested_entry, nested_field, nested_queries, only_reads, query_bound, read_only, record_positions,
+                      nested_entry, nested_field, nested_queries, new_columns, only_reads, query_bound, read_only, record_positions,
                       search_parameter, slice_tables, slices_unchanged, stored_references, value_positions,
                       walk_parameter, walk_parameters)
 from .contracts import read_contracts, render, return_value
@@ -1477,6 +1477,42 @@ def stored_fields(capture):
     return changed
 
 
+def audit_built(capture):
+    """Rebuild the layout of a returned record from its archived declaration."""
+    root = capture["functions"][0]
+    built = root["built"]
+    nodes = {n["id"]: n for n in capture["nodes"]}
+    tokens = {t["id"]: t["text"] for t in capture["tokens"]}
+    item = next((t for t in capture.get("components", []) if t["id"] == built.get("id")), None)
+    sizes = {1: 1, 4: 4, 5: 8, 6: 1, 8: 4, 9: 8}
+    decl = nodes.get(item["declaration"]) if item else None
+    if (not decl or item["kind"] != 8 or item["flags"] or decl["kind"] != 5 or decl["flags"] & (1 << 43)
+            or decl["type_id"] != item["id"] or decl["first"] != item["first"]):
+        raise ValueError("invalid returned record")
+    fields, types, offsets, size, at = [], [], [], 0, item["first"]
+    while at != -1:
+        field = nodes.get(at)
+        if not field or field["kind"] != 6 or field["type_id"] not in sizes or field["integer"] != size:
+            raise ValueError("invalid field layout in a returned record")
+        fields.append(field["id"])
+        types.append(field["type_id"])
+        offsets.append(size)
+        size += sizes[field["type_id"]]
+        at = field["next"]
+    literals = [{"item": n["id"], "declaration": decl["id"]} for n in capture["nodes"]
+                if n["kind"] == 26 and n["type_id"] == item["id"]]
+    expected = {"name": tokens[decl["token"]], "id": item["id"], "declaration": decl["id"], "fields": fields,
+                "types": types, "offsets": offsets, "bytes": size}
+    if (not fields or item["size"] != size
+            or repr({k: v for k, v in built.items() if k != "literals"}) != repr(expected)
+            or sorted(built.get("literals", []), key=lambda x: x["item"]) != sorted(literals, key=lambda x: x["item"])):
+        raise ValueError("invalid layout of a returned record")
+    # Nothing may write beside it, and only the checked function returns one.
+    if (root["results"] != [item["id"]] or not only_reads(capture["functions"])
+            or any("built" in fn for fn in capture["functions"][1:]) or "walk" in root or "walks" in root):
+        raise ValueError("expected no writes beside a returned record")
+
+
 def embedded_record(capture, parent, ordinal, components, nodes, tokens):
     """Rebuild the layout of a record stored in a field of an exclusive parent."""
     field = nodes[parent["fields"][ordinal]]
@@ -2430,7 +2466,10 @@ def audit_inputs(kernel, signature, capture, function, target):
     ordinary = len(params)
     flags = capture.get("globals", [])
     params = params + [1] * len(flags)
+    if "built" in root:
+        audit_built(capture)
     if (signature["parameters"] != params or signature["results"] != root["results"]
+            or repr(signature.get("built")) != repr(root.get("built"))
             or signature.get("globals", []) != flags
             or signature.get("writer") != writer or signature.get("projected") != projected
             or signature.get("output") is not streams or signature.get("offset_ref") != offset_ref
@@ -2792,6 +2831,13 @@ def audit_inputs(kernel, signature, capture, function, target):
             dest = f"x{len(machine)}"
             machine.append((dest, "Nat"))
             slot = constructor("Wasm_3a_Dest", dest, nat(0))
+            if "built" in root:
+                fields = constructor("Wasm_3a_Unknown")
+                for col in reversed(new_columns(root["built"])):
+                    unset = column_slots([{**col, "offset": 0, "ordinal": 0}])
+                    fields = constructor("Wasm_3a_Entry", nat(col["offset"], 8191), nat(col["ordinal"], 8191),
+                                         unset, fields)
+                slot = constructor("Wasm_3a_Mutable", dest, nat(0), fields)
             frame = constructor("Wasm_3a_SetAt", nat(len(root["params"])), slot, frame)
         input_definition(kernel, "Target", machine, "Wasm_3a_Locals", frame)
 
@@ -3121,6 +3167,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             runner = f"(Wasm_3a_grow{bits} Target_3a_code {slots} x{m})"
         elif signature.get("extension"):
             runner = f"(Wasm_3a_run__extension +Target_3a_code +{slots} x{m})"
+        elif signature.get("built"):
+            runner = f"(Wasm_3a_run__built +Target_3a_code +{slots} x{m})"
         elif signature.get("receiver") is not None and signature["results"]:
             if walk is None:
                 runner = f"(Wasm_3a_run__answer Target_3a_code {slots} x{m})"

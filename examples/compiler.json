@@ -930,6 +930,8 @@
    "contracts": "checker/literal-scalar/conditions.json"},
   {"function": "check_root_head", "module": "checker.goose", "proofs": "checker/root-head",
    "contracts": "checker/root-head/conditions.json"},
+  {"function": "life_isl_make_alt", "module": "checker_lifetimes.goose", "proofs": "built_records/alternative",
+   "contracts": "built_records/alternative/conditions.json"},
   {"function": "check_root_index", "module": "checker.goose", "proofs": "checker/root-index",
    "contracts": "checker/root-index/conditions.json"},
   {"function": "type_link", "module": "model.goose", "proofs": "tables/type-link", "contracts": "tables/type-link/conditions.json"},

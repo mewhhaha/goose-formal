@@ -819,14 +819,24 @@
         "Semantics.bend": "7766ee9fb4649c96b76cd21da8d75c979d360277af869b047b665f14e03d7c42",
         "Goose.bend": "005ffad52ff89f5680ba7635c0996a76f59dd5e2bd990684d2eff6124d779b73"
       }
+    },
+    {
+      "declarations": 519,
+      "kernel_sha256": "10c9efd8c3df6938378140df6b05ca094924a21bff2a0eb95f7449494ead2ce3",
+      "files": {
+        "Signed.bend": "4b1d9643dee650025e2bbccee2deee82d706e9dcd22198d7c714f3b9ae0c5c2b",
+        "Bits.bend": "04f1f5fb13c6626c3a555a0ef137763abceacc335a13035ec1fedfd89b6db312",
+        "Semantics.bend": "7766ee9fb4649c96b76cd21da8d75c979d360277af869b047b665f14e03d7c42",
+        "Goose.bend": "8b4a1337fb5ac33504c892f96374b119d1414cbc27abe45904cb706b40aeb8e4"
+      }
     }
   ],
   "wasm": [
     {
-      "declarations": 1116,
-      "kernel_sha256": "8c4a60d8a50f402b90341955a885db810600332b8a1092e6333fcffe925185f9",
+      "declarations": 1125,
+      "kernel_sha256": "de4af4d01712109fa9f9b3b40216648b3ae7cfbbe5764409b54ac9c6d9593382",
       "files": {
-        "Wasm.bend": "a52ced29ba8340bacbdeab8427ccf5df907efae39e7efd5a615e3cf94efe12bc",
+        "Wasm.bend": "39c579bda2b3d9f47666d9eae50a27880ed02dc61ab6cee79bf00a90d90220cc",
         "Encode.bend": "66553ff7c298eb04a06b692421a22582e4291610d4d56608ee79ad4930e449a4"
       }
     }
@@ -1180,6 +1190,13 @@
       "kernel_sha256": "2d4155e642a1a5c79218df5c18def26626c761bd43d52302a01ea6c7b1dfb8ca",
       "files": {
         "Contracts.bend": "564481e38227c9337ddf54fc0ca44333109c546bcc5fd91815f4017118e3302d"
+      }
+    },
+    {
+      "declarations": 40,
+      "kernel_sha256": "ec822aeaeb48995a8b406459262b25691cd4062d7e69152af8f0a53ca1c90e49",
+      "files": {
+        "Contracts.bend": "f4593333b77b97181b8c5760f125aec93274f8ab0d8a36e0cc00c1e297c57fa6"
       }
     }
   ],
@@ -2272,6 +2289,16 @@
         "Memory.bend": "5f8d6a16d4975a812a018c1b8a8b45c9e2016426f7aa9ee0e3abf16778a0b40d",
         "Bounds.bend": "ae5b5726f285bd2270f878c2183df78345b2096ba3adf197f9f987364d265326",
         "Refine.bend": "cd10d422ef6924d624c2e89f2da1fccce5c7a185c8eaf6db1343c9a749d595d0"
+      }
+    },
+    {
+      "declarations": 378,
+      "kernel_sha256": "21ebae054b0df95229f5482bec963b6aeb3c152403dc1d2fe665eef7c9d855f4",
+      "files": {
+        "Store.bend": "15aa02526b6d6e4697b22c6bda50f71ba53573c4669d94e31f0c8ca77dcf5506",
+        "Memory.bend": "5f8d6a16d4975a812a018c1b8a8b45c9e2016426f7aa9ee0e3abf16778a0b40d",
+        "Bounds.bend": "ae5b5726f285bd2270f878c2183df78345b2096ba3adf197f9f987364d265326",
+        "Refine.bend": "8f8dba803042842a656321bdac278c0e2cac0573970d1c399f872058f2a9dcae"
       }
     }
   ]

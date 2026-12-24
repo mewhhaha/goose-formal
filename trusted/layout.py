@@ -297,12 +297,16 @@ def checked_signature(function, actual):
         expect(actual == (params + b"\x7f", b"\x7f" + abi(results[1:])),
                "missing or invalid Wasm return pointer")
         return {**describe(function), "result_abi": "indirect"}
+    if built := function.get("built"):
+        expect(results == [built["id"]] and actual == (params + b"\x7f", b"\x7f"),
+               "missing or invalid Wasm return pointer")
+        return {**describe(function), "result_abi": "indirect"}
     expect(actual == (params, abi(results)), "Wasm signature differs from Goose ABI")
     return describe(function)
 
 
 def describe(function):
-    product = function.get("product")
+    product = function.get("product") or function.get("built")
     results = ["u8[:]" if function.get("slice_result") == i else
                product["name"] if product and i == product["id"] else TYPES[i][0]
                for i in function["results"]]

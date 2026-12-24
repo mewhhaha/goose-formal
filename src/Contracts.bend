@@ -209,6 +209,10 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.MaskWord{width}
     case G.RowCell{x, y}:
       G.RowCell{enforce(x, rules), enforce(y, rules)}
+    case G.EmptyFields{}:
+      G.EmptyFields{}
+    case G.Fields{i, x, y}:
+      G.Fields{i, enforce(x, rules), enforce(y, rules)}
     case G.PushRow{x, y}:
       G.PushRow{enforce(x, rules), enforce(y, rules)}
     case G.Revise{x, y}:

@@ -1644,6 +1644,8 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             out.append(", "); expr(c, item, work, out); out.push(')');
             item = ir.nodes[item].next;
         }
+    } else if n.kind == N_PRODUCT && built_record(ir, c.function, n.ty) {
+        record_literal(c, n, work, out);
     } else if n.kind == N_PRODUCT && cursor_value(ir, n.ty) && n.first >= 0 {
         let data = ir.nodes[n.first];
         if data.next < 0 { reject(ir, n, "missing cursor field"); }
@@ -2638,6 +2640,46 @@ fn emit_setter(c: Context, id: i64, work: Work&, out: u8[>..]&) {
         reject(c.ir, n, "expected a setter on the same receiver");
     }
     expr(c, id, work, out, true);
+}
+
+// The only result is a plain record of numbers and Booleans.
+fn built_record(ir: IR, f: Node, ty: i64) -> bool {
+    if f.left < 0 || ir.nodes[f.left].next >= 0 || ir.nodes[f.left].ty != ty || !value_record(ir, ty) ||
+       cursor_value(ir, ty) { return false; }
+    var field = ir.types[ty].first;
+    while field >= 0 {
+        let kind = ir.nodes[field].ty;
+        if !scalar_element(kind) && kind != BOOL && kind != U8 { return false; }
+        field = ir.nodes[field].next;
+    }
+    return ir.types[ty].first >= 0;
+}
+
+// Every field has one initializer, in declaration order.
+fn record_literal(c: Context, n: Node, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    var part = n.first;
+    var field = ir.types[n.ty].first;
+    var count = 0;
+    while part >= 0 && field >= 0 {
+        let p = ir.nodes[part];
+        let f = ir.nodes[field];
+        if p.kind != N_BINDING || p.symbol != field || p.ty != f.ty || p.right < 0 { reject(ir, n, "expected every field in declaration order"); }
+        let value = ir.nodes[p.right];
+        out.append(str("S.put(", count, "n, "));
+        if f.ty == I32 && value.ty == I64 { emit_low(ir, value, out); }
+        else {
+            if value.ty != f.ty { reject(ir, n, "conversion in a field initializer"); }
+            expr(c, p.right, work, out);
+        }
+        out.append(", ");
+        part = p.next;
+        field = f.next;
+        count++;
+    }
+    if part >= 0 || field >= 0 { reject(ir, n, "expected every field in declaration order"); }
+    out.append("S.blank()");
+    for i in count { out.push(')'); }
 }
 
 fn emit_result(c: Context, id: i64, work: Work&, out: u8[>..]&) {

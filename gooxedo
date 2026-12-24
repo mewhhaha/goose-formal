@@ -547,7 +547,8 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                           **({"receiver": captured.receiver} if captured.receiver is not None else {}),
                           **({"extension": captured.extension} if captured.extension else {}),
                           **({"projected": captured.projected} if captured.projected else {}),
-                          **({"product": captured.product} if captured.product else {})},
+                          **({"product": captured.product} if captured.product else {}),
+                          **({"built": captured.built} if captured.built else {})},
         }))
     return results
 
