@@ -11294,6 +11294,8 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
             }
             let kind = emission_kind(ir, call, 32);
             let number = n.kind == N_VARIABLE || (returned && f.left >= 0);
+            // Goose widens an i32 answer without a node of its own.
+            if returned && f.left >= 0 && n.ty != ir.nodes[f.left].ty { reject(ir, n, "expected a returned number"); }
             if kind == NOT_EMISSION {
                 if !number { reject(ir, n, "expected a direct emission call"); }
                 if n.kind == N_VARIABLE {
@@ -11303,7 +11305,6 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
                     bindings.push(Binding { n.symbol, n.ty });
                     close++;
                 } else {
-                    if n.ty != ir.nodes[f.left].ty { reject(ir, n, "expected a returned number"); }
                     out.append("S.apply(~S.pair, ");
                     expr(ctx, at, work, out);
                     out.append(str(", v", work.edited, ")"));

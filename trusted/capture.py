@@ -4045,7 +4045,10 @@ class Projection(GeneralLoops):
                 require(value["next"] == -1, "expected one returned number")
                 if not entry["results"]:
                     n, token = value, self.record(value)
-                elif self.emission_role(value) is None:
+                elif self.emission_role(value) is not None:
+                    # Goose widens an i32 answer without a node of its own.
+                    require([value["type_id"]] == entry["results"], "wrong return types")
+                else:
                     self.lift(fn, value, scope, entry, steps, spend)
                     require(value["type_id"] == 5 and entry["results"] == [5]
                             or self.steps and value["type_id"] in (1, 4) and entry["results"] == [value["type_id"]],

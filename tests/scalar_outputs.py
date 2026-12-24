@@ -41,6 +41,7 @@ REFUSED = {
     "apart": "expected ordinary record",
     "converts": "expected a store of a number with the same type",
     "adds": "expected a store of a number with the same type",
+    "widened": "wrong return types",
     "unread": "one statement at a time: expected ordinary record",
 }
 

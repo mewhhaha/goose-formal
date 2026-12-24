@@ -66,3 +66,8 @@ export fn apart(t: Table&, first: i64&, second: u64&) {
 }
 
 export fn unread(t: Table&, out: const i64&) -> i64 { return t.limit + out; }
+
+// The caller widens the answer of its callee, which has no node in the IR.
+export fn leaf(out: i64&, value: i32) -> i32 { out = 1; return value; }
+
+export fn widened(out: i64&, value: i32) -> i64 { return leaf(out, value); }
