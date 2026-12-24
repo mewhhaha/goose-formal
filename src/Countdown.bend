@@ -318,3 +318,25 @@ def below_zero(+k: Nat) -> {Z.high(k,S.difference(1n+k,0n,1n)) == True{} : Bool}
 
 def minus_one() -> {Z.compare(S.difference(64n,0n,1n),0n) == LT{} : Cmp}:
   negative(S.difference(64n,0n,1n),below_zero(63n))
+
+# One number cannot equal two different constants.
+def Truth(b: Bool) -> Type:
+  match b:
+    case True{}:
+      Unit
+    case False{}:
+      Empty
+
+def other(n: Nat, a: Nat, b: Nat, same: {True{} == Cmp.is_eq(Nat.cmp(n,a)) : Bool},
+          differ: {False{} == Cmp.is_eq(Nat.cmp(a,b)) : Bool}) -> {False{} == Cmp.is_eq(Nat.cmp(n,b)) : Bool}:
+  match n a b:
+    case 0n 0n b:
+      differ
+    case 0n 1n+i b:
+      Empty.absurd({False{} == Cmp.is_eq(Nat.cmp(0n,b)) : Bool},%same : Truth(_) Unit{})
+    case 1n+k 0n b:
+      Empty.absurd({False{} == Cmp.is_eq(Nat.cmp(1n+k,b)) : Bool},%same : Truth(_) Unit{})
+    case 1n+k 1n+i 0n:
+      {==}
+    case 1n+k 1n+i 1n+j:
+      other(k,i,j,same,differ)

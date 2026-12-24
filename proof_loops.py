@@ -363,6 +363,8 @@ class Loop(Search):
             return self.arrive(left, right, ends)
         for side in (a, b):
             test = self.last(side)
+            if self.kind == "Bool" and (found := self.excluded(side)):
+                return self.rewrite(left, right, found[0], Term(".False"), found[1])
             if test.name == "Signed_3a_compare" and test.args[1] == Term("#", (0,)):
                 order = self.text.show(test)
                 if fact := self.negative.get(test.args[0]):
@@ -388,6 +390,18 @@ class Loop(Search):
             if self.kind == "Bool" and self.within and self.counts((left, right), test):
                 return self.counted(left, right, test)
         return super().step(left, right)
+
+    def excluded(self, side):
+        """A test for a second constant, after this path found that the number equals another one."""
+        for test in reversed(self.chain(side)):
+            if test.name == "Cmp.is__eq" and test.args[0].name == "Nat.cmp" and test.args[0].args[1].name == "#":
+                value, constant = test.args[0].args
+                for known, (name, case, _) in self.seen.items():
+                    if (case == "True" and known.name == test.name and known.args[0].name == "Nat.cmp"
+                            and known.args[0].args[0] == value and known.args[0].args[1].name == "#" and known != test):
+                        show = self.text.show
+                        return test, f"Count.other({show(value)},{show(known.args[0].args[1])},{show(constant)},{name},{{==}})"
+        return None
 
     def signs(self, left, right, test):
         """Test a link that is the index of a read as the read does, and only once."""
@@ -579,7 +593,7 @@ class Loop(Search):
         ordered = any(order in terms(replace(side, tests[0], var("inside"))) for side in (left, right))
         if ordered:
             tests = order, *tests[1:]
-        sign = f"sign{len(self.settled)}"
+        sign, minus = f"sign{len(self.settled)}", f"minus{len(self.negative)}"
 
         def put(values):
             sides = left, right
@@ -606,7 +620,12 @@ class Loop(Search):
                     # The same goal is left for zero and for a positive index.
                     self.settled[index] = sign
                     self.memo.update(settled)
+                elif not known:
+                    self.negative[index] = minus
                 proof = self.prove(*map(self.simplify, sides))
+                if not known and self.negative.pop(index, None):
+                    self.memo = {key: text for key, text in self.memo.items()
+                                 if not text or not re.search(rf"\b{minus}\b", text)}
                 if not known and self.settled.pop(index, None):
                     settled = {key: text for key, text in self.memo.items() if text and re.search(rf"\b{sign}\b", text)}
                     self.memo = {key: text for key, text in self.memo.items() if key not in settled}
@@ -625,6 +644,9 @@ class Loop(Search):
         proofs = [f"H.covered({show(index)},{show(size)})"]
         if re.search(rf"\b{sign}\b", body):
             checks.append(f"+{sign}: {{Cmp.is_lt({show(tests[1])}) == Cmp.is_lt(lo) : Bool}}")
+            proofs.append("{==}")
+        if re.search(rf"\b{minus}\b", body):
+            checks.append(f"+{minus}: {{{show(tests[1])} == lo : Cmp}}")
             proofs.append("{==}")
         name = self.helper([*self.binders(values, facts), *checks], goal, body)
         return call(name, *given, *map(show, tests), *proofs)
