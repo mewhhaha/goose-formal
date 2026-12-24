@@ -1164,7 +1164,10 @@ def called(book, capture, wasm, target, machine, names, slots):
         meaning = f"parts({', '.join(types)})"
 
     def agreed(result):
-        same = machine.obligation("Target.execution", result, value)
+        lemmas = proof_callees.alike(book, types, result, value) if result != value else None
+        if lemmas:
+            before.extend(lemmas)
+        same = f"alike({', '.join(types)})" if lemmas else machine.obligation("Target.execution", result, value)
         return (f"Equal.trans(S.Value,{result.pretty()},\n    {value.pretty()},\n    {source},\n    {same},\n"
                 f"    Equal.sym(S.Value,{source},{value.pretty()},{meaning}))")
 
