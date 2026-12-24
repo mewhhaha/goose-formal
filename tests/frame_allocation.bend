@@ -36,7 +36,7 @@ def invalid(lo: Nat,hi: Nat) -> W.Flow:
 def low() -> {invalid(128n,2n) == W.Trap{} : W.Flow}: {==}
 def small() -> {invalid(0n,1n) == W.Trap{} : W.Flow}: {==}
 def unaligned() -> {invalid(1n,2n) == W.Trap{} : W.Flow}: {==}
-def sign() -> {W.frame_amount(W.Groups{0n,64n}) == 0n : Nat}: {==}
+def high() -> {W.frame_amount(W.Groups{0n,128n}) == 0n : Nat}: {==}
 
 def no_tee() ->
   {add(W.Groups{48n,24n},W.Push{W.Frame{0n},W.EmptyStack{}},W.BaseLocals{}) == W.Trap{} : W.Flow}:

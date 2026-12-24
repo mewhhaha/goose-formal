@@ -44,7 +44,7 @@ if (f() !== 7n || g.value !== 1024) throw Error("bad frame restoration")
 def controls():
     cases = []
     bodies = {}
-    for size in (56, 256, 3120, 8184):
+    for size in (56, 256, 3120, 8184, 8288):
         body = bodies[size] = control(sleb(size))
         engine(body.instructions)
         assert wasm.frame_reservation({0: body}, 0) == size
@@ -69,7 +69,7 @@ def short{size}() -> {{W.run_in(callee{size}(),W.BaseLocals{{}},0n,10n,{size-1}n
 
 def shared() -> {{E.scratch(callee2()) == {wasm.scratch_literal(peak)} : Nat}}:
   {{==}}""")
-    for n in (-8192, -3120, -1, 255, 257, 3119, 8191, 8192, 1 << 31):
+    for n in (-8192, -3120, -1, 255, 257, 3119, 8191, 8289, 16384, 1 << 31):
         reject(control, sleb(n))
     for raw in ("b0 98 00", "80 80 80 80 08", "80 80 80 80 80"):
         reject(control, bytes.fromhex(raw))
