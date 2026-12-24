@@ -959,20 +959,21 @@ return one number. Its value is the record that it leaves. Loops, a mutable name
 and an assignment to a table element are refused. Both readers of the
 checked IR apply the rule on their own.
 
-A call that changes the record may also stand inside an expression, on
-the right of `&&` or `||`, or in an argument. It becomes a step of its
+A call that writes code may also stand inside an expression, on the right
+of `&&` or `||`, or in an argument. It becomes a step of its
 own before the statement. An operand that Goose evaluates before the
 call is read before it, so it keeps its old value. That holds for a whole
 operand, also if it contains such a call itself. A compound assignment
 such as `f.depth += next(f)` is refused, because Goose loads the old
-value first.
+value first. A call in an index or in a value `if` is refused too, and so
+is a slice before a call.
 
 Records of other types may stand before or after the written one, as in
 [`cg_mark_publications`](../examples/events/publications/LAWS.bend). The body and
 its callees may only read them. The signature names the position of the
 written record. The source reader finds it from the edits, and the kernel
-checks that the record is exclusive and that nothing else grows, shrinks or
-is stored to. With a wrong position the stores would fault, since
+checks that the record is exclusive and that no table of another record
+grows, shrinks or is stored to. With a wrong position the stores would fault, since
 `run_beside` marks all other records as read only. Every store through
 such a record or one of its rows faults, and so does a callee that gets
 one in the place of the record it writes. The model assumes that the

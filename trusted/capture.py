@@ -3418,6 +3418,8 @@ class Projection:
         parts = self.operands(n)
         token = self.record(n)["text"]
         if n["kind"] == 19 and token in ("&&", "||") and self.emits(parts[1]):
+            require(n["integer"] == {"&&": 52, "||": 53}[token] and n["type_id"] == 1
+                    and n["symbol"] == n["coerced_type"] == -1, "expected a built-in condition")
             self.lift(fn, parts[0], scope, entry, steps, spend, whole=True)
             guard = self.term(parts[0]["id"], scope)
             inner, more = [], {}
