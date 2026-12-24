@@ -6,7 +6,7 @@ import subprocess
 from trusted import capture
 
 from branch_walks import check_examples
-from changes import checked_rows, reject_ir, reject_wasm
+from changes import checked_rows, reject_ir, reject_wasm, shaped_model
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -82,7 +82,8 @@ def fixture(goosew):
         out = subprocess.check_output([ROOT / "gooxedo", "goals", "--library", source, name],
                                       text=True, stderr=subprocess.DEVNULL)
         check_examples(Path(out.splitlines()[-1]), [(args, True, answer) for args, answer in rows], model=True)
-    ir = json.loads(subprocess.check_output([goosew, "--library", "--check", "--dump-ir", source]))
+    dump = subprocess.check_output([goosew, "--library", "--check", "--dump-ir", source])
+    ir = json.loads(dump)
     words = {t["id"]: t["text"] for t in ir["tokens"]}
     roots = {words[n["token"]]: n["id"] for n in ir["nodes"] if n["kind"] == 3}
     refused = {
@@ -98,11 +99,9 @@ def fixture(goosew):
             assert reason in str(exc), exc
         else:
             raise AssertionError(f"captured {name}")
-        model = subprocess.run([ROOT / "gooxedo", "model", "--library", source, name], capture_output=True, text=True)
-        assert model.returncode and "after a walk" in model.stderr, model
-    # A name that a later loop needs again is refused by the extractor alone.
-    # A loop whose visits would be counted in another table is refused by the
-    # capture.
+        model = shaped_model(dump, name, roots[name])
+        assert model.returncode and b"after a walk" in model.stderr, model
+    # Only the capture refuses the first, and only the extractor the others.
     limits = {
         "breaks_twice": "loop after a walk with several exits",
         "walks_inside": None,
@@ -115,8 +114,8 @@ def fixture(goosew):
             assert reason is not None and reason in str(exc), exc
         else:
             assert reason is None, f"captured {name}"
-        model = subprocess.run([ROOT / "gooxedo", "model", "--library", source, name], capture_output=True, text=True)
-        assert model.returncode and "Traceback" not in model.stderr, (name, model)
+        model = shaped_model(dump, name, roots[name])
+        assert bool(model.returncode) is (reason is None), (name, model)
     # Both read a walk in a block of a recursive function. Each level of its
     # calls starts the walk again, with a visit for every row.
     captured = "\n".join(map(str, capture.capture_root(ir, roots["calls_itself"]).definitions))

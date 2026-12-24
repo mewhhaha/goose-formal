@@ -5,7 +5,8 @@ import ./Event.bend as E
 import ./Token.bend as T
 import ./Model.bend as Model
 import ./LAWS.bend as L
-import ./EventAllocation.bend as A
+import ./Allocation.bend as A
+import ./EventAllocation.bend as M
 
 # The record call sees the index returned by cg_local. The argument
 # lets execute before either the precondition or the recording flag.
@@ -38,7 +39,7 @@ def checked(+safe: Bool, +events: List<&2,List<&2,Nat>>, +enabled: Bool, +code: 
             +locals: List<&2,List<&2,Nat>>, +ty: Nat, +tag: Nat, +index: Nat,
             ok: T.Active(A.valid(safe,S.count(code),index)), byte: T.Active(S.bit(Nat.is_lt(tag,256n)))) ->
   {guarded(safe,events,enabled,code,locals,ty,tag,index) ==
-   A.source(events,enabled,code,locals,ty,tag,S.checked(safe,index)) : S.Value}:
+   M.source(events,enabled,code,locals,ty,tag,S.checked(safe,index)) : S.Value}:
   match safe:
     case False{}: match ok:
     case True{}:

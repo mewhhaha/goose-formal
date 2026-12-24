@@ -782,17 +782,51 @@ binds its arguments one after another, so an argument may not read a
 number whose place an earlier argument has taken, also when that number
 stays the same. A test like `depth > 64` on the last number changes the
 form when it is part of the first statement. With one row and a depth it
-bounds the calls, as above, and with more numbers the query then needs a
-loop. Later tests of the depth do not change the bound on the calls.
+bounds the calls, as above, unless the body has a loop as one of its
+statements. Then the rows bound them, as for
+[`cg_heap_expr_mentions_global`](../examples/codegen/recursive/mentions-global.json).
+With more numbers the query needs a loop. Later tests of the depth do not
+change the bound on the calls.
+
+The children can also be rows of another table, such as the fields of a
+type. The rows of the types then bound the calls and those of the nodes
+bound the loop. A second list of routes, with the table that they start
+from, says how a path goes on through the fields. It is the last part of
+the condition for [`cg_snapshot_field`](../examples/codegen/recursive/snapshot-field.json):
+
+```json
+["ends", ["field", "p", "types"], "id", [
+  [["==", "kind", 8], ["declaration", ["field", "p", "nodes"]], "stop"],
+  [["==", "kind", 8], ["first", ["field", "p", "nodes"]]],
+  [["&&", ["==", "kind", 5], ["==", "array_kind", 0]], ["element", ["field", "p", "types"]]]
+], [["field", "p", "nodes"], [
+  [true, ["next", ["field", "p", "nodes"]]],
+  [true, ["type_id", ["field", "p", "types"]]]
+]]]
+```
+
+A path goes on from the row where a route ends if that belongs to one of
+the two tables. With `"stop"` at the end, as for the declaration of a
+type, the row only has to exist. A path must end before it has visited
+more types than there are, and each list of fields on it must end as well.
+
+Some queries read the first row without a test for a negative index, such
+as [`cg_field_defaults`](../examples/codegen/recursive/field-defaults.json).
+Their links end in `"required"`, and a second part, joined to the `ends`
+by `&&`, asks for the start row itself: `["signed>=", "id", 0]`. A padding
+field has no type and the query skips it, so the route through the fields
+starts with `["bit-clear", "flags", 19]`.
 
 A query of this kind needs no handwritten proof when its condition is one
-`ends` or several joined by `&&`, it calls only itself and the plan gives
-no expected result. It may hold one loop, for which the condition has to
+`ends` or several joined by `&&`, it is the only recursive function that it
+calls and the plan gives no expected result. If the file also has the
+condition of a function that it calls, the generator proves that each such
+call meets it, at every level. It may hold two loops, for which the condition has to
 be a single `ends`, and the first child must come from its own row. A
 number that a call adds one to must have passed a test like `depth > 64`
-with a limit below 127, which keeps the sum in range. A query with a loop
-cannot have such a number yet. With `"auto": true` in the plan
-or `--auto`, the [recursive proof generator](../proof_recursion.py)
+with a limit below 127, which keeps the sum in range. The query can also
+mark its rows as described [below](#marked-rows). With `"auto": true` in
+the plan or `--auto`, the [recursive proof generator](../proof_recursion.py)
 writes the laws for all levels of calls by induction on their number:
 
 ```sh
@@ -807,6 +841,44 @@ routes that every such proof uses. The generator runs outside the trusted
 part. When it finds no proof, for example because the condition leaves
 out a link that the query follows, it names the tests on the way to the
 fault it could not exclude.
+
+### Marked rows
+
+[`opt_length_le`](../examples/optimizer/length-le/conditions.json) follows
+relations that can form a cycle, so no condition on the paths would do. It
+keeps the rows that it is using in the bits of its last argument:
+
+```goose
+for i in 0..bs.elen {
+    let bit = 1 << i;
+    if (seen & bit) != 0 { continue; }
+    let e: const OptLenEq& = bs.eqs[i];
+    if e.a_sym == a_sym && e.a_field == a_field &&
+       opt_length_le(bs, e.b_sym, e.b_field, b_sym, b_field, seen | bit) { return true; }
+}
+```
+
+The query needs one to five `i64` arguments besides its record, where the
+last one holds the marks, a loop from zero to a count in the record, and a body that starts with the bit and the test
+that skips a marked row. More immutable locals and skipping tests may
+follow, and then guards that all return the same answer. Only the tests of
+the guards can hold nested calls. As above, the rows of the table bound
+the calls, and a call past the bound faults.
+
+The generator proves that this never happens for `opt_length_le`. It follows
+the code that the compiler emits for that query, so another query of this
+form may be captured and still need a wider generator or a manual proof. Each nested call marks a row
+that was free, so it leaves one free row less, see
+[Marks.bend](../src/Marks.bend). The condition has to say that the count
+fits both the table and the 64 bits of the marks:
+
+```json
+["&&", ["<=", ["field", "bs", "elen"], 64],
+       ["<=", ["field", "bs", "elen"], ["len", ["field", "bs", "eqs"]]]]
+```
+
+The compiler keeps at most 8 relations. The arguments may be any numbers,
+and marks that are set at the start only make the search smaller.
 
 ### Descending links
 
@@ -1003,8 +1075,8 @@ the terminal node is a name and its symbol is in range. The
 and falls outside the totality guarantee.
 
 Row tests can compare a signed column to a tag from 0 to 8191 with
-`==` or `!=`, select a zero-based bit from an i64 column with `bit-set`,
-or combine tests with `&&` and `||`. They also support `["nonnegative", column]`,
+`==` or `!=`, ask for a zero-based bit of an i64 column with `bit-set` or
+`bit-clear`, or combine tests with `&&` and `||`. They also support `["nonnegative", column]`,
 `["!=", column, "$index"]` and `["positive", "$index"]` for the
 current row number. Tests may use only columns the program observes.
 A leading `["positive", "$index"]` makes zero an additional sentinel.
@@ -2157,6 +2229,7 @@ a parameter or a JSON array with the operation first.
 | `["bitmap", data, summary, after]` | [Consistent bitmap arrays and a valid signed cursor](#bitmap-scans) |
 | `["visits", table, start, depth, last, routes]` | [Every row on the routes](#recursion-with-a-depth-limit) from a start row exists, down to the last depth. The depth is a parameter or `0` |
 | `["ends", table, start, routes]` | [Every path on the routes](#recursion-bounded-by-the-rows) from a start row finds its rows and comes to an end |
+| `["ends", table, start, routes, [other, routes]]` | The same for [paths through two tables](#recursion-bounded-by-the-rows), such as types and their fields |
 | `["earlier", table, column]` | Every signed link is negative or points to a strictly earlier row |
 | `["below", table, column, limit]` | Every signed entry of the column is negative or smaller than the i64 limit. The limit counts as unsigned, so a negative one allows every entry. See the [hash index](../examples/tables/type-index) |
 | `["short-cells", table, column]` | Every cell of the signed i32 column is a 32-bit pattern. Tables in memory always satisfy this |

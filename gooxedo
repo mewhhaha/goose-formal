@@ -84,7 +84,8 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "SpongeWhole.bend", "SpongeEntire.bend",
                      "SuffixMachine.bend", "SuffixLaw.bend", "ByteWord.bend", "CursorMatch.bend", "CursorMatchMachine.bend", "CheckedCast.bend", "Conversion.bend", "SignMask.bend", "NarrowSum.bend", "WordMachine.bend", "CacheInline.bend",
                      "HashWords.bend",
-                     "HashFrame.bend", "PairWrites.bend", "LiveCell.bend", "BitmapChange.bend", "IdleGrowth.bend", "SlotBits.bend", "IslandCount.bend", "DirtyList.bend",
+                     "HashFrame.bend", "PairWrites.bend", "LiveCell.bend", "BitmapChange.bend", "IdleGrowth.bend", "SlotBits.bend", "IslandCount.bend", "DirtyList.bend", "SteadyJoin.bend", "Stages.bend",
+                     "LiveState.bend", "LiveSource.bend", "LiveTie.bend", "LiveFields.bend", "LiveSteps.bend", "LiveUpdate.bend", "LiveEntry.bend", "LiveSummary.bend", "LiveCalls.bend", "LiveCallsTie.bend",
                      "FieldAgreement.bend", "QueryAgreement.bend",
                      "SizeClass.bend", "SizePlan.bend", "SizeVisit.bend", "SizeMemo.bend", "SizeRoot.bend",
                      "SizeStart.bend", "SizeDecision.bend", "SizeQuery.bend", "SizeSource.bend", "SizeFrame.bend",
@@ -219,7 +220,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "NameExecution.bend",
                      "NSAliasMachine.bend",
                      "ResolveSource.bend", "ResolveMachine.bend", "ResolveSteps.bend",
-                     "Trail.bend", "TrailRow.bend",
+                     "Trail.bend", "TrailRow.bend", "Append.bend", "ArraySearch.bend",
                      "SizeFresh.bend", "FreshSchedule.bend", "FreshStore.bend", "ClassWrite.bend",
                      "ClassInvariant.bend",
                      "ClassQuery.bend", "ClassFields.bend", "ClassSound.bend", "ClassWarm.bend",
@@ -251,7 +252,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "LastMark.bend", "MarkSearch.bend", "MarkMachine.bend",
                      "NumericRange.bend", "NumericWalk.bend", "NumericForm.bend", "NumericModel.bend", "NumericChoice.bend",
                      "FloatBytes.bend", "LiteralTree.bend", "LiteralResult.bend", "LiteralCall.bend", "LiteralScalar.bend", "FloatTreeCall.bend", "FloatLiteralTree.bend", "FloatLiteralResult.bend", "FloatLiteralCall.bend", "FloatLiteralWalk.bend",
-                     "Visits.bend", "BottomTree.bend", "BottomResult.bend", "DepthCall.bend", "Recursion.bend", "FloatTree.bend", "FloatTreeResult.bend", "NumericWord.bend",
+                     "Visits.bend", "BottomTree.bend", "BottomResult.bend", "DepthCall.bend", "Recursion.bend", "Marks.bend", "FloatTree.bend", "FloatTreeResult.bend", "NumericWord.bend",
                      "CallResult.bend", "NumericBound.bend", "NumericState.bend", "NumericLoop.bend", "NumericMachine.bend",
                      "NumericBranches.bend", "NumericResult.bend", "FloatCast.bend", "FloatSource.bend",
                      "ArrayCalls.bend", "ArrayCompare.bend", "ArrayFrame.bend", "ArrayGuard.bend",
@@ -277,7 +278,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "Literal.bend", "Grid.bend", "Rounding.bend", "FloatFold.bend", "DivideBound.bend", "MulLimit.bend",
                      "Sleb.bend", "SignedGroups.bend", "SignedWrite.bend", "SignedMachine.bend",
                      "Width.bend", "WidthMachine.bend", "Rows.bend", "RowPush.bend", "Event.bend", "EventInstruction.bend", "EventMachine.bend",
-                     "EventAllocation.bend", "EventReturn.bend", "Emission.bend", "EmissionRoom.bend", "EmissionMachine.bend", "NodeWrites.bend", "NodeLinks.bend",
+                     "Allocation.bend", "EventAllocation.bend", "EventReturn.bend", "Emission.bend", "EmissionRoom.bend", "EmissionMachine.bend", "ProcedureCalls.bend", "NodeWrites.bend", "NodeLinks.bend",
                      "OperandRows.bend", "OperandDecision.bend", "OperandSource.bend",
                      "OperandSafety.bend", "OperandMachine.bend",
                      "NodeProjection.bend", "ListLinks.bend", "OrderedLink.bend", "TypeLink.bend",
@@ -289,6 +290,9 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "TypeSyncCode.bend", "TypeSyncMachine.bend", "ArraySymbol.bend", "Parts.bend",
                      "LebCall.bend", "DecimalSite.bend", "DecimalCall.bend", "DecimalUnsigned.bend", "DecimalMinus.bend", "DecimalNumber.bend",
                      "DecimalField.bend", "DecimalName.bend", "DecimalCaller.bend",
+                     "LocationAppend.bend", "LocationCases.bend", "LocationCode.bend", "LocationDigits.bend", "LocationEntry.bend", "LocationExact.bend", "LocationFuel.bend",
+                     "LocationKnown.bend", "LocationLine.bend", "LocationLoop.bend", "LocationNumber.bend", "LocationPath.bend", "LocationRest.bend", "LocationSign.bend",
+                     "LocationSource.bend", "LocationText.bend", "LocationTotal.bend", "LocationTree.bend", "LocationTrip.bend", "LocationWrite.bend",
                      "SearchCounter.bend", "SearchCounterRun.bend", "SearchCounterSource.bend", "SearchCounterCall.bend", "DecimalCounter.bend", "CounterCall.bend",
                      "Fields.bend", "FieldCalls.bend", "Octet.bend", "Immediate.bend",
                      "ImmediateMachine.bend", "Memarg.bend", "MemargMachine.bend", "Arithmetic.bend",
@@ -561,13 +565,15 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                           **({"offset_ref": captured.offset_ref} if captured.offset_ref else {}),
                           **({"word_cell": captured.word_cell} if captured.word_cell else {}),
                           **({"emission": captured.emission} if captured.emission else {}),
+                          **({"written": captured.record_positions[captured.written]}
+                             if "written" in (captured.emission or {}) else {}),
                           **({"link": captured.link} if captured.link else {}),
                           **({"revision": captured.revision} if captured.revision is not None else {}),
                           **({"keyed": captured.keyed} if captured.keyed is not None else {}),
                           **({"stores": captured.stores} if captured.stores else {}),
                           **({"resized": captured.resized} if captured.resized else {}),
                           **({"lists": captured.lists} if captured.lists is not None else {}),
-                          **({"collected": {"parameter": captured.record_positions[captured.receiver],
+                          **({"collected": {"parameter": captured.record_positions[captured.output_record],
                                             "list": captured.collected}}
                              if captured.collected is not None else {}),
                           **({"edit_append": captured.edit_append} if captured.edit_append is not None else {}),
@@ -756,8 +762,11 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
     if split:
         try:
             if recursive:
-                proof, backend = proof_recursion.propose(bend, run, ROOT / "src", modules, model.decode(), captured,
-                                                         contracts, expected, supplied_laws)
+                proof, backend, calls = proof_recursion.propose(bend, run, ROOT / "src", modules, model.decode(), captured,
+                                                                contracts, expected, supplied_laws)
+                if calls is not None:
+                    modules["CALLS.bend"] = calls
+                    manual_calls = True
             elif looping:
                 proof, backend = proof_loops.propose(bend, run, ROOT / "src", modules, model.decode(), captured,
                                                      contracts, expected, supplied_laws, target and target[0].metadata)
@@ -911,19 +920,28 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
     procedure = captured.emission if (captured.emission or {}).get("procedure") else None
     if captured.projected:
         taken = procedure["pops"] if procedure else []
+
+        def changed(i):
+            return any(captured.fields[i] is f for f in captured.written_fields)
+
         for i, table in captured.tables.items():
             if table["row"] == 6 and not table.get("revise"):
-                output = captured.emission and captured.fields[i]["ordinal"] == captured.emission["code"]
+                output = captured.emission and captured.fields[i] is captured.code_field
                 effect = ("The call appends to it and leaves its existing bytes unchanged." if output
                           else "Its contents stay constant during the call.")
                 receipt["assumptions"].append(f"p{i} is a live byte buffer in element order. {effect}")
                 continue
             columns = ", ".join(f"{c['name']} at ordinal {c['ordinal']}" for c in table["columns"])
-            access = "writable exclusive" if table.get("append") or table.get("revise") or table.get("grow") or captured.link or captured.fields[i]["ordinal"] in taken else "read-only"
+            access = "writable exclusive" if table.get("append") or table.get("revise") or table.get("grow") or captured.link or changed(i) and captured.fields[i]["ordinal"] in taken else "read-only"
             receipt["assumptions"].append(
                 f"p{i} is a live {access} table of rows in declaration order. "
                 f"Each observed scalar has its declared bit width. Missing trailing values denote zero. "
                 f"Observed columns are {columns or 'none'}.")
+        if procedure and len(captured.records) > 1:
+            place = captured.record_positions[captured.written] + 1
+            receipt["assumptions"].append(
+                f"Record parameter {place} is exclusive and the only one that is written. Its fields, table headers and table "
+                "contents, with their free space, are disjoint from every other record parameter and everything behind it.")
         if procedure:
             receipt["assumptions"].append(
                 ("The result pairs the returned number with the receiver projected onto its observed fields after the call."
@@ -997,7 +1015,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "The result is the receiver projected onto every updated table. "
                 "No table changes its length or moves. Earlier stores are visible to later loads.")
         elif captured.collected is not None:
-            place = captured.record_positions[captured.receiver] + 1
+            place = captured.record_positions[captured.output_record] + 1
             receipt["assumptions"].append(
                 f"Parameter {place} is an exclusive growing array that owns its pool. Its header, elements and pool are "
                 "pairwise disjoint and disjoint from every other input. The pool cursor is the end of the last element, "
@@ -1161,6 +1179,8 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             free = dict(receipt["wasm"]["procedure"]["rows"])
             for i, table in captured.tables.items():
                 field = captured.fields[i]
+                if not changed(i):
+                    continue
                 if count := free.get(field["offset"]):
                     receipt["assumptions"].append(
                         f"The arena of p{i} has {count * table['stride']} free bytes for {count} new rows of field "

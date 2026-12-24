@@ -12,6 +12,7 @@ import { floatBits, floatSetter, floatWriter } from "./float_bits.mjs";
 import { literalTree } from "./literal_tree.mjs";
 import { bottomCheck } from "./bottom.mjs";
 import { loopFunctions, loopFunction } from "./loop_functions.mjs";
+import { lengthQuery } from "./length_le.mjs";
 import { recordWriters, recordWriter } from "./record_writers.mjs";
 import { recursiveQueries, recursiveQuery } from "./recursive.mjs";
 import { floatLiteralTree } from "./float_literal_tree.mjs";
@@ -44,7 +45,7 @@ import { byValue, recordValues } from "./record_values.mjs";
 import { scanRegion } from "./scan_region.mjs";
 import { boundedLength, byteCursor, cursorMatch } from "./byte_cursor.mjs";
 import { cacheRound, typeHash } from "./cache_round.mjs";
-import { cellMasks, dirtyList, idleGrowth, innerRead, islandCount, liveCell, pairWrites } from "./pair_writes.mjs";
+import { cellMasks, dirtyList, idleGrowth, innerRead, islandCount, liveCell, pairWrites, setLive } from "./pair_writes.mjs";
 import { decimal } from "./decimal_text.mjs";
 import { imageCaller, recursiveLayout } from "./recursive_layout.mjs";
 import { byteRecord } from "./byte_record.mjs";
@@ -3384,6 +3385,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   indexKey(call, instance.exports.memory, programTables, signature, wasm);
 } else if (name === "opt_sym_const_ub") {
   constantBound(call, programTables, instance.exports);
+} else if (name === "opt_length_le") {
+  lengthQuery(call, programTables, instance.exports);
 } else if (name === "opt_array_path_into") {
   arrayPath(call, instance.exports.memory, programTables, signature, wasm);
 } else if (name === "opt_len_target_into") {
@@ -4057,7 +4060,7 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   cacheRound(name, call, instance.exports.memory, signature);
 } else if (signature.keyed) {
   ({set_live: liveCell, set_cell: cellMasks, reserve: idleGrowth, hold: innerRead, set_contents: islandCount,
-    mark_cell: dirtyList, mark_root: dirtyList, life_mark_dirty_gcell: dirtyList, life_mark_dirty_groot: dirtyList,
+    mark_cell: dirtyList, mark_root: dirtyList, life_mark_dirty_gcell: dirtyList, life_mark_dirty_groot: dirtyList, life_set_live: setLive,
   }[name] ?? pairWrites)(name, call, instance.exports.memory, signature, wasm);
 } else if (name === "life_fpw_hash_type") {
   typeHash(name, call, instance.exports.memory, signature);

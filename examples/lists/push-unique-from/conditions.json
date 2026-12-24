@@ -1,0 +1,2 @@
+[{"function": "cg_ws_push_unique_res", "requires":
+  ["&&", ["<=", ["len", "res"], 9223372036854775807], ["signed>=", "start", 0]]}]
