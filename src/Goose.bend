@@ -31,6 +31,8 @@ type Expr is Data:
   Bitmap{record: Nat, data: Nat, summary: Nat, after: Nat}
   ValidViews{record: Nat, field: Nat, lo: Nat, hi: Nat, bytes: Nat}
   ShortCells{record: Nat, field: Nat, key: Nat}
+  Negatives{record: Nat, field: Nat, key: Nat}
+  SingleCells{record: Nat, field: Nat}
   Reaches{record: Nat, field: Nat, routes: List<&2,S.Route>, last: Nat, start: Nat, depth: Maybe<&2,Nat>}
   Ends{record: Nat, field: Nat, routes: List<&2,S.Route>, start: Nat}
   Tours{record: Nat, field: Nat, other: Nat, hops: List<&2,S.Hop>, start: Nat}
@@ -353,6 +355,10 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.valid_views(S.member(x,field),lo,hi,S.member(x,bytes))
     case ShortCells{record, field, key}:
       S.short_cells(S.member(lookup(env,record),field),key)
+    case Negatives{record, field, key}:
+      S.negatives(S.member(lookup(env,record),field),key)
+    case SingleCells{record, field}:
+      S.single_cells(S.member(lookup(env,record),field))
     case Reaches{record, field, routes, last, start, depth}:
       S.reaches(lookup(env,record),field,routes,last,lookup(env,start),level(env,depth))
     case Ends{record, field, routes, start}:
@@ -878,10 +884,11 @@ def unfold(+n: Nat, +scoped: Bool, e: Expr, +env: Env) -> Expr:
         walk(fuel,slot,unfold(1n+k,scoped,test,env),unfold(1n+k,scoped,stop,env),unfold(1n+k,scoped,found,env),unfold(1n+k,scoped,step,env),unfold(1n+k,scoped,finish,env)))
     case 0n Passes{_,_,_,_,_,_,_}:
       Abort{}
-    # The step names the record of its own visit, so size it there.
+    # The step names the record of its own visit. If it walks one of the
+    # tables of that record, size it there.
     case 1n+ +k Passes{+record, extent, field, +slot, +test, +step, +next}:
       +fuel = S.visits(S.member(lookup(env,extent),field))
-      Bool.pick(Expr,Bool.or(expands(test,False{},False{}),Bool.or(expands(step,False{},False{}),expands(next,False{},False{}))),
+      Bool.pick(Expr,Bool.or(expands(test,False{},False{}),Bool.or(expands(step,False{},True{}),expands(next,False{},False{}))),
         unfold(k,True{},passes(fuel,record,slot,test,step,next),env),
         passes(fuel,record,slot,unfold(1n+k,scoped,test,env),unfold(1n+k,scoped,step,env),unfold(1n+k,scoped,next,env)))
     # The rows linked at the first visit bound the visits, also when the

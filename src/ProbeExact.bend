@@ -6,7 +6,7 @@ import ./BucketIndex.bend as I
 import ./Complement.bend as C
 import ./Links.bend as L
 import ./Positive.bend as P
-import ./ProbeSource.bend as U
+import ./ProbeWalk.bend as U
 import ./ProbeStep.bend as V
 import ./ProbeTable.bend as T
 import ./Probing.bend as J

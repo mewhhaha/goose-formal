@@ -329,7 +329,7 @@ class Checked:
                                      for c in f.get("built", {}).get("literals", []))
         self.types = {t["id"]: t for t in rows["types"]}
         for f in evidence["functions"]:
-            for c in f.get("packed_constructors", []):
+            for c in f.get("packed_constructors", []) + f.get("placed", {}).get("literals", []):
                 self.row_constructors[c["item"]] = c["declaration"]
         self.bindings = {}
         self.positions = {}
@@ -438,7 +438,7 @@ class Checked:
                 labels = ((labels[0], spelling),)
             elif value and value[0] == "repeat":
                 require(len(labels) == 1 and value[3][0] == "integer", "expected a fixed repeat count")
-                labels = ((labels[0], f"u8[{value[3][2]}]"),)
+                labels = ((labels[0], self.field_type(n["type_id"])),)
             elif left != -1 and n["type_id"] in TYPES:
                 require(len(labels) == 1, "expected one typed binding")
                 labels = ((labels[0], TYPES[n["type_id"]][0]),)
