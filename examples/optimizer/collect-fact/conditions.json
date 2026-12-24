@@ -1,0 +1,3 @@
+[
+  {"function": "opt_collect_fact", "requires": ["if", ["==", ["len", ["field", "c", "slots"]], 0], ["&&", ["<", "symbol", ["len", ["field", "c", "facts"]]], ["defined", ["i32.add", ["cell", ["field", "c", "facts"], "symbol", "calls"], "calls"]]], ["probe", ["field", "c", "slots"], ["field", "c", "entries"], "symbol", "symbol", ["i64.and", ["i64.xor", "symbol", ["i64.shr", "symbol", 11]], ["i64.sub", ["len", ["field", "c", "slots"]], 1]], ["||", ["==", ["field", "c", "used"], ["len", ["field", "c", "entries"]]], ["&&", ["<", ["field", "c", "used"], ["len", ["field", "c", "entries"]]], ["&&", ["fits-i32", ["field", "c", "used"]], ["add-safe", ["field", "c", "used"], 1]]]], ["defined", ["i32.add", ["cell", ["field", "c", "entries"], "$entry", "calls"], "calls"]]]]}
+]

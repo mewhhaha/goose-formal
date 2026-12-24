@@ -1243,6 +1243,9 @@ def compiler_runtime(name, folder):
     elif name == "cc_zero_initializer":
         import record_output
         record_output.check(folder)
+    elif name == "cg_normalize":
+        import normalize
+        normalize.check(folder)
     elif name in control_words.NAMES:
         control_words.check(folder)
     elif name == "cg_ws_pack_hflags":
@@ -1531,6 +1534,9 @@ def compiler_runtime(name, folder):
     elif name == "opt_add_guard_raw":
         import guard_append
         guard_append.check(folder, GOOSEW)
+    elif name == "opt_collect_fact":
+        import collect_fact
+        collect_fact.check(folder, GOOSEW)
     elif name == "opt_add_len_eq_raw":
         import length_append
         length_append.check(folder)
