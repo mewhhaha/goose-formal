@@ -235,9 +235,11 @@ def mentions(node):
 
 
 class Planner:
-    def __init__(self, tables, callees, place, rows=False):
+    def __init__(self, tables, callees, place, rows=False, looped=False):
         self.trace = Trace(tables, callees, place, rows)
         self.quiet = CELLS if rows else BYTES
+        # The part for a use of the frame alone. The record may have no buffer.
+        self.idle = READING if looped else BYTES
         self.callees = callees
         self.opened = {}
 
@@ -291,7 +293,7 @@ class Planner:
             if item["inside"] is not None:
                 following = self.place_frame(item["inside"], following)
                 continue
-            item["parts"] = list(dict.fromkeys((following or BYTES) if p == FRAME else p for p in item["parts"]))
+            item["parts"] = list(dict.fromkeys((following or self.idle) if p == FRAME else p for p in item["parts"]))
             following = next((p for p in item["parts"] if p[0] in ("Growing", "Reading")), following)
         return following
 
@@ -460,7 +462,7 @@ def plan(captured, bodies, located, indices, main, space, frames):
                 name = names[index]
                 callees[index] = "resolve" if name.startswith("$resolve") else inlined(index) or "none"
         positions = record_positions(fn)
-        planner = Planner(tables, callees, positions[record_output(fn)], "steps" in emission)
+        planner = Planner(tables, callees, positions[record_output(fn)], "steps" in emission, bool(functions[0].get("loops")))
         if "same" in fn:
             planner.trace.locals[fn["same"][0]] = ("at", offsets[fn["same"][1]], False)
         items = planner.items(nodes(parse(bodies[compiled].code)))

@@ -257,6 +257,39 @@ def longer(+size: Nat, +small: {Z.high(63n,size) == False{} : Bool}, fits: {S.sa
     %B.room(63n,size,0n,small,{==}) : {_ == True{} : Bool}
     fits)
 
+def onward(at: Nat, +rest: Nat) -> {Nat.add(at,1n+rest) == 1n+Nat.add(at,rest) : Nat}:
+  match at:
+    case 0n:
+      {==}
+    case 1n+i:
+      %Equal.sym(Nat,Nat.add(i,1n+rest),1n+Nat.add(i,rest),onward(i,rest)) :
+        {1n+_ == 2n+Nat.add(i,rest) : Nat}
+      {==}
+
+# The same for a number that starts at one, which needs the length plus two.
+def longer_two(+size: Nat, +small: {Z.high(63n,size) == False{} : Bool}, fits: {S.safe(S.Plus{},63n,size,2n) == True{} : Bool}) ->
+  {Z.high(63n,Nat.add(1n+size,1n)) == False{} : Bool}:
+  %onward(size,1n) : {Z.high(63n,_) == False{} : Bool}
+  B.low(Z.high(63n,Nat.add(size,2n)),
+    %B.room(63n,size,1n,small,{==}) : {_ == True{} : Bool}
+    fits)
+
+# A round can also set the number back to zero or one.
+def second(x: Nat, +y: Nat, +size: Nat, fit: Z.Below(Nat.add(x,y),size)) -> Z.Below(y,size):
+  match x size:
+    case 0n _:
+      fit
+    case 1n+i 0n:
+      Empty.absurd(Z.Below(y,0n),fit)
+    case 1n+ +i 1n+ +n:
+      second(i,y,1n+n,lower(Nat.add(i,y),n,fit))
+
+def one(+rest: Nat, +at: Nat, +size: Nat, left: Z.Below(Nat.add(at,1n+rest),2n+size)) -> Z.Below(Nat.add(1n,rest),2n+size):
+  second(at,1n+rest,2n+size,left)
+
+def zero(+rest: Nat, +at: Nat, +size: Nat, left: Z.Below(Nat.add(at,1n+rest),2n+size)) -> Z.Below(Nat.add(0n,rest),2n+size):
+  lower(rest,1n+size,second(at,1n+rest,2n+size,left))
+
 def together(+at: Nat, +rest: Nat, +size: Nat, left: Z.Below(Nat.add(at,1n+rest),2n+size)) ->
   Z.Below(Nat.add(Nat.add(at,1n),rest),2n+size):
   %Equal.sym(Nat,Nat.add(Nat.add(at,1n),rest),Nat.add(at,1n+rest),shift(at,rest)) : Z.Below(_,2n+size)
@@ -295,15 +328,6 @@ def tally(+rest: Nat, +at: Nat, +size: Nat, +small: {Z.high(63n,Nat.add(size,1n)
           left: Z.Below(Nat.add(at,1n+rest),2n+size)) ->
   Tally(S.safe(S.Plus{},63n,at,1n),S.sum(64n,at,1n),rest,size):
   spread(at,rest,size,small,twice(Nat.add(Nat.add(at,1n),rest),2n+size,together(at,rest,size,left)))
-
-def onward(at: Nat, +rest: Nat) -> {Nat.add(at,1n+rest) == 1n+Nat.add(at,rest) : Nat}:
-  match at:
-    case 0n:
-      {==}
-    case 1n+i:
-      %Equal.sym(Nat,Nat.add(i,1n+rest),1n+Nat.add(i,rest),onward(i,rest)) :
-        {1n+_ == 2n+Nat.add(i,rest) : Nat}
-      {==}
 
 def idle(+rest: Nat, +at: Nat, +size: Nat, left: Z.Below(Nat.add(at,1n+rest),2n+size)) -> Z.Below(Nat.add(at,rest),2n+size):
   lower(Nat.add(at,rest),1n+size,
