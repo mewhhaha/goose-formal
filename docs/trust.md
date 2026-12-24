@@ -1098,6 +1098,26 @@ addresses first and faults if they differ. A local keeps only the address
 between two parts, never the rows. [Tests](../tests/table_parameters.py)
 run a compiled function with wrong plans, addresses and instructions.
 
+A statement that writes nothing but changes locals is read as one value. It
+may be an assignment to a `var`, a loop, or an `if` around them, as the search for
+an earlier entry and the count of lines in `record_diagnostic`. The value
+holds the locals that change, and a flag with the answer if the statement
+can return. Both readers refuse a store, a push or a call with an effect
+inside such a statement. The loops follow the [general rule](#read-only-functions-with-any-loops) and so
+do the loops of the callees, also those that a loop calls in each round.
+
+`W.run_looped` runs the compiled body. It copies each loop as often as its
+limit says before the run starts. The limits of the stack and of the runner's own turns
+come from the original body. A limit that is too small faults. The limit of a loop over a slice
+in a callee is given by the checked function: the length of its own slice
+parameter, or of the text that the slice is part of. A wrong choice loses a
+proof and cannot make one, so the capture may take it from any call.
+
+The part `Reading` holds the record while nothing in it is written. The
+frame can then keep a copy of one row, as `for d in rows` makes it. A store to
+the record, to a row or to its bytes faults, and closing the part returns
+every field as it was. Views and copies do not outlive the part.
+
 [Adding a statement kind](statement-kinds.md) lists what a new statement needs.
 
 ### Updates of one record in any order

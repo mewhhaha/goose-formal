@@ -1560,6 +1560,22 @@ def machine_limits(capture, target):
     return write_limits(target, root, callees, call=build, number=number, plus=lambda a, b: Term("Nat.add", (a, b)))
 
 
+def procedure(capture, target, started, limits):
+    """The run of a procedure with loops, as W.run_looped in the statement of the theorem."""
+    number = lambda n: Term("#", (n,))
+    keys = Term(".Nil")
+    for f in reversed(capture.projected["observed"]):
+        keys = Term(".Con", (number(f["ordinal"]), keys))
+    lengths = [Term("Semantics_3a_count", (var(f"p{i}"),)) for i in target.get("spare_lengths", [])]
+    room = number(target["spare_bytes"]) if target["spare_bytes"] or not lengths else None
+    for n in lengths:
+        room = Term("Nat.add", (room, n)) if room else n
+    place = capture.written if capture.written is not None else 0
+    return Term("Wasm_3a_run__looped", (
+        number(place), number(target["procedure"]["depth"]), Term("Target_3a_code"), started, var("m"),
+        Term("Target_3a_plan"), keys, room, number(target["procedure"]["stack"]), *limits))
+
+
 def witness(plan, capture, condition):
     """Give an input that meets the condition. Links in it can be negative, and then a chain ends."""
     lines = {"narrow": "+narrow: {Z.compare(B.extend(31n,32n,low),0n) == LT{} : Cmp}",
@@ -1689,9 +1705,13 @@ def {law}({given}):
     # The addresses of the inputs follow the inputs.
     pointers = [p for p in target_inputs if p not in params]
     inputs_ = {**params, **{p: "Nat" for p in pointers}, "m": "Nat"}
-    machine = Term("Wasm_3a_looped" + ("__calling" if callee else ""), (
-        Term("Target_3a_code"), Term("Target_3a_inputs", tuple(map(var, [*params, *pointers]))), var("m"),
-        *machine_limits(capture, target["loops"]), *(callee.budgets() if callee else ())))
+    started = Term("Target_3a_inputs", tuple(map(var, [*params, *pointers])))
+    limits = machine_limits(capture, target["loops"])
+    if capture.emission:
+        machine = procedure(capture, target, started, limits)
+    else:
+        machine = Term("Wasm_3a_looped" + ("__calling" if callee else ""), (
+            Term("Target_3a_code"), started, var("m"), *limits, *(callee.budgets() if callee else ())))
     modulo = source(Term(".Semantics_3a_Modulo", (var("m"),)))
     plan.local = "User." if callee else ""
     runs = induct(plan, "runs", inputs_, machine, modulo, "S.Value", modulo)
