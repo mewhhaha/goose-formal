@@ -29,7 +29,7 @@ def opposite(c: Cmp) -> {Cmp.is_ge(c) == Bool.not(Cmp.is_lt(c)) : Bool}:
 
 def not(+b: Bool,no: {True{} == Bool.not(b) : Bool},yes: A.Truth(b)) -> Empty:
   match b:
-    case True{}: %Equal.sym(Bool,True{},False{},no) : A.Truth(_) Unit{}
+    case True{}: %no : A.Truth(_) Unit{}
     case False{}: yes
 
 # Both sides of the loop take the same branch.
