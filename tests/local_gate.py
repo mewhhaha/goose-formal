@@ -2,10 +2,12 @@
 
 import io
 from pathlib import Path
+import signal
 import sys
 import tarfile
 import tempfile
 import threading
+import time
 from types import SimpleNamespace
 import unittest
 
@@ -90,6 +92,7 @@ class Machines(unittest.TestCase):
         gate = object.__new__(local_gate.Gate)
         gate.args, gate.results, gate.token = SimpleNamespace(stop=stop, jobs=1), self.results, token
         gate.settle, gate.here, gate.lock = 0, 0, threading.Lock()
+        gate.running, gate.stopped = set(), False
         gate.lanes = {"compiler": ["compiler-1", "compiler-2"], "regression": ["regression-core", "regression-examples-1"]}
         gate.done = []
 
@@ -128,6 +131,30 @@ class Machines(unittest.TestCase):
         self.assertFalse(gate.share_work())
         self.assertNotIn("compiler-1", gate.done)
         self.assertIn("regression-examples-1", gate.done)
+
+    def test_stopping_ends_every_worker_and_releases_the_claim(self):
+        gate, marker = self.machine("a"), self.results / "worker"
+
+        def shard(name):
+            # The stage's own child must not survive either.
+            code = gate.launch(["sh", "-c", f"sleep 60 & echo $! > {marker}; wait"])
+            self.assertEqual(code, -signal.SIGKILL)
+
+        def stop():
+            while not (marker.exists() and marker.read_text().strip()):
+                time.sleep(0.01)
+            gate.stop()
+
+        gate.shard = shard
+        threading.Thread(target=stop).start()
+        with self.assertRaisesRegex(SystemExit, "Stopped"):
+            gate.share_work()
+        self.assertEqual(list((self.results / "claims").iterdir()), [])
+        stat = Path(f"/proc/{marker.read_text().strip()}/stat")
+        deadline = time.monotonic() + 5
+        while stat.exists() and stat.read_text().rsplit(")", 1)[1].split()[0] != "Z":
+            self.assertLess(time.monotonic(), deadline, "a worker outlived the gate")
+            time.sleep(0.01)
 
 
 class QuickChecks(unittest.TestCase):

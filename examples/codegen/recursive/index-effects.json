@@ -1,0 +1,13 @@
+[
+  {
+    "function": "cg_index_effects",
+    "params": "Program&,i64",
+    "requires": ["ends", ["field", "p", "nodes"], "node", [
+     [true, ["left", ["field", "p", "nodes"]]],
+     [true, ["right", ["field", "p", "nodes"]]],
+     [true, ["third", ["field", "p", "nodes"]]],
+     [true, ["first", ["field", "p", "nodes"]]],
+     [true, ["next", ["field", "p", "nodes"]]]
+    ]]
+  }
+]

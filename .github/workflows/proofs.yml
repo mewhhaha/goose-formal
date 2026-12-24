@@ -157,6 +157,8 @@ jobs:
           python3 tools/ci_timing.py smoke make wasm
       - name: Check the memory model's laws and compare it with an engine
         run: python3 tools/ci_timing.py flat-memory python3 tests/flat_memory.py
+      - name: Compare the byte machine with an engine and prove receipts on bytes
+        run: python3 tools/ci_timing.py byte-machine python3 tests/byte_machine.py
       - name: Record the tested tree
         id: tree
         run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
@@ -302,6 +304,11 @@ jobs:
       regression_examples_3: ${{ steps.shard.outputs.regression_examples_3 }}
       regression_examples_4: ${{ steps.shard.outputs.regression_examples_4 }}
       regression_examples_5: ${{ steps.shard.outputs.regression_examples_5 }}
+      regression_examples_6: ${{ steps.shard.outputs.regression_examples_6 }}
+      regression_examples_7: ${{ steps.shard.outputs.regression_examples_7 }}
+      regression_examples_8: ${{ steps.shard.outputs.regression_examples_8 }}
+      regression_examples_9: ${{ steps.shard.outputs.regression_examples_9 }}
+      regression_examples_10: ${{ steps.shard.outputs.regression_examples_10 }}
       regression_interfaces: ${{ steps.shard.outputs.regression_interfaces }}
     steps:
       - *checkout

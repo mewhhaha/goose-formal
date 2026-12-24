@@ -135,7 +135,7 @@ def number(v: Scalar) -> Nat:
     case Small{x}: x
     case Flag{b}: bit(b)
 
-def Full(v: Scalar) -> Type:
+def Full(v: Scalar) -> Data:
   match v:
     case Ones{x}: {B.digits(64n,x) == B.ones(64n) : List<&2,Bool>}
     case Long{_}: Unit
@@ -143,21 +143,21 @@ def Full(v: Scalar) -> Type:
     case Flag{_}: Unit
 
 # The number fits its width.
-def Valid(+v: Scalar) -> Type:
-  {F.low(width(v),number(v)) == number(v) : Nat} & Full(v)
+def Valid(+v: Scalar) -> Data:
+  +Sigma<{F.low(width(v),number(v)) == number(v) : Nat}, _ => Full(v)>
 
 def flag(b: Bool) -> Valid(Flag{b}):
   match b:
     case True{}: ({==},Unit{})
     case False{}: ({==},Unit{})
 
-def Reads(+w: T.Width, +x: Nat, +at: Nat, +memory: List<&2,Nat>) -> Type:
+def Reads(+w: T.Width, +x: Nat, +at: Nat, +memory: List<&2,Nat>) -> Data:
   {F.load(w,at,memory) == F.Loaded{x} : F.Access}
 
-def Inside(+n: Nat, +at: Nat, +memory: List<&2,Nat>) -> Type:
+def Inside(+n: Nat, +at: Nat, +memory: List<&2,Nat>) -> Data:
   {F.fits(at,n,memory) == True{} : Bool}
 
-def Fits(+v: Narrow) -> Type:
+def Fits(+v: Narrow) -> Data:
   {F.low(short(v),bits(v)) == bits(v) : Nat}
 
 def start(x: Slice) -> Nat:
@@ -176,22 +176,22 @@ def words(k: Opaque) -> List<&2,Nat>:
     case Packed{+x}: [0n,start(x),4n,extent(x)]
     case Inline{+x}: [0n,start(x),4n,extent(x),20n,0n]
 
-def Words(ws: List<&2,Nat>, +at: Nat, +memory: List<&2,Nat>) -> Type:
+def Words(ws: List<&2,Nat>, +at: Nat, +memory: List<&2,Nat>) -> Data:
   match ws:
     case d <> +x <> rest:
-      ({F.low(T.Four{},x) == x : Nat} & Reads(T.Four{},x,Nat.add(at,d),memory)) & Words(rest,at,memory)
+      +Sigma<+Sigma<{F.low(T.Four{},x) == x : Nat}, _ => Reads(T.Four{},x,Nat.add(at,d),memory)>, _ => Words(rest,at,memory)>
     case _: Unit
 
-def Holds(v: Value, +at: Nat, +memory: List<&2,Nat>) -> Type:
+def Holds(v: Value, +at: Nat, +memory: List<&2,Nat>) -> Data:
   match v:
-    case Number{+x}: Valid(x) & Reads(width(x),number(x),at,memory)
-    case Part{+x}: Fits(x) & Reads(short(x),bits(x),at,memory)
-    case Other{+k}: Inside(size(Other{k}),at,memory) & Words(words(k),at,memory)
+    case Number{+x}: +Sigma<Valid(x), _ => Reads(width(x),number(x),at,memory)>
+    case Part{+x}: +Sigma<Fits(x), _ => Reads(short(x),bits(x),at,memory)>
+    case Other{+k}: +Sigma<Inside(size(Other{k}),at,memory), _ => Words(words(k),at,memory)>
 
-def Placed(r: Record, +base: Nat, +memory: List<&2,Nat>) -> Type:
+def Placed(r: Record, +base: Nat, +memory: List<&2,Nat>) -> Data:
   match r:
     case End{}: Unit
-    case Field{+at,_,v,rest}: Holds(v,Nat.add(base,at),memory) & Placed(rest,base,memory)
+    case Field{+at,_,v,rest}: +Sigma<Holds(v,Nat.add(base,at),memory), _ => Placed(rest,base,memory)>
 
 def equal(a: Nat, b: Nat, ok: {Nat.is_eq(a,b) == True{} : Bool}) -> {a == b : Nat}:
   match a b:
@@ -218,7 +218,7 @@ def found(out: Maybe<&2,Value>) -> W.Slot:
     case None{}: W.Unknown{}
     case Some{v}: slot(v)
 
-def Found(out: Maybe<&2,Value>, +at: Nat, +memory: List<&2,Nat>) -> Type:
+def Found(out: Maybe<&2,Value>, +at: Nat, +memory: List<&2,Nat>) -> Data:
   match out:
     case None{}: Unit
     case Some{v}: Holds(v,at,memory)

@@ -1,0 +1,8 @@
+[
+  {"function": "cc_temporary_ref", "requires": ["&&",
+    ["<=", ["len", ["field", "f", "channels"]], 9223372036854775807],
+    ["add-safe", ["field", "f", "serial"], 1]]},
+  {"function": "cc_channels_address", "requires":
+    ["<=", ["len", ["field", "f", "channels"]], 9223372036854775807]},
+  {"function": "cc_ref_start", "requires": ["add-safe", ["field", "f", "serial"], 1]}
+]

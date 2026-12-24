@@ -4,6 +4,7 @@ import json
 import multiprocessing
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -104,6 +105,18 @@ class RegressionPlan(unittest.TestCase):
             expected += [f"{fn.__name__}:{name}" for name, fn, *_ in check.COMPILER_CASES if name in roots]
             self.assertEqual(group["work"], expected)
         self.assertEqual(ci.validate(reversed(self.results)), self.examples[0]["identity"])
+
+    def test_every_planned_function_has_a_runtime_test(self):
+        # Without one, its shard fails only after all of its proofs. The hints
+        # in ci_regression.py also name functions, but they are no tests.
+        folder = Path(check.__file__).parent
+        sources = [path for path in folder.iterdir()
+                   if path.suffix in (".py", ".mjs") and not path.name.startswith("ci_")]
+        named = set(re.findall(r"\w+", "\n".join(path.read_text() for path in sources)))
+        # tests/wasm.mjs selects these by a pattern.
+        pattern = re.compile("guide_section_[a-z]+|cache_put_u(32|64)")
+        names = [r["function"] for r in json.loads(check.COMPILER_PLAN.read_bytes())]
+        self.assertEqual([name for name in names if name not in named and not pattern.fullmatch(name)], [])
 
     def test_missing_or_duplicate_shard(self):
         with self.assertRaises(ValueError):
