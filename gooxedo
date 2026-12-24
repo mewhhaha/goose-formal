@@ -322,7 +322,9 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "StorageInduction.bend", "TailBody.bend", "WidthEffect.bend", "TailCall.bend", "TailCode.bend", "TailEnds.bend",
                      "TailEnter.bend", "TailExecution.bend", "TailFields.bend", "TailFlow.bend", "TailGrow.bend",
                      "TailLink.bend", "TailProbe.bend", "TailReply.bend", "TailSearch.bend", "TailSteps.bend",
-                     "TailStore.bend", "TailTests.bend", "TailWalk.bend", "TailWasm.bend")
+                     "TailStore.bend", "TailTests.bend", "TailWalk.bend", "TailWasm.bend",
+                     "FieldWords.bend", "FieldReads.bend", "FieldViews.bend", "FieldBytes.bend",
+                     "FieldTree.bend", "FieldCode.bend", "FieldJoin.bend")
 SUPPORT_FILES = ("Memory.bend", "Records.bend", "RecordWrite.bend", "Tables.bend", "Store.bend",
                  "Bounds.bend", "Slices.bend", "Packing.bend", "Scan.bend", "Loop.bend")
 USER_PROOFS = ("LAWS.bend", "PROOF.bend")
