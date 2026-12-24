@@ -276,6 +276,7 @@ def same(+e: G.Expr,+m: R.Moves,+new: G.Env,+old: G.Env,+p: S.Policy,+ok: {R.goo
     case G.Across{+a,+b}: refuse(G.Across{a,b},m,new,old,p,ok)
     case G.Resize{+a,+b}: refuse(G.Resize{a,b},m,new,old,p,ok)
     case G.Clear{+a}: refuse(G.Clear{a},m,new,old,p,ok)
+    case G.DropRow{+a}: refuse(G.DropRow{a},m,new,old,p,ok)
     case G.Linked{+a,+b}: refuse(G.Linked{a,b},m,new,old,p,ok)
     case G.Deep{+a,+b,+c,+d}: refuse(G.Deep{a,b,c,d},m,new,old,p,ok)
     case G.Rounds{+a,+b}: refuse(G.Rounds{a,b},m,new,old,p,ok)
