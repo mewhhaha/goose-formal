@@ -4,116 +4,37 @@
   "requires": [
    "&&",
    [
-    "==",
+    "single-cells",
     [
-     "i64.shr",
-     [
-      "len",
-      [
-       "field",
-       "p",
-       "node_extras"
-      ]
-     ],
-     30
-    ],
-    0
+     "field",
+     "p",
+     "node_extra_slots"
+    ]
    ],
    [
-    "if",
+    "&&",
     [
-     "signed>=",
-     "id",
+     "==",
+     [
+      "i64.shr",
+      [
+       "len",
+       [
+        "field",
+        "p",
+        "node_extras"
+       ]
+      ],
+      30
+     ],
      0
     ],
     [
-     "&&",
+     "if",
      [
-      "==",
-      [
-       "i64.shr",
-       "id",
-       30
-      ],
+      "signed>=",
+      "id",
       0
-     ],
-     [
-      "if",
-      [
-       "signed<",
-       "id",
-       [
-        "len",
-        [
-         "field",
-         "p",
-         "node_extra_direct"
-        ]
-       ]
-      ],
-      [
-       "<=",
-       [
-        "cell",
-        [
-         "field",
-         "p",
-         "node_extra_direct"
-        ],
-        "id",
-        "value"
-       ],
-       [
-        "len",
-        [
-         "field",
-         "p",
-         "node_extras"
-        ]
-       ]
-      ],
-      [
-       "&&",
-       [
-        "==",
-        [
-         "i64.shr",
-         [
-          "len",
-          [
-           "field",
-           "p",
-           "nodes"
-          ]
-         ],
-         30
-        ],
-        0
-       ],
-       [
-        "==",
-        [
-         "i64.shr",
-         [
-          "len",
-          [
-           "field",
-           "p",
-           "node_extra_direct"
-          ]
-         ],
-         30
-        ],
-        0
-       ]
-      ]
-     ]
-    ],
-    [
-     "&&",
-     [
-      "fits-i32",
-      "id"
      ],
      [
       "&&",
@@ -121,14 +42,88 @@
        "==",
        [
         "i64.shr",
-        [
-         "field",
-         "p",
-         "node_extra_neg"
-        ],
+        "id",
         30
        ],
        0
+      ],
+      [
+       "if",
+       [
+        "signed<",
+        "id",
+        [
+         "len",
+         [
+          "field",
+          "p",
+          "node_extra_direct"
+         ]
+        ]
+       ],
+       [
+        "<=",
+        [
+         "cell",
+         [
+          "field",
+          "p",
+          "node_extra_direct"
+         ],
+         "id",
+         "value"
+        ],
+        [
+         "len",
+         [
+          "field",
+          "p",
+          "node_extras"
+         ]
+        ]
+       ],
+       [
+        "&&",
+        [
+         "==",
+         [
+          "i64.shr",
+          [
+           "len",
+           [
+            "field",
+            "p",
+            "nodes"
+           ]
+          ],
+          30
+         ],
+         0
+        ],
+        [
+         "==",
+         [
+          "i64.shr",
+          [
+           "len",
+           [
+            "field",
+            "p",
+            "node_extra_direct"
+           ]
+          ],
+          30
+         ],
+         0
+        ]
+       ]
+      ]
+     ],
+     [
+      "&&",
+      [
+       "fits-i32",
+       "id"
       ],
       [
        "&&",
@@ -137,12 +132,9 @@
         [
          "i64.shr",
          [
-          "len",
-          [
-           "field",
-           "p",
-           "node_extra_slots"
-          ]
+          "field",
+          "p",
+          "node_extra_neg"
          ],
          30
         ],
@@ -151,9 +143,9 @@
        [
         "&&",
         [
-         "||",
+         "==",
          [
-          "==",
+          "i64.shr",
           [
            "len",
            [
@@ -162,58 +154,14 @@
             "node_extra_slots"
            ]
           ],
-          0
+          30
          ],
-         [
-          "linear-table",
-          [
-           "field",
-           "p",
-           "node_extra_slots"
-          ],
-          [
-           "field",
-           "p",
-           "node_extras"
-          ]
-         ]
+         0
         ],
         [
-         "if",
+         "&&",
          [
-          "signed<",
-          [
-           "i64.mul",
-           [
-            "field",
-            "p",
-            "node_extra_neg"
-           ],
-           2
-          ],
-          [
-           "len",
-           [
-            "field",
-            "p",
-            "node_extra_slots"
-           ]
-          ]
-         ],
-         [
-          "signed>",
-          [
-           "len",
-           [
-            "field",
-            "p",
-            "node_extra_slots"
-           ]
-          ],
-          0
-         ],
-         [
-          "if",
+          "||",
           [
            "==",
            [
@@ -227,31 +175,57 @@
            0
           ],
           [
-           "signed<",
+           "linear-table",
            [
-            "negatives",
-            [
-             "field",
-             "p",
-             "node_extras"
-            ],
-            "node"
+            "field",
+            "p",
+            "node_extra_slots"
            ],
-           32
-          ],
+           [
+            "field",
+            "p",
+            "node_extras"
+           ]
+          ]
+         ],
+         [
+          "if",
           [
            "signed<",
            [
-            "negatives",
+            "i64.mul",
             [
              "field",
              "p",
-             "node_extras"
+             "node_extra_neg"
             ],
-            "node"
+            2
            ],
            [
-            "i64.mul",
+            "len",
+            [
+             "field",
+             "p",
+             "node_extra_slots"
+            ]
+           ]
+          ],
+          [
+           "signed>",
+           [
+            "len",
+            [
+             "field",
+             "p",
+             "node_extra_slots"
+            ]
+           ],
+           0
+          ],
+          [
+           "if",
+           [
+            "==",
             [
              "len",
              [
@@ -260,7 +234,44 @@
               "node_extra_slots"
              ]
             ],
-            2
+            0
+           ],
+           [
+            "signed<",
+            [
+             "negatives",
+             [
+              "field",
+              "p",
+              "node_extras"
+             ],
+             "node"
+            ],
+            32
+           ],
+           [
+            "signed<",
+            [
+             "negatives",
+             [
+              "field",
+              "p",
+              "node_extras"
+             ],
+             "node"
+            ],
+            [
+             "i64.mul",
+             [
+              "len",
+              [
+               "field",
+               "p",
+               "node_extra_slots"
+              ]
+             ],
+             2
+            ]
            ]
           ]
          ]

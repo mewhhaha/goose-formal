@@ -2077,6 +2077,7 @@ a parameter or a JSON array with the operation first.
 | `["earlier", table, column]` | Every signed link is negative or points to a strictly earlier row |
 | `["below", table, column, limit]` | Every signed entry of the column is negative or smaller than the i64 limit. The limit counts as unsigned, so a negative one allows every entry. See the [hash index](../examples/tables/type-index) |
 | `["short-cells", table, column]` | Every cell of the signed i32 column is a 32-bit pattern. Tables in memory always satisfy this |
+| `["single-cells", table]` | Every row of an array of numbers is one cell. Tables in memory always satisfy this |
 | `["negatives", table, column]` | Number of rows whose i32 cell is negative, usable as i64 in signed comparisons. See the [node extras](../examples/tables/node-extras) |
 | `["rows-within", table, column, target]` | [Every signed link](#rows-in-a-second-table) is negative or names a row of the target table |
 | `["valid-runs", table, first, count, target]` | Each row names an empty run or a [run of rows](#runs-of-rows) inside the target table |

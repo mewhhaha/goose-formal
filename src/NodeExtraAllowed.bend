@@ -45,9 +45,12 @@ def hashed(+slots: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +count
         S.binary(S.And{},S.Exact{},S.binary(S.Or{},S.Exact{},S.bit(Nat.is_eq(S.rows(slots),0n)),S.bit(S.ready(slots,S.rows(extras)))),
           space(slots,extras,count)))))
 
-def allowed(+nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2,Nat>>, +index: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +count: Nat, +id: Nat) -> S.Value:
+def bounds(+nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2,Nat>>, +index: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +count: Nat, +id: Nat) -> S.Value:
   S.binary(S.And{},S.Exact{},S.bit(short(S.rows(extras))),
     S.choose(S.bit(Cmp.is_ge(Z.compare(id,0n))),direct(nodes,index,extras,id),hashed(slots,extras,count,id)))
+
+def allowed(+nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2,Nat>>, +index: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +count: Nat, +id: Nat) -> S.Value:
+  S.binary(S.And{},S.Exact{},S.bit(S.single_rows(slots)),bounds(nodes,slots,index,extras,count,id))
 
 def few(+n: Nat, +ok: {short(n) == True{} : Bool}) -> P.Few(n):
   F.short(n,ok)
@@ -245,6 +248,12 @@ def halves(+neg: Bool, +nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2,Na
     %same : {S.choose(S.bit(Cmp.is_ge(Z.order(_,False{},id,0n))),direct(nodes,index,extras,id),hashed(slots,extras,count,id)) == S.bit(True{}) : S.Value}
     rest))
 
+# The program clears the old slots one by one, which keeps each row's width.
+def single(+nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2,Nat>>, +index: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +count: Nat, +id: Nat,
+           ok: {allowed(nodes,slots,index,extras,count,id) == S.bit(True{}) : S.Value}) -> {S.single_rows(slots) == True{} : Bool}:
+  Pair.fst({S.single_rows(slots) == True{} : Bool},{bounds(nodes,slots,index,extras,count,id) == S.bit(True{}) : S.Value},L.anded(S.single_rows(slots),bounds(nodes,slots,index,extras,count,id),ok))
+
 def facts(+neg: Bool, +nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2,Nat>>, +index: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +count: Nat, +id: Nat, +same: {Z.high(63n,id) == neg : Bool},
           ok: {allowed(nodes,slots,index,extras,count,id) == S.bit(True{}) : S.Value}) -> Facts(neg,nodes,slots,index,extras,count,id):
-  halves(neg,nodes,slots,index,extras,count,id,same,L.anded(short(S.rows(extras)),S.choose(S.bit(Cmp.is_ge(Z.compare(id,0n))),direct(nodes,index,extras,id),hashed(slots,extras,count,id)),ok))
+  halves(neg,nodes,slots,index,extras,count,id,same,L.anded(short(S.rows(extras)),S.choose(S.bit(Cmp.is_ge(Z.compare(id,0n))),direct(nodes,index,extras,id),hashed(slots,extras,count,id)),
+    Pair.snd({S.single_rows(slots) == True{} : Bool},{bounds(nodes,slots,index,extras,count,id) == S.bit(True{}) : S.Value},L.anded(S.single_rows(slots),bounds(nodes,slots,index,extras,count,id),ok))))

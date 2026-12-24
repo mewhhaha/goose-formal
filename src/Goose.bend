@@ -32,6 +32,7 @@ type Expr is Data:
   ValidViews{record: Nat, field: Nat, lo: Nat, hi: Nat, bytes: Nat}
   ShortCells{record: Nat, field: Nat, key: Nat}
   Negatives{record: Nat, field: Nat, key: Nat}
+  SingleCells{record: Nat, field: Nat}
   Reaches{record: Nat, field: Nat, routes: List<&2,S.Route>, last: Nat, start: Nat, depth: Maybe<&2,Nat>}
   Ends{record: Nat, field: Nat, routes: List<&2,S.Route>, start: Nat}
   ValidRuns{record: Nat, field: Nat, first: Nat, count: Nat, target: Nat}
@@ -344,6 +345,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.short_cells(S.member(lookup(env,record),field),key)
     case Negatives{record, field, key}:
       S.negatives(S.member(lookup(env,record),field),key)
+    case SingleCells{record, field}:
+      S.single_cells(S.member(lookup(env,record),field))
     case Reaches{record, field, routes, last, start, depth}:
       S.reaches(lookup(env,record),field,routes,last,lookup(env,start),level(env,depth))
     case Ends{record, field, routes, start}:

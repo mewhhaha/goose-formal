@@ -429,6 +429,14 @@ def condition(expr, args):
         column, signed = link_column(args, expr[1], expr[2])
         require(signed == ("True",), "short-cells expects a signed i32 column")
         return "bit", ("G.ShortCells", *table[1:], column)
+    if op == "single-cells":
+        require(len(expr) == 2, "single-cells expects a table")
+        domain, table = condition(expr[1], args)
+        require(domain == "table" and table[0] == "G.Member", "single-cells expects an observed table")
+        observed = [key for key in args if type(key) is tuple and key[:-1] == tuple(expr[1][1:])
+                    and key[-1] is not None]
+        require(observed == [(*expr[1][1:], "value")], "single-cells expects an array of numbers")
+        return "bit", ("G.SingleCells", *table[1:])
     if op in ("visits", "ends"):
         return visits(expr, args)
     if op == "valid-runs":
@@ -742,6 +750,8 @@ def describe(expr):
         return f"negatives({operands[0]}.{operands[1]})"
     if op == "short-cells":
         return f"short_cells({operands[0]}.{operands[1]})"
+    if op == "single-cells":
+        return f"single_cells({operands[0]})"
     if op == "valid-runs":
         return f"valid_runs({operands[0]}.{operands[1]}, {operands[0]}.{operands[2]}, {operands[3]})"
     if op == "child-lists":
