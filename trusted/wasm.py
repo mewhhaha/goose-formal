@@ -1648,6 +1648,11 @@ def decode(ir, captured, source, indices, module):
         # A function without a body of its own here was copied into its callers.
         # Compare the nesting for a clear message. A loop that gets another
         # loop's limit or none can only lose an answer.
+        for body in bodies.values():
+            # A product with a computed right operand, such as 2 * (i + 1), is
+            # dynamic. Both views encode i64.mul, and Encode checks the bytes.
+            if body.split is None:
+                body.code = re.sub(r"(W\.Step\{W\.(?:Add|Sub)64\{\},\s*W\.Step\{W\.)Mul64\{\}", r"\1Product64{}", body.code)
         copied = {}
         for f in reversed(functions[1:]):
             i = indices.get(f["root"])
