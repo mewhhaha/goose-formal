@@ -9621,11 +9621,12 @@ recursive fn emission_kind(ir: IR, id: i64, depth: i64) -> i64 {
            ir.nodes[ir.nodes[third].next].next < 0 { return SAVED_LOCAL; }
     }
     if buffer_choice(ir, first) { return CHOSEN_BUFFER; }
-    return if emits(ir, first, depth - 1) { PROCEDURE } else { NOT_EMISSION };
+    return if emits(ir, first, depth - 1, false) { PROCEDURE } else { NOT_EMISSION };
 }
 
-// Whether a statement list writes instructions, in a branch or not.
-recursive fn emits(ir: IR, start: i64, depth: i64) -> bool {
+// Whether a statement list writes instructions, in a branch or not. With
+// `event`, one of them must also be recorded in the event table.
+recursive fn emits(ir: IR, start: i64, depth: i64, event: bool) -> bool {
     var id = start;
     while id >= 0 {
         var at = id;
@@ -9636,12 +9637,16 @@ recursive fn emits(ir: IR, start: i64, depth: i64) -> bool {
             for side in [n.right, n.third] {
                 if side >= 0 {
                     let arm = ir.nodes[side];
-                    if emits(ir, if arm.kind == N_BLOCK { arm.first } else { side }, depth) { return true; }
+                    if emits(ir, if arm.kind == N_BLOCK { arm.first } else { side }, depth, event) { return true; }
                 }
             }
         } else if n.kind == N_CALL {
             let kind = emission_kind(ir, at, depth);
-            if kind != NOT_EMISSION && kind != ONE_EVENT && kind != NEW_LOCAL { return true; }
+            if event {
+                if kind == ONE_EVENT || kind == EVENT_AND_CODE || kind == SAVED_LOCAL { return true; }
+                if kind == PROCEDURE &&
+                   emits(ir, ir.nodes[ir.nodes[ir.symbols[n.symbol].declaration].right].first, depth - 1, true) { return true; }
+            } else if kind != NOT_EMISSION && kind != ONE_EVENT && kind != NEW_LOCAL { return true; }
         }
         id = ir.nodes[id].next;
     }
@@ -9659,7 +9664,7 @@ fn pop_builtin(ir: IR, n: Node) -> bool {
 fn emit_procedure(c: Context, start: i64, work: Work&, out: u8[>..]&) -> bool {
     let ir = c.ir;
     if start < 0 || c.function.first < 0 || (c.function.flags & 16) != 0 || !projected(ir, ir.nodes[c.function.first].ty) ||
-       !emits(ir, start, 32) { return false; }
+       !emits(ir, start, 32, work.ordinal == 0) { return false; }
     if ir.types[ir.nodes[c.function.first].ty].flags != 0 { return false; }
     var param = ir.nodes[c.function.first].next;
     while param >= 0 {
