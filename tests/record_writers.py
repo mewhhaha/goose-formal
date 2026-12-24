@@ -57,6 +57,8 @@ def layouts():
         "twice": [("1n,9n,3n", book((0, "word", "7n"), (1, "word", "4n")))],
         "row_twice": [("0n,[[4n],[5n]],1n,8n", rows("[[4n],[9n]]", n="9n")),
                       ("0n,[[4n]],1n,8n", "S.Fault{}")],
+        "answered": [("7n,[[4n],[5n]],1n", f"S.apply(~S.pair,S.word(7n),{book((0, 'word', '7n'), (3, 'table', '[[4n],[1n]]'))})"),
+                     ("7n,[[4n]],1n", "S.Fault{}")],
         "alias": [("0n,[[4n],[5n]],0n,1n", rows("[[1n],[2n]]", n="1n")),
                   ("0n,[[4n],[5n]],1n,1n", rows("[[4n],[2n]]", n="2n")),
                   ("0n,[[4n]],0n,1n", "S.Fault{}")],
@@ -78,7 +80,7 @@ def refused():
     dump = subprocess.check_output([os.environ.get("GOOSEW", "goosew"), "--library", "-O2", "--check", "--dump-ir", SOURCE])
     ir = json.loads(dump)
     roots = {ir["tokens"][n["token"]]["text"]: n["id"] for n in ir["nodes"] if n["kind"] == 3}
-    names = ("two_books", "held", "answered")
+    names = ("two_books", "held")
     for name in names:
         refuse(name, lambda: capture.capture_root(ir, roots[name]), "IR capture: ")
         run = subprocess.run([ROOT / "gooxedo", "goals", SOURCE, name], capture_output=True, text=True)
