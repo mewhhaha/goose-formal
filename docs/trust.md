@@ -1337,6 +1337,12 @@ stores the length zero and then moves the cursor of the arena back to the start 
 `Clearing` covers both stores. It ends only after the second one, so a body that forgets it faults. The source
 side replaces the rows by none, and `tests/ClearCases.bend` lists wrong bodies that have to fault.
 
+A push can also grow an array whose header lies inside the record. While it grows, its header is the first field
+that the machine sees, and no other field keeps free rows. The receipt lists the free row that the push needs.
+The code copies a row of eight bytes from the stack with one load and one store of eight bytes at any alignment.
+`CopyEight` stands for this pair and has its encoding. It copies the staged cells from the frame to the free row
+and faults everywhere else. `tests/record_writers.py` changes such bodies in compiled functions of the compiler.
+
 ### Updating a record inside another record
 
 [`life_fpw_hash_type`](../examples/lifetimes/hash_type) passes `w.sha` to
