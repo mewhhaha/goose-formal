@@ -276,15 +276,15 @@ indices within fixed arrays. The 6,645 flags at `-O2` split into eleven groups.
 | --- | ---: | --- |
 | Whole slice | 650 | Both endpoints omitted, no relative bounds |
 | Repeated index | 1,356 | Earlier unmarked check with the same receiver and index |
-| Repeated across writes | 32 | Conditional on preserving the guard across the listed stores |
+| Repeated across writes | 2 | Conditional on preserving the guard across the listed stores |
 | Signed range | 998 | An earlier guard exits for a negative or too-large index |
 | Paired slices | 495 | A length mismatch exits before a loop over the first slice indexes the second |
 | Fixed arrays | 42 | 31 literal indices and 11 byte indices into 256-element arrays |
 | Signed arithmetic | 23 | 11 quotients derived from lengths and 12 operations under sign guards |
 | Short-circuit conjunction | 154 | Signed lower and upper comparisons before the right operand |
 | Counted loops | 257 | `for i in 0..a.len` over an array whose length stays put |
-| Control flow | 1,782 | Facts about local indices that hold on every path to the access |
-| Unmatched | 856 | 820 indices and 36 slices |
+| Control flow | 2,642 | Facts about local numbers and lengths that hold on every path to the access |
+| Unmatched | 26 | 25 indices and one slice |
 
 For `i >= 0 && i < a.len && a[i] != 0`, short-circuit evaluation
 reaches the read only after both comparisons succeed. The checker
@@ -316,23 +316,41 @@ index, deferred code, and an index borrowed directly or in a block.
 
 The [control flow rule](../trusted/bounds.py) runs on what the patterns
 above leave. It walks each function in evaluation order and carries
-facts about local integers, such as `i >= 0`, `i < a.len` or `i <= n`.
-They come from conditions, assignments, `for` ranges and accesses that
-kept their check. A join keeps only facts that hold on both paths. A loop repeats
-until its entry facts survive the body, including every `continue`.
+facts about local integers and array lengths, such as `i >= 0`,
+`i < a.len`, `i <= 7`, `a.len >= 3` or `a.len <= b.len`. They come from
+conditions, assertions, assignments, `for` loops, pushes and accesses
+that kept their check or were already shown to be in bounds. A number
+in a field of a local record counts as a local integer. An array can be
+a local, a global variable or one of its fields, or have a fixed length.
+A slice variable set to a whole array has its length. The rule also
+reads sums, products, masks, remainders and right shifts, when they
+cannot wrap. Masking works in unsigned 64 bits too.
+
+A join keeps only facts that hold on both paths, and the weaker of two
+limits. A loop repeats until its entry facts survive the body, including
+every `continue`. If a limit still rises after two turns, it is dropped.
 Assigning an index drops its facts, apart from what is known about the
 new value. Popping from an array, replacing it, or calling a function
 that might do either drops the facts about its length. Which functions
 might is computed over the whole call graph, by the kind of array.
-Growing an array keeps `i < a.len`. An index that is borrowed or used
-in a block argument gets no facts, and functions with deferred code,
-`yield` or unsafe casts are skipped.
+Growing an array keeps `i < a.len` and its smallest size. A number that
+is borrowed or used in a block argument gets no facts, and neither do the
+fields of a record that is. Functions with deferred code, `yield` or
+unsafe casts to or from anything but numbers are skipped.
+
+A slice `a[i..j]` needs `0 <= i <= j <= a.len`. The rule refuses ends
+that are counted from the back.
+
+Most of the 26 accesses left use a number behind a reference as the
+index. Others need a longer argument: an index counted up from an
+unknown start, a table as long as its mask, or a literal array.
 
 The [Bend law](../src/FactFlow.bend) covers runs of any length with any
 effects. If the facts hold at the start, each step keeps them, and they
 put every index below its length, then removing the checks changes
 nothing. Smaller laws cover combining `i < n` with `n <= a.len`, moving
-an index by one and growing an array. That the walk computes such facts
+an index by one and growing an array. The limits of masks, remainders,
+shifts, sums and products have no law of their own yet. That the walk computes such facts
 for the compiler's IR is trusted, as is the reading of each condition.
 [Labelled accesses](../tests/bounds.goose) check both answers in a few
 seconds, without a module receipt. The arguments also build the observed
@@ -381,8 +399,7 @@ A builtin length read on a simple place keeps the facts. Other calls,
 unknown operations and loop boundaries discard them. After a store,
 only an earlier access to the assigned element can survive, conditional
 on the listed assignments preserving its guard. If the control flow rule
-shows this for a local index, the access counts there: 459 of 491 do. The
-other 32 mostly have a field as the index. A new index binding
+shows this too, the access counts there: 489 of 491 do. A new index binding
 cannot reuse a check on the old binding. A signed range guard stays
 available for the same array and index until invalidated.
 

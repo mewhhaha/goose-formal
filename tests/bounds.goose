@@ -1,6 +1,6 @@
 // An access on a line marked "yes" is in bounds whenever it runs. On a
 // line marked "no" the reason is missing. "kept" means the access still
-// has its check. The other lines index nothing.
+// has its check. The other lines index nothing, but some take slices.
 struct Rows { count: i64, xs: i64[>..] }
 struct Two { a: i64[:], b: i64[:] }
 fn clamp(x: i64) -> i64 { return x; }
@@ -11,6 +11,16 @@ fn cut_later(xs: i64[>..]&) { defer cut(xs); }
 fn add(xs: i64[>..]&) { xs.push(1); }
 fn total(xs: const i64[:]) -> i64 { return xs.len; }
 fn twice<F>() { F(); F(); }
+struct Spot { x: i64, small: i32, at: i64[:] }
+struct Pair { z: i64, spot: Spot }
+var shared: i64[>..] = [1, 2, 3];
+let PRIMES: i64[4] = [2, 3, 5, 7];
+var window: const i64[:] = PRIMES[..];
+fn narrow() { window = PRIMES[..1]; }
+fn shorten() { if shared.len > 0 { shared.pop(); } }
+fn lengthen() { shared.push(1); }
+fn shift(s: Spot&) { s.x += 3; }
+fn read(s: const Spot&) -> i64 { return s.x; }
 
 fn tested(a: const i64[:], b: const i64[:], i: i64) -> i64 {
     var t = 0;
@@ -213,7 +223,8 @@ fn swaps(two: Two, i: i64) -> i64 {
     var s = two.a; var t = 0;
     if i < 0 || i >= s.len { return 0; }
     t += s[i]; // yes
-    t += two.a[i]; // no
+    t += two.a[i]; // yes
+    t += two.b[i]; // no
     s = two.b;
     t += s[i]; // no
     s = { if i >= s.len { return 0; } two.a };
@@ -339,3 +350,294 @@ fn changes(a: const i64[:], from: i64) -> i64 {
     return 0;
 }
 fn main() {}
+
+fn casts(a: const i64[:], i: i64) -> i64 {
+    // An unchecked cast has no effect, but it can change the number.
+    let low = i as! u8;
+    if low < a.len { return a[low]; } // yes
+    let half = i as! i32;
+    if i >= 0 && half < a.len { return a[half]; } // no
+    if i >= 0 && i < a.len { return a[i as! i32]; } // no
+    return 0;
+}
+fn globals(i: i64) -> i64 {
+    var t = 0;
+    if i < 0 || i >= shared.len { return 0; }
+    t += shared[i]; // yes
+    lengthen();
+    t += shared[i]; // yes
+    shorten();
+    t += shared[i]; // no
+    if i < shared.len { shared = [4]; t += shared[i]; } // no
+    return t;
+}
+fn sizes(a: const i64[:], b: i64[>..]&, n: i64) -> i64 {
+    var t = 0;
+    if a.len > 2 {
+        t += a[2]; // yes
+        t += a[3]; // no
+        t += a[a.len - 3]; // yes
+        t += a[a.len - 4]; // no
+    }
+    if a.len != 0 { t += a[0]; } // yes
+    if a.len == 4 { t += a[3]; } // yes
+    if a.len != 4 { t += a[0]; } // no
+    if a.len <= 0 { t += a[0]; } // no
+    if a.len >= n { t += a[0]; } // no
+    if n > 0 && n <= a.len { t += a[0]; } // yes
+    b.push(n);
+    t += b[0]; // yes
+    t += b[b.len - 1]; // yes
+    t += b[1]; // no
+    b.push(n);
+    t += b[1]; // yes
+    if n > 5 { b.push(n); } else { b.push(1); b.push(2); }
+    t += b[2]; // yes
+    t += b[3]; // no
+    cut(b);
+    t += b[0]; // no
+    return t;
+}
+fn kept_sizes(a: const i64[:]) -> i64 {
+    var t = a[2]; // kept
+    t += a[1]; // yes
+    t += a[2]; // yes
+    t += a[3]; // no
+    return t;
+}
+fn same_length(a: const i64[:], b: i64[>..]&) -> i64 {
+    var t = 0;
+    if a.len != b.len { return 0; }
+    for i in 0..a.len { t += b[i]; } // yes
+    for i in 0..a.len {
+        t += b[i]; // no
+        cut(b);
+    }
+    return t;
+}
+fn grown_length(a: const i64[:], b: i64[>..]&) -> i64 {
+    if a.len < b.len { return 0; }
+    b.push(1);
+    for i in 0..b.len { return a[i]; } // no
+    return 0;
+}
+fn assumes(a: const i64[:], b: const i64[:]) -> i64 {
+    var t = 0;
+    assert(a.len <= b.len);
+    for i in a.len { t += b[i]; } // yes
+    for i in b.len { t += a[i]; } // no
+    return t;
+}
+fn counts(a: i64[>..]&, n: i64) -> i64 {
+    var t = 0;
+    for i in a.len { t += a[i]; } // yes
+    for i in a.len {
+        t += a[i]; // no
+        cut(a);
+    }
+    for i in n { t += a[i]; } // no
+    for i in 4 { t += PRIMES[i]; } // yes
+    for i in 5 { t += PRIMES[i]; } // no
+    return t;
+}
+fn masks(a: const i64[:], i: i64, j: i64) -> i64 {
+    var t = 0;
+    t += PRIMES[i & 3]; // yes
+    t += PRIMES[i & 4]; // no
+    t += PRIMES[i & j]; // no
+    t += PRIMES[((i as! u64) & 3) as! i64]; // yes
+    t += PRIMES[i % 4]; // no
+    if i >= 0 {
+        t += PRIMES[i % 4]; // yes
+        t += PRIMES[i % 5]; // no
+        t += PRIMES[(i & 1) * 2 + 1]; // yes
+        t += PRIMES[(i & 1) * 2 + 2]; // no
+    }
+    if i < 0 || i >= a.len { return t; }
+    t += a[i >> 1]; // yes
+    t += a[i & j]; // yes
+    t += a[i % j]; // yes
+    if i > 3 { return t; }
+    t += PRIMES[i]; // yes
+    t += PRIMES[3 - i]; // no
+    t += PRIMES[i + 1]; // no
+    if i < 3 { t += PRIMES[i + 1]; } // yes
+    return t;
+}
+fn climbs(n: i64) -> i64 {
+    var t = 0; var k = 0;
+    while k < 4 { t += PRIMES[k]; k += 1; } // yes
+    k = 0;
+    while t < n { t += PRIMES[k]; k += 1; } // no
+    var m = 3;
+    while t < n { t += PRIMES[m]; m = (m + 1) & 3; } // yes
+    return t;
+}
+fn kept_fixed(i: i64) -> i64 {
+    var t = PRIMES[i]; // kept
+    t += PRIMES[i]; // yes
+    t += PRIMES[i + 1]; // no
+    return t;
+}
+fn views(a: i64[>..]&, i: i64) -> i64 {
+    let v: i64[:] = a;
+    if i < 0 || i >= a.len { return 0; }
+    var t = v[i]; // yes
+    a.push(1);
+    t += v[i]; // yes
+    let late = a[1..];
+    t += late[i]; // no
+    return t;
+}
+fn views_later(a: i64[>..]&, b: const i64[:], i: i64) -> i64 {
+    var v = b;
+    if i < 0 || i >= b.len { return 0; }
+    var t = v[i]; // yes
+    if t > 3 { v = b[..1]; }
+    t += v[i]; // no
+    a.push(1);
+    return t;
+}
+fn bits(x: f64) -> i64 {
+    let one: f64[1] = [x];
+    let raw = bytes_of(one);
+    var t = raw[7] as i64; // yes
+    for i in 0..8 { t += raw[i]; } // yes
+    for i in 0..9 { t += raw[i]; } // no
+    return t;
+}
+fn fields(a: const i64[:], spot: Spot, other: Spot) -> i64 {
+    var s = spot; var t = 0;
+    if s.x < 0 || s.x >= a.len { return 0; }
+    t += a[s.x]; // yes
+    t += a[s.small]; // no
+    t += a[other.x]; // no
+    s.small = 3;
+    t += a[s.x]; // yes
+    s.x -= 1;
+    t += a[s.x]; // no
+    if s.x < 0 { return 0; }
+    t += a[s.x]; // yes
+    s.x++;
+    t += a[s.x]; // no
+    s.x = 0;
+    if a.len > 0 { t += a[s.x]; } // yes
+    s = other;
+    if a.len > 0 { t += a[s.x]; } // no
+    return t;
+}
+fn inner_fields(a: const i64[:], pair: Pair) -> i64 {
+    var p = pair; var t = 0;
+    if p.z < 0 || p.z >= a.len { return 0; }
+    p.spot.x = 9;
+    t += a[p.z]; // yes
+    p = pair;
+    t += a[p.z]; // no
+    return t;
+}
+fn kept_fields(a: const i64[:], s: Spot) -> i64 {
+    var t = a[s.x]; // kept
+    t += a[s.x]; // yes
+    return t;
+}
+fn lent_fields(a: const i64[:], spot: Spot) -> i64 {
+    var s = spot; var t = 0;
+    if s.x < 0 || s.x >= a.len { return 0; }
+    shift(s);
+    t += a[s.x]; // no
+    return t;
+}
+fn lent_number(a: const i64[:], spot: Spot) -> i64 {
+    var s = spot; var t = 0;
+    if s.x < 0 || s.x >= a.len { return 0; }
+    bump(s.x);
+    t += a[s.x]; // no
+    return t;
+}
+fn named_number(a: const i64[:], spot: Spot) -> i64 {
+    var s = spot; var t = 0;
+    let x: i64& = s.x;
+    if s.x < 0 || s.x >= a.len { return 0; }
+    x += 1;
+    t += a[s.x]; // no
+    return t;
+}
+fn shared_fields(a: const i64[:], s: const Spot&, i: i64) -> i64 {
+    if s.x < 0 || s.x >= a.len { return 0; }
+    return a[s.x]; // no
+}
+fn closed_fields(a: const i64[:], spot: Spot) -> i64 {
+    var s = spot;
+    if s.x < 0 || s.x >= a.len { return 0; }
+    twice() { s.x += 1; };
+    return a[s.x]; // no
+}
+fn parts(a: const i64[:], i: i64, j: i64) -> i64 {
+    var t = 0;
+    t += total(a[0..0]); // yes
+    t += total(a[..1]); // no
+    t += total(PRIMES[1..4]); // yes
+    t += total(PRIMES[1..i & 7]); // no
+    t += total(PRIMES[i & 1..(i & 1) + 3]); // no
+    t += total(PRIMES[..i & 3]); // yes
+    if a.len >= 5 {
+        t += total(a[2..5]); // yes
+        t += total(a[5..]); // yes
+        t += total(a[..5]); // yes
+        t += total(a[..6]); // no
+        t += total(a[..^1]); // no
+        t += total(a[^1..]); // no
+    }
+    if i >= 0 && i <= a.len {
+        t += total(a[i..]); // yes
+        t += total(a[..i]); // yes
+        t += total(a[1..i]); // no
+        t += total(a[j..i]); // no
+        t += total(a[i..a.len]); // yes
+        if j >= 0 && j <= i { t += total(a[j..i]); } // yes
+        if j <= i { t += total(a[j..i]); } // no
+        if j >= i { t += total(a[i..j]); } // no
+        if i > 0 { t += total(a[1..i]); } // yes
+        if i > 0 { t += total(a[2..i]); } // no
+    }
+    return t;
+}
+fn global_views(i: i64) -> i64 {
+    if i < 0 || i >= window.len { return 0; }
+    var t = window[i]; // yes
+    narrow();
+    t += window[i]; // no
+    return t;
+}
+fn signs(a: const i64[:], i: i64, j: i64) -> i64 {
+    var t = 0;
+    if i <= 3 && j >= 0 {
+        t += PRIMES[i & j]; // no
+        let gap = i - j;
+        if gap >= 0 { t += PRIMES[gap]; } // no
+    }
+    if i < a.len && j >= 0 { t += a[i & j]; } // no
+    if i >= 0 && i <= 3 {
+        let gap = i - j;
+        if gap >= 0 { t += PRIMES[gap]; } // no
+    }
+    if i >= 0 && i <= 4 {
+        let less = i - 1;
+        if less >= 0 { t += PRIMES[less]; } // yes
+    }
+    if i >= 0 && i <= 5 {
+        let less = i - 1;
+        if less >= 0 { t += PRIMES[less]; } // no
+    }
+    return t;
+}
+fn wraps(i: i64) -> i64 {
+    var t = 0;
+    let product = (i & 4611686018427387904) * 2;
+    if product <= 3 { t += PRIMES[product]; } // no
+    let sum = (i & 4611686018427387904) + (i & 4611686018427387904);
+    if sum <= 3 { t += PRIMES[sum]; } // no
+    let high = ((i as! u64) & 18446744073709551600) as! i64;
+    if high <= 3 { t += PRIMES[high]; } // no
+    return t;
+}

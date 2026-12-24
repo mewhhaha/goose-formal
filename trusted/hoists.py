@@ -287,10 +287,15 @@ class Check:
             # keeps their initial values on the right.
             yield from chain(self.nodes, n[side])
 
-    def descriptor(self, function, symbol, field):
-        """The cells read to reach a cached pointer and length."""
+    def descriptor(self, function, symbol, field, early=True):
+        """The cells read to reach a pointer and length.
+
+        An early load runs before the code asks for it. It must not start
+        from a global variable or follow a reference that can be null.
+        """
         s = row(self.symbols, symbol)
-        require(s["owner"] == function and not s["flags"] & (GLOBAL | CAPTURE | BUILTIN | 1 | 16),
+        local = s["owner"] == function and not s["flags"] & GLOBAL
+        require((local or not early and s["flags"] & GLOBAL) and not s["flags"] & (CAPTURE | BUILTIN | 1 | 16),
                 "cached descriptor is not rooted in a local")
         cells = []
 
@@ -298,7 +303,7 @@ class Check:
             # Follow at most one reference. Its pointer must stay put too.
             if self.store.kind(t) != REF_TYPE:
                 return place, t
-            require(not row(self.store.types, t)["flags"] & OPTIONAL, "early load of an optional reference")
+            require(not early or not row(self.store.types, t)["flags"] & OPTIONAL, "early load of an optional reference")
             cells.append((place, self.store.key(t)))
             return Place(place.root, place.fields), self.store.strip(t)
 
