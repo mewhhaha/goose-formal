@@ -164,9 +164,13 @@ def import_indices(binary):
 
 
 def fixed_flags(ir):
-    """Find the module-wide booleans and integers that keep the literal they start with."""
+    """Find the module-wide booleans and integers that keep the literal they start with.
+
+    Also list every variable that may change. A `let` can be one of them,
+    since the language lets a mutable reference point to it.
+    """
     nodes, types = ir["nodes"], ir["types"]
-    flags = {}
+    flags, changed = {}, set()
     for module in (n for n in nodes if n["kind"] == MODULE):
         for decl in chain(nodes, module["first"]):
             if decl["kind"] == VARIABLE and decl["right"] >= 0:
@@ -186,8 +190,8 @@ def fixed_flags(ir):
         while target >= 0 and nodes[target]["kind"] in (MEMBER, ELEMENT, UNARY):
             target = nodes[target]["left"]
         if target >= 0 and nodes[target]["kind"] == NAME:
-            flags.pop(nodes[target]["symbol"], None)
-    return flags
+            changed.add(nodes[target]["symbol"])
+    return {symbol: value for symbol, value in flags.items() if symbol not in changed}, changed
 
 
 def source_calls(ir, indices, imports, optimization=0):
@@ -225,7 +229,7 @@ def source_calls(ir, indices, imports, optimization=0):
         expect(len(found) == 1, f"expected one import of the extern function {name}")
         return found[0]
 
-    flags = fixed_flags(ir)
+    flags, changed = fixed_flags(ir)
 
     def known(i):
         """The value of a condition that the compiler decides, or None."""
@@ -235,6 +239,8 @@ def source_calls(ir, indices, imports, optimization=0):
         if node["kind"] == BOOL or node["kind"] == INTEGER and node["type_id"] == 5:
             return node["integer"]
         if node["kind"] == NAME:
+            if node["symbol"] in changed:
+                return None
             decl = symbols[node["symbol"]]["node"] if 0 <= node["symbol"] < len(symbols) else -1
             if decl >= 0 and nodes[decl]["kind"] == VARIABLE and not nodes[decl]["flags"] & MUTABLE and node["symbol"] not in flags:
                 # A local that never changes. Its value comes before its use.
