@@ -176,11 +176,11 @@ export function recursiveQuery(name, call, programTables) {
   const fixed = {
     nodes: [-1, 0, 1, 2, 3, 1 << 20].map(type => ({type})),
     types: [{kind: REF, flags: 0}, {kind: REF, flags: OPTIONAL}, {kind: SLICE, flags: 0}],
-    symbols: [{flags: 0, index: 4}, {flags: BUILTIN, index: 3}, {flags: BUILTIN, index: 4}, {flags: BUILTIN, index: 5}],
+    symbols: flags ? [{flags: 0, index: 4}, {flags: BUILTIN, index: 3}, {flags: BUILTIN, index: 4}, {flags: BUILTIN, index: 5}] : [],
   };
 
   function check(rows, from = -1) {
-    const blank = Object.fromEntries([...LINKS, "type", "symbol", "element", "declaration"].map(k => [k, -1]));
+    const blank = Object.fromEntries([...LINKS, "type", ...flags ? ["symbol", "element", "declaration"] : []].map(k => [k, -1]));
     const nodes = rows.map(n => ({integer: 0, flags: 0, linear: 0, ...blank, ...n}));
     const tables = {...fixed, [table]: nodes};
     const {p, readOnly} = programTables(tables.nodes, tables.types, tables.symbols);

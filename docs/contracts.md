@@ -731,8 +731,9 @@ when its first statement after any guards binds the row at `node` to an
 immutable local, or a column of that row, as in the
 [check for closed control flow](../examples/checker/bottom). The capture
 then allows one call more than the table has rows. A path that visits no
-row twice never needs more, and the last call is the one that returns at
-a negative index. A call beyond that number faults.
+row twice never needs more, and only the last call can have an index
+without a row. A guard has to answer that call, because the read of the
+row would fault. A call beyond that number faults too.
 
 ```json
 ["ends", ["field", "p", "nodes"], "node", [

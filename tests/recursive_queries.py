@@ -198,7 +198,7 @@ def capture_checks(folder):
 
 def missing_route(record, name):
     """A condition that leaves out a link the query follows gets no proof."""
-    conditions = json.loads((ROOT / f"examples/codegen/recursive/{name}.json").read_text())
+    conditions = json.loads((ROOT / f"examples/{name}.json").read_text())
     conditions[0]["requires"][3].pop()
     with tempfile.TemporaryDirectory() as work:
         path = Path(work) / "conditions.json"
@@ -214,7 +214,9 @@ def check(folder):
     name = record["function"]
     subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
     capture_checks(folder)
-    if name in ("cg_replayable", "cc_has_yield"):
-        missing_route(record, "replayable" if name == "cg_replayable" else "has-yield")
+    conditions = {"cg_replayable": "codegen/recursive/replayable", "cc_has_yield": "codegen/recursive/has-yield",
+                  "opt_diverges": "optimizer/recursive/diverges"}
+    if name in conditions:
+        missing_route(record, conditions[name])
     check_examples(folder, CASES[name])
     reject_wasm(folder, record, CHANGES[name], goal="inner_level")

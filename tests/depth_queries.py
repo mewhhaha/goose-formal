@@ -165,6 +165,8 @@ def check(work, compiler):
         "another row": (read, "let n = t.nodes[node + 1];"),
         "a mutable row": (read, "var n = t.nodes[node];"),
         "a statement before the row": (read, "let k = node; " + read),
+        "a column of another row": (read, "let k = t.nodes[node + 1].kind; " + read),
+        "a mutable column": (read, "var k = t.nodes[node].kind; " + read),
     }
     refuse(ROWS, wrong)
     # The extractor bounds the same calls, for a copied or a borrowed row,
@@ -173,6 +175,10 @@ def check(work, compiler):
               ROWS.replace("n.kind", "kind").replace("n.", "t.nodes[node].").replace(read, "let kind = t.nodes[node].kind;")]
     for text in (ROWS, ROWS.replace("let n =", "let n: const Node& ="), *others):
         assert "deep0(S.visits(S.member(v0, 0n)),v0,v1)" in extract(text) and "deep" in project(text).evidence["functions"][0]
+    # The rows that count are those of the table that the query reads.
+    tables = ROWS.replace("struct Tree { nodes: Node", "root struct Tree { others: Node[>..], nodes: Node")
+    assert project(tables).evidence["functions"][0]["deep"]["table"] == 1
+    assert "deep0(S.visits(S.member(v0, 1n)),v0,v1)" in extract(tables)
     assert "deep0(S.allowed(8n,v1),v0,v1,v2)" in extract(SOURCE)
     assert all(extract(ROWS.replace(old, new)) is None for old, new in wrong.values())
     # Without a call to itself, a function marked recursive needs no bound.
