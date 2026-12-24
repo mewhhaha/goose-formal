@@ -8107,6 +8107,12 @@ def draft_step(i: Instr, s: Stack, +ls: Locals, +result: Slot, +frame: State, m:
       drafted(Editing{Saved{},result},sp,top,overwrite(cells,at,v,False{}),ls,rest)
     case Store64{} Push{v,Push{Frame{at},rest}} Copying{sp,top,cells}:
       drafted(Editing{Saved{},result},sp,top,overwrite(cells,at,v,True{}),ls,rest)
+    case LoadField{wide,off} Push{Frame{at},rest} Copying{sp,top,+cells}:
+      load_field(field(cells,Nat.add(at,number(off))),wide,ls,rest,Stores{Editing{Saved{},result},Copying{sp,top,cells}})
+    case StoreNext64{} Push{v,Push{Frame{at},rest}} Copying{sp,top,cells}:
+      drafted(Editing{Saved{},result},sp,top,overwrite(cells,Nat.add(at,8n),v,True{}),ls,rest)
+    case StoreField{wide,off} Push{v,Push{Frame{at},rest}} Copying{sp,top,cells}:
+      drafted(Editing{Saved{},result},sp,top,overwrite(cells,Nat.add(at,number(off)),v,wide),ls,rest)
     case op st fr:
       other_step(op,st,ls,result,fr,m,budget)
 
@@ -8122,9 +8128,31 @@ def observe_draft(f: Flow) -> S.Value:
     case Fork{b,yes,no}: S.choose(S.bit(b),observe_draft(yes),observe_draft(no))
     case _: S.Fault{}
 
+def declare_local(ls: Locals, +n: Nat) -> Locals:
+  match ls:
+    case SetAt{+k,+old,+rest}:
+      Bool.pick(Locals,Nat.is_eq(k,n),SetAt{k,old,rest},SetAt{k,old,declare_local(rest,n)})
+    case other: SetAt{n,Unknown{},other}
+
+# Every local that the code assigns exists from the start, with an unknown
+# value. A branch that skips an assignment then leaves the same locals.
+def declared(code: Code, ls: Locals) -> Locals:
+  match code:
+    case Step{Set{n},tail}: declared(tail,declare_local(ls,n))
+    case Step{Tee{n},tail}: declared(tail,declare_local(ls,n))
+    case Step{i,tail}: declared(tail,ls)
+    case Block{body,tail}: declared(tail,declared(body,ls))
+    case Loop{body,tail}: declared(tail,declared(body,ls))
+    case IfVoid{body,tail}: declared(tail,declared(body,ls))
+    case IfElse{yes,no,tail}: declared(tail,declared(no,declared(yes,ls)))
+    case If32{yes,no,tail}: declared(tail,declared(no,declared(yes,ls)))
+    case If64{yes,no,tail}: declared(tail,declared(no,declared(yes,ls)))
+    case Call{index,arity,body,tail}: declared(tail,ls)
+    case End{}: ls
+
 def draft_run(+code: Code, f: Flow, m: Nat, budget: Nat) -> Flow:
   drive(~draft_advance,~link_loop,code,f,m,10n,10n,budget)
 
 def run_drafted(+code: Code, +ls: Locals, m: Nat) -> S.Value:
-  start : Flow = Run{ls,EmptyStack{},Stores{prepare(ls,Plain{Saved{}}),Plain{Saved{}}}}
+  start : Flow = Run{declared(code,ls),EmptyStack{},Stores{prepare(ls,Plain{Saved{}}),Plain{Saved{}}}}
   observe_draft(draft_run(code,start,m,allowance(code)))

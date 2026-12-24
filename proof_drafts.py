@@ -13,7 +13,7 @@ import proof_paths
 from proof_terms import Term, Unsupported
 
 END = ("W.End", [], "{")
-STORES = ("W.StoreByte", "W.Store32", "W.Store64", "W.Copy")
+STORES = ("W.StoreByte", "W.Store32", "W.Store64", "W.StoreNext64", "W.StoreField", "W.Copy")
 
 
 def parse(text):
@@ -262,7 +262,8 @@ def proof(book, capture, target, names, kinds):
     budget = d.budget.pretty()
     empty = Term(W + "EmptyStack")
     saved = Term(W + "Plain", (Term(W + "Saved"),))
-    entry = Term(W + "Run", (d.inputs, empty, Term(W + "Stores", (d.reduce("Wasm_3a_prepare", d.inputs, saved), saved))))
+    declared = d.reduce("Wasm_3a_declared", d.term(d.sequence(d.code)), d.inputs)
+    entry = Term(W + "Run", (declared, empty, Term(W + "Stores", (d.reduce("Wasm_3a_prepare", d.inputs, saved), saved))))
 
     def run(items, flow):
         code = d.term(d.sequence(items))
@@ -420,8 +421,8 @@ def ends_of(node):
 
 
 def over(node, change):
-    """Change the open tests, but not the states behind them."""
-    return (change(node[0]), over(node[1], change), over(node[2], change)) if type(node) is tuple else node
+    """Change the open tests and the states behind them."""
+    return (change(node[0]), over(node[1], change), over(node[2], change)) if type(node) is tuple else change(node)
 
 
 def pivots_of(node, known):
@@ -486,7 +487,7 @@ def results(book, value):
         row = row.args[2]
     if [i for i, _ in fields] != list(range(len(fields))):
         raise Unsupported("a record with missing fields")
-    return Term("row", tuple(a for _, a in fields))
+    return Term(".row", tuple(a for _, a in fields))
 
 
 def totality(book, capture):
@@ -598,19 +599,11 @@ def follow(d, shapes, k, count, scope, m, args):
     )
 
 
-def propose(bend, run, source, modules, capture):
-    """Return the source proof, or None if it has to be found elsewhere, and the Wasm proof."""
+def propose(bend, run, source, modules, capture, total):
+    """Prove the source side as well if no condition and no answer is given."""
     book = proof_paths.inspect(bend, run, source, modules, None)
     kinds = {f"p{i}": capture.param_type(i) for i in range(len(capture.parameters))}
     names = [*kinds, *capture.record_pointers, *capture.table_pointers, "dest", "m"]
     kinds.update((n, "Nat") for n in names if n not in kinds)
     target = modules.get("Target.bend")
-
-    def search():
-        try:
-            total = totality(book, capture)
-        except Unsupported:
-            total = None
-        return total, target and proof(book, capture, target, names, kinds)
-
-    return proof_paths.reduce(search)
+    return proof_paths.reduce(lambda: (total and totality(book, capture), target and proof(book, capture, target, names, kinds)))

@@ -1,6 +1,6 @@
 // A function that returns a record gets the address for it as one more
 // argument. It writes every field there and returns that address.
-struct Span { from: i32 = -1, size: i32, tag: i64, open: bool, last: bool }
+struct Span { from: i32 = -1, size: i32 = 0, tag: i64, open: bool = false, last: bool = false }
 
 fn make(from: i32, open: bool, tag: i64) -> Span {
     return Span { from: from, open: open, tag: tag };
