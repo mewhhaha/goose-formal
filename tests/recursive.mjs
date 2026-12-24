@@ -224,6 +224,25 @@ export const recursiveQueries = {
       return n.kind === RANGE && pattern({nodes}, n.left) && pattern({nodes}, n.right);
     },
   },
+  // These answer a number, which is the token of a row in most cases.
+  check_pattern_first: {
+    kinds: [INTEGER, NAME, NAME, UNARY, RANGE, RANGE, RANGE], path: [{kind: INTEGER, token: 77}, {kind: RANGE, right: 0}, "left"],
+    columns: below => ({token: below(50) - 1, aux: below(5) - 1}),
+    answer: function start({nodes}, i) {
+      const n = at(nodes, i);
+      if (n.kind === RANGE) return start({nodes}, n.left);
+      return n.kind === NAME && n.aux > 1 ? n.integer : n.token;
+    },
+  },
+  check_pattern_last: {
+    kinds: [INTEGER, NAME, UNARY, RANGE, RANGE], path: [{kind: NAME, token: 78}, {kind: RANGE, left: 0}, "right"],
+    columns: below => ({token: below(50) - 1}),
+    answer: function end({nodes}, i) {
+      const n = at(nodes, i);
+      if (n.kind === RANGE) return end({nodes}, n.right);
+      return n.kind === UNARY ? end({nodes}, n.left) : n.token;
+    },
+  },
   check_tail_contains: {
     kinds: [BLOCK, BLOCK, IF, MATCH, ARM, ARM, NAME],
     loop: [{kind: MATCH}, {kind: ARM, right: 0}, {kind: ARM, right: 1}],
@@ -397,6 +416,16 @@ export const recursiveQueries = {
       return t.kind === TYPE_STRUCT && child(nodes, t.first, i => at(nodes, i).flags !== PAD && inner(at(nodes, i).type));
     },
   },
+  // Its answer is the row of a growing array, or -1.
+  model_resizable_array_in: {
+    types: [{kind: INT}, {kind: TYPE_ARRAY, array: 3}], tails: true, numbers: i => [[i, 0], [i, 63], [i, 64], [i, 65], [i, -9]],
+    answer: function resizable({nodes, types}, i, depth) {
+      if (i < 0 || depth > 64) return -1;
+      const t = at(types, i);
+      if (t.kind === TYPE_ARRAY) return t.array === 3 || t.array === 4 ? i : -1;
+      return t.kind === TYPE_STRUCT && t.tail >= 0 ? resizable({nodes, types}, at(nodes, t.tail).type, depth + 1) : -1;
+    },
+  },
   type_has_field_defaults: {
     types: [{kind: INT}, {kind: SLICE}],
     answer: function declared({nodes, types}, i) {
@@ -410,9 +439,12 @@ export const recursiveQueries = {
   },
 };
 
+// How compiled code returns a flag or a number.
+const result = value => typeof value === "number" ? BigInt(value) : Number(value);
+
 // Types that lead to earlier ones through their element or their fields.
 function typeQuery(name, call, programTables, frame) {
-  const {types: [inner, last], answer, numbers = i => [[i]]} = recursiveQueries[name];
+  const {types: [inner, last], tails, answer, numbers = i => [[i]]} = recursiveQueries[name];
   let seed = 7, yes = 0, no = 0, faults = 0;
   const below = n => (seed = seed * 48271 % 2147483647) % n;
   const few = (...values) => values[below(8)] ?? values[0];
@@ -430,8 +462,8 @@ function typeQuery(name, call, programTables, frame) {
           faults++;
           continue;
         }
-        assert.equal(call(p, ...given.map(BigInt)), Number(expected), `numbers ${given}`);
-        expected ? yes++ : no++;
+        assert.equal(call(p, ...given.map(BigInt)), result(expected), `numbers ${given}`);
+        expected === false || expected === -1 ? no++ : yes++;
       }
     }, frame.size * (types.length + 1));
   }
@@ -460,7 +492,7 @@ function typeQuery(name, call, programTables, frame) {
         kind: [VOID, BOOL, INT, FLOAT, TYPE_ARRAY, TYPE_ARRAY, TYPE_ARRAY, SLICE, REF, TYPE_FN, TYPE_TUPLE,
                TYPE_ENUM, TYPE_ENUM, TYPE_STRUCT, TYPE_STRUCT, TYPE_STRUCT, TYPE_STRUCT, TYPE_STRUCT][below(18)],
         element: link(), ...listed, count: few(1, 0, -1), size: few(8, 8, 8, -1), array: few(0, 0, 1, 2, 3, 4), storage: few(0, 1),
-        length: few(-1, 0), tail: few(-1, -1, -1, 0), flags: few(0, 0, UNSIGNED),
+        length: few(-1, 0), tail: tails ? (below(60) ? listed.first : 1 << 20) : few(-1, -1, -1, 0), flags: few(0, 0, UNSIGNED),
       }));
     }
     check(nodes, types);
@@ -470,13 +502,17 @@ function typeQuery(name, call, programTables, frame) {
   for (const end of [13, 14, 1 << 20]) {
     const nodes = [], types = [...start, type(last)];
     const fields = Array.from({length: 700}, (_, i) => ({type: i < 699 ? 13 : end}));
-    types.push(type({kind: TYPE_STRUCT, ...record(nodes, fields)}));
+    const list = record(nodes, fields);
+    types.push(type({kind: TYPE_STRUCT, ...list, tail: tails ? list.first + 699 : -1}));
     check(nodes, types, 12);
   }
   // A path through many types, from field to field.
   const nodes = [], types = [...start, type(last)];
   const longest = Math.min(700, frame.most - 1);
-  while (types.length < longest) types.push(type({kind: TYPE_STRUCT, ...record(nodes, [{type: types.length - 1}])}));
+  while (types.length < longest) {
+    const list = record(nodes, [{type: types.length - 1}]);
+    types.push(type({kind: TYPE_STRUCT, ...list, tail: tails ? list.first : -1}));
+  }
   check(nodes, types);
   console.log(name, yes, "accepted and", no, "other types,", faults, "out-of-range traps");
 }
@@ -512,8 +548,8 @@ export function recursiveQuery(name, call, programTables, frame = {size: 0, most
           faults++;
           continue;
         }
-        assert.equal(call(p, ...given.map(BigInt)), Number(expected), `numbers ${given}`);
-        expected ? yes++ : no++;
+        assert.equal(call(p, ...given.map(BigInt)), result(expected), `numbers ${given}`);
+        expected === false || expected === -1 ? no++ : yes++;
       }
     }, frame.size * (nodes.length + 1));
   }

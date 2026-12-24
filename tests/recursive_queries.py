@@ -13,11 +13,12 @@ ROOT = Path(__file__).resolve().parents[1]
 NONE = "Z.weight(31n)"
 
 
-def node(kind, left=None, right=None, integer=0, flags=0, first=None, last=None, next=None, third=None, type=None, symbol=None):
+def node(kind, left=None, right=None, integer=0, flags=0, first=None, last=None, next=None, third=None, type=None, symbol=None,
+         token=0, aux=None):
     """A row with the columns that these queries read."""
     links = (NONE if i is None else f"{i}n" for i in (first, last, next, left, right, third, type, symbol))
     flags = flags if isinstance(flags, str) else f"{flags}n"
-    return f"[{integer}n,{flags},{kind}n,0n,{','.join(links)}]"
+    return f"[{integer}n,{flags},{kind}n,{token}n,{','.join(links)}{f',0n,{aux}n' if aux is not None else ''}]"
 
 
 def rows(*items):
@@ -292,6 +293,33 @@ CASES |= {
         0: False, 1: True, 2: True, 3: True, 4: False, 5: (False, FAULT), 6: (False, FAULT), 7: False, 8: True,
         99: (False, FAULT)}.items()],
 }
+
+
+def number(n):
+    return f"S.Good{{S.Word{{{n}n}}}}"
+
+
+# These answer a number: a column of a row, the row itself or -1.
+MINUS_ONE = "S.Good{S.Limit{True{}, 0n}}"
+ENDS = [node(INTEGER, token=5), node(NAME, integer=40, token=6, aux=2), node(NAME, integer=41, token=7, aux=1), node(RANGE, 0, 1, token=8),
+        node(RANGE, 1, 3), node(UNARY, 0, token=9), node(RANGE, 5, 5), node(RANGE, 99, 0), node(RANGE), node(UNARY, 99, token=11)]
+TAIL_NODES = rows(*(node(10, type=i) for i in (1, 4, 99, None, 0, 11)))
+RESIZABLE = rows(
+    described(8, tail=0), described(5, array=3), described(5, array=4), described(5), described(8), described(8, tail=1),
+    described(8, tail=2), described(8, tail=3), described(8, tail=99), described(8, tail=4), described(3), described(8, tail=5))
+CASES |= {
+    "check_pattern_first": loops(ENDS, {
+        **{i: number(n) for i, n in enumerate((5, 40, 7, 5, 40, 9, 9))}, 7: (False, FAULT), 8: (False, FAULT), 9: number(11), 99: (False, FAULT)})
+    + [(f"{rows(*ENDS)},Z.weight(63n)", False, FAULT)],
+    "check_pattern_last": loops(ENDS, {
+        **{i: number(n) for i, n in enumerate((5, 6, 7, 6, 6, 5, 5, 5))}, 8: (False, FAULT), 9: (False, FAULT), 99: (False, FAULT)}),
+    "model_resizable_array_in": [(f"{TAIL_NODES},{RESIZABLE},{i},{depth}", allowed, answer) for i, depth, allowed, answer in [
+        ("0n", "0n", True, number(1)), ("1n", "0n", True, number(1)), ("2n", "0n", True, number(2)), ("3n", "0n", True, MINUS_ONE),
+        ("4n", "0n", True, MINUS_ONE), ("5n", "0n", True, MINUS_ONE), ("6n", "0n", False, FAULT), ("7n", "0n", True, MINUS_ONE),
+        ("8n", "0n", False, FAULT), ("9n", "0n", True, number(1)), ("10n", "0n", True, MINUS_ONE), ("11n", "0n", False, MINUS_ONE),
+        ("Z.weight(63n)", "0n", True, MINUS_ONE), ("0n", "63n", True, number(1)), ("0n", "64n", True, MINUS_ONE),
+        ("1n", "64n", True, number(1)), ("1n", "65n", True, MINUS_ONE), ("0n", "Z.weight(63n)", False, number(1))]],
+}
 CHANGES = {
     "model_top_const_eq": [("array kind", "420552", "420c52"), ("reference kind", "420752", "420c52"), ("flag kind", "420251", "420351")],
     "model_may_same_type": [
@@ -376,6 +404,15 @@ CHANGES = {
     ],
     "check_pattern_literal": [
         ("range kind", "422e52", "422f52"), ("second end", "1741286a", "1741246a"), ("a frame that stays", "20032400", "20042400"),
+    ],
+    "check_pattern_first": [
+        ("range kind", "422e52", "422f52"), ("answer at a name", "17413c6a", "1741386a"), ("a frame that stays", "20042400", "20052400"),
+    ],
+    "check_pattern_last": [
+        ("range kind", "422e52", "422f52"), ("second end", "1741286a", "1741246a"), ("a frame that stays", "20042400", "20052400"),
+    ],
+    "model_resizable_array_in": [
+        ("array kind", "420552", "420c52"), ("next depth", "42017c", "42027c"), ("last answer", "427f21030c000b", "427e21030c000b"),
     ],
     "check_tail_contains": [
         ("next arm", "1741206a4104", "1741246a4104"), ("arm kind", "422051", "422151"), ("a frame that stays", "20042400", "20052400"),
@@ -465,6 +502,7 @@ def check(folder):
                   "type_has_field_defaults": ["codegen/recursive/declared-defaults"],
                   "cg_snapshot_field": ["codegen/recursive/snapshot-field", False, 0],
                   "check_pattern_literal": ["checker/recursive/pattern-literal"],
+                  "check_pattern_last": ["checker/recursive/pattern-last"],
                   "check_valueless_tail": ["checker/recursive/valueless-tail"],
                   "check_tail_contains": ["checker/recursive/tail-contains"],
                   "check_obvious_void_body": ["checker/recursive/obvious-void-body"],

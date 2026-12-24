@@ -888,7 +888,7 @@ def backedge():
         # Nested queries can take the place of the direct edge.
         found = "stop" in fold
         wide = depth or found and len(capture.evidence["functions"][0]["params"]) == 3
-        if self.metadata.get("recursive") and (capture.predicate or depth or "direct" in fold
+        if self.metadata.get("recursive") and (capture.predicate or depth or deep or "direct" in fold
                                                or self.metadata.keys() & {"descent", "layered"}):
             recursion += """law direct:
   {E.direct_child(code(),recursion()) == True{} : Bool}
@@ -1388,7 +1388,7 @@ def decode(ir, captured, source, indices, module):
         numbers = len(fn["params"]) - 1
         expect(fn["params"] == [fn["projected"]["id"], *[5] * numbers] and fn["slots"] == list(range(1 + numbers))
                and (numbers == 2 if "last" in deep else 1 <= numbers <= (5 if "marks" in deep else 4))
-               and fn["results"] == [1]
+               and fn["results"] in ([1], [5])
                and "fold" not in fn and not search and fn.get("revision") is None and "result_abi" not in meta,
                "invalid depth-limited query ABI")
     elif search:

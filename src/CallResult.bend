@@ -14,6 +14,7 @@ def result(v: A.Cell,sp: A.Cell) -> S.Value:
   match v sp:
     case A.Integer{n} A.Pointer{}: S.word(n)
     case A.Boolean{b} A.Pointer{}: S.bit(b)
+    case A.Edge{b,k} A.Pointer{}: S.boundary(b,k)
     case _ _: unknown()
 
 def exact(f: W.Flow) -> S.Value:
@@ -36,6 +37,7 @@ def Returns(value: S.Value,ls: W.Locals,s: W.Stack,f: W.Flow) -> Type:
     case S.Fault{}: {f == W.Trap{} : W.Flow}
     case S.Good{S.Word{n}}: {f == A.push(S.Word{n},ls,s) : W.Flow}
     case S.Good{S.Bit{b}}: {f == A.push(S.Bit{b},ls,s) : W.Flow}
+    case S.Good{S.Limit{b,k}}: {f == A.push(S.Limit{b,k},ls,s) : W.Flow}
     case _: Unit
 
 def answer(+x: A.Cell,+sp: A.Cell,+ls: W.Locals,+s: W.Stack) ->
@@ -45,12 +47,20 @@ def answer(+x: A.Cell,+sp: A.Cell,+ls: W.Locals,+s: W.Stack) ->
     case A.Integer{_} A.Pointer{} W.Push{_,_}: {==}
     case A.Boolean{_} A.Pointer{} W.EmptyStack{}: {==}
     case A.Boolean{_} A.Pointer{} W.Push{_,_}: {==}
+    case A.Edge{_,_} A.Pointer{} W.EmptyStack{}: {==}
+    case A.Edge{_,_} A.Pointer{} W.Push{_,_}: {==}
     case A.Integer{_} A.Integer{_} _: Unit{}
     case A.Integer{_} A.Boolean{_} _: Unit{}
+    case A.Integer{_} A.Edge{_,_} _: Unit{}
     case A.Integer{_} A.Other{_} _: Unit{}
     case A.Boolean{_} A.Integer{_} _: Unit{}
     case A.Boolean{_} A.Boolean{_} _: Unit{}
+    case A.Boolean{_} A.Edge{_,_} _: Unit{}
     case A.Boolean{_} A.Other{_} _: Unit{}
+    case A.Edge{_,_} A.Integer{_} _: Unit{}
+    case A.Edge{_,_} A.Boolean{_} _: Unit{}
+    case A.Edge{_,_} A.Edge{_,_} _: Unit{}
+    case A.Edge{_,_} A.Other{_} _: Unit{}
     case A.Pointer{} _ _: Unit{}
     case A.Other{_} _ _: Unit{}
 

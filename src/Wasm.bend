@@ -4504,7 +4504,7 @@ def limited_calls(code: Code, +ls: Locals, m: Nat, target: Immediate, arity: Nat
 # itself. The nested call starts with a frame of its own, whose addresses
 # count from zero again. Give it nothing that names the frame of its
 # caller, and give the caller its frame back only when the call has
-# restored both stack pointers and returned a flag. A loop that
+# restored both stack pointers and returned a flag or a number. A loop that
 # holds only an empty block marks the nested body. A compiled body may not
 # have such a loop itself, see unmarked.
 def apart_marker() -> Code:
@@ -4536,6 +4536,8 @@ def give_back(+caller: State, f: Flow) -> Flow:
   match f:
     case Fork{b,yes,no}: Fork{b,give_back(caller,yes),give_back(caller,no)}
     case Run{ls,Push{Flag{b},rest},Plain{Saved{}}}: Run{ls,Push{Flag{b},rest},caller}
+    case Run{ls,Push{Long{n},rest},Plain{Saved{}}}: Run{ls,Push{Long{n},rest},caller}
+    case Run{ls,Push{Limit{b,k},rest},Plain{Saved{}}}: Run{ls,Push{Limit{b,k},rest},caller}
     case _: Trap{}
 
 def rejoined(body: Code, arity: Nat, stack: Stack, state: State, ls: Locals, m: Nat, normal: Flow) -> Flow:

@@ -567,7 +567,7 @@ def audit_links(kernel, module, target, functions=None, deep=None, limited=()):
             raise ValueError("missing direct field-loop self call")
         leaf = (f"{site}+{nat(arity)} +(.True, ()) +(.False, ()))" if nest else
                 recursive_edge("Target_3a_code", "Target_3a_recursion", arity, bool(deep) and "marks" in deep))
-        if search and not lone and f"Target_3a_direct : {{{leaf} == (.True, ()) : Bool}} =" not in kernel.splitlines():
+        if (search or deep) and not lone and f"Target_3a_direct : {{{leaf} == (.True, ()) : Bool}} =" not in kernel.splitlines():
             raise ValueError("missing direct non-loop self call")
         if (f"\nTarget_3a_recursion : Wasm_3a_Immediate =\n  {index}\n" not in kernel or
                 f"\nTarget_3a_callee{main} : Wasm_3a_Code =\n  (.Wasm_3a_End, ())\n" not in kernel):
@@ -2422,7 +2422,8 @@ def audit_inputs(kernel, signature, capture, function, target):
                     or target["calls"].count([target["function_index"], 3 if depth else 2]) != (4 if depth else 3)):
                 raise ValueError("recursive aggregate differs from the source traversal")
         if deep is not None and (target["recursive"] is not True or not projected or revision is not None
-                or fold is not None or search is not None or queries or root["results"] != [1] or target["results"] != ["bool"]
+                or fold is not None or search is not None or queries
+                or (root["results"], target["results"]) not in (([1], ["bool"]), ([5], ["i64"]))
                 or not 2 <= len(root["params"]) <= (6 if "marks" in deep else 5) or root["slots"] != list(range(len(root["params"])))
                 or root["params"] != [projected["id"], *[5] * (len(root["params"]) - 1)]
                 or set(deep) - {"marks"} != {"last" if "last" in deep else "table", "targets"}

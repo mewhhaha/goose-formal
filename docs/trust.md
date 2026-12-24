@@ -1639,7 +1639,8 @@ because the call allocates its frame above that of its caller. The model
 faults unless the arguments are the record and plain numbers, since an
 address in the frame of the caller would mean another place in the call.
 It also faults unless the call gives back both stack pointers as they
-were and answers with a flag. Only then does the caller get its copied
+were and answers with a flag, a 64-bit number or a constant such as -1.
+None of these can hold an address. Only then does the caller get its copied
 row back. A loop that holds only an empty block marks the nested body for
 the model, so a query faults if its code or a callee has such a loop.
 
@@ -1647,7 +1648,8 @@ The receipt states the bytes of one frame. The region that must be free
 at global 0 is that size times the number of calls that are active at the
 same time, which the proof only bounds by one more than the rows of the
 table. A program with a small stack and a deep tree can need more than it
-has. The theorem says nothing about such a run. Its prologue traps if it
+has. A query with a depth limit counts its calls from the limit instead.
+The theorem says nothing about such a run. Its prologue traps if it
 compares the frame with global 10, as the compiler's stack check does.
 Only the query itself may have a frame, not its callees, and it may not
 call other recursive queries.
