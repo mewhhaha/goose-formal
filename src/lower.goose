@@ -988,6 +988,13 @@ fn plain_update(ir: IR, first: i64) -> bool {
             if n.left < 0 || ir.nodes[n.left].kind != N_MEMBER || ir.nodes[ir.nodes[n.left].left].kind == N_INDEX { return false; }
         } else if n.kind == N_CALL {
             if n.ty != 0 || n.symbol < 0 || ir.symbols[n.symbol].declaration < 0 { return false; }
+            // A callee that takes one of the record's arrays appends to it.
+            var arg = n.first;
+            while arg >= 0 {
+                let kind = ir.types[ir.nodes[arg].ty].kind;
+                if ir.nodes[arg].kind == N_MEMBER && (kind == 6 || kind == 7) { return false; }
+                arg = ir.nodes[arg].next;
+            }
         } else if n.kind != N_VARIABLE && n.kind != N_RETURN { return false; }
     }
     return true;
