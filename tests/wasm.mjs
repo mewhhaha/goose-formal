@@ -8,7 +8,7 @@ import { afterWalk } from "./after_walk.mjs";
 import { branchingWalk } from "./branch_walks.mjs";
 import { numericTypes } from "./numeric_types.mjs";
 import { floatValue } from "./float_value.mjs";
-import { floatBits, floatSetter } from "./float_bits.mjs";
+import { floatBits, floatSetter, floatWriter } from "./float_bits.mjs";
 import { literalTree } from "./literal_tree.mjs";
 import { bottomCheck } from "./bottom.mjs";
 import { recursiveQueries, recursiveQuery } from "./recursive.mjs";
@@ -38,6 +38,7 @@ import { boundProven } from "./bound_proven.mjs";
 import { chooseRecord, scanFlags, storeByte } from "./scan_flags.mjs";
 import { fallsThrough, runBranches } from "./fall_through.mjs";
 import { placed, recordPositions } from "./record_positions.mjs";
+import { byValue, recordValues } from "./record_values.mjs";
 import { scanRegion } from "./scan_region.mjs";
 import { byteCursor, cursorMatch } from "./byte_cursor.mjs";
 import { cacheRound, typeHash } from "./cache_round.mjs";
@@ -887,6 +888,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     }
     assert(bytes.equals(before));
   }
+} else if (byValue(name, signature)) {
+  recordValues(name, call, instance.exports.memory);
 } else if (fallsThrough(name, signature)) {
   runBranches(name, call, instance.exports.memory);
 } else if (placed(name, signature)) {
@@ -1096,6 +1099,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   floatBits(call, instance.exports.s, instance.exports.memory);
 } else if (name === "set_token_float" || name === "set_node_float") {
   floatSetter(name, call, instance.exports.s, instance.exports.memory);
+} else if (name === "wb_f32" || name === "wb_f64") {
+  floatWriter(name, call, instance.exports, wasm.scratch_bytes);
 } else if (name === "check_literal_tree") {
   literalTree(call, programTables);
 } else if (name in recursiveQueries) {
@@ -1128,7 +1133,7 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   declDiverges(call, programTables);
 } else if (["life_storage_path", "check_function_cutoff", "opt_unwrap_wide_cast", "life_reached", "life_for_path", "validation_zero_layout", "cg_scalar_only_import", "life_frame_for"].includes(name)) {
   branchingWalk(name, call, programTables);
-} else if (name === "cc_cursor_symbol" || name === "validation_array_type") {
+} else if (name === "cc_cursor_symbol" || name === "validation_array_type" || name === "check_storage_type") {
   afterWalk(name, call, programTables);
 } else if (["cg_record_has_self", "check_namespace_in", "life_slice_slot_params"].includes(name)) {
   guardedWalk(name, call, programTables);

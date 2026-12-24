@@ -1,0 +1,33 @@
+[
+  {"function": "life_place_holds", "requires":
+    ["if",
+      ["||",
+        ["||", ["field", "x", "byteview"], ["==", ["field", "x", "root"], 0]],
+        ["||", ["signed>=", ["field", "x", "target_type"], 0], ["!", ["field", "x", "exact"]]]],
+      true,
+      ["&&",
+        ["<", ["widen", ["field", "x", "root"]], ["len", ["field", "l", "roots"]]],
+        ["if",
+          ["negative", ["cell", ["field", "l", "roots"], ["field", "x", "root"], "class_frame"]],
+          ["||",
+            ["negative", ["cell", ["field", "l", "roots"], ["field", "x", "root"], "type_id"]],
+            ["<",
+              ["widen", ["cell", ["field", "l", "roots"], ["field", "x", "root"], "type_id"]],
+              ["len", ["field", "p", "types"]]]],
+          ["&&",
+            ["<",
+              ["widen", ["cell", ["field", "l", "roots"], ["field", "x", "root"], "class_root"]],
+              ["len", ["field", "l", "class_roots"]]],
+            ["||",
+              ["signed>=",
+                ["cell",
+                  ["field", "l", "class_roots"],
+                  ["cell", ["field", "l", "roots"], ["field", "x", "root"], "class_root"],
+                  "class_parent"],
+                0],
+              ["<",
+                ["widen", ["cell", ["field", "l", "roots"], ["field", "x", "root"], "class_frame"]],
+                ["len", ["field", "l", "frames"]]]]]]]]},
+  {"function": "life_is_ref", "requires":
+    ["||", ["negative", "ty"], ["<", "ty", ["len", ["field", "p", "types"]]]]}
+]
