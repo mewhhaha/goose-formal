@@ -1758,7 +1758,7 @@ def audit_offset_writer(nodes, types, fn, declared):
         cell = nodes.get(second["left"], {})
         array = nodes.get(declared.get(first["symbol"], {}).get("right"), {})
         if (first["kind"] != 17 or array.get("kind") != 25 or second["kind"] != 18 or second["integer"] != 49
-                or cell.get("kind") != 17 or cell["symbol"] not in declared):
+                or cell.get("kind") != 17 or declared.get(cell["symbol"], {}).get("type_id") != 5):
             raise ValueError("a scratch writer needs a local array and a local offset")
     if not calls:
         raise ValueError("a scratch writer without a call")
@@ -1808,6 +1808,13 @@ def audit_output(capture, root):
             raise ValueError("a function without a result has to write the output buffer")
         if fn.get("reference") is not None or any(k in fn for k in effects):
             raise ValueError("a query beside an output buffer may not change its records")
+    # Every other call without a result writes through its first argument.
+    offsets = {nodes[f["root"]]["symbol"] for f in capture["functions"] if "offset_ref" in f}
+    for n in nodes.values():
+        if n["kind"] == 20 and n["type_id"] == 0 and n["symbol"] not in offsets:
+            target = nodes.get(n["first"], {})
+            if target.get("kind") != 17 or target["symbol"] not in buffers:
+                raise ValueError("a call writes to something else than the output buffer")
     # A store may reach a mutable local, the bytes of an array that a local
     # owns, or a byte of the buffer. A view of a record's bytes is no local array.
     for n in nodes.values():

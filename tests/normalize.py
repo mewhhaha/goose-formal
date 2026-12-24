@@ -40,6 +40,8 @@ def evidence(folder):
     array, offset, value = kernel.siblings(call["first"], nodes)
     store = next(n for n in data["nodes"] if n["kind"] == 36 and nodes[n["left"]]["kind"] == 22
                  and nodes[nodes[n["left"]]["left"]]["symbol"] == first["symbol"])
+    local = next(n for n in data["nodes"] if n["kind"] == 10 and n["symbol"] == nodes[offset["left"]]["symbol"])
+    append = next(n for n in data["nodes"] if n["kind"] == 20 and n["type_id"] == 0 and n["id"] != call["id"])
     table = nodes[data["functions"][0]["root"]]["first"]
 
     def change(item, **new):
@@ -61,6 +63,8 @@ def evidence(folder):
         ("stored parameter", change(nodes[nodes[store["left"]]["left"]], symbol=third["symbol"])),
         ("stored value", change(nodes[store["left"]], kind=17, symbol=third["symbol"])),
         ("no call", change(call, symbol=-9)),
+        ("offset type", change(local, type_id=helper["offset_ref"])),
+        ("append target", change(nodes[append["first"]], symbol=nodes[table]["symbol"])),
     ]
     for label, edit in edits:
         other = copy.deepcopy(data)
