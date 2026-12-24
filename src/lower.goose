@@ -791,7 +791,7 @@ fn member(c: Context, n: Node, work: Work&, table: bool = false) -> i64, i64 {
     var base = ir.nodes[n.left];
     // A field of a record stored in the parent. Its key follows the
     // parent's own fields, so both kinds share one flat record.
-    let inner = table && base.kind == N_MEMBER && base.coerced < 0 && base.left >= 0 && edits(ir, c.function);
+    let inner = table && base.kind == N_MEMBER && base.coerced < 0 && base.left >= 0;
     let holder = base.ty;
     let outer = base.symbol;
     if inner { base = ir.nodes[base.left]; }

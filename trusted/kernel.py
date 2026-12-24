@@ -1600,14 +1600,14 @@ def embedded_record(capture, parent, ordinal, components, nodes, tokens):
     return {**saved, "observed": observed}
 
 
-def inner_tables(record, ordinal, start, components, nodes, tokens):
+def inner_tables(record, ordinal, start, components, nodes, tokens, reading):
     """Rebuild the const tables read through a record stored in the parent."""
     field = nodes[record["fields"][ordinal]]
     item = components[field["type_id"]]
     decl = nodes[item["declaration"]]
     if (item["flags"] or item["storage"] or decl["kind"] != 5 or decl["type_id"] != item["id"]
             or decl["first"] != item["first"] or decl["flags"] & (1 << 43) or item["id"] == record["element"]
-            or read_only(record)):
+            or not reading and read_only(record)):
         raise ValueError("invalid embedded record")
     found = []
     offset = position = 0
@@ -1719,7 +1719,8 @@ def projected_fields(capture, record, stored=None):
     used |= {field for field, _ in views.values()}
     through = {nodes[n["left"]]["symbol"] for n in nodes.values()
                if n["kind"] == 21 and nodes[n["left"]]["kind"] == 21} & set(record["fields"])
-    if len(through) > 1 or through and "keyed" not in capture["functions"][0]:
+    reading = only_reads(capture["functions"])
+    if len(through) > 1 or through and "keyed" not in capture["functions"][0] and not reading:
         raise ValueError("unsupported tables of embedded records")
     referenced = {nodes[nodes[nodes[i]["left"]]["left"]]["symbol"] for i in followed} & set(record["fields"])
     if len(referenced) + len(through) > 1 or referenced and stored is not None:
@@ -1741,7 +1742,7 @@ def projected_fields(capture, record, stored=None):
         if field in through:
             if components[node["type_id"]]["size"] != size:
                 raise ValueError("invalid embedded record")
-            flat = inner_tables(record, i, offset, components, nodes, tokens)
+            flat = inner_tables(record, i, offset, components, nodes, tokens, reading)
         elif field in referenced:
             if components[node["type_id"]]["size"] != size:
                 raise ValueError("invalid stored reference")

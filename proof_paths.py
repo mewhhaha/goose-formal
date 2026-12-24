@@ -19,7 +19,7 @@ from threading import Lock
 import proof_search
 from proof_stages import Stages
 from proof_terms import FUNCTION, Book, Neutral, Term, Unsupported, natural, variables, wrap
-from trusted.capture import spare_room
+from trusted.capture import projected_records, spare_room
 
 
 _reduction_lock = Lock()
@@ -767,6 +767,10 @@ def eligible(capture, contracts):
         or (contracts and contracts.calls and not contracts.entry)
     ):
         return False
+    # The simple rules expect the words of a table that the record holds itself.
+    if any("through" in field and "reference" not in field
+           for record in projected_records(capture.evidence["functions"][0]) for field in record["observed"]):
+        return True
     # A signed widening after a table lookup must stay inside the
     # successful branch. The simple row lemma assumes an unchanged word.
     types = {n["id"]: n["type_id"] for n in capture.evidence["nodes"]}

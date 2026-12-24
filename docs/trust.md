@@ -1450,6 +1450,14 @@ array that the function writes, and each caller has to establish it.
 `checkReceiver` checks it for the arguments of a call.
 Conditions name the field as `["field", "h", "fixed.slots"]`.
 
+A function that writes nothing, and whose callees write nothing, may read
+such tables from any parent that it borrows, `const` or not.
+[`life_in_scope`](../examples/inner_tables/life_in_scope.json) reads
+`l.ro.scope_ranges` this way. It doesn't matter there whether the arrays
+overlap, so these receipts need no assumption about that. The capture and
+the audit both check that no function in the graph has a store. A
+function that writes can't call such a query yet.
+
 #### Fields behind a stored reference
 
 [`life_isl_can_decode_root`](../examples/stored_records/can_decode/conditions.json)

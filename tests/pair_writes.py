@@ -213,18 +213,32 @@ INNER_REJECTED = {
 }
 # Without a write to a table this is an ordinary update of one field.
 INNER_READ = "fn read_only(h: Holders&, key: i64) { h.last = h.fixed.depths[key]; }\n"
+# A function that writes nothing reads the tables of any borrowed parent.
+INNER_QUERIES = """
+fn depth(h: const Holders&, key: i64) -> i64 { return h.fixed.depths[key]; }
+fn deeper(h: Holders&, key: i64) -> i64 { return depth(h, key) + h.fixed.depths.len; }
+"""
+# These read an array that the caller may lend a second time, or two records.
+INNER_QUERIES_REJECTED = {
+    "taken": ("-> i64 { return h.fixed.own[key]; }", "expected a borrowed const table"),
+    "pair": ("-> i64 { return h.fixed.depths[key] + (h.other.slots[key] as i64); }", "tables of two embedded records"),
+    "noted": ("{ h.last = depth(h, key); }", "beside a table of an embedded record|expected fixed-length embedded tables"),
+    "marked": ("{ if depth(h, key) == 0 { h.bits[key] = 0; } }", "beside a table of an embedded record|expected fixed-length embedded tables"),
+}
 
 
 def inner_unsupported():
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "inner.goose"
         path.write_text(INNER + "".join(
-            f"fn {name}(h: Holders&, key: i64) {{ {body} }}\n" for name, (body, _) in INNER_REJECTED.items()) + INNER_READ)
+            f"fn {name}(h: Holders&, key: i64) {{ {body} }}\n" for name, (body, _) in INNER_REJECTED.items()) + INNER_READ
+                        + INNER_QUERIES + "".join(
+            f"fn {name}(h: Holders&, key: i64) {body}\n" for name, (body, _) in INNER_QUERIES_REJECTED.items()))
         raw = json.loads(subprocess.check_output(
             [os.environ["GOOSEW"], "--library", "-O2", "--check", "--dump-ir", path]))
     ir = {k: {n["id"]: n for n in raw[k]} for k in capture.TABLES}
     ir["pointer_bytes"], ir["sources"] = raw["pointer_bytes"], raw["sources"]
-    for name, (_, expected) in INNER_REJECTED.items():
+    for name, (_, expected) in (INNER_REJECTED | INNER_QUERIES_REJECTED).items():
         try:
             capture.capture_root(ir, capture.select(raw, name)["id"])
         except ValueError as error:
@@ -233,7 +247,10 @@ def inner_unsupported():
             raise AssertionError(f"accepted {name}")
     update = capture.capture_root(ir, capture.select(raw, "read_only")["id"])
     assert not update.keyed and not update.stores, (update.keyed, update.stores)
-    print("Rejected", len(INNER_REJECTED), "uses of embedded records")
+    for name in ("depth", "deeper"):
+        query = capture.capture_root(ir, capture.select(raw, name)["id"])
+        assert [f["name"] for f in query.records[0]["observed"]] == ["fixed.depths"], name
+    print("Rejected", len(INNER_REJECTED) + len(INNER_QUERIES_REJECTED), "uses of embedded records")
 
 
 def check_inner(folder, receipt):

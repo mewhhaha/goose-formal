@@ -1,11 +1,11 @@
-// Functions with loops, compared with their source on random tables. The
+// Functions with loops and other reads, compared with their source on random tables. The
 // capture lists where each field and column is.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const BLOCK = 11, NAME = 17, UNARY = 18, MEMBER = 21, INDEX = 22, SLICE = 23, IF = 27, LOOP = 30, MATCH = 31;
-const TIMES = 23, TYPE_ARRAY = 5, TYPE_SLICE = 6, REF = 7, STRUCT = 8, TUPLE = 13;
+const VOID = 1, TIMES = 23, TYPE_ARRAY = 5, TYPE_SLICE = 6, REF = 7, STRUCT = 8, TUPLE = 13;
 const PAD = 524288, CONTEXT = 34359738368, HIDDEN = 2 ** 55, TYPE_U16 = 7;
 
 class Cycle extends Error {}
@@ -188,6 +188,50 @@ export const loopFunctions = {
     text: {lengths: [64, 64, 64, 63, 65, 0], usual: "0123456789abcdef09af", other: "/:`gAF\0\x80\xff"},
     answer: (_, text) => text.length === 64 && /^[0-9a-f]*$/.test(String.fromCharCode(...text)),
   },
+  life_canon: {
+    answer: ({"ro.type_canon": canon}, type) => type < 0 || type >= canon.length ? type : canon[type].value,
+    total: true,
+  },
+  life_in_scope: {
+    answer({"ro.scope_ranges": ranges}, scope, parent) {
+      if (parent < 0 || scope < parent) return 0;
+      if (scope === parent) return 1;
+      const point = at(ranges, scope).first, range = at(ranges, parent);
+      return +(point >= range.first && point < range.end);
+    },
+  },
+  life_type_is_scalar: {
+    answer: ({"ro.type_flags": flags}, type) => +(type >= 0 && type < flags.length && (flags[type].value & 64) !== 0),
+    columns: {value: [0, 64, 191, 255]},
+    total: true,
+  },
+  life_type_void_or_scalar: {
+    answer: ({types}, {"ro.type_flags": flags}, type) =>
+      +(type < 0 || at(types, type).kind === VOID || type < flags.length && (flags[type].value & 64) !== 0),
+    columns: {value: [0, 64, 191, 255], kind: [VOID, 5]},
+  },
+  life_tf_is_ref: {
+    answer({types}, {nodes_prepared: ready, "ro.type_flags": flags}, type) {
+      if (type < 0) return 0;
+      if (ready && type < flags.length) return flags[type].value & 1;
+      return +[REF, TYPE_SLICE].includes(at(types, type).kind);
+    },
+    columns: {value: [0, 1, 254, 255], kind: [REF, TYPE_SLICE, STRUCT]},
+  },
+  life_depth: {
+    answer({frame, frames, "ro.depths": depths, "ro.functions": functions, "ro.parents": parents}, scope) {
+      const inside = scope >= 0 && scope < depths.length;
+      if (frame === 0) return inside ? 2 * depths[scope].value : 0;
+      const {function_node: node, base} = at(frames, frame);
+      const step = limited();
+      let declaration = 0;
+      for (let i = scope; node >= 0 && i > 0 && at(functions, i).value === node; i = at(parents, i).value) {
+        step();
+        declaration = at(depths, i).value;
+      }
+      return inside ? base + 2 * (depths[scope].value - declaration) : base;
+    },
+  },
   coro_fn_inst_get: {
     answer({"coro.fn_inst_nodes": nodes, "coro.fn_inst_ids": ids}, node) {
       for (let i = nodes.length - 1; i >= 0; i--) if (nodes[i].value === node) return at(ids, i).value;
@@ -252,7 +296,7 @@ export const loopFunctions = {
 };
 
 export function loopFunction(name, call, programTables, {memory, a, s: sp}, folder) {
-  const {answer, columns = {}, text, wide} = loopFunctions[name];
+  const {answer, columns = {}, text, wide, total} = loopFunctions[name];
   const {projected, params, integer_slices: slices = []} =
     JSON.parse(readFileSync(join(folder, "capture.json"), "utf8")).functions[0];
   let seed = 11, faults = 0, cycles = 0;
@@ -316,31 +360,29 @@ export function loopFunction(name, call, programTables, {memory, a, s: sp}, fold
     }
     const {p, bytes, rows, readOnly} = programTables([], [], []);
     const inner = 6001; // the record behind a stored reference
-    // Other records hold single numbers only.
-    const lent = new Map((projected.others ?? []).map(({id, observed}, k) => {
-      const at = 7001 + 1000 * k;
-      return [id, {at, record: Object.fromEntries(observed.map(({name: field, offset}) => {
-        const value = below(9) - 1;
-        bytes.writeBigInt64LE(BigInt(value), at + offset);
-        return [field, value];
-      }))}];
-    }));
-    const tables = {};
-    for (const {name: field, offset, reference, table} of projected.observed) {
+    let headers = 0;
+    // Write a random record and give its fields by name.
+    const fill = (at, observed) => Object.fromEntries(observed.map(({name: field, offset, reference, table, type}) => {
       if (!table) { // a single number
-        tables[field] = below(9) - 1;
-        bytes.writeBigInt64LE(BigInt(tables[field]), p + offset);
-        continue;
+        const value = type === 1 ? below(2) : below(9) - 1;
+        type === 1 ? bytes.writeUInt8(value, at + offset) : bytes.writeBigInt64LE(BigInt(value), at + offset);
+        return [field, value];
       }
-      const values = Array.from({length: below(12) ? 6 : below(3)}, () => Object.fromEntries(table.columns.map(({name: column}) => {
+      const shape = table.row === 6 ? [{name: "value", offset: 0, type: 6}] : table.columns;
+      const values = Array.from({length: below(12) ? 6 : below(3)}, () => Object.fromEntries(shape.map(({name: column}) => {
         const choice = columns[`${field}.${column}`] ?? columns[column];
         return [column, choice ? choice[below(choice.length)] : link()];
       })));
-      if (reference) bytes.writeUInt32LE(inner, p + reference.offset);
-      tables[field] = values;
-      rows(offset, table.mode === "dynamic" ? 1053 + 40 * Object.keys(tables).length : null, table.stride, values,
-           table.columns.map(({name: column, offset: place, type}) => [column, place, {1: 8, 4: 32, 5: 64}[type]]), reference ? inner : p);
-    }
+      if (reference) bytes.writeUInt32LE(inner, at + reference.offset);
+      rows(offset, table.mode === "dynamic" ? 1053 + 40 * ++headers : null, table.stride, values,
+           shape.map(({name: column, offset: place, type}) => [column, place, {1: 8, 4: 32, 5: 64, 6: 8}[type]]), reference ? inner : at);
+      return [field, values];
+    }));
+    const lent = new Map((projected.others ?? []).map(({id, observed}, k) => {
+      const at = 7001 + 1000 * k;
+      return [id, {at, record: fill(at, observed)}];
+    }));
+    const tables = fill(p, projected.observed);
     readOnly(() => {
       for (let i = 0; i < 6; i++) {
         const args = params.slice(1).map(type => lent.get(type)?.record ?? (type === 1 ? below(2) : below(9) - 1));
@@ -352,6 +394,6 @@ export function loopFunction(name, call, programTables, {memory, a, s: sp}, fold
   // The random tables have to reach different answers and, except for a
   // search that is always in range, a read outside a table.
   assert(seen.size > 1 && [...seen.values()].reduce((x, y) => x + y) > 500, `${name}: ${[...seen]}`);
-  assert(faults > 20 || name.startsWith("coro_") || name === "cg_yield_span" || text || slices.length, `${name}: ${faults} faults`);
+  assert(faults > 20 || total || name.startsWith("coro_") || name === "cg_yield_span" || text || slices.length, `${name}: ${faults} faults`);
   console.log(name, [...seen.values()].reduce((x, y) => x + y), "answers of", seen.size, "kinds,", faults, "traps and", cycles, "cycles left out");
 }

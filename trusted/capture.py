@@ -1357,7 +1357,7 @@ class Projection(GeneralLoops):
         self.edits = {}
         self.idle_loops = 0
         self.free_rows = []
-        self.inner_tables = False
+        self.inner_tables = self.inner_reads = False
         self.pushes = {}
         # A Boolean callee read a table of the record this root writes.
         self.guard_reads = False
@@ -1877,7 +1877,10 @@ class Projection(GeneralLoops):
         return slot, info["ordinal"], True
 
     def inner_table(self, n, holder, scope):
-        """Read a borrowed table through a record stored in the updated one.
+        """Read a borrowed table through a record stored in the parent.
+
+        Such a table may be the caller's own, so it can only be read beside
+        a write if the parent is the updated record.
 
         The parent stays flat. The key of an inner field follows all of the
         parent's own keys and its address is relative to the parent.
@@ -1889,8 +1892,9 @@ class Projection(GeneralLoops):
                 and holder["coerced_type"] == holder["captures"] == -1, "expected implicit dereference")
         slot, parent = self.ref_name(row(self.nodes, deref["left"]), scope)
         field = row(self.nodes, holder["symbol"])
-        require("observed" in parent and slot in self.editable and row(self.types, parent["id"])["flags"] == 0,
-                "expected an embedded record of an updated one")
+        updated = slot in self.editable
+        require("observed" in parent and row(self.types, parent["id"])["flags"] in ((0,) if updated else (0, 4))
+                and (updated or not by_value(parent)), "expected an embedded record of a borrowed one")
         require(deref["type_id"] == parent["element"] and field["id"] in parent["fields"]
                 and self.record(field)["text"] == name["text"]
                 and field["type_id"] == holder["type_id"], "field does not belong to reference")
@@ -1921,6 +1925,7 @@ class Projection(GeneralLoops):
             parent["observed"].append(present)
             parent["observed"].sort(key=lambda f: f["ordinal"])
         self.inner_tables = True
+        self.inner_reads |= not updated
         return f"G.Member{{{slot}n, {info['ordinal']}n}}", present["table"]
 
     def table_layout(self, ty):
@@ -3071,6 +3076,7 @@ class Projection(GeneralLoops):
         require(self.idle_loops == before[0] or key == next(iter(self.functions)) and "idle_loops" in entry,
                 "a growth loop needs the entry condition of the checked function")
         stepped = "steps" in entry.get("emission", {})
+        found = found and not (self.inner_reads and results)
         require(not (self.flag_columns & set(slots) or found) or "keyed" in entry or stepped,
                 "expected fixed-length embedded tables")
         require(key not in self.borrowed_rows or "keyed" in entry or "resized" in entry or stepped,
@@ -11613,6 +11619,8 @@ def project_root(ir, root, *, specialization=False, separate_masks=False, genera
     for key in ("slice_id", "frozen_slice_id"):
         if key in fn:
             parameters = parameters[:count] + [12 if t == fn[key] else t for t in parameters[count:]]
+    require(not project.inner_reads or only_reads(project.functions.values()),
+            "expected no writes beside a table of an embedded record")
     require(slices_unchanged(fn, "\n".join(project.definitions)), "unsupported slice or stored reference beside a write")
     if "word_cell" in fn:
         parameters = [5 if i == fn["word_cell"][0] else t for i, t in enumerate(parameters)]
