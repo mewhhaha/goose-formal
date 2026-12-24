@@ -893,8 +893,11 @@ def direct():
 """
         if wide:
             recursion = recursion.replace("E.self_call(code(),recursion(),False{})", "E.depth_edge(code(),recursion())")
-        if wide or "last" in capture.evidence["functions"][0].get("deep", {}):
+        if wide:
             recursion = recursion.replace("E.direct_child(", "E.depth_child(")
+        if deep:
+            recursion = recursion.replace("E.direct_child(code(),recursion())", self_call(
+                "code()", "recursion()", len(capture.evidence["functions"][0]["params"])))
         if nest:
             count = len(capture.evidence["functions"][0]["params"])
             for law, inside, loops in (("E.self_call(code(),recursion(),False{})", "False", "True"),
@@ -914,9 +917,8 @@ def scan_loop():
         for i in limited:
             definitions = (f"def target{i}() -> W.Immediate:\n  {groups(i)}\n\n"
                            f"def return{i}() -> W.Code:\n  W.End{{}}\n\n" + definitions)
-            child = "depth" if arities[i] == 3 else "direct"
             recursion += f"""law direct{i}:
-  {{E.{child}_child(callee{i}(),target{i}()) == True{{}} : Bool}}
+  {{{self_call(f"callee{i}()", f"target{i}()", arities[i])} == True{{}} : Bool}}
 
 def direct{i}():
   {{==}}
@@ -1267,6 +1269,13 @@ def writer_space(ir, functions, index=0):
     return reservation(functions[index]["root"])
 
 
+def self_call(code, index, arity):
+    """The test for a call of a function to itself, outside its loops."""
+    if arity > 3:
+        return f"E.site_as({code},{index},{arity}n,True{{}},False{{}})"
+    return f"E.{'depth' if arity == 3 else 'direct'}_child({code},{index})"
+
+
 def scratch_literal(size):
     # Keep byte-sized theorem statements identical. Larger peaks must
     # themselves fit the aligned, positive two-group frame representation.
@@ -1336,8 +1345,9 @@ def decode(ir, captured, source, indices, module):
     found = "stop" in functions[0].get("fold", {})
     if deep:
         fn = functions[0]
-        shape = [fn["params"], fn["slots"]]
-        expect(shape == ([[fn["projected"]["id"], 5, 5], [0, 1, 2]] if "last" in deep else [[fn["projected"]["id"], 5], [0, 1]])
+        numbers = len(fn["params"]) - 1
+        expect(fn["params"] == [fn["projected"]["id"], *[5] * numbers] and fn["slots"] == list(range(1 + numbers))
+               and (numbers == 2 if "last" in deep else 1 <= numbers <= 4)
                and fn["results"] == [1]
                and "fold" not in fn and not search and fn.get("revision") is None and "result_abi" not in meta,
                "invalid depth-limited query ABI")
