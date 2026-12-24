@@ -30,15 +30,19 @@ def check(folder):
 def source(folder):
     ir, root, body = checked_rows(folder)
     nodes = ir["nodes"]
-    calls = {name: [n for n in nodes.values() if n["kind"] == 20 and n["type_id"] == 0
-                    and ir["tokens"][n["token"]]["text"] == name] for name in ("cache_sp_i64", "cache_sp_bytes")}
-    assert [len(c) for c in calls.values()] == [2, 1]
-    call, = calls["cache_sp_bytes"]
+    inside, pending = [], [nodes[root]["right"]]
+    while pending:
+        n = nodes[pending.pop()]
+        inside.append(n)
+        pending.extend(n[k] for k in ("left", "right", "third", "first", "next") if n[k] >= 0)
+    names = sorted((ir["tokens"][n["token"]]["text"], n["id"]) for n in inside if n["kind"] == 20 and n["type_id"] == 0)
+    assert [name for name, _ in names] == ["cache_sp_bytes", "cache_sp_i64", "cache_sp_i64"]
+    call = nodes[names[0][1]]
     borrow, part = chain(nodes, call["first"])
     member = nodes[borrow["left"]]
     text = nodes[part["left"]]
     start, end = nodes[part["right"]], nodes[part["third"]]
-    assert (part["kind"], text["kind"]) == (23, 21)
+    assert [n["kind"] for n in (part, text, start, end)] == [23, 21, 21, 21]
     context, worker = (r["fields"] for r in body.records)
     reject_ir(ir, root, [
         (member, "symbol", worker[1]), (borrow, "integer", 23), (borrow, "flags", 0),
@@ -46,9 +50,7 @@ def source(folder):
         (text, "symbol", context[5]), (text, "type_id", 5), (nodes[text["left"]], "type_id", member["type_id"]),
         (part, "type_id", 5), (part, "left", start["id"]), (borrow, "next", -1), (borrow, "next", text["id"]),
     ])
-    places = [n for n in (start, end, *(nodes[n["left"]] for n in (start, end) if n["left"] >= 0)) if n["kind"] == 21]
-    first, last = places
-    tell_apart(ir, root, body, [(first, "symbol", last["symbol"]), (last, "symbol", first["symbol"]),
+    tell_apart(ir, root, body, [(start, "symbol", end["symbol"]), (end, "symbol", start["symbol"]),
                                 (part, "third", -1)])
 
 

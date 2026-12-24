@@ -10420,9 +10420,12 @@ class Projection(GeneralLoops):
 
         A subslice is never longer than its base. The bound only limits how
         long execution may run, and running out of trips is a fault.
+        For a text that a record holds, the statement counts the trips of the
+        source instead, see `G.trips`.
         """
         if "cursor_span" not in target:
             return
+        require(len(args) == len(target["slots"]), "missing slice argument")
         arg = args[target["slots"].index(target["span"])]
         if arg["kind"] == 23:
             arg = row(self.nodes, arg["left"])
