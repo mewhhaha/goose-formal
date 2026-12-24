@@ -951,7 +951,7 @@ and the order of calls.
 [`cg_end`](../examples/events/end/LAWS.bend) writes the end of a block and
 drops the innermost label. [`cg_begin`](../examples/events/begin/LAWS.bend)
 opens one, stores a new number for it and returns that number. Such a
-function takes one exclusive record and
+function writes one exclusive record and
 runs its statements in order. A statement may be a call that writes code,
 a push or a pop of an i64 table, an update of a scalar field, an
 immutable i64 name or a branch. The function may return early, and it may
@@ -962,15 +962,18 @@ checked IR apply the rule on their own.
 A call that changes the record may also stand inside an expression, on
 the right of `&&` or `||`, or in an argument. It becomes a step of its
 own before the statement. An operand that Goose evaluates before the
-call is read before it, so it keeps its old value. A compound assignment
+call is read before it, so it keeps its old value. That holds for a whole
+operand, also if it contains such a call itself. A compound assignment
 such as `f.depth += next(f)` is refused, because Goose loads the old
 value first.
 
 Records of other types may stand before or after the written one, as in
 [`cg_mark_publications`](../examples/events/publications/LAWS.bend). The body and
 its callees may only read them. The signature names the position of the
-written record, and the kernel derives it again from the captured edits.
-`run_beside` marks the other records as read only. Every store through
+written record. The source reader finds it from the edits, and the kernel
+checks that the record is exclusive and that nothing else grows, shrinks or
+is stored to. With a wrong position the stores would fault, since
+`run_beside` marks all other records as read only. Every store through
 such a record or one of its rows faults, and so does a callee that gets
 one in the place of the record it writes. The model assumes that the
 written record and its tables overlap none of the others. The receipt

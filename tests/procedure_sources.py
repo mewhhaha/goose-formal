@@ -34,6 +34,11 @@ inline fn bump(f: Body&, value: i64) -> i64 { f.depth = f.depth + value; control
 inline fn small(f: Body&, value: i64) -> bool { byte(f.code, 14); if value > 2 { return false; } f.depth = value; return true; }
 inline fn size(p: const Prog&, f: Body&, value: i64) -> i64 { control(f, value); return p.sizes[0] + f.depth; }
 """
+# An operand with an effect of its own is finished before the next effect.
+FIXED = ["f.depth = (bump(f, 1) + f.depth) + bump(f, 1);",
+         "if bump(f, 1) + f.depth < bump(f, 2) { control(f, 3); }",
+         "if (bump(f, 1) > 0 && f.depth < 3) == small(f, 1) { control(f, 3); }",
+         "f.labels.push(bump(f, kind) + (f.depth + bump(f, 1)) + f.depth);"]
 INPUTS = [(rec, kind) for rec in (False, True) for kind in (0, 1, 3, 4)]
 
 
@@ -58,7 +63,8 @@ class Gen:
             pick += ["p.limit", "p.sizes[1]", "p.sizes.len", "p.sizes[0] + f.depth"]
         if r.random() < 0.25:
             made = f"{r.choice(['bump(', 'saved(', 'size(p, '] if self.beside else ['bump(', 'saved('])}f, {self.value(names, True)})"
-            return r.choice([made, f"{made} + {r.choice(pick)}", f"{r.choice(pick)} + {made}", f"{made} + bump(f, 1)"])
+            return r.choice([made, f"{made} + {r.choice(pick)}", f"{r.choice(pick)} + {made}", f"{made} + bump(f, 1)",
+                             f"({made} + {r.choice(pick)}) + bump(f, 1)"])
         return r.choice(pick)
 
     def cond(self, names):
@@ -136,7 +142,10 @@ def arguments(beside):
 
 def program(seed, count):
     rng, text, names = random.Random(seed), HEADER, []
-    for at in range(count):
+    for at, body in enumerate(FIXED):
+        text += f"fn t{at}(f: Body&, kind: i64) {{ control(f, 11); {body} }}\n"
+        names.append((f"t{at}", False, None))
+    for at in range(len(FIXED), count):
         results = rng.random() < 0.4
         beside = rng.choice([None, "before", "after"])
         text += Gen(rng, names[-3:], beside).function(f"t{at}", results)

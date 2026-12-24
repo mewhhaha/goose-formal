@@ -2134,6 +2134,9 @@ def audit_procedure(capture, root, emission, groups, target):
     tokens = {t["id"]: t["text"] for t in capture["tokens"]}
     members = records[written]["fields"]
     taken = [k for k in tables if any(array_calls("pop", nodes, tokens, members[k]))]
+    if any(array_calls("pop", nodes, tokens, records[i]["fields"][f["ordinal"]])
+           for i, (_, group) in enumerate(groups) if i != written for f in group if "table" in f):
+        raise ValueError("invalid written record of an emission procedure")
     if (set(emission) != {"allocates", "procedure", "calls", "pushes", "pops", "stores", "events", "code", "rows"}
             | ({"written"} if len(groups) > 1 else set())
             or emission["allocates"] is not False or emission["procedure"] is not True
@@ -2566,7 +2569,7 @@ def audit_inputs(kernel, signature, capture, function, target):
         if positions != list(range(len(records))) and any(
                 k in ("revision", "resized", "extension", "guarded_push", "append_field", "descent",
                                     "descent_query", "tail_query", "fold", "nest", "link", "row_argument")
-                or k == "emission" and "written" not in root[k] for k in root):
+                or k == "emission" and not (root[k].get("procedure") is True and "written" in root[k]) for k in root):
             raise ValueError("expected a leading record for a table update")
         if stores and any("append" in table or "grow" in table or "revise" in table and i not in stores
                           for i, (_, group) in enumerate(groups) for f in group for table in [f.get("table", {})]):

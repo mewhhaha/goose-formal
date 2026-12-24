@@ -39,6 +39,8 @@ ACCEPTED = [
     # Calls inside an expression. The operands keep their source order around the calls.
     [(DEPTH, "f.depth = f.depth + deeper(f, kind);")],
     [(DEPTH, "f.depth = deeper(f, 1) + deeper(f, kind);")],
+    [(DEPTH, "f.depth = (deeper(f, 1) + f.depth) + deeper(f, 1);")],
+    [(BRANCH, "if deeper(f, 1) + f.depth < deeper(f, 2) { control(f, 5); }")],
     [(BRANCH, "if kind == 3 && deeper(f, 2) < 4 { control(f, 5); }")],
     [(BRANCH, "if deeper(f, 2) < 4 || f.depth == kind { control(f, 5); }")],
     [("f.labels.push(kind)", "f.labels.push(deeper(f, deeper(f, 1)))")],

@@ -3398,11 +3398,18 @@ class Projection:
         """Whether an expression contains a call that writes instructions."""
         return self.emission_role(n, seen) in EMITTED or any(self.emits(m, seen) for m in self.operands(n))
 
+    def output_bytes(self, n):
+        """Whether an operand is a byte array of a record, which is passed by reference."""
+        ty = row(self.types, n["type_id"])
+        buffer = row(self.types, ty["element"]) if ty["kind"] == 7 else ty
+        return n["kind"] == 21 and n["coerced_type"] == -1 and buffer["kind"] == 5 and buffer["element"] == 6
+
     def lift(self, fn, n, scope, entry, steps, spend, *, whole=False):
         """Evaluate the calls inside an expression that change the record, in source order.
 
         Each one becomes a step. An operand that is evaluated before such a
-        call keeps its value in a slot of its own. The expression itself is
+        call keeps its value in a slot of its own, also if it contains
+        an effect itself. The expression itself is
         left to term(), which reads those slots.
         """
         if not any(self.emits(m) for m in self.operands(n)) and (not whole or self.emission_role(n) not in EMITTED):
@@ -3431,8 +3438,8 @@ class Projection:
         for k, m in enumerate(parts):
             if self.emits(m):
                 self.lift(fn, m, scope, entry, steps, spend, whole=True)
-            elif k < last and m["kind"] not in (12, 13, 15, 16) and not (m["kind"] == 17 and m["type_id"] in TYPES) \
-                    and m["type_id"] in TYPES:
+            if k < last and m["id"] not in self.lifted and m["kind"] not in (12, 13, 15, 16, 17) and not self.output_bytes(m):
+                require(1 <= m["type_id"] <= 9, "expected a number before an effect")
                 slot = self.temporary(fn, m)
                 steps.append(f"G.Let{{{slot}n, G.Share{{{self.term(m['id'], scope)}}}, ")
                 self.lifted[m["id"]] = slot
@@ -4643,6 +4650,9 @@ class Projection:
                     return False
             elif n["kind"] == 20:
                 if n["type_id"] != 0 or n["symbol"] < 0 or row(self.symbols, n["symbol"])["node"] < 0:
+                    return False
+                # A callee that takes one of the record's arrays appends to it.
+                if any(a["kind"] == 21 and row(self.types, a["type_id"])["kind"] in (6, 7) for a in chain(self.nodes, n["first"])):
                     return False
             elif n["kind"] not in (10, 33):
                 return False
@@ -10162,6 +10172,8 @@ class Projection:
         a, b = (row(self.nodes, n[k]) for k in ("left", "right"))
         low_first = a["type_id"] == half
         low, shifted = (a, b) if low_first else (b, a)
+        # The terms below read under the shift, so it cannot be a saved value.
+        require(shifted["id"] not in self.lifted, "effect in a joined number")
         op = self.record(shifted)
         require(n["aux"] == ty and low["type_id"] == half
                 and shifted["kind"] == 19 and op["text"] == "<<" and op["kind"] == shifted["integer"]

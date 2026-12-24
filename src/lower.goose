@@ -1026,6 +1026,13 @@ fn plain_update(ir: IR, first: i64) -> bool {
             if n.left < 0 || ir.nodes[n.left].kind != N_MEMBER || ir.nodes[ir.nodes[n.left].left].kind == N_INDEX { return false; }
         } else if n.kind == N_CALL {
             if n.ty != 0 || n.symbol < 0 || ir.symbols[n.symbol].declaration < 0 { return false; }
+            // A callee that takes one of the record's arrays appends to it.
+            var arg = n.first;
+            while arg >= 0 {
+                let kind = if ir.nodes[arg].ty >= 0 { ir.types[ir.nodes[arg].ty].kind } else { 0 };
+                if ir.nodes[arg].kind == N_MEMBER && (kind == 6 || kind == 7) { return false; }
+                arg = ir.nodes[arg].next;
+            }
         } else if n.kind != N_VARIABLE && n.kind != N_RETURN { return false; }
     }
     return true;
@@ -2141,6 +2148,8 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
            shift.ty != n.ty || shift.aux != n.ty || shift.coerced >= 0 {
             reject(ir, n, "expected two disjoint unsigned halves");
         }
+        // The join reads below the shift, so it cannot use a saved value.
+        for done in work.lifted { if done.node == (if low_first { n.right } else { n.left }) { reject(ir, n, "effect in a joined number"); } }
         let cast = ir.nodes[shift.left];
         let count = ir.nodes[shift.right];
         if count.kind != N_INTEGER || count.integer != width || count.ty != I64 || count.coerced >= 0 ||
@@ -9656,11 +9665,12 @@ recursive fn emission_kind(ir: IR, id: i64, depth: i64) -> i64 {
            ir.nodes[ir.nodes[third].next].next < 0 { return SAVED_LOCAL; }
     }
     if buffer_choice(ir, first) { return CHOSEN_BUFFER; }
-    return if written_slot(ir, ir.nodes[root]) >= 0 && emits(ir, first, depth - 1) { PROCEDURE } else { NOT_EMISSION };
+    return if written_slot(ir, ir.nodes[root]) >= 0 && emits(ir, first, depth - 1, false) { PROCEDURE } else { NOT_EMISSION };
 }
 
-// Whether a statement list writes instructions, in a branch or not.
-recursive fn emits(ir: IR, start: i64, depth: i64) -> bool {
+// Whether a statement list writes instructions, in a branch or not. With
+// `event`, one of them must also be recorded in the event table.
+recursive fn emits(ir: IR, start: i64, depth: i64, event: bool) -> bool {
     var id = start;
     while id >= 0 {
         var at = id;
@@ -9668,14 +9678,14 @@ recursive fn emits(ir: IR, start: i64, depth: i64) -> bool {
         if ir.nodes[at].kind == N_VARIABLE && ir.nodes[at].right >= 0 { at = ir.nodes[at].right; }
         let n = ir.nodes[at];
         if n.kind == N_IF {
-            if emits_inside(ir, n.left, depth) { return true; }
+            if emits_inside(ir, n.left, depth, event) { return true; }
             for side in [n.right, n.third] {
                 if side >= 0 {
                     let arm = ir.nodes[side];
-                    if emits(ir, if arm.kind == N_BLOCK { arm.first } else { side }, depth) { return true; }
+                    if emits(ir, if arm.kind == N_BLOCK { arm.first } else { side }, depth, event) { return true; }
                 }
             }
-        } else if emits_inside(ir, at, depth) { return true; }
+        } else if emits_inside(ir, at, depth, event) { return true; }
         id = ir.nodes[id].next;
     }
     return false;
@@ -9686,18 +9696,27 @@ fn writes_code(ir: IR, id: i64, depth: i64) -> bool {
     return kind != NOT_EMISSION && kind != ONE_EVENT && kind != NEW_LOCAL;
 }
 
-// Whether an expression contains a call that writes instructions. Only
+// Whether a call also records an event, on its own or in a callee.
+fn writes_event(ir: IR, id: i64, depth: i64) -> bool {
+    let kind = emission_kind(ir, id, depth);
+    if kind == ONE_EVENT || kind == EVENT_AND_CODE || kind == SAVED_LOCAL { return true; }
+    return kind == PROCEDURE &&
+           emits(ir, ir.nodes[ir.nodes[ir.symbols[ir.nodes[id].symbol].declaration].right].first, depth - 1, true);
+}
+
+// Whether an expression contains a call that writes instructions, or with
+// `event` one that also records an event. Only
 // operands that term order settles are searched, so expr rejects others.
-recursive fn emits_inside(ir: IR, id: i64, depth: i64) -> bool {
+recursive fn emits_inside(ir: IR, id: i64, depth: i64, event: bool) -> bool {
     if id < 0 { return false; }
     let n = ir.nodes[id];
-    if n.kind == N_UNARY || n.kind == N_CAST { return emits_inside(ir, n.left, depth); }
-    if n.kind == N_BINARY { return emits_inside(ir, n.left, depth) || emits_inside(ir, n.right, depth); }
+    if n.kind == N_UNARY || n.kind == N_CAST { return emits_inside(ir, n.left, depth, event); }
+    if n.kind == N_BINARY { return emits_inside(ir, n.left, depth, event) || emits_inside(ir, n.right, depth, event); }
     if n.kind != N_CALL { return false; }
-    if writes_code(ir, id, depth) { return true; }
+    if if event { writes_event(ir, id, depth) } else { writes_code(ir, id, depth) } { return true; }
     var arg = n.first;
     while arg >= 0 {
-        if emits_inside(ir, arg, depth) { return true; }
+        if emits_inside(ir, arg, depth, event) { return true; }
         arg = ir.nodes[arg].next;
     }
     return false;
@@ -9713,10 +9732,10 @@ fn next_operand(ir: IR, n: Node, part: i64) -> i64 {
 // order, and give each result a slot. An operand that is read before such
 // a call gets a slot as well. Returns the open parentheses.
 recursive fn lift(ir: IR, f: Node, bindings: Binding[>..]&, id: i64, whole: bool, work: Work&, out: u8[>..]&) -> i64 {
-    if id < 0 || !emits_inside(ir, id, 32) { return 0; }
+    if id < 0 || !emits_inside(ir, id, 32, false) { return 0; }
     let n = ir.nodes[id];
     var close = 0;
-    if n.kind == N_BINARY && (n.integer == 52 || n.integer == 53) && emits_inside(ir, n.right, 32) {
+    if n.kind == N_BINARY && (n.integer == 52 || n.integer == 53) && emits_inside(ir, n.right, 32, false) {
         // The right side runs only if the left one does not decide.
         close += lift(ir, f, bindings, n.left, true, work, out);
         out.append("S.chain(S.choose(");
@@ -9745,7 +9764,7 @@ recursive fn lift(ir: IR, f: Node, bindings: Binding[>..]&, id: i64, whole: bool
     var last = -1;
     var part = if n.kind == N_CALL { n.first } else { n.left };
     while part >= 0 {
-        if emits_inside(ir, part, 32) { last = part; }
+        if emits_inside(ir, part, 32, false) { last = part; }
         part = next_operand(ir, n, part);
     }
     part = if n.kind == N_CALL { n.first } else { n.left };
@@ -9753,8 +9772,11 @@ recursive fn lift(ir: IR, f: Node, bindings: Binding[>..]&, id: i64, whole: bool
     while part >= 0 {
         let p = ir.nodes[part];
         if part == last { before = false; }
-        if emits_inside(ir, part, 32) { close += lift(ir, f, bindings, part, true, work, out); }
-        else if before && p.kind != N_INTEGER && p.kind != N_BOOL && p.kind != N_NAME && p.ty >= BOOL && p.ty <= U64 {
+        if emits_inside(ir, part, 32, false) { close += lift(ir, f, bindings, part, true, work, out); }
+        var ready = p.kind == N_INTEGER || p.kind == N_BOOL || p.kind == N_NAME || (p.kind == N_MEMBER && buffer_type(ir, p.ty) && p.coerced < 0);
+        for done in work.lifted { if done.node == part { ready = true; } }
+        if before && !ready {
+            if p.ty < BOOL || p.ty > U64 { reject(ir, p, "expected a number before an effect"); }
             out.append("S.chain(");
             expr(Context { ir, bindings, f, -1 }, part, work, out);
             out.append(str(", +v", bindings.len, " => "));
@@ -9790,7 +9812,7 @@ fn emit_procedure(c: Context, start: i64, work: Work&, out: u8[>..]&) -> bool {
     let ir = c.ir;
     if start < 0 || c.function.first < 0 || (c.function.flags & 16) != 0 || !projected(ir, ir.nodes[c.function.first].ty) { return false; }
     let slot = written_slot(ir, c.function);
-    if slot < 0 || !emits(ir, start, 32) { return false; }
+    if slot < 0 || !emits(ir, start, 32, work.ordinal == 0) { return false; }
     var param = c.function.first;
     while param >= 0 {
         let ty = ir.nodes[param].ty;
@@ -9847,7 +9869,7 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
         if n.kind == N_IF { close += lift(ir, f, bindings, n.left, true, work, out); }
         else if n.kind == N_ASSIGN {
             // Goose loads the old value of `+=` before the right side runs.
-            if n.integer != 36 && emits_inside(ir, n.right, 32) { reject(ir, n, "effect in a compound assignment"); }
+            if n.integer != 36 && emits_inside(ir, n.right, 32, false) { reject(ir, n, "effect in a compound assignment"); }
             close += lift(ir, f, bindings, n.right, true, work, out);
         }
         else if push_builtin(ir, n) && n.first >= 0 { close += lift(ir, f, bindings, ir.nodes[n.first].next, true, work, out); }
