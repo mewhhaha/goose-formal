@@ -1,0 +1,50 @@
+[
+ {
+  "function": "opt_snap_discard",
+  "requires": [
+   "||",
+   [
+    "negative",
+    "snap_id"
+   ],
+   [
+    "&&",
+    [
+     "<",
+     "snap_id",
+     [
+      "len",
+      [
+       "field",
+       "bs",
+       "snaps"
+      ]
+     ]
+    ],
+    [
+     "&&",
+     [
+      "!",
+      [
+       "negative",
+       [
+        "field",
+        "bs",
+        "snap_depth"
+       ]
+      ]
+     ],
+     [
+      "<=",
+      1,
+      [
+       "field",
+       "bs",
+       "snap_depth"
+      ]
+     ]
+    ]
+   ]
+  ]
+ }
+]

@@ -1103,6 +1103,20 @@ The captured evidence marks such a function with `steps`. The kernel derives
 the pushed, popped and revised tables and the written fields from the
 captured statements again, and compares them.
 
+A local variable without `var` can also hold a copy of a row, as in
+[`opt_snap_discard`](../examples/step_writers/opt_snap_discard.json). It keeps
+the old values when the row changes later. Both readers refuse a second
+assignment, a reference to the copy and a call that takes it.
+
+The compiled code copies such a row to its stack frame. The part `Holding`
+accepts one copy of exactly one complete row, from the start of a row that
+exists. When the part closes, the frame up to the end of the copy is closed
+for the rest of the run: its addresses only lead to the copied values, a
+store through one of them faults, and an address on the operand stack is
+forgotten. Behind the copy the frame can be used as before. When the stack
+pointer goes back, the copy is forgotten too. As with other frames, the
+frame must lie apart from the record and its tables.
+
 The compiled run may hold the scalar fields and the existing rows of all
 tables at once, as the part `Cells`. A store has to hit one column of one
 existing row, with the width of that column. The length of a table and the

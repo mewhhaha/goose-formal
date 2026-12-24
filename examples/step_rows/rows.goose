@@ -11,3 +11,12 @@ fn restart(b: Book&, i: i64, key: i64) {
     b.rows[i] = Row { key: key, small: 0, on: true };
     b.flags[i] = true;
 }
+
+// A row that is copied to a local variable keeps its values when the table changes.
+fn hand_over(b: Book&, i: i64) {
+    let old = b.rows[i];
+    b.rows[i].key = b.last;
+    b.rows[i].on = false;
+    b.count = old.key;
+    if old.on { b.last = old.key; }
+}

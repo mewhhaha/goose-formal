@@ -580,6 +580,91 @@ def framed_row_reopened_refused() ->
   {framed_row(W.Keep{19n,W.Switch{W.Reading{},W.Keep{4n,W.Arrived{}}}}) == S.Fault{} : S.Value}:
   {==}
 
+# A part that holds the copied row leaves it to the parts behind it. The frame
+# up to the end of the copy is then closed for every store.
+def held_row(body: List<&2,W.Instr>, behind: W.Plan) -> S.Value:
+  W.run_procedure(0n,alone(app(framing(),body)),with_table(W.Unknown{}),0n,W.Switch{W.Holding{},W.Keep{19n,behind}},[0n,1n],8n,48n)
+
+def close_held() -> List<&2,W.Instr>:
+  [W.Get{1n},W.WriteFrame{}]
+
+def then_read(count: Nat) -> W.Plan:
+  W.Switch{W.Reading{},W.Keep{count,W.Arrived{}}}
+
+def held_row_honest() ->
+  {held_row(app([W.Get{1n},W.Load64{}],close_held()),then_read(4n))
+    == S.Good{S.Pair{S.Word{42n},S.Field{0n,S.Word{7n},S.Field{1n,S.Table{[[42n]]},S.EmptyRecord{}}}}} : S.Value}:
+  {==}
+
+def held_store(part: W.Section) -> S.Value:
+  held_row(app([W.Get{1n},W.Const64{9n},W.Store64{},W.Get{1n},W.Load64{}],close_held()),
+    W.Switch{part,W.Keep{3n,then_read(4n)}})
+
+def held_store_scalars_refused() -> {held_store(W.Scalars{}) == S.Fault{} : S.Value}:
+  {==}
+
+def held_store_buffer_refused() -> {held_store(W.Buffer{}) == S.Fault{} : S.Value}:
+  {==}
+
+def held_store_reading_refused() -> {held_store(W.Reading{}) == S.Fault{} : S.Value}:
+  {==}
+
+def held_store_holding_refused() -> {held_store(W.Holding{}) == S.Fault{} : S.Value}:
+  {==}
+
+# The copy takes one whole row, from the start of a row.
+def held_copy(source: List<&2,W.Instr>, size: Nat, count: Nat) -> S.Value:
+  start : List<&2,W.Instr> = [W.ReadFrame{},W.Tee{1n},W.Small32{16n},W.Add32{},W.WriteFrame{},W.Get{1n}]
+  W.run_procedure(0n,alone(app(start,app(source,app([W.Small32{size},W.Copy{},W.Get{1n},W.Load64{}],close_held())))),
+    with_table(W.Unknown{}),0n,W.Switch{W.Holding{},W.Keep{count,then_read(4n)}},[0n,1n],8n,48n)
+
+def held_copy_honest() ->
+  {held_copy(row_at(8n,0n),8n,19n) == held_row(app([W.Get{1n},W.Load64{}],close_held()),then_read(4n)) : S.Value}:
+  {==}
+
+def held_part_of_row_refused() -> {held_copy(row_at(8n,0n),4n,19n) == S.Fault{} : S.Value}:
+  {==}
+
+def held_two_rows_refused() -> {held_copy(row_at(8n,0n),16n,19n) == S.Fault{} : S.Value}:
+  {==}
+
+def held_missing_row_refused() -> {held_copy(row_at(8n,1n),8n,19n) == S.Fault{} : S.Value}:
+  {==}
+
+def held_inside_row_refused() ->
+  {held_copy(app(row_at(8n,0n),[W.Small32{4n},W.Add32{}]),8n,21n) == S.Fault{} : S.Value}:
+  {==}
+
+def held_record_refused() -> {held_copy([W.Get{0n}],8n,9n) == S.Fault{} : S.Value}:
+  {==}
+
+# A second copy to the same place would change what is held.
+def held_twice_refused() ->
+  {held_row(app(app([W.Get{1n}],app(row_at(8n,0n),[W.Small32{8n},W.Copy{},W.Get{1n},W.Load64{}])),close_held()),
+    W.Switch{W.Holding{},W.Keep{14n,then_read(4n)}}) == S.Fault{} : S.Value}:
+  {==}
+
+# Behind the copy nothing is known, and a closed frame holds nothing.
+def held_end_refused() ->
+  {held_row(app([W.Get{1n},W.Small32{8n},W.Add32{},W.Load64{}],close_held()),then_read(6n)) == S.Fault{} : S.Value}:
+  {==}
+
+def held_closed_refused() ->
+  {held_row(app(close_held(),[W.Get{1n},W.Load64{}]),then_read(4n)) == S.Fault{} : S.Value}:
+  {==}
+
+# An address on the operand stack from before the copy leads nowhere.
+def held_operand_refused() ->
+  {W.run_procedure(0n,alone(app([W.ReadFrame{},W.Tee{1n},W.Small32{16n},W.Add32{},W.WriteFrame{},W.Get{1n},W.Get{1n}],
+      app(row_at(8n,0n),app([W.Small32{8n},W.Copy{},W.Load64{}],close_held())))),
+    with_table(W.Unknown{}),0n,W.Switch{W.Holding{},W.Keep{20n,then_read(3n)}},[0n,1n],8n,48n) == S.Fault{} : S.Value}:
+  {==}
+
+# The frame of a held row has to be given back too.
+def held_kept_refused() ->
+  {held_row([W.Get{1n},W.Load64{}],then_read(2n)) == S.Fault{} : S.Value}:
+  {==}
+
 # The frame has to be given back before the end.
 def frame_kept_refused() ->
   {W.run_procedure(0n,alone([W.ReadFrame{},W.Tee{1n},W.Small32{16n},W.Add32{},W.WriteFrame{}]),with_table(W.Unknown{}),0n,

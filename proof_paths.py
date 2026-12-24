@@ -200,6 +200,7 @@ class Search:
         self.repeated = set()
         self.decided = {}
         self.facts = {}
+        self.signs = False
         self.used_guards = set()
         self.predicate = predicate
         self.size = 0
@@ -389,6 +390,13 @@ class Search:
         if pivot.name not in ("Signed_3a_compare", "Signed_3a_compare32") or pivot.args[1] != zero:
             return None
         field = pivot.args[0]
+        sign = Term("Signed_3a_high", (Term("#", (63,)), field))
+        if self.signs and pivot.name == "Signed_3a_compare":
+            # Settle the sign itself, which decides both tests.
+            if SIGN not in self.definitions:
+                self.definitions.append(SIGN)
+            after = Term("Bool.pick", (Term("Cmp"), sign, Term(".LT"), Term("Nat.cmp", (field, zero))))
+            return pivot, after, f"signOf({field.pretty()})"
         widths = (Term("#", (31,)), Term("#", (32,)))
         if pivot.name == "Signed_3a_compare":
             if field.name != "Bits_3a_extend" or field.args[:2] != widths:
@@ -627,13 +635,18 @@ class Search:
             raise Unsupported(f"{goal}: {error}") from error
 
     def settled(self, data):
-        """Search again whenever a further decision has to be kept."""
+        """Search again whenever a further decision has to be kept, or a sign has to be tested first."""
         before = (len(self.helpers), len(self.definitions), self.size, dict(self.memo),
                   dict(self.shared), dict(self.uses))
         while True:
             try:
                 return self.prove(*data)
-            except Repeated:
+            except (Repeated, Unsupported) as stop:
+                if isinstance(stop, Unsupported):
+                    # A subtraction asks for the sign of a number that a test compares with zero.
+                    if self.signs or "after Z.high(63n" not in str(stop):
+                        raise
+                    self.signs = True
                 helpers, definitions, self.size, memo, shared, uses = before
                 del self.helpers[helpers:], self.definitions[definitions:]
                 self.memo, self.shared, self.uses = dict(memo), dict(shared), dict(uses)
@@ -870,6 +883,13 @@ class Search:
         return value
 
 
+SIGN = """def signs(+below: Bool, +x: Nat) -> {Bool.pick(Cmp,below,LT{},Nat.cmp(x,0n)) == Z.order(below,False{},x,0n) : Cmp}:
+  match below:
+    case True{}: {==}
+    case False{}: {==}
+
+def signOf(+x: Nat) -> {Bool.pick(Cmp,Z.high(63n,x),LT{},Nat.cmp(x,0n)) == Z.compare(x,0n) : Cmp}:
+  signs(Z.high(63n,x),x)"""
 BELOW_ZERO = """def Above(order: Cmp) -> Type:
   match order:
     case LT{}: Empty
