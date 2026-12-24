@@ -16,11 +16,13 @@ from pathlib import Path
 
 import proof_search
 from proof_paths import _reduction_lock, replace, terms
-from proof_terms import Book, Neutral, Term, Unsupported
+from proof_terms import FUNCTION, Book, Neutral, Term, Unsupported
+from proof_terms import variables as all_variables
 
 ALIASES = {
     "Semantics": "S", "Goose": "G", "Wasm": "W", "Bits": "B", "Signed": "Z", "Model": "M", "Capture": "C",
     "Target": "T", "Recursion": "Rec", "CallResult": "Out", "Requires": "Req", "Marks": "Marks",
+    "RowEdit": "E",
     "Contracts": "K",
 }
 IMPORTS = """import Base
@@ -67,7 +69,8 @@ def var(name):
 
 
 def variables(term):
-    return {t.name[1:] for t in terms(term) if t.name.startswith("$")}
+    """Every variable in a term, also in a continuation that waits for a value."""
+    return {name[1:] for name in all_variables(term)}
 
 
 def head(term):
@@ -112,6 +115,9 @@ class Text:
             return name[1:]
         if name == "#":
             return f"{term.args[0]}n"
+        if name == FUNCTION:
+            bound, body = term.args
+            return f"(+{bound.name[1:]} => {self.show(body)})"
         if name == ".Succ":
             return "1n+" + self.show(term.args[0])
         if name.startswith("Semantics_3a_apply:"):

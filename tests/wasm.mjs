@@ -180,8 +180,9 @@ const globals = sizeHelper || spans.includes(name) ? expose(body, 1, 3, "p")
 const profiled = wasm.empty_pages ? expose(expose(globals, 6, 3, "u"), 8, 3, "a")
   : wasm.spare_bytes || wasm.spare_lengths || wasm.empty_channels || wasm.growth_stride
     ? expose(globals, 11, 3, "a") : globals;
+const listed = loopFunctions[name]?.list ? expose(expose(profiled, 3, 3, "n"), 9, 3, "e") : profiled;
 const module = new WebAssembly.Module(wasm.growth_stride && wasm.scratch_bytes
-  ? expose(profiled, 10, 3, "l") : profiled);
+  ? expose(listed, 10, 3, "l") : listed);
 const imports = {};
 for (const dependency of WebAssembly.Module.imports(module)) {
   (imports[dependency.module] ??= {})[dependency.name] = () => {
@@ -1107,7 +1108,7 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
 } else if (name === "check_literal_tree") {
   literalTree(call, programTables);
 } else if (name in loopFunctions) {
-  loopFunction(name, call, programTables, instance.exports, dir);
+  loopFunction(name, call, programTables, instance.exports, dir, wasm.scratch_bytes);
 } else if (name in recursiveQueries) {
   recursiveQuery(name, call, programTables);
 } else if (name === "check_bottom") {

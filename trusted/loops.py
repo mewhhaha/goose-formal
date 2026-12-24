@@ -35,6 +35,11 @@ def natural(x):
     return type(x) is int and x >= 0
 
 
+def stores_words(root):
+    """Whether the 32-bit arguments of a writer have to be the words that reach memory."""
+    return root.get("stores") == [0] or "loops" in root and not root["results"]
+
+
 def loop_limits(functions, observed, lengths):
     """Return the limits of the root and of each callee with loops, or None without such loops.
 

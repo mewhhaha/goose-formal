@@ -418,9 +418,14 @@ class Checked:
                 labels = ((labels[0], self.borrow_types[index]),)
             if value and value[0] == "array":
                 require(len(labels) == 1, "expected a single fixed array binding")
-                element = self.nodes[self.nodes[right]["first"]]["type_id"]
-                name = TYPES[element][0] if element in (10, 11) else "u8"
-                labels = ((labels[0], f"{name}[{len(value[2])}]"),)
+                # The capture of a growing array records its type, other captures may leave it out.
+                label = self.nodes.get(left)
+                if label and label["kind"] == 39 and label["integer"] == 3:
+                    spelling = "i64[>..]"
+                else:
+                    element = self.nodes[self.nodes[right]["first"]]["type_id"]
+                    spelling = f"{TYPES[element][0] if element in (10, 11) else 'u8'}[{len(value[2])}]"
+                labels = ((labels[0], spelling),)
             elif value and value[0] == "repeat":
                 require(len(labels) == 1 and value[3][0] == "integer", "expected a fixed repeat count")
                 labels = ((labels[0], f"u8[{value[3][2]}]"),)

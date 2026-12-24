@@ -14,8 +14,8 @@ from trusted import loops, wasm
 from trusted.layout import layout
 
 
-def compiled(goosew, source):
-    """Quote every function of a library, by name."""
+def compiled(goosew, source, wanted=None):
+    """Quote functions of a library with their callees, by name. A callee comes before its caller."""
     with tempfile.TemporaryDirectory() as tmp:
         binary, stats = Path(tmp) / "Module.wasm", Path(tmp) / "Stats.json"
         subprocess.run([goosew, "--library", "-O2", source, "--wasm-stats", stats, "-o", binary],
@@ -28,13 +28,21 @@ def compiled(goosew, source):
         if i not in codes:
             reader, signature, _ = module.body(i)
             codes[i] = None
-            codes[i] = wasm.sequence(reader, quote), len(signature[0])
-        return codes[i][1]
+            try:
+                quoted = wasm.sequence(reader, quote), len(signature[0])
+            except ValueError:
+                # The handler of a failed check has no rules. A call of it stops the run.
+                if wanted is None or i in index.values():
+                    raise
+                quoted = None
+            del codes[i]
+            codes[i] = quoted
+        return codes[i] and codes[i][1]
 
-    index = {name: module.imported + i for i, name in enumerate(names)}
+    index = {name: module.imported + i for i, name in enumerate(names) if wanted is None or name in wanted}
     for i in index.values():
         quote(i)
-    return index, {i: code for i, (code, _) in codes.items()}
+    return index, {i: quoted[0] for i, quoted in codes.items() if quoted}
 
 
 def trips(*items):

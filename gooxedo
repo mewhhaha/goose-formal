@@ -234,7 +234,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "PagedLaws.bend", "PagedEntry.bend",
                      "KeyHash.bend", "KeyTranslation.bend", "KeySource.bend", "KeyValue.bend",
                      "KeyLoop.bend", "KeyWindow.bend", "KeyMachine.bend",
-                     "RowMatch.bend", "RowRange.bend", "RowBound.bend", "Countdown.bend", "Falling.bend", "Capped.bend", "LoopFrames.bend", "RowChoice.bend",
+                     "RowMatch.bend", "RowRange.bend", "RowBound.bend", "Countdown.bend", "Falling.bend", "Capped.bend", "LoopFrames.bend", "WorkList.bend", "WorkSearch.bend", "RowChoice.bend",
                      "RowWalk.bend", "RowProjection.bend", "RowRead.bend", "RowStep.bend",
                      "RowSearch.bend", "RowBranch.bend", "RowState.bend", "RowLoop.bend",
                      "RowBackend.bend",
@@ -894,6 +894,11 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         receipt["assumptions"].append(
             "The dynamic byte buffer is live and exclusive, its elements are bytes, "
             "and successful allocation of the appended bytes is possible.")
+    if any("work_list" in fn for fn in captured.evidence["functions"]):
+        receipt["assumptions"].append(
+            "A channel of the data stack is free when the local array is opened. The channel and the frame do not "
+            "overlap the inputs or each other, and every push finds room in the channel and in memory. "
+            "The program stops when a push finds no room.")
     for i, layout in enumerate(captured.records):
         description = described(layout)
         place = captured.record_positions[i]
