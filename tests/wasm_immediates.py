@@ -105,6 +105,12 @@ def check{i}() -> {{B.low({32-k}n,B.low(32n,{x}n)) == {result >> k}n : Nat}}: {{
     image = Static({address}, set())
     assert instruction(Reader(sleb(address)), 0x41, image).startswith("Static32{")
     assert instruction(Reader(sleb(address)), 0x41).startswith("Literal32{")
+    # A number with a small upper half is a view only if the source spells a
+    # text that long. cc_array_value_ref uses such a number as an integer.
+    number = Reader(sleb(300 << 32 | 4))
+    assert instruction(number, 0x42, Static(set(), set(), True, set())).startswith("Magnitude64{")
+    number = Reader(sleb(300 << 32 | 4))
+    assert instruction(number, 0x42, Static(set(), set(), True, set(), longest=300)).startswith("StaticView{")
     for raw in (b"\x80\x80", b"\x80\x80\x80\x80\x08", b"\x80\x80\x80\x80\x80"):
         try:
             instruction(Reader(raw), 0x41)

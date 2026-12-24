@@ -91,6 +91,21 @@ class Static:
     empty_views: bool = False
     views: set | None = None
     streams: list | None = None
+    # The longest text that a constant may name.
+    longest: int = 48
+
+
+def longest_text(evidence, messages):
+    """The most bytes that a packed view may name in this code.
+
+    An integer such as 2^38 + 3 has the shape of a long view, so only a
+    source that spells a long text allows one. Stream payloads and error
+    messages can come from a global.
+    """
+    if messages:
+        return TEXT_LIMIT
+    strings = {n["token"] for n in evidence["nodes"] if n["kind"] == 14}
+    return max([48, *(len(output_bytes(t["text"])) for t in evidence["tokens"] if t["id"] in strings)])
 
 
 def short_negative(*groups):
@@ -212,7 +227,7 @@ def instruction(r, op, images=None, byte_result=False, runtime=False):
         mask = n & (n - 1) == 0 and r.data[r.i:r.i+1] == b"\x83"
         if images and images.empty_views and 8192 <= n < 1 << 20 and not mask:
             return f"EmptyView{{{n & 127}n, {n >> 7 & 127}n, {n >> 14}n}}"
-        if images and images.views is not None and 1 <= n >> 32 <= TEXT_LIMIT:
+        if images and images.views is not None and 1 <= n >> 32 <= images.longest:
             address, width = n & 0xFFFFFFFF, n >> 32
             if address < 1 << 20:
                 images.views.add((address, width))
@@ -1608,6 +1623,8 @@ def decode(ir, captured, source, indices, module):
                    and not captured.reference and captured.revision is None,
                    "static views require a read-only predicate, i64 tag or byte view")
             images.views = set()
+    if images:
+        images.longest = longest_text(captured.evidence, "streams" in meta or reporter is not None)
 
     marks = set()
 

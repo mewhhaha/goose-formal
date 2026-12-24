@@ -118,7 +118,9 @@ argument to the corresponding parameter. It checks the original declaration
 token, value, type and expression shape, including the operand of unary
 minus. The [body projector](../trusted/capture.py) accepts Booleans, small
 nonnegative decimal integers that fit the parameter, negative powers of
-two in i64 and unescaped printable ASCII byte views up to 48 bytes.
+two in i64 and byte literals of at most 4,095 bytes, with the supported
+escapes. A compiled constant is read as a view longer than 48 bytes only
+when the captured source spells a text at least that long.
 Both executable models retain the expanded arguments. A supported
 declaration alone does not ensure the body can execute in both models.
 The [examples](../examples/defaults) cover mixed supplied and omitted
