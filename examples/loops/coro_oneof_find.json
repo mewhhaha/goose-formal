@@ -1,0 +1,17 @@
+[
+ {
+  "function": "coro_oneof_find",
+  "requires": [
+   "signed>=",
+   [
+    "len",
+    [
+     "field",
+     "p",
+     "coro.oneofs"
+    ]
+   ],
+   0
+  ]
+ }
+]

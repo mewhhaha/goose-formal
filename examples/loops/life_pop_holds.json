@@ -1,0 +1,9 @@
+[{"function":"life_pop_holds","requires":
+["&&",["&&",["&&",["&&",["&&",["&&",
+ ["signed>=",["len",["field","l","holds"]],0],
+ ["signed>=","target",0]],
+ ["signed>=",["field","l","hold_count"],0]],
+ ["signed<=",["field","l","hold_count"],["len",["field","l","holds"]]]],
+ ["signed>=",["field","l","build_holds"],0]],
+ ["signed>=",["field","l","construct_holds"],0]],
+ ["signed>=",["field","l","format_holds"],0]]}]
