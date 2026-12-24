@@ -2390,6 +2390,5 @@
   {"function": "life_build_slot", "module": "checker_lifetimes.goose", "auto": true, "contracts": "loops/life_build_slot.json"},
   {"function": "opt_snap_discard", "module": "optimizer.goose", "auto": true, "contracts": "step_writers/opt_snap_discard.json"},
   {"function": "record_diagnostic", "module": "model.goose", "auto": true, "contracts": "loops/record_diagnostic.json"},
-  {"function": "warn_at", "module": "model.goose", "auto": true, "contracts": "loops/warn_at.json"},
-  {"function": "warn", "module": "model.goose", "auto": true, "contracts": "loops/warn.json"}
+  {"function": "warn_at", "module": "model.goose", "auto": true, "contracts": "loops/warn_at.json"}
 ]

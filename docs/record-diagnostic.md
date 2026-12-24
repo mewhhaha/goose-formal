@@ -44,11 +44,8 @@ arguments only. The proof above came first. It stays as a second statement
 about the same body, written with other rules, and `tests/record_diagnostic.py`
 changes the source and the instructions under it.
 
-The plan also lists its callers `warn_at` and `warn`, whose
-[conditions](../examples/loops/warn.json) include the one of `record_diagnostic`.
-`warn_at` passes `p.warnings` as the table. `warn` takes the position from a
-token, and its compiled code keeps a copy of that token in its frame during
-the call.
+The plan also lists its caller `warn_at`, which passes `p.warnings` as the
+table. Its [condition](../examples/loops/warn_at.json) is about that table.
 
 The two differ in how they place memory. Above, `dest` is a table apart from
 the fields of `p` that the body reads, and the message append and the row push

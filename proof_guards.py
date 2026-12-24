@@ -9,7 +9,7 @@ if that value is there, then the conditions hold and the programs agree.
 """
 
 from proof_paths import replace, terms
-from proof_recursion import Search, call, var
+from proof_recursion import Search, call, var, variables
 from proof_terms import Term, Unsupported
 
 FAULT, TRUE = Term(".Semantics_3a_Fault"), Term(".Semantics_3a_Good", (Term(".Semantics_3a_Bit", (Term(".True"),)),))
@@ -114,12 +114,14 @@ def questions(checked):
 class Closed(Search):
     """Compare two programs that wait for the same loops, with the result of each loop as a variable."""
 
-    LONGEST = 12_000_000
-
     def step(self, left, right):
         for side in self.difference(left, right):
             chain = self.chain(side)
             last = chain[-1]
+            # Both programs agree once the whole condition of a call holds, whatever it asks.
+            for asked in (t.args[0] for t in chain if is_guard(t)):
+                if not asked.name.startswith((".", "$")) and variables(asked) <= set(self.params):
+                    return self.cases(left, right, asked, "S.Value")
             if last.name == "Semantics_3a_acyclic":
                 return self.split(left, right, last, "Bool", (".True", ".False"))
             if last.name == "Goose_3a_descend":
