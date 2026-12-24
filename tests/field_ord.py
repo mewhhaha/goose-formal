@@ -17,14 +17,17 @@ def check(folder):
     subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
     source(folder)
     statements(folder, receipt)
-    reject_wasm(folder, receipt, [
-        ("wrong marker", "427f85210f", "427e85210f"),
-        ("unsigned test of the number", "4200590d00200041b00110fd1741046a", "42005a0d00200041b00110fd1741046a"),
-        ("another text", "41b00110fd17412c6a", "41b00110fd1741246a"),
-        ("start at another column", "2010412010fd1741086a", "2010412010fd1741046a"),
-        ("signed bound of the end", "2004200556200520", "2004200555200520"),
-        ("negative length", "200520047d4220", "200420057d4220"),
-    ], "FieldCode.same_code", isolated=True)
+    for goal, cases in [
+        ("FieldWords.before", [("wrong marker", "427f85210f", "427e85210f")]),
+        ("FieldReads.asked", [
+            ("unsigned test of the number", "4200590d00200041b00110fd1741046a", "42005a0d00200041b00110fd1741046a")]),
+        ("FieldReads.spanned", [
+            ("another text", "41b00110fd17412c6a", "41b00110fd1741246a"),
+            ("start at another column", "2010412010fd1741086a", "2010412010fd1741046a"),
+            ("signed bound of the end", "2004200556200520", "2004200555200520"),
+            ("negative length", "200520047d4220", "200420057d4220")]),
+    ]:
+        reject_wasm(folder, receipt, cases, goal, isolated=True)
 
 
 def source(folder):
