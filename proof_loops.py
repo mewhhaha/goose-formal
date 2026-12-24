@@ -22,6 +22,7 @@ from itertools import count, islice, product
 from pathlib import Path
 
 import proof_calls
+import proof_guards
 import proof_search
 from proof_paths import STORES, _reduction_lock, replace, row_edit, terms
 from proof_recursion import ALIASES, IMPORTS, RUN, Search, Text, call, substitute, var, variables
@@ -1623,7 +1624,7 @@ def inspect(bend, run, source_folder, modules, model, predicate=True):
         present = {a: b for a, b in aliases.items() if (folder / f"{a}.bend").exists()}
         (folder / "Inspect.bend").write_text(
             "import Base\n" + "".join(f"import ./{module}.bend as {alias}\n" for module, alias in present.items())
-            + answers_of(EXTRA, predicate))
+            + answers_of(EXTRA, predicate) + proof_guards.DEFINITIONS)
         types = Types({path.stem: path.read_text() for path in folder.glob("*.bend")})
         run(bend, "Inspect.bend", "-o", "Inspect.bendtt", cwd=folder)
         return LoopBook((folder / "Inspect.bendtt").read_text()), types
@@ -1636,8 +1637,8 @@ def eligible(capture):
 def propose(bend, run, source_folder, modules, model, capture, contracts, expected, supplied_laws=False, target=None):
     """Write PROOF.bend and BACKEND.bend for a query with loops."""
     recursive = proof_calls.eligible(capture)
-    if contracts and contracts.calls and not recursive or recursive and supplied_laws or expected is not None:
-        raise Unsupported("a loop with call conditions or an expected result needs a manual proof")
+    if recursive and supplied_laws or expected is not None:
+        raise Unsupported("a loop with an expected result needs a manual proof")
     book, types = inspect(bend, run, source_folder, modules, model, capture.predicate)
     with _reduction_lock:
         limit = sys.getrecursionlimit()
@@ -1651,6 +1652,26 @@ def propose(bend, run, source_folder, modules, model, capture, contracts, expect
             raise Unsupported(f"the search could not reduce the exported program: {error!r}") from error
         finally:
             sys.setrecursionlimit(limit)
+
+
+def guards(plan, params, source, present, allowed):
+    """Prove that every call meets the condition of its function."""
+    exact = Term(".Semantics_3a_Exact")
+    inputs = Term("Capture_3a_inputs", tuple(map(var, params)))
+    tree = Term("Contracts_3a_enforce", (Term("Capture_3a_tree"), Term("Requires_3a_rules")))
+    checked, plain = Term("Goose_3a_eval", (tree, inputs, exact)), source(exact)
+    wanted = proof_guards.questions(plan.normal(checked))
+    there = Term("reached", (wanted,))
+    total = Term(UNLESS, (there, Term("Bool.not", (allowed,)))) if allowed else there
+    names = ", ".join(params)
+    formal = ", ".join(f"+{p}: {t}" for p, t in params.items())
+    show = Rounds({}, "", "").show
+    on = f"asked({show(there)},{show(allowed)},allows({show(allowed.args[0])},ok),asks({names}))" if allowed else f"asks({names})"
+    ok = f", ok: {{{show(allowed.args[0])} == S.bit(True{{}}) : S.Value}}" if allowed else ""
+    return [proof_guards.LEMMAS, induct(plan, "asks", params, total, Term(".True"), "Bool"),
+            proof_guards.compare(plan, params, wanted, checked, plain),
+            f"def Safety.calls({names}{', ok' if allowed else ''}):\n" + "".join(f"  +{p} = {p}\n" for p in params)
+            + f"  decided({show(there)},{show(checked)},{show(plain)},{on},closed({names}))\n"]
 
 
 def target_names(modules):
@@ -1763,6 +1784,8 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
         plan.given, held = callee.granted(entry)
         guarded = Term("Goose_3a_eval", (Term("Contracts_3a_enforce", (Term("Capture_3a_tree"), Term("Requires_3a_rules"))), inputs, exact))
         checked = [induct(plan, "calls", params, guarded, source(exact), "S.Value", (guarded, source(exact)))]
+    elif contracts and contracts.calls:
+        checked = guards(plan, params, source, present, allowed if condition else None)
     answers = induct(plan, "answers", params, total, Term(".True"), "Bool")
     plan.given = {}
     value = f"G.eval(C.tree(),C.inputs({names}),S.Exact{{}})"
@@ -1790,7 +1813,7 @@ import ./Model.bend as M
 import ./Capture.bend as C
 import ./Safety.bend as Safety
 import ./LAWS.bend as L
-""" + ("import ./Requires.bend as Requires\n" if condition else "") + (proof_calls.SOURCE if callee else "")
+""" + ("import ./Requires.bend as Requires\n" if condition else "") + (proof_calls.SOURCE if callee else "import ./Requires.bend as Req\nimport ./Contracts.bend as K\n" if checked else "")
         + SIGNS + answers_of(EXTRA + HELPERS, capture.predicate), *([callee.source] if callee else []), same, *checked, answers, f"""
 def {law}({given}):
 {repeat}  {defined}

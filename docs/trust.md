@@ -1870,6 +1870,15 @@ running one round and generalizing the result. It proves by induction
 that the model agrees with the source, that every admitted input returns
 and that the compiled code gives the same answer.
 
+If the caller of a function with a condition has a loop, or the function
+has one, [`proof_guards.py`](../proof_guards.py) proves that each call
+meets the condition. It writes a value that asks only those conditions, in
+the order of the evaluation, and shows that the caller's condition gives
+an answer to all of them. Then the checked program and the source program
+agree, with the result of each loop as a variable. A call with a condition
+inside a loop still needs a manual proof. The plan proves
+[`cg_slot_at`](../examples/loops/cg_slot_at.json) this way.
+
 The limits of a callee's loops are taken before the caller's first round. If
 the callee loops over a part of a text, that part can be longer in a later
 round. So when the first call also passes a text parameter of the checked

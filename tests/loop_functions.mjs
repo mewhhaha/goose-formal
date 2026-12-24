@@ -24,6 +24,18 @@ function limited() {
   return () => { if (left-- === 0) throw new Cycle(); };
 }
 
+// The slot of a symbol, or the free one where a search for it ends.
+const SYMBOLS = [-1, -1, 0, 1, 2, 3, 4, 5, 6];
+function slot(slots, symbol) {
+  const step = limited(), mask = slots.length - 1;
+  let i = symbol & mask;
+  for (; at(slots, i).symbol >= 0 && slots[i].symbol !== symbol; i = i + 1 & mask) step();
+  return i;
+}
+
+const fromLibrary = (tokens, sources, token) =>
+  token >= 0 && token < tokens.length ? at(sources, tokens[token].source).library : 0;
+
 const kind = (types, i) => i < 0 || i >= types.length ? 0 : types[i].kind;
 const downward = (table, column) => (t, x) => {
   for (let i = t[table].length - 1; i >= 0; i--) if (t[table][i][column] === x) return i;
@@ -337,6 +349,30 @@ export const loopFunctions = {
     texts: [[0, 1, 5, 6, 7, 9], [0, 1, 1, 2, 2, 3, 8]],
     answer: (_, hay, needle) => needle.length > 0 && hay.includes(needle),
   },
+  cg_slot_probe: {columns: {symbol: SYMBOLS}, answer: ({slots}, symbol) => slot(slots, symbol)},
+  cg_slot_at: {
+    columns: {symbol: SYMBOLS},
+    answer({slot_base, slots}, symbol) {
+      if (slot_base < 0) return slot(slots, symbol);
+      const index = symbol - slot_base;
+      return index >= 0 && index < slots.length - 1 ? index : slots.length - 1;
+    },
+  },
+  cg_has_yield: {
+    total: true,
+    answer({coro_inst, coro_spans}, node) {
+      const span = coro_inst < 0 || node < 0 ? undefined : coro_spans.find(x => x.node === node);
+      return span !== undefined && span.lo <= span.hi ? 1 : 0;
+    },
+  },
+  library_node: {
+    columns: {library: [0, 1]},
+    answer: ({nodes, tokens, sources}, node) => fromLibrary(tokens, sources, at(nodes, node).token),
+  },
+  library_token: {
+    columns: {library: [0, 1]},
+    answer: ({tokens, sources}, token) => fromLibrary(tokens, sources, token),
+  },
   ws_callees_subset: {answer: (_, a, b) => a.every(x => b.includes(x))},
 };
 
@@ -454,7 +490,7 @@ export function loopFunction(name, call, programTables, exports, folder, scratch
       })));
       if (reference) bytes.writeUInt32LE(inner, at + reference.offset);
       rows(offset, table.mode === "dynamic" ? 1053 + 40 * ++headers : null, table.stride, values,
-           shape.map(({name: column, offset: place, type}) => [column, place, {1: 8, 4: 32, 5: 64, 6: 8}[type]]), reference ? inner : at);
+           shape.map(({name: column, offset: place, type}) => [column, place, {1: 8, 4: 32, 5: 64, 6: 8, 7: 32}[type]]), reference ? inner : at);
       return [field, values];
     }));
     const lent = new Map((projected.others ?? []).map(({id, observed}, k) => {
