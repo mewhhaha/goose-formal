@@ -1335,6 +1335,31 @@ width of its own, so it cannot be the start.
 uses one such walk for the entries of an inline table, from the count in
 a record field minus one, and another for the enclosing functions.
 
+### A condition on every round of a loop
+
+`["each", key, table, start, end, check]` asks for `check` at every i64
+from `start` up to, but not including, `end`. The key is a new name that
+only `check` can use. [`life_only_static`](../examples/loops/life_only_static.json)
+uses it to ask that every alternative of a set is inside its table.
+
+`["while", keys, table, starts, test, steps, check]` follows a loop whose
+steps aren't a plain count. The keys get the values of `starts`. While
+`test` holds, `check` must hold too, and each key moves to its step. For
+one key, write the name, start and step without a list. With several, a
+step sees the new values of the keys before it, as assignments in a loop
+body do. An eighth argument is a condition on the values that end the
+loop. [`cc_dispatch_parameter`](../examples/loops/cc_dispatch_parameter.json)
+follows a list of fields and counts them at the same time.
+
+The number of rows in `table` bounds the rounds, with one more for the
+final test. A longer run makes the condition a fault, so neither a cycle
+nor a table that is too short for the loop is ever accepted. `each` is a
+short form of `while`. Unlike [`along`](#a-condition-on-every-step-of-a-walk),
+both repeat their rounds in the way a
+[general loop](trust.md#read-only-functions-with-any-loops) does, so the
+automatic proof can follow the condition and the function together. The
+[tests](../tests/each_condition.py) compare them with a plain reading.
+
 ### A search of hash slots
 
 `["probe", slots, rows, column, key, start, free, found]` follows open
@@ -2082,6 +2107,8 @@ a parameter or a JSON array with the operation first.
 | `["child-lists", table, first, next, [column, ...]]` | Every row has a finite list of children, and each other child is negative or a row |
 | `["along", key, table, test, check, step]` | [Each step of a walk](#a-condition-on-every-step-of-a-walk) that starts at the key meets `check` while `test` holds |
 | `["along", key, table, test, check, step, start]` | The same for a new key that [starts at an i64 expression](#a-condition-on-every-step-of-a-walk) |
+| `["each", key, table, start, end, check]` | [Every index in a range](#a-condition-on-every-round-of-a-loop) from `start` up to `end` meets `check` |
+| `["while", keys, table, starts, test, steps, check]` | [Every round of a loop](#a-condition-on-every-round-of-a-loop) with one or more changing values meets `check`. An eighth argument is a condition on the last values |
 | `["acyclic", table, column, start, test]` | [The selected path](#paths-in-either-direction) stays in bounds and never repeats |
 | `["follow", table, column, start, test]` | Signed i64 endpoint for a [row test](#paths-in-either-direction). A missing row or a continuing cycle faults. |
 | `["ranked-layout", types, nodes, key, containers, links, padding]` | Bounded [recursive field and type paths](#ranked-layouts), independent of memo contents. |
