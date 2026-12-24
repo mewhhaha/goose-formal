@@ -8,8 +8,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from changes import checked_rows, reject_ir, reject_wasm
 from emission_calls import statements
 
-# The proof writes the body out with a variable for each callee, so an
-# edited body has to fail where that text is compared with the module.
+# The proof names every piece of the code that is still ahead, so an
+# edited body has to fail where the whole body gets its name.
 CHANGES = [
     ("the flag cleared", "41012103", "41002103"), ("another flag", "41bc016a410110fd17", "41bd016a410110fd17"),
     ("another slot", "41ac016a410810fd17", "41f3006a410810fd17"), ("write instead of the read", "10e50e", "10e60e"),
@@ -31,7 +31,7 @@ def check(folder):
     reject_ir(ir, root, [(code, "symbol", fields[emission["events"]]), (code, "left", code["id"]),
                          (nodes[read["first"]], "symbol", code["symbol"]), (flag, "next", flag["id"])])
     subprocess.run(["node", Path(__file__).with_name("emission_calls.mjs"), folder], check=True)
-    reject_wasm(folder, receipt, CHANGES, "is_code", isolated=True)
+    reject_wasm(folder, receipt, CHANGES, "same", isolated=True)
 
 
 if __name__ == "__main__":

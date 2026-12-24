@@ -1,0 +1,253 @@
+"""Propose a proof of a procedure's compiled run, one turn of the runner at a time.
+
+The kernel compares two terms by running both, without sharing. A run
+through several callees is too long for one comparison. Here every turn is
+a lemma of its own. Its fuel and the code behind it are variables, so the
+runner stops by itself after that turn. The lemmas are joined by terms
+that are spelled the same, which the kernel accepts without running them.
+
+Nothing here is trusted. A wrong state only makes a lemma fail.
+"""
+
+from functools import reduce
+
+from proof_terms import Term, Unsupported, wrap
+
+RUN = "Wasm_3a_procedure__run"
+LIMIT = 400
+STARTING = ".Wasm_3a_Starting"
+CODES = {f".Wasm_3a_{x}" for x in ("Step", "Block", "Loop", "If32", "If64", "IfVoid", "IfElse", "Call")}
+
+
+def replaced(term, names):
+    """Give every listed subterm its name."""
+    if term in names:
+        return names[term]
+    if term.name == "#" or not term.args:
+        return term
+    return Term(term.name, tuple(replaced(x, names) for x in term.args))
+
+
+def called(state, spelled):
+    """The state of a call with its callee's body spelled by a function."""
+    if state.name != STARTING:
+        return state
+    return Term(state.name, (state.args[0], spelled(state.args[1]), *state.args[2:]))
+
+
+def tails(code):
+    """The code directly behind and inside a statement, without a callee's body."""
+    inner = code.args[-1:] if code.name == ".Wasm_3a_Call" else code.args
+    return [x for x in inner if x.name in CODES]
+
+
+def extent(code):
+    """The number of statements, to list outer code before inner code."""
+    return 1 + sum(extent(x) for x in code.args if x.name in CODES)
+
+
+def ahead_of(code, names):
+    """Name the code after a statement. A callee's body has one name or none."""
+    if code in names:
+        return names[code]
+    if code.name == ".Wasm_3a_Call":
+        index, arity, body, following = code.args
+        return Term(code.name, (index, arity, names.get(body, body), ahead_of(following, names)))
+    if code.name not in CODES:
+        return code
+    return Term(code.name, tuple(ahead_of(x, names) for x in code.args))
+
+
+class Stages:
+    def __init__(self, book, types):
+        self.book, self.types = book, types
+        self.binders = ", ".join(f"+{n}: {t}" for n, t in types.items())
+        self.args = ", ".join(types)
+        self.codes, self.unfolded, self.helpers, self.count = {}, {}, [], 0
+
+    def shorten(self, code):
+        """The code as the run sees it."""
+        return code
+
+    def spell(self, walk):
+        """The walk with a name for each piece of code that is still ahead."""
+        state, code, plan, rest = walk.args
+        return Term(walk.name, (called(state, self.named), self.named(code), plan, self.routes(rest, self.named)))
+
+    def routes(self, rest, spelled):
+        routes = []
+        while rest.name == ".Con":
+            (following, then, under), rest = rest.args[0].args, rest.args[1]
+            routes.append(Term(".Wasm_3a_Route", (spelled(following), then, under)))
+        return reduce(lambda more, route: Term(".Con", (route, more)), reversed(routes), rest)
+
+    def named(self, code):
+        if not code.args:
+            return code
+        if code not in self.codes:
+            self.codes[code] = Term(f"ahead{len(self.codes)}")
+        return self.codes[code]
+
+    def run(self, fuel, walk, frame):
+        depth, record, fields, keys, m, limit = frame
+        return Term(RUN, (depth, fuel, walk, record, fields, keys, m, limit))
+
+    def turn(self, walk, frame):
+        """The value after one turn, with the remaining fuel as a variable."""
+        fuel = wrap("Succ", Term("$fuel"))
+        depth, record, fields, keys, m, limit = map(self.book.unquote, frame)
+        value = self.book.invoke(RUN, (depth, fuel, self.book.unquote(walk), record, fields, keys, m, limit))
+        return self.book.quote(value)
+
+    def ahead(self, value):
+        """The runs that a value still waits for."""
+        if value.name == RUN:
+            if value.args[1] != Term("$fuel"):
+                raise Unsupported("the run waits for a test: " + value.pretty()[:300])
+            return [value]
+        if value.name == "Semantics_3a_choose" and any(RUN == x.name for x in value.args[1:]):
+            return [run for x in value.args[1:] for run in self.ahead(x)]
+        return []
+
+    def prove(self, fuel, walk, frame):
+        """A lemma for the run from here. Return its name and the result."""
+        if self.count > LIMIT or fuel < 1:
+            raise Unsupported("the run has too many turns")
+        at, self.count = self.count, self.count + 1
+        value = self.turn(walk, frame)
+        runs = self.ahead(value)
+        results = [self.prove(fuel - 1, run.args[2], (run.args[0], *run.args[3:])) for run in runs]
+        # The code that the next turns still see is a variable of this one.
+        spelled = [self.spell(run.args[2]) for run in runs]
+        kept = {}
+        for run in runs:
+            for code in self.pieces(run.args[2]):
+                kept.setdefault(code, Term(f"$c{len(kept)}"))
+        kept, opened, test = self.view(walk, frame, value, runs, kept)
+        for code in kept:
+            self.named(code)
+        real = {name: self.codes[code] for code, name in kept.items()}
+        one = Term(".Succ", (Term("$fuel"),))
+        variables = "".join(f", +{name.name[1:]}: W.Code" for name in real) + ", +fuel: Nat"
+
+        def goal(kept, names=()):
+            start, end = (replaced(x, dict(names)) for x in self.open(walk, value, runs, kept))
+            return f"{{{self.run(one, start, frame).pretty()} ==\n   {end.pretty()} : S.Value}}"
+
+        proof, given, hidden = "", "", dict(kept)
+        for n, code in enumerate(opened):
+            inner = {c: name for c, name in kept.items() if c != code}
+            variables += f", same{n}: {{{ahead_of(code, inner).pretty()} == {kept[code].pretty()} : W.Code}}"
+            proof += f"%same{n} : {goal(hidden, {kept[code]: Term('$_')})}\n  "
+            del hidden[code]
+            exposed = ahead_of(code, {c: real[name] for c, name in inner.items()})
+            given += f", {self.unfolding(code, exposed)}()"
+        if test:
+            start, end = self.open(walk, value, runs, hidden)
+            kind, fits, then, other = test.args[2].args
+            parts = [x.pretty() for x in (test.args[0], test.args[1], *test.args[3:])]
+            variables += f", fits: {{True{{}} == {fits.pretty()} : Bool}}"
+            proof += (f"%fits : {{W.procedure_run({parts[0]},{parts[1]},Bool.pick(W.Walk,_,{then.pretty()},{other.pretty()}),"
+                      f"{','.join(parts[2:])}) ==\n   {end.pretty()} : S.Value}}\n  ")
+            given += f", fits{at}()"
+            closed = replaced(fits, {name: code for name, code in real.items()})
+            self.helpers.append(f"def fits{at}() -> {{True{{}} == {closed.pretty()} : Bool}}:\n  {{==}}")
+        self.helpers.append(f"def turn{at}({self.binders}{variables}) ->\n  {goal(kept)}:\n  {proof}{{==}}")
+        left = Term("#", (fuel - 1,))
+        following = {run: self.run(left, walk, (run.args[0], *run.args[3:])) for run, walk in zip(runs, spelled)}
+        middle, result = replaced(value, following), replaced(value, {run: r for run, (_, r) in zip(runs, results)})
+        proofs = iter(name for name, _ in results)
+        here = self.run(Term(".Succ", (left,)), self.spell(walk), frame)
+        step = f"turn{at}({', '.join([*self.types, *(code.pretty() for code in real.values()), left.pretty()])}{given})"
+        body = (f"Equal.trans(S.Value,{here.pretty()},\n    {middle.pretty()},\n    {result.pretty()},\n"
+                f"    {step},\n    {self.joined(middle, result, proofs)})")
+        self.helpers.append(f"def from{at}({self.binders}) ->\n  {{{here.pretty()} ==\n   {result.pretty()} : S.Value}}:\n  {body}")
+        return f"from{at}({self.args})", result
+
+    def view(self, walk, frame, value, runs, kept):
+        """Name the code of this turn, and list the code whose first statement the runner looks at."""
+        code, after = walk.args[1], sorted((c for c in kept if c != walk.args[1]), key=extent, reverse=True)
+        if not code.args:
+            choices = [([], []), (after, after)]
+        else:
+            choices = [([code], [code]), ([code], []), ([code, *after], [code, *after]), ([code, *after], after)]
+            if code in kept:
+                choices.insert(0, ([], []))
+        if walk.args[0].name == STARTING:
+            body = walk.args[0].args[1]
+            choices = [([body, *opened], split) for opened, split in choices]
+        for opened, split in choices:
+            names = dict(kept)
+            for tail in [*opened, *(t for c in split for t in tails(c) if t.args)]:
+                names.setdefault(tail, Term(f"$c{len(names)}"))
+            same, test = self.closed(walk, frame, value, runs, {c: n for c, n in names.items() if c not in opened})
+            if same:
+                return names, sorted(opened, key=extent, reverse=True), test
+        raise Unsupported("a turn depends on the code behind it")
+
+    def unfolding(self, code, exposed):
+        """The equation between a named piece of code and its first statements."""
+        key = self.codes[code], exposed
+        if key not in self.unfolded:
+            self.unfolded[key] = f"open{len(self.unfolded)}"
+            self.helpers.append(f"def {self.unfolded[key]}() -> {{{exposed.pretty()} == {key[0].pretty()} : W.Code}}:\n  {{==}}")
+        return self.unfolded[key]
+
+    def open(self, walk, value, runs, kept):
+        """One turn with variables in place of the code that is kept."""
+        after = {run: Term(RUN, (run.args[0], run.args[1], self.behind(run.args[2], kept), *run.args[3:])) for run in runs}
+        return self.behind(walk, kept), replaced(value, after)
+
+    def behind(self, walk, kept):
+        state, code, plan, rest = walk.args
+        rest = self.routes(rest, lambda following: ahead_of(following, kept))
+        state = called(state, lambda body: kept.get(body, body))
+        return Term(walk.name, (state, ahead_of(code, kept), plan, rest))
+
+    def closed(self, walk, frame, value, runs, kept):
+        """Whether the turn gives the same without a look at the kept code.
+
+        A call first compares the callee's stack with the limit. Return
+        that test as well, since it needs the callee's code.
+        """
+        start, end = self.open(walk, value, runs, kept)
+        found = self.turn(start, frame)
+        if found == end:
+            return True, None
+        if found.name == RUN and found.args[2].name == "Bool.pick":
+            _, fits, start, _ = found.args[2].args
+            if Term(RUN, (*found.args[:2], start, *found.args[3:])) == end:
+                return True, found
+        return False, None
+
+    def joined(self, before, after, proofs):
+        if before == after:
+            return "{==}"
+        if before.name == RUN:
+            return next(proofs)
+        test, a, b = before.args
+        _, c, d = after.args
+        yes = self.joined(a, c, proofs)
+        no = self.joined(b, d, proofs)
+        return f"P.both({','.join(x.pretty() for x in (test, a, c, b, d))},{yes},{no})"
+
+    def pieces(self, walk):
+        state, code, plan, rest = walk.args
+        found = [code]
+        if state.name == STARTING:
+            found.append(state.args[1])
+        while rest.name == ".Con":
+            found.append(rest.args[0].args[0])
+            rest = rest.args[1]
+        for piece in found:
+            self.named(piece)
+        return [piece for piece in found if piece.args]
+
+    def definitions(self):
+        out = []
+        for code, name in sorted(self.codes.items(), key=lambda x: extent(x[0])):
+            # Name the tails that are known, so no code is written twice.
+            inner = {c: n for c, n in self.codes.items() if c != code}
+            out.append(f"def {name.name}() -> W.Code:\n  {ahead_of(code, inner).pretty()}")
+        return out
+

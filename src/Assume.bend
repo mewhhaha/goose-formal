@@ -43,3 +43,19 @@ def through(+guard: S.Value, +actual: S.Value, +summary: S.Value, +expected: S.V
   +b = S.choose(guard,summary,S.Fault{})
   Equal.trans(S.Value,a,b,S.choose(guard,expected,S.Fault{}),
               Equal.sym(S.Value,b,a,substitution),result)
+
+# A condition that evaluates to anything but true excludes its inputs.
+def Truth(v: S.Value) -> Type:
+  match v:
+    case S.Good{S.Bit{True{}}}: Unit
+    case _: Empty
+
+def absurd(-T: Type, +v: S.Value, ok: {v == S.bit(True{}) : S.Value}, refuted: Truth(v) -> Empty) -> T:
+  Empty.absurd(T,refuted(%Equal.sym(S.Value,v,S.bit(True{}),ok) : Truth(_) Unit{}))
+
+# Both parts of a condition hold, whatever decides the first one.
+def both_hold(t: Bool, +b: S.Value, ok: {S.binary_with(S.And{},S.Exact{},S.bit(t),b) == S.bit(True{}) : S.Value}) ->
+  {S.bit(t) == S.bit(True{}) : S.Value} & {b == S.bit(True{}) : S.Value}:
+  match t:
+    case True{}: ({==},ok)
+    case False{}: absurd({S.bit(False{}) == S.bit(True{}) : S.Value} & {b == S.bit(True{}) : S.Value},S.bit(False{}),ok,no => no)

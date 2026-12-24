@@ -102,7 +102,7 @@ class Reader:
 FUNCTION = "function"
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, eq=False)
 class Term:
     name: str
     args: tuple = ()
@@ -116,6 +116,27 @@ class Term:
     def __hash__(self):
         return self.digest
 
+    def __eq__(self, other):
+        """Compare each pair of shared parts once."""
+        if self is other:
+            return True
+        if type(other) is not Term or self.digest != other.digest:
+            return False
+        seen, waiting = set(), [(self, other)]
+        while waiting:
+            a, b = waiting.pop()
+            if a is b or (id(a), id(b)) in seen:
+                continue
+            if a.digest != b.digest or a.name != b.name or len(a.args) != len(b.args):
+                return False
+            seen.add((id(a), id(b)))
+            if a.name == "#":
+                if a.args != b.args:
+                    return False
+            else:
+                waiting.extend(zip(a.args, b.args))
+        return True
+
     def pretty(self):
         if self.name.startswith("$"):
             return self.name[1:]
@@ -123,6 +144,8 @@ class Term:
             return self.name
         if self.name == "#":
             return str(self.args[0]) + "n"
+        if self.name == ".Succ":
+            return "1n+" + self.args[0].pretty()
         ctor = self.name.startswith(".")
         name = self.name.removeprefix(".").replace("__", "_")
         for ns, short in [
@@ -461,6 +484,28 @@ class Book:
             "Semantics_3a_difference",
         ):
             return self.wrap_call(fn, args)
+        # A small literal, such as the kind of a new row, has no sign bit
+        # and fits every width. Its range tests have only one outcome.
+        if fn in ("Signed_3a_high", "Bits_3a_extend"):
+            expr = self.wrap_call(fn, args)
+            if all(a.name == "#" for a in expr.args):
+                value = expr.args[-1].args[0]
+                if value < 1 << min(*(a.args[0] for a in expr.args[:-1]), 8):
+                    return wrap("False") if fn == "Signed_3a_high" else natural(value)
+            return expr
+        # The bytes of a literal in a closed mask are closed as well.
+        if fn == "Bits_3a_masked":
+            expr = self.wrap_call(fn, args)
+            if all(a.name == "#" for a in expr.args):
+                width, a, b = (x.args[0] for x in expr.args)
+                return natural(a & b & ((1 << width) - 1))
+            return expr
+        # A stored small constant already has the width of its field.
+        if fn == "Bits_3a_low":
+            width, value = map(self.quote, args)
+            if width.name == value.name == "#" and value.args[0] < min(256, 1 << min(width.args[0], 8)):
+                return natural(value.args[0])
+            return Term(fn, (width, value))
         if fn.startswith(("Bits_3a_", "Signed_3a_")):
             return self.wrap_call(fn, args)
         if fn not in self.functions:

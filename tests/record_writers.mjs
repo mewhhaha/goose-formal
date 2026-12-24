@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { checkReceiver } from "../tools/receiver.mjs";
 
 const LOW = -(2n ** 63n), HIGH = 2n ** 63n - 1n;
-const BITS = {4: 32n, 5: 64n};
+const BITS = {4: 32n, 5: 64n, 9: 64n};
 const wrap32 = v => BigInt.asIntN(32, v);
 
 // A sum that overflows is outside the entry condition.
@@ -40,6 +40,18 @@ const UPDATES = {
       } else if (k === 7n) less(l, "format_holds");
     }
   },
+  life_body_or_globals(l, b, off) {
+    const {globals, global_count} = at(l.bodies, b), end = add(globals, global_count);
+    const index = l["ro.holder_glob_idx"];
+    for (let g = globals; g < end; g++) {
+      const symbol = at(l.body_globals, g).value;
+      if (symbol < 0n || symbol >= BigInt(index.length)) continue;
+      const holder = at(index, symbol).value;
+      if (holder < 0n) continue;
+      const word = at(l.body_glob_bits, add(off, holder >> 6n));
+      word.value = BigInt.asIntN(64, word.value | 1n << (holder & 63n));
+    }
+  },
   // The functions of examples/loop_writers.
   drain(s, end) {
     while (s.used > end) {
@@ -66,6 +78,22 @@ const UPDATES = {
       less(s, "used");
       if (at(s.rows, s.used).kind === kind) less(s, "last");
     }
+  },
+  mark(g, kind) {
+    g.rows.forEach((row, i) => { if (row.kind === kind) Object.assign(row, {next: BigInt(i), mark: 1n}); });
+  },
+  shift(g, kind) {
+    for (const row of g.rows) {
+      if (row.mark) { row.kind = kind; g.seen = 1n; } else Object.assign(row, {next: 0n, mark: 1n});
+    }
+  },
+  take(g, kind) {
+    const i = g.rows.findIndex(row => row.kind === kind);
+    if (i >= 0) g.rows[i].mark = 1n;
+    g.last = BigInt(i);
+  },
+  cover(g, i) {
+    g.rows.forEach((row, k) => { if (row.mark) at(g.bits, i).value = BigInt.asIntN(64, at(g.bits, i).value | 1n << BigInt(k)); });
   },
   cc_region_slot(f, width) {
     const slot = f.region_live;

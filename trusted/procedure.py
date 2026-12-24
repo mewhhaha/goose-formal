@@ -13,7 +13,10 @@ from .capture import record_output, record_positions
 
 TOKEN = re.compile(r"\s*(?:([A-Za-z_][\w.]*)|(\d+)n?|(.))")
 ROOM = {"choice": 11}
-NOTHING, BYTES, SCALARS = None, ("Buffer",), ("Scalars",)
+NOTHING, BYTES, SCALARS, CELLS = None, ("Buffer",), ("Scalars",), ("Cells",)
+# A use of the stack frame. A new row is built there before it is copied,
+# so the frame opens with the table that grows next.
+FRAME = ("Frame",)
 
 
 class Unplanned(ValueError):
@@ -77,8 +80,8 @@ class Trace:
     a constant was subtracted, which only removing a row does.
     """
 
-    def __init__(self, tables, callees, place):
-        self.tables, self.callees = tables, callees
+    def __init__(self, tables, callees, place, rows=False):
+        self.tables, self.callees, self.rows = tables, callees, rows
         self.locals, self.stack = {place: ("record", 0)}, []
 
     def pop(self):
@@ -97,7 +100,11 @@ class Trace:
             use(address)
             use(value)
             if address and address[0] == "record":
-                writes.append(SCALARS)
+                writes.append(CELLS if self.rows else SCALARS)
+            elif address and address[0] == "frame":
+                writes.append(FRAME)
+            elif address and address[0] == "at" and address[3:] == ("rows",):
+                writes.append(CELLS)
             elif address and address[0] == "at":
                 field = address[1]
                 if self.tables[field] == "code":
@@ -142,15 +149,23 @@ class Trace:
         elif kind == "Tee":
             self.locals[op[1]] = self.stack[-1]
         elif kind == "ReadFrame":
-            self.stack.append(NOTHING)
-            writes.append(BYTES)
+            self.stack.append(("frame",) if self.rows else NOTHING)
+            writes.append(FRAME if self.rows else BYTES)
         elif kind in PUSH:
             n = number(op)
             self.stack.append(NOTHING if n is None else ("number", n))
         elif kind in LOAD:
             address = self.pop()
             use(address)
-            if address and address[0] == "record":
+            if self.rows and kind == "Load64" and address and address[0] == "at" and self.tables[address[1]] == "code":
+                # The open buffer has no header that is read as a whole.
+                writes.append(CELLS)
+            if self.rows and address and address[0] == "at":
+                # The header leads to the rows and to the arena. A column is a number.
+                part = {0: "rows", 8: "pool"}.get(op[1] if len(op) > 1 else 0) if len(address) == 3 else None
+                self.stack.append((*address[:2], False, part) if part else
+                                  (*address[:2], False, "cursor") if address[3:] == ("pool",) else NOTHING)
+            elif address and address[0] == "record":
                 field = address[1] + (op[1] if len(op) > 1 and isinstance(op[1], int) else 0)
                 self.stack.append(("at", field, False) if field in self.tables else NOTHING)
             else:
@@ -164,7 +179,7 @@ class Trace:
         elif kind in POP:
             use(self.pop())
             if kind == "WriteFrame":
-                writes.append(BYTES)
+                writes.append(FRAME if self.rows else BYTES)
         elif kind in SAME:
             use(self.stack[-1] if self.stack else NOTHING)
         elif kind in END:
@@ -180,6 +195,8 @@ class Trace:
     @staticmethod
     def combine(kind, left, right):
         if kind in ("Add32", "Add64"):
+            if left and left[0] == "frame":
+                return left
             if left and right and left[0] == right[0] == "number":
                 return ("number", left[1] + right[1])
             for a, b in ((left, right), (right, left)):
@@ -188,15 +205,27 @@ class Trace:
                 if a and a[0] == "at":
                     return a
         if kind in ("Sub32", "Sub64") and left and left[0] == "at":
-            return ("at", left[1], bool(right and right[0] == "number"))
+            return ("at", left[1], bool(right and right[0] == "number"), *left[3:])
         if left and left[0] == "at" and kind in ("Or32", "Or64", "Shr64", "Shl64", "And32", "And64"):
             return left
         return NOTHING
 
 
+def mentions(node):
+    """The locals that a node reads and assigns, in the order of the code."""
+    if node[0] == "Step":
+        if node[1][0] in ("Get", "Set", "Tee"):
+            yield node[1][:2]
+    elif node[0] != "Call":
+        for body in node[1:]:
+            for inner in nodes(body):
+                yield from mentions(inner)
+
+
 class Planner:
-    def __init__(self, tables, callees, place):
-        self.trace = Trace(tables, callees, place)
+    def __init__(self, tables, callees, place, rows=False):
+        self.trace = Trace(tables, callees, place, rows)
+        self.quiet = CELLS if rows else BYTES
         self.callees = callees
         self.opened = {}
 
@@ -231,8 +260,21 @@ class Planner:
                 kept = trace.stack[:-1] if node[0] == "IfVoid" else list(trace.stack)
                 inside = self.items(body)
                 trace.stack = kept
-            found.append({"height": height, "parts": parts, "uses": uses, "inside": inside, "lent": lent})
+            # The locals that hold the address of a table's header before the node.
+            headers = {i: v[1] for i, v in before[0].items() if v and v[0] == "at" and v[2:] == (False,)}
+            found.append({"height": height, "parts": parts, "uses": uses, "inside": inside, "lent": lent,
+                          "headers": headers, "mentions": list(mentions(node))})
         return found
+
+    def place_frame(self, items, following):
+        """Give each use of the frame to the next table that grows, or else to the bytes."""
+        for item in reversed(items):
+            if item["inside"] is not None:
+                following = self.place_frame(item["inside"], following)
+                continue
+            item["parts"] = list(dict.fromkeys((following or BYTES) if p == FRAME else p for p in item["parts"]))
+            following = next((p for p in item["parts"] if p[0] == "Growing"), following)
+        return following
 
     @staticmethod
     def first(items):
@@ -252,7 +294,18 @@ class Planner:
     def field(part, code):
         return code if part == BYTES else part[1] if part and len(part) > 1 else None
 
-    def steps(self, items, part, code):
+    @staticmethod
+    def header(items, after, part, code):
+        """A local with the address of a header in the new part that is read again, and the field."""
+        first = {}
+        for kind, i in [m for item in items for m in item["mentions"]] + after:
+            first.setdefault(i, kind)
+        for i, at in items[0]["headers"].items():
+            if first.get(i) == "Get" and (part == CELLS or at == Planner.field(part, code)):
+                return i, at
+        return None
+
+    def steps(self, items, part, code, after=()):
         """A list of steps and the part that is open after them.
 
         A part stays open while its addresses are in use. The next one
@@ -267,8 +320,9 @@ class Planner:
                 else:
                     steps.append(["Keep", n])
 
-        def switch(new):
-            steps.append(["Switch", new])
+        def switch(new, at):
+            held = self.header(items[at:], list(after), new, code) if at < len(items) else None
+            steps.append(["Rebind", (new, *held)] if held else ["Switch", new])
             if new[0] == "Growing":
                 self.opened[new[1]] = self.opened.get(new[1], 0) + 1
 
@@ -285,15 +339,15 @@ class Planner:
                     following = None
                     if part is None:
                         following = self.first(items[j:]) if j < len(items) and items[j]["inside"] is not None else None
-                        switch(following or BYTES)
-                        part = following or BYTES
+                        switch(following or self.quiet, i + k)
+                        part = following or self.quiet
                     elif part == SCALARS and j < len(items) and items[j]["lent"]:
                         # A callee takes the record itself, not the open fields.
                         written = max((n + 1 for n in range(k, len(run)) if run[n]["parts"]), default=k)
                         cut = next((n for n in range(written, len(run)) if not run[n]["height"]), None)
                         if cut is not None:
                             keep(cut - k)
-                            switch(BYTES)
+                            switch(BYTES, i + cut)
                             part, k = BYTES, cut
                     keep(len(run) - k)
                     k = len(run)
@@ -308,7 +362,7 @@ class Planner:
                     while cut < want and run[cut]["height"]:
                         cut += 1
                 keep(cut - k)
-                switch(new)
+                switch(new, i + cut)
                 part = new
                 # Go past the write that asked for this part.
                 keep(want + 1 - cut)
@@ -321,7 +375,8 @@ class Planner:
                     for field, n in item["lent"]["rows"].items():
                         self.opened[field] = self.opened.get(field, 0) + n
                 else:
-                    inner, _ = self.steps(item["inside"], part, code)
+                    later = [m for x in items[i + 1:] for m in x["mentions"]] + list(after)
+                    inner, _ = self.steps(item["inside"], part, code, later)
                     steps.append(["Within", inner])
                 part = None
                 i += 1
@@ -330,6 +385,10 @@ class Planner:
 
 def natural(n):
     return f"{n}n"
+
+
+def opening(part):
+    return f"W.{part[0]}{{{', '.join(natural(x) for x in part[1:])}}}"
 
 
 def vector(xs):
@@ -344,11 +403,16 @@ def term(steps):
         if kind == "Keep":
             out = f"W.Keep{{{value}n, {out}}}"
         elif kind == "Switch":
-            out = f"W.Switch{{W.{value[0]}{{{', '.join(natural(x) for x in value[1:])}}}, {out}}}"
+            out = f"W.Switch{{{opening(value)}, {out}}}"
+        elif kind == "Rebind":
+            part, i, at = value
+            out = f"W.Rebind{{{opening(part)}, {natural(i)}, {natural(at)}, {out}}}"
         elif kind == "Within":
             out = f"W.Within{{{term(value)}, {out}}}"
         else:
             out = f"W.{value['name']}{{{', '.join([*value['operands'], out])}}}"
+            if value.get("slices"):
+                out = f"W.LendSlices{{{vector(value['slices'])}, {out}}}"
     return out
 
 
@@ -362,7 +426,7 @@ def plan(captured, bodies, located, indices, main, space, frames):
     def effect(fn, compiled):
         """The plan of one function, over the fields that it uses itself."""
         emission = fn["emission"]
-        code = offsets[emission["code"]]
+        code = offsets[emission["code"]] if "code" in emission else None
         tables = {f["offset"]: "code" if f["offset"] == code else "rows" for f in captured.written_fields if f.get("table")}
         callees, depth, stack = {}, 0, 0
         for item in emission["calls"]:
@@ -375,10 +439,15 @@ def plan(captured, bodies, located, indices, main, space, frames):
         for index, _ in bodies[compiled].calls:
             if index not in callees:
                 name = names[index]
-                callees[index] = ("resolve" if name.startswith("$resolve") else inlined(index) or "none")
+                callees[index] = "resolve" if name.startswith("$resolve") else inlined(index) or "none"
         positions = record_positions(fn)
-        planner = Planner(tables, callees, positions[record_output(fn)])
-        steps, _ = planner.steps(planner.items(nodes(parse(bodies[compiled].code))), None, code)
+        planner = Planner(tables, callees, positions[record_output(fn)], "steps" in emission)
+        if "same" in fn:
+            planner.trace.locals[fn["same"][0]] = ("at", offsets[fn["same"][1]], False)
+        items = planner.items(nodes(parse(bodies[compiled].code)))
+        planner.place_frame(items, None)
+        steps, _ = planner.steps(items, None, code)
+        steps = term(steps)
         room = reserved(emission)
         # A callee runs above the frame of its caller.
         return steps, room, planner.opened, depth, max(peaks[compiled], own[compiled] + stack)
@@ -440,9 +509,11 @@ def plan(captured, bodies, located, indices, main, space, frames):
             steps, room, rows, depth, stack = effect(callee, index)
             depth += 1
             name = "LendWhole"
-            operands = [vector(want), vector(item["fields"]), vector(rows.get(k, 0) for k in want), natural(room), term(steps)]
+            operands = [vector(want), vector(item["fields"]), vector(rows.get(k, 0) for k in want), natural(room), steps]
+            slices = [len(callee["params"]) - 1 - i for i in part.get("appends", ())]
+            return {"name": name, "operands": operands, "rows": rows, "results": results, "slices": slices}, depth, stack
         return {"name": name, "operands": operands, "rows": rows, "results": results}, depth, stack
 
     steps, room, rows, depth, stack = effect(functions[0], main)
-    return {"plan": term(steps), "depth": depth, "room": room, "stack": stack,
+    return {"plan": steps, "depth": depth, "room": room, "stack": stack,
             "rows": [[k, n] for k, n in sorted(rows.items()) if n]}
