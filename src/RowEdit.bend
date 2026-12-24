@@ -200,7 +200,29 @@ def field(xs: List<&2,List<&2,Nat>>, i: Nat, +k: Nat, +v: Nat, j: Nat, +c: Nat,
     case h <> t 1n+n 0n: {==}
     case h <> t 1n+n 1n+m: field(t,n,k,v,m,c,other)
 
-# The same two facts for a constant in its compact form.
+# Reading the field that the store replaced gives the stored value.
+def put(row: List<&2,Nat>, k: Nat, +v: Nat) -> {v == S.cell(S.set_cell(row,k,v),k) : Nat}:
+  match row k:
+    case Nil{} 0n: {==}
+    case Nil{} 1n+n: put(Nil{},n,v)
+    case h <> t 0n: {==}
+    case h <> t 1n+n: put(t,n,v)
+
+def read_back(xs: List<&2,List<&2,Nat>>, i: Nat, +k: Nat, +v: Nat, inside: {LT{} == Nat.cmp(i,S.rows(xs)) : Cmp}) ->
+  {v == S.cell(S.row_at(S.replaced(xs,i,k,v),i),k) : Nat}:
+  match xs i:
+    case Nil{} 0n: impossible({v == 0n : Nat},%inside : {True{} == Cmp.is_lt(_) : Bool} {==})
+    case Nil{} 1n+n: impossible({v == 0n : Nat},%inside : {True{} == Cmp.is_lt(_) : Bool} {==})
+    case h <> t 0n: put(h,k,v)
+    case h <> t 1n+n: read_back(t,n,k,v,inside)
+
+# The row is still there after another store.
+def remains(+xs: List<&2,List<&2,Nat>>, i: Nat, k: Nat, v: Nat, +j: Nat, inside: {LT{} == Nat.cmp(j,S.rows(xs)) : Cmp}) ->
+  {LT{} == Nat.cmp(j,S.rows(S.replaced(xs,i,k,v))) : Cmp}:
+  %length(xs,i,k,v) : {LT{} == Nat.cmp(j,_) : Cmp}
+  inside
+
+# The same facts for a constant in its compact form.
 def length_by(+xs: List<&2,List<&2,Nat>>, +i: Nat, +k: Nat, +v: S.Atom) ->
   {S.rows(xs) == S.rows(S.replaced_by(xs,i,k,v)) : Nat}:
   %same(xs,i,k,v) : {S.rows(xs) == S.rows(_) : Nat}
@@ -211,6 +233,12 @@ def field_by(+xs: List<&2,List<&2,Nat>>, +i: Nat, +k: Nat, +v: S.Atom, +j: Nat, 
   {S.cell(S.row_at(xs,j),c) == S.cell(S.row_at(S.replaced_by(xs,i,k,v),j),c) : Nat}:
   %same(xs,i,k,v) : {S.cell(S.row_at(xs,j),c) == S.cell(S.row_at(_,j),c) : Nat}
   field(xs,i,k,S.compact_word(v),j,c,other)
+
+def remains_by(+xs: List<&2,List<&2,Nat>>, +i: Nat, +k: Nat, +v: S.Atom, +j: Nat,
+               inside: {LT{} == Nat.cmp(j,S.rows(xs)) : Cmp}) ->
+  {LT{} == Nat.cmp(j,S.rows(S.replaced_by(xs,i,k,v))) : Cmp}:
+  %length_by(xs,i,k,v) : {LT{} == Nat.cmp(j,_) : Cmp}
+  inside
 
 # A checked sum in an entry condition has no value when it overflows.
 # The condition is not met then.

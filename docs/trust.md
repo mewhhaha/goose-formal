@@ -923,6 +923,33 @@ evidence and single instructions, and run
 [compiled bodies with wrong plans](../tests/ProcedureCases.bend) beside
 the same bodies with an honest plan.
 
+### Updates of one record in any order
+
+[`life_clear_kills`](../examples/record_writers/life_clear_kills.json)
+and [`life_assume_link_nc`](../examples/record_writers/life_assume_link_nc.json)
+set scalar fields of one record and fields of existing rows in its tables.
+Stores, immutable names, branches and early returns may come in any order.
+Every statement is applied to the record that the statements before it
+left, so a later read sees an earlier store and a name keeps the value from
+its own line. Pushes, loops, a second writable record and a name for a row
+are not part of this rule. A function that returns a value beside the
+record may store only scalar fields.
+
+A constant such as -1 stays in a compact form until something reads it,
+because Bend writes numbers out in unary. `S.replaced_by` stores such a
+constant, and `RowEdit.same` proves that it gives the same table as a store
+of the number itself. [Store tests](../tests/StoreWidths.bend) check that
+an instruction which covers less or more than the field at its address is
+refused.
+
+These functions have generated proofs (`"auto": true`). The generator is
+not trusted. It proposes rewrites from [RowEdit.bend](../src/RowEdit.bend),
+and the kernel checks the finished proof. Most of these functions need an
+entry condition, because a missing row or an overflowing counter faults.
+[Small functions](../tests/record_writers.goose) cover two equal indices, a
+name read before its field is overwritten, a branch that falls through and
+an early return.
+
 ### Passing a growing array
 
 A parameter such as `const u8[>..]&` or `Row[>..]&` holds the address of

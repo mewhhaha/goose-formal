@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -10,11 +11,17 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from branch_walks import check_examples
+from changes import reject_wasm
 from row_slices import refuse
 from trusted import capture
 
 
 SOURCE = Path(__file__).with_suffix(".goose")
+CHANGES = {"cg_close_constructor": [
+    ("count up", "42017d", "42017c"), ("another row", "2001a74103", "2003a74103"),
+    ("wrong stride", "a74103746a", "a74102746a"),
+    ("another field", "1741a9026a", "1741a1026a"), ("another value", "20032107", "20042107"),
+]}
 
 
 def book(*fields):
@@ -98,7 +105,22 @@ def proofs():
     print("Proved", len(CONDITIONS), "functions that update one record")
 
 
+def widths():
+    """A store covers exactly the field at its address, or it is refused."""
+    with tempfile.TemporaryDirectory() as work:
+        for file in [*(ROOT / "src").glob("*.bend"), ROOT / "tests/StoreWidths.bend"]:
+            shutil.copy(file, work)
+        result = subprocess.run(["bend", "StoreWidths.bend"], cwd=work, capture_output=True, text=True)
+    assert result.returncode == 0 and "ALL PROOFS CHECK" in result.stdout + result.stderr, result.stdout + result.stderr
+    print("Checked the stores in tests/StoreWidths.bend")
+
+
+def compiled(folder, name):
+    reject_wasm(folder, json.loads((folder / "receipt.json").read_bytes()), CHANGES[name], isolated=True)
+
+
 def check():
+    widths()
     layouts()
     refused()
     proofs()

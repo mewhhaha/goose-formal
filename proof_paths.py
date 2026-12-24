@@ -550,6 +550,31 @@ class Search:
             self.repeated.update(lost)
             raise Repeated()
 
+    def read_back(self, data):
+        """The field that the last store replaced holds the stored value."""
+        for t in (t for x in data for t in terms(x)) if self.remember else ():
+            if t.name != "Semantics_3a_cell" or t.args[0].name != "Semantics_3a_row__at":
+                continue
+            (table, row), column = t.args[0].args, t.args[1]
+            if table.name != "Semantics_3a_replaced" or table.args[1:3] != (row, column):
+                continue
+            earlier, value = table.args[0], table.args[3]
+            stores = []
+            while earlier.name in STORES:
+                stores.append(earlier)
+                earlier = earlier.args[0]
+            found = Term("Nat.cmp", (row, Term("Semantics_3a_rows", (earlier,))))
+            if self.decided.get(found) != "LT":
+                continue
+            self.keep(found)
+            inside = self.facts[found][0]
+            for store in reversed(stores):
+                lemma = "E.remains_by" if store.name.endswith("__by") else "E.remains"
+                inside = f"{lemma}({', '.join(x.pretty() for x in (*store.args, row))}, {inside})"
+            self.used_guards.add("edit")
+            return t, value, f"E.read_back({', '.join(x.pretty() for x in table.args)}, {inside})"
+        return None
+
     def ranked(self, pivot):
         """An index that passed a signed check of both ends is a row number."""
         if pivot.name != "Nat.cmp":
@@ -596,9 +621,12 @@ class Search:
             binders += ", "
         coverage = None
         flags = self.compared_flags(data)
-        aligned = self.byte_read(data) or self.row_edit(data)
+        aligned = self.byte_read(data) or self.row_edit(data) or self.read_back(data)
         if not flags and not aligned:
-            pivot, kind, cases = self.pivot(data)
+            # Finish what the path already settles on either side first, so
+            # that later splits don't repeat those steps in every branch.
+            pivot = next((t for x in data for t in terms(x) if t in self.decided), None) if self.remember else None
+            pivot, kind, cases = (pivot, None, ()) if pivot else self.pivot(data)
             aligned = self.decision(pivot)
             if not aligned:
                 # A stored row is found by the bare comparison, which ranked() settles.

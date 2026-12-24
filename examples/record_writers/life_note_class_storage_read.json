@@ -1,0 +1,9 @@
+[
+  {"function": "life_note_class_storage_read",
+   "requires": ["||",
+                 ["!",
+                   ["&&",
+                     ["field", "l", "discovery"],
+                     ["signed>", ["widen", ["field", "l", "cls_act"]], 0]]],
+                 ["<", "root", ["len", ["field", "l", "roots"]]]]}
+]

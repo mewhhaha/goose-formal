@@ -846,10 +846,6 @@ def replace_field(old: Slot, new: Slot, wide: Bool, at: Nat, ordinal: Nat, rest:
       Entry{at, ordinal, Long{n}, rest}
     case Limit{True{}, j} Limit{True{}, k} True{}:
       Entry{at, ordinal, Limit{True{}, k}, rest}
-    case Full32{x} Full32{n} False{}:
-      Entry{at, ordinal, Full32{n}, rest}
-    case Full32{x} AllOnes32{} False{}:
-      Entry{at, ordinal, AllOnes32{}, rest}
     case Small{x} Small{n} False{}:
       Entry{at, ordinal, Small{n}, rest}
     case Flag{x} Flag{b} False{}:

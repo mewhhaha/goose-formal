@@ -1,0 +1,12 @@
+[
+  {"function": "cg_frame",
+   "requires": ["if",
+                 ["signed<=", "align", 1],
+                 ["defined", ["i64.add", ["field", "f", "frame_bytes"], "bytes"]],
+                 ["defined",
+                   ["i64.add",
+                     ["i64.and",
+                       ["i64.sub", ["i64.add", ["field", "f", "frame_bytes"], "align"], 1],
+                       ["i64.sub", 0, "align"]],
+                     "bytes"]]]}
+]
