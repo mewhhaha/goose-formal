@@ -219,7 +219,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "NameExecution.bend",
                      "NSAliasMachine.bend",
                      "ResolveSource.bend", "ResolveMachine.bend", "ResolveSteps.bend",
-                     "Trail.bend", "TrailRow.bend",
+                     "Trail.bend", "TrailRow.bend", "Append.bend", "ArraySearch.bend",
                      "SizeFresh.bend", "FreshSchedule.bend", "FreshStore.bend", "ClassWrite.bend",
                      "ClassInvariant.bend",
                      "ClassQuery.bend", "ClassFields.bend", "ClassSound.bend", "ClassWarm.bend",
@@ -567,7 +567,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                           **({"stores": captured.stores} if captured.stores else {}),
                           **({"resized": captured.resized} if captured.resized else {}),
                           **({"lists": captured.lists} if captured.lists is not None else {}),
-                          **({"collected": {"parameter": captured.record_positions[captured.receiver],
+                          **({"collected": {"parameter": captured.record_positions[captured.output_record],
                                             "list": captured.collected}}
                              if captured.collected is not None else {}),
                           **({"edit_append": captured.edit_append} if captured.edit_append is not None else {}),
@@ -1002,7 +1002,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "The result is the receiver projected onto every updated table. "
                 "No table changes its length or moves. Earlier stores are visible to later loads.")
         elif captured.collected is not None:
-            place = captured.record_positions[captured.receiver] + 1
+            place = captured.record_positions[captured.output_record] + 1
             receipt["assumptions"].append(
                 f"Parameter {place} is an exclusive growing array that owns its pool. Its header, elements and pool are "
                 "pairwise disjoint and disjoint from every other input. The pool cursor is the end of the last element, "

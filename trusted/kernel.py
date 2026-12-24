@@ -2477,11 +2477,14 @@ def audit_inputs(kernel, signature, capture, function, target):
     collected = root.get("collected")
     if any("collected" in fn for fn in capture["functions"][1:]):
         raise ValueError("nested pushes to a borrowed array")
+    if any("element_search" in fn for fn in capture["functions"]) and (
+            "collected" not in root or root.get("element_search") is not True):
+        raise ValueError("invalid search of a borrowed array")
     if "collected" in root and (type(collected) is not list or len(collected) > 1
                                 or any(type(c) is not list or [type(v) for v in c] != [int, int] for c in collected)
-                                or not projected or root["results"] or receiver is None or capture.get("globals")
+                                or not projected or root["results"] or capture.get("globals")
                                 or set(root) - {"root", "function", "source", "index", "params", "slots", "results", "reference",
-                                                "projected", "receiver", "traversal", "collected"}):
+                                                "projected", "receiver", "traversal", "collected", "row_constructor", "element_search"}):
         raise ValueError("invalid pushes to a borrowed array")
     appended = [root["edit_append"]] if "edit_append" in root else []
     if any("edit_append" in f for f in capture["functions"][1:]):
@@ -2621,14 +2624,19 @@ def audit_inputs(kernel, signature, capture, function, target):
         if collected is not None:
             # The array is the only field of the written record. Every other
             # record is a distinct type and is only read.
-            first, members = groups[receiver]
-            if (records[receiver]["declaration"] != -1 or records[receiver]["name"] != "i64[>..]&"
+            written = [i for i, r in enumerate(records) if not read_only(r)] if receiver is None else [receiver]
+            if len(written) != 1 or not 0 <= written[0] < len(records):
+                raise ValueError("expected one array to append to")
+            output, = written
+            first, members = groups[output]
+            if (records[output]["declaration"] != -1
+                    or any(len(f["table"]["columns"]) != max(len(f["table"]["fields"]), 1) for f in members)
                     or [f["table"].get("grow") for f in members] != [True]
                     or len({r["id"] for r in records}) != len(records)
                     or any(f.get("table", {}).get(k) for i, f in enumerate(fields) if i != first
                            for k in ("grow", "append", "revise"))
                     or any(t not in TYPES or t == 12 for t in params[len(fields):])
-                    or signature.get("collected") != {"parameter": positions[receiver], "list": collected}):
+                    or signature.get("collected") != {"parameter": positions[output], "list": collected}):
                 raise ValueError("invalid array of collected numbers")
         elif signature.get("collected") is not None:
             raise ValueError("invalid array of collected numbers")
@@ -3463,7 +3471,7 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                 (source, ordinal), = signature["collected"]["list"]
                 bounds = [i for i, (r, f) in enumerate((r, f) for r, layout in enumerate(records) for f in leaves(layout))
                           if (r, f["ordinal"]) == (source, ordinal) and "through" not in f]
-                if source == signature["receiver"] or len(bounds) != 1 or bounds[0] not in tables:
+                if records[source]["declaration"] == -1 or len(bounds) != 1 or bounds[0] not in tables:
                     raise ValueError("invalid loop bound beside a borrowed array")
                 visits = constructor("Succ", f"(Semantics_3a_rows x{bounds[0]})")
             runner = f"(Wasm_3a_run__collect +Target_3a_code +{slots} x{m} {position} +{visits})"
