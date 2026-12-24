@@ -55,21 +55,29 @@ CASES = {
     ],
     # rows; kind
     "mark": [
-        ((ROWS, 3), (((3, 0, 1), (4, 0, 1), (3, 2, 1), (5, 0, 1)),), []),
+        ((ROWS, 3), (((3, 0, 1), (4, 0, 1), (3, 2, 1), (5, 0, 1)),), [
+            ("clear the flag", "4101210820", "4100210820", (((3, 0, 0), (4, 0, 1), (3, 2, 0), (5, 0, 1)),))]),
+        ((((4, 6, 0), (3, 9, 0)), 3), (((4, 6, 0), (3, 1, 1)),), [
+            ("skip a row", "42017c21020c", "42027c21020c", (((4, 6, 0), (3, 9, 0)),)),
+            ("test another kind", "2001470d00", "2001460d00", (((4, 0, 1), (3, 9, 0)),))]),
         (((), 3), ((),), []),
     ],
     # rows, seen; kind
     "shift": [
-        (((((3, 7, 1), (4, 8, 0))), False, 9), (((9, 7, 1), (4, 0, 1)), True), []),
+        (((((3, 7, 1), (4, 8, 0))), False, 9), (((9, 7, 1), (4, 0, 1)), True), [
+            ("lose the scalar store", "4101210820", "4100210820", (((9, 7, 1), (4, 0, 1)), False)),
+            ("store another number", "4200210520", "4205210520", (((9, 7, 1), (4, 5, 0)), True))]),
         ((((4, 8, 0),), False, 9), (((4, 0, 1),), False), []),
     ],
     # rows, last; kind
     "take": [
-        ((((4, 1, 0), (3, 2, 0), (3, 5, 0)), 9, 3), (((4, 1, 0), (3, 2, 1), (3, 5, 0)), 1), []),
+        ((((4, 1, 0), (3, 2, 0), (3, 5, 0)), 9, 3), (((4, 1, 0), (3, 2, 1), (3, 5, 0)), 1), [
+            ("clear the flag", "4101210820", "4100210820", (((4, 1, 0), (3, 2, 0), (3, 5, 0)), 1))]),
     ],
     # rows, bits; at
     "cover": [
-        ((((4, 1, 1), (3, 2, 0), (3, 5, 1)), ((6,), (8,)), 1), (((4, 1, 1), (3, 2, 0), (3, 5, 1)), ((6,), (13,))), []),
+        ((((4, 1, 1), (3, 2, 0), (3, 5, 1)), ((6,), (9,)), 1), (((4, 1, 1), (3, 2, 0), (3, 5, 1)), ((6,), (13,))), [
+            ("flip the bits", "86842104", "86852104", (((4, 1, 1), (3, 2, 0), (3, 5, 1)), ((6,), (12,))))]),
     ],
 }
 
@@ -110,8 +118,8 @@ def run(folder, receipt):
         laws.append(f"law case{len(laws)}: {{{left} == {right} : S.Value}}\ndef case{len(laws)}(): {{==}}\n")
 
     for given, after, changes in CASES[name]:
-        values = dict(zip(params, map(show, given)), record="4096n", data0="8192n", m="65536n")
-        there = re.sub(r"\b(p\d+|record|data0|m)\b", lambda x: values[x[1]], call)
+        values = dict(zip(params, map(show, given)), record="4096n", data0="8192n", data1="12288n", m="65536n")
+        there = re.sub(r"\b(p\d+|record|data\d|m)\b", lambda x: values[x[1]], call)
         args = ", ".join(map(show, given))
         for left in (f"M.run({args})", f"G.eval(C.tree(), C.inputs({args}), S.Exact{{}})", there):
             law(left, record(after, ordinals))
@@ -209,7 +217,7 @@ fn through(s: Stack&, n: i64) {
     lookup = capture.Selector(ir)
     for name, why in (("grows", "a table that grows"), ("cuts", "moves through a table"),
                       ("calls", "moves through a table"), ("open", "moves through a table"),
-                      ("items", "borrowed"), ("counted", "borrowed"), ("named", "borrowed"), ("through", "")):
+                      ("items", "borrowed"), ("counted", "borrowed"), ("named", "invalid row binding"), ("through", "")):
         try:
             lookup.capture(name, general=True)
         except ValueError as error:
