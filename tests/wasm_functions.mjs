@@ -765,7 +765,7 @@ function prepare(f) {
   })
   if (f.rowSize) f.rowColumns = Object.values(f.roles).find(r => r.rows && r.stride === f.rowSize).rows
   const offsets = f.records.flatMap(r => r.fields.map(x => x.offset))
-  visit(f.inputs, ({ tag, parts: p }) => { if (tag === 'W.Entry') offsets.push(Number(p[0].number)) })
+  visit(f.inputs, ({ tag, parts: p }) => { if (tag === 'W.Entry' || tag === 'W.Cell') offsets.push(Number(p[0].number)) })
   f.recordSize = 32 + Math.max(0, ...offsets)
   const code = Object.fromEntries(Object.entries(f.bodies).map(([i, text]) => [i, codeOf(parse(text))]))
   f.numbers = [1n, ...new Set(Object.values(code).flatMap(constantsOf))]
