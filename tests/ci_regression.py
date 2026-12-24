@@ -32,7 +32,7 @@ RUNTIME_SECONDS = {
     "cg_record_image": 480, "check_float_literal_tree": 470, "cg_byte_record": 420,
     "check_float_constant_tree": 380, "cc_number": 260, "wa_const": 260, "check_root_index": 250,
     "cache_sp_bytes": 240, "type_link": 240, "cc_memo_set2": 230, "wb_i32": 220, "check_bottom": 200,
-    "cc_relative_fields": 190, "check_literal_scalar": 190, "opt_add_guard_raw": 190,
+    "cc_array_value_ref": 200, "cc_relative_fields": 190, "check_literal_scalar": 190, "opt_add_guard_raw": 190,
     "cc_emit_local_field_store": 180, "check_literal_tree": 180, "driver_size": 180, "expansion_query": 180,
     "cc_fixed_storage": 170, "check_resolve_component": 170, "cc_needs_clone": 160, "cc_region_width": 160,
     "cc_variable_prefix_frame": 160, "driver_set_target": 160, "cg_wire_advance": 150, "cc_u64": 140,
@@ -55,7 +55,7 @@ RUNTIME_SECONDS = {
     "gp_grow_cg_symbol_ids": 50, "gp_grow_check_scope_column": 50, "gp_grow_opt_body_results": 50,
     "gp_grow_opt_fact_deltas": 50, "gp_grow_opt_i32": 50, "gp_grow_parse_imports": 50, "gp_grow_u8": 50,
     "life_leaf_offered_in": 50, "opt_len_target_into": 50, "wchk_op_bucket_key": 50, "cache_get_u8": 40,
-    "cc_memo_prepare": 40, "cc_ref_start": 40, "cc_ref_temp": 40, "cc_run_reference": 40, "cc_split_match": 40,
+    "cc_memo_prepare": 40, "cc_ref_start": 40, "cc_ref_temp": 40, "cc_set": 60, "cc_run_reference": 40, "cc_split_match": 40,
     "cc_zero_initializer": 40, "cg_allocator_body": 40, "cg_decl_diverges": 40, "cg_float_wrap_body": 40,
     "cg_header_publish_body": 40, "cg_prefix_mapping_body": 40, "cg_scan_patch": 40, "cg_tee": 40,
     "check_numeric_value_type": 40, "gp_grow_cg_fixups": 40, "gp_grow_opt_proofs": 40,
@@ -75,7 +75,8 @@ RUNTIME_SECONDS = {
     "life_par_sr_get": 20, "life_par_ss_get": 20, "life_reached": 20, "life_set_has_nonstatic": 20,
     "life_set_kept": 20, "life_slice_slot_params": 20, "life_storage_path": 20, "lin_var_named": 20,
     "opt_array_element": 20, "opt_key_unsigned_raw": 20, "opt_mapped_symbol": 20, "parse_link": 20,
-    "source_blessed": 20, "source_shader_stage": 20, "wb_slice_u": 20, "ws_specs_same_order": 20, "ww": 20,
+    "source_blessed": 20, "source_shader_stage": 20, "wb_slice_u": 20,
+    "cg_ws_push_unique_res": 30, "ws_push_unique_i32": 30, "ws_specs_same_order": 20, "ww": 20,
 }
 FLAGS = ["--library", "-O2", "--check", "--dump-ir"]
 INPUTS = ("flags", "ir_sha256", "sources_sha256", "extractor_sha256", "goosew", "bend", "bendtt")

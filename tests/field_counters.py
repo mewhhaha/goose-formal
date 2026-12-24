@@ -31,6 +31,15 @@ SEARCHED = [
     ("print the reference twice", "20012105", "20032105", "SearchCounterRun.stage3"),
 ]
 
+# A cached query on another record selects one of two such writers.
+QUERIED = [
+    ("ask about the value", "2000200310ee15", "2000200210ee15", "ArrayRefQuery.linked"),
+    ("print the value first", "20052106", "20022106", "ArrayRefRun.stage2"),
+    ("refer to the new reference", "20022107", "20052107", "ArrayRefRun.stage4"),
+    ("return the value", "200521040c01", "200221040c01", "ArrayRefRun.stage6"),
+    ("look for the type", "2001200210b714", "2001200310b714", "ArrayRefMachine.split"),
+]
+
 
 def sources(folder):
     ir, root, original = checked_rows(folder)
@@ -43,32 +52,56 @@ def sources(folder):
     ret = nodes[second["next"]]
     out = nodes[first["first"]]
     reject_ir(ir, root, [
-        (saved, "type_id", 1), (saved, "next", first["id"]),
+        (saved, "type_id", 1),
         (nodes[step["left"]], "symbol", out["symbol"]), (nodes[saved["right"]], "symbol", out["symbol"]),
         (nodes[ret["first"]], "symbol", nodes[out["left"]]["symbol"]), (ret, "first", -1),
         (second, "next", -1), (nodes[second["first"]], "symbol", nodes[step["left"]]["symbol"]),
     ])
+    refuse_shorter(folder, ir, root, original, saved, first, "a counter without its step")
     # Without its appends this is an ordinary writer of one record, which the
     # capture knows too. It has to fit neither the text nor the proved tree.
-    prior, step["next"] = step["next"], ret["id"]
-    variant = capture.capture_root(ir, root)
+    step["next"], prior = ret["id"], step["next"]
+    variant = refuse_variant(folder, ir, root, original, "a counter without its appends")
     assert "emission" not in variant.evidence["functions"][0]
+    step["next"] = prior
+
+
+def fresh(nodes, node, **changes):
+    """Copy one node, because a second parent alone would already be refused."""
+    new = max(nodes) + 1
+    nodes[new] = {**node, "id": new, **changes}
+    return new
+
+
+def refuse_shorter(folder, ir, root, original, node, after, label):
+    """Leave out the statements between two others. The rest can be a valid writer of another shape."""
+    prior, node["next"] = node["next"], after["id"]
+    try:
+        capture.capture_root(ir, root)
+    except ValueError as error:
+        print(f"The capture refuses {label}: {error}")
+    else:
+        refuse_variant(folder, ir, root, original, label)
+    node["next"] = prior
+
+
+def refuse_variant(folder, ir, root, original, label):
+    """Refuse a changed program that the capture can read, by its text and by the proved tree."""
+    variant = capture.capture_root(ir, root)
     texts = {int(k): v.encode() for k, v in json.loads((folder / "Sources.json").read_bytes()).items()}
-    tree = variant.modules()["Capture.bend"]
     book = (folder / "Proof.bendtt").read_text()
     functions = original.evidence["functions"]
     for audit, *args in ((syntax.check_syntax, variant.evidence, variant.checked_rows, texts),
-                         (kernel.audit_tree, book, tree, functions)):
+                         (kernel.audit_tree, book, variant.modules()["Capture.bend"], functions)):
         try:
             audit(*args)
         except ValueError as error:
-            print(f"{audit.__name__} refuses a counter without its appends: {error}")
+            print(f"{audit.__name__} refuses {label}: {error}")
             continue
-        raise AssertionError(f"accepted a counter without its appends in {audit.__name__}")
+        raise AssertionError(f"accepted {label} in {audit.__name__}")
     # The same two checks accept the original, so the change is what they refuse.
-    step["next"] = prior
-    syntax.check_syntax(original.evidence, original.checked_rows, texts)
     kernel.audit_tree(book, original.modules()["Capture.bend"], functions)
+    return variant
 
 
 def searched_sources(folder):
@@ -89,13 +122,66 @@ def searched_sources(folder):
     out = nodes[nodes[first["first"]]["left"]]
     reject_ir(ir, root, [
         (found, "type_id", 1), (found, "next", first["id"]), (guard, "next", first["id"]), (guard, "right", -1),
-        (guard, "third", guard["right"]), (test, "integer", 60), (nodes[test["left"]], "symbol", ref["symbol"]),
+        (guard, "third", fresh(nodes, arm, first=-1)), (test, "integer", 60), (nodes[test["left"]], "symbol", ref["symbol"]),
         (nodes[leave["first"]], "symbol", ref["symbol"]), (leave, "first", -1),
         (search, "symbol", start["symbol"]), (start, "symbol", search["symbol"]), (start, "type_id", 1),
-        (start, "coerced_type", 4), (start, "first", nodes[search["first"]]["next"]),
-        (ref, "next", ret["id"]), (third, "next", -1), (out, "integer", 24),
+        (start, "coerced_type", 4), (start, "first", fresh(nodes, nodes[nodes[search["first"]]["next"]])),
+        (third, "next", -1), (out, "integer", 24),
         (nodes[ret["first"]], "symbol", nodes[nodes[search["first"]]["next"]]["symbol"]), (ret, "first", -1),
     ])
+    refuse_shorter(folder, ir, root, original, ref, ret, "a new number without its text")
+
+
+def queried_sources(folder):
+    """The query, both arms, and the arguments of every call."""
+    ir, root, original = checked_rows(folder)
+    nodes = ir["nodes"]
+    assert original.evidence["functions"][0]["emission"].keys() == {"allocates", "record", "sequence", "counted", "search", "code"}
+    choice = nodes[nodes[nodes[root]["right"]]["first"]]
+    query, arm, other = nodes[choice["left"]], nodes[choice["right"]], nodes[choice["next"]]
+    ref = nodes[arm["first"]]
+    fixed = nodes[ref["next"]]
+    first = nodes[fixed["next"]]
+    second = nodes[first["next"]]
+    third = nodes[second["next"]]
+    ret = nodes[third["next"]]
+    call = nodes[other["first"]]
+    program = nodes[query["first"]]
+    kind = nodes[program["next"]]
+    record = nodes[call["first"]]
+    value = nodes[record["next"]]
+    out = nodes[nodes[first["first"]]["left"]]
+    reject_ir(ir, root, [
+        (choice, "next", -1), (choice, "right", -1), (choice, "third", fresh(nodes, arm, first=-1)), (choice, "left", kind["id"]),
+        (query, "symbol", call["symbol"]), (call, "symbol", query["symbol"]), (query, "type_id", 5),
+        (program, "symbol", record["symbol"]), (record, "symbol", program["symbol"]),
+        (ref, "type_id", 1), (third, "next", -1),
+        (nodes[ref["right"]], "symbol", call["symbol"]), (nodes[fixed["first"]], "symbol", program["symbol"]),
+        (nodes[nodes[fixed["first"]]["next"]], "symbol", program["symbol"]), (out, "integer", 24),
+        (nodes[ret["first"]], "symbol", record["symbol"]), (ret, "first", -1), (other, "first", -1), (value, "next", fresh(nodes, kind)),
+    ])
+    # Only the counter and the digits in a local array may change beside the
+    # cache. A store through a local slice could reach a table.
+    evidence = json.loads((folder / "capture.json").read_bytes())
+    texts = json.loads((folder / "receipt.json").read_bytes())["assumptions"]
+    emission, cache = evidence["functions"][0]["emission"], evidence["functions"][0]["revision"]
+    text, = [t for t in texts if t.startswith("The two records are exclusive.")]
+    for part in ("pairwise disjoint, within each record and between the two",
+                 f"In the first record only the table in field {cache} is writable",
+                 f"the number in field {emission['counted']} and the bytes in field {emission['code']} are writable",
+                 "pairs the answer with both complete projected records", "The table length is unchanged"):
+        assert part in text, part
+    assert not any(wrong in t for t in texts for wrong in ("complete projected receiver", "Only field"))
+    rows = {n["id"]: n for n in evidence["nodes"]}
+    beside = kernel.writer_stores(evidence, rows)
+    digits, = [n for n in beside if rows[rows[n]["left"]]["kind"] == 22]
+    array = rows[rows[rows[digits]["left"]]["left"]]["symbol"]
+    local, = [n for n in rows.values() if n["kind"] == 10 and n["symbol"] == array]
+    rows[local["right"]] = {**rows[local["right"]], "kind": 23}
+    assert kernel.writer_stores(evidence, rows) == beside - {digits} and len(beside) == 3
+    # An arm with fewer updates is another caller that the capture can read.
+    refuse_shorter(folder, ir, root, original, ref, first, "an arm without its assignment")
+    refuse_shorter(folder, ir, root, original, fixed, ret, "an arm without its appends")
 
 
 def signature(folder, receipt):
@@ -117,7 +203,12 @@ def signature(folder, receipt):
     audit()
     emission = json.loads(raw)["functions"][0]["emission"]
     counted, code, search = emission["counted"], emission["code"], emission.get("search")
-    changes = [dict(counted=None), dict(counted=code), dict(counted=counted + 1), dict(counted=True),
+    if "record" in emission:
+        # The count, the text and the table belong to the second record.
+        changes = [dict(record=None), dict(record=0), dict(record=2), dict(record=True)]
+    else:
+        changes = [dict(record=0), dict(record=1)]
+    changes += [dict(counted=None), dict(counted=code), dict(counted=counted + 1), dict(counted=True),
                dict(code=counted), dict(code=code + 1), dict(allocates=True), dict(sequence=-1)]
     if search is None:
         changes += [dict(search=code), dict(search=counted)]
@@ -149,15 +240,19 @@ def check(folder):
     data = (folder / "Module.wasm").read_bytes()
     start = target["instruction_offset"]
     code = data[start:target["end_offset"]]
-    searched = record["function"] == "cc_temporary_ref"
-    cases = SEARCHED if searched else [(*case, "BACKEND.ran") for case in CHANGES]
+    script, alter, cases = {
+        "cc_temporary_ref": ("search", searched_sources, SEARCHED),
+        "cc_array_value_ref": ("query", queried_sources, QUERIED),
+    }.get(record["function"], ("field", sources, [(*case, "BACKEND.ran") for case in CHANGES]))
     changed = []
     for label, old, new, _ in cases:
         assert code.count(bytes.fromhex(old)) == 1, label
         changed.append((label, code.index(bytes.fromhex(old)), new))
-    subprocess.run(["node", HERE / f"{'search' if searched else 'field'}_counters.mjs", record["function"], str(target["function_index"]),
-                    str(start), json.dumps(changed)], input=data, check=True)
-    (searched_sources if searched else sources)(folder)
+    names = {c["name"]: c["function_index"] for c in target["callees"]}
+    asked = [str(names["cc_image_type"])] if script == "query" else []
+    subprocess.run(["node", HERE / f"{script}_counters.mjs", record["function"], str(target["function_index"]),
+                    str(start), *asked, json.dumps(changed)], input=data, check=True)
+    alter(folder)
     signature(folder, record)
     with ThreadPoolExecutor(int(os.environ.get("GOOXEDO_JOBS", "1"))) as pool:
         list(pool.map(lambda case: reject_wasm(folder, record, [case[:3]], goal=case[3], isolated=True), cases))

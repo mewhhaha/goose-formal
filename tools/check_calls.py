@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT))
 from trusted import modulecheck
 from trusted.capture import Selector, capture_root
 from trusted.contracts import parse_contracts, unique_keys
+from trusted.specializations import byte_predicate, byte_writer
 
 
 def canonical(value):
@@ -84,24 +85,28 @@ def problems(members, origins, only=()):
 
 
 def instances(ir, members, origins):
-    """Name every called instance that the module check can't take from its origin.
+    """Name every callee without a proof, and every called instance that the module check can't take from its origin.
 
-    It accepts a leaf predicate over byte views (specializations.py) and a
-    generated signed minimum (scalar.py), and nothing else.
+    It accepts a leaf over byte views (specializations.py) and a generated
+    signed minimum (scalar.py), and nothing else.
     """
     errors = []
     called = {call["root"]: call["function"] for m in members.values() for call in m["calls"]}
     for root, name in sorted(called.items()):
-        if root in members or root not in origins:
+        if root in members:
+            continue
+        if root not in origins:
+            callers = [m["function"] for m in members.values() if any(call["root"] == root for call in m["calls"])]
+            errors.append(f"{', '.join(callers)} call {name} (root {root}), which has no plan entry")
             continue
         try:
             variant = capture_root(ir, root, specialization=True)
             functions = variant.evidence["functions"]
             template = origins[root] not in members and functions[0].get("type_args") == [["T", 5]]
-            leaf = variant.results == [1] and variant.parameters and set(variant.parameters) == {12}
+            leaf = byte_predicate(variant) or byte_writer(variant)
             if len(functions) == 1 and (name == "min" and template or origins[root] in members and leaf):
                 continue
-            why = "only byte predicates and a signed minimum may be instances"
+            why = "only leaves over byte views and a signed minimum may be instances"
         except ValueError as error:
             why = str(error)
         callers = [m["function"] for m in members.values() if any(call["root"] == root for call in m["calls"])]
@@ -131,7 +136,7 @@ def main(args):
     for request in requests:
         try:
             module = paths.index((request.module or source).resolve())
-            captured = lookup.capture(request.function, request.params, module)
+            captured = lookup.read(request.function, request.params, module, request.general)
             # Use the representation that the receipt stores.
             evidence = json.loads(json.dumps(captured.evidence), object_pairs_hook=unique_keys)
             members[evidence["root"]] = member(request, evidence)

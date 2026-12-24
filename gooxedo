@@ -17,7 +17,9 @@ from threading import Lock
 
 import checkpoints
 import proof_machine
+import proof_drafts
 import proof_paths
+import proof_loops
 import proof_recursion
 import proof_search
 import proof_writers
@@ -36,7 +38,7 @@ BUILD = ROOT / "build"
 LOCAL_COMPILER = ROOT.parent / "goose-to-wasm/build/bin/goosew"
 SEMANTICS = ("Semantics.bend", "Goose.bend", "Refine.bend")
 PROOF_LIBRARY = ("Finite.bend", "Signed.bend", "Comparison.bend", "Bits.bend")
-EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert.bend", "MemoMachine.bend",
+EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert.bend", "MemoMachine.bend",
                      "TwoBits.bend", "Revision.bend", "WidthCache.bend", "PackedMemo.bend", "MemoField.bend", "ConstantWrap.bend",
                      "OperatorKey.bend", "OperatorMachine.bend", "TableRoles.bend",
                      "WalkAgreement.bend", "Visit.bend", "VisitSource.bend", "VisitCalls.bend",
@@ -83,7 +85,8 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "SpongeWhole.bend", "SpongeEntire.bend",
                      "SuffixMachine.bend", "SuffixLaw.bend", "ByteWord.bend", "CursorMatch.bend", "CursorMatchMachine.bend", "CheckedCast.bend", "Conversion.bend", "SignMask.bend", "NarrowSum.bend", "WordMachine.bend", "CacheInline.bend",
                      "HashWords.bend",
-                     "HashFrame.bend", "PairWrites.bend", "LiveCell.bend", "BitmapChange.bend", "IdleGrowth.bend", "SlotBits.bend", "IslandCount.bend", "DirtyList.bend",
+                     "HashFrame.bend", "PairWrites.bend", "LiveCell.bend", "BitmapChange.bend", "IdleGrowth.bend", "SlotBits.bend", "IslandCount.bend", "DirtyList.bend", "SteadyJoin.bend", "Stages.bend",
+                     "LiveState.bend", "LiveSource.bend", "LiveTie.bend", "LiveFields.bend", "LiveSteps.bend", "LiveUpdate.bend", "LiveEntry.bend", "LiveSummary.bend", "LiveCalls.bend", "LiveCallsTie.bend",
                      "FieldAgreement.bend", "QueryAgreement.bend",
                      "SizeClass.bend", "SizePlan.bend", "SizeVisit.bend", "SizeMemo.bend", "SizeRoot.bend",
                      "SizeStart.bend", "SizeDecision.bend", "SizeQuery.bend", "SizeSource.bend", "SizeFrame.bend",
@@ -218,7 +221,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "NameExecution.bend",
                      "NSAliasMachine.bend",
                      "ResolveSource.bend", "ResolveMachine.bend", "ResolveSteps.bend",
-                     "Trail.bend", "TrailRow.bend",
+                     "Trail.bend", "TrailRow.bend", "Append.bend", "ArraySearch.bend",
                      "SizeFresh.bend", "FreshSchedule.bend", "FreshStore.bend", "ClassWrite.bend",
                      "ClassInvariant.bend",
                      "ClassQuery.bend", "ClassFields.bend", "ClassSound.bend", "ClassWarm.bend",
@@ -232,7 +235,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "PagedLaws.bend", "PagedEntry.bend",
                      "KeyHash.bend", "KeyTranslation.bend", "KeySource.bend", "KeyValue.bend",
                      "KeyLoop.bend", "KeyWindow.bend", "KeyMachine.bend",
-                     "RowMatch.bend", "RowRange.bend", "RowBound.bend", "RowChoice.bend",
+                     "RowMatch.bend", "RowRange.bend", "RowBound.bend", "Countdown.bend", "Falling.bend", "Capped.bend", "LoopFrames.bend", "WorkList.bend", "WorkSearch.bend", "RowChoice.bend",
                      "RowWalk.bend", "RowProjection.bend", "RowRead.bend", "RowStep.bend",
                      "RowSearch.bend", "RowBranch.bend", "RowState.bend", "RowLoop.bend",
                      "RowBackend.bend",
@@ -250,7 +253,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "LastMark.bend", "MarkSearch.bend", "MarkMachine.bend",
                      "NumericRange.bend", "NumericWalk.bend", "NumericForm.bend", "NumericModel.bend", "NumericChoice.bend",
                      "FloatBytes.bend", "LiteralTree.bend", "LiteralResult.bend", "LiteralCall.bend", "LiteralScalar.bend", "FloatTreeCall.bend", "FloatLiteralTree.bend", "FloatLiteralResult.bend", "FloatLiteralCall.bend", "FloatLiteralWalk.bend",
-                     "Visits.bend", "BottomTree.bend", "BottomResult.bend", "DepthCall.bend", "Recursion.bend", "FloatTree.bend", "FloatTreeResult.bend", "NumericWord.bend",
+                     "Visits.bend", "BottomTree.bend", "BottomResult.bend", "DepthCall.bend", "Recursion.bend", "LoopedCall.bend", "Marks.bend", "FloatTree.bend", "FloatTreeResult.bend", "NumericWord.bend",
                      "CallResult.bend", "NumericBound.bend", "NumericState.bend", "NumericLoop.bend", "NumericMachine.bend",
                      "NumericBranches.bend", "NumericResult.bend", "FloatCast.bend", "FloatSource.bend",
                      "ArrayCalls.bend", "ArrayCompare.bend", "ArrayFrame.bend", "ArrayGuard.bend",
@@ -276,7 +279,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "Literal.bend", "Grid.bend", "Rounding.bend", "FloatFold.bend", "DivideBound.bend", "MulLimit.bend",
                      "Sleb.bend", "SignedGroups.bend", "SignedWrite.bend", "SignedMachine.bend",
                      "Width.bend", "WidthMachine.bend", "Rows.bend", "RowPush.bend", "Event.bend", "EventInstruction.bend", "EventMachine.bend",
-                     "EventAllocation.bend", "EventReturn.bend", "Emission.bend", "EmissionRoom.bend", "EmissionMachine.bend", "NodeWrites.bend", "NodeLinks.bend",
+                     "Allocation.bend", "EventAllocation.bend", "EventReturn.bend", "Emission.bend", "EmissionRoom.bend", "ConstantCall.bend", "EmissionMachine.bend", "ProcedureCalls.bend", "NodeWrites.bend", "NodeLinks.bend",
                      "OperandRows.bend", "OperandDecision.bend", "OperandSource.bend",
                      "OperandSafety.bend", "OperandMachine.bend",
                      "NodeProjection.bend", "ListLinks.bend", "OrderedLink.bend", "TypeLink.bend",
@@ -288,7 +291,13 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "TypeSyncCode.bend", "TypeSyncMachine.bend", "ArraySymbol.bend", "Parts.bend",
                      "LebCall.bend", "DecimalSite.bend", "DecimalCall.bend", "DecimalUnsigned.bend", "DecimalMinus.bend", "DecimalNumber.bend",
                      "DecimalField.bend", "DecimalName.bend", "DecimalCaller.bend",
-                     "SearchCounter.bend", "SearchCounterRun.bend", "SearchCounterSource.bend", "SearchCounterCall.bend", "DecimalCounter.bend", "CounterCall.bend",
+                     "SearchCounter.bend", "SearchCounterRun.bend", "SearchCounterSource.bend", "SearchCounterCall.bend", "SearchCounterModel.bend", "SearchCounterChecks.bend",
+                     "ArrayRef.bend", "ArrayRefFirst.bend", "ArrayRefModel.bend", "ArrayRefSource.bend", "ArrayRefEntry.bend", "ArrayRefCalls.bend",
+                     "ArrayRefCode.bend", "ArrayRefQuery.bend", "ArrayRefRun.bend", "ArrayRefMachine.bend",
+                     "DecimalCounter.bend", "CounterCall.bend",
+                     "LocationAppend.bend", "LocationCases.bend", "LocationCode.bend", "LocationDigits.bend", "LocationEntry.bend", "LocationExact.bend", "LocationFuel.bend",
+                     "LocationKnown.bend", "LocationLine.bend", "LocationLoop.bend", "LocationNumber.bend", "LocationPath.bend", "LocationRest.bend", "LocationSign.bend",
+                     "LocationSource.bend", "LocationText.bend", "LocationTotal.bend", "LocationTree.bend", "LocationTrip.bend", "LocationWrite.bend",
                      "Fields.bend", "FieldCalls.bend", "Octet.bend", "Immediate.bend",
                      "ImmediateMachine.bend", "Memarg.bend", "MemargMachine.bend", "Arithmetic.bend",
                      "Residue.bend", "SignedOrder.bend", "SignedMath.bend",
@@ -299,7 +308,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "TypeHash.bend", "BucketIndex.bend", "Links.bend", "SliceChain.bend", "Chains.bend",
                      "PathComplete.bend", "PathBound.bend", "PathLoop.bend", "WalkFinish.bend", "NodeWalk.bend", "NodeMachine.bend", "PathSource.bend",
                      "PathBranch.bend", "PathMachine.bend", "Token.bend", "TokenMachine.bend",
-                     "ByteMatch.bend", "SelectedFlow.bend", "StaticCompare.bend", "StaticViews.bend", "RecordCompare.bend", "OptionChain.bend", "OptionSource.bend",
+                     "ByteMatch.bend", "SelectedFlow.bend", "Drafts.bend", "StaticCompare.bend", "StaticViews.bend", "RecordCompare.bend", "OptionChain.bend", "OptionSource.bend",
                      "TokenLoop.bend", "TokenSite.bend", "TokenCall.bend", "TokenBranch.bend",
                      "ParserBounds.bend", "ParserLiteral.bend", "ParserMachine.bend", "LookMachine.bend",
                      "ByteScan.bend", "Each.bend", "Window.bend", "TokenWindow.bend", "WindowMachine.bend", "TokenCompare.bend", "KeywordMachine.bend",
@@ -369,6 +378,8 @@ class Request:
     returns: object | None = None
     # The unproved function whose call ends the proof. None if there is none.
     assumes: str | None = None
+    # Whether to skip the known shapes and capture each loop with the general rule.
+    general: bool = False
 
 
 def read_plan(plan, source):
@@ -380,16 +391,18 @@ def read_plan(plan, source):
         if (not isinstance(item, dict) or "function" not in item
                 or ("proofs" in item) == ("auto" in item or "returns" in item)
                 or ("auto" in item and item["auto"] is not True)
+                or ("general" in item and item["general"] is not True)
                 or ("returns" in item and item["returns"] is None)
-                or item.keys() - {"function", "proofs", "auto", "module", "params", "contracts", "returns", "assumes"}
+                or item.keys() - {"function", "proofs", "auto", "module", "params", "contracts", "returns", "assumes", "general"}
                 or any(not isinstance(v, str) or (k != "params" and not v.strip())
-                       for k, v in item.items() if k not in ("auto", "returns"))):
+                       for k, v in item.items() if k not in ("auto", "returns", "general"))):
             raise ValueError(f"invalid proof request at index {i}")
         module = source.parent / item["module"] if "module" in item else None
         contracts = plan.parent / item["contracts"] if "contracts" in item else None
         proofs = plan.parent / item["proofs"] if "proofs" in item else None
         post = proof_search.expand_result(item.get("returns"))
-        requests.append(Request(item["function"], item.get("params"), module, proofs, contracts, post, item.get("assumes")))
+        requests.append(Request(item["function"], item.get("params"), module, proofs, contracts, post, item.get("assumes"),
+                                "general" in item))
     return keep_apart(requests)
 
 
@@ -400,8 +413,8 @@ def keep_apart(requests):
 
 
 def extract(source, function, optimization=None, params=None, module=None, returns=None, library=False, hosted_pages=None,
-            assumes=None):
-    request = Request(function, params, Path(module) if module else None, returns=returns, assumes=assumes)
+            assumes=None, general=False):
+    request = Request(function, params, Path(module) if module else None, returns=returns, assumes=assumes, general=general)
     return extract_many(source, [request], optimization, library=library, hosted_pages=hosted_pages)[0]
 
 
@@ -472,15 +485,22 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
     paths = [Path(p).resolve() for p in tables["sources"]]
     selectors = []
     indices = []
+    checked = []
     for request, path in zip(requests, targets):
         if paths.count(path) != 1:
             raise ValueError(f"expected exactly one checked module for {path}")
         index = paths.index(path)
         indices.append(index)
         node = lookup.select(request.function, request.params, index)
-        selectors.extend([request.function, str(node["id"])])
+        try:
+            checked.append(lookup.read(request.function, request.params, index, request.general))
+        except ValueError:
+            checked.append(None)  # The extractor explains it with a position.
+        # How capture.py read the function decides how the extractor reads it.
+        mark = "" if checked[-1] is None else checked[-1].reading
+        selectors.extend([request.function, mark + str(node["id"])])
     if archive:
-        modulecheck.require_selection(tables, map(int, selectors[1::2]), tree, complete)
+        modulecheck.require_selection(tables, [int(i.lstrip("+=")) for i in selectors[1::2]], tree, complete)
         (archive / "Checked.json").write_bytes(ir)
     extractor_sha = digest(command[0].read_bytes())
     try:
@@ -488,7 +508,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
     except ValueError as error:
         if len(requests) != 1:
             raise
-        root = tables["nodes"][int(selectors[1])]
+        root = tables["nodes"][int(selectors[1].lstrip("+="))]
         token = tables["tokens"][root["token"]]
         where = f"{targets[0]}:{token['line']}:{token['column']}"
         raise ValueError(f"{where}: {requests[0].function}: {error}") from error
@@ -501,7 +521,8 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
     if paths[0] != source.resolve() or any(by_path.get(p) != value for p, value in initial.items()):
         raise ValueError("input changed during extraction")
     inputs = {name: by_path[p] for name, p in zip(tables["sources"], paths)}
-    checked = [lookup.capture(r.function, r.params, index) for r, index in zip(requests, indices)]
+    checked = [captured or lookup.read(r.function, r.params, index, r.general)
+               for captured, r, index in zip(checked, requests, indices)]
     for request, captured in zip(requests, checked):
         reporter = captured.reporter if captured.report is not None else None
         if request.assumes != reporter:
@@ -528,12 +549,16 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
     for request, index, model, captured in zip(requests, indices, models, checked):
         target = None
         if options:
-            quoted = decode(tables, captured, Path(tables["sources"][index]), bindings, module)
+            try:
+                quoted = decode(tables, captured, Path(tables["sources"][index]), bindings, module)
+            except ValueError as error:
+                raise ValueError(f"{request.function}: {error}") from error
             quoted.metadata.update(optimization=optimization, flags=options)
             target = quoted, wasm
         results.append((model, captured, target, {
             **shared, "function": request.function, "params": request.params,
             **({"returns": request.returns} if request.returns is not None else {}),
+            **({"general": True} if request.general else {}),
             **({"module": tables["sources"][index]} if index else {}),
             "signature": {"parameters": captured.parameters, "results": captured.results,
                           "memory": captured.memory, "reference": captured.reference,
@@ -547,13 +572,16 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                           **({"offset_ref": captured.offset_ref} if captured.offset_ref else {}),
                           **({"word_cell": captured.word_cell} if captured.word_cell else {}),
                           **({"emission": captured.emission} if captured.emission else {}),
+                          **({"same": root["same"]} if "same" in (root := captured.evidence["functions"][0]) else {}),
+                          **({"written": captured.record_positions[captured.written]}
+                             if "written" in (captured.emission or {}) else {}),
                           **({"link": captured.link} if captured.link else {}),
                           **({"revision": captured.revision} if captured.revision is not None else {}),
                           **({"keyed": captured.keyed} if captured.keyed is not None else {}),
                           **({"stores": captured.stores} if captured.stores else {}),
                           **({"resized": captured.resized} if captured.resized else {}),
                           **({"lists": captured.lists} if captured.lists is not None else {}),
-                          **({"collected": {"parameter": captured.record_positions[captured.receiver],
+                          **({"collected": {"parameter": captured.record_positions[captured.output_record],
                                             "list": captured.collected}}
                              if captured.collected is not None else {}),
                           **({"edit_append": captured.edit_append} if captured.edit_append is not None else {}),
@@ -564,7 +592,8 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                           **({"receiver": captured.receiver} if captured.receiver is not None else {}),
                           **({"extension": captured.extension} if captured.extension else {}),
                           **({"projected": captured.projected} if captured.projected else {}),
-                          **({"product": captured.product} if captured.product else {})},
+                          **({"product": captured.product} if captured.product else {}),
+                          **({"built": captured.built} if captured.built else {})},
         }))
     return results
 
@@ -657,7 +686,9 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
     manual = proof and proof.is_file() and re.search(r"^def\s+translation\s*\(", proof.read_text(), re.M)
     # A recursive query has a generated proof by induction on its calls.
     recursive = (proofs is None or proofs.is_file()) and proof_recursion.eligible(captured)
-    modules = captured.modules(manual_translation=bool(manual) or recursive)
+    # A loop over the rows of a table has one by induction on its rounds.
+    looping = (proofs is None or proofs.is_file()) and proof_loops.eligible(captured)
+    modules = captured.modules(manual_translation=bool(manual) or recursive or looping)
     if version >= 6:
         modules["CheckedRows.json"] = captured.rows_json()
     kinds = {n["kind"] for n in captured.evidence["nodes"]}
@@ -683,7 +714,7 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
             shutil.copyfile(proofs / "CALLS.bend", folder / "CALLS.bend")
     post = receipt.get("returns")
     expected = render(return_value(post, captured.evidence)) if post is not None else None
-    split = generate and (recursive or proof_paths.eligible(captured, contracts))
+    split = generate and (recursive or looping or proof_paths.eligible(captured, contracts))
     if target is not None:
         quoted, wasm = target
         (folder / "Module.wasm").write_bytes(wasm)
@@ -740,8 +771,18 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
     if split:
         try:
             if recursive:
-                proof, backend = proof_recursion.propose(bend, run, ROOT / "src", modules, model.decode(), captured,
-                                                         contracts, expected, supplied_laws)
+                proof, backend, calls = proof_recursion.propose(bend, run, ROOT / "src", modules, model.decode(), captured,
+                                                                contracts, expected, supplied_laws)
+                if calls is not None:
+                    modules["CALLS.bend"] = calls
+                    manual_calls = True
+            elif looping:
+                proof, backend = proof_loops.propose(bend, run, ROOT / "src", modules, model.decode(), captured,
+                                                     contracts, expected, supplied_laws, target and target[0].metadata)
+            elif captured.built and "local" in captured.built:
+                total = not (contracts and contracts.calls) and post is None and not supplied_laws
+                proof, backend = proof_drafts.propose(bend, run, ROOT / "src", modules, captured, contracts, total)
+                proof = proof or proof_search.script(captured, contracts, post, supplied_laws)
             else:
                 proof, backend = proof_paths.propose(bend, run, ROOT / "src", modules, captured,
                                                      contracts, expected, supplied_laws,
@@ -866,6 +907,11 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         receipt["assumptions"].append(
             "The dynamic byte buffer is live and exclusive, its elements are bytes, "
             "and successful allocation of the appended bytes is possible.")
+    if any("work_list" in fn for fn in captured.evidence["functions"]):
+        receipt["assumptions"].append(
+            "A channel of the data stack is free when the local array is opened. The channel and the frame do not "
+            "overlap the inputs or each other, and every push finds room in the channel and in memory. "
+            "The program stops when a push finds no room.")
     for i, layout in enumerate(captured.records):
         description = described(layout)
         place = captured.record_positions[i]
@@ -879,6 +925,10 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         receipt["assumptions"].append(
             f"The {position} {layout['name']} reference is live, stable and correctly typed "
             f"throughout the call. Its projected inputs in declaration order are {description or 'empty'}.")
+    if same := captured.evidence["functions"][0].get("same"):
+        field, = (f["name"] for f in captured.written_fields if f["ordinal"] == same[1])
+        receipt["assumptions"].append(
+            f"Parameter {same[0] + 1} is the field {field} of the record. The theorem says nothing about another table.")
     if len(captured.records) > 1:
         receipt["assumptions"].append(
             "Each reference obeys its Goose borrowing rules. All projections of shared bytes must agree.")
@@ -892,19 +942,28 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
     procedure = captured.emission if (captured.emission or {}).get("procedure") else None
     if captured.projected:
         taken = procedure["pops"] if procedure else []
+
+        def changed(i):
+            return any(captured.fields[i] is f for f in captured.written_fields)
+
         for i, table in captured.tables.items():
             if table["row"] == 6 and not table.get("revise"):
-                output = captured.emission and captured.fields[i]["ordinal"] == captured.emission["code"]
+                output = captured.emission and captured.fields[i] is captured.code_field
                 effect = ("The call appends to it and leaves its existing bytes unchanged." if output
                           else "Its contents stay constant during the call.")
                 receipt["assumptions"].append(f"p{i} is a live byte buffer in element order. {effect}")
                 continue
             columns = ", ".join(f"{c['name']} at ordinal {c['ordinal']}" for c in table["columns"])
-            access = "writable exclusive" if table.get("append") or table.get("revise") or table.get("grow") or captured.link or captured.fields[i]["ordinal"] in taken else "read-only"
+            access = "writable exclusive" if table.get("append") or table.get("revise") or table.get("grow") or captured.link or changed(i) and captured.fields[i]["ordinal"] in taken else "read-only"
             receipt["assumptions"].append(
                 f"p{i} is a live {access} table of rows in declaration order. "
                 f"Each observed scalar has its declared bit width. Missing trailing values denote zero. "
                 f"Observed columns are {columns or 'none'}.")
+        if procedure and len(captured.records) > 1:
+            place = captured.record_positions[captured.written] + 1
+            receipt["assumptions"].append(
+                f"Record parameter {place} is exclusive and the only one that is written. Its fields, table headers and table "
+                "contents, with their free space, are disjoint from every other record parameter and everything behind it.")
         if procedure:
             receipt["assumptions"].append(
                 ("The result pairs the returned number with the receiver projected onto its observed fields after the call."
@@ -927,6 +986,17 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                               f"Only field {captured.revision} is writable. All other observed fields are preserved. ")
                 output = ("The result pairs the answer with the complete projected receiver. "
                           if captured.results else "The result is the complete projected receiver. ")
+            if "record" in (captured.emission or {}):
+                # The query changes its cache in the first record, and the
+                # selected writer counts and appends in the second one.
+                counted, code = captured.emission["counted"], captured.emission["code"]
+                separation = (
+                    "The two records are exclusive. Their fields, table and buffer headers, contents, free bytes, "
+                    "allocator metadata and the scratch are pairwise disjoint, within each record and between the two. "
+                    f"In the first record only the table in field {captured.revision} is writable. "
+                    f"In the second one only the number in field {counted} and the bytes in field {code} are writable. "
+                    "All other observed fields and tables of both records are preserved. ")
+                output = "The result pairs the answer with both complete projected records after the call. "
             receipt["assumptions"].append(
                 separation + output + length + "Earlier stores are visible to later loads.")
         elif captured.keyed is not None:
@@ -978,7 +1048,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "The result is the receiver projected onto every updated table. "
                 "No table changes its length or moves. Earlier stores are visible to later loads.")
         elif captured.collected is not None:
-            place = captured.record_positions[captured.receiver] + 1
+            place = captured.record_positions[captured.output_record] + 1
             receipt["assumptions"].append(
                 f"Parameter {place} is an exclusive growing array that owns its pool. Its header, elements and pool are "
                 "pairwise disjoint and disjoint from every other input. The pool cursor is the end of the last element, "
@@ -1083,6 +1153,10 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 f"{stride} * max(0, signed(request) - length) writable bytes before the control block. "
                 "Length and addresses fit u32. The header, payload and allocator metadata are "
                 "disjoint and within fewer than 65536 pages.")
+        elif "steps" in (captured.emission or {}) and "code" not in captured.emission:
+            receipt["assumptions"].append(
+                "The scalar fields, table headers, rows and allocator metadata of the written record are "
+                "pairwise disjoint and disjoint from scratch and every other input.")
         elif captured.writer or captured.emission:
             capacity = str(receipt["wasm"]["spare_bytes"])
             if lengths := receipt["wasm"].get("spare_lengths"):
@@ -1142,6 +1216,8 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             free = dict(receipt["wasm"]["procedure"]["rows"])
             for i, table in captured.tables.items():
                 field = captured.fields[i]
+                if not changed(i):
+                    continue
                 if count := free.get(field["offset"]):
                     receipt["assumptions"].append(
                         f"The arena of p{i} has {count * table['stride']} free bytes for {count} new rows of field "
@@ -1369,7 +1445,7 @@ def original_request(receipt):
         compare(sha, digest(Path(filename).read_bytes()), filename)
     module = Path(receipt["module"]) if "module" in receipt else None
     return Request(receipt["function"], receipt.get("params"), module, proofs, conditions, receipt.get("returns"),
-                   *receipt.get("assumes", []))
+                   *receipt.get("assumes", [None]), "general" in receipt)
 
 
 def reproduce(receipt, request, extraction):
@@ -1842,7 +1918,7 @@ def replay(path, kernel_only, current, check_calls=False, checkout=None, *, chec
     request = original_request(receipt)
     extraction = extract(Path(receipt["source"]).resolve(), request.function,
                          receipt.get("wasm", {}).get("optimization"), request.params, request.module, request.returns,
-                         library="--library" in receipt["flags"],
+                         general=request.general, library="--library" in receipt["flags"],
                          hosted_pages=modulecheck.hosted_pages(receipt["flags"]), assumes=request.assumes)
     reproduce(receipt, request, extraction)
     report_reference([receipt])
@@ -1945,6 +2021,8 @@ def main():
             cmd.add_argument("--params", help="select an overload by comma-separated parameter types")
             cmd.add_argument("--assumes", metavar="NAME",
                              help="end an incomplete proof at the call of this unproved function")
+            cmd.add_argument("--general", action="store_true",
+                             help="capture every loop with the general rule, even if its shape is known")
         if name == "verify":
             cmd.add_argument("proofs", nargs="?", type=Path, help="Bend law file or directory containing laws and proofs")
             cmd.add_argument("--auto", action="store_true", help="prove totality without a proof directory")
@@ -2319,7 +2397,8 @@ def main():
         return
     if args.command == "model":
         sys.stdout.buffer.write(extract(args.source.resolve(), args.function, params=args.params,
-                                        module=args.module, library=args.library, assumes=args.assumes)[0])
+                                        module=args.module, library=args.library, assumes=args.assumes,
+                                        general=args.general)[0])
     else:
         if args.O is not None and not args.wasm:
             parser.error("-O requires --wasm")
@@ -2356,7 +2435,8 @@ def main():
                 post = proof_search.expand_result(json.loads(args.returns, object_pairs_hook=unique_keys))
                 if post is None:
                     parser.error("--returns requires a JSON expression")
-            requests = [Request(args.function, args.params, args.module, args.proofs, args.contracts, post, args.assumes)]
+            requests = [Request(args.function, args.params, args.module, args.proofs, args.contracts, post, args.assumes,
+                                args.general)]
         extractions = extract_many(source, requests, level, archive, tree, complete, args.library)
 
         if args.command == "goals":

@@ -88,6 +88,7 @@ def exact(t: W.Slot) -> {t == slot(kind(t),t) : W.Slot}:
     case W.ReadOnly{_}: {==}
     case W.SliceAt{_,_}: {==}
     case W.Batch{_,_}: {==}
+    case W.Listed{_}: {==}
     case W.Append{_}: {==}
     case W.SavedLength{_,_}: {==}
     case W.Published{_,_,_,_}: {==}
@@ -119,6 +120,7 @@ def exact(t: W.Slot) -> {t == slot(kind(t),t) : W.Slot}:
     case W.Mask{}: {==}
     case W.Unknown{}: {==}
     case W.DeferredCall{_,_,_,_,_}: {==}
+    case W.Apart{}: {==}
     case W.Limb{_,_,_}: {==}
     case W.Growable{_,_}: {==}
     case W.Enlarge{_}: {==}

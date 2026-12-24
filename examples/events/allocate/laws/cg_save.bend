@@ -1,5 +1,5 @@
 import Base
-import ./EventAllocation.bend as A
+import ./Allocation.bend as A
 import ./Semantics.bend as S
 import ./Goose.bend as G
 import ./Model.bend as Model

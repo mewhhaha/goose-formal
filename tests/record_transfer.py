@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import tempfile
 
-from changes import checked_rows, reject_ir, reject_wasm
+from changes import checked_rows, reject_ir, reject_wasm, tell_apart
 from trusted import capture, kernel
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -96,10 +96,12 @@ def guarded():
     ret, = [n for n in nodes.values() if n["kind"] == 33]
     guard, = [n for n in nodes.values() if n["kind"] == 27]
     changes = [(ret, "symbol", -1), (ret, "first", guard["left"]), (ret, "kind", 10),
-               (ret, "coerced_type", 5), (guard, "third", guard["right"]),
-               (nodes[guard["right"]], "type_id", 0)]
+               (ret, "coerced_type", 5), (guard, "third", guard["right"])]
     changes.extend((n, "type_id", 4) for n in nodes.values() if n["kind"] == 10)
     reject_ir(ir, root, changes)
+    # The type of a block that always returns has no meaning. The rule for
+    # one statement at a time does not ask for it, and its tree is another.
+    tell_apart(ir, root, body, [(nodes[guard["right"]], "type_id", 0)])
     subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
     reject_wasm(folder, receipt, [
         ("read the new current value", "20012903092106", "20012903002106"),

@@ -8,8 +8,8 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from tools.manifest import read
 from tools.milestones import read_report
-from trusted.capture import capture_root
 from trusted.kernel import digest
 from trusted.layout import checked_indices, layout
 from trusted.wasm import decode, sequence
@@ -39,7 +39,7 @@ def backend(row, ir, indices, binary):
     if row["failure"] is not None:
         return "untried", ""
     try:
-        captured = capture_root(ir, row["root"])
+        captured = read(ir, row["root"])
         decode(ir, captured, Path(row["module"]), indices, binary)
     except (ValueError, RecursionError) as error:
         return "blocked", str(error)

@@ -1,0 +1,17 @@
+[
+ {
+  "function": "coro_for_find",
+  "requires": [
+   "signed>=",
+   [
+    "len",
+    [
+     "field",
+     "p",
+     "coro.for_loops"
+    ]
+   ],
+   0
+  ]
+ }
+]
