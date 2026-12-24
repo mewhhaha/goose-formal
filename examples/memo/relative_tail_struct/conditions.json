@@ -1,0 +1,84 @@
+[
+  {"function": "cc_relative_tail_struct", "requires":
+    ["ranked-tail", ["field", "p", "types"], ["field", "p", "nodes"], "id",
+      ["containers", "kind", 8, 9, "declaration"], ["links", "first", "next", "type_id"], ["bit-set", "flags", 19],
+      ["arrays", 5, "array_kind", 1, 2, "count", "element"], ["tuple", 13, "first"], ["fixed", 0],
+      ["width-cache", "cc_memo_id", "cc_memo_flags", 20, "cc_region_width_cache"], ["tail", "tail", 3, 4]]},
+  {"function": "cc_memo_get2", "requires":
+    ["&&", ["<", "id", ["len", ["field", "p", "types"]]], ["<", "id", 2147483648]]},
+  {"function": "root_struct_type", "requires":
+    ["||", ["negative", "ty"],
+      ["&&", ["<", "ty", ["len", ["field", "p", "types"]]],
+        ["||",
+          ["!",
+            ["&&", ["==", ["cell", ["field", "p", "types"], "ty", "kind"], 8],
+              ["signed>=", ["cell", ["field", "p", "types"], "ty", "declaration"], 0]]],
+          ["<", ["cell", ["field", "p", "types"], "ty", "declaration"], ["len", ["field", "p", "nodes"]]]]]]},
+  {"function": "cc_size_class", "requires":
+    ["ranked-layout", ["field", "p", "types"], ["field", "p", "nodes"], "id",
+      ["containers", "kind", 8, 9, "declaration"], ["links", "first", "next", "type_id"], ["bit-set", "flags", 19]]},
+  {"function": "cc_memo_set2", "requires":
+    ["&&", ["<", "id", ["len", ["field", "p", "types"]]], ["<", "id", 2147483648]]},
+  {"function": "cc_memo_prepare", "requires":
+    ["&&", ["<", "id", ["len", ["field", "p", "types"]]], ["<", "id", 2147483648]]},
+  {"function": "cc_self_run", "requires":
+    ["||", ["negative", "id"],
+      ["&&", ["<", "id", ["len", ["field", "p", "types"]]],
+        ["||", ["!=", ["cell", ["field", "p", "types"], "id", "kind"], 5],
+          ["||", ["!=", ["cell", ["field", "p", "types"], "id", "array_kind"], 3],
+            ["with-key", "id", ["cell", ["field", "p", "types"], "id", "element"],
+              ["||", ["||", ["negative", "id"], ["signed>=", "id", ["len", ["field", "p", "types"]]]],
+                ["&&",
+                  ["ranked-layout", ["field", "p", "types"], ["field", "p", "nodes"], "id",
+                    ["containers", "kind", 8, 9, "declaration"], ["links", "first", "next", "type_id"],
+                    ["bit-set", "flags", 19]],
+                  ["||", ["!", ["==", ["cell", ["field", "p", "types"], "id", "kind"], 8]],
+                    ["&&",
+                      ["&&", ["signed>=", ["cell", ["field", "p", "types"], "id", "declaration"], 0],
+                        ["<", ["cell", ["field", "p", "types"], "id", "declaration"],
+                          ["len", ["field", "p", "nodes"]]]],
+                      ["ranked-image", ["field", "p", "types"], ["field", "p", "nodes"], "id",
+                        ["containers", "kind", 8, 9, "declaration"], ["links", "first", "next", "type_id"],
+                        ["bit-set", "flags", 19], ["arrays", 5, "array_kind", 1, 2, "count", "element"]]]]]]]]]]]},
+  {"function": "cc_self_relative_image", "requires":
+    ["||", ["||", ["negative", "id"], ["signed>=", "id", ["len", ["field", "p", "types"]]]],
+      ["&&",
+        ["ranked-layout", ["field", "p", "types"], ["field", "p", "nodes"], "id",
+          ["containers", "kind", 8, 9, "declaration"], ["links", "first", "next", "type_id"],
+          ["bit-set", "flags", 19]],
+        ["||", ["!", ["==", ["cell", ["field", "p", "types"], "id", "kind"], 8]],
+          ["&&",
+            ["&&", ["signed>=", ["cell", ["field", "p", "types"], "id", "declaration"], 0],
+              ["<", ["cell", ["field", "p", "types"], "id", "declaration"], ["len", ["field", "p", "nodes"]]]],
+            ["ranked-image", ["field", "p", "types"], ["field", "p", "nodes"], "id",
+              ["containers", "kind", 8, 9, "declaration"], ["links", "first", "next", "type_id"],
+              ["bit-set", "flags", 19], ["arrays", 5, "array_kind", 1, 2, "count", "element"]]]]]]},
+  {"function": "cc_fixed_storage", "checked": "entry", "requires":
+    ["ranked-storage", ["field", "p", "types"], ["field", "p", "nodes"], "type_id",
+      ["containers", "kind", 8, 9, "declaration"], ["links", "first", "next", "type_id"], ["bit-set", "flags", 19],
+      ["arrays", 5, "array_kind", 1, 2, "count", "element"], ["tuple", 13, "first"], ["fixed", 0]]},
+  {"function": "cc_memo_set_bool", "requires":
+    ["&&", ["<", "id", ["len", ["field", "p", "types"]]], ["<", "id", 2147483648]]},
+  {"function": "cc_region_width", "checked": "entry", "requires":
+    ["ranked-region", ["field", "p", "types"], ["field", "p", "nodes"], "type_id",
+      ["containers", "kind", 8, 9, "declaration"], ["links", "first", "next", "type_id"], ["bit-set", "flags", 19],
+      ["arrays", 5, "array_kind", 1, 2, "count", "element"], ["tuple", 13, "first"],
+      ["width-cache", "cc_memo_id", "cc_memo_flags", 20, "cc_region_width_cache"]]},
+  {"function": "cc_image_type", "requires":
+    ["||", ["||", ["negative", "id"], ["signed>=", "id", ["len", ["field", "p", "types"]]]],
+      ["&&",
+        ["ranked-layout", ["field", "p", "types"], ["field", "p", "nodes"], "id",
+          ["containers", "kind", 8, 9, "declaration"], ["links", "first", "next", "type_id"],
+          ["bit-set", "flags", 19]],
+        ["ranked-image", ["field", "p", "types"], ["field", "p", "nodes"], "id",
+          ["containers", "kind", 8, 9, "declaration"], ["links", "first", "next", "type_id"],
+          ["bit-set", "flags", 19], ["arrays", 5, "array_kind", 1, 2, "count", "element"]]]]},
+  {"function": "cc_image_fields", "requires":
+    ["ranked-image", ["field", "p", "types"], ["field", "p", "nodes"], "id",
+      ["containers", "kind", 8, 9, "declaration"], ["links", "first", "next", "type_id"], ["bit-set", "flags", 19],
+      ["arrays", 5, "array_kind", 1, 2, "count", "element"]]},
+  {"function": "cc_relative_fields", "checked": "entry", "requires":
+    ["ranked-storage", ["field", "p", "types"], ["field", "p", "nodes"], "type_id",
+      ["containers", "kind", 8, 9, "declaration"], ["links", "first", "next", "type_id"], ["bit-set", "flags", 19],
+      ["arrays", 5, "array_kind", 1, 2, "count", "element"], ["tuple", 13, "first"], ["fixed", 0]]}
+]

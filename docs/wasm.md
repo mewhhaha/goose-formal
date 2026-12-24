@@ -1519,10 +1519,11 @@ interpreter gives the model's result, and `carries` that the byte machine
 stays in the matching state. `refined` combines them with a receipt's
 execution theorem. For a function it states:
 
-- if every record argument is `Placed` in memory and memory has at most
-  2^32 bytes, and the source gives a value at the receipt's modulus, then
-  the byte machine returns that value and leaves memory and the stack
-  pointer unchanged;
+- if every record, array and slice argument is in memory, with the headers
+  and rows behind the record's array pointers, and memory has at most 2^32
+  bytes, and the source gives a value at the receipt's modulus, then the
+  byte machine returns that value and leaves memory and the stack pointer
+  unchanged;
 - if the source faults, nothing. The receipt separately proves that the
   source function doesn't, under its preconditions if it has any.
 
@@ -1532,17 +1533,30 @@ its arguments in the terms of ByteModel. The kernel compares them with the
 receipt's own `Target.bend`, and the command compares the whole statement
 in the kernel's input with one built from the receipt's execution law.
 
-Not covered yet are loops, recursion, functions without a result, stores and records
-that the function writes, tables, slices, arrays inside a record, and
-several instructions, such as shifts, division and most 32-bit operations.
-At -O2, 17 of the planned compiler functions pass so far.
+A header holds the address of the rows, their number and a zero in its last
+word. For the rows, only the columns that the receipt names are described,
+but in every row, also in those that the call never reads. The byte of a
+Boolean has to be 0 or 1.
+The proof shows that a row's address doesn't wrap, because the row is in
+memory. That needs at least one described column.
+
+Not covered yet are loops, recursion, functions without a result, stores and
+records that the function writes, slices of bytes, arrays inside a record,
+16-bit fields, tables whose rows are one byte wide, and several
+instructions, such as 64-bit addition, 64-bit shifts to the left and
+division. At -O2, 61 of the planned compiler functions pass so
+far, 44 of them read tables or use the instructions added with tables. For
+two more, `cg_unforwarded_type` and `cg_inline_array_receiver`, the kernel
+runs out of fuel, and the command reports them as not covered.
 
 [The test](../tests/byte_machine.py) runs random programs on the byte
 machine and in Node's engine and compares results, traps and the stack
 pointer, including loops and calls. Programs with numbers from 2^48 are
 skipped, so wrapping subtraction and negative i64 numbers are not compared
-there. For speed the test replaces four compiled helpers by JavaScript:
-halving, the lowest bit, subtraction and the length of memory. It also breaks definitions and proves two small receipts on bytes.
+there. Sign extension is compared at smaller widths instead. For speed the test replaces four compiled helpers by JavaScript:
+halving, the lowest bit, subtraction and the length of memory. It also
+breaks definitions and proves four receipts on bytes, two of which read a
+table of the compiler (`SELFHOST` must be set).
 
 ```sh
 python3 tests/byte_machine.py

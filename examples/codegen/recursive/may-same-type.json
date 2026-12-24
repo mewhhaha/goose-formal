@@ -1,0 +1,12 @@
+[
+  {
+    "function": "model_may_same_type",
+    "requires": ["&&",
+      ["ends", ["field", "p", "types"], "a", [
+        [["==", "kind", 5], ["element", ["field", "p", "types"]]],
+        [["==", "kind", 8], ["pool", ["field", "p", "types"]]]]],
+      ["ends", ["field", "p", "types"], "b", [
+        [["==", "kind", 5], ["element", ["field", "p", "types"]]],
+        [["==", "kind", 8], ["pool", ["field", "p", "types"]]]]]]
+  }
+]

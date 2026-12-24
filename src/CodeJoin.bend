@@ -183,6 +183,7 @@ def arms_by(~adv: W.Instr -> W.Stack -> W.Locals -> W.State -> Nat -> Nat -> W.F
     case W.Address{_,_,_}: reject_by(~adv,t,m,limit)
     case W.Ref{_,_,_,_}: reject_by(~adv,t,m,limit)
     case W.Position{}: reject_by(~adv,t,m,limit)
+    case W.Ending{_}: reject_by(~adv,t,m,limit)
     case W.Output{_,_,_,_}: reject_by(~adv,t,m,limit)
     case W.OutputView{_}: reject_by(~adv,t,m,limit)
     case W.GrowthHeader{_}: reject_by(~adv,t,m,limit)

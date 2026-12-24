@@ -210,15 +210,16 @@ INNER_REJECTED = {
     "writable": ("h.last = h.fixed.own[key]; h.bits[key] = 0;", "expected a borrowed const table"),
     "scalar": ("h.last = h.fixed.size; h.bits[key] = 0;", "expected implicit dereference"),
     "both": ("h.last = h.fixed.depths[key] + (h.other.slots[key] as i64); h.bits[key] = 0;", "tables of two embedded records"),
-    "read_only": ("h.last = h.fixed.depths[key];", "expected one exclusive fixed-length table"),
 }
+# Without a write to a table this is an ordinary update of one field.
+INNER_READ = "fn read_only(h: Holders&, key: i64) { h.last = h.fixed.depths[key]; }\n"
 
 
 def inner_unsupported():
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "inner.goose"
         path.write_text(INNER + "".join(
-            f"fn {name}(h: Holders&, key: i64) {{ {body} }}\n" for name, (body, _) in INNER_REJECTED.items()))
+            f"fn {name}(h: Holders&, key: i64) {{ {body} }}\n" for name, (body, _) in INNER_REJECTED.items()) + INNER_READ)
         raw = json.loads(subprocess.check_output(
             [os.environ["GOOSEW"], "--library", "-O2", "--check", "--dump-ir", path]))
     ir = {k: {n["id"]: n for n in raw[k]} for k in capture.TABLES}
@@ -230,6 +231,8 @@ def inner_unsupported():
             assert re.search(expected, str(error)), (name, error)
         else:
             raise AssertionError(f"accepted {name}")
+    update = capture.capture_root(ir, capture.select(raw, "read_only")["id"])
+    assert not update.keyed and not update.stores, (update.keyed, update.stores)
     print("Rejected", len(INNER_REJECTED), "uses of embedded records")
 
 

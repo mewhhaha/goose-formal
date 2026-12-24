@@ -52,6 +52,7 @@ SIGNED_BYTES = {
         out.push(('0' + value / 10) as u8);"""),
     "missing digit": ("        out.push(('0' + value / 10) as u8);\n", ""),
     "dropped sign": ("out.format(value);", "out.push(45);"),
+    "format an expression": ("out.format(value);", "out.format(value + 1);"),
     "negative digits": ("if value >= 100 {", "if value >= 100 || value < 0 {"),
 }
 
@@ -61,7 +62,6 @@ SIGNED_SHAPE = {
     "effect after the scratch": ("""out.append(digits[start..]);
         return;""", "out.append(digits[start..]); out.push(48);\n        return;"),
     "format another width": ("out.format(value);", "let word = value as! u64; out.format(word);"),
-    "format an expression": ("out.format(value);", "out.format(value + 1);"),
     "nonzero initializer": ("[0; 20]", "[1; 20]"),
 }
 
