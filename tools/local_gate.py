@@ -149,7 +149,7 @@ def environment():
     jobs = str(os.cpu_count())
     env.update(PATH=f"{TOOLS}/bend/bin:{env['PATH']}", BEND_DIR=str(TOOLS / "bend/bend2"), BENDTT=str(TOOLS / "bendtt"),
                GOOSEW=str(GOOSE / "build/bin/goosew"), SELFHOST=str(GOOSE / "selfhost"), CC=env.get("CC", "clang-18"),
-               BEND_NO_TELEMETRY="1", PYTHONUNBUFFERED="1", GOOXEDO_JOBS=jobs, CI_ARITHMETIC_JOBS=jobs, CI_ROW_JOBS="3")
+               BEND_NO_TELEMETRY="1", PYTHONUNBUFFERED="1", GOOXEDO_JOBS=jobs, CI_CHECK_JOBS=jobs, CI_ROW_JOBS="3")
     return env
 
 
@@ -245,6 +245,7 @@ class Gate:
     def quick(self):
         jobs = [(Path(name).stem, ["python3", name]) for name in quick_tests(REPO)]
         jobs.append(("call-conditions", ["python3", "tools/check_calls.py"]))
+        jobs.append(("compiler-readers", ["python3", "tools/check_readers.py"]))
         with ThreadPoolExecutor(4) as pool:
             return all(list(pool.map(lambda job: self.run(*job), jobs)))
 
