@@ -22,9 +22,22 @@ def modelled(+nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2,Nat>>, +dire
   +r = X.record(nodes,slots,direct,extras,count)
   E.agrees(Model.run(nodes,slots,direct,extras,count,id),r,S.word64(id),F.key(S.word64(id)),E.keyed(64n,id),F.modelled(r,S.word64(id)))
 
+# The tree sizes its own loops, whichever calls it uses.
+def opened(checked: Bool, +r: S.Value, +id: S.Value) ->
+  {G.eval(T.tree(checked),G.Bind{1n,id,G.Bind{0n,r,G.EmptyEnv{}}},S.Exact{}) == T.value(15n,False{},T.tree(checked),G.Bind{1n,id,G.Bind{0n,r,G.EmptyEnv{}}}) : S.Value}:
+  match checked:
+    case False{}: {==}
+    case True{}: {==}
+
+def run(+checked: Bool, +r: S.Value, +id: S.Value) ->
+  {G.eval(T.tree(checked),G.Bind{1n,id,G.Bind{0n,r,G.EmptyEnv{}}},S.Exact{}) == S.choose(S.binary(S.SignedGe{},S.Exact{},id,S.word(0n)),M.indexed(r,id),M.hashed(checked,r,id,id)) : S.Value}:
+  %Equal.sym(S.Value,G.eval(T.tree(checked),G.Bind{1n,id,G.Bind{0n,r,G.EmptyEnv{}}},S.Exact{}),T.value(15n,False{},T.tree(checked),G.Bind{1n,id,G.Bind{0n,r,G.EmptyEnv{}}}),opened(checked,r,id)) :
+    {_ == S.choose(S.binary(S.SignedGe{},S.Exact{},id,S.word(0n)),M.indexed(r,id),M.hashed(checked,r,id,id)) : S.Value}
+  T.evaluated(14n,checked,r,id)
+
 def evaluated(+checked: Bool, +nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2,Nat>>, +direct: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +count: Nat, +id: Nat) ->
   {G.eval(T.tree(checked),C.inputs(nodes,slots,direct,extras,count,id),S.Exact{}) == M.whole(checked,X.record(nodes,slots,direct,extras,count),S.word64(id),S.word64(id)) : S.Value}:
-  T.evaluated(14n,checked,X.record(nodes,slots,direct,extras,count),S.word64(id))
+  run(checked,X.record(nodes,slots,direct,extras,count),S.word64(id))
 
 # The same for a tree that the program reduces to.
 def sourced(+checked: Bool, +tree: G.Expr, same: {tree == T.tree(checked) : G.Expr}, +nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2,Nat>>, +direct: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +count: Nat, +id: Nat) ->
