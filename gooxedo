@@ -235,7 +235,7 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Agreement.bend", "Memo.bend", "MemoRo
                      "PagedLaws.bend", "PagedEntry.bend",
                      "KeyHash.bend", "KeyTranslation.bend", "KeySource.bend", "KeyValue.bend",
                      "KeyLoop.bend", "KeyWindow.bend", "KeyMachine.bend",
-                     "RowMatch.bend", "RowRange.bend", "RowBound.bend", "Countdown.bend", "Falling.bend", "Capped.bend", "LoopFrames.bend", "WorkList.bend", "WorkSearch.bend", "RowChoice.bend",
+                     "RowMatch.bend", "RowRange.bend", "RowBound.bend", "Countdown.bend", "Falling.bend", "Capped.bend", "TextPart.bend", "TextPartCode.bend", "LoopFrames.bend", "WorkList.bend", "WorkSearch.bend", "RowChoice.bend",
                      "RowWalk.bend", "RowProjection.bend", "RowRead.bend", "RowStep.bend",
                      "RowSearch.bend", "RowBranch.bend", "RowState.bend", "RowLoop.bend",
                      "RowBackend.bend",

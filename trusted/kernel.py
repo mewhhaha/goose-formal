@@ -1497,9 +1497,26 @@ def row_slice(capture, kind):
         raise ValueError("invalid record slice layout")
     formals = {n["symbol"] for n in nodes.values() if n["kind"] == 4 and n["type_id"] == kind}
     bindings = {n["symbol"]: n for n in nodes.values() if n["kind"] == 10 and n["right"] >= 0}
+    # A loop over the slice binds each row itself, and maybe its position.
+    items = set()
+    for loop in nodes.values():
+        if loop["kind"] == 29 and loop["first"] >= 0 and nodes[loop["left"]]["kind"] == 17 and nodes[loop["left"]]["symbol"] in formals:
+            item = nodes[loop["first"]]
+            names = [item] + ([nodes[item["next"]]] if item["next"] >= 0 else [])
+            symbols = [n["symbol"] for n in names]
+            if (nodes[loop["left"]]["type_id"] != kind or item["type_id"] != record["id"] or names[-1]["next"] != -1
+                    or any(n["kind"] != 48 or n["flags"] or n["symbol"] < 0 for n in names)
+                    or any(n["type_id"] != 5 for n in names[1:]) or len({*symbols}) != len(symbols)
+                    or {*symbols} & (items | {*bindings} | formals)):
+                raise ValueError("invalid slice iteration binding")
+            items.add(item["symbol"])
     used = set()
     for node in nodes.values():
-        if node["kind"] == 21 and (index := indexed_base(node, nodes, bindings, types)):
+        if node["kind"] == 21 and nodes[node["left"]]["kind"] == 17 and nodes[node["left"]]["symbol"] in items:
+            if nodes[node["left"]]["type_id"] != record["id"]:
+                raise ValueError("inconsistent slice iteration item")
+            used.add(node["symbol"])
+        elif node["kind"] == 21 and (index := indexed_base(node, nodes, bindings, types)):
             base = nodes[index["left"]]
             if base["kind"] == 17 and base["symbol"] in formals:
                 if base["type_id"] != kind or index["type_id"] != record["id"]:
@@ -1716,14 +1733,14 @@ def embedded_record(capture, parent, ordinal, components, nodes, tokens):
     return {**saved, "observed": observed}
 
 
-def inner_tables(record, ordinal, start, components, nodes, tokens):
+def inner_tables(record, ordinal, start, components, nodes, tokens, reading):
     """Rebuild the const tables read through a record stored in the parent."""
     field = nodes[record["fields"][ordinal]]
     item = components[field["type_id"]]
     decl = nodes[item["declaration"]]
     if (item["flags"] or item["storage"] or decl["kind"] != 5 or decl["type_id"] != item["id"]
             or decl["first"] != item["first"] or decl["flags"] & (1 << 43) or item["id"] == record["element"]
-            or read_only(record)):
+            or not reading and read_only(record)):
         raise ValueError("invalid embedded record")
     found = []
     offset = position = 0
@@ -1843,7 +1860,8 @@ def projected_fields(capture, record, stored=None):
     used |= {field for field, _ in views.values()}
     through = {nodes[n["left"]]["symbol"] for n in nodes.values()
                if n["kind"] == 21 and nodes[n["left"]]["kind"] == 21} & set(record["fields"])
-    if len(through) > 1 or through and "keyed" not in capture["functions"][0]:
+    reading = only_reads(capture["functions"])
+    if len(through) > 1 or through and "keyed" not in capture["functions"][0] and not reading:
         raise ValueError("unsupported tables of embedded records")
     referenced = {nodes[nodes[nodes[i]["left"]]["left"]]["symbol"] for i in followed} & set(record["fields"])
     if len(referenced) + len(through) > 1 or referenced and stored is not None:
@@ -1865,7 +1883,7 @@ def projected_fields(capture, record, stored=None):
         if field in through:
             if components[node["type_id"]]["size"] != size:
                 raise ValueError("invalid embedded record")
-            flat = inner_tables(record, i, offset, components, nodes, tokens)
+            flat = inner_tables(record, i, offset, components, nodes, tokens, reading)
         elif field in referenced:
             if components[node["type_id"]]["size"] != size:
                 raise ValueError("invalid stored reference")
@@ -2411,16 +2429,19 @@ def free_bytes(wasm):
     return room
 
 
-def procedure_call(slots, m, signature, wasm):
-    """The execution of a procedure along the plan in its target."""
+def procedure_call(slots, m, signature, wasm, limits=None):
+    """The execution of a procedure along the plan in its target, with the limits of its loops if it has any."""
     records = projected_records(signature)
     written = written_record(signature)
     keys = vector(nat(f["ordinal"], 8191) for f in records[written]["observed"])
     run = "run__procedure"
     if len(records) > 1:
         run = f"run__beside +{nat(signature['written'])}"
+    if limits is not None:
+        run = f"run__looped +{nat(signature.get('written', 0))}"
     return (f"(Wasm_3a_{run} +{nat(wasm['procedure']['depth'])} +Target_3a_code +{slots} +x{m} "
-            f"+Target_3a_plan +{keys} +{free_bytes(wasm)} +{nat(wasm['procedure']['stack'], 8191)})")
+            f"+Target_3a_plan +{keys} +{free_bytes(wasm)} +{nat(wasm['procedure']['stack'], 8191)}"
+            f"{''.join(' +' + term for term in limits or ())})")
 
 
 def emission_call(slots, m, observed, wasm):
@@ -3403,7 +3424,8 @@ def audit_inputs(kernel, signature, capture, function, target):
             # cell. It cannot arise from an ordinary record's field list.
             entry = constructor("Wasm_3a_Entry", nat(0), nat(0), slot, constructor("Wasm_3a_Position"))
             slot = constructor("Wasm_3a_Mutable", f"x{record}", nat(0), entry)
-        elif word_cell and i == 0 and t == 12:
+        elif (word_cell or "loops" in root) and i == 0 and t == 12:
+            # Its sums are ordinary i64 sums, not positions in this text.
             slot = constructor("Wasm_3a_DirectSlice", pointer, f"(Semantics_3a_count {name})", name)
         if link == "cells" and i in (1, 2):
             slot = constructor("Wasm_3a_RefWord", f"x{record+i}", nat(8 * (i - 1)), name)
@@ -3640,8 +3662,11 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             runner = (f"(Wasm_3a_nested__calls Target_3a_code {slots} x{m} Target_3a_recursion "
                       f"+{nat(len(nest['params']))} {nat(nest['limit'])} +x{walk})")
         elif limits is not None:
-            name, keep = ("listing", "+") if listing else ("looped", "")
-            runner = f"(Wasm_3a_{name} {keep}Target_3a_code {keep}{slots} {keep}x{m} {' '.join(loop_arguments(wasm, limits))})"
+            if signature.get("emission"):
+                runner = procedure_call(slots, m, signature, wasm, loop_arguments(wasm, limits))
+            else:
+                name, keep = ("listing", "+") if listing else ("looped", "")
+                runner = f"(Wasm_3a_{name} {keep}Target_3a_code {keep}{slots} {keep}x{m} {' '.join(loop_arguments(wasm, limits))})"
         elif budgets is not None:
             if any(type(b) is not str and b[0] not in tables for b in budgets):
                 raise ValueError("missing loop bound for a nested loop")

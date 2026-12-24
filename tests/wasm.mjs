@@ -299,16 +299,17 @@ function programTables(nodes, types, symbols, destinations) {
   rows(48, 1133, 112, symbols, [["token", 0], ["type", 8], ["node", 16], ["flags", 40], ["next", 48], ["owner", 56], ["index", 72],
                                  ["parent", 96], ["component", 104]]);
   if (destinations) rows(53, 1173, 67, destinations, [["type", 0], ["elements", 24, 8]], c);
-  // A function with a stack frame may write to `room` bytes of the stack.
+  // A function may write to its own stack frame, and with calls to `room` bytes.
   const readOnly = (run, room = 0) => {
     const before = Buffer.from(bytes);
     run();
     assert.equal(instance.exports.memory.buffer, memory);
     assert.equal(instance.exports.a.value, 0);
-    if (room) {
+    const own = Math.max(room, wasm.scratch_bytes ?? 0);
+    if (own) {
       const {value} = instance.exports.s;
-      assert(value + room <= start);
-      bytes.copy(before, value, value, value + room);
+      assert(value + own <= start);
+      bytes.copy(before, value, value, value + own);
     }
     assert(bytes.equals(before));
   };

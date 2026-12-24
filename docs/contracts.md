@@ -1560,8 +1560,8 @@ body do. An eighth argument is a condition on the values that end the
 loop. [`cc_dispatch_parameter`](../examples/loops/cc_dispatch_parameter.json)
 follows a list of fields and counts them at the same time.
 
-The number of rows in `table` bounds the rounds, with one more for the
-final test. A longer run makes the condition a fault, so neither a cycle
+`table` is an observed table or the name of a slice parameter. Its number
+of rows bounds the rounds, with one more for the final test. A longer run makes the condition a fault, so neither a cycle
 nor a table that is too short for the loop is ever accepted. `each` is a
 short form of `while`. Unlike [`along`](#a-condition-on-every-step-of-a-walk),
 both repeat their rounds in the way a

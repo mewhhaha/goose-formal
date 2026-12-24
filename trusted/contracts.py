@@ -484,7 +484,10 @@ def condition(expr, args):
         require(all(type(x) is list for x in (names, starts, steps)) and 0 < len(names) == len(starts) == len(steps),
                 "while expects a start and a step for each name")
         kind, bound = condition(table, args)
-        require(kind == "table" and bound[0] == "G.Member", "while expects an observed table")
+        # The bound is a table of a record or a slice parameter.
+        require(kind == "table" and bound[0] == "G.Member" or kind in ("table", "bytes") and bound[0] == "G.Name",
+                "while expects an observed table or a slice parameter")
+        rounds = ("G.LimitedRows" if bound[0] == "G.Member" else "G.Across", *bound[1:])
         require(len(set(names)) == len(names)
                 and all(type(x) is str and x.isidentifier() and x not in ("true", "false") and x not in args for x in names),
                 "while expects new names for its values")
@@ -505,7 +508,7 @@ def condition(expr, args):
             return tree
 
         more = ("G.If", test[1], rebind(following, ("G.Recur",)), ("G.Boolean", ("False",)))
-        return "bit", rebind(firsts, ("G.LimitedRows", *bound[1:], (
+        return "bit", rebind(firsts, (*rounds, (
             "G.If", going[1], more, end[1])))
     if op == "after-i32-store":
         require(len(expr) == 6, "after-i32-store expects table, index, column, value and condition")

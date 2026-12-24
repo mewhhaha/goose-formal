@@ -1,0 +1,1 @@
+[{"function": "life_isl_key_hash_i64", "requires": ["each", "i", "keys", 0, "klen", ["&&", ["add-safe", "first", "i"], ["&&", ["signed>=", ["i64.add", "first", "i"], 0], ["&&", ["signed<", ["i64.add", "first", "i"], ["len", "keys"]], ["add-safe", "i", 1]]]]]}]

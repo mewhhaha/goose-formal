@@ -1573,7 +1573,8 @@ functions that [store rows](trust.md#updates-of-one-record-in-any-order).
 A loop that never uses its counter as the index of a table, a push in a
 loop, and a returned value are not supported.
 `life_body_or_globals` in the [compiler plan](../examples/compiler.json) sets
-bits of a table in this way. The
+bits of a table in this way, and `opt_mark_guard_pos` marks the rows of a
+symbol. The
 [examples](../tests/loop_writers.py) run each function on concrete records,
 and its compiled code with one changed instruction.
 

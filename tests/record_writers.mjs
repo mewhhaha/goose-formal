@@ -52,6 +52,13 @@ const UPDATES = {
       word.value = BigInt.asIntN(64, word.value | 1n << (holder & 63n));
     }
   },
+  opt_mark_guard_pos(bs, sym) {
+    if (sym < 0n) return;
+    for (let i = 0n; i < bs.glen; i++) {
+      const guard = at(bs.guards, i);
+      if (guard.index_sym === sym && guard.index_field < 0n) guard.pos = 1n;
+    }
+  },
   // The functions of examples/loop_writers.
   drain(s, end) {
     while (s.used > end) {

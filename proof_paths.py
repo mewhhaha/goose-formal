@@ -20,26 +20,40 @@ import proof_callees
 import proof_search
 from proof_stages import Stages
 from proof_terms import FUNCTION, Book, Neutral, Term, Unsupported, natural, variables, wrap
-from trusted.capture import spare_room
+from trusted.capture import projected_records, spare_room
 
 
 _reduction_lock = Lock()
 
 
 def terms(t):
-    """The subterms that do not mention the variable of a waiting continuation."""
-    yield t
-    if t.name not in ("#", FUNCTION):
-        for a in t.args:
-            yield from terms(a)
+    """The different subterms that do not mention the variable of a waiting continuation.
+
+    Terms share their arguments, so this visits each one once.
+    """
+    seen, waiting = set(), [t]
+    while waiting:
+        t = waiting.pop()
+        if t in seen:
+            continue
+        seen.add(t)
+        yield t
+        if t.name not in ("#", FUNCTION):
+            waiting.extend(reversed(t.args))
 
 
 def replace(t, pivot, value):
-    if t == pivot:
-        return value
-    if not t.args or t.name == "#":
-        return t
-    return Term(t.name, tuple(replace(a, pivot, value) for a in t.args))
+    done = {pivot: value}
+
+    def visit(t):
+        if not t.args or t.name == "#":
+            return done.get(t, t)
+        if t not in done:
+            args = tuple(map(visit, t.args))
+            done[t] = t if all(a is b for a, b in zip(args, t.args)) else Term(t.name, args)
+        return done[t]
+
+    return visit(t)
 
 
 def closed_bits(t):
@@ -834,6 +848,10 @@ def eligible(capture, contracts):
         return False
     # Cleared bits need the two spellings that cleared_bits() joins.
     if any("S.AndNot64{" in d for d in capture.definitions):
+        return True
+    # The simple rules expect the words of a table that the record holds itself.
+    if any("through" in field and "reference" not in field
+           for record in projected_records(capture.evidence["functions"][0]) for field in record["observed"]):
         return True
     # A signed widening after a table lookup must stay inside the
     # successful branch. The simple row lemma assumes an unchanged word.

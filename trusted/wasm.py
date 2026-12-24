@@ -862,6 +862,8 @@ class Target:
                     slot = f"W.Mutable{{record, 0n, W.Entry{{0n, 0n, {slot}, W.Position{{}}}}}}"
                 elif i == 0 and t == 12:
                     slot = slot.replace("W.Packed{", "W.DirectSlice{")
+            if "loops" in root and i == 0 and t == 12:
+                slot = slot.replace("W.Packed{", "W.DirectSlice{")
             if capture.link == "cells" and i in (1, 2):
                 slot = f"W.RefWord{{record{i}, {8 * (i - 1)}n, p{i}}}"
             slots[capture.value_slot(i)] = slot
@@ -1476,7 +1478,7 @@ def frame_reservation(bodies, main, recursive=None):
 def decode(ir, captured, source, indices, module):
     expect(captured.output or captured.offset_ref or captured.writer or captured.product or captured.built or (captured.projected and not captured.results)
            or (len(captured.results) == 1 and captured.returns_view)
-           or captured.results in ([1], [4], [5], [6], [7], [8], [9], [11], [9, 9], [12, 1])
+           or captured.results in ([1], [4], [5], [6], [7], [8], [9], [11], [5, 5], [9, 9], [12, 1])
            or captured.results in ([i, 1] for i in range(2, 12)), "unsupported result signature")
     functions = captured.evidence["functions"]
     returned_slice = captured.returns_view and len(captured.results) == 1 and not captured.product
@@ -1900,10 +1902,10 @@ def decode(ir, captured, source, indices, module):
         # Compare the nesting for a clear message. A loop that gets another
         # loop's limit or none can only lose an answer.
         for body in bodies.values():
-            # A product with a computed right operand, such as 2 * (i + 1), is
+            # A product with a computed or loaded right operand, such as 2 * (i + 1), is
             # dynamic. Both views encode i64.mul, and Encode checks the bytes.
             if body.split is None:
-                body.code = re.sub(r"(W\.Step\{W\.(?:Add|Sub)64\{\},\s*W\.Step\{W\.)Mul64\{\}", r"\1Product64{}", body.code)
+                body.code = re.sub(r"(W\.Step\{W\.(?:Add|Sub|Load)64\{\},\s*W\.Step\{W\.)Mul64\{\}", r"\1Product64{}", body.code)
         copied = {}
         for f in reversed(functions[1:]):
             i = indices.get(f["root"])

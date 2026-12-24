@@ -1450,6 +1450,14 @@ array that the function writes, and each caller has to establish it.
 `checkReceiver` checks it for the arguments of a call.
 Conditions name the field as `["field", "h", "fixed.slots"]`.
 
+A function that writes nothing, and whose callees write nothing, may read
+such tables from any parent that it borrows, `const` or not.
+[`life_in_scope`](../examples/inner_tables/life_in_scope.json) reads
+`l.ro.scope_ranges` this way. It doesn't matter there whether the arrays
+overlap, so these receipts need no assumption about that. The capture and
+the audit both check that no function in the graph has a store. A
+function that writes can't call such a query yet.
+
 #### Fields behind a stored reference
 
 [`life_isl_can_decode_root`](../examples/stored_records/can_decode/conditions.json)
@@ -1856,11 +1864,25 @@ running one round and generalizing the result. It proves by induction
 that the model agrees with the source, that every admitted input returns
 and that the compiled code gives the same answer.
 
+The limits of a callee's loops are taken before the caller's first round. If
+the callee loops over a part of a text, that part can be longer in a later
+round. So when the first call also passes a text parameter of the checked
+function, as in `same_bytes(part, name)`, the length of that parameter is the
+limit. After a test that both have the same length, it fits every round.
+
+The position in an element loop is an ordinary `i64` sum. In a function with
+such loops the Wasm rules don't take a sum for a position in the text of the
+first parameter, which they do in functions that only cut that text.
+
+A function may return two `i64` values. The compiled code then returns both on
+the stack.
+
 Not covered are writes, table growth, records built by the
 function, and loops that move through nothing the inputs bound.
 
 [Generated programs](../tests/loop_sources.py) compare the captured
-meaning with native runs, including programs that have to fault.
+meaning with native runs, including programs that have to fault and loops
+over texts.
 [Runtime tests](../tests/loop_functions.mjs) compare the compiled
 [compiler functions](../examples/loops) with their source on random
 tables, including indices outside a table.

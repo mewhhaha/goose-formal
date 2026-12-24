@@ -84,6 +84,8 @@ def call(fn, *args):
 class Text:
     """Print terms, with a definition for each large part that recurs."""
 
+    aliases = ALIASES
+
     def __init__(self, params, prefix, local="", types=(), framed=None):
         self.types = types
         # What a run with a stack frame for each call reduces to.
@@ -106,7 +108,7 @@ class Text:
     def name(self, fn):
         if "_3a_" in fn:
             module, fn = fn.split("_3a_", 1)
-            return ALIASES[module] + "." + fn.replace("__", "_")
+            return self.aliases[module] + "." + fn.replace("__", "_")
         if fn.startswith(OWN):
             return fn[len(OWN):]
         return (self.local + fn if fn.startswith((WALK, REPLY)) else fn).replace("__", "_")
