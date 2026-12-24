@@ -1,0 +1,23 @@
+[
+  {"function": "life_clear_kills",
+   "requires": ["&&",
+                 ["<", "root", ["len", ["field", "l", "roots"]]],
+                 ["&&",
+                   ["add-safe", ["field", "l", "par_groot_mutated"], 1],
+                   ["&&",
+                     ["add-safe", ["field", "l", "live_epoch"], 1],
+                     ["&&",
+                       ["add-safe", ["field", "l", "holder_grow_epoch"], 1],
+                       ["&&",
+                         ["||",
+                           ["!", ["positive", ["field", "l", "island"]]],
+                           ["&&",
+                             ["<", ["field", "l", "island"], ["len", ["field", "l", "frames"]]],
+                             ["add-safe",
+                               ["cell",
+                                 ["field", "l", "frames"],
+                                 ["field", "l", "island"],
+                                 "local_grow_epoch"],
+                               1]]],
+                         ["add-safe", ["field", "l", "global_live_epoch"], 1]]]]]]}
+]

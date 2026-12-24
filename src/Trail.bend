@@ -340,6 +340,7 @@ def known(+u: W.Stack, +s: W.Stack, +b: Bool, -k: W.Stack -> Type, h1: {Over{s} 
     case W.Push{W.OutputBase{},t}: Empty.absurd(k(W.Push{W.OutputBase{},t}),bare(s,h1))
     case W.Push{W.OutputIndex{a},t}: Empty.absurd(k(W.Push{W.OutputIndex{a},t}),bare(s,h1))
     case W.Push{W.OutputCell{a},t}: Empty.absurd(k(W.Push{W.OutputCell{a},t}),bare(s,h1))
+    case W.Push{W.Ending{a},t}: Empty.absurd(k(W.Push{W.Ending{a},t}),bare(s,h1))
     case W.Push{W.DeferredCall{a,b,c,d,e},t}: Empty.absurd(k(W.Push{W.DeferredCall{a,b,c,d,e},t}),bare(s,h1))
     case W.Push{W.Image{a,b,c,d},t}: Empty.absurd(k(W.Push{W.Image{a,b,c,d},t}),bare(s,h1))
     case W.Push{W.Static{a,b,c},t}: Empty.absurd(k(W.Push{W.Static{a,b,c},t}),bare(s,h1))

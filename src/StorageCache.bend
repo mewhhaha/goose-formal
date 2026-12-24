@@ -1,6 +1,6 @@
 import Base
 import ./Bits.bend as B
-import ./Capture.bend as T
+import ./BINDINGS.bend as N
 import ./Contracts.bend as K
 import ./Goose.bend as G
 import ./ImageTypeRule.bend as X
@@ -8,7 +8,6 @@ import ./MemoInsert.bend as I
 import ./MemoRows.bend as M
 import ./RegionCache.bend as C
 import ./RegionCacheSource.bend as Y
-import ./Requires.bend as Q
 import ./Semantics.bend as S
 import ./SizeBounds.bend as L
 import ./SizeClass.bend as D
@@ -19,7 +18,7 @@ def policy(check: Bool,p: S.Policy) -> S.Policy:
   Bool.pick(S.Policy,check,S.Exact{},p)
 
 def guard(check: Bool,id: Nat,+e: G.Expr) -> G.Expr:
-  Bool.pick(G.Expr,check,K.guard(Q.rules(),id,K.enforce(e,Q.rules())),e)
+  Bool.pick(G.Expr,check,K.guard(N.storage_rules(),id,K.enforce(e,N.storage_rules())),e)
 
 # A checked call needs an i32 key inside the table at every callee.
 def Small(check: Bool,i: Nat) -> Data:
@@ -90,7 +89,7 @@ def loaded(+check: Bool,+p: S.Policy,+ys: List<&2,List<&2,Nat>>,+i: Nat,
 # The setter for a Boolean calls the setter for a two-bit code, which
 # calls the invalidation. Every call check uses the same table length.
 def save(check: Bool,p: S.Policy,+r: S.Value,i: Nat,k: Nat,+b: S.Value) -> S.Value:
-  S.seq(r,S.seq(b,G.execute(guard(check,2n,T.body2()),G.Bind{19n,b,G.Bind{18n,S.word(k),
+  S.seq(r,S.seq(b,G.execute(guard(check,2n,N.storage_set()),G.Bind{19n,b,G.Bind{18n,S.word(k),
     G.Bind{17n,S.word(i),G.Bind{16n,r,G.EmptyEnv{}}}}},p)))
 
 def checked(+check: Bool,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+k: Nat,

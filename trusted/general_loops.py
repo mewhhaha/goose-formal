@@ -1,4 +1,4 @@
-"""Capture read-only functions with any nesting of loops, one statement at a time.
+"""Capture functions with any nesting of loops, one statement at a time.
 
 A loop repeats a limited number of rounds. The limit comes from the inputs of
 the function: one round for each row of a table or element of a slice, and one
@@ -9,6 +9,9 @@ The statements behind an outermost loop belong to its last round. A loop
 inside another loop has a value instead: the locals of the enclosing body that
 it changes. If it can return, the value is a pair of a flag and either that
 answer or those locals.
+
+A function without a result can write to one record. The record is then one
+more name that a round can change, and its last version is the answer.
 """
 
 from dataclasses import dataclass, field, replace
@@ -30,6 +33,7 @@ class Place:
     again: str = ""
     valued: bool = False  # Whether a return gives its answer to an enclosing loop.
     hidden: tuple = ()  # Unnamed counters and ends of the enclosing loops.
+    written: int | None = None  # The slot of the record that these statements may change.
 
 
 def rebind(items, tree):
@@ -90,16 +94,51 @@ class GeneralLoops:
         require(results and fn["id"] not in self.revising and not entry["reference"] and not any(
             entry.get(k) is not None for k in ("word_cell", "offset_ref", "writer", "product", "slice_result")),
             "expected loops in a read-only function with a result")
+        return self.loop_statements(fn, statements, scope, Place(results, self.start_loops(fn)))
+
+    def start_loops(self, fn):
+        entry = self.functions[fn["id"]]
         self.signed_ranges.add(fn["id"])
         self.memory = self.arithmetic = True
         entry["traversal"] = next(iter(self.functions.values()))["traversal"] = True
         entry["loops"] = []
-        return self.loop_statements(fn, statements, scope, Place(results, entry["loops"]))
+        return entry["loops"]
+
+    def loop_writer(self, fn, statements, scope, slot):
+        """The last version of the one record that this function writes."""
+        entry = self.functions[fn["id"]]
+        require(not entry["index"] and not entry["reference"], "expected loops in the checked function")
+        self.editable.add(slot)
+        return self.loop_statements(fn, statements, scope,
+                                    Place(None, self.start_loops(fn), end=name(slot), written=slot))
+
+    def loop_edit(self, fn, n, scope, slot):
+        """One change of the record. A table keeps its rows, so a limit from the inputs stays valid."""
+        require(slot is not None, "expected a function that writes a record")
+        require(n["kind"] == 36 or not (self.builtin(n, "push") or self.builtin(n, "resize") or self.builtin(n, "clear")),
+                "a loop beside a table that grows")
+        return slot, self.edit_action(n, scope, slot)
+
+    def written_parts(self, inside, slot):
+        """The scalar fields of the record that a loop assigns, and whether it changes the record at all."""
+        fields, changes = set(), False
+        for n in inside:
+            changes |= n["kind"] == 20 and n["type_id"] == 0
+            if n["kind"] != 36:
+                continue
+            base = target = self.node(n["left"])
+            while base["kind"] in (21, 22) or base["kind"] == 18 and base["integer"] == 23:
+                base = self.node(base["left"])
+            if base is not target and base["symbol"] in self.bindings and self.bindings[base["symbol"]]["slot"] == slot:
+                changes = True
+                if target["kind"] == 21 and self.node(target["left"])["kind"] != 22:
+                    fields.add(target["symbol"])
+        return fields, changes
 
     def loop_block(self, fn, i, scope, place):
         block = self.node(i)
-        if block["kind"] == 27:
-            require(block["next"] == -1, "expected one guard behind else")
+        if block["kind"] == 27 and block["next"] == -1:
+            # The other arm of a guard can be a guard itself.
             return self.loop_statements(fn, [block], scope.copy(), place)
         self.record(block)
         require(block["kind"] == 11 and block["next"] == block["coerced_type"] == block["captures"] == -1,
@@ -135,13 +174,14 @@ class GeneralLoops:
                 require(not mutable, "expected an immutable row")
                 slot, init = self.bind_row(fn, n, scope)
             return f"G.Let{{{slot}n, {init}, {self.loop_statements(fn, tail, scope, place)}}}"
-        if n["kind"] == 36:
-            slot, value = self.local_assign(n, scope)
-            return f"G.Let{{{slot}n, {value}, {self.loop_statements(fn, tail, scope, place)}}}"
-        self.record(n)
-        if n["kind"] == 20:
+        if self.is_push(n):
             slot, value = self.push_list(n, scope)
             return f"G.Let{{{slot}n, {value}, {self.loop_statements(fn, tail, scope, place)}}}"
+        if n["kind"] in (20, 36):
+            local = n["kind"] == 36 and self.node(n["left"])["kind"] == 17
+            slot, value = self.local_assign(n, scope) if local else self.loop_edit(fn, n, scope, place.written)
+            return f"G.Let{{{slot}n, {value}, {self.loop_statements(fn, tail, scope, place)}}}"
+        self.record(n)
         if n["kind"] == 27:
             require(n["type_id"] == 0 and n["captures"] == -1 and self.node(n["left"])["type_id"] == 1,
                     "expected a Boolean guard")
@@ -159,7 +199,17 @@ class GeneralLoops:
             return f"G.If{{{test}, {yes}, {no}}}"
         require(not tail, "statement behind a jump")
         if n["kind"] == 33:
-            answer = self.returned(fn, n, place.results, scope)
+            if place.written is None:
+                answer = self.returned(fn, n, place.results, scope)
+            else:
+                require(n["symbol"] == fn["symbol"] and all(n[k] == -1 for k in ("next", "left", "right", "third", "captures")),
+                        "expected a return without a value")
+                answer = name(place.written)
+                if n["first"] != -1:
+                    # The last action of a function can stand inside its return.
+                    action, = self.siblings(n["first"])
+                    require(action["type_id"] == 0 and place.loop is None, "expected a final record action")
+                    return self.loop_statements(fn, [action], scope, replace(place, end=answer))
             return f"G.Pair{{G.Boolean{{True{{}}}}, {answer}}}" if place.valued else answer
         require(n["kind"] in (34, 35) and place.loop is not None, f"unsupported statement {n['id']}")
         self.jump(n, place.loop)
@@ -210,7 +260,8 @@ class GeneralLoops:
         return name(slot), self.local_lists[base["symbol"]]
 
     def is_push(self, n):
-        return n["kind"] == 20 and self.node(n["first"])["symbol"] in self.local_lists and self.record(n)["text"] == "push"
+        return (n["kind"] == 20 and n["first"] != -1 and self.node(n["first"])["symbol"] in self.local_lists
+                and self.record(n)["text"] == "push")
 
     def push_list(self, n, scope):
         symbol, ref, args = self.symbols[n["symbol"]], self.node(n["left"]), self.siblings(n["first"])
@@ -239,8 +290,13 @@ class GeneralLoops:
         # The names of the enclosing scope that a round can change.
         targets = {self.node(m["left"])["symbol"] for m in inside if m["kind"] == 36}
         targets |= {self.node(m["first"])["symbol"] for m in inside if self.is_push(m)}
-        changed = sorted(self.bindings[s]["slot"] for s in targets if s in scope)
+        changed = {self.bindings[s]["slot"] for s in targets if s in scope}
         moving = targets & scope
+        if place.written is not None:
+            fields, written = self.written_parts(inside, place.written)
+            changed |= {place.written} if written else set()
+            moving |= fields
+        changed = sorted(changed)
         if n["kind"] == 29:
             require(self.tokens[n["token"]]["text"] == "for", "expected a for loop")
             source, names = self.node(n["left"]), self.siblings(n["first"])
@@ -250,6 +306,9 @@ class GeneralLoops:
                 table = None
             else:
                 own, seeds, test, steps, load, table = self.item_loop(fn, n, source, names, inner)
+                if place.written is not None and table[0].startswith("G.Member{"):
+                    # An element is read once, so no round may store to its table.
+                    self.borrowed_rows.setdefault(fn["id"], []).append(table[0])
         else:
             require(self.tokens[n["token"]]["text"] == "while" and n["first"] == -1
                     and self.node(n["left"])["type_id"] == 1, "expected a while loop with a Boolean test")
@@ -259,7 +318,7 @@ class GeneralLoops:
         if table is None:
             index = next((m for m in inside if m["kind"] == 22
                           and self.node(m["left"])["symbol"] not in self.local_lists
-                          and any(k["kind"] == 17 and k["symbol"] in moving for k in self.below(self.node(m["right"])))), None)
+                          and any(k["kind"] in (17, 21) and k["symbol"] in moving for k in self.below(self.node(m["right"])))), None)
             require(index is not None, "expected a loop that moves through a table")
             table = self.loop_table(self.node(index["left"]), scope)
             # The rows of this table also bound the lists that the loop goes through.
@@ -284,7 +343,7 @@ class GeneralLoops:
             later = []
             done = self.loop_statements(fn, tail, scope.copy(), replace(place, loops=later))
         visit = self.loop_block(fn, n["right"], inner, Place(
-            place.results, found["loops"], again, n, done, again, nested and returns, hidden))
+            place.results, found["loops"], again, n, done, again, nested and returns, hidden, place.written))
         tree = rebind([*same, *zip(own, seeds)],
                       f"{wrapper}G.If{{{test}, {rebind(load, visit)}, {done}}}}}")
         if not nested:

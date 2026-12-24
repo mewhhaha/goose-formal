@@ -42,7 +42,7 @@ def returned(+ls: W.Locals,+r: X.Reply,+m: Nat,saved: {W.get(ls,9n) == W.Flag{Fa
       {==}
 
 def call(child: W.Code) -> W.Code:
-  W.Call{T.recursion(),3n,child,W.End{}}
+  W.Call{T.cc_relative_fields_index(),3n,child,W.End{}}
 
 def invoke(child: W.Code,p: W.Slot,key: Nat,o: W.Slot,+ls: W.Locals,ys: List<&2,List<&2,Nat>>,m: Nat) -> W.Flow:
   W.exec(call(child),W.push(o,ls,W.Push{W.Long{key},W.Push{p,W.EmptyStack{}}},R.state(ys)),m)

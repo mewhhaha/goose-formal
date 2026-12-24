@@ -76,14 +76,26 @@ def binary64(i: W.Instr, +a: Nat, +b: Nat) -> Maybe<&2,Val>:
     case W.Xor64{}: Some{I64{B.exclusive(64n,a,b)}}
     case W.Sub64{}: Some{I64{S.difference(64n,a,b)}}
     case W.Mul64{}: Some{I64{S.multiply(64n,a,b)}}
+    # Shift counts are taken modulo the width.
+    case W.Shr64{}: Some{I64{B.high(B.low(6n,b),a)}}
     case _: None{}
 
 def binary32(i: W.Instr, +a: Nat, +b: Nat) -> Maybe<&2,Val>:
   match i:
     case W.Eq32{}: Some{truth(Nat.is_eq(a,b))}
     case W.Ne32{}: Some{truth(Nat.is_ne(a,b))}
+    case W.LtS32{}: Some{truth(Cmp.is_lt(Z.compare32(a,b)))}
+    case W.GtS32{}: Some{truth(Cmp.is_gt(Z.compare32(a,b)))}
+    case W.LeS32{}: Some{truth(Cmp.is_le(Z.compare32(a,b)))}
+    case W.GeS32{}: Some{truth(Cmp.is_ge(Z.compare32(a,b)))}
+    case W.Lt32{}: Some{truth(Nat.is_lt(a,b))}
+    case W.Gt32{}: Some{truth(Nat.is_gt(a,b))}
+    case W.Le32{}: Some{truth(Nat.is_le(a,b))}
+    case W.Ge32{}: Some{truth(Nat.is_ge(a,b))}
     case W.Add32{}: Some{I32{S.sum(32n,a,b)}}
     case W.And32{}: Some{I32{B.masked(32n,a,b)}}
+    case W.Mul32{}: Some{I32{S.multiply(32n,a,b)}}
+    case W.Shl32{}: Some{I32{S.multiply(32n,a,Z.weight(B.low(5n,b)))}}
     case _: None{}
 
 # The second operand is on top.
@@ -102,13 +114,19 @@ def step(i: W.Instr, s: Stack, +env: Env, +memory: List<&2,Nat>, +sp: Nat) -> Fl
     case W.ReadSP{} s: Run{env,Push{I32{sp},s},memory,sp}
     case W.WriteSP{} Push{I32{x},s}: Run{env,s,memory,x}
     case W.ReadAliases{} s: Run{env,Push{I32{0n},s},memory,sp}
+    # Only the empty list, as in the model.
+    case W.RestoreAliases{} Push{I32{0n},s}: Run{env,s,memory,sp}
     case W.False32{} s: Run{env,Push{I32{0n},s},memory,sp}
     case W.True32{} s: Run{env,Push{I32{1n},s},memory,sp}
     case W.Small32{n} s: Run{env,Push{I32{n},s},memory,sp}
     case W.Large32{n} s: Run{env,Push{I32{W.number(n)},s},memory,sp}
     case W.Const64{n} s: Run{env,Push{I64{n},s},memory,sp}
+    # The constant 32.
+    case W.Count64{} s: Run{env,Push{I64{32n},s},memory,sp}
     case W.Eqz32{} Push{I32{x},s}: Run{env,Push{truth(Nat.is_eq(x,0n)),s},memory,sp}
     case W.Eqz64{} Push{I64{x},s}: Run{env,Push{truth(Nat.is_eq(x,0n)),s},memory,sp}
+    case W.Wrap64{} Push{I64{x},s}: Run{env,Push{I32{B.low(32n,x)},s},memory,sp}
+    case W.ExtendS32{} Push{I32{x},s}: Run{env,Push{I64{B.extend(31n,32n,x)},s},memory,sp}
     case W.Load64{} Push{I32{a},s}: load(True{},T.Eight{},a,env,s,memory,sp)
     case W.Load8{} Push{I32{a},s}: load(False{},T.One{},a,env,s,memory,sp)
     case W.Load32{o} Push{I32{a},s}: load(False{},T.Four{},Nat.add(a,o),env,s,memory,sp)

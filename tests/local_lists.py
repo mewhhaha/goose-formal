@@ -45,6 +45,41 @@ def broken(code):
     }
 
 
+def steps(*parts):
+    """Code from instructions, and pairs of a kind of block and its content."""
+    out = "W.End{}"
+    for part in reversed(parts):
+        out = f"W.Step{{W.{part}, {out}}}" if type(part) is str else f"W.{part[0]}{{{steps(*part[1])}, {out}}}"
+    return out
+
+
+def cursors():
+    """Push 5 in a loop and 7 behind it, with a fresh cursor and with one from before the loop.
+
+    The old cursor waits on the operand stack, below a block or a guard
+    that contains the loop. It would put the 7 in the place of the 5.
+    """
+    get, put, last = lambda i: f"Get{{{i}n}}", lambda i: f"Set{{{i}n}}", "Store32{4n}"
+    cursor = [get(1), "Load32{8n}", "Load32{0n}"]
+    ends = [*cursor, "Const64{8n}", "Wrap64{}", "Add32{}", put(7), get(1), "Load32{4n}", "True32{}", "Add32{}", put(8)]
+    finish = [get(1), "Load32{8n}", get(7), "Store32{0n}", get(1), get(8), last]
+    push = lambda x: [*ends, *cursor, f"Const64{{{x}n}}", "Store64{}", *finish]
+    groups = ", ".join(f"W.Groups{{{i}n, 0n}}" for i in (1, 2, 3))
+    start = ["ReadFrame{}", "Tee{1n}", "Small32{24n}", "Add32{}", "WriteFrame{}", "ReadChannels{}", put(2),
+             f"OpenList{{1n, 1n, 3n, 4n, 5n, 6n, 0n, [1n], {groups}}}", "ListReady{1n, 5n, 3n}"]
+    rounds = ("Block", [("Loop", [get(9), "BrIf{1n}", *push(5), "True32{}", put(9), "Br{0n}"])])
+    index = [get(1), "Load64{}", "Wrap64{}", "Const64{0n}", "Wrap64{}", "Small32{3n}", "Shl32{}", "Add32{}", "Load64{}", put(10)]
+    finally_ = [*index, get(2), "WriteChannels{}", get(1), "WriteFrame{}", get(10)]
+    late = ["Const64{7n}", "Store64{}"]
+    # The new ends of the array are computed after the loop, so that only the cursor is old.
+    return {
+        "fresh": steps(*start, rounds, *push(7), *finally_),
+        "below a block": steps(*start, *cursor, rounds, *ends, *late, *finish, *finally_),
+        "below a guard": steps(*start, *cursor, "True32{}", ("IfVoid", [rounds]), *ends, *late, *finish, *finally_),
+        "in a guard": steps(*start, "True32{}", ("IfVoid", [rounds]), *push(7), *finally_),
+    }
+
+
 def fixture(goosew):
     index, codes = compiled(goosew, Path(__file__).with_suffix(".goose"), ["reaches"])
     main = index["reaches"]
@@ -69,6 +104,11 @@ def fixture(goosew):
     texts = {f"broken{i}": text for i, text in enumerate(changes.values())}
     assert len({code, *texts.values()}) == 1 + len(changes)
     cases += [(run(name, cycle, 0, one(3, 3)), FAULT) for name in texts]
+    fresh, *old = cursors().values()
+    texts |= {"fresh": fresh, **{f"old{i}": text for i, text in enumerate(old)}}
+    lone = lambda name: (f"W.listing({name}(), W.SetAt{{9n, W.Flag{{False{{}}}}, W.SetAt{{0n, W.Long{{1n}}, W.BaseLocals{{}}}}}}, "
+                         f"4096n, 11n, {trips((2, []))}, W.NoCallee{{}})")
+    cases += [(lone("fresh"), "S.word(5n)"), *((lone(f"old{i}"), FAULT) for i in range(len(old)))]
     parts = ["import Base\nimport ./Semantics.bend as S\nimport ./Wasm.bend as W\n"]
     parts += [f"def callee{i}() -> W.Code:\n  {text}\n" for i, text in codes.items() if i != main]
     parts += [f"def {name}() -> W.Code:\n  {text}\n" for name, text in {"code": code, **texts}.items()]
@@ -79,7 +119,7 @@ def fixture(goosew):
         (Path(tmp) / "Cases.bend").write_text("\n".join(parts))
         result = subprocess.run(["bend", "Cases.bend"], cwd=tmp, capture_output=True, text=True)
         assert result.returncode == 0 and "ALL PROOFS CHECK" in result.stdout, (result.stdout + result.stderr)[:3000]
-    print(f"Ran {len(cases) - len(changes)} cases with a local array and refused {len(changes)} broken programs")
+    print(f"Ran {len(cases) - len(changes) - len(old)} cases with a local array and refused {len(changes) + len(old)} broken programs")
     operands()
 
 

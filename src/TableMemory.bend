@@ -6,17 +6,6 @@ import ./Semantics.bend as S
 import ./Wasm.bend as W
 import ./Write.bend as T
 
-# The columns of a packed row: byte offset, position in the row's values
-# and width.
-type Columns is Data:
-  Last{}
-  Column{at: Nat, key: Nat, width: W.Width, rest: Columns}
-
-def schema(cs: Columns) -> W.Slot:
-  match cs:
-    case Last{}: W.Unknown{}
-    case Column{at,key,w,rest}: W.Column{at,key,w,schema(rest)}
-
 def value(w: W.Width, v: Nat) -> M.Value:
   match w:
     case W.Boolean{}: M.Number{M.Flag{Nat.is_ne(v,0n)}}
@@ -27,10 +16,10 @@ def value(w: W.Width, v: Nat) -> M.Value:
     case W.Word{}: M.Number{M.Long{v}}
 
 # A row as a constant record.
-def row(cs: Columns, +values: List<&2,Nat>) -> M.Record:
+def row(cs: M.Columns, +values: List<&2,Nat>) -> M.Record:
   match cs:
-    case Last{}: M.End{}
-    case Column{at,+key,w,rest}: M.Field{at,key,value(w,S.cell(values,key)),row(rest,values)}
+    case M.Last{}: M.End{}
+    case M.Column{at,+key,w,rest}: M.Field{at,key,value(w,S.cell(values,key)),row(rest,values)}
 
 def valued(w: W.Width, +v: Nat) -> {W.column_value(w,v) == M.slot(value(w,v)) : W.Slot}:
   match w:
@@ -41,24 +30,24 @@ def valued(w: W.Width, +v: Nat) -> {W.column_value(w,v) == M.slot(value(w,v)) : 
     case W.Dword{}: {==}
     case W.Word{}: {==}
 
-def projected(cs: Columns, +values: List<&2,Nat>) ->
-  {W.project(schema(cs),values) == M.readonly(row(cs,values)) : W.Slot}:
+def projected(cs: M.Columns, +values: List<&2,Nat>) ->
+  {W.project(M.schema(cs),values) == M.readonly(row(cs,values)) : W.Slot}:
   match cs:
-    case Last{}: {==}
-    case Column{+at,+key,+w,+rest}:
+    case M.Last{}: {==}
+    case M.Column{+at,+key,+w,+rest}:
       +v = S.cell(values,key)
       %projected(rest,values) :
-        {W.Cell{at,W.column_value(w,v),W.project(schema(rest),values)} == W.Cell{at,M.slot(value(w,v)),_} : W.Slot}
+        {W.Cell{at,W.column_value(w,v),W.project(M.schema(rest),values)} == W.Cell{at,M.slot(value(w,v)),_} : W.Slot}
       %valued(w,v) :
-        {W.Cell{at,W.column_value(w,v),W.project(schema(rest),values)} == W.Cell{at,_,W.project(schema(rest),values)} : W.Slot}
+        {W.Cell{at,W.column_value(w,v),W.project(M.schema(rest),values)} == W.Cell{at,_,W.project(M.schema(rest),values)} : W.Slot}
       {==}
 
 # The rows of a table lie one stride apart. Only the given columns are
 # described, so the other bytes can have any value.
-def Rows(rows: List<&2,List<&2,Nat>>, +cs: Columns, +stride: Nat, +base: Nat, +memory: List<&2,Nat>) -> Type:
+def Rows(rows: List<&2,List<&2,Nat>>, +cs: M.Columns, +stride: Nat, +base: Nat, +memory: List<&2,Nat>) -> Data:
   match rows:
     case Nil{}: Unit
-    case +r <> rest: M.Placed(row(cs,r),base,memory) & Rows(rest,cs,stride,Nat.add(base,stride),memory)
+    case +r <> rest: +Sigma<M.Placed(row(cs,r),base,memory), _ => Rows(rest,cs,stride,Nat.add(base,stride),memory)>
 
 def none(n: Nat) -> {Nat.add(n,0n) == n : Nat}:
   match n:
@@ -69,7 +58,7 @@ def none(n: Nat) -> {Nat.add(n,0n) == n : Nat}:
 
 # An index below the length finds its row at the address that the model
 # gives to it.
-def select(rows: List<&2,List<&2,Nat>>, i: Nat, +cs: Columns, +stride: Nat, +base: Nat, +memory: List<&2,Nat>,
+def select(rows: List<&2,List<&2,Nat>>, i: Nat, +cs: M.Columns, +stride: Nat, +base: Nat, +memory: List<&2,Nat>,
            ok: {Nat.is_lt(i,S.rows(rows)) == True{} : Bool}, all: Rows(rows,cs,stride,base,memory)) ->
   M.Placed(row(cs,S.row_at(rows,i)),Nat.add(base,Nat.mul(i,stride)),memory):
   match rows i:
@@ -84,28 +73,28 @@ def select(rows: List<&2,List<&2,Nat>>, i: Nat, +cs: Columns, +stride: Nat, +bas
       %B.associate(base,stride,Nat.mul(j,stride)) : M.Placed(row(cs,S.row_at(rest,j)),_,memory)
       select(rest,j,cs,stride,Nat.add(base,stride),memory,ok,there)
 
-def loaded(+cs: Columns, +values: List<&2,Nat>, +at: Nat, +wide: Bool, +ls: W.Locals, +s: W.Stack, +state: W.State) ->
-  {W.load_field(W.field(W.project(schema(cs),values),at),wide,ls,s,state) ==
+def loaded(+cs: M.Columns, +values: List<&2,Nat>, +at: Nat, +wide: Bool, +ls: W.Locals, +s: W.Stack, +state: W.State) ->
+  {W.load_field(W.field(W.project(M.schema(cs),values),at),wide,ls,s,state) ==
    M.taken(M.get(row(cs,values),at),wide,ls,s,state) : W.Flow}:
-  %Equal.sym(W.Slot,W.project(schema(cs),values),M.readonly(row(cs,values)),projected(cs,values)) :
+  %Equal.sym(W.Slot,W.project(M.schema(cs),values),M.readonly(row(cs,values)),projected(cs,values)) :
     {W.load_field(W.field(_,at),wide,ls,s,state) == M.taken(M.get(row(cs,values),at),wide,ls,s,state) : W.Flow}
   M.immutable(row(cs,values),at,wide,ls,s,state)
 
-def loaded_part(+cs: Columns, +values: List<&2,Nat>, +at: Nat, +i: M.Half, +ls: W.Locals, +s: W.Stack, +state: W.State) ->
-  {W.push(M.sent(i,W.field(W.project(schema(cs),values),at)),ls,s,state) ==
+def loaded_part(+cs: M.Columns, +values: List<&2,Nat>, +at: Nat, +i: M.Half, +ls: W.Locals, +s: W.Stack, +state: W.State) ->
+  {W.push(M.sent(i,W.field(W.project(M.schema(cs),values),at)),ls,s,state) ==
    M.got(M.get(row(cs,values),at),i,ls,s,state) : W.Flow}:
-  %Equal.sym(W.Slot,W.project(schema(cs),values),M.readonly(row(cs,values)),projected(cs,values)) :
+  %Equal.sym(W.Slot,W.project(M.schema(cs),values),M.readonly(row(cs,values)),projected(cs,values)) :
     {W.push(M.sent(i,W.field(_,at)),ls,s,state) == M.got(M.get(row(cs,values),at),i,ls,s,state) : W.Flow}
   M.immutable_part(row(cs,values),at,i,ls,s,state)
 
 # The model's pointer to a column of a row. Its address is the first
 # number plus the offset.
-def pointer(+address: Nat, +at: Nat, +stride: Nat, +cs: Columns, +values: List<&2,Nat>) -> W.Slot:
-  W.Record{address,at,W.RowData{stride,W.project(schema(cs),values)}}
+def pointer(+address: Nat, +at: Nat, +stride: Nat, +cs: M.Columns, +values: List<&2,Nat>) -> W.Slot:
+  W.Record{address,at,W.RowData{stride,W.project(M.schema(cs),values)}}
 
 # The actual steps of the model for loads from a row. By select and
 # RecordMemory.find, memory holds the same number.
-def column(+cs: Columns, +values: List<&2,Nat>, wide: Bool, +address: Nat, +at: Nat, +stride: Nat, +ls: W.Locals,
+def column(+cs: M.Columns, +values: List<&2,Nat>, wide: Bool, +address: Nat, +at: Nat, +stride: Nat, +ls: W.Locals,
            +s: W.Stack, +state: W.State, +m: Nat) ->
   {W.step(M.read(wide),W.Push{pointer(address,at,stride,cs,values),s},ls,state,m) ==
    M.taken(M.get(row(cs,values),at),wide,ls,s,state) : W.Flow}:
@@ -113,13 +102,13 @@ def column(+cs: Columns, +values: List<&2,Nat>, wide: Bool, +address: Nat, +at: 
     case True{}: loaded(cs,values,at,True{},ls,s,state)
     case False{}: loaded(cs,values,at,False{},ls,s,state)
 
-def column_field(+cs: Columns, +values: List<&2,Nat>, +wide: Bool, +off: W.Immediate, +address: Nat, +at: Nat, +stride: Nat,
+def column_field(+cs: M.Columns, +values: List<&2,Nat>, +wide: Bool, +off: W.Immediate, +address: Nat, +at: Nat, +stride: Nat,
                  +ls: W.Locals, +s: W.Stack, +state: W.State, +m: Nat) ->
   {W.step(W.LoadField{wide,off},W.Push{pointer(address,at,stride,cs,values),s},ls,state,m) ==
    M.taken(M.get(row(cs,values),Nat.add(at,W.number(off))),wide,ls,s,state) : W.Flow}:
   loaded(cs,values,Nat.add(at,W.number(off)),wide,ls,s,state)
 
-def column_part(+cs: Columns, +values: List<&2,Nat>, i: M.Half, +address: Nat, +at: Nat, +stride: Nat, +ls: W.Locals,
+def column_part(+cs: M.Columns, +values: List<&2,Nat>, i: M.Half, +address: Nat, +at: Nat, +stride: Nat, +ls: W.Locals,
                 +s: W.Stack, +state: W.State, +m: Nat) ->
   {W.step(M.fetch(i),W.Push{pointer(address,at,stride,cs,values),s},ls,state,m) ==
    M.got(M.get(row(cs,values),at),i,ls,s,state) : W.Flow}:
@@ -128,7 +117,7 @@ def column_part(+cs: Columns, +values: List<&2,Nat>, i: M.Half, +address: Nat, +
     case M.LoadS16{}: loaded_part(cs,values,at,M.LoadS16{},ls,s,state)
     case M.LoadU16{}: loaded_part(cs,values,at,M.LoadU16{},ls,s,state)
 
-def column_part_field(+cs: Columns, +values: List<&2,Nat>, k: M.Stride, c: M.Calm, +address: Nat, +at: Nat, +stride: Nat,
+def column_part_field(+cs: M.Columns, +values: List<&2,Nat>, k: M.Stride, c: M.Calm, +address: Nat, +at: Nat, +stride: Nat,
                       +ls: W.Locals, +s: W.Stack, +m: Nat) ->
   {W.step(W.Load32{M.step_size(k)},W.Push{pointer(address,at,stride,cs,values),s},ls,M.calm(c),m) ==
    M.got(M.get(row(cs,values),Nat.add(at,M.step_size(k))),M.Load32{},ls,s,M.calm(c)) : W.Flow}:
@@ -146,32 +135,32 @@ def column_part_field(+cs: Columns, +values: List<&2,Nat>, k: M.Stride, c: M.Cal
 # row's address if the scale is the stride and the index is in range. This
 # is for a table without a mark for writing, while the function writes
 # nothing or updates a record.
-def indexed(+i: Nat, +scale: Nat, +base: Nat, +stride: Nat, cs: Columns, +rows: List<&2,List<&2,Nat>>, +ls: W.Locals,
+def indexed(+i: Nat, +scale: Nat, +base: Nat, +stride: Nat, cs: M.Columns, +rows: List<&2,List<&2,Nat>>, +ls: W.Locals,
             +s: W.Stack, c: M.Calm, +m: Nat) ->
-  {W.step(W.Add32{},W.Push{W.Scaled{i,scale},W.Push{W.RowBase{base,stride,schema(cs),rows},s}},ls,M.calm(c),m) ==
+  {W.step(W.Add32{},W.Push{W.Scaled{i,scale},W.Push{W.RowBase{base,stride,M.schema(cs),rows},s}},ls,M.calm(c),m) ==
    W.Fork{Nat.is_eq(stride,scale),
      W.Fork{Nat.is_lt(i,S.rows(rows)),
        W.Run{ls,W.Push{pointer(Nat.add(base,Nat.mul(i,stride)),0n,stride,cs,S.row_at(rows,i)),s},M.calm(c)},
        W.Trap{}},W.Trap{}} : W.Flow}:
   match cs c:
-    case Last{} M.Idle{_}: {==}
-    case Last{} M.Busy{_,_}: {==}
-    case Column{_,_,_,_} M.Idle{_}: {==}
-    case Column{_,_,_,_} M.Busy{_,_}: {==}
+    case M.Last{} M.Idle{_}: {==}
+    case M.Last{} M.Busy{_,_}: {==}
+    case M.Column{_,_,_,_} M.Idle{_}: {==}
+    case M.Column{_,_,_,_} M.Busy{_,_}: {==}
 
 # The same for rows of one byte, whose index is not scaled.
-def indexed_byte(+i: Nat, +base: Nat, +stride: Nat, cs: Columns, +rows: List<&2,List<&2,Nat>>, +ls: W.Locals,
+def indexed_byte(+i: Nat, +base: Nat, +stride: Nat, cs: M.Columns, +rows: List<&2,List<&2,Nat>>, +ls: W.Locals,
                  +s: W.Stack, c: M.Calm, +m: Nat) ->
-  {W.step(W.Add32{},W.Push{W.Offset{i},W.Push{W.RowBase{base,stride,schema(cs),rows},s}},ls,M.calm(c),m) ==
+  {W.step(W.Add32{},W.Push{W.Offset{i},W.Push{W.RowBase{base,stride,M.schema(cs),rows},s}},ls,M.calm(c),m) ==
    W.Fork{Nat.is_eq(stride,1n),
      W.Fork{Nat.is_lt(i,S.rows(rows)),
        W.Run{ls,W.Push{pointer(Nat.add(base,Nat.mul(i,stride)),0n,stride,cs,S.row_at(rows,i)),s},M.calm(c)},
        W.Trap{}},W.Trap{}} : W.Flow}:
   match cs c:
-    case Last{} M.Idle{_}: {==}
-    case Last{} M.Busy{_,_}: {==}
-    case Column{_,_,_,_} M.Idle{_}: {==}
-    case Column{_,_,_,_} M.Busy{_,_}: {==}
+    case M.Last{} M.Idle{_}: {==}
+    case M.Last{} M.Busy{_,_}: {==}
+    case M.Column{_,_,_,_} M.Idle{_}: {==}
+    case M.Column{_,_,_,_} M.Busy{_,_}: {==}
 
 # The bytes of a slice, one after the other.
 def Text(xs: List<&2,Nat>, +base: Nat, +memory: List<&2,Nat>) -> Type:

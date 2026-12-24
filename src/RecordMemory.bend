@@ -29,13 +29,26 @@ type Opaque is Data:
   Packed{slice: Slice}
   Inline{slice: Slice}
 
+# The observed columns of a table: the offset in the row, the position
+# among the row's values and the width.
+type Columns is Data:
+  Last{}
+  Column{at: Nat, key: Nat, width: W.Width, rest: Columns}
+
+def schema(cs: Columns) -> W.Slot:
+  match cs:
+    case Last{}: W.Unknown{}
+    case Column{at,key,w,rest}: W.Column{at,key,w,schema(rest)}
+
 # Numbers of two and four bytes, which the model loads by instructions of
 # their own. A pointer to an array header is the number of its address.
+# Array is such a pointer to the header of a read-only table.
 type Narrow is Data:
   Word{bits: Nat}
   Signed{bits: Nat}
   Unsigned{bits: Nat}
   Header{address: Nat, slice: W.Slot}
+  Array{address: Nat, base: Nat, stride: Nat, columns: Columns, rows: List<&2,List<&2,Nat>>}
 
 type Value is Data:
   Number{scalar: Scalar}
@@ -69,6 +82,7 @@ def narrow(v: Narrow) -> W.Slot:
     case Signed{x}: W.Signed16{x}
     case Unsigned{x}: W.Half{x}
     case Header{p,x}: W.Header{p,x}
+    case Array{p,b,n,cs,xs}: W.Header{p,W.Rows{b,n,schema(cs),xs}}
 
 def slot(v: Value) -> W.Slot:
   match v:
@@ -108,6 +122,7 @@ def short(v: Narrow) -> T.Width:
     case Signed{_}: T.Two{}
     case Unsigned{_}: T.Two{}
     case Header{_,_}: T.Four{}
+    case Array{_,_,_,_,_}: T.Four{}
 
 def bits(v: Narrow) -> Nat:
   match v:
@@ -115,6 +130,7 @@ def bits(v: Narrow) -> Nat:
     case Signed{x}: x
     case Unsigned{x}: x
     case Header{x,_}: x
+    case Array{x,_,_,_,_}: x
 
 def size(v: Value) -> Nat:
   match v:
@@ -292,6 +308,7 @@ def took(out: Maybe<&2,Value>, wide: Bool, +ls: W.Locals, +s: W.Stack, +state: W
     case Some{Part{Signed{_}}} True{}: {==}
     case Some{Part{Unsigned{_}}} True{}: {==}
     case Some{Part{Header{_,_}}} True{}: {==}
+    case Some{Part{Array{_,_,_,_,_}}} True{}: {==}
     case None{} False{}: {==}
     case Some{Number{Long{_}}} False{}: {==}
     case Some{Number{Ones{_}}} False{}: {==}
@@ -304,6 +321,7 @@ def took(out: Maybe<&2,Value>, wide: Bool, +ls: W.Locals, +s: W.Stack, +state: W
     case Some{Part{Signed{_}}} False{}: {==}
     case Some{Part{Unsigned{_}}} False{}: {==}
     case Some{Part{Header{_,_}}} False{}: {==}
+    case Some{Part{Array{_,_,_,_,_}}} False{}: {==}
 
 def mutable(+r: Record, +at: Nat, +wide: Bool, +ls: W.Locals, +s: W.Stack, +state: W.State) ->
   {W.load_field(W.field(writable(r),at),wide,ls,s,state) == taken(get(r,at),wide,ls,s,state) : W.Flow}:
@@ -364,6 +382,7 @@ def got(out: Maybe<&2,Value>, i: Half, +ls: W.Locals, +s: W.Stack, +state: W.Sta
   match out i:
     case Some{Part{Word{x}}} Load32{}: W.Run{ls,W.Push{W.Full32{x},s},state}
     case Some{Part{Header{p,x}}} Load32{}: W.Run{ls,W.Push{W.Header{p,x},s},state}
+    case Some{Part{Array{p,b,n,cs,xs}}} Load32{}: W.Run{ls,W.Push{W.Header{p,W.Rows{b,n,schema(cs),xs}},s},state}
     case Some{Other{k}} Load32{}: W.push(W.loaded32(opaque(k)),ls,s,state)
     case Some{Part{Signed{x}}} LoadS16{}: W.Run{ls,W.Push{W.Signed16{x},s},state}
     case Some{Part{Unsigned{x}}} LoadU16{}: W.Run{ls,W.Push{W.Half{x},s},state}
@@ -390,6 +409,7 @@ def caught(out: Maybe<&2,Value>, i: Half, +ls: W.Locals, +s: W.Stack, +state: W.
     case Some{Part{Signed{_}}} Load32{}: {==}
     case Some{Part{Unsigned{_}}} Load32{}: {==}
     case Some{Part{Header{_,_}}} Load32{}: {==}
+    case Some{Part{Array{_,_,_,_,_}}} Load32{}: {==}
     case None{} LoadS16{}: {==}
     case Some{Number{Long{_}}} LoadS16{}: {==}
     case Some{Number{Ones{_}}} LoadS16{}: {==}
@@ -402,6 +422,7 @@ def caught(out: Maybe<&2,Value>, i: Half, +ls: W.Locals, +s: W.Stack, +state: W.
     case Some{Part{Signed{_}}} LoadS16{}: {==}
     case Some{Part{Unsigned{_}}} LoadS16{}: {==}
     case Some{Part{Header{_,_}}} LoadS16{}: {==}
+    case Some{Part{Array{_,_,_,_,_}}} LoadS16{}: {==}
     case None{} LoadU16{}: {==}
     case Some{Number{Long{_}}} LoadU16{}: {==}
     case Some{Number{Ones{_}}} LoadU16{}: {==}
@@ -414,6 +435,7 @@ def caught(out: Maybe<&2,Value>, i: Half, +ls: W.Locals, +s: W.Stack, +state: W.
     case Some{Part{Signed{_}}} LoadU16{}: {==}
     case Some{Part{Unsigned{_}}} LoadU16{}: {==}
     case Some{Part{Header{_,_}}} LoadU16{}: {==}
+    case Some{Part{Array{_,_,_,_,_}}} LoadU16{}: {==}
 
 def mutable_part(+r: Record, +at: Nat, +i: Half, +ls: W.Locals, +s: W.Stack, +state: W.State) ->
   {W.push(sent(i,W.field(writable(r),at)),ls,s,state) == got(get(r,at),i,ls,s,state) : W.Flow}:
@@ -509,6 +531,8 @@ def accepts(old: Value, new: Scalar) -> Bool:
   match old new:
     case Number{Long{_}} Long{_}: True{}
     case Number{Long{_}} Ones{_}: True{}
+    case Number{Ones{_}} Long{_}: True{}
+    case Number{Ones{_}} Ones{_}: True{}
     case Number{Small{_}} Small{_}: True{}
     case Number{Flag{_}} Flag{_}: True{}
     case _ _: False{}
@@ -581,9 +605,13 @@ def swap(+at: Nat, +k: Nat, old: Value, v: Scalar, +rest: Record) ->
     case Part{Unsigned{_}} Small{_}: {==}
     case Part{Unsigned{_}} Flag{_}: {==}
     case Part{Header{_,_}} Long{_}: {==}
+    case Part{Array{_,_,_,_,_}} Long{_}: {==}
     case Part{Header{_,_}} Ones{_}: {==}
+    case Part{Array{_,_,_,_,_}} Ones{_}: {==}
     case Part{Header{_,_}} Small{_}: {==}
+    case Part{Array{_,_,_,_,_}} Small{_}: {==}
     case Part{Header{_,_}} Flag{_}: {==}
+    case Part{Array{_,_,_,_,_}} Flag{_}: {==}
 
 def hold(+at: Nat, +k: Nat, +old: Value, out: Maybe<&2,Record>) ->
   {W.keep_field(at,k,slot(old),image(out)) == image(held(at,k,old,out)) : W.Slot}:
@@ -842,9 +870,13 @@ def widths(old: Value, v: Scalar, ok: {accepts(old,v) == True{} : Bool}) -> {siz
     case Part{Unsigned{_}} Small{_}: Empty.absurd({2n == 1n : Nat},F.no(ok))
     case Part{Unsigned{_}} Flag{_}: Empty.absurd({2n == 1n : Nat},F.no(ok))
     case Part{Header{_,_}} Long{_}: Empty.absurd({4n == 8n : Nat},F.no(ok))
+    case Part{Array{_,_,_,_,_}} Long{_}: Empty.absurd({4n == 8n : Nat},F.no(ok))
     case Part{Header{_,_}} Ones{_}: Empty.absurd({4n == 8n : Nat},F.no(ok))
+    case Part{Array{_,_,_,_,_}} Ones{_}: Empty.absurd({4n == 8n : Nat},F.no(ok))
     case Part{Header{_,_}} Small{_}: Empty.absurd({4n == 1n : Nat},F.no(ok))
+    case Part{Array{_,_,_,_,_}} Small{_}: Empty.absurd({4n == 1n : Nat},F.no(ok))
     case Part{Header{_,_}} Flag{_}: Empty.absurd({4n == 1n : Nat},F.no(ok))
+    case Part{Array{_,_,_,_,_}} Flag{_}: Empty.absurd({4n == 1n : Nat},F.no(ok))
 
 def trapped(a: F.Access) -> Type:
   match a:

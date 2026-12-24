@@ -150,6 +150,7 @@ def arms_at(+x: W.Slot,+s: W.Stack,+a: W.Code,+b: W.Code,+t: W.Code,+m: Nat,+ls:
     case W.Address{_,_,_}: reject_at(t,m,limit)
     case W.Ref{_,_,_,_}: reject_at(t,m,limit)
     case W.Position{}: reject_at(t,m,limit)
+    case W.Ending{_}: reject_at(t,m,limit)
     case W.Output{_,_,_,_}: reject_at(t,m,limit)
     case W.OutputView{_}: reject_at(t,m,limit)
     case W.GrowthHeader{_}: reject_at(t,m,limit)

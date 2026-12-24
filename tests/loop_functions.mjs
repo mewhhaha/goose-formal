@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const BLOCK = 11, UNARY = 18, MEMBER = 21, INDEX = 22, SLICE = 23, IF = 27, LOOP = 30, MATCH = 31;
-const ARRAY = 5, TYPE_SLICE = 6, REF = 7, STRUCT = 8, ENUM = 9, TUPLE = 13;
+const BLOCK = 11, NAME = 17, UNARY = 18, MEMBER = 21, INDEX = 22, SLICE = 23, IF = 27, LOOP = 30, MATCH = 31;
+const TIMES = 23, TYPE_ARRAY = 5, TYPE_SLICE = 6, REF = 7, STRUCT = 8, ENUM = 9, TUPLE = 13;
 const PAD = 524288, CONTEXT = 34359738368;
 
 class Cycle extends Error {}
@@ -47,6 +47,30 @@ function component({nodes, types}, id, x, byIndex) {
   return -1;
 }
 
+// The type that a place expression names.
+function place({nodes, types, symbols}, node) {
+  const n = at(nodes, node);
+  if (n.kind === NAME && n.symbol >= 0) return at(symbols, n.symbol).type_id;
+  if (n.kind === MEMBER && n.symbol >= 0) return at(nodes, n.symbol).type_id;
+  if (n.kind === INDEX) {
+    const step = limited();
+    let array = at(nodes, n.left).type_id;
+    for (; kind(types, array) === REF; step()) array = types[array].element;
+    if ([TYPE_ARRAY, TYPE_SLICE].includes(kind(types, array))) return types[array].element;
+  }
+  if (n.kind === UNARY && n.integer === TIMES) {
+    const reference = at(nodes, n.left).type_id;
+    if (kind(types, reference) === REF) return types[reference].element;
+  }
+  return n.type_id;
+}
+
+const placeColumns = {
+  "nodes.kind": [NAME, MEMBER, INDEX, INDEX, INDEX, UNARY, BLOCK],
+  "types.kind": [TYPE_ARRAY, TYPE_SLICE, REF, REF, REF, STRUCT],
+  integer: [TIMES, TIMES, 1],
+};
+
 const nodeKinds = [IF, MATCH, BLOCK, LOOP, MEMBER, MEMBER, INDEX, SLICE, UNARY, UNARY, 17];
 const typeKinds = [TYPE_SLICE, REF, STRUCT, STRUCT, STRUCT, TUPLE, TUPLE];
 
@@ -55,14 +79,14 @@ const typeKinds = [TYPE_SLICE, REF, STRUCT, STRUCT, STRUCT, TUPLE, TUPLE];
 export const loopFunctions = {
   life_holds_scan: {
     list: true,
-    columns: {"types.kind": [ARRAY, ARRAY, STRUCT, STRUCT, ENUM, TUPLE, 1, 4, REF, TYPE_SLICE], length_storage: [0, 3, 3, -1]},
+    columns: {"types.kind": [TYPE_ARRAY, TYPE_ARRAY, STRUCT, STRUCT, ENUM, TUPLE, 1, 4, REF, TYPE_SLICE], length_storage: [0, 3, 3, -1]},
     answer({types, nodes}, type) {
       const step = limited(), work = [type];
       const add = x => { if (!work.includes(x)) work.push(x); };
       for (const type of work) {
         const t = at(types, type);
         if (t.kind === TYPE_SLICE || t.kind === REF && t.length_storage < 0) return true;
-        if (t.kind === ARRAY && t.element >= 0) add(t.element);
+        if (t.kind === TYPE_ARRAY && t.element >= 0) add(t.element);
         if ([STRUCT, ENUM, TUPLE].includes(t.kind)) {
           for (let f = t.first; f >= 0; f = at(nodes, f).next) {
             step();
@@ -169,6 +193,7 @@ export const loopFunctions = {
       return field;
     },
   },
+  cc_place_type: {columns: placeColumns, answer: place},
   ws_callees_subset: {answer: (_, a, b) => a.every(x => b.includes(x))},
 };
 

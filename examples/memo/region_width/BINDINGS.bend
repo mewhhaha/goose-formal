@@ -154,3 +154,50 @@ def setter_index() -> Nat:
 
 def checks() -> Bool:
   True{}
+
+def image_model(+p: S.Value,+i: S.Value) -> S.Value:
+  M.callee0(p,i)
+
+# The width query. A caller that contains it numbers its slots, constants
+# and callees differently, so the shared proofs ask for each of them.
+def region_slot(k: Nat) -> Nat:
+  k
+
+def region_mark(k: Nat) -> Nat:
+  k
+
+def region_image() -> Nat:
+  1n
+
+def region_prepare_index() -> Nat:
+  7n
+
+def region_prepare() -> G.Expr:
+  C.body7()
+
+def region_structs_gate() -> G.Expr:
+  C.gate0a()
+
+def region_structs_step() -> G.Expr:
+  C.step0a()
+
+def region_tuples_gate() -> G.Expr:
+  C.gate0b()
+
+def region_tuples_step() -> G.Expr:
+  C.step0b()
+
+def region_enums_gate() -> G.Expr:
+  C.gate0c()
+
+def region_enums_step() -> G.Expr:
+  C.step0c()
+
+def region_code() -> G.Expr:
+  C.region0(C.fold0a(),C.fold0b(),C.fold0c())
+
+def region_query(plan: S.Schedule,+mode: Nat,+r: S.Value,+i: S.Value,+a: S.Value) -> S.Value:
+  M.query0(plan,mode,r,i,a)
+
+def region_test(mode: Nat,+r: S.Value,+i: S.Value,+a: S.Value) -> S.Value:
+  M.test0(mode,r,i,a)

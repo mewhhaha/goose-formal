@@ -5,6 +5,7 @@ import ./ByteWord.bend as Y
 import ./Bits.bend as L
 import ./ConstantWrap.bend as X
 import ./Edges.bend as E
+import ./Enlarge.bend as N
 import ./LinkedGuard.bend as K
 import ./Positive.bend as P
 import ./RootPath.bend as R
@@ -16,7 +17,7 @@ import ./SignedOrder.bend as O
 # A loop over the elements of a table starts with one round more than the
 # table has elements. Its index and its remaining rounds always add up to
 # that number, so the rounds cannot run out before the index reaches the end.
-def Left(rounds: Nat, +at: Nat, +size: Nat) -> Type:
+def Left(rounds: Nat, +at: Nat, +size: Nat) -> Data:
   match rounds:
     case 0n:
       Empty
@@ -24,7 +25,7 @@ def Left(rounds: Nat, +at: Nat, +size: Nat) -> Type:
       {Nat.add(at,rest) == size : Nat}
 
 # Before the end, the next index is exact and the invariant holds again.
-def Turn(inside: Cmp, exact: Bool, +next: Nat, +rest: Nat, +size: Nat) -> Type:
+def Turn(inside: Cmp, exact: Bool, +next: Nat, +rest: Nat, +size: Nat) -> Data:
   match inside exact:
     case LT{} True{}:
       Left(rest,next,size)
@@ -132,6 +133,16 @@ def less(c: Cmp, below: {Cmp.is_lt(c) == True{} : Bool}) -> {c == LT{} : Cmp}:
       Empty.absurd({EQ{} == LT{} : Cmp},V.never(below))
     case GT{}:
       Empty.absurd({GT{} == LT{} : Cmp},V.never(below))
+
+# A value that passed a test for equality with a constant can be replaced.
+def equal(a: Nat, b: Nat, ok: {Nat.is_eq(a,b) == True{} : Bool}) -> {b == a : Nat}:
+  match a b:
+    case 0n 0n: {==}
+    case 0n 1n+j: Empty.absurd({1n+j == 0n : Nat},N.conflict(ok))
+    case 1n+i 0n: Empty.absurd({0n == 1n+i : Nat},N.conflict(ok))
+    case 1n+i 1n+j:
+      %equal(i,j,ok) : {1n+j == 1n+_ : Nat}
+      {==}
 
 # A loop that counts down from the length has one round more than its index.
 def Down(rounds: Nat, +at: Nat, +size: Nat) -> Type:

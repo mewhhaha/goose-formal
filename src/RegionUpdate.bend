@@ -21,7 +21,7 @@ def post(k: U.Scan) -> W.Code:
     case _: A.take(2n,A.after(47n,C.ops(1n)),W.End{})
 
 def call(k: U.Scan,op: W.Code) -> W.Code:
-  W.Call{T.recursion(),2n,op,post(k)}
+  W.Call{T.cc_region_width_index(),2n,op,post(k)}
 
 def changed(+k: U.Scan,+ls: W.Locals,r: E.Reply) -> B.Head:
   match r:

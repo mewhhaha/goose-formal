@@ -17,7 +17,7 @@ def ret() -> W.Code:
   A.after(57n,C.main())
 
 def last() -> W.Code:
-  A.after(1n,T.fold_body())
+  A.after(1n,T.cc_size_class_body())
 
 def leave(f: W.Flow,m: Nat) -> W.Flow:
   W.exec(last(),W.leave(f),m)

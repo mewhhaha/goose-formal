@@ -3,6 +3,7 @@ import ./CloneStable.bend as C
 import ./GuardRule.bend as G
 import ./ImageRule.bend as I
 import ./ImageTypeRule.bend as X
+import ./MemoStable.bend as K
 import ./RunRule.bend as R
 import ./Semantics.bend as S
 import ./Signed.bend as Z
@@ -14,16 +15,16 @@ import ./SizeTotal.bend as U
 
 # Relative-image misses publish at shift 4 even when the answer is false.
 def publish(+q: F.Probe,+ys: List<&2,List<&2,Nat>>,+i: Nat,+r: Maybe<&2,Bool>,
-            +safe: {F.stable(q) == True{} : Bool}) ->
+            +safe: {F.observable(q) == True{} : Bool}) ->
   C.Held(q,F.read(q,ys),G.write(ys,i,r)):
   match r:
     case None{}: Unit{}
     case Some{+b}:
       C.pick(q,F.read(q,ys),Nat.is_lt(i,S.rows(ys)),X.Flagged{b,G.changed(ys,i,b)},X.Failed{},
-        C.update(q,ys,i,4n,b,safe),Unit{})
+        K.update(q,ys,i,4n,b,safe,K.relative()),Unit{})
 
 def classified(+q: F.Probe,+old: Nat,+xs: List<&2,List<&2,Nat>>,+i: Nat,+r: D.Reply,
-               safe: {F.stable(q) == True{} : Bool},held: F.Held(q,old,r)) ->
+               safe: {F.observable(q) == True{} : Bool},held: F.Held(q,old,r)) ->
   C.Held(q,old,G.after(xs,i,r)):
   match r:
     case D.Failed{}: Unit{}
@@ -33,7 +34,7 @@ def classified(+q: F.Probe,+old: Nat,+xs: List<&2,List<&2,Nat>>,+i: Nat,+r: D.Re
       publish(q,ys,i,a,safe)
 
 def relative(+q: F.Probe,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,
-             +safe: {F.stable(q) == True{} : Bool}) ->
+             +safe: {F.observable(q) == True{} : Bool}) ->
   C.Held(q,F.read(q,ys),G.run(p,xs,ys,i)):
   +old = F.read(q,ys)
   +row = S.row_at(ys,i)
@@ -46,11 +47,11 @@ def relative(+q: F.Probe,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,Li
       C.select(q,ys,G.lookup(ys,i),miss,
         C.pick(q,old,Nat.is_eq(S.cell(row,0n),8n),computed,G.write(ys,i,Some{False{}}),
           classified(q,old,xs,i,X.classify(xs,ys,i,p),safe,
-            F.frame(S.schedule(1n+S.rows(ys),1n+S.rows(xs)),q,p,xs,ys,D.At{i},D.Class0{},safe)),
+            F.observe(S.schedule(1n+S.rows(ys),1n+S.rows(xs)),q,p,xs,ys,D.At{i},D.Class0{},safe)),
           publish(q,ys,i,Some{False{}},safe))),Unit{}))
 
 def observe(+q: F.Probe,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,
-            safe: {F.stable(q) == True{} : Bool}) ->
+            safe: {F.observable(q) == True{} : Bool}) ->
   C.Held(q,F.read(q,ys),R.run(p,xs,ys,i)):
   +old = F.read(q,ys)
   +row = S.row_at(ys,i)
@@ -70,7 +71,7 @@ def stable(+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i
   C.Frame(ys,zs):
   +q => valid =>
     %same : C.Held(q,F.read(q,ys),_)
-    observe(q,p,xs,ys,i,valid)
+    observe(q,p,xs,ys,i,F.accepted(q,valid))
 
 # Reuse the reply equality to obtain a fresh frame at each probe.
 def Done(p: S.Policy,xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,i: Nat,
