@@ -63,7 +63,8 @@ class Uses:
         todo = [nodes[root]["right"]]
         while todo:
             n = nodes[todo.pop()]
-            todo += [n[k] for k in CHILDREN if n[k] >= 0]
+            # A block that the compiler has not parsed keeps a token on its left.
+            todo += [n[k] for k in CHILDREN if n[k] >= 0 and not (k == "left" and n["kind"] == 11)]
             if n["kind"] == 17 and is_variable(ir, n["symbol"]):
                 self.names.append(n["id"])
             elif n["kind"] == 36:

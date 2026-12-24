@@ -496,7 +496,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
         mark = "" if checked[-1] is None else checked[-1].reading
         selectors.extend([request.function, mark + str(node["id"])])
     if archive:
-        modulecheck.require_selection(tables, [int(i.lstrip("+=")) for i in selectors[1::2]], tree, complete)
+        modulecheck.require_selection(tables, [int(i.lstrip("$+=")) for i in selectors[1::2]], tree, complete)
         (archive / "Checked.json").write_bytes(ir)
     extractor_sha = digest(command[0].read_bytes())
     try:
@@ -504,7 +504,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
     except ValueError as error:
         if len(requests) != 1:
             raise
-        root = tables["nodes"][int(selectors[1].lstrip("+="))]
+        root = tables["nodes"][int(selectors[1].lstrip("$+="))]
         token = tables["tokens"][root["token"]]
         where = f"{targets[0]}:{token['line']}:{token['column']}"
         raise ValueError(f"{where}: {requests[0].function}: {error}") from error

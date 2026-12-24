@@ -13,6 +13,7 @@ from . import slots
 from .general_loops import GeneralLoops
 from .loops import loop_limits, write_limits
 from .numeral import integer
+from .variables import with_record
 
 
 # Type IDs in goosew selfhost/model.goose, checked against the type table.
@@ -175,16 +176,26 @@ class Selector:
         return capture_root(self._ir, self.select(name, params, module)["id"], general=general)
 
     def read(self, name, params=None, module=0, general=False):
-        """Capture a function by its shape, or else with the general rule for loops."""
+        """Capture a function by its shape, or else with the general rule for loops.
+
+        Only a function that both refuse is read with module variables as
+        the fields of a record.
+        """
         if general:
             return self.capture(name, params, module, general=True)
         try:
             return self.capture(name, params, module)
         except ValueError as error:
-            try:
-                return self.capture(name, params, module, general=True)
-            except ValueError:
-                raise error from None
+            root = self.select(name, params, module)["id"]
+            for ir, loops in ((self._ir, True), (None, False), (None, True)):
+                ir = ir or with_record(self._ir, root)
+                if ir is None:
+                    break
+                try:
+                    return capture_root(ir, root, general=loops)
+                except ValueError:
+                    pass
+            raise error from None
 
 
 def select(ir, name, params=None, module=0):
@@ -966,11 +977,13 @@ class Capture:
         """The mark that asks the extractor for the same reading of the function.
 
         A plus sign selects the general reading of loops, an equals sign the
-        reading of one statement at a time.
+        reading of one statement at a time. A dollar sign comes first when
+        module variables are read as the fields of a record.
         """
+        shared = "$" if holds_variables(self.evidence["functions"][0]) else ""
         if self.evidence.get("general"):
-            return "+"
-        return "=" if "steps" in (self.emission or {}) else ""
+            return shared + "+"
+        return shared + ("=" if "steps" in (self.emission or {}) else "")
 
     @property
     def globals(self):
