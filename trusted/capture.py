@@ -651,7 +651,7 @@ class Capture:
                 "unexpected trace or push beside an embedded record")
         record = "S.blank()" if self.trace is None else f"S.put({self.trace}n, S.bit(True{{}}), S.blank())"
         for i, field in reversed(list(enumerate(leaves(layout), first))):
-            tag = ("buffer" if self.emission and self.emission["code"] == field["ordinal"]
+            tag = ("buffer" if self.emission and self.emission.get("code") == field["ordinal"]
                    and layout is self.records[self.written] else
                    "view" if packed_bytes(field.get("table", {})) else
                    "table" if "table" in field else "bit" if field["type"] == 1 else
@@ -913,8 +913,8 @@ class Capture:
 
     @property
     def code_field(self):
-        """The byte buffer that an emission function appends to."""
-        return next(f for f in self.written_fields if f["ordinal"] == self.emission["code"])
+        """The byte buffer that an emission function appends to, if there is one."""
+        return next((f for f in self.written_fields if f["ordinal"] == self.emission.get("code")), None)
 
     @property
     def stores(self):
@@ -2796,9 +2796,10 @@ class Projection:
         found = (self.idle_loops, self.inner_tables, len(self.free_rows)) != before
         require(self.idle_loops == before[0] or key == next(iter(self.functions)) and "idle_loops" in entry,
                 "a growth loop needs the entry condition of the checked function")
-        require(not (self.flag_columns & set(slots) or found) or "keyed" in entry,
+        stepped = "steps" in entry.get("emission", {})
+        require(not (self.flag_columns & set(slots) or found) or "keyed" in entry or stepped,
                 "expected fixed-length embedded tables")
-        require(key not in self.borrowed_rows or "keyed" in entry or "resized" in entry,
+        require(key not in self.borrowed_rows or "keyed" in entry or "resized" in entry or stepped,
                 "expected fixed-length embedded tables")
         # A record passed by value may be the caller's own row. Without a
         # write, a copy and the original can't be told apart.
