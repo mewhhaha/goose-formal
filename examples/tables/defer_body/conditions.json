@@ -1,0 +1,17 @@
+[
+  {"function": "check_in_defer_body", "requires":
+    ["&&",
+      ["along", "at", ["field", "c", "loop_stack"], ["signed>=", "at", 0],
+        ["&&", ["<", "at", ["len", ["field", "c", "loop_stack"]]],
+          ["<", ["cell", ["field", "c", "loop_stack"], "at", "node"], ["len", ["field", "p", "nodes"]]]],
+        ["i64.sub", "at", 1], ["i64.sub", ["field", "c", "loop_count"], 1]],
+      ["along", "owner", ["field", "p", "nodes"], ["signed>=", "owner", 0],
+        ["&&", ["<", "owner", ["len", ["field", "p", "nodes"]]],
+          ["||", ["||", ["!=", ["widen", ["cell", ["field", "p", "nodes"], "owner", "kind"]], 43],
+                        ["negative", ["cell", ["field", "p", "nodes"], "owner", "symbol"]]],
+            ["<", ["widen", ["cell", ["field", "p", "nodes"], "owner", "symbol"]], ["len", ["field", "p", "symbols"]]]]],
+        ["if", ["||", ["!=", ["widen", ["cell", ["field", "p", "nodes"], "owner", "kind"]], 43],
+                      ["negative", ["cell", ["field", "p", "nodes"], "owner", "symbol"]]],
+          -1, ["cell", ["field", "p", "symbols"], ["cell", ["field", "p", "nodes"], "owner", "symbol"], "owner"]],
+        ["field", "c", "function_node"]]]}
+]

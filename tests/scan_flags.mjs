@@ -93,6 +93,39 @@ export function scanFlags(name, call, memory, signature, wasm) {
 
 // The example reads a flag at the start of an unaligned row and writes its
 // value. It may change one scalar of either record as well.
+// A byte array is written next to a record. Copy also reads one of the same type.
+export function storeByte(name, call, memory, signature, wasm) {
+  const log = 111, memo = 211, source = 251, headers = [311, 351], rows = [407, 431], sizes = [5, 3];
+  const bytes = Buffer.from(memory.buffer, 0, 512);
+  const pointers = name === "copy" ? [log, memo, source] : [log, memo];
+  const addresses = [undefined, {bytes: rows[0]}, {bytes: rows[1]}].slice(0, pointers.length);
+  let calls = 0, traps = 0;
+  for (const seed of [0, 0x67, 0xff]) for (const id of [0n, 1n, 2n, 3n, 4n, 5n, -1n, 1n << 32n]) {
+    bytes.fill(seed);
+    for (const [i, record] of [memo, source].entries()) {
+      bytes.writeUInt32LE(headers[i], record);
+      bytes.fill(0, headers[i], headers[i] + 24);
+      bytes.writeUInt32LE(rows[i], headers[i]);
+      bytes.writeUInt32LE(sizes[i], headers[i] + 4);
+    }
+    for (let i = 0; i < sizes[1]; i++) bytes[rows[1] + i] = 91 * i + 200;
+    checkStores({signature, wasm}, memory, pointers, {addresses});
+    const expected = Buffer.from(bytes);
+    const size = name === "copy" ? Math.min(...sizes) : sizes[0];
+    if (id < 0n || id >= size) {
+      assert.throws(() => call(...pointers, id), /unexpected import call abort/);
+      traps++;
+    } else {
+      expected[rows[0] + Number(id)] = name === "clear" ? 0 : name === "fill" ? 255 : bytes[rows[1] + Number(id)];
+      expected.writeBigInt64LE(id, log);
+      call(...pointers, id);
+      assert.deepEqual(bytes, expected);
+      calls++;
+    }
+  }
+  console.log(name, "passed", calls, "calls and", traps, "traps");
+}
+
 export function chooseRecord(name, call, memory, signature, wasm) {
   const log = 111, items = 211, header = 311, rows = 407, size = 3, stride = 9;
   const bytes = Buffer.from(memory.buffer, 0, 512);

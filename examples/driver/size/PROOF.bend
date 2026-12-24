@@ -43,21 +43,80 @@ def around(+xs: List<&2,Nat>, +p: S.Policy, +number: S.Value) -> S.Value:
 def fuel(+xs: List<&2,Nat>) -> Nat:
   S.visits(text(xs,S.Modulo{0n}))
 
-def frame(+xs: List<&2,Nat>, +p: S.Policy) -> G.Env:
-  +z = S.word(0n)
-  +t = text(xs,p)
-  G.Bind{9n,z,G.Bind{8n,z,G.Bind{7n,z,G.Bind{6n,t,G.Bind{5n,z,G.Bind{4n,t,G.Bind{1n,short(xs,p),G.Bind{2n,shift(xs,p),
-    G.Bind{3n,byte(xs,p),G.Bind{2n,z,G.Bind{1n,end(xs,p),G.Bind{1n,S.length(S.view(xs)),C.inputs(xs)}}}}}}}}}}}}
+# The reader checks the letters first. Everything from the call of the
+# number reader on is its last part. The proof takes these two apart, so
+# that neither one repeats the other's terms.
+def late(e: G.Expr) -> G.Expr:
+  match e:
+    case G.Block{body}:
+      late(body)
+    case G.If{test,yes,no}:
+      late(no)
+    case G.Let{+slot,+x,+rest}:
+      Bool.pick(G.Expr,Nat.is_eq(slot,14n),G.Let{slot,x,rest},late(rest))
+    case _:
+      G.Abort{}
 
-def closed(+xs: List<&2,Nat>, +p: S.Policy, t: S.Value) -> S.Value:
-  +x = text(xs,p)
+# The same tree with another last part.
+def graft(e: G.Expr, +last: G.Expr) -> G.Expr:
+  match e:
+    case G.Block{body}:
+      G.Block{graft(body,last)}
+    case G.If{test,yes,no}:
+      G.If{test,yes,graft(no,last)}
+    case G.Let{+slot,+x,+rest}:
+      Bool.pick(G.Expr,Nat.is_eq(slot,14n),last,G.Let{slot,x,graft(rest,last)})
+    case _:
+      G.Abort{}
+
+# The bindings in front of the last part.
+def outer(+xs: List<&2,Nat>, +p: S.Policy) -> G.Env:
+  G.Bind{1n,short(xs,p),G.Bind{2n,shift(xs,p),G.Bind{3n,byte(xs,p),G.Bind{2n,S.word(0n),
+    G.Bind{1n,end(xs,p),G.Bind{1n,S.length(S.view(xs)),C.inputs(xs)}}}}}}
+
+def expanded(+sizes: G.Env) -> G.Expr:
+  G.unfold(16n,False{},late(C.tree()),sizes)
+
+def letters(+xs: List<&2,Nat>, +p: S.Policy, +last: S.Value) -> S.Value:
+  +e = end(xs,p)
+  +n = short(xs,p)
+  S.seq(e,S.choose(S.binary(S.Eq{},p,e,S.word(0n)),Scan.none(),S.seq(byte(xs,p),S.seq(shift(xs,p),S.seq(n,
+    S.choose(S.binary(S.Or{},p,S.binary(S.Eq{},p,n,S.word(0n)),S.binary(S.SignedGt{},p,n,S.word(18n))),Scan.none(),last))))))
+
+def head(+xs: List<&2,Nat>, +p: S.Policy, +last: G.Expr) ->
+  {G.execute(graft(C.tree(),last),C.inputs(xs),p) == letters(xs,p,G.execute(last,outer(xs,p),p)) : S.Value}:
+  {==}
+
+def split(+xs: List<&2,Nat>) ->
+  {G.prepare(C.tree(),C.inputs(xs)) == graft(C.tree(),expanded(outer(xs,S.Modulo{0n}))) : G.Expr}:
+  {==}
+
+def slice(+e: G.Env) -> S.Value:
+  Scan.front(G.lookup(e,0n),G.lookup(e,1n))
+
+def frame(+e: G.Env) -> G.Env:
+  +z = S.word(0n)
+  +t = slice(e)
+  G.Bind{9n,z,G.Bind{8n,z,G.Bind{7n,z,G.Bind{6n,t,G.Bind{5n,z,G.Bind{4n,t,e}}}}}}
+
+def closed(+p: S.Policy, +x: S.Value, t: S.Value) -> S.Value:
   S.seq(x,D.close(p,S.length(x),S.seq(x,t)))
+
+def number(+sizes: G.Env, +e: G.Env, +p: S.Policy) ->
+  {G.execute(expanded(sizes),e,p) ==
+    Scan.judge(p,G.lookup(e,2n),Scan.trial(S.visits(slice(sizes)),p,slice(e))) : S.Value}:
+  %Source.raw(S.visits(slice(sizes)),Source.Size{},frame(e),p) :
+    {G.execute(expanded(sizes),e,p) == Scan.judge(p,G.lookup(e,2n),closed(p,slice(e),_)) : S.Value}
+  {==}
 
 def evaluated(+xs: List<&2,Nat>, +p: S.Policy) ->
   {G.eval(C.tree(),C.inputs(xs),p) == around(xs,p,Scan.trial(fuel(xs),p,text(xs,p))) : S.Value}:
-  %Source.raw(fuel(xs),Source.Size{},frame(xs,p),p) :
-    {G.eval(C.tree(),C.inputs(xs),p) == around(xs,p,closed(xs,p,_)) : S.Value}
-  {==}
+  +sizes : G.Env = outer(xs,S.Modulo{0n})
+  +e : G.Env = outer(xs,p)
+  %Equal.sym(G.Expr,G.prepare(C.tree(),C.inputs(xs)),graft(C.tree(),expanded(sizes)),split(xs)) :
+    {G.execute(_,C.inputs(xs),p) == around(xs,p,Scan.trial(fuel(xs),p,text(xs,p))) : S.Value}
+  %number(sizes,e,p) : {G.execute(graft(C.tree(),expanded(sizes)),C.inputs(xs),p) == letters(xs,p,_) : S.Value}
+  head(xs,p,expanded(sizes))
 
 # The text of the number as one expression. Each binding is written out.
 def less(+e: G.Expr) -> G.Expr:
@@ -107,7 +166,7 @@ def model(+n: Nat, +xs: S.Value, +v: S.Value, +start: S.Value, +t: S.Value) ->
 def modeled(+xs: List<&2,Nat>) -> {Model.run(xs) == Scan.size(S.Exact{},S.view(xs)) : S.Value}:
   +z = S.word(0n)
   +x = text(xs,S.Exact{})
-  %model(S.visits(x),x,z,z,z) : {Model.run(xs) == around(xs,S.Exact{},closed(xs,S.Exact{},_)) : S.Value}
+  %model(S.visits(x),x,z,z,z) : {Model.run(xs) == around(xs,S.Exact{},closed(S.Exact{},x,_)) : S.Value}
   {==}
 
 def translation(+xs: List<&2,Nat>) -> {Model.run(xs) == G.eval(C.tree(),C.inputs(xs),S.Exact{}) : S.Value}:

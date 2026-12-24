@@ -7,7 +7,7 @@ import ./Wasm.bend as W
 import ./CodeSplit.bend as A
 import ./NestFrame.bend as H
 import ./NestFlow.bend as N
-import ./NestStep.bend as E
+import ./NestReply.bend as R
 import ./NestSpec.bend as Q
 import ./SelectedFlow.bend as F
 import ./Target.bend as T
@@ -119,7 +119,7 @@ def passed(+f: W.Flow, +ls: W.Locals, +m: Nat, +r: Maybe<&2,Bool>, ok: {H.finish
   +g = H.answer(ls,r)
   N.exec(give(),W.leave(W.nested_exec(keep(),W.resume(f,ls),m)),W.leave(W.nested_exec(keep(),g,m)),m,
     N.leave(W.nested_exec(keep(),W.resume(f,ls),m),W.nested_exec(keep(),g,m),
-      N.exec(keep(),W.resume(f,ls),g,m,E.call_path(f,ls,r,ok))))
+      N.exec(keep(),W.resume(f,ls),g,m,R.call_path(f,ls,r,ok))))
 
 def called(+f: W.Flow, +ls: W.Locals, +m: Nat, +r: Maybe<&2,Bool>, ok: {H.finish(f) == H.end(r) : W.Flow},
            last: {H.project(after(H.answer(ls,r),m)) == H.end(r) : W.Flow}) ->

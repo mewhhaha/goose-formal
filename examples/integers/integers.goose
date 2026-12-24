@@ -1,0 +1,39 @@
+// Operations on integers narrower than i64, and between widths.
+fn add_u8(a: u8, b: u8) -> u8 { return a + b; }
+fn add_letter(a: u8) -> u8 { return a + 32; }
+fn negate_i32(a: i32) -> i32 { return -a; }
+fn flip_i32(a: i32) -> i32 { return ~a; }
+fn sign_i32(a: i32) -> i32 { return a >> 31; }
+fn shift_i32(a: i32) -> i32 { return a << 4; }
+fn or_i32(a: i32, b: i32) -> i32 { return a | b; }
+fn xor_i32(a: i32, b: i32) -> i32 { return a ^ b; }
+fn xor_i64(a: i64, b: i64) -> i64 { return a ^ b; }
+fn and_u16(a: u16, b: u16) -> u16 { return a & b; }
+fn flip_u8(a: u8) -> u8 { return ~a; }
+fn flip_u16(a: u16) -> u16 { return ~a; }
+fn add_mixed(a: i64, b: u8) -> i64 { return a + b; }
+fn sub_mixed(a: i64, b: u8) -> i64 { return a - b; }
+fn wide_bits(a: i32) -> u64 { return a as! u64; }
+fn wrap_i32(a: i64) -> i32 { return a as! i32; }
+fn from_i8(a: i8) -> i64 { return a as i64; }
+fn from_u16(a: u16) -> i32 { return a as i32; }
+fn from_u64(a: u64) -> i32 { return a as i32; }
+fn to_u64(a: i32) -> u64 { return a as u64; }
+fn to_u32(a: i32) -> u32 { return a as u32; }
+fn same_i8(a: i8, b: i8) -> bool { return a == b; }
+fn is_two(a: i8) -> bool { return a == 2; }
+fn same_i16(a: i16, b: i16) -> bool { return a == b; }
+fn below_i16(a: i16, b: i16) -> bool { return a < b; }
+fn reach_i16(a: i16, b: i16) -> bool { return a >= b; }
+fn negative_i16(a: i16) -> bool { return a < 0; }
+fn other_u16(a: u16, b: u16) -> bool { return a != b; }
+fn below_u16(a: u16, b: u16) -> bool { return a < b; }
+fn above_mixed(a: i16, b: i64) -> bool { return a > b; }
+fn below_mixed(a: i32, b: i64) -> bool { return a < b; }
+fn equal_mixed(a: i64, b: u16) -> bool { return a == b; }
+fn at_most_minus(a: i32) -> bool { return a <= -2; }
+fn below_minus(a: i32) -> bool { return a < -2147483648; }
+fn above_minus(a: i32) -> bool { return a > -70000; }
+fn over_minus_one(a: i32) -> bool { return a > -1; }
+fn to_minus_one(a: i32) -> bool { return a <= -1; }
+fn under_minus_one(a: i32) -> bool { return a < -1; }

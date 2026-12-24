@@ -353,8 +353,20 @@ def set_word(xs: List<&2,List<&2,Nat>>, index: Nat, column: Nat, value: Value) -
     case Good{Word{x}}: set_row(xs,index,column,x)
     case _: Fault{}
 
+# The number stored for a word of all ones. No store into an empty table
+# succeeds, so that case is arbitrary. Taking the table as an argument
+# stops a symbolic store from ever expanding 2^64 - 1 in unary.
+def ones_in(xs: List<&2,List<&2,Nat>>, width: Nat) -> Nat:
+  match xs:
+    case Nil{}: 0n
+    case row <> rest: Z.mask(width)
+
+def all_ones(xs: List<&2,List<&2,Nat>>) -> Nat:
+  ones_in(xs,64n)
+
 def revise(out: Atom, change: Atom) -> Value:
   match out change:
+    case Table{+xs} Pair{Word{i},Pair{Word{c},Limit{True{},0n}}}: set_row(xs,i,c,all_ones(xs))
     case Table{xs} Pair{Word{i},Pair{Word{c},v}}: set_word(xs,i,c,decoded(Good{v}))
     case _ _: Fault{}
 
@@ -397,6 +409,12 @@ def resize_rows(+xs: List<&2,List<&2,Nat>>, +target: Nat, +cells: List<&2,Cell>)
   +n = rows(xs)
   within(enlarges(n,target),
     table(join_rows(xs,repeated_cells(shortfall(n,target),cells))))
+
+# Removing every row keeps the array, so a later resize starts at zero.
+def clear(array: Value) -> Value:
+  match array:
+    case Good{Table{xs}}: table(Nil{})
+    case _: Fault{}
 
 def resize(array: Atom, change: Atom) -> Value:
   match array change:
@@ -612,6 +630,14 @@ def widen16(v: Value) -> Value:
     case _:
       Fault{}
 
+# An i8 is widened to i32 in the same way.
+def widen8(v: Value) -> Value:
+  match v:
+    case Good{Int{8n, n}}:
+      word(B.extend(7n, 24n, n))
+    case _:
+      Fault{}
+
 # I32 fields carry their unsigned representation until a signed
 # operation interprets the sign bit. Widening preserves the signed value.
 def widen32(v: Value) -> Value:
@@ -716,6 +742,27 @@ def fits32(v: Value) -> Bool:
       Bool.or(Bool.not(Z.high(31n,x)),Nat.is_eq(B.extend(31n,32n,B.low(32n,x)),x))
     case _:
       False{}
+
+# An i64 fits a signed integer of 1+k bits when it is a nonnegative
+# number below 2^k, or when sign extension of its low bits restores it.
+def fits_int(+k: Nat, v: Value) -> Bool:
+  match v:
+    case Good{Word{+x}}:
+      Bool.or(Bool.not(Z.high(k,x)),Nat.is_eq(B.extend(k,Nat.sub(63n,k),B.low(1n+k,x)),x))
+    case _:
+      False{}
+
+def int_low(width: Atom, value: Atom) -> Value:
+  match width value:
+    case Word{+w} Word{x}: Good{Int{w,B.low(w,x)}}
+    case _ _: Fault{}
+
+def cast_int(policy: Policy, +k: Nat, +v: Value) -> Value:
+  match policy:
+    case Exact{}:
+      within(fits_int(k,v),apply(~int_low,word(1n+k),v))
+    case Modulo{m}:
+      apply(~int_low,word(1n+k),v)
 
 def cast32(policy: Policy, +v: Value) -> Value:
   match policy:
@@ -841,6 +888,22 @@ def paced(links: Nat, limit: Nat) -> Nat:
   match links:
     case 0n: limit
     case 1n+k: paced(k,limit)
+
+# The same for a loop over integers: the limit is read past one of the
+# values it starts from. A loop with two ways on would otherwise double
+# in size with each round a proof opens.
+def past(n: Nat, limit: Nat) -> Nat:
+  match n:
+    case 0n: limit
+    case 1n+k: limit
+
+def amount(v: Value) -> Nat:
+  match v:
+    case Good{Word{n}}: n
+    case _: 0n
+
+def held(v: Value, limit: Nat) -> Nat:
+  past(amount(v),limit)
 
 def schedule(depth: Nat, +links: Nat) -> Schedule:
   match depth:
@@ -999,6 +1062,38 @@ def earlier(table: Value, key: Nat, narrow: Bool) -> Value:
     case _:
       Fault{}
 
+# The same test of every row with one limit for the whole table.
+def beneath(xs: List<&2,List<&2,Nat>>, +limit: Nat, +key: Nat, +narrow: Bool) -> Bool:
+  match xs:
+    case Nil{}:
+      True{}
+    case row <> more:
+      Bool.and(prior(link(narrow,cell(row,key)),limit),beneath(more,limit,key,narrow))
+
+def below(limit: Value, table: Value, key: Nat, narrow: Bool) -> Value:
+  match limit table:
+    case Good{Word{n}} Good{Table{xs}}:
+      bit(beneath(xs,n,key,narrow))
+    case _ _:
+      Fault{}
+
+# Every cell of an i32 column is a 32-bit pattern. This holds for each
+# table in memory, but a list of naturals can also hold larger cells.
+def short_column(xs: List<&2,List<&2,Nat>>, +key: Nat) -> Bool:
+  match xs:
+    case Nil{}:
+      True{}
+    case row <> more:
+      +x = link(True{},cell(row,key))
+      Bool.and(Nat.is_eq(link(True{},B.low(32n,x)),x),short_column(more,key))
+
+def short_cells(table: Value, key: Nat) -> Value:
+  match table:
+    case Good{Table{xs}}:
+      bit(short_column(xs,key))
+    case _:
+      Fault{}
+
 # A link may name any row of the target, in either direction. Only a
 # negative link has no row.
 def targets(xs: List<&2,List<&2,Nat>>, +key: Nat, +narrow: Bool, +limit: Nat) -> Bool:
@@ -1026,6 +1121,22 @@ def intervals(xs: List<&2,List<&2,Nat>>, +lo: Nat, +hi: Nat, +size: Nat) -> Bool
 def valid_views(table: Value, lo: Nat, hi: Nat, data: Value) -> Value:
   match table data:
     case Good{Table{xs}} Good{View{_,size,_}}: bit(intervals(xs,lo,hi,size))
+    case _ _: Fault{}
+
+# Each row names a run of another table by its first row and a count,
+# both signed i32. A run without rows can have any first row.
+def runs(xs: List<&2,List<&2,Nat>>, +first: Nat, +count: Nat, +size: Nat) -> Bool:
+  match xs:
+    case Nil{}: True{}
+    case +row <> more:
+      +a = cell(row,first)
+      +c = cell(row,count)
+      Bool.and(Bool.or(Nat.is_eq(link(True{},c),0n),Bool.and(Bool.and(Bool.not(Cmp.is_lt(Z.compare32(a,0n))),Bool.not(Cmp.is_lt(Z.compare32(c,0n)))),
+        Nat.is_le(Nat.add(link(True{},a),link(True{},c)),size))),runs(more,first,count,size))
+
+def valid_runs(table: Value, first: Nat, count: Nat, target: Value) -> Value:
+  match table target:
+    case Good{Table{xs}} Good{Table{ys}}: bit(runs(xs,first,count,rows(ys)))
     case _ _: Fault{}
 
 # A row selector uses only the observed columns of the current row.
@@ -1124,6 +1235,30 @@ def follow(n: Nat, +xs: List<&2,List<&2,Nat>>, +key: Nat, +narrow: Bool,
         within(Nat.is_lt(i,rows(xs)),Bool.pick(Value,follows(row_gate(gate),i,row),
           follow(k,xs,key,narrow,gate,link(narrow,cell(row,key))),word(i))))
 
+# Whether an ordered search has yet to reach its limit. The other form
+# looks for the limit itself.
+def ahead(below: Bool, +limit: Nat, +i: Nat) -> Bool:
+  Bool.and(Cmp.is_ge(Z.compare(i,0n)),
+    Bool.pick(Bool,below,Cmp.is_lt(Z.compare(i,limit)),Nat.is_ne(i,limit)))
+
+# Search a linked list with one index trailing behind. The answer is the
+# row before the stop and the stop itself, either of which can be
+# negative. A cycle or a missing row has no result.
+def trail_from(n: Nat, +xs: List<&2,List<&2,Nat>>, +key: Nat, +below: Bool, +limit: Nat,
+               +previous: Atom, +i: Nat) -> Value:
+  match n:
+    case 0n: Fault{}
+    case 1n+k:
+      Bool.pick(Value,ahead(below,limit,i),
+        within(Nat.is_lt(i,rows(xs)),trail_from(k,xs,key,below,limit,Word{i},cell(row_at(xs,i),key))),
+        Good{Pair{previous,Word{i}}})
+
+def trail(table: Value, key: Nat, below: Bool, limit: Value, previous: Value, start: Value) -> Value:
+  match table limit previous start:
+    case Good{Table{+xs}} Good{Word{x}} Good{p} Good{Word{i}}:
+      trail_from(1n+rows(xs),xs,key,below,x,p,i)
+    case _ _ _ _: Fault{}
+
 def path_end(start: Value, table: Value, key: Nat, narrow: Bool, gate: Gate) -> Value:
   match start table:
     case Good{Word{i}} Good{Table{+xs}}:
@@ -1181,6 +1316,23 @@ def linked(n: Nat, +xs: List<&2,List<&2,Nat>>, +key: Nat, +narrow: Bool,
 type CheckChild is Data:
   DirectChild{}
   ViaChild{gate: Gate, column: Nat, narrow: Bool}
+
+# A caller of a query with a depth limit knows its number of calls as a
+# plain constant, and comparing two terms could unroll them all. This
+# returns the same number for every input, but waits until it is known.
+def after_known(input: Nat, +calls: Nat) -> Nat:
+  match input:
+    case 0n: calls
+    case 1n+_: calls
+
+# Calls for a query that stops once its depth exceeds the last one: one
+# per depth from zero on, and the call past the last depth, which still
+# runs in order to return early. An entry at a larger depth needs fewer.
+# One at a negative depth may need more, and then has no result.
+def allowed(+last: Nat, start: Value) -> Nat:
+  match start:
+    case Good{Word{n}}: after_known(n,2n+last)
+    case _: 2n+last
 
 def indirect(test: CheckChild, +xs: List<&2,List<&2,Nat>>, +i: Nat) -> Bool:
   match test:
@@ -1286,6 +1438,84 @@ def member(record: Value, ordinal: Nat) -> Value:
       find_field(r, ordinal)
     case Fault{}:
       Fault{}
+
+# A path goes from row to row. Each step enters a table of the record at
+# the index in a signed column of the current row, or ends at a negative
+# index. A route starts at the rows its gate selects and takes its steps
+# in order. Its last row belongs to the first table again when it returns.
+type Step is Data:
+  Step{field: Nat, column: Nat, narrow: Bool}
+  # The query reads the row without a test for a negative link.
+  Need{field: Nat, column: Nat, narrow: Bool}
+
+type Route is Data:
+  Route{gate: Gate, steps: List<&2,Step>, returns: Bool}
+
+type Place is Data:
+  Ended{}
+  Missing{}
+  Found{index: Nat, cells: List<&2,Nat>}
+
+def landing(+ended: Bool, +inside: Bool, +i: Nat, +row: List<&2,Nat>) -> Place:
+  Bool.pick(Place,ended,Ended{},Bool.pick(Place,inside,Found{i,row},Missing{}))
+
+def enter(table: Value, +i: Nat) -> Place:
+  match table:
+    case Good{Table{+xs}}: landing(Cmp.is_lt(Z.compare(i,0n)),Nat.is_lt(i,rows(xs)),i,row_at(xs,i))
+    case _: Missing{}
+
+def needed(at: Place) -> Place:
+  match at:
+    case Ended{}: Missing{}
+    case Missing{}: Missing{}
+    case Found{i,row}: Found{i,row}
+
+def travel(steps: List<&2,Step>, +r: Value, +returns: Bool, at: Place) -> Place:
+  match steps at:
+    case _ Ended{}: Ended{}
+    case _ Missing{}: Missing{}
+    case Nil{} Found{i,row}: Bool.pick(Place,returns,Found{i,row},Ended{})
+    case Step{field,column,narrow} <> more Found{_,row}:
+      travel(more,r,returns,enter(member(r,field),link(narrow,cell(row,column))))
+    case Need{field,column,narrow} <> more Found{_,row}:
+      travel(more,r,returns,needed(enter(member(r,field),link(narrow,cell(row,column)))))
+
+def depart(on: Bool, steps: List<&2,Step>, +r: Value, +returns: Bool, at: Place) -> Place:
+  Bool.pick(Place,on,travel(steps,r,returns,at),Ended{})
+
+# Every row within n routes of a place has only routes that end or find a
+# row. The place itself must exist, whatever the number. The first
+# argument says whether a path may still be at a row after n routes.
+def walked(+open: Bool, n: Nat, todo: List<&2,Route>, +routes: List<&2,Route>, +r: Value, at: Place) -> Bool:
+  match n todo at:
+    case _ _ Ended{}: True{}
+    case _ _ Missing{}: False{}
+    case 0n _ Found{_,_}: open
+    case 1n+_ Nil{} Found{_,_}: True{}
+    case 1n+ +m Route{gate,steps,returns} <> more Found{+i,+row}:
+      Bool.and(walked(open,m,routes,routes,r,depart(follows(gate,i,row),steps,r,returns,Found{i,row})),
+        walked(open,1n+m,more,routes,r,Found{i,row}))
+
+# The rows that a query visits from a row at the given depth.
+def reaches(+r: Value, +field: Nat, +routes: List<&2,Route>, +last: Nat, start: Value, depth: Value) -> Value:
+  match start depth:
+    case Good{Word{i}} Good{Word{d}}:
+      bit(walked(True{},Nat.sub(1n+last,d),routes,routes,r,enter(member(r,field),i)))
+    case _ _: Fault{}
+
+def row_count(table: Value) -> Nat:
+  match table:
+    case Good{Table{xs}}: rows(xs)
+    case _: 0n
+
+# Every path from a row ends before it has visited more rows than the
+# table holds. A path that comes back to a row never ends.
+def ends(+r: Value, +field: Nat, +routes: List<&2,Route>, start: Value) -> Value:
+  match start:
+    case Good{Word{i}}:
+      +table = member(r,field)
+      bit(walked(False{},row_count(table),routes,routes,r,enter(table,i)))
+    case _: Fault{}
 
 # Update an existing field. Keep the order and all other fields. A
 # missing key or a failed right-hand side makes the whole update fail.
@@ -1544,11 +1774,13 @@ def debit(policy: Policy, negative: Bool, a: Nat, b: Nat) -> Value:
       subtract(p, a, b)
 
 def multiply(width: Nat, a: Nat, b: Nat) -> Nat:
-  match a:
-    case 0n:
+  match a b:
+    case 0n _:
       0n
-    case 1n+i:
-      Nat.mod(Nat.mul(1n+i,b),Z.weight(width))
+    case 1n+i 0n:
+      0n
+    case 1n+i 1n+j:
+      Nat.mod(Nat.mul(1n+i,1n+j),Z.weight(width))
 
 # Keep an immediate as a short bit vector until the variable operand
 # is available. Hash.literal_product proves the same modular product.
@@ -1810,6 +2042,18 @@ def with_flags(op: Op, a: Nat, xs: List<&2,Bool>) -> Value:
       Good{Flags{B.intersect(B.digits(32n,a),B.truncate(32n,xs))}}
     case BitOr{32n}:
       Good{Flags{B.union(B.digits(32n,a),B.truncate(32n,xs))}}
+    case BitXor{8n}:
+      word(B.value(B.xor(B.digits(8n,a),B.truncate(8n,xs))))
+    case BitXor{16n}:
+      word(B.value(B.xor(B.digits(16n,a),B.truncate(16n,xs))))
+    case SignedLt32{}:
+      bit(B.signed_below(B.digits(32n,a),B.truncate(32n,xs),False{}))
+    case SignedLe32{}:
+      bit(B.signed_below(B.digits(32n,a),B.truncate(32n,xs),True{}))
+    case SignedGt32{}:
+      bit(Bool.not(B.signed_below(B.digits(32n,a),B.truncate(32n,xs),True{})))
+    case SignedGe32{}:
+      bit(Bool.not(B.signed_below(B.digits(32n,a),B.truncate(32n,xs),False{})))
     case Multiply{32n}:
       Good{Flags{B.digits(32n,by_literal(32n,a,xs))}}
     case Multiply{64n}:
@@ -1984,6 +2228,11 @@ def boundary_action(op: Op,low: Bool,k: Nat,v: Atom) -> Value:
         case Word{64n}: bit(B.fits_below(63n,6n,B.endpoint(low,k)))
         case value: Bool.pick(Value,low,against_zero(Good{value},SignedLt{},k),Fault{})
     case BitAnd{width}: combine(Good{v},BitAnd{width},B.endpoint(low,k))
+    # The literal can also be the value that a call returned.
+    case Eq{}:
+      match v:
+        case Word{x}: Bool.pick(Value,low,bit(negative_equal(k,x)),Fault{})
+        case _: Fault{}
     case other:
       match low:
         case True{}: against_zero(Good{v},other,k)
@@ -2237,6 +2486,28 @@ law roundtrip64:
 
 def roundtrip64(bits):
   {==}
+
+# The bytes of a floating-point value in memory, lowest first. A view of
+# them reads the stored bits, so a NaN keeps its sign and payload. The
+# match delays the expansion of a byte whose value is not known.
+def octet(x: Nat, k: Nat) -> Nat:
+  match x:
+    case 0n: B.low(8n,B.high(k,0n))
+    case 1n+n: B.low(8n,B.high(k,1n+n))
+
+def octets(n: Nat, +k: Nat, +x: Nat) -> List<&2,Nat>:
+  match n:
+    case 0n: Nil{}
+    case 1n+m: octet(x,k) <> octets(m,Nat.add(8n,k),x)
+
+def byte_image(n: Nat, +x: Nat) -> List<&2,Nat>:
+  octets(n,0n,x)
+
+def float_bytes(v: Value) -> Value:
+  match v:
+    case Good{Float{32n, bits}}: view(byte_image(4n,bits))
+    case Good{Float{64n, bits}}: view(byte_image(8n,bits))
+    case _: Fault{}
 
 # The summary describes the entire data table. Out-of-range positions in
 # its last group are clear, including when the last real word is empty.
@@ -2503,3 +2774,37 @@ def ranked_storage(shape: Layout,arrays: Arrays,tuple: Nat,first: Nat,fixed: Nat
     case Good{Table{+xs}} Good{Table{+ys}}:
       bit(storage(schedule(1n+rows(ys),1n+rows(xs)),shape,arrays,tuple,first,fixed,xs,ys,start))
     case _ _: Fault{}
+
+# A frame prefix query calls the size and image queries on every member,
+# and reads the declaration of any record or variant with a cached size
+# of two. A cached size can be stale, so require that declaration even
+# when no miss could produce it. A key past the table is only valid at
+# the root, because the size query does not accept it.
+def declared(shape: Layout,+row: List<&2,Nat>) -> Bool:
+  match shape:
+    case Columns{k,a,b,d,_,_,_,_,_}:
+      +kind = cell(row,k)
+      Bool.or(Bool.not(Bool.or(Nat.is_eq(kind,a),Nat.is_eq(kind,b))),Cmp.is_ge(Z.compare(cell(row,d),0n)))
+
+def prefix(plan: Schedule,+shape: Layout,+arrays: Arrays,
+           +xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,start: Value) -> Bool:
+  match plan start:
+    case Query{fields} Good{Word{+i}}:
+      +row = row_at(ys,i)
+      +layout_ok = layout(schedule(1n+rows(ys),1n+rows(xs)),shape,xs,ys,word(i))
+      +image_ok = image(schedule(1n+rows(ys),2n+rows(xs)),shape,arrays,xs,ys,word(i))
+      Bool.and(layout_ok,Bool.or(Cmp.is_lt(Z.compare(i,0n)),Bool.and(image_ok,
+        Bool.and(declared(shape,row),prefix(fields,shape,arrays,xs,ys,layout_head(shape,xs,row))))))
+    case Visit{sub,rest} Good{Word{+i}}:
+      layout_links(shape,xs,i,+k => prefix(sub,shape,arrays,xs,ys,k),+j => prefix(rest,shape,arrays,xs,ys,j))
+    case Visit{_,_} Good{Limit{True{},0n}}: True{}
+    case _ _: False{}
+
+def prefix_allowed(+shape: Layout,+arrays: Arrays,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) -> Bool:
+  Bool.or(Bool.or(Cmp.is_lt(Z.compare(i,0n)),Cmp.is_ge(Z.compare(i,rows(ys)))),
+    prefix(schedule(1n+rows(ys),1n+rows(xs)),shape,arrays,xs,ys,word(i)))
+
+def prefix_entry(shape: Layout,arrays: Arrays,nodes: Value,types: Value,start: Value) -> Value:
+  match nodes types start:
+    case Good{Table{xs}} Good{Table{ys}} Good{Word{i}}: bit(prefix_allowed(shape,arrays,xs,ys,i))
+    case _ _ _: Fault{}

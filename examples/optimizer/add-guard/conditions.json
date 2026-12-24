@@ -1,0 +1,7 @@
+[
+  {"function": "opt_add_guard_raw", "requires":
+    ["if", ["||", ["||", ["signed<", "ksym", 0], ["&&", ["signed<", "asym", 0], ["!=", "asym", -2]]],
+                  ["signed>=", ["field", "bs", "glen"], 32]], true,
+      ["if", ["signed<", ["field", "bs", "glen"], 0], false,
+        ["signed<=", ["field", "bs", "glen"], ["len", ["field", "bs", "guards"]]]]]}
+]

@@ -1,0 +1,121 @@
+"""Recheck narrow and mixed-width integer operations against altered IR and compiler bytes."""
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+from changes import checked_rows, reject_ir, reject_wasm
+from trusted.contracts import condition, render
+
+# Each edit keeps the body valid Wasm, so only the proof can reject it.
+CASES = {
+    "add_u8": [("subtract", "200420056a", "200420056b"), ("drop the low bit", "6a41ff0171", "6a41fe0171")],
+    "add_letter": [("add 33", "41206a", "41216a"), ("subtract", "41206a", "41206b")],
+    "negate_i32": [("subtract from one", "410020006b", "410120006b"), ("add", "410020006b", "410020006a")],
+    "flip_i32": [("leave the low bit", "417f73", "417e73"), ("OR", "417f73", "417f72")],
+    "sign_i32": [("shift by 30", "421fa775", "421ea775"), ("logical shift", "421fa775", "421fa776")],
+    "shift_i32": [("shift by five", "4204a774", "4205a774")],
+    "or_i32": [("AND", "2000200172", "2000200171")],
+    "xor_i32": [("OR", "2000200173", "2000200172")],
+    "xor_i64": [("OR", "2000200185", "2000200184")],
+    "and_u16": [("OR", "2004200571", "2004200572")],
+    "flip_u8": [("keep the high bits", "417f7341ff0171", "417f7341ff0371"), ("leave the low bit", "417f73", "417e73")],
+    "flip_u16": [("drop a high bit", "417f7341ffff0371", "417f7341ffff0171")],
+    "add_mixed": [("subtract", "2004ad7c", "2004ad7d"), ("truncate the byte", "41ff017121", "41fe017121")],
+    "sub_mixed": [("add", "2004ad7d", "2004ad7c")],
+    "wide_bits": [("zero extend", "2000ac", "2000ad")],
+    "from_i8": [("extend 16 bits", "2000c0ac", "2000c1ac"), ("zero extend the word", "2000c0ac", "2000c0ad")],
+    "from_u16": [("drop a high bit", "41ffff0371", "41ffff0171")],
+    "to_u64": [("zero extend", "2000ac", "2000ad")],
+    "same_i8": [("check inequality", "2004200546", "2004200547"), ("extend 16 bits", "2001c021", "2001c121")],
+    "is_two": [("compare with three", "41024621", "41034621")],
+    "below_i16": [("unsigned order", "2004200548", "2004200549"), ("extend eight bits", "2001c121", "2001c021")],
+    "reach_i16": [("strict order", "200420054e", "200420054a")],
+    "negative_i16": [("include zero", "41004821", "41004c21")],
+    "other_u16": [("check equality", "2004200547", "2004200546")],
+    "below_u16": [("include equality", "2004200549", "200420054d")],
+    "above_mixed": [("zero extend", "c1ac200155", "c1ad200155"), ("unsigned order", "ac200155", "ac200156")],
+    "below_mixed": [("zero extend", "ac200153", "ad200153"), ("unsigned order", "ac200153", "ac200154")],
+    "equal_mixed": [("check inequality", "ad51", "ad52")],
+    "at_most_minus": [("compare with -3", "427ea74c", "427da74c"), ("strict order", "427ea74c", "427ea748")],
+    "below_minus": [("unsigned order", "a748", "a749")],
+    "above_minus": [("include equality", "a74a", "a74e")],
+    "over_minus_one": [("include equality", "a74a", "a74e")],
+    "to_minus_one": [("strict order", "a74c", "a748")],
+    "under_minus_one": [("compare with -2", "427fa748", "427ea748")],
+}
+
+# Conditions on a = b = 3 and c = 9 with their values. Bend counts a natural
+# number up in unary, so the inputs stay small. The literals don't.
+VALUES = [
+    (["==", "a", ["i32", -1]], False),
+    (["!=", "a", ["i32", -5]], True),
+    (["signed<", "a", ["i32", -5]], False),
+    (["signed<=", "a", ["i32", -1]], False),
+    (["signed>", "a", ["i32", -(1 << 31)]], True),
+    (["signed>=", "a", ["i32", -5]], True),
+    (["signed<", ["i32.add", "a", 1], 4], False),
+    (["signed<=", ["i32.sub", "a", 1], 2], True),
+    (["defined", ["i32.sub", "a", 1]], True),
+    (["add-safe", "b", ["signed", "c"]], True),
+]
+
+# The source text of a cast decides whether it is checked.
+CASTS = {"wide_bits", "wrap_i32", "from_i8", "from_u16", "from_u64", "to_u64", "to_u32"}
+
+
+def check(folder):
+    record = json.loads((folder / "receipt.json").read_bytes())
+    name = record["function"]
+    ir, root, _ = checked_rows(folder)
+    nodes = ir["nodes"]
+    other = nodes[root]["symbol"]
+    if name in CASTS:
+        cast, = [n for n in nodes.values() if n["kind"] == 45]
+        changes = [(cast, "type_id", 1), (cast, "symbol", other), (nodes[cast["left"]], "type_id", 1)]
+    else:
+        binary = [n for n in nodes.values() if n["kind"] == 19]
+        if binary:
+            node, = binary
+            changes = [(node, "aux", 1), (node, "integer", 48), (node, "right", -1), (nodes[node["left"]], "type_id", 1)]
+        else:
+            node, = [n for n in nodes.values() if n["kind"] == 18]
+            changes = [(node, "integer", 43), (node, "right", node["left"]), (nodes[node["left"]], "type_id", 1)]
+        changes.extend([(node, "symbol", other), (node, "type_id", 10)])
+    reject_ir(ir, root, changes)
+    subprocess.run(["node", Path(__file__).with_name("integers.mjs"), folder], check=True)
+    if name in CASES:
+        # Only the two u8 additions have their own Wasm proof.
+        goal = "Target.execution" if name in ("add_u8", "add_letter") else "execution"
+        reject_wasm(folder, record, CASES[name], goal)
+
+
+def conditions(folder):
+    """The condition forms for narrow integers reject operands of another width."""
+    args = {"a": ("i32", 0), "b": ("i64", 1), "c": ("word", 2)}
+    for form in (["i32", 1], ["i32", -(1 << 31) - 1], ["i32", True], ["i32", "a"], ["i32.add", "a", "b"],
+                 ["i32.sub", 0, 1], ["i32.sub", "a", 1 << 31], ["i32.sub", -1, "a"], ["defined", "c"],
+                 ["==", "b", ["i32", -1]], ["!=", "c", ["i32", -1]], ["<", "a", ["i32", -1]],
+                 ["signed<", ["i32", -5], "a"], ["==", 3, ["i32", -1]], ["defined", ["i32", -1]], ["mask", 32, "a", ["i32", -1]],
+                 ["if", True, "a", ["i32", -1]], ["i32.add", "a", ["i32", -1]],
+                 ["defined", ["==", "a", 0]], ["signed", "a"], ["signed", ["+", "c", "c"]], ["signed", 3]):
+        try:
+            condition(form, args)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"accepted condition {form}")
+    with tempfile.TemporaryDirectory() as work:
+        for module in ("Bits", "Goose", "Semantics", "Signed"):
+            shutil.copy(folder / f"{module}.bend", work)
+        checks = ["import Base\nimport ./Bits.bend as B\nimport ./Goose.bend as G\nimport ./Semantics.bend as S\n\n"
+                  "def met(v: S.Value) -> Bool:\n  match v:\n    case S.Good{S.Bit{x}}: x\n    case _: False{}\n"]
+        env = "G.Bind{2n, S.word(9n), G.Bind{1n, S.word(3n), G.Bind{0n, S.word(3n), G.EmptyEnv{}}}}"
+        for i, (form, answer) in enumerate(VALUES):
+            term = render(condition(form, args)[1])
+            checks.append(f"def check{i}() -> {{met(G.eval({term},{env},S.Exact{{}})) == {answer}{{}} : Bool}}:\n  {{==}}\n")
+        path = Path(work, "Check.bend")
+        path.write_text("\n".join(checks))
+        subprocess.run(["bend", path], check=True, stdout=subprocess.DEVNULL)
+    print("Evaluated", len(VALUES), "conditions")

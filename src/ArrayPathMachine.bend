@@ -4,7 +4,6 @@ import ./Signed.bend as Z
 import ./Cursor32.bend as D
 import ./Wasm.bend as W
 import ./Backedge.bend as B
-import ./ChildFrame.bend as P
 import ./Iteration.bend as I
 import ./Query.bend as Q
 import ./WideCast.bend as L
@@ -14,7 +13,94 @@ import ./ArrayPath.bend as A
 import ./ArrayPathChoice.bend as R
 import ./Target.bend as T
 
-# The caller runs one unwrapping loop twice. The first call is at the
+def either(a: W.Code, b: W.Code) -> W.Code:
+  match a:
+    case W.End{}: b
+    case other: other
+
+# The function as its own entry, or as the body that another compiled
+# function calls with four arguments.
+def called(code: W.Code) -> W.Code:
+  match code:
+    case W.Step{_,tail}: called(tail)
+    case W.Call{_,4n,body,_}: body
+    case W.Call{_,_,_,tail}: called(tail)
+    case W.Block{body,tail}: either(called(body),called(tail))
+    case W.IfVoid{_,tail}: called(tail)
+    case W.If32{_,_,tail}: called(tail)
+    case W.If64{_,_,tail}: called(tail)
+    case _: W.End{}
+
+def code() -> W.Code:
+  either(called(T.code()),T.code())
+
+# A caller passes the whole program record and keeps its static images.
+type Place is Data:
+  Entry{p: Nat, q: Nat, r: Nat, d0: Nat, h0: Nat, d1: Nat, h1: Nat, d2: Nat, h2: Nat, d3: Nat}
+  Nested{p: Nat, q: Nat, r: Nat, d0: Nat, h0: Nat, d1: Nat, h1: Nat, d2: Nat, h2: Nat, d3: Nat,
+         text: List<&2,Nat>, tokens: List<&2,List<&2,Nat>>, dt: Nat, ht: Nat, dk: Nat, hk: Nat, image: Nat}
+
+def output_record(+r: Nat, a: Nat, b: Nat, c: Bool) -> W.Slot:
+  W.Mutable{r,0n,W.Entry{229n,36n,W.Long{a},W.Entry{237n,37n,W.Long{b},W.Entry{245n,38n,W.Flag{c},W.Unknown{}}}}}
+
+def facts(q: Nat, d3: Nat, fs: List<&2,List<&2,Nat>>) -> W.Slot:
+  W.Record{q,0n,W.Cell{0n,W.Rows{d3,16n,W.Column{0n,0n,W.Dword{},W.Unknown{}},fs},W.Unknown{}}}
+
+def program(p: Nat, d0: Nat, h0: Nat, d1: Nat, h1: Nat, d2: Nat, h2: Nat, +text: List<&2,Nat>, tokens: List<&2,List<&2,Nat>>,
+            dt: Nat, ht: Nat, dk: Nat, hk: Nat, xs: List<&2,List<&2,Nat>>, ys: List<&2,List<&2,Nat>>, zs: List<&2,List<&2,Nat>>) -> W.Slot:
+  node : W.Slot = W.Column{0n,0n,W.Word{},W.Column{16n,2n,W.Dword{},W.Column{20n,3n,W.Dword{},W.Column{24n,4n,W.Dword{},
+    W.Column{32n,6n,W.Dword{},W.Column{36n,7n,W.Dword{},W.Column{52n,11n,W.Dword{},W.Unknown{}}}}}}}}
+  symbol : W.Slot = W.Column{8n,1n,W.Word{},W.Column{40n,5n,W.Word{},W.Column{72n,9n,W.Word{},W.Unknown{}}}}
+  token : W.Slot = W.Column{8n,1n,W.Dword{},W.Column{12n,2n,W.Dword{},W.Unknown{}}}
+  W.Record{p,0n,W.Cell{0n,W.Header{ht,W.Packed{dt,S.count(text),text}},W.Cell{12n,W.Header{hk,W.Rows{dk,32n,token,tokens}},
+    W.Cell{16n,W.Header{h0,W.Rows{d0,64n,node,xs}},W.Cell{20n,W.Header{h1,W.Rows{d1,180n,W.Column{0n,0n,W.Word{},W.Unknown{}},ys}},
+    W.Cell{48n,W.Header{h2,W.Rows{d2,112n,symbol,zs}},W.Unknown{}}}}}}}
+
+def inputs(w: Place, xs: List<&2,List<&2,Nat>>, ys: List<&2,List<&2,Nat>>, zs: List<&2,List<&2,Nat>>, fs: List<&2,List<&2,Nat>>, a: Nat, b: Nat, c: Bool, i: Nat) -> W.Locals:
+  match w:
+    case Entry{p,q,r,d0,h0,d1,h1,d2,h2,d3}:
+      nodes : W.Slot = W.Rows{d0,64n,W.Column{0n,0n,W.Word{},W.Column{16n,2n,W.Dword{},W.Column{36n,7n,W.Dword{},W.Column{52n,11n,W.Dword{},W.Unknown{}}}}},xs}
+      types : W.Slot = W.Rows{d1,180n,W.Column{0n,0n,W.Word{},W.Unknown{}},ys}
+      symbols : W.Slot = W.Rows{d2,112n,W.Column{8n,1n,W.Word{},W.Column{40n,5n,W.Word{},W.Unknown{}}},zs}
+      record : W.Slot = W.Record{p,0n,W.Cell{16n,W.Header{h0,nodes},W.Cell{20n,W.Header{h1,types},W.Cell{48n,W.Header{h2,symbols},W.Unknown{}}}}}
+      W.SetAt{3n,W.Long{i},W.SetAt{2n,output_record(r,a,b,c),W.SetAt{1n,facts(q,d3,fs),W.SetAt{0n,record,W.BaseLocals{}}}}}
+    case Nested{p,q,r,d0,h0,d1,h1,d2,h2,d3,text,tokens,dt,ht,dk,hk,image}:
+      W.SetAt{0n,program(p,d0,h0,d1,h1,d2,h2,text,tokens,dt,ht,dk,hk,xs,ys,zs),W.SetAt{1n,facts(q,d3,fs),W.SetAt{2n,output_record(r,a,b,c),
+        W.SetAt{3n,W.Long{i},W.ImageAt{47n,82n,2n,image,[108n,101n,110n],W.BaseLocals{}}}}}}
+
+# A caller also needs to know that every path leaves one Boolean on the
+# stack. Any other path has a value that no query can return.
+def marker() -> S.Value:
+  S.Good{S.Table{Nil{}}}
+
+def flag(top: W.Slot, state: W.State) -> S.Value:
+  match top state:
+    case W.Flag{b} W.Editing{W.Saved{},fields}: S.apply(~S.pair,S.bit(b),W.snapshot(fields))
+    case _ _: marker()
+
+def alone(rest: W.Stack, v: S.Value) -> S.Value:
+  match rest:
+    case W.EmptyStack{}: v
+    case _: marker()
+
+def leaf(stack: W.Stack, state: W.State) -> S.Value:
+  match stack:
+    case W.Push{top,rest}: alone(rest,flag(top,state))
+    case _: marker()
+
+def strict(f: W.Flow) -> S.Value:
+  match f:
+    case W.Run{ls,stack,state}: leaf(stack,state)
+    case W.Fork{b,yes,no}: S.choose(S.bit(b),strict(yes),strict(no))
+    case W.Trap{}: S.Fault{}
+    case _: marker()
+
+def seen(w: Place, f: W.Flow) -> S.Value:
+  match w:
+    case Entry{_,_,_,_,_,_,_,_,_,_}: W.observe_answer(f)
+    case Nested{_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_}: strict(f)
+
+# The code runs one unwrapping loop twice. The first call is at the
 # start. The second is found by its sign-extended argument.
 def callee(code: W.Code) -> W.Code:
   match code:
@@ -43,7 +129,7 @@ def calls(code: W.Code) -> Bool:
     case _: False{}
 
 def run(+code: W.Code, f: W.Flow, +m: Nat, +limit: Nat) -> W.Flow:
-  W.limited_in(code,f,m,limit,W.allowance(T.code()))
+  W.limited_in(code,f,m,limit,W.scratch())
 
 # Resume after the second call, then leave each enclosing block.
 def continue(code: W.Code, +f: W.Flow, +m: Nat, +limit: Nat) -> W.Flow:
@@ -59,7 +145,7 @@ def continue(code: W.Code, +f: W.Flow, +m: Nat, +limit: Nat) -> W.Flow:
     case _: W.Trap{}
 
 def ops() -> W.Code:
-  B.body(callee(T.code()))
+  B.body(callee(code()))
 
 def visits(+n: Nat, +ops: W.Code, ls: W.Locals, st: W.State, +m: Nat) -> W.Flow:
   first = W.scheduled(n,ops,ls,st,m)
@@ -70,11 +156,23 @@ def leave(f: W.Flow, +m: Nat, +limit: Nat) -> W.Flow:
   out : W.Code = W.Step{W.Get{5n},W.Step{W.WriteSP{},W.Step{W.Get{2n},W.End{}}}}
   run(out,W.leave(run(no,W.leave(f),m,limit)),m,limit)
 
+# The node table is not the first field of a whole program record.
+def nodes(r: W.Slot) -> W.Slot:
+  match r:
+    case W.Record{_,_,W.Cell{16n,h,_}}: h
+    case W.Record{_,_,W.Cell{_,_,W.Cell{_,_,W.Cell{16n,h,_}}}}: h
+    case _: W.Unknown{}
+
+def table(h: W.Slot) -> W.Slot:
+  match h:
+    case W.Header{_,rows}: rows
+    case _: W.Unknown{}
+
 # The caller has loaded the kind, symbol and left link of node j.
 def frame(+xs: List<&2,List<&2,Nat>>, +j: Nat, +x: W.Locals) -> W.Locals:
   +r = W.get(x,0n)
-  +head = P.header(r)
-  +data = P.rows(r)
+  +head = nodes(r)
+  +data = table(nodes(r))
   W.SetAt{10n,data,W.SetAt{5n,head,W.SetAt{11n,W.Long{j},W.SetAt{10n,data,W.SetAt{5n,head,
     W.SetAt{6n,W.Full32{D.value(xs,j,11n)},W.SetAt{11n,W.Long{j},W.SetAt{10n,data,W.SetAt{6n,head,
       W.SetAt{5n,W.Full32{D.value(xs,j,2n)},W.SetAt{10n,data,W.SetAt{5n,head,W.SetAt{9n,W.Long{j},x}}}}}}}}}}}}}
@@ -84,12 +182,12 @@ type Phase is Data:
   First{}
   Second{j: Nat}
 
-def after(ph: Phase, f: W.Flow, +xs: List<&2,List<&2,Nat>>, +x: W.Locals, +m: Nat, +limit: Nat) -> S.Value:
+def after(w: Place, ph: Phase, f: W.Flow, +xs: List<&2,List<&2,Nat>>, +x: W.Locals, +m: Nat, +limit: Nat) -> S.Value:
   match ph:
     case First{}:
-      W.observe_answer(run(done(T.code()),W.leave(run(rest(T.code()),W.resume(f,x),m,limit)),m,limit))
+      seen(w,run(done(code()),W.leave(run(rest(code()),W.resume(f,x),m,limit)),m,limit))
     case Second{j}:
-      W.observe_answer(run(done(T.code()),W.leave(continue(rest(T.code()),W.resume(f,frame(xs,j,x)),m,limit)),m,limit))
+      seen(w,run(done(code()),W.leave(continue(rest(code()),W.resume(f,frame(xs,j,x)),m,limit)),m,limit))
 
 def output(s: W.Slot) -> W.State:
   match s:
@@ -104,62 +202,82 @@ def ready(p: W.Slot, i: Nat, +ls: W.Locals) -> W.Locals:
 def entry(r: W.Slot, +i: Nat, ls: W.Locals) -> W.Locals:
   W.SetAt{3n,W.Long{i},W.SetAt{5n,W.Saved{},W.SetAt{0n,r,W.SetAt{1n,W.Long{i},W.shared(ls)}}}}
 
-def loop(ph: Phase, +limit: Nat, n: Nat, +xs: List<&2,List<&2,Nat>>, +x: W.Locals, i: Nat, ls: W.Locals, +m: Nat) -> S.Value:
-  after(ph,leave(visits(n,ops(),ready(W.get(x,0n),i,ls),output(W.get(x,2n)),m),m,limit),xs,x,m,limit)
+def loop(w: Place, ph: Phase, +limit: Nat, n: Nat, +xs: List<&2,List<&2,Nat>>, +x: W.Locals, i: Nat, ls: W.Locals, +m: Nat) -> S.Value:
+  after(w,ph,leave(visits(n,ops(),ready(W.get(x,0n),i,ls),output(W.get(x,2n)),m),m,limit),xs,x,m,limit)
 
-def post(ph: Phase, i: Nat, +xs: List<&2,List<&2,Nat>>, +x: W.Locals, m: Nat, limit: Nat) -> S.Value:
-  after(ph,W.Run{W.BaseLocals{},W.Push{W.Long{i},W.EmptyStack{}},output(W.get(x,2n))},xs,x,m,limit)
+def post(w: Place, ph: Phase, i: Nat, +xs: List<&2,List<&2,Nat>>, +x: W.Locals, m: Nat, limit: Nat) -> S.Value:
+  after(w,ph,W.Run{W.BaseLocals{},W.Push{W.Long{i},W.EmptyStack{}},output(W.get(x,2n))},xs,x,m,limit)
 
 def one(+xs: List<&2,List<&2,Nat>>, +t: Nat, +stop: S.Value, again: S.Value) -> S.Value:
   H.visit(Z.compare(t,0n),Nat.cmp(t,S.rows(xs)),Nat.is_eq(D.wide(D.value(xs,t,2n)),18n),Nat.is_eq(D.value(xs,t,0n),23n),stop,again)
 
 def next(+xs: List<&2,List<&2,Nat>>, +r: W.Slot, +t: Nat, ls: W.Locals) -> W.Locals:
-  +data = P.rows(r)
-  +head = P.header(r)
+  +data = table(nodes(r))
+  +head = nodes(r)
   W.SetAt{3n,W.Long{L.link(xs,t)},W.SetAt{4n,data,W.SetAt{6n,head,W.SetAt{4n,data,W.SetAt{6n,head,
     W.SetAt{4n,data,W.SetAt{6n,head,ready(r,t,ls)}}}}}}}
 
+def start(+x: W.Locals) -> W.Flow:
+  W.Run{x,W.EmptyStack{},output(W.get(x,2n))}
+
+# The flag and the output record after the whole body.
+def whole(+w: Place, xs: List<&2,List<&2,Nat>>, ys: List<&2,List<&2,Nat>>, zs: List<&2,List<&2,Nat>>, fs: List<&2,List<&2,Nat>>,
+          a: Nat, b: Nat, c: Bool, i: Nat, m: Nat, limit: Nat) -> S.Value:
+  seen(w,run(code(),start(inputs(w,xs,ys,zs,fs,a,b,c,i)),m,limit))
+
+def first(+w: Place, +i: Nat, +x: W.Locals, +m: Nat, +k: Nat) -> W.Flow:
+  visits(k,ops(),ready(W.get(x,0n),i,entry(W.get(x,0n),i,x)),output(W.get(x,2n)),m)
+
+def entered(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<&2,List<&2,Nat>>, +fs: List<&2,List<&2,Nat>>,
+          +a: Nat, +b: Nat, +c: Bool, +i: Nat, +w: Place, +m: Nat, +k: Nat) ->
+  {whole(w,xs,ys,zs,fs,a,b,c,i,m,1n+k) == after(w,First{},leave(run(W.End{},first(w,i,inputs(w,xs,ys,zs,fs,a,b,c,i),m,k),m,1n+k),m,1n+k),xs,inputs(w,xs,ys,zs,fs,a,b,c,i),m,1n+k) : S.Value}:
+  match w:
+    case Entry{p,q,r,d0,h0,d1,h1,d2,h2,d3}: {==}
+    case Nested{p,q,r,d0,h0,d1,h1,d2,h2,d3,text,tokens,dt,ht,dk,hk,image}: {==}
+
 def enter(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<&2,List<&2,Nat>>, +fs: List<&2,List<&2,Nat>>,
-          +a: Nat, +b: Nat, +c: Bool, +i: Nat, +p: Nat, +q: Nat, +r: Nat, +d0: Nat, +h0: Nat, +d1: Nat, +h1: Nat, +d2: Nat, +h2: Nat, +d3: Nat, +m: Nat, +k: Nat) ->
-  {W.answer_in(T.code(),T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),m,1n+k) == loop(First{},1n+k,k,xs,T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),i,entry(W.get(T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),0n),i,T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3)),m) : S.Value}:
-  +x = T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3)
-  +f = visits(k,ops(),ready(W.get(x,0n),i,entry(W.get(x,0n),i,x)),output(W.get(x,2n)),m)
-  %I.ended_in(f,m,1n+k,W.allowance(T.code())) :
-    {W.answer_in(T.code(),x,m,1n+k) == after(First{},leave(_,m,1n+k),xs,x,m,1n+k) : S.Value}
-  {==}
+          +a: Nat, +b: Nat, +c: Bool, +i: Nat, +w: Place, +m: Nat, +k: Nat) ->
+  {whole(w,xs,ys,zs,fs,a,b,c,i,m,1n+k) == loop(w,First{},1n+k,k,xs,inputs(w,xs,ys,zs,fs,a,b,c,i),i,entry(W.get(inputs(w,xs,ys,zs,fs,a,b,c,i),0n),i,inputs(w,xs,ys,zs,fs,a,b,c,i)),m) : S.Value}:
+  %I.ended_in(first(w,i,inputs(w,xs,ys,zs,fs,a,b,c,i),m,k),m,1n+k,W.scratch()) :
+    {whole(w,xs,ys,zs,fs,a,b,c,i,m,1n+k) == after(w,First{},leave(_,m,1n+k),xs,inputs(w,xs,ys,zs,fs,a,b,c,i),m,1n+k) : S.Value}
+  entered(xs,ys,zs,fs,a,b,c,i,w,m,k)
 
 def exhausted(+limit: Nat, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<&2,List<&2,Nat>>, +fs: List<&2,List<&2,Nat>>,
-          +a: Nat, +b: Nat, +c: Bool, +i: Nat, +p: Nat, +q: Nat, +r: Nat, +d0: Nat, +h0: Nat, +d1: Nat, +h1: Nat, +d2: Nat, +h2: Nat, +d3: Nat, +m: Nat, +ph: Phase, +t: Nat, +ls: W.Locals) ->
-  {loop(ph,limit,0n,xs,T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),t,ls,m) == one(xs,t,post(ph,t,xs,T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),m,limit),S.Fault{}) : S.Value}:
-  match ph:
-    case First{}: {==}
-    case Second{j}: {==}
+          +a: Nat, +b: Nat, +c: Bool, +i: Nat, +w: Place, +m: Nat, +ph: Phase, +t: Nat, +ls: W.Locals) ->
+  {loop(w,ph,limit,0n,xs,inputs(w,xs,ys,zs,fs,a,b,c,i),t,ls,m) == one(xs,t,post(w,ph,t,xs,inputs(w,xs,ys,zs,fs,a,b,c,i),m,limit),S.Fault{}) : S.Value}:
+  match w ph:
+    case Entry{p,q,r,d0,h0,d1,h1,d2,h2,d3} First{}: {==}
+    case Entry{p,q,r,d0,h0,d1,h1,d2,h2,d3} Second{j}: {==}
+    case Nested{p,q,r,d0,h0,d1,h1,d2,h2,d3,text,tokens,dt,ht,dk,hk,image} First{}: {==}
+    case Nested{p,q,r,d0,h0,d1,h1,d2,h2,d3,text,tokens,dt,ht,dk,hk,image} Second{j}: {==}
 
 def advance(+limit: Nat, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<&2,List<&2,Nat>>, +fs: List<&2,List<&2,Nat>>,
-          +a: Nat, +b: Nat, +c: Bool, +i: Nat, +p: Nat, +q: Nat, +r: Nat, +d0: Nat, +h0: Nat, +d1: Nat, +h1: Nat, +d2: Nat, +h2: Nat, +d3: Nat, +m: Nat, +ph: Phase, +t: Nat, +n: Nat, +ls: W.Locals) ->
-  {loop(ph,limit,1n+n,xs,T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),t,ls,m) == one(xs,t,post(ph,t,xs,T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),m,limit),
-    loop(ph,limit,n,xs,T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),L.link(xs,t),next(xs,W.get(T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),0n),t,ls),m)) : S.Value}:
-  match ph:
-    case First{}: {==}
-    case Second{j}: {==}
+          +a: Nat, +b: Nat, +c: Bool, +i: Nat, +w: Place, +m: Nat, +ph: Phase, +t: Nat, +n: Nat, +ls: W.Locals) ->
+  {loop(w,ph,limit,1n+n,xs,inputs(w,xs,ys,zs,fs,a,b,c,i),t,ls,m) == one(xs,t,post(w,ph,t,xs,inputs(w,xs,ys,zs,fs,a,b,c,i),m,limit),
+    loop(w,ph,limit,n,xs,inputs(w,xs,ys,zs,fs,a,b,c,i),L.link(xs,t),next(xs,W.get(inputs(w,xs,ys,zs,fs,a,b,c,i),0n),t,ls),m)) : S.Value}:
+  match w ph:
+    case Entry{p,q,r,d0,h0,d1,h1,d2,h2,d3} First{}: {==}
+    case Entry{p,q,r,d0,h0,d1,h1,d2,h2,d3} Second{j}: {==}
+    case Nested{p,q,r,d0,h0,d1,h1,d2,h2,d3,text,tokens,dt,ht,dk,hk,image} First{}: {==}
+    case Nested{p,q,r,d0,h0,d1,h1,d2,h2,d3,text,tokens,dt,ht,dk,hk,image} Second{j}: {==}
 
 def step(+xs: List<&2,List<&2,Nat>>, +t: Nat, +n: Nat, +v: S.Value, f: @+u:Nat -> S.Value, ok: {v == K.then(K.unwrap(n,xs,L.link(xs,t)),f) : S.Value}) ->
   {one(xs,t,f(t),v) == K.then(K.unwrap(1n+n,xs,t),f) : S.Value}:
   H.moved(f,Z.compare(t,0n),Nat.cmp(t,S.rows(xs)),Nat.is_eq(D.wide(D.value(xs,t,2n)),18n),Nat.is_eq(D.value(xs,t,0n),23n),t,v,K.unwrap(n,xs,L.link(xs,t)),ok)
 
 def simulate(n: Nat, +limit: Nat, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<&2,List<&2,Nat>>, +fs: List<&2,List<&2,Nat>>,
-          +a: Nat, +b: Nat, +c: Bool, +i: Nat, +p: Nat, +q: Nat, +r: Nat, +d0: Nat, +h0: Nat, +d1: Nat, +h1: Nat, +d2: Nat, +h2: Nat, +d3: Nat, +m: Nat, +ph: Phase, +t: Nat, +ls: W.Locals) ->
-  {loop(ph,limit,n,xs,T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),t,ls,m) == K.then(K.unwrap(1n+n,xs,t),+u => post(ph,u,xs,T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),m,limit)) : S.Value}:
+          +a: Nat, +b: Nat, +c: Bool, +i: Nat, +w: Place, +m: Nat, +ph: Phase, +t: Nat, +ls: W.Locals) ->
+  {loop(w,ph,limit,n,xs,inputs(w,xs,ys,zs,fs,a,b,c,i),t,ls,m) == K.then(K.unwrap(1n+n,xs,t),+u => post(w,ph,u,xs,inputs(w,xs,ys,zs,fs,a,b,c,i),m,limit)) : S.Value}:
   match n:
     case 0n:
-      %step(xs,t,0n,S.Fault{},+u => post(ph,u,xs,T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),m,limit),{==}) : {loop(ph,limit,0n,xs,T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),t,ls,m) == _ : S.Value}
-      exhausted(limit,xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3,m,ph,t,ls)
+      %step(xs,t,0n,S.Fault{},+u => post(w,ph,u,xs,inputs(w,xs,ys,zs,fs,a,b,c,i),m,limit),{==}) : {loop(w,ph,limit,0n,xs,inputs(w,xs,ys,zs,fs,a,b,c,i),t,ls,m) == _ : S.Value}
+      exhausted(limit,xs,ys,zs,fs,a,b,c,i,w,m,ph,t,ls)
     case 1n+ +k:
-      +after = next(xs,W.get(T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),0n),t,ls)
+      +after = next(xs,W.get(inputs(w,xs,ys,zs,fs,a,b,c,i),0n),t,ls)
       +link = L.link(xs,t)
-      %step(xs,t,1n+k,loop(ph,limit,k,xs,T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),link,after,m),+u => post(ph,u,xs,T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),m,limit),simulate(k,limit,xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3,m,ph,link,after)) :
-        {loop(ph,limit,1n+k,xs,T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),t,ls,m) == _ : S.Value}
-      advance(limit,xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3,m,ph,t,k,ls)
+      %step(xs,t,1n+k,loop(w,ph,limit,k,xs,inputs(w,xs,ys,zs,fs,a,b,c,i),link,after,m),+u => post(w,ph,u,xs,inputs(w,xs,ys,zs,fs,a,b,c,i),m,limit),simulate(k,limit,xs,ys,zs,fs,a,b,c,i,w,m,ph,link,after)) :
+        {loop(w,ph,limit,1n+k,xs,inputs(w,xs,ys,zs,fs,a,b,c,i),t,ls,m) == _ : S.Value}
+      advance(limit,xs,ys,zs,fs,a,b,c,i,w,m,ph,t,k,ls)
 
 def other(+xs: List<&2,List<&2,Nat>>, +j: Nat, go: S.Value, no: S.Value) -> S.Value:
   R.base(Nat.cmp(j,S.rows(xs)),Nat.is_eq(D.wide(D.value(xs,j,2n)),21n),Z.compare32(D.value(xs,j,11n),0n),
@@ -175,14 +293,20 @@ def inspected(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<
   H.node(Z.compare(j,0n),Nat.cmp(j,S.rows(xs)),Nat.is_eq(D.wide(D.value(xs,j,2n)),17n),Z.compare32(sym,0n),
     name(ys,zs,fs,D.wide(sym)),other(xs,j,go,A.miss(b,c)),A.miss(b,c))
 
+def opened(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<&2,List<&2,Nat>>, +fs: List<&2,List<&2,Nat>>,
+          +a: Nat, +b: Nat, +c: Bool, +i: Nat, +w: Place, +m: Nat, +j: Nat, +k: Nat) ->
+  {post(w,First{},j,xs,inputs(w,xs,ys,zs,fs,a,b,c,i),m,1n+k) == inspected(xs,ys,zs,fs,b,c,j,after(w,Second{j},leave(run(W.End{},first(w,L.link(xs,j),inputs(w,xs,ys,zs,fs,a,b,c,i),m,k),m,1n+k),m,1n+k),xs,inputs(w,xs,ys,zs,fs,a,b,c,i),m,1n+k)) : S.Value}:
+  match w:
+    case Entry{p,q,r,d0,h0,d1,h1,d2,h2,d3}: {==}
+    case Nested{p,q,r,d0,h0,d1,h1,d2,h2,d3,text,tokens,dt,ht,dk,hk,image}: {==}
+
 def reached(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<&2,List<&2,Nat>>, +fs: List<&2,List<&2,Nat>>,
-          +a: Nat, +b: Nat, +c: Bool, +i: Nat, +p: Nat, +q: Nat, +r: Nat, +d0: Nat, +h0: Nat, +d1: Nat, +h1: Nat, +d2: Nat, +h2: Nat, +d3: Nat, +m: Nat, +j: Nat, +k: Nat) ->
-  {post(First{},j,xs,T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),m,1n+k) ==
-   inspected(xs,ys,zs,fs,b,c,j,loop(Second{j},1n+k,k,xs,T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),L.link(xs,j),entry(W.get(T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),0n),L.link(xs,j),T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3)),m)) : S.Value}:
-  +f = visits(k,ops(),ready(W.get(T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),0n),L.link(xs,j),entry(W.get(T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),0n),L.link(xs,j),T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3))),output(W.get(T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),2n)),m)
-  %I.ended_in(f,m,1n+k,W.allowance(T.code())) :
-    {post(First{},j,xs,T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),m,1n+k) == inspected(xs,ys,zs,fs,b,c,j,after(Second{j},leave(_,m,1n+k),xs,T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),m,1n+k)) : S.Value}
-  {==}
+          +a: Nat, +b: Nat, +c: Bool, +i: Nat, +w: Place, +m: Nat, +j: Nat, +k: Nat) ->
+  {post(w,First{},j,xs,inputs(w,xs,ys,zs,fs,a,b,c,i),m,1n+k) ==
+   inspected(xs,ys,zs,fs,b,c,j,loop(w,Second{j},1n+k,k,xs,inputs(w,xs,ys,zs,fs,a,b,c,i),L.link(xs,j),entry(W.get(inputs(w,xs,ys,zs,fs,a,b,c,i),0n),L.link(xs,j),inputs(w,xs,ys,zs,fs,a,b,c,i)),m)) : S.Value}:
+  %I.ended_in(first(w,L.link(xs,j),inputs(w,xs,ys,zs,fs,a,b,c,i),m,k),m,1n+k,W.scratch()) :
+    {post(w,First{},j,xs,inputs(w,xs,ys,zs,fs,a,b,c,i),m,1n+k) == inspected(xs,ys,zs,fs,b,c,j,after(w,Second{j},leave(_,m,1n+k),xs,inputs(w,xs,ys,zs,fs,a,b,c,i),m,1n+k)) : S.Value}
+  opened(xs,ys,zs,fs,a,b,c,i,w,m,j,k)
 
 def field(+xs: List<&2,List<&2,Nat>>, +zs: List<&2,List<&2,Nat>>, +fs: List<&2,List<&2,Nat>>, +b: Nat, +c: Bool, +f: Nat, +t: Nat) -> S.Value:
   +sym = D.value(xs,t,11n)
@@ -193,9 +317,11 @@ def field(+xs: List<&2,List<&2,Nat>>, +zs: List<&2,List<&2,Nat>>, +fs: List<&2,L
       K.clear(64n,D.value(zs,s,5n),2n),Z.compare(D.value(zs,s,1n),0n),A.hit(s,S.word(f),False{}),no),no)
 
 def published(+limit: Nat, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<&2,List<&2,Nat>>, +fs: List<&2,List<&2,Nat>>,
-          +a: Nat, +b: Nat, +c: Bool, +i: Nat, +p: Nat, +q: Nat, +r: Nat, +d0: Nat, +h0: Nat, +d1: Nat, +h1: Nat, +d2: Nat, +h2: Nat, +d3: Nat, +m: Nat, +j: Nat, +t: Nat) ->
-  {post(Second{j},t,xs,T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),m,limit) == field(xs,zs,fs,b,c,D.wide(D.value(xs,j,11n)),t) : S.Value}:
-  {==}
+          +a: Nat, +b: Nat, +c: Bool, +i: Nat, +w: Place, +m: Nat, +j: Nat, +t: Nat) ->
+  {post(w,Second{j},t,xs,inputs(w,xs,ys,zs,fs,a,b,c,i),m,limit) == field(xs,zs,fs,b,c,D.wide(D.value(xs,j,11n)),t) : S.Value}:
+  match w:
+    case Entry{p,q,r,d0,h0,d1,h1,d2,h2,d3}: {==}
+    case Nested{p,q,r,d0,h0,d1,h1,d2,h2,d3,text,tokens,dt,ht,dk,hk,image}: {==}
 
 def based(+xs: List<&2,List<&2,Nat>>, +zs: List<&2,List<&2,Nat>>, +fs: List<&2,List<&2,Nat>>, +b: Nat, +c: Bool, +f: Nat, +t: Nat) ->
   {field(xs,zs,fs,b,c,f,t) == A.base(xs,zs,fs,f,b,c,t) : S.Value}:
@@ -250,28 +376,28 @@ def same(f: @+i:Nat -> S.Value, g: @+i:Nat -> S.Value, ok: @+i:Nat -> {f(i) == g
     case S.Good{S.Field{_,_,_}}: {==}
 
 def visited(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<&2,List<&2,Nat>>, +fs: List<&2,List<&2,Nat>>,
-          +a: Nat, +b: Nat, +c: Bool, +i: Nat, +p: Nat, +q: Nat, +r: Nat, +d0: Nat, +h0: Nat, +d1: Nat, +h1: Nat, +d2: Nat, +h2: Nat, +d3: Nat, +m: Nat, +j: Nat) ->
-  {post(First{},j,xs,T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),m,1n+S.rows(xs)) == A.path(xs,ys,zs,fs,b,c,j) : S.Value}:
+          +a: Nat, +b: Nat, +c: Bool, +i: Nat, +w: Place, +m: Nat, +j: Nat) ->
+  {post(w,First{},j,xs,inputs(w,xs,ys,zs,fs,a,b,c,i),m,1n+S.rows(xs)) == A.path(xs,ys,zs,fs,b,c,j) : S.Value}:
   +k = S.rows(xs)
   +t = L.link(xs,j)
   +f = D.wide(D.value(xs,j,11n))
-  +ls = entry(W.get(T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),0n),t,T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3))
-  +go = loop(Second{j},1n+k,k,xs,T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),t,ls,m)
-  +mid = K.then(K.unwrap(1n+k,xs,t),+u => post(Second{j},u,xs,T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),m,1n+k))
+  +ls = entry(W.get(inputs(w,xs,ys,zs,fs,a,b,c,i),0n),t,inputs(w,xs,ys,zs,fs,a,b,c,i))
+  +go = loop(w,Second{j},1n+k,k,xs,inputs(w,xs,ys,zs,fs,a,b,c,i),t,ls,m)
+  +mid = K.then(K.unwrap(1n+k,xs,t),+u => post(w,Second{j},u,xs,inputs(w,xs,ys,zs,fs,a,b,c,i),m,1n+k))
   +out = K.then(K.unwrap(1n+k,xs,t),+u => A.base(xs,zs,fs,f,b,c,u))
-  Equal.trans(S.Value,post(First{},j,xs,T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),m,1n+k),inspected(xs,ys,zs,fs,b,c,j,go),A.path(xs,ys,zs,fs,b,c,j),
-    reached(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3,m,j,k),pathed(xs,ys,zs,fs,b,c,j,go,Equal.trans(S.Value,go,mid,out,simulate(k,1n+k,xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3,m,Second{j},t,ls),
-      same(+u => post(Second{j},u,xs,T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),m,1n+k),+u => A.base(xs,zs,fs,f,b,c,u),
-        +u => Equal.trans(S.Value,post(Second{j},u,xs,T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),m,1n+k),field(xs,zs,fs,b,c,f,u),A.base(xs,zs,fs,f,b,c,u),
-          published(1n+k,xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3,m,j,u),based(xs,zs,fs,b,c,f,u)),K.unwrap(1n+k,xs,t)))))
+  Equal.trans(S.Value,post(w,First{},j,xs,inputs(w,xs,ys,zs,fs,a,b,c,i),m,1n+k),inspected(xs,ys,zs,fs,b,c,j,go),A.path(xs,ys,zs,fs,b,c,j),
+    reached(xs,ys,zs,fs,a,b,c,i,w,m,j,k),pathed(xs,ys,zs,fs,b,c,j,go,Equal.trans(S.Value,go,mid,out,simulate(k,1n+k,xs,ys,zs,fs,a,b,c,i,w,m,Second{j},t,ls),
+      same(+u => post(w,Second{j},u,xs,inputs(w,xs,ys,zs,fs,a,b,c,i),m,1n+k),+u => A.base(xs,zs,fs,f,b,c,u),
+        +u => Equal.trans(S.Value,post(w,Second{j},u,xs,inputs(w,xs,ys,zs,fs,a,b,c,i),m,1n+k),field(xs,zs,fs,b,c,f,u),A.base(xs,zs,fs,f,b,c,u),
+          published(1n+k,xs,ys,zs,fs,a,b,c,i,w,m,j,u),based(xs,zs,fs,b,c,f,u)),K.unwrap(1n+k,xs,t)))))
 
 def compiled(+xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +zs: List<&2,List<&2,Nat>>, +fs: List<&2,List<&2,Nat>>,
-          +a: Nat, +b: Nat, +c: Bool, +i: Nat, +p: Nat, +q: Nat, +r: Nat, +d0: Nat, +h0: Nat, +d1: Nat, +h1: Nat, +d2: Nat, +h2: Nat, +d3: Nat, +m: Nat) ->
-  {W.walk_answer(T.code(),T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),m,xs) == A.result(xs,ys,zs,fs,b,c,i) : S.Value}:
+          +a: Nat, +b: Nat, +c: Bool, +i: Nat, +w: Place, +m: Nat) ->
+  {whole(w,xs,ys,zs,fs,a,b,c,i,m,1n+S.rows(xs)) == A.result(xs,ys,zs,fs,b,c,i) : S.Value}:
   +k = S.rows(xs)
   +v = K.unwrap(1n+k,xs,i)
-  +ls = entry(W.get(T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),0n),i,T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3))
-  +mid = K.then(v,+u => post(First{},u,xs,T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),m,1n+k))
-  Equal.trans(S.Value,W.walk_answer(T.code(),T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),m,xs),loop(First{},1n+k,k,xs,T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),i,ls,m),A.result(xs,ys,zs,fs,b,c,i),enter(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3,m,k),
-    Equal.trans(S.Value,loop(First{},1n+k,k,xs,T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),i,ls,m),mid,A.result(xs,ys,zs,fs,b,c,i),simulate(k,1n+k,xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3,m,First{},i,ls),
-      same(+u => post(First{},u,xs,T.inputs(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3),m,1n+k),+u => A.path(xs,ys,zs,fs,b,c,u),+u => visited(xs,ys,zs,fs,a,b,c,i,p,q,r,d0,h0,d1,h1,d2,h2,d3,m,u),v)))
+  +ls = entry(W.get(inputs(w,xs,ys,zs,fs,a,b,c,i),0n),i,inputs(w,xs,ys,zs,fs,a,b,c,i))
+  +mid = K.then(v,+u => post(w,First{},u,xs,inputs(w,xs,ys,zs,fs,a,b,c,i),m,1n+k))
+  Equal.trans(S.Value,whole(w,xs,ys,zs,fs,a,b,c,i,m,1n+S.rows(xs)),loop(w,First{},1n+k,k,xs,inputs(w,xs,ys,zs,fs,a,b,c,i),i,ls,m),A.result(xs,ys,zs,fs,b,c,i),enter(xs,ys,zs,fs,a,b,c,i,w,m,k),
+    Equal.trans(S.Value,loop(w,First{},1n+k,k,xs,inputs(w,xs,ys,zs,fs,a,b,c,i),i,ls,m),mid,A.result(xs,ys,zs,fs,b,c,i),simulate(k,1n+k,xs,ys,zs,fs,a,b,c,i,w,m,First{},i,ls),
+      same(+u => post(w,First{},u,xs,inputs(w,xs,ys,zs,fs,a,b,c,i),m,1n+k),+u => A.path(xs,ys,zs,fs,b,c,u),+u => visited(xs,ys,zs,fs,a,b,c,i,w,m,u),v)))

@@ -6,8 +6,8 @@ import ./Wasm.bend as W
 import ./Target.bend as T
 
 
-import ./RowMemory.bend as Mem
 
+import ./NumericState.bend as NS
 import ./NumericForm.bend as NF
 import ./NumericModel.bend as NM
 import ./NumericChoice.bend as NC
@@ -18,7 +18,7 @@ import ./NumericBranches.bend as NX
 
 def enter(+xs: List<&2,List<&2,Nat>>,+ty: Nat,+r: Nat,+p: Nat,+h: Nat,+m: Nat) ->
   {W.walk(T.code(),T.inputs(xs,ty,r,p,h),m,xs) ==
-    NA.open(False{},xs,S.bits64(ty),Mem.At{r,p,h},T.inputs(xs,ty,r,p,h),m) : S.Value}:
+    NA.open(False{},xs,S.bits64(ty),NS.Alone{r,p,h},T.inputs(xs,ty,r,p,h),m) : S.Value}:
   {==}
 
 def execute(+xs: List<&2,List<&2,Nat>>,+ty: Nat,+r: Nat,+p: Nat,+h: Nat,+m: Nat) ->
@@ -31,7 +31,7 @@ def execute(+xs: List<&2,List<&2,Nat>>,+ty: Nat,+r: Nat,+p: Nat,+h: Nat,+m: Nat)
     {W.walk(T.code(),params,m,xs) == _ : S.Value}
   %Equal.sym(S.Value,NF.run(xs,id,mod),NC.run(xs,id,mod),NC.normal(xs,id,mod)) :
     {W.walk(T.code(),params,m,xs) == _ : S.Value}
-  %NX.open(False{},xs,id,Mem.At{r,p,h},params,m) :
+  %NX.open(False{},xs,id,NS.Alone{r,p,h},params,m) :
     {W.walk(T.code(),params,m,xs) == _ : S.Value}
   enter(xs,ty,r,p,h,m)
 

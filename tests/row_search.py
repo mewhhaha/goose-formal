@@ -91,7 +91,7 @@ def evidence_checks(folder, record):
                 (change, "integer", 26), (nodes[change["right"]], "integer", 2),
                 (nodes[change["left"]], "symbol", -1), (source, "integer", 40),
                 (nodes[index["right"]], "symbol", -1), (nodes[index["left"]], "symbol", -1),
-                (cast, "type_id", 4), (change, "aux", 0),
+                (cast, "type_id", 8), (change, "aux", 0),
             ])
             proof = (folder / "Proof.bendtt").read_text()
             data = json.loads((folder / "capture.json").read_bytes())

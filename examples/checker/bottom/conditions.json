@@ -1,0 +1,12 @@
+[
+  {
+    "function": "check_bottom",
+    "params": "Program&,i64",
+    "requires": ["ends", ["field", "p", "nodes"], "node", [
+      [["==", "kind", 11], ["last", ["field", "p", "nodes"]]],
+      [["==", "kind", 27], ["right", ["field", "p", "nodes"]]],
+      [["==", "kind", 27], ["third", ["field", "p", "nodes"]]],
+      [["==", "kind", 20], ["symbol", ["field", "p", "symbols"]]]
+    ]]
+  }
+]

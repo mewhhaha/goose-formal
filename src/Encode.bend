@@ -117,6 +117,11 @@ def power(bits: Nat, tail: List<&2, Nat>) -> List<&2, Nat>:
 # Canonical Wasm encoding for the supported instruction subset. Local
 # and label indices are single-byte LEBs (<128) in the accepted profile.
 # The list of bytes will be compared to the original code section.
+def raw(bytes: List<&2,Nat>, tail: List<&2,Nat>) -> List<&2,Nat>:
+  match bytes:
+    case Nil{}: tail
+    case b <> rest: b <> raw(rest,tail)
+
 def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
   match i:
     case W.Get{n}:
@@ -187,6 +192,10 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       41n <> 0n <> 0n <> tail
     case W.StoreBytes64{}:
       55n <> 0n <> 0n <> tail
+    case W.StoreF32{}:
+      56n <> 2n <> 0n <> tail
+    case W.StoreF64{}:
+      57n <> 3n <> 0n <> tail
     case W.StorePair{}:
       59n <> 0n <> 0n <> tail
     case W.Static32{a, b, 0n}:
@@ -315,6 +324,8 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       47n <> 1n <> 0n <> tail
     case W.Load8{}:
       45n <> 0n <> 0n <> tail
+    case W.Unentered{bytes}:
+      raw(bytes, tail)
     case W.Abort{i}:
       16n <> target(i, 0n <> tail)
     case W.Count64{}:
@@ -343,6 +354,8 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       0n <> tail
     case W.ShrS64{}:
       135n <> tail
+    case W.ShrS32{}:
+      117n <> tail
     case W.Shr64{}:
       136n <> tail
     case W.Sub64{}:

@@ -193,7 +193,7 @@ class Parser:
                 items.append(("return", token, values))
                 continue
             value = self.expression()
-            if self.text in ("=", "-=", "+=", "++", "--", ">>=", "^=", "*=", "/=", "|=", "&="):
+            if self.text in ("=", "-=", "+=", "++", "--", ">>=", "^=", "*=", "/=", "|=", "&=", "<<="):
                 op = self.take()
                 rhs = None if op[1] in ("++", "--") else self.expression()
                 value = ("update", op, value, rhs)
@@ -319,7 +319,7 @@ class Checked:
         self.builtins = {s["id"]: self.tokens[s["name_token"]]["text"] for s in rows["symbols"]
                          if s["flags"] & 64 and s["name_token"] in self.tokens}
         self.row_constructors = {c["item"]: c["declaration"] for f in evidence["functions"]
-                                 if (c := f.get("row_constructor"))}
+                                 for k in ("row_constructor", "fill_constructor") if (c := f.get(k))}
         self.types = {t["id"]: t for t in rows["types"]}
         for f in evidence["functions"]:
             for c in f.get("packed_constructors", []):
@@ -418,7 +418,9 @@ class Checked:
                 labels = ((labels[0], self.borrow_types[index]),)
             if value and value[0] == "array":
                 require(len(labels) == 1, "expected a single fixed array binding")
-                labels = ((labels[0], f"u8[{len(value[2])}]"),)
+                element = self.nodes[self.nodes[right]["first"]]["type_id"]
+                name = TYPES[element][0] if element in (10, 11) else "u8"
+                labels = ((labels[0], f"{name}[{len(value[2])}]"),)
             elif value and value[0] == "repeat":
                 require(len(labels) == 1 and value[3][0] == "integer", "expected a fixed repeat count")
                 labels = ((labels[0], f"u8[{value[3][2]}]"),)
@@ -471,7 +473,8 @@ class Checked:
                     require(self.copied_default(default, actual, ty), "wrong omitted argument")
             args = tuple(self.shape(v["id"]) for v in items)
             if target is None:
-                require(token[1] in ("len", "push", "append", "format", "resize") and token[1] == self.builtins.get(n["symbol"]),
+                require(token[1] in ("len", "push", "append", "format", "resize", "clear", "bytes_of")
+                        and token[1] == self.builtins.get(n["symbol"]),
                         "unexpected builtin name")
                 pos = self.positions[n["token"]]
                 origin = self.sources[self.module].tokens

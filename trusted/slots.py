@@ -30,8 +30,12 @@ def operands(get, first, count):
     return items
 
 
-def body(get, text, fn, array, word):
-    """Check every node of one instance. `get` returns a node by its ID."""
+def body(get, text, types, fn, array, word):
+    """Check every node of one instance.
+
+    `get` returns a node by its ID and `types` a type by its ID.
+    """
+    element = types(array["element"])["element"]
     def plain(i, kind, ty, op=0):
         n = get(i)
         expect((n["kind"], n["type_id"], n["integer"]) == (kind, ty, op)
@@ -55,7 +59,7 @@ def body(get, text, fn, array, word):
     expect(fn["kind"] == 3 and fn["flags"] & (8 | GENERIC | CHECKED | 65536) == CHECKED
            and fn["left"] == fn["third"] == fn["captures"] == -1 and fn["origin"] >= 0, "wrong instance")
     arr, length, item = params = operands(get, fn["first"], 3)
-    expect([p["type_id"] for p in params] == [array["id"], word["id"], ITEM]
+    expect([p["type_id"] for p in params] == [array["id"], word["id"], element]
            and all(p["kind"] == 4 and p["right"] == -1 for p in params)
            and len({p["symbol"] for p in params}) == 3 and all(p["symbol"] >= 0 for p in params), "wrong parameters")
     # Both borrows are exclusive, so the caller has to pass two fields.
@@ -74,13 +78,17 @@ def body(get, text, fn, array, word):
     store, = operands(get, reuse["first"], 1)
     plain(store["id"], 36, 0, 36)
     expect(text(store) == "=" and store["symbol"] == -1, "expected a plain store")
-    place = plain(store["left"], 22, ITEM)
+    place = plain(store["left"], 22, element)
     expect(place["first"] == place["third"] == place["symbol"] == -1, "expected one index")
     read(place["left"], arr, array["element"])
     read(place["right"], length, ITEM)
     name(store["right"], item)
     push, = operands(get, append["first"], 1)
-    target, value = builtin(push["id"], word["id"], "push", 2)
+    # The unused result is an exclusive reference to the new row.
+    added = types(push["type_id"])
+    expect((added["kind"], added["element"], added["flags"], added["size"], added["storage"]) == (7, element, 0, 4, 0),
+           "expected a reference to the appended row")
+    target, value = builtin(push["id"], added["id"], "push", 2)
     name(target["id"], arr)
     name(value["id"], item)
     plain(step["id"], 36, 0, 34)
@@ -90,7 +98,10 @@ def body(get, text, fn, array, word):
 
 
 def arguments(get, call, receiver):
-    """Match a call on two different fields of one borrowed record."""
+    """Match a call on two different fields of one borrowed record.
+
+    The item is a local, or the constructor of a row for a record table.
+    """
     def field(i):
         n = get(i)
         base = get(n["left"])
@@ -107,8 +118,9 @@ def arguments(get, call, receiver):
     expect(borrow["kind"] == 18 and borrow["integer"] == 49
            and borrow["coerced_type"] == borrow["captures"] == -1, "expected a borrowed count")
     data, count = field(table["id"]), field(borrow["left"])
-    expect(data["symbol"] != count["symbol"] and count["type_id"] == item["type_id"] == ITEM
-           and item["kind"] == 17, "expected a table, its count and a local item")
+    expect(data["symbol"] != count["symbol"] and count["type_id"] == ITEM
+           and (item["kind"] == 26 or item["kind"] == 17 and item["type_id"] == ITEM),
+           "expected a table, its count and a local item")
     return data, count, item, borrow["type_id"]
 
 

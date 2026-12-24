@@ -82,3 +82,5 @@ fn inclusive(a: const i64[:], i: i64) -> bool {
 fn intervening(a: const i64[:], i: i64) -> bool {
     return i >= 0 && i < a.len && use_it(i) == a[i];
 }
+struct Slot { at: i64 }
+fn field_index(a: i64[:], s: const Slot&) -> i64 { a[s.at] = 1; return a[s.at]; }

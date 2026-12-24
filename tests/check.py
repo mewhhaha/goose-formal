@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import traceback
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -536,6 +537,11 @@ def changed_column_width(work, folder):
     if not check.returncode or "Target.execution" not in check.stdout + check.stderr:
         raise AssertionError(f"wrong column load width was accepted: {check}")
     print("A re-encoded eight-byte load at a four-byte column was rejected")
+
+
+def changed_list(work, folder):
+    import pair_writes
+    pair_writes.check_push(folder, json.loads((folder / "receipt.json").read_bytes()))
 
 
 def changed_mark_limit(work, folder):
@@ -1191,16 +1197,22 @@ def different_comparison(work, folder):
 def compiler_runtime(name, folder):
     import after_walk
     import bitmap
+    import buffer_writers
     import control_words
     import decimal_compiled
     import events
+    import field_writers
+    import region_call
     import grow32
     import integer_slices
     import keywords
     import list_links
     import lookahead
     import branch_walks
+    import record_slices
+    import stored_records
     import row_search
+    import row_slices
     import span
     import memo_updates
     import node_walks
@@ -1228,12 +1240,21 @@ def compiler_runtime(name, folder):
     elif name == "life_set_kept":
         import array_argument
         array_argument.check(folder)
+    elif name == "cc_zero_initializer":
+        import record_output
+        record_output.check(folder)
     elif name in control_words.NAMES:
         control_words.check(folder)
     elif name == "cg_ws_pack_hflags":
         packing.check(folder, json.loads((folder / "receipt.json").read_bytes()))
     elif name in span.NAMES:
         span.check(folder)
+    elif name in row_slices.NAMES:
+        row_slices.check(folder)
+    elif name in record_slices.NAMES:
+        record_slices.check(folder)
+    elif name in stored_records.NAMES:
+        stored_records.check(folder)
     elif name in row_search.CHANGES:
         row_search.check(folder)
     elif name in branch_walks.NAMES:
@@ -1279,6 +1300,27 @@ def compiler_runtime(name, folder):
     elif name == "opt_float_value":
         import float_value
         float_value.check(folder)
+    elif name in ("float_bits", "set_token_float", "set_node_float"):
+        import float_bits
+        float_bits.check(folder)
+    elif name == "check_bottom":
+        import bottom
+        bottom.check(folder)
+    elif name in ("cc_loop_path", "cg_replayable"):
+        import recursive_queries
+        recursive_queries.check(folder)
+    elif name == "check_literal_tree":
+        import literal_tree
+        literal_tree.check(folder)
+    elif name == "check_float_constant_tree":
+        import float_tree
+        float_tree.check(folder)
+    elif name == "check_float_literal_tree":
+        import float_literal_tree
+        float_literal_tree.check(folder)
+    elif name == "check_literal_scalar":
+        import literal_scalar
+        literal_scalar.check(folder)
     elif name == "life_watch_decode_lsym":
         import formal_condition
         formal_condition.check(folder)
@@ -1295,6 +1337,12 @@ def compiler_runtime(name, folder):
     elif name == "check_add_root":
         import root_append
         root_append.check(folder)
+    elif name == "check_copy_roots":
+        import root_copy
+        root_copy.check(folder)
+    elif name == "cg_result_types":
+        import number_list
+        number_list.check(folder)
     elif name in ("life_par_sr_set", "life_par_ss_set"):
         import paged_writer
         paged_writer.check(folder)
@@ -1315,6 +1363,15 @@ def compiler_runtime(name, folder):
     elif name == "validation_fresh_local":
         import nested_entry
         nested_entry.check(folder)
+    elif name in ("life_find", "life_effect_recursive"):
+        import nested_scans
+        nested_scans.check(folder)
+    elif name == "cg_heap_expr_mentions_sym":
+        import heap_search
+        heap_search.check(folder)
+    elif name == "check_in_defer_body":
+        import defer_body
+        defer_body.check(folder)
     elif name == "cc_region_width":
         import region_capture
         import region_conditions
@@ -1331,6 +1388,11 @@ def compiler_runtime(name, folder):
         import clone_writes
         for test in (clone_capture, clone_links, clone_conditions, clone_layout, clone_writes):
             test.check(folder)
+    elif name == "cc_variable_prefix_frame":
+        import guarded_layout
+        import prefix_frame
+        prefix_frame.check(folder)
+        guarded_layout.check(folder)
     elif name == "cc_run_reference":
         import guard_links
         import run_reference
@@ -1378,6 +1440,9 @@ def compiler_runtime(name, folder):
     elif name.startswith("cache_get_"):
         import byte_cursor
         byte_cursor.check(folder)
+    elif name == "cache_expect":
+        import byte_cursor
+        byte_cursor.match(folder)
     elif name in ("cache_parse_uint", "driver_number", "driver_size"):
         import decimal_text
         decimal_text.check(folder)
@@ -1387,6 +1452,9 @@ def compiler_runtime(name, folder):
     elif name in ("cg_scan_node_flag", "cg_scan_symbol_flag"):
         import scan_flags
         scan_flags.check(folder)
+    elif name == "cg_scan_region":
+        import scan_flags
+        scan_flags.region(folder)
     elif name == "opt_bound_proven":
         import scan_flags
         scan_flags.proven(folder)
@@ -1396,6 +1464,12 @@ def compiler_runtime(name, folder):
     elif name in ("cg_scan_patch", "cg_scan_print_root"):
         import scan_patch
         scan_patch.check(folder)
+    elif name == "type_link":
+        import type_link
+        type_link.check(folder)
+    elif name == "type_index_sync":
+        import type_index
+        type_index.check(folder)
     elif name in ("cg_scan_edge", "cg_scan_capture_edge"):
         import scan_edge
         scan_edge.check(folder)
@@ -1439,12 +1513,21 @@ def compiler_runtime(name, folder):
     elif name == "opt_array_path_into":
         import record_answers
         record_answers.array_path(folder)
+    elif name == "opt_len_target_into":
+        import record_answers
+        record_answers.len_target(folder)
     elif name == "opt_sym_const_ub":
         import constant_bound
         constant_bound.check(folder, GOOSEW)
     elif name == "opt_add_nonneg":
         import slot_append
         slot_append.check(folder, GOOSEW)
+    elif name == "opt_add_guard_raw":
+        import guard_append
+        guard_append.check(folder, GOOSEW)
+    elif name == "opt_add_len_eq_raw":
+        import length_append
+        length_append.check(folder)
     elif name in ("check_place_root", "check_reference_kind", "append_child"):
         node_walks.check(folder)
     elif name in ("operation_field_operand", "operation_array_operand"):
@@ -1464,6 +1547,12 @@ def compiler_runtime(name, folder):
         emission_calls.check(folder)
     elif name in decimal_compiled.CASES:
         decimal_compiled.check(folder)
+    elif name in buffer_writers.CASES:
+        buffer_writers.check(folder)
+    elif name in field_writers.CASES:
+        field_writers.check(folder)
+    elif name in region_call.CASES:
+        region_call.check(folder)
     elif name in list_links.CASES:
         list_links.check(folder)
     elif name in grow32.NAMES:
@@ -1483,6 +1572,15 @@ def word_operators():
     directory = ROOT / "examples/word_ops"
     for folder in batch(directory / "words.goose", directory / "plan.json").values():
         word_ops.check(folder)
+
+
+def narrow_integers():
+    import integers
+    directory = ROOT / "examples/integers"
+    folders = batch(directory / "integers.goose", directory / "plan.json")
+    integers.conditions(folders["or_i32"])
+    for folder in folders.values():
+        integers.check(folder)
 
 
 # Each extra check consumes one compiler receipt. Keep serial order here and
@@ -1516,6 +1614,8 @@ COMPILER_CASES = (
     ("cg_emit_type", impossible_call_bound),
     ("cg_relative_type", changed_restore),
     ("life_mark_set", changed_mark_limit),
+    ("life_mark_dirty_gcell", changed_list),
+    ("life_mark_dirty_groot", changed_list),
     ("life_reset_validation", changed_epoch),
     ("cg_static_prefix", changed_threshold),
     ("parse_at_fatal_eof", changed_cursor_guard),
@@ -1537,19 +1637,25 @@ def compiler_examples(work, only=None):
     def runtime(item):
         name, folder = item
         case = f"compiler_runtime:{name}"
-        with phase("example-runtime", case=case):
-            compiler_runtime(name, folder)
+        try:
+            with phase("example-runtime", case=case):
+                compiler_runtime(name, folder)
+        except Exception:
+            traceback.print_exc()
+            raise
         return case
 
+    from tools import workers
+    # Name every failed oracle, not only the first one.
+    guarded = workers.attempt(runtime, Exception)
     if jobs > 1:
-        from concurrent.futures import ThreadPoolExecutor
         # Each oracle has a distinct verified folder and uses private copies
-        # for mutations. Limit concurrent Node/Bend processes on CI runners.
+        # for mutations. Most of it is Python, so threads would use one core.
         # Consume in plan order and join all workers before the shared cases.
-        with ThreadPoolExecutor(max_workers=min(jobs, 4)) as pool:
-            done = list(pool.map(runtime, folders.items()))
+        outcomes = workers.ordered(guarded, folders.items(), min(jobs, 4))
     else:
-        done = [runtime(item) for item in folders.items()]
+        outcomes = map(guarded, folders.items())
+    done = list(workers.settled(outcomes, AssertionError))
     for name, check, *args in COMPILER_CASES:
         if only is None or name in only:
             case = f"{check.__name__}:{name}"
@@ -3061,6 +3167,9 @@ def gate_checks(work):
 
 
 def module_checks(work):
+    import linkage
+    linkage.check_receipts(work, lambda *args: run(CLI, *args))
+    linkage.check_swap(work)
     # Two indistinguishable implementations still need distinct bindings.
     # Prove both under one build, including the private function.
     source = work / "two.goose"
@@ -3340,6 +3449,10 @@ def import_checks(work):
 def frontend_checks(work):
     import default_calls
     default_calls.check(work, GOOSEW)
+    import depth_queries
+    depth_queries.check(work, GOOSEW)
+    import float_bits
+    float_bits.shapes(work, GOOSEW)
     sys.path.insert(0, str(ROOT))
     from trusted import frontend
     sys.path.pop(0)
@@ -3459,12 +3572,32 @@ fn copy(s: const State&, i: i64) -> Leaf { return s.rows[i]; }
     scalar.write_text("export fn identity(x: i64) -> i64 { return x; }\n")
     raw = run(GOOSEW, "--library", "-O2", "--check", "--dump-ir", scalar)
     try:
-        frontend.check(raw, None, wasm=binary.read_bytes())
+        frontend.check(raw, None, wasm=binary.read_bytes(), optimization=2)
     except ValueError as error:
         if "Wasm signature mismatch" not in str(error):
             raise
     else:
         raise AssertionError("different Wasm parameter and result widths accepted")
+    # Both signatures agree here. Only the call shows the other function.
+    text = """recursive fn up(n: i64) -> i64 { if n > 9 { return n; } return 1 + up(n + 1); }
+recursive fn down(n: i64) -> i64 { if n < 1 { return n; } return 1 + down(n - 1); }
+export fn move(n: i64) -> i64 { return up(n); }
+"""
+    scalar.write_text(text.replace("return up(n)", "return down(n)"))
+    run(GOOSEW, "--library", "-O2", scalar, "-o", binary)
+    raw = run(GOOSEW, "--library", "-O2", "--check", "--dump-ir", scalar)
+    checked = frontend.check(raw, None, wasm=binary.read_bytes(), optimization=2)["checks"]
+    if checked["linked_bodies"] != 3 or checked["linked_calls"] != 3:
+        raise AssertionError(checked)
+    scalar.write_text(text)
+    raw = run(GOOSEW, "--library", "-O2", "--check", "--dump-ir", scalar)
+    try:
+        frontend.check(raw, None, wasm=binary.read_bytes(), optimization=2)
+    except ValueError as error:
+        if "move at line 3 calls down at line 2, which its source cannot reach" not in str(error):
+            raise
+    else:
+        raise AssertionError("call of another function accepted")
     print("Frontend rejected incorrect declarations, layouts, references, indexing, calls and Wasm widths")
 
 
@@ -3985,6 +4118,7 @@ def changed_store(work, folder):
 def core_checks(work):
     import wasm_immediates
     import wasm_control
+    import wasm_rules
     import layout_flags
     import receiver_queries
     import layout_choices
@@ -3992,18 +4126,28 @@ def core_checks(work):
     import table_roles
     import marked_walk
     import table_budgets
+    import fall_through
+    import record_positions
     import record_transfer
     import scan_flags
     import hash_type
+    import pair_writes
     import record_answers
     import root_writer
     import condition_effects
     import defaults
+    import binary
     import forged_operands
+    import linkage
     import private_loops
+    import field_order
     wasm_immediates.check(work)
     wasm_control.check(work)
+    wasm_rules.check(work)
     forged_operands.check(work)
+    linkage.check(work, GOOSEW)
+    field_order.check()
+    binary.check(work, GOOSEW)
     private_loops.verify()
     select = work / "select"
     shutil.copytree(ROOT / "examples/select", select)
@@ -4038,7 +4182,12 @@ def core_checks(work):
     scan_flags.examples()
     condition_effects.verify()
     scan_flags.unsupported(work, GOOSEW)
+    fall_through.verify()
+    fall_through.refused(work, GOOSEW)
+    record_positions.verify()
+    record_positions.positions(work, GOOSEW)
     hash_type.embedded()
+    pair_writes.verify()
     record_answers.verify(work, GOOSEW)
     root_writer.names(work, GOOSEW)
     root_writer.continued(work)
@@ -4046,7 +4195,8 @@ def core_checks(work):
 
 
 ARITHMETIC_CHECKS = (decimal_writer, unsigned_division, signed_products, decimal_digits, signed_division,
-                     bitmap_scans, local_updates, word_operators, signed_index, signed_math, automatic_conditions)
+                     bitmap_scans, local_updates, word_operators, narrow_integers, signed_index, signed_math,
+                     automatic_conditions)
 
 
 def arithmetic_check(name, work):
@@ -4054,7 +4204,7 @@ def arithmetic_check(name, work):
     os.environ["GOOXEDO_JOBS"] = "1"
     with phase("arithmetic", case=f"arithmetic_checks:{name}"):
         check = globals()[name]
-        check() if check is word_operators else check(work)
+        check() if check in (word_operators, narrow_integers) else check(work)
 
 
 def arithmetic_checks(work):
@@ -4066,7 +4216,7 @@ def arithmetic_checks(work):
     if jobs == 1:
         for check in ARITHMETIC_CHECKS:
             with phase("arithmetic", case=f"arithmetic_checks:{check.__name__}"):
-                check() if check is word_operators else check(work)
+                check() if check in (word_operators, narrow_integers) else check(work)
         return
     from concurrent.futures import ProcessPoolExecutor
     from multiprocessing import get_context
@@ -4088,6 +4238,7 @@ def frontend_suite(work):
     import_checks(work)
     lexer_checks(work)
     binding_checks(work)
+    run("python3", ROOT / "tests/bodies.py")
     cast_checks(work)
     tree_checks(work)
 
@@ -4122,14 +4273,20 @@ def writer_checks(work):
     writers(work)
     import after_walk
     after_walk.fixture(GOOSEW)
+    import number_list
+    number_list.fixture(GOOSEW)
     import cached_search
     cached_search.check(GOOSEW)
+    import record_output
+    record_output.shapes(GOOSEW)
     import resolve_component
     resolve_component.fixture(GOOSEW)
     import nested_calls
     nested_calls.fixture(GOOSEW)
     import nested_entry
     nested_entry.fixture()
+    import nested_scans
+    nested_scans.fixture(GOOSEW)
     checked_casts(work)
     import list_links
     list_links.fixture(work)

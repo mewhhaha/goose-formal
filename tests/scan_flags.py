@@ -173,6 +173,43 @@ def proven(folder):
     ], "words")
 
 
+def region(folder):
+    """A stored byte is its own row, beside a row of the worker's table."""
+    receipt = json.loads((folder / "receipt.json").read_bytes())
+    ir, root, body = checked_rows(folder)
+    nodes = ir["nodes"]
+    assert body.stores == [0, 1] and body.receiver is None and body.revision is None
+    module = nodes[nodes[root]["first"]]
+    scan = nodes[module["next"]]
+    names = [n for n in nodes.values() if n["kind"] == 17]
+    store, = (n for n in nodes.values() if n["kind"] == 36 and nodes[n["left"]]["kind"] == 22)
+    element = nodes[store["left"]]
+    value = nodes[store["right"]]
+    reject_ir(ir, root, [
+        (store, "integer", 26), (store, "symbol", 0), (element, "type_id", 5), (element, "third", 0),
+        (value, "type_id", 5), (nodes[element["right"]], "type_id", 1),
+        *((n, "symbol", scan["symbol"]) for n in names if n["symbol"] == module["symbol"]),
+        *((n, "symbol", module["symbol"]) for n in names if n["symbol"] == scan["symbol"]),
+    ])
+    evidence = json.loads((folder / "capture.json").read_bytes())
+    kernel.stored_fields(evidence)
+    for key, wrong in (("integer", 26), ("symbol", 0)):
+        changed = copy.deepcopy(evidence)
+        next(n for n in changed["nodes"] if n["id"] == store["id"])[key] = wrong
+        reject("exclusive record", lambda: kernel.stored_fields(changed))
+    # A record that is not written keeps its bytes as one view.
+    entry = evidence["functions"][0]["projected"]
+    reject("unsupported table", lambda: kernel.projected_fields(evidence, entry, set()))
+    subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
+    reject_wasm(folder, receipt, [
+        ("mask another width", "200341ff0171", "200341fe0171"), ("test another flag", "41ee006a", "41ed006a"),
+        ("lose the full test", "88520d00", "88510d00"), ("clear overflow", "210541012106", "210541002106"),
+        ("shift by five", "42048642", "42058642"), ("add another tag", "4208", "4209"),
+        ("lose the increment", "42017c21072005", "42007c21072005"), ("store the index", "20043a0000", "20053a0000"),
+        ("read another table", "2000419d06", "2001419d06"),
+    ], "run", isolated=True)
+
+
 def examples():
     """The array readers of mark and finish keep the address resolver out of line, so those proofs cover its return."""
     root = Path(__file__).resolve().parents[1]
@@ -183,22 +220,27 @@ def examples():
     module = Path(output.splitlines()[-1])
     subprocess.run([root / "gooxedo", "replay", module, "--require-current", "--check-calls"], check=True)
     cases = {
-        "mark": [("write the log twice", "2001101121", "2000101121"), ("store another value", "42032103", "42042103")],
+        "mark": [("write the log twice", "2001101421", "2000101421"), ("store another value", "42032103", "42042103")],
         "finish": [("lose the early return", "0c010b", "0c000b"), ("read another field", "41086a", "41006a"),
-                   ("write the log on return", "2001101121032003101120043703000c", "2000101121032003101120043703000c")],
+                   ("write the log on return", "2001101421032003101420043703000c", "2000101421032003101420043703000c")],
         "choose": [("skip the flagged case", "450d00200010", "450d01200010"),
                    ("write the wrong column", "6a41016a21", "6a41006a21"), ("store another value", "42022104", "42032104")],
+        "clear": [("store one", "410021042003", "410121042003"), ("store the address", "20043a0000", "20033a0000")],
+        "fill": [("store another byte", "41ff0121", "41fe0121"), ("write the index twice", "2000101421032002", "2003101421032002")],
+        "copy": [("read the written array", "2002101428020010142205", "2001101428020010142205"),
+                 ("store the address", "20053a0000", "20043a0000")],
     }
+    backend = ("choose", "clear", "fill", "copy")
     for row in json.loads(module.read_bytes())["functions"]:
         folder = module.parent / f"function-{row['root']}"
         receipt = json.loads((folder / "receipt.json").read_bytes())
         if receipt["function"] in cases:
             assert receipt["signature"]["stores"] == [0, 1]
-            assert receipt["function"] == "choose" or "W.ReturnOne{}" in (folder / "Target.bend").read_text()
-            if receipt["function"] == "choose":
+            assert receipt["function"] in backend or "W.ReturnOne{}" in (folder / "Target.bend").read_text()
+            if receipt["function"] in backend:
                 subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
             reject_wasm(folder, receipt, cases[receipt["function"]],
-                        "Target.execution" if receipt["function"] == "choose" else "execution")
+                        "Target.execution" if receipt["function"] in backend else "execution")
 
 
 def translated(folder):
@@ -248,6 +290,10 @@ fn alone(q: Queue&, x: i64) { q.items[q.used] = x; q.used++; }
 fn add(log: Log&, q: Queue&, x: i64) { q.items[0] += x; log.last = x; }
 fn nested(log: Log&, state: State&) { put(log,state); }
 fn looped(log: Log&, state: State&) { for i in 0..3 { log.last = i; } state.current = 2; }
+struct Memo { bytes: u8[>..]&, used: i64 }
+fn mark(m: Memo&, i: i64, v: u8) { m.bytes[i] = v; }
+fn marks(log: Log&, m: Memo&, i: i64, v: u8) { mark(m, i, v); log.last = i; }
+fn known(log: Log&, m: Memo&, i: i64, v: u8) { if m.bytes[i] == 0 { m.bytes[i] = v; } log.last = i; }
 fn local(log: Log&, state: State&) { var x = 1; x = 2; log.last = x; state.current = x; }
 """)
     raw = subprocess.check_output([compiler, "--library", "-O2", "--check", "--dump-ir", bad])
@@ -258,7 +304,7 @@ fn local(log: Log&, state: State&) { var x = 1; x = 2; log.last = x; state.curre
     # Goals run both the projection and the extractor. No laws are needed.
     cli = Path(__file__).resolve().parents[1] / "gooxedo"
     for name in ("put", "inner", "once", "stops", "compound", "merge", "otherwise", "column", "asks", "scans", "helps",
-                 "queue", "narrow", "via", "deep"):
+                 "queue", "narrow", "via", "deep", "marks"):
         body = capture.capture_root(ir, root(name))
         assert body.stores == ([0, 1] if name != "merge" else [])
         evidence = body.evidence
@@ -272,6 +318,12 @@ fn local(log: Log&, state: State&) { var x = 1; x = 2; log.last = x; state.curre
             changed = kernel.stored_fields(evidence)
             for record in (body.projected, *body.projected["others"]):
                 kernel.projected_fields(evidence, record, changed)
+    # A condition can name a byte of the stored array.
+    rule = work / "marks.json"
+    rule.write_text(json.dumps([{"function": "marks", "requires": ["==", ["cell", ["field", "m", "bytes"], "i", "value"], 0]}]))
+    subprocess.run([cli, "goals", bad, "marks", "--wasm", "-O2", "--contracts", rule], check=True, stdout=subprocess.DEVNULL)
+    run = subprocess.run([cli, "model", bad, "known"], capture_output=True, text=True)
+    assert run.returncode == 1 and "expected a byte table that is only stored" in run.stderr, run.stderr
     # Capture refuses a loop around a write. The kernel must not rely on
     # that, also for a function that writes only through another one.
     evidence = capture.capture_root(ir, root("deep")).evidence
@@ -283,7 +335,7 @@ fn local(log: Log&, state: State&) { var x = 1; x = 2; log.last = x; state.curre
             changed["nodes"][i]["kind"] = kind
             reject("unsupported loop", lambda: kernel.stored_fields(changed))
     for name, why in (("same", "expected one writable record"), ("copied", "expected one writable record"), ("nested", "nested update of several records"),
-                      ("looped", "expected a record update"), ("local", "expected an unconverted immutable scalar"), ("alone", "element store beside another"),
-                      ("add", "column assignment")):
+                      ("looped", "expected one search of the rows before a slot write"), ("local", "expected an unconverted immutable scalar"), ("alone", "element store beside another"),
+                      ("add", "column assignment"), ("known", "byte table that is only stored")):
         reject(why, lambda: capture.capture_root(ir, root(name)))
     print("rejected unsupported writes to several records")

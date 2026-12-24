@@ -6,6 +6,7 @@ import ./CloneStable.bend as C
 import ./ImageGraph.bend as H
 import ./ImagePreserve.bend as P
 import ./ImageTypeRule.bend as X
+import ./PrefixStable.bend as E
 import ./Semantics.bend as S
 import ./Signed.bend as Z
 import ./SizeClass.bend as D
@@ -14,14 +15,17 @@ import ./SizeGraph.bend as A
 
 # The graph may be reused after either the preliminary image call or a
 # recursive clone call. Their policies and schedules need not coincide.
+# A step of a frame prefix query keeps the size and image graphs too.
 type Change is Data:
   Image{p: S.Policy,i: Nat}
   Run{s: S.Schedule,p: S.Policy,m: Nat,at: D.Cursor,d: Nat}
+  Prefix{op: E.Change}
 
 def reply(op: Change,xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>) -> X.Reply:
   match op:
     case Image{p,i}: X.run(p,xs,ys,i)
     case Run{s,p,m,at,d}: R.run(s,p,m,xs,ys,at,d)
+    case Prefix{op}: E.reply(op,xs,ys)
 
 def Done(xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,zs: List<&2,List<&2,Nat>>,op: Change,b: Bool) -> Data:
   {reply(op,xs,ys) == X.Flagged{b,zs} : X.Reply}
@@ -32,6 +36,7 @@ def read(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+zs: List<&2,List
   match op:
     case Image{p,i}: C.image(p,xs,ys,i,zs,flag,same,q,safe)
     case Run{s,p,m,at,d}: C.stable(s,p,m,xs,ys,at,d,zs,flag,same,q,safe)
+    case Prefix{op}: E.read(op,xs,ys,zs,flag,q,same,safe)
 
 # As in SizeGraph.preserve and ImagePreserve.preserve, each test depends
 # only on columns outside the memo cells. Links in xs are immutable.

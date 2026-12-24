@@ -4,20 +4,16 @@ import ./Goose.bend as G
 import ./Capture.bend as C
 import ./Wasm.bend as W
 import ./Target.bend as T
-import ./RowMemory.bend as Mem
 import ./CallPath.bend as Path
 import ./CallResult.bend as Out
 import ./SelectedFlow.bend as P
 import ./FloatSource.bend as FS
-import ./Signed.bend as Z
 import ./ScalarCall.bend as A
-import ./RowRange.bend as D
-import ./NumericRange.bend as NR
 import ./NumericState.bend as NS
 import ./NumericForm.bend as NF
 import ./NumericChoice.bend as NC
-import ./NumericMachine.bend as NA
 import ./NumericBranches.bend as NX
+import ./NumericWord.bend as NW
 
 # The query runs in its own frame, with the record and the type.
 def frame(+xs: List<&2,List<&2,Nat>>,id: Nat,r: Nat,p: Nat,h: Nat) -> W.Locals:
@@ -28,7 +24,7 @@ def query(+xs: List<&2,List<&2,Nat>>,id: Nat,r: Nat,p: Nat,h: Nat,m: Nat) -> W.F
 
 def called(+xs: List<&2,List<&2,Nat>>,+id: Nat,+r: Nat,+p: Nat,+h: Nat,+m: Nat) ->
   {Out.exact(query(xs,id,r,p,h,m)) == NC.run(xs,id,S.Modulo{m}) : S.Value}:
-  %NX.open(True{},xs,id,Mem.At{r,p,h},frame(xs,id,r,p,h),m) : {Out.exact(query(xs,id,r,p,h,m)) == _ : S.Value}
+  %NX.open(True{},xs,id,NS.Alone{r,p,h},frame(xs,id,r,p,h),m) : {Out.exact(query(xs,id,r,p,h,m)) == _ : S.Value}
   {==}
 
 # The instructions after the call: the conversions, the unchanged value
@@ -63,66 +59,6 @@ def through(+f: W.Flow,+g: W.Flow,+m: Nat,+n: Nat,ok: {P.path(f) == g : W.Flow})
   Path.observe(rest(f,m,n),rest(g,m,n),
     Path.block_at(leave(),x,y,m,n,Path.block_at(keep(),a,b,m,n,P.exec_at(convert(),f,m,n,g,ok))))
 
-# The query returns a word or traps, so no other state reaches the caller.
-def Settled(v: S.Value) -> Type:
-  match v:
-    case S.Fault{}: Unit
-    case S.Good{S.Word{_}}: Unit
-    case _: Empty
-
-def either(b: Bool,x: S.Value,y: S.Value,yes: Settled(x),no: Settled(y)) -> Settled(S.choose(S.bit(b),x,y)):
-  match b:
-    case True{}: yes
-    case False{}: no
-
-def found(order: Cmp,v: Nat,x: Nat,i: Nat,tail: S.Value) -> S.Value:
-  S.choose(S.binary(S.Eq{},S.Exact{},S.within(Cmp.is_lt(order),S.word(v)),S.word(x)),S.word(i),tail)
-
-def hits(+order: Cmp,+v: Nat,+x: Nat,+i: Nat,+tail: S.Value,ok: Settled(tail)) ->
-  Settled(found(order,v,x,i,tail)):
-  match order:
-    case LT{}: either(Nat.is_eq(v,x),S.word(i),tail,Unit{},ok)
-    case EQ{}: Unit{}
-    case GT{}: Unit{}
-
-def scanned(n: Nat,+xs: List<&2,List<&2,Nat>>,+id: Nat,+first: Nat,+i: Nat,+m: Nat) ->
-  Settled(NR.scan(n,xs,id,NR.field(xs,id),first,i,S.Modulo{m})):
-  match n:
-    case 0n: Unit{}
-    case 1n+ +k:
-      +w = NR.field(xs,id)
-      +tail = NR.scan(k,xs,id,w,first,D.next(i),S.Modulo{m})
-      +order = Nat.cmp(i,S.rows(xs))
-      either(Cmp.is_lt(Z.compare(i,NS.limit(first))),found(order,NR.field(xs,i),w,i,tail),S.word(id),
-        hits(order,NR.field(xs,i),w,i,tail,scanned(k,xs,id,first,D.next(i),m)),Unit{})
-
-def inside(b: Bool,v: S.Value,ok: Settled(v)) -> Settled(S.within(b,v)):
-  match b:
-    case True{}: ok
-    case False{}: Unit{}
-
-def word(+xs: List<&2,List<&2,Nat>>,+id: Nat,+m: Nat) -> Settled(NC.run(xs,id,S.Modulo{m})):
-  +p : S.Policy = S.Modulo{m}
-  +r = S.row_at(xs,id)
-  +n : Nat = 1n+S.rows(xs)
-  +w = NR.field(xs,id)
-  +six = NR.scan(n,xs,id,w,6n,6n,p)
-  +two = NR.scan(n,xs,id,w,2n,2n,p)
-  +tail = S.choose(S.bit(NC.unsigned(r)),six,two)
-  +single = S.choose(S.bit(Nat.is_eq(S.cell(r,2n),32n)),S.word(10n),S.word(11n))
-  +stored = S.choose(S.bit(Nat.is_eq(S.cell(r,10n),1n)),S.word(5n),tail)
-  +other = S.choose(S.bit(Nat.is_ne(S.cell(r,0n),3n)),S.word(id),stored)
-  +read = S.choose(S.bit(Nat.is_eq(S.cell(r,0n),4n)),single,other)
-  +body = S.within(Nat.is_lt(id,S.rows(xs)),read)
-  either(Cmp.is_lt(Z.compare(id,0n)),S.word(id),S.choose(S.bit(Cmp.is_le(Z.compare(id,11n))),S.word(id),body),Unit{},
-    either(Cmp.is_le(Z.compare(id,11n)),S.word(id),body,Unit{},
-      inside(Nat.is_lt(id,S.rows(xs)),read,
-        either(Nat.is_eq(S.cell(r,0n),4n),single,other,
-          either(Nat.is_eq(S.cell(r,2n),32n),S.word(10n),S.word(11n),Unit{},Unit{}),
-          either(Nat.is_ne(S.cell(r,0n),3n),S.word(id),stored,Unit{},
-            either(Nat.is_eq(S.cell(r,10n),1n),S.word(5n),tail,Unit{},
-              either(NC.unsigned(r),six,two,scanned(n,xs,id,6n,6n,m),scanned(n,xs,id,2n,2n,m))))))))
-
 def arms(+single: Bool,+wide: Bool,+y: Nat,+x: Nat) ->
   {S.choose(S.bit(Bool.not(single)),S.f64(x),
      S.choose(S.bit(wide),S.choose(S.bit(S.ordered32(y)),S.f64(S.promoted32(y)),S.Fault{}),S.Fault{})) ==
@@ -133,7 +69,7 @@ def arms(+single: Bool,+wide: Bool,+y: Nat,+x: Nat) ->
     case True{} True{}: {==}
 
 def after(+v: S.Value,+f: W.Flow,+xs: List<&2,List<&2,Nat>>,+ty: Nat,+x: Nat,+r: Nat,+p: Nat,+h: Nat,+m: Nat,+n: Nat,
-          scalar: Settled(v),ok: Out.Returns(v,caller(xs,ty,x,r,p,h),W.EmptyStack{},P.path(f))) ->
+          scalar: NW.Settled(v),ok: Out.Returns(v,caller(xs,ty,x,r,p,h),W.EmptyStack{},P.path(f))) ->
   {W.observe(rest(f,m,n)) == FS.branch(v,x,S.Modulo{m}) : S.Value}:
   match v:
     case S.Fault{}: through(f,W.Trap{},m,n,ok)
@@ -191,6 +127,6 @@ def T.execution(xs,ty,x,r,p,h,m):
     {W.observe(rest(f,m,n)) == _ : S.Value}
   %Equal.sym(S.Value,NF.run(xs,id,mod),v,NC.normal(xs,id,mod)) :
     {W.observe(rest(f,m,n)) == FS.branch(_,x,mod) : S.Value}
-  after(v,f,xs,ty,x,r,p,h,m,n,word(xs,id,m),
+  after(v,f,xs,ty,x,r,p,h,m,n,NW.word(xs,id,m),
     %called(xs,id,r,p,h,m) : Out.Returns(_,ls,W.EmptyStack{},P.path(f))
     Out.resume(query(xs,id,r,p,h,m),ls,W.EmptyStack{}))

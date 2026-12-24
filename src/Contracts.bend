@@ -58,10 +58,14 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Chain{record,field,key,narrow,gate,enforce(start,rules)}
     case G.Follow{record, field, key, narrow, gate, start}:
       G.Follow{record,field,key,narrow,gate,enforce(start,rules)}
+    case G.Trail{record, field, key, below, limit, previous, at}:
+      G.Trail{record,field,key,below,limit,previous,at}
     case G.OpenTable{record, field, target, other}:
       G.OpenTable{record,field,target,other}
     case G.Earlier{record, field, key, narrow}:
       G.Earlier{record,field,key,narrow}
+    case G.Below{record, field, key, narrow, limit}:
+      G.Below{record,field,key,narrow,enforce(limit,rules)}
     case G.RowsWithin{record, field, key, narrow, target, other}:
       G.RowsWithin{record,field,key,narrow,target,other}
     case G.ChildLists{record, field, first, next, others}:
@@ -70,6 +74,14 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Bitmap{record,data,summary,after}
     case G.ValidViews{record, field, lo, hi, bytes}:
       G.ValidViews{record,field,lo,hi,bytes}
+    case G.ShortCells{record, field, key}:
+      G.ShortCells{record,field,key}
+    case G.Reaches{record, field, routes, last, start, depth}:
+      G.Reaches{record,field,routes,last,start,depth}
+    case G.Ends{record, field, routes, start}:
+      G.Ends{record,field,routes,start}
+    case G.ValidRuns{record, field, first, count, target}:
+      G.ValidRuns{record,field,first,count,target}
     case G.RankedLayout{record, types, nodes, key, shape}:
       G.RankedLayout{record,types,nodes,key,shape}
     case G.RankedRegion{record,types,nodes,key,shape,arrays,tuple,first,memo}:
@@ -78,11 +90,15 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.RankedClone{record,types,nodes,key,depth,shape,arrays,tuple,first,fixed,growing}
     case G.RankedStorage{record,types,nodes,key,shape,arrays,tuple,first,fixed}:
       G.RankedStorage{record,types,nodes,key,shape,arrays,tuple,first,fixed}
+    case G.RankedPrefix{record,types,nodes,key,shape,arrays}:
+      G.RankedPrefix{record,types,nodes,key,shape,arrays}
     case G.RankedImage{record, types, nodes, key, shape,arrays}:
       G.RankedImage{record,types,nodes,key,shape,arrays}
     case G.Walk{record, field, slot, test, stop, found, step, finish}:
       G.Walk{record,field,slot,enforce(test,rules),enforce(stop,rules),enforce(found,rules),
         enforce(step,rules),enforce(finish,rules)}
+    case G.Passes{record, extent, field, slot, test, step, next}:
+      G.Passes{record,extent,field,slot,enforce(test,rules),enforce(step,rules),enforce(next,rules)}
     case G.Span{source,slot,stop,found,finish}:
       G.Span{source,slot,enforce(stop,rules),enforce(found,rules),enforce(finish,rules)}
     case G.Across{source,body}:
@@ -113,16 +129,24 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.DepthTree{record,keys,links,enforce(body,rules)}
     case G.Deep{record,links,limit,body}:
       G.Deep{record,links,limit,enforce(body,rules)}
+    case G.Rounds{limit,body}:
+      G.Rounds{limit,enforce(body,rules)}
     case G.Expanded{body}:
       G.Expanded{enforce(body,rules)}
     case G.Ranked{record,keys,links,body}:
       G.Ranked{record,keys,links,enforce(body,rules)}
+    case G.Limited{last,depth,body}:
+      G.Limited{last,depth,enforce(body,rules)}
+    case G.LimitedRows{record,table,body}:
+      G.LimitedRows{record,table,enforce(body,rules)}
     case G.Recur{}:
       G.Recur{}
     case G.ShortFold{owner,cursor,acc,tmp,gate,step}:
       G.ShortFold{owner,cursor,acc,tmp,enforce(gate,rules),enforce(step,rules)}
     case G.Fold{owner,cursor,acc,tmp,gate,step}:
       G.Fold{owner,cursor,acc,tmp,enforce(gate,rules),enforce(step,rules)}
+    case G.Relay{owner,source,field,cursor,tmp,gate,step}:
+      G.Relay{owner,source,field,cursor,tmp,enforce(gate,rules),enforce(step,rules)}
     case G.Step{out, state, body, rest}:
       G.Step{out,state,enforce(body,rules),enforce(rest,rules)}
     case G.SignedShr{x,y}:
@@ -191,6 +215,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Revise{enforce(x, rules), enforce(y, rules)}
     case G.Resize{x, y}:
       G.Resize{enforce(x, rules), enforce(y, rules)}
+    case G.Clear{x}:
+      G.Clear{enforce(x, rules)}
     case G.Linked{x, y}:
       G.Linked{enforce(x, rules), enforce(y, rules)}
     case G.Push{x, y}:
@@ -225,6 +251,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.To32{enforce(x, rules)}
     case G.To64{x}:
       G.To64{enforce(x, rules)}
+    case G.FloatBytes{x}:
+      G.FloatBytes{enforce(x, rules)}
     case G.Demote{x}:
       G.Demote{enforce(x, rules)}
     case G.Promote{x}:
@@ -235,6 +263,10 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.WrapI8{enforce(x, rules)}
     case G.WrapI16{x}:
       G.WrapI16{enforce(x, rules)}
+    case G.Widen8{x}:
+      G.Widen8{enforce(x, rules)}
+    case G.CastInt{k, x}:
+      G.CastInt{k, enforce(x, rules)}
     case G.Widen16{x}:
       G.Widen16{enforce(x, rules)}
     case G.Cast32{x}:

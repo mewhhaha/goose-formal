@@ -44,7 +44,8 @@ def execution_probe(folder, case, goal):
     ask the same kernel that checked the receipt for the failing goal.
     """
     proof = reference.declarations((folder / "Proof.bendtt").read_text())
-    target = goal.replace("_", "__").replace(".", "_3a_", 1) if "." in goal else f"BACKEND_3a_{goal}"
+    module, _, name = goal.rpartition(".")
+    target = (module or "BACKEND") + "_3a_" + name.replace("_", "__")
     encoding = "Target_3a_encoding"
     code = "Target_3a_code"
     pending = [target, encoding]
@@ -112,7 +113,10 @@ def reject_wasm(folder, record, cases, goal="Target.execution", callee=None, *, 
     flags = {g["address"] for g in record["signature"].get("globals", [])}
     # An empty alias list says nothing about string constants. Use the
     # original source evidence to distinguish packed views from powers of two.
-    nodes = json.loads((folder / "capture.json").read_bytes())["nodes"]
+    evidence = json.loads((folder / "capture.json").read_bytes())
+    nodes = evidence["nodes"]
+    loops = evidence["functions"][0].get("idle_loops", 0) if callee is None else 0
+    pushes = callee is None and "pushes" in evidence["functions"][0]
     views = any(n["kind"] == 14 for n in nodes)
 
     def quote(raw):
@@ -121,7 +125,7 @@ def reject_wasm(folder, record, cases, goal="Target.execution", callee=None, *, 
         if views or flags or record["signature"].get("writer") or "streams" in target:
             images = wasm.Static(flags, set(), views, set() if target.get("static_views") else None,
                                  target.get("streams"))
-        code = wasm.Body.read(Reader(raw), arities.get, [], images, byte_result).declaration(index)
+        code = wasm.Body.read(Reader(raw), arities.get, [], images, byte_result, loops, pushes).declaration(index)
         # A called recursion quotes its own call by the index alone.
         return code if index is None else code.replace(f"n, callee{index}(),", f"n, return{index}(),")
 

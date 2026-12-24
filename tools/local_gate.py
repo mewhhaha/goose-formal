@@ -300,7 +300,8 @@ class Gate:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(str(time.time()))
         time.sleep(self.settle)
-        if min(self.claims(shard), default=self.token) == self.token:
+        # It may have finished between reading the results and the claims.
+        if min(self.claims(shard), default=self.token) == self.token and self.finished(shard) is None:
             return True
         path.unlink(missing_ok=True)
         return False
@@ -398,7 +399,8 @@ def execute(args, gate):
         return all([gate.finished(shard) is not None or gate.shard(shard) for shard in args.shards]), ", ".join(args.shards)
     if args.join:
         return gate.share_work(), "shards"
-    passed = gate.quick() and gate.run("smoke", ["make", "wasm"])
+    passed = (gate.quick() and gate.run("smoke", ["make", "wasm"])
+              and gate.run("flat_memory", ["python3", "tests/flat_memory.py"]))
     if not passed and args.stop:
         return False, None
     if not gate.share_work():

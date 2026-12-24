@@ -7,7 +7,7 @@ The kernel audit checks the exact definitions against these terms.
 from dataclasses import dataclass
 import json
 
-from .capture import projected_records
+from .capture import packed_bytes, projected_records, record_positions, slice_tables
 
 
 BINARY = {"&&": "And", "||": "Or", "==": "Eq", "!=": "Ne",
@@ -23,7 +23,7 @@ def require(ok, message):
 
 def link_column(args, table, column):
     require(type(column) is str, "expected a link column name")
-    target = (*table[1:], column)
+    target = (table, column) if type(table) is str else (*table[1:], column)
     require(target in args and args[target][0] in ("i32", "i64"),
             f"expected an observed signed column {column!r}")
     kind, ordinal = args[target]
@@ -67,7 +67,7 @@ def ranked_layout(expr, args):
         expr = expr[:4] + expr[5:9]
     region = expr[0] == "ranked-region"
     storage = expr[0] == "ranked-storage"
-    image = clone or region or storage or expr[0] == "ranked-image"
+    image = clone or region or storage or expr[0] in ("ranked-image", "ranked-prefix")
     require(len(expr) == 7 + image + 2 * (region or storage),
             f"{expr[0]} expects types, nodes, key, containers, links and padding" +
             (", followed by an array rule" if image else "") +
@@ -142,7 +142,8 @@ def ranked_layout(expr, args):
                     and len(set(modes[1:] + rule[3:5])) == 4, "expected two distinct owner modes")
             return "bit", ("G.RankedClone", *ts[1:], ns[2], args[key][1], args[depth][1], shape, arrays,
                            items[1], column(types, items[2], False), *modes[1:])
-        return "bit", ("G.RankedImage", *ts[1:], ns[2], args[key][1], shape, arrays)
+        label = "G.RankedPrefix" if expr[0] == "ranked-prefix" else "G.RankedImage"
+        return "bit", (label, *ts[1:], ns[2], args[key][1], shape, arrays)
     return "bit", ("G.RankedLayout", *ts[1:], ns[2], args[key][1], shape)
 
 
@@ -183,6 +184,81 @@ def counted_prefix(expr, args):
     return "bit", ("G.Let", limit, bound, check)
 
 
+def slice_chain(expr, args):
+    """Follow one link through a slice of records until it is negative.
+
+    No record holds the table, so the budget comes from the slice itself.
+    It allows one test for each row and a final one. A repeated or missing
+    row therefore never gives true.
+    """
+    _, name, column, start, test = expr
+    require(test is True, "a path through a slice expects the test true")
+    table = condition(name, args)[1]
+    key, narrow = link_column(args, name, column)
+    kind, first = condition(start, args)
+    require(kind in ("i32", "i64"), "acyclic expects a signed start index")
+    if kind == "i32":
+        first = ("G.Widen32", first)
+    # The cursor is private to the predicate.
+    at = 1 + max(args[n][1] for n in args if isinstance(n, str))
+    here = ("G.Name", at)
+    link = ("G.Column", table, ("G.Pair", here, ("G.Integer", key)))
+    if narrow == ("True",):
+        link = ("G.Widen32", link)
+    visit = ("G.If", ("G.Binary", ("S.Lt",), here, ("G.Length", table)),
+             ("G.Let", at, link, ("G.Recur",)), ("G.Boolean", ("False",)))
+    walk = ("G.If", ("G.Binary", ("S.SignedGe",), here, ("G.Integer", 0)), visit, ("G.Boolean", ("True",)))
+    return "bit", ("G.Let", at, first, ("G.Across", table[1], walk))
+
+
+def visits(expr, args):
+    """Bind the rows that a recursive query can visit, and the links it follows."""
+    op, bounded = expr[0], expr[0] == "visits"
+    if bounded:
+        require(len(expr) == 6, "visits expects a table, a start index, a depth, a last depth and routes")
+        _, table, start, depth, last, routes = expr
+        require(start != depth, "visits expects a depth other than the start index")
+        require(type(last) is int and 0 <= last < 254, "expected a last depth from 0 through 253")
+    else:
+        require(len(expr) == 4, "ends expects a table, a start index and routes")
+        _, table, start, routes = expr
+    domain, nodes = condition(table, args)
+    require(domain == "table" and nodes[0] == "G.Member", f"{op} expects an observed table")
+    # A caller without a depth can only enter such a query at zero.
+    entry = bounded and type(depth) is int and depth == 0
+    for name in (start, depth) if bounded and not entry else (start,):
+        require(type(name) is str and name in args and args[name][0] == "i64", f"{op} expects i64 parameters")
+    require(isinstance(routes, list) and routes, f"{op} expects a list of routes")
+    found = ("Nil",)
+    for route in reversed(routes):
+        require(isinstance(route, list) and len(route) > 1, "a route needs a row test and at least one step")
+        test, *steps = route
+        taken, at = [], table
+        for step in steps:
+            require(isinstance(step, list) and (len(step) == 2 or len(step) == 3 and step[2] == "required"),
+                    "a step needs a link column and its target table")
+            column, at = link_column(args, at, step[0]), step[1]
+            domain, target = condition(at, args)
+            require(domain == "table" and target[:2] == nodes[:2], "a step leaves the record of its table")
+            taken.append(("S.Step" if len(step) == 2 else "S.Need", target[2], *column))
+        path = ("Nil",)
+        for step in reversed(taken):
+            path = ("Con", step, path)
+        found = ("Con", ("S.Route", row_test(test, args, table), path, ("True" if at == table else "False",)), found)
+    if bounded:
+        return "bit", ("G.Reaches", *nodes[1:], found, last, args[start][1],
+                       ("None",) if entry else ("Some", args[depth][1]))
+    return "bit", ("G.Ends", *nodes[1:], found, args[start][1])
+
+
+def leb(value):
+    """Seven-bit groups, least significant first."""
+    groups = ("Nil",)
+    for shift in reversed(range(0, value.bit_length(), 7)):
+        groups = ("Con", value >> shift & 127, groups)
+    return groups
+
+
 def condition(expr, args):
     if type(expr) is bool:
         return "bit", ("G.Boolean", ("True" if expr else "False",))
@@ -194,10 +270,7 @@ def condition(expr, args):
         if 8191 < expr < (1 << 63) and expr & (expr - 1) == 0:
             return "word", ("G.Power", expr.bit_length() - 1)
         if 8191 < expr < (1 << 63):
-            groups = ("Nil",)
-            for shift in reversed(range(0, expr.bit_length(), 7)):
-                groups = ("Con", expr >> shift & 127, groups)
-            return "word", ("G.Magnitude", groups)
+            return "word", ("G.Magnitude", leb(expr))
         require(0 <= expr <= 8191, "expected a nonnegative i64 or -2^k for k <= 63")
         return "word", ("G.Integer", expr)
     if type(expr) is str:
@@ -206,9 +279,16 @@ def condition(expr, args):
         return domain, ("G.Name", slot)
     require(isinstance(expr, list) and expr and isinstance(expr[0], str), "expected an expression")
     op = expr[0]
+    if (literal := ["i32"]) in [e[:1] for e in expr[1:] if isinstance(e, list)]:
+        # The bit pattern equals an i32 only at that width, and the ordered
+        # comparisons read it only on the right.
+        require(op in ("==", "!=", "signed<", "signed<=", "signed>", "signed>=") and len(expr) == 3
+                and (not isinstance(expr[1], list) or expr[1][:1] != literal)
+                and condition(expr[1], args)[0] == "i32",
+                "an i32 literal must be the right operand of a comparison with an i32")
     if op == "counted-prefix":
         return counted_prefix(expr, args)
-    if op in ("ranked-layout", "ranked-image", "ranked-region", "ranked-clone", "ranked-storage"):
+    if op in ("ranked-layout", "ranked-image", "ranked-region", "ranked-clone", "ranked-storage", "ranked-prefix"):
         return ranked_layout(expr, args)
     if op == "mask":
         require(len(expr) == 4 and type(expr[1]) is int and expr[1] in (8, 16, 32, 64),
@@ -216,11 +296,16 @@ def condition(expr, args):
         operands = [condition(e, args) for e in expr[2:]]
         require(all(k in ("i32", "i64", "word") for k, _ in operands), "mask expects words")
         return "word", ("G.Binary", ("S.BitAnd", expr[1]), *(term for _, term in operands))
+    if op == "i32":
+        # A negative i32 is compared through its bit pattern, as in a body.
+        require(len(expr) == 2 and type(expr[1]) is int and -(1 << 31) <= expr[1] < 0,
+                "i32 expects a negative literal that fits an i32")
+        return "i32", ("G.Literal32", leb((1 << 32) + expr[1]))
     if op == "field":
         require(len(expr) == 3 and all(isinstance(s, str) for s in expr[1:]),
                 "field expects a parameter and field name")
         key = tuple(expr[1:])
-        require(key in args, f"unknown or unobserved field {expr[1]}.{expr[2]}")
+        require(len(args.get(key, ())) == 3, f"unknown or unobserved field {expr[1]}.{expr[2]}")
         kind, slot, ordinal = args[key]
         return kind, ("G.Member", slot, ordinal)
     if op == "bitmap":
@@ -258,16 +343,26 @@ def condition(expr, args):
         # Visit the keys of a cross-table chain, with the i64 parameter
         # rebound to each. The table bounds the number of visits, plus one
         # final test. Exhaustion is a fault, so a cycle is never accepted.
-        require(len(expr) == 6 and type(expr[1]) is str and expr[1] in args
-                and args[expr[1]][0] == "i64", "along expects an i64 key parameter")
-        _, name, table, test, predicate, step = expr
+        # With a start expression the key is a fresh name, local to the walk.
+        require(len(expr) in (6, 7) and type(expr[1]) is str, "along expects an i64 key parameter")
+        _, name, table, test, predicate, step, *start = expr
         kind, bound = condition(table, args)
         require(kind == "table" and bound[0] == "G.Member", "along expects an observed table")
+        if start:
+            require(name.isidentifier() and name not in ("true", "false") and name not in args,
+                    "along expects a new name for a key with its own start")
+            domain, first = condition(start[0], args)
+            require(domain == "i64", "along expects an i64 start")
+            slot = 1 + max(args[key][1] for key in args if isinstance(key, str))
+            args = {**args, name: ("i64", slot)}
+        else:
+            require(name in args and args[name][0] == "i64", "along expects an i64 key parameter")
         (test_kind, test), (kind, predicate), (step_kind, step) = (condition(e, args) for e in (test, predicate, step))
         require(test_kind == kind == "bit", "along expects two Boolean conditions")
         require(step_kind == "i64", "along expects an i64 successor")
-        return "bit", ("G.Walk", *bound[1:], args[name][1], test, ("G.Not", predicate),
-                       ("G.Boolean", ("False",)), step, ("G.Boolean", ("True",)))
+        walk = ("G.Walk", *bound[1:], args[name][1], test, ("G.Not", predicate),
+                ("G.Boolean", ("False",)), step, ("G.Boolean", ("True",)))
+        return "bit", ("G.Let", slot, first, walk) if start else walk
     if op == "after-i32-store":
         require(len(expr) == 6, "after-i32-store expects table, index, column, value and condition")
         domain, table = condition(expr[1], args)
@@ -294,6 +389,25 @@ def condition(expr, args):
         hi, right = link_column(args, expr[1], expr[3])
         require(left == right == ("True",), "valid-views expects two signed i32 columns")
         return "bit", ("G.ValidViews", *table[1:], lo, hi, data[2])
+    if op == "short-cells":
+        require(len(expr) == 3, "short-cells expects a table and a column")
+        domain, table = condition(expr[1], args)
+        require(domain == "table" and table[0] == "G.Member", "short-cells expects an observed table")
+        column, signed = link_column(args, expr[1], expr[2])
+        require(signed == ("True",), "short-cells expects a signed i32 column")
+        return "bit", ("G.ShortCells", *table[1:], column)
+    if op in ("visits", "ends"):
+        return visits(expr, args)
+    if op == "valid-runs":
+        require(len(expr) == 5, "valid-runs expects a table, first and count columns and a target table")
+        tables = [condition(e, args) for e in (expr[1], expr[4])]
+        require(all(domain == "table" and table[0] == "G.Member" for domain, table in tables)
+                and tables[0][1][1] == tables[1][1][1],
+                "valid-runs expects two observed tables of the same record")
+        first, count = [link_column(args, expr[1], key) for key in expr[2:4]]
+        require(first[1] == count[1] == ("True",) and first[0] != count[0],
+                "valid-runs expects two distinct signed i32 columns")
+        return "bit", ("G.ValidRuns", *tables[0][1][1:], first[0], count[0], tables[1][1][2])
     if op == "child-lists":
         require(len(expr) == 5 and isinstance(expr[4], list),
                 "child-lists expects a table, first and next columns and a list of other child columns")
@@ -311,6 +425,8 @@ def condition(expr, args):
         arity = {"earlier": 3, "rows-within": 4, "linked-rows": 6, "guarded-rows": 7, "search-via": 7}.get(op, 5)
         require(len(expr) == arity, f"wrong operand count for {op}")
         domain, table = condition(expr[1], args)
+        if op == "acyclic" and domain == "table" and table[0] == "G.Name":
+            return slice_chain(expr, args)
         require(domain == "table" and table[0] == "G.Member", f"{op} expects an observed table")
         column = link_column(args, expr[1], expr[2])
         if op == "earlier":
@@ -365,15 +481,22 @@ def condition(expr, args):
             return "bit", ("G.Search", *table[1:], *column, *compared, args[name][1], start)
         gate = row_test(test, args, expr[1])
         return "bit", ("G.Chain", *table[1:], *column, gate, start)
+    if op == "below":
+        require(len(expr) == 4, "below expects a table, a column and an i64 limit")
+        domain, table = condition(expr[1], args)
+        kind, limit = condition(expr[3], args)
+        require(domain == "table" and table[0] == "G.Member" and kind == "i64",
+                "below expects an observed table and an i64 limit")
+        return "bit", ("G.Below", *table[1:], *link_column(args, expr[1], expr[2]), limit)
     if op == "cell":
         require(len(expr) == 4 and type(expr[3]) is str, "cell expects a table, index and column")
         tab, field = condition(expr[1], args)
-        if tab == "i32-slice" and field[0] == "G.Name":
-            require(expr[3] == "value", "expected the value column of an i32 slice")
-            domain, ordinal = "i32", 0
+        if tab == "table" and type(expr[1]) is str:
+            require((expr[1], expr[3]) in args, f"unknown or unobserved column {expr[3]!r}")
+            domain, ordinal = args[(expr[1], expr[3])]
         else:
             require(tab == "table" and isinstance(expr[1], list) and expr[1][0] == "field",
-                    "cell expects an observed table field or i32 slice")
+                    "cell expects an observed table field or slice")
             column = (*expr[1][1:], expr[3])
             require(column in args, f"unknown or unobserved column {expr[3]!r}")
             domain, ordinal = args[column]
@@ -460,6 +583,21 @@ def condition(expr, args):
         check = op.endswith("-safe")
         math = "S.Plus" if op in ("add-safe", "i64.add") else "S.Minus"
         return ("bit" if check else "i64"), ("G.Compute", (math,), ("True" if check else "False",), *terms)
+    if op == "signed":
+        # Only an argument is known to fit its width. A sum of magnitudes may not.
+        require(kinds == ["word"] and type(expr[1]) is str, "signed expects an unsigned argument")
+        return "i64", *terms
+    if op == "defined":
+        # A checked expression that overflows has no value, and then the
+        # comparison has none either. The condition is not met.
+        require(kinds in (["i32"], ["i64"]), "defined expects a signed integer")
+        return "bit", ("G.Binary", ("S.Eq",), *terms, *terms)
+    if op in ("i32.add", "i32.sub"):
+        require(len(kinds) == 2 and "i32" in kinds
+                and all(kind == "i32" or type(arg) is int and 0 <= arg < 1 << 31
+                        for kind, arg in zip(kinds, expr[1:])),
+                f"{op} expects two signed i32 operands")
+        return "i32", ("G.Compute32", ("S.Plus" if op == "i32.add" else "S.Minus",), *terms)
     if op in ("signed<", "signed<=", "signed>", "signed>=") and len(kinds) == 2:
         for i in range(2):
             if type(expr[i + 1]) is int and kinds[1 - i] in ("i32", "i64"):
@@ -480,7 +618,7 @@ def condition(expr, args):
         return "word", ("G.Endpoint", *terms)
     if op == "!" and kinds == ["bit"]:
         return "bit", ("G.Not", *terms)
-    if op == "len" and kinds in (["bytes"], ["table"], ["i32-slice"]):
+    if op == "len" and kinds in (["bytes"], ["table"]):
         return "i64", ("G.Length", *terms)
     if op == "byte" and len(kinds) == 2 and kinds[0] == "bytes":
         require(kinds[1] in ("i32", "i64", "word"), "byte expects an integer index")
@@ -513,13 +651,20 @@ def describe(expr):
     if not isinstance(expr, list):
         return json.dumps(expr)
     op = expr[0]
+    if op in ("visits", "ends"):
+        table, start, *limit, routes = expr[1:]
+        paths = [f"{describe(test)}: " + ", ".join(" ".join([column, *need, "in", describe(target)]) for column, target, *need in steps)
+                 for test, *steps in routes]
+        bound = f", {limit[0]} <= {limit[1]}" if limit else ""
+        return f"{op}({describe(table)}[{start}]{bound}, {'; '.join(paths)})"
     operands = [describe(e) for e in expr[1:4 if op == "child-lists" else None]]
     if op in ("u64.ctz", "u64.shl", "u64.shr", "ranked-layout", "ranked-image", "containers",
               "bitmap", "links", "arrays", "ranked-region", "tuple", "width-cache", "ranked-clone", "owners",
-              "ranked-storage", "fixed",
+              "ranked-storage", "ranked-prefix", "fixed", "i32", "defined", "signed",
               "counted-prefix", "guarded-rows", "search-via", "via"):
         return f"{op}({', '.join(operands)})"
-    if op in ("add-safe", "sub-safe", "mul-safe", "div-safe", "i64.add", "i64.sub", "i64.mul", "i64.div", "i64.rem", "u64.div", "u64.rem", "i64.shr", "i64.and"):
+    if op in ("add-safe", "sub-safe", "mul-safe", "div-safe", "i64.add", "i64.sub", "i64.mul", "i64.div", "i64.rem", "u64.div", "u64.rem", "i64.shr", "i64.and",
+              "i32.add", "i32.sub"):
         return f"{op}({operands[0]}, {operands[1]})"
     if op == "cursor-result":
         return f"({operands[0]}, advance({operands[1]}, {operands[2]}, {operands[3]}))"
@@ -536,8 +681,9 @@ def describe(expr):
         key, selected, test = operands
         return f"(let {key} = {selected} in {test})"
     if op == "along":
-        key, tab, test, check, following = operands
-        return f"along({key} = {following} while {test}, at most {tab}: {check})"
+        key, tab, test, check, following, *start = operands
+        first = f"{key} from {start[0]}" if start else key
+        return f"along({first} = {following} while {test}, at most {tab}: {check})"
     if op == "after-i32-store":
         tab, index, field, value, check = operands
         return f"after({tab}[{index}].{field} = i32({value}), {check})"
@@ -548,10 +694,16 @@ def describe(expr):
     if op == "valid-views":
         tab, lo, hi, data = operands
         return f"valid_views({tab}.{lo}, {tab}.{hi}, {data})"
+    if op == "short-cells":
+        return f"short_cells({operands[0]}.{operands[1]})"
+    if op == "valid-runs":
+        return f"valid_runs({operands[0]}.{operands[1]}, {operands[0]}.{operands[2]}, {operands[3]})"
     if op == "child-lists":
         return f"child_lists({operands[0]}.{operands[1]}, {operands[2]}, [{', '.join(expr[4])}])"
     if op == "earlier":
         return f"earlier({operands[0]}.{operands[1]})"
+    if op == "below":
+        return f"below({operands[0]}.{operands[1]}, {operands[2]})"
     if op == "rows-within":
         return f"rows_within({operands[0]}.{operands[1]}, {operands[2]})"
     if op == "cell":
@@ -606,14 +758,18 @@ def unique_keys(items):
 
 def argument_types(fn, params, capture):
     args = {}
-    records = projected_records(fn)
+    records = dict(zip(record_positions(fn), projected_records(fn)))
+    # Two types can share a name, so find a slice's columns by type ID.
+    rows = slice_tables(fn)
     for position, param in enumerate(params):
         ty = param["type"]
         kind = {"bool": "bit", "const u8[:]": "bytes", "u8[:]": "bytes", "i64": "i64",
-                "const i32[:]": "i32-slice",
                 "i16": "i16", "i32": "i32", "u8": "word", "u16": "word", "u32": "word", "u64": "word", "f64": "f64"}.get(ty)
         if fn.get("reference") and ty == fn["reference"]["name"]:
             kind = "cursor"
+        table = rows.get(fn["params"][position])
+        if table:
+            kind = "table"
         if ty == "i64&" and ((fn.get("link") == "cells" and position in (1, 2))
                               or ("offset_ref" in fn and position == 1)
                               or ("word_cell" in fn and position == fn["word_cell"][0])):
@@ -621,13 +777,15 @@ def argument_types(fn, params, capture):
         require(param["owner"] == fn["root"] and param["name"] not in args,
                 "invalid parameter binding")
         args[param["name"]] = (kind, param["slot"])
-        if position < len(records) and ty == records[position]["name"]:
+        for col in table["columns"] if table else []:
+            args[(param["name"], col.get("name", "value"))] = (SCALAR_DOMAINS[col["type"]], col["ordinal"])
+        if position in records and ty == records[position]["name"]:
             for field in records[position]["observed"]:
                 member = (param["name"], field["name"])
                 require(member not in args, "ambiguous projected field")
                 if "record" in field:
                     continue  # Conditions cannot name the fields of an embedded record.
-                domain = ("bytes" if field.get("table", {}).get("row") == 6 else
+                domain = ("bytes" if packed_bytes(field.get("table", {})) else
                           "table" if "table" in field else SCALAR_DOMAINS[field["type"]])
                 args[member] = (domain, param["slot"], field["ordinal"])
                 if "table" in field:

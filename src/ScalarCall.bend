@@ -114,12 +114,14 @@ def inverse(+s: W.Slot) -> {slot(cell(s)) == s : W.Slot}:
     case W.Ceiling{}: {==}
     case W.PageEnd{}: {==}
     case W.PageStart{}: {==}
+    case W.Append{_}: {==}
     case W.OpaqueBit{}: {==}
     case W.PageCount{}: {==}
     case W.Capacity{}: {==}
     case W.Saved{}: {==}
     case W.Mask{}: {==}
     case W.Unknown{}: {==}
+    case W.DeferredCall{_,_,_,_,_}: {==}
     case W.Owned{_,_}: {==}
 
 def result(v: Cell, sp: Cell) -> S.Value:

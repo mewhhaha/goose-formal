@@ -266,6 +266,7 @@ def conditions(+a: W.Code,+b: W.Code,+t: W.Code,+ls: W.Locals,+st: W.State,+m: N
     case W.Push{W.Ceiling{},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.PageEnd{},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.PageStart{},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
+    case W.Push{W.Append{_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.OpaqueBit{},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.PageCount{},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.Capacity{},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
@@ -273,6 +274,7 @@ def conditions(+a: W.Code,+b: W.Code,+t: W.Code,+ls: W.Locals,+st: W.State,+m: N
     case W.Push{W.Mask{},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.Unknown{},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.Owned{_,_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
+    case W.Push{W.DeferredCall{_,_,_,_,_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
 
 def test(+mode: Branch,+a: W.Code,+b: W.Code,+t: W.Code,+ls: W.Locals,+st: W.State,+m: Nat,+n: Nat,+k: Nat,+s: W.Stack,
          proofs: Checks(Word32{},a,b,t,W.Run{ls,s,st},m,n,k) & Checks(Word64{},a,b,t,W.Run{ls,s,st},m,n,k) &
@@ -385,12 +387,14 @@ def fetched(+x: W.Slot,+a: W.Code,+ls: W.Locals,+st: W.State,+m: Nat,+n: Nat,+k:
     case W.Ceiling{}: ok
     case W.PageEnd{}: ok
     case W.PageStart{}: ok
+    case W.Append{_}: ok
     case W.OpaqueBit{}: ok
     case W.PageCount{}: ok
     case W.Capacity{}: ok
     case W.Saved{}: ok
     case W.Mask{}: ok
     case W.Unknown{}: {==}
+    case W.DeferredCall{_,_,_,_,_}: ok
     case W.Owned{_,_}: ok
 
 def stable(+p: Part,+m: Nat,+n: Nat,+f: W.Flow,+k: Nat) -> Same(emit(p),f,m,n,k):

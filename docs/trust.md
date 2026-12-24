@@ -339,6 +339,111 @@ The assumptions of [enlarged arrays](#enlarging-arrays-inside-a-record)
 apply to all three tables. The frame must also be disjoint from the
 receiver, the payloads and the pools.
 
+### Several updated tables
+
+[`type_link`](../examples/tables/type-link) assigns to rows of two
+arrays of one exclusive record. `rewrites` in the receipt lists their
+fields. The kernel derives each listed layout again from its declaration
+and requires every store to name a column of a listed array. All observed
+fields must be listed, so a scalar field, a push, a resize or a read-only
+table beside them is refused. So is a call to such a function.
+
+Both arrays keep their length and address. The theorem assumes that the
+receiver, both headers and both payloads are pairwise disjoint, and that
+both headers have an empty pool field. `checkReceiver` checks these ranges.
+
+A search of the source loop may follow one link column of an updated
+array. Both cursors are mutable i64 locals and the limit is a different
+i64 name. The capture accepts only the test `at >= 0 && at < limit`, or
+`!=` in place of `<`, and the two steps `previous = at; at = rows[at].next`.
+The [meaning](../src/Semantics.bend) is `S.trail`. It starts from the
+current cursors, allows one step for each row and faults after that.
+
+### Rebuilt tables
+
+[`type_index_sync`](../examples/tables/type-index) updates two arrays and a
+counter of one exclusive record. `rebuild` in the receipt names four
+fields: `table` is cleared, enlarged and assigned, `rows` receives pushes
+and assignments, `count` is an i64 field and `extent` a table that the
+function only reads. The kernel derives the layouts again from their
+declarations and requires each field to have exactly these uses. The two
+arrays must be the ones that the called update assigns to.
+
+The number of turns of every loop comes from the length of `extent`. The
+interpreter runs them with `W.run_index`, and a body that needs more turns
+has no result. The fill loop follows the rules of an
+enlarged array: a visit stores one row at the cursor and may change only
+the counter and two temporaries, which start unknown. New rows are copied
+as whole words, so every column of the two arrays has eight bytes.
+
+The receipt assumes that neither array moves. As for an enlarged array, the
+receiver, both payloads and their pools are pairwise disjoint, and a cursor
+is the end of the last element, at or above the floor of the pool. Each
+array owns its pool, and the reservation holds every row that it has at any time. For
+`type_index_sync` a rebuild needs twice the types, rounded up to a power of
+two of at least 1024, for `table`, and `rows` needs one row for every type.
+These lengths belong to the program, not to the profile, so `checkReceiver`
+takes the largest ones as `lengths` and checks the ranges before a call.
+
+### Updating a record at every row of a list
+
+[check_copy_roots](../examples/checker/root-copy/LAWS.bend) follows a list
+in `roots` and calls `check_add_root` at each row, which can append to the
+same table. The source projection accepts a `while` over a nonnegative
+i64 cursor, with an optional second condition. Its body binds scalars from
+the row, moves the cursor to an i32 link column of that row, and ends with
+one update of the exclusive receiver that does not read the cursor. The
+[meaning](../src/Goose.bend) reads the scalars and the link before the
+update and passes the updated receiver to the next visit. It faults after
+one visit more than the table had rows when the loop began. Code
+after the loop cannot read the cursor, because the walk does not return it.
+
+The interpreter uses the matching rule for a loop that starts by leaving
+on a negative cursor and also writes memory or calls a function that does.
+Each visit starts from the receiver that the last one left, with every
+local that the loop assigns unknown except the cursor. A visit has to end
+by continuing the loop or by leaving it, without a stack frame. Leaving it
+in another way, or running out of visits, has no result. After the loop,
+the cursor and the other assigned locals are unknown. Global 1 follows the
+same rule as in a search.
+
+The interpreter also compares a head that is the constant -1 with a head
+that a call returned. The [rejection test](../tests/root_copy.py) runs changed
+bodies through the interpreter and compares each result with a separate
+model of the function.
+
+### Pushing numbers to an array beside a record
+
+[cg_result_types](../examples/codegen/result-types/LAWS.bend) reads a
+`Program&` and pushes to an `i64[>..]&` in a later parameter. The array is
+the only field of its own exclusive reference, and every other record is
+read-only and of a different type. The source projection accepts a push of
+an i64, or of an i32 that is sign-extended, at any point of an update. It
+also accepts a `while` over a nonnegative i64 cursor whose body pushes one
+number and then moves the cursor to an i32 link of a table in another
+record. The [meaning](../src/Goose.bend) evaluates the number before the
+cursor moves. A visit to an index outside the table faults, and so does one
+visit more than the table has rows.
+
+The interpreter mode `run_collect` in [Wasm.bend](../src/Wasm.bend) follows
+one push at a time. It checks the free space for exactly one element of
+eight bytes, stores that element at the old end, and then moves the cursor
+of the pool and the length by one. A store anywhere else, a second store, a
+store of another width and a missing length all have no result. A walk
+cannot begin, and a visit or the function cannot end, while a push is open.
+No stack frame can be opened in this mode. A loop has to start by leaving on
+a negative cursor and each visit has to end by continuing or leaving it.
+After the loop, the cursor and every other local that the loop assigned are
+unknown.
+
+The array owns its pool. Its header, elements and pool are pairwise
+disjoint and disjoint from the program record, its table headers and its
+rows. The pool cursor starts at the end of the last element. The remaining
+reservation holds every pushed element, one for each row of the list, and is
+within current memory of fewer than 65536 pages. The header alias tag is
+zero. The [rejection test](../tests/number_list.py) runs changed bodies
+through the interpreter and compares each result.
+
 ### Compiler event recording
 
 The [event proofs](../examples/events.json) use a live, exclusive
@@ -560,9 +665,46 @@ use the comparison width from the checked operation and keep the low
 [examples](../examples/word_ops/words.goose) cover -3, -1 and the lowest
 i32. Their checks reject a changed constant and the opposite comparison.
 A zero-extended operand compared as i64 is outside the Wasm rules, so
-that proof fails too. For `>=`, the capture sign extends the
-operand instead. The other orderings remain unsupported.
+that proof fails too. The orderings `<`, `>` and `<=` compare the signed
+i32 operand with the same constant. For `>=`, the capture sign extends
+both sides to i64 instead, so the automatic Wasm proof does not close and
+the function needs its own.
 An i32 function can also return a negated literal, with the same low word.
+
+### Narrow and mixed-width integers
+
+The [integer examples](../examples/integers/integers.goose) cover
+operations on operands narrower than i64 and between two widths. Both
+captures accept exactly the types listed here, beside the i32, i64 and
+unsigned forms described elsewhere.
+
+| Source | Types | Meaning |
+| --- | --- | --- |
+| `a + b` | u8 | Sum modulo 2^8 |
+| `-a` | i32 | Zero minus the operand, a fault on overflow |
+| `~a` | u8, u16, i32 | Complement of the bits of that width |
+| `a \| b`, `a ^ b`, `a & b` | `\|` and `^` on i32, `^` on i64, `&` on u16 | Bitwise result at that width |
+| `a << n`, `a >> n` | i32 with a literal n from 0 to 31 | The left shift drops high bits. The right shift copies the sign |
+| `a + b`, `a - b` | i64 on the left, u8 on the right | The byte is zero extended, then the i64 result is checked |
+| Comparisons | Two i8, two i16 or two u16, or a small nonnegative literal on the right | Each operand is extended by its own sign rule |
+| Comparisons | i64 with i16, i32 or u16, in either order | Compared as i64 |
+| `as` | i32 to u32 or u64, u64 to i32, u8 or u16 to i32, i8 or i16 to i64 | The value, or a fault when the target cannot hold it |
+| `as!` | i32 to u64, i64 to i32 | The low bits of the sign extended operand |
+
+The source capture also accepts `as` from i64 to i8 or i16, but the Wasm
+capture has no results of those types.
+
+An optimized build does not test a checked cast or a checked sum, so those
+functions need a contract that excludes the failing inputs. The proof
+then covers only inputs that satisfy it. A [separate lemma](../src/NarrowSum.bend)
+shows that the low byte of a 32-bit sum is the 8-bit sum.
+
+[The test](../tests/integers.py) compares each compiled function with
+exact integers around every type boundary, changes the types and
+operators in the checked IR, and edits the compiled bytes. Every edit is
+valid Wasm and must fail in the execution proof. Forms outside the table
+remain unsupported, such as i32 multiplication, u8 shifts, i8 negation
+and i8 or i16 comparisons with a negated literal.
 
 ### Conversions between f32 and f64
 
@@ -586,6 +728,20 @@ so widening the result succeeds. The
 round a literal of type f32. Its contract allows a NaN for built-in
 types other than f32. It excludes a NaN with an alias type, including an
 alias of f64, because the contract cannot call the type query.
+
+### Bytes of a floating-point value
+
+`bytes_of` accepts one more argument: an immutable local array with one
+f32 or f64 element. The source semantics reads it as the four or eight
+bytes of the bit pattern, lowest first, as Wasm stores them. This is a
+statement about the target, since the language leaves the byte order to
+it. The stored bits include the payload of a NaN, so no condition is
+needed. The array cannot be read in any other way, and both readers of
+the source refuse one declared with `var`.
+
+A loop over `0..n`, with n a constant from 1 to 16, is captured trip by
+trip if its body only assigns to locals. [`float_bits`](../examples/floats/bits)
+uses both to return the bits of an f64 as an i64.
 
 ### Unsigned sums
 
@@ -639,7 +795,8 @@ They make no claim about the strength of the hash.
 A procedure can also write more than one of its record parameters, as in
 the [node flag](../examples/codegen/scan-node-flag/LAWS.bend) and
 [symbol flag](../examples/codegen/scan-symbol-flag/LAWS.bend) updates.
-The signature lists the zero-based written parameters in `stores`. The
+The signature lists in `stores` which of its record parameters are
+written, counted from zero and without the other parameters. The
 result pairs their final projections in parameter order, so it also
 states which records a path leaves unchanged. Early returns yield the
 records at that point. Later statements are repeated after each branch
@@ -651,11 +808,18 @@ other. The element of an integer slice is its own row, at column zero.
 Only a full slice of the sink leaves both the slice and the node alone
 and requests a serial pass.
 
+The element of a stored byte slice is one row as well, as in the
+[region memo](../examples/codegen/scan-region/LAWS.bend). The function
+writes one byte of the module's memo, or records a row in the worker's
+patches. A byte slice that is only read stays one byte list.
+A function that stores into a byte array cannot also read it. Another
+field of the same type that is only read stays one view.
+
 The kernel rebuilds the list's roles from the archive. Each assignment
 must reach its field or row through a parameter of the record it
 changes. All record parameters must refer to different structs. A callee
-that itself writes several records, a loop in the function's own body, an
-append and a byte table are outside this model.
+that itself writes several records, a loop in the function's own body and
+an append are outside this model.
 
 In the Wasm model each written record has a separate state, and every
 pointer carries the number of its record. A load, store or address
@@ -664,6 +828,41 @@ through the pointer of another traps. This relies on the callers'
 separation: the records, their table headers and all live payloads must
 occupy disjoint regions. `checkStores` in
 [receiver.mjs](../tools/receiver.mjs) checks those ranges before a call.
+
+### Read-only slices of records
+
+A `const T[:]` parameter whose element is a packed struct is a table on
+its own. The model receives its rows as a list, with one cell for each
+declared field. The signature lists the slice in `row_slices` with its
+stride and the columns that the function or its callees read. The kernel
+rebuilds that layout from the archived declarations and compares it.
+
+On the machine side the slice is one packed i64, with the length in the
+high half and an address below it. The proof covers every address. The
+receipt states what a caller has to supply: the rows are in linear
+memory, end by 2^32 and hold in-range bit patterns at the observed
+offsets. A walk along a link has one trip for each row and a final one,
+[the same limit](contracts.md#paths-in-either-direction) in Goose and
+in Wasm. The walk has to be in the function itself, not in a callee,
+and has to bind the row before it reads a field. A writable slice of
+records is not modelled.
+
+The same rules hold for a slice of `bool`, `i32`, `i64`, `u32` or
+`u64`, listed in `integer_slices`. Each element is a row of one column,
+and any `bool` byte other than zero reads as true.
+
+A slice can stand beside a record reference, as in
+[`life_isl_enc_cls_ord`](../examples/slice_queries/class_ordinal/LAWS.bend).
+A caller may pass a view of a table that the record holds. The model
+keeps the rows that the slice had on entry, so the function and its
+callees must not write to any record, buffer or table. The capture and
+the kernel's audit both refuse a write in the captured terms. They also
+refuse an `i64&` parameter beside such a slice, because a caller can lend
+one of its elements. A loop over the slice needs the record to come first.
+
+A negative `i32` module constant can be returned, widened, added or
+tested for equality. An ordering test against one is a fault in the model,
+so a function with such a test cannot be proved yet.
 
 ### Writing consecutive instructions
 
@@ -719,6 +918,31 @@ initial state and the compiled code. The [runtime
 tests](../tests/array_argument.mjs) compare the real function with an
 independent reference on empty and long arrays and on sets out of range.
 
+### Appending bytes while reading a record
+
+A void function can read records and append to one exclusive `u8[>..]&`.
+[`cc_zero_initializer`](../examples/emission/zero/LAWS.bend) is the first
+example. It reads the kind of a type from `Program` and writes `{}` or
+`{0}`. The theorem gives the whole final buffer for every table, ID and
+starting text.
+
+The compiled proof starts with the interpreter's output state set to this
+one buffer. Records are read-only slots, so a store through them has no
+rule and the proof cannot finish. The kernel checks the buffer's type and
+position again from the archived rows. It rejects an assignment to a record
+and any helper without a result that is not itself a writer. A literal's
+bytes are bound to the module's data section, and its length counts toward
+the reserved space.
+
+The model assumes that the buffer header, bytes, reservation and allocator
+data overlap none of the records, their tables or the static data. The
+receipt lists this. Growing the buffer past its reservation remains open.
+
+The [rejection tests](../tests/record_output.py) use small programs that
+write to a record or to two buffers, and change the evidence, the statement
+and the compiled code. The [runtime tests](../tests/record_output.mjs) check
+that only the buffer, its length and its cursor change.
+
 ### Updating one of several records
 
 The [record transfer examples](../examples/record_transfer) have more
@@ -747,9 +971,9 @@ an observed table. A call to such a query is accepted only as the whole
 returned value of a caller that publishes into the same record. Using
 the answer inside a condition is outside this model.
 
-A void function on one exclusive record can fill a spare row of an i64
-table, or append one, and then increment the count held by the same
-record. The write must be the last action and use a generic helper with
+A void function on one exclusive record can fill a spare row of a table,
+or append one, and then increment the count held by the same record. The
+table holds i64 values or records of i64 and Boolean columns. The write must be the last action and use a generic helper with
 the exact body that [slots.py](../trusted/slots.py) checks against the
 source, the checked nodes and the archived rows. A guard before it may
 pass the record to a read-only Boolean search. The write is the only
@@ -766,6 +990,17 @@ keep the table, its header, the allocator metadata and the record in
 disjoint storage. Its entry condition admits only a count between zero
 and the table length, unless the key is negative or the set is full.
 
+Instead of calling a search, the function can loop over the rows from
+zero to the count and return at the first match. The loop must read the
+table that the write changes, have no other effect and come before the
+write. `W.run_extension` runs it on the incoming record with one visit
+for each row and one more for the exit test, and forgets every local
+that the loop assigns. A write to a record table must give every column
+a parameter or a literal. The runner copies all columns to a spare row
+one by one, as the source assignment does. The
+[guard proof](../examples/optimizer/add-guard/LAWS.bend) shows that a
+matching guard is in the active prefix afterwards.
+
 The external caller must supply live, correctly typed records with
 disjoint storage. After replay, `checkRecordOutput` in
 [receiver.mjs](../tools/receiver.mjs) takes the receipt, Wasm memory,
@@ -774,6 +1009,13 @@ the caller. It checks the destination, bounds and overlap immediately
 before the call. It supports ordinary records and requires unshared
 memory. It cannot establish ownership, prevent later writes or check
 the source entry condition.
+
+A Boolean query that publishes into one record can also compare text
+from the module's data image, as `opt_len_target_into` does with `len`.
+The proof keeps those bytes fixed, so they must stay apart from the
+published record and from every input. `checkRecordOutput` includes them
+in its overlap check. The assumption that no earlier write changed the
+literal remains with the caller.
 
 The [optimizer path proof](../examples/records/pool_path) reads two
 columns of `Program.symbols` and updates `OptBoundState`. The entry
@@ -813,6 +1055,167 @@ The [embedded example](../examples/embedded) stores the record after three
 other fields. Its automatic proofs cover two updates in a row and an
 update before an early return. The [checks](../tests/hash_type.py) change
 the field, offsets and layout in turn.
+
+### Updating several arrays of one record
+
+[`mark` and `erase`](../examples/bitmap/pair/pair.goose) change a word
+and the bit that summarizes it in a second array. The capture lists the
+ordinals of the writable arrays as `keyed`. The interpreter tags each
+of them with the offset of its header. A row address carries that tag,
+and every load or store resolves it against the current rows of the
+array it names. A store through one header therefore cannot change
+the other array, even when the payloads or indices coincide.
+
+The kernel audit checks each element assignment against the declared
+field, the exclusive receiver, the operator and the element type. It
+classifies every assignment itself and rejects any other form, so the
+listed ordinals must be exactly the arrays with such an assignment.
+The result is the whole projected record. The arrays are embedded
+`[>..]` fields of integers or records, and their lengths stay fixed. Receipts
+assume that the receiver, the payloads and scratch are pairwise disjoint.
+
+`release` also stores a scalar and holds `const Key&` from a third array
+of the record. Capture binds that row once, before the stores. A snapshot
+agrees with the source only while the row cannot change, so the capture
+rejects a mutable binding and a borrow from any array the function
+or its callees write. No append runs in these functions. The interpreter reads the held row from the initial keys.
+
+[`set_live`](../examples/bitmap/live/live.goose) also stores a `bool` in
+a column of a record row. Rows hold integers, so the source model writes
+1 or 0 and compares the old byte with zero. The interpreter accepts a
+one-byte store of a Boolean only at a one-byte column of a listed array.
+Incoming Boolean columns must hold 0 or 1, as elsewhere, because the
+compiled code compares whole bytes. `checkReceiver` checks this.
+The law covers the early return, which leaves the record unchanged when
+the flag already has the requested value. It says nothing about whether
+the word agreed with the flag before the call.
+
+`set_cell` in the same file computes the word, the group and both masks
+from the cell. A branch may bind immutable scalars and const rows. Each
+is evaluated at its declaration and ends with the branch. The law fixes
+the bit that changes in each array. A second law, `scannable`, assumes
+the [bitmap condition](contracts.md#bitmap-scans) of the three scans and
+shows that both final arrays satisfy it, for any later cursor. Each
+summary bit then still says whether its word is nonzero, including in a
+partial last group. Two examples beside the
+[proof](../src/BitmapChange.bend) show that the condition fails for a
+stale summary, after a set and after a clear. The law does not relate
+the words to the `live` flags of the rows.
+
+The laws of the other functions state both final arrays. `erase` clears
+the summary bit only if the updated word is zero. They do not relate the caller's `bit` and
+`group_bit` to the index or prove that the summary was correct before
+the call. The [checks](../tests/pair_writes.py) redirect the second store,
+test the word before its update and compare all of memory at runtime.
+
+[`set_contents`](../examples/bitmap/epoch/epoch.goose) advances an `i64`
+column with `+=`, in a row that a field of the record selects. The model
+reads the old value at the same index and adds with overflow as a fault,
+so the entry condition excludes overflow. The execution theorem holds for
+the wrapped sum. The [proof](../src/IslandCount.bend) covers an unchanged
+value, both counters and a selector that names no row. Other compound
+assignments to a column of a record row are rejected, except `|=` on a
+`u8` and setting one bit of a `u32`.
+
+#### Appending to a list with a free row
+
+[`mark_cell` and `mark_root`](../examples/bitmap/dirty/dirty.goose) set the
+flag of a row and push the row's index on a list in the same record. The
+law states when the row is listed, the new flag and the longer list. A
+row whose flag is already set leaves the record unchanged. The law does
+not say that every flagged row is on the list.
+
+The source model of a push always succeeds. The theorem about the
+compiled code covers only a push that need not move the array. Its layout
+gives the interpreter one free row, so the length is below the capacity.
+The receipt states this as an assumption, together with the free row being
+disjoint from the receiver and all other payloads. A caller has to
+establish it. The proof says nothing about a call that finds the array
+full. `checkReceiver` compares the capacity with the length and reserves
+the extra row.
+
+The interpreter admits the element store and then the length store, once
+for each array. A second push traps. A path that stores the element and
+never the length has no result, so it cannot pass for an unchanged
+record. The code has two other branches, for a segmented array
+and for a move to a larger allocation. Both are quoted as raw bytes, as
+[below](#growth-loops-that-must-not-run), and trap. The audit requires a
+listed push for these quotes and derives the listed arrays from the
+source nodes.
+
+A program that never enables regions keeps every growing array in its own
+arena, as the compiler does for `life_mark_dirty_gcell` and
+[`life_mark_dirty_groot`](../examples/lifetimes/dirty-root). The free row
+then starts at the cursor in the control block of the arena. The receipt
+assumes that the arena is exclusive, that the cursor is at the end of the
+last row and that one more row fits before the control block. The
+interpreter requires the element store, the cursor store and the length
+store in this order. This form has no raw branches. The audit infers the
+form from the number of raw quotes and rejects another claim, and
+`checkReceiver` compares the cursor with the end of the rows.
+
+#### Tables of an embedded record
+
+[`hold`](../examples/bitmap/nested/nested.goose) finds the bit to change in
+a table that it reads through `h.fixed.slots`. `fixed` is a record stored
+inside `Holders` and `slots` is a `const` reference to an array elsewhere.
+The proof keeps `Holders` as one flat record. The key of an inner field
+follows all of the parent's own keys, and its byte offset is relative to
+the parent. The audit rebuilds both from the two declarations.
+
+Only `const` references to arrays are accepted, from a single embedded
+record, and the function has no store through them. Goose itself permits
+a caller to make such a reference point at an array that the function
+writes. The model would then miss the write. Receipts therefore assume
+that these arrays and their headers overlap neither the receiver nor any
+array that the function writes, and each caller has to establish it.
+`checkReceiver` checks it for the arguments of a call.
+Conditions name the field as `["field", "h", "fixed.slots"]`.
+
+#### Fields behind a stored reference
+
+[`life_isl_can_decode_root`](../examples/stored_records/can_decode/conditions.json)
+reads `l.isl.ord_to_glob`, where `isl` is a reference that `Lifetimes`
+stores. The model stays one flat record, with the same keys as for an
+embedded record. The byte offset of such a field is relative to the
+inner record, and its `reference` entry gives the offset of the pointer in
+the parent. The kernel rebuilds both layouts from the archived
+declarations. In Wasm, a load of the pointer has to come before any read of
+the inner record, whose address is a parameter of its own in the theorem.
+
+The caller has to supply a parent whose stored pointer holds the address
+of a live inner record. The two records may overlap or share arrays,
+because the function and its callees must not write anything. Headers and
+rows of the observed arrays have to be live too. The capture and the audit
+refuse a write, an `i64&` parameter, a second stored reference in the same
+parent and a reference from the inner record to a third one.
+Conditions name the field as `["field", "l", "isl.ord_to_glob"]`.
+
+#### Growth loops that must not run
+
+[`reserve`](../examples/bitmap/grow/grow.goose) starts with two loops that
+push zeros until both arrays can hold the word. The theorem covers only
+calls that find both arrays large enough. It says nothing about a call
+that grows an array.
+
+The capture accepts a `while` in such an update if its guard is one
+comparison and its body only pushes zeros to arrays of the same record.
+The model returns a fault as soon as a guard is true, so a law with a
+normal result must derive from the entry condition that every guard is
+false. For `reserve` the condition is that the word exists and the scans'
+bitmap condition holds, which makes the summary cover the word table. Only
+the checked function itself may contain these loops, because a caller's
+proof would not see the condition.
+
+The decoder gives meaning to the compiled loop up to its first exit branch.
+The rest of the body is quoted as raw bytes in one `Unentered`
+instruction, which traps when executed. The encoding theorem compares
+these bytes but not their structure. The audit of the exported proof
+therefore scans each quote again and requires whole instructions that
+never leave their block. Otherwise a quote could close its block and
+hide live code. The audit also requires as many quotes as the source
+has growth loops, and none in any other function. A push anywhere else
+in the update is rejected.
 
 ### Editing a column without appending
 
@@ -983,6 +1386,37 @@ avoid constructing an enormous unary integer. Source capture checks
 the unary operator and both word types. The Wasm decoder requires the
 exact `i64.const -1`, `i64.xor`, `i64.and` sequence, and the encoding
 theorem checks all four bytes. A frozen cache leaves the row unchanged.
+
+### Recursion with a depth limit
+
+A read-only query may call itself if its entry guard bounds an i64
+depth, or if it first tests for a negative row index and then reads the
+row at that index. The source model and the Wasm model each
+replace a nested call with a copy of the body that has one call less,
+and with a fault once none is left. Both take the number of calls from
+the same guard constant, or from the row count of
+that table plus one. A wrong number can fail a proof but cannot make a
+false one pass, because running out faults and the safety theorem
+excludes faults. The kernel audit checks that every recursive call in
+the Wasm body names the proved function and passes three arguments, or
+two without a depth. It also compares their number with the captured
+source calls. The Wasm model has no limit on the machine stack, as for
+other calls.
+
+A read-only predicate on the same record may call these queries, also
+if it is one of them. Its capture lists each one by function index with its own number of calls,
+taken from the guard or from the row count, and the Wasm model attaches a
+bounded copy of the body at every call to that index. A caller that
+starts deeper needs fewer calls than it gets. The number for a depth
+waits for the rows of an observed table, and in the source for the row
+argument. This changes when a term unfolds, not its value,
+and keeps the proof from unrolling all 66 levels at once.
+
+A test inside a branch of such a query may fall through to the
+statements after the outer `if`. The capture then holds a copy of them
+on that path. The query is read-only, so a copy cannot repeat an effect.
+Each copy binds its immutable locals in the same slots. No statement can
+read such a local before its declaration in the same copy.
 
 ### Updating an existing list tail
 
