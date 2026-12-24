@@ -923,7 +923,9 @@ class Capture:
             run = f"W.run({args})"
             if bound is not None:
                 require(packed_bytes(self.tables.get(bound, {})), "unexpected walk in an embedded record update")
-                run = f"W.run_with({args}, 1n+S.count(p{bound}))"
+                # The bytes are a part of this text, so the source gives the trips.
+                parameters = ", ".join(v for v in vals.split(", ") if re.fullmatch(r"p\d+", v))
+                run = f"W.run_with({args}, G.trips(C.tree(), C.inputs({parameters})))"
             return f"S.put({self.embedded['ordinal']}n, {run}, S.blank())"
         if self.extension:
             return f"W.run_extension({args})"

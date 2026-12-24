@@ -726,6 +726,8 @@ def load_field(value: Slot, wide: Bool, ls: Locals, stack: Stack, state: State) 
   match value wide:
     case Inline{rows} True{}:
       packed_load(rows, ls, stack, state)
+    case Packed{ptr, len, data} True{}:
+      packed_load(Packed{ptr, len, data}, ls, stack, state)
     case Rows{addr, stride, columns, rows} True{}:
       Run{ls, Push{Rows{addr, stride, columns, rows}, stack}, state}
     case Flag{x} False{}:
