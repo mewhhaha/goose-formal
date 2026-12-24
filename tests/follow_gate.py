@@ -12,7 +12,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tools.follow_gate import follow, parse
+from tools.follow_gate import checkout, follow, parse, reserve
 
 ONE, TWO, BASE = "1" * 40, "2" * 40, "b" * 40
 
@@ -81,6 +81,25 @@ class Rounds(unittest.TestCase):
                 raise subprocess.CalledProcessError(1, "git fetch")
         self.follow(prepare, ["true"], idle=0.3)
         self.assertEqual((len(tries), len(self.runs)), (3, 1))
+
+    def test_waits_for_another_gate_and_keeps_fetch_head(self):
+        folder = self.status.parent
+        git = lambda *args, at="user": subprocess.run(["git", "-C", folder / at, "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                                                      check=True, capture_output=True, text=True).stdout.strip()
+        subprocess.run(["git", "init", "-q", "-b", "main", folder / "origin"], check=True)
+        git("commit", "-q", "--allow-empty", "-m", "base", at="origin")
+        subprocess.run(["git", "clone", "-q", folder / "origin", folder / "user"], check=True)
+        base = git("rev-parse", "HEAD")
+        git("checkout", "-q", "-b", "batch4", at="origin")
+        git("commit", "-q", "--allow-empty", "-m", "round", at="origin")
+        git("bundle", "create", folder / "batch.bundle", "main..batch4", at="origin")
+        head = git("rev-parse", "HEAD", at="origin")
+        target = folder / "batch.bundle", "batch4", head, base
+        with reserve(folder / "lock"), self.assertRaises(OSError):
+            checkout(folder / "user", target, folder / "round", folder / "lock")
+        checkout(folder / "user", target, folder / "round", folder / "lock")
+        self.assertEqual(git("rev-parse", "HEAD", at="round"), head)
+        self.assertFalse((folder / "user/.git/FETCH_HEAD").exists())
 
     def test_leaving_ends_the_round(self):
         def prepare(target):
