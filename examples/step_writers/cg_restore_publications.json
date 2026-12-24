@@ -1,0 +1,5 @@
+[
+  {"function":"cg_restore_publications","requires":["&&",["fits-i32",["len",["field","f","code"]]],["fits-i32","mark"]]},
+  {"function":"cg_get","requires":["&&",["fits-i32",["len",["field","f","code"]]],["fits-i32","slot"]]},
+  {"function":"cg_record","requires":["&&",["fits-i32",["len",["field","f","code"]]],["&&",["fits-i32","operand"],["<","opcode",256]]]}
+]

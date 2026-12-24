@@ -81,6 +81,7 @@ def flagged(+w: Site, +b: Bool, +y: W.Locals, +m: Nat, +limit: Nat, state: W.Sta
     case Call{} W.Editing{W.Octet{_},fields}: match ok:
     case Call{} W.Editing{W.Ending{_},fields}: match ok:
     case Call{} W.Editing{W.DeferredCall{_,_,_,_,_},fields}: match ok:
+    case Call{} W.Editing{W.Listed{_},fields}: match ok:
     case Call{} W.Editing{W.Append{_},fields}: match ok:
     case Call{} W.Editing{W.Record{_,_,_},fields}: match ok:
     case Call{} W.Editing{W.Cell{_,_,_},fields}: match ok:
@@ -188,6 +189,7 @@ def flagged(+w: Site, +b: Bool, +y: W.Locals, +m: Nat, +limit: Nat, state: W.Sta
     case Member{} W.Editing{W.Octet{_},fields}: match ok:
     case Member{} W.Editing{W.Ending{_},fields}: match ok:
     case Member{} W.Editing{W.DeferredCall{_,_,_,_,_},fields}: match ok:
+    case Member{} W.Editing{W.Listed{_},fields}: match ok:
     case Member{} W.Editing{W.Append{_},fields}: match ok:
     case Member{} W.Editing{W.Record{_,_,_},fields}: match ok:
     case Member{} W.Editing{W.Cell{_,_,_},fields}: match ok:
@@ -294,6 +296,7 @@ def single(+w: Site, v: W.Slot, +y: W.Locals, +m: Nat, +limit: Nat, state: W.Sta
     case W.Octet{_}: match ok:
     case W.Ending{_}: match ok:
     case W.DeferredCall{_,_,_,_,_}: match ok:
+    case W.Listed{_}: match ok:
     case W.Append{_}: match ok:
     case W.Record{_,_,_}: match ok:
     case W.Cell{_,_,_}: match ok:

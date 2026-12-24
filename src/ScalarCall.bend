@@ -115,6 +115,7 @@ def inverse(+s: W.Slot) -> {slot(cell(s)) == s : W.Slot}:
     case W.Ceiling{}: {==}
     case W.PageEnd{}: {==}
     case W.PageStart{}: {==}
+    case W.Listed{_}: {==}
     case W.Append{_}: {==}
     case W.OpaqueBit{}: {==}
     case W.PageCount{}: {==}

@@ -35,6 +35,11 @@ def natural(x):
     return type(x) is int and x >= 0
 
 
+def stores_words(root):
+    """Whether the 32-bit arguments of a writer have to be the words that reach memory."""
+    return root.get("stores") == [0] or "loops" in root and not root["results"]
+
+
 def loop_limits(functions, observed, lengths):
     """Return the limits of the root and of each callee with loops, or None without such loops.
 
@@ -47,6 +52,15 @@ def loop_limits(functions, observed, lengths):
     if not any("loops" in f for f in functions):
         return None
     root = functions[0]
+    # A query that calls itself up to a limit has a limit for its loop too.
+    # It needs a caller, whose "walk" names the table of that limit.
+    recursive = [f for f in functions[1:] if "deep" in f]
+    other = {"loops", *OTHER_RUNNERS} - {"deep", "walk", "reference"}
+    require(not any(f.get(k) is not None and f.get(k) is not False for f in recursive for k in other),
+            "expected a read-only recursive query without other limits")
+    functions = [f for f in functions if f not in recursive]
+    if recursive:
+        functions[0] = {k: v for k, v in root.items() if k != "walk"}
     # The number of a field or table can be zero, which equals False.
     require(not any(f.get(k) is not None and f.get(k) is not False for f in functions for k in OTHER_RUNNERS),
             "expected a read-only query without another kind of loop")

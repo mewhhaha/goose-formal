@@ -10,12 +10,12 @@ from pathlib import Path
 import re
 
 from . import procedure
-from .capture import (by_value, called_queries, chain, leaves, limited_queries, nested_entry, nested_queries,
-                      TEXT_LIMIT, output_bytes, packed_bytes, projected_records, read_only, record_positions, row,
+from .capture import (by_value, called_queries, chain, leaves, limited_queries, nested_entry, nested_queries, new_columns,
+                      output_bytes, packed_bytes, projected_records, read_only, record_positions, row,
                       self_calls, value_positions)
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
                      initialized_output, output_imports, saves_page_mark, scan_binding, skip_body)
-from .loops import compiled_shape, local_width, source_shape
+from .loops import compiled_shape, local_width, source_shape, stores_words
 from .obligations import offset_cases
 
 
@@ -108,7 +108,7 @@ def instruction(r, op, images=None, byte_result=False, runtime=False):
         return f"{INDEXED[op]}{{{index}n}}"
     if op in (0x23, 0x24):
         tag = {(0x23, 1): "ReadSP", (0x24, 1): "WriteSP", (0x23, 0): "ReadFrame",
-               (0x24, 0): "WriteFrame", (0x23, 10): "ReadLimit", (0x23, 11): "ReadAliases",
+               (0x24, 0): "WriteFrame", (0x23, 3): "ReadChannels", (0x24, 3): "WriteChannels", (0x23, 10): "ReadLimit", (0x23, 11): "ReadAliases",
                (0x23, 5): "ReadBuckets", (0x24, 5): "ResetBuckets",
                (0x23, 6): "ReadPageEnd", (0x24, 6): "ResetPageEnd",
                (0x23, 7): "ReadPageStart", (0x24, 7): "ResetPageStart",
@@ -277,6 +277,62 @@ def frame_amount(lo, hi):
     return lo + hi * 128
 
 
+def list_patterns():
+    """The fixed code that opens a local array, as written by Encode.open_list and Encode.instr."""
+    names = {"copy": "c", "header": "h", "block": "b", "low": "l", "size": "s", "none": "z"}
+    seen = set()
+
+    def part(text):
+        out = b""
+        for word in text.split():
+            if word in names or word in ("count", "line", "channels", "memory", "full"):
+                shape = {"line": rb"[\x80-\xff]{0,3}[\x00-\x7f]", "count": rb"[\x00-\x01]"}.get(
+                    word, rb"[\x00-\x7f]" if word in names else rb"[\x80-\xff]?[\x00-\x7f]")
+                out += b"(?P=" + word.encode() + b")" if word in seen else b"(?P<" + word.encode() + b">" + shape + b")"
+                seen.add(word)
+            else:
+                out += re.escape(bytes.fromhex(word))
+        return out
+
+    enlarge = ("3f00411074 4b0440 20 block 411076 20 block 41ffff03714545 6a3f006b4000417f460440"
+               " 41 line 10 memory 000b0b ")
+    opened = part("2303 22 block 23084f0440 41 line 10 channels 000b 20 block 41016a24032309 20 block 41046c6a 22 block"
+                  " 280200 21 low 20 block 280204 22 block " + enlarge +
+                  "20 block 41106b21 block 20 copy 41004118fc0b00 20 copy 20 low 360200 20 copy 20 block 360208"
+                  " 20 block 4100360204 20 block 20 low 360208 20 copy 280208 20 low 360200 20 copy 2802082802001a"
+                  " 41 count 21 size 20 header 2802082802001a 4100ad 21 none 20 header 280208 22 block 280200 22 low"
+                  " 20 block 28020849 20 low 20 block 4b72 20 none 20 block 20 low 6bad56720440 41 line 10 full 000b"
+                  " 20 low 20 none a76a 22 block " + enlarge +
+                  "20 header 4100360210 20 header 20 block 360200 20 header 20 size 360204")
+    seen.clear()
+    ready = part("20 header 20 size 36020c 20 header 4100360214 20 header 280208 20 block 360200")
+    return re.compile(opened, re.DOTALL), re.compile(ready, re.DOTALL)
+
+
+OPEN_LIST, LIST_READY = list_patterns()
+
+
+def open_list(r):
+    """Quote the setup of a local array as one step, if it starts one byte before the reader."""
+    if found := OPEN_LIST.match(r.data, r.i - 1):
+        line = [b & 127 for b in found["line"]]
+        # Encode.magnitude adds a last empty group exactly where the sign bit needs one.
+        if len(line) > 1 and line[-1] == 0:
+            line.pop()
+        expect(line[-1] < 64 or len(line) < len(found["line"]), "unsupported source line")
+        index = {k: found[k][0] if len(found[k]) == 1 else found[k][0] & 127 | found[k][1] << 7
+                 for k in ("channels", "memory", "full")}
+        locals_ = ", ".join(f"{found[k][0]}n" for k in ("copy", "header", "block", "low", "size", "none", "count"))
+        quote = (f"OpenList{{{locals_}, [{', '.join(f'{x}n' for x in line)}], "
+                 f"{', '.join(groups(index[k]) for k in index)}}}")
+    elif found := LIST_READY.match(r.data, r.i - 1):
+        quote = f"ListReady{{{', '.join(f'{found[k][0]}n' for k in ('header', 'size', 'block'))}}}"
+    else:
+        return None
+    r.i = found.end()
+    return f"W.Step{{W.{quote}"
+
+
 def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=False, cuts=None, *, entry=True,
              idle=None, loop=False, pushes=None,
              runtime=False):
@@ -298,7 +354,9 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
     while (op := r.byte()) not in stops:
         if cuts is not None:
             starts.append(r.i - 1)
-        if op in (2, 3):
+        if op in (0x20, 0x23) and (setup := open_list(r)):
+            ops.append(setup)
+        elif op in (2, 3):
             expect(r.byte() == 0x40, "expected empty block type")
             label = "Block" if op == 2 else "Loop"
             ops.append("W." + label + "{" + nested(11, loop=idle is not None and op == 3))
@@ -658,7 +716,8 @@ class Target:
             expect(a < 1 << 20, "global address exceeds three signed LEB groups")
             locals_ = f"W.FlagAt{{{a & 127}n, {a >> 7 & 127}n, {a >> 14}n, p{i}, {locals_}}}"
         first = 0
-        slots = {}
+        slots, shown, twice = {}, {}, set()
+        root = capture.evidence["functions"][0]
         for index, layout in enumerate(capture.records):
             writable = ((not capture.results or capture.receiver is not None or capture.rebuild) and capture.report is None and not capture.emission and not capture.evidence["functions"][0].get("guarded_push")
                         and not capture.writer and not (capture.link and index == 0) and (capture.revision is None or capture.slice_edit)
@@ -695,11 +754,15 @@ class Target:
                             arena = "True" if self.metadata["push_arena"] else "False"
                             columns = columns.replace("W.Unknown{}", f"W.Append{{W.Spare{{{arena}{{}}}}}}")
                         columns = f"W.SliceAt{{{field['offset']}n, {columns}}}"
-                    elif capture.revision is not None and field["ordinal"] != capture.revision:
+                    elif (capture.revision is not None and field["ordinal"] != capture.revision
+                          and not (index and "record" in (capture.emission or {}))):
                         columns = f"W.ReadOnly{{{columns}}}"
                     if packed_bytes(table):
                         params[i] = "+" + params[i]
-                        slot = f"W.Packed{{data{i}, S.count(p{i}), p{i}}}"
+                        # Only one byte field of a record is open for writing.
+                        written = root.get("emission", {})
+                        fixed = "steps" in written and index == capture.written and field["ordinal"] != written.get("code")
+                        slot = f"W.{'DirectSlice' if fixed else 'Packed'}{{data{i}, S.count(p{i}), p{i}}}"
                     else:
                         slot = f"W.Rows{{data{i}, {table['stride']}n, {columns}, p{i}}}"
                     if table["mode"] == "dynamic":
@@ -710,6 +773,7 @@ class Target:
                     tag = {1: "Flag", 4: "Full32", 8: "Full32", 6: "Small", 5: "Long", 9: "Long"}[field["type"]]
                     value = f"S.bits64(p{i})" if capture.masked_field(field) else f"p{i}"
                     slot = f"W.{tag}{{{value}}}"
+                shown[i] = slot
                 if "reference" in field:
                     stored = field["reference"]["offset"]
                     inner = f"W.Cell{{{field['offset']}n, {slot}, {inner}}}"
@@ -728,6 +792,12 @@ class Target:
             if index in capture.stores:
                 address = f"W.Owned{{{capture.stores.index(index)}n, {address}}}"
             slots[capture.record_positions[index]] = address
+            if index == capture.written and "same" in root:
+                # This parameter holds the address in a field of the record.
+                table, = [shown[i] for i, f in order if f["ordinal"] == root["same"][1]]
+                slots[root["same"][0]] = table
+                # Its inputs now occur twice.
+                twice = set(re.findall(r"\w+", table))
             first += len(leaves(layout))
         for i, t in enumerate(parameters[:ordinary]):
             if (capture.reference and i == 1) or i < first:
@@ -756,7 +826,7 @@ class Target:
                         tag == "Wide" and (capture.counter_loop or capture.writer.get("loop_bound")
                                            or capture.writer.get("growth"))):
                     value = f"S.bits64({value})"
-                if t in (4, 8) and capture.stores == [0]:
+                if t in (4, 8) and stores_words(capture.evidence["functions"][0]):
                     value = f"S.bits32({value})"
                 slot = f"W.{tag}{{{value}}}"
             if capture.writer and i == 0 and capture.writer.get("record"):
@@ -799,7 +869,16 @@ class Target:
             index = len(capture.evidence["functions"][0]["params"])
             names.append("dest")
             params.append("dest: Nat")
-            locals_ = f"W.SetAt{{{index}n, W.Dest{{dest, 0n}}, {locals_}}}"
+            slot = "W.Dest{dest, 0n}"
+            if capture.built:
+                fields = "W.Unknown{}"
+                for col in reversed(new_columns(capture.built)):
+                    # Each field holds its own column until its first store.
+                    unset = column_slots([{**col, "offset": 0, "ordinal": 0}])
+                    fields = f"W.Entry{{{col['offset']}n, {col['ordinal']}n, {unset}, {fields}}}"
+                slot = f"W.Mutable{{dest, 0n, {fields}}}"
+            locals_ = f"W.SetAt{{{index}n, {slot}, {locals_}}}"
+        params = ["+" + p if p.partition(":")[0] in twice else p for p in params]
         binder = "".join(f"  for {param.lstrip('+')}\n" for param in params)
         vals = ", ".join(names)
         wasm = capture.machine("", vals, self.metadata)
@@ -1082,6 +1161,15 @@ def limits():
             if wide:
                 del common[3]
                 arguments_[3] = "0n" if depth else "False{}"
+            if capture.emission and "record" in capture.emission:
+                # Local zero holds the queried record. State it for any
+                # argument of the query, with nothing in the other inputs.
+                own = range(len(capture.projected["observed"]))
+                seen = {*(f"p{i}" for i in own), "record", *(f"{part}{i}" for i in own for part in ("data", "header"))}
+                blank = lambda p: "Nil{}" if "List<" in p.split(": ", 1)[1] else "0n"
+                common = [p for p, name in zip(params, names) if name in seen]
+                common.insert(len(own), "key: Nat")
+                arguments_ = [name if name in seen else blank(p) for p, name in zip(params, names)]
             words += f"\ndef headers({', '.join(common)}) -> W.Locals:\n  inputs({', '.join(arguments_)})\n"
         plan = ""
         if "procedure" in self.metadata:
@@ -1235,6 +1323,8 @@ def writer_space(ir, functions, index=0):
                 return 11, []
             size = early = 0
             lengths = []
+            # A query selects one of two counting writers.
+            chosen = body == nodes[functions[0]["root"]]["right"] and "record" in functions[0].get("emission", {})
             for stmt in chain(nodes, nodes[body]["first"]):
                 source = nodes[stmt["right"]] if stmt["kind"] == 10 and stmt["right"] >= 0 else None
                 if source and source["kind"] == 20 and ir["symbols"][source["symbol"]]["node"] in counting:
@@ -1245,6 +1335,11 @@ def writer_space(ir, functions, index=0):
                     continue
                 # A range loop here only counts. The source capture refuses writes in it.
                 if stmt["kind"] in (10, 29, 36) or stmt["id"] in fills:
+                    continue
+                if chosen and stmt["kind"] == 27:
+                    # The writer in this arm returns, or the last one runs.
+                    fields.add(stmt["right"])
+                    early, lengths = block(stmt["right"])
                     continue
                 if root in counting and stmt["kind"] == 27 and nodes[nodes[stmt["right"]]["first"]]["kind"] == 33:
                     # An early return of a number writes nothing.
@@ -1258,6 +1353,10 @@ def writer_space(ir, functions, index=0):
                         early = max(early, size + added)
                     else:
                         size += added
+                elif stmt["kind"] == 33 and chosen and nodes[stmt["first"]]["kind"] == 20:
+                    added, used = amount(nodes[stmt["first"]])
+                    size += added
+                    lengths.extend(used)
                 elif stmt["kind"] == 33 and (stmt["first"] < 0 or root in counting):
                     # A counting writer returns its saved number last.
                     expect(fields and body in fields, "unexpected empty writer return")
@@ -1359,7 +1458,7 @@ def frame_reservation(bodies, main):
 
 
 def decode(ir, captured, source, indices, module):
-    expect(captured.output or captured.offset_ref or captured.writer or captured.product or (captured.projected and not captured.results)
+    expect(captured.output or captured.offset_ref or captured.writer or captured.product or captured.built or (captured.projected and not captured.results)
            or (len(captured.results) == 1 and captured.returns_view)
            or captured.results in ([1], [4], [5], [6], [7], [8], [9], [11], [9, 9], [12, 1])
            or captured.results in ([i, 1] for i in range(2, 12)), "unsupported result signature")
@@ -1495,7 +1594,7 @@ def decode(ir, captured, source, indices, module):
         strings = {n["token"] for n in captured.evidence["nodes"] if n["kind"] == 14}
         if any(t["id"] in strings and t["text"] != '""' for t in captured.evidence["tokens"]):
             tag = (captured.results == [5] and captured.projected and buffers == 1
-                   and not captured.link and not captured.emission and not captured.product)
+                   and not captured.link and not captured.emission and not captured.product and not captured.built)
             expect((captured.results == [1] or tag or returned_slice or captured.writer and captured.projected)
                    and not captured.globals
                    and not captured.reference and captured.revision is None,
@@ -1611,6 +1710,9 @@ def decode(ir, captured, source, indices, module):
             meta["procedure"] = procedure.plan(captured, bodies, located, indices, main,
                                                lambda index: writer_space(ir, functions, index), frame_peaks(bodies, main, 48))
             meta["spare_bytes"] = meta["procedure"]["room"]
+            if appends := emission.get("appends"):
+                positions = value_positions(functions[0])
+                meta["spare_lengths"] = [len(captured.fields) + positions.index(i) for i in appends]
         else:
             meta["spare_bytes"] = sum(spaces) if "calls" in emission else emission["capacity"]
     for i, table in captured.tables.items():
@@ -1702,7 +1804,9 @@ def decode(ir, captured, source, indices, module):
                and not meta.get("result_abi"), "unbound recursive query")
         meta["limited"] = limited
     elif nested:
-        expect(nested.keys() <= bodies.keys() and "scratch_bytes" not in meta and (not recursive or aggregate or found or descent or tail)
+        # Only the writers behind a query can use a frame.
+        counter = "record" in (captured.emission or {})
+        expect(nested.keys() <= bodies.keys() and ("scratch_bytes" not in meta or counter) and (not recursive or aggregate or found or descent or tail)
                and not meta.get("result_abi"), "unbound nested recursive query")
         if aggregate:
             expect(all(meta["calls"].count([i, 2]) == count + 1 for i, count in nested.items()),

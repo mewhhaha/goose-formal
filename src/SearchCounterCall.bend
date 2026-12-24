@@ -1,6 +1,7 @@
 import Base
+import ./BINDINGS.bend as N
+import ./Backedge.bend as Edge
 import ./Bits.bend as B
-import ./Capture.bend as C
 import ./DecimalCaller.bend as Caller
 import ./DecimalField.bend as F
 import ./DecimalParts.bend as P
@@ -27,11 +28,20 @@ def ready(+r: W.Slot,+x: Nat,+i: Nat,+ls: W.Locals) -> W.Locals:
 def miss() -> W.Code:
   W.Step{W.Boundary64{True{},0n},W.Step{W.Set{3n},W.Step{W.Get{11n},W.Step{W.RestoreAliases{},W.Step{W.Br{0n},W.End{}}}}}}
 
+# The loop of the search. A caller of this code has other instructions
+# around it, so the loop comes from the called body.
+def ops() -> W.Code:
+  Edge.body(N.refer_code())
+
+def turns(+n: Nat,ls: W.Locals,copied: W.Slot,+m: Nat) -> W.Flow:
+  init : W.State = W.Copying{W.Saved{},24n,copied}
+  W.copy_rounds(n,ops(),W.copy_step(n,ops(),ls,init,m),m)
+
 def finish(+total: Nat,f: W.Flow,+m: Nat) -> S.Value:
   W.search_result(W.leave(Flow.execute(True{},miss(),W.leave(f),m,total)),3n,8n)
 
 def attempt(n: Nat,+r: W.Slot,+t: List<&2,List<&2,Nat>>,+x: Nat,+i: Nat,+ls: W.Locals,+copied: W.Slot,+m: Nat) -> S.Value:
-  finish(1n+S.rows(t),Flow.flow(True{},24n,n,ready(r,x,i,ls),copied,m),m)
+  finish(1n+S.rows(t),turns(n,ready(r,x,i,ls),copied,m),m)
 
 def advanced(+r: W.Slot,+rows: Nat,+first: Nat,+t: List<&2,List<&2,Nat>>,+x: Nat,+i: Nat,+ls: W.Locals) -> W.Locals:
   +table : W.Slot = W.Rows{first,24n,X.columns(),t}
@@ -80,8 +90,8 @@ def guard(+x: Nat,rest: S.Value) -> S.Value:
 
 def opened(+record: Nat,+header: Nat,+data: Nat,+rows: Nat,+first: Nat,+n: Nat,+xs: List<&2,Nat>,+t: List<&2,List<&2,Nat>>,
             +x: Nat,+statics: W.Locals,+m: Nat) ->
-  {W.search_run(X.cut(W.search_parts(T.code())),3n,8n,X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,statics),m,1n+S.rows(t)) ==
-   guard(x,finish(1n+S.rows(t),Flow.execute(True{},W.End{},Flow.flow(True{},24n,S.rows(t),
+  {W.search_run(X.cut(W.search_parts(N.refer_code())),3n,8n,X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,statics),m,1n+S.rows(t)) ==
+   guard(x,finish(1n+S.rows(t),Flow.execute(True{},W.End{},turns(S.rows(t),
      ready(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,0n,
        before(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),rows,first,t,x,X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,statics))),
      W.Unknown{},m),m,1n+S.rows(t)),m)) : S.Value}:
@@ -96,13 +106,13 @@ def rejected(+order: Cmp,+rest: S.Value,+q: M.Query) ->
 
 def searched(+record: Nat,+header: Nat,+data: Nat,+rows: Nat,+first: Nat,+n: Nat,+xs: List<&2,Nat>,+t: List<&2,List<&2,Nat>>,
              +x: Nat,+statics: W.Locals,+m: Nat) ->
-  {W.search_run(X.cut(W.search_parts(T.code())),3n,8n,X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,statics),m,1n+S.rows(t)) ==
+  {W.search_run(X.cut(W.search_parts(N.refer_code())),3n,8n,X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,statics),m,1n+S.rows(t)) ==
    Q.search(S.Modulo{m},t,x) : S.Value}:
   +r = X.receiver(record,X.cells(header,data,rows,first,n,xs,t))
   +inputs = X.args(r,x,statics)
-  +run = W.search_run(X.cut(W.search_parts(T.code())),3n,8n,inputs,m,1n+S.rows(t))
+  +run = W.search_run(X.cut(W.search_parts(N.refer_code())),3n,8n,inputs,m,1n+S.rows(t))
   +ls = before(r,rows,first,t,x,inputs)
-  +flow = Flow.flow(True{},24n,S.rows(t),ready(r,x,0n,ls),W.Unknown{},m)
+  +flow = turns(S.rows(t),ready(r,x,0n,ls),W.Unknown{},m)
   +scan = D.run(1n+S.rows(t),S.Modulo{m},False{},0n,S.rows(t),t,Q.query(x))
   %rejected(Z.compare(x,0n),scan,Q.query(x)) : {run == _ : S.Value}
   %scanned(S.rows(t),record,header,data,rows,first,n,xs,t,x,0n,ls,W.Unknown{},m) : {run == guard(x,_) : S.Value}
@@ -159,21 +169,21 @@ def reads(b: Bool,+one: W.Counted,+two: W.Counted,+xs: List<&2,Nat>,+m: Nat,+rec
 # The code and its locals are variables while the two answers are read.
 def numbered(hit: Bool,+y: Nat,+code: W.Code,+ls: W.Locals,+m: Nat,+xs: List<&2,Nat>,+record: S.Value,+one: W.Counted,+two: W.Counted,
              +p: S.Atom,+q: S.Atom,prefix: {W.field_prefix(W.get(ls,0n)) == xs : List<&2,Nat>},
-             yes: {W.searched_writes(code,3n,8n,ls,m,150n,W.Long{y}) == one : W.Counted},
-             no: {W.searched_writes(code,3n,8n,ls,m,150n,W.Limit{True{},0n}) == two : W.Counted},
+             yes: {W.searched_writes(code,3n,8n,ls,m,N.room(),W.Long{y}) == one : W.Counted},
+             no: {W.searched_writes(code,3n,8n,ls,m,N.room(),W.Limit{True{},0n}) == two : W.Counted},
              a: {W.counted_result(one,xs,m,9n,0n,record) == S.Good{p} : S.Value},
              c: {W.counted_result(two,xs,m,9n,0n,record) == S.Good{q} : S.Value}) ->
-  {W.searched_number(S.Good{Q.given(hit,y)},code,3n,8n,ls,m,150n,9n,0n,record) == S.Good{Bool.pick(S.Atom,hit,p,q)} : S.Value}:
+  {W.searched_number(S.Good{Q.given(hit,y)},code,3n,8n,ls,m,N.room(),9n,0n,record) == S.Good{Bool.pick(S.Atom,hit,p,q)} : S.Value}:
   match hit:
     case True{}:
       %Equal.sym(List<&2,Nat>,W.field_prefix(W.get(ls,0n)),xs,prefix) :
-        {W.counted_result(W.searched_writes(code,3n,8n,ls,m,150n,W.Long{y}),_,m,9n,0n,record) == S.Good{p} : S.Value}
-      %Equal.sym(W.Counted,W.searched_writes(code,3n,8n,ls,m,150n,W.Long{y}),one,yes) : {W.counted_result(_,xs,m,9n,0n,record) == S.Good{p} : S.Value}
+        {W.counted_result(W.searched_writes(code,3n,8n,ls,m,N.room(),W.Long{y}),_,m,9n,0n,record) == S.Good{p} : S.Value}
+      %Equal.sym(W.Counted,W.searched_writes(code,3n,8n,ls,m,N.room(),W.Long{y}),one,yes) : {W.counted_result(_,xs,m,9n,0n,record) == S.Good{p} : S.Value}
       a
     case False{}:
       %Equal.sym(List<&2,Nat>,W.field_prefix(W.get(ls,0n)),xs,prefix) :
-        {W.counted_result(W.searched_writes(code,3n,8n,ls,m,150n,W.Limit{True{},0n}),_,m,9n,0n,record) == S.Good{q} : S.Value}
-      %Equal.sym(W.Counted,W.searched_writes(code,3n,8n,ls,m,150n,W.Limit{True{},0n}),two,no) : {W.counted_result(_,xs,m,9n,0n,record) == S.Good{q} : S.Value}
+        {W.counted_result(W.searched_writes(code,3n,8n,ls,m,N.room(),W.Limit{True{},0n}),_,m,9n,0n,record) == S.Good{q} : S.Value}
+      %Equal.sym(W.Counted,W.searched_writes(code,3n,8n,ls,m,N.room(),W.Limit{True{},0n}),two,no) : {W.counted_result(_,xs,m,9n,0n,record) == S.Good{q} : S.Value}
       c
 
 def outcomes(hit: Bool,+y: Nat,+xs: List<&2,Nat>,+n: Nat,+t: List<&2,List<&2,Nat>>,+x: Nat) ->
@@ -184,23 +194,23 @@ def outcomes(hit: Bool,+y: Nat,+xs: List<&2,Nat>,+n: Nat,+t: List<&2,List<&2,Nat
     case False{}: {==}
 
 def written(+hit: Bool,+y: Nat,+record: Nat,+header: Nat,+data: Nat,+rows: Nat,+first: Nat,+n: Nat,+xs: List<&2,Nat>,+t: List<&2,List<&2,Nat>>,
-  +x: Nat,+a: Nat,+b: Nat,+c: Nat,+d: Nat,+e: Nat,+m: Nat,+fn: {B.low(64n,n) == n : Nat},+fx: {B.low(64n,x) == x : Nat}) ->
-  {W.searched_number(S.Good{Q.given(hit,y)},X.writes(W.search_parts(T.code())),3n,8n,X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,X.statics(a,b,c,d,e)),m,150n,9n,0n,Q.entry(xs,n,t)) == S.Good{Q.outcome(Q.given(hit,y),xs,n,t,x)} : S.Value}:
-  Equal.trans(S.Value,W.searched_number(S.Good{Q.given(hit,y)},X.writes(W.search_parts(T.code())),3n,8n,X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,X.statics(a,b,c,d,e)),m,150n,9n,0n,Q.entry(xs,n,t)),
+  +x: Nat,+pics: N.Images,+m: Nat,+fn: {B.low(64n,n) == n : Nat},+fx: {B.low(64n,x) == x : Nat}) ->
+  {W.searched_number(S.Good{Q.given(hit,y)},X.writes(W.search_parts(N.refer_code())),3n,8n,X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,N.statics(pics)),m,N.room(),9n,0n,Q.entry(xs,n,t)) == S.Good{Q.outcome(Q.given(hit,y),xs,n,t,x)} : S.Value}:
+  Equal.trans(S.Value,W.searched_number(S.Good{Q.given(hit,y)},X.writes(W.search_parts(N.refer_code())),3n,8n,X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,N.statics(pics)),m,N.room(),9n,0n,Q.entry(xs,n,t)),
     S.Good{Bool.pick(S.Atom,hit,Bool.pick(S.Atom,Q.negative(y),Q.written(xs,n,S.sum(64n,n,1n),t,x),S.Pair{S.Word{y},Q.body(xs,Nil{},n,t)}),Q.written(xs,n,S.sum(64n,n,1n),t,x))},
     S.Good{Q.outcome(Q.given(hit,y),xs,n,t,x)},
-    numbered(hit,y,X.writes(W.search_parts(T.code())),X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,X.statics(a,b,c,d,e)),m,xs,Q.entry(xs,n,t),Bool.pick(W.Counted,Q.negative(y),X.ending(record,header,rows,first,n,t,x),X.leaving(record,header,rows,first,n,t,y)),X.ending(record,header,rows,first,n,t,x),
+    numbered(hit,y,X.writes(W.search_parts(N.refer_code())),X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,N.statics(pics)),m,xs,Q.entry(xs,n,t),Bool.pick(W.Counted,Q.negative(y),X.ending(record,header,rows,first,n,t,x),X.leaving(record,header,rows,first,n,t,y)),X.ending(record,header,rows,first,n,t,x),
       Bool.pick(S.Atom,Q.negative(y),Q.written(xs,n,S.sum(64n,n,1n),t,x),S.Pair{S.Word{y},Q.body(xs,Nil{},n,t)}),Q.written(xs,n,S.sum(64n,n,1n),t,x),{==},
-      X.hits(record,header,data,rows,first,n,xs,t,x,a,b,c,d,e,m,y),X.misses(record,header,data,rows,first,n,xs,t,x,a,b,c,d,e,m),
+      X.hits(record,header,data,rows,first,n,xs,t,x,pics,m,y),X.misses(record,header,data,rows,first,n,xs,t,x,pics,m),
       reads(Q.negative(y),X.ending(record,header,rows,first,n,t,x),X.leaving(record,header,rows,first,n,t,y),xs,m,Q.entry(xs,n,t),Q.written(xs,n,S.sum(64n,n,1n),t,x),S.Pair{S.Word{y},Q.body(xs,Nil{},n,t)},
         ended(record,header,rows,first,n,xs,t,x,m,fn,fx),left(record,header,rows,first,n,xs,t,y,m)),
       ended(record,header,rows,first,n,xs,t,x,m,fn,fx)),
     outcomes(hit,y,xs,n,t,x))
 
 def both(+v: S.Value,ok: Q.Answers(v),+record: Nat,+header: Nat,+data: Nat,+rows: Nat,+first: Nat,+n: Nat,+xs: List<&2,Nat>,+t: List<&2,List<&2,Nat>>,
-  +x: Nat,+a: Nat,+b: Nat,+c: Nat,+d: Nat,+e: Nat,+m: Nat,
+  +x: Nat,+up: G.Env,+pics: N.Images,+m: Nat,
          +fn: {B.low(64n,n) == n : Nat},+fx: {B.low(64n,x) == x : Nat}) ->
-  {W.searched_number(v,X.writes(W.search_parts(T.code())),3n,8n,X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,X.statics(a,b,c,d,e)),m,150n,9n,0n,Q.entry(xs,n,t)) == E.follows(v,xs,n,t,x,m) : S.Value}:
+  {W.searched_number(v,X.writes(W.search_parts(N.refer_code())),3n,8n,X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,N.statics(pics)),m,N.room(),9n,0n,Q.entry(xs,n,t)) == E.follows(v,xs,n,t,x,up,m) : S.Value}:
   match v ok:
     case S.Fault{} ok: {==}
     case S.Good{+atom} ok:
@@ -208,21 +218,21 @@ def both(+v: S.Value,ok: Q.Answers(v),+record: Nat,+header: Nat,+data: Nat,+rows
       +hit = hit
       +y = y
       %Equal.sym(S.Atom,atom,Q.given(hit,y),same) :
-        {W.searched_number(S.Good{_},X.writes(W.search_parts(T.code())),3n,8n,X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,X.statics(a,b,c,d,e)),m,150n,9n,0n,Q.entry(xs,n,t)) == E.follows(S.Good{_},xs,n,t,x,m) : S.Value}
-      Equal.trans(S.Value,W.searched_number(S.Good{Q.given(hit,y)},X.writes(W.search_parts(T.code())),3n,8n,X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,X.statics(a,b,c,d,e)),m,150n,9n,0n,Q.entry(xs,n,t)),
-        S.Good{Q.outcome(Q.given(hit,y),xs,n,t,x)},E.follows(S.Good{Q.given(hit,y)},xs,n,t,x,m),
-        written(hit,y,record,header,data,rows,first,n,xs,t,x,a,b,c,d,e,m,fn,fx),
-        Equal.sym(S.Value,E.follows(S.Good{Q.given(hit,y)},xs,n,t,x,m),S.Good{Q.outcome(Q.given(hit,y),xs,n,t,x)},E.answered(hit,y,xs,n,t,x,m,fn,fx)))
+        {W.searched_number(S.Good{_},X.writes(W.search_parts(N.refer_code())),3n,8n,X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,N.statics(pics)),m,N.room(),9n,0n,Q.entry(xs,n,t)) == E.follows(S.Good{_},xs,n,t,x,up,m) : S.Value}
+      Equal.trans(S.Value,W.searched_number(S.Good{Q.given(hit,y)},X.writes(W.search_parts(N.refer_code())),3n,8n,X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,N.statics(pics)),m,N.room(),9n,0n,Q.entry(xs,n,t)),
+        S.Good{Q.outcome(Q.given(hit,y),xs,n,t,x)},E.follows(S.Good{Q.given(hit,y)},xs,n,t,x,up,m),
+        written(hit,y,record,header,data,rows,first,n,xs,t,x,pics,m,fn,fx),
+        Equal.sym(S.Value,E.follows(S.Good{Q.given(hit,y)},xs,n,t,x,up,m),S.Good{Q.outcome(Q.given(hit,y),xs,n,t,x)},E.answered(hit,y,xs,n,t,x,up,m,fn,fx)))
 
 # The machine and the source as two stages.
 def split(+record: Nat,+header: Nat,+data: Nat,+rows: Nat,+first: Nat,+n: Nat,+xs: List<&2,Nat>,+t: List<&2,List<&2,Nat>>,
-  +x: Nat,+a: Nat,+b: Nat,+c: Nat,+d: Nat,+e: Nat,+m: Nat) ->
-  {W.search_counter(T.code(),X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,X.statics(a,b,c,d,e)),m,150n,t,9n,0n,Q.entry(xs,n,t)) ==
-   S.within(W.keeps(X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,X.statics(a,b,c,d,e)),X.cut(W.search_parts(T.code()))),W.searched_number(W.search_run(X.cut(W.search_parts(T.code())),3n,8n,X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,X.statics(a,b,c,d,e)),m,1n+S.rows(t)),X.writes(W.search_parts(T.code())),3n,8n,X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,X.statics(a,b,c,d,e)),m,150n,9n,0n,Q.entry(xs,n,t))) : S.Value}:
+  +x: Nat,+pics: N.Images,+m: Nat) ->
+  {W.search_counter(N.refer_code(),X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,N.statics(pics)),m,N.room(),t,9n,0n,Q.entry(xs,n,t)) ==
+   S.within(W.keeps(X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,N.statics(pics)),X.cut(W.search_parts(N.refer_code()))),W.searched_number(W.search_run(X.cut(W.search_parts(N.refer_code())),3n,8n,X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,N.statics(pics)),m,1n+S.rows(t)),X.writes(W.search_parts(N.refer_code())),3n,8n,X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,N.statics(pics)),m,N.room(),9n,0n,Q.entry(xs,n,t))) : S.Value}:
   {==}
 
-def kept(+r: W.Slot,+x: Nat,+a: Nat,+b: Nat,+c: Nat,+d: Nat,+e: Nat) ->
-  {W.keeps(X.args(r,x,X.statics(a,b,c,d,e)),X.cut(W.search_parts(T.code()))) == True{} : Bool}:
+def kept(+r: W.Slot,+x: Nat,+pics: N.Images) ->
+  {W.keeps(X.args(r,x,N.statics(pics)),X.cut(W.search_parts(N.refer_code()))) == True{} : Bool}:
   {==}
 
 def allowed(b: Bool,+v: S.Value,+w: S.Value,yes: {b == True{} : Bool},same: {v == w : S.Value}) -> {S.within(b,v) == w : S.Value}:
@@ -239,19 +249,27 @@ def linked(+whole: S.Value,+source: S.Value,+keep: Bool,+one: S.Value,+two: S.Va
 
 def searches(+found: S.Value,+answer: S.Value,+code: W.Code,+ls: W.Locals,+m: Nat,+record: S.Value,+goal: S.Value,
              same: {found == answer : S.Value},
-             done: {W.searched_number(answer,code,3n,8n,ls,m,150n,9n,0n,record) == goal : S.Value}) ->
-  {W.searched_number(found,code,3n,8n,ls,m,150n,9n,0n,record) == goal : S.Value}:
-  %Equal.sym(S.Value,found,answer,same) : {W.searched_number(_,code,3n,8n,ls,m,150n,9n,0n,record) == goal : S.Value}
+             done: {W.searched_number(answer,code,3n,8n,ls,m,N.room(),9n,0n,record) == goal : S.Value}) ->
+  {W.searched_number(found,code,3n,8n,ls,m,N.room(),9n,0n,record) == goal : S.Value}:
+  %Equal.sym(S.Value,found,answer,same) : {W.searched_number(_,code,3n,8n,ls,m,N.room(),9n,0n,record) == goal : S.Value}
   done
 
-def compiled(+record: Nat,+header: Nat,+data: Nat,+rows: Nat,+first: Nat,+n: Nat,+xs: List<&2,Nat>,+t: List<&2,List<&2,Nat>>,
-  +x: Nat,+a: Nat,+b: Nat,+c: Nat,+d: Nat,+e: Nat,+m: Nat,
+def machine(+record: Nat,+header: Nat,+data: Nat,+rows: Nat,+first: Nat,+n: Nat,+xs: List<&2,Nat>,+t: List<&2,List<&2,Nat>>,
+  +x: Nat,+up: G.Env,+pics: N.Images,+m: Nat,
              +fn: {B.low(64n,n) == n : Nat},+fx: {B.low(64n,x) == x : Nat}) ->
-  {W.search_counter(T.code(),X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,X.statics(a,b,c,d,e)),m,150n,t,9n,0n,Q.entry(xs,n,t)) == G.eval(C.tree(),E.env(xs,n,t,x),S.Modulo{m}) : S.Value}:
-  linked(W.search_counter(T.code(),X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,X.statics(a,b,c,d,e)),m,150n,t,9n,0n,Q.entry(xs,n,t)),G.eval(C.tree(),E.env(xs,n,t,x),S.Modulo{m}),W.keeps(X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,X.statics(a,b,c,d,e)),X.cut(W.search_parts(T.code()))),
-    W.searched_number(W.search_run(X.cut(W.search_parts(T.code())),3n,8n,X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,X.statics(a,b,c,d,e)),m,1n+S.rows(t)),X.writes(W.search_parts(T.code())),3n,8n,X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,X.statics(a,b,c,d,e)),m,150n,9n,0n,Q.entry(xs,n,t)),E.follows(Q.search(S.Modulo{m},t,x),xs,n,t,x,m),split(record,header,data,rows,first,n,xs,t,x,a,b,c,d,e,m),
-    kept(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,a,b,c,d,e),
-    searches(W.search_run(X.cut(W.search_parts(T.code())),3n,8n,X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,X.statics(a,b,c,d,e)),m,1n+S.rows(t)),Q.search(S.Modulo{m},t,x),X.writes(W.search_parts(T.code())),X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,X.statics(a,b,c,d,e)),m,Q.entry(xs,n,t),E.follows(Q.search(S.Modulo{m},t,x),xs,n,t,x,m),
-      searched(record,header,data,rows,first,n,xs,t,x,X.statics(a,b,c,d,e),m),
-      both(Q.search(S.Modulo{m},t,x),Q.answers(S.Modulo{m},t,x),record,header,data,rows,first,n,xs,t,x,a,b,c,d,e,m,fn,fx)),
-    E.source(xs,n,t,x,m))
+  {W.search_counter(N.refer_code(),X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,N.statics(pics)),m,N.room(),t,9n,0n,Q.entry(xs,n,t)) == E.follows(Q.search(S.Modulo{m},t,x),xs,n,t,x,up,m) : S.Value}:
+  linked(W.search_counter(N.refer_code(),X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,N.statics(pics)),m,N.room(),t,9n,0n,Q.entry(xs,n,t)),E.follows(Q.search(S.Modulo{m},t,x),xs,n,t,x,up,m),W.keeps(X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,N.statics(pics)),X.cut(W.search_parts(N.refer_code()))),
+    W.searched_number(W.search_run(X.cut(W.search_parts(N.refer_code())),3n,8n,X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,N.statics(pics)),m,1n+S.rows(t)),X.writes(W.search_parts(N.refer_code())),3n,8n,X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,N.statics(pics)),m,N.room(),9n,0n,Q.entry(xs,n,t)),E.follows(Q.search(S.Modulo{m},t,x),xs,n,t,x,up,m),split(record,header,data,rows,first,n,xs,t,x,pics,m),
+    kept(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,pics),
+    searches(W.search_run(X.cut(W.search_parts(N.refer_code())),3n,8n,X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,N.statics(pics)),m,1n+S.rows(t)),Q.search(S.Modulo{m},t,x),X.writes(W.search_parts(N.refer_code())),X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,N.statics(pics)),m,Q.entry(xs,n,t),E.follows(Q.search(S.Modulo{m},t,x),xs,n,t,x,up,m),
+      searched(record,header,data,rows,first,n,xs,t,x,N.statics(pics),m),
+      both(Q.search(S.Modulo{m},t,x),Q.answers(S.Modulo{m},t,x),record,header,data,rows,first,n,xs,t,x,up,pics,m,fn,fx)),
+    {==})
+
+def compiled(+record: Nat,+header: Nat,+data: Nat,+rows: Nat,+first: Nat,+n: Nat,+xs: List<&2,Nat>,+t: List<&2,List<&2,Nat>>,
+  +x: Nat,+up: G.Env,+pics: N.Images,+m: Nat,
+             +fn: {B.low(64n,n) == n : Nat},+fx: {B.low(64n,x) == x : Nat}) ->
+  {W.search_counter(N.refer_code(),X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,N.statics(pics)),m,N.room(),t,9n,0n,Q.entry(xs,n,t)) == G.eval(N.refer(),E.env(xs,n,t,x,up),S.Modulo{m}) : S.Value}:
+  Equal.trans(S.Value,W.search_counter(N.refer_code(),X.args(X.receiver(record,X.cells(header,data,rows,first,n,xs,t)),x,N.statics(pics)),m,N.room(),t,9n,0n,Q.entry(xs,n,t)),E.follows(Q.search(S.Modulo{m},t,x),xs,n,t,x,up,m),G.eval(N.refer(),E.env(xs,n,t,x,up),S.Modulo{m}),
+    machine(record,header,data,rows,first,n,xs,t,x,up,pics,m,fn,fx),
+    Equal.sym(S.Value,G.eval(N.refer(),E.env(xs,n,t,x,up),S.Modulo{m}),E.follows(Q.search(S.Modulo{m},t,x),xs,n,t,x,up,m),E.source(xs,n,t,x,up,m)))

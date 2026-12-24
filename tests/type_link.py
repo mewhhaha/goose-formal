@@ -113,9 +113,10 @@ while at >= 0 && at < x { last = at; at = s.rows[at].next; }
 SHAPES = [
     ("s.rows[x].next = x; s.own[x].next = x;", "", True),
     (FIND + "s.rows[x].next = at; if last < 0 { s.own[x].next = x; } else { s.rows[last].next = x; }", "", True),
-    # A growing table, a scalar field, a result or a call beside the tables.
+    # The rule for writers of one record reads a scalar field beside the tables.
+    ("s.rows[x].next = x; s.own[x].next = x; s.n = x;", "", True),
+    # A growing table, a result or a call beside the tables.
     ("s.rows[x].next = x; s.own[x].next = x; s.small.push(x);", "", False),
-    ("s.rows[x].next = x; s.own[x].next = x; s.n = x;", "", False),
     ("s.rows[x].next = x; s.own[x].next = x; return x;", " -> i64", False),
     ("s.n = x; both(s, x);", "", False),
     ("s.rows[x].next = twice(x); s.own[x].next = x;", "", False),

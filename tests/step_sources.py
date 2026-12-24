@@ -341,13 +341,13 @@ REFUSED = [
     ("b: Book&", "b.rows[0] = b.rows[1]; addr(b);"),
     ("b: Book&", "b.rows.clear(); addr(b);"),
     ("b: Book&", "b.rows.pop(); b.n = 1;"),
-    ("b: Book&", "b.rows.push(Row { key: b.rows.len, small: 0, on: true, byte: 0 }); b.n = b.rows.len;"),
     ("b: Book&", "b.rows.push(b.rows[0]); b.n = 1;"),
     ("b: Book&", "while b.n > 0 { b.n -= 1; } addr(b);"),
     ("b: Book&", "b.rows[0].byte += 200; addr(b);"),
 ]
 # Their order of evaluation was read in the model once.
 ACCEPTED = [
+    ("b: Book&", "b.rows.push(Row { key: b.rows.len, small: 0, on: true, byte: 0 }); b.n = b.rows.len;"),
     ("b: Book&", "let z = b.n + bump(b); addr(b); b.m = z;"),
     ("b: Book&", "let z = bump(b) - bump(b); addr(b); b.m = z;"),
     ("b: Book&", "if b.n < bump(b) { addr(b); } b.m = 1;"),

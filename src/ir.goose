@@ -76,7 +76,10 @@ struct Symbol { flags: i64 = 0, declaration: i64 = -1, name: i64 = -1 }
 struct Ty { size: i64 = -1, count: i64 = -1, declaration: i64 = -1, array_kind: i64 = -1, storage: i64 = -1, kind: i64 = -1, element: i64 = -1, first: i64 = -1, flags: i64 = 0 }
 struct IR { nodes: const Node[:], tokens: const Token[:], symbols: const Symbol[:], types: const Ty[:], literals: const u16[:], reports: const bool[:],
             // Read the selected function one statement at a time, whatever its shape.
-            steps: bool = false }
+            steps: bool = false, same: const Same[:] = [] }
+// A parameter that gets a field of the record passed beside it, as the first
+// call of its function in the program says.
+struct Same { function: i64, position: i64, field: i64 }
 
 fn fail(message: const u8[:]) {
     write_stderr("gooxedo: "); write_stderr(message); write_stderr("\n");

@@ -1076,6 +1076,28 @@ address of its rows cannot change while this part is open. The model
 assumes that scalar fields, headers, rows and allocator metadata are
 pairwise disjoint, and the receipt lists this.
 
+A byte field can get a whole slice at once, as in `p.messages.append(message)`.
+The slice has to be a parameter of the function, or one that a caller hands
+on unchanged. The buffer then needs as many free bytes as the slice is
+long. The kernel derives that sum from `appends` in the evidence, and the
+receipt states it and that the slice lies apart from everything written.
+
+A parameter after the record can be one of the record's own growing
+tables, as `dest` in `record_diagnostic(p, p.warnings, ...)`. Then `p` and
+`dest` lead to the same rows. Both readers treat `dest` as another name for
+the field, so the model never holds two versions of the table. The
+first call in the program decides which field that is. The evidence keeps
+it as `same`, the receipt says that the theorem covers no other table, and
+the kernel checks that every captured call passes this field of the record
+it lends. Two calls in one graph that pass different fields are refused.
+In the compiled code the parameter and the field are two ways to the
+address of one table header. The theorem takes this address for both.
+When a part opens, the plan can let a local that holds the address of a
+header read the field again (`Rebind`). The runner compares the two
+addresses first and faults if they differ. A local keeps only the address
+between two parts, never the rows. [Tests](../tests/table_parameters.py)
+run a compiled function with wrong plans, addresses and instructions.
+
 [Adding a statement kind](statement-kinds.md) lists what a new statement needs.
 
 ### Updates of one record in any order
@@ -1797,6 +1819,27 @@ meaning with native runs, including programs that have to fault.
 [Runtime tests](../tests/loop_functions.mjs) compare the compiled
 [compiler functions](../examples/loops) with their source on random
 tables, including indices outside a table.
+
+### The address of a returned record
+
+The caller of a function that [returns a record](wasm.md#returning-a-record)
+passes the address for it. The proofs assume that all bytes of the record
+at that address are writable and separate from every input record, every
+table and the frame of the function. The model has one state for the
+result and another for the inputs, so it does not see an overlap. A
+function that writes a field before it reads an input would give another
+answer if the caller passed the input's own address, as in `a = f(a)`. A
+record parameter without `&` is an address as well. The proof of a
+function doesn't check its callers.
+
+The proof also assumes that the reserved frame fits above the incoming
+stack pointer. The compiler emits a check for it, but neither the check
+nor its place before the first store is part of the theorem.
+
+The kernel rebuilds the offsets, widths and size of the record from the
+archived declaration. The entry condition can exclude an overflow: under
+the exact policy `["defined", ["i32.add", x, y]]` says that a sum fits.
+Without it the source has no answer for such an input and the proof fails.
 
 ## Versions and provenance
 

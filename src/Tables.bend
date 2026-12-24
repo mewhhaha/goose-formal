@@ -103,6 +103,20 @@ def equal(+n: Nat) -> {Nat.is_eq(n,n) == True{} : Bool}:
     case 1n+m:
       equal(m)
 
+def level(+n: Nat) -> {Nat.cmp(n,n) == EQ{} : Cmp}:
+  match n:
+    case 0n:
+      {==}
+    case 1n+m:
+      level(m)
+
+def spent(+n: Nat) -> {Nat.sub(n,n) == 0n : Nat}:
+  match n:
+    case 0n:
+      {==}
+    case 1n+m:
+      spent(m)
+
 def lookup(prefix: Prefix, +at: Nat, key: Nat, +width: W.Width, tail: W.Slot,
            +row: List<&2, Nat>, apart: Apart(prefix,at)) ->
   {W.field(W.project(columns(prefix,at,key,width,tail), row), at) ==
