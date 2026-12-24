@@ -31,12 +31,28 @@ def direct() -> {fails(number(number(W.End{}))) == False{} : Bool}:
 def in_block() -> {fails(W.Block{number(W.End{}),number(W.End{})}) == False{} : Bool}:
   {==}
 
-# A helper gets the output field and passes it on. Its caller would keep
-# the text length that it read before.
+# A helper gets the output field and passes it on.
 def helper() -> W.Code:
   W.Step{W.Get{0n},W.Step{W.Const64{5n},W.Call{index(),2n,W.End{},W.End{}}}}
 
-def in_helper() -> {fails(W.Step{W.Get{0n},W.Step{W.Load32{0n},W.Call{index(),1n,helper(),W.End{}}}}) == True{} : Bool}:
+def helped(+code: W.Code,+tail: W.Code) -> W.Code:
+  W.Step{W.Get{0n},W.Step{W.Load32{0n},W.Call{index(),1n,code,tail}}}
+
+def in_helper() -> {fails(helped(helper(),W.End{})) == False{} : Bool}:
+  {==}
+
+def in_inner_helper() -> {fails(helped(W.Step{W.Get{0n},W.Call{index(),1n,helper(),W.End{}}},W.End{})) == False{} : Bool}:
+  {==}
+
+# The caller of a helper with such a call may not keep an operand, and a
+# helper obeys the rule about arms.
+def operand_above_helper() -> {fails(W.Step{W.Get{1n},helped(helper(),W.Step{W.Set{2n},W.End{}})}) == True{} : Bool}:
+  {==}
+
+def operand_above_plain_helper() -> {fails(W.Step{W.Get{1n},helped(W.End{},W.Step{W.Set{2n},W.End{}})}) == False{} : Bool}:
+  {==}
+
+def helper_arm() -> {fails(helped(W.Step{W.True32{},W.IfVoid{helper(),W.End{}}},W.End{})) == True{} : Bool}:
   {==}
 
 # The same helper is fine when it makes no call.
@@ -114,6 +130,26 @@ def stale_after_block() -> {fails(length(W.Block{number(W.End{}),use()})) == Tru
   {==}
 
 def stale_after_jump() -> {fails(length(W.Block{W.Block{number(W.Step{W.Br{1n},W.End{}}),W.End{}},use()})) == True{} : Bool}:
+  {==}
+
+# The text also grows when a helper makes the call. Its callers all lose
+# the lengths that they read before.
+def stale_after_helper() -> {fails(length(helped(helper(),use()))) == True{} : Bool}:
+  {==}
+
+def stale_cursor_after_helper() -> {fails(cursor(helped(helper(),use()))) == True{} : Bool}:
+  {==}
+
+def fresh_after_plain_helper() -> {fails(length(helped(W.End{},use()))) == False{} : Bool}:
+  {==}
+
+def stale_in_the_middle() -> W.Code:
+  W.Step{W.Get{0n},W.Step{W.Load32{4n},W.Step{W.Set{3n},W.Step{W.Get{0n},W.Call{index(),1n,helper(),use()}}}}}
+
+def stale_between_helpers() -> {fails(helped(stale_in_the_middle(),W.End{})) == True{} : Bool}:
+  {==}
+
+def number_after_helper() -> {fails(helped(helper(),W.Step{W.Get{1n},W.Step{W.Set{4n},W.End{}}})) == False{} : Bool}:
   {==}
 
 def skipped_call() -> {fails(length(W.Block{W.Step{W.Br{0n},number(W.End{})},use()})) == False{} : Bool}:

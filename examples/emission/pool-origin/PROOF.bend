@@ -2,10 +2,7 @@ import Base
 import ./Bits.bend as B
 import ./ByteWord.bend as Y
 import ./Capture.bend as C
-import ./Decimal.bend as N
 import ./DecimalParts.bend as P
-import ./Enlarge.bend as E
-import ./FactRowCells.bend as Cells
 import ./Goose.bend as G
 import ./LAWS.bend as L
 import ./Model.bend as Model
@@ -13,42 +10,13 @@ import ./Requires.bend as Requires
 import ./Safety.bend as Safety
 import ./Semantics.bend as S
 import ./Signed.bend as Z
+import ./StoredNumber.bend as N
 import ./TextCalls.bend as T
-import ./TextRoom.bend as R
-
-def flag(v: S.Value) -> Bool:
-  match v:
-    case S.Good{S.Bit{b}}: b
-    case _: False{}
-
-def flagged(+b: Bool, ok: {S.bit(b) == S.bit(True{}) : S.Value}) -> {b == True{} : Bool}:
-  %ok : {b == flag(_) : Bool}
-  {==}
-
-def never(no: {False{} == True{} : Bool}) -> Empty:
-  E.conflict(no)
-
-# The width stays a variable, so 2^64 is never written out.
-def narrow(+k: Nat, +c: Nat, same: {S.sum(k,c,0n) == c : Nat}) -> {B.low(k,c) == c : Nat}:
-  %same : {B.low(k,_) == _ : Nat}
-  N.low(k,S.sum(k,c,0n),Cells.total(k,c,0n))
-
-def Known(+inside: Bool, +c: Nat) -> Type:
-  {inside == True{} : Bool} & {B.low(64n,c) == c : Nat}
-
-# What the condition says about the row and its number.
-def known(+inside: Bool, +c: Nat,
-          ok: {S.choose(S.bit(inside),S.binary(S.Eq{},S.Exact{},
-            S.calculate(S.Plus{},False{},S.Exact{},S.within(inside,S.word(c)),S.word(0n)),S.within(inside,S.word(c))),
-            S.bit(False{})) == S.bit(True{}) : S.Value}) -> Known(inside,c):
-  match inside:
-    case False{}: Empty.absurd(Known(False{},c),never(flagged(False{},ok)))
-    case True{}: ({==},narrow(64n,c,R.number(S.sum(64n,c,0n),c,flagged(Nat.is_eq(S.sum(64n,c,0n),c),ok))))
 
 def given(+types: List<&2,List<&2,Nat>>, +xs: List<&2,Nat>, +id: Nat,
           allowed: {G.eval(Requires.entry(),C.inputs(types,xs,id),S.Exact{}) == S.bit(True{}) : S.Value}) ->
-  Known(Nat.is_lt(S.bits64(id),S.rows(types)),L.pool(types,id)):
-  known(Nat.is_lt(S.bits64(id),S.rows(types)),L.pool(types,id),allowed)
+  N.Known(Nat.is_lt(S.bits64(id),S.rows(types)),L.pool(types,id)):
+  N.known(Nat.is_lt(S.bits64(id),S.rows(types)),L.pool(types,id),allowed)
 
 # A word is negative when its top bit is set.
 def sign(+high: Bool, +c: Nat) -> {Cmp.is_ge(Z.order(high,False{},c,0n)) == Bool.not(high) : Bool}:
@@ -91,7 +59,7 @@ def L.emit(types,xs,id,inside,fits):
   written(xs,c,fits)
 
 def emitted(+types: List<&2,List<&2,Nat>>, +xs: List<&2,Nat>, +id: Nat,
-            known: Known(Nat.is_lt(S.bits64(id),S.rows(types)),L.pool(types,id))) ->
+            known: N.Known(Nat.is_lt(S.bits64(id),S.rows(types)),L.pool(types,id))) ->
   {Model.run(types,xs,id) == P.result(xs,L.origin(L.pool(types,id))) : S.Value}:
   (inside,fits) = known
   L.emit(types,xs,id,inside,fits)

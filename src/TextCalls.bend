@@ -62,11 +62,15 @@ def Says(c: Callee, +env: G.Env, +a: S.Atom, +xs: List<&2,Nat>) -> Type:
     case Callee{index,target,words,number,body}:
       {G.execute(body,G.Bind{words,S.view(xs),G.Bind{target,S.Good{a},env}},S.Exact{}) == P.put(S.Good{a},xs) : S.Value}
 
-def Labels(c: Callee, +env: G.Env, +a: S.Atom, +xs: List<&2,Nat>, +x: Nat) -> Type:
+# The body gives this result for a buffer, a text and a number.
+def Gives(c: Callee, +env: G.Env, +a: S.Atom, +xs: List<&2,Nat>, +x: Nat, +result: S.Value) -> Type:
   match c:
     case Callee{index,target,words,number,body}:
       {G.execute(body,G.Bind{number,S.word(x),G.Bind{words,S.view(xs),G.Bind{target,S.Good{a},env}}},S.Exact{}) ==
-       P.name(S.Good{a},xs,x) : S.Value}
+       result : S.Value}
+
+def Labels(+c: Callee, +env: G.Env, +a: S.Atom, +xs: List<&2,Nat>, +x: Nat) -> Type:
+  Gives(c,env,a,xs,x,P.name(S.Good{a},xs,x))
 
 # The body does what its model does, for every buffer.
 def Said(+c: Callee, +xs: List<&2,Nat>) -> Type:
@@ -141,25 +145,33 @@ def said(c: Callee, +w: Words, +env: G.Env, +buffer: Nat, +a: S.Atom,
         {S.bind(_,+v => G.execute(body,G.Bind{words,v,G.Bind{target,S.Good{a},env}},S.Exact{})) == P.put(S.Good{a},bytes(w)) : S.Value}
       ok
 
-def named(c: Callee, +w: Words, +slot: Nat, +x: Nat, +env: G.Env, +buffer: Nat, +a: S.Atom,
+# A call of any function with these parameters gives the result of its body.
+def given(c: Callee, +w: Words, +slot: Nat, +x: Nat, +env: G.Env, +buffer: Nat, +a: S.Atom, +result: S.Value,
           held: {G.lookup(env,buffer) == S.Good{a} : S.Value}, reads: Reads(env,buffer,into(c),w),
           number: {G.lookup(env,slot) == S.word(x) : S.Value}, first: Apart(into(c),slot), second: Apart(texts(c),slot),
-          ok: Labels(c,env,a,bytes(w),x)) ->
-  {G.execute(name_call(buffer,c,w,slot),env,S.Exact{}) == P.name(S.Good{a},bytes(w),x) : S.Value}:
+          ok: Gives(c,env,a,bytes(w),x,result)) ->
+  {G.execute(name_call(buffer,c,w,slot),env,S.Exact{}) == result : S.Value}:
   match c reads first second ok:
     case Callee{+index,+target,+words,+id,+body} reads first second ok:
       %Equal.sym(S.Value,G.lookup(env,buffer),S.Good{a},held) :
         {S.bind(_,+v => G.execute(G.Let{words,term(w),G.Let{id,G.Name{slot},body}},G.Bind{target,v,env},S.Exact{})) ==
-         P.name(S.Good{a},bytes(w),x) : S.Value}
+         result : S.Value}
       %Equal.sym(Bool,G.replaces(words,term(w)),False{},plain(words,w)) :
         {S.stage(_,G.execute(term(w),G.Bind{target,S.Good{a},env},S.Exact{}),
-           +v => G.execute(G.Let{id,G.Name{slot},body},G.Bind{words,v,G.Bind{target,S.Good{a},env}},S.Exact{})) == P.name(S.Good{a},bytes(w),x) : S.Value}
+           +v => G.execute(G.Let{id,G.Name{slot},body},G.Bind{words,v,G.Bind{target,S.Good{a},env}},S.Exact{})) == result : S.Value}
       %Equal.sym(S.Value,G.execute(term(w),G.Bind{target,S.Good{a},env},S.Exact{}),S.view(bytes(w)),read(w,env,buffer,target,S.Good{a},reads)) :
-        {S.bind(_,+v => G.execute(G.Let{id,G.Name{slot},body},G.Bind{words,v,G.Bind{target,S.Good{a},env}},S.Exact{})) == P.name(S.Good{a},bytes(w),x) : S.Value}
+        {S.bind(_,+v => G.execute(G.Let{id,G.Name{slot},body},G.Bind{words,v,G.Bind{target,S.Good{a},env}},S.Exact{})) == result : S.Value}
       %Equal.sym(S.Value,G.lookup(G.Bind{words,S.view(bytes(w)),G.Bind{target,S.Good{a},env}},slot),S.word(x),
           skipped(slot,words,S.view(bytes(w)),G.Bind{target,S.Good{a},env},S.word(x),second,skipped(slot,target,S.Good{a},env,S.word(x),first,number))) :
-        {S.bind(_,+v => G.execute(body,G.Bind{id,v,G.Bind{words,S.view(bytes(w)),G.Bind{target,S.Good{a},env}}},S.Exact{})) == P.name(S.Good{a},bytes(w),x) : S.Value}
+        {S.bind(_,+v => G.execute(body,G.Bind{id,v,G.Bind{words,S.view(bytes(w)),G.Bind{target,S.Good{a},env}}},S.Exact{})) == result : S.Value}
       ok
+
+def named(+c: Callee, +w: Words, +slot: Nat, +x: Nat, +env: G.Env, +buffer: Nat, +a: S.Atom,
+          held: {G.lookup(env,buffer) == S.Good{a} : S.Value}, reads: Reads(env,buffer,into(c),w),
+          number: {G.lookup(env,slot) == S.word(x) : S.Value}, first: Apart(into(c),slot), second: Apart(texts(c),slot),
+          ok: Labels(c,env,a,bytes(w),x)) ->
+  {G.execute(name_call(buffer,c,w,slot),env,S.Exact{}) == P.name(S.Good{a},bytes(w),x) : S.Value}:
+  given(c,w,slot,x,env,buffer,a,P.name(S.Good{a},bytes(w),x),held,reads,number,first,second,ok)
 
 # What is known about the parameters stays known after a call.
 def holding(+env: G.Env, +buffer: Nat, +slot: Nat, +value: S.Value, +v: S.Value,

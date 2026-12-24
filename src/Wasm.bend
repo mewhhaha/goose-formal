@@ -711,6 +711,10 @@ def packed_load(value: Slot, ls: Locals, stack: Stack, state: State) -> Flow:
     # table with rows under construction keeps another image in its area.
     case Rows{base,width,columns,rows} Writing{sp,buf,ys,1n+n,pos,cap,Area{top,mem,Unknown{}}}:
       Run{ls,Push{Rows{base,width,columns,rows},stack},Writing{sp,buf,ys,1n+n,pos,cap,Area{top,mem,Unknown{}}}}
+    # Nor does a call that is set aside. It only gets the same buffer.
+    case Rows{base,width,columns,rows} Writing{sp,buf,ys,1n+n,pos,cap,Area{top,mem,DeferredCall{body,x,ptr,before,earlier}}}:
+      Run{ls,Push{Rows{base,width,columns,rows},stack},
+        Writing{sp,buf,ys,1n+n,pos,cap,Area{top,mem,DeferredCall{body,x,ptr,before,earlier}}}}
     case _ Writing{sp,buf,ys,1n+n,pos,cap,area}: Trap{}
     case x st: push(x,ls,stack,st)
 
@@ -5579,8 +5583,8 @@ def field_prefix(record: Slot) -> List<&2,Nat>:
 
 # Lengths and addresses read before a call are stale after it. Keep only
 # values that no append can change. This clears the locals of the body
-# that makes the call. undeferred, field_block and calls_apart exclude
-# every other place that could keep one.
+# that makes the call. undeferred does the same for each caller above it,
+# and field_block and calls_apart exclude every other place.
 def lasting(value: Slot) -> Slot:
   match value:
     case Record{a,at,cells}: Record{a,at,cells}
@@ -5625,31 +5629,6 @@ def deferred_calls(state: State) -> Nat:
     case Writing{sp,xs,ys,i,j,cap,Area{top,mem,calls}}: deferred(calls)
     case _: 0n
 
-# A call that is set aside restarts the relative lengths and addresses.
-# Only its own caller drops the old ones, so any other call has to
-# return without a new one.
-def undeferred(+count: Nat,f: Flow) -> Flow:
-  match f:
-    case Fork{b,yes,no}: Fork{b,undeferred(count,yes),undeferred(count,no)}
-    case Run{+ls,+stack,+state}: Fork{Nat.is_eq(deferred_calls(state),count),Run{ls,stack,state},Trap{}}
-    case other: other
-
-def field_step(body: Code,arity: Nat,stack: Stack,state: State,ls: Locals,other: Flow) -> Flow:
-  match arity stack:
-    case 2n Push{Long{x},Push{Output{ptr,_,_,_},EmptyStack{}}}: field_loop(body,ptr,x,state,ls,other)
-    case 2n Push{Wide{x},Push{Output{ptr,_,_,_},EmptyStack{}}}: field_loop(body,ptr,x,state,ls,other)
-    case _ _: other
-
-def field_call(body: Code,arity: Nat,stack: Stack,state: State,ls: Locals,m: Nat,normal: Flow) -> Flow:
-  +state = state
-  field_step(body,arity,stack,state,ls,undeferred(deferred_calls(state),normal))
-
-# Operands below a block would also keep an old length or address.
-def field_block(body: Code,tail: Code,ls: Locals,saved: Stack,state: State,normal: Flow) -> Flow:
-  match saved:
-    case EmptyStack{}: normal
-    case _: Trap{}
-
 # The arms of a condition can have operands below them as well, and a
 # loop repeats its first locals. Neither may contain a call.
 def calls_apart(code: Code,+inside: Bool) -> Bool:
@@ -5663,6 +5642,40 @@ def calls_apart(code: Code,+inside: Bool) -> Bool:
     case IfElse{yes,no,tail}: Bool.and(calls_apart(yes,True{}),Bool.and(calls_apart(no,True{}),calls_apart(tail,inside)))
     case If64{yes,no,tail}: Bool.and(calls_apart(yes,True{}),Bool.and(calls_apart(no,True{}),calls_apart(tail,inside)))
     case If32{yes,no,tail}: Bool.and(calls_apart(yes,True{}),Bool.and(calls_apart(no,True{}),calls_apart(tail,inside)))
+
+# A call that is set aside restarts the relative lengths and addresses, and
+# its own caller drops the old ones. A function that makes such a call
+# returns to a caller that can hold old ones as well. That caller drops them
+# too. It cannot keep operands, and the body it called obeys the same rule
+# about calls in arms and loops as the outer body.
+def returned_late(+body: Code,+ls: Locals,stack: Stack,+state: State) -> Flow:
+  match stack:
+    case EmptyStack{}: Fork{calls_apart(body,False{}),Run{lasting_locals(ls),EmptyStack{},state},Trap{}}
+    case _: Trap{}
+
+def undeferred(+body: Code,+count: Nat,f: Flow) -> Flow:
+  match f:
+    case Fork{b,yes,no}: Fork{b,undeferred(body,count,yes),undeferred(body,count,no)}
+    case Run{+ls,+stack,+state}:
+      Fork{Nat.is_eq(deferred_calls(state),count),Run{ls,stack,state},returned_late(body,ls,stack,state)}
+    case other: other
+
+def field_step(body: Code,arity: Nat,stack: Stack,state: State,ls: Locals,other: Flow) -> Flow:
+  match arity stack:
+    case 2n Push{Long{x},Push{Output{ptr,_,_,_},EmptyStack{}}}: field_loop(body,ptr,x,state,ls,other)
+    case 2n Push{Wide{x},Push{Output{ptr,_,_,_},EmptyStack{}}}: field_loop(body,ptr,x,state,ls,other)
+    case _ _: other
+
+def field_call(body: Code,arity: Nat,stack: Stack,state: State,ls: Locals,m: Nat,normal: Flow) -> Flow:
+  +body = body
+  +state = state
+  field_step(body,arity,stack,state,ls,undeferred(body,deferred_calls(state),normal))
+
+# Operands below a block would also keep an old length or address.
+def field_block(body: Code,tail: Code,ls: Locals,saved: Stack,state: State,normal: Flow) -> Flow:
+  match saved:
+    case EmptyStack{}: normal
+    case _: Trap{}
 
 def called_text(earlier: S.Value,before: List<&2,Nat>,result: S.Value) -> S.Value:
   match earlier result:

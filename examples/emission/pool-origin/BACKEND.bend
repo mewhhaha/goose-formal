@@ -12,6 +12,7 @@ import ./Refine.bend as F
 import ./Requires.bend as Requires
 import ./Semantics.bend as S
 import ./Signed.bend as Z
+import ./StoredNumber.bend as N
 import ./Target.bend as Target
 import ./Wasm.bend as W
 
@@ -64,8 +65,8 @@ def inner(order: Cmp,+low: Bool,+c: Nat,+p1: Nat,inside: {Cmp.is_lt(order) == Tr
   {paths(order,low,c,p1) == Bool.pick(W.Ended,low,finish(True{},c,p1),finish(False{},c,p1)) : W.Ended}:
   match order:
     case LT{}: {==}
-    case EQ{}: Empty.absurd({fault() == Bool.pick(W.Ended,low,finish(True{},c,p1),finish(False{},c,p1)) : W.Ended},User.never(inside))
-    case GT{}: Empty.absurd({fault() == Bool.pick(W.Ended,low,finish(True{},c,p1),finish(False{},c,p1)) : W.Ended},User.never(inside))
+    case EQ{}: Empty.absurd({fault() == Bool.pick(W.Ended,low,finish(True{},c,p1),finish(False{},c,p1)) : W.Ended},N.never(inside))
+    case GT{}: Empty.absurd({fault() == Bool.pick(W.Ended,low,finish(True{},c,p1),finish(False{},c,p1)) : W.Ended},N.never(inside))
 
 def settled(+order: Cmp,+high: Bool,+c: Nat,+p1: Nat,inside: {Cmp.is_lt(order) == True{} : Bool}) ->
   {paths(order,Cmp.is_lt(Z.order(high,False{},c,0n)),c,p1) == finish(high,c,p1) : W.Ended}:
@@ -88,7 +89,7 @@ def meaning(+high: Bool,+c: Nat,+p1: Nat,fits: {B.low(64n,c) == c : Nat}) ->
 
 def executed(+types: List<&2,List<&2,Nat>>,+xs: List<&2,Nat>,+id: Nat,+p1: Nat,+r: Nat,+d: Nat,+h: Nat,
              +i0: Nat,+i1: Nat,+i2: Nat,+m: Nat,
-             known: User.Known(Nat.is_lt(S.bits64(id),S.rows(types)),L.pool(types,id))) ->
+             known: N.Known(Nat.is_lt(S.bits64(id),S.rows(types)),L.pool(types,id))) ->
   {W.field_result_of(ended(types,xs,id,p1,r,d,h,i0,i1,i2,m),xs,m) ==
    P.result(xs,L.origin(L.pool(types,id))) : S.Value}:
   (inside,fits) = known

@@ -1212,6 +1212,7 @@ def compiler_runtime(name, folder):
     import record_slices
     import record_writers
     import stored_records
+    import text_writers
     import row_search
     import row_slices
     import span
@@ -1578,6 +1579,8 @@ def compiler_runtime(name, folder):
         decimal_compiled.check(folder)
     elif name in buffer_writers.CASES:
         buffer_writers.check(folder)
+    elif name in text_writers.CASES:
+        text_writers.check(folder)
     elif name in field_writers.CASES:
         field_writers.check(folder)
     elif name in region_call.CASES:
