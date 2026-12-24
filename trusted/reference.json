@@ -863,8 +863,8 @@
   ],
   "wasm": [
     {
-      "declarations": 1553,
-      "kernel_sha256": "b42652abc8d3ec59e372ec45c7c6d85f1ebddf2017b5b8c42438b633517574c0",
+      "declarations": 1538,
+      "kernel_sha256": "d23beb2f854de1d926c8a69938cfc453b8eb4fae7770551630329dd01e8f8320",
       "files": {
         "Wasm.bend": "eff4375cb207444a7c959d623b7d6f831eb5a8efca253c006c66918441e6403d",
         "Encode.bend": "ba69a262a92ce1e755d3132390c282c54706fb58e365c92234d2226c726de8d3"

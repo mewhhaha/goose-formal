@@ -680,7 +680,7 @@ def audit_links(kernel, module, target, functions=None, deep=None, limited=(), w
 def audit_scratch(kernel, size):
     # Bind the exact two digits for a larger aligned peak. Do not change
     # the range of nat() used by byte and index checks.
-    if type(size) is int and 256 <= size < 8192 and size % 8 == 0:
+    if type(size) is int and 256 <= size < 16384 and size % 8 == 0:
         pair = constructor("Wasm_3a_Groups", nat(size % 128), nat(size // 128))
         value = f"(Wasm_3a_number {pair})"
     else:
@@ -1243,6 +1243,69 @@ def enlarged_array(field, mode, ty, nodes, tokens, views):
     return bool(calls)
 
 
+def grows_inside(loop, field, nodes, tokens, views):
+    """Whether a statement of the loop body appends to the given table."""
+    body, pending = set(), [loop["right"]]
+    while pending:
+        i = pending.pop()
+        if i in nodes and i not in body:
+            body.add(i)
+            pending += [nodes[i][k] for k in ("left", "right", "first", "third", "next")]
+    return any(call["id"] in body for k in ("push", "append", "resize", "clear", "pop")
+               for call in array_calls(k, nodes, tokens, field, views))
+
+
+def entry_array(field, outer, mode, ty, nodes, tokens, types, record, owners, views):
+    """Check the changes of an i32 array that holds the numbers of new rows.
+
+    The array takes element stores, single zeros and slices of a local
+    array of zeros. Nothing may shorten it or fill it with other values.
+    """
+    if any(array_calls(k, nodes, tokens, field, views) for k in ("pop", "clear", "resize")):
+        raise ValueError("unsupported change of an index array")
+    stored = [n for n in nodes.values() if n["kind"] == 36 and stores_column(n, field, nodes)]
+    calls = [(k, n) for k in ("push", "append") for n in array_calls(k, nodes, tokens, field, views)]
+    if not stored and not calls:
+        return False
+    if mode != "dynamic" or ty != 4 or outer["flags"]:
+        raise ValueError("expected an exclusive i32 index array")
+
+    def zero(n):
+        return (n["kind"], n["integer"], n["type_id"], tokens[n["token"]]) == (12, 0, 4, "0")
+
+    for action in stored:
+        index = nodes[action["left"]]
+        ref = nodes[index["left"]]
+        header = nodes[ref["left"]] if ref["kind"] == 18 else ref
+        if (action["symbol"] != -1 or (tokens[action["token"]], action["integer"]) != ("=", 36)
+                or index["kind"] != 22 or index["third"] != -1 or index["type_id"] != ty
+                or nodes[action["right"]]["type_id"] != ty or header["type_id"] != outer["id"]
+                or not receiver_member(header, nodes, record, owners)):
+            raise ValueError("invalid store to an index array")
+    for name, call in calls:
+        array = nodes[call["first"]]
+        value = nodes.get(array["next"])
+        header = nodes[array["left"]] if array["kind"] == 18 else array
+        if value is None or value["next"] != -1 or name == "append" and call["type_id"] != 0 or not receiver_member(header, nodes, record, owners):
+            raise ValueError("invalid growth of an index array")
+        if name == "push":
+            valid = zero(value)
+        else:
+            # The slice starts at the first element of a local that is
+            # filled with zeros and never assigned.
+            local = nodes[value["left"]] if value["kind"] == 23 else None
+            decl = [n for n in nodes.values() if n["kind"] == 10 and local and n["symbol"] == local["symbol"]]
+            fill = nodes.get(decl[0]["right"]) if len(decl) == 1 else None
+            item = nodes.get(fill["first"]) if fill else None
+            uses = [n["id"] for n in nodes.values() if n["kind"] == 17 and local and n["symbol"] == local["symbol"]]
+            valid = (local is not None and local["kind"] == 17 and value["right"] == value["first"] == -1
+                     and item is not None and fill["kind"] == 25 and item["next"] == -1 and zero(item)
+                     and types[decl[0]["type_id"]]["element"] == 4 and uses == [local["id"]])
+        if not valid:
+            raise ValueError("an index array grows by something else than zeros")
+    return True
+
+
 def row_columns(record, used, every, nodes, tokens, types):
     """Lay out a packed record. Keep the columns that are read, or all of them."""
     used = set(used)
@@ -1324,7 +1387,7 @@ def borrowed_number(capture, record):
 
 def table_layout(field, nodes, tokens, types, writable=False, revision=False, record_owner=None, owners=(), rewritten=(),
                  rebuild=None, enlarged=False, views=None, outer=None, keyed=False, extended=False, looped=False, queried=None,
-                 stepped=False):
+                 stepped=False, entries=False):
     """Derive stride, offsets and column ordinals from archived declarations."""
     views = views or {}
     outer = outer or types[nodes[field]["type_id"]]
@@ -1398,6 +1461,12 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
                 raise ValueError("expected an exclusive embedded integer table")
             return {"mode": mode, "row": ty, "stride": stride, "fields": [], "revise": True, "push": True,
                     "columns": [{"ordinal": 0, "offset": 0, "type": ty, "name": "value"}]}
+        if entries:
+            changed = entry_array(field, outer, mode, ty, nodes, tokens, types, record_owner, owners, views)
+            layout = {"mode": mode, "row": ty, "stride": stride, "fields": [], "columns": columns}
+            if changed:
+                layout.update(grow=True, columns=[{"ordinal": 0, "offset": 0, "type": ty, "name": "value"}])
+            return layout
         if enlarged_array(field, mode, ty, nodes, tokens, views):
             if append or outer["flags"]:
                 raise ValueError("expected one kind of array update")
@@ -1437,9 +1506,17 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             continue
         item = nodes[loop["first"]]
         symbol = item["symbol"]
-        if (writable or revision or append or source["type_id"] != outer["id"]
-                or item["kind"] != 48 or item["type_id"] != record["id"]
-                or item["next"] != -1 or item["flags"] or symbol < 0
+        number = nodes.get(item["next"])
+        if entries and number is not None:
+            # The visits also take the number of each row. The table gets new
+            # rows elsewhere, but none while it is visited.
+            if ((number["kind"], number["type_id"], number["right"], number["next"]) != (48, 5, -1, -1)
+                    or grows_inside(loop, field, nodes, tokens, views)):
+                raise ValueError("a visited table changes")
+        elif append or item["next"] != -1:
+            raise ValueError("invalid table iteration binding")
+        if (writable or revision or source["type_id"] != outer["id"]
+                or item["kind"] != 48 or item["type_id"] != record["id"] or item["flags"] or symbol < 0
                 or symbol in bindings or symbol in items):
             raise ValueError("invalid table iteration binding")
         items.add(symbol)
@@ -2006,12 +2083,15 @@ def projected_fields(capture, record, stored=None):
                         if param["kind"] != 4 or param["type_id"] != record["id"]:
                             raise ValueError("invalid slice parameter")
                         owners.add(param["symbol"])
+                if "placed" in entry:
+                    owners = record_owners(capture, record, nodes)
                 extended = capture["functions"][0].get("extension", {}).get("table") == i
                 info["table"] = table_layout(field, nodes, tokens, components, writable, revision, record, owners,
                                              [record["fields"][k] for k in rewrites],
                                              rebuild and record["fields"][rebuild["count"]],
                                              "resized" in entry, views, keyed=keyed, extended=extended,
                                              looped="loops" in entry, stepped="steps" in (entry.get("emission") or {}),
+                                             entries="placed" in entry,
                                              queried=capture if entry.get("emission", {}).get("record") is not None else None)
                 # List updates and writers of several records check their own stores and table roles.
                 if (not entry.get("link") and "stores" not in entry
@@ -3379,7 +3459,7 @@ def audit_inputs(kernel, signature, capture, function, target):
     for position, (first, observed) in enumerate(groups):
         written = emission and position == written_record(root)
         beside = procedure and position != written_record(root)
-        mutable = ((not root["results"] or receiver is not None or rebuild) and report is None and not root.get("guarded_push") and not emission
+        mutable = ((not root["results"] or receiver is not None or rebuild or placed is not None) and report is None and not root.get("guarded_push") and not emission
                    and not writer and not (link and position == 0) and (revision is None or slice_edit)
                    and receiver in (None, position) and (not stores or position in stores)
                    and not read_only(records[position]))
@@ -3421,6 +3501,11 @@ def audit_inputs(kernel, signature, capture, function, target):
                         columns = constructor("Wasm_3a_Growable", offset, columns)
                     if any(k in target for k in ("reserved_rows", "reserved_row_bytes")):
                         raise ValueError("unexpected row reservation in a table rebuild")
+                elif placed is not None:
+                    if table.get("append") or table.get("grow"):
+                        columns = constructor("Wasm_3a_Growable", offset, columns)
+                    if any(k in target for k in ("reserved_rows", "reserved_row_bytes")):
+                        raise ValueError("unexpected row reservation beside index arrays")
                 elif table.get("append"):
                     count = root.get("append_count", 1)
                     key = ("reserved_local_bytes" if emission and emission.get("locals") == field["ordinal"]
