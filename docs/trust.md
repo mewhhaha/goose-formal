@@ -1710,7 +1710,7 @@ sum. It is always less than the length, so the sum can't wrap. The Wasm rules
 need this form because they bound such a sum by the memory of that parameter.
 For every other element loop the position is an ordinary `i64` sum.
 
-A function may return two `i32` values. The compiled code then returns both on
+A function may return two `i64` values. The compiled code then returns both on
 the stack.
 
 Not covered are writes, table growth, records built by the
