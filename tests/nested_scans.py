@@ -10,7 +10,7 @@ import tempfile
 from trusted import capture, contracts, kernel
 
 from branch_walks import check_examples
-from changes import checked_rows, reject_ir, reject_wasm
+from changes import checked_rows, reject_ir, reject_wasm, shaped_model
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -86,7 +86,8 @@ def fixture(goosew):
         out = subprocess.check_output([ROOT / "gooxedo", "goals", "--library", source, name],
                                       text=True, stderr=subprocess.DEVNULL)
         check_examples(Path(out.splitlines()[-1]), rows, model=True, evaluate=True, predicate=name != "counts")
-    ir = json.loads(subprocess.check_output([goosew, "--library", "--check", "--dump-ir", source]))
+    dump = subprocess.check_output([goosew, "--library", "--check", "--dump-ir", source])
+    ir = json.loads(dump)
     words = {t["id"]: t["text"] for t in ir["tokens"]}
     roots = {words[n["token"]]: n["id"] for n in ir["nodes"] if n["kind"] == 3}
     refused = {
@@ -102,8 +103,8 @@ def fixture(goosew):
             assert reason in str(exc), (name, exc)
         else:
             raise AssertionError(f"captured {name}")
-        model = subprocess.run([ROOT / "gooxedo", "model", "--library", source, name], capture_output=True, text=True)
-        assert model.returncode and message in model.stderr, model
+        model = shaped_model(dump, name, roots[name])
+        assert model.returncode and message in model.stderr.decode(), model
     print("Refused", len(refused), "other nested loops")
 
 

@@ -11,7 +11,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from changes import checked_rows, reject_ir, reject_wasm
-from trusted import kernel
+from trusted import capture, kernel, syntax
 
 # Label, original bytes and changed bytes. Every change gives another
 # result or another record in Node, and the proof must refuse it too.
@@ -43,11 +43,32 @@ def sources(folder):
     ret = nodes[second["next"]]
     out = nodes[first["first"]]
     reject_ir(ir, root, [
-        (saved, "type_id", 1), (saved, "next", first["id"]), (step, "next", ret["id"]),
+        (saved, "type_id", 1), (saved, "next", first["id"]),
         (nodes[step["left"]], "symbol", out["symbol"]), (nodes[saved["right"]], "symbol", out["symbol"]),
         (nodes[ret["first"]], "symbol", nodes[out["left"]]["symbol"]), (ret, "first", -1),
         (second, "next", -1), (nodes[second["first"]], "symbol", nodes[step["left"]]["symbol"]),
     ])
+    # Without its appends this is an ordinary writer of one record, which the
+    # capture knows too. It has to fit neither the text nor the proved tree.
+    prior, step["next"] = step["next"], ret["id"]
+    variant = capture.capture_root(ir, root)
+    assert "emission" not in variant.evidence["functions"][0]
+    texts = {int(k): v.encode() for k, v in json.loads((folder / "Sources.json").read_bytes()).items()}
+    tree = variant.modules()["Capture.bend"]
+    book = (folder / "Proof.bendtt").read_text()
+    functions = original.evidence["functions"]
+    for audit, *args in ((syntax.check_syntax, variant.evidence, variant.checked_rows, texts),
+                         (kernel.audit_tree, book, tree, functions)):
+        try:
+            audit(*args)
+        except ValueError as error:
+            print(f"{audit.__name__} refuses a counter without its appends: {error}")
+            continue
+        raise AssertionError(f"accepted a counter without its appends in {audit.__name__}")
+    # The same two checks accept the original, so the change is what they refuse.
+    step["next"] = prior
+    syntax.check_syntax(original.evidence, original.checked_rows, texts)
+    kernel.audit_tree(book, original.modules()["Capture.bend"], functions)
 
 
 def searched_sources(folder):
