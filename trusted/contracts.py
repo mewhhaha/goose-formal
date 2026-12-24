@@ -65,6 +65,23 @@ def ranked_layout(expr, args):
         require(type(depth) is str and depth in args and args[depth][0] == "i64" and depth != expr[3],
                 "expected a distinct signed depth parameter")
         expr = expr[:4] + expr[5:9]
+    if expr[0] == "ranked-frame":
+        require(len(expr) == 13 and isinstance(expr[12], list) and len(expr[12]) == 9 and expr[12][0] == "frame",
+                "ranked-frame expects the parts of ranked-tail and a frame rule")
+        _, size, tag, width, bit, answer, sort, owner, mark = expr[12]
+        *head, memo, tails = ranked_layout(["ranked-tail", *expr[1:12]], args)[1]
+        columns = [link_column(args, expr[1], name) for name in (size, tag, width)]
+        require(all(narrow == ("False",) for _, narrow in columns), "expected i64 size, tag and frame columns")
+        require(all(type(k) is int and 0 <= k < 32 for k in (bit, answer)) and len({bit, answer, memo[3]}) == 3,
+                "expected two flag bits apart from the width bit")
+        kind, narrow = link_column(args, expr[2], sort)
+        require(narrow == ("True",) and type(owner) is int and 0 <= owner <= 8191,
+                "expected an i32 declaration kind and its tag")
+        require(isinstance(mark, list) and len(mark) == 3 and mark[0] == "bit-set" and mark[1] == expr[6][1],
+                "expected a bit test on the flags of the declaration")
+        spot = row_test(mark, args, expr[2])[2]
+        return "bit", ("G.RankedFrame", *head[1:], memo, tails,
+                       ("S.FrameColumns", *(ordinal for ordinal, _ in columns), bit, answer, kind, owner, spot))
     ending = expr[0] == "ranked-tail"
     if ending:
         require(len(expr) == 12, "ranked-tail expects storage rules, a width cache and tail modes")
@@ -372,7 +389,7 @@ def condition(expr, args):
     if op == "probe":
         return probe(expr, args)
     if op in ("ranked-layout", "ranked-image", "ranked-region", "ranked-clone", "ranked-storage", "ranked-prefix",
-              "ranked-tail"):
+              "ranked-tail", "ranked-frame"):
         return ranked_layout(expr, args)
     if op == "mask":
         require(len(expr) == 4 and type(expr[1]) is int and expr[1] in (8, 16, 32, 64),
@@ -807,7 +824,7 @@ def describe(expr):
     operands = [describe(e) for e in expr[1:4 if op == "child-lists" else None]]
     if op in ("u64.ctz", "u64.shl", "u64.shr", "ranked-layout", "ranked-image", "containers",
               "bitmap", "links", "arrays", "ranked-region", "tuple", "width-cache", "ranked-clone", "owners",
-              "ranked-storage", "ranked-prefix", "fixed", "ranked-tail", "tail", "i32", "defined", "signed",
+              "ranked-storage", "ranked-prefix", "fixed", "ranked-tail", "tail", "ranked-frame", "frame", "i32", "defined", "signed",
               "counted-prefix", "guarded-rows", "search-via", "via"):
         return f"{op}({', '.join(operands)})"
     if op in ("add-safe", "sub-safe", "mul-safe", "div-safe", "i64.add", "i64.sub", "i64.mul", "i64.div", "i64.rem", "u64.div", "u64.rem", "i64.shr", "i64.and", "i64.xor",

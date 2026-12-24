@@ -1797,6 +1797,26 @@ trap. `Wasm.tail_query` then links the function itself with the same
 budgets. The [linkage proof](../src/TailLink.bend) shows that no part of
 the program is left out.
 
+### Two functions that call each other
+
+`cc_frame_size` calls itself and `cc_root_component_size`, which calls it
+back. The capture accepts such a helper only if its last statement returns
+that call, on the same record. The key may differ and the helper may do more
+before it: its whole body stands at the call in the captured tree, so the
+source proof covers what it does. For Wasm the decoder also requires that the
+helper has no loop and calls back once. The evidence
+lists the helper, the field loops and the callee of each nested frame under
+`frame`, and the receipt names the helper's Wasm index.
+
+`Wasm.pair_query` links the other queries first, as a tail query does. Each
+level then replaces the call of the helper by the helper's own body, whose
+call back takes the same child as a direct call. So the two functions share
+one budget of depth and fields, and neither can recurse without using it.
+The kernel requires that the main function calls the helper once, that only
+it does so, that both take the caller's record and an i64 key and return
+an i64, and that a theorem states the helper's index. An own call of either
+function that is left after linking becomes a trap.
+
 ### Callers of a recursive query
 
 A caller lists the loops inside its callees (`leaves`), the recursions it

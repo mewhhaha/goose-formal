@@ -325,7 +325,19 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Agreement.bend", "Memo.bend", "MemoRo
                      "StorageInduction.bend", "TailBody.bend", "WidthEffect.bend", "TailCall.bend", "TailCode.bend", "TailEnds.bend",
                      "TailEnter.bend", "TailExecution.bend", "TailFields.bend", "TailFlow.bend", "TailGrow.bend",
                      "TailLink.bend", "TailProbe.bend", "TailReply.bend", "TailSearch.bend", "TailSteps.bend",
-                     "TailStore.bend", "TailTests.bend", "TailWalk.bend", "TailWasm.bend")
+                     "TailStore.bend", "TailTests.bend", "TailWalk.bend", "TailInduction.bend", "TailWasm.bend",
+                     "FrameArms.bend", "FrameEnum.bend", "FrameExecution.bend", "FrameHelper.bend",
+                     "FrameHit.bend", "FrameInduction.bend", "FrameItems.bend", "FrameLinked.bend",
+                     "FrameMachine.bend", "FrameMeets.bend", "FrameOwn.bend", "FramePublish.bend",
+                     "FrameSearch.bend", "FrameSteps.bend", "FrameText.bend", "FrameTrade.bend",
+                     "FrameTurns.bend", "FrameWasm.bend",
+                     "FrameAgree.bend", "FrameBody.bend", "FrameCache.bend", "FrameCacheSource.bend",
+                     "FrameCalls.bend", "FrameCases.bend", "FrameCode.bend", "FrameFields.bend",
+                     "FrameForMachine.bend", "FrameForSource.bend", "FrameGraph.bend", "FrameHistory.bend",
+                     "FrameMagnitude.bend", "FrameNested.bend", "FrameOutcome.bend", "FramePlain.bend",
+                     "FrameProbe.bend", "FrameQueries.bend", "FrameRoot.bend", "FrameRows.bend", "FrameRule.bend",
+                     "FrameShape.bend", "FrameSource.bend", "FrameTotal.bend", "FrameVisit.bend", "FrameWalk.bend",
+                     "FrameWrite.bend", "TailAnswer.bend", "TailLater.bend")
 SUPPORT_FILES = ("Memory.bend", "Records.bend", "RecordWrite.bend", "Tables.bend", "Store.bend",
                  "Bounds.bend", "Slices.bend", "Packing.bend", "Scan.bend", "Loop.bend")
 USER_PROOFS = ("LAWS.bend", "PROOF.bend")

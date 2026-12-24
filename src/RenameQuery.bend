@@ -80,6 +80,7 @@ def plugged(+e: G.Expr,+m: R.Moves,+links: Nat,+child: G.Expr) ->
     case G.RankedRegion{+a,+b,+c,+d,+e,+f,+g,+h,+i}: {==}
     case G.RankedClone{+a,+b,+c,+d,+e,+f,+g,+h,+i,+j,+k}: {==}
     case G.RankedTail{+a,+b,+c,+d,+e,+f,+g,+h,+i,+j,+l}: {==}
+    case G.RankedFrame{+a,+b,+c,+d,+e,+f,+g,+h,+i,+j,+l,+z}: {==}
     case G.RankedStorage{+a,+b,+c,+d,+e,+f,+g,+h,+i}: {==}
     case G.RankedImage{+a,+b,+c,+d,+e,+f}: {==}
     case G.SearchVia{+a,+b,+c,+d,+e,+f,+g,+h,+i,+j}: {==}
@@ -323,6 +324,7 @@ def kept(+e: G.Expr,+m: R.Names,+links: Nat,+child: G.Expr,+ok: Holds(R.good(e,m
     case G.RankedRegion{+a,+b,+c,+d,+e,+f,+g,+h,+i}: ok
     case G.RankedClone{+a,+b,+c,+d,+e,+f,+g,+h,+i,+j,+k}: U.impossible(Holds(R.good(G.plug(G.RankedClone{a,b,c,d,e,f,g,h,i,j,k},links,child),m)),ok)
     case G.RankedTail{+a,+b,+c,+d,+e,+f,+g,+h,+i,+j,+l}: ok
+    case G.RankedFrame{+a,+b,+c,+d,+e,+f,+g,+h,+i,+j,+l,+z}: ok
     case G.RankedStorage{+a,+b,+c,+d,+e,+f,+g,+h,+i}: ok
     case G.RankedImage{+a,+b,+c,+d,+e,+f}: ok
     case G.SearchVia{+a,+b,+c,+d,+e,+f,+g,+h,+i,+j}: U.impossible(Holds(R.good(G.plug(G.SearchVia{a,b,c,d,e,f,g,h,i,j},links,child),m)),ok)
