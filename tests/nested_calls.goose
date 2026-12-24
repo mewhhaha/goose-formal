@@ -21,10 +21,22 @@ recursive fn weighs(p: Program&, node: i64, left: i64, right: i64, depth: i64) -
     var child = n.first;
     while child >= 0 {
         if p.nodes[child].kind == 9 { return true; }
-        if weighs(p, child, right, left, depth + 1) && n.kind == 1 { return true; }
+        if weighs(p, child, left, right, depth + 1) && n.kind == 1 { return true; }
         child = p.nodes[child].next;
     }
     return weighs(p, n.other, left, n.kind, depth + 1) && weighs(p, n.next, left, right, depth + 1);
+}
+
+// Two arguments change places, but a call binds one after another.
+recursive fn swaps(p: Program&, node: i64, left: i64, right: i64, depth: i64) -> bool {
+    if node < 0 || depth > 1 { return left == right; }
+    let n: const Node& = p.nodes[node];
+    var child = n.first;
+    while child >= 0 {
+        if swaps(p, child, right, left, depth + 1) { return true; }
+        child = p.nodes[child].next;
+    }
+    return swaps(p, n.other, left, n.kind, depth + 1);
 }
 
 recursive fn no_cutoff(p: Program&, node: i64, goal: i64, depth: i64) -> bool {
