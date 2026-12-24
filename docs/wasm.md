@@ -1519,10 +1519,10 @@ interpreter gives the model's result, and `carries` that the byte machine
 stays in the matching state. `refined` combines them with a receipt's
 execution theorem. For a function it states:
 
-- if every record argument is `Placed` in memory, so are the header and the
-  rows behind each of its array pointers, memory has at most 2^32 bytes,
-  and the source gives a value at the receipt's modulus, then the byte
-  machine returns that value and leaves memory and the stack pointer
+- if every record, array and slice argument is in memory, with the headers
+  and rows behind the record's array pointers, and memory has at most 2^32
+  bytes, and the source gives a value at the receipt's modulus, then the
+  byte machine returns that value and leaves memory and the stack pointer
   unchanged;
 - if the source faults, nothing. The receipt separately proves that the
   source function doesn't, under its preconditions if it has any.
@@ -1534,23 +1534,26 @@ receipt's own `Target.bend`, and the command compares the whole statement
 in the kernel's input with one built from the receipt's execution law.
 
 A header holds the address of the rows, their number and a zero in its last
-word. For the rows, only the columns that the receipt names are described.
+word. For the rows, only the columns that the receipt names are described,
+but in every row, also in those that the call never reads. The byte of a
+Boolean has to be 0 or 1.
 The proof shows that a row's address doesn't wrap, because the row is in
 memory. That needs at least one described column.
 
 Not covered yet are loops, recursion, functions without a result, stores and
 records that the function writes, slices of bytes, arrays inside a record,
-16-bit fields, and several instructions, such as 64-bit addition, shifts to
-the left and division. At -O2, 63 of the planned compiler functions pass so
+16-bit fields, tables whose rows are one byte wide, and several
+instructions, such as 64-bit addition, 64-bit shifts to the left and
+division. At -O2, 63 of the planned compiler functions pass so
 far, 46 of them read tables or use the instructions added with tables.
 
 [The test](../tests/byte_machine.py) runs random programs on the byte
 machine and in Node's engine and compares results, traps and the stack
 pointer, including loops and calls. Programs with numbers from 2^48 are
 skipped, so wrapping subtraction and negative i64 numbers are not compared
-there. For speed the test replaces four compiled helpers by JavaScript:
+there. Sign extension is compared at smaller widths instead. For speed the test replaces four compiled helpers by JavaScript:
 halving, the lowest bit, subtraction and the length of memory. It also
-breaks definitions and proves three receipts on bytes, one of which reads a
+breaks definitions and proves four receipts on bytes, two of which read a
 table of the compiler (`SELFHOST` must be set).
 
 ```sh

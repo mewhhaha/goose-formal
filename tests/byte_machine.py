@@ -17,7 +17,8 @@ from trusted.kernel import kernel_path  # noqa: E402
 
 SOURCES = HERE.parent / "src"
 
-ENTRY = """import ./ByteMachine.bend as C
+ENTRY = """import ./Bits.bend as B
+import ./ByteMachine.bend as C
 import ./Encode.bend as E
 import ./Wasm.bend as W
 
@@ -26,6 +27,9 @@ def main(+code: W.Code, +fuel: Nat, +f: C.Flow) -> C.Outcome:
 
 def encoded(code: W.Code) -> List<&2,Nat>:
   E.bytes(code)
+
+def extended(+top: Nat, extra: Nat, +x: Nat) -> Nat:
+  B.extend(top,extra,x)
 """
 
 # Each changed definition and the law of ByteModel that has to fail.
@@ -49,6 +53,7 @@ MUTANTS = [
     ("ByteMachine", "case W.GeS32{}: Some{truth(Cmp.is_ge(Z.compare32(a,b)))}",
      "case W.GeS32{}: Some{truth(Nat.is_ge(a,b))}", "orders"),
     ("ByteMachine", "load(False{},T.Four{},Nat.add(a,o)", "load(False{},T.Four{},a", "steps_word"),
+    ("ByteMachine", "Z.weight(B.low(5n,b))", "Z.weight(B.low(4n,b))", "scales"),
     # The premises about memory: records, headers and rows.
     ("ByteModel", "+Sigma<M.Placed(r,a,memory), _ => Behind(r,memory)>", "+Sigma<Unit, _ => Behind(r,memory)>", "stored"),
     ("ByteModel", "+Sigma<M.Placed(r,a,memory), _ => Behind(r,memory)>", "+Sigma<M.Placed(r,a,memory), _ => Unit>", "steps_word"),
@@ -173,14 +178,15 @@ def receipts():
 
 
 def table():
-    """Prove a function of the compiler that reads a row of a table."""
+    """Prove two functions of the compiler that read a table, one through a record and one from a slice."""
     built = subprocess.run(["./gooxedo", "batch", Path(os.environ["SELFHOST"]) / "main.goose", HERE / "byte_tables.json",
                             "--wasm", "-O2"], cwd=HERE.parent, stdin=subprocess.DEVNULL, capture_output=True, text=True)
     assert not built.returncode, built
-    path, = re.findall(r"^\S+/receipt\.json$", built.stdout, re.M)
-    result = subprocess.run(["./gooxedo", "bytes", path], cwd=HERE.parent, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    paths = re.findall(r"^\S+/receipt\.json$", built.stdout, re.M)
+    result = subprocess.run(["./gooxedo", "bytes", *paths], cwd=HERE.parent, stdin=subprocess.DEVNULL, capture_output=True, text=True)
     assert not result.returncode and result.stdout.splitlines() == [
-        "cg_type_kind: proved on bytes", "Proved 1 of 1 functions on bytes of memory"], result
+        "cg_type_kind: proved on bytes", "life_fn_owned_by: proved on bytes",
+        "Proved 2 of 2 functions on bytes of memory"], result
 
 
 with tempfile.TemporaryDirectory() as work:
@@ -193,4 +199,4 @@ with tempfile.TemporaryDirectory() as work:
     print(f"Checked the byte machine and rejected {len(MUTANTS)} broken variants.")
 receipts()
 table()
-print("Proved two small functions and one that reads a table on bytes from their receipts.")
+print("Proved two small functions and two that read a table on bytes from their receipts.")

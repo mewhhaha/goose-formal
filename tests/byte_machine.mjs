@@ -51,6 +51,7 @@ function expression(type, depth, context) {
     if (kind === 13) return [...e(I32), ...e(I32), instr(pick(COMPARE32))];
     if (kind === 14) return [...e(I64), instr("Wrap64")];
     // Any count is allowed, although compilers use small ones.
+    if (kind === 15 && !random(3)) return [instr("Small32", { value: random(200) }), instr("Small32", { value: 32 + random(8) }), instr("Shl32")];
     if (kind === 15) return [...e(I32), ...(random(4) ? [instr("Small32", { value: random(40) })] : e(I32)), instr("Shl32")];
     return [...e(I32), arms("If32", I32)];
   }
@@ -157,6 +158,15 @@ for (let round = 0; round < 60; round++) {
       ? { $: "I32", bits: value >>> 0 } : { $: "I64", bits: Number(BigInt.asUintN(64, value)) } });
     assert.equal(want.pointer, exports.s.value >>> 0);
     assert.equal(want.memory, memory);
+  }
+}
+// Sign extension of a negative i32 passes 2^48, so compare the same
+// function at smaller widths.
+for (const [top, extra] of [[0, 1], [3, 4], [7, 24], [15, 32]]) {
+  const width = top + 1, limit = 2 ** width;
+  for (let i = 0; i < Math.min(limit, 500); i++) {
+    const x = limit <= 500 ? i : random(limit);
+    assert.equal(model.extended(top, extra, x), Number(BigInt.asUintN(width + extra, BigInt.asIntN(width, BigInt(x)))));
   }
 }
 const empty = { $: "Run", env: { $: "Base" }, stack: { $: "Empty" }, memory: list([]), pointer: 0 };
