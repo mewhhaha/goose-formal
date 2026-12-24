@@ -964,7 +964,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         if by_value(layout) and "steps" in (captured.emission or {}):
             receipt["assumptions"].append(
                 f"The {position} {layout['name']} value arrives as the address of a complete, live copy that stays "
-                "constant during the call. It lies apart from the written record, its tables and their free space. "
+                "constant during the call. It lies apart from the written record, its tables and their free space, and from scratch. "
                 f"Its projected inputs in declaration order are {description or 'empty'}.")
             continue
         if by_value(layout):

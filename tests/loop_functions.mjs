@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const BLOCK = 11, NAME = 17, UNARY = 18, MEMBER = 21, INDEX = 22, SLICE = 23, IF = 27, LOOP = 30, MATCH = 31;
-const VOID = 1, TIMES = 23, TYPE_ARRAY = 5, TYPE_SLICE = 6, REF = 7, STRUCT = 8, ENUM = 9, TUPLE = 13;
+const VOID = 1, I64 = 5, TIMES = 23, TYPE_ARRAY = 5, TYPE_SLICE = 6, REF = 7, STRUCT = 8, ENUM = 9, TUPLE = 13;
 const PAD = 524288, CONTEXT = 34359738368, HIDDEN = 2 ** 55, TYPE_U16 = 7;
 
 class Cycle extends Error {}
@@ -31,6 +31,20 @@ function slot(slots, symbol) {
   let i = symbol & mask;
   for (; at(slots, i).symbol >= 0 && slots[i].symbol !== symbol; i = i + 1 & mask) step();
   return i;
+}
+
+const SLOTS = [-1, -1, 0, 1, 2, 3, 4, 5, 6];
+const word = x => BigInt.asUintN(64, x), mixed = h => h ^ h >> 29n;
+const signed64 = x => Number(BigInt.asIntN(64, x));
+
+// Follow the slots of a table from a hash until `found` gives an answer.
+function probe(hash, mask, found) {
+  const step = limited();
+  for (let i = signed64(hash & word(BigInt(mask)));; i = i + 1 & mask) {
+    const answer = found(i);
+    if (answer !== undefined) return answer;
+    step();
+  }
 }
 
 const fromLibrary = (tokens, sources, token) =>
@@ -97,9 +111,8 @@ const nodeKinds = [IF, MATCH, BLOCK, LOOP, MEMBER, MEMBER, INDEX, SLICE, UNARY, 
 const typeKinds = [TYPE_SLICE, REF, STRUCT, STRUCT, STRUCT, TUPLE, TUPLE];
 
 function keyHash(_, th0, th1, keys, first, count) {
-  const word = x => BigInt.asUintN(64, x), mix = h => h ^ h >> 29n;
-  let h = mix(word(th0 * 11400714819323198485n) ^ word(th1 * 14029467366897019727n) ^ word(BigInt(count) * 1609587929392839161n));
-  for (let i = 0; i < count; i++) h = mix(word((h ^ word(BigInt(at(keys, first + i)))) * 1099511628211n));
+  let h = mixed(word(th0 * 11400714819323198485n) ^ word(th1 * 14029467366897019727n) ^ word(BigInt(count) * 1609587929392839161n));
+  for (let i = 0; i < count; i++) h = mixed(word((h ^ word(BigInt(at(keys, first + i)))) * 1099511628211n));
   return h || 1n;
 }
 
@@ -395,6 +408,32 @@ export const loopFunctions = {
     answer: (_, hay, needle) => needle.length > 0 && hay.includes(needle),
   },
   cg_slot_probe: {columns: {symbol: SYMBOLS}, answer: ({slots}, symbol) => slot(slots, symbol)},
+  life_fp_map_get: {
+    columns: {"keys.value": SLOTS},
+    answer: ({keys, vals}, key) => probe(word(BigInt(key) * 2654435761n), keys.length - 1, i =>
+      at(keys, i).value === key ? at(vals, i).value : keys[i].value < 0 ? -1 : undefined),
+  },
+  life_i32map_get: {
+    answer: (_, keys, vals, key) => keys.length === 0 ? -1 :
+      probe(mixed(word(BigInt(key) * 11400714819323198485n)), keys.length - 1, i =>
+        at(keys, i) < 0 ? -1 : keys[i] === key ? at(vals, i) : undefined),
+  },
+  life_build_slot: {
+    answer: ({build_slots, build_alts}, {table, mask}, root) =>
+      probe(mixed(word(BigInt(root) * 1099511628211n)), mask, i => {
+        const alt = at(build_slots, table + i).value;
+        return alt < 0 || at(build_alts, alt).root === root ? table + i : undefined;
+      }),
+  },
+  // The first parameter is an array, which the capture gives as a record with one field.
+  life_walk_set_has: {
+    total: true, columns: {gen: [0, 0, 0, 1, 1, 2]},
+    answer: ({"": table}, gen, root, type) => table.length > 0 &&
+      probe(mixed(word(BigInt(root) * 11400714819323198485n) ^ word(BigInt(type) * 14029467366897019727n)), table.length - 1, i => {
+        const s = at(table, i);
+        return s.gen !== gen ? false : s.root === root && s.type_id === type ? true : undefined;
+      }),
+  },
   cg_slot_at: {
     columns: {symbol: SYMBOLS},
     answer({slot_base, slots}, symbol) {
@@ -508,9 +547,10 @@ export function loopFunction(name, call, programTables, exports, folder, scratch
     }
     if (slices.length) {
       const bytes = Buffer.from(memory.buffer);
-      const lists = params.map(() => Array.from({length: below(5)}, () => below(4) - 1));
+      const lists = params.map(type => type === I64 ? below(5) - 1 : Array.from({length: below(5)}, () => below(4) - 1));
       let start = bytes.length;
       const packed = lists.map(list => {
+        if (typeof list === "number") return BigInt(list);
         start -= 4 * list.length;
         list.forEach((x, i) => bytes.writeInt32LE(x, start + 4 * i));
         return BigInt(list.length) << 32n | BigInt(start);

@@ -109,7 +109,7 @@ class Gen:
         r = self.rng
         n = self.name()
         inner = {k: list(v) for k, v in s.items()}
-        kind = r.choice(["range", "part", "rows", "nums", "xs", "indexed", "while", "short"])
+        kind = r.choice(["range", "part", "rows", "nums", "xs", "indexed", "while", "short", "plain"])
         if kind in ("range", "part"):
             inner["at"].append(n)
             low = r.choice(["0", "0", "1", "x", *s["at"]])
@@ -124,6 +124,12 @@ class Gen:
             body = self.block(inner, depth, False).replace("continue;", "break;")
             test = f"{n} < t.nums.len" + (f" && ({self.cond(s)})" if r.random() < 0.3 else "")
             return f"var {n} = {r.choice(['0', '1'])}; while {test} {{ let {self.name()} = t.nums[{n}]; {body} {step} }}"
+        elif kind == "plain":
+            # Without a test, only a jump leaves the loop. A return as its only way out ends the block.
+            inner["at"].append(n)
+            body = self.block(inner, depth, False)
+            leave = "break;" if r.random() < 0.7 else f"return {self.value(s)};"
+            return f"var {n} = 0; loop {{ let {self.name()} = t.nums[{n}]; {body} {n} += 1; if {n} >= t.nums.len {{ {leave} }} }}"
         else:
             source = {"rows": "t.rows", "nums": "t.nums", "xs": "xs"}.get(kind) or r.choice(["t.rows", "t.nums", "xs"])
             inner["row" if source == "t.rows" else "num"].append(n)

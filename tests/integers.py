@@ -59,6 +59,10 @@ VALUES = [
     (["signed<=", ["i32.sub", "a", 1], 2], True),
     (["defined", ["i32.sub", "a", 1]], True),
     (["add-safe", "b", ["signed", "c"]], True),
+    (["==", ["u64.mul", ["unsigned", "b"], 5], 15], True),
+    (["==", ["u64.mul", ["unsigned", ["i64.sub", "b", 3]], 11400714819323198485], 0], True),
+    (["==", ["i64.cast", ["u64.add", ["u64.cast", "b"], "c"]], 12], True),
+    (["==", ["u64.cast", "b"], 3], True),
 ]
 
 # The source text of a cast decides whether it is checked.
@@ -99,7 +103,10 @@ def conditions(folder):
                  ["==", "b", ["i32", -1]], ["!=", "c", ["i32", -1]], ["<", "a", ["i32", -1]],
                  ["signed<", ["i32", -5], "a"], ["==", 3, ["i32", -1]], ["defined", ["i32", -1]], ["mask", 32, "a", ["i32", -1]],
                  ["if", True, "a", ["i32", -1]], ["i32.add", "a", ["i32", -1]],
-                 ["defined", ["==", "a", 0]], ["signed", "a"], ["signed", ["+", "c", "c"]], ["signed", 3]):
+                 ["defined", ["==", "a", 0]], ["signed", "a"], ["signed", ["+", "c", "c"]], ["signed", 3],
+                 ["signed", ["u64.shr", ["+", "c", "c"], 0]], ["i64.cast", ["+", "c", "c"]], ["i64.cast", ["u64.shr", ["+", "c", "c"], 1]],
+                 ["unsigned", "c"], ["unsigned", "a"], ["u64.cast", "c"], ["i64.cast", "b"], ["i64.cast", 3], ["u64.add", 1, 2],
+                 ["u64.add", "b", "c"], ["u64.mul", "b", 3], ["u64.mul", "c", 0], ["u64.mul", "c", 1 << 64], ["u64.mul", 3, 3]):
         try:
             condition(form, args)
         except ValueError:

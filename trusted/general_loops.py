@@ -142,6 +142,30 @@ class GeneralLoops:
                     fields.add(target["symbol"])
         return fields, changes
 
+    def loop_block_end(self, fn):
+        """The last statement of a function."""
+        return self.siblings(self.node(fn["right"])["first"])[-1]["id"]
+
+    def detached_return(self, fn, loop):
+        """Keep the parse rows of a return behind a loop that only returns leave.
+
+        The compiler detaches such a statement before it checks types. The
+        source match needs it, and it is never a way out of the loop.
+        """
+        for ident in range(loop["id"] + 1, loop["id"] + 4):
+            try:
+                n = self.node(ident)
+            except ValueError:
+                return  # The loop ends the parsed program.
+            if n["kind"] == 33 and n["type_id"] == n["symbol"] == n["next"] == -1 and n["first"] >= 0:
+                parts = [*self.below(n)]
+                if (sorted(m["id"] for m in parts) == [*range(loop["id"] + 1, ident + 1)]
+                        and all(m["type_id"] == -1 for m in parts)):
+                    for m in parts:
+                        self.record(m)
+                    self.functions[fn["id"]]["unreachable_return"] = ident
+                return
+
     def loop_block(self, fn, i, scope, place):
         block = self.node(i)
         if block["kind"] == 27 and block["next"] == -1:
@@ -160,7 +184,7 @@ class GeneralLoops:
             return place.end
         n, *tail = items
         require(n["coerced_type"] == -1, "converted statement")
-        if n["kind"] in (28, 29):
+        if n["kind"] in (28, 29, 30):
             return self.general_loop(fn, n, tail, scope, place)
         if n["kind"] == 10:
             value = self.node(n["right"])
@@ -323,6 +347,11 @@ class GeneralLoops:
                 if place.written is not None and table[0].startswith("G.Member{"):
                     # An element is read once, so no round may store to its table.
                     self.borrowed_rows.setdefault(fn["id"], []).append(table[0])
+        elif n["kind"] == 30:
+            require(self.tokens[n["token"]]["text"] == "loop" and n["left"] == n["first"] == -1, "expected a loop without a test")
+            own, seeds, steps, load, table = [], [], [], [], None
+            held = self.open_loops[fn["id"]] = []
+            test = None
         else:
             require(self.tokens[n["token"]]["text"] == "while" and n["first"] == -1
                     and self.node(n["left"])["type_id"] == 1, "expected a while loop with a Boolean test")
@@ -337,7 +366,7 @@ class GeneralLoops:
             require(index is not None, "expected a loop that moves through a table")
             table = self.loop_table(self.node(index["left"]), scope)
             # The rows of this table also bound the lists that the loop goes through.
-            for m in self.below(self.node(n["left"])):
+            for m in self.below(self.node(n["left"])) if test is not None else ():
                 if m["kind"] == 17 and m["symbol"] in self.local_lists:
                     self.local_lists[m["symbol"]]["limit"] = table
         elif table[1] is not None and "limit" in table[1]:
@@ -354,13 +383,18 @@ class GeneralLoops:
         if nested:
             result = state(changed)
             done = f"G.Pair{{G.Boolean{{False{{}}}}, {result}}}" if returns else result
+        elif test is None and not any(m["kind"] == 34 and m["symbol"] == n["id"] for m in inside):
+            # Only a return ends this loop, so nothing behind it runs.
+            later, done = [], None
+            if n["id"] == self.loop_block_end(fn):
+                self.detached_return(fn, n)
         else:
             later = []
             done = self.loop_statements(fn, tail, scope.copy(), replace(place, loops=later))
         visit = self.loop_block(fn, n["right"], inner, Place(
             place.results, found["loops"], again, n, done, again, nested and returns, hidden, place.written))
-        tree = rebind([*same, *zip(own, seeds)],
-                      f"{wrapper}G.If{{{test}, {rebind(load, visit)}, {done}}}}}")
+        round_ = visit if test is None else f"G.If{{{test}, {rebind(load, visit)}, {done}}}"
+        tree = rebind([*same, *zip(own, seeds)], f"{wrapper}{round_}}}")
         if not nested:
             place.loops.extend(later)
             return tree
