@@ -11,7 +11,7 @@ import re
 
 from . import procedure
 from .capture import (by_value, called_queries, chain, leaves, limited_queries, nested_entry, nested_queries, new_columns,
-                      output_bytes, packed_bytes, projected_records, read_only, record_positions, row,
+                      TEXT_LIMIT, output_bytes, packed_bytes, projected_records, read_only, record_positions, row,
                       self_calls, value_positions)
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
                      initialized_output, output_imports, saves_page_mark, scan_binding, skip_body)
