@@ -353,6 +353,21 @@ def set_word(xs: List<&2,List<&2,Nat>>, index: Nat, column: Nat, value: Value) -
     case Good{Word{x}}: set_row(xs,index,column,x)
     case _: Fault{}
 
+# Replace a whole row, one column at a time. As with a single column, an
+# absent row faults.
+def put_cell(table: Value, index: Nat, column: Nat, value: Nat) -> Value:
+  match table:
+    case Good{Table{xs}}: set_row(xs,index,column,value)
+    case _: Fault{}
+
+def put_cells(row: List<&2,Nat>, table: Value, +index: Nat, +column: Nat) -> Value:
+  match row:
+    case Nil{}: table
+    case x <> rest: put_cells(rest,put_cell(table,index,column,x),index,1n+column)
+
+def put_row(xs: List<&2,List<&2,Nat>>, +index: Nat, row: List<&2,Nat>) -> Value:
+  put_cells(row,table(xs),index,0n)
+
 # The number stored for a word of all ones. No store into an empty table
 # succeeds, so that case is arbitrary. Taking the table as an argument
 # stops a symbolic store from ever expanding 2^64 - 1 in unary.
@@ -366,6 +381,7 @@ def all_ones(xs: List<&2,List<&2,Nat>>) -> Nat:
 
 def revise(out: Atom, change: Atom) -> Value:
   match out change:
+    case Table{xs} Pair{Word{+i},PendingRow{cells}}: put_row(xs,i,materialize(cells))
     case Table{+xs} Pair{Word{i},Pair{Word{c},Limit{True{},0n}}}: set_row(xs,i,c,all_ones(xs))
     case Table{xs} Pair{Word{i},Pair{Word{c},v}}: set_word(xs,i,c,decoded(Good{v}))
     case _ _: Fault{}
