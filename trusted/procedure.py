@@ -90,6 +90,10 @@ class Trace:
         self.locals, self.stack = {} if variables else {place: ("record", 0)}, []
         # Whether a followed node stored to the record.
         self.stored = False
+        # The table whose new length a followed node stored, which ends a push.
+        self.published = None
+        # Whether a followed node read a table of another record, or a number.
+        self.loaded = False
 
     def pop(self):
         return self.stack.pop() if self.stack else NOTHING
@@ -109,6 +113,7 @@ class Trace:
             self.stored |= not address or address[0] != "frame"
             if address and address[0] == "record" and address[1] in self.inline:
                 writes.append(("Clearing" if value == ("number", 0) else "Growing", address[1]))
+                self.published = address[1]
             elif address and address[0] == "record":
                 writes.append(CELLS if self.rows else SCALARS)
             elif address and address[0] == "frame":
@@ -121,6 +126,8 @@ class Trace:
                 writes.append(("Clearing", address[1]))
             elif address and address[0] == "at":
                 field = address[1]
+                if self.rows and address[2:] == (False,):
+                    self.published = field
                 if self.tables[field] == "code":
                     writes.append(BYTES)
                 else:
@@ -175,6 +182,7 @@ class Trace:
         elif kind in LOAD:
             address = self.pop()
             use(address)
+            self.loaded |= kind == "Load64" and (not address or address[0] == "record")
             if self.rows and kind == "Load64" and address and address[0] == "at" and self.tables[address[1]] == "code":
                 # The open buffer has no header that is read as a whole.
                 writes.append(CELLS)
@@ -278,10 +286,10 @@ class Planner:
             height = len(self.trace.stack)
             trace = self.trace
             before = dict(trace.locals), list(trace.stack)
-            trace.stored = False
+            trace.stored, trace.published, trace.loaded = False, None, False
             writes, uses = trace.follow(node)
             parts = list(dict.fromkeys(writes))
-            inside = None
+            published, loaded, inside = trace.published, trace.loaded, None
             lent = self.lent(node)
             if loops(node) and not trace.stored:
                 parts = [READING]
@@ -300,11 +308,11 @@ class Planner:
             if node[0] == "Step" and node[1][0] in ("Set", "Tee"):
                 self.stored.add(node[1][1])
             found.append({"height": height, "parts": parts, "uses": uses, "inside": inside, "lent": lent,
-                          "headers": headers, "stored": set(self.stored), "mentions": list(mentions(node))})
+                          "headers": headers, "published": published, "loaded": loaded, "stored": set(self.stored), "mentions": list(mentions(node))})
         if code and code[-1][0] in ("Block", "IfVoid") and loops(code[-1]):
             # The copies of a loop end in an empty block, see W.behind.
             found.append({"height": len(self.trace.stack), "parts": [], "uses": set(), "inside": None, "lent": None,
-                          "headers": {}, "mentions": []})
+                          "headers": {}, "published": None, "loaded": False, "mentions": []})
         return found
 
     def place_frame(self, items, following):
@@ -349,6 +357,19 @@ class Planner:
                 return i, at
         return None
 
+    def wanted(self, run, k, part):
+        """The next item that needs another part than the open one, and that part."""
+        done = False
+        for n in range(k, len(run)):
+            item = run[n]
+            if item["parts"] and (item["parts"][0] != part or done):
+                return n, item["parts"][0]
+            # The part of a finished push can't read another table.
+            if done and (item["loaded"] or item["uses"] - {part[1]}):
+                return n, CELLS
+            done |= self.trace.rows and part is not None and part[0] == "Growing" and item["published"] == part[1]
+        return None, None
+
     def steps(self, items, part, code, after=()):
         """A list of steps and the part that is open after them.
 
@@ -378,7 +399,7 @@ class Planner:
             run = items[i:j]
             k = 0
             while k < len(run):
-                want = next((n for n in range(k, len(run)) if run[n]["parts"] and run[n]["parts"][0] != part), None)
+                want, new = self.wanted(run, k, part)
                 if want is None:
                     following = None
                     if part is None:
@@ -396,7 +417,6 @@ class Planner:
                     keep(len(run) - k)
                     k = len(run)
                     break
-                new = run[want]["parts"][0]
                 cut = k
                 if part is not None:
                     old = self.field(part, code)

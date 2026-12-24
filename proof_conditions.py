@@ -156,6 +156,9 @@ class Names:
             if not all(sides):
                 return None
             (left, kind), (right, other) = sides
+            if (kind, other) == ("bit", "literal"):
+                # A bool is stored as 0 or 1.
+                return {("EQ",): ["!", left], ("GT",): left, ("GT", "LT"): left}.get(cases) if right == 0 else None
             if pivot.name == "Nat.cmp":
                 return [COMPARISONS[cases], left, right]
             if other == "literal" and right == 0 and kind != "literal":
