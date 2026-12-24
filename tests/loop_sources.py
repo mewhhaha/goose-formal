@@ -231,6 +231,17 @@ fn sum(s: const u8[:], x: i64) -> i64 { var n = x; for c in s { n += c as i64; }
 fn runs(s: const u8[:], x: i64) -> i64 { var n = 0; for c, i in s { for d, j in s { if j >= i { break; } if c == d { n += 1; } } } return n + x; }
 fn both(s: const u8[:], u: const u8[:], x: i64) -> i64 { var n = 0; for c, i in s { for d, j in u { if c == d { n += i + j; } } } return n + x; }
 fn after(s: const u8[:], x: i64) -> i64 { var n = 0; for c, i in s { if i < x { continue; } n += c as i64; } return n; }
+fn at(s: const u8[:], x: i64) -> i64 { for c, i in s { if (c as i64) == x { return i; } } return s.len; }
+fn part(s: const u8[:], x: i64) -> i64 { var n = 0; for c, i in s { if (c as i64) == x { continue; } n += at(s[i..s.len], 97) + i; } return n + x; }
+fn last(s: const u8[:], x: i64) -> i64 { var n = 0; for c, i in s { n = i; if n > x { break; } } return n + x; }
+fn three(s: const u8[:], x: i64) -> i64 {
+    var n = 0;
+    for c, i in s { for d, j in s { if j == i { continue; } for e, k in s { if k > j { break; } if e == d { continue; } n += k + i; } } }
+    return n + x;
+}
+fn early(s: const u8[:], x: i64) -> i64 { for c, i in s { for d, j in s { if j > i && c == d { return i + j; } } } return x; }
+fn again(s: const u8[:], x: i64) -> i64 { var n = 0; for c, i in s { n += i; } for d, j in s { if j < x { continue; } n += j + 1; } return n; }
+fn back(s: const u8[:], x: i64) -> i64 { var n = 0; for c, i in s { n += s[s.len - i - 1] as i64; if i == x { break; } } return n + x; }
 fn main() {
 """
 TEXTS = ["", "a", "abca", "zz a"]
@@ -238,7 +249,8 @@ TEXTS = ["", "a", "abca", "zz a"]
 
 def verify_bytes(goosew):
     """The model of a loop over the bytes of a text gives the native answer."""
-    names = {"find": 1, "sum": 1, "runs": 1, "both": 2, "after": 1}
+    names = {"find": 1, "sum": 1, "runs": 1, "both": 2, "after": 1,
+             "part": 1, "last": 1, "three": 1, "early": 1, "again": 1, "back": 1}
     calls = [(n, texts, x) for n, count in names.items() for texts in ([(t,) for t in TEXTS] if count == 1 else
              [(t, u) for t in TEXTS for u in TEXTS]) for x in (0, 2, 97)]
     main = "".join(f" print({n}({', '.join(json.dumps(t) for t in texts)}, {x}));\n" for n, texts, x in calls) + "}\n"
