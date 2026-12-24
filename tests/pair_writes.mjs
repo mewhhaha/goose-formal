@@ -480,8 +480,9 @@ export function dirtyList(name, call, memory, signature, wasm) {
 export function setLive(name, call, memory, signature, wasm) {
   const start = memory.grow(8) * 65536;
   const body = Buffer.from(memory.buffer);
-  const {projected, pushes} = signature;
+  const {projected} = signature;
   const at = Object.fromEntries(projected.observed.map(f => [f.name, f]));
+  const pushes = projected.observed.filter(f => f.table?.push).map(f => f.ordinal);
   assert.equal(name, "life_set_live");
   assert.deepEqual(pushes, [at.dirty_gcells.ordinal, at.dirty_groots.ordinal]);
   const owner = start + 256, count = 4200, words = 66, groups = 2, slots = 130, free = 4;

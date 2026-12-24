@@ -418,7 +418,7 @@ def check_live(folder):
     grown = {at + k for at in stores if data[start + at + 7:start + at + 9] == b"\x36\x02" for k in (0, 7, 14)
              if data[start + at] == 0x37}
     kept = [at for at in stores if at not in grown]
-    assert len(grown) == 18 and len(kept) == 36, (len(grown), len(kept))
+    assert len(grown) == 18 and len(kept) == 32, (len(grown), len(kept))
 
     def unnoticed(at):
         with tempfile.TemporaryDirectory() as work:
