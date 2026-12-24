@@ -1,0 +1,3 @@
+[
+  {"function": "cc_ref_temp", "requires": ["add-safe", ["field", "f", "serial"], 1]}
+]

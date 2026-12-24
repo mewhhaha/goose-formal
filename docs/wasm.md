@@ -676,6 +676,72 @@ shared proof of the tests, the call and the last byte.
 [buffer_writers.py](../tests/buffer_writers.py) compares all of memory in
 Node and rejects changed instructions.
 
+### Writers that count up a serial number
+
+`cc_ref_temp` and `cc_ref_start` save `CcBody.serial`, add one to it,
+append a declaration through `CcBody.out` and return the old number.
+Their [laws](../examples/emission/field/ref-temp/LAWS.bend) give the
+answer, the bytes and the final record together. The condition is that
+the counter fits after the addition. The compiled code wraps instead of
+testing it, so the proof replaces the checked sum by a wrapping one.
+
+`field_counter` in the [Wasm model](../src/Wasm.bend) runs these bodies.
+A store to the counter gives the record in parameter 0 the new number
+and forgets every other local that holds the record. A store to another
+field makes the result a fault. The kernel audit takes the counted field
+from the declaration: it must be the only `i64` field that the function
+observes beside the byte array. Room for the text is assumed as in the
+other writers.
+
+A store can only stand where the record has no copy out of sight. It may
+not be under an arm or in a loop, nor in a block that keeps operands
+below it. A callee that gets the record may not store at all. The rules
+for lengths around number calls are those of `W.field_writer`.
+[CountedStores](../tests/CountedStores.bend) has one refused body for
+each rule.
+
+[CounterCall](../src/CounterCall.bend) keeps the called bodies closed
+while it joins the source to the result. Otherwise the independent
+kernel runs out of steps.
+
+#### A search before the counter
+
+`cc_temporary_ref` first looks for the value in a table of the same
+record. It returns a stored address that is not negative. In every other
+case it calls `cc_ref_start`, prints the value and returns the new
+number. `search_counter` splits the body at the test of the result. The
+search runs on the borrowed record under the rules for scans, with one
+visit more than the table has rows. The rest runs under the rules above,
+and the call of the inner writer gives the record back with its new
+counter.
+
+The two parts agree on the frame and on the local that holds the result.
+The search must not write a local that holds an argument, which the model
+checks on the code (`keeps`). A search that
+branches past the writes has no result. The writes may not read or move
+the stack pointer before the epilogue, because the model runs them with
+their frame at zero. The rest starts from the arguments and
+those two locals alone. Reading anything else that the search left behind
+makes the result a fault. A search without a hit gives the exact
+constant -1. The kernel audit takes the
+searched table from the declaration, and it must be the only field
+observed beside the byte array and the counter.
+
+[CountedMachine](../src/CountedMachine.bend) proves that the writes can
+run in stages, and [SearchCounterRun](../src/SearchCounterRun.bend)
+states the machine after each append. Each stage takes the kernel about
+a second. In one piece the same run does not finish.
+
+[The test](../tests/field_counters.py) runs the bodies in Node and
+compares the answer, the text and the other fields. It then changes the
+checked IR, the audited declaration and single instructions. Each change
+of an instruction must break a named lemma.
+
+```sh
+./gooxedo batch "$SELFHOST/main.goose" examples/compiler.json --only cc_ref_temp --only cc_ref_start --only cc_temporary_ref --wasm -O2
+python3 tests/field_counters.py path/to/each-proof-folder
+```
+
 ## Optimizer overflow checks
 
 The [optimizer contracts](../examples/optimizer/overflow/laws) use the
@@ -1496,7 +1562,15 @@ stack pointer does not change.
 
 The [setters](../examples/floats/setter/BACKEND.bend) of tokens and nodes
 inline that function and store the bits in an integer field. One proof
-covers both. Their test checks every byte around the field.
+covers both. Their test checks the 248 bytes on
+either side of the field.
+
+The writers of [f64](../examples/floats/double/BACKEND.bend) and
+[f32](../examples/floats/single/BACKEND.bend) constants copy the frame to
+the output buffer after an opcode. Their evaluator keeps the frame and
+the output in one state, as for other writers. The reservation counts the
+four or eight bytes of the array. The f32 writer converts its argument
+first, so its theorem requires a number that is not a NaN.
 
 ### Whole blocks and a tail
 

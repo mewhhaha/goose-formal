@@ -21,7 +21,7 @@ root struct Work {
     finding: bool = false, querying: bool = false, outer: Binding = Binding { -1, -1 },
     lending: i64 = -1,
     ordinal: i64 = 0, row_push: bool = false, memory: bool = false, arithmetic: bool = false,
-    field_writer: bool = false,
+    field_writer: bool = false, counted: i64 = -1, field_ordinal: i64 = -1,
     revising: bool = false, stages: i64 = 0, counted_link: bool = false, guard_literal: i64 = -1,
     guarded_scan: bool = false, fold: i64 = -1, cursor: i64 = -1, acc: i64 = -1,
     indexed: IndexedFold[>..], keys: i64 = -1, links: i64 = -1,
@@ -2056,7 +2056,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         expr(c, n.right, work, out);
         if ir.nodes[n.right].ty == I16 || widen_right { out.push(')'); }
         out.push(')');
-    } else if n.kind == N_CAST && n.symbol < 0 && ((n.ty == F32 && ir.nodes[n.left].ty == F64 && (n.flags & F_WRAPPING_CAST) != 0) ||
+    } else if n.kind == N_CAST && n.symbol < 0 && ((n.ty == F32 && ir.nodes[n.left].ty == F64) ||
               (n.ty == F64 && ir.nodes[n.left].ty == F32 && (n.flags & F_WRAPPING_CAST) == 0)) {
         out.append(if n.ty == F32 { "S.demote(" } else { "S.promote(" });
         expr(c, n.left, work, out); out.push(')');
@@ -3007,6 +3007,50 @@ fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = 
     out.append(str("))), v", slot, ", ", key, "n)"));
 }
 
+// A row that a local built before the update. A by-value parameter has
+// its own rule.
+fn new_row(c: Context, id: i64) -> i64 {
+    let ir = c.ir;
+    if id < 0 || c.function.first < 0 { return -1; }
+    let n = ir.nodes[id];
+    if n.kind != N_NAME || n.ty < 0 || ir.types[n.ty].kind != 8 || n.coerced >= 0 || n.next >= 0 { return -1; }
+    var param = c.function.first;
+    while param >= 0 {
+        if ir.nodes[param].symbol == n.symbol { return -1; }
+        param = ir.nodes[param].next;
+    }
+    let slot = latest(c.bindings, n.symbol);
+    return if slot >= 0 && c.bindings[slot].ty == n.ty { slot } else { -1 };
+}
+
+fn row_assignment(ir: IR, n: Node) -> bool {
+    return n.kind == N_ASSIGN && n.integer == 36 && n.left >= 0 && n.right >= 0 &&
+           ir.nodes[n.left].kind == N_INDEX && ir.nodes[n.left].ty >= 0 && ir.types[ir.nodes[n.left].ty].kind == 8;
+}
+
+// Append a new row or put it over an existing one. Every other row and
+// field keeps its current value.
+fn place_row(c: Context, table: i64, item: i64, index: i64, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let header = ir.nodes[table];
+    let row = new_row(c, item);
+    let field = if header.kind == N_UNARY && header.left >= 0 { ir.nodes[header.left] } else { header };
+    if row < 0 || row_type(ir, field.ty) != ir.nodes[item].ty || ir.types[field.ty].flags != 0 {
+        reject(ir, header, "expected a new row and its exclusive table");
+    }
+    let slot, key = if header.kind == N_MEMBER { member(c, header, work, true) } else { table_member(c, header, work) };
+    if slot != c.cell { reject(ir, header, "write outside the exclusive record"); }
+    work.row_push = true;
+    if index < 0 {
+        out.append(str("S.update(S.apply(~S.push_row, S.member(v", slot, ", ", key, "n), v", row));
+    } else {
+        out.append(str("S.update(S.apply(~S.revise, S.member(v", slot, ", ", key, "n), S.apply(~S.pair, "));
+        expr(c, index, work, out);
+        out.append(str(", v", row, ")"));
+    }
+    out.append(str("), v", slot, ", ", key, "n)"));
+}
+
 // Append one row to a dynamic table of the record being updated. The
 // other fields, including a fixed slice, keep their current values.
 fn edit_push(c: Context, call: Node, work: Work&, out: u8[>..]&) {
@@ -3618,6 +3662,17 @@ fn collect_number(c: Context, n: Node, work: Work&, out: u8[>..]&) {
 fn edit_action(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     let ir = c.ir;
     let n = ir.nodes[id];
+    if push_builtin(ir, n) && n.first >= 0 && new_row(c, ir.nodes[n.first].next) >= 0 {
+        place_row(c, n.first, ir.nodes[n.first].next, -1, work, out);
+        return;
+    }
+    if row_assignment(ir, n) {
+        let at = ir.nodes[n.left];
+        if n.symbol >= 0 || at.coerced >= 0 || at.symbol >= 0 || at.third >= 0 || at.first >= 0 ||
+           at.right < 0 || ir.nodes[at.right].ty != I64 { reject(ir, n, "expected a plain row store"); }
+        place_row(c, at.left, n.right, at.right, work, out);
+        return;
+    }
     if push_builtin(ir, n) {
         let embedded = n.first >= 0 && ir.types[ir.nodes[n.first].ty].kind == 5;
         if n.first >= 0 && ir.nodes[n.first].kind == N_NAME && array_reference(ir, ir.nodes[n.first].ty) {
@@ -7865,12 +7920,13 @@ fn computed_edits(ir: IR, f: Node, first: i64, bs: Binding[>..]&, cell: i64,
             out.append("S.bind(");
             var next = Binding { -1, -1 };
             if n.kind == N_VARIABLE {
-                let held = n.right >= 0 && row_value(ir, ir.nodes[n.right]) >= 0 && (n.flags & F_VAR) == 0;
+                let built = n.right >= 0 && ir.nodes[n.right].kind == N_PRODUCT;
+                let held = n.right >= 0 && (built || row_value(ir, ir.nodes[n.right]) >= 0) && (n.flags & F_VAR) == 0;
                 if n.right < 0 || n.symbol < 0 || n.ty != ir.nodes[n.right].ty ||
                    (n.flags & F_MULTI) != 0 || (!held && (n.ty < BOOL || n.ty > U64)) {
                     reject(ir, n, "expected a scalar initializer");
                 }
-                expr(c, n.right, work, out);
+                if built { push_item(c, n.right, n.ty, work, out); } else { expr(c, n.right, work, out); }
                 next = Binding { n.symbol, n.ty };
             } else {
                 next = local_choice(ir, f, cell, bs, id, work, out, true, true);
@@ -8514,6 +8570,9 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     if (work.ordinal == 0 || work.sequence && event_writer(ir, index) >= 0) &&
        id >= 0 && f.first >= 0 && projected(ir, ir.nodes[f.first].ty) &&
        emit_record_writer(Context { ir, bindings, f, -1 }, id, work, out) { return; }
+    // Another counting writer can call this one and keep its number.
+    if work.ordinal != 0 && counter_start(ir, f, COUNTER_DEPTH) >= 0 &&
+       emit_field_writer(Context { ir, bindings, f, -1 }, id, work, out) { return; }
     if output_slot == SEVERAL {
         out.append("  ");
         for i in bindings.len { out.append(str("S.seq(v", i, ", ")); }
@@ -9071,6 +9130,16 @@ recursive fn field_actions(c: Context, id: i64, cell: i64, tail: bool, work: Wor
     let ir = c.ir;
     if id < 0 { out.append(str("v", cell)); return; }
     let n = ir.nodes[id];
+    if n.kind == N_RETURN && work.counted >= 0 {
+        // Return the saved number with the final record.
+        if !tail || n.next >= 0 || n.symbol != c.function.symbol || n.first < 0 ||
+           ir.nodes[n.first].kind != N_NAME || ir.nodes[n.first].symbol != c.bindings[work.counted].symbol ||
+           ir.nodes[n.first].next >= 0 || ir.nodes[n.first].coerced >= 0 {
+            reject(ir, n, "expected a return of the saved number");
+        }
+        out.append(str("S.apply(~S.pair, v", work.counted, ", S.update(v", cell, ", v0, ", work.field_ordinal, "n))"));
+        return;
+    }
     if n.ty != 0 || n.coerced >= 0 { reject(ir, n, "unexpected field writer result"); }
     let next = cell + 1;
     if n.kind == N_RETURN {
@@ -9124,8 +9193,128 @@ recursive fn field_actions(c: Context, id: i64, cell: i64, tail: bool, work: Wor
     }
 }
 
+const COUNTER_DEPTH = 4;
+
+// A function can first save an i64 field and count it up by one. It
+// then returns the saved number after its last write.
+fn counts_field(ir: IR, saved: Node) -> bool {
+    if saved.kind != N_VARIABLE || saved.right < 0 || saved.next < 0 { return false; }
+    let step = ir.nodes[saved.next];
+    let field = ir.nodes[saved.right];
+    return step.kind == N_ASSIGN && step.integer == 34 && step.right < 0 && step.left >= 0 && step.next >= 0 &&
+           field.kind == N_MEMBER && ir.nodes[step.left].kind == N_MEMBER && ir.nodes[step.left].symbol == field.symbol &&
+           ir.nodes[step.next].kind == N_CALL && field_sequence(ir, step.next);
+}
+
+// The number can also come from another such function on the same
+// record. Saved values and early returns can stand before it.
+recursive fn counter_start(ir: IR, f: Node, depth: i64) -> i64 {
+    if depth == 0 || f.first < 0 || !projected(ir, ir.nodes[f.first].ty) || ir.types[ir.nodes[f.first].ty].flags != 0 ||
+       f.left < 0 || ir.nodes[f.left].ty != I64 || ir.nodes[f.left].next >= 0 ||
+       f.right < 0 || ir.nodes[f.right].kind != N_BLOCK { return -1; }
+    var id = ir.nodes[f.right].first;
+    while id >= 0 {
+        let n = ir.nodes[id];
+        if counts_field(ir, n) { return id; }
+        if n.kind == N_VARIABLE && n.right >= 0 {
+            let call = ir.nodes[n.right];
+            if call.kind == N_CALL && call.symbol >= 0 && (ir.symbols[call.symbol].flags & S_BUILTIN) == 0 &&
+               ir.symbols[call.symbol].declaration >= 0 && n.next >= 0 && ir.nodes[n.next].kind == N_CALL &&
+               counter_start(ir, ir.nodes[ir.symbols[call.symbol].declaration], depth - 1) >= 0 {
+                return if field_sequence(ir, n.next) { id } else { -1 };
+            }
+        } else if n.kind != N_IF || n.third >= 0 || n.right < 0 || ir.nodes[n.right].first < 0 ||
+                  ir.nodes[ir.nodes[n.right].first].kind != N_RETURN { return -1; }
+        id = n.next;
+    }
+    return -1;
+}
+
+fn saved_number(c: Context, id: i64) {
+    let n = c.ir.nodes[id];
+    if n.kind != N_VARIABLE || n.right < 0 || n.ty != I64 || c.ir.nodes[n.right].ty != I64 || n.symbol < 0 ||
+       n.coerced >= 0 || c.ir.nodes[n.right].coerced >= 0 || (n.flags & (F_VAR | F_MULTI)) != 0 {
+        reject(c.ir, n, "expected an immutable saved number");
+    }
+}
+
+fn emit_field_counter(c: Context, start: i64, saved: i64, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    var bindings: Binding[>..] = []; bindings.append(c.bindings);
+    var closing = 0;
+    out.append("  ");
+    var id = start;
+    while id != saved {
+        let n = ir.nodes[id];
+        let at = Context { ir, bindings, c.function, -1 };
+        if n.kind == N_VARIABLE {
+            saved_number(at, id);
+            out.append("S.bind(");
+            expr(at, n.right, work, out);
+            out.append(str(", +v", bindings.len, " => "));
+            bindings.push(Binding { n.symbol, n.ty });
+        } else {
+            let leave = ir.nodes[ir.nodes[n.right].first];
+            if ir.nodes[n.left].ty != BOOL || leave.next >= 0 || leave.symbol != c.function.symbol || leave.first < 0 ||
+               ir.nodes[leave.first].next >= 0 || ir.nodes[leave.first].ty != I64 {
+                reject(ir, n, "expected an early return of a number");
+            }
+            out.append("S.choose(");
+            expr(at, n.left, work, out);
+            out.append(", S.apply(~S.pair, ");
+            expr(at, leave.first, work, out);
+            out.append(", v0), ");
+        }
+        closing++;
+        id = n.next;
+    }
+    let number = ir.nodes[saved];
+    saved_number(c, saved);
+    let slot = bindings.len;
+    var first = number.next;
+    if ir.nodes[number.right].kind == N_CALL {
+        // The callee returns its number together with the updated record.
+        let call = ir.nodes[number.right];
+        let target = ir.nodes[ir.symbols[call.symbol].declaration];
+        if call.first < 0 || ir.nodes[call.first].next >= 0 || ir.nodes[call.first].kind != N_NAME ||
+           ir.nodes[call.first].symbol != bindings[0].symbol || ir.nodes[target.first].next >= 0 ||
+           ir.nodes[target.first].ty != ir.nodes[call.first].ty {
+            reject(ir, call, "expected a counting writer of the same record");
+        }
+        out.append("S.bind(");
+        expr(Context { ir, bindings, c.function, -1 }, number.right, work, out);
+        bindings.push(Binding { number.symbol, number.ty });
+        out.append(str(", +v", slot, " => S.bind(S.second(v", slot, "), +v0 => S.bind(S.first(v", slot, "), +v", slot, " => "));
+        closing = closing + 3;
+    } else {
+        out.append("S.bind(");
+        expr(Context { ir, bindings, c.function, -1 }, number.right, work, out);
+        out.append(str(", +v", slot, " => S.bind("));
+        bindings.push(Binding { number.symbol, number.ty });
+        edit_action(Context { ir, bindings, c.function, 0 }, number.next, work, out);
+        out.append(", +v0 => ");
+        first = ir.nodes[number.next].next;
+        closing = closing + 2;
+    }
+    let cell = slot + 1;
+    let base, ordinal = member(c, ir.nodes[ir.nodes[first].first], work, true);
+    if base != 0 { reject(ir, ir.nodes[first], "wrong receiver for a field writer"); }
+    work.counted = slot;
+    work.field_ordinal = ordinal;
+    out.append(str("S.bind(S.member(v0, ", ordinal, "n), +v", cell, " => "));
+    field_actions(Context { ir, bindings, c.function, -1 }, first, cell, true, work, out);
+    for i in closing + 1 { out.push(')'); }
+    out.append("\n\n");
+}
+
 fn emit_field_writer(c: Context, start: i64, work: Work&, out: u8[>..]&) -> bool {
     let ir = c.ir;
+    let saved = counter_start(ir, c.function, COUNTER_DEPTH);
+    if saved >= 0 {
+        work.field_writer = true;
+        emit_field_counter(c, start, saved, work, out);
+        return true;
+    }
     if c.function.left >= 0 || ir.types[ir.nodes[c.function.first].ty].flags != 0 ||
        !field_sequence(ir, start) { return false; }
     work.field_writer = true;
@@ -9267,6 +9456,7 @@ fn push_item(c: Context, item_id: i64, element: i64, work: Work&, out: u8[>..]&)
                   ((value.kind == N_INTEGER && value.integer == 0) ||
                    ((value.kind == N_NAME || value.kind == N_MEMBER ||
                      (value.kind == N_CALL && work.origin >= 0)) && part.ty == I64) ||
+                   (value.kind == N_NAME && part.ty == I32) ||
                    (value.kind == N_CAST && part.ty == I32 &&
                     (value.flags & F_WRAPPING_CAST) == 0 && value.left >= 0 &&
                     (ir.nodes[value.left].kind == N_NAME || ir.nodes[value.left].kind == N_CALL) &&

@@ -732,7 +732,7 @@ and i8 or i16 comparisons with a negated literal.
 
 ### Conversions between f32 and f64
 
-`as! f32` on an f64 and `as f64` on an f32 act on bit lists in
+`as f32` or `as! f32` on an f64 and `as f64` on an f32 act on bit lists in
 [the source semantics](../src/Semantics.bend). Narrowing drops 29 or
 more fraction bits and rounds to nearest with ties to even. A carry can
 turn a subnormal into the smallest normal value or the largest normal
@@ -1024,6 +1024,33 @@ a parameter or a literal. The runner copies all columns to a spare row
 one by one, as the source assignment does. The
 [guard proof](../examples/optimizer/add-guard/LAWS.bend) shows that a
 matching guard is in the active prefix afterwards.
+
+The last three statements can also build a new row and put it at a count:
+
+```goose
+let entry = Row { ... };
+if p.used < p.rows.len { p.rows[p.used] = entry; } else { p.rows.push(entry); }
+p.used += 1;
+```
+
+The test may be `p.used == p.rows.len` with the two arms exchanged. Guards
+before it may only return. [slots.py](../trusted/slots.py) matches these
+statements node by node, and `kernel.audit_row_slot` matches them again on
+the archived rows. Both require one table and one count of the same
+record, a complete row that is not changed after it is built, and no other
+assignment or push. The function may not read a second table, because the
+model does not record which table a store changes. [Two laws](../examples/row_place) state the result:
+the row at the count is the new one, every other row stays, and the count
+goes up by one. Their entry conditions admit a count between zero and the
+table length.
+
+In the Wasm model the row is first written to the frame and then copied.
+`W.replace_row` accepts only a copy of exactly one row, with every column
+written, and changes the old row one column at a time. The copy ends the
+use of the frame row, and the length of the table stays. The
+[tests](../tests/row_slot.py) compare the real functions with an
+independent page model, and change the source, the evidence and the
+compiled code.
 
 The external caller must supply live, correctly typed records with
 disjoint storage. After replay, `checkRecordOutput` in
