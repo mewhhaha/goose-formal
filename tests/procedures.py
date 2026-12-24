@@ -26,6 +26,7 @@ SECOND = ("fn target(f: Body&, ", "fn target(f: Body&, other: Body&, ")
 # Another record beside the written one. The body only reads it.
 BEFORE, AFTER = [("fn target(f: Body&, ", f"fn target({pair}, ") for pair in ("p: const Prog&, f: Body&", "f: Body&, p: const Prog&")]
 PLAIN = ("fn target(f: Body&, ", "fn target(f: Body&, p: Prog&, ")
+HIGH = ("depth: i64 }", "depth: i64, high: u32 }")
 ACCEPTED = [
     [],
     [(BRANCH, "if kind == 4 { return; }\n    " + BRANCH)],
@@ -62,8 +63,14 @@ REFUSED = [
       ("fn target(", "inline fn raised(p: Prog&, f: Body&) { control(f, 3); p.limit = 2; }\nfn target(")], "table access in an update"),
     ([BEFORE, (BRANCH, "while deeper(f, 1) < 9 { control(f, 5); }")], "expected a direct emission call"),
     ([(DEPTH, "f.depth += deeper(f, 1);")], "effect in a compound assignment"),
-    ([(DEPTH, "f.depth = f.labels[deeper(f, 1)];")], "unsupported field update"),
-    ([(DEPTH, "f.depth = (if kind == 1 { deeper(f, 1) } else { 2 });")], "unsupported field update"),
+    # A slice before the call would have the length from after it.
+    ([(DEPTH, "f.depth = measured(f.code[..], deeper(f, 1));"),
+      ("fn target(", "inline fn measured(xs: const u8[:], value: i64) -> i64 { return xs.len + value; }\nfn target(")],
+     "expected a number before an effect"),
+    # The low half of a joined number, read before the call.
+    ([(DEPTH, "f.depth = ((f.high as u64) << 32 | (deeper(f, 1) as u32)) as i64;"), HIGH], "effect in a joined number"),
+    ([(DEPTH, "f.depth = f.labels[deeper(f, 1)];")], "nested record emission"),
+    ([(DEPTH, "f.depth = (if kind == 1 { deeper(f, 1) } else { 2 });")], "nested record emission"),
     ([SECOND, ("control(f, 11)", "control(other, 11)")], "table access in an update"),
     ([SECOND, ("f.labels.push", "other.labels.push")], "table access in an update"),
     ([SECOND, ("f.labels.pop", "other.labels.pop")], "table access in an update"),
