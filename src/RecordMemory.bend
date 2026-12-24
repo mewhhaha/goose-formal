@@ -531,6 +531,8 @@ def accepts(old: Value, new: Scalar) -> Bool:
   match old new:
     case Number{Long{_}} Long{_}: True{}
     case Number{Long{_}} Ones{_}: True{}
+    case Number{Ones{_}} Long{_}: True{}
+    case Number{Ones{_}} Ones{_}: True{}
     case Number{Small{_}} Small{_}: True{}
     case Number{Flag{_}} Flag{_}: True{}
     case _ _: False{}
