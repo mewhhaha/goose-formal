@@ -44,6 +44,8 @@ root struct Work {
     // Such a loop can change one record, at this position, and go through a
     // local array, with a limit of its own.
     general: bool = false, text: u8[>..], list_limit: Text = Text { .. }, written: i64 = -1,
+    // The checked function, and the arguments of its first call of this one.
+    root: i64 = -1, given_first: i64 = -1,
     pending: i64[>..], fields: i64[>..], later: Later[>..],
     // Recursive functions used by the definition being written.
     helpers: u8[>..],
@@ -2430,7 +2432,8 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         if hi.ty == I32 {
             out.append("S.widen32("); expr(c, n.third, work, out); out.push(')');
         } else if hi.kind == N_BINARY && hi.integer == 21 && hi.aux == I64 &&
-           ir.nodes[hi.left].ty == I64 && ir.nodes[hi.right].ty == I64 && !signed_range(ir, c.function) {
+           ir.nodes[hi.left].ty == I64 && ir.nodes[hi.right].ty == I64 && !signed_range(ir, c.function) &&
+           !(work.general && general_loop(ir, c.function)) {
             // Only here can a successful slice check also bound this sum.
             emit_sum(c, hi, work, out);
         } else {
@@ -9696,6 +9699,56 @@ fn append_element(c: Context, id: i64, list: i64, work: Work&, out: u8[>..]&) {
     out.append(", S.Good{S.PendingRow{Nil{}}}))");
 }
 
+// The first call of a function below this node.
+recursive fn call_of(ir: IR, id: i64, symbol: i64) -> i64 {
+    let n = ir.nodes[id];
+    if n.kind == N_CALL && n.symbol == symbol { return id; }
+    for part in [n.left, n.right, n.third] {
+        if part >= 0 {
+            let found = call_of(ir, part, symbol);
+            if found >= 0 { return found; }
+        }
+    }
+    var child = n.first;
+    while child >= 0 {
+        let found = call_of(ir, child, symbol);
+        if found >= 0 { return found; }
+        child = ir.nodes[child].next;
+    }
+    return -1;
+}
+
+fn is_parameter(ir: IR, f: Node, n: Node) -> bool {
+    var id = f.first;
+    while id >= 0 {
+        if n.kind == N_NAME && n.symbol == ir.nodes[id].symbol { return true; }
+        id = ir.nodes[id].next;
+    }
+    return false;
+}
+
+// The slice whose length bounds a loop over this one. The first call can
+// pass an input for another slice, and that length is the same in every
+// round of the caller. Any choice is safe.
+fn bounding_slice(c: Context, base: Node, work: const Work&) -> Node {
+    if work.given_first < 0 || base.kind != N_NAME || base.ty < 0 || !byte_slice(c.ir.types[base.ty]) { return base; }
+    let root = c.ir.nodes[work.root];
+    var fixed = base;
+    var found = false;
+    var arg = work.given_first;
+    var param = c.function.first;
+    while arg >= 0 && param >= 0 {
+        let p = c.ir.nodes[param];
+        if p.ty >= 0 && byte_slice(c.ir.types[p.ty]) && is_parameter(c.ir, root, c.ir.nodes[arg]) {
+            if p.symbol == base.symbol { return base; }
+            if !found { fixed = Node { kind: N_NAME, symbol: p.symbol, ty: p.ty, .. }; found = true; }
+        }
+        arg = c.ir.nodes[arg].next;
+        param = p.next;
+    }
+    return fixed;
+}
+
 // The table or slice that a loop moves through.
 fn loop_table(c: Context, base: Node, work: Work&, out: u8[>..]&) {
     if base.kind == N_NAME && base.ty >= 0 && base.coerced < 0 &&
@@ -9800,6 +9853,13 @@ fn loop_head(ir: IR, f: Node, bs: Binding[>..]&, id: i64, targets: i64, work: Wo
             out.push(')');
             limit = save_text(start, work, out);
             let table = Text { limit.start + 9, limit.end - 1 };
+            let bound = bounding_slice(Context { ir, bs, f, work.written }, source, work);
+            if bound.symbol != source.symbol {
+                out.append("S.visits(");
+                loop_table(Context { ir, bs, f, work.written }, bound, work, out);
+                out.push(')');
+                limit = save_text(start, work, out);
+            }
             // The rows that bound the loop that fills a local array also bound the array.
             if growing_local(ir, source) {
                 if work.list_limit.end == 0 { reject(ir, n, "a local array without a limit"); }
@@ -9812,14 +9872,7 @@ fn loop_head(ir: IR, f: Node, bs: Binding[>..]&, id: i64, targets: i64, work: Wo
             out.append("))");
             test = save_text(start, work, out);
             let bytes = source.kind == N_NAME && byte_slice(ir.types[source.ty]);
-            // The position is less than the length, so the next one is an
-            // exact sum. The Wasm rules also bound a sum by the bytes of the
-            // first parameter.
-            if bytes && work.text[table.start..table.end] == "v0" {
-                out.append(str(", S.apply(~S.endpoint, v", count, ", S.word(1n))"));
-            } else {
-                out.append(str(", S.calculate(S.Plus{}, False{}, S.Exact{}, v", count, ", S.word(1n))"));
-            }
+            out.append(str(", S.calculate(S.Plus{}, False{}, S.Exact{}, v", count, ", S.word(1n))"));
             steps = save_text(start, work, out);
             if if bytes { item.ty != U8 } else { row_type(ir, source.ty) != item.ty } {
                 reject(ir, item, "expected an element of the table");
@@ -9847,7 +9900,8 @@ fn loop_head(ir: IR, f: Node, bs: Binding[>..]&, id: i64, targets: i64, work: Wo
         if ranged { bs.pop(); }
         if found < 0 { reject(ir, n, "expected a loop that moves through a table"); }
         out.append("S.visits(");
-        loop_table(Context { ir, bs, f, work.written }, ir.nodes[ir.nodes[found].left], work, out);
+        let bound = bounding_slice(Context { ir, bs, f, work.written }, ir.nodes[ir.nodes[found].left], work);
+        loop_table(Context { ir, bs, f, work.written }, bound, work, out);
         out.push(')');
         limit = save_text(start, work, out);
         if n.kind == N_WHILE && reads_local_array(ir, n.left) { work.list_limit = limit; }
@@ -13255,6 +13309,11 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, general
         for callee in passes { if callee == index { work.passed = true; } }
         for s in ir.same { if s.function == index { work.same_field = if index == root { s.field } else { -1 }; } }
         for s in given { if s.function == index { work.same_field = s.field; } }
+        if work.general && index != root {
+            let call = call_of(ir, f.right, ir.nodes[index].symbol);
+            work.root = root;
+            work.given_first = if call >= 0 { ir.nodes[call].first } else { -1 };
+        }
         ordinal++;
         work.shared.append(shared);
         work.sequence = sequence;
