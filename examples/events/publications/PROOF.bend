@@ -449,7 +449,7 @@ def followed(v: S.Value, f: @+r:S.Value -> S.Value, g: @+r:S.Value -> S.Value, s
 
 def modelled(+r: S.Value, +wide: Bool) -> S.Value:
   S.chain(S.update(S.settle(Model.callee1(S.member(r,2n),S.word(35n),S.word(11n),wide)),r,2n),+r =>
-    stored(Model.callee3(r,S.word(L.kind(wide)),wide),r))
+    stored(Model.callee2(r,S.word(L.kind(wide)),wide),r))
 
 def begun(+events: List<&2,List<&2,Nat>>, +on: Bool, +code: List<&2,Nat>, +locals: List<&2,List<&2,Nat>>, +params: Nat, wide: Bool) ->
   {Model.run(True{},False{},events,on,code,locals,params,wide) ==
@@ -476,7 +476,7 @@ def placed(+a: S.Atom, +wide: Bool, +local: S.Value) -> S.Value:
     S.apply(~S.pair,local,S.apply(~S.pair,Model.callee0(S.Good{a},S.word(33n),i,wide),Model.callee1(S.member(S.Good{a},2n),S.word(33n),i,wide))))
 
 def allocating(+a: S.Atom, wide: Bool) ->
-  {Model.callee3(S.Good{a},S.word(L.kind(wide)),wide) == S.bind(fresh(a,wide),+v => placed(a,wide,v)) : S.Value}:
+  {Model.callee2(S.Good{a},S.word(L.kind(wide)),wide) == S.bind(fresh(a,wide),+v => placed(a,wide,v)) : S.Value}:
   match wide:
     case True{}: {==}
     case False{}: {==}
@@ -493,8 +493,8 @@ def kept(+a: S.Atom, +wide: Bool, +e: G.Env, +v: S.Value) ->
   {==}
 
 def allocated(+a: S.Atom, +wide: Bool, +r1: S.Value, +r0: S.Value) ->
-  {Model.callee3(S.Good{a},S.word(L.kind(wide)),wide) == G.execute(saver(False{}),late(S.Good{a},r1,r0,wide),S.Exact{}) : S.Value}:
-  +call = Model.callee3(S.Good{a},S.word(L.kind(wide)),wide)
+  {Model.callee2(S.Good{a},S.word(L.kind(wide)),wide) == G.execute(saver(False{}),late(S.Good{a},r1,r0,wide),S.Exact{}) : S.Value}:
+  +call = Model.callee2(S.Good{a},S.word(L.kind(wide)),wide)
   +here = late(S.Good{a},r1,r0,wide)
   +k = inner(saver(False{}))
   %Equal.sym(G.Expr,saver(False{}),open_local(saver(False{}),k),localized(False{})) : {call == G.execute(_,here,S.Exact{}) : S.Value}
@@ -509,10 +509,10 @@ def replaced(+c: G.Expr, +a: S.Atom, +r1: S.Value, +r0: S.Value, +wide: Bool) ->
   {==}
 
 def second(+wide: Bool, +r1: S.Value, +r0: S.Value, +a: S.Atom) ->
-  {stored(Model.callee3(S.Good{a},S.word(L.kind(wide)),wide),S.Good{a}) == G.execute(after(2n,False{}),late(S.Good{a},r1,r0,wide),S.Exact{}) : S.Value}:
+  {stored(Model.callee2(S.Good{a},S.word(L.kind(wide)),wide),S.Good{a}) == G.execute(after(2n,False{}),late(S.Good{a},r1,r0,wide),S.Exact{}) : S.Value}:
   +here = late(S.Good{a},r1,r0,wide)
   +call = G.execute(saver(False{}),here,S.Exact{})
-  %Equal.sym(S.Value,Model.callee3(S.Good{a},S.word(L.kind(wide)),wide),call,allocated(a,wide,r1,r0)) :
+  %Equal.sym(S.Value,Model.callee2(S.Good{a},S.word(L.kind(wide)),wide),call,allocated(a,wide,r1,r0)) :
     {stored(_,S.Good{a}) == G.execute(after(2n,False{}),here,S.Exact{}) : S.Value}
   %Equal.sym(G.Expr,after(2n,False{}),open_save(after(2n,False{}),saver(False{})),split(False{})) :
     {stored(call,S.Good{a}) == G.execute(_,here,S.Exact{}) : S.Value}
@@ -527,7 +527,7 @@ def first(+wide: Bool, +r0: S.Value, +a: S.Atom) ->
     {modelled(S.Good{a},wide) == G.execute(_,next(S.Good{a},env(r0,wide)),S.Exact{}) : S.Value}
   %Equal.sym(S.Value,G.execute(open_next(after(1n,False{}),k),next(S.Good{a},env(r0,wide)),S.Exact{}),
       S.chain(bytes,+r => G.execute(k,late(r,S.Good{a},r0,wide),S.Exact{})),appended(k,a,wide,r0)) : {modelled(S.Good{a},wide) == _ : S.Value}
-  followed(bytes,+r => stored(Model.callee3(r,S.word(L.kind(wide)),wide),r),+r => G.execute(k,late(r,S.Good{a},r0,wide),S.Exact{}),
+  followed(bytes,+r => stored(Model.callee2(r,S.word(L.kind(wide)),wide),r),+r => G.execute(k,late(r,S.Good{a},r0,wide),S.Exact{}),
     +b => second(wide,S.Good{a},r0,b))
 
 def running(+events: List<&2,List<&2,Nat>>, +on: Bool, +code: List<&2,Nat>, +locals: List<&2,List<&2,Nat>>, +params: Nat, +wide: Bool) ->
