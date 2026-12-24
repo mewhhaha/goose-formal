@@ -24,6 +24,17 @@ def reject(check, reason):
         raise AssertionError(f"missing rejection for {reason}")
 
 
+def copied(nodes, i):
+    """Copy an expression, so that a changed row does not share its nodes."""
+    if i == -1:
+        return -1
+    new = max(nodes) + 1
+    nodes[new] = {**nodes[i], "id": new}
+    for key in ("left", "right", "third", "first", "next"):
+        nodes[new][key] = copied(nodes, nodes[i][key])
+    return new
+
+
 def check_member(folder, name):
     capture.replay_rows(folder)
     saved = json.loads((folder / "capture.json").read_text())
@@ -64,10 +75,10 @@ def check_member(folder, name):
     # Reproject each fixture from the checked rows before comparing it
     # with any archived model or hash. Both tables have u64 elements.
     for node, key, value, reason in (
-        (word, "left", other["left"], "bound on the same table"),
-        (word, "right", other["right"], "reload at that cursor"),
-        (step, "right", six["id"], "unit cursor step"),
-        (bound, "third", hit["right"], "early return in a word scan"),
+        (word, "left", copied(nodes, other["left"]), "bound on the same table"),
+        (word, "right", copied(nodes, other["right"]), "reload at that cursor"),
+        (step, "right", copied(nodes, six["id"]), "unit cursor step"),
+        (bound, "third", copied(nodes, hit["right"]), "early return in a word scan"),
         (magnitude, "integer", 2, "detached return -1"),
     ):
         old = node[key]
