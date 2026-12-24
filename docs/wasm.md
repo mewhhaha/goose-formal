@@ -772,13 +772,39 @@ run in stages, and [SearchCounterRun](../src/SearchCounterRun.bend)
 states the machine after each append. Each stage takes the kernel about
 a second. In one piece the same run does not finish.
 
+#### A query that selects the writer
+
+`cc_array_value_ref` first asks `cc_image_type` about the type, which can
+change the cache in the program record. An array that is kept as an image
+gets a new reference, its declaration and an assignment. Any other value
+goes to `cc_temporary_ref`. `queried_counter` cuts the body after the
+query. The query runs on the first record under the rules for recursive
+queries, and one of the two writers then runs on the second record under
+the rules above. The answer holds both final records.
+
+- Only reads of arguments may stand before the query, because both
+  writers start from the locals at entry.
+- The query never gets the second record. A writer never gets the first
+  one, not even to read it.
+- The first writer keeps its record in local one. The model renames that
+  to local zero, and the writer may not assign either of the two.
+- The first writer has to leave through its own branch. Falling into the
+  second one makes the result a fault.
+- The second writer has to be one call whose number is the answer.
+
+[ArrayRefQuery](../src/ArrayRefQuery.bend) proves the query,
+[ArrayRefRun](../src/ArrayRefRun.bend) the stages of the first writer and
+[ArrayRefMachine](../src/ArrayRefMachine.bend) joins them. The proof of
+the second writer is the one of `cc_temporary_ref`, with the slots, texts
+and room of the caller in `BINDINGS.bend`.
+
 [The test](../tests/field_counters.py) runs the bodies in Node and
 compares the answer, the text and the other fields. It then changes the
 checked IR, the audited declaration and single instructions. Each change
 of an instruction must break a named lemma.
 
 ```sh
-./gooxedo batch "$SELFHOST/main.goose" examples/compiler.json --only cc_ref_temp --only cc_ref_start --only cc_temporary_ref --wasm -O2
+./gooxedo batch "$SELFHOST/main.goose" examples/compiler.json --only cc_ref_temp --only cc_ref_start --only cc_temporary_ref --only cc_array_value_ref --wasm -O2
 python3 tests/field_counters.py path/to/each-proof-folder
 ```
 

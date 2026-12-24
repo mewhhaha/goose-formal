@@ -698,7 +698,8 @@ class Target:
                             arena = "True" if self.metadata["push_arena"] else "False"
                             columns = columns.replace("W.Unknown{}", f"W.Append{{W.Spare{{{arena}{{}}}}}}")
                         columns = f"W.SliceAt{{{field['offset']}n, {columns}}}"
-                    elif capture.revision is not None and field["ordinal"] != capture.revision:
+                    elif (capture.revision is not None and field["ordinal"] != capture.revision
+                          and not (index and "record" in (capture.emission or {}))):
                         columns = f"W.ReadOnly{{{columns}}}"
                     if packed_bytes(table):
                         params[i] = "+" + params[i]
@@ -1104,6 +1105,15 @@ def limits():
             if wide:
                 del common[3]
                 arguments_[3] = "0n" if depth else "False{}"
+            if capture.emission and "record" in capture.emission:
+                # Local zero holds the queried record. State it for any
+                # argument of the query, with nothing in the other inputs.
+                own = range(len(capture.projected["observed"]))
+                seen = {*(f"p{i}" for i in own), "record", *(f"{part}{i}" for i in own for part in ("data", "header"))}
+                blank = lambda p: "Nil{}" if "List<" in p.split(": ", 1)[1] else "0n"
+                common = [p for p, name in zip(params, names) if name in seen]
+                common.insert(len(own), "key: Nat")
+                arguments_ = [name if name in seen else blank(p) for p, name in zip(params, names)]
             words += f"\ndef headers({', '.join(common)}) -> W.Locals:\n  inputs({', '.join(arguments_)})\n"
         plan = ""
         if "procedure" in self.metadata:
@@ -1257,6 +1267,8 @@ def writer_space(ir, functions, index=0):
                 return 11, []
             size = early = 0
             lengths = []
+            # A query selects one of two counting writers.
+            chosen = body == nodes[functions[0]["root"]]["right"] and "record" in functions[0].get("emission", {})
             for stmt in chain(nodes, nodes[body]["first"]):
                 source = nodes[stmt["right"]] if stmt["kind"] == 10 and stmt["right"] >= 0 else None
                 if source and source["kind"] == 20 and ir["symbols"][source["symbol"]]["node"] in counting:
@@ -1267,6 +1279,11 @@ def writer_space(ir, functions, index=0):
                     continue
                 # A range loop here only counts. The source capture refuses writes in it.
                 if stmt["kind"] in (10, 29, 36) or stmt["id"] in fills:
+                    continue
+                if chosen and stmt["kind"] == 27:
+                    # The writer in this arm returns, or the last one runs.
+                    fields.add(stmt["right"])
+                    early, lengths = block(stmt["right"])
                     continue
                 if root in counting and stmt["kind"] == 27 and nodes[nodes[stmt["right"]]["first"]]["kind"] == 33:
                     # An early return of a number writes nothing.
@@ -1280,6 +1297,10 @@ def writer_space(ir, functions, index=0):
                         early = max(early, size + added)
                     else:
                         size += added
+                elif stmt["kind"] == 33 and chosen and nodes[stmt["first"]]["kind"] == 20:
+                    added, used = amount(nodes[stmt["first"]])
+                    size += added
+                    lengths.extend(used)
                 elif stmt["kind"] == 33 and (stmt["first"] < 0 or root in counting):
                     # A counting writer returns its saved number last.
                     expect(fields and body in fields, "unexpected empty writer return")
@@ -1728,7 +1749,9 @@ def decode(ir, captured, source, indices, module):
                and not meta.get("result_abi"), "unbound recursive query")
         meta["limited"] = limited
     elif nested:
-        expect(nested.keys() <= bodies.keys() and "scratch_bytes" not in meta and (not recursive or aggregate or found or descent or tail)
+        # Only the writers behind a query can use a frame.
+        counter = "record" in (captured.emission or {})
+        expect(nested.keys() <= bodies.keys() and ("scratch_bytes" not in meta or counter) and (not recursive or aggregate or found or descent or tail)
                and not meta.get("result_abi"), "unbound nested recursive query")
         if aggregate:
             expect(all(meta["calls"].count([i, 2]) == count + 1 for i, count in nested.items()),
