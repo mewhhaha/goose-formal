@@ -3037,8 +3037,9 @@ def audit_inputs(kernel, signature, capture, function, target):
                     fixed = target["spare_bytes"] if target is not None else 0
                 capacity = contract_nat(fixed)
                 for j, pos in enumerate(target.get("spare_lengths", []) if target else []):
-                    if (type(pos) is not int or pos != turns and not len(fields) <= pos < len(params)
-                            or pos == buffer or params[pos] != 12):
+                    # The text that the root counts over is a field of its record.
+                    if (type(pos) is not int or pos != turns and (
+                            not len(fields) <= pos < len(params) or pos == buffer or params[pos] != 12)):
                         raise ValueError("invalid input slice in writer reservation")
                     count = f"(Semantics_3a_count x{pos})"
                     capacity = f"(Nat.add {capacity} {count})" if j or fixed else count

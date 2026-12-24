@@ -10892,7 +10892,9 @@ def capture_root(ir, root, *, specialization=False, separate_masks=False):
         if fn.get("link") == "cells":
             parameters = fields + [5, 5, 5]
         if writer := fn.get("writer"):
-            parameters = [12 if t in (writer["id"], writer.get("slice_id")) else t for t in parameters]
+            # A byte array of the record can have the type of the output.
+            kinds = (writer["id"], writer.get("slice_id"))
+            parameters = fields + [12 if t in kinds else t for t in parameters[len(fields):]]
     elif writer := fn.get("writer"):
         parameters = [12, *(12 if t == writer.get("slice_id") else t for t in fn["params"][1:])]
     count = len(fields) if records else 0
