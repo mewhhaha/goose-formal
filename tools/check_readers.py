@@ -69,7 +69,14 @@ def main(args):
     functions = []
     for request in requests:
         module = paths.index((request.module or source).resolve())
-        functions.append((request.function, str(lookup.select(request.function, request.params, module)["id"])))
+        root = str(lookup.select(request.function, request.params, module)["id"])
+        try:
+            captured = lookup.read(request.function, request.params, module, request.general)
+        except ValueError:
+            captured = None  # tools/check_calls.py reports it.
+        # As in gooxedo, a plus sign selects the general reading of loops.
+        general = "+" if captured is not None and captured.evidence.get("general") else ""
+        functions.append((request.function, general + root))
 
     def read(group):
         result = subprocess.run([*command, *(word for pair in group for word in pair)], input=ir, capture_output=True)

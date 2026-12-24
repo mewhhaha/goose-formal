@@ -1351,6 +1351,9 @@ def compiler_runtime(name, folder):
     elif name == "cg_result_types":
         import number_list
         number_list.check(folder)
+    elif name in ("expansion_hide", "life_named_result_push", "ws_push_unique_i32", "cg_ws_push_unique_res"):
+        import array_push
+        array_push.check(folder)
     elif name in ("life_par_sr_set", "life_par_ss_set"):
         import paged_writer
         paged_writer.check(folder)
@@ -1454,6 +1457,9 @@ def compiler_runtime(name, folder):
     elif name == "cache_expect":
         import byte_cursor
         byte_cursor.match(folder)
+    elif name == "format_token_location":
+        import location_text
+        location_text.check(folder)
     elif name in ("cache_parse_uint", "driver_number", "driver_size"):
         import decimal_text
         decimal_text.check(folder)
@@ -1530,6 +1536,9 @@ def compiler_runtime(name, folder):
     elif name == "opt_len_target_into":
         import record_answers
         record_answers.len_target(folder)
+    elif name == "opt_length_le":
+        import length_le
+        length_le.check(folder, GOOSEW)
     elif name == "opt_sym_const_ub":
         import constant_bound
         constant_bound.check(folder, GOOSEW)
@@ -4218,6 +4227,7 @@ def core_checks(work):
     import field_order
     import fixed_writers
     import conditional_pair
+    import loop_writers
     overlapping(work, [
         (wasm_immediates.check, work),
         (wasm_control.check, work),
@@ -4253,6 +4263,8 @@ def core_checks(work):
         (scan_flags.unsupported, work, GOOSEW),
         (fall_through.verify,),
         (fall_through.refused, work, GOOSEW),
+        (loop_writers.verify,),
+        (loop_writers.refused, work, GOOSEW),
         (record_positions.verify,),
         (record_positions.positions, work, GOOSEW),
         (record_values.verify,),
@@ -4346,6 +4358,8 @@ def writer_checks(work):
     after_walk.fixture(GOOSEW)
     import number_list
     number_list.fixture(GOOSEW)
+    import array_push
+    array_push.fixture(GOOSEW)
     import cached_search
     cached_search.check(GOOSEW)
     import procedures
@@ -4369,6 +4383,12 @@ def writer_checks(work):
     nested_entry.fixture()
     import nested_scans
     nested_scans.fixture(GOOSEW)
+    import each_condition
+    each_condition.verify()
+    import loop_sources
+    loop_sources.verify(GOOSEW)
+    import loop_limits
+    loop_limits.fixture(GOOSEW)
     checked_casts(work)
     import list_links
     list_links.fixture(work)

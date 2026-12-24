@@ -437,33 +437,67 @@ model of the function.
 
 [cg_result_types](../examples/codegen/result-types/LAWS.bend) reads a
 `Program&` and pushes to an `i64[>..]&` in a later parameter. The array is
-the only field of its own exclusive reference, and every other record is
-read-only and of a different type. The source projection accepts a push of
-an i64, or of an i32 that is sign-extended, at any point of an update. It
-also accepts a `while` over a nonnegative i64 cursor whose body pushes one
-number and then moves the cursor to an i32 link of a table in another
-record. The [meaning](../src/Goose.bend) evaluates the number before the
+the only field of its own exclusive reference, and every other record, if
+there is one, is read-only and of a different type. The source projection
+accepts a push of an i64, an i32 or a record, at any point of an update. An
+i32 can be sign-extended to an i64 element. It also accepts a `while` over a
+nonnegative i64 cursor whose body pushes one number and then moves the
+cursor to an i32 link of a table in another record. The [meaning](../src/Goose.bend) evaluates the number before the
 cursor moves. A visit to an index outside the table faults, and so does one
 visit more than the table has rows.
 
 The interpreter mode `run_collect` in [Wasm.bend](../src/Wasm.bend) follows
-one push at a time. It checks the free space for exactly one element of
-eight bytes, stores that element at the old end, and then moves the cursor
+one push at a time. It checks the free space for exactly one element,
+stores that element at the old end, and then moves the cursor
 of the pool and the length by one. A store anywhere else, a second store, a
 store of another width and a missing length all have no result. A walk
 cannot begin, and a visit or the function cannot end, while a push is open.
-No stack frame can be opened in this mode. A loop has to start by leaving on
-a negative cursor and each visit has to end by continuing or leaving it.
-After the loop, the cursor and every other local that the loop assigned are
-unknown.
+A loop that pushes has to start by leaving on a negative cursor and each
+visit has to end by continuing or leaving it. After the loop, the cursor and
+every other local that the loop assigned are unknown.
+
+A record is first built in the stack frame, one column after the other in
+declaration order, and then copied to the array. The copy needs every
+column at its own offset and width, with no gap, and the exact size of a
+row. [expansion_hide](../examples/expansion/hide/LAWS.bend) pushes such a
+row. The frame has to be closed before the function returns.
+
+A function may also search the array before it pushes, as
+[ws_push_unique_i32](../examples/lists/push-unique/LAWS.bend) and
+[cg_ws_push_unique_res](../examples/lists/push-unique-from/LAWS.bend) do.
+The source projection accepts one such loop, over the elements or over
+`start..array.len`, whose only action is to return at an element that
+passes a test. The interpreter runs the compiled loop only if its body has
+no store, frame, or memory growth. Each visit has to leave the loop, leave
+the function or continue with another cursor. A visit may read the array
+and the read-only records. The visits that go on are at most as many as the
+array has elements, then one more visit may leave the loop. Anything longer
+is a fault. A search that starts at a negative index has no result unless
+it returns early, even if its test reads no element.
 
 The array owns its pool. Its header, elements and pool are pairwise
 disjoint and disjoint from the program record, its table headers and its
-rows. The pool cursor starts at the end of the last element. The remaining
+rows. Goose does not enforce this: it accepts `f(p, p.ids)`, where the
+array is a field of the record that `f` only reads. A read of `p.ids` after
+a push then sees the new element, but the proved result does not. The
+statement says nothing about such a call, and a caller has to exclude it.
+The pool cursor starts at the end of the last element. The remaining
 reservation holds every pushed element, one for each row of the list, and is
 within current memory of fewer than 65536 pages. The header alias tag is
-zero. The [rejection test](../tests/number_list.py) runs changed bodies
-through the interpreter and compares each result.
+zero. The rejection tests for [walks](../tests/number_list.py) and for
+[rows and searches](../tests/array_push.py) run changed bodies
+through the interpreter and compare each result.
+
+### Reads beside an output buffer
+
+A loop may read a record's text after the function has written to its
+byte buffer. The model of `format_token_location` therefore assumes that the
+buffer's header, bytes and allocator metadata are disjoint from the
+record, its table headers and its tables. `W.Apart` marks such an output,
+and the capture requests it only for a loop that counts over one text.
+The length of that text bounds the visits. The receipt states the
+separation, as for every writer beside records, and the free space: 130
+bytes and the length of the whole text, not only of the path.
 
 ### Compiler event recording
 
@@ -1674,6 +1708,45 @@ functions without a loop (`wrappers`). The kernel compares these lists
 with laws about each callee's code. A missing or misplaced index is an
 error. The linker replaces the leaves first and the recursions after
 them, each with a budget taken from the current tables.
+
+### Read-only functions with any loops
+
+A function that only reads can have `while` loops, `for` loops over an
+i64 range, a slice or a table, and any nesting of these with `break`,
+`continue`, `return`, assignments and branches. Selection first tries
+the shapes described above. Only when none of them fits does it capture
+the whole call graph [one statement at a time](../trusted/general_loops.py),
+which the evidence records as `general`.
+A plan entry with `"general": true`, or the option `--general`, asks for
+this reading even if a known shape fits. The automatic proof needs that
+for [`cc_place_type`](../examples/loops/cc_place_type.json), whose loop
+also fits a shape that has only handwritten proofs.
+
+Every loop runs a limited number of rounds, taken from the inputs: one
+for each element of the slice or row of the table that it moves through,
+and one for the last test. The capture picks the slice or table that the
+loop runs over, or else the first one read at an index the loop changes. Running
+out is a fault in the source model and a trap in the
+[Wasm model](wasm.md#a-limit-for-each-loop). A limit that doesn't fit the loop
+can therefore lose a proof, but not make a wrong one pass. `loops` in the
+capture lists these limits in source order, and the kernel compares them
+with the limits of the compiled code.
+
+A round starts by binding every live name again, in one fixed order. This
+changes no value. It gives the state the same form before each round, so
+the [generator](../proof_loops.py) can find the induction statements by
+running one round and generalizing the result. It proves by induction
+that the model agrees with the source, that every admitted input returns
+and that the compiled code gives the same answer.
+
+Not covered are writes, table growth, records built by the
+function, and loops that move through nothing the inputs bound.
+
+[Generated programs](../tests/loop_sources.py) compare the captured
+meaning with native runs, including programs that have to fault.
+[Runtime tests](../tests/loop_functions.mjs) compare the compiled
+[compiler functions](../examples/loops) with their source on random
+tables, including indices outside a table.
 
 ## Versions and provenance
 

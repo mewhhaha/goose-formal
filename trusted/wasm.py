@@ -11,9 +11,11 @@ import re
 
 from . import procedure
 from .capture import (by_value, called_queries, chain, leaves, limited_queries, nested_entry, nested_queries,
-                      output_bytes, packed_bytes, projected_records, read_only, row, self_calls, value_positions)
+                      output_bytes, packed_bytes, projected_records, read_only, record_positions, row,
+                      self_calls, value_positions)
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
                      initialized_output, output_imports, saves_page_mark, scan_binding, skip_body)
+from .loops import compiled_shape, local_width, source_shape
 from .obligations import offset_cases
 
 
@@ -759,7 +761,7 @@ class Target:
                 images = packed_images(self.metadata.get("growth_images", []))
                 slot = f"W.Rows{{ptr0, {capture.writer['growth']}n, {images}, p0}}"
             elif i == capture.output_input:
-                image = "W.Unknown{}"
+                image = "W.Apart{}" if "turns" in capture.writer else "W.Unknown{}"
                 if data := self.metadata.get("static_data"):
                     a = data["address"]
                     values = ", ".join(f"{b}n" for b in data["bytes"])
@@ -897,7 +899,7 @@ def direct():
             recursion = recursion.replace("E.direct_child(", "E.depth_child(")
         if deep:
             recursion = recursion.replace("E.direct_child(code(),recursion())", self_call(
-                "code()", "recursion()", len(capture.evidence["functions"][0]["params"])))
+                "code()", "recursion()", capture.evidence["functions"][0]))
         if nest:
             count = len(capture.evidence["functions"][0]["params"])
             for law, inside, loops in (("E.self_call(code(),recursion(),False{})", "False", "True"),
@@ -914,11 +916,11 @@ def scan_loop():
   {{==}}
 
 """
-        for i in limited:
+        for i, query in zip(limited, limited_queries(capture.evidence["functions"])):
             definitions = (f"def target{i}() -> W.Immediate:\n  {groups(i)}\n\n"
                            f"def return{i}() -> W.Code:\n  W.End{{}}\n\n" + definitions)
             recursion += f"""law direct{i}:
-  {{{self_call(f"callee{i}()", f"target{i}()", arities[i])} == True{{}} : Bool}}
+  {{{self_call(f"callee{i}()", f"target{i}()", query)} == True{{}} : Bool}}
 
 def direct{i}():
   {{==}}
@@ -983,8 +985,10 @@ def backedge{i}():
 
 """
                 if counts[i] == 2 or below is not None:
+                    child = (f"E.site_as(callee{i}(),target{i}(),{arities[i]}n,False{{}},True{{}})" if arities[i] > 3 else
+                             f"E.direct_child(callee{i}(),target{i}())")
                     recursion += f"""law direct{i}:
-  {{E.direct_child(callee{i}(),target{i}()) == True{{}} : Bool}}
+  {{{child} == True{{}} : Bool}}
 
 def direct{i}():
   {{==}}
@@ -1121,6 +1125,15 @@ law compiled:
         return (program, finish) if manual else (program + finish, "")
 
 
+def text_input(function, position, field):
+    """The input that holds a byte array of a record parameter."""
+    records = projected_records(function)
+    which = record_positions(function).index(position)
+    ordinal = records[which]["fields"].index(field)
+    return (sum(len(r["observed"]) for r in records[:which])
+            + next(i for i, f in enumerate(records[which]["observed"]) if f["ordinal"] == ordinal))
+
+
 def writer_space(ir, functions, index=0):
     """Fixed maximum over early exits, plus every possible slice length."""
     nodes, sizes = ir["nodes"], {}
@@ -1154,6 +1167,16 @@ def writer_space(ir, functions, index=0):
             return ty["size"]
 
         def length_of(arg):
+            if arg["kind"] == 23:
+                # A part of a record's text is no longer than the text. Name its
+                # record by position and its field by declaration.
+                text = nodes[arg["left"]]
+                text = nodes[text["left"]] if text["kind"] == 18 else text
+                holder = nodes[text["left"]]
+                name = nodes[holder["left"]] if holder["kind"] == 18 else {}
+                expect(root == functions[0]["root"] and text["kind"] == 21 and name.get("kind") == 17
+                       and name["symbol"] in inputs, "expected a part of a record's text")
+                return inputs[name["symbol"]], text["symbol"]
             expect(arg["kind"] == 17 and arg["symbol"] in inputs
                    and ir["types"][arg["type_id"]]["size"] == 8,
                    "expected a whole input slice in a writer call")
@@ -1218,7 +1241,8 @@ def writer_space(ir, functions, index=0):
                     size += added
                     lengths.extend(used)
                     continue
-                if stmt["kind"] in (10, 36) or stmt["id"] in fills:
+                # A range loop here only counts. The source capture refuses writes in it.
+                if stmt["kind"] in (10, 29, 36) or stmt["id"] in fills:
                     continue
                 if root in counting and stmt["kind"] == 27 and nodes[nodes[stmt["right"]]["first"]]["kind"] == 33:
                     # An early return of a number writes nothing.
@@ -1269,8 +1293,15 @@ def writer_space(ir, functions, index=0):
     return reservation(functions[index]["root"])
 
 
-def self_call(code, index, arity):
-    """The test for a call of a function to itself, outside its loops."""
+def self_call(code, index, query):
+    """The test for a call of a bounded query to itself.
+
+    A query that marks its rows makes its calls in the loop over them, and
+    any other query makes at least one outside its loops.
+    """
+    arity = len(query["params"])
+    if "marks" in query["deep"]:
+        return f"E.site_as({code},{index},{arity}n,False{{}},True{{}})"
     if arity > 3:
         return f"E.site_as({code},{index},{arity}n,True{{}},False{{}})"
     return f"E.{'depth' if arity == 3 else 'direct'}_child({code},{index})"
@@ -1347,7 +1378,7 @@ def decode(ir, captured, source, indices, module):
         fn = functions[0]
         numbers = len(fn["params"]) - 1
         expect(fn["params"] == [fn["projected"]["id"], *[5] * numbers] and fn["slots"] == list(range(1 + numbers))
-               and (numbers == 2 if "last" in deep else 1 <= numbers <= 4)
+               and (numbers == 2 if "last" in deep else 1 <= numbers <= (5 if "marks" in deep else 4))
                and fn["results"] == [1]
                and "fold" not in fn and not search and fn.get("revision") is None and "result_abi" not in meta,
                "invalid depth-limited query ABI")
@@ -1606,7 +1637,8 @@ def decode(ir, captured, source, indices, module):
         if lengths:
             if captured.projected:
                 # Name the inputs. They list the fields of all records first.
-                lengths = [len(captured.fields) + value_positions(functions[0]).index(i) for i in lengths]
+                lengths = [text_input(functions[0], *i) if type(i) is tuple else
+                           len(captured.fields) + value_positions(functions[0]).index(i) for i in lengths]
             meta["spare_lengths"] = lengths
         if images.ranges:
             expect(len(images.ranges) == 1, "expected one static byte range")
@@ -1721,6 +1753,31 @@ def decode(ir, captured, source, indices, module):
               if "rounds" in f and indices.get(f["root"]) in bodies]
     if rounds:
         meta["rounds"] = rounds
+    if any("loops" in f for f in functions):
+        # A function without a body of its own here was copied into its callers.
+        # Compare the nesting for a clear message. A loop that gets another
+        # loop's limit or none can only lose an answer.
+        for body in bodies.values():
+            # A product with a computed right operand, such as 2 * (i + 1), is
+            # dynamic. Both views encode i64.mul, and Encode checks the bytes.
+            if body.split is None:
+                body.code = re.sub(r"(W\.Step\{W\.(?:Add|Sub)64\{\},\s*W\.Step\{W\.)Mul64\{\}", r"\1Product64{}", body.code)
+        copied = {}
+        for f in reversed(functions[1:]):
+            i = indices.get(f["root"])
+            if i is not None and i not in bodies:
+                nesting = (source_shape(f["loops"], copied) if f.get("loops") else
+                           compiled_shape(sequence(module.body(i)[0], lambda _: 0)))
+                if nesting:
+                    copied[f["root"]] = nesting
+        expect(compiled_shape(bodies[main].code) == source_shape(functions[0].get("loops", []), copied),
+               "the compiled loops differ from the loops in the source")
+        looping = [(indices[f["root"]], f) for f in functions[1:] if f.get("loops") and f["root"] not in copied]
+        expect(all(i in bodies and compiled_shape(bodies[i].code) == source_shape(f["loops"], copied) for i, f in looping),
+               "the compiled loops of a callee differ from the loops in the source")
+        meta["loops"] = {"width": local_width(bodies[main].code),
+                         "callees": [[i, f["root"], local_width(bodies[i].code)] for i, f in looping],
+                         "copied": [[root, len(nesting)] for root, nesting in copied.items()]}
     if meta["calls"]:
         meta["index_encoding"] = "uleb2"
     return Target(meta, bodies)
