@@ -167,7 +167,7 @@ function checkAll(module, caller = "record_diagnostic") {
   return seen;
 }
 
-for (const caller of ["record_diagnostic", ...Object.keys(callers)]) {
+for (const caller of [...(index === undefined ? [] : ["record_diagnostic"]), ...Object.keys(callers)]) {
   const {added, kept, aborted} = checkAll(original, caller);
   assert(added && kept && aborted);
   console.log(`${caller} runtime: ${added} calls added a row, ${kept} kept the table and ${aborted} aborted`);

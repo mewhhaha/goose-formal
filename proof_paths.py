@@ -641,25 +641,21 @@ class Search:
         while True:
             try:
                 return self.prove(*data)
-            except (Repeated, Unsupported) as stop:
-                if isinstance(stop, Unsupported):
+            except Repeated:
+                pass
+            except Unsupported as stop:
+                if not self.signs and "after Z.high(63n" in str(stop):
                     # A subtraction asks for the sign of a number that a test compares with zero.
-                    if self.signs or "after Z.high(63n" not in str(stop):
-                        raise
                     self.signs = True
-                helpers, definitions, self.size, memo, shared, uses = before
-                del self.helpers[helpers:], self.definitions[definitions:]
-                self.memo, self.shared, self.uses = dict(memo), dict(shared), dict(uses)
-                self.active, self.path, self.decided, self.facts = set(), [], {}, {}
-            except Unsupported:
-                if not self.remember or self.literals:
+                elif self.remember and not self.literals:
+                    # Most proofs don't need this, so it only runs after a failure.
+                    self.literals = True
+                else:
                     raise
-                # Most proofs don't need this, so it only runs after a failure.
-                self.literals = True
-                helpers, definitions, self.size, memo, shared, uses = before
-                del self.helpers[helpers:], self.definitions[definitions:]
-                self.memo, self.shared, self.uses = dict(memo), dict(shared), dict(uses)
-                self.active, self.path, self.decided, self.facts = set(), [], {}, {}
+            helpers, definitions, self.size, memo, shared, uses = before
+            del self.helpers[helpers:], self.definitions[definitions:]
+            self.memo, self.shared, self.uses = dict(memo), dict(shared), dict(uses)
+            self.active, self.path, self.decided, self.facts = set(), [], {}, {}
 
     def decision(self, pivot):
         """The recorded outcome of a test that the path has already made."""
