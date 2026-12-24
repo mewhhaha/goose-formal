@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from trusted import modulecheck, syntax
-from trusted.capture import TABLES, Projection, ReadTable, chain, read_root
+from trusted.capture import TABLES, Projection, ReadTable, called_functions, chain, read_root
 from trusted.contracts import unique_keys
 from trusted.kernel import digest
 
@@ -212,7 +212,7 @@ def summarize(folder, archive, calls, replay):
                 raise ValueError(f"capture mismatch for {root}")
             conditions = {r["index"]: r["requires"] for r in receipt.get("contracts", {}).get("calls", [])}
             row["captured_calls"] = []
-            for fn in json.loads(captured)["functions"][1:]:
+            for fn in called_functions(json.loads(captured)["functions"]):
                 dep = members.get(fn["root"])
                 if fn["root"] in origins:
                     status = "specialization"
