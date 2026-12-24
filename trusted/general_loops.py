@@ -537,7 +537,7 @@ class GeneralLoops:
             if given is None or given not in caller["slots"]:
                 continue
             if caller is root:
-                item["bound"] = ["length", root["slots"].index(given)]
+                item.setdefault("bound", ["length", root["slots"].index(given)])
             else:
                 self.unsettled.setdefault(caller["root"], []).append((item, given))
 

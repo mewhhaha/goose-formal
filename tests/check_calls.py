@@ -87,6 +87,12 @@ class CallConditions(unittest.TestCase):
                 summary, _ = modulecheck._match_calls(Path(folder), archive)
                 self.assertEqual((summary["unconditional"], summary["other_table"]), wanted)
                 self.assertEqual(summary["pairs"], 1)
+        with tempfile.TemporaryDirectory() as folder:
+            call = dict(index=1, root=1, function="store")
+            archive = [write(Path(folder), 1, [store]),
+                       write(Path(folder), 2, [dict(index=0, root=2, function="caller"), call])]
+            with self.assertRaisesRegex(ValueError, "on one side only"):
+                modulecheck._match_calls(Path(folder), archive)
 
     def test_selected_callers(self):
         members = {1: member("load", entry=NEEDS), 2: member("a", (1, 1, "load")), 3: member("b", (1, 1, "load"))}

@@ -1170,7 +1170,8 @@ limit says before the run starts. The limits of the stack and of the runner's ow
 come from the original body. A callee gets four turns for each step of its plan,
 because its code already holds the copies, whose number depends on the inputs. The rounds
 of a loop are copies of one body, so the stack that a callee needs is that of
-one round. A limit that is too small faults. The limit of a loop over a slice
+one round. This relies on the module being valid Wasm, which the proof run
+checks first. A limit that is too small faults. The limit of a loop over a slice
 in a callee is given by the checked function: the length of its own slice
 parameter, or of the text that the slice is part of. A wrong choice loses a
 proof and cannot make one, so the capture may take it from any call.

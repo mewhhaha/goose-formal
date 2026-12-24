@@ -309,7 +309,7 @@ def another_table(call, member):
     That proof says nothing about the call. The proof of the caller runs the
     callee's body on the table that it passes.
     """
-    return call.get("same") != member.get("same")
+    return None not in (call.get("same"), member.get("same")) and call["same"] != member["same"]
 
 
 def _match_calls(folder, functions, compiler=None, *, build=False, transfer_only=False):
@@ -392,7 +392,9 @@ def _match_calls(folder, functions, compiler=None, *, build=False, transfer_only
                     key = variants[key]["origin"]
             if key not in entries:
                 errors.append(f"{label} has no member proof")
-            elif key in declared and another_table(fn, declared[key]):
+            elif fn["root"] not in variants and (fn.get("same") is None) != (declared[key].get("same") is None):
+                errors.append(f"{label} is about a table of the record on one side only")
+            elif fn["root"] not in variants and another_table(fn, declared[key]):
                 apart += 1
                 if fn["index"] in summaries:
                     errors.append(f"{label} has a return summary for another table")
