@@ -92,6 +92,13 @@ const UPDATES = {
     const {kind} = at(p.types, type_id);
     if ([TY_STRUCT, TY_ENUM, TY_ARRAY].includes(kind)) c.pointees.push({type_id, token, chain: c.type_chain});
   },
+  check_push_type_chain([c], declaration) {
+    c.integer_work.push({value: declaration, next: c.type_chain});
+    c.type_chain = BigInt(c.integer_work.length) - 1n;
+  },
+  check_note_literal_use([c], symbol, type_id) {
+    if (!c.literal_uses.some(x => x.symbol === symbol && x.type_id === type_id)) c.literal_uses.push({symbol, type_id});
+  },
   watch_set_last_probe_sid([module], source_id) {
     if (module.watch_probes.length) module.watch_probes.at(-1).source_id = word(source_id);
   },

@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 const BLOCK = 11, NAME = 17, UNARY = 18, MEMBER = 21, INDEX = 22, SLICE = 23, IF = 27, LOOP = 30, MATCH = 31;
 const VOID = 1, I64 = 5, TIMES = 23, TYPE_ARRAY = 5, TYPE_SLICE = 6, REF = 7, STRUCT = 8, ENUM = 9, TUPLE = 13;
-const PAD = 524288, CONTEXT = 34359738368, HIDDEN = 2 ** 55, TYPE_U16 = 7;
+const PAD = 524288, CONTEXT = 34359738368, HIDDEN = 2 ** 55, TYPE_U16 = 7, EXTRA = 2 ** 47;
 
 class Cycle extends Error {}
 
@@ -46,6 +46,23 @@ function probe(hash, mask, found) {
     step();
   }
 }
+
+// What a node keeps outside of its row: a direct index, or a search from its hash.
+const extraColumns = {
+  flags: [0, 1, EXTRA, EXTRA, EXTRA, EXTRA + 1], node: [0, 1, 2, 3, 4, 5],
+  "node_extra_direct.value": [0, 0, 1, 2, 3, 7], "node_extra_slots.value": [0, 1, 2, 3, 4, 5, 6],
+};
+function extra({nodes, node_extra_direct, node_extra_slots, node_extras}, id, field) {
+  if (Math.floor(at(nodes, id).flags / EXTRA) % 2 === 0) return -1;
+  const direct = id < node_extra_direct.length ? node_extra_direct[id].value : 0;
+  if (direct !== 0) return at(node_extras, direct - 1)[field];
+  const hash = word(BigInt(id) * 11400714819323198485n);
+  return probe(hash ^ hash >> 32n, node_extra_slots.length - 1, i => {
+    const entry = at(node_extra_slots, i).value;
+    return entry === 0 || at(node_extras, entry - 1).node === id ? at(node_extras, entry - 1)[field] : undefined;
+  });
+}
+const extraField = field => ({columns: extraColumns, answer: (tables, id) => extra(tables, id, field)});
 
 const fromLibrary = (tokens, sources, token) =>
   token >= 0 && token < tokens.length ? at(sources, tokens[token].source).library : 0;
@@ -434,6 +451,70 @@ export const loopFunctions = {
         return s.gen !== gen ? false : s.root === root && s.type_id === type ? true : undefined;
       }),
   },
+  node_origin: extraField("origin"),
+  node_captures: extraField("captures"),
+  node_named_results: extraField("named_results"),
+  node_coerced_type: extraField("coerced_type"),
+  node_expansion_binding: extraField("expansion_binding"),
+  cc_has_capture: {
+    columns: extraColumns,
+    answer(tables, id, symbol) {
+      const step = limited(), {nodes} = tables;
+      for (let i = extra(tables, id, "captures"); i >= 0; i = nodes[i].next) {
+        if (at(nodes, i).symbol === symbol) return 1;
+        step();
+      }
+      return 0;
+    },
+  },
+  lin_real_fn: {
+    columns: {kind: [3, 3, 17]},
+    answer({nodes}, {checking_count, function_node, checking}) {
+      for (let i = checking_count - 1; i >= 0; i--) {
+        const node = at(checking, i).function_node;
+        if (node >= 0 && at(nodes, node).kind === 3) return node;
+      }
+      return function_node >= 0 && at(nodes, function_node).kind === 3 ? function_node : -1;
+    },
+  },
+  life_class_slot: {
+    columns: {class_frame: [0, 0, 1, 2, 3, 4, 5], class_base: [1, 2, 3, 5]},
+    answer({roots, frames, class_roots}, root) {
+      const step = limited(), owner = at(roots, root).class_frame, parent = i => at(class_roots, at(roots, i).class_root).class_parent;
+      let top = root;
+      for (; parent(top) >= 0; top = parent(top)) step();
+      const {classes, class_base} = at(frames, owner);
+      return ((top - classes) % class_base + class_base) % class_base; // Goose rounds down
+    },
+  },
+  life_target_activation: {
+    columns: {class_frame: [-1, 0, 0, 0, 1, 9], active: [0, 1, 1]},
+    answer({sets, alts, roots, frames}, target) {
+      const step = limited();
+      let frame = -1;
+      for (let i = at(sets, target).first; i >= 0; i = alts[i].next) {
+        step();
+        const next = at(roots, at(alts, i).root).class_frame;
+        if (next < 0) continue;
+        if (!at(frames, next).active || frame >= 0 && frame !== next) return -1;
+        frame = next;
+      }
+      return frame >= 0 ? frames[frame].activation : 0;
+    },
+  },
+  life_mod_map_get: {
+    columns: {"h_gen.value": [0, 1, 2, 3]},
+    answer: ({h_sym, h_gen, h_slot, cur_gen}, symbol) =>
+      probe(word(BigInt(symbol) * 11400714819323198485n) >> 32n, h_sym.length - 1, i =>
+        at(h_gen, i).value !== cur_gen ? -1 : at(h_sym, i).value === symbol ? at(h_slot, i).value : undefined),
+  },
+  lex_float_integer: {
+    texts: [[0, 1, 2, 3, 5, 8, 20]], letters: "0123456789xXaFg_",
+    answer(_, text) {
+      const hex = /^0[xX]/.test(text), digits = /^[0-9a-f_]*/i.exec(String(text).slice(hex ? 2 : 0))[0].replaceAll("_", "");
+      return word(BigInt(hex ? `0x${digits || 0}` : /^[0-9]*/.exec(digits)[0] || 0));
+    },
+  },
   cg_slot_at: {
     columns: {symbol: SYMBOLS},
     answer({slot_base, slots}, symbol) {
@@ -481,7 +562,7 @@ function channelOnly({memory, a, s, n: channels, e: edges}, scratch) {
 
 export function loopFunction(name, call, programTables, exports, folder, scratch) {
   const {memory, a} = exports;
-  const {answer, columns = {}, text, texts, wide, total, list, signed} = loopFunctions[name];
+  const {answer, columns = {}, text, texts, letters = "ab", wide, total, list, signed} = loopFunctions[name];
   const {projected, params, integer_slices: slices = [], row_slices: rowed = []} =
     JSON.parse(readFileSync(join(folder, "capture.json"), "utf8")).functions[0];
   let seed = 11, faults = 0, cycles = 0;
@@ -525,7 +606,7 @@ export function loopFunction(name, call, programTables, exports, folder, scratch
       const views = texts.map(lengths => {
         const size = lengths[below(lengths.length)];
         start -= size;
-        for (let i = 0; i < size; i++) bytes[start + i] = 97 + below(2);
+        for (let i = 0; i < size; i++) bytes[start + i] = letters.charCodeAt(below(letters.length));
         return bytes.subarray(start, start + size);
       });
       const before = Buffer.from(bytes);

@@ -23,6 +23,7 @@ GROUPS = {
     "regression-frontend": (check.frontend_suite, check.writer_checks,
                             check.compiler_reads, check.growth, check.interner, check.moved_loads),
     "regression-rows": (check.row_push,),
+    "regression-agreed": (check.agreed,),
 }
 EXAMPLE_SHARDS = 10
 # Coarse scheduling hints in worker seconds from one run without verdicts, never proof

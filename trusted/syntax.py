@@ -579,7 +579,8 @@ class Checked:
         params = tuple((self.at(p), parameter_name(f, p["type_id"])) +
                        ((self.shape(p["right"]),) if p["right"] >= 0 else ())
                        for p in self.children(decl["first"]))
-        results = tuple("u8[:]" if f.get("slice_result") == k else TYPES[k][0] if k in TYPES
+        rows = dict([f["row_result"]]) if "row_result" in f else {}
+        results = tuple("u8[:]" if f.get("slice_result") == k else TYPES[k][0] if k in TYPES else rows[k] if k in rows
                         else (f.get("product") or f["built"])["name"] for k in f["results"])
         if type_args:
             # Compare the template spelling as well as the inferred

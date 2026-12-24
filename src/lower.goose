@@ -971,6 +971,22 @@ fn row_value(ir: IR, value: Node) -> i64 {
     return -1;
 }
 
+// A read-only reference to a row, as a query can return it.
+fn const_row(ir: IR, ty: i64) -> bool {
+    return ty >= 0 && ir.types[ty].kind == 7 && ir.types[ty].flags == 4 && ir.types[ty].element >= 0 &&
+           ir.types[ir.types[ty].element].kind == 8;
+}
+
+// The call whose returned row this field belongs to, or -1.
+fn row_call(ir: IR, field: Node) -> i64 {
+    if field.left < 0 { return -1; }
+    let base = ir.nodes[field.left];
+    if base.kind != N_UNARY || base.integer != 23 || base.left < 0 || base.coerced >= 0 || field.coerced >= 0 { return -1; }
+    let call = ir.nodes[base.left];
+    if call.kind != N_CALL || call.coerced >= 0 || !const_row(ir, call.ty) || ir.types[call.ty].element != base.ty { return -1; }
+    return base.left;
+}
+
 // Whether a local starts as a copy of a row. It stays as it is when the
 // table changes.
 fn copies_row(ir: IR, local: Node) -> bool {
@@ -2024,6 +2040,15 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                            slot, ", ", pos, "n), at), at))"));
         }
         out.push(')');
+    } else if n.kind == N_MEMBER && row_call(ir, n) >= 0 {
+        let key = column_key(ir, ir.nodes[n.left], n);
+        if n.ty == BOOL { out.append("S.binary(S.Ne{}, S.Exact{}, "); }
+        if n.ty == I16 { out.append("S.wrap_i16("); }
+        out.append("S.member(");
+        expr(c, row_call(ir, n), work, out);
+        out.append(str(", ", key, "n)"));
+        if n.ty == BOOL { out.append(", S.word(0n))"); }
+        if n.ty == I16 { out.push(')'); }
     } else if n.kind == N_MEMBER && local_row(c, n) >= 0 {
         let slot = local_row(c, n);
         let key = column_key(ir, ir.nodes[n.left], n);
@@ -3222,6 +3247,14 @@ fn emit_result(c: Context, id: i64, work: Work&, out: u8[>..]&) {
          !(expected.ty == I64 && expected.next < 0 && (ir.nodes[ret.first].ty == U8 ||
            ((ir.nodes[ret.first].ty == I16 || ir.nodes[ret.first].ty == I32) && c.cell < 0)))) {
         reject(ir, ret, "expected a final return without conversion");
+    }
+    if ir.types[expected.ty].kind == 7 {
+        // The result is the value of a row, since nothing here changes a table.
+        let value = ir.nodes[ret.first];
+        if work.ordinal == 0 || ir.steps || !const_row(ir, expected.ty) || expected.next >= 0 || c.cell >= 0 ||
+           (value.kind != N_CALL && row_value(ir, value) < 0) {
+            reject(ir, ret, "expected a query that returns one row of a table");
+        }
     }
     let second = ir.nodes[ret.first].next;
     if (expected.next >= 0) != (second >= 0) { reject(ir, ret, "result count differs"); }
@@ -10109,7 +10142,12 @@ recursive fn moving_index(ir: IR, id: i64, bindings: const Binding[:], moving: M
         if slot >= 0 && (moving.targets >> slot) & 1 == 1 { return id; }
     }
     if inside && n.kind == N_MEMBER && moving.owner >= 0 && assigns_field(ir, moving.body, n.symbol, moving.owner) { return id; }
-    if !inside && n.kind == N_INDEX && n.right >= 0 && !growing_local(ir, ir.nodes[n.left]) && moving_index(ir, n.right, bindings, moving, true) >= 0 { return id; }
+    if !inside && n.kind == N_INDEX && n.right >= 0 && !growing_local(ir, ir.nodes[n.left]) && moving_index(ir, n.right, bindings, moving, true) >= 0 {
+        // In `roots[alts[i].root]` the loop goes through `alts`.
+        let within = moving_index(ir, n.right, bindings, moving, false);
+        if within >= 0 { return within; }
+        return id;
+    }
     for part in [n.left, n.right, n.third] {
         if part >= 0 {
             let found = moving_index(ir, part, bindings, moving, inside);
@@ -10206,6 +10244,13 @@ fn loop_table(c: Context, base: Node, work: Work&, out: u8[>..]&) {
         if slot < 0 { reject(c.ir, base, "slice out of scope"); }
         work.memory = true;
         out.append(str("v", slot));
+        return;
+    }
+    // A field that refers to an array stands here without a dereference.
+    if base.kind == N_MEMBER && base.coerced < 0 && base.ty >= 0 && c.ir.types[base.ty].kind == 7 &&
+       c.ir.types[base.ty].element >= 0 && c.ir.types[c.ir.types[base.ty].element].kind == 5 {
+        let slot, pos = member(c, base, work, true);
+        table_name(slot, pos, out);
         return;
     }
     let slot, pos = table_member(c, base, work);

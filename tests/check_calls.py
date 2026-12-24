@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools.check_calls import canonical, problems
 from trusted import modulecheck
+from trusted.capture import behind_rows
 
 NEEDS = canonical(["add-safe", "pos", 4])
 
@@ -93,6 +94,40 @@ class CallConditions(unittest.TestCase):
                        write(Path(folder), 2, [dict(index=0, root=2, function="caller"), call])]
             with self.assertRaisesRegex(ValueError, "on one side only"):
                 modulecheck._match_calls(Path(folder), archive)
+
+    def test_queries_that_return_a_row(self):
+        """Such a query and what only it calls needs no proof of its own. What the caller reaches as well does."""
+        def capture(calls):
+            # Function k is node 10k with its body behind it. Its name has the symbol k.
+            nodes = []
+            for k, called in calls.items():
+                nodes.append(dict(id=10 * k, kind=3, symbol=k, flags=0, left=-1, right=10 * k + 1, first=-1, third=-1, next=-1))
+                nodes.append(dict(id=10 * k + 1, kind=11, symbol=-1, left=-1, right=-1, first=10 * k + 2, third=-1, next=-1))
+                nodes += [dict(id=10 * k + 2 + i, kind=20, symbol=c, left=-1, right=-1, first=-1, third=-1,
+                               next=10 * k + 3 + i if i + 1 < len(called) else -1) for i, c in enumerate(called)]
+            functions = [dict(index=k, root=10 * k, function=f"f{k}", **({"row_result": [7, "const Row&"]} if k == 2 else {}))
+                         for k in calls]
+            return dict(nodes=nodes, functions=functions)
+
+        self.assertEqual(behind_rows(capture({1: [2], 2: [3], 3: [4], 4: []})), {20, 30, 40})
+        self.assertEqual(behind_rows(capture({1: [2, 4], 2: [3], 3: [4], 4: []})), {20, 30})
+        self.assertEqual(behind_rows(capture({1: [3], 3: [2], 2: []})), {20})
+        with tempfile.TemporaryDirectory() as folder:
+            taken = json.dumps(capture({1: [2], 2: [3], 3: []})).encode()
+            path = modulecheck.member(Path(folder), 10)
+            path.parent.mkdir(parents=True)
+            (path.parent / "capture.json").write_bytes(taken)
+
+            def summary(**receipt):
+                path.write_text(json.dumps(dict(format=8, checks={}, artifacts_sha256={
+                    "capture.json": hashlib.sha256(taken).hexdigest()}, **receipt)))
+                return modulecheck._match_calls(Path(folder), [dict(
+                    root=10, function="f1", receipt_sha256=hashlib.sha256(path.read_bytes()).hexdigest())])[0]
+
+            found = summary()
+            self.assertEqual((found["pairs"], found["row_query"]), (2, 2))
+            with self.assertRaisesRegex(ValueError, "no statement of when there is an answer"):
+                summary(partial=True)
 
     def test_selected_callers(self):
         members = {1: member("load", entry=NEEDS), 2: member("a", (1, 1, "load")), 3: member("b", (1, 1, "load"))}

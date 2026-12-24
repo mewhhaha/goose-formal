@@ -851,6 +851,34 @@ def component_alignment(t, nodes):
 ROWS = "(List -.Q2 -(List -.Q2 -Nat))"
 
 
+def returned_index(call, nodes, types, seen=()):
+    """The index behind a row that a call returns. Every return gives a row of the same table."""
+    if types.get(call["type_id"], {}).get("kind") != 7:
+        return None
+    if call["symbol"] in seen:
+        raise ValueError("a recursive query returns a row")
+    found = []
+    for n in nodes.values():
+        if n["kind"] != 33 or n["symbol"] != call["symbol"]:
+            continue
+        value = nodes[n["first"]]
+        if value["next"] != -1 or value["type_id"] != call["type_id"]:
+            raise ValueError("inconsistent returned row")
+        if value["kind"] == 20:
+            index = returned_index(value, nodes, types, (*seen, call["symbol"]))
+        else:
+            index = nodes[value["left"]] if (value["kind"], value["integer"]) == (18, 49) else None
+        ref = types[value["type_id"]]
+        if (index is None or index["kind"] != 22
+                or (ref["kind"], ref["flags"], ref["size"], ref["element"]) != (7, 4, 4, index["type_id"])):
+            raise ValueError("invalid returned row")
+        found.append(index)
+    tables = {nodes[nodes[i["left"]]["left"] if nodes[i["left"]]["kind"] == 18 else i["left"]]["symbol"] for i in found}
+    if len(tables) != 1:
+        raise ValueError("a query returns rows of several tables")
+    return found[0]
+
+
 def indexed_base(member, nodes, bindings, types, writable=False):
     """Trace a field read to its checked index, including local rows."""
     access = nodes[member["left"]]
@@ -858,6 +886,8 @@ def indexed_base(member, nodes, bindings, types, writable=False):
         return access
     indirect = access["kind"] == 18 and access["integer"] == 23
     name = nodes[access["left"]] if indirect else access
+    if indirect and name["kind"] == 20:
+        return returned_index(name, nodes, types)
     if name["kind"] != 17 or name["symbol"] not in bindings:
         return None
     local = bindings[name["symbol"]]
@@ -1282,13 +1312,16 @@ def enlarged_array(field, mode, ty, nodes, tokens, views):
 
 
 def grows_inside(loop, field, nodes, tokens, views):
-    """Whether a statement of the loop body appends to the given table."""
+    """Whether the loop body, or a function that it calls, changes the length of the given table."""
+    declared = {n["symbol"]: n["id"] for n in nodes.values() if n["kind"] == 3}
     body, pending = set(), [loop["right"]]
     while pending:
         i = pending.pop()
         if i in nodes and i not in body:
             body.add(i)
             pending += [nodes[i][k] for k in ("left", "right", "first", "third", "next")]
+            if nodes[i]["kind"] == 20 and nodes[i]["symbol"] in declared:
+                pending.append(nodes[declared[nodes[i]["symbol"]]]["right"])
     return any(call["id"] in body for k in ("push", "append", "resize", "clear", "pop")
                for call in array_calls(k, nodes, tokens, field, views))
 
@@ -1625,7 +1658,9 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             if ((number["kind"], number["type_id"], number["right"], number["next"]) != (48, 5, -1, -1)
                     or grows_inside(loop, field, nodes, tokens, views)):
                 raise ValueError("a visited table changes")
-        elif append or item["next"] != -1:
+        elif grows_inside(loop, field, nodes, tokens, views):
+            raise ValueError("a visited table changes")
+        elif item["next"] != -1:
             raise ValueError("invalid table iteration binding")
         if (writable or revision or source["type_id"] != outer["id"]
                 or item["kind"] != 48 or item["type_id"] != record["id"] or item["flags"] or symbol < 0
@@ -3894,7 +3929,7 @@ def loop_arguments(wasm, limits):
 
 def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=None, walks=None, span=False,
                  breaks=False, nest=None, budgets=None, deep=None, limited=(), values=False, depth=False,
-                 limits=None, listing=False):
+                 limits=None, listing=False, partial=False):
     """Match the whole theorem, including quantifiers and all premises.
 
     Reconstruct the expected BendTT terms from the checked signature, without
@@ -4340,8 +4375,15 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
         expected["Target_3a_execution"] = (bind(inputs) + premise
             + f"{{{runner} == {evaluate(m)} : Semantics_3a_Value}}")
         expected["Target_3a_compiled"] = transfer(inputs, runner, True, guarded)
+    if partial:
+        # The code gives each answer of the source. When there is one stays open.
+        if contracts is not None or post is not None:
+            raise ValueError("a condition or result beside a proof without the total statement")
+        del expected["Safety_3a_total"]
+        expected["certified"] = transfer(inputs, runner, True)
     i = len(inputs) + int(conditional)
-    expected["certified"] = (domain(inputs) + f"(Exists -{payload} -λ-x{i} => "
+    if not partial:
+        expected["certified"] = (domain(inputs) + f"(Exists -{payload} -λ-x{i} => "
                              + f"(Pair -{answers(model, i)} -{answers(observe(runner), i)}))")
     statements = set(kernel.splitlines())
     for name, body in expected.items():
@@ -4350,7 +4392,7 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
     return {name.split("_3a_")[-1]: body for name, body in expected.items()}
 
 
-def audit(folder, target, signature, function, scope, post=None, *, pin=False):
+def audit(folder, target, signature, function, scope, post=None, *, pin=False, partial=False):
     # Check linkage. A human must still review the laws for strength.
     laws = (folder / "LAWS.bend").read_text()
     kernel = (folder / "Proof.bendtt").read_text()
@@ -4394,7 +4436,8 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False):
                            values=float_frame(root, source),
                            depth="depth" in root.get("fold", {}),
                            limits=query_loops(capture["functions"]),
-                           listing=any("work_list" in fn for fn in capture["functions"])) if signature else {})
+                           listing=any("work_list" in fn for fn in capture["functions"]),
+                           partial=partial) if signature else {})
     if pin:
         checks["interpreters"] = reference.audit(folder, kernel, target is not None, scope is not None)
     if "\nMask_3a_signed__zero :" in kernel:

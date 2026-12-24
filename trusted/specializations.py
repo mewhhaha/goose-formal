@@ -53,7 +53,7 @@ def compare_variant(ir, binary, indices, archive, members, folder, root):
     modulecheck.same(node["token"], original["token"], "specialization declaration")
     path = modulecheck.member(folder, origin)
     receipt = checked_json(path, members[origin]["receipt_sha256"])
-    if receipt.get("contracts") or receipt.get("returns") or "compiled" not in receipt["checks"]:
+    if receipt.get("contracts") or receipt.get("returns") or "partial" in receipt or "compiled" not in receipt["checks"]:
         raise ValueError("expected an unconditional compiled predicate without summaries")
     modulecheck.same(receipt["wasm"]["function_index"], indices[origin], "origin binding")
     compare_body(binary, indices[origin], indices[root])

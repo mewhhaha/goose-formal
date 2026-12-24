@@ -107,8 +107,9 @@ def loop_limits(functions, observed, lengths, texts=()):
     callees, roots = {}, [f["root"] for f in functions[1:]]
     for f in functions[1:]:
         if f.get("loops"):
+            # One of the two can borrow the record read-only.
             shared = (f.get("projected") and root.get("projected") and f["slots"]
-                      and f["projected"]["id"] == root["projected"]["id"])
+                      and f["projected"]["element"] == root["projected"]["element"])
             callees[f["root"]] = tree(f["loops"], f["slots"][0] if shared else -1)
         else:
             require("loops" not in f or f["loops"] == [], "invalid list of loops")

@@ -2011,6 +2011,69 @@ with laws about each callee's code. A missing or misplaced index is an
 error. The linker replaces the leaves first and the recursions after
 them, each with a budget taken from the current tables.
 
+### Queries that return a row
+
+A read-only query can return `const Row&`, and its caller can read fields of
+the result, as in `node_extra_get(p, i).origin`. Nothing changes a table
+while such a function runs, so both readers take the reference as the value
+of the row. Every `return` must borrow an indexed row of the same table, or
+pass on the row of another such query. The replay check finds the table by
+following those returns itself, and compares the columns that the callers
+read. A checked function can't be such a query, because its result has no
+form in the Wasm model. A recursive query can't return a row.
+
+So such a query has no proof of its own either. The proof of its caller runs
+its body and everything that it calls, in the source and in the compiled
+code. The module check counts these calls as `row_query` and asks for no
+member and no call condition there, unless the caller also reaches the
+function without the query.
+
+### Loops over a table that a row or record refers to
+
+`for t, id in p.types` also works when `types` is a reference to an array.
+The Python reader refuses a function that changes a visited table inside the
+loop. The Goose reader does not look for every such change, but its model
+alone never makes a proof. For a table of records the replay check follows
+the calls of the loop body and refuses one that changes the length of the
+visited table. For an array of numbers only the Python reader looks. A table
+may grow after the loop, as in `check_note_literal_use`.
+
+### Proofs without the total statement
+
+Many functions fault for some inputs that no caller passes, and writing the
+condition that rules those inputs out can take longer than the rest of the
+proof. A plan entry with `"partial": true`, or the option `--partial`, leaves
+it out. Then the theorem says that the compiled code gives each result that
+the source has. It does not say for which inputs the source has a result,
+and nothing about the code for the others. The source has none, for example,
+where a signed sum overflows, while the optimized code goes on with the
+wrapped number.
+
+Each loop has a [limit](#read-only-functions-with-any-loops) that depends only
+on the inputs, and a loop that is still running at its limit counts as
+having no result, in the source and in the code. With the total statement a
+limit that is too small only loses the proof. Without it, nothing shows that
+the limit is large enough: `while xs[i & 0] > i { i += 1; }` can need more
+rounds than its limit allows, and then the theorem is empty for that input.
+So the claim is that the code gives every answer that the source reaches
+within its loop limits. For the listed functions the limits were read by
+hand. Each loop counts through a slice or a table, or goes from one index
+of the table that sets the limit to a next one that only the current index
+decides, so a loop that passes its limit never ends.
+[`examples/agreed.json`](../examples/agreed.json) lists the compiler functions
+that are proved this way. They are not in the compiler plan and not in its
+count. The module check refuses such a proof in a check of calls, and
+counts it apart elsewhere.
+
+`Safety.total` is missing from such a proof, and `certified` says that each
+answer of the source is the answer of the code. LAWS.bend has one law, that
+the model equals the captured tree for all inputs. The receipt carries
+`"partial": true`, and the replay check compares the statements with that
+mark, so neither kind of proof passes for the other. The option can't be
+combined with a condition or a stated result, which would need the total
+statement. Recursive queries and functions that build a local record don't
+support it yet.
+
 ### Read-only functions with any loops
 
 A function that only reads can have `while` loops, `for` loops over an
@@ -2027,10 +2090,12 @@ also fits a shape that has only handwritten proofs.
 Every loop runs a limited number of rounds, taken from the inputs: one
 for each element of the slice or row of the table that it moves through,
 and one for the last test. The capture picks the slice or table that the
-loop runs over, or else the first one read at an index the loop changes. Running
-out is a fault in the source model and a trap in the
-[Wasm model](wasm.md#a-limit-for-each-loop). A limit that doesn't fit the loop
-can therefore lose a proof, but not make a wrong one pass. `loops` in the
+loop runs over, or else the first one read at an index the loop changes, such
+as `alts` in `roots[alts[i].root]`. Running out is a fault in the source model
+and a trap in the [Wasm model](wasm.md#a-limit-for-each-loop). A limit that
+doesn't fit the loop can therefore lose a proof, but not make a wrong one
+pass. Only a proof [without the total statement](#proofs-without-the-total-statement)
+says less with such a limit. `loops` in the
 capture lists these limits in source order, and the kernel compares them
 with the limits of the compiled code.
 
