@@ -268,3 +268,10 @@ def allowed_value(+guard: S.Value, +actual: S.Value,
   (&a:S.Atom -> {actual == S.Good{a} : S.Value}):
   %allowed : (&a:S.Atom -> {S.choose(met(_),actual,S.word(0n)) == S.Good{a} : S.Value})
   proof
+
+# A row that was just appended is inside its table.
+def newest(xs: List<&2,List<&2,Nat>>, +cells: List<&2,S.Cell>) ->
+  {LT{} == Nat.cmp(S.rows(xs),S.rows(S.extend_cells(xs,cells))) : Cmp}:
+  match xs:
+    case Nil{}: {==}
+    case h <> t: newest(t,cells)

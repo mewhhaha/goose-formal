@@ -1009,6 +1009,44 @@ def stores_column(action, field, nodes):
     return header is not index and header["kind"] == 21 and header["symbol"] == field
 
 
+def placed_rows(field, outer, record, nodes, tokens, owner, owners):
+    """List the assignments that replace a whole row of one exclusive table.
+
+    The new row is a constructed one or a record parameter that is passed by value.
+    """
+    found = []
+    values = {n["symbol"] for n in nodes.values() if n["kind"] == 4 and n["type_id"] == record["id"]}
+    for action in nodes.values():
+        if action["kind"] != 36:
+            continue
+        index = nodes[action["left"]]
+        if index["kind"] != 22 or index["type_id"] != record["id"]:
+            continue
+        ref, item = nodes[index["left"]], nodes[action["right"]]
+        header = nodes[ref["left"]] if ref["kind"] == 18 else ref
+        if header["kind"] != 21 or header["symbol"] != field:
+            continue
+        if (action["symbol"] != -1 or (action["integer"], tokens[action["token"]]) != (36, "=") or index["third"] != -1
+                or header["type_id"] != outer["id"] or not receiver_member(header, nodes, owner, owners)
+                or (item["type_id"], item["coerced_type"], item["captures"]) != (record["id"], -1, -1)
+                or not (item["kind"] == 26 and nodes[item["left"]]["type_id"] == record["id"]
+                        or item["kind"] == 17 and item["symbol"] in values)):
+            raise ValueError("invalid assignment of a whole row")
+        found.append(action["id"])
+    return found
+
+
+def stepped_revisions(capture, record):
+    """List the tables of a record whose existing elements a record procedure replaces."""
+    root = capture["functions"][0]
+    emission = root.get("emission") or {}
+    if "revises" not in emission:
+        return []
+    projected = root["projected"]
+    written = [projected, *projected.get("others", [])][emission.get("written", 0)]
+    return emission["revises"] if written["id"] == record["id"] else []
+
+
 def record_owners(capture, record, nodes):
     """Collect the parameters that name the exclusive record in any function."""
     owners = set()
@@ -1612,7 +1650,8 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             if index["type_id"] != record["id"] or base["kind"] == 21 and base["type_id"] != outer["id"]:
                 raise ValueError("inconsistent table element")
             used.add(node["symbol"])
-    offset, fields, columns = row_columns(record, used, append, nodes, tokens, types)
+    placed = placed_rows(field, outer, record, nodes, tokens, record_owner, owners) if stepped and revision else []
+    offset, fields, columns = row_columns(record, used, append or bool(placed), nodes, tokens, types)
     layout = {"mode": mode, "row": record["id"], "stride": offset, "fields": fields, "columns": columns}
     if append and enlarged:
         # The caller searches a list in this table, appends one row and
@@ -1629,7 +1668,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
     if revision:
         # The regular revision runner returns the table alone. A mutable
         # slice runs in the record frame and may also update scalar fields.
-        if append and not rebuild or outer["flags"] or mode not in ("dynamic", "inline", "mutable"):
+        if append and not rebuild and not stepped or outer["flags"] or mode not in ("dynamic", "inline", "mutable"):
             raise ValueError("expected an exclusive fixed-length table")
         # A local accumulator can precede the call. Exclude only a
         # checked local name, never a field or indexed assignment.
@@ -1639,11 +1678,11 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
         if keyed:
             # Other tables and scalars of the record change too. Each table
             # checks the stores that go through its own field.
-            stores = [n for n in stores if stores_column(n, field, nodes)]
+            stores = [n for n in stores if stores_column(n, field, nodes) and n["id"] not in placed]
         if queried:
             beside = writer_stores(queried, nodes)
             stores = [n for n in stores if n["id"] not in beside]
-        changed = False
+        changed = bool(placed)
         for action in stores:
             member = nodes[action["left"]]
             index = nodes[member["left"]]
@@ -2091,6 +2130,11 @@ def projected_fields(capture, record, stored=None):
         if any(n["kind"] in (17, 18) and n["type_id"] == built["id"] and n["id"] not in owners
                and n["symbol"] != local for n in nodes.values()):
             used |= set(record["fields"])
+    # So does a record passed by value that becomes a whole row.
+    if by_value(record) and "steps" in (capture["functions"][0].get("emission") or {}):
+        owners = {n["left"] for n in nodes.values() if n["kind"] == 21}
+        if any(n["kind"] == 17 and n["type_id"] == record["id"] and n["id"] not in owners for n in nodes.values()):
+            used |= set(record["fields"])
     used |= {field for field, _ in views.values()}
     through = {nodes[n["left"]]["symbol"] for n in nodes.values()
                if n["kind"] == 21 and nodes[n["left"]]["kind"] == 21} & set(record["fields"])
@@ -2142,13 +2186,17 @@ def projected_fields(capture, record, stored=None):
             elif ty not in TYPES or ty == 12:
                 writable = capture["functions"][0].get("link") == "chain"
                 entry = capture["functions"][0]
-                keyed = i in entry.get("keyed", [])
+                stepped = i in stepped_revisions(capture, record)
+                keyed = stepped or i in entry.get("keyed", [])
                 rebuild = entry.get("rebuild")
                 rewrites = [rebuild["table"], rebuild["rows"]] if rebuild else entry.get("rewrites") or []
                 revision = entry.get("revision") == i or keyed or i in rewrites
                 owners = {nodes[nodes[fn["root"]]["first"]]["symbol"] for fn in capture["functions"]
                           if rebuild and fn.get("projected", {}).get("id") == record["id"]}
-                if keyed or revision and components[ty]["kind"] == 6:
+                if stepped:
+                    owners |= {n["symbol"] for n in siblings(nodes[entry["root"]]["first"], nodes)
+                               if n["kind"] == 4 and n["type_id"] == record["id"]}
+                elif keyed or revision and components[ty]["kind"] == 6:
                     for fn in capture["functions"]:
                         if (fn.get("revision") != i and i not in fn.get("keyed", [])
                                 or fn.get("projected", {}).get("id") != record["id"]):
@@ -2690,19 +2738,24 @@ def free_bytes(wasm):
     return room
 
 
-def procedure_call(slots, m, signature, wasm):
-    """The execution of a procedure along the plan in its target."""
+def procedure_call(slots, m, signature, wasm, limits=None):
+    """The execution of a procedure along the plan in its target, with the limits of its loops if it has any."""
     records = projected_records(signature)
     written = written_record(signature)
     keys = vector(nat(f["ordinal"], 8191) for f in records[written]["observed"])
     run = "run__procedure"
-    if records[written].get("variables"):
+    if limits is not None:
+        if records[written].get("variables"):
+            raise ValueError("loops beside module variables")
+        run = f"run__looped +{nat(signature.get('written', 0))}"
+    elif records[written].get("variables"):
         run = "run__module"
     elif len(records) > 1:
         # The record of module variables is no parameter of the code.
         run = f"run__beside +{nat(signature['written'] - holds_variables(signature))}"
     return (f"(Wasm_3a_{run} +{nat(wasm['procedure']['depth'])} +Target_3a_code +{slots} +x{m} "
-            f"+Target_3a_plan +{keys} +{free_bytes(wasm)} +{nat(wasm['procedure']['stack'], 8191)})")
+            f"+Target_3a_plan +{keys} +{free_bytes(wasm)} +{nat(wasm['procedure']['stack'], 8191)}"
+            f"{''.join(' +' + term for term in limits or ())})")
 
 
 def emission_call(slots, m, observed, wasm):
@@ -3161,12 +3214,14 @@ def audit_inputs(kernel, signature, capture, function, target):
                 and len(writable) != (2 if link == "list" else 1)
                 or any("others" in r for r in records[1:])):
             raise ValueError("invalid projected record argument")
-        # Nothing may write beside a record passed by value. Its address can
-        # be that of the caller's own row.
+        # The address of a record passed by value can be that of the caller's own row, so nothing may
+        # write beside it. In a procedure the receipt asks for a copy apart from the written record,
+        # and no procedure hands such a value on.
         for layout in records:
             if by_value(layout) == layout["name"].endswith("&"):
                 raise ValueError("a record's name differs from how it is passed")
-        if any(map(by_value, records)) and not (root["results"] and only_reads(capture["functions"])):
+        if (any(map(by_value, records)) and "steps" not in effect
+                and not (root["results"] and only_reads(capture["functions"]))):
             raise ValueError("expected no writes beside a record passed by value")
         changed = stored_fields(capture) if stores else None
         for position, layout in enumerate(records):
@@ -4006,8 +4061,11 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             runner = (f"(Wasm_3a_nested__calls Target_3a_code {slots} x{m} Target_3a_recursion "
                       f"+{nat(len(nest['params']))} {nat(nest['limit'])} +x{walk})")
         elif limits is not None:
-            name, keep = ("listing", "+") if listing else ("looped", "")
-            runner = f"(Wasm_3a_{name} {keep}Target_3a_code {keep}{slots} {keep}x{m} {' '.join(loop_arguments(wasm, limits))})"
+            if signature.get("emission"):
+                runner = procedure_call(slots, m, signature, wasm, loop_arguments(wasm, limits))
+            else:
+                name, keep = ("listing", "+") if listing else ("looped", "")
+                runner = f"(Wasm_3a_{name} {keep}Target_3a_code {keep}{slots} {keep}x{m} {' '.join(loop_arguments(wasm, limits))})"
         elif budgets is not None:
             if any(type(b) is not str and b[0] not in tables for b in budgets):
                 raise ValueError("missing loop bound for a nested loop")

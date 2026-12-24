@@ -89,7 +89,7 @@ def verify():
 
 
 def unsupported(work, compiler):
-    """Writes, copies and results of record type stay outside the profile."""
+    """Copies and results of record type stay outside the profile. A write beside a record does not."""
     bad = work / "values.goose"
     bad.write_text("""struct Item { on: bool, row: i64, weight: i64 }
 struct State { current: i64, extra: i64 }
@@ -109,21 +109,26 @@ fn handed(it: Item, extra: i64) -> i64 { return weight(it, extra); }
         found, = [n["id"] for n in ir["nodes"] if n["kind"] == 3 and ir["tokens"][n["token"]]["text"] == name
                   and ir["sources"][ir["tokens"][n["token"]]["source"]] == str(bad)]
         return found
-    for name, why in (("put", "expected no writes beside a record passed by value"), ("keep", ""), ("late", ""), ("cell", ""), ("behind", ""), ("copied", None)):
-        # Both readers know a record as a result. The Wasm rules have no copy of one.
-        if why is None:
-            capture.capture_root(ir, root(name))
+    for name in ("keep", "cell", "copied"):
+        # Both readers know a record as a result, and Python also knows the number behind `at`.
+        # The Wasm rules have no copy of a record, and the Goose reader refuses the number.
+        if name == "keep":
+            reject("unsupported type", lambda: capture.capture_root(ir, root(name)))
         else:
-            reject(why, lambda: capture.capture_root(ir, root(name)))
+            capture.capture_root(ir, root(name))
         run = subprocess.run([ROOT / "gooxedo", "goals", bad, name, "--module", bad, "--wasm", "-O2"], capture_output=True, text=True)
         assert run.returncode == 1 and "Traceback" not in run.stderr, (name, run.stderr)
+    # A write of one field is read one statement at a time.
+    for name in ("put", "late", "behind"):
+        out = subprocess.check_output([ROOT / "gooxedo", "verify", bad, name, "--module", bad, "--auto", "--wasm", "-O2"], text=True)
+        subprocess.run(["node", ROOT / "tests/wasm.mjs", Path(out.splitlines()[-1]).parent], check=True)
     # The machine copies a value that is handed on. No rule covers the copy.
     capture.capture_root(ir, root("handed"))
     for flags in ([], ["--wasm", "-O2"]):
         run = subprocess.run([ROOT / "gooxedo", "verify", bad, "handed", "--module", bad, "--auto", *flags], capture_output=True, text=True)
         assert run.returncode == bool(flags) and "Traceback" not in run.stderr, run.stderr
     assert "Target" in run.stderr, run.stderr
-    print("rejected writes, results and copies beside a record passed by value")
+    print("rejected results and copies beside a record passed by value, and ran three writes")
 
 
 def conditions(work):

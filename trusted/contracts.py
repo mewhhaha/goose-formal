@@ -484,8 +484,8 @@ def condition(expr, args):
         require(all(type(x) is list for x in (names, starts, steps)) and 0 < len(names) == len(starts) == len(steps),
                 "while expects a start and a step for each name")
         kind, bound = condition(table, args)
-        # The bound is a table of a record or a slice parameter.
-        require(kind == "table" and bound[0] == "G.Member" or kind in ("table", "bytes") and bound[0] == "G.Name",
+        # The bound is a table or text of a record, or a slice parameter.
+        require(kind in ("table", "bytes") and bound[0] in ("G.Member", "G.Name"),
                 "while expects an observed table or a slice parameter")
         rounds = ("G.LimitedRows" if bound[0] == "G.Member" else "G.Across", *bound[1:])
         require(len(set(names)) == len(names)
@@ -752,8 +752,9 @@ def condition(expr, args):
         math = "S.Plus" if op in ("add-safe", "i64.add") else "S.Minus"
         return ("bit" if check else "i64"), ("G.Compute", (math,), ("True" if check else "False",), *terms)
     if op == "signed":
-        # Only an argument is known to fit its width. A sum of magnitudes may not.
-        require(kinds == ["word"] and type(expr[1]) is str, "signed expects an unsigned argument")
+        # An argument, a cell and a byte fit their width. A sum of magnitudes may not.
+        require(kinds == ["word"] and (type(expr[1]) is str or expr[1][0] in ("cell", "byte")),
+                "signed expects an unsigned argument, cell or byte")
         return "i64", *terms
     if op == "defined":
         # A checked expression that overflows has no value, and then the
@@ -969,6 +970,8 @@ def argument_types(fn, params, capture):
             kind = "i64"
         require(param["owner"] == fn["root"] and param["name"] not in args,
                 "invalid parameter binding")
+        if position in fn.get("same", [])[:1]:
+            continue  # This table has no input of its own. Conditions name the field of the record.
         args[param["name"]] = (kind, param["slot"])
         for col in table["columns"] if table else []:
             args[(param["name"], col.get("name", "value"))] = (SCALAR_DOMAINS[col["type"]], col["ordinal"])

@@ -12,6 +12,11 @@ def steps(xs: List<&2,W.Instr>, tail: W.Code) -> W.Code:
     case Nil{}: tail
     case x <> rest: W.Step{x,steps(rest,tail)}
 
+def app(xs: List<&2,W.Instr>, ys: List<&2,W.Instr>) -> List<&2,W.Instr>:
+  match xs:
+    case Nil{}: ys
+    case x <> rest: x <> app(rest,ys)
+
 def alone(xs: List<&2,W.Instr>) -> W.Code:
   steps(xs,W.End{})
 
@@ -468,4 +473,162 @@ def power_honest() ->
 
 def power_refused() ->
   {reaches(127n) == S.bit(False{}) : S.Value}:
+  {==}
+
+# Loops of a procedure. This one counts the second local up from zero until
+# it reaches three, and then stores it in the first field.
+def stepping(body: List<&2,W.Instr>) -> W.Code:
+  steps([W.Const64{0n},W.Set{1n}],
+    W.Block{W.Loop{steps([W.Get{1n},W.Const64{3n},W.Eq64{},W.BrIf{1n}],alone(body)),W.End{}},
+      alone([W.Get{0n},W.Get{1n},W.Store64{}])})
+
+def next_round() -> List<&2,W.Instr>:
+  [W.Get{1n},W.Const64{1n},W.Add64{},W.Set{1n},W.Br{0n}]
+
+def looping(body: List<&2,W.Instr>, plan: W.Plan, width: Nat, rounds: Nat) -> S.Value:
+  W.run_looped(0n,0n,stepping(body),receiver(number(7n)),0n,plan,[0n],0n,0n,width,W.Trip{rounds,W.NoTrips{},W.NoTrips{}},W.NoCallee{})
+
+def looping_honest() ->
+  {looping(next_round(),kept(6n),2n,4n) == S.Good{S.Field{0n,S.Word{3n},S.EmptyRecord{}}} : S.Value}:
+  {==}
+
+def too_few_rounds_refused() ->
+  {looping(next_round(),kept(6n),2n,3n) == S.Fault{} : S.Value}:
+  {==}
+
+# A round sees nothing of the locals that the width leaves out.
+def narrow_round_refused() ->
+  {looping(next_round(),kept(6n),1n,4n) == S.Fault{} : S.Value}:
+  {==}
+
+# A loop without a limit gets no round.
+def unlimited_loop_refused() ->
+  {W.run_looped(0n,0n,stepping(next_round()),receiver(number(7n)),0n,kept(6n),[0n],0n,0n,2n,W.NoTrips{},W.NoCallee{}) == S.Fault{} : S.Value}:
+  {==}
+
+# A store in every round happens as often as in memory: 7 + 1 + 1 + 1, and
+# the last store after the loop is of the counter.
+def adding(plan: W.Plan) -> S.Value:
+  W.run_looped(0n,0n,steps([W.Const64{0n},W.Set{1n}],
+    W.Block{W.Loop{steps([W.Get{1n},W.Const64{3n},W.Eq64{},W.BrIf{1n},W.Get{0n},W.Get{0n},W.Load64{},W.Const64{1n},W.Add64{},W.Store64{}],alone(next_round())),W.End{}},
+      W.End{}}),receiver(number(7n)),0n,plan,[0n],0n,0n,2n,W.Trip{4n,W.NoTrips{},W.NoTrips{}},W.NoCallee{})
+
+def adding_honest() ->
+  {adding(kept(4n)) == S.Good{S.Field{0n,S.Word{10n},S.EmptyRecord{}}} : S.Value}:
+  {==}
+
+# The stack that a loop's body needs counts against the limit.
+def framed(limit: Nat) -> S.Value:
+  W.run_looped(0n,0n,steps([W.Const64{0n},W.Set{1n}],
+    W.Block{W.Loop{steps([W.Get{1n},W.Const64{3n},W.Eq64{},W.BrIf{1n},W.ReadFrame{},W.Tee{2n},W.Small32{32n},W.Add32{},W.WriteFrame{},
+      W.Get{2n},W.WriteFrame{}],alone(next_round())),W.End{}},W.End{}}),
+    receiver(W.Cell{0n,bytes(),W.Unknown{}}),0n,W.Switch{W.Buffer{},W.Keep{4n,W.Arrived{}}},[0n],8n,limit,3n,
+    W.Trip{4n,W.NoTrips{},W.NoTrips{}},W.NoCallee{})
+
+def deep_loop_refused() -> {framed(47n) == S.Fault{} : S.Value}:
+  {==}
+
+def deep_loop_honest() -> {framed(48n) == S.Good{S.Field{0n,S.Buffer{[],[]},S.EmptyRecord{}}} : S.Value}:
+  {==}
+
+# A part that only reads. It sees every field, and a store to the record
+# in it is no run, also if nothing reads the field again.
+def reading(body: List<&2,W.Instr>, count: Nat) -> S.Value:
+  W.run_procedure(0n,alone(body),receiver(W.Cell{0n,W.Long{7n},W.Cell{8n,numbers(2000n,3000n),
+    W.Cell{12n,W.Header{4000n,W.Packed{5000n,1n,[42n]}},W.Unknown{}}}}),4096n,
+    W.Switch{W.Reading{},W.Keep{count,W.Arrived{}}},[0n,1n,2n],8n,48n)
+
+def unchanged(answer: Nat) -> S.Value:
+  S.Good{S.Pair{S.Word{answer},S.Field{0n,S.Word{7n},S.Field{1n,S.Table{[[42n]]},S.Field{2n,S.Buffer{[42n],Nil{}},S.EmptyRecord{}}}}}}
+
+def reading_field_honest() -> {reading([W.Get{0n},W.Load64{}],2n) == unchanged(7n) : S.Value}:
+  {==}
+
+def reading_row_honest() -> {reading(app(row_at(8n,0n),[W.Load64{}]),12n) == unchanged(42n) : S.Value}:
+  {==}
+
+def reading_byte_honest() ->
+  {reading([W.Get{0n},W.Small32{12n},W.Add32{},W.Load32{0n},W.Load64{},W.Wrap64{},W.Load8{},W.Extend32{}],8n) == unchanged(42n) : S.Value}:
+  {==}
+
+def reading_store_refused() -> {reading([W.Get{0n},W.Const64{9n},W.Store64{},W.Const64{1n}],4n) == S.Fault{} : S.Value}:
+  {==}
+
+def reading_same_store_refused() -> {reading([W.Get{0n},W.Const64{7n},W.Store64{},W.Const64{1n}],4n) == S.Fault{} : S.Value}:
+  {==}
+
+def reading_row_store_refused() -> {reading(app(row_at(8n,0n),[W.Const64{9n},W.Store64{},W.Const64{1n}]),14n) == S.Fault{} : S.Value}:
+  {==}
+
+def reading_byte_store_refused() ->
+  {reading([W.Get{0n},W.Small32{12n},W.Add32{},W.Load32{0n},W.Load64{},W.Wrap64{},W.Small32{9n},W.StoreByte{},W.Const64{1n}],9n) == S.Fault{} : S.Value}:
+  {==}
+
+# A row that is copied to the frame is known in the same part only.
+def framing() -> List<&2,W.Instr>:
+  app([W.ReadFrame{},W.Tee{1n},W.Small32{16n},W.Add32{},W.WriteFrame{},W.Get{1n}],app(row_at(8n,0n),[W.Small32{8n},W.Copy{}]))
+
+def framed_row(plan: W.Plan) -> S.Value:
+  W.run_procedure(0n,alone(app(framing(),[W.Get{1n},W.Load64{},W.Get{1n},W.WriteFrame{}])),
+    with_table(W.Unknown{}),0n,W.Switch{W.Reading{},plan},[0n,1n],8n,48n)
+
+def framed_row_honest() ->
+  {framed_row(W.Keep{23n,W.Arrived{}}) == S.Good{S.Pair{S.Word{42n},S.Field{0n,S.Word{7n},S.Field{1n,S.Table{[[42n]]},S.EmptyRecord{}}}}} : S.Value}:
+  {==}
+
+def framed_row_reopened_refused() ->
+  {framed_row(W.Keep{19n,W.Switch{W.Reading{},W.Keep{4n,W.Arrived{}}}}) == S.Fault{} : S.Value}:
+  {==}
+
+# The frame has to be given back before the end.
+def frame_kept_refused() ->
+  {W.run_procedure(0n,alone([W.ReadFrame{},W.Tee{1n},W.Small32{16n},W.Add32{},W.WriteFrame{}]),with_table(W.Unknown{}),0n,
+    W.Switch{W.Reading{},W.Keep{5n,W.Arrived{}}},[0n,1n],8n,48n) == S.Fault{} : S.Value}:
+  {==}
+
+# A view of the byte field from a part that only reads ends with it.
+def read_view_ends_refused() ->
+  {one_byte(W.Switch{W.Reading{},W.Keep{4n,W.Switch{W.Buffer{},W.Keep{15n,W.Arrived{}}}}},load_view(overwrite(read_view()))) == S.Fault{} : S.Value}:
+  {==}
+
+# A record passed by value fills a row only as a whole: every field has the
+# place and the width of its column, and the sizes agree.
+def row_columns() -> W.Slot:
+  W.Column{0n,0n,W.Word{},W.Column{8n,1n,W.Dword{},W.Column{12n,2n,W.Boolean{},W.Unknown{}}}}
+
+def given(at: Nat, value: W.Slot, rest: W.Slot) -> W.Slot:
+  W.Cell{0n,W.Long{5n},W.Cell{at,value,rest}}
+
+def flag_last(b: Bool) -> W.Slot:
+  W.Cell{12n,W.Flag{b},W.Unknown{}}
+
+def growing_rows() -> W.State:
+  W.Writing{W.Saved{},Nil{},Nil{},0n,0n,13n,W.Area{0n,W.BaseLocals{},W.Building{13n,1n,row_columns(),row_columns(),Nil{},Nil{},False{},Nil{}}}}
+
+def pushed_value(fields: W.Slot, size: Nat) -> W.Flow:
+  W.transfer(W.Record{1000n,0n,W.ReadOnly{fields}},growing_rows(),size,W.Frontier{0n,13n},W.BaseLocals{},W.EmptyStack{})
+
+def fits(f: W.Flow) -> Bool:
+  match f:
+    case W.Fork{b,yes,no}: b
+    case _: False{}
+
+def value_fits(b: Bool) -> {fits(pushed_value(given(8n,W.Full32{6n},flag_last(b)),13n)) == True{} : Bool}:
+  {==}
+
+def value_cells(b: Bool) ->
+  {W.row_scalars(W.given_row(row_columns(),given(8n,W.Full32{6n},flag_last(b))),Nil{})
+    == [S.Scalar{Bool.pick(Nat,b,1n,0n)},S.Scalar{6n},S.Scalar{5n}] : List<&2,S.Cell>}:
+  {==}
+
+def value_size_refused(b: Bool) -> {fits(pushed_value(given(8n,W.Full32{6n},flag_last(b)),12n)) == False{} : Bool}:
+  {==}
+
+def value_width_refused(b: Bool) -> {fits(pushed_value(given(8n,W.Small{6n},flag_last(b)),13n)) == False{} : Bool}:
+  {==}
+
+def value_place_refused(b: Bool) -> {fits(pushed_value(given(9n,W.Full32{6n},flag_last(b)),13n)) == False{} : Bool}:
+  {==}
+
+def value_field_missing() -> {fits(pushed_value(given(8n,W.Full32{6n},W.Unknown{}),13n)) == False{} : Bool}:
   {==}

@@ -1,0 +1,24 @@
+[
+ {
+  "function": "cg_destination",
+  "requires": [
+   "||",
+   [
+    "negative",
+    "construction"
+   ],
+   [
+    "<",
+    "construction",
+    [
+     "len",
+     [
+      "field",
+      "f",
+      "constructions"
+     ]
+    ]
+   ]
+  ]
+ }
+]

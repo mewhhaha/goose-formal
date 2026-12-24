@@ -1591,8 +1591,9 @@ body do. An eighth argument is a condition on the values that end the
 loop. [`cc_dispatch_parameter`](../examples/loops/cc_dispatch_parameter.json)
 follows a list of fields and counts them at the same time.
 
-`table` is an observed table or the name of a slice parameter. Its number
-of rows bounds the rounds, with one more for the final test. A longer run makes the condition a fault, so neither a cycle
+`table` is an observed table, an observed text or the name of a slice
+parameter. Its number of rows bounds the rounds, with one more for the
+final test. A longer run makes the condition a fault, so neither a cycle
 nor a table that is too short for the loop is ever accepted. `each` is a
 short form of `while`. Unlike [`along`](#a-condition-on-every-step-of-a-walk),
 both repeat their rounds in the way a
@@ -2348,7 +2349,7 @@ a parameter or a JSON array with the operation first.
 | `["ordered", x]` | An f64 is not a NaN. Finite values and infinities are ordered |
 | `["+", a, b]` | Addition of natural magnitudes without truncation |
 | `["add-safe", x, y]`, `["sub-safe", x, y]`, `["mul-safe", x, y]` | Whether the mathematical signed result is representable in i64 |
-| `["signed", x]` | An unsigned argument read as a signed i64. A `u8`, `u16` or `u32` keeps its value. Use it for the unsigned operand of an i64 sum, as in `["add-safe", a, ["signed", b]]` |
+| `["signed", x]` | An unsigned argument, cell or byte read as a signed i64. A `u8`, `u16` or `u32` keeps its value. Use it for the unsigned operand of an i64 sum, as in `["add-safe", a, ["signed", b]]` |
 | `["i32", n]` | A negative i32 constant, from −2^31 to −1. It is allowed only on the right of `==`, `!=` or a signed comparison whose left operand is an i32 |
 | `["i32.add", x, y]`, `["i32.sub", x, y]` | Signed i32 sum or difference, checked for overflow under the exact policy. One operand may be a nonnegative literal |
 | `["defined", x]` | A checked i32 or i64 expression has a value, so nothing in it overflows. For example, `["defined", ["i32.sub", 0, "a"]]` excludes the i32 that cannot be negated |

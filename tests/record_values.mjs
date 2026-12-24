@@ -4,13 +4,15 @@ import assert from "node:assert/strict";
 // layouts are written out here, independently of the captured ones.
 const names = ["weight", "tail", "first", "level", "heavy", "same",
                "life_place_holds", "life_is_global_bound", "check_constant_fits"];
+// These write the last field of the record into another place. The record comes first or second.
+const writers = {put: true, late: false, behind: false};
 const words = [0n, 1n, 2n, -1n, 127n, 128n, -128n, -129n, 255n, 256n, 32767n, 32768n, -32768n, -32769n, 65535n, 65536n,
                (1n << 31n) - 1n, 1n << 31n, -(1n << 31n), -(1n << 31n) - 1n, (1n << 32n) - 1n, 1n << 32n,
                (1n << 63n) - 1n, -(1n << 63n)];
 
 export function byValue(name, signature) {
   const record = signature.projected;
-  return names.includes(name) && signature.memory && record &&
+  return (names.includes(name) || name in writers) && signature.memory && record &&
     [record, ...(record.others ?? [])].some(r => r.id === r.element);
 }
 
@@ -32,7 +34,19 @@ export function recordValues(name, call, memory) {
   };
   bytes.fill(0x67, a, 9000);
 
-  if (["weight", "tail", "first", "level", "heavy", "same"].includes(name)) {
+  if (name in writers) {
+    // Item keeps its weight nine bytes in, and the written number comes first.
+    for (const x of words) {
+      const [value, place] = writers[name] ? [a, b] : [b, a];
+      bytes.writeBigInt64LE(x, value + 9);
+      bytes.writeBigInt64LE(~x, place);
+      const after = Buffer.from(bytes);
+      after.writeBigInt64LE(x, place);
+      assert.equal(call(a, b), 1);
+      assert(bytes.equals(after), `${name}(${x}) left other memory`);
+      calls++;
+    }
+  } else if (["weight", "tail", "first", "level", "heavy", "same"].includes(name)) {
     const item = (at, on, row, weight) => {
       bytes[at] = on;
       bytes.writeBigInt64LE(row, at + 1);

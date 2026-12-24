@@ -1,0 +1,4 @@
+[
+  {"function": "exchange", "contracts": "exchange.json", "auto": true},
+  {"function": "restart", "contracts": "restart.json", "auto": true}
+]

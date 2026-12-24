@@ -6,7 +6,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from changes import checked_rows, reject_ir, reject_wasm
+from changes import checked_rows, reject_ir, reject_wasm, tell_apart
 from trusted import kernel
 from trusted.capture import capture_root
 
@@ -34,16 +34,20 @@ def source(folder):
         (starts[previous["symbol"]], "flags", 256), (starts[at["symbol"]], "flags", 256),
         (starts[previous["symbol"]], "type_id", 4),
         # The test keeps the sign check in front of the order.
-        (test, "integer", 53), (test, "left", order["id"]), (sign, "integer", 41), (order, "integer", 40),
-        (sign, "right", order["right"]), (nodes[order["left"]], "symbol", previous["symbol"]),
+        (test, "integer", 53), (sign, "integer", 41), (order, "integer", 40),
         # The previous row is the cursor before it follows its link.
-        (keep, "right", order["right"]), (keep, "integer", 38), (keep, "next", -1), (step, "integer", 38),
+        (keep, "integer", 38), (keep, "next", -1), (step, "integer", 38),
         (step, "next", keep["id"]), (nodes[step["left"]], "symbol", previous["symbol"]),
-        (nodes[index["right"]], "symbol", previous["symbol"]), (index, "left", other["id"]), (table, "type_id", 5),
+        (index, "left", other["id"]), (table, "type_id", 5),
         (loop, "kind", 29),
         *((store, "integer", 38) for store in stores),
         # The token of a column must agree with its symbol.
         *((nodes[store["left"]], "symbol", at["symbol"]) for store in stores),
+    ])
+    # The rule for one statement at a time reads other tests and links too.
+    tell_apart(ir, root, body, [
+        (test, "left", order["id"]), (sign, "right", order["right"]), (nodes[order["left"]], "symbol", previous["symbol"]),
+        (keep, "right", order["right"]), (nodes[index["right"]], "symbol", previous["symbol"]),
     ])
     # A changed value is a legal program with another tree.
     tree = body.modules()["Capture.bend"]
@@ -122,6 +126,9 @@ def stored(table, value):
 
 
 BOTH = f"S.chain({stored(0, 'v1')}, +v0 => S.chain({stored(1, 'v1')}, +v0 => "
+# The loop leaves both cursors, and the store behind it reads the last one.
+CURSORS = "S.apply(~S.pair, v2, v3)"
+LAST = f"S.chain({stored(1, 'v2')}, +v0 => v0)"
 SHAPES = [
     ("s.rows[x].next = x; s.own[x].next = x;", "", ""),
     (FIND + "s.rows[x].next = at; if last < 0 { s.own[x].next = x; } else { s.rows[last].next = x; }", "", ""),
@@ -138,18 +145,16 @@ SHAPES = [
     # Other loops over a chain do not have the meaning of the search. Each
     # keeps its own test, its own assignments and its own final store.
     (FIND.replace("s.own[x].next", "0") + "s.rows[x].next = at;", "",
-     f"S.choose({WITHIN}, S.bind(v3, +v2 => S.bind({NEXT}, +v3 => {AGAIN})), S.chain({stored(0, 'v3')}, +v0 => v0))"),
+     (f"S.choose({WITHIN}, S.bind(v3, +v2 => S.bind({NEXT}, +v3 => {AGAIN})), {CURSORS})", f"S.chain({stored(0, 'v3')}, +v0 => v0)")),
     (FIND.replace("last = at; at = s.rows[at].next;", "at = s.rows[at].next; last = at;")
      + "s.own[x].next = last;", "",
-     f"S.choose({WITHIN}, S.bind({NEXT}, +v3 => S.bind(v3, +v2 => {AGAIN})), S.chain({stored(1, 'v2')}, +v0 => v0))"),
+     (f"S.choose({WITHIN}, S.bind({NEXT}, +v3 => S.bind(v3, +v2 => {AGAIN})), {CURSORS})", LAST)),
     (FIND.replace("last = at;", "last = x;") + "s.own[x].next = last;", "",
-     f"S.choose({WITHIN}, S.bind(v1, +v2 => S.bind({NEXT}, +v3 => {AGAIN})), S.chain({stored(1, 'v2')}, +v0 => v0))"),
+     (f"S.choose({WITHIN}, S.bind(v1, +v2 => S.bind({NEXT}, +v3 => {AGAIN})), {CURSORS})", LAST)),
     (FIND.replace("at >= 0 && ", "") + "s.own[x].next = last;", "",
-     f"S.choose(S.binary(S.SignedLt{{}}, S.Exact{{}}, v3, v1), S.bind(v3, +v2 => S.bind({NEXT}, +v3 => {AGAIN})), "
-     f"S.chain({stored(1, 'v2')}, +v0 => v0))"),
+     (f"S.choose(S.binary(S.SignedLt{{}}, S.Exact{{}}, v3, v1), S.bind(v3, +v2 => S.bind({NEXT}, +v3 => {AGAIN})), {CURSORS})", LAST)),
     (FIND.replace("at < x", "at <= x") + "s.own[x].next = last;", "",
-     f"S.choose({WITHIN.replace('SignedLt', 'SignedLe')}, S.bind(v3, +v2 => S.bind({NEXT}, +v3 => {AGAIN})), "
-     f"S.chain({stored(1, 'v2')}, +v0 => v0))"),
+     (f"S.choose({WITHIN.replace('SignedLt', 'SignedLe')}, S.bind(v3, +v2 => S.bind({NEXT}, +v3 => {AGAIN})), {CURSORS})", LAST)),
 ]
 
 
@@ -161,7 +166,7 @@ def shapes():
             path.write_text(f"{SMALL}fn edit(s: State&, x: i64){result} {{ {body} }}\n")
             run = subprocess.run([TESTS.parent / "gooxedo", "model", "--library", path, "edit"],
                                  capture_output=True, text=True)
-            if run.returncode or model not in run.stdout:
+            if run.returncode or any(part not in run.stdout for part in ([model] if isinstance(model, str) else model)):
                 raise AssertionError(f"{body}: {run.stdout}{run.stderr[-600:]}")
     print("Read", sum(bool(model) for *_, model in SHAPES), "changed table updates in their own order")
 

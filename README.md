@@ -50,6 +50,8 @@ a compiler written in Goose. In the
 [recorded replay](docs/manifest.md#reverse-lifetime-marks) at compiler
 commit `2ac9298`, **402 of 2,803 functions (14.34%)** passed both source
 and Wasm checks. Of those, 200 require callers to satisfy preconditions.
+The [current plan](examples/compiler.json) lists 665 functions (23.7%).
+The checks of each change prove those that it can affect.
 The full compiler remains unverified.
 
 ## Explore further

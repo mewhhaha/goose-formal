@@ -20,6 +20,7 @@ def settling(x: W.Settled, part: W.Section, +s: W.Stack, +ls: W.Locals, +code: W
   match x:
     case W.Contents{S.Good{a},top,room}: At{W.Walk{W.Resting{s,ls,top,room},code,plan,rest},W.settled_fields(part,fields,a)}
     case W.Values{entries,top,room}: At{W.Walk{W.Resting{s,ls,top,room},code,plan,rest},W.from_entries(fields,entries)}
+    case W.Unchanged{top,room}: At{W.Walk{W.Resting{s,ls,top,room},code,plan,rest},fields}
     case x: At{W.broken(),fields}
 
 def phased(phase: W.Phase, +code: W.Code, +plan: W.Plan, +rest: List<&2,W.Route>, +r: Nat, +fields: W.Slot, +m: Nat, limit: Nat) -> At:
