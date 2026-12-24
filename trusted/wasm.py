@@ -97,6 +97,8 @@ class Static:
     messages: bool = False
     # The addresses of the module variables that the function observes.
     variables: frozenset = frozenset()
+    # Quote a load and a store of the same eight bytes as one copy.
+    copies: bool = False
 
 
 def short_negative(*groups):
@@ -410,6 +412,11 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
             # Encode checks the original four bytes at this position.
             r.i += 3
             ops.append("W.Step{W.AndNot64{}")
+        elif images and images.copies and op == 0x29 and r.data[r.i:r.i+5] == b"\0\0\x37\0\0":
+            # An eight-byte row is moved from the frame to its place without
+            # memory.copy. Encode checks the six bytes of both instructions.
+            r.i += 5
+            ops.append("W.Step{W.CopyEight{}")
         elif byte_result and op == 0x72 and r.data[r.i:r.i+4] == b"\x41\xff\x01\x71":
             # Encode checks the three instructions together. Keep ordinary
             # OR separate in helpers that accumulate a full 32-bit mask.
@@ -1602,6 +1609,10 @@ def decode(ir, captured, source, indices, module):
     if variables:
         expect(images.flags.isdisjoint(variables), "a module variable is read in two ways")
         images.variables = variables
+    if "steps" in (captured.emission or {}) and any(
+            t.get("append") and t["fields"] and t["stride"] == 8 for t in captured.tables.values()):
+        images = images or Static(set(), set(), empty_views)
+        images.copies = True
 
     if captured.output:
         meta["streams"] = output_imports(module)

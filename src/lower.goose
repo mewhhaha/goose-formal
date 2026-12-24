@@ -251,7 +251,7 @@ fn writes_parameter(ir: IR, f: Node, symbol: i64) -> bool {
             if push_builtin(ir, n) && n.first >= 0 && ir.nodes[n.first].kind == N_NAME &&
                ir.nodes[n.first].symbol == path.receiver { return true; }
             if fills_field(ir, n, path.receiver) { return true; }
-            if ir.steps && clear_builtin(ir, n) && clears_field(ir, n, path.receiver) { return true; }
+            if ir.steps && (clear_builtin(ir, n) || push_builtin(ir, n)) && changes_field(ir, n, path.receiver) { return true; }
             let at = ir.symbols[n.symbol].declaration;
             if at < 0 { continue; }
             let callee = ir.nodes[at];
@@ -3289,8 +3289,8 @@ fn clear_builtin(ir: IR, n: Node) -> bool {
            s.name >= 0 && ir.tokens[s.name].clear_name;
 }
 
-// Whether a clear names an array that is a field of this parameter.
-fn clears_field(ir: IR, n: Node, receiver: i64) -> bool {
+// Whether an array call names an array that is a field of this parameter.
+fn changes_field(ir: IR, n: Node, receiver: i64) -> bool {
     var base = n.first;
     if base < 0 || ir.nodes[base].kind != N_MEMBER { return false; }
     while base >= 0 {

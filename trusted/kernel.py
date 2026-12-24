@@ -2309,7 +2309,6 @@ def audit_procedure(capture, root, emission, groups, target):
     if "steps" in emission:
         # Any record. Only the tables that change need a header with an arena.
         changed = {*emission["pushes"], *emission["pops"], *emission.get("revises", ())}
-        # Only a clear works on a header inside the record itself.
         cleared = [k for k in tables if any(array_calls("clear", nodes, tokens, members[k]))]
         if (set(emission) != {"allocates", "procedure", "steps", "calls", "pushes", "pops", "stores", "revises", "rows"}
                 | ({"written"} if len(groups) > 1 else set()) | {k for k in ("code", "appends", "clears") if k in emission}
@@ -2317,7 +2316,7 @@ def audit_procedure(capture, root, emission, groups, target):
                 or root["results"] not in ([], [1], [4], [5])
                 or not changed <= set(tables) or code in changed
                 or "code" in emission and (code not in tables or tables[code]["row"] != 6 or tables[code]["mode"] != "dynamic")
-                or any(t["mode"] != "dynamic" if k in changed else t["mode"] not in ("dynamic", "inline")
+                or any(t["mode"] != "dynamic" if k in emission["pops"] else t["mode"] not in ("dynamic", "inline")
                        for k, t in tables.items())
                 or emission.get("clears", []) != cleared or "clears" in emission and not cleared
                 or any((tables[k]["row"] == 6) != (tables[k].get("clear") is True) for k in cleared)
@@ -2829,7 +2828,8 @@ def audit_inputs(kernel, signature, capture, function, target):
                        or any(len({r[key] for r in records}) != len(records) for key in ("id", "element"))):
             raise ValueError("invalid written record index")
         if (ref or not memory or [params[i] for i in positions] != [r["id"] for r in records]
-                or not root["results"] and receiver is None and not stores and not writer
+                # audit_procedure finds the record that a stepwise function writes.
+                or not root["results"] and receiver is None and not stores and not writer and "steps" not in (root.get("emission") or {})
                 and len(writable) != (2 if link == "list" else 1)
                 or any("others" in r for r in records[1:])):
             raise ValueError("invalid projected record argument")

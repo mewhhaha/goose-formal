@@ -55,6 +55,8 @@ type Instr is Data:
   Pages{}
   Grow{}
   Copy{}
+  # An unaligned load and store of eight bytes.
+  CopyEight{}
   Fill{}
   LoadPair{}
   StorePair{}
@@ -2401,6 +2403,9 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       write_bytes(Parcel{zeros(n)}, Frame{at}, ls, s, state)
     case Copy{} Push{Small{n}, Push{src, Push{dst, s}}}:
       transfer(src, state, n, dst, ls, s)
+    # The row that is built in the frame moves to its place at once.
+    case CopyEight{} Push{Frame{at}, Push{Frontier{+to,room}, s}}:
+      transfer(Frame{at}, state, 8n, Frontier{to,room}, ls, s)
     case Copy{} Push{Large{n}, Push{RowArgument{size,values}, Push{dst, s}}}:
       transfer(RowArgument{size,values}, state, n, dst, ls, s)
     case Copy{} Push{Offset{n}, Push{Pointer{ptr, +data}, Push{Frontier{pos, spare}, s}}}:
@@ -4249,6 +4254,7 @@ def reads_only(code: Code) -> Bool:
     case Step{StoreNext64{},_}: False{}
     case Step{StorePair{},_}: False{}
     case Step{Copy{},_}: False{}
+    case Step{CopyEight{},_}: False{}
     case Step{Fill{},_}: False{}
     case Step{Grow{},_}: False{}
     case Step{Unentered{_},_}: False{}
@@ -8575,6 +8581,7 @@ def rebuilt_writes(i: Instr) -> Bool:
     case WriteBytes{index}: True{}
     case Grow{}: True{}
     case Copy{}: True{}
+    case CopyEight{}: True{}
     case Fill{}: True{}
     case StorePair{}: True{}
     case StoreHalf{}: True{}
@@ -8745,6 +8752,7 @@ def plain_layout(layout: Slot) -> Slot:
 def shut_field(value: Slot) -> Slot:
   match value:
     case Header{h,Rows{p,w,layout,xs}}: Header{h,Rows{p,w,plain_layout(layout),xs}}
+    case Inline{Rows{p,w,layout,xs}}: Inline{Rows{p,w,plain_layout(layout),xs}}
     case other: other
 
 def lent_field(value: Slot) -> Slot:
@@ -9133,6 +9141,9 @@ def growing_field(value: Slot) -> Slot:
     case Header{h,Rows{p,w,Reserved{Batch{1n+n,columns}},xs}}: Header{h,Rows{p,w,Reserved{columns},xs}}
     case Header{h,Rows{p,w,Reserved{Batch{0n,columns}},xs}}: Unknown{}
     case Header{h,Rows{p,w,Reserved{columns},xs}}: Header{h,Rows{p,w,Reserved{columns},xs}}
+    case Inline{Rows{p,w,Reserved{Batch{1n+n,columns}},xs}}: Inline{Rows{p,w,Reserved{columns},xs}}
+    case Inline{Rows{p,w,Reserved{Batch{0n,columns}},xs}}: Unknown{}
+    case Inline{Rows{p,w,Reserved{columns},xs}}: Inline{Rows{p,w,Reserved{columns},xs}}
     case _: Unknown{}
 
 # The header of the table that loses its last row. The rows themselves
@@ -9154,6 +9165,13 @@ def set_part(fields: Slot, +at: Nat, +new: Slot) -> Slot:
   match fields:
     case Cell{+off,value,rest}: Cell{off,Bool.pick(Slot,Nat.is_eq(off,at),new,value),set_part(rest,at,new)}
     case _: Unknown{}
+
+# An append names a header inside the record by its place alone, so it is
+# the first field while the table grows. No other field keeps free rows.
+def growing_record(+at: Nat, new: Slot, fields: Slot) -> Slot:
+  match new:
+    case Inline{rows}: Cell{at,Inline{rows},fields}
+    case other: set_part(fields,at,other)
 
 # Outside the part Buffer, bytes loaded from a field differ from a slice
 # argument, so that no old view of them survives a change of the part.
@@ -9193,6 +9211,8 @@ def open_cells(fields: Slot) -> Slot:
   match fields:
     case Cell{+off,Header{h,Rows{p,w,layout,xs}},rest}:
       Entry{off,off,Header{h,Rows{p,w,SliceAt{off,plain_layout(layout)},xs}},open_cells(rest)}
+    case Cell{+off,Inline{Rows{p,w,layout,xs}},rest}:
+      Entry{off,off,Inline{Rows{p,w,SliceAt{off,plain_layout(layout)},xs}},open_cells(rest)}
     case Cell{+off,value,rest}: Entry{off,off,viewed(value),open_cells(rest)}
     case _: Unknown{}
 
@@ -9200,6 +9220,8 @@ def cell_field(old: Slot, new: Slot) -> Slot:
   match old new:
     case Header{h,Rows{p,w,layout,xs}} Header{_,Rows{_,_,SliceAt{_,_},ys}}: Header{h,Rows{p,w,layout,ys}}
     case Header{h,Rows{p,w,layout,xs}} _: Unknown{}
+    case Inline{Rows{p,w,layout,xs}} Inline{Rows{_,_,SliceAt{_,_},ys}}: Inline{Rows{p,w,layout,ys}}
+    case Inline{Rows{p,w,layout,xs}} _: Unknown{}
     case old new: scalar_field(old,new)
 
 def close_cells(fields: Slot, entries: Slot) -> Slot:
@@ -9210,6 +9232,7 @@ def close_cells(fields: Slot, entries: Slot) -> Slot:
 def rows_after(value: Slot, rows: List<&2,List<&2,Nat>>) -> Slot:
   match value:
     case Header{h,Rows{p,w,layout,xs}}: Header{h,Rows{p,w,used_row(layout),rows}}
+    case Inline{Rows{p,w,layout,xs}}: Inline{Rows{p,w,used_row(layout),rows}}
     case _: Unknown{}
 
 def rows_dropped(value: Slot, rows: List<&2,List<&2,Nat>>) -> Slot:
@@ -9227,6 +9250,8 @@ def rows_held(value: Slot) -> List<&2,List<&2,Nat>>:
 def row_state(value: Slot, top: Nat) -> State:
   match value:
     case Header{h,Rows{p,+w,Reserved{+columns},xs}}:
+      Writing{Saved{},Nil{},Nil{},0n,0n,w,Area{top,BaseLocals{},Building{w,1n,columns,columns,xs,Nil{},False{},Nil{}}}}
+    case Inline{Rows{p,+w,Reserved{+columns},xs}}:
       Writing{Saved{},Nil{},Nil{},0n,0n,w,Area{top,BaseLocals{},Building{w,1n,columns,columns,xs,Nil{},False{},Nil{}}}}
     case _: Plain{Unknown{}}
 
@@ -9352,7 +9377,7 @@ def part_exec(part: Section, +code: Code, f: Flow, m: Nat, top: Nat) -> Flow:
 def open_record(part: Section, +r: Nat, +fields: Slot, +room: Nat) -> Slot:
   match part:
     case Buffer{}: Record{r,0n,open_fields(shut_fields(fields),room)}
-    case Growing{+at}: Record{r,0n,set_part(viewed_fields(fields),at,growing_field(field(fields,at)))}
+    case Growing{+at}: Record{r,0n,growing_record(at,growing_field(field(fields,at)),viewed_fields(fields))}
     case Dropping{+at}: Record{r,0n,set_part(viewed_fields(fields),at,dropping_field(field(fields,at)))}
     case Clearing{+at}: Record{r,0n,set_part(viewed_fields(fields),at,clearing_field(field(fields,at)))}
     case Scalars{}: Mutable{r,0n,as_entries(fields)}
@@ -9451,6 +9476,8 @@ def lent_rows(value: Slot, +n: Nat) -> Slot:
   match value:
     case Header{h,Rows{p,w,+layout,xs}}:
       Bool.pick(Slot,Nat.is_le(n,free_rows(layout)),Header{h,Rows{p,w,with_free(n,plain_layout(layout)),xs}},Unknown{})
+    case Inline{Rows{p,w,+layout,xs}}:
+      Bool.pick(Slot,Nat.is_le(n,free_rows(layout)),Inline{Rows{p,w,with_free(n,plain_layout(layout)),xs}},Unknown{})
     case other: other
 
 def borrowed_fields(fields: Slot, want: List<&2,Nat>, free: List<&2,Nat>) -> Slot:
@@ -9465,6 +9492,8 @@ def taken(old: Slot, n: Nat, new: S.Atom) -> Slot:
     case Header{h,DirectSlice{p,k,ys}} S.View{0n,_,+xs}: Header{h,DirectSlice{p,S.count(xs),xs}}
     case Header{h,Rows{p,w,+layout,xs}} S.Table{rows}:
       Header{h,Rows{p,w,with_free(Nat.sub(free_rows(layout),n),plain_layout(layout)),rows}}
+    case Inline{Rows{p,w,+layout,xs}} S.Table{rows}:
+      Inline{Rows{p,w,with_free(Nat.sub(free_rows(layout),n),plain_layout(layout)),rows}}
     case Long{x} S.Word{y}: Long{y}
     case Flag{a} S.Bit{b}: Flag{b}
     case _ _: Unknown{}

@@ -219,6 +219,8 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       64n <> 0n <> tail
     case W.Copy{}:
       252n <> 10n <> 0n <> 0n <> tail
+    case W.CopyEight{}:
+      41n <> 0n <> 0n <> 55n <> 0n <> 0n <> tail
     case W.Fill{}:
       252n <> 11n <> 0n <> tail
     case W.LoadPair{}:

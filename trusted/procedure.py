@@ -102,7 +102,7 @@ class Trace:
             use(address)
             use(value)
             if address and address[0] == "record" and address[1] in self.inline:
-                writes.append(("Clearing", address[1]))
+                writes.append(("Clearing" if value == ("number", 0) else "Growing", address[1]))
             elif address and address[0] == "record":
                 writes.append(CELLS if self.rows else SCALARS)
             elif address and address[0] == "frame":
@@ -187,6 +187,9 @@ class Trace:
         elif kind in STORE:
             value = self.pop()
             store(self.pop(), value)
+        elif kind == "CopyEight":
+            source = self.pop()
+            store(self.pop(), source)
         elif kind in ("Copy", "Fill"):
             _, source, target = self.pop(), self.pop(), self.pop()
             store(target, source if kind == "Copy" else NOTHING)

@@ -4018,10 +4018,9 @@ class Projection(GeneralLoops):
             effect["appends"].sort()
             if not effect["appends"]:
                 del effect["appends"]
-            cleared = set(effect["clears"]) - {*effect["pushes"], *effect["pops"], *effect["revises"]}
             if not effect["clears"]:
                 del effect["clears"]
-            require(all(t["mode"] == "dynamic" or t["mode"] == "inline" and (k not in changed or k in cleared) for k, t in tables.items())
+            require(all(t["mode"] == "dynamic" or t["mode"] == "inline" and k not in effect["pops"] for k, t in tables.items())
                     and ("code" not in effect or tables[effect["code"]]["row"] == 6 and not tables[effect["code"]].get("append")
                          and effect["code"] not in changed), "unsupported table in a record procedure")
             return tree
@@ -4136,7 +4135,8 @@ class Projection(GeneralLoops):
                 continue
             if n["kind"] == 20 and self.builtin(n, "push"):
                 ref, item, tab, table = self.push_target(n, scope)
-                require((table["row"] == 5 or self.steps and (table["fields"] or table["row"] == 4)) and table["mode"] == "dynamic",
+                require((table["row"] == 5 or self.steps and (table["fields"] or table["row"] == 4))
+                        and table["mode"] in (("dynamic", "inline") if self.steps else ("dynamic",)),
                         "expected a push of an i64 number")
                 self.lift(fn, item, scope, entry, steps, spend, whole=True)
                 payload = self.push_item(item, table, scope, entry)
@@ -4871,7 +4871,8 @@ class Projection(GeneralLoops):
         receiver, item = args
         tab, table = self.member(receiver, scope, indexed=True)
         result = row(self.types, call["type_id"])
-        require(table["mode"] == "dynamic" and row(self.types, receiver["type_id"])["flags"] == 0
+        require((table["mode"] == "dynamic" or self.steps and table["mode"] == "inline")
+                and row(self.types, receiver["type_id"])["flags"] == 0
                 and result["kind"] == 7 and result["element"] == table["row"] and result["flags"] == 0,
                 "expected a mutable dynamic array")
         return receiver, item, tab, table
