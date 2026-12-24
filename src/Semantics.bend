@@ -309,6 +309,18 @@ def push_row(out: Atom, item: Atom) -> Value:
     case Table{xs} PendingRow{cells}: table(extend_cells(xs,cells))
     case _ _: Fault{}
 
+# Every row but the last one of a list that has at least one.
+def front(tail: List<&2,List<&2,Nat>>, head: List<&2,Nat>) -> List<&2,List<&2,Nat>>:
+  match tail:
+    case Nil{}: Nil{}
+    case next <> rest: head <> front(rest,next)
+
+# Remove the last row. The compiled code stops when there is none.
+def drop_row(out: Value) -> Value:
+  match out:
+    case Good{Table{head <> tail}}: table(front(tail,head))
+    case _: Fault{}
+
 # The compact form of -1 as a 32-bit word. Other words that are only known
 # bit by bit are not stored.
 def all_set(n: Nat, bits: List<&2,Bool>) -> Bool:
@@ -346,6 +358,23 @@ def replaced(xs: List<&2,List<&2,Nat>>, i: Nat, k: Nat, v: Nat) -> List<&2,List<
     case h <> t 0n: set_cell(h,k,v) <> t
     case h <> t 1n+n: h <> replaced(t,n,k,v)
 
+# The number that a compact constant stands for.
+def compact_word(v: Atom) -> Nat:
+  match v:
+    case Word{x}: x
+    case Limit{sign,bits}: B.boundary(sign,bits)
+    case Power{bits}: Z.weight(bits)
+    case Flags{bits}: B.value(bits)
+    case _: 0n
+
+# The same write for a constant such as -1. A comparison of two tables
+# then compares the constants in their compact form.
+def replaced_by(xs: List<&2,List<&2,Nat>>, i: Nat, k: Nat, v: Atom) -> List<&2,List<&2,Nat>>:
+  match xs i:
+    case Nil{} _: Nil{}
+    case h <> t 0n: set_cell(h,k,compact_word(v)) <> t
+    case h <> t 1n+n: h <> replaced_by(t,n,k,v)
+
 # Revising an absent row faults. The saved index may refer to a row
 # before the most recent append when the RHS calls another constructor.
 def set_row(xs: List<&2,List<&2,Nat>>, index: Nat, column: Nat, value: Nat) -> Value:
@@ -354,9 +383,19 @@ def set_row(xs: List<&2,List<&2,Nat>>, index: Nat, column: Nat, value: Nat) -> V
     case h <> t 0n: table(set_cell(h,column,value) <> t)
     case h <> t 1n+n: prepend_row(h,set_row(t,n,column,value))
 
+# An absent row faults here as well.
+def set_constant(xs: List<&2,List<&2,Nat>>, index: Nat, column: Nat, value: Atom) -> Value:
+  match xs index:
+    case Nil{} _: Fault{}
+    case h <> t 0n: table(set_cell(h,column,compact_word(value)) <> t)
+    case h <> t 1n+n: prepend_row(h,set_constant(t,n,column,value))
+
 def set_word(xs: List<&2,List<&2,Nat>>, index: Nat, column: Nat, value: Value) -> Value:
   match value:
     case Good{Word{x}}: set_row(xs,index,column,x)
+    # A pair with zero marks a constant that keeps its compact form.
+    case Good{Pair{Flags{bits},Word{0n}}}: set_constant(xs,index,column,Flags{bits})
+    case Good{Pair{Limit{sign,bits},Word{0n}}}: set_constant(xs,index,column,Limit{sign,bits})
     case _: Fault{}
 
 # Replace a whole row, one column at a time. As with a single column, an

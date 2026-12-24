@@ -129,7 +129,7 @@ def check(path, goals=None):
     assert kernel.digest(data) == "a5ac9ba42dfd2ed9fd6783a1b90c4f57666227a7006ee9abaf3daaaab4d78e0f"
     assert data[24:40] == bytes.fromhex("20 03 42 c0 fb 42 55 0d 00 42 c0 fb 42 20 03 7d")
     binding = dict(entry, calls=calls, index_encoding="uleb2",
-                   callees=[dict(child, parameters=["i32", "i32"])])
+                   callees=[dict(child, name="$resolve", parameters=["i32", "i32"])])
     links = ", ".join(f"E.Link{{{wasm.groups(i)},{a}n,callee{i}()}}" for i, a in calls)
     target = f"""import Base
 import ./Goose.bend as G

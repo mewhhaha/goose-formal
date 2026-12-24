@@ -918,6 +918,7 @@ def changed_tables(capture, record, nodes):
     assignment of any other form is an error, never something to skip.
     """
     owners = record_owners(capture, record, nodes)
+    tokens = {t["id"]: t["text"] for t in capture["tokens"]}
     locals_ = {n["symbol"] for n in nodes.values() if n["kind"] == 10 and n["flags"] & 1}
     changed = set(pushed_tables(capture, record, nodes))
     for action in nodes.values():
@@ -927,9 +928,14 @@ def changed_tables(capture, record, nodes):
         if target["kind"] == 17 and target["symbol"] in locals_:
             continue
         if receiver_member(target, nodes, record, owners) and target["type_id"] in TYPES:
+            if not scalar_store(action, target, nodes, tokens):
+                raise ValueError("unrecognized field assignment beside several tables")
             continue
         index = nodes[target["left"]] if target["kind"] == 21 else target
         header = nodes[index["left"]] if index["kind"] == 22 and index["third"] == -1 else index
+        if header is not index and header["kind"] == 18 and header["integer"] == 23 and header["coerced_type"] == -1:
+            # The table is stored behind an exclusive reference.
+            header = nodes[header["left"]]
         if header is index or not receiver_member(header, nodes, record, owners):
             raise ValueError("unrecognized assignment beside several tables")
         if target is index and index["type_id"] not in TYPES:
@@ -1212,6 +1218,11 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             elif index["type_id"] != ty or nodes[index["right"]]["type_id"] not in (4, 5):
                 raise ValueError("inconsistent integer table element")
             columns = [{"ordinal": 0, "offset": 0, "type": ty, "name": "value"}]
+        # Taking the last element reads it, with or without a use.
+        if any(True for _ in array_calls("pop", nodes, tokens, field, views)):
+            if ty != 5 or mode != "dynamic":
+                raise ValueError("expected a growing array of i64 numbers")
+            columns = [{"ordinal": 0, "offset": 0, "type": ty, "name": "value"}]
         if keyed and append:
             element_stores(field, outer, ty, nodes, tokens, record_owner, owners)
             if mode != "inline":
@@ -1337,10 +1348,13 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             types_ = member["type_id"], nodes[action["right"]]["type_id"]
             plain = (action["integer"] == 36 and tokens[action["token"]] == "="
                       and (types_ in ((4, 4), (5, 5), (8, 8), (5, 4)) or keyed and types_ == (1, 1)))
-            step = ((action["integer"], tokens[action["token"]], member["type_id"]) in ((26, "+=", 5), (32, "|=", 6))
+            step = ((action["integer"], tokens[action["token"]], member["type_id"]) in
+                    ((26, "+=", 5), (32, "|=", 6), (27, "-=", 5), (26, "+=", 4), (27, "-=", 4))
                     and member["type_id"] == nodes[action["right"]]["type_id"])
+            narrow = (action["integer"] == 36 and tokens[action["token"]] == "=" and member["type_id"] == 4
+                      and negated_literal(nodes[action["right"]], nodes, tokens))
             if (action["symbol"] != -1 or member["kind"] != 21 or member["symbol"] not in fields
-                    or not (plain or step or flag_store(action, member, index, nodes, tokens)
+                    or not (plain or step or narrow or flag_store(action, member, index, nodes, tokens)
                             or flag_union(action, member, index, nodes, tokens)
                             or flag_clear(action, member, index, nodes, tokens))
                     or index["kind"] != 22 or header["kind"] != 21 or header["symbol"] != field):
@@ -1389,6 +1403,14 @@ def flag_union(action, member, index, nodes, tokens):
             and nodes[index["right"]]["kind"] == 17)
 
 
+def negated_literal(value, nodes, tokens):
+    """A literal such as -1 that is stored in an i32 field but keeps its i64 type."""
+    if (value["kind"], value["integer"], value["type_id"], tokens[value["token"]]) != (18, 22, 5, "-"):
+        return False
+    digits = nodes[value["left"]]
+    return digits["kind"] == 12 and digits["type_id"] == 5 and 0 < digits["integer"] <= 1 << 31
+
+
 def scalar_store(action, member, nodes, tokens):
     """A built-in assignment to a scalar field, with the operators the projection models."""
     op, ty = tokens[action["token"]], member["type_id"]
@@ -1398,10 +1420,15 @@ def scalar_store(action, member, nodes, tokens):
         return ty in (5, 9) and action["right"] == -1
     if op == "++":
         return ty == 5 and action["right"] == -1 and action["integer"] == 34
-    if action["right"] == -1 or nodes[action["right"]]["type_id"] != ty:
+    if action["right"] == -1:
         return False
-    return (op == "=" and action["integer"] == 36 and ty in (1, 5, 6, 9)
-            or op == "+=" and action["integer"] == 26 and ty in (5, 9)
+    if (op, ty, action["integer"]) == ("=", 4, 36) and negated_literal(nodes[action["right"]], nodes, tokens):
+        return True
+    if nodes[action["right"]]["type_id"] != ty:
+        return False
+    return (op == "=" and action["integer"] == 36 and ty in (1, 4, 5, 6, 9)
+            or op == "+=" and action["integer"] == 26 and ty in (4, 5, 9)
+            or op == "-=" and action["integer"] == 27 and ty == 4
             or op == "^=" and action["integer"] == 33 and ty == 9
             or op == "-=" and ty in (5, 9))
 
@@ -2105,6 +2132,68 @@ def audit_emission_calls(capture, root, emission, groups, fields, target):
             raise ValueError("wrong callee role in an instruction sequence")
 
 
+def audit_procedure(capture, root, emission, groups, fields, target):
+    """Check the effects of a procedure on the fields of one record.
+
+    The plan in the target only guides the runner, which faults when it
+    does not fit the code. The free bytes and rows are assumptions, so
+    they must be stated and may only concern fields that can grow.
+    """
+    fns = capture["functions"]
+    observed = {f["ordinal"]: f for f in fields}
+    tables = {k: f["table"] for k, f in observed.items() if "table" in f}
+    code, events, calls = emission["code"], emission.get("events"), emission["calls"]
+    grown = [k for k, n in emission["rows"]]
+    # The reported assumptions name the tables that lose a row.
+    nodes = {n["id"]: n for n in capture["nodes"]}
+    tokens = {t["id"]: t["text"] for t in capture["tokens"]}
+    members = root["projected"]["fields"]
+    taken = [k for k in tables if any(array_calls("pop", nodes, tokens, members[k]))]
+    if (set(emission) != {"allocates", "procedure", "calls", "pushes", "pops", "stores", "events", "code", "rows"}
+            or emission["allocates"] is not False or emission["procedure"] is not True
+            or len(groups) != 1 or root["results"] not in ([], [5]) or code == events
+            or not {code, events} <= set(tables) or any(t["mode"] != "dynamic" for t in tables.values())
+            or tables[code]["row"] != 6 or tables[code].get("append")
+            or tables[events]["stride"] != 9
+            or any(t["row"] == 6 for k, t in tables.items() if k != code)
+            or not isinstance(calls, list) or grown != sorted(set(grown))
+            or any(k == code or k not in tables or type(n) is not int or n < 1 for k, n in emission["rows"])
+            or any(k not in grown for k, t in tables.items() if t.get("append"))
+            or any(tables[k]["row"] != 5 for k in emission["pushes"] if k in tables)
+            or sorted(set(emission["pushes"])) != [k for k, t in tables.items() if t.get("append") and k != events]
+            or sorted(set(emission["pops"])) != taken
+            or any(k not in observed or k in tables for k in emission["stores"])):
+        raise ValueError("invalid emission procedure")
+    for item in calls:
+        i, kind = item.get("function"), item.get("kind")
+        if (type(i) is not int or not 0 < i < len(fns) or fns[i]["index"] != i
+                or kind not in ("record", "events", "local", "saved", "whole", "choice", "bytes", "constant")
+                or not set(item.get("fields", ())) <= set(observed)):
+            raise ValueError("invalid call in an emission procedure")
+    if target is None:
+        return
+    plan = target.get("procedure")
+    free = plan.get("rows") if isinstance(plan, dict) else None
+    offsets = {f["offset"]: k for k, f in observed.items()}
+    if (not isinstance(plan, dict) or set(plan) != {"plan", "depth", "room", "rows", "stack"}
+            or type(plan["depth"]) is not int or not 0 <= plan["depth"] < 256
+            or type(plan["room"]) is not int or not 0 <= plan["room"] <= 8191
+            or type(plan["stack"]) is not int or not 0 <= plan["stack"] <= 8191
+            or target.get("spare_bytes") != plan["room"]
+            or not isinstance(free, list) or [k for k, n in free] != sorted({k for k, n in free})
+            or any(offsets.get(k) not in grown or type(n) is not int or not 0 < n < 256 for k, n in free)
+            or any(k in target for k in ("spare_lengths", "reserved_local_bytes", "reserved_row_bytes",
+                                         "reserved_rows", "emission_sites"))):
+        raise ValueError("invalid reservation for an emission procedure")
+
+
+def procedure_call(slots, m, observed, wasm):
+    """The execution of a procedure along the plan in its target."""
+    keys = vector(nat(f["ordinal"], 8191) for f in observed)
+    return (f"(Wasm_3a_run__procedure +{nat(wasm['procedure']['depth'])} +Target_3a_code +{slots} +x{m} "
+            f"+Target_3a_plan +{keys} +{nat(wasm['spare_bytes'], 8191)} +{nat(wasm['procedure']['stack'], 8191)})")
+
+
 def emission_call(slots, m, observed, wasm):
     """The execution of an instruction sequence over its callees' effects."""
     sites = []
@@ -2199,7 +2288,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                 raise ValueError("unexpected stream output signature")
     receiver = root.get("receiver")
     if "receiver" in root and (type(receiver) is not int or not projected
-                               or root["results"] not in ([], [1]) or root.get("link") or root.get("emission") or root.get("guarded_push")
+                               or root["results"] not in ([], [1], [4], [5], [9]) or root.get("link") or root.get("emission") or root.get("guarded_push")
                                or root.get("revision") is not None):
         raise ValueError("invalid output record selection")
     stores = root.get("stores")
@@ -2336,7 +2425,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                 or target["calls"].count([target["function_index"], len(root["params"])]) != 2 - bool(queries)):
             raise ValueError("recursive search differs from the source traversal")
     keyed = root.get("keyed")
-    if "keyed" in root and (type(keyed) is not list or not keyed or any(type(k) is not int for k in keyed)
+    if "keyed" in root and (type(keyed) is not list or any(type(k) is not int for k in keyed)
                             or keyed != sorted(set(keyed)) or not projected or root["results"]
                             or link or revision is not None or receiver is not None
                             or any(k in root for k in ("guarded_push", "emission", "row_argument", "walk", "resized",
@@ -2436,7 +2525,7 @@ def audit_inputs(kernel, signature, capture, function, target):
         positions = record_positions(root)
         writable = [i for i, layout in enumerate(records) if not read_only(layout)]
         # A void update names its output only when the choice is not unique.
-        # A Boolean query always names the record paired with its answer.
+        # A function with a result always names the record paired with it.
         if receiver is not None and (receiver not in writable or not root["results"] and len(writable) < 2):
             raise ValueError("invalid output record index")
         if stores and (not set(stores) <= set(writable)
@@ -2500,8 +2589,8 @@ def audit_inputs(kernel, signature, capture, function, target):
                     or keyed != [f["ordinal"] for f in tables if f["table"].get("revise")]
                     or [f["ordinal"] for f in tables if f["table"].get("push")] != root.get("pushes", [])
                     or keyed != changed_tables(capture, projected, {n["id"]: n for n in capture["nodes"]})
-                    or any(f["table"]["mode"] != ("dynamic" if "through" in f else "inline")
-                           or f["table"].get("append") for f in tables)
+                    or any(f["table"]["mode"] not in (("dynamic",) if "through" in f else ("inline", "dynamic"))
+                           or f["table"].get("append") for f in tables) or not tables
                     or any(t not in TYPES or t == 12 for t in params[len(fields):])):
                 raise ValueError("invalid layout for an update of several tables")
         if collected is not None:
@@ -2694,6 +2783,8 @@ def audit_inputs(kernel, signature, capture, function, target):
                                             or any(k in target for k in ("spare_lengths",
                                                        "reserved_row_bytes", "reserved_local_bytes")))):
             raise ValueError("invalid output field choice")
+    elif emission and emission.get("procedure"):
+        audit_procedure(capture, root, emission, groups, fields, target)
     elif emission and "calls" in emission:
         audit_emission_calls(capture, root, emission, groups, fields, target)
     elif emission and "sequence" in emission:
@@ -2821,7 +2912,13 @@ def audit_inputs(kernel, signature, capture, function, target):
                 continue
             if table:
                 columns = column_slots(table["columns"], "\nWasm_3a_Width :" not in kernel)
-                if rebuild:
+                if emission and emission.get("procedure"):
+                    count = dict(target["procedure"]["rows"]).get(field["offset"], 0)
+                    if count > 1:
+                        columns = constructor("Wasm_3a_Batch", nat(count), columns)
+                    if count:
+                        columns = constructor("Wasm_3a_Reserved", columns)
+                elif rebuild:
                     if field["ordinal"] != rebuild["extent"]:
                         columns = constructor("Wasm_3a_Growable", nat(field["offset"], 8191), columns)
                     if any(k in target for k in ("reserved_rows", "reserved_row_bytes")):
@@ -3228,6 +3325,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                 runner = f"(Wasm_3a_field__pairs +Target_3a_code {slots} x{m})"
             elif "branches" in emission:
                 runner = f"(Wasm_3a_field__const +Target_3a_code {slots} x{m})"
+            elif emission.get("procedure"):
+                runner = procedure_call(slots, m, signature["projected"]["observed"], wasm)
             elif "calls" in emission:
                 runner = emission_call(slots, m, signature["projected"]["observed"], wasm)
             else:

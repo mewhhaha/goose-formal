@@ -9,6 +9,7 @@ from itertools import product
 from pathlib import Path
 import re
 
+from . import procedure
 from .capture import (by_value, called_queries, chain, leaves, limited_queries, nested_entry, nested_queries, new_columns,
                       output_bytes, packed_bytes, projected_records, read_only, row, value_positions)
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
@@ -660,7 +661,13 @@ class Target:
             for i, field in reversed(order):
                 if table := field.get("table"):
                     columns = column_slots(table["columns"])
-                    if capture.rebuild:
+                    if "procedure" in self.metadata:
+                        count = dict(self.metadata["procedure"]["rows"]).get(field["offset"], 0)
+                        if count > 1:
+                            columns = f"W.Batch{{{count}n, {columns}}}"
+                        if count:
+                            columns = f"W.Reserved{{{columns}}}"
+                    elif capture.rebuild:
                         if field["ordinal"] != capture.rebuild["extent"]:
                             columns = f"W.Growable{{{field['offset']}n, {columns}}}"
                     elif table.get("append"):
@@ -1053,6 +1060,9 @@ def limits():
                 del common[3]
                 arguments_[3] = "0n" if depth else "False{}"
             words += f"\ndef headers({', '.join(common)}) -> W.Locals:\n  inputs({', '.join(arguments_)})\n"
+        plan = ""
+        if "procedure" in self.metadata:
+            plan = f"\ndef plan() -> W.Plan:\n  {self.metadata['procedure']['plan']}\n"
         program = f"""import Base
 import ./Semantics.bend as S
 import ./Goose.bend as G
@@ -1066,7 +1076,7 @@ import ./Encode.bend as E
 
 def inputs({", ".join(params)}) -> W.Locals:
   {locals_}
-{words}
+{words}{plan}
 law linkage:
   {{E.calls(code()) == [{links}] : List<&2, E.Binding>}}
 
@@ -1250,8 +1260,12 @@ def scratch_literal(size):
     return f"{size}n" if size < 256 else f"W.number({groups(size)})"
 
 
-def frame_reservation(bodies, main):
-    """Sum simultaneously live frames. Siblings reuse the callee region."""
+def frame_peaks(bodies, main, least=0):
+    """Each body's own frame, and its simultaneously live frames in total.
+
+    Siblings reuse the callee region. A body that touches the scratch
+    pointer counts for the least size, with or without a known prologue.
+    """
     prologue = re.compile(r"W\.Step\{W\.ReadFrame\{\},W\.Step\{W\.Tee\{[0-9]+n\},"
                           r"W\.Step\{W\.(?:Small32\{([0-9]+)n\},W\.Step\{W\.Add32\{\},"
                           r"|FrameAdd\{W\.Groups\{([0-9]+)n,([0-9]+)n\}\},)")
@@ -1262,7 +1276,7 @@ def frame_reservation(bodies, main):
             return int(small)
         return frame_amount(int(low), int(high))
 
-    sizes = {}
+    own, sizes = {}, {}
     active = set()
 
     def peak(index):
@@ -1271,14 +1285,20 @@ def frame_reservation(bodies, main):
         expect(index not in active, "recursive scratch reservation")
         active.add(index)
         code = "".join(bodies[index].code.split())
-        local = max(map(amount, prologue.findall(code)), default=0)
+        framed = least if re.search(r"W\.(?:Read|Write)Frame\{\}", code) else 0
+        local = own[index] = max([framed, *map(amount, prologue.findall(code))])
         calls = set(map(int, re.findall(r"callee([0-9]+)\(\)", code)))
         child = max(map(peak, calls), default=0)
         active.remove(index)
         sizes[index] = local + child
         return sizes[index]
 
-    return max(48, peak(main))
+    peak(main)
+    return own, sizes
+
+
+def frame_reservation(bodies, main):
+    return max(48, frame_peaks(bodies, main)[1][main])
 
 
 def decode(ir, captured, source, indices, module):
@@ -1496,7 +1516,9 @@ def decode(ir, captured, source, indices, module):
         if lengths:
             meta["spare_lengths"] = [i + len(captured.fields) - 1 for i in lengths]
     elif emission:
-        if "calls" in emission:
+        if emission.get("procedure"):
+            targets, spaces = [], []
+        elif "calls" in emission:
             sites, targets, spaces = {}, [], []
             for item in emission["calls"]:
                 fn = functions[item["function"]]
@@ -1520,9 +1542,16 @@ def decode(ir, captured, source, indices, module):
         for index, room in zip(targets, spaces, strict=True):
             spare, lengths = writer_space(ir, functions, index)
             expect(not lengths and spare == room, "unsupported byte reservation")
-        meta["spare_bytes"] = sum(spaces) if "calls" in emission else emission["capacity"]
+        if emission.get("procedure"):
+            meta["procedure"] = procedure.plan(captured, bodies, located, indices, main,
+                                               lambda index: writer_space(ir, functions, index), frame_peaks(bodies, main, 48))
+            meta["spare_bytes"] = meta["procedure"]["room"]
+        else:
+            meta["spare_bytes"] = sum(spaces) if "calls" in emission else emission["capacity"]
     for i, table in captured.tables.items():
         if table.get("append") and not captured.rebuild:
+            if emission and emission.get("procedure"):
+                continue
             if emission and captured.fields[i]["ordinal"] == emission.get("locals"):
                 meta["reserved_local_bytes"] = table["stride"]
                 continue
@@ -1563,9 +1592,10 @@ def decode(ir, captured, source, indices, module):
         if "W.ReturnOne{}" in body.code:
             expect(located[i][1]["name"] == "$resolve_pages", "return outside single-result helper")
         if "W.RestoreAliases{}" in body.code:
-            expect((captured.tables or captured.writer) and resolver, "unexpected forwarding list restore")
+            expect((captured.tables or captured.writer or captured.receiver is not None) and resolver, "unexpected forwarding list restore")
         if "W.ReadAliases{}" in body.code and not captured.writer:
-            expect(located[i][1].get("runtime") or (captured.tables and resolver),
+            expect(located[i][1].get("runtime")
+                   or ((captured.tables or captured.receiver is not None) and resolver),
                    "forwarding list read outside resolver profile")
     if resolver and not captured.writer:
         meta["empty_channels"] = True
