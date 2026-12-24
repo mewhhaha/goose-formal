@@ -336,3 +336,90 @@ def wide_frame_limit_refused() -> {wide_frame(5n,2n,63n) == S.Fault{} : S.Value}
 
 def wide_frame_hidden_refused() -> {wide_frame(4n,3n,64n) == S.Fault{} : S.Value}:
   {==}
+
+# A view of the code buffer that was loaded before a byte is overwritten.
+def one_byte(plan: W.Plan, code: W.Code) -> S.Value:
+  W.run_procedure(0n,code,receiver(W.Cell{0n,W.Header{2000n,W.Packed{3000n,1n,[42n]}},W.Unknown{}}),4096n,plan,[0n],0n,0n)
+
+def load_view(rest: W.Code) -> W.Code:
+  steps([W.Get{0n},W.Load32{0n},W.Load64{},W.Set{1n}],rest)
+
+def read_view() -> W.Code:
+  alone([W.Get{1n},W.Wrap64{},W.Load8{},W.Extend32{}])
+
+def overwrite(rest: W.Code) -> W.Code:
+  steps([W.Get{0n},W.Load32{0n},W.Load64{},W.Wrap64{},W.Const64{0n},W.From64{},W.To64{},W.Wrap64{},W.Add32{},W.Small32{9n},W.StoreByte{}],rest)
+
+def overwritten(first: Nat) -> S.Value:
+  S.Good{S.Pair{S.Word{first},S.Field{0n,S.Buffer{[9n],Nil{}},S.EmptyRecord{}}}}
+
+def old_view_refused() ->
+  {one_byte(W.Switch{W.Scalars{},W.Keep{4n,W.Switch{W.Buffer{},W.Keep{15n,W.Arrived{}}}}},load_view(overwrite(read_view()))) == S.Fault{} : S.Value}:
+  {==}
+
+def old_view_cells_refused() ->
+  {one_byte(W.Switch{W.Cells{},W.Keep{4n,W.Switch{W.Buffer{},W.Keep{15n,W.Arrived{}}}}},load_view(overwrite(read_view()))) == S.Fault{} : S.Value}:
+  {==}
+
+def new_view_honest() ->
+  {one_byte(W.Switch{W.Buffer{},W.Keep{11n,W.Switch{W.Scalars{},W.Keep{8n,W.Arrived{}}}}},overwrite(load_view(read_view()))) == overwritten(9n) : S.Value}:
+  {==}
+
+# The same store inside a callee.
+def overwriting() -> W.Code:
+  alone([W.Get{0n},W.Load64{},W.Wrap64{},W.Get{1n},W.Wrap64{},W.Add32{},W.Small32{9n},W.StoreByte{}])
+
+def lent_overwrite(rest: W.Code) -> W.Code:
+  steps([W.Get{0n},W.Load32{0n},W.Const64{0n}],W.Call{W.Groups{0n,0n},2n,overwriting(),rest})
+
+def old_view_beside_call_refused() ->
+  {one_byte(W.Switch{W.Scalars{},W.Keep{4n,W.Switch{W.Buffer{},W.Keep{3n,W.LendBytes{0n,W.Switch{W.Buffer{},W.Keep{4n,W.Arrived{}}}}}}}},
+    load_view(lent_overwrite(read_view()))) == S.Fault{} : S.Value}:
+  {==}
+
+def new_view_beside_call_honest() ->
+  {one_byte(W.Switch{W.Buffer{},W.Keep{3n,W.LendBytes{0n,W.Switch{W.Scalars{},W.Keep{8n,W.Arrived{}}}}}},lent_overwrite(load_view(read_view())))
+    == overwritten(9n) : S.Value}:
+  {==}
+
+# A slice argument is no view of the record and lasts.
+def argument_honest() ->
+  {W.run_procedure(0n,overwrite(read_view()),W.SetAt{1n,W.Packed{5000n,1n,[7n]},receiver(W.Cell{0n,W.Header{2000n,W.Packed{3000n,1n,[42n]}},W.Unknown{}})},
+    4096n,W.Switch{W.Buffer{},W.Keep{11n,W.Switch{W.Scalars{},W.Keep{4n,W.Arrived{}}}}},[0n],0n,0n) == overwritten(7n) : S.Value}:
+  {==}
+
+# Two byte fields, of which the procedure writes one. An append through the
+# header of the other one must not land in it.
+def append_seven(at: Nat) -> W.Code:
+  alone([W.Get{0n},W.Small32{at},W.Add32{},W.Load32{0n},W.Tee{4n},W.Load32{8n},W.Tee{6n},W.Load32{0n},W.Small32{7n},W.StoreByte{},
+    W.Get{6n},W.Get{6n},W.Load32{0n},W.Const64{1n},W.Wrap64{},W.Add32{},W.Store32{0n},
+    W.Get{4n},W.Get{4n},W.Load32{4n},W.True32{},W.Add32{},W.Store32{4n}])
+
+def two_buffers(at: Nat) -> S.Value:
+  W.run_procedure(0n,append_seven(at),receiver(W.Cell{4n,W.Header{2000n,W.DirectSlice{3000n,1n,[1n]}},
+    W.Cell{8n,W.Header{2100n,W.Packed{4000n,1n,[2n]}},W.Unknown{}}}),4096n,W.Switch{W.Buffer{},W.Keep{23n,W.Arrived{}}},[0n,1n],1n,0n)
+
+def other_buffer_refused() ->
+  {two_buffers(4n) == S.Fault{} : S.Value}:
+  {==}
+
+def own_buffer_honest() ->
+  {two_buffers(8n) == S.Good{S.Field{0n,S.View{0n,1n,[1n]},S.Field{1n,S.Buffer{[2n,7n],Nil{}},S.EmptyRecord{}}}} : S.Value}:
+  {==}
+
+# A local keeps the address of a header, never what it holds.
+def header_kept(plan: W.Plan) -> S.Value:
+  W.run_procedure(0n,alone([W.Get{0n},W.Small32{8n},W.Add32{},W.Load32{0n},W.Set{1n},W.Get{1n},W.Load64{},W.Count64{},W.Shr64{}]),with_table(W.Unknown{}),0n,plan,[0n,1n],8n,0n)
+
+def header_not_bound_refused() ->
+  {header_kept(W.Switch{W.Scalars{},W.Keep{5n,W.Switch{W.Cells{},W.Keep{4n,W.Arrived{}}}}}) == S.Fault{} : S.Value}:
+  {==}
+
+def header_wrong_field_refused() ->
+  {header_kept(W.Switch{W.Scalars{},W.Keep{5n,W.Rebind{W.Cells{},1n,0n,W.Keep{4n,W.Arrived{}}}}}) == S.Fault{} : S.Value}:
+  {==}
+
+def header_bound_honest() ->
+  {header_kept(W.Switch{W.Scalars{},W.Keep{5n,W.Rebind{W.Cells{},1n,8n,W.Keep{4n,W.Arrived{}}}}}) ==
+    S.Good{S.Pair{S.Word{1n},S.Field{0n,S.Word{7n},S.Field{1n,S.Table{[[42n]]},S.EmptyRecord{}}}}} : S.Value}:
+  {==}

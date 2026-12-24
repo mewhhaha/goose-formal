@@ -8574,9 +8574,21 @@ def set_part(fields: Slot, +at: Nat, +new: Slot) -> Slot:
     case Cell{+off,value,rest}: Cell{off,Bool.pick(Slot,Nat.is_eq(off,at),new,value),set_part(rest,at,new)}
     case _: Unknown{}
 
+# Outside the part Buffer, bytes loaded from a field differ from a slice
+# argument, so that no old view of them survives a change of the part.
+def viewed(value: Slot) -> Slot:
+  match value:
+    case Header{h,Packed{p,n,xs}}: Header{h,DirectSlice{p,n,xs}}
+    case other: other
+
+def viewed_fields(fields: Slot) -> Slot:
+  match fields:
+    case Cell{off,value,rest}: Cell{off,viewed(shut_field(value)),viewed_fields(rest)}
+    case _: Unknown{}
+
 def as_entries(fields: Slot) -> Slot:
   match fields:
-    case Cell{+off,value,rest}: Entry{off,off,shut_field(value),as_entries(rest)}
+    case Cell{+off,value,rest}: Entry{off,off,viewed(shut_field(value)),as_entries(rest)}
     case _: Unknown{}
 
 # Only scalar fields can change while they are open. No table survives
@@ -8600,7 +8612,7 @@ def open_cells(fields: Slot) -> Slot:
   match fields:
     case Cell{+off,Header{h,Rows{p,w,layout,xs}},rest}:
       Entry{off,off,Header{h,Rows{p,w,SliceAt{off,plain_layout(layout)},xs}},open_cells(rest)}
-    case Cell{+off,value,rest}: Entry{off,off,value,open_cells(rest)}
+    case Cell{+off,value,rest}: Entry{off,off,viewed(value),open_cells(rest)}
     case _: Unknown{}
 
 def cell_field(old: Slot, new: Slot) -> Slot:
@@ -8703,8 +8715,8 @@ def part_exec(part: Section, +code: Code, f: Flow, m: Nat, top: Nat) -> Flow:
 def open_record(part: Section, +r: Nat, +fields: Slot, +room: Nat) -> Slot:
   match part:
     case Buffer{}: Record{r,0n,open_fields(shut_fields(fields),room)}
-    case Growing{+at}: Record{r,0n,set_part(shut_fields(fields),at,growing_field(field(fields,at)))}
-    case Dropping{+at}: Record{r,0n,set_part(shut_fields(fields),at,dropping_field(field(fields,at)))}
+    case Growing{+at}: Record{r,0n,set_part(viewed_fields(fields),at,growing_field(field(fields,at)))}
+    case Dropping{+at}: Record{r,0n,set_part(viewed_fields(fields),at,dropping_field(field(fields,at)))}
     case Scalars{}: Mutable{r,0n,as_entries(fields)}
     case Cells{}: Mutable{r,0n,open_cells(fields)}
 
@@ -8729,8 +8741,9 @@ def opened_slot(v: Slot, +record: Slot, +out: Slot) -> Slot:
     case Limit{sign,n}: Limit{sign,n}
     case Offset{n}: Offset{n}
     case Large{n}: Large{n}
-    # A slice argument lies apart from everything that is written, and a
-    # loaded view of a byte field keeps its bytes: they are only added to.
+    # A slice argument lies apart from everything that is written. A view
+    # loaded from a byte field is a DirectSlice and ends here, because the
+    # next part may overwrite its bytes.
     case Packed{ptr,n,data}: Packed{ptr,n,data}
     case Full32{n}: Full32{n}
     # The place of a header is fixed. What it holds has to be read again.
@@ -8806,6 +8819,7 @@ def borrowed_fields(fields: Slot, want: List<&2,Nat>, free: List<&2,Nat>) -> Slo
 def taken(old: Slot, n: Nat, new: S.Atom) -> Slot:
   match old new:
     case Header{h,Packed{p,k,ys}} S.Buffer{+xs,Nil{}}: Header{h,Packed{p,S.count(xs),xs}}
+    case Header{h,DirectSlice{p,k,ys}} S.View{0n,_,+xs}: Header{h,DirectSlice{p,S.count(xs),xs}}
     case Header{h,Rows{p,w,+layout,xs}} S.Table{rows}:
       Header{h,Rows{p,w,with_free(Nat.sub(free_rows(layout),n),plain_layout(layout)),rows}}
     case Long{x} S.Word{y}: Long{y}
@@ -8835,6 +8849,8 @@ def absorbed(fields: Slot, want: List<&2,Nat>, free: List<&2,Nat>, result: S.Ato
 def procedure_fields(fields: Slot, keys: List<&2,Nat>) -> S.Value:
   match fields keys:
     case Cell{off,Header{h,Packed{p,n,xs}},rest} key <> more: S.put(key,S.buffer(xs),procedure_fields(rest,more))
+    # A byte field that the procedure only reads.
+    case Cell{off,Header{h,DirectSlice{p,n,xs}},rest} key <> more: S.put(key,S.view(xs),procedure_fields(rest,more))
     case Cell{off,Header{h,Rows{p,w,layout,xs}},rest} key <> more: S.put(key,S.table(xs),procedure_fields(rest,more))
     case Cell{off,value,rest} key <> more: S.put(key,scalar(value),procedure_fields(rest,more))
     case Unknown{} Nil{}: S.blank()

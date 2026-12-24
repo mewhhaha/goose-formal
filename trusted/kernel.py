@@ -1058,11 +1058,13 @@ def array_views(capture, nodes, types):
             raise ValueError("wrong array parameters of an inlined update")
         if not borrowed or [capture["functions"][0]["projected"]["fields"].index(f) for f in borrowed] != helper["fields"]:
             raise ValueError("wrong fields of an inlined array update")
+    root = capture["functions"][0]
     for fn in capture["functions"]:
-        # A table parameter of a record procedure, checked in audit_procedure.
+        # A table parameter of a record procedure, checked in audit_tables.
         if "same" in fn:
             param = siblings(nodes[fn["root"]]["first"], nodes)[fn["same"][0]]
-            views[param["symbol"]] = capture["functions"][0]["projected"]["fields"][fn["same"][1]], param["type_id"]
+            fields = projected_records(root)[written_record(root)]["fields"]
+            views[param["symbol"]] = fields[fn["same"][1]], param["type_id"]
     return views
 
 
@@ -3045,7 +3047,9 @@ def audit_inputs(kernel, signature, capture, function, target):
                     columns = constructor("Wasm_3a_ReadOnly", columns)
                 ptr = addresses[i]
                 if packed_bytes(table):
-                    slot = constructor("Wasm_3a_Packed", f"x{ptr}", f"(Semantics_3a_count x{i})", f"x{i}")
+                    fixed = emission and "steps" in emission and not beside and field["ordinal"] != emission.get("code")
+                    slot = constructor("Wasm_3a_DirectSlice" if fixed else "Wasm_3a_Packed",
+                                       f"x{ptr}", f"(Semantics_3a_count x{i})", f"x{i}")
                 else:
                     slot = constructor("Wasm_3a_Rows", f"x{ptr}", nat(table["stride"], 8191), columns, f"x{i}")
                 if table["mode"] == "dynamic":

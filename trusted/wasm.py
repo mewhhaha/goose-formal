@@ -700,7 +700,10 @@ class Target:
                         columns = f"W.ReadOnly{{{columns}}}"
                     if packed_bytes(table):
                         params[i] = "+" + params[i]
-                        slot = f"W.Packed{{data{i}, S.count(p{i}), p{i}}}"
+                        # Only one byte field of a record is open for writing.
+                        written = root.get("emission", {})
+                        fixed = "steps" in written and index == capture.written and field["ordinal"] != written.get("code")
+                        slot = f"W.{'DirectSlice' if fixed else 'Packed'}{{data{i}, S.count(p{i}), p{i}}}"
                     else:
                         slot = f"W.Rows{{data{i}, {table['stride']}n, {columns}, p{i}}}"
                     if table["mode"] == "dynamic":
