@@ -1069,14 +1069,18 @@ def witness(plan, capture, condition):
             continue
         tried.add(sample)
         term = Term("Goose_3a_eval", (Term("Requires_3a_entry"), Term("Capture_3a_inputs", sample), Term(".Semantics_3a_Exact")))
-        search = Loop(plan, {"low": "Nat", "least": "Nat"}, "meets", "S.Value", {})
+        search = Loop(plan, {"low": "Nat", "least": "Nat", "below": "Nat"}, "meets", "S.Value", {})
         search.negative = {Term("Bits_3a_extend", (Term("#", (31,)), Term("#", (32,)), var("low"))): "narrow",
                            var("least"): "wide",
-                           Term("Semantics_3a_difference", tuple(Term("#", (n,)) for n in (64, 0, 1))): "one"}
+                           var("below"): "one"}
         try:
             plan.book.known = True
             left = search.simplify(term)
-            proof = search.prove(left, Term(".Semantics_3a_Good", (Term(".Semantics_3a_Bit", (Term(".True"),)),)))
+            # The value 0 - 1 after a loop that counts down is open too.
+            minus = Term("Semantics_3a_difference", tuple(Term("#", (n,)) for n in (64, 0, 1)))
+            left = search.simplify(replace(left, minus, var("below")))
+            proof = re.sub(r"\bbelow\b", "S.difference(64n,0n,1n)", search.prove(
+                left, Term(".Semantics_3a_Good", (Term(".Semantics_3a_Bit", (Term(".True"),)),))))
         except (Unsupported, Widen):
             continue
         finally:
