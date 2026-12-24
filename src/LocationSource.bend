@@ -18,20 +18,23 @@ def loop(n: Nat) -> G.Expr: G.passes(n,9n,7n,test(),visit(),next())
 
 
 # One visit on the values of its four names.
-def plus(+m: Nat,x: S.Value) -> S.Value: S.calculate_at(63n,S.Plus{},False{},S.Modulo{m},x,S.Good{S.Word{1n}})
+def plus(+o: S.Policy,x: S.Value) -> S.Value: S.calculate_at(63n,S.Plus{},False{},o,x,S.Good{S.Word{1n}})
 
-def visited(+m: Nat,+text: S.Value,+i: S.Value,+x: S.Value) -> S.Value:
+def visited(+o: S.Policy,+text: S.Value,+i: S.Value,+x: S.Value) -> S.Value:
   S.seq(S.first(x),S.seq(S.second(x),S.choose(S.binary_with(S.Eq{},S.Exact{},S.apply(~S.index,text,i),S.Good{S.Word{10n}}),
-    S.seq(plus(m,S.first(x)),S.apply(~S.pair,plus(m,S.first(x)),S.Good{S.Word{1n}})),
-    S.seq(plus(m,S.second(x)),S.apply(~S.pair,S.first(x),plus(m,S.second(x)))))))
+    S.seq(plus(o,S.first(x)),S.apply(~S.pair,plus(o,S.first(x)),S.Good{S.Word{1n}})),
+    S.seq(plus(o,S.second(x)),S.apply(~S.pair,S.first(x),plus(o,S.second(x)))))))
 
-def turn(+n: Nat,+m: Nat,+env: G.Env,+text: S.Value,+i: S.Value,+e: S.Value,+x: S.Value) -> S.Value:
-  S.choose(S.binary_with(S.SignedLt{},S.Exact{},i,e),S.chain(visited(m,text,i,x),+v => S.seq(plus(m,i),
-    G.execute(loop(n),G.Bind{7n,plus(m,i),G.Bind{9n,v,env}},S.Modulo{m}))),x)
+def turn(+n: Nat,+o: S.Policy,+env: G.Env,+text: S.Value,+i: S.Value,+e: S.Value,+x: S.Value) -> S.Value:
+  S.choose(S.binary_with(S.SignedLt{},S.Exact{},i,e),S.chain(visited(o,text,i,x),+v => S.seq(plus(o,i),
+    G.execute(loop(n),G.Bind{7n,plus(o,i),G.Bind{9n,v,env}},o))),x)
 
-def values(+n: Nat,+env: G.Env,+m: Nat) ->
-  {G.execute(loop(1n+n),env,S.Modulo{m}) ==
-   turn(n,m,env,S.member(G.lookup(env,0n),0n),G.lookup(env,7n),G.lookup(env,8n),G.lookup(env,9n)) : S.Value}: {==}
+def values(+n: Nat,+env: G.Env,o: S.Policy) ->
+  {G.execute(loop(1n+n),env,o) ==
+   turn(n,o,env,S.member(G.lookup(env,0n),0n),G.lookup(env,7n),G.lookup(env,8n),G.lookup(env,9n)) : S.Value}:
+  match o:
+    case S.Exact{}: {==}
+    case S.Modulo{m}: {==}
 
 def pair(+l: Nat,+c: Nat) -> S.Value: S.Good{S.Pair{S.Word{l},S.Word{c}}}
 
@@ -71,14 +74,14 @@ def loops(n: Nat,+m: Nat,+env: G.Env,+record: S.Value,+text: List<&2,Nat>,+l: Na
       +u : G.Env = G.Bind{7n,S.word(next),G.Bind{9n,pair(l,c1),env}}
       +v : G.Env = G.Bind{7n,S.word(next),G.Bind{9n,pair(l1,1n),env}}
       %Equal.sym(S.Value,G.execute(loop(1n+k),env,S.Modulo{m}),
-        turn(k,m,env,S.member(G.lookup(env,0n),0n),G.lookup(env,7n),G.lookup(env,8n),G.lookup(env,9n)),values(k,env,m)) : {_ == want : S.Value}
+        turn(k,S.Modulo{m},env,S.member(G.lookup(env,0n),0n),G.lookup(env,7n),G.lookup(env,8n),G.lookup(env,9n)),values(k,env,S.Modulo{m})) : {_ == want : S.Value}
       %Equal.sym(S.Value,G.lookup(env,0n),record,hr) :
-        {turn(k,m,env,S.member(_,0n),G.lookup(env,7n),G.lookup(env,8n),G.lookup(env,9n)) == want : S.Value}
+        {turn(k,S.Modulo{m},env,S.member(_,0n),G.lookup(env,7n),G.lookup(env,8n),G.lookup(env,9n)) == want : S.Value}
       %Equal.sym(S.Value,S.member(record,0n),S.view(text),ht) :
-        {turn(k,m,env,_,G.lookup(env,7n),G.lookup(env,8n),G.lookup(env,9n)) == want : S.Value}
-      %Equal.sym(S.Value,G.lookup(env,7n),S.word(i),hi) : {turn(k,m,env,S.view(text),_,G.lookup(env,8n),G.lookup(env,9n)) == want : S.Value}
-      %Equal.sym(S.Value,G.lookup(env,8n),S.word(e),he) : {turn(k,m,env,S.view(text),S.word(i),_,G.lookup(env,9n)) == want : S.Value}
-      %Equal.sym(S.Value,G.lookup(env,9n),pair(l,c),hx) : {turn(k,m,env,S.view(text),S.word(i),S.word(e),_) == want : S.Value}
+        {turn(k,S.Modulo{m},env,_,G.lookup(env,7n),G.lookup(env,8n),G.lookup(env,9n)) == want : S.Value}
+      %Equal.sym(S.Value,G.lookup(env,7n),S.word(i),hi) : {turn(k,S.Modulo{m},env,S.view(text),_,G.lookup(env,8n),G.lookup(env,9n)) == want : S.Value}
+      %Equal.sym(S.Value,G.lookup(env,8n),S.word(e),he) : {turn(k,S.Modulo{m},env,S.view(text),S.word(i),_,G.lookup(env,9n)) == want : S.Value}
+      %Equal.sym(S.Value,G.lookup(env,9n),pair(l,c),hx) : {turn(k,S.Modulo{m},env,S.view(text),S.word(i),S.word(e),_) == want : S.Value}
       %Equal.sym(S.Value,S.fetch(text,i),S.within(b,S.word(W.byte(text,i))),DA.fetched(text,i)) :
         {S.choose(S.Good{S.Bit{Cmp.is_lt(o)}},S.chain(S.choose(S.binary_with(S.Eq{},S.Exact{},S.within(b,_),S.Good{S.Word{10n}}),
           pair(l1,1n),pair(l,c1)),+v => G.execute(loop(k),G.Bind{7n,S.word(next),G.Bind{9n,v,env}},S.Modulo{m})),pair(l,c)) == want : S.Value}
