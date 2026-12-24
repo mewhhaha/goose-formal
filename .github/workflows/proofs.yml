@@ -123,6 +123,7 @@ jobs:
           python3 tests/ci_proven.py
           python3 tests/ci_memo.py
           python3 tests/check_calls.py
+          python3 tests/check_readers.py
           python3 tests/direct_runs.py
           python3 tests/slot_cases.py
           python3 tests/local_gate.py
@@ -154,6 +155,7 @@ jobs:
       - name: Build the extractor and check a real Wasm proof
         run: |
           python3 tools/ci_timing.py extractor make build/extract-wtime
+          python3 tools/ci_timing.py readers python3 tools/check_readers.py
           python3 tools/ci_timing.py smoke make wasm
       - name: Check the memory model's laws and compare it with an engine
         run: python3 tools/ci_timing.py flat-memory python3 tests/flat_memory.py
