@@ -14,9 +14,14 @@ fn twice<F>() { F(); F(); }
 struct Spot { x: i64, small: i32, at: i64[:] }
 struct Parts { first: i64, count: i64, xs: i64[>..] }
 struct Window { first: i64, at: i64[:], xs: i64[>..] }
+struct Glass { at: const i64[:], xs: i64[>..] }
 struct Pair { z: i64, spot: Spot }
 var shared: i64[>..] = [1, 2, 3];
 let PRIMES: i64[4] = [2, 3, 5, 7];
+var big: Glass = Glass { at: PRIMES[..], xs: [1] };
+fn popped(x: i64) -> i64 { shared.pop(); return x; }
+struct Drain { x: i64 = popped(shared[1]) } // no
+struct Drains { all: Drain[3] }
 var window: const i64[:] = PRIMES[..];
 fn narrow() { window = PRIMES[..1]; }
 fn shorten() { if shared.len > 0 { shared.pop(); } }
@@ -712,4 +717,48 @@ fn learned_elsewhere(a: const i64[:], b: const i64[:]) -> i64 {
 fn index_changes_array(a: const i64[:], b: const i64[:], x: u8) -> i64 {
     var s = a;
     return s[({ s = b; if s.len < 256 { return 0; } x })]; // no
+}
+// A result is built where the caller keeps it, part by part.
+recursive fn result(n: i64) -> Glass {
+    if n > 0 { return result(n - 1); }
+    if big.at.len < 3 { return Glass { at: PRIMES[..1], xs: [1] }; }
+    return Glass { at: PRIMES[..1],
+                   xs: [big.at[2]] }; // no
+}
+recursive fn result_by_name(r: const i64[:]&, n: i64) -> Glass {
+    if n > 0 { return result_by_name(r, n - 1); }
+    if r.len < 3 { return Glass { at: PRIMES[..1], xs: [1] }; }
+    return Glass { at: PRIMES[..1],
+                   xs: [r[2]] }; // no
+}
+fn result_at_end() -> Glass {
+    if big.at.len < 3 { return Glass { at: PRIMES[..1], xs: [1] }; }
+    Glass { at: PRIMES[..1],
+            xs: [big.at[2]] } // no
+}
+fn result_learned() -> Glass {
+    return Glass { at: ({ if big.at.len < 3 { return Glass { at: PRIMES[..1], xs: [1] }; } PRIMES[..1] }),
+                   xs: [big.at[2]] }; // no
+}
+fn passes<F>() -> Glass { return F(); }
+fn result_of_block() {
+    big = passes() {
+        if big.at.len < 3 { return; }
+        Glass { at: PRIMES[..1],
+                xs: [big.at[2]] } // no
+    };
+}
+fn result_from_own(a: const i64[:]) -> Glass {
+    if a.len < 3 { return Glass { at: PRIMES[..1], xs: [1] }; }
+    return Glass { at: PRIMES[..1],
+                   xs: [a[2]] }; // yes
+}
+fn use_results() {
+    big = result(1); big = result_by_name(big.at, 1); big = result_at_end(); big = result_learned();
+}
+// Every element of this array computes its default again.
+fn defaults() -> i64 {
+    if shared.len < 3 { return 0; }
+    let d = Drains { .. };
+    return d.all[2].x; // yes
 }

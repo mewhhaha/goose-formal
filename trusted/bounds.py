@@ -32,9 +32,9 @@ from .hoists import (ADDRESS, ARRAY_TYPE, ASSIGN, BINDING, BUILTIN, CALL, CAPTUR
                      FUNCTION_VALUE, GLOBAL, INDEX, INERT, LOOP_NODE, MEMBER, NAME, QUERIES, REBIND, REF_TYPE,
                      SHRINK, SLICE_TYPE, UNARY, UNSAFE, VARIABLE, WHILE, Place)
 
-BLOCK, INTEGER, PART, BINARY, IF, RETURN, BREAK, CONTINUE = 11, 12, 23, 19, 27, 33, 34, 35
+BLOCK, INTEGER, PART, FILL, BINARY, IF, RETURN, BREAK, CONTINUE = 11, 12, 23, 25, 19, 27, 33, 34, 35
 CAST, RANGE, PATTERN, DEFER, YIELD = 45, 46, 52, 59, 62
-INCLUSIVE, PROVEN = 1024, 16384
+INCLUSIVE, DEFAULT, PROVEN = 1024, 1 << 24, 16384
 PLUS, MINUS, TIMES, REMAINDER, RIGHT, AND, NOT, BOTH, EITHER = 21, 22, 23, 25, 44, 49, 47, 52, 53
 EQ, NE, LT, GT, LE, GE = range(37, 43)
 NEGATED = {EQ: NE, NE: EQ, LT: GE, GE: LT, GT: LE, LE: GT}
@@ -45,7 +45,7 @@ UNSIGNED = {6, 7, 8}
 U64 = 9
 # Type kinds of truth values, integers and floating point numbers.
 NUMBERS = {2, 3, 4}
-RECORD = 8
+VOID, RECORD, CALLABLE = 1, 8, 10
 # Their operands run in order and they have no effect of their own.
 PLAIN = {12, 13, 14, 15, 16, 17, 21, 22, 23, 24, 25, 26, 37, CAST, RANGE, 47}
 
@@ -267,6 +267,12 @@ class Flow:
         self.nodes, self.symbols = checker.nodes, checker.symbols
         self.breaks, self.continues, self.arrays = {}, {}, {}
         self.borrowed, self.building = set(), []
+        # The result is built where the caller wants it, which can be a
+        # variable that this function also reaches by another name.
+        t = row(self.nodes, function)["type_id"]
+        t = row(checker.store.types, t)["element"] if checker.store.kind(t) == CALLABLE else -1
+        if checker.store.kind(t) != VOID:
+            self.building.append((Place(None), cells(checker.store, t)))
         pending = [(row(self.nodes, function)["right"], None)]
         while pending:
             i, parent = pending.pop()
@@ -332,9 +338,13 @@ class Flow:
             except ValueError:
                 cells = None
             self.arrays[key] = cells
-        known = self.arrays[key] and all(
-            written is not None and all(self.c.apart(self.f, cell, place, written) for cell in self.arrays[key])
-            for place, written in self.building)
+        own = not row(self.symbols, root)["flags"] & GLOBAL
+
+        def apart(cell, place, written):
+            # A result never lies in a variable of this function.
+            return (own and place.root is None and not place.fields and cell[0].direct or
+                    written is not None and self.c.apart(self.f, cell, place, written))
+        known = self.arrays[key] and all(apart(cell, *new) for new in self.building for cell in self.arrays[key])
         return key if known else None
 
     def count(self, i):
@@ -775,6 +785,14 @@ class Flow:
             return join(self.condition(i, facts))
         if k == ASSIGN:
             return self.assign(n, facts)
+        if k == FILL and n["flags"] & DEFAULT:
+            # A default with effects runs again for every element.
+            def once(start):
+                facts = start
+                for child in self.c.children(n):
+                    facts = self.visit(child["id"], facts)
+                return facts, start
+            return self.repeat(i, facts, once)
         if k not in PLAIN and k not in (UNARY, BINARY, CALL, VARIABLE, BINDING, RETURN, BREAK, CONTINUE):
             # The parts of any other node, such as the arms of a match,
             # may run in any order or not at all.
