@@ -348,6 +348,7 @@
   {"function": "cc_fixed_storage", "module": "codegen_c_storage.goose", "proofs": "memo/fixed_storage", "contracts": "memo/fixed_storage/conditions.json"},
   {"function": "cc_relative_tail_struct", "module": "codegen_c_storage.goose", "proofs": "memo/relative_tail_struct", "contracts": "memo/relative_tail_struct/conditions.json"},
   {"function": "cc_frame_size", "module": "codegen_c_storage.goose", "proofs": "memo/frame_size", "contracts": "memo/frame_size/conditions.json"},
+  {"function": "cc_root_component_size", "module": "codegen_c_storage.goose", "proofs": "memo/root_component_size", "contracts": "memo/root_component_size/conditions.json"},
   {"function": "cc_relative_fields", "module": "codegen_c_storage.goose", "proofs": "memo/relative_fields", "contracts": "memo/relative_fields/conditions.json"},
   {"function": "cc_image_fields", "module": "codegen_c_storage.goose", "proofs": "memo/image_fields", "contracts": "memo/image_fields/conditions.json"},
   {"function": "cc_size_class", "module": "codegen_c_storage.goose", "proofs": "memo/size_class", "contracts": "memo/size_class/conditions.json"},

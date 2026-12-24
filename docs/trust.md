@@ -1792,6 +1792,22 @@ it does so, that both take the caller's record and an i64 key and return
 an i64, and that a theorem states the helper's index. An own call of either
 function that is left after linking becomes a trap.
 
+`cc_root_component_size` is also proved as a function of its own. It then
+stands twice in the program: as the checked function, and as the body behind
+each call in the query. The capture reads it twice, with other slots for the
+second copy, and only accepts a caller that is the query's helper.
+`Wasm.enter_pair` builds the query and its helper as above, below the code of
+the caller. The receipt lists the query's Wasm index and its number of own
+calls under `entered`. The kernel compares both with the capture and
+with laws about the query's code, and binds every own call of the pair to the
+function that it belongs to.
+
+The two functions form one recursion. The proof of either one starts from
+its own condition and covers every call between the two, as for a function
+that calls itself. So the [check of calls](proof-gate.md) doesn't count the
+helper as a callee, and a condition file has no rule for it. The checked
+function's call of the query does need a rule.
+
 ### Callers of a recursive query
 
 A caller lists the loops inside its callees (`leaves`), the recursions it

@@ -1,4 +1,5 @@
 import Base
+import ./BINDINGS.bend as BND
 import ./CodeSplit.bend as A
 import ./FrameRule.bend as Q
 import ./FrameText.bend as X
@@ -45,23 +46,40 @@ def parts(+k: Kit,child: W.Code,owners: W.Code,records: W.Code,items: W.Code,var
 def whole(+k: Kit,child: W.Code,owners: W.Code,records: W.Code,items: W.Code,variants: W.Code) -> W.Code:
   A.swap(0n,T.cc_frame_size_body(),A.swap(4n,main(),X.search(parts(k,child,owners,records,items,variants))))
 
-def help() -> W.Code:
-  X.helper(W.End{})
+# The quoted search holds the helper at its call. If the helper is the
+# checked function itself, its call is a back-reference without a body.
+def seat(checked: Bool) -> W.Code:
+  match checked:
+    case True{}: W.exhausted()
+    case False{}: X.helper(W.exhausted())
 
-# The optimized bodies before linking: the search with its own loops.
-def bare(+k: Kit) -> X.Parts:
-  +e : W.Code = W.End{}
-  X.Parts{image(k),C.run(rest(k)),tail(k),C.region(rest(k)),e,X.cycle(X.owner_turn(X.helper(W.exhausted()),X.back())),X.cycle(X.record_turn(e,X.back())),
+# The optimized bodies before linking: the search with its own loops. What
+# stands at its calls to itself is a parameter.
+def bare(+k: Kit,+e: W.Code) -> X.Parts:
+  X.Parts{image(k),C.run(rest(k)),tail(k),C.region(rest(k)),e,X.cycle(X.owner_turn(seat(BND.helper_checked()),X.back())),X.cycle(X.record_turn(e,X.back())),
     X.cycle(X.item_turn(e,X.back())),X.cycle(X.variant_turn(e,X.back()))}
 
+def search(+k: Kit,+e: W.Code) -> W.Code:
+  A.swap(0n,T.cc_frame_size_body(),A.swap(4n,main(),X.search(bare(k,e))))
+
 def open(+k: Kit) -> W.Code:
-  A.swap(0n,T.cc_frame_size_body(),A.swap(4n,main(),X.search(bare(k))))
+  search(k,W.End{})
+
+# A checked helper quotes the search at its call. That copy is no query of
+# its own, so its calls to itself trap. Linking replaces the whole copy.
+def held(checked: Bool,+k: Kit) -> W.Code:
+  match checked:
+    case True{}: search(k,W.exhausted())
+    case False{}: W.End{}
+
+def help(+k: Kit) -> W.Code:
+  X.helper(held(BND.helper_checked(),k))
 
 def unrolled(+links: Nat,+g: Q.Group,+child: W.Code) -> W.Code:
   W.unroll(links,turn(g,child,X.back()))
 
 def relink(+k: Kit,+links: Nat,+child: W.Code) ->
-  {W.paired(open(k),T.cc_frame_size_index(),T.cc_root_component_size_index(),help(),child,links) ==
+  {W.paired(open(k),T.cc_frame_size_index(),T.cc_root_component_size_index(),help(k),child,links) ==
    whole(k,child,unrolled(links,Q.Owner{},child),unrolled(links,Q.Record{},child),unrolled(links,Q.Items{},child),unrolled(links,Q.Payloads{},child)) : W.Code}:
   {==}
 
@@ -80,8 +98,8 @@ def build(+k: Kit,s: S.Schedule,t: Stage) -> W.Code:
     case S.Visit{+head,+rest} Turns{+g}: turn(g,build(k,head,Whole{}),X.onward(build(k,rest,Turns{g})))
     case _ _: W.exhausted()
 
-def linked(depth: Nat,n: Nat,k: Kit) -> W.Code:
-  W.descend_pair(depth,1n+n,T.cc_frame_size_index(),T.cc_root_component_size_index(),help(),open(k))
+def linked(depth: Nat,n: Nat,+k: Kit) -> W.Code:
+  W.descend_pair(depth,1n+n,T.cc_frame_size_index(),T.cc_root_component_size_index(),help(k),open(k))
 
 def rewound(+g: Q.Group,+c: W.Code,+next: W.Code) -> {W.rewind(turn(g,c,X.back()),next) == turn(g,c,X.onward(next)) : W.Code}:
   match g:
@@ -129,5 +147,5 @@ def opened(+d: Nat,+n: Nat) ->
   {==}
 
 def helped(+d: Nat,+n: Nat) ->
-  {W.layered(T.cc_root_component_size_body(),[T.cc_frame_size_index()],T.queries(),d,1n+n) == help() : W.Code}:
+  {W.layered(T.cc_root_component_size_body(),[T.cc_frame_size_index()],T.queries(),d,1n+n) == help(kit(d,n)) : W.Code}:
   {==}

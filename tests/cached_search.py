@@ -36,7 +36,9 @@ ACCEPTED = [("fixed", []), ("fixed", PLAIN), ("fixed", FIELDS), ("width", []),
             ("frame", [(MOST, "if one > most { most = field; }"), ("let one = frame(", "let one = 1 + frame(")]),
             # The helper's body is part of the tree, so it may do more than call back.
             ("frame", [("return frame(p, id);", "return frame(p, p.types[id].first);")]),
-            ("frame", [("return frame(p, id);", "prepare(p, id); return frame(p, id);")])]
+            ("frame", [("return frame(p, id);", "prepare(p, id); return frame(p, id);")]),
+            ("component", []),
+            ("component", [("return frame(p, id);", "return frame(p, p.types[id].first);")])]
 REFUSED = [
     ("fixed", OUTER(SEARCH), "loop cursor outlives its loop"),
     ("fixed", [*FIELDS, *OUTER(SEARCH)], "loop cursor outlives its loop"),
@@ -59,6 +61,8 @@ REFUSED = [
     ("frame", [("while field >= 0 {\n                if p", "while frame(p, field) >= 0 {\n                if p")],
      "recursive call graph"),
     ("frame", [("return frame(p, id);", "return 1 + frame(p, id);")], None),
+    ("component", [("return frame(p, id);", "return 1 + frame(p, id);")], None),
+    ("component", [("return frame(p, id);", "return component(p, id);")], None),
     ("frame", [("width(p, id) == 90", "p.types[id].kind == 1")], "expected a cached query before the frame queries"),
 ]
 

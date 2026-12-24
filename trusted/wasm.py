@@ -924,6 +924,11 @@ class Target:
                            f"def callee{main}() -> W.Code:\n  W.End{{}}\n\n" + definitions)
         if "helper" in self.metadata:
             definitions = f"def helper() -> W.Immediate:\n  {groups(self.metadata['helper'])}\n\n" + definitions
+        entered = self.metadata.get("entered", {}).get("index")
+        if entered is not None and self.metadata["helper"] == main:
+            # The query calls the checked function back. W.enter_pair puts
+            # the whole body there.
+            definitions = f"def callee{main}() -> W.Code:\n  W.End{{}}\n\n" + definitions
         # Suggest stable aliases for proofs that reason about a repeated
         # writer call. The name only picks a candidate. The call's index,
         # arity, linked instructions and execution are checked separately.
@@ -946,13 +951,14 @@ class Target:
         arities = {b["function_index"]: len(b["parameters"]) for b in self.metadata["callees"]}
         # In depth-first order an ordinary call is followed by all its
         # own recursive leaves. Two queries never call each other in turn.
-        counts = {i: self.bodies[i].calls.count([i, arities[i]]) for i in nested}
+        labelled = nested if entered is None else [*nested, entered]
+        counts = {i: self.bodies[i].calls.count([i, arities[i]]) for i in labelled}
         entry = nested_entry(capture.evidence["functions"])
-        remaining = dict.fromkeys(nested, 0)
+        remaining = dict.fromkeys(labelled, 0)
         bindings = []
         for i, arity in self.metadata["calls"]:
             label = "callee"
-            if i in nested:
+            if i in labelled:
                 if remaining[i]:
                     remaining[i] -= 1
                     label = "return"
@@ -1038,7 +1044,18 @@ def straight{i}():
   {{==}}
 
 """
-            if "cursor" in self.metadata or "layered" in self.metadata:
+            if entered is not None:
+                loops.insert(0, f"callee{entered}")
+                entries += (f"def target{entered}() -> W.Immediate:\n  {groups(entered)}\n\n"
+                            f"def return{entered}() -> W.Code:\n  W.End{{}}\n\n")
+                recursion += f"""law direct{entered}:
+  {{E.direct_child(callee{entered}(),target{entered}()) == True{{}} : Bool}}
+
+def direct{entered}():
+  {{==}}
+
+"""
+            elif "cursor" in self.metadata or "layered" in self.metadata:
                 loops.insert(0, "code")
             if loops:
                 for label in loops:
@@ -1096,6 +1113,8 @@ def direct{i}():
                     else "tail" if "layered" in self.metadata
                     else "region" if nested else "image" if capture.predicate else "fold")
             roles[root] = ("code", "recursion")
+        if entered is not None:
+            roles["tail"] = (f"callee{entered}", f"target{entered}")
         if nested:
             classifiers = [b["function_index"] for b in (self.metadata, *self.metadata["callees"])
                            if b["name"] == "cc_image_type"]
@@ -1482,7 +1501,9 @@ def decode(ir, captured, source, indices, module):
     nest = functions[0].get("nest")
     descent = functions[0].get("descent_query")
     deep, tail = functions[0].get("deep"), functions[0].get("tail_query")
-    # A frame query also calls itself through one helper.
+    # A frame query also calls itself through one helper. The checked
+    # function is that query, or it calls the query from outside.
+    pair = next((f for f in functions if "frame" in f), None)
     frame = functions[0].get("frame")
     recursive = functions[0].get("fold") or search or descent or nest or deep or tail or frame
     aggregate = "branches" in functions[0].get("fold", {})
@@ -1544,7 +1565,6 @@ def decode(ir, captured, source, indices, module):
                and fn["slots"] == [0, 1] and fn.get("walk") == [0, frame["links"]]
                and fn.get("revision") == frame["keys"] != frame["links"]
                and "result_abi" not in meta, "invalid frame query ABI")
-        expect(functions[frame["helper"]]["root"] in indices, "helper of a frame query has no Wasm binding")
     elif found:
         fn = functions[0]
         expect(fn["params"][:2] == [fn["projected"]["id"], 5] and fn["params"][2:] in ([], [1])
@@ -1553,12 +1573,24 @@ def decode(ir, captured, source, indices, module):
                and fn.get("revision") is not None and fn["revision"] != recursive["links"]
                and len({recursive[k] for k in ("loop", "direct", "target", "stop")}) == 4
                and "result_abi" not in meta, "invalid cached search ABI")
+    elif pair:
+        fn, plan = functions[0], pair["frame"]
+        expect(fn["params"] == [fn["projected"]["id"], 5] and fn["results"] == [5]
+               and fn["slots"] == [0, 1] and fn.get("walk") == [0, plan["links"]]
+               and fn.get("revision") == plan["keys"] != plan["links"]
+               and pair["root"] in indices and "result_abi" not in meta, "invalid ABI of a frame query's caller")
     elif recursive:
         fn = functions[0]
         expect(fn["params"] == [fn["projected"]["id"], 5] and fn["results"] == [5]
                and fn["slots"] == [0, 1] and fn.get("walk") == [0, recursive["links"]]
                and fn.get("revision") is not None and fn["revision"] != recursive["links"]
                and "result_abi" not in meta, "invalid recursive field ABI")
+    if pair:
+        expect(functions[pair["frame"]["helper"]]["root"] in indices, "helper of a frame query has no Wasm binding")
+        helper = indices[functions[pair["frame"]["helper"]]["root"]]
+        query = indices[pair["root"]]
+    else:
+        helper = query = None
     located = {main: (reader, meta)}
     # Inlining can leave an unused out-of-line specialization with a
     # different ABI. Resolve its signature only on an actual call edge.
@@ -1566,6 +1598,9 @@ def decode(ir, captured, source, indices, module):
     for fn in functions[1:]:
         if fn["root"] in indices:
             index = indices[fn["root"]]
+            if index == helper == main != query:
+                # The caller is read a second time, as the query's helper.
+                continue
             expect(index != main and index not in candidates, "two declarations mapped to the same body")
             candidates[index] = fn
     nested = {}
@@ -1576,8 +1611,8 @@ def decode(ir, captured, source, indices, module):
     if entry:
         expect(entry["root"] in indices, "recursive callee has no Wasm binding")
         nested = {indices[entry["root"]]: len(entry["nest"]["calls"])}
-    helper = indices[functions[frame["helper"]]["root"]] if frame else None
-    expect(helper != main and helper not in nested, "the helper of a frame query must be a function of its own")
+    expect(helper is None or helper != query and helper not in nested and query not in nested,
+           "the helper of a frame query must be a function of its own")
     limited = []
     for fn in limited_queries(functions):
         expect(fn["root"] in indices and indices[fn["root"]] not in nested, "recursive callee has no Wasm binding")
@@ -1639,7 +1674,8 @@ def decode(ir, captured, source, indices, module):
                 if j == reporter:
                     # The one call without a quoted body. The proof ends there.
                     return None
-                if i == j and ((recursive and i == main) or i in nested) or i == helper and j == main:
+                if (i == j and ((recursive and i == main) or i in nested or i == query)
+                        or i == helper and j == query and j in active or i == query and j == helper == main):
                     arity = len(functions[0]["params"]) if i == main else arities[i]
                     calls.append([j, arity])
                     return arity
@@ -1673,9 +1709,11 @@ def decode(ir, captured, source, indices, module):
                 # outer caller or to a different recursive query.
                 # Only the queries of a tail search can contain others.
                 expect(calls.count([i, arities[i]]) == nested[i] and "result_abi" not in entry
-                       and (tail or frame or not any(k in nested and k != i for k, _ in calls)),
+                       and (tail or pair or not any(k in nested and k != i for k, _ in calls)),
                        "invalid nested recursive calls")
                 bodies[i].rename(f"callee{i}()", f"return{i}()")
+            if query != main and (i == query or i == helper != main):
+                bodies[i].rename(f"callee{query}()", f"return{query}()")
             active.remove(i)
         meta = located[i][1]
         return len(meta["parameters"]) + int(meta.get("result_abi") == "indirect")
@@ -1812,14 +1850,9 @@ def decode(ir, captured, source, indices, module):
             # A call in a loop would need the link table's budget as well.
             expect("W.Loop{" not in bodies[main].code, "unexpected loop in a recursive receiver query")
             meta["descent"] = True
-        if tail or frame:
-            loops = len(frame["loops"]) if frame else 1
-            expect(bodies[main].code.count("W.Loop{") == loops, "expected every field loop of the source in a tail query")
+        if tail:
+            expect(bodies[main].code.count("W.Loop{") == 1, "expected every field loop of the source in a tail query")
             meta["layered"] = list(nested.values())
-        if frame:
-            expect(helper in bodies and bodies[helper].calls.count([main, 2]) == 1
-                   and "W.Loop{" not in bodies[helper].code, "expected one call back from the helper of a frame query")
-            meta["helper"] = helper
         expect(meta["calls"].count([main, len(functions[0]["params"])]) == expected and "scratch_bytes" not in meta,
                "expected one Wasm call per recursive call without scratch allocation" if deep else
                "expected four direct recursive calls without scratch allocation" if depth else
@@ -1827,6 +1860,23 @@ def decode(ir, captured, source, indices, module):
                "expected two direct recursive calls without scratch allocation" if direct else
                "expected one direct recursive call without scratch allocation")
         meta["recursive"] = True
+    if pair:
+        # The caller and the helper each enter the query. Every entry is
+        # followed by the query's own calls. When the helper is the caller,
+        # its entry is counted once and the query's call to it is a leaf.
+        plan = pair["frame"]
+        expect(query in bodies and helper in bodies and bodies[query].code.count("W.Loop{") == len(plan["loops"])
+               and "W.Loop{" not in bodies[helper].code, "expected every field loop of the source in a frame query")
+        own = bodies[query].calls.count([query, 2])
+        expect(own == len(plan["targets"]) - (helper == main) and bodies[query].calls.count([helper, 2]) == 1
+               and (helper == main or bodies[helper].calls.count([query, 2]) == 1),
+               "expected one call back from the helper of a frame query")
+        meta["layered"], meta["helper"] = list(nested.values()), helper
+        if query != main:
+            total = meta["calls"].count([query, 2])
+            expect(total and total % (own + 1) == 0 and "scratch_bytes" not in meta,
+                   "expected complete frame queries without scratch allocation")
+            meta["entered"] = {"index": query, "calls": own}
     if limited:
         expect(set(limited) <= bodies.keys() and "scratch_bytes" not in meta and (not recursive or deep)
                and not meta.get("result_abi"), "unbound recursive query")

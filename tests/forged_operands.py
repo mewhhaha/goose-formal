@@ -446,6 +446,20 @@ def recursion():
         reject("", lambda: profile(calls, **pair))
     reject("helper of a pair query called by another function",
            lambda: profile({0: entry, 1: [call(0)], 2: [call(1)]}, **pair))
+    # Function 0 enters query 1. It can also be the helper that the query calls.
+    entered = dict(nested=[2], layered=[1], entered={"index": 1, "calls": 1})
+    own, other = dict(entered, helper=0), dict(entered, helper=3)
+    profile({0: [call(1)], 1: [leaf(1), call(0), call(2)], 2: [leaf(2)]}, **own)
+    profile({0: [call(1), call(2)], 1: [leaf(1), call(3), call(2)], 2: [leaf(2)], 3: [leaf(1)]}, **other)
+    for calls in ({0: [call(1), call(0)], 1: [], 2: []}, {0: [call(1), leaf(1)], 1: [], 2: []},
+                  {0: [call(1)], 1: [call(1)], 2: []}, {0: [call(1)], 1: [call(2)], 2: [call(1)]},
+                  {0: [call(1)], 1: [call(2)], 2: [leaf(1)]}, {0: [call(1)], 1: [call(2)], 2: [call(0)]}):
+        reject(unbound, lambda: profile(calls, **own))
+    for calls in ({0: [call(1)], 1: [call(0)], 2: [], 3: []}, {0: [call(1)], 1: [call(3)], 2: [], 3: [call(1)]},
+                  {0: [call(1)], 1: [call(3)], 2: [], 3: [call(0)]}):
+        reject(unbound, lambda: profile(calls, **other))
+    reject("helper of a pair query called by another function",
+           lambda: profile({0: [call(1), call(3)], 1: [call(3)], 2: [], 3: [leaf(1)]}, **other))
     crossed = "nested query calls another recursive query"
     for calls in ({0: entry, 1: [leaf(1), call(2)], 2: [leaf(2)]},
                   {0: entry, 1: [leaf(1), call(3)], 2: [leaf(2)], 3: [call(2)]}):

@@ -9,7 +9,7 @@ from collections import Counter
 import json
 from pathlib import Path
 
-from .capture import Selector, chain, row
+from .capture import Selector, called_functions, chain, row
 from .contracts import parse_contracts
 from .kernel import digest
 from .layout import checked_indices, layout
@@ -348,7 +348,7 @@ def _match_calls(folder, functions, compiler=None, *, build=False, transfer_only
                 raise ValueError("missing Safety.summaries proof")
             if rules and "calls" not in receipt["checks"]:
                 raise ValueError("missing Safety.calls proof")
-        callers[root] = (item["function"], capture["functions"][1:], rules, summaries)
+        callers[root] = (item["function"], called_functions(capture["functions"]), rules, summaries)
         if "report" in capture["functions"][0]:
             errors.append(f"{item['function']} (root {root}) ends at an unproved call of {', '.join(receipt['assumes'])}")
     if errors:

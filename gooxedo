@@ -326,6 +326,8 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Agreement.bend", "Memo.bend", "MemoRo
                      "TailEnter.bend", "TailExecution.bend", "TailFields.bend", "TailFlow.bend", "TailGrow.bend",
                      "TailLink.bend", "TailProbe.bend", "TailReply.bend", "TailSearch.bend", "TailSteps.bend",
                      "TailStore.bend", "TailTests.bend", "TailWalk.bend", "TailInduction.bend", "TailWasm.bend",
+                     "ComponentCases.bend", "ComponentExecution.bend", "ComponentRoot.bend", "ComponentWasm.bend",
+                     "FrameChecks.bend", "FrameRun.bend", "FrameWhole.bend",
                      "FrameArms.bend", "FrameEnum.bend", "FrameExecution.bend", "FrameHelper.bend",
                      "FrameHit.bend", "FrameInduction.bend", "FrameItems.bend", "FrameLinked.bend",
                      "FrameMachine.bend", "FrameMeets.bend", "FrameOwn.bend", "FramePublish.bend",

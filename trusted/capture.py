@@ -503,18 +503,19 @@ def self_calls(function):
     return 3 if "branches" in fold else int(bool(fold))
 
 
-def frame_queries(functions):
+def frame_queries(functions, reading=False):
     """Every query that a frame query reaches, on its own pair of tables.
 
     The frame query calls itself from field loops and from one helper,
     whose body is inlined at its call. Each other query starts with fresh
-    budgets, taken from the lengths of the caller's tables.
+    budgets, taken from the lengths of the caller's tables. The checked
+    function is the frame query, or it calls that query and is no query itself.
     """
-    root = functions[0]
+    root, = [f for f in functions if "frame" in f]
     layout, plan = root.get("projected"), root["frame"]
     require(layout and not layout.get("others") and len(layout["observed"]) == 2
-            and root["params"] == [layout["id"], 5] and root["slots"] == [0, 1] and root["results"] == [5]
-            and root.get("walk") == [0, plan["links"]] and root.get("revision") == plan["keys"] != plan["links"]
+            and root["params"] == [layout["id"], 5] and len(root["slots"]) == 2 and root["results"] == [5]
+            and root.get("walk") == [root["slots"][0], plan["links"]] and root.get("revision") == plan["keys"] != plan["links"]
             and {plan["keys"], plan["links"]} == {f["ordinal"] for f in layout["observed"] if "table" in f}
             and not any(k in root for k in ("fold", "descent", "descent_query", "tail_query", "receiver_walk", "guarded_scan"))
             and plan["targets"] and len(set(plan["targets"])) == len(plan["targets"])
@@ -527,6 +528,13 @@ def frame_queries(functions):
             and not any(k in helper for k in ("fold", "descent", "descent_query", "tail_query", "receiver_walk", "guarded_scan", "frame")),
             "expected a helper that passes the caller's tables back")
     recursive = ("fold", "descent", "guarded_scan", "tail_query")
+    entry = functions[0]
+    # While the query is read, its caller is not complete yet.
+    if entry is not root and not reading:
+        require(entry["root"] == helper["root"] and entry["params"] == root["params"] and entry["slots"] == [0, 1] and entry["results"] == [5]
+                and entry.get("projected") == layout and entry.get("revision") == plan["keys"]
+                and entry.get("walk") == [0, plan["links"]] and not any(k in entry for k in (*recursive, "descent_query", "receiver_walk")),
+                "expected the helper of a frame query as its caller")
     nested = [f for f in functions[1:] if any(k in f for k in recursive)]
     for f in nested:
         fold = f.get("fold", {})
@@ -550,10 +558,21 @@ def frame_queries(functions):
     return [f for f in nested if "guarded_scan" not in f]
 
 
+def called_functions(functions):
+    """The callees of the checked function, without its own recursion.
+
+    A frame query and its helper recurse as one. The proof of either covers
+    every call between the two from its own condition, as for a function that
+    calls itself. The helper is then no call to another proof.
+    """
+    own = {f["frame"].get("helper") for f in functions if "frame" in f}
+    return [f for f in functions[1:] if f["index"] not in own]
+
+
 def nested_queries(functions):
     """The caller and recursive queries must share one fixed pair of tables."""
     root = functions[0]
-    if "frame" in root:
+    if any("frame" in f for f in functions):
         return frame_queries(functions)
     if "tail_query" in root:
         return tail_queries(functions)
@@ -899,6 +918,12 @@ class Capture:
                         if "frame" in self.evidence["functions"][0]:
                             return (f"W.pair_query({args}, {prefix}recursion(), {prefix}helper(), "
                                     f"{prefix}callee{target['helper']}(), {prefix}queries(), "
+                                    f"p{i}, {self.revision}n, {entry}, p{bound})")
+                        if "entered" in target:
+                            query, helper = target["entered"]["index"], target["helper"]
+                            other = "code" if helper == target["function_index"] else f"callee{helper}"
+                            return (f"W.enter_pair({args}, {prefix}target{query}(), {prefix}helper(), "
+                                    f"{prefix}callee{query}(), {prefix}{other}(), {prefix}queries(), "
                                     f"p{i}, {self.revision}n, {entry}, p{bound})")
                         if "tail_query" in self.evidence["functions"][0]:
                             return (f"W.tail_query({args}, {prefix}recursion(), {prefix}queries(), "
@@ -3309,7 +3334,7 @@ class Projection(GeneralLoops):
                 # original receiver through the same ABI as a cache miss.
                 self.revising.add(key)
                 if fn["flags"] & 16 and entry["params"] == [projected["id"], 5] and results == [5]:
-                    if len(self.active) == 1 and self.indirect(fn, statements):
+                    if not any("frame" in self.functions.get(k, {}) for k in self.active) and self.indirect(fn, statements):
                         entry["frame"] = {"loops": [], "targets": []}
                 if fn["flags"] & 16 and entry["params"] == [projected["id"], 5] and results == [1]:
                     if plan := self.descent_query(fn, statements):
@@ -3444,7 +3469,7 @@ class Projection(GeneralLoops):
         if "frame" in entry:
             plan = entry["frame"]
             plan.update(keys=entry["revision"])
-            frame_queries(list(self.functions.values()))
+            frame_queries(list(self.functions.values()), reading=True)
             folds = {f"fold{entry['index']}{x}()": f"fields{x}" for x in "abcd"[:len(plan["loops"])]}
             region = tree
             for call, param in folds.items():
@@ -7417,7 +7442,7 @@ class Projection(GeneralLoops):
         A search that calls its own function for each field is not one."""
         entry = self.functions[fn["id"]]
         if (n["kind"] != 27 or n["third"] >= 0 or not fn["flags"] & 16 or fn["id"] not in self.revising
-                or (entry["index"] and "frame" not in next(iter(self.functions.values())))
+                or (entry["index"] and not any("frame" in self.functions[k] for k in self.active[:-1]))
                 or entry["results"] != [1] or entry["params"] != [entry["projected"]["id"], 5]
                 or "tail_query" in entry or "descent_query" in entry):
             return False
@@ -7484,7 +7509,39 @@ class Projection(GeneralLoops):
     def active_last(self, fn):
         """Only one helper can stand between the query and its own call."""
         chain_ = list(self.active)
-        return len(chain_) == 2 and set(chain_) == {fn["id"], next(iter(self.functions))}
+        return len(chain_) >= 2 and chain_[-1] == fn["id"] and "frame" in self.functions[chain_[-2]]
+
+    def entered_helper(self, fn):
+        """Read the helper of a frame query again below the query that it entered.
+
+        The checked function then stands twice in the program: as the caller,
+        and as the body behind each call in the query. The two have slots of
+        their own. The caller is known by another key in the meantime.
+        """
+        key, outer = fn["id"], -1 - fn["id"]
+        tables = ("functions", "reached", "field_uses", "callees")
+
+        def rename(old, new):
+            for name in tables:
+                setattr(self, name, {new if k == old else k: v for k, v in getattr(self, name).items()})
+
+        require(self.active[0] == key and len(self.active) == 2 and outer not in self.functions
+                and "frame" in self.functions[self.active[1]], "recursive call graph")
+        params = [p["symbol"] for p in chain(self.nodes, fn["first"])]
+        held = {s: f"{s} caller" for s in params}
+        require(set(params) == {s for s, b in self.bindings.items() if b["owner"] == key and s >= 0},
+                "expected a caller without locals")
+        rename(key, outer)
+        self.bindings = {held.get(s, s): b for s, b in self.bindings.items()}
+        self.active[0] = outer
+        entry = self.function(fn)
+        self.active[0] = key
+        rename(key, None)
+        rename(outer, key)
+        rename(None, outer)
+        names = {**{s: f"{s} helper" for s in params}, **{h: s for s, h in held.items()}}
+        self.bindings = {names.get(s, s): b for s, b in self.bindings.items()}
+        return entry
 
     def query_value(self, fn, item, scope, prefixes):
         value = self.query(fn, item, scope)
@@ -11069,7 +11126,8 @@ class Projection(GeneralLoops):
             if self.steps and emission == "whole":
                 given = self.given_field(fn, args)
                 require(self.given.setdefault(fn["id"], given) == given, "calls that pass different tables of a record")
-            target = self.function(fn, stream=output)
+            target = (self.entered_helper(fn) if fn["id"] in self.active and "frame" in self.functions[self.active[-1]]
+                      else self.function(fn, stream=output))
         require(bool(target.get("output") or "report" in target) == output, "unobserved or missing output trace")
         nested = target.get("emission") or {}
         require("counted" in nested if counting else bool(nested) == (emission in ("record", "whole", "text")),
