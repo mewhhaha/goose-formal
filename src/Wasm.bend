@@ -297,6 +297,8 @@ type Slot is Data:
   # Distinguish the existing byte prefix from the append frontier.
   # Length and address increments are relative to the incoming values.
   Output{header: Nat, prefix: List<&2, Nat>, spare: Nat, image: Slot}
+  # In place of an image: no table of a record overlaps the output.
+  Apart{}
   OutputView{length: Nat}
   GrowthHeader{length: Nat}
   # For a packed constructor, retain only the initialized prefix of
@@ -709,6 +711,9 @@ def packed_load(value: Slot, ls: Locals, stack: Stack, state: State) -> Flow:
       view : Slot = Published{stride,layout,1n+n,Nat.add(1n+n,S.rows(xs))}
       Fork{Bool.and(Nat.is_eq(width,stride),Nat.is_eq(pos,Nat.mul(1n+n,stride))),
         Run{ls,Push{view,stack},st},Trap{}}
+    # The output may be the array that is read, unless the function's
+    # inputs say that it lies apart from all records.
+    case _ Writing{sp,buf,ys,1n+n,pos,cap,Area{top,mem,Apart{}}}: push(value,ls,stack,state)
     case Rows{base,width,Reserved{columns},old} Writing{sp,buf,ys,1n+n,pos,cap,area}: Trap{}
     # Bytes appended to a separate buffer leave this table as it was. A
     # table with rows under construction keeps another image in its area.
@@ -2263,6 +2268,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     case Copy{} Push{Offset{n}, Push{Pointer{ptr, +data}, Push{Frontier{pos, spare}, s}}}:
       copied = write_bytes(Parcel{data}, Frontier{pos, spare}, ls, s, state)
       Fork{Nat.is_eq(n,S.count(data)), copied, Trap{}}
+    # A part of an input array. It ends inside the array, as its slice did.
+    case Copy{} Push{Offset{+n}, Push{Address{base, +at, +data}, Push{Frontier{pos, spare}, s}}}:
+      copied = write_bytes(Parcel{S.take_bytes(n,S.drop_bytes(at,data))}, Frontier{pos, spare}, ls, s, state)
+      Fork{Nat.is_le(Nat.add(at,n),S.count(data)), copied, Trap{}}
     case Copy{} Push{Offset{n}, Push{Frame{at}, Push{Frontier{pos, spare}, s}}}:
       write_bytes(block_load(n, Frame{at}, state), Frontier{pos, spare}, ls, s, state)
     case Add32{} Push{Flag{True{}}, Push{Used{+n, +spare}, s}}:
@@ -2822,6 +2831,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     case Ne32{} Push{Pattern{bits},Push{Full32{x},s}}:
       Run{ls,Push{Flag{Bool.not(B.matches(B.truncate(32n,bits),x))},s},state}
     case Wrap64{} Push{Long{n}, s}:
+      Run{ls, Push{Offset{n}, s}, state}
+    case Wrap64{} Push{Length{n}, s}:
       Run{ls, Push{Offset{n}, s}, state}
     case Wrap64{} Push{Index{i, limit}, s}:
       Run{ls, Push{Offset{i}, s}, state}

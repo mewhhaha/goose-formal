@@ -1457,6 +1457,9 @@ def compiler_runtime(name, folder):
     elif name == "cache_expect":
         import byte_cursor
         byte_cursor.match(folder)
+    elif name == "format_token_location":
+        import location_text
+        location_text.check(folder)
     elif name in ("cache_parse_uint", "driver_number", "driver_size"):
         import decimal_text
         decimal_text.check(folder)

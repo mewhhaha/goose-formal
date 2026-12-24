@@ -832,7 +832,7 @@ fn table_member(c: Context, base: Node, work: Work&) -> i64, i64 {
 fn check_row(ir: IR, row: Node) {
     if row.kind != N_INDEX || row.left < 0 || row.right < 0 || row.ty < 0 || row.coerced >= 0 ||
        row.integer != 0 || row.symbol >= 0 || row.first >= 0 || row.third >= 0 || row.aux >= 0 ||
-       (ir.nodes[row.right].ty != I64 && ir.nodes[row.right].ty != I32) ||
+       (ir.nodes[row.right].ty != I64 && ir.nodes[row.right].ty != I32 && ir.nodes[row.right].ty != U16) ||
        ir.nodes[row.left].ty < 0 || ir.types[ir.nodes[row.left].ty].element != row.ty ||
        ir.types[row.ty].kind != 8 {
         reject(ir, row, "expected a record row and signed index");
@@ -1418,11 +1418,15 @@ fn repeats(ir: IR, n: Node) -> i64 {
 fn signed_range(ir: IR, f: Node) -> bool {
     if f.right < 0 { return false; }
     if word_cell(ir, f) >= 0 { return true; }
-    var at = ir.nodes[f.right].first;
-    while at >= 0 {
-        let n = ir.nodes[at];
+    var todo: i64[>..] = [ir.nodes[f.right].first];
+    while todo.len > 0 {
+        let id = todo.pop();
+        if id < 0 { continue; }
+        let n = ir.nodes[id];
+        todo.push(n.next);
         if n.kind == N_FOR && n.left >= 0 && ir.nodes[n.left].kind == N_RANGE { return true; }
-        at = n.next;
+        if n.kind == N_IF { todo.push(n.right); todo.push(n.third); }
+        else if n.kind == N_BLOCK || n.kind == N_RETURN { todo.push(n.first); }
     }
     return false;
 }
@@ -1717,7 +1721,7 @@ recursive fn emit_integer(c: Context, id: i64, work: Work&, out: u8[>..]&) -> bo
 recursive fn widened(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     let ty = c.ir.nodes[id].ty;
     if ty == I32 { out.append("S.widen32("); }
-    else if ty == U8 { out.append("S.widen_unsigned("); }
+    else if ty == U8 || ty == U16 { out.append("S.widen_unsigned("); }
     expr(c, id, work, out);
     if ty != I64 { out.push(')'); }
 }
@@ -1845,9 +1849,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         if n.ty == BOOL { out.append("S.binary(S.Ne{}, S.Exact{}, "); }
         if n.ty == I16 { out.append("S.wrap_i16("); }
         out.append("S.apply(~S.column, "); table_name(slot, pos, out); out.append(", S.apply(~S.pair, ");
-        if ir.nodes[row.right].ty == I32 { out.append("S.widen32("); }
-        expr(c, row.right, work, out);
-        if ir.nodes[row.right].ty == I32 { out.push(')'); }
+        widened(c, row.right, work, out);
         out.append(str(", S.word(", key, "n)))"));
         if n.ty == BOOL { out.append(", S.word(0n))"); }
         if n.ty == I16 { out.push(')'); }
@@ -1860,9 +1862,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         let live = work.revising && n.kind != N_INDEX;
         if live { out.append("S.bind("); }
         else { out.append("S.apply(~S.index, "); table_name(slot, pos, out); out.append(", "); }
-        if ir.nodes[row.right].ty == I32 { out.append("S.widen32("); }
-        expr(c, row.right, work, out);
-        if ir.nodes[row.right].ty == I32 { out.push(')'); }
+        widened(c, row.right, work, out);
         if live {
             out.append(str(", +at => S.second(S.apply(~S.pair, S.apply(~S.index, S.member(v",
                            slot, ", ", pos, "n), at), at))"));
@@ -2364,6 +2364,13 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                     return;
                 }
                 if ir.tokens[s.name].append_name {
+                    if n.ty == 0 && arg.ty >= 0 && byte_slice(ir.types[arg.ty]) && arg.kind == N_SLICE {
+                        // The bytes of a part of a record's text.
+                        out.append(str("S.apply(~S.splice, v", c.cell, ", S.part("));
+                        expr(c, base.next, work, out);
+                        out.append("))");
+                        return;
+                    }
                     if n.ty != 0 || (arg.kind != N_NAME && arg.kind != N_STRING) || arg.coerced >= 0 ||
                        (!fixed_bytes(ir.types[arg.ty]) && !byte_slice(ir.types[arg.ty])) {
                         reject(ir, n, "expected a fixed byte array or whole input slice");
@@ -6437,55 +6444,186 @@ fn scratch_suffix(ir: IR, index: i64, id: i64, cell: i64, bs: Binding[>..]&, wor
     return append.next;
 }
 
+// The slots of two counters that both arms of a loop's only choice update.
+fn counters(c: Context, arms: Node, work: Work&) -> i64, i64 {
+    let ir = c.ir;
+    var low: i64 = -1;
+    var high: i64 = -1;
+    let blocks = [arms.right, arms.third];
+    for arm in blocks {
+        if arm < 0 || ir.nodes[arm].kind != N_BLOCK || ir.nodes[arm].first < 0 {
+            reject(ir, arms, "expected one choice in a counter loop");
+        }
+        var id = ir.nodes[arm].first;
+        while id >= 0 {
+            let update = ir.nodes[id];
+            if update.kind != N_ASSIGN || update.left < 0 { reject(ir, update, "expected a counter update"); }
+            let slot = latest(c.bindings, ir.nodes[update.left].symbol);
+            if slot < 0 || c.bindings[slot].ty != I64 { reject(ir, update, "expected an integer counter"); }
+            if slot != low && slot != high {
+                if high >= 0 { reject(ir, update, "expected two integer counters"); }
+                if low < 0 { low = slot; } else { high = slot; }
+            }
+            id = update.next;
+        }
+    }
+    if high < 0 { reject(ir, arms, "expected two integer counters"); }
+    if low < high { return low, high; }
+    return high, low;
+}
+
+// Two counters over a range of byte positions. The text bounds the turns.
+// Leaves the four parentheses that close it to the caller.
+fn counter_loop(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, n: Node, work: Work&, out: u8[>..]&) -> i64 {
+    if n.left < 0 || n.right < 0 || n.first < 0 || n.third >= 0 || n.symbol >= 0 || n.ty != 0 ||
+       n.coerced >= 0 { reject(ir, n, "expected an index loop"); }
+    let span = ir.nodes[n.left];
+    let item = ir.nodes[n.first];
+    let body = ir.nodes[n.right];
+    if span.kind != N_RANGE || span.integer != 17 || span.ty != I64 || span.left < 0 || span.right < 0 ||
+       (ir.nodes[span.left].ty != I64 && ir.nodes[span.left].ty != I32) ||
+       (ir.nodes[span.right].ty != I64 && ir.nodes[span.right].ty != I32) || item.kind != N_BINDING ||
+       item.ty != I64 || item.symbol < 0 || item.next >= 0 || item.right >= 0 ||
+       body.kind != N_BLOCK || body.first < 0 || ir.nodes[body.first].next >= 0 {
+        reject(ir, span, "expected a half-open i64 range");
+    }
+    let choice = ir.nodes[body.first];
+    if choice.kind != N_IF || choice.ty != 0 || choice.left < 0 || choice.coerced >= 0 {
+        reject(ir, choice, "expected one choice in a counter loop");
+    }
+    let test = ir.nodes[choice.left];
+    if test.kind != N_BINARY || test.integer != 37 || test.left < 0 || test.right < 0 ||
+       ir.nodes[test.left].kind != N_INDEX || ir.nodes[test.left].ty != U8 || ir.nodes[test.left].left < 0 ||
+       ir.nodes[test.left].right < 0 || ir.nodes[ir.nodes[test.left].right].symbol != item.symbol ||
+       ir.nodes[test.right].kind != N_INTEGER {
+        reject(ir, test, "expected a test of the byte at the loop index");
+    }
+    let base = bs.len;
+    let low, high = counters(Context { ir, bs, f, cell }, choice, work);
+    let text, field = table_member(Context { ir, bs, f, cell }, ir.nodes[ir.nodes[test.left].left], work);
+    out.append("S.bind(");
+    widened(Context { ir, bs, f, cell }, span.left, work, out);
+    out.append(str(", +v", base, " => S.bind("));
+    widened(Context { ir, bs, f, cell }, span.right, work, out);
+    out.append(str(", +v", base + 1, " => S.bind(S.apply(~S.pair, v", low, ", v", high, "), +v", base + 2, " => S.chain("));
+    bs.push(Binding { item.symbol, I64 });
+    bs.push(Binding { -1, -1 });
+    bs.push(Binding { -1, -1 });
+    let first = bs[low];
+    let second = bs[high];
+
+    var turn: u8[>..] = [];
+    let id = loop_header(bs.len, work, turn);
+    turn.append(str("S.binary(S.SignedLt{}, S.Exact{}, v", base, ", v", base + 1, "), S.chain(S.bind(S.first(v", base + 2,
+                    "), +v", base + 3, " => S.bind(S.second(v", base + 2, "), +v", base + 4, " => S.choose("));
+    bs.push(first);
+    bs.push(second);
+    expr(Context { ir, bs, f, cell }, choice.left, work, turn);
+    let blocks = [choice.right, choice.third];
+    for arm in blocks {
+        turn.append(", ");
+        let saved = bs.len;
+        var update = ir.nodes[arm].first;
+        while update >= 0 {
+            turn.append("S.bind(");
+            let next = local_assignment(Context { ir, bs, f, cell }, ir.nodes[update], -1, work, turn);
+            turn.append(str(", +v", bs.len, " => "));
+            bs.push(next);
+            update = ir.nodes[update].next;
+        }
+        turn.append(str("S.apply(~S.pair, v", latest(bs, first.symbol), ", v", latest(bs, second.symbol), ")"));
+        while bs.len > saved { turn.push(')'); bs.pop(); }
+    }
+    bs.pop();
+    bs.pop();
+    work.arithmetic = true;
+    turn.append(str("))), +v", base + 2, " => S.bind(S.calculate(S.Plus{}, False{}, S.Exact{}, v", base,
+                    ", S.word(1n)), +v", base, " => "));
+    loop_call(id, bs.len, work, turn);
+    turn.append(str(")), v", base + 2, ")\n\n"));
+    work.helpers.append(turn);
+
+    out.append(str("repeat", id, "(S.visits(S.member(v", text, ", ", field, "n))"));
+    for i in bs.len { out.append(str(", v", i)); }
+    flag_args(work.shared, true, false, out);
+    out.append(str("), +v", base + 2, " => S.bind(S.first(v", base + 2, "), +v", base + 3, " => S.bind(S.second(v", base + 2,
+                   "), +v", base + 4, " => "));
+    bs.push(first);
+    bs.push(second);
+    return 6;
+}
+
 // A terminal if expression in a void writer is an implicit return.
 // Only the chosen block runs. Pass each call its predecessor's buffer.
-recursive fn writer_choice(c: Context, id: i64, work: Work&, out: u8[>..]&) {
-    let n = c.ir.nodes[id];
+recursive fn writer_choice(ir: IR, f: Node, start: i64, bs: Binding[>..]&, id: i64, work: Work&, out: u8[>..]&) {
+    let n = ir.nodes[id];
     if n.kind == N_IF {
-        if n.ty != 0 || n.left < 0 || c.ir.nodes[n.left].ty != BOOL ||
-           n.right < 0 || c.ir.nodes[n.right].kind != N_BLOCK {
-            reject(c.ir, n, "expected a writer condition");
+        if n.ty != 0 || n.left < 0 || ir.nodes[n.left].ty != BOOL ||
+           n.right < 0 || ir.nodes[n.right].kind != N_BLOCK {
+            reject(ir, n, "expected a writer condition");
         }
         out.append("S.choose(");
-        expr(c, n.left, work, out);
+        expr(Context { ir, bs, f, start }, n.left, work, out);
         out.append(", ");
-        writer_choice(c, n.right, work, out);
+        writer_choice(ir, f, start, bs, n.right, work, out);
         out.append(", ");
-        if n.third < 0 { out.append(str("v", c.cell)); }
-        else { writer_choice(c, n.third, work, out); }
+        if n.third < 0 { out.append(str("v", start)); }
+        else { writer_choice(ir, f, start, bs, n.third, work, out); }
         out.push(')');
         return;
     }
-    if n.kind != N_BLOCK || n.ty != 0 { reject(c.ir, n, "expected a writer block"); }
+    if n.kind != N_BLOCK || n.ty != 0 { reject(ir, n, "expected a writer block"); }
     var op = n.first;
-    if op >= 0 && c.ir.nodes[op].kind == N_VARIABLE {
-        scratch_prefix(c, c.ir.nodes[op], work, out);
+    if op >= 0 && ir.nodes[op].kind == N_VARIABLE && ir.nodes[op].right >= 0 &&
+       ir.nodes[ir.nodes[op].right].kind == N_ARRAY_REPEAT {
+        scratch_prefix(Context { ir, bs, f, start }, ir.nodes[op], work, out);
         return;
     }
-    var cell = c.cell;
+    let beside = reads_records(ir, f);
+    let buffer = output_param(ir, f);
+    let saved = bs.len;
+    var cell = start;
     var count = 0;
     while op >= 0 {
-        let call = c.ir.nodes[op];
-        if call.kind != N_ASSIGN && (call.kind != N_CALL || call.symbol < 0) && !writes_through(c.ir, op) {
-            reject(c.ir, call, "expected a writer action");
+        let call = ir.nodes[op];
+        if beside && call.kind == N_VARIABLE {
+            if call.symbol < 0 || (call.flags & F_MULTI) != 0 || call.right < 0 ||
+               call.ty != ir.nodes[call.right].ty || call.coerced >= 0 { reject(ir, call, "expected a single writer local"); }
+            out.append("S.bind(");
+            expr(Context { ir, bs, f, cell }, call.right, work, out);
+            out.append(str(", +v", bs.len, " => "));
+            bs.push(Binding { call.symbol, call.ty });
+            count++;
+            op = call.next;
+            continue;
+        }
+        if beside && call.kind == N_FOR {
+            count += counter_loop(ir, f, cell, bs, call, work, out);
+            op = call.next;
+            continue;
+        }
+        if call.kind != N_ASSIGN && (call.kind != N_CALL || call.symbol < 0) && !writes_through(ir, op) {
+            reject(ir, call, "expected a writer action");
         }
         if call.kind == N_IF {
-            // A nested block names its own steps again. It only refers to
-            // the buffer it starts with before its first step.
+            // A nested block names its own steps. It only refers to the
+            // buffer it starts with before its first step.
             out.append("S.bind(");
-            writer_choice(Context { c.ir, c.bindings, c.function, cell }, op, work, out);
+            writer_choice(ir, f, cell, bs, op, work, out);
         } else {
-            let builtin = call.kind == N_ASSIGN || (c.ir.symbols[call.symbol].flags & S_BUILTIN) != 0;
+            let builtin = call.kind == N_ASSIGN || (ir.symbols[call.symbol].flags & S_BUILTIN) != 0;
             out.append(if builtin { "S.bind(" } else { "S.chain(" });
-            writer_action(Context { c.ir, c.bindings, c.function, cell }, op, work, out);
+            writer_action(Context { ir, bs, f, cell }, op, work, out);
         }
-        cell = c.bindings.len + count;
+        cell = bs.len;
+        bs.push(Binding { buffer.symbol, buffer.ty });
         out.append(str(", +v", cell, " => "));
         count++;
         op = call.next;
     }
     out.append(str("v", cell));
     for i in count { out.push(')'); }
+    while bs.len > saved { bs.pop(); }
 }
 
 // The byte slice whose length bounds every trip: the first test reached by
@@ -8031,7 +8169,7 @@ fn emit_writer(ir: IR, index: i64, work: Work&, result: u8[>..]&) {
                ir.nodes[action.first].next >= 0 || ir.nodes[action.first].kind != N_IF {
                 reject(ir, action, "expected a final writer condition");
             }
-            writer_choice(Context { ir, bindings, f, cell }, action.first, work, out);
+            writer_choice(ir, f, cell, bindings, action.first, work, out);
             done = true;
             break;
         }
@@ -8060,7 +8198,7 @@ fn emit_writer(ir: IR, index: i64, work: Work&, result: u8[>..]&) {
             // Both arms run on to the next statement with the buffer they
             // leave behind.
             out.append("S.bind(");
-            writer_choice(Context { ir, bindings, f, cell }, id, work, out);
+            writer_choice(ir, f, cell, bindings, id, work, out);
             cell = bindings.len;
             bindings.push(Binding { buffer.symbol, buffer.ty });
             out.append(str(", +v", cell, " => "));
@@ -9695,6 +9833,14 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
             if work.ordinal != 0 { reject(ir, f, "nested array growth"); }
             emit_growth(ir, index, out);
         } else { emit_writer(ir, index, work, out); }
+        if work.helpers.len > 0 {
+            var entry: u8[>..] = [];
+            entry.append(out[start..]);
+            out.resize(start, 0);
+            out.append(work.helpers);
+            out.append(entry);
+            work.helpers.resize(0, 0);
+        }
         return;
     }
     var bindings: Binding[>..] = [];
