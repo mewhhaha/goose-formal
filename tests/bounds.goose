@@ -12,6 +12,8 @@ fn add(xs: i64[>..]&) { xs.push(1); }
 fn total(xs: const i64[:]) -> i64 { return xs.len; }
 fn twice<F>() { F(); F(); }
 struct Spot { x: i64, small: i32, at: i64[:] }
+struct Parts { first: i64, count: i64, xs: i64[>..] }
+struct Window { first: i64, at: i64[:], xs: i64[>..] }
 struct Pair { z: i64, spot: Spot }
 var shared: i64[>..] = [1, 2, 3];
 let PRIMES: i64[4] = [2, 3, 5, 7];
@@ -678,4 +680,36 @@ fn whole_view(a: i64[>..]&, i: i64) -> i64 {
     let v = a[..];
     if i < 0 || i >= a.len { return 0; }
     return v[i]; // yes
+}
+fn learned_early(a: const i64[:]) -> i64 {
+    var r = Parts { first: 0, count: 1, xs: [1] };
+    r = Parts { first: ({ if r.count < 0 || r.count >= a.len { return 0; } 1 }), count: 100000000,
+                xs: [a[r.count]] }; // no
+    return r.xs.len;
+}
+fn learned_and_left(a: const i64[:], c: i64) -> i64 {
+    var r = Parts { first: 0, count: 1, xs: [1] };
+    while true {
+        r = Parts { first: ({ if r.count < 0 || r.count >= a.len { return 0; } 1 }), count: 100000000,
+                    xs: [7, ({ if c > 0 { break; } 2 })] };
+        return 0;
+    }
+    return a[r.count]; // no
+}
+fn learned_length(a: i64[:], b: i64[:]) -> i64 {
+    var r = Window { first: 0, at: b, xs: [1] };
+    r = Window { first: ({ if r.at.len < 200 { return 0; } 1 }), at: a,
+                 xs: [r.at[150]] }; // no
+    if r.at.len < 200 { return 0; }
+    return r.at[150]; // yes
+}
+fn learned_elsewhere(a: const i64[:], b: const i64[:]) -> i64 {
+    var r = Parts { first: 0, count: 1, xs: [1] };
+    r = Parts { first: ({ if b.len < 2 { return 0; } 1 }), count: 3,
+                xs: [b[1]] }; // yes
+    return r.count;
+}
+fn index_changes_array(a: const i64[:], b: const i64[:], x: u8) -> i64 {
+    var s = a;
+    return s[({ s = b; if s.len < 256 { return 0; } x })]; // no
 }

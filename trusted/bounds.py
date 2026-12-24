@@ -266,7 +266,7 @@ class Flow:
         self.c, self.effects, self.f, self.ok = checker, effects, function, results
         self.nodes, self.symbols = checker.nodes, checker.symbols
         self.breaks, self.continues, self.arrays = {}, {}, {}
-        self.borrowed = set()
+        self.borrowed, self.building = set(), []
         pending = [(row(self.nodes, function)["right"], None)]
         while pending:
             i, parent = pending.pop()
@@ -306,7 +306,8 @@ class Flow:
             return None
         root = row(self.nodes, n["left"])
         if (root["kind"] != NAME or root["symbol"] < 0 or root["coerced_type"] != -1 or n["symbol"] < 0
-                or self.c.store.kind(self.type(root["symbol"])) != RECORD or not self.own(root["symbol"])):
+                or self.c.store.kind(self.type(root["symbol"])) != RECORD or not self.own(root["symbol"])
+                or any(place.root == root["symbol"] for place, _ in self.building)):
             return None
         field = row(self.nodes, n["symbol"])
         return ("field", root["symbol"], field["id"]) if (field["kind"], field["type_id"]) == (6, n["type_id"]) else None
@@ -331,7 +332,10 @@ class Flow:
             except ValueError:
                 cells = None
             self.arrays[key] = cells
-        return key if self.arrays[key] else None
+        known = self.arrays[key] and all(
+            written is not None and all(self.c.apart(self.f, cell, place, written) for cell in self.arrays[key])
+            for place, written in self.building)
+        return key if known else None
 
     def count(self, i):
         """The number of elements that the type of an array fixes."""
@@ -483,6 +487,8 @@ class Flow:
         if n["flags"] & RELATIVE or not self.least(n["right"], 0, facts):
             return False
         goal, k = self.array(n["left"]), self.most(n["right"], facts)
+        if goal is not None and not self.pure(n["right"]):
+            return False  # computing the index can change the array
         if k is not None and k < (self.count(n["left"]) if goal is None else size(goal, facts)):
             return True
         return goal is not None and self.reaches(n["right"], goal, True, facts)
@@ -866,7 +872,14 @@ class Flow:
             if left["type_id"] not in BITS:
                 facts = self.replaced(place, facts)
             facts = frozenset() if written is None else self.write(facts, place, written)
+        whole = left["type_id"] not in BITS
+        if whole:
+            # Each part is stored before the next one runs. Until all are
+            # there, nothing learned about the old value counts.
+            self.building.append((c.pointee(left["id"]), cells(store, left["type_id"])))
         facts = self.visit(n["right"], facts)
+        if whole:
+            self.building.pop()
         if facts is None:
             return None
         # The store follows the right side, which can shrink the array.
