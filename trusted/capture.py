@@ -5470,7 +5470,7 @@ class Projection(GeneralLoops):
 
     def place_test(self, n, scope):
         """The condition and both blocks of an if statement."""
-        require(self.record(n)["text"] == "if" and n["type_id"] == 0 and n["coerced_type"] == n["captures"] == -1
+        require(n["kind"] == 27 and self.record(n)["text"] == "if" and n["type_id"] == 0 and n["coerced_type"] == n["captures"] == -1
                 and row(self.nodes, n["left"])["type_id"] == 1, "expected an if statement")
         guard = self.term(n["left"], scope)
         parts = []
@@ -5557,7 +5557,7 @@ class Projection(GeneralLoops):
         """Assign one i32 element."""
         token = self.record(n)
         index, value = row(self.nodes, n["left"]), row(self.nodes, n["right"])
-        require(n["integer"] == 36 and token["text"] == "=" and n["type_id"] == 0
+        require(n["kind"] == n["integer"] == 36 and token["text"] == "=" and n["type_id"] == 0
                 and n["symbol"] == n["coerced_type"] == n["captures"] == -1
                 and index["type_id"] == value["type_id"] == 4, "expected an i32 element assignment")
         self.row_index(index, scope, scalar=True)
@@ -5596,7 +5596,7 @@ class Projection(GeneralLoops):
     def zero_pushes(self, loop, scope, slot):
         """Push zeros until an array has the requested length."""
         action, = self.loop_parts(loop, 28, "while") if len(self.loop_parts(loop, 28, "while")) == 1 else [None]
-        require(action is not None and self.builtin(action, "push"), "expected one push of zero")
+        require(action is not None and action["kind"] == 20 and self.builtin(action, "push"), "expected one push of zero")
         tab, _, grown = self.shorter(row(self.nodes, loop["left"]), scope, slot)
         dest, item, *_ = self.push_target(action, scope)
         self.record(action)
@@ -5612,6 +5612,7 @@ class Projection(GeneralLoops):
         """
         fn = self.active_function(scope)
         self.record(block)
+        require(block["coerced_type"] == block["captures"] == -1, "expected an array of zeros")
         kind, value = row(self.types, block["type_id"]), row(self.nodes, block["right"])
         self.components[kind["id"]] = kind
         size = kind["count"]

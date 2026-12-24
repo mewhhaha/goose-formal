@@ -1494,6 +1494,9 @@ def compiler_runtime(name, folder):
     elif name == "type_index_sync":
         import type_index
         type_index.check(folder)
+    elif name == "node_extra_index":
+        import node_extras
+        node_extras.check(folder)
     elif name == "type_find":
         import type_find
         type_find.check(folder)

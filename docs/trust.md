@@ -385,6 +385,27 @@ two of at least 1024, for `table`, and `rows` needs one row for every type.
 These lengths belong to the program, not to the profile, so `checkReceiver`
 takes the largest ones as `lengths` and checks the ranges before a call.
 
+### Rows named by index arrays
+
+[`node_extra_index`](../examples/tables/node-extras) returns an i64 and
+updates one exclusive record. `placed` in the receipt names the fields:
+`arrays` are the arrays of i32 entries that are enlarged and assigned, `rows`
+is the table that receives new rows, and `scalars` holds at most one i64
+counter. The kernel derives the layouts again and requires each field to have
+exactly these uses. Every called function must be a query of the same record.
+
+The interpreter runs the body with `W.run_placed`. The lengths of the tables
+bound the turns of its loops, and a body that needs more turns has no result.
+Unlike other theorems, `Target.execution` holds only for inputs that satisfy
+the entry condition. The certified statement has the same premise.
+
+The receipt assumes that no table moves. Each enlarged table owns its pool,
+the cursor is the end of the last row, and the reservation holds every row
+that the function adds. The receiver, headers, payloads, pools and the stack
+frame are pairwise disjoint. The function keeps 1024 zeros in that frame and
+appends them in chunks. The interpreter treats the frame as unknown before
+the fill, so a chunk longer than the filled part is a fault.
+
 ### Calling a rebuild
 
 A function that returns one i64 may call such a rebuild on its own exclusive
