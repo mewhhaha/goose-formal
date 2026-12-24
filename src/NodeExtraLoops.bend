@@ -159,3 +159,10 @@ def fixed(+size: W.Slot, +length: W.Slot, +id: Nat, +p: N.Place, +fs: W.Slot) ->
 
 def working(+fs: W.Slot) -> W.State:
   W.Linking{W.Copying{W.Saved{},8288n,W.Unknown{}},fs,Nil{},W.Unknown{}}
+
+# The search inside the third loop. It looks for a free slot.
+def seek() -> W.Code:
+  body(loop(enter(),0n))
+
+def extra_rows(+p: N.Place, +extras: List<&2,List<&2,Nat>>) -> W.Slot:
+  W.Rows{N.data(p,3n),32n,W.Growable{32n,N.row_columns()},extras}
