@@ -1083,7 +1083,9 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "The result pairs the final projections of these records in parameter order, "
                 "including records that a path leaves unchanged.")
         elif (not captured.results or captured.receiver is not None) and len(captured.records) > 1:
-            if captured.receiver is None:
+            if captured.receiver is None and procedure:
+                writable = captured.written
+            elif captured.receiver is None:
                 writable, = [i for i, r in enumerate(captured.records) if not r["name"].startswith("const ")]
             else:
                 writable = captured.receiver

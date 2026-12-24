@@ -1,5 +1,6 @@
 import Base
 import ./Semantics.bend as S
+import ./Signed.bend as Z
 import ./Wasm.bend as W
 
 # Compiled bodies that the procedure runner has to refuse, next to the
@@ -451,4 +452,20 @@ def behind_reference_honest() ->
 
 def behind_reference_store_refused() ->
   {behind_reference([W.Get{2n},W.Const64{9n},W.Store64{}],reopened(3n)) == S.Fault{} : S.Value}:
+  {==}
+
+# A test against a power of two compares without a sign, for any number.
+def reaches(x: Nat) -> S.Value:
+  W.run(alone([W.Get{0n},W.Power64{7n},W.Ge64{}]),W.SetAt{0n,W.Long{x},W.BaseLocals{}},100n)
+
+def power_exact(+x: Nat) ->
+  {reaches(x) == S.bit(Z.high(7n,x)) : S.Value}:
+  {==}
+
+def power_honest() ->
+  {reaches(128n) == S.bit(True{}) : S.Value}:
+  {==}
+
+def power_refused() ->
+  {reaches(127n) == S.bit(False{}) : S.Value}:
   {==}

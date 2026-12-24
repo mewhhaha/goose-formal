@@ -6,6 +6,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from changes import checked_rows, reject_ir, reject_wasm
+from trusted import capture, kernel
 
 # Changes of the compiled caller. Its callees stay as compiled.
 CASES = {
@@ -14,7 +15,38 @@ CASES = {
         ("another operand", "2108410b21092008", "2108410c21092008"), ("a mark of zero ignored", "4200530d00", "4201530d00"),
         ("bytes into the events", "41056a410410fd17", "41006a410410fd17"),
     ],
+    # The last call goes to one of two functions, whose numbers stand in the other record.
+    "cg_sp_call_newnode": [
+        ("write instead of a read", "2001420010e50e", "2001420010e60e"), ("another operand", "2001420110e50e", "2001420210e50e"),
+        ("the unchecked function", "41cc046a", "41f4036a"), ("another limit for short numbers", "20114280015a", "20114281015a"),
+        ("bytes into the events", "41056a410410fd17", "41006a410410fd17"),
+    ],
+    "cg_sp_call_2": [
+        ("write instead of a read", "2001420010e50e", "2001420010e60e"), ("another operand", "2001420110e50e", "2001420210e50e"),
+        ("the right operand twice", "2001200210e50e", "2001200310e50e"), ("the unchecked function", "42101a20052115", "42101a20042115"),
+        ("bytes into the events", "41056a410410fd17", "41006a410410fd17"),
+    ],
+    "cg_sp_call_delete": [
+        ("write instead of a read", "2001420010e50e", "2001420010e60e"), ("another operand", "2001200310e50e", "2001200410e50e"),
+        ("the unchecked function", "41dc046a", "4184046a"), ("another limit for short numbers", "20144280015a", "20144281015a"),
+        ("bytes into the events", "41056a410410fd17", "41006a410410fd17"),
+    ],
 }
+
+
+def written(evidence, target):
+    """The audit refuses to take another record for the written one."""
+    root = evidence["functions"][0]
+    groups = [(0, record["observed"]) for record in capture.projected_records(root)]
+    kernel.audit_procedure(evidence, root, root["emission"], groups, target)
+    right = {k: v for k, v in root["emission"].items() if k != "written"}
+    for effect in [right, *({**right, "written": other} for other in (0, 2, -1, None, True))]:
+        try:
+            kernel.audit_procedure(evidence, {**root, "emission": effect}, effect, groups, target)
+        except ValueError as error:
+            assert "emission procedure" in str(error), error
+        else:
+            raise AssertionError(f"accepted {effect.get('written')} for the written record")
 
 
 def check(folder):
@@ -37,6 +69,8 @@ def check(folder):
                 continue
             changes += [(node, "symbol", fields[emission["events"]]), (node, "left", -1)]
     assert changes
+    if len(body.records) > 1:
+        written(evidence, receipt["wasm"])
     reject_ir(ir, root, changes)
     subprocess.run(["node", Path(__file__).with_name("emission_calls.mjs"), folder], check=True)
     reject_wasm(folder, receipt, CASES[receipt["function"]], "same", isolated=True)
