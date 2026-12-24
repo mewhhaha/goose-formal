@@ -272,7 +272,7 @@ def quote_sequence(ops, tail="W.End{}"):
 
 
 def frame_amount(lo, hi):
-    expect(0 <= lo < 128 and lo % 8 == 0 and 2 <= hi < 64, "unsupported frame allocation")
+    expect(0 <= lo < 128 and lo % 8 == 0 and 2 <= hi < 128, "unsupported frame allocation")
     return lo + hi * 128
 
 
@@ -385,8 +385,10 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
                         and ops[1].startswith("W.Step{W.Tee{") and r.data[r.i:r.i+1] == b"\x6a"
                         and not view.startswith(("Small32{", "False32{", "True32{"))):
                     raw = r.data[at:r.i]
-                    expect(len(raw) == 2 and view.startswith("Large32{"), "unsupported frame allocation")
-                    size = frame_amount(raw[0] - 128, raw[1])
+                    # A high group with its sign bit set needs a zero byte behind it.
+                    whole = len(raw) == 2 or len(raw) == 3 and raw[1] >= 192 and raw[2] == 0
+                    expect(whole and view.startswith("Large32{"), "unsupported frame allocation")
+                    size = frame_amount(raw[0] - 128, raw[1] & 127)
                     r.byte()
                     view = f"FrameAdd{{{groups(size)}}}"
             ops.append("W.Step{W." + view)
@@ -647,7 +649,7 @@ class Target:
         first = 0
         slots = {}
         for index, layout in enumerate(capture.records):
-            writable = ((not capture.results or capture.receiver is not None or capture.rebuild) and capture.report is None and not capture.emission and not capture.evidence["functions"][0].get("guarded_push")
+            writable = ((not capture.results or capture.receiver is not None or capture.rebuild or capture.placed) and capture.report is None and not capture.emission and not capture.evidence["functions"][0].get("guarded_push")
                         and not capture.writer and not (capture.link and index == 0) and (capture.revision is None or capture.slice_edit)
                         and capture.receiver in (None, index) and (not capture.stores or index in capture.stores)
                         and not read_only(layout))
@@ -662,6 +664,9 @@ class Target:
                     columns = column_slots(table["columns"])
                     if capture.rebuild:
                         if field["ordinal"] != capture.rebuild["extent"]:
+                            columns = f"W.Growable{{{field['offset']}n, {columns}}}"
+                    elif capture.placed:
+                        if table.get("append") or table.get("grow"):
                             columns = f"W.Growable{{{field['offset']}n, {columns}}}"
                     elif table.get("append"):
                         if count := self.metadata.get("reserved_rows"):
@@ -1237,7 +1242,7 @@ def writer_space(ir, functions, index=0):
 def scratch_literal(size):
     # Keep byte-sized theorem statements identical. Larger peaks must
     # themselves fit the aligned, positive two-group frame representation.
-    expect(type(size) is int and 0 <= size < 8192 and (size < 256 or size % 8 == 0),
+    expect(type(size) is int and 0 <= size < 16384 and (size < 256 or size % 8 == 0),
            "unsupported scratch reservation")
     return f"{size}n" if size < 256 else f"W.number({groups(size)})"
 
@@ -1514,7 +1519,7 @@ def decode(ir, captured, source, indices, module):
             expect(not lengths and spare == room, "unsupported byte reservation")
         meta["spare_bytes"] = sum(spaces) if "calls" in emission else emission["capacity"]
     for i, table in captured.tables.items():
-        if table.get("append") and not captured.rebuild:
+        if table.get("append") and not captured.rebuild and not captured.placed:
             if emission and captured.fields[i]["ordinal"] == emission.get("locals"):
                 meta["reserved_local_bytes"] = table["stride"]
                 continue

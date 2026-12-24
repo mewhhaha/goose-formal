@@ -756,6 +756,8 @@ class Capture:
         if self.rebuild:
             i, = [i for i, f in enumerate(self.fields) if f["ordinal"] == self.rebuild["extent"]]
             return f"W.run_{'rebuilt' if self.results else 'index'}({args}, p{i})"
+        if self.placed:
+            return f"W.run_placed({args})"
         if self.collected is not None:
             visits = f"1n+S.rows(p{self.collected_list})" if self.collected else "0n"
             return f"W.run_collect({args}, {self.record_positions[self.receiver]}n, {visits})"
@@ -925,6 +927,11 @@ class Capture:
     def rebuild(self):
         """The tables of an index that is filled again and then extended."""
         return self.evidence["functions"][0].get("rebuild")
+
+    @property
+    def placed(self):
+        """The arrays that hold row numbers, and the table that receives new rows."""
+        return self.evidence["functions"][0].get("placed")
 
     @property
     def lists(self):
