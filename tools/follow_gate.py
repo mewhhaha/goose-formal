@@ -5,7 +5,7 @@ and watches the file. When the commit changes, it stops the run and joins the
 new one. Finished proofs are kept, so only the shard at hand starts again.
 
     python3 tools/follow_gate.py                 from any goose-formal checkout
-    python3 tools/follow_gate.py --idle 60       wait an hour for a new round
+    python3 tools/follow_gate.py --idle 180      wait three hours for a new round
 
 The status file needs these two commands, each exactly once:
 
@@ -62,7 +62,7 @@ def stop(run):
         run.wait()
 
 
-def follow(status, prepare, launch, poll=20, idle=30 * 60):
+def follow(status, prepare, launch, poll=20, idle=90 * 60):
     """Join each new round until there has been nothing to do for `idle` seconds."""
     done, run, since = None, None, time.monotonic()
     try:
@@ -94,7 +94,7 @@ def follow(status, prepare, launch, poll=20, idle=30 * 60):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--status", type=Path, default=STATUS)
-    parser.add_argument("--idle", type=float, default=30, metavar="MINUTES", help="stop after waiting this long")
+    parser.add_argument("--idle", type=float, default=90, metavar="MINUTES", help="stop after waiting this long")
     args = parser.parse_args()
     repository = subprocess.run(["git", "rev-parse", "--show-toplevel"], check=True, capture_output=True, text=True).stdout.strip()
 
