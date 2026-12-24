@@ -2,8 +2,10 @@ import Base
 import ./Bounds.bend as A
 import ./ByteCursor.bend as B
 import ./ByteWord.bend as Y
+import ./Bits.bend as L
 import ./ConstantWrap.bend as X
 import ./Edges.bend as E
+import ./LinkedGuard.bend as K
 import ./Positive.bend as P
 import ./Semantics.bend as S
 import ./Signed.bend as Z
@@ -284,3 +286,21 @@ def idle(+rest: Nat, +at: Nat, +size: Nat, left: Z.Below(Nat.add(at,1n+rest),2n+
   lower(Nat.add(at,rest),1n+size,
     %onward(at,rest) : Z.Below(_,2n+size)
     left)
+
+# Inputs that end a chain of links: -2^31 in an i32 column and -2^63 in an
+# i64 column. A proof about them keeps the number open, because the kernel
+# would count up to it.
+def negative(+n: Nat, high: {Z.high(63n,n) == True{} : Bool}) -> {Z.compare(n,0n) == LT{} : Cmp}:
+  %Equal.sym(Bool,Z.high(63n,n),True{},high) : {Z.order(_,False{},n,0n) == LT{} : Cmp}
+  {==}
+
+def narrow(+n: Nat, high: {Z.high(31n,n) == True{} : Bool}) -> {Z.compare(L.extend(31n,32n,n),0n) == LT{} : Cmp}:
+  %K.zero(n) : {_ == LT{} : Cmp}
+  %Equal.sym(Bool,Z.high(31n,n),True{},high) : {Z.order(_,False{},n,0n) == LT{} : Cmp}
+  {==}
+
+def least() -> {Z.compare(Z.weight(63n),0n) == LT{} : Cmp}:
+  negative(Z.weight(63n),E.min_sign(63n))
+
+def least32() -> {Z.compare(L.extend(31n,32n,Z.weight(31n)),0n) == LT{} : Cmp}:
+  narrow(Z.weight(31n),E.min_sign(31n))

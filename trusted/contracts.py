@@ -363,46 +363,47 @@ def condition(expr, args):
         walk = ("G.Walk", *bound[1:], args[name][1], test, ("G.Not", predicate),
                 ("G.Boolean", ("False",)), step, ("G.Boolean", ("True",)))
         return "bit", ("G.Let", slot, first, walk) if start else walk
-    if op in ("each", "while"):
-        # Every value of a new name meets a condition, from a start for as
-        # long as a test holds. For "each", these are the indices of a
-        # half-open range. The rows of the table bound the values, plus one
-        # final test, and a longer run is a fault. Each value binds all names
+    if op == "each":
+        # Every index of a half-open range meets a condition.
+        require(len(expr) == 6 and type(expr[1]) is str, "each expects a name, table, start, end and condition")
+        _, name, table, start, end, predicate = expr
+        require(condition(end, args)[0] == "i64" or type(end) is int and 0 <= end <= 8191, "each expects i64 bounds")
+        return condition(["while", name, table, start, ["signed<", name, end], ["i64.add", name, 1], predicate], args)
+    if op == "while":
+        # New names get their starts, and as long as a test holds, a condition
+        # holds too and each name gets its step. A step sees the new values of
+        # the names before it. The rows of the table bound the rounds, plus one
+        # final test, and a longer run is a fault. Each round binds all names
         # again, as a loop in a body does, so that a proof can follow both.
-        if op == "each":
-            require(len(expr) == 6 and type(expr[1]) is str, "each expects a name, table, start, end and condition")
-            _, name, table, start, end, predicate = expr
-        else:
-            require(len(expr) == 7 and type(expr[1]) is str,
-                    "while expects a name, table, start, test, step and condition")
-            _, name, table, start, going, step, predicate = expr
+        require(len(expr) == 7, "while expects names, a table, starts, a test, steps and a condition")
+        _, names, table, starts, going, steps, predicate = expr
+        if type(names) is str:
+            names, starts, steps = [names], [starts], [steps]
+        require(all(type(x) is list for x in (names, starts, steps)) and 0 < len(names) == len(starts) == len(steps),
+                "while expects a start and a step for each name")
         kind, bound = condition(table, args)
-        require(kind == "table" and bound[0] == "G.Member", f"{op} expects an observed table")
-        require(name.isidentifier() and name not in ("true", "false") and name not in args,
-                f"{op} expects a new name for its value")
-        limits = [condition(e, args) for e in ((start, end) if op == "each" else (start,))]
-        require(all(k == "i64" or type(e) is int and 0 <= e <= 8191 for (k, _), e in zip(limits, expr[3:])),
-                f"{op} expects i64 bounds")
+        require(kind == "table" and bound[0] == "G.Member", "while expects an observed table")
+        require(len(set(names)) == len(names)
+                and all(type(x) is str and x.isidentifier() and x not in ("true", "false") and x not in args for x in names),
+                "while expects new names for its values")
         live = sorted({args[key][1] for key in args if isinstance(key, str)})
-        slot = 1 + live[-1]
-        inner = {**args, name: ("i64", slot)}
-        if op == "each":
-            going = "bit", ("G.Binary", ("S.SignedLt",), ("G.Name", slot), limits[1][1])
-            step = "i64", ("G.Compute", ("S.Plus",), ("False",), ("G.Name", slot), ("G.Integer", 1))
-        else:
-            going, step = condition(going, inner), condition(step, inner)
-        test = condition(predicate, inner)
-        require(going[0] == test[0] == "bit", f"{op} expects Boolean conditions")
-        require(step[0] == "i64", f"{op} expects an i64 step")
+        slots = [1 + live[-1] + i for i in range(len(names))]
+        inner = {**args, **{x: ("i64", slot) for x, slot in zip(names, slots)}}
+        firsts, following = [condition(e, args) for e in starts], [condition(e, inner) for e in steps]
+        require(all(kind == "i64" or type(e) is int and 0 <= e <= 8191
+                    for (kind, _), e in zip(firsts + following, starts + steps)), "while expects i64 starts and steps")
+        going, test = condition(going, inner), condition(predicate, inner)
+        require(going[0] == test[0] == "bit", "while expects Boolean conditions")
 
-        def rebind(value, tree):
-            tree = ("G.Let", slot, value, tree)
+        def rebind(values, tree):
+            for slot, (_, value) in reversed(list(zip(slots, values))):
+                tree = ("G.Let", slot, value, tree)
             for old in reversed(live):
                 tree = ("G.Let", old, ("G.Name", old), tree)
             return tree
 
-        more = ("G.If", test[1], rebind(step[1], ("G.Recur",)), ("G.Boolean", ("False",)))
-        return "bit", rebind(limits[0][1], ("G.LimitedRows", *bound[1:], (
+        more = ("G.If", test[1], rebind(following, ("G.Recur",)), ("G.Boolean", ("False",)))
+        return "bit", rebind(firsts, ("G.LimitedRows", *bound[1:], (
             "G.If", going[1], more, ("G.Boolean", ("True",)))))
     if op == "after-i32-store":
         require(len(expr) == 6, "after-i32-store expects table, index, column, value and condition")
@@ -698,6 +699,13 @@ def describe(expr):
                  for test, *steps in routes]
         bound = f", {limit[0]} <= {limit[1]}" if limit else ""
         return f"{op}({describe(table)}[{start}]{bound}, {'; '.join(paths)})"
+    if op == "while":
+        _, names, _, starts, _, steps, _ = expr
+        if type(names) is str:
+            names, starts, steps = [names], [starts], [steps]
+        moves = ", ".join(f"{x} from {describe(a)} by {describe(b)}" for x, a, b in zip(names, starts, steps))
+        tab, test, check = (describe(expr[i]) for i in (2, 4, 6))
+        return f"while({moves}; {test}; at most {tab}: {check})"
     operands = [describe(e) for e in expr[1:4 if op == "child-lists" else None]]
     if op in ("u64.ctz", "u64.shl", "u64.shr", "ranked-layout", "ranked-image", "containers",
               "bitmap", "links", "arrays", "ranked-region", "tuple", "width-cache", "ranked-clone", "owners",
@@ -728,9 +736,6 @@ def describe(expr):
     if op == "each":
         key, tab, start, end, check = operands
         return f"each({key} in {start}..{end}, at most {tab}: {check})"
-    if op == "while":
-        key, tab, start, test, step, check = operands
-        return f"while({key} from {start}, then {step}, while {test}, at most {tab}: {check})"
     if op == "after-i32-store":
         tab, index, field, value, check = operands
         return f"after({tab}[{index}].{field} = i32({value}), {check})"

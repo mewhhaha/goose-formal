@@ -4287,6 +4287,10 @@ def writer_checks(work):
     nested_entry.fixture()
     import nested_scans
     nested_scans.fixture(GOOSEW)
+    import each_condition
+    each_condition.verify()
+    import loop_sources
+    loop_sources.verify(GOOSEW)
     import loop_limits
     loop_limits.fixture(GOOSEW)
     checked_casts(work)

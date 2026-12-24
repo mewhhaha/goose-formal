@@ -18,7 +18,7 @@ import re
 import shutil
 import sys
 import tempfile
-from itertools import count, product
+from itertools import count, islice, product
 from pathlib import Path
 
 import proof_search
@@ -42,10 +42,13 @@ def is_loop(term):
 class LoopBook(Book):
     """Unfold a loop only if its rounds are 0 or 1n+k for a variable k."""
 
+    # Whether to run a loop with a known number of rounds too.
+    known = False
+
     def invoke(self, fn, args):
         if fn in EXPANDED or fn.startswith("Model_3a_loop"):
             rounds = self.quote(args[0])
-            if rounds != Term("#", (0,)) and not (rounds.name == ".Succ" and rounds.args[0].name.startswith("$")):
+            if rounds != Term("#", (0,)) and not (self.known and rounds.name == "#") and not (rounds.name == ".Succ" and rounds.args[0].name.startswith("$")):
                 return self.wrap_call(fn, args)
         return super().invoke(fn, args)
 
@@ -169,10 +172,12 @@ def start_loops(term, loops):
     def visit(t):
         if t in loops:
             return Term(t.name, (FUEL, *t.args[1:]))
-        if not t.args or t.name == "#" or is_loop(t):
+        if not t.args or t.name == "#" or t.name in EXPANDED:
             return t
         if t not in done:
-            done[t] = Term(t.name, tuple(map(visit, t.args)))
+            # The next loop of a model can start from what this one found.
+            kept = t.args[:1] if is_loop(t) else ()
+            done[t] = Term(t.name, (*kept, *map(visit, t.args[len(kept):])))
         return done[t]
 
     return visit(term)
@@ -263,6 +268,27 @@ def hypothesis(lemmas, lemma, rounds):
     return f"{values}{facts}{lemma.name}_goal({', '.join([rounds, *lemma.params])})"
 
 
+def small(term):
+    """The value of a calculation with numbers far below every limit, if it is one."""
+    if term.name == "Bits_3a_low" and term.args[0] == Term("#", (64,)):
+        return term.args[1] if term.args[1].name == "#" else None
+    if term.name not in ("Bits_3a_extend", "Semantics_3a_multiply", "Semantics_3a_sum", "Semantics_3a_safe", "Signed_3a_compare"):
+        return None
+    if not all(a.name == "#" and a.args[0] < 8192 for a in term.args if a != Term(".Semantics_3a_Plus")):
+        return None
+    numbers = [a.args[0] for a in term.args if a.name == "#"]
+    if term.name == "Bits_3a_extend":
+        return term.args[2] if numbers[:2] == [31, 32] else None
+    if term.name == "Signed_3a_compare":
+        a, b = numbers
+        return Term(".LT" if a < b else ".EQ" if a == b else ".GT")
+    if term.name == "Semantics_3a_safe":
+        return Term(".True") if len(numbers) == 3 and numbers[0] == 63 else None
+    width, *factors = numbers
+    value = math.prod(factors) if term.name == "Semantics_3a_multiply" else sum(factors)
+    return Term("#", (value,)) if width == 64 and value < 8192 else None
+
+
 class Loop(Search):
     """Split tests until both sides start their next round."""
 
@@ -282,20 +308,20 @@ class Loop(Search):
         self.direct = None
         # The tables whose length has a clear sign bit, by the name of the fact.
         self.clear = {}
-        # The sign of each index of an earlier read, with the name of the fact.
+        # The indices of earlier reads, which are not negative, with the name of the fact.
         self.settled = {}
+        # Negative numbers, with the name of the fact.
+        self.negative = {}
 
     def last(self, term):
         return self.chain(term)[-1]
 
     def simplify(self, term):
-        """Multiply two small numbers, as a loop's first round can. The evaluator doesn't build 2^64."""
+        """Calculate with small numbers, as a loop's first round can. The evaluator doesn't build 2^64."""
         term = super().simplify(term)
         for part in list(terms(term)):
-            if part.name == "Semantics_3a_multiply" and all(a.name == "#" for a in part.args):
-                width, *factors = (a.args[0] for a in part.args)
-                if (value := math.prod(factors)) < min(1 << width, 8192):
-                    return self.simplify(replace(term, part, Term("#", (value,))))
+            if (value := small(part)) is not None:
+                return self.simplify(replace(term, part, value))
         return term
 
     def is_test(self, term):
@@ -334,6 +360,16 @@ class Loop(Search):
             return self.arrive(left, right, ends)
         for side in (a, b):
             test = self.last(side)
+            if test.name == "Signed_3a_compare" and test.args[1] == Term("#", (0,)):
+                order = self.text.show(test)
+                if fact := self.negative.get(test.args[0]):
+                    return self.rewrite(left, right, test, Term(".LT"), f"Equal.sym(Cmp,{order},LT{{}},{fact})")
+                asked = [None, *self.chain(side)][-2]
+                if (fact := self.settled.get(test.args[0])) and asked:
+                    if asked.name == "Cmp.is__lt":
+                        return self.rewrite(left, right, asked, Term(".False"), f"Equal.sym(Bool,Cmp.is_lt({order}),False{{}},{fact})")
+                    if asked.name == "Cmp.is__ge":
+                        return self.rewrite(left, right, asked, Term(".True"), f"not_less({order},{fact})")
             if tests := self.interval(left, right, test):
                 return self.bounded(left, right, *tests)
             if self.kind == "Bool" and (found := self.nonnegative(side)):
@@ -357,11 +393,8 @@ class Loop(Search):
             wide = Term("Bits_3a_extend", (Term("#", (31,)), Term("#", (32,)), test.args[0]))
             at = Term("Signed_3a_compare", (wide, test.args[1]))
             show = self.text.show
-            if wide in self.settled:
-                fact, sign = self.settled[wide]
-                same = f"Equal.trans(Cmp,{show(test)},{show(at)},{sign[1:]}{{}},Link.zero({show(test.args[0])}),{fact})"
-                return test, Term(sign), f"Equal.sym(Cmp,{show(test)},{sign[1:]}{{}},{same})"
-            if pair and any(t.name == at.name and t.args[0] == wide and t != at for side in (left, right) for t in terms(side)):
+            if wide in self.settled or wide in self.negative or pair and any(
+                    t.name == at.name and t.args[0] == wide and t != at for side in (left, right) for t in terms(side)):
                 return test, at, f"Equal.sym(Cmp,{show(test)},{show(at)},Link.zero({show(test.args[0])}))"
         return pair
 
@@ -556,8 +589,9 @@ class Loop(Search):
         shown = ("inside the rows", "lower bound", "upper bound")
         if known:
             body = "  match inside hi:\n"
+        settled = {}
         for case in product((".LT", ".EQ", ".GT") if ordered else (".True", ".False"), *([(".LT", ".EQ", ".GT")] * 2)):
-            if known and case[1] != known[1]:
+            if known and case[1] != ".GT":
                 continue
             sides = put(map(Term, case))
             pattern = " ".join(c[1:] + "{}" for c in (case[::2] if known else case))
@@ -565,11 +599,14 @@ class Loop(Search):
                 proof = f"Empty.absurd({self.goal(*sides)},valid)"
             else:
                 self.path.append(f"{tests[2].pretty()}: {pattern};")
-                if not known:
-                    self.settled[index] = sign, case[1]
+                if not known and case[1] != ".LT":
+                    # The same goal is left for zero and for a positive index.
+                    self.settled[index] = sign
+                    self.memo.update(settled)
                 proof = self.prove(*map(self.simplify, sides))
-                if not known:
-                    self.settled.pop(index)
+                if not known and self.settled.pop(index, None):
+                    settled = {key: text for key, text in self.memo.items() if text and re.search(rf"\b{sign}\b", text)}
+                    self.memo = {key: text for key, text in self.memo.items() if key not in settled}
                 self.path.pop()
             body += f"    case {pattern}: {proof}\n"
         values, facts = self.scope((left, right), body)
@@ -577,15 +614,14 @@ class Loop(Search):
         first, inside = ("+inside: Cmp", "Cmp.is_lt(inside)") if ordered else ("+inside: Bool", "inside")
         given = [*values, *(n for n, _ in facts)]
         if known:
-            fact, lo = known
             name = self.helper([*self.binders(values, facts), first, "+hi: Cmp",
-                                f"valid: H.Covered({inside},{lo[1:]}{{}},hi)"], goal, body)
+                                f"valid: H.Covered({inside},GT{{}},hi)"], goal, body)
             return call(name, *given, show(tests[0]), show(tests[2]),
-                        f"covered_sign({show(index)},{show(size)},{lo[1:]}{{}},{fact})")
+                        f"covered_sign({show(index)},{show(size)},{known})")
         checks = [first, "+lo: Cmp", "+hi: Cmp", f"valid: H.Covered({inside},lo,hi)"]
         proofs = [f"H.covered({show(index)},{show(size)})"]
         if re.search(rf"\b{sign}\b", body):
-            checks.append(f"+{sign}: {{{show(tests[1])} == lo : Cmp}}")
+            checks.append(f"+{sign}: {{Cmp.is_lt({show(tests[1])}) == Cmp.is_lt(lo) : Bool}}")
             proofs.append("{==}")
         name = self.helper([*self.binders(values, facts), *checks], goal, body)
         return call(name, *given, *map(show, tests), *proofs)
@@ -656,8 +692,9 @@ class Loop(Search):
         free = set().union(*map(variables, data))
         show = self.text.show
         facts = {f"+{n}": f"{{Z.high(63n,{show(size)}) == False{{}} : Bool}}" for size, n in self.clear.items()}
-        for index, (n, sign) in self.settled.items():
-            facts[f"+{n}"] = f"{{{show(Term('Signed_3a_compare', (index, Term('#', (0,)))))} == {sign[1:]}{{}} : Cmp}}"
+        order = lambda index: show(Term("Signed_3a_compare", (index, Term("#", (0,)))))
+        facts.update({f"+{n}": f"{{Cmp.is_lt({order(index)}) == False{{}} : Bool}}" for index, n in self.settled.items()})
+        facts.update({f"+{n}": f"{{{order(index)} == LT{{}} : Cmp}}" for index, n in self.negative.items()})
         for i in self.inside:
             lemma = self.by_index[i]
             if lemma.counter:
@@ -677,9 +714,9 @@ class Loop(Search):
         return [p for p in self.params if p in self.base or p in free], [(n.strip("+"), t) for n, t in facts]
 
     def binders(self, values, facts):
-        copied = self.clear.values()
+        copied = {*self.clear.values(), *self.settled.values(), *self.negative.values()}
         return ([f"+{v}: {self.params[v]}" for v in values]
-                + [f"{'+' if n in copied or n.startswith(('in', 'sign')) else ''}{n}: {t}" for n, t in facts])
+                + [f"{'+' if n in copied or n.startswith('in') else ''}{n}: {t}" for n, t in facts])
 
 
 class Plan:
@@ -883,14 +920,32 @@ def answered(+r: Maybe<&2,Bool>, ok: Rec.Yes(present(r))) -> (&a: Bool -> {r == 
     case Some{+a}: (a,{==})
     case None{}: Empty.absurd((&a: Bool -> {None{} == Some{a} : Maybe<&2,Bool>}),Rec.never(ok))
 
-def covered_sign(+index: Nat, +size: Nat, +lo: Cmp, sign: {Z.compare(index,0n) == lo : Cmp}) ->
-  H.Covered(Nat.is_lt(index,size),lo,Z.compare(index,size)):
-  %sign : H.Covered(Nat.is_lt(index,size),_,Z.compare(index,size))
-  H.covered(index,size)
-
 def allows(+v: S.Value, ok: {v == S.bit(True{}) : S.Value}) -> Rec.Yes(flag(v)):
   %Equal.sym(S.Value,v,S.bit(True{}),ok) : Rec.Yes(flag(_))
   {==}
+"""
+
+# What an earlier read shows about the sign of its index.
+SIGNS = """
+def not_less(+c: Cmp, sign: {Cmp.is_lt(c) == False{} : Bool}) -> {True{} == Cmp.is_ge(c) : Bool}:
+  match c:
+    case LT{}: sign
+    case EQ{}: {==}
+    case GT{}: {==}
+
+def above(+inside: Bool, +lo: Cmp, +hi: Cmp, sign: {Cmp.is_lt(lo) == False{} : Bool}, valid: H.Covered(inside,lo,hi)) ->
+  H.Covered(inside,GT{},hi):
+  match inside lo hi:
+    case True{} _ _: Unit{}
+    case False{} LT{} _: Empty.absurd(H.Covered(False{},GT{},hi),Rec.never(Equal.sym(Bool,True{},False{},sign)))
+    case False{} EQ{} LT{}: valid
+    case False{} GT{} LT{}: valid
+    case False{} _ EQ{}: Unit{}
+    case False{} _ GT{}: Unit{}
+
+def covered_sign(+index: Nat, +size: Nat, sign: {Cmp.is_lt(Z.compare(index,0n)) == False{} : Bool}) ->
+  H.Covered(Nat.is_lt(index,size),GT{},Z.compare(index,size)):
+  above(Nat.is_lt(index,size),Z.compare(index,0n),Z.compare(index,size),sign,H.covered(index,size))
 """
 
 
@@ -975,6 +1030,60 @@ def machine_limits(capture, target):
     return write_limits(target, root, callees, call=build, number=number, plus=lambda a, b: Term("Nat.add", (a, b)))
 
 
+def witness(plan, capture, condition):
+    """Give an input that meets the condition. Links in it can be negative, and then a chain ends."""
+    lines = {"narrow": "+narrow: {Z.compare(B.extend(31n,32n,low),0n) == LT{} : Cmp}",
+             "wide": "+wide: {Z.compare(least,0n) == LT{} : Cmp}"}
+    limits = [n for n in dict.fromkeys(proof_search.literals(condition)) if n < 64]
+    width = 1 + max([0, *(t.args[0] for t in terms(plan.book.quote(plan.book.unquote(Term("Requires_3a_entry"))))
+                          if t.name == "#" and t.args[0] < 256)])
+    zero, nil = Term("#", (0,)), Term(".Nil")
+    pack = lambda items: nil if not items else Term(".Con", (items[0], pack(items[1:])))
+    rows = [nil, pack([nil]), *(pack([pack([cell] * width)]) for cell in (var("low"), var("least")))]
+    rows += [pack([pack([Term("#", (n,))] * width)]) for n in limits if n]
+    numbers = [Term("#", (n,)) for n in sorted({0, 1, *limits, *(n + 1 for n in limits)})]
+    choices = []
+    for i in range(len(capture.parameters)):
+        kind = capture.param_type(i).replace(" ", "")
+        choices.append([Term(".False"), Term(".True")] if kind == "Bool" else numbers if kind == "Nat" else
+                       rows if kind == "List<&2,List<&2,Nat>>" else [nil, pack([zero])])
+    first = [c[0] for c in choices]
+    # First the same rows in every table, and then a change in one input only.
+    same = [[x if c is rows else c[0] for c in choices] for x in rows]
+    one = [[*first[:i], x, *first[i + 1:]] for i, c in enumerate(choices) for x in c]
+    tried = set()
+    for sample in (*same, *one, *islice(product(*choices), 400)):
+        sample = tuple(sample)
+        if sample in tried:
+            continue
+        tried.add(sample)
+        term = Term("Goose_3a_eval", (Term("Requires_3a_entry"), Term("Capture_3a_inputs", sample), Term(".Semantics_3a_Exact")))
+        search = Loop(plan, {"low": "Nat", "least": "Nat"}, "meets", "S.Value", {})
+        search.negative = {Term("Bits_3a_extend", (Term("#", (31,)), Term("#", (32,)), var("low"))): "narrow",
+                          var("least"): "wide"}
+        try:
+            plan.book.known = True
+            left = search.simplify(term)
+            proof = search.prove(left, Term(".Semantics_3a_Good", (Term(".Semantics_3a_Bit", (Term(".True"),)),)))
+        except (Unsupported, Widen):
+            continue
+        finally:
+            plan.book.known = False
+        if search.failed:
+            continue
+        show = search.text.show
+        shown = [show(x) for x in sample]
+        actual = [re.sub(r"\bleast\b", "Z.weight(63n)", re.sub(r"\blow\b", "Z.weight(31n)", x)) for x in shown]
+        return "\n\n".join([*search.text.definitions, *search.helpers, f"""def met(+low: Nat, +least: Nat, {", ".join(lines.values())}) ->
+  {{G.eval(Requires.entry(),C.inputs({", ".join(shown)}),S.Exact{{}}) == S.bit(True{{}}) : S.Value}}:
+  {proof}
+
+def Safety.satisfiable():
+  {"".join(f"({x}," for x in actual)}met(Z.weight(31n),Z.weight(63n),Count.least32(),Count.least()){")" * len(actual)}
+"""])
+    raise Unsupported("no simple input meets the condition")
+
+
 def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=()):
     plan = Plan(book, types)
     params = {f"p{i}": capture.param_type(i) for i in range(len(capture.parameters))}
@@ -1013,13 +1122,13 @@ import ./Model.bend as M
 import ./Capture.bend as C
 import ./Safety.bend as Safety
 import ./LAWS.bend as L
-""" + ("import ./Requires.bend as Requires\n" if condition else "") + answers_of(EXTRA + HELPERS, capture.predicate), same, answers, f"""
+""" + ("import ./Requires.bend as Requires\n" if condition else "") + SIGNS + answers_of(EXTRA + HELPERS, capture.predicate), same, answers, f"""
 def {law}({given}):
 {repeat}  {defined}
 
 {alias}def translation({formal}) -> {{M.run({names}) == {value} : {result}}}:
   same({names})
-""", *([proof_search.witness(capture, list(params), condition)] if condition else [])])
+""", *([witness(plan, capture, condition)] if condition else [])])
     if target is None:
         return script, None
     # The addresses of the inputs follow the inputs.
@@ -1034,7 +1143,7 @@ def {law}({given}):
     return script, IMPORTS + f"""import ./Target.bend as T
 import ./Capture.bend as C
 import ./Guard.bend as H
-
+{SIGNS}
 {runs}
 
 def T.execution({here}):
