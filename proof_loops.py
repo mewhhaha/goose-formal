@@ -167,6 +167,22 @@ def match(pattern, term, names, found):
     return all(match(a, b, names, found) for a, b in zip(pattern.args, term.args))
 
 
+def ahead(term):
+    """What follows the loops that run next."""
+    done = {}
+
+    def visit(t):
+        if is_loop(t) and t.args[0] == FUEL:
+            return FUEL
+        if not t.args or t.name == "#":
+            return t
+        if t not in done:
+            done[t] = Term(t.name, tuple(map(visit, t.args)))
+        return done[t]
+
+    return visit(term)
+
+
 def start_loops(term, loops):
     """Name the rounds that these loops have left, but not in the body of another loop."""
     done = {}
@@ -413,6 +429,8 @@ class Loop(Search):
                     if asked.name == "Cmp.is__ge":
                         return self.rewrite(left, right, asked, Term(".True"), f"not_less({order},{fact})")
             if tests := self.interval(left, right, test):
+                if test == tests[1] and test.args[0] not in self.settled and self.apart(left, right, *tests):
+                    return self.signed(left, right, test)
                 return self.bounded(left, right, *tests)
             if self.kind == "Bool" and (found := self.nonnegative(side)):
                 return self.length(left, right, *found)
@@ -687,6 +705,45 @@ class Loop(Search):
                     return inside, low, high
         return None
 
+    def apart(self, left, right, inside, low, high):
+        """Whether a loop runs between the test of a sign and the read of the row."""
+        if not any(is_loop(t) for side in (left, right) for t in terms(side)):
+            return False
+        ahead = self.difference(*(self.simplify(replace(t, low, Term(".GT"))) for t in (left, right)))
+        return not any(t in (high, inside) for side in ahead for t in self.chain(side))
+
+    def signed(self, left, right, test):
+        """Decide the sign of an index alone, so that a loop before its read keeps what follows unevaluated."""
+        self.text.count(left)
+        self.text.count(right)
+        index = test.args[0]
+        put = lambda value: [replace(t, test, value) for t in (left, right)]
+        goal = self.goal(*put(var("lo")))
+        sign, minus = f"sign{len(self.settled)}", f"minus{len(self.negative)}"
+        body = "  match lo:\n"
+        for known, name, cases in ((self.negative, minus, (".LT",)), (self.settled, sign, (".EQ", ".GT"))):
+            known[index] = name
+            before = dict(self.memo)
+            for case in cases:
+                self.path.append(f"{test.pretty()} = {case[1:]};")
+                body += f"    case {case[1:]}{{}}: {self.prove(*map(self.simplify, put(Term(case))))}\n"
+                self.path.pop()
+            del known[index]
+            # A proof that uses the fact ends with it.
+            self.memo = {key: text for key, text in self.memo.items()
+                         if key in before or not text or not re.search(rf"\b{name}\b", text)}
+        values, facts = self.scope((left, right), body)
+        show = self.text.show
+        checks, proofs = ["+lo: Cmp"], []
+        if re.search(rf"\b{sign}\b", body):
+            checks.append(f"+{sign}: {{Cmp.is_lt({show(test)}) == Cmp.is_lt(lo) : Bool}}")
+            proofs.append("{==}")
+        if re.search(rf"\b{minus}\b", body):
+            checks.append(f"+{minus}: {{{show(test)} == lo : Cmp}}")
+            proofs.append("{==}")
+        name = self.helper([*self.binders(values, facts), *checks], goal, body)
+        return call(name, *values, *(n for n, _ in facts), show(test), *proofs)
+
     def tallies(self, test):
         """Whether a test asks if a variable of this loop can go up by one."""
         lemma = self.by_index[self.around[0]]
@@ -811,8 +868,17 @@ class Loop(Search):
         # A model loop and a path have arguments that change from round to round.
         key = tuple(t.name if t.name.startswith("Model") else Term(t.name, t.args[1:5]) for t in loops)
         sides = tuple(start_loops(t, set(loops)) for t in (left, right))
-        lemma = self.lemmas.get(key)
-        args = lemma and lemma.instance(sides)
+        if rounds.name == ".Succ" and any(t.name == ".Semantics_3a_Limit" for loop in loops for t in terms(loop)):
+            # A search that starts from -1 ends in its first round.
+            ended = [self.plan.normal(substitute(t, {FUEL.name[1:]: Term(".Succ", (FUEL,))})) for t in sides]
+            if not any(FUEL in terms(t) for t in ended):
+                return self.prove(*map(self.simplify, ended))
+        for form in count():
+            lemma = self.lemmas.get((*key, form))
+            args = lemma and lemma.instance(sides)
+            if args is not None or not lemma or self.covers(lemma, sides):
+                key = *key, form
+                break
         if args is None:
             raise Widen(key, sides, self.params, rounds.args[0] if rounds.name == ".Succ" else None)
         self.used[key] = lemma
@@ -830,6 +896,13 @@ class Loop(Search):
         if None in clear:
             self.uncounted(sizes(self.by_index)[clear.index(None)])
         return call(lemma.name, self.text.show(rounds), *map(self.text.show, args), *clear, *facts)
+
+    def covers(self, lemma, sides):
+        """Whether one statement can hold for both, or what follows the loop differs."""
+        merged, kinds = generalise(self.plan.types, lemma, sides, count(10**6))
+        follows = set().union(*(variables(ahead(t)) for t in merged))
+        # A number that is -1 at first and an index later has two forms.
+        return not any(ty == "S.Atom" or ty == "S.Value" and x in follows for x, ty in kinds.items())
 
     def uncounted(self, size):
         """Without a condition on a length, only a test in the condition can show that an index is an i64."""
