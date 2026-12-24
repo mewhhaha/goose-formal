@@ -26,5 +26,18 @@ fn numbered(b: Book&, out: u8[>..]&, id: i64) {
 }
 
 fn sample(b: Book&, out: u8[>..]&, other: u8[>..]&, id: i64) {
-    label(b, out, id); trailing(id, b, out); numbered(b, out, id); note(b); other.push('!');
+    label(b, out, id); staged(b, out, id); printed(b, out, id); trailing(id, b, out); numbered(b, out, id); note(b); other.push('!');
+}
+
+// A condition may write and then continue, with or without an else.
+fn staged(b: Book&, out: u8[>..]&, id: i64) {
+    if id < 0 { out.append("low\n"); }
+    if kind_of(b, id) == 1 { if id > 4 { out.push('+'); } else { text(out, "-"); } out.push('='); } else { label(b, out, id); out.push('~'); }
+    out.append(";");
+}
+
+fn printed(b: Book&, out: u8[>..]&, id: i64) {
+    out.format("item ", id, "=", kind_of(b, id));
+    if id > b.count { return; }
+    out.push('.');
 }

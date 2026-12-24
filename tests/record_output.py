@@ -10,9 +10,9 @@ from trusted import capture, kernel
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = Path(__file__).with_suffix(".goose")
-ACCEPTED = ["label", "trailing", "numbered"]
+ACCEPTED = ["label", "trailing", "numbered", "staged", "printed"]
 SIGNATURE = "fn label(b: Book&, out: u8[>..]&, id: i64) {"
-CALL = "    label(b, out, id); trailing"
+CALL = "    label(b, out, id); staged"
 # Each edited copy is a valid program. Both extractors have to refuse it.
 REFUSED = [
     ("label", [("    if kind == 1 { text(out", "    b.count = kind;\n    if kind == 1 { text(out")]),
@@ -21,10 +21,19 @@ REFUSED = [
     ("label", [("out.push('?')", "b.notes.push('?')")]),
     ("label", [('text(out, "one")', 'text(b.notes, "one")')]),
     ("label", [(SIGNATURE, SIGNATURE.replace("id: i64", "id: i64, more: u8[>..]&")), (CALL, CALL.replace("id)", "id, other)")),
-               ("label(b, out, id); }", "text(out, \"x\"); }"), ("out.push('?')", "more.push('?')")]),
+               ("label(b, out, id); }", "text(out, \"x\"); }"), ("label(b, out, id); out.push('~')", "out.push('~')"),
+               ("out.push('?')", "more.push('?')")]),
     ("label", [("kind == 1", "out[id] == 49")]),
     ("label", [("    if kind == 1 { text(out", "    for i in 0..3 { out.push('-'); }\n    if kind == 1 { text(out")]),
     ("numbered", [("    if kind == 1 { text(out", "    b.count = kind;\n    if kind == 1 { text(out")]),
+    ("staged", [('out.append("low\\n");', "b.count = 1;")]),
+    ("staged", [('out.append("low\\n");', "note(b);")]),
+    ("staged", [('out.append("low\\n");', 'b.notes.append("low\\n");')]),
+    ("staged", [("if id > 4 { out", "if id > 4 { b.count = 2; out")]),
+    ("printed", [('"=", kind_of(b, id)', '"=", out.len')]),
+    ("printed", [('"=", kind_of(b, id)', '"=", kind_of(b, out.len)')]),
+    ("printed", [('out.format("item "', 'b.notes.format("item "')]),
+    ("printed", [('"=", kind_of(b, id)', '"=", id > 0')]),
 ]
 CASES = [
     ("table offset", "200a200441f60210fd1741146a", "200a200441f60210fd1741186a"),

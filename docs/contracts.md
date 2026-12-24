@@ -1335,6 +1335,25 @@ width of its own, so it cannot be the start.
 uses one such walk for the entries of an inline table, from the count in
 a record field minus one, and another for the enclosing functions.
 
+### A search of hash slots
+
+`["probe", slots, rows, column, key, start, free, found]` follows open
+addressing with linear steps. `slots` is an observed `i32[:]` field, and
+each nonnegative slot holds a row number of `rows`. A negative slot is
+free. The search begins at the i64 expression `start` and moves from
+slot `i` to `(i + 1) & (len(slots) - 1)`. It ends at a free slot, where
+`free` must hold, or at a slot whose row has `key` in the i64 `column`,
+where `found` must hold. Both conditions can use `$slot` for the slot
+number, and `found` can use `$entry` for the row number.
+
+The number of slots bounds the search. A table without a free slot and
+without the key makes the condition a fault, and so does a slot or a row
+number outside its table. Unlike `linear-table`, the condition asks
+nothing of the slots that the search doesn't visit.
+[`opt_collect_fact`](../examples/optimizer/collect-fact/conditions.json)
+uses it to ask for a spare row at a free slot and for a sum that fits at
+a known symbol. Its [tests](../tests/collect_fact.py) alter each argument.
+
 ### A cursor that waits for a cache write
 
 `cg_frame_owner` asks `cg_byte_record` about each struct before it loads
@@ -2044,12 +2063,14 @@ a parameter or a JSON array with the operation first.
 | `["i64.shl", x, n]` | Left shift of an i64 by a constant from 0 to 63, retaining the low 64 bits |
 | `["i64.shr", x, n]` | Arithmetic right shift of an i64 by a constant from 0 to 63 |
 | `["i64.or", x, y]` | Bitwise OR with an i64 result |
+| `["i64.xor", x, y]` | Bitwise exclusive OR with an i64 result |
 | `["i64.and", x, y]` | Bitwise AND with an i64 result, usable in signed arithmetic |
 | `["mask", width, a, b]` | Bitwise AND of the two words truncated to 8, 16, 32 or 64 bits |
 | `["<=", a, b]` and `<`, `>`, `>=`, `==`, `!=` | Compare natural magnitudes. Equality and inequality also accept two Booleans. |
 | `["negative", x]`, `["positive", x]` | Strict signed comparison of an i32 or i64 with zero |
 | `["with-key", key, cell, predicate]` | Read an observed i64 column indexed by the i64 parameter `key`, then [rebind that parameter](#guarded-field-scans) only inside the Boolean predicate |
 | `["linear-table", slots, rows]` | The [slot array](../examples/tables/probe) has a power-of-two length below 2^63, contains a zero, and every entry is a nonnegative i32 no larger than the row count |
+| `["probe", slots, rows, column, key, start, free, found]` | [A search of hash slots](#a-search-of-hash-slots) from i64 slot `start` that ends at a free slot or at the row with this key |
 | `["bitmap", data, summary, after]` | [Consistent bitmap arrays and a valid signed cursor](#bitmap-scans) |
 | `["visits", table, start, depth, last, routes]` | [Every row on the routes](#recursion-with-a-depth-limit) from a start row exists, down to the last depth. The depth is a parameter or `0` |
 | `["ends", table, start, routes]` | [Every path on the routes](#recursion-bounded-by-the-rows) from a start row finds its rows and comes to an end |
