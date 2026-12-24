@@ -484,8 +484,8 @@ def condition(expr, args):
         require(all(type(x) is list for x in (names, starts, steps)) and 0 < len(names) == len(starts) == len(steps),
                 "while expects a start and a step for each name")
         kind, bound = condition(table, args)
-        # The bound is a table of a record or a slice parameter.
-        require(kind == "table" and bound[0] == "G.Member" or kind in ("table", "bytes") and bound[0] == "G.Name",
+        # The bound is a table or text of a record, or a slice parameter.
+        require(kind in ("table", "bytes") and bound[0] in ("G.Member", "G.Name"),
                 "while expects an observed table or a slice parameter")
         rounds = ("G.LimitedRows" if bound[0] == "G.Member" else "G.Across", *bound[1:])
         require(len(set(names)) == len(names)

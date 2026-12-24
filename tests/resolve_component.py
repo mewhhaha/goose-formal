@@ -39,9 +39,9 @@ def fixture(goosew):
     # Rows are kind, next, flag and value.
     nodes = [[0, 1, 0, 0], [0, 2, 1, 2], [2, 3, 6, 2], [1, None, 5, 3]]
 
-    def case(nodes, before, value=None, after=None, names=True):
+    def case(nodes, before, value=None, after=None, names=True, changed=None):
         view = [(0, f"S.view({text})"), (1, f"S.table({spans})")] if names else []
-        answer = lambda: pair(value, *view, (2, f"S.table({table(nodes)})"), (3, f"S.table({table(after)})"))
+        answer = lambda: pair(value, *view, (2, f"S.table({table(changed or nodes)})"), (3, f"S.table({table(after)})"))
         return (f"{text},{spans}," * names + f"{table(nodes)},{table(before)},0n", True,
                 FAULT if value is None else answer())
 
@@ -67,6 +67,19 @@ def fixture(goosew):
             case([[0, None, 0, 0]], [[9, 8, 7, 6]], False, [[9, None, 7, None]], names=False),
             case(nodes, [], names=False),
             case([[0, 1, 0, 0]], [[9, 8, 7, 6]], names=False),
+        ],
+        "two_tables": [
+            case([[0, 1, 0, 0], [0, None, 2, 5]], [[9, 8, 7, 6]], True, [[9, 8, 7, 1]], names=False,
+                 changed=[[0, 1, 0, 1], [0, None, 2, 5]]),
+            case([[0, None, 0, 0]], [[9, 8, 7, 6]], True, [[9, 8, 7, None]], names=False, changed=[[0, None, 0, None]]),
+            case([[0, None, 0, 0]], [], names=False),
+            case([[0, 0, 0, 0]], [[9, 8, 7, 6]], names=False),  # cycle
+        ],
+        "write_or_return": [
+            case([[0, 1, 0, 0], [0, None, 2, 5]], [[9, 8, 7, 6]], False, [[9, 8, 4, 6]], names=False),
+            case([[0, None, 0, 0]], [], True, [], names=False),  # nothing is written
+            case([[0, None, 2, 0]], [], names=False),
+            case([[0, 0, 0, 0]], [[9, 8, 7, 6]], names=False),  # cycle
         ],
         "nested_walk": [
             # Row 0 points at a chain without a 7, and row 1 at one with it.
@@ -96,9 +109,7 @@ def fixture(goosew):
     words = {t["id"]: t["text"] for t in ir["tokens"]}
     roots = {words[n["token"]]: n["id"] for n in ir["nodes"] if n["kind"] == 3}
     refused = {
-        "two_tables": ("expected writes to one table after a walk", None),
         "wrong_mask": ("expected an integer or Boolean column assignment",) * 2,
-        "write_or_return": ("expected a single return in a guard after a",) * 2,
     }
     for name, (reason, message) in refused.items():
         try:

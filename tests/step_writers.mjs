@@ -36,6 +36,7 @@ function put(rows, used, row) {
 // Declared in selfhost/model.goose.
 const TY_ARRAY = 5n, TY_STRUCT = 8n, TY_ENUM = 9n;
 const first = (rows, id) => id >= 0n && id < BigInt(rows.length) ? rows[Number(id)] : 2147483647n;
+const WCHK_TY_TUPLE = 6n, WCHK_TY_NOMINAL = 8n;
 const TY_BOOL = 2n, TY_INT = 3n, TY_FLOAT = 4n, TF_UNSIGNED = 1n, F_BOUND_TYPE = 1n << 28n;
 const N_INTEGER = 12n, N_FLOAT = 13n, N_BOOL = 15n, N_UNARY = 18n, T_MINUS = 22n;
 const kind = (p, id) => id < 0n || id >= BigInt(p.types.length) ? 0n : p.types[Number(id)].kind;
@@ -77,6 +78,12 @@ const UPDATES = {
   },
   wchk_mapped_type([module], store_tid) {
     return store_tid < 0n ? -1n : at(module.watch_chk_type_map, store_tid);
+  },
+  wchk_ty_rec_eq([{watch_chk_tuple_elems: elements}, a, b], extra) {
+    if (["kind", "a", "b", "c", "d", "e"].some(x => a[x] !== b[x])) return 0;
+    if (a.kind !== WCHK_TY_TUPLE && a.kind !== WCHK_TY_NOMINAL) return +(a.first === b.first && a.count === b.count);
+    if (a.count !== b.count || BigInt(extra.length) !== a.count) return 0;
+    return +extra.every((x, i) => at(elements, a.first + BigInt(i)) === x);
   },
   cc_split_mark_fn([st], nid) {
     if (!at(st.fn_seen, nid)) { st.fn_seen[Number(nid)] = 1n; st.fns.push(narrow(nid)); }
@@ -161,10 +168,24 @@ const COMMON = {
     integer: [-(1n << 63n), -1n, 0n, 1n, 127n, 128n, 255n, 256n, 65535n, 65536n,
       (1n << 31n) - 1n, 1n << 31n, (1n << 32n) - 1n, 1n << 32n],
   },
+  wchk_ty_rec_eq: {kind: [WCHK_TY_TUPLE, WCHK_TY_NOMINAL, 0n], first: [0n, 0n, 1n, 2n], count: [0n, 1n, 2n, 3n, 4n]},
   cc_const_scalar_elem: {
     kind: [N_INTEGER, N_UNARY, N_UNARY, N_FLOAT, N_FLOAT, N_BOOL, TY_INT, TY_FLOAT, TY_BOOL], count: [64n, 64n, 32n],
     integer: [T_MINUS, T_MINUS, T_MINUS, 0n, 5n, -1n, -(1n << 63n), 0x3ff0n << 48n, 0x7ff0n << 48n,
       (0x7ff0n << 48n) - 1n, (0x7ff0n << 48n) + 1n, -(0x10n << 48n), -(0x10n << 48n) - 1n, (1n << 63n) - 1n],
+  },
+};
+// Random inputs that seldom agree are made to agree here.
+const ALIKE = {
+  wchk_ty_rec_eq([module, a, b], extra, pick) {
+    if (pick(8) === 0) return;
+    const {first, count} = b;
+    Object.assign(b, a);
+    if (pick(6) === 0) b.first = first;
+    if (pick(6) === 0) b.count = count;
+    const start = Number(a.first), part = start < 0 ? [] : module.watch_chk_tuple_elems.slice(start, start + extra.length);
+    if (pick(6)) extra.splice(0, part.length, ...part);
+    if (pick(6)) a.count = b.count = BigInt(extra.length);
   },
 };
 export const stepWriters = Object.keys(UPDATES);
@@ -188,7 +209,7 @@ export function stepWriter(name, call, instance, {signature, wasm}) {
   const records = [signature.projected, ...signature.projected.others ?? []];
   assert.equal(wasm.spare_bytes ?? 0, 0, "no code buffer");
   const params = signature.parameters.slice(records.reduce((n, r) => n + r.observed.length, 0));
-  const common = COMMON[name] ?? {};
+  const common = COMMON[name] ?? {}, integers = signature.integer_slices?.[0]?.[0];
   const value = (type, field) => {
     if (field in common && pick(8)) return common[field][pick(common[field].length)];
     if (type === 1) return BigInt(pick(2));
@@ -207,7 +228,7 @@ export function stepWriter(name, call, instance, {signature, wasm}) {
     memory.fill(0xa7, first - 64, first + page);
     let next = first;
     const take = size => { const pos = next; next += size + 1 + pick(17); return pos; };
-    const places = [], tables = [], bases = [], model = [];
+    const places = [], tables = [], bases = [], model = [], lists = new Map();
     for (const [i, {observed, bytes}] of records.entries()) {
       const base = own[i] ?? take(bytes), state = {};
       bases.push(base);
@@ -241,6 +262,16 @@ export function stepWriter(name, call, instance, {signature, wasm}) {
         places.push(() => state[field.name].flatMap((row, i) => cells(row, data + i * stride)));
       }
     }
+    // A slice of i32 numbers is an address and a length in one word.
+    const draw = () => params.map(type => {
+      if (type !== integers) return value(type);
+      const numbers = Array.from({length: pick(5)}, () => value(4)), pos = take(4 * numbers.length);
+      places.push(() => numbers.map((x, i) => [4, pos + 4 * i, x]));
+      lists.set(numbers, BigInt(numbers.length) << 32n | BigInt(pos));
+      return numbers;
+    });
+    let args = integers && draw();
+    ALIKE[name]?.(model, ...args, pick);
     const frame = take(stack);
     assert(next < first + page && next < memory.length);
     if (stack) {
@@ -253,7 +284,8 @@ export function stepWriter(name, call, instance, {signature, wasm}) {
       for (const cells of places) for (const [type, pos, v] of cells()) store(bytes, type, pos, v);
     };
     write(memory);
-    const expected = Buffer.from(memory), args = params.map(type => value(type));
+    const expected = Buffer.from(memory);
+    args ??= draw();
     let answer, fault = false;
     try {
       answer = UPDATES[name](model, ...args);
@@ -261,7 +293,7 @@ export function stepWriter(name, call, instance, {signature, wasm}) {
       if (!(error instanceof Fault)) throw error;
       fault = true;
     }
-    const passed = args.map((v, i) => params[i] === 5 ? v : Number(v)), given = bases.filter((_, i) => own[i] === null);
+    const passed = args.map((v, i) => lists.get(v) ?? (params[i] === 5 ? v : Number(v))), given = bases.filter((_, i) => own[i] === null);
     // The written record can stand behind other arguments.
     if (behind) {
       assert.equal(given.length, bases.length, "module variables have no argument");

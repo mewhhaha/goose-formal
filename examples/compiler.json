@@ -258,6 +258,7 @@
   {"function": "validation_temporary_write", "module": "checker_validation.goose", "contracts": "loops/validation_temporary_write.json", "auto": true},
   {"function": "life_isl_find_cal_slot", "module": "checker_lifetimes.goose", "contracts": "loops/life_isl_find_cal_slot.json", "auto": true},
   {"function": "life_isl_find_lsym_ord", "module": "checker_lifetimes.goose", "contracts": "loops/life_isl_find_lsym_ord.json", "auto": true},
+  {"function": "wchk_ty_rec_eq", "module": "checker.goose", "contracts": "loops/wchk_ty_rec_eq.json", "auto": true},
   {"function": "cc_ordinal_type", "module": "codegen_c.goose", "contracts": "loops/cc_ordinal_type.json", "auto": true},
   {"function": "cc_dispatch_parameter", "module": "codegen_c.goose", "contracts": "loops/cc_dispatch_parameter.json", "auto": true},
   {"function": "cc_param_symbol", "module": "codegen_c.goose", "contracts": "loops/cc_param_symbol.json", "auto": true},

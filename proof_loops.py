@@ -1166,7 +1166,9 @@ class Loop(Search):
     def uncounted(self, size):
         """Without a condition on a length, only a test in the condition can show that an index is an i64."""
         for lemma in self.by_index.values():
-            if size in (lemma.size, lemma.floor) and (lemma.way in ("falls", "midway") or lemma.rooms):
+            if size in (lemma.size, lemma.floor) and lemma.way == "midway":
+                raise Counted(lemma, False, None, None)
+            if size in (lemma.size, lemma.floor) and (lemma.way == "falls" or lemma.rooms):
                 raise Unsupported(f"the condition must include a nonnegative bound: {size.pretty()[:200]}")
             if lemma.counter and lemma.size == size:
                 raise Counted(lemma, False, None, None)
@@ -1301,8 +1303,8 @@ class Loop(Search):
             if start and self.sign(at) and self.limit(lemma.floor, lemma.size):
                 return [call("Midway.start", show(lemma.size), show(at), show(lemma.floor), self.sign(at),
                              self.limit(lemma.floor, lemma.size))]
-            raise Unsupported(f"the condition must include that a loop starts at zero or above and ends inside its table: "
-                              f"{at.pretty()[:200]}")
+            # Many proofs do not need to know where the index is.
+            raise Counted(lemma, False, None, None)
         if lemma.way == "falls":
             if again and self.passed and lowers(at, lemma.counter):
                 return [f"Falling.again(r{i},{lemma.counter},{show(lemma.size)},b{i})"]
@@ -1839,8 +1841,11 @@ def witness(plan, capture, condition):
     # First the same rows in every table, and then a change in one input only.
     same = [[x if c is rows else c[0] for c in choices] for x in rows]
     one = [[*first[:i], x, *first[i + 1:]] for i, c in enumerate(choices) for x in c]
+    # Then rows of negative links beside one column of zeros, such as the kind of a node.
+    links = [pack([pack([zero if n == column else var("low") for n in range(width)])]) for column in range(min(width, 32))]
+    beside = [[x if c is rows else c[0] for c in choices] for x in links]
     tried = set()
-    for sample in (*same, *one, *islice(product(*choices), 400), *islice(product(*wider), 400 if ones else 0)):
+    for sample in (*same, *one, *islice(product(*choices), 400), *islice(product(*wider), 400 if ones else 0), *beside):
         sample = tuple(sample)
         if sample in tried:
             continue
