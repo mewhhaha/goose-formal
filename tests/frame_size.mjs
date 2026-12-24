@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {model} from "./layout_model.mjs";
 import {altered, exercise, load} from "./memo_harness.mjs";
 
-const {index, helper, edits, original} = load(process.argv[2]);
+const {index, helper, edits, parts: changed = [], original} = load(process.argv[2]);
 const variable = 1, limited = 2, grow = 3, shrink = 4;
 const pad = 1n << 19n, root = 1n << 43n, variant = 1n << 31n;
 const array = (mode, element, size = 24, count = 0) => ({kind: 5, mode, element, count, size});
@@ -106,16 +106,20 @@ const cases = plans.map(([label, name, result, initial = []]) => {
 exercise(original, index, types, nodes, cases);
 // The helper reads the kind of its type first, and reserves the widest form
 // of an encoded integer without any write.
-const parts = Object.values(names).map(key => {
+function fresh(query, name) {
   const memo = new Map();
-  const answer = model(types, nodes, memo).component(key);
-  return [`component ${key}`, key, answer, [...memo].map(([i, e]) => [i, e.flags, e.tag, e.width, e.frame]), []];
-});
-assert.deepEqual(parts[names.coded].slice(2, 4), [10n, []]);
+  const answer = model(types, nodes, memo)[query](names[name] ?? -1);
+  return [answer, [...memo].map(([i, e]) => [i, e.flags, e.tag, e.width, e.frame])];
+}
+const parts = ["negative", ...Object.keys(names)].map(name => [name, names[name] ?? -1, ...fresh("component", name), []]);
+assert.deepEqual(fresh("component", "coded"), [10n, []]);
 exercise(original, helper, types, nodes, parts);
+// An edit of the helper makes it return a number, or the frame of a type.
+altered(original, helper, types, nodes, parts, changed.map(([name, start, before, after, result]) =>
+  [name, start, before, after, ...typeof result === "string" ? fresh("frame", result) : [result, []]]));
 // Every edit gives a different answer or different writes, never a trap.
 altered(original, index, types, nodes, cases, edits.map(([name, start, before, after, result, change]) => {
   const [, , , writes] = cases.find(c => c[0] === name);
   return [name, start, before, after, result, change === null ? writes : change];
 }));
-console.log("cc_frame_size", index, cases.length + parts.length, "cases twice with exact memory, aliases and stack,", edits.length, "changed outcomes");
+console.log("cc_frame_size", index, cases.length + parts.length, "cases twice with exact memory, aliases and stack,", edits.length + changed.length, "changed outcomes");

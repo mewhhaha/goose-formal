@@ -1,4 +1,5 @@
 import Base
+import ./BINDINGS.bend as BND
 import ./Bits.bend as B
 import ./FrameBody.bend as E
 import ./FrameCache.bend as K
@@ -115,7 +116,7 @@ def settled(+p: S.Policy,+a: Nat,+n: Nat) ->
     case S.Modulo{_}: {==}
 
 def within(env: G.Env,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+a: Nat,k: S.Value) -> G.Env:
-  G.Bind{2n,k,G.Bind{162n,S.word(a),G.Bind{0n,V.receiver(xs,ys),G.Bind{167n,C.value(xs,C.Width{a,ys}),env}}}}
+  G.Bind{BND.at(2n),k,G.Bind{BND.at(162n),S.word(a),G.Bind{BND.at(0n),V.receiver(xs,ys),G.Bind{BND.at(167n),C.value(xs,C.Width{a,ys}),env}}}}
 
 def ended(+m: F.Mode,+env: G.Env,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+a: Nat,+valid: Bool,+n: Nat,fit: V.Fit(m,xs,ys),region: Regions(m,xs)) ->
   {S.bind(S.checked(valid,n),+k => V.pass(E.tagged(m,within(env,xs,ys,a,k),V.receiver(xs,ys),S.word(i),k))) ==
@@ -156,7 +157,7 @@ def Local(env: G.Env,slot: Nat,v: S.Value) -> Data:
   {G.lookup(env,slot) == v : S.Value}
 
 def scanned(+m: F.Mode,+s: S.Schedule,+t: S.Schedule,+g: R.Group,+env: G.Env,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,
-            +ok: Bool,+j: Nat,+a: Nat,+r: Local(G.Bind{F.cursor(g),S.word(j),env},0n,V.receiver(xs,ys)),
+            +ok: Bool,+j: Nat,+a: Nat,+r: Local(G.Bind{F.cursor(g),S.word(j),env},BND.at(0n),V.receiver(xs,ys)),
             +c: Local(G.Bind{F.cursor(g),S.word(j),env},F.cursor(g),S.word(j)),
             +n: Local(G.Bind{F.cursor(g),S.word(j),env},F.size(g),S.word(a)),fit: V.Fit(m,xs,ys),ih: V.Walk(m,S.Visit{s,t},xs)) ->
   {E.scan(m,S.Visit{s,t},g,env,V.receiver(xs,ys),S.within(ok,S.word(j)),S.word(a)) ==
@@ -171,7 +172,7 @@ def scanned(+m: F.Mode,+s: S.Schedule,+t: S.Schedule,+g: R.Group,+env: G.Env,+xs
     case False{}: {==}
 
 def variants(+m: F.Mode,+s: S.Schedule,+t: S.Schedule,+env: G.Env,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,
-             +ok: Bool,+j: Nat,+o: Local(env,0n,V.receiver(xs,ys)),+z: Local(env,162n,S.word(0n)),
+             +ok: Bool,+j: Nat,+o: Local(env,BND.at(0n),V.receiver(xs,ys)),+z: Local(env,BND.at(162n),S.word(0n)),
              +fit: V.Fit(m,xs,ys),ih: V.Walk(m,S.Visit{s,t},xs),region: Regions(m,xs)) ->
   {E.variants(m,S.Visit{s,t},env,V.receiver(xs,ys),S.word(i),S.word(i),S.within(ok,S.word(j))) ==
    C.value(xs,R.payload(F.way(m),xs,i,fields(m,S.Visit{s,t},xs)(R.Payloads{},ys,
@@ -179,7 +180,7 @@ def variants(+m: F.Mode,+s: S.Schedule,+t: S.Schedule,+env: G.Env,+xs: List<&2,L
   match ok:
     case True{}:
       +r = V.reply(m,S.Visit{s,t},R.Payloads{},xs,ys,j,0n)
-      +e : G.Env = G.Bind{163n,S.word(j),env}
+      +e : G.Env = G.Bind{BND.at(163n),S.word(j),env}
       %Equal.sym(S.Value,V.walk(m,S.Visit{s,t},R.Payloads{},e,xs,ys,j,0n),C.value(xs,r),ih(R.Payloads{},ys,j,0n,e,fit,o,{==},z)) :
         {E.payload(m,e,S.word(i),S.word(i),E.again(m,_)) == C.value(xs,R.payload(F.way(m),xs,i,r)) : S.Value}
       %Equal.sym(S.Value,E.again(m,C.value(xs,r)),C.value(xs,r),rebuilt(m,xs,r)) :
@@ -200,9 +201,9 @@ def exposed(+m: F.Mode,+s: S.Schedule,+env: G.Env,+xs: List<&2,List<&2,Nat>>,+ys
   +live = S.binary(S.SignedGe{},S.Exact{},d,S.word(0n))
   +first = V.column(r,4n,d,4n)
   arms(V.both(V.eq(k,8n),live),V.eq(k,13n),V.both(V.eq(k,9n),live),
-    S.bind(n,+a => E.scan(m,s,R.Record{},G.Bind{2n,a,env},r,first,a)),
+    S.bind(n,+a => E.scan(m,s,R.Record{},G.Bind{BND.at(2n),a,env},r,first,a)),
     E.scan(m,s,R.Items{},env,r,S.within(ok,S.word(S.cell(row,4n))),S.word(0n)),
-    E.variants(m,s,G.Bind{162n,S.word(0n),env},r,S.word(i),S.word(i),first),
+    E.variants(m,s,G.Bind{BND.at(162n),S.word(0n),env},r,S.word(i),S.word(i),first),
     V.pair(n,r))
 
 def expose(+m: F.Mode,+s: S.Schedule,+env: G.Env,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
@@ -227,7 +228,7 @@ def decided(+m: F.Mode,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i:
     case False{} False{} False{}: {==}
 
 def aggregated(+m: F.Mode,+s: S.Schedule,+t: S.Schedule,+env: G.Env,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,
-               +o: Local(env,0n,V.receiver(xs,ys)),+z: Local(env,2n,S.word(0n)),+fit: V.Fit(m,xs,ys),
+               +o: Local(env,BND.at(0n),V.receiver(xs,ys)),+z: Local(env,BND.at(2n),S.word(0n)),+fit: V.Fit(m,xs,ys),
                ih1: V.Walk(m,S.Visit{s,t},xs),ih2: V.Walk(m,S.Visit{s,t},xs),ih3: V.Walk(m,S.Visit{s,t},xs),region: Regions(m,xs)) ->
   {exposed(m,S.Visit{s,t},env,xs,ys,i,True{}) ==
    C.value(xs,R.aggregate(F.way(m),xs,ys,i,R.decide(xs,S.row_at(ys,i)),fields(m,S.Visit{s,t},xs))) : S.Value}:
@@ -243,8 +244,8 @@ def aggregated(+m: F.Mode,+s: S.Schedule,+t: S.Schedule,+env: G.Env,+xs: List<&2
   +a = Bool.and(Nat.is_eq(k,8n),live)
   +b = Nat.is_eq(k,13n)
   +c = Bool.and(Nat.is_eq(k,9n),live)
-  +e1 : G.Env = G.Bind{2n,S.word(n),env}
-  +e3 : G.Env = G.Bind{162n,S.word(0n),env}
+  +e1 : G.Env = G.Bind{BND.at(2n),S.word(n),env}
+  +e3 : G.Env = G.Bind{BND.at(162n),S.word(0n),env}
   +x0 = E.scan(m,w,R.Record{},e1,r,S.within(in,S.word(j)),S.word(n))
   +y0 = E.scan(m,w,R.Items{},env,r,S.word(S.cell(row,4n)),S.word(0n))
   +z0 = E.variants(m,w,e3,r,S.word(i),S.word(i),S.within(in,S.word(j)))
@@ -294,7 +295,7 @@ def reach(+xs: List<&2,List<&2,Nat>>,+ok: Bool,+t: Nat) ->
     case False{}: {==}
 
 def ending(env: G.Env,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>) -> G.Env:
-  G.Bind{0n,V.receiver(xs,ys),G.Bind{146n,V.pair(S.word(8n),V.receiver(xs,ys)),env}}
+  G.Bind{BND.at(0n),V.receiver(xs,ys),G.Bind{BND.at(146n),V.pair(S.word(8n),V.receiver(xs,ys)),env}}
 
 def finished(+m: F.Mode,+s: S.Schedule,+env: G.Env,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,
              fit: V.Fit(m,xs,ys),valid: {L.valid(s,True{}) == True{} : Bool},ih: V.Call(m,s,xs)) ->
@@ -312,7 +313,7 @@ def finished(+m: F.Mode,+s: S.Schedule,+env: G.Env,+xs: List<&2,List<&2,Nat>>,+y
   lasted(m,s,ending(env,xs,ys),xs,ys,ok,in,k,fit,valid,ih)
 
 def bounded(+m: F.Mode,+s: S.Schedule,+t: S.Schedule,+env: G.Env,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+ok: Bool,
-            +o: Local(env,0n,V.receiver(xs,ys)),+z: Local(env,2n,S.word(0n)),+fit: V.Fit(m,xs,ys),
+            +o: Local(env,BND.at(0n),V.receiver(xs,ys)),+z: Local(env,BND.at(2n),S.word(0n)),+fit: V.Fit(m,xs,ys),
             ih1: V.Walk(m,S.Visit{s,t},xs),ih2: V.Walk(m,S.Visit{s,t},xs),ih3: V.Walk(m,S.Visit{s,t},xs),region: Regions(m,xs)) ->
   {exposed(m,S.Visit{s,t},env,xs,ys,i,ok) ==
    C.value(xs,Bool.pick(C.Reply,ok,R.aggregate(F.way(m),xs,ys,i,R.decide(xs,S.row_at(ys,i)),fields(m,S.Visit{s,t},xs)),C.Failed{})) : S.Value}:
@@ -325,7 +326,7 @@ def flagged(env: G.Env,slot: Nat,xs: List<&2,List<&2,Nat>>,b: Bool,ys: List<&2,L
   G.Bind{slot,X.value(xs,X.Flagged{b,ys}),env}
 
 def related(+m: F.Mode,+s: S.Schedule,+t: S.Schedule,+env: G.Env,+xs: List<&2,List<&2,Nat>>,+n: Nat,+i: Nat,+w: X.Reply,
-            held: W.Count(n,w),fit: Sized(m,xs,n),z: Local(env,2n,S.word(0n)),
+            held: W.Count(n,w),fit: Sized(m,xs,n),z: Local(env,BND.at(2n),S.word(0n)),
             valid: {L.valid(s,True{}) == True{} : Bool},ih: V.Call(m,s,xs),
             ih1: V.Walk(m,S.Visit{s,t},xs),ih2: V.Walk(m,S.Visit{s,t},xs),ih3: V.Walk(m,S.Visit{s,t},xs),region: Regions(m,xs)) ->
   {E.relative(m,s,S.Visit{s,t},env,S.word(i),S.word(i),X.value(xs,w)) ==
@@ -333,9 +334,9 @@ def related(+m: F.Mode,+s: S.Schedule,+t: S.Schedule,+env: G.Env,+xs: List<&2,Li
   match w:
     case X.Failed{}: {==}
     case X.Flagged{True{},+ys}:
-      finished(m,s,G.Bind{0n,V.receiver(xs,ys),flagged(env,145n,xs,True{},ys)},xs,ys,i,moved(m,xs,n,ys,held,fit),valid,ih)
+      finished(m,s,G.Bind{BND.at(0n),V.receiver(xs,ys),flagged(env,BND.at(145n),xs,True{},ys)},xs,ys,i,moved(m,xs,n,ys,held,fit),valid,ih)
     case X.Flagged{False{},+ys}:
-      bounded(m,s,t,G.Bind{0n,V.receiver(xs,ys),flagged(env,145n,xs,False{},ys)},xs,ys,i,Nat.is_lt(i,S.rows(ys)),{==},z,
+      bounded(m,s,t,G.Bind{BND.at(0n),V.receiver(xs,ys),flagged(env,BND.at(145n),xs,False{},ys)},xs,ys,i,Nat.is_lt(i,S.rows(ys)),{==},z,
         moved(m,xs,n,ys,held,fit),ih1,ih2,ih3,region)
 
 def owned(+m: F.Mode,+a: Bool,+in: Bool,+b: Bool,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,
@@ -355,7 +356,7 @@ def start(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+ok: Boo
   V.column(V.receiver(xs,ys),4n,S.within(ok,S.word(S.cell(S.row_at(ys,i),3n))),4n)
 
 def begun(+m: F.Mode,+s: S.Schedule,+t: S.Schedule,+env: G.Env,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,
-          +o: Local(env,0n,V.receiver(xs,ys)),+z: Local(env,2n,S.word(0n)),+fit: V.Fit(m,xs,ys),
+          +o: Local(env,BND.at(0n),V.receiver(xs,ys)),+z: Local(env,BND.at(2n),S.word(0n)),+fit: V.Fit(m,xs,ys),
           +live: {Nat.is_lt(i,S.rows(ys)) == True{} : Bool},ih: V.Walk(m,S.Visit{s,t},xs)) ->
   {E.scan(m,S.Visit{s,t},R.Owner{},env,V.receiver(xs,ys),E.head(V.receiver(xs,ys),S.word(i)),S.word(0n)) ==
    C.value(xs,fields(m,S.Visit{s,t},xs)(R.Owner{},ys,R.declared(xs,S.cell(S.row_at(ys,i),3n)),0n)) : S.Value}:
@@ -377,7 +378,7 @@ def three(+xs: List<&2,List<&2,Nat>>,+x: S.Value,+x1: S.Value,+a: S.Value,+a1: S
   V.passed(xs,out)
 
 def trailing(+m: F.Mode,+s: S.Schedule,+t: S.Schedule,+env: G.Env,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,
-             +fit: V.Fit(m,xs,ys),z: Local(env,2n,S.word(0n)),
+             +fit: V.Fit(m,xs,ys),z: Local(env,BND.at(2n),S.word(0n)),
              valid: {L.valid(s,True{}) == True{} : Bool},ih: V.Call(m,s,xs),
              ih1: V.Walk(m,S.Visit{s,t},xs),ih2: V.Walk(m,S.Visit{s,t},xs),ih3: V.Walk(m,S.Visit{s,t},xs),
              tails: Tails(m,xs),region: Regions(m,xs)) ->
@@ -389,7 +390,7 @@ def trailing(+m: F.Mode,+s: S.Schedule,+t: S.Schedule,+env: G.Env,+xs: List<&2,L
   related(m,s,t,env,xs,S.rows(ys),i,w,H.tailed(F.way(m),xs,ys,i),fit,z,valid,ih,ih1,ih2,ih3,region)
 
 def chosen(+m: F.Mode,+s: S.Schedule,+t: S.Schedule,+env: G.Env,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,
-           +o: Local(env,0n,V.receiver(xs,ys)),+z: Local(env,2n,S.word(0n)),+fit: V.Fit(m,xs,ys),
+           +o: Local(env,BND.at(0n),V.receiver(xs,ys)),+z: Local(env,BND.at(2n),S.word(0n)),+fit: V.Fit(m,xs,ys),
            sign: {Cmp.is_lt(Z.compare(i,0n)) == False{} : Bool},+live: {Nat.is_lt(i,S.rows(ys)) == True{} : Bool},
            valid: {L.valid(s,True{}) == True{} : Bool},ih: V.Call(m,s,xs),ih0: V.Walk(m,S.Visit{s,t},xs),
            ih1: V.Walk(m,S.Visit{s,t},xs),ih2: V.Walk(m,S.Visit{s,t},xs),ih3: V.Walk(m,S.Visit{s,t},xs),
@@ -428,7 +429,7 @@ def inside(+xs: List<&2,List<&2,Nat>>,+ok: Bool,+u: S.Value,+r: C.Reply,
     case False{}: {==}
 
 def settle(env: G.Env,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,v: S.Value) -> G.Env:
-  G.Bind{59n,v,G.Bind{0n,V.receiver(xs,ys),flagged(env,58n,xs,False{},ys)}}
+  G.Bind{BND.at(59n),v,G.Bind{BND.at(0n),V.receiver(xs,ys),flagged(env,BND.at(58n),xs,False{},ys)}}
 
 def opened(+m: F.Mode,+s: S.Schedule,+w: S.Schedule,+env: G.Env,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
   {E.self(m,s,w,env,S.word(i),X.value(xs,X.Flagged{False{},ys})) ==
@@ -437,7 +438,7 @@ def opened(+m: F.Mode,+s: S.Schedule,+w: S.Schedule,+env: G.Env,+xs: List<&2,Lis
   {==}
 
 def ordinary(+m: F.Mode,+s: S.Schedule,+t: S.Schedule,+env: G.Env,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,
-           +z: Local(env,2n,S.word(0n)),+fit: V.Fit(m,xs,ys),
+           +z: Local(env,BND.at(2n),S.word(0n)),+fit: V.Fit(m,xs,ys),
            sign: {Cmp.is_lt(Z.compare(i,0n)) == False{} : Bool},
            valid: {L.valid(s,True{}) == True{} : Bool},ih: V.Call(m,s,xs),ih0: V.Walk(m,S.Visit{s,t},xs),
            ih1: V.Walk(m,S.Visit{s,t},xs),ih2: V.Walk(m,S.Visit{s,t},xs),ih3: V.Walk(m,S.Visit{s,t},xs),
@@ -457,7 +458,7 @@ def ordinary(+m: F.Mode,+s: S.Schedule,+t: S.Schedule,+env: G.Env,+xs: List<&2,L
         live => chosen(m,s,t,settle(env,xs,ys,S.word(i)),xs,ys,i,{==},z,fit,sign,live,valid,ih,ih0,ih1,ih2,ih3,roots,tails,region))))
 
 def selfed(+m: F.Mode,+s: S.Schedule,+t: S.Schedule,+env: G.Env,+xs: List<&2,List<&2,Nat>>,+n: Nat,+i: Nat,+w: X.Reply,
-           held: W.Count(n,w),fit: Sized(m,xs,n),z: Local(env,2n,S.word(0n)),
+           held: W.Count(n,w),fit: Sized(m,xs,n),z: Local(env,BND.at(2n),S.word(0n)),
            sign: {Cmp.is_lt(Z.compare(i,0n)) == False{} : Bool},
            valid: {L.valid(s,True{}) == True{} : Bool},ih: V.Call(m,s,xs),ih0: V.Walk(m,S.Visit{s,t},xs),
            ih1: V.Walk(m,S.Visit{s,t},xs),ih2: V.Walk(m,S.Visit{s,t},xs),ih3: V.Walk(m,S.Visit{s,t},xs),
@@ -471,7 +472,7 @@ def selfed(+m: F.Mode,+s: S.Schedule,+t: S.Schedule,+env: G.Env,+xs: List<&2,Lis
       ordinary(m,s,t,env,xs,ys,i,z,moved(m,xs,n,ys,held,fit),sign,valid,ih,ih0,ih1,ih2,ih3,roots,tails,region)
 
 def imaged(+m: F.Mode,+s: S.Schedule,+t: S.Schedule,+env: G.Env,+xs: List<&2,List<&2,Nat>>,+n: Nat,+i: Nat,+w: X.Reply,
-           held: W.Count(n,w),fit: Sized(m,xs,n),z: Local(env,2n,S.word(0n)),
+           held: W.Count(n,w),fit: Sized(m,xs,n),z: Local(env,BND.at(2n),S.word(0n)),
            sign: {Cmp.is_lt(Z.compare(i,0n)) == False{} : Bool},
            valid: {L.valid(s,True{}) == True{} : Bool},ih: V.Call(m,s,xs),ih0: V.Walk(m,S.Visit{s,t},xs),
            ih1: V.Walk(m,S.Visit{s,t},xs),ih2: V.Walk(m,S.Visit{s,t},xs),ih3: V.Walk(m,S.Visit{s,t},xs),
@@ -483,7 +484,7 @@ def imaged(+m: F.Mode,+s: S.Schedule,+t: S.Schedule,+env: G.Env,+xs: List<&2,Lis
     case X.Flagged{True{},ys}: {==}
     case X.Flagged{False{},+ys}:
       +v = U.self(F.way(m),xs,ys,i)
-      +e : G.Env = G.Bind{0n,V.receiver(xs,ys),flagged(env,41n,xs,False{},ys)}
+      +e : G.Env = G.Bind{BND.at(0n),V.receiver(xs,ys),flagged(env,BND.at(41n),xs,False{},ys)}
       +now = moved(m,xs,n,ys,held,fit)
       +want = C.value(xs,R.self(F.way(m),xs,i,v,child(m,s,xs),fields(m,S.Visit{s,t},xs)))
       %Equal.sym(S.Value,N.run(m,e,V.receiver(xs,ys),S.word(i)),X.value(xs,v),runs(ys,i,e,now)) :
@@ -521,7 +522,7 @@ def saved(+m: F.Mode,+env: G.Env,+xs: List<&2,List<&2,Nat>>,+n: Nat,+i: Nat,+r: 
   match r:
     case C.Failed{}: refused(F.policy(m),xs,i,F.way(m),A.small(i))
     case C.Width{+w,+ys}:
-      +e : G.Env = G.Bind{2n,S.word(w),G.Bind{0n,V.receiver(xs,ys),G.Bind{172n,C.value(xs,C.Width{w,ys}),env}}}
+      +e : G.Env = G.Bind{BND.at(2n),S.word(w),G.Bind{BND.at(0n),V.receiver(xs,ys),G.Bind{BND.at(172n),C.value(xs,C.Width{w,ys}),env}}}
       +p = Bool.pick(S.Value,U.strict(F.way(m)),S.within(A.small(i),T.prepare(F.policy(m),V.receiver(xs,ys),i)),T.prepare(F.policy(m),V.receiver(xs,ys),i))
       +now = seen(i,n,S.rows(ys),held,live)
       %Equal.sym(S.Value,N.prepare(m,e,V.receiver(xs,ys),S.word(i)),p,prepares(ys,i,e,now)) :

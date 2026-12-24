@@ -1,24 +1,18 @@
 import Base
-import ./Capture.bend as C
 import ./FrameCache.bend as F
 import ./FrameGraph.bend as E
 import ./FrameOutcome.bend as O
 import ./FramePlain.bend as P
-import ./FrameRoot.bend as T
 import ./FrameRule.bend as R
 import ./FrameTotal.bend as A
-import ./Goose.bend as G
 import ./ImageTypeRule.bend as X
-import ./Contracts.bend as K
 import ./RegionCache.bend as W
 import ./RegionMagnitude.bend as M
-import ./Requires.bend as Q
 import ./Semantics.bend as S
 import ./SizeBounds.bend as SB
 import ./SizeClass.bend as D
 import ./StorageGraph.bend as H
 import ./TailRule.bend as U
-import ./Token.bend as N
 
 def plan(+xs: U.Rows(),+ys: U.Rows()) -> S.Schedule:
   S.schedule(1n+S.rows(ys),1n+S.rows(xs))
@@ -60,12 +54,6 @@ def cached(+xs: U.Rows(),+ys: U.Rows(),+i: Nat,+inside: {X.outside(i,ys) == Fals
   %Equal.sym(Bool,F.hit(ys,i),True{},hit) : {Bool.pick(W.Reply,_,goal,next) == goal : W.Reply}
   {==}
 
-# The condition as the entry check evaluates it.
-def entered(+xs: U.Rows(),+ys: U.Rows(),+id: Nat,ok: {G.eval(Q.entry(),C.inputs(xs,ys,id),S.Exact{}) == S.bit(True{}) : S.Value}) ->
-  {E.allowed(xs,ys,S.bits64(id)) == True{} : Bool}:
-  +b = E.allowed(xs,ys,S.bits64(id))
-  N.enabled(True{},b,N.yes(S.bit(b),ok))
-
 # A checked call that answers is the plain call, and one that meets the
 # entry condition always answers.
 def agreed(+xs: U.Rows(),+ys: U.Rows(),+n: Nat,+a: W.Reply,+b: W.Reply,good: O.Outcome(xs,ys,n,a),le: P.Below(a,b)) -> {a == b : W.Reply}:
@@ -89,12 +77,6 @@ def joined(-checks: S.Value,-plain: S.Value,-a: S.Value,-b: S.Value,left: {check
 def result(+xs: U.Rows(),+ys: U.Rows(),+i: Nat,+ok: {E.allowed(xs,ys,i) == True{} : Bool}) ->
   {R.result(U.Checked{},xs,ys,i) == R.result(U.Plain{S.Exact{}},xs,ys,i) : S.Value}:
   Equal.cong(W.Reply,S.Value,r => W.value(xs,r),reply(U.Checked{},xs,ys,i),reply(U.Plain{S.Exact{}},xs,ys,i),allowed(xs,ys,i,ok))
-
-def calls(+xs: U.Rows(),+ys: U.Rows(),+id: Nat,+ok: {E.allowed(xs,ys,S.bits64(id)) == True{} : Bool}) ->
-  {G.eval(K.enforce(C.tree(),Q.rules()),C.inputs(xs,ys,id),S.Exact{}) == G.eval(C.tree(),C.inputs(xs,ys,id),S.Exact{}) : S.Value}:
-  +i = S.bits64(id)
-  joined(G.eval(K.enforce(C.tree(),Q.rules()),C.inputs(xs,ys,id),S.Exact{}),G.eval(C.tree(),C.inputs(xs,ys,id),S.Exact{}),
-    R.result(U.Checked{},xs,ys,i),R.result(U.Plain{S.Exact{}},xs,ys,i),T.checked(xs,ys,id),result(xs,ys,i,ok),T.source(S.Exact{},xs,ys,id))
 
 # The answer of an accepted call, and how large it can be.
 def Output(+xs: U.Rows(),+n: Nat,+v: S.Value) -> Type:

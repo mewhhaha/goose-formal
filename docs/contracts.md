@@ -1356,6 +1356,15 @@ any number.
 The [receipt test](../tests/frame_size.py) compares all memory after each
 call of both functions with the same separate model as for the tails.
 
+[`cc_root_component_size`](../examples/memo/root_component_size/conditions.json)
+is the other function of the pair. It reads the row of its type before the
+query tests the key, so its condition also asks that a key that is not
+negative has a row. [ComponentRoot](../src/ComponentRoot.bend) puts the
+function around the query in the captured tree, and
+[ComponentWasm](../src/ComponentWasm.bend) in the compiled code. Its answer is
+at most ten more than the weight. Its
+[receipt test](../tests/root_component_size.py) uses the same model.
+
 ### Relative field layout
 
 [`cc_relative_fields`](../examples/memo/relative_fields/conditions.json)

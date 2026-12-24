@@ -1,5 +1,4 @@
 import Base
-import ./Capture.bend as C
 import ./Contracts.bend as K
 import ./FrameCalls.bend as N
 import ./FrameCode.bend as F
@@ -71,32 +70,32 @@ def asked(check: Bool,+test: G.Expr,+tree: G.Expr) -> G.Expr:
   Bool.pick(G.Expr,check,G.If{test,G.Block{G.Expanded{tree}},G.Abort{}},G.Block{G.Expanded{tree}})
 
 def region_code(+c: U.Mode,+n: Nat,+l: Nat) ->
-  {F.callee(c,n,l,15n,C.body15()) == asked(U.strict(c),rule(15n),Q.tree(U.strict(c),1n+n,1n+l,1n+n)) : G.Expr}:
+  {F.callee(c,n,l,BND.call(15n),BND.frame_width()) == asked(U.strict(c),rule(BND.call(15n)),Q.tree(U.strict(c),1n+n,1n+l,1n+n)) : G.Expr}:
   match c:
     case U.Checked{}: {==}
     case U.Plain{_}: {==}
 
-def image_plain(+p: S.Policy,+n: Nat,+l: Nat) -> {F.callee(U.Plain{p},n,l,1n,C.body1()) == L.classify(1n+n,1n+l) : G.Expr}:
+def image_plain(+p: S.Policy,+n: Nat,+l: Nat) -> {F.callee(U.Plain{p},n,l,BND.call(1n),BND.frame_image()) == L.classify(1n+n,1n+l) : G.Expr}:
   {==}
 
-def image_checked(+n: Nat,+l: Nat) -> {F.callee(U.Checked{},n,l,1n,C.body1()) == J.checked(1n+n,1n+l) : G.Expr}:
+def image_checked(+n: Nat,+l: Nat) -> {F.callee(U.Checked{},n,l,BND.call(1n),BND.frame_image()) == J.checked(1n+n,1n+l) : G.Expr}:
   {==}
 def root_plain(+p: S.Policy,+n: Nat,+l: Nat,+env: G.Env,+r: S.Value,+i: Nat) ->
-  {N.frame(U.Plain{p},n,l,5n,C.body5(),23n,24n,env,r,S.word(i)) == S.seq(r,O.invoke(BND.root(),p,r,i)) : S.Value}:
+  {N.frame(U.Plain{p},n,l,BND.call(5n),BND.frame_root(),BND.at(23n),BND.at(24n),env,r,S.word(i)) == S.seq(r,O.invoke(BND.root(),p,r,i)) : S.Value}:
   {==}
 
 def root_checked(+n: Nat,+l: Nat,+env: G.Env,+r: S.Value,+i: Nat) ->
-  {N.frame(U.Checked{},n,l,5n,C.body5(),23n,24n,env,r,S.word(i)) == S.seq(r,O.invoke(Checked.helper(),S.Exact{},r,i)) : S.Value}:
+  {N.frame(U.Checked{},n,l,BND.call(5n),BND.frame_root(),BND.at(23n),BND.at(24n),env,r,S.word(i)) == S.seq(r,O.invoke(Checked.helper(),S.Exact{},r,i)) : S.Value}:
   {==}
 
 def prepare_plain(+p: S.Policy,+n: Nat,+l: Nat,+env: G.Env,+xs: U.Rows(),+ys: U.Rows(),+i: Nat) ->
-  {N.frame(U.Plain{p},n,l,7n,C.body7(),31n,32n,env,V.receiver(xs,ys),S.word(i)) == T.prepare(p,V.receiver(xs,ys),i) : S.Value}:
+  {N.frame(U.Plain{p},n,l,BND.call(7n),BND.frame_prepare(),BND.at(31n),BND.at(32n),env,V.receiver(xs,ys),S.word(i)) == T.prepare(p,V.receiver(xs,ys),i) : S.Value}:
   match p:
     case S.Exact{}: {==}
     case S.Modulo{_}: {==}
 
 def prepare_checked(+n: Nat,+l: Nat,+env: G.Env,+xs: U.Rows(),+ys: U.Rows(),+i: Nat) ->
-  {N.frame(U.Checked{},n,l,7n,C.body7(),31n,32n,env,V.receiver(xs,ys),S.word(i)) ==
+  {N.frame(U.Checked{},n,l,BND.call(7n),BND.frame_prepare(),BND.at(31n),BND.at(32n),env,V.receiver(xs,ys),S.word(i)) ==
    S.choose(S.binary(S.And{},S.Exact{},S.bit(Nat.is_lt(i,S.rows(ys))),S.bit(B.small(i))),T.prepare(S.Exact{},V.receiver(xs,ys),i),S.Fault{}) : S.Value}:
   {==}
 
@@ -121,10 +120,10 @@ def guard(test: G.Expr,code: G.Expr) -> G.Expr:
 
 def running(+c: Bool,+t: G.Expr,+l: Nat) -> G.Expr:
   +code = scan(c,t,l)
-  Bool.pick(G.Expr,c,guard(rule(9n),Y.frame(guard(rule(BND.run_child()),code))),Y.frame(code))
+  Bool.pick(G.Expr,c,guard(rule(BND.call(9n)),Y.frame(guard(rule(BND.run_child()),code))),Y.frame(code))
 
 def run_code(+c: U.Mode,+n: Nat,+l: Nat) ->
-  {F.callee(c,n,l,9n,C.body9()) == running(U.strict(c),queried(U.strict(c),1n+n,1n+l),l) : G.Expr}:
+  {F.callee(c,n,l,BND.call(9n),BND.frame_run()) == running(U.strict(c),queried(U.strict(c),1n+n,1n+l),l) : G.Expr}:
   match c:
     case U.Checked{}: {==}
     case U.Plain{_}: {==}
@@ -165,10 +164,10 @@ def settled(+a: Bool,+b: Bool,+v: S.Value,known: {v == S.bit(Bool.or(a,b)) : S.V
 def entered(+p: S.Policy,+from: G.Expr,+to: G.Expr,+xs: U.Rows(),+ys: U.Rows(),+i: Nat,+env: G.Env,+goal: S.Value,
             same: {from == to : G.Expr},ran: {G.execute(to,Entry.input(xs,ys,i,env),p) == goal : S.Value}) ->
   {S.seq(V.receiver(xs,ys),S.seq(S.word(i),
-     G.execute(from,G.Bind{4n,S.word(i),G.Bind{3n,V.receiver(xs,ys),env}},p))) == goal : S.Value}:
+     G.execute(from,G.Bind{BND.at(4n),S.word(i),G.Bind{BND.at(3n),V.receiver(xs,ys),env}},p))) == goal : S.Value}:
   %Equal.sym(G.Expr,from,to,same) :
     {S.seq(V.receiver(xs,ys),S.seq(S.word(i),
-       G.execute(_,G.Bind{4n,S.word(i),G.Bind{3n,V.receiver(xs,ys),env}},p))) == goal : S.Value}
+       G.execute(_,G.Bind{BND.at(4n),S.word(i),G.Bind{BND.at(3n),V.receiver(xs,ys),env}},p))) == goal : S.Value}
   ran
 
 def image_body(+xs: U.Rows(),+ys: U.Rows(),+i: Nat,+env: G.Env) -> S.Value:
@@ -192,7 +191,7 @@ def image_ran(+xs: U.Rows(),+ys: U.Rows(),+i: Nat,+env: G.Env,+out: {X.outside(i
 
 def image_named(+c: U.Mode,+n: Nat,+l: Nat,+env: G.Env,+r: S.Value,+i: S.Value) ->
   {N.image(F.Source{c,n,l},env,r,i) ==
-   S.seq(r,S.seq(i,G.execute(F.callee(c,n,l,1n,C.body1()),G.Bind{4n,i,G.Bind{3n,r,env}},U.policy(c)))) : S.Value}:
+   S.seq(r,S.seq(i,G.execute(F.callee(c,n,l,BND.call(1n),BND.frame_image()),G.Bind{BND.at(4n),i,G.Bind{BND.at(3n),r,env}},U.policy(c)))) : S.Value}:
   {==}
 
 def image_answer(+xs: U.Rows(),+ys: U.Rows(),+i: Nat) ->
@@ -200,19 +199,19 @@ def image_answer(+xs: U.Rows(),+ys: U.Rows(),+i: Nat) ->
   {==}
 
 def image_checks(+xs: U.Rows(),+ys: U.Rows(),+i: Nat,+env: G.Env,+out: {X.outside(i,ys) == False{} : Bool}) ->
-  {S.seq(V.receiver(xs,ys),S.seq(S.word(i),G.execute(F.callee(U.Checked{},S.rows(ys),S.rows(xs),1n,C.body1()),
-     G.Bind{4n,S.word(i),G.Bind{3n,V.receiver(xs,ys),env}},S.Exact{}))) ==
+  {S.seq(V.receiver(xs,ys),S.seq(S.word(i),G.execute(F.callee(U.Checked{},S.rows(ys),S.rows(xs),BND.call(1n),BND.frame_image()),
+     G.Bind{BND.at(4n),S.word(i),G.Bind{BND.at(3n),V.receiver(xs,ys),env}},S.Exact{}))) ==
    X.value(xs,Bool.pick(X.Reply,H.call(xs,ys,i),X.run(S.Exact{},xs,ys,i),X.Failed{})) : S.Value}:
-  entered(S.Exact{},F.callee(U.Checked{},S.rows(ys),S.rows(xs),1n,C.body1()),J.checked(1n+S.rows(ys),1n+S.rows(xs)),xs,ys,i,env,
+  entered(S.Exact{},F.callee(U.Checked{},S.rows(ys),S.rows(xs),BND.call(1n),BND.frame_image()),J.checked(1n+S.rows(ys),1n+S.rows(xs)),xs,ys,i,env,
     X.value(xs,Bool.pick(X.Reply,H.call(xs,ys,i),X.run(S.Exact{},xs,ys,i),X.Failed{})),
     image_checked(S.rows(ys),S.rows(xs)),image_ran(xs,ys,i,env,out))
 
 # The three spellings of a plain run are matched one at a time, with every
 # row and environment as a variable.
 def image_run(+p: S.Policy,+xs: U.Rows(),+ys: U.Rows(),+i: Nat,+env: G.Env) ->
-  {S.seq(V.receiver(xs,ys),S.seq(S.word(i),G.execute(F.callee(U.Plain{p},S.rows(ys),S.rows(xs),1n,C.body1()),
-     G.Bind{4n,S.word(i),G.Bind{3n,V.receiver(xs,ys),env}},p))) == X.value(xs,X.run(p,xs,ys,i)) : S.Value}:
-  entered(p,F.callee(U.Plain{p},S.rows(ys),S.rows(xs),1n,C.body1()),L.classify(1n+S.rows(ys),1n+S.rows(xs)),xs,ys,i,env,
+  {S.seq(V.receiver(xs,ys),S.seq(S.word(i),G.execute(F.callee(U.Plain{p},S.rows(ys),S.rows(xs),BND.call(1n),BND.frame_image()),
+     G.Bind{BND.at(4n),S.word(i),G.Bind{BND.at(3n),V.receiver(xs,ys),env}},p))) == X.value(xs,X.run(p,xs,ys,i)) : S.Value}:
+  entered(p,F.callee(U.Plain{p},S.rows(ys),S.rows(xs),BND.call(1n),BND.frame_image()),L.classify(1n+S.rows(ys),1n+S.rows(xs)),xs,ys,i,env,
     X.value(xs,X.run(p,xs,ys,i)),image_plain(p,S.rows(ys),S.rows(xs)),L.source(p,xs,ys,i,env))
 
 def image_same(+p: S.Policy,+xs: U.Rows(),+ys: U.Rows(),+i: Nat) -> {X.run(p,xs,ys,i) == R.imaged(U.Plain{p},xs,ys,i) : X.Reply}:
@@ -220,24 +219,24 @@ def image_same(+p: S.Policy,+xs: U.Rows(),+ys: U.Rows(),+i: Nat) -> {X.run(p,xs,
 
 def image_free(+c: U.Mode,+q: S.Policy,+same: {U.policy(c) == q : S.Policy},+n: Nat,+l: Nat,+env: G.Env,+r: S.Value,+i: S.Value) ->
   {N.image(F.Source{c,n,l},env,r,i) ==
-   S.seq(r,S.seq(i,G.execute(F.callee(c,n,l,1n,C.body1()),G.Bind{4n,i,G.Bind{3n,r,env}},q))) : S.Value}:
-  %same : {N.image(F.Source{c,n,l},env,r,i) == S.seq(r,S.seq(i,G.execute(F.callee(c,n,l,1n,C.body1()),G.Bind{4n,i,G.Bind{3n,r,env}},_))) : S.Value}
+   S.seq(r,S.seq(i,G.execute(F.callee(c,n,l,BND.call(1n),BND.frame_image()),G.Bind{BND.at(4n),i,G.Bind{BND.at(3n),r,env}},q))) : S.Value}:
+  %same : {N.image(F.Source{c,n,l},env,r,i) == S.seq(r,S.seq(i,G.execute(F.callee(c,n,l,BND.call(1n),BND.frame_image()),G.Bind{BND.at(4n),i,G.Bind{BND.at(3n),r,env}},_))) : S.Value}
   image_named(c,n,l,env,r,i)
 
 def image_plainly(+p: S.Policy,+xs: U.Rows(),+ys: U.Rows(),+i: Nat,+env: G.Env) ->
   {N.image(F.Source{U.Plain{p},S.rows(ys),S.rows(xs)},env,V.receiver(xs,ys),S.word(i)) == X.value(xs,R.imaged(U.Plain{p},xs,ys,i)) : S.Value}:
   %image_same(p,xs,ys,i) : {N.image(F.Source{U.Plain{p},S.rows(ys),S.rows(xs)},env,V.receiver(xs,ys),S.word(i)) == X.value(xs,_) : S.Value}
   Equal.trans(S.Value,N.image(F.Source{U.Plain{p},S.rows(ys),S.rows(xs)},env,V.receiver(xs,ys),S.word(i)),
-    S.seq(V.receiver(xs,ys),S.seq(S.word(i),G.execute(F.callee(U.Plain{p},S.rows(ys),S.rows(xs),1n,C.body1()),
-      G.Bind{4n,S.word(i),G.Bind{3n,V.receiver(xs,ys),env}},p))),
+    S.seq(V.receiver(xs,ys),S.seq(S.word(i),G.execute(F.callee(U.Plain{p},S.rows(ys),S.rows(xs),BND.call(1n),BND.frame_image()),
+      G.Bind{BND.at(4n),S.word(i),G.Bind{BND.at(3n),V.receiver(xs,ys),env}},p))),
     X.value(xs,X.run(p,xs,ys,i)),image_free(U.Plain{p},p,{==},S.rows(ys),S.rows(xs),env,V.receiver(xs,ys),S.word(i)),image_run(p,xs,ys,i,env))
 
 def image_strictly(+xs: U.Rows(),+ys: U.Rows(),+i: Nat,+env: G.Env,+out: {X.outside(i,ys) == False{} : Bool}) ->
   {N.image(F.Source{U.Checked{},S.rows(ys),S.rows(xs)},env,V.receiver(xs,ys),S.word(i)) == X.value(xs,R.imaged(U.Checked{},xs,ys,i)) : S.Value}:
   %image_answer(xs,ys,i) : {N.image(F.Source{U.Checked{},S.rows(ys),S.rows(xs)},env,V.receiver(xs,ys),S.word(i)) == X.value(xs,_) : S.Value}
   Equal.trans(S.Value,N.image(F.Source{U.Checked{},S.rows(ys),S.rows(xs)},env,V.receiver(xs,ys),S.word(i)),
-    S.seq(V.receiver(xs,ys),S.seq(S.word(i),G.execute(F.callee(U.Checked{},S.rows(ys),S.rows(xs),1n,C.body1()),
-      G.Bind{4n,S.word(i),G.Bind{3n,V.receiver(xs,ys),env}},S.Exact{}))),
+    S.seq(V.receiver(xs,ys),S.seq(S.word(i),G.execute(F.callee(U.Checked{},S.rows(ys),S.rows(xs),BND.call(1n),BND.frame_image()),
+      G.Bind{BND.at(4n),S.word(i),G.Bind{BND.at(3n),V.receiver(xs,ys),env}},S.Exact{}))),
     X.value(xs,Bool.pick(X.Reply,H.call(xs,ys,i),X.run(S.Exact{},xs,ys,i),X.Failed{})),
     image_free(U.Checked{},S.Exact{},{==},S.rows(ys),S.rows(xs),env,V.receiver(xs,ys),S.word(i)),image_checks(xs,ys,i,env,out))
 
@@ -281,12 +280,12 @@ def scanned(+p: S.Policy,+c: Bool,+xs: U.Rows(),+ys: U.Rows(),+j: Nat,+env: G.En
   done
 
 def inserted(+xs: U.Rows(),+ys: U.Rows(),+i: Nat,+outer: G.Env) ->
-  {G.execute(rule(9n),Y.input(xs,ys,i,outer),S.Exact{}) == Y.require(xs,ys,i) : S.Value}:
+  {G.execute(rule(BND.call(9n)),Y.input(xs,ys,i,outer),S.Exact{}) == Y.require(xs,ys,i) : S.Value}:
   +live = Nat.is_lt(i,S.rows(ys))
   +row = S.row_at(ys,i)
   +env = Y.input(xs,ys,i,outer)
-  %Y.loaded(live,row,BND.run_id(),env,rule(9n),E.require(xs,ys,S.cell(row,1n)),{==}) :
-    {G.execute(rule(9n),env,S.Exact{}) == E.either(S.bit(Cmp.is_lt(Signed.compare(i,0n))),_) : S.Value}
+  %Y.loaded(live,row,BND.run_id(),env,rule(BND.call(9n)),E.require(xs,ys,S.cell(row,1n)),{==}) :
+    {G.execute(rule(BND.call(9n)),env,S.Exact{}) == E.either(S.bit(Cmp.is_lt(Signed.compare(i,0n))),_) : S.Value}
   {==}
 
 def enter(+test: G.Expr,+code: G.Expr,+env: G.Env,+v: S.Value,
@@ -311,7 +310,7 @@ def self_checked(+xs: U.Rows(),+ys: U.Rows(),+i: Nat,+env: G.Env) ->
   +inner = guard(rule(BND.run_child()),code)
   +e = Y.input(xs,ys,i,env)
   +v = Y.require(xs,ys,i)
-  %Equal.sym(S.Value,G.execute(rule(9n),e,S.Exact{}),v,inserted(xs,ys,i,env)) :
+  %Equal.sym(S.Value,G.execute(rule(BND.call(9n)),e,S.Exact{}),v,inserted(xs,ys,i,env)) :
     {S.choose(_,G.execute(Y.frame(inner),e,S.Exact{}),S.Fault{}) == X.value(xs,U.self(U.Checked{},xs,ys,i)) : S.Value}
   holding(v,G.execute(Y.frame(inner),e,S.Exact{}),xs,Z.run(S.Exact{},xs,ys,i),+ok =>
     Y.execute(S.Exact{},xs,ys,i,env,inner,sign => live => kind => mode =>
@@ -340,9 +339,9 @@ def selves(+c: U.Mode,+xs: U.Rows(),+ys: U.Rows(),+i: Nat,+env: G.Env) ->
 
 def self_source(+c: U.Mode,+xs: U.Rows(),+ys: U.Rows(),+i: Nat,+env: G.Env) ->
   {N.run(F.Source{c,S.rows(ys),S.rows(xs)},env,V.receiver(xs,ys),S.word(i)) == X.value(xs,U.self(c,xs,ys,i)) : S.Value}:
-  %Equal.sym(G.Expr,F.callee(c,S.rows(ys),S.rows(xs),9n,C.body9()),running(U.strict(c),queried(U.strict(c),1n+S.rows(ys),1n+S.rows(xs)),S.rows(xs)),
+  %Equal.sym(G.Expr,F.callee(c,S.rows(ys),S.rows(xs),BND.call(9n),BND.frame_run()),running(U.strict(c),queried(U.strict(c),1n+S.rows(ys),1n+S.rows(xs)),S.rows(xs)),
     run_code(c,S.rows(ys),S.rows(xs))) :
-    {S.seq(V.receiver(xs,ys),S.seq(S.word(i),G.execute(_,G.Bind{43n,S.word(i),G.Bind{42n,V.receiver(xs,ys),env}},U.policy(c)))) ==
+    {S.seq(V.receiver(xs,ys),S.seq(S.word(i),G.execute(_,G.Bind{BND.at(43n),S.word(i),G.Bind{BND.at(42n),V.receiver(xs,ys),env}},U.policy(c)))) ==
      X.value(xs,U.self(c,xs,ys,i)) : S.Value}
   selves(c,xs,ys,i,env)
 
@@ -388,14 +387,14 @@ def region_checked(+xs: U.Rows(),+ys: U.Rows(),+i: Nat,+env: G.Env,on: {H.allowe
     Q.execute(True{},S.Exact{},xs,ys,i,env,legal(xs,ys,i,on)))
 
 def region_guarded(+tree: G.Expr,+xs: U.Rows(),+ys: U.Rows(),+i: Nat,+env: G.Env) ->
-  {G.execute(G.If{rule(15n),G.Block{G.Expanded{tree}},G.Abort{}},RV.input(V.receiver(xs,ys),S.word(i),env),S.Exact{}) ==
+  {G.execute(G.If{rule(BND.call(15n)),G.Block{G.Expanded{tree}},G.Abort{}},RV.input(V.receiver(xs,ys),S.word(i),env),S.Exact{}) ==
    S.choose(S.bit(H.allowed(xs,ys,i)),G.execute(tree,RV.input(V.receiver(xs,ys),S.word(i),env),S.Exact{}),S.Fault{}) : S.Value}:
   {==}
 
-def region_opened(+tree: G.Expr) -> {G.If{rule(15n),G.Block{G.Expanded{tree}},G.Abort{}} == asked(True{},rule(15n),tree) : G.Expr}:
+def region_opened(+tree: G.Expr) -> {G.If{rule(BND.call(15n)),G.Block{G.Expanded{tree}},G.Abort{}} == asked(True{},rule(BND.call(15n)),tree) : G.Expr}:
   {==}
 
-def region_closed(+tree: G.Expr) -> {G.Block{G.Expanded{tree}} == asked(False{},rule(15n),tree) : G.Expr}:
+def region_closed(+tree: G.Expr) -> {G.Block{G.Expanded{tree}} == asked(False{},rule(BND.call(15n)),tree) : G.Expr}:
   {==}
 
 def region_limited(+xs: U.Rows(),+ys: U.Rows(),+i: Nat) ->
@@ -406,37 +405,37 @@ def region_unlimited(+p: S.Policy,+xs: U.Rows(),+ys: U.Rows(),+i: Nat) -> {answe
   {==}
 
 def region_loose(+p: S.Policy,+xs: U.Rows(),+ys: U.Rows(),+i: Nat,+env: G.Env) ->
-  {G.execute(asked(False{},rule(15n),Q.tree(False{},1n+S.rows(ys),1n+S.rows(xs),1n+S.rows(ys))),RV.input(V.receiver(xs,ys),S.word(i),env),p) ==
+  {G.execute(asked(False{},rule(BND.call(15n)),Q.tree(False{},1n+S.rows(ys),1n+S.rows(xs),1n+S.rows(ys))),RV.input(V.receiver(xs,ys),S.word(i),env),p) ==
    Cache.value(xs,R.width(U.Plain{p},xs,ys,i)) : S.Value}:
   +tree = Q.tree(False{},1n+S.rows(ys),1n+S.rows(xs),1n+S.rows(ys))
   +e = RV.input(V.receiver(xs,ys),S.word(i),env)
   +r = answered(p,xs,ys,i)
-  replaced(p,G.Block{G.Expanded{tree}},asked(False{},rule(15n),tree),e,Cache.value(xs,r),r,R.width(U.Plain{p},xs,ys,i),xs,
+  replaced(p,G.Block{G.Expanded{tree}},asked(False{},rule(BND.call(15n)),tree),e,Cache.value(xs,r),r,R.width(U.Plain{p},xs,ys,i),xs,
     region_closed(tree),region_unlimited(p,xs,ys,i),blocked(p,tree,e,Cache.value(xs,r),region_plain(p,xs,ys,i,env)),{==})
 
 def region_strict(+xs: U.Rows(),+ys: U.Rows(),+i: Nat,+env: G.Env) ->
-  {G.execute(asked(True{},rule(15n),Q.tree(True{},1n+S.rows(ys),1n+S.rows(xs),1n+S.rows(ys))),RV.input(V.receiver(xs,ys),S.word(i),env),S.Exact{}) ==
+  {G.execute(asked(True{},rule(BND.call(15n)),Q.tree(True{},1n+S.rows(ys),1n+S.rows(xs),1n+S.rows(ys))),RV.input(V.receiver(xs,ys),S.word(i),env),S.Exact{}) ==
    Cache.value(xs,R.width(U.Checked{},xs,ys,i)) : S.Value}:
   +tree = Q.tree(True{},1n+S.rows(ys),1n+S.rows(xs),1n+S.rows(ys))
   +e = RV.input(V.receiver(xs,ys),S.word(i),env)
   +r = answered(S.Exact{},xs,ys,i)
   +ok = H.allowed(xs,ys,i)
   +v = G.execute(tree,e,S.Exact{})
-  replaced(S.Exact{},G.If{rule(15n),G.Block{G.Expanded{tree}},G.Abort{}},asked(True{},rule(15n),tree),e,S.choose(S.bit(ok),v,S.Fault{}),
+  replaced(S.Exact{},G.If{rule(BND.call(15n)),G.Block{G.Expanded{tree}},G.Abort{}},asked(True{},rule(BND.call(15n)),tree),e,S.choose(S.bit(ok),v,S.Fault{}),
     Bool.pick(Cache.Reply,ok,r,Cache.Failed{}),R.width(U.Checked{},xs,ys,i),xs,
     region_opened(tree),region_limited(xs,ys,i),region_guarded(tree,xs,ys,i,env),
     measured(ok,v,xs,r,yes => region_checked(xs,ys,i,env,yes)))
 
 def region_named(+a: Bool,+b: Bool,+checks: {a == b : Bool},+p: S.Policy,+q: S.Policy,+mode: {p == q : S.Policy},
                  +l: Nat,+n: Nat,+e: G.Env,+v: S.Value,
-                 known: {G.execute(asked(a,rule(15n),Q.tree(a,l,n,l)),e,p) == v : S.Value}) ->
-  {G.execute(asked(b,rule(15n),Q.tree(b,l,n,l)),e,q) == v : S.Value}:
-  %checks : {G.execute(asked(_,rule(15n),Q.tree(_,l,n,l)),e,q) == v : S.Value}
-  %mode : {G.execute(asked(a,rule(15n),Q.tree(a,l,n,l)),e,_) == v : S.Value}
+                 known: {G.execute(asked(a,rule(BND.call(15n)),Q.tree(a,l,n,l)),e,p) == v : S.Value}) ->
+  {G.execute(asked(b,rule(BND.call(15n)),Q.tree(b,l,n,l)),e,q) == v : S.Value}:
+  %checks : {G.execute(asked(_,rule(BND.call(15n)),Q.tree(_,l,n,l)),e,q) == v : S.Value}
+  %mode : {G.execute(asked(a,rule(BND.call(15n)),Q.tree(a,l,n,l)),e,_) == v : S.Value}
   known
 
 def region_ready(+c: U.Mode,+xs: U.Rows(),+ys: U.Rows(),+i: Nat,+env: G.Env) ->
-  {G.execute(asked(U.strict(c),rule(15n),Q.tree(U.strict(c),1n+S.rows(ys),1n+S.rows(xs),1n+S.rows(ys))),RV.input(V.receiver(xs,ys),S.word(i),env),U.policy(c)) ==
+  {G.execute(asked(U.strict(c),rule(BND.call(15n)),Q.tree(U.strict(c),1n+S.rows(ys),1n+S.rows(xs),1n+S.rows(ys))),RV.input(V.receiver(xs,ys),S.word(i),env),U.policy(c)) ==
    Cache.value(xs,R.width(c,xs,ys,i)) : S.Value}:
   match c:
     case U.Plain{+p}:
@@ -448,9 +447,9 @@ def region_ready(+c: U.Mode,+xs: U.Rows(),+ys: U.Rows(),+i: Nat,+env: G.Env) ->
 
 def region_source(+c: U.Mode,+xs: U.Rows(),+ys: U.Rows(),+i: Nat,+env: G.Env) ->
   {N.region(F.Source{c,S.rows(ys),S.rows(xs)},env,V.receiver(xs,ys),S.word(i)) == Cache.value(xs,R.width(c,xs,ys,i)) : S.Value}:
-  %Equal.sym(G.Expr,F.callee(c,S.rows(ys),S.rows(xs),15n,C.body15()),asked(U.strict(c),rule(15n),Q.tree(U.strict(c),1n+S.rows(ys),1n+S.rows(xs),1n+S.rows(ys))),
+  %Equal.sym(G.Expr,F.callee(c,S.rows(ys),S.rows(xs),BND.call(15n),BND.frame_width()),asked(U.strict(c),rule(BND.call(15n)),Q.tree(U.strict(c),1n+S.rows(ys),1n+S.rows(xs),1n+S.rows(ys))),
     region_code(c,S.rows(ys),S.rows(xs))) :
-    {S.seq(V.receiver(xs,ys),S.seq(S.word(i),G.execute(_,G.Bind{103n,S.word(i),G.Bind{102n,V.receiver(xs,ys),env}},U.policy(c)))) ==
+    {S.seq(V.receiver(xs,ys),S.seq(S.word(i),G.execute(_,G.Bind{BND.at(103n),S.word(i),G.Bind{BND.at(102n),V.receiver(xs,ys),env}},U.policy(c)))) ==
      Cache.value(xs,R.width(c,xs,ys,i)) : S.Value}
   region_ready(c,xs,ys,i,env)
 
@@ -492,42 +491,42 @@ def tail_tree(+c: Bool,+n: Nat,+l: Nat) -> G.Expr:
   G.descend(1n+n,1n+l,G.resolve(TP.enforced(c,BND.tail_region(BND.tail_loop())),1n+n,1n+l))
 
 def tail_code(+c: U.Mode,+n: Nat,+l: Nat) ->
-  {F.callee(c,n,l,12n,C.body12()) == TQ.asked(U.strict(c),rule(12n),tail_tree(U.strict(c),n,l)) : G.Expr}:
+  {F.callee(c,n,l,BND.call(12n),BND.frame_tail()) == TQ.asked(U.strict(c),rule(BND.call(12n)),tail_tree(U.strict(c),n,l)) : G.Expr}:
   match c:
     case U.Checked{}: {==}
     case U.Plain{_}: {==}
 
 def tail_rule(+p: S.Policy,+xs: U.Rows(),+ys: U.Rows(),+i: Nat,+env: G.Env) ->
-  {G.execute(rule(12n),TM.start(xs,ys,i,env),p) == S.bit(TG.allowed(xs,ys,i)) : S.Value}:
+  {G.execute(rule(BND.call(12n)),TM.start(xs,ys,i,env),p) == S.bit(TG.allowed(xs,ys,i)) : S.Value}:
   {==}
 
 def tail_entered(+p: S.Policy,+from: G.Expr,+to: G.Expr,+xs: U.Rows(),+ys: U.Rows(),+i: Nat,+env: G.Env,+goal: S.Value,
                  same: {from == to : G.Expr},ran: {G.execute(to,TM.start(xs,ys,i,env),p) == goal : S.Value}) ->
   {S.seq(V.receiver(xs,ys),S.seq(S.word(i),
-     G.execute(from,G.Bind{68n,S.word(i),G.Bind{67n,V.receiver(xs,ys),env}},p))) == goal : S.Value}:
+     G.execute(from,G.Bind{BND.at(68n),S.word(i),G.Bind{BND.at(67n),V.receiver(xs,ys),env}},p))) == goal : S.Value}:
   %Equal.sym(G.Expr,from,to,same) :
     {S.seq(V.receiver(xs,ys),S.seq(S.word(i),
-       G.execute(_,G.Bind{68n,S.word(i),G.Bind{67n,V.receiver(xs,ys),env}},p))) == goal : S.Value}
+       G.execute(_,G.Bind{BND.at(68n),S.word(i),G.Bind{BND.at(67n),V.receiver(xs,ys),env}},p))) == goal : S.Value}
   ran
 
 def tail_ran(+c: U.Mode,+xs: U.Rows(),+ys: U.Rows(),+i: Nat,+env: G.Env) ->
-  {G.execute(TQ.asked(U.strict(c),rule(12n),tail_tree(U.strict(c),S.rows(ys),S.rows(xs))),TM.start(xs,ys,i,env),U.policy(c)) ==
+  {G.execute(TQ.asked(U.strict(c),rule(BND.call(12n)),tail_tree(U.strict(c),S.rows(ys),S.rows(xs))),TM.start(xs,ys,i,env),U.policy(c)) ==
    X.value(xs,U.allow(c,TG.allowed(xs,ys,i),U.run(1n+S.rows(ys),c,xs,ys,i))) : S.Value}:
-  TQ.called(c,rule(12n),tail_tree(U.strict(c),S.rows(ys),S.rows(xs)),TM.start(xs,ys,i,env),xs,U.run(1n+S.rows(ys),c,xs,ys,i),
+  TQ.called(c,rule(BND.call(12n)),tail_tree(U.strict(c),S.rows(ys),S.rows(xs)),TM.start(xs,ys,i,env),xs,U.run(1n+S.rows(ys),c,xs,ys,i),
     TG.allowed(xs,ys,i),tail_rule(U.policy(c),xs,ys,i,env),_ => TR.execute(c,xs,ys,i,env))
 
 def tail_named(+c: U.Mode,+n: Nat,+l: Nat,+env: G.Env,+r: S.Value,+i: S.Value) ->
   {N.tail(F.Source{c,n,l},env,r,i) ==
-   S.seq(r,S.seq(i,G.execute(F.callee(c,n,l,12n,C.body12()),G.Bind{68n,i,G.Bind{67n,r,env}},U.policy(c)))) : S.Value}:
+   S.seq(r,S.seq(i,G.execute(F.callee(c,n,l,BND.call(12n),BND.frame_tail()),G.Bind{BND.at(68n),i,G.Bind{BND.at(67n),r,env}},U.policy(c)))) : S.Value}:
   {==}
 
 def tail_source(+c: U.Mode,+xs: U.Rows(),+ys: U.Rows(),+i: Nat,+env: G.Env) ->
   {N.tail(F.Source{c,S.rows(ys),S.rows(xs)},env,V.receiver(xs,ys),S.word(i)) == X.value(xs,R.tailed(c,xs,ys,i)) : S.Value}:
   Equal.trans(S.Value,N.tail(F.Source{c,S.rows(ys),S.rows(xs)},env,V.receiver(xs,ys),S.word(i)),
-    S.seq(V.receiver(xs,ys),S.seq(S.word(i),G.execute(F.callee(c,S.rows(ys),S.rows(xs),12n,C.body12()),
-      G.Bind{68n,S.word(i),G.Bind{67n,V.receiver(xs,ys),env}},U.policy(c)))),
+    S.seq(V.receiver(xs,ys),S.seq(S.word(i),G.execute(F.callee(c,S.rows(ys),S.rows(xs),BND.call(12n),BND.frame_tail()),
+      G.Bind{BND.at(68n),S.word(i),G.Bind{BND.at(67n),V.receiver(xs,ys),env}},U.policy(c)))),
     X.value(xs,R.tailed(c,xs,ys,i)),tail_named(c,S.rows(ys),S.rows(xs),env,V.receiver(xs,ys),S.word(i)),
-    tail_entered(U.policy(c),F.callee(c,S.rows(ys),S.rows(xs),12n,C.body12()),TQ.asked(U.strict(c),rule(12n),tail_tree(U.strict(c),S.rows(ys),S.rows(xs))),
+    tail_entered(U.policy(c),F.callee(c,S.rows(ys),S.rows(xs),BND.call(12n),BND.frame_tail()),TQ.asked(U.strict(c),rule(BND.call(12n)),tail_tree(U.strict(c),S.rows(ys),S.rows(xs))),
       xs,ys,i,env,X.value(xs,R.tailed(c,xs,ys,i)),tail_code(c,S.rows(ys),S.rows(xs)),tail_ran(c,xs,ys,i,env)))
 
 def first(l: List<&2,Nat>) -> Nat:

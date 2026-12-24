@@ -30,7 +30,7 @@ SLOW = {
     "wb_i32", "wb_i64", "cg_slot_size", "cc_image_type", "cc_variable_enum_image",
     "cc_size_class", "cg_byte_record", "opt_key_unsigned_raw", "cg_borrowed_sequence",
     "parse_find_ns_alias", "life_fpw_hash_type", "cc_fixed_storage", "cc_stage_kind", "cc_relative_fields",
-    "cc_relative_tail_struct", "cc_frame_size",
+    "cc_relative_tail_struct", "cc_frame_size", "cc_root_component_size",
     "cg_allocator_body", "cg_float_wrap_body", "cg_header_publish_body", "cg_prefix_mapping_body",
     "cg_resolver_body",
 }

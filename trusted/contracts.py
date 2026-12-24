@@ -1057,8 +1057,8 @@ def parse_contracts(raw, capture):
                 "expected function, optional params and requires")
         matches = []
         for fn in capture["functions"]:
-            if rule["function"] != fn["function"]:
-                continue
+            if rule["function"] != fn["function"] or fn["index"] and fn["root"] == capture["functions"][0]["root"]:
+                continue  # The second copy is the checked function inside its own recursion.
             params = [slots[fn["root"], i] for i in fn["slots"]]
             if "params" in rule:
                 labels = [p.strip() for p in rule["params"].split(",")] if rule["params"].strip() else []

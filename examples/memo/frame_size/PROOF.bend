@@ -1,6 +1,7 @@
 import Base
 import ./Capture.bend as C
 import ./FrameCases.bend as E
+import ./FrameChecks.bend as H
 import ./FrameRoot.bend as P
 import ./FrameRule.bend as R
 import ./Goose.bend as G
@@ -40,7 +41,7 @@ def Laws.succeeds(xs,ys,id,ok):
   +ys = ys
   +id = id
   +i = S.bits64(id)
-  E.observe(xs,ys,E.bound(xs,ys,i),M.run(xs,ys,id),E.reply(U.Plain{S.Exact{}},xs,ys,i),E.total(xs,ys,i,E.entered(xs,ys,id,ok)),Laws.frame(xs,ys,id))
+  E.observe(xs,ys,E.bound(xs,ys,i),M.run(xs,ys,id),E.reply(U.Plain{S.Exact{}},xs,ys,i),E.total(xs,ys,i,H.entered(xs,ys,id,ok)),Laws.frame(xs,ys,id))
 
 def answer(+xs: List<&2,List<&2,Nat>>,+n: Nat,+v: S.Value,good: E.Output(xs,n,v)) -> (&a:S.Atom -> {v == S.Good{a} : S.Value}):
   (+w,+zs,same,_) = good

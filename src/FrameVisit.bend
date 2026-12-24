@@ -1,11 +1,11 @@
 import Base
+import ./BINDINGS.bend as BND
 import ./Bits.bend as B
 import ./FrameCode.bend as F
 import ./FrameRule.bend as R
 import ./Goose.bend as G
 import ./LayoutSchedule.bend as L
 import ./LinkedGuard.bend as J
-import ./Model.bend as M
 import ./RegionCache.bend as C
 import ./FrameRows.bend as H
 import ./RegionRule.bend as Q
@@ -40,14 +40,14 @@ def receiver(xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>) -> S.Value:
 # loop also finds the record, the cursor and the size so far.
 def go(m: F.Mode,s: S.Schedule,g: R.Group,env: G.Env,r: S.Value,j: S.Value,a: S.Value) -> S.Value:
   match m:
-    case F.Model{}: M.query0(s,tag(g),r,j,a)
+    case F.Model{}: BND.frame_query(s,tag(g),r,j,a)
     case F.Source{+c,n,l}: G.execute(F.expand(c,n,l,s,g),env,U.policy(c))
 
 # A call for one type. Its arguments are evaluated once, before the body.
 def ask(m: F.Mode,s: S.Schedule,env: G.Env,+r: S.Value,+i: S.Value) -> S.Value:
   match m:
-    case F.Model{}: M.query0(s,0n,r,i,S.Fault{})
-    case F.Source{+c,n,l}: S.seq(r,S.seq(i,G.execute(F.expand(c,n,l,s,R.Owner{}),G.Bind{1n,i,G.Bind{0n,r,env}},U.policy(c))))
+    case F.Model{}: BND.frame_query(s,0n,r,i,S.Fault{})
+    case F.Source{+c,n,l}: S.seq(r,S.seq(i,G.execute(F.expand(c,n,l,s,R.Owner{}),G.Bind{BND.at(1n),i,G.Bind{BND.at(0n),r,env}},U.policy(c))))
 
 def call(m: F.Mode,s: S.Schedule,env: G.Env,xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,i: S.Value) -> S.Value:
   ask(m,s,env,receiver(xs,ys),i)
@@ -82,7 +82,7 @@ def reply(+m: F.Mode,s: S.Schedule,+g: R.Group,xs: List<&2,List<&2,Nat>>,ys: Lis
 
 def Walk(+m: F.Mode,+s: S.Schedule,+xs: List<&2,List<&2,Nat>>) -> Type:
   @+g: R.Group -> @+ys: List<&2,List<&2,Nat>> -> @+j: Nat -> @+a: Nat -> @+env: G.Env -> @fit: Fit(m,xs,ys) ->
-  @+r: {G.lookup(env,0n) == receiver(xs,ys) : S.Value} -> @+c: {G.lookup(env,F.cursor(g)) == S.word(j) : S.Value} ->
+  @+r: {G.lookup(env,BND.at(0n)) == receiver(xs,ys) : S.Value} -> @+c: {G.lookup(env,F.cursor(g)) == S.word(j) : S.Value} ->
   @+n: {G.lookup(env,F.size(g)) == S.word(a) : S.Value} ->
   {walk(m,s,g,env,xs,ys,j,a) == C.value(xs,reply(m,s,g,xs,ys,j,a)) : S.Value}
 
@@ -305,7 +305,7 @@ def next(g: R.Group,r: S.Value,i: S.Value) -> S.Value:
     case _: column(r,4n,i,6n)
 
 def scope(+g: R.Group,step: S.Value,r: S.Value,j: S.Value,a: S.Value,env: G.Env) -> G.Env:
-  G.Bind{0n,r,G.Bind{F.size(g),a,G.Bind{F.cursor(g),j,G.Bind{F.state(g),step,env}}}}
+  G.Bind{BND.at(0n),r,G.Bind{F.size(g),a,G.Bind{F.cursor(g),j,G.Bind{F.state(g),step,env}}}}
 
 def advance(+m: F.Mode,t: S.Schedule,+g: R.Group,env: G.Env,v: S.Value) -> S.Value:
   S.stage(lazy(m),v,+step => S.bind(S.second(step),+j => S.bind(S.first(S.first(step)),+a =>
@@ -322,7 +322,7 @@ def sum_of(+p: S.Policy,a: S.Value,v: S.Value) -> S.Value:
 
 def owner(+m: F.Mode,s: S.Schedule,+env: G.Env,+r: S.Value,+i: S.Value,+a: S.Value) -> S.Value:
   +k = S.widen32(column(r,4n,i,10n))
-  S.choose(plain(r,i),sum_of(F.policy(m),a,part(r,k,ask(m,s,G.Bind{62n,k,G.Bind{61n,r,env}},r,k))),pair(a,r))
+  S.choose(plain(r,i),sum_of(F.policy(m),a,part(r,k,ask(m,s,G.Bind{BND.at(62n),k,G.Bind{BND.at(61n),r,env}},r,k))),pair(a,r))
 
 # A record keeps its borrowed node and reads the field type a second time
 # from the owner that the child returned.
@@ -336,12 +336,12 @@ def retake(+m: F.Mode,+v: S.Value,child: S.Value) -> S.Value:
         +y => S.bind(S.second(y),+q => pair(S.calculate(S.Minus{},False{},F.policy(m),S.first(x),S.first(y)),q)))))
 
 def record(+m: F.Mode,s: S.Schedule,env: G.Env,+r: S.Value,+v: S.Value,+a: S.Value) -> S.Value:
-  S.choose(plain(r,v),sum_of(F.policy(m),a,retake(m,v,ask(m,s,G.Bind{149n,v,env},r,S.widen32(column(r,4n,v,10n))))),pair(a,r))
+  S.choose(plain(r,v),sum_of(F.policy(m),a,retake(m,v,ask(m,s,G.Bind{BND.at(149n),v,env},r,S.widen32(column(r,4n,v,10n))))),pair(a,r))
 
 def items(+m: F.Mode,s: S.Schedule,env: G.Env,+r: S.Value,+v: S.Value,+a: S.Value) -> S.Value:
   +k = S.widen32(v)
   S.choose(refers(column(r,5n,k,0n),column(r,5n,k,10n)),pair(S.calculate(S.Plus{},False{},F.policy(m),a,S.word(8n)),r),
-    sum_of(F.policy(m),a,ask(m,s,G.Bind{157n,v,env},r,k)))
+    sum_of(F.policy(m),a,ask(m,s,G.Bind{BND.at(157n),v,env},r,k)))
 
 def payloads(+a: S.Value,v: S.Value) -> S.Value:
   S.chain(v,+x => S.bind(S.second(x),+r => S.bind(S.first(x),+n =>
@@ -366,7 +366,7 @@ def steps(+m: F.Mode,s: S.Schedule,t: S.Schedule,+g: R.Group,+env: G.Env,+r: S.V
 
 def source(+c: U.Mode,+n: Nat,+l: Nat,+s: S.Schedule,+t: S.Schedule,+g: R.Group,+env: G.Env) ->
   {G.execute(F.expand(c,n,l,S.Visit{s,t},g),env,U.policy(c)) ==
-   steps(F.Source{c,n,l},s,t,g,env,G.lookup(env,0n),G.lookup(env,F.cursor(g)),G.lookup(env,F.size(g))) : S.Value}:
+   steps(F.Source{c,n,l},s,t,g,env,G.lookup(env,BND.at(0n)),G.lookup(env,F.cursor(g)),G.lookup(env,F.size(g))) : S.Value}:
   match c g:
     case U.Checked{} R.Owner{}: {==}
     case U.Plain{S.Exact{}} R.Owner{}: {==}
@@ -383,7 +383,7 @@ def source(+c: U.Mode,+n: Nat,+l: Nat,+s: S.Schedule,+t: S.Schedule,+g: R.Group,
 
 def model(+s: S.Schedule,+t: S.Schedule,+g: R.Group,+env: G.Env,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,
           +j: Nat,+a: Nat) ->
-  {M.query0(S.Visit{s,t},tag(g),receiver(xs,ys),S.word(j),S.word(a)) ==
+  {BND.frame_query(S.Visit{s,t},tag(g),receiver(xs,ys),S.word(j),S.word(a)) ==
    steps(F.Model{},s,t,g,env,receiver(xs,ys),S.word(j),S.word(a)) : S.Value}:
   match g:
     case R.Owner{}: {==}
@@ -399,7 +399,7 @@ def key(ok: Bool,row: List<&2,Nat>) -> S.Value:
   S.widen32(S.within(ok,S.word(S.cell(row,10n))))
 
 def owned_by(r: S.Value,k: S.Value,env: G.Env) -> G.Env:
-  G.Bind{62n,k,G.Bind{61n,r,env}}
+  G.Bind{BND.at(62n),k,G.Bind{BND.at(61n),r,env}}
 
 def borrow(+i: S.Value,ok: Bool,row: List<&2,Nat>) -> S.Value:
   S.bind(i,+at => S.second(pair(S.within(ok,S.Good{S.Row{row}}),at)))
@@ -602,7 +602,7 @@ def itemised(+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,
 def opened(+m: F.Mode,+s: S.Schedule,+env: G.Env,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+a: Nat,+ok: Bool) -> S.Value:
   +row = S.row_at(xs,i)
   link(m,R.Record{},S.word(i),pass(S.choose(used(ok,row),
-    plus(F.policy(m),a,retake(m,S.word(i),call(m,s,G.Bind{149n,S.word(i),env},xs,ys,key(ok,row)))),pair(S.word(a),receiver(xs,ys)))))
+    plus(F.policy(m),a,retake(m,S.word(i),call(m,s,G.Bind{BND.at(149n),S.word(i),env},xs,ys,key(ok,row)))),pair(S.word(a),receiver(xs,ys)))))
 
 def open(+m: F.Mode,+s: S.Schedule,+env: G.Env,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+a: Nat) ->
   {taken(m,s,env,xs,ys,a,S.word(i)) == opened(m,s,env,xs,ys,i,a,Nat.is_lt(i,S.rows(xs))) : S.Value}:
@@ -637,7 +637,7 @@ def entered(+m: F.Mode,+g: R.Group,+s: S.Schedule,+t: S.Schedule,+env: G.Env,+xs
       +r = answer(m,s,xs,ys,k)
       +out = size(F.policy(m),R.Record{},ys,row,a,r)
       +want = C.value(xs,change(m,R.Record{},s,t,xs,ys,i,a))
-      +scope : G.Env = G.Bind{149n,S.word(i),env}
+      +scope : G.Env = G.Bind{BND.at(149n),S.word(i),env}
       %Equal.sym(S.Value,taken(m,s,env,xs,ys,a,S.word(i)),opened(m,s,env,xs,ys,i,a,Nat.is_lt(i,S.rows(xs))),open(m,s,env,xs,ys,i,a)) :
         {advance(m,t,R.Record{},env,_) == want : S.Value}
       %Equal.sym(Bool,Nat.is_lt(i,S.rows(xs)),True{},inside) :
@@ -654,7 +654,7 @@ def entered(+m: F.Mode,+g: R.Group,+s: S.Schedule,+t: S.Schedule,+env: G.Env,+xs
       +r = answer(m,s,xs,ys,k)
       +out = R.item(F.policy(m),ys,k,a,r)
       +want = C.value(xs,change(m,R.Items{},s,t,xs,ys,i,a))
-      +scope : G.Env = G.Bind{157n,S.word(S.cell(row,10n)),env}
+      +scope : G.Env = G.Bind{BND.at(157n),S.word(S.cell(row,10n)),env}
       +two = pair(S.calculate(S.Plus{},False{},F.policy(m),S.word(a),S.word(8n)),o)
       +test = refers(column(o,5n,S.word(k),0n),column(o,5n,S.word(k),10n))
       %Equal.sym(S.Value,call(m,s,scope,xs,ys,S.word(k)),C.value(xs,r),ih(ys,k,scope,fit)) :
@@ -676,7 +676,7 @@ def entered(+m: F.Mode,+g: R.Group,+s: S.Schedule,+t: S.Schedule,+env: G.Env,+xs
 
 # A call without a type does not happen.
 def unasked(+s: S.Schedule,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,ok: {L.valid(s,True{}) == True{} : Bool}) ->
-  {M.query0(s,0n,receiver(xs,ys),S.Fault{},S.Fault{}) == S.Fault{} : S.Value}:
+  {BND.frame_query(s,0n,receiver(xs,ys),S.Fault{},S.Fault{}) == S.Fault{} : S.Value}:
   match s:
     case S.NoChild{}: {==}
     case S.Exhausted{}: {==}
@@ -684,7 +684,7 @@ def unasked(+s: S.Schedule,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>
     case S.Query{S.NoChild{}}: {==}
     case S.Query{S.Exhausted{}}: {==}
     case S.Query{S.Query{f}}: {==}
-    case S.Visit{a,b}: L.absurd({M.query0(S.Visit{a,b},0n,receiver(xs,ys),S.Fault{},S.Fault{}) == S.Fault{} : S.Value},L.impossible(ok))
+    case S.Visit{a,b}: L.absurd({BND.frame_query(S.Visit{a,b},0n,receiver(xs,ys),S.Fault{},S.Fault{}) == S.Fault{} : S.Value},L.impossible(ok))
 
 def invalid(+m: F.Mode,+s: S.Schedule,+env: G.Env,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,
             ok: {L.valid(s,True{}) == True{} : Bool}) ->
@@ -733,7 +733,7 @@ def agreed(+m: F.Mode,+s: S.Schedule,+t: S.Schedule,+g: R.Group,+env: G.Env,+xs:
 # The source reads its three locals from the environment.
 def unfold(+m: F.Mode,+s: S.Schedule,+t: S.Schedule,+g: R.Group,+env: G.Env,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,
            +j: Nat,+a: Nat,
-           r: {G.lookup(env,0n) == receiver(xs,ys) : S.Value},c: {G.lookup(env,F.cursor(g)) == S.word(j) : S.Value},
+           r: {G.lookup(env,BND.at(0n)) == receiver(xs,ys) : S.Value},c: {G.lookup(env,F.cursor(g)) == S.word(j) : S.Value},
            n: {G.lookup(env,F.size(g)) == S.word(a) : S.Value}) ->
   {walk(m,S.Visit{s,t},g,env,xs,ys,j,a) == steps(m,s,t,g,env,receiver(xs,ys),S.word(j),S.word(a)) : S.Value}:
   match m:
@@ -742,8 +742,8 @@ def unfold(+m: F.Mode,+s: S.Schedule,+t: S.Schedule,+g: R.Group,+env: G.Env,+xs:
       +from = G.execute(F.expand(q,y,l,S.Visit{s,t},g),env,U.policy(q))
       +mode : F.Mode = F.Source{q,y,l}
       %r : {from == steps(mode,s,t,g,env,_,S.word(j),S.word(a)) : S.Value}
-      %c : {from == steps(mode,s,t,g,env,G.lookup(env,0n),_,S.word(a)) : S.Value}
-      %n : {from == steps(mode,s,t,g,env,G.lookup(env,0n),G.lookup(env,F.cursor(g)),_) : S.Value}
+      %c : {from == steps(mode,s,t,g,env,G.lookup(env,BND.at(0n)),_,S.word(a)) : S.Value}
+      %n : {from == steps(mode,s,t,g,env,G.lookup(env,BND.at(0n)),G.lookup(env,F.cursor(g)),_) : S.Value}
       source(q,y,l,s,t,g,env)
 
 def simulate(+m: F.Mode,+s: S.Schedule,+t: S.Schedule,+xs: List<&2,List<&2,Nat>>,

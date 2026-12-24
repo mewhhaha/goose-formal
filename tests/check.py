@@ -1429,6 +1429,9 @@ def compiler_runtime(name, folder):
     elif name == "cc_frame_size":
         import frame_size
         frame_size.check(folder)
+    elif name == "cc_root_component_size":
+        import root_component_size
+        root_component_size.check(folder)
     elif name == "cc_stage_kind":
         import stage_kind
         stage_kind.check_member(folder)

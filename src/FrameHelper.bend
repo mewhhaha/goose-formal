@@ -191,21 +191,30 @@ def closed(+c: W.Code,+f: W.Flow,+m: Nat,+n: Nat,+p: W.Slot,+j: Nat,+r: C.Reply,
   %ok : {final(M.Final{R.finish(W.limited(c,f,m,n))}) == final(_) : W.Flow}
   {==}
 
+# The arguments can arrive in either order.
+def ran(+child: W.Code,+a: R.ABI,+xs: U.Rows(),+zs: U.Rows(),+j: Nat,+ws: W.Locals,+m: Nat,+sub: S.Schedule,+length: K.Count(a,zs),
+        own: {W.get(ws,0n) == R.owner(a,xs) : W.Slot},key: {W.get(ws,1n) == W.Long{j} : W.Slot},bare: {W.shared(ws) == W.BaseLocals{} : W.Locals},
+        count: T.Counts(a,T.child(sub,m,xs)),reply: T.Answers(child,a,xs,m,T.child(sub,m,xs))) ->
+  {R.finish(W.limited(X.helper(child),M.run(ws,zs,W.EmptyStack{}),m,1n+S.rows(xs))) == RL.end(Q.component(zs,j,T.child(sub,m,xs)(zs,j))) : W.Flow}:
+  +p = R.owner(a,xs)
+  +n : Nat = 1n+S.rows(xs)
+  +e = inner(child)
+  +c = T.child(sub,m,xs)(zs,j)
+  +v = Q.component(zs,j,c)
+  +own = own
+  +key = key
+  +bare = bare
+  +tests : W.Code = W.If32{X.field(0n,3n),X.no(),second()}
+  closed(X.helper(child),M.run(ws,zs,W.EmptyStack{}),m,n,p,j,v,
+    M.enter(M.Answer{},W.Block{X.component(),passes(child)},last(),ws,zs,m,n,p,j,v,
+      M.enter(outer(),X.component(),passes(child),ws,zs,m,n,p,j,v,
+        Y.got(e,1n,X.number(0n,W.Step{W.GeS64{},tests}),ws,zs,W.EmptyStack{},W.Long{j},m,n,p,j,v,key,{==},
+          M.then(e,J.prefix(positive()),tests,M.run(ws,zs,W.Push{W.Long{j},W.EmptyStack{}}),M.run(ws,zs,flag(D.nonnegative(j))),m,n,p,j,v,{==},
+            signed(D.nonnegative(j),child,a,xs,zs,j,ws,m,c,length,own,key,bare,
+              +vs => +own => +key => +bare => searched(child,a,xs,zs,j,vs,m,T.child(sub,m,xs),length,own,key,bare,count,reply)))))))
+
 def answers(+child: W.Code,+a: R.ABI,+xs: U.Rows(),+m: Nat,+sub: S.Schedule,
             count: T.Counts(a,T.child(sub,m,xs)),reply: T.Answers(child,a,xs,m,T.child(sub,m,xs))) ->
   T.Answers(X.helper(child),a,xs,m,+zs => +j => Q.component(zs,j,T.child(sub,m,xs)(zs,j))):
   +zs => +j => +ls => +bare => +length =>
-    +p = R.owner(a,xs)
-    +n : Nat = 1n+S.rows(xs)
-    +ws = P.params(False{},p,j,ls)
-    +e = inner(child)
-    +c = T.child(sub,m,xs)(zs,j)
-    +v = Q.component(zs,j,c)
-    +tests : W.Code = W.If32{X.field(0n,3n),X.no(),second()}
-    closed(X.helper(child),M.run(ws,zs,W.EmptyStack{}),m,n,p,j,v,
-      M.enter(M.Answer{},W.Block{X.component(),passes(child)},last(),ws,zs,m,n,p,j,v,
-        M.enter(outer(),X.component(),passes(child),ws,zs,m,n,p,j,v,
-          Y.got(e,1n,X.number(0n,W.Step{W.GeS64{},tests}),ws,zs,W.EmptyStack{},W.Long{j},m,n,p,j,v,{==},{==},
-            M.then(e,J.prefix(positive()),tests,M.run(ws,zs,W.Push{W.Long{j},W.EmptyStack{}}),M.run(ws,zs,flag(D.nonnegative(j))),m,n,p,j,v,{==},
-              signed(D.nonnegative(j),child,a,xs,zs,j,ws,m,c,length,{==},{==},bare,
-                +vs => +own => +key => +bare => searched(child,a,xs,zs,j,vs,m,T.child(sub,m,xs),length,own,key,bare,count,reply)))))))
+    ran(child,a,xs,zs,j,P.params(False{},R.owner(a,xs),j,ls),m,sub,length,{==},{==},bare,count,reply)

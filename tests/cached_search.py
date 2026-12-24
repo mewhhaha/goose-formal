@@ -36,7 +36,9 @@ ACCEPTED = [("fixed", []), ("fixed", PLAIN), ("fixed", FIELDS), ("width", []),
             ("frame", [(MOST, "if one > most { most = field; }"), ("let one = frame(", "let one = 1 + frame(")]),
             # The helper's body is part of the tree, so it may do more than call back.
             ("frame", [("return frame(p, id);", "return frame(p, p.types[id].first);")]),
-            ("frame", [("return frame(p, id);", "prepare(p, id); return frame(p, id);")])]
+            ("frame", [("return frame(p, id);", "prepare(p, id); return frame(p, id);")]),
+            ("component", []),
+            ("component", [("return frame(p, id);", "return frame(p, p.types[id].first);")])]
 REFUSED = [
     ("fixed", OUTER(SEARCH), "loop cursor outlives its loop"),
     ("fixed", [*FIELDS, *OUTER(SEARCH)], "loop cursor outlives its loop"),
@@ -59,7 +61,18 @@ REFUSED = [
     ("frame", [("while field >= 0 {\n                if p", "while frame(p, field) >= 0 {\n                if p")],
      "recursive call graph"),
     ("frame", [("return frame(p, id);", "return 1 + frame(p, id);")], None),
+    ("component", [("return frame(p, id);", "return 1 + frame(p, id);")], None),
+    ("component", [("return frame(p, id);", "return component(p, id);")], None),
     ("frame", [("width(p, id) == 90", "p.types[id].kind == 1")], "expected a cached query before the frame queries"),
+]
+
+# Only the query and its helper can be read as the pair. The extractor has no
+# such rule, so these cases concern the capture alone.
+CALLERS = [
+    "fn outer(p: Program&, id: i64) -> i64 { return frame(p, id); }",
+    "fn outer(p: Program&, id: i64) -> i64 { let a = frame(p, id); let b = component(p, a); return a + b; }",
+    "recursive fn outer(p: Program&, id: i64) -> i64 { return frame(p, id); }",
+    "fn outer(p: Program&, id: i64) -> bool { return frame(p, id) == 8; }",
 ]
 
 
@@ -91,4 +104,23 @@ def check(goosew):
             else:
                 assert not reason, (name, changes, "accepted by the capture")
                 assert not model.returncode, model.stderr
-    print("Captured", len(ACCEPTED), "cached queries and refused", len(REFUSED), "edited copies")
+    for caller in CALLERS:
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "search.goose"
+            path.write_text(SOURCE.read_text() + caller)
+            ir = json.loads(subprocess.check_output([goosew, "--library", "--check", "--dump-ir", path]))
+            words = {t["id"]: t["text"] for t in ir["tokens"]}
+            root, = (n["id"] for n in ir["nodes"] if n["kind"] == 3 and words[n["token"]] == "outer")
+            try:
+                capture.capture_root(ir, root)
+            except ValueError as error:
+                assert "expected the helper of a frame query as its caller" in str(error), (caller, str(error))
+            else:
+                raise AssertionError(f"accepted {caller}")
+    # Both functions of the pair stay callees of any other function.
+    query = {"index": 1, "root": 7, "frame": {"helper": 2}}
+    helper, outer = {"index": 2, "root": 9}, {"index": 0, "root": 5}
+    assert capture.called_functions([outer, query, helper]) == [query, helper]
+    assert capture.called_functions([{**outer, "root": 9}, query, helper]) == [query]
+    assert capture.called_functions([{**query, "index": 0}, {**outer, "index": 1}, helper]) == [{**outer, "index": 1}]
+    print("Captured", len(ACCEPTED), "cached queries and refused", len(REFUSED) + len(CALLERS), "edited copies")
