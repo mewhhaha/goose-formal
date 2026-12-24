@@ -58,7 +58,9 @@ def main(tree):
     for item in requests:
         index = paths.index((item.module or source).resolve())
         root = lookup.select(item.function, item.params, index)
-        args.extend([item.function, str(root["id"])])
+        # A mark before the root selects one of the two general readings.
+        mark = lookup.read(item.function, item.params, index, item.general).reading
+        args.extend([item.function, mark + str(root["id"])])
     del lookup, tables
     compare(data, args, len(requests))
     print(f"All {len(requests)} planned models matched byte for byte.")
