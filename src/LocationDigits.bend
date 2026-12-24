@@ -104,7 +104,7 @@ def base(second: Bool) -> Nat:
     case True{}: 44n
     case False{}: 12n
 
-def kept(+old: W.Locals,+ls: W.Locals,+k: Nat) -> Type:
+def kept(+old: W.Locals,+ls: W.Locals,+k: Nat) -> Data:
   {W.get(ls,k) == W.get(old,k) : W.Slot}
 
 # The loop changes only its position and the remaining value.

@@ -23,7 +23,7 @@ def state(xs: List<&2,Nat>,+ys: List<&2,Nat>,cap: Nat,mem: W.Locals) -> W.State:
 def running(ls: W.Locals,st: W.State) -> W.Flow:
   W.Run{ls,W.EmptyStack{},st}
 
-def Holds(+ls: W.Locals,+j: Nat,+v: W.Slot) -> Type:
+def Holds(+ls: W.Locals,+j: Nat,+v: W.Slot) -> Data:
   {W.get(ls,j) == v : W.Slot}
 
 # The digits lie at the end of the first or the second half of the frame.
