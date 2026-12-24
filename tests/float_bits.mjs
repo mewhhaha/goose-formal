@@ -76,3 +76,51 @@ export function floatSetter(name, call, stack, memory) {
   }
   console.log(name, "stored", count, "bit patterns");
 }
+
+// A writer appends the opcode of a constant and the bytes of its value.
+// Besides the output and its own frame it leaves memory alone.
+export function floatWriter(name, call, exports, frame) {
+  const wide = name === "wb_f64", width = wide ? 8 : 4, size = width + 1;
+  const run = fromBits(call, true), start = exports.s.value;
+  const actual = Buffer.from(exports.memory.buffer), expected = Buffer.from(actual);
+  const single = new DataView(new ArrayBuffer(8));
+  const words = [...patterns()].filter(bits => wide || !isNaN64(bits));
+  // Values between two neighbours of the f32 grid, and at its limits.
+  if (!wide) for (const exponent of [872n, 873n, 896n, 897n, 1023n, 1150n, 1151n]) {
+    for (const fraction of [0n, 1n << 28n, (1n << 28n) + 1n, 3n << 28n, (1n << 52n) - (1n << 28n)]) {
+      words.push(exponent << 52n | fraction, 1n << 63n | exponent << 52n | fraction);
+    }
+  }
+  let count = 0;
+  for (const len of [0, 1, 257]) {
+    const end = actual.length - 32;
+    for (const [header, base, pool] of [[start + 4097, end - len - size, end], [end, start + 4097, start + 8192]]) {
+      for (const mem of [actual, expected]) {
+        mem.fill(0, header, header + 24);
+        mem.writeUInt32LE(base, header);
+        mem.writeUInt32LE(pool, header + 8);
+        mem.writeUInt32LE(base, pool + 8);
+        for (let i = 0; i < len; i++) mem[base + i] = 17 + 53 * i;
+      }
+      for (const bits of words) {
+        actual.writeUInt32LE(len, header + 4);
+        actual.writeUInt32LE(base + len, pool);
+        actual.fill(0xa5, base + len, base + len + size);
+        expected.writeUInt32LE(len + size, header + 4);
+        expected.writeUInt32LE(base + len + size, pool);
+        expected[base + len] = wide ? 0x44 : 0x43;
+        if (wide) expected.writeBigUInt64LE(bits, base + len + 1);
+        else {
+          single.setBigUint64(0, bits);
+          expected.writeFloatLE(Math.fround(single.getFloat64(0)), base + len + 1);
+        }
+        run(header, bits);
+        assert.equal(exports.s.value, start);
+        actual.copy(expected, start, start, start + frame);
+        assert(actual.equals(expected), `${name} of ${bits.toString(16)} at length ${len}`);
+        count++;
+      }
+    }
+  }
+  console.log(name, "wrote", count, "constants");
+}

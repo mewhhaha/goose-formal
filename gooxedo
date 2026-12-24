@@ -22,7 +22,7 @@ import proof_recursion
 import proof_search
 import proof_writers
 from tools import ci_timing, extractor, workers
-from trusted import bend as elaborator, modulecheck, syntax
+from trusted import bend as elaborator, byte_machine, modulecheck, syntax
 from trusted.capture import Selector, by_value, capture_root, described, replay_rows
 from trusted.contracts import describe, read_contracts, render, return_value, unique_keys
 from trusted.kernel import VERDICT, audit, digest, kernel_check, kernel_path
@@ -217,6 +217,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "NameExecution.bend",
                      "NSAliasMachine.bend",
                      "ResolveSource.bend", "ResolveMachine.bend", "ResolveSteps.bend",
+                     "Trail.bend", "TrailRow.bend",
                      "SizeFresh.bend", "FreshSchedule.bend", "FreshStore.bend", "ClassWrite.bend",
                      "ClassInvariant.bend",
                      "ClassQuery.bend", "ClassFields.bend", "ClassSound.bend", "ClassWarm.bend",
@@ -240,9 +241,11 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "SpanWindow.bend", "SpanWords.bend", "SpanState.bend", "SpanFlow.bend",
                      "SpanMachine.bend", "SpanRun.bend", "SpanAgreement.bend",
                      "DownSweep.bend", "DownBound.bend", "DownSearch.bend", "DownMachine.bend",
-                     "SlotAppend.bend", "SlotSource.bend", "SlotRows.bend", "SlotSafety.bend", "SlotCalls.bend", "SlotLaws.bend", "SlotMachine.bend",
+                     "SlotAppend.bend", "SlotSource.bend", "SlotRows.bend", "SlotSafety.bend", "SlotCalls.bend", "SlotLaws.bend", "SlotMachine.bend", "RowPlace.bend",
                      "PrefixSearch.bend", "RowSlot.bend", "GuardRow.bend", "GuardRowSource.bend", "GuardRowSearch.bend", "GuardRowMachine.bend", "GuardRowLaws.bend",
                      "LengthRow.bend", "LengthRowSource.bend", "LengthRowSearch.bend", "LengthRowMachine.bend", "LengthRowLaws.bend",
+                     "FactRow.bend", "FactRowCells.bend", "FactRowProbe.bend", "FactRowVisit.bend", "FactRowRun.bend", "FactRowMachine.bend",
+                     "FactRowSource.bend", "FactRowWalk.bend", "FactRowTree.bend", "FactRowLaws.bend", "FactRowSafety.bend",
                      "LastMark.bend", "MarkSearch.bend", "MarkMachine.bend",
                      "NumericRange.bend", "NumericWalk.bend", "NumericForm.bend", "NumericModel.bend", "NumericChoice.bend",
                      "FloatBytes.bend", "LiteralTree.bend", "LiteralResult.bend", "LiteralCall.bend", "LiteralScalar.bend", "FloatTreeCall.bend", "FloatLiteralTree.bend", "FloatLiteralResult.bend", "FloatLiteralCall.bend", "FloatLiteralWalk.bend",
@@ -257,7 +260,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "Owner.bend", "Scalar.bend", "Lifetime.bend", "Lookup.bend", "Auto.bend", "Guard.bend",
                      "PathSearch.bend", "LinkedGuard.bend", "QueryByte.bend", "RowEdit.bend", "Assume.bend", "Mask.bend", "MaskPacking.bend", "MaskMachine.bend", "MaskWrite.bend", "Leb.bend",
                      "Groups.bend", "LebWrite.bend", "LebMachine.bend", "Complement.bend",
-                     "CompactGroups.bend", "FixedWriter.bend", "FixedMachine.bend", "CursorGroups.bend", "CursorMachine.bend", "SignedOp.bend", "SignedOpMachine.bend",
+                     "CompactGroups.bend", "FixedWriter.bend", "FixedMachine.bend", "CountedMachine.bend", "CursorGroups.bend", "CursorMachine.bend", "SignedOp.bend", "SignedOpMachine.bend",
                      "SignedConst.bend", "SignedConstMachine.bend",
                      "SignedAddress.bend", "SignedAddressMachine.bend", "Scale.bend", "Product.bend", "LeafStamp.bend",
                      "BitmapMask.bend", "BitmapSummary.bend", "BitmapMath.bend", "BitmapSource.bend",
@@ -284,6 +287,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "TypeSyncCode.bend", "TypeSyncMachine.bend", "ArraySymbol.bend", "Parts.bend",
                      "LebCall.bend", "DecimalSite.bend", "DecimalCall.bend", "DecimalUnsigned.bend", "DecimalMinus.bend", "DecimalNumber.bend",
                      "DecimalField.bend", "DecimalName.bend", "DecimalCaller.bend",
+                     "SearchCounter.bend", "SearchCounterRun.bend", "SearchCounterSource.bend", "SearchCounterCall.bend", "DecimalCounter.bend", "CounterCall.bend",
                      "Fields.bend", "FieldCalls.bend", "Octet.bend", "Immediate.bend",
                      "ImmediateMachine.bend", "Memarg.bend", "MemargMachine.bend", "Arithmetic.bend",
                      "Residue.bend", "SignedOrder.bend", "SignedMath.bend",
@@ -694,12 +698,16 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
         if scan:
             shutil.copyfile(ROOT / "src/Loop.bend", folder / "Loop.bend")
         backend = proof_search.backend(captured, quoted) if generate and not split else None
-        external = split or backend is not None or (not generate and (proofs / "BACKEND.bend").is_file())
+        # The path search relates an error report to the source on its own.
+        derived = not generate and captured.report is not None and not (proofs / "BACKEND.bend").is_file()
+        external = split or derived or backend is not None or (not generate and (proofs / "BACKEND.bend").is_file())
         modules["Target.bend"], finish = quoted.modules(captured, external)
         imports = "import ./Target.bend as Target\n"
         if external:
             if backend is not None:
                 modules["BACKEND.bend"] = backend
+            elif derived:
+                modules["BACKEND.bend"] = proof_paths.backend(bend, run, ROOT / "src", modules, captured, quoted.metadata)
             elif not generate:
                 shutil.copyfile(proofs / "BACKEND.bend", folder / "BACKEND.bend")
             imports += "import ./BACKEND.bend as Backend\n"
@@ -983,6 +991,9 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         elif captured.stores:
             names = ", ".join(str(captured.record_positions[i] + 1) for i in captured.stores)
             receipt["assumptions"].append(
+                "The referenced record is exclusive. Its fields, slice headers and slice contents are pairwise "
+                "disjoint and disjoint from every other input. Slice lengths are unchanged. "
+                "The result is the final projection of every read or written field." if captured.stores == [0] else
                 f"Record parameters {names} are exclusive. Their fields, table headers and table contents are "
                 "pairwise disjoint and disjoint from every other input. Table lengths are unchanged. "
                 "The result pairs the final projections of these records in parameter order, "
@@ -1334,6 +1345,10 @@ def original_request(receipt):
     elif proofs is not None:
         for name in (*USER_PROOFS, "BINDINGS.bend", "BACKEND.bend", "CALLS.bend"):
             if name in receipt["artifacts_sha256"]:
+                if name == "BACKEND.bend" and "assumes" in receipt and not (proofs / name).is_file():
+                    # Derived by the path search. reproduce() derives it again
+                    # and compares the hash, so a deleted file still fails.
+                    continue
                 actual = proof_file(proofs, name, receipt["function"])
                 compare(receipt["artifacts_sha256"][name], digest(actual.read_bytes()), name)
     for filename, sha in receipt["sources_sha256"].items():
@@ -1821,6 +1836,51 @@ def replay(path, kernel_only, current, check_calls=False, checkout=None, *, chec
     print(f"Full replay passed for {receipt['function']} ({', '.join(receipt['claims'])})")
 
 
+def bytes_check(paths):
+    """Prove each receipt's result on bytes and list what isn't covered."""
+    receipts = []
+    for path in paths:
+        saved = json.loads(path.read_text())
+        if "functions" in saved:
+            rebuilt = rebuild_inventory(path, saved)
+            receipts += [modulecheck.member(path.parent, fn["root"]) for fn in rebuilt["functions"]]
+        else:
+            receipts.append(path)
+    bend, _ = identify("bend", "version", "bend 2.0.41")
+    kernel = kernel_path()
+
+    def check_one(path):
+        # The proof below includes the archived one, which the kernel rechecks.
+        record = audit_archive(path, kernel_only=False, current=True)
+        if "wasm" not in record:
+            raise ValueError(f"bytes requires a Wasm receipt, got {path}")
+        name = record["function"]
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            proof = folder / "Proof.bendtt"
+            try:
+                byte_machine.assemble(ROOT / "src", path.parent, folder, record)
+            except byte_machine.Unsupported as reason:
+                return name, str(reason)
+            try:
+                elaborate(folder, bend, kernel, proof, False, None, None, f"bytes of {name}")
+            except ValueError as error:
+                print(error, file=sys.stderr)
+                return name, "a proof"
+            audit(folder, record["wasm"], record["signature"], name, record.get("contracts"), record.get("returns"),
+                  pin=True)
+            byte_machine.check_statement(proof.read_text(), byte_machine.wide(record))
+        return name, None
+
+    missing = Counter()
+    for name, reason in independent(check_one, receipts):
+        print(f"{name}: " + (f"not covered, {reason}" if reason else "proved on bytes"), flush=True)
+        missing[reason] += 1
+    print(f"Proved {missing.pop(None, 0)} of {len(receipts)} functions on bytes of memory")
+    for reason, count in missing.most_common():
+        print(f"  {count} not covered, {reason}")
+
+
 def frontend_proof(label, source, libraries, report):
     bend, report["bend"] = identify("bend", "version", "bend 2.0.41")
     BUILD.mkdir(exist_ok=True)
@@ -1953,6 +2013,8 @@ def main():
     cmd = sub.add_parser("predicate", help="prove source-to-IR agreement for an archived Boolean predicate")
     cmd.add_argument("receipt", type=Path)
     cmd.add_argument("--wasm", action="store_true", help="compose the predicate proof with Wasm execution")
+    cmd = sub.add_parser("bytes", help="prove that archived Wasm functions give the same result on bytes of memory")
+    cmd.add_argument("receipts", type=Path, nargs="+", help="Wasm receipts, or module receipts for all their functions")
     args = parser.parse_args()
     if args.command == "compiler":
         compiler_check(args.checkout.resolve(), args.program, args.O, args.resume, args.all_planned, args.self_compile)
@@ -2205,6 +2267,9 @@ def main():
                 print("The source and Wasm projections are trusted. These models are separate from body replay.")
             else:
                 print("These structural checks do not prove execution or replay body proofs.")
+        return
+    if args.command == "bytes":
+        bytes_check([path.resolve() for path in args.receipts])
         return
     if args.command == "predicate":
         from trusted import predicate

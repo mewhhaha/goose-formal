@@ -25,7 +25,7 @@ inline fn record(f: Body&, opcode: i64, operand: i64) {
 inline fn control(f: Body&, opcode: i64) { record(f, opcode, 0); byte(f.code, opcode); }
 inline fn local(f: Body&, value: i64) -> i64 { let at = f.labels.len; f.labels.push(value); return at; }
 inline fn saved(f: Body&, value: i64) -> i64 { let at = local(f, value); record(f, 33, at); byte(f.code, at); return at; }
-inline fn choice(f: Body&, value: i64) { if value > 2 { byte(f.code, 9); return; } byte(f.code, 7); byte(f.code, value); }
+inline fn choice(f: Body&, value: i64) { if value > 2 { byte(f.code, 9); byte(f.code, value); return; } byte(f.code, 7); byte(f.code, value); }
 """
 INPUTS = [(rec, kind) for rec in (False, True) for kind in (0, 1, 3, 4)]
 

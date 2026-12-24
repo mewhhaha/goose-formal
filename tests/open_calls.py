@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT))
 from changes import checked_rows, reject_ir, reject_wasm
 from trusted import kernel, modulecheck
 from trusted.capture import capture_root
-from trusted.layout import audit_layout
+from trusted.layout import audit_layout, layout
 
 CLI = ROOT / "gooxedo"
 PLAN = ROOT / "examples/open_calls.json"
@@ -119,11 +119,16 @@ def signature(folder, receipt):
             pass
         else:
             raise AssertionError(f"accepted {label}")
+    alone(raw, receipt["wasm"])
     data = (folder / "Module.wasm").read_bytes()
     functions = json.loads(raw)["functions"]
     audit_layout(data, receipt["wasm"], functions)
+    parsed, target = layout(data), receipt["wasm"]
+    quoted = {e["function_index"] for e in [target, *target.get("callees", [])]}
+    kind = parsed.body(target["report"])[1]
+    other = next(i for i in range(target["report"] + 1, target["report"] + 99) if i not in quoted and parsed.body(i)[1] != kind)
     layouts = [("quoted reporter", lambda t: t["callees"].append(t["callees"][0] | {"function_index": t["report"]})),
-               ("reporter with another signature", lambda t: t.update(report=t["function_index"]))]
+               ("reporter with another signature", lambda t: t.update(report=other))]
     if receipt["wasm"].get("static_views"):
         layouts.append(("changed message", lambda t: t["static_views"][0]["bytes"].reverse()))
     for label, change in layouts:
@@ -136,6 +141,56 @@ def signature(folder, receipt):
         else:
             raise AssertionError(f"accepted {label}")
     print("Rejected", len(changes) + len(layouts), "changes to the error report of", receipt["function"])
+
+
+# Evidence of any effect other than the report.
+EFFECTS = """reference writer product receiver link revision emission guarded_push edit_append extension walk walks span
+stores resized rewrites rebuild keyed output trace fold descent descent_query deep nest rounds inner_walk word_cell
+offset_ref row_argument append_field collected row_search float_frame""".split()
+
+
+def alone(raw, wasm):
+    """The report check refuses every other effect without help from other checks."""
+    def verdict(change=lambda cap, root, target: None):
+        cap, target = json.loads(raw), json.loads(json.dumps(wasm))
+        change(cap, cap["functions"][0], target)
+        try:
+            kernel.audit_report(cap, target)
+        except ValueError as error:
+            return str(error)
+
+    def field(key, value):
+        return lambda cap, root, target: root.update({key: value})
+
+    def renamed(cap, root, target):
+        node = next(n for n in cap["nodes"] if n["id"] == root["report"])
+        next(t for t in cap["tokens"] if t["id"] == node["token"])["text"] = "warn"
+
+    def table(key):
+        return lambda cap, root, target: root["projected"]["observed"].append({"table": {key: True}})
+
+    def callee(**change):
+        return lambda cap, root, target: cap["functions"].append(root | change)
+
+    assert verdict() is None and verdict(callee(root=-7)) is None
+    params = json.loads(raw)["functions"][0]["params"]
+    report = json.loads(raw)["functions"][0]["report"]
+    changes = [(key, field(key, 1)) for key in EFFECTS] + [(f"table {key}", table(key)) for key in ("append", "revise", "grow")] + [
+        ("another reporter", renamed), ("captured reporter", callee(root=report)),
+        ("callee with another reporter", callee(root=-7, report=-8)), ("report to a missing function", field("report", -1)),
+        ("other results", field("results", [1])), ("record after another parameter", field("params", [5, *params])),
+        ("record passed twice", field("params", [*params, params[0]])),
+        ("missing record", lambda cap, root, target: root.pop("projected")),
+        ("target without the report", lambda cap, root, target: target.pop("report")),
+    ]
+    for label, change in changes:
+        assert verdict(change) == "invalid error report", label
+    unlisted = [("root", lambda cap, root, target: (root.pop("report"), target.pop("report"))),
+                ("target", lambda cap, root, target: root.pop("report")),
+                ("callee", lambda cap, root, target: (callee(root=-7)(cap, root, target), root.pop("report"), target.pop("report")))]
+    assert verdict(unlisted[0][1]) is None
+    for label, change in unlisted[1:]:
+        assert verdict(change) == "unlisted error report", label
 
 
 def marked(folder):
@@ -154,6 +209,19 @@ def marked(folder):
 LOOPS = """import Base
 import ./Semantics.bend as S
 import ./Wasm.bend as W
+
+def report_as(record: Nat, tail: W.Code) -> W.Code:
+  W.Step{W.Get{record},W.Step{W.Get{1n},W.Step{W.Get{2n},W.Step{W.DeadCall{W.Groups{6n,1n}},tail}}}}
+
+def reached(f: W.Flow) -> S.Value:
+  match f:
+    case W.Run{ls,rest,st}: S.Good{S.Word{1n}}
+    case _: S.Fault{}
+
+# The state of a body that has opened a frame.
+def framed(sp: W.Slot) -> S.Value:
+  s : W.Stack = W.Push{W.Packed{100n,1n,[65n]},W.Push{W.Long{7n},W.Push{W.Record{8n,0n,W.Unknown{}},W.EmptyStack{}}}}
+  reached(W.report_call(W.Groups{6n,1n},s,W.BaseLocals{},W.Plain{sp}))
 
 def report(tail: W.Code) -> W.Code:
   W.Step{W.Get{0n},W.Step{W.Get{1n},W.Step{W.Get{2n},W.Step{W.DeadCall{W.Groups{6n,1n}},tail}}}}
@@ -175,6 +243,12 @@ def inputs(x: Nat, t: Nat, +msg: List<&2,Nat>, ptr: Nat, r: Nat) -> W.Locals:
 def run(code: W.Code) -> S.Value:
   W.run_reported(code,inputs(9n,7n,[65n],100n,8n),4096n,134n)
 
+def other(r: Nat, +x: Nat, t: Nat, +msg: List<&2,Nat>, ptr: Nat) -> W.Locals:
+  W.SetAt{4n,W.Record{r,0n,W.Cell{0n,W.Long{x},W.Unknown{}}},inputs(x,t,msg,ptr,8n)}
+
+def run_other(r: Nat, target: Nat) -> S.Value:
+  W.run_reported(report_as(4n,W.Step{W.Const64{3n},W.End{}}),other(r,9n,7n,[65n],100n),4096n,target)
+
 def event(result: Nat) -> S.Value:
   S.Good{S.Pair{S.Pair{S.Pair{S.Word{7n},S.View{0n,1n,[65n]}},S.Bit{True{}}},S.Word{result}}}
 """
@@ -192,11 +266,11 @@ RUNS = [
 
 def loops():
     """Nothing reads the old record behind a report, not even in a loop."""
-    def verdict(runs):
+    def verdict(runs, call="run({})"):
         with tempfile.TemporaryDirectory() as work:
             for name in ("Bits", "Signed", "Semantics", "Wasm"):
                 shutil.copyfile(ROOT / "src" / f"{name}.bend", Path(work) / f"{name}.bend")
-            laws = [f"law {n}:\n  {{run({code}) == {result} : S.Value}}\n\ndef {n}():\n  {{==}}\n" for n, code, result in runs]
+            laws = [f"law {n}:\n  {{{call.format(code)} == {result} : S.Value}}\n\ndef {n}():\n  {{==}}\n" for n, code, result in runs]
             (Path(work) / "Loops.bend").write_text("\n".join([LOOPS, *laws]))
             return subprocess.run(["bend", "Loops.bend", "--verdict"], cwd=work, capture_output=True, text=True)
 
@@ -204,7 +278,13 @@ def loops():
     assert not run.returncode, run.stdout[-900:] + run.stderr[-900:]
     wrong = verdict([("read_in_loop", RUNS[3][1], "event(9n)")])
     assert wrong.returncode and "Location: read_in_loop" in wrong.stdout + wrong.stderr
-    print("Checked", len(RUNS), "short bodies with a report")
+    # The report goes to the given record and routine, with no frame open.
+    exact = [("same_record", "run_other(8n,134n)", "event(3n)"), ("other_record", "run_other(16n,134n)", "S.Fault{}"),
+             ("other_routine", "run_other(8n,136n)", "S.Fault{}"),
+             ("closed_frame", "framed(W.Saved{})", "S.Good{S.Word{1n}}"), ("open_frame", "framed(W.Long{5n})", "S.Fault{}")]
+    run = verdict(exact, "{}")
+    assert not run.returncode, run.stdout[-900:] + run.stderr[-900:]
+    print("Checked", len(RUNS) + len(exact), "short bodies with a report")
 
 
 def chain(nodes, i):
@@ -288,6 +368,17 @@ def shapes():
     print("Rejected", sum(c[2] is not None for c in cases), "effects or reads beside an error report")
 
 
+def replayed(module):
+    """A full replay derives the missing backend of region_sum again."""
+    entry, = (e for e in json.loads(module.read_bytes())["functions"] if e["function"] == "region_sum")
+    folder = module.parent / f"function-{entry['root']}"
+    path = folder / "receipt.json"
+    assert not (Path(json.loads(path.read_bytes())["proofs"]) / "BACKEND.bend").exists() and (folder / "BACKEND.bend").is_file()
+    run = subprocess.run([CLI, "replay", path], capture_output=True, text=True)
+    assert not run.returncode, run.stdout[-900:] + run.stderr[-900:]
+    print("Replayed region_sum with its derived backend")
+
+
 def mutations(folder, receipt):
     # Local 3 holds the token, local 1 the node. Function 136 has the type of diagnose.
     reject_wasm(folder, receipt, [
@@ -312,6 +403,7 @@ def check(main):
 
 def inspect(module, output):
     counted(module, output)
+    replayed(module)
     for name in ("cg_fail", "validation_value_type"):
         entry, = (e for e in json.loads(module.read_bytes())["functions"] if e["function"] == name)
         folder = module.parent / f"function-{entry['root']}"
