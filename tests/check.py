@@ -1351,6 +1351,9 @@ def compiler_runtime(name, folder):
     elif name == "cg_result_types":
         import number_list
         number_list.check(folder)
+    elif name in ("expansion_hide", "life_named_result_push", "ws_push_unique_i32", "cg_ws_push_unique_res"):
+        import array_push
+        array_push.check(folder)
     elif name in ("life_par_sr_set", "life_par_ss_set"):
         import paged_writer
         paged_writer.check(folder)
@@ -1454,6 +1457,9 @@ def compiler_runtime(name, folder):
     elif name == "cache_expect":
         import byte_cursor
         byte_cursor.match(folder)
+    elif name == "format_token_location":
+        import location_text
+        location_text.check(folder)
     elif name in ("cache_parse_uint", "driver_number", "driver_size"):
         import decimal_text
         decimal_text.check(folder)
@@ -1571,6 +1577,9 @@ def compiler_runtime(name, folder):
     elif name in ("cg_begin", "cg_end"):
         import procedures
         procedures.check(folder)
+    elif name == "cg_mark_publications":
+        import procedures
+        procedures.beside(folder)
     elif name in decimal_compiled.CASES:
         decimal_compiled.check(folder)
     elif name in buffer_writers.CASES:
@@ -4352,6 +4361,8 @@ def writer_checks(work):
     after_walk.fixture(GOOSEW)
     import number_list
     number_list.fixture(GOOSEW)
+    import array_push
+    array_push.fixture(GOOSEW)
     import cached_search
     cached_search.check(GOOSEW)
     import procedures

@@ -6,8 +6,14 @@ import shutil
 import subprocess
 import tempfile
 
+from tools import extractor
 from trusted import bend as elaborator, capture, kernel, reference, wasm
 from trusted.layout import Reader
+
+
+def shaped_model(ir, name, root):
+    """Run the extractor on its known shapes alone, without the general rule for loops."""
+    return subprocess.run([*extractor.command(len(ir)), name, str(root)], input=ir, capture_output=True)
 
 
 def checked_rows(folder):
