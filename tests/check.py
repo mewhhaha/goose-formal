@@ -1206,6 +1206,7 @@ def compiler_runtime(name, folder):
     import control_words
     import decimal_compiled
     import events
+    import written_calls
     import field_writers
     import region_call
     import grow32
@@ -1587,8 +1588,7 @@ def compiler_runtime(name, folder):
     elif name == "cg_frame_address":
         import frame_address
         frame_address.check(folder)
-    elif name == "cg_restore_publications":
-        import written_calls
+    elif name in written_calls.CASES:
         written_calls.check(folder)
     elif name in ("cg_begin", "cg_end"):
         import procedures
