@@ -88,3 +88,40 @@ export function cursorMatch(name, call, memory) {
   assert.equal(view.getBigInt64(cell, true), -2n);
   console.log(`${name} passed ${hits} matches, ${misses} mismatches and ${past} short inputs with exact cursors.`);
 }
+
+// A bounded length moves the cursor whenever four bytes are left, also
+// when its value is outside the bounds.
+export function boundedLength(name, call, memory) {
+  const top = 1n << 63n;
+  const data = 1031, cell = 613;
+  const body = Buffer.from(memory.buffer, 0, 2048);
+  const pack = size => BigInt.asIntN(64, BigInt(size) << 32n | BigInt(data));
+  const values = [0, 1, 7, 255, 256, 0x7fffffff, 0x80000000, 0xffffffff];
+  const bounds = [-top, -1n, 0n, 1n, 7n, 256n, 0x7fffffffn, 0x80000000n, 0xffffffffn, 1n << 32n, top - 1n];
+  let inside = 0, outside = 0, short = 0;
+  for (const value of values) for (const size of [0, 3, 4, 7, 11]) {
+    for (const pos of [0, 1, 3, 4, 7, 8, 12].map(BigInt).concat(1n << 32n, top - 5n)) {
+      const ok = pos + 4n <= BigInt(size);
+      for (const low of bounds) for (const high of bounds) {
+        body.fill(0xa5);
+        if (ok) body.writeUInt32LE(value, data + Number(pos));
+        body.writeBigInt64LE(pos, cell);
+        const expected = Buffer.from(body);
+        if (ok) expected.writeBigInt64LE(pos + 4n, cell);
+        const length = ok ? BigInt(value) : 0n;
+        const accepted = ok && low <= length && length <= high;
+        assert.deepEqual(call(pack(size), cell, low, high), [length, Number(accepted)],
+                         `${name} ${value} at ${pos} of ${size} in ${low}..${high}`);
+        assert(body.equals(expected));
+        accepted ? inside++ : ok ? outside++ : short++;
+      }
+    }
+  }
+  assert(inside > 0 && outside > 0 && short > 0);
+  // The entry condition excludes negative positions. The bounds check still aborts.
+  body.fill(0);
+  body.writeBigInt64LE(-1n, cell);
+  assert.throws(() => call(pack(16), cell, 0n, 9n), /unexpected import call abort/);
+  assert.equal(body.readBigInt64LE(cell), -1n);
+  console.log(`${name} passed ${inside} lengths in bounds, ${outside} outside and ${short} short inputs.`);
+}

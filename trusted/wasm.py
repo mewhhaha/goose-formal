@@ -10,8 +10,8 @@ from pathlib import Path
 import re
 
 from . import procedure
-from .capture import (called_queries, chain, leaves, limited_queries, nested_entry, nested_queries,
-                      output_bytes, packed_bytes, projected_records, row, value_positions)
+from .capture import (by_value, called_queries, chain, leaves, limited_queries, nested_entry, nested_queries,
+                      output_bytes, packed_bytes, projected_records, read_only, row, value_positions)
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
                      initialized_output, output_imports, saves_page_mark, scan_binding, skip_body)
 from .obligations import offset_cases
@@ -39,7 +39,8 @@ def locate(ir, function, source, indices, module):
                "unsupported Wasm32 cursor layout")
 
     for record in projected_records(function):
-        expect(ir["pointer_bytes"] == 4 and ir["types"][record["id"]]["size"] == 4,
+        expect(ir["pointer_bytes"] == 4
+               and ir["types"][record["id"]]["size"] == (record["bytes"] if by_value(record) else 4),
                "expected a Wasm32 record reference")
     if writer := function.get("writer"):
         expect(ir["pointer_bytes"] == 4 and ir["types"][writer["id"]]["size"] == 4
@@ -88,6 +89,8 @@ class Static:
     empty_views: bool = False
     views: set | None = None
     streams: list | None = None
+    # Error messages and the literals of a writer are as long as stream payloads.
+    messages: bool = False
 
 
 def short_negative(*groups):
@@ -209,7 +212,7 @@ def instruction(r, op, images=None, byte_result=False, runtime=False):
         mask = n & (n - 1) == 0 and r.data[r.i:r.i+1] == b"\x83"
         if images and images.empty_views and 8192 <= n < 1 << 20 and not mask:
             return f"EmptyView{{{n & 127}n, {n >> 7 & 127}n, {n >> 14}n}}"
-        if images and images.views is not None and 1 <= n >> 32 <= (4095 if images.streams else 48):
+        if images and images.views is not None and 1 <= n >> 32 <= (4095 if images.streams or images.messages else 48):
             address, width = n & 0xFFFFFFFF, n >> 32
             if address < 1 << 20:
                 images.views.add((address, width))
@@ -236,12 +239,17 @@ def instruction(r, op, images=None, byte_result=False, runtime=False):
     if op == 0x2e:
         expect((r.u32(), r.u32()) == (1, 0), "unsupported signed i16 load")
         return "LoadS16{}"
+    if op in (0x38, 0x39):
+        expect((r.u32(), r.u32()) == (op - 0x36, 0), "unsupported floating-point store")
+        return "StoreF32{}" if op == 0x38 else "StoreF64{}"
     if op in (0x28, 0x36):
         align, offset = r.u32(), r.u32()
         if runtime and op == 0x28 and align == 0 and offset < 128:
             # The length of an inline field of a packed record. The
             # model has no such buffer, so running this load is a fault.
             return f"Unread{{{offset}n}}"
+        if (align, offset) == (0, 0):
+            return "LoadBytes32{}" if op == 0x28 else "StoreBytes32{}"
         expect(align == 2 and offset in (0, 4, 8, 12, 16, 20), "unsupported i32 field access")
         tag = "Load32" if op == 0x28 else "Store32"
         return f"{tag}{{{offset}n}}"
@@ -640,13 +648,17 @@ class Target:
         first = 0
         slots = {}
         for index, layout in enumerate(capture.records):
-            writable = ((not capture.results or capture.receiver is not None) and not capture.emission and not capture.evidence["functions"][0].get("guarded_push")
+            writable = ((not capture.results or capture.receiver is not None or capture.rebuild) and capture.report is None and not capture.emission and not capture.evidence["functions"][0].get("guarded_push")
                         and not capture.writer and not (capture.link and index == 0) and (capture.revision is None or capture.slice_edit)
                         and capture.receiver in (None, index) and (not capture.stores or index in capture.stores)
-                        and not layout["name"].startswith("const "))
+                        and not read_only(layout))
             cells = inner = "W.Unknown{}"
             stored = None
-            for i, field in reversed(list(enumerate(leaves(layout), first))):
+            order = list(enumerate(leaves(layout), first))
+            if capture.evidence["functions"][0].get("guarded_push"):
+                # The machine starts from the reserved table of the first cell.
+                order.sort(key=lambda item: not item[1].get("table", {}).get("append"))
+            for i, field in reversed(order):
                 if table := field.get("table"):
                     columns = column_slots(table["columns"])
                     if "procedure" in self.metadata and index != capture.written:
@@ -684,7 +696,8 @@ class Target:
                         slot = f"W.Inline{{{slot}}}"
                 else:
                     tag = {1: "Flag", 4: "Full32", 8: "Full32", 6: "Small", 5: "Long", 9: "Long"}[field["type"]]
-                    slot = f"W.{tag}{{p{i}}}"
+                    value = f"S.bits64(p{i})" if capture.masked_field(field) else f"p{i}"
+                    slot = f"W.{tag}{{{value}}}"
                 if "reference" in field:
                     stored = field["reference"]["offset"]
                     inner = f"W.Cell{{{field['offset']}n, {slot}, {inner}}}"
@@ -731,6 +744,8 @@ class Target:
                         tag == "Wide" and (capture.counter_loop or capture.writer.get("loop_bound")
                                            or capture.writer.get("growth"))):
                     value = f"S.bits64({value})"
+                if t in (4, 8) and capture.stores == [0]:
+                    value = f"S.bits32({value})"
                 slot = f"W.{tag}{{{value}}}"
             if capture.writer and i == 0 and capture.writer.get("record"):
                 images = packed_images(self.metadata.get("growth_images", []))
@@ -817,7 +832,7 @@ class Target:
             if writer.get("record"):
                 definitions += f"\n\ndef growth_images() -> W.Slot:\n  {images}"
             loops = {f["function"] for f in capture.evidence["functions"]
-                     if f.get("writer", {}).get("loop_bound")}
+                     if any(f.get("writer", {}).get(k) for k in ("loop_bound", "scratch_loops"))}
             candidates = [b["function_index"] for b in (self.metadata, *self.metadata["callees"])
                           if b["name"] in loops]
             for k, index in enumerate(candidates):
@@ -1032,7 +1047,7 @@ def limits():
         # every conversion. A helper mismatch fails the final execution proof.
         words = ""
         if manual and (capture.revision is not None or capture.stores) and "S.bits64(" in locals_:
-            raw = re.sub(r"S\.bits64\((p\d+)\)", r"\1", locals_)
+            raw = re.sub(r"S\.bits(?:64|32)\((p\d+)\)", r"\1", locals_)
             words = f"\ndef word_inputs({', '.join(params)}) -> W.Locals:\n  {raw}\n"
         if roles:
             common = list(params)
@@ -1095,11 +1110,27 @@ def writer_space(ir, functions, index=0):
     suffixes = {x["append"]: x["bytes"] for x in fills}
     fills = {x["loop"] for x in fills}
     limits = {f["root"]: f.get("writer", {}).get("loop_bound") for f in functions}
+    # Blocks of a record field writer. Their conditions can appear between
+    # calls and need not return.
+    fields = {nodes[f["root"]]["right"] for f in functions if "sequence" in f.get("emission", {})}
+    counting = {f["root"] for f in functions if "counted" in f.get("emission", {})}
 
     def reservation(root):
         if root in sizes:
             return sizes[root]
         inputs = {p["symbol"]: i for i, p in enumerate(chain(nodes, nodes[root]["first"]))}
+
+        def image_size(arg):
+            """The size of a local floating-point array whose bytes are named, or None."""
+            decl = nodes[ir["symbols"][arg["symbol"]]["node"]] if arg["kind"] == 17 else arg
+            view = nodes[decl["right"]] if decl["kind"] == 10 else arg
+            if view["kind"] != 20 or not ir["symbols"][view["symbol"]]["flags"] & 64:
+                return None
+            # A view that changes could name another array when it is written.
+            expect(decl["kind"] != 10 or not decl["flags"] & 1, "expected a view that never changes")
+            ty = ir["types"][nodes[view["first"]]["type_id"]]
+            expect(ty["kind"] == 5 and ty["element"] in (10, 11) and ty["count"] == 1, "expected one floating-point element")
+            return ty["size"]
 
         def length_of(arg):
             expect(arg["kind"] == 17 and arg["symbol"] in inputs
@@ -1109,9 +1140,15 @@ def writer_space(ir, functions, index=0):
 
         def lengths_of(args):
             """The bytes of all literals, and the slices of unknown length."""
-            literals = [a for a in args if a["kind"] == 14]
-            return (sum(len(output_bytes(ir["tokens"][a["token"]]["text"])) for a in literals),
-                    [length_of(a) for a in args if a["kind"] != 14])
+            fixed, lengths = 0, []
+            for arg in args:
+                if arg["kind"] == 14:
+                    fixed += len(output_bytes(ir["tokens"][arg["token"]]["text"]))
+                elif (size := image_size(arg)) is not None:
+                    fixed += size
+                else:
+                    lengths.append(length_of(arg))
+            return fixed, lengths
 
         def amount(stmt):
             expect(stmt["kind"] == 20, "expected writer call")
@@ -1120,12 +1157,18 @@ def writer_space(ir, functions, index=0):
             target = ir["symbols"][stmt["symbol"]]
             args = list(chain(nodes, stmt["first"]))
             if target["flags"] & 64:
-                ty = ir["types"][args[1]["type_id"]]
-                if ty["kind"] == 6:
-                    return lengths_of([args[1]])
-                # For format this is the width of its integer in bits. No
-                # decimal text is longer.
-                return (1 if ty["id"] == 6 else ty["count"]), []
+                total, used = 0, []
+                for arg in args[1:]:
+                    ty = ir["types"][arg["type_id"]]
+                    if ty["kind"] == 6:
+                        fixed, lengths = lengths_of([arg])
+                    else:
+                        # For format this is the width of its integer in
+                        # bits. No decimal text is longer.
+                        fixed, lengths = (1 if ty["id"] == 6 else ty["count"]), []
+                    total += fixed
+                    used += lengths
+                return total, used
             added, used = reservation(target["node"])
             fixed, lengths = lengths_of([args[i] for i in used])
             return added + fixed, lengths
@@ -1134,6 +1177,8 @@ def writer_space(ir, functions, index=0):
             n = nodes[index]
             if n["kind"] == 11:
                 return block(index)
+            if fields and nodes[n["right"]]["kind"] == 11 and root == functions[0]["root"]:
+                fields.update(n[k] for k in ("right", "third") if n[k] >= 0)
             expect(n["kind"] == 27, "expected terminal writer condition")
             a, xs = choice(n["right"])
             b, ys = choice(n["third"]) if n["third"] >= 0 else (0, [])
@@ -1145,13 +1190,43 @@ def writer_space(ir, functions, index=0):
             size = early = 0
             lengths = []
             for stmt in chain(nodes, nodes[body]["first"]):
+                source = nodes[stmt["right"]] if stmt["kind"] == 10 and stmt["right"] >= 0 else None
+                if source and source["kind"] == 20 and ir["symbols"][source["symbol"]]["node"] in counting:
+                    # The saved number comes with the text of its writer.
+                    added, used = amount(source)
+                    size += added
+                    lengths.extend(used)
+                    continue
                 if stmt["kind"] in (10, 36) or stmt["id"] in fills:
                     continue
-                if stmt["kind"] == 27:
+                if root in counting and stmt["kind"] == 27 and nodes[nodes[stmt["right"]]["first"]]["kind"] == 33:
+                    # An early return of a number writes nothing.
+                    continue
+                if stmt["kind"] == 27 and fields and body in fields:
                     actions = list(chain(nodes, nodes[stmt["right"]]["first"]))
-                    if actions[-1]["kind"] == 33 and len(actions) == 2:
-                        added, used = amount(actions[0])
+                    fields.update(stmt[k] for k in ("right", "third") if stmt[k] >= 0)
+                    added, used = choice(stmt["id"])
+                    lengths.extend(used)
+                    if actions and actions[-1]["kind"] == 33:
                         early = max(early, size + added)
+                    else:
+                        size += added
+                elif stmt["kind"] == 33 and (stmt["first"] < 0 or root in counting):
+                    # A counting writer returns its saved number last.
+                    expect(fields and body in fields, "unexpected empty writer return")
+                elif stmt["kind"] == 27:
+                    actions = list(chain(nodes, nodes[stmt["right"]]["first"]))
+                    if actions and actions[-1]["kind"] == 33:
+                        added = 0
+                        for action in actions[:-1]:
+                            if action["kind"] == 20:
+                                fixed, used = amount(action)
+                                added += fixed
+                                lengths.extend(used)
+                        early = max(early, size + added)
+                    else:
+                        added, used = choice(stmt["id"])
+                        size += added
                         lengths.extend(used)
                 elif stmt["kind"] == 33:
                     added, used = choice(stmt["first"])
@@ -1328,6 +1403,7 @@ def decode(ir, captured, source, indices, module):
                and sorted(nested.values()) == [1, 2], "expected three recursive loops and two nested queries")
     bodies = {}
     active = set()
+    reporter = None
     empty_views = any(n["kind"] == 14 for n in captured.evidence["nodes"])
     images = (Static({g["address"] for g in captured.globals}, set(), empty_views)
               if captured.writer or captured.globals or empty_views else None)
@@ -1337,9 +1413,16 @@ def decode(ir, captured, source, indices, module):
         if functions[0].get("output_globals"):
             meta["output_globals"] = initialized_output(module, functions[0])
         images = Static(set(), set(), empty_views, set(), meta["streams"])
+    elif (captured.emission and "sequence" in captured.emission
+          or captured.writer and captured.writer.get("deferred")):
+        images = Static(set(), set(), empty_views, set())
     elif captured.trace is not None:
         meta["streams"] = output_imports(module)
         images = Static(set(), set(), empty_views, set(), meta["streams"])
+    elif captured.report is not None:
+        expect(captured.report in indices, "error reporter has no Wasm binding")
+        reporter = meta["report"] = indices[captured.report]
+        images = Static(set(), set(), empty_views, set(), messages=True)
     elif empty_views:
         strings = {n["token"] for n in captured.evidence["nodes"] if n["kind"] == 14}
         if any(t["id"] in strings and t["text"] != '""' for t in captured.evidence["tokens"]):
@@ -1350,6 +1433,7 @@ def decode(ir, captured, source, indices, module):
                    and not captured.reference and captured.revision is None,
                    "static views require a read-only predicate, i64 tag or byte view")
             images.views = set()
+            images.messages = bool(captured.writer)
 
     marks = set()
 
@@ -1363,6 +1447,9 @@ def decode(ir, captured, source, indices, module):
             calls = []
 
             def call(j):
+                if j == reporter:
+                    # The one call without a quoted body. The proof ends there.
+                    return None
                 if i == j and ((recursive and i == main) or i in nested):
                     arity = len(functions[0]["params"]) if i == main else arities[i]
                     calls.append([j, arity])
@@ -1415,8 +1502,16 @@ def decode(ir, captured, source, indices, module):
         expect(buffers == 1 or (buffers == 0 and returned_slice and images and images.views),
                "returned view needs one input buffer or static literals")
     if images and images.views:
-        meta["static_views"] = [module.image(a, n, output="streams" in meta) for a, n in sorted(images.views)]
-    if emission := captured.emission:
+        meta["static_views"] = [module.image(a, n, output="streams" in meta or images.messages) for a, n in sorted(images.views)]
+    emission = captured.emission
+    if emission and "sequence" in emission:
+        # The flat proof inputs place the record's fields first.
+        spare, lengths = writer_space(ir, functions)
+        expect(spare <= 8191, "writer exceeds supported reservation")
+        meta["spare_bytes"] = spare
+        if lengths:
+            meta["spare_lengths"] = [i + len(captured.fields) - 1 for i in lengths]
+    elif emission:
         if emission.get("procedure"):
             targets, spaces = [], []
         elif "calls" in emission:

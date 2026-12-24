@@ -172,6 +172,10 @@ def inventory(folder, wasm, tree=None, complete=True):
                  "receipt_sha256": digest(content)}
         if "returns" in receipt:
             entry["returns"] = receipt["returns"]
+        reporter = projected.reporter if projected.report is not None else None
+        same(receipt.get("assumes"), [reporter] if reporter else None, "unproved call")
+        if reporter:
+            entry["assumes"] = [reporter]
         if tree is not None:
             entry["module"] = str(module)
         if wasm:
@@ -202,15 +206,27 @@ def inventory(folder, wasm, tree=None, complete=True):
     return result
 
 
+def unproved_calls(capture):
+    """The function at whose call a proof of this captured source ends."""
+    if "report" not in capture["functions"][0]:
+        return None
+    node = next(n for n in capture["nodes"] if n["id"] == capture["functions"][0]["report"])
+    return [next(t["text"] for t in capture["tokens"] if t["id"] == node["token"])]
+
+
 def summarize(archive):
-    functions = archive["functions"]
+    # A proof that ends at an unproved call does not count.
+    functions = [entry for entry in archive["functions"] if "assumes" not in entry]
+    partial = len(archive["functions"]) - len(functions)
     count = len(functions)
     conditional = sum(entry["requires"] is not None for entry in functions)
     target = f" and Wasm32 -O{archive['optimization']}" if archive["wasm"] else ""
     scope = archive.get("tree", Path(archive["source"]).name)
-    total = count + len(archive.get("unproved", []))
+    total = count + partial + len(archive.get("unproved", []))
     print(f"Checked {count}/{total} implemented top-level functions in {scope}{target}")
     print(f"{count - conditional} without and {conditional} with entry preconditions")
+    if partial:
+        print(f"{partial} more only up to an unproved call, not counted")
 
 
 def call_obligations(folder, archive, *, group=False):
@@ -290,6 +306,7 @@ def _match_calls(folder, functions, compiler=None, *, build=False, transfer_only
     returns = {}
     callers = {}
     exported = set()
+    errors = []
     for item in functions:
         root = item["root"]
         path = member(folder, root)
@@ -332,6 +349,10 @@ def _match_calls(folder, functions, compiler=None, *, build=False, transfer_only
             if rules and "calls" not in receipt["checks"]:
                 raise ValueError("missing Safety.calls proof")
         callers[root] = (item["function"], capture["functions"][1:], rules, summaries)
+        if "report" in capture["functions"][0]:
+            errors.append(f"{item['function']} (root {root}) ends at an unproved call of {', '.join(receipt['assumes'])}")
+    if errors:
+        raise ValueError("unresolved call obligations\n" + "\n".join(errors))
 
     variants = {}
     if compiler is not None:
@@ -343,7 +364,6 @@ def _match_calls(folder, functions, compiler=None, *, build=False, transfer_only
                 if "proof_sha256" in variant:
                     entries[root] = None  # The concrete leaf was proved for all arguments.
     checked = unconditional = specialized = 0
-    errors = []
     remaining = []
     reused = effects = 0
     for root, (caller, functions, rules, summaries) in callers.items():

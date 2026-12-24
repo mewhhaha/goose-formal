@@ -47,6 +47,12 @@ def bits64(x: Nat) -> Nat:
 def word64(x: Nat) -> Value:
   word(bits64(x))
 
+def bits32(x: Nat) -> Nat:
+  B.low(32n,x)
+
+def word32(x: Nat) -> Value:
+  word(bits32(x))
+
 def boundary(negative: Bool, bits: Nat) -> Value:
   Good{Limit{negative, bits}}
 
@@ -365,6 +371,21 @@ def set_word(xs: List<&2,List<&2,Nat>>, index: Nat, column: Nat, value: Value) -
     case Good{Word{x}}: set_row(xs,index,column,x)
     case _: Fault{}
 
+# Replace a whole row, one column at a time. As with a single column, an
+# absent row faults.
+def put_cell(table: Value, index: Nat, column: Nat, value: Nat) -> Value:
+  match table:
+    case Good{Table{xs}}: set_row(xs,index,column,value)
+    case _: Fault{}
+
+def put_cells(row: List<&2,Nat>, table: Value, +index: Nat, +column: Nat) -> Value:
+  match row:
+    case Nil{}: table
+    case x <> rest: put_cells(rest,put_cell(table,index,column,x),index,1n+column)
+
+def put_row(xs: List<&2,List<&2,Nat>>, +index: Nat, row: List<&2,Nat>) -> Value:
+  put_cells(row,table(xs),index,0n)
+
 # The number stored for a word of all ones. No store into an empty table
 # succeeds, so that case is arbitrary. Taking the table as an argument
 # stops a symbolic store from ever expanding 2^64 - 1 in unary.
@@ -378,6 +399,7 @@ def all_ones(xs: List<&2,List<&2,Nat>>) -> Nat:
 
 def revise(out: Atom, change: Atom) -> Value:
   match out change:
+    case Table{xs} Pair{Word{+i},PendingRow{cells}}: put_row(xs,i,materialize(cells))
     case Table{+xs} Pair{Word{i},Pair{Word{c},Limit{True{},0n}}}: set_row(xs,i,c,all_ones(xs))
     case Table{xs} Pair{Word{i},Pair{Word{c},v}}: set_word(xs,i,c,decoded(Good{v}))
     case _ _: Fault{}
@@ -2498,6 +2520,28 @@ law roundtrip64:
 
 def roundtrip64(bits):
   {==}
+
+# The bytes of a floating-point value in memory, lowest first. A view of
+# them reads the stored bits, so a NaN keeps its sign and payload. The
+# match delays the expansion of a byte whose value is not known.
+def octet(x: Nat, k: Nat) -> Nat:
+  match x:
+    case 0n: B.low(8n,B.high(k,0n))
+    case 1n+n: B.low(8n,B.high(k,1n+n))
+
+def octets(n: Nat, +k: Nat, +x: Nat) -> List<&2,Nat>:
+  match n:
+    case 0n: Nil{}
+    case 1n+m: octet(x,k) <> octets(m,Nat.add(8n,k),x)
+
+def byte_image(n: Nat, +x: Nat) -> List<&2,Nat>:
+  octets(n,0n,x)
+
+def float_bytes(v: Value) -> Value:
+  match v:
+    case Good{Float{32n, bits}}: view(byte_image(4n,bits))
+    case Good{Float{64n, bits}}: view(byte_image(8n,bits))
+    case _: Fault{}
 
 # The summary describes the entire data table. Out-of-range positions in
 # its last group are clear, including when the last real word is empty.

@@ -9,7 +9,7 @@ import ./Wasm.bend as W
 # The machine goes on with both tables of a nested update or stops. The
 # source does the same with the whole record.
 def one_table(+a: List<&2,List<&2,Nat>>, q: S.Value, +t: List<&2,List<&2,Nat>>, +n: Nat, +k: Nat, +x: W.Slot, +y: W.Slot,
-    +d0: Nat, +h0: Nat, +d1: Nat, +h1: Nat, +d2: Nat, +h2: Nat, -out: W.IndexTurn -> S.Value, -g: @+v:S.Value -> S.Value,
+    +d0: X.Place, +h0: Nat, +d1: Nat, +h1: Nat, +d2: Nat, +h2: Nat, -out: W.IndexTurn -> S.Value, -g: @+v:S.Value -> S.Value,
     bad: {out(W.BadIndex{}) == S.Fault{} : S.Value},
     good: @+a:List<&2,List<&2,Nat>> -> @+b:List<&2,List<&2,Nat>> ->
       {out(W.AgainIndex{X.fields(t,a,b,k,d0,h0,d1,h1,d2,h2),x,y}) == g(K.full(t,n,S.Table{a},S.Table{b})) : S.Value}) ->
@@ -33,7 +33,7 @@ def one_table(+a: List<&2,List<&2,Nat>>, q: S.Value, +t: List<&2,List<&2,Nat>>, 
     case S.Good{S.Field{z1,z2,z3}}: bad
 
 def two_tables(p: S.Value, +q: S.Value, +t: List<&2,List<&2,Nat>>, +n: Nat, +k: Nat, +x: W.Slot, +y: W.Slot,
-    +d0: Nat, +h0: Nat, +d1: Nat, +h1: Nat, +d2: Nat, +h2: Nat, -out: W.IndexTurn -> S.Value, -g: @+v:S.Value -> S.Value,
+    +d0: X.Place, +h0: Nat, +d1: Nat, +h1: Nat, +d2: Nat, +h2: Nat, -out: W.IndexTurn -> S.Value, -g: @+v:S.Value -> S.Value,
     bad: {out(W.BadIndex{}) == S.Fault{} : S.Value},
     good: @+a:List<&2,List<&2,Nat>> -> @+b:List<&2,List<&2,Nat>> ->
       {out(W.AgainIndex{X.fields(t,a,b,k,d0,h0,d1,h1,d2,h2),x,y}) == g(K.full(t,n,S.Table{a},S.Table{b})) : S.Value}) ->
@@ -57,7 +57,7 @@ def two_tables(p: S.Value, +q: S.Value, +t: List<&2,List<&2,Nat>>, +n: Nat, +k: 
     case S.Good{S.Field{z1,z2,z3}}: bad
 
 def shaped(+v: S.Value, same: {H.tidy(v) == v : S.Value}, +t: List<&2,List<&2,Nat>>, +n: Nat, +k: Nat, +x: W.Slot, +y: W.Slot,
-    +d0: Nat, +h0: Nat, +d1: Nat, +h1: Nat, +d2: Nat, +h2: Nat, -out: W.IndexTurn -> S.Value, -g: @+v:S.Value -> S.Value,
+    +d0: X.Place, +h0: Nat, +d1: Nat, +h1: Nat, +d2: Nat, +h2: Nat, -out: W.IndexTurn -> S.Value, -g: @+v:S.Value -> S.Value,
     bad: {out(W.BadIndex{}) == S.Fault{} : S.Value},
     good: @+a:List<&2,List<&2,Nat>> -> @+b:List<&2,List<&2,Nat>> ->
       {out(W.AgainIndex{X.fields(t,a,b,k,d0,h0,d1,h1,d2,h2),x,y}) == g(K.full(t,n,S.Table{a},S.Table{b})) : S.Value}) ->
@@ -67,7 +67,7 @@ def shaped(+v: S.Value, same: {H.tidy(v) == v : S.Value}, +t: List<&2,List<&2,Na
 
 def after(+v: S.Value, +a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +i: Nat, +policy: S.Policy,
     ran: {T.source(K.pair(S.Table{a},S.Table{b}),S.word(i),policy) == v : S.Value}, +t: List<&2,List<&2,Nat>>, +n: Nat, +k: Nat, +x: W.Slot, +y: W.Slot,
-    +d0: Nat, +h0: Nat, +d1: Nat, +h1: Nat, +d2: Nat, +h2: Nat, -out: W.IndexTurn -> S.Value, -g: @+v:S.Value -> S.Value,
+    +d0: X.Place, +h0: Nat, +d1: Nat, +h1: Nat, +d2: Nat, +h2: Nat, -out: W.IndexTurn -> S.Value, -g: @+v:S.Value -> S.Value,
     bad: {out(W.BadIndex{}) == S.Fault{} : S.Value},
     good: @+a:List<&2,List<&2,Nat>> -> @+b:List<&2,List<&2,Nat>> ->
       {out(W.AgainIndex{X.fields(t,a,b,k,d0,h0,d1,h1,d2,h2),x,y}) == g(K.full(t,n,S.Table{a},S.Table{b})) : S.Value}) ->

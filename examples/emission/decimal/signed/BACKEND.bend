@@ -2,6 +2,7 @@ import Base
 import ./Bits.bend as B
 import ./Capture.bend as C
 import ./DecimalNumber.bend as Call
+import ./DecimalCall.bend as Loop
 import ./Goose.bend as G
 import ./LAWS.bend as L
 import ./PROOF.bend as User
@@ -19,5 +20,7 @@ def Target.execution(xs,x,ptr,m):
   +answer : S.Atom = S.Buffer{xs,S.signed_digits(B.low(64n,x))}
   +source = G.eval(C.tree(),C.inputs(xs,x),S.Modulo{m})
   +target = W.run(Target.code(),Target.inputs(xs,x,ptr),m)
-  Equal.trans(S.Value,target,S.Good{answer},source,Call.correct(xs,x,ptr,m),
+  Equal.trans(S.Value,target,S.Good{answer},source,
+    Loop.started(Target.code(),Target.writer0(),Target.inputs(xs,x,ptr),Loop.frame(xs,x,ptr),m,S.Good{answer},
+      {==},{==},Call.correct(xs,x,ptr,m)),
     Equal.sym(S.Value,source,S.Good{answer},R.returned(C.tree(),C.inputs(xs,x),m,answer,L.emit(xs,x))))
