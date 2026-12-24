@@ -10693,7 +10693,7 @@ class Projection:
                 shifted = row(nodes, n["right"])
                 bits = row(nodes, shifted["right"])["integer"]
                 return f"G.Binary{{S.Join{{{bits}n, True{{}}}}, {term(n['left'])}, {term(shifted['left'])}}}"
-            if not self.separate and self.upper_first(n):
+            if self.upper_first(n):
                 high = row(nodes, n["left"])["left"]
                 return f"G.Binary{{S.Join{{32n, False{{}}}}, {term(high)}, {term(n['right'])}}}"
             if n["aux"] == ty == row(nodes, n["left"])["type_id"] == row(nodes, n["right"])["type_id"]:

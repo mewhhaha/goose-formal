@@ -2107,7 +2107,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.append(str("S.binary(S.Join{", ir.nodes[high.right].integer, "n, True{}}, S.Exact{}, "));
         expr(c, n.left, work, out); out.append(", ");
         expr(c, high.left, work, out); out.push(')');
-    } else if !edits(ir, c.function) && upper_first(ir, n) {
+    } else if upper_first(ir, n) {
         out.append("S.binary(S.Join{32n, False{}}, S.Exact{}, ");
         expr(c, ir.nodes[n.left].left, work, out); out.append(", ");
         expr(c, n.right, work, out); out.push(')');
