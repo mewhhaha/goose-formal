@@ -4077,6 +4077,9 @@ class Projection(GeneralLoops):
                         trees.append(self.procedure_body(fn, arm if leaf else [*arm, *rest], scope, entry, True))
                     for k in {*trees[0][1], *trees[1][1]}:
                         spend({k: max(t[1].get(k, 0) for t in trees)})
+                    # Each branch that changes a local doubles what follows it.
+                    require(not rest or not (self.steps and any(map(self.sets_local, arms)))
+                            or sum(len(t[0]) for t in trees) <= 65536, "too many paths behind a branch")
                     return done(f"G.If{{{guard}, G.Block{{{trees[0][0]}}}, G.Block{{{trees[1][0]}}}}}")
                 trees = [self.procedure_body(fn, arm, scope, entry, False) for arm in arms]
                 for k in {*trees[0][1], *trees[1][1]}:

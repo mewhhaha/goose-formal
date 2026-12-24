@@ -11192,6 +11192,7 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
             if !leaves { out.append("S.chain("); close++; }
             out.append("S.choose(");
             expr(ctx, n.left, work, out);
+            let arms = out.len;
             for side, i in [n.right, n.third] {
                 out.append(", ");
                 var first = side;
@@ -11207,6 +11208,10 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
                 emit_steps(ir, f, bindings, first, after, leaves, work, out);
             }
             out.push(')');
+            // Each branch that changes a local doubles what follows it.
+            if more && out.len - arms > 65536 && (sets_local(ir, n.right) || sets_local(ir, n.third)) {
+                reject(ir, n, "too many paths behind a branch");
+            }
             if leaves { ended = true; break; }
             out.append(str(", +v", work.edited, " => "));
         } else if changes_local(ir, n) {
