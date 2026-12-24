@@ -174,14 +174,31 @@ export const loopFunctions = {
     },
   },
   cc_place_type: {columns: placeColumns, answer: place},
+  life_build_find_small: {
+    answer({build_alts}, {base, size}, root) {
+      for (let i = base; i < base + size; i++) if (at(build_alts, i).root === root) return i;
+      return -1;
+    },
+  },
+  check_find_binding: {
+    answer({binding_work}, {first, count}, parameter) {
+      for (let item = first, i = 0; i < count; i++) {
+        const binding = at(binding_work, item);
+        if (binding.parameter === parameter) return item;
+        item = binding.next;
+      }
+      return -1;
+    },
+  },
   ws_callees_subset: {answer: (_, a, b) => a.every(x => b.includes(x))},
 };
 
-export function loopFunction(name, call, programTables, {memory, a}, folder) {
+export function loopFunction(name, call, programTables, {memory, a, s: sp}, folder) {
   const {answer, columns = {}} = loopFunctions[name];
   const {projected, params, integer_slices: slices = []} =
     JSON.parse(readFileSync(join(folder, "capture.json"), "utf8")).functions[0];
   let seed = 11, faults = 0, cycles = 0;
+  const top = sp?.value;
   const seen = new Map();
   const below = n => (seed = seed * 48271 % 2147483647) % n;
   const link = () => below(4) === 0 ? -1 : below(50) === 0 ? [6, -7, 2 ** 31 - 1][below(3)] : below(6);
@@ -195,6 +212,7 @@ export function loopFunction(name, call, programTables, {memory, a}, folder) {
       assert(error instanceof RangeError, error);
       assert.throws(() => call(...record), /unreachable|unexpected import call/, `${args}`);
       a.value = 0;
+      if (sp) sp.value = top; // a trap leaves the frame open
       faults++;
       return;
     }
@@ -217,6 +235,15 @@ export function loopFunction(name, call, programTables, {memory, a}, folder) {
     }
     const {p, bytes, rows, readOnly} = programTables([], [], []);
     const inner = 6001; // the record behind a stored reference
+    // Other records hold single numbers only.
+    const lent = new Map((projected.others ?? []).map(({id, observed}, k) => {
+      const at = 7001 + 1000 * k;
+      return [id, {at, record: Object.fromEntries(observed.map(({name: field, offset}) => {
+        const value = below(9) - 1;
+        bytes.writeBigInt64LE(BigInt(value), at + offset);
+        return [field, value];
+      }))}];
+    }));
     const tables = {};
     for (const {name: field, offset, reference, table} of projected.observed) {
       const values = Array.from({length: below(12) ? 6 : below(3)}, () => Object.fromEntries(table.columns.map(({name: column}) => {
@@ -230,8 +257,9 @@ export function loopFunction(name, call, programTables, {memory, a}, folder) {
     }
     readOnly(() => {
       for (let i = 0; i < 6; i++) {
-        const args = params.slice(1).map(type => type === 1 ? below(2) : below(9) - 1);
-        compare(tables, args, [p, ...args.map((x, k) => params[k + 1] === 1 ? x : BigInt(x))]);
+        const args = params.slice(1).map(type => lent.get(type)?.record ?? (type === 1 ? below(2) : below(9) - 1));
+        const words = args.map((x, k) => lent.get(params[k + 1])?.at ?? (params[k + 1] === 1 ? x : BigInt(x)));
+        compare(tables, args, [p, ...words]);
       }
     });
   }

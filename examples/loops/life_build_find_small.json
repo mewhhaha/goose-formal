@@ -1,0 +1,1 @@
+[{"function": "life_build_find_small", "requires": ["&&", ["add-safe", ["field", "b", "base"], ["field", "b", "size"]], ["each", "i", ["field", "l", "build_alts"], ["field", "b", "base"], ["i64.add", ["field", "b", "base"], ["field", "b", "size"]], ["&&", ["signed>=", "i", 0], ["signed<", "i", ["len", ["field", "l", "build_alts"]]]]]]}]

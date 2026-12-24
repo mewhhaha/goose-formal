@@ -105,6 +105,8 @@ class Types:
 class Rounds(Text):
     """Print a run with separate budgets for each loop."""
 
+    aliases = {**ALIASES, "Countdown": "Count"}
+
     def plain(self, term):
         if term.name.startswith(RUN):
             code, flow, m, limit, inner, budget = term.args
@@ -394,6 +396,10 @@ class Loop(Search):
             if left.name == UNLESS and is_loop(self.last(left.args[1])):
                 ends.append(self.last(left.args[1]))
             return self.arrive(left, right, ends)
+        # A read shares its test with the loop, so this comes before that test is decided.
+        for part in (t for side in (left, right) for t in terms(side) if t.name == "Semantics_3a_fetch"):
+            if variables(part) <= set(self.params):
+                return self.fetched(left, right, part)
         for side in (a, b):
             test = self.last(side)
             if test.name == "Signed_3a_compare" and test.args[1] == Term("#", (0,)):
@@ -458,6 +464,16 @@ class Loop(Search):
         name = self.helper([*self.binders(values, facts), "+test: Bool",
                             f"+sure: {{Nat.is_eq({shown},{number}) == test : Bool}}"], goal, body)
         return call(name, *values, *(n for n, _ in facts), self.text.show(test), "{==}")
+
+    def fetched(self, left, right, read):
+        """Decide whether a read of a list succeeds apart from the element that it finds."""
+        data, i = read.args
+        compiled = "m" in self.params  # The compiled code reads the element with the interpreter's own function.
+        element, lemma = ("Wasm_3a_byte", "Frames.fetched") if compiled else ("Countdown_3a_element", "Count.fetched")
+        inside = Term("Cmp.is__lt", (Term("Nat.cmp", (i, Term("Semantics_3a_count", (data,)))),))
+        value = Term(".Semantics_3a_Good", (Term(".Semantics_3a_Word", (Term(element, (data, i)),)),))
+        return self.rewrite(left, right, read, Term("Semantics_3a_within", (inside, value)),
+                            f"{lemma}({self.text.show(data)},{self.text.show(i)})")
 
     def signs(self, left, right, test):
         """Test a link that is the index of a read as the read does, and only once."""
@@ -1173,7 +1189,7 @@ def answers_of(text, predicate):
 
 def inspect(bend, run, source_folder, modules, model, predicate=True):
     """Export the computational terms of the captures and the emitted code."""
-    aliases = {**ALIASES, "Contracts": "K"}
+    aliases = {**Rounds.aliases, "Contracts": "K"}
     with tempfile.TemporaryDirectory() as temp:
         folder = Path(temp)
         wanted = [f"{module}.bend" for module in aliases]

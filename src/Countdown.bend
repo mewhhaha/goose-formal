@@ -329,3 +329,24 @@ def below_zero(+k: Nat) -> {Z.high(k,S.difference(1n+k,0n,1n)) == True{} : Bool}
 
 def minus_one() -> {Z.compare(S.difference(64n,0n,1n),0n) == LT{} : Cmp}:
   negative(S.difference(64n,0n,1n),below_zero(63n))
+
+# A read of a list, with the element apart from the test of its index.
+def element(data: List<&2,Nat>, i: Nat) -> Nat:
+  match data i:
+    case Nil{} _:
+      0n
+    case h <> t 0n:
+      h
+    case h <> t 1n+j:
+      element(t,j)
+
+def fetched(data: List<&2,Nat>, i: Nat) -> {S.within(Cmp.is_lt(Nat.cmp(i,S.count(data))),S.word(element(data,i))) == S.fetch(data,i) : S.Value}:
+  match data i:
+    case Nil{} 0n:
+      {==}
+    case Nil{} 1n+j:
+      {==}
+    case h <> t 0n:
+      {==}
+    case h <> t 1n+j:
+      fetched(t,j)

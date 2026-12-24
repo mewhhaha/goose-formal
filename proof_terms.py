@@ -222,11 +222,17 @@ class Neutral(Exception):
 
 def variables(term):
     """Every variable in a term, also below a binder."""
-    if term.name.startswith("$"):
-        return {term.name}
-    if term.name == "#":
-        return set()
-    return set().union(*(variables(a) for a in term.args))
+    found, seen, waiting = set(), set(), [term]
+    while waiting:
+        term = waiting.pop()
+        if term in seen:
+            continue
+        seen.add(term)
+        if term.name.startswith("$"):
+            found.add(term.name)
+        elif term.name != "#":
+            waiting.extend(term.args)
+    return found
 
 
 def binders(term):

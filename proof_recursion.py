@@ -74,6 +74,8 @@ def call(fn, *args):
 class Text:
     """Print terms, with a definition for each large part that recurs."""
 
+    aliases = ALIASES
+
     def __init__(self, params, prefix, local="", types=()):
         self.types = types
         self.params = params
@@ -94,7 +96,7 @@ class Text:
     def name(self, fn):
         if "_3a_" in fn:
             module, fn = fn.split("_3a_", 1)
-            return ALIASES[module] + "." + fn.replace("__", "_")
+            return self.aliases[module] + "." + fn.replace("__", "_")
         return (self.local + fn if fn.startswith((WALK, REPLY)) else fn).replace("__", "_")
 
     def plain(self, term):

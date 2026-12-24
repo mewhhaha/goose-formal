@@ -299,6 +299,10 @@ function programTables(nodes, types, symbols, destinations) {
     run();
     assert.equal(instance.exports.memory.buffer, memory);
     assert.equal(instance.exports.a.value, 0);
+    if (wasm.scratch_bytes) { // copies in the function's own stack frame
+      const sp = instance.exports.s.value;
+      before.copy(bytes, sp, sp, sp + wasm.scratch_bytes);
+    }
     assert(bytes.equals(before));
   };
   return {p, c, bytes, rows, readOnly};
