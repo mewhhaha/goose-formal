@@ -1633,8 +1633,8 @@ two above, recursion, functions without a result, stores and
 records that the function writes, slices of bytes, arrays inside a record,
 16-bit fields, tables whose rows are one byte wide, and several
 instructions, such as 64-bit addition, 64-bit shifts to the left and
-division. At -O2, @N@ of the planned compiler functions pass so far, and
-@L@ of them have loops.
+division. At -O2, 73 of the planned compiler functions pass so far, and
+10 of them have loops.
 
 [The test](../tests/byte_machine.py) runs random programs on the byte
 machine and in Node's engine and compares results, traps and the stack
