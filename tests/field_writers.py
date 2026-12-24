@@ -32,6 +32,15 @@ CHANGES = {
             ("number", "2001109514", "2009109514"),
         ],
     },
+    "cc_set": {
+        "BACKEND.ran": [
+            ("literal address", "42eebf858030", "42efbf858030"),
+            ("literal length", "42eebf858030", "42eebf858020"),
+            ("copy count", "2004fc0a0000", "2005fc0a0000"),
+            ("equals sign", "42c2c4858010", "42c3c4858010"),
+            ("stored end", "20052007360200", "20052006360200"),
+        ],
+    },
     "cc_restore": {
         "BACKEND.ran": [
             ("live field", "0240200041e40110fd17412a", "0240200041e40110fd17412b"),

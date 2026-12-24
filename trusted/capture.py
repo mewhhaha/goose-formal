@@ -3819,18 +3819,23 @@ class Projection(GeneralLoops):
         self.written[fn["id"]] = set()
         params = list(chain(self.nodes, fn["first"])) if fn["first"] >= 0 else []
         names = {p["symbol"]: i for i, p in enumerate(params) if p["kind"] == 4 and self.exclusive(p["type_id"])}
-        found, pending = set(), [fn["right"]]
+        found, pending, seen = set(), [fn["right"]], set()
 
         def owner(n):
+            passed = set()
             while n["kind"] in (18, 21, 22, 23) and n["left"] >= 0:
+                require(n["id"] not in passed, "cyclic place")
+                passed.add(n["id"])
                 n = row(self.nodes, n["left"])
             if n["kind"] == 17 and n["symbol"] in names:
                 found.add(names[n["symbol"]])
 
         while pending:
             i = pending.pop()
-            if i < 0:
+            # A changed tree can lead back to a node, and the walk has to end.
+            if i < 0 or i in seen:
                 continue
+            seen.add(i)
             n = row(self.nodes, i)
             if n["kind"] == 36:
                 owner(row(self.nodes, n["left"]))

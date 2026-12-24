@@ -293,6 +293,7 @@
   {"function": "cc_undef", "module": "codegen_c.goose", "proofs": "emission/decimal/undef"},
   {"function": "cc_emit_local_field_store", "module": "codegen_c.goose", "proofs": "emission/field/store"},
   {"function": "cc_ref_temp", "module": "codegen_c.goose", "proofs": "emission/field/ref-temp", "contracts": "emission/field/ref-temp/conditions.json"},
+  {"function": "cc_set", "module": "codegen_c.goose", "proofs": "emission/field/set"},
   {"function": "cc_ref_start", "module": "codegen_c.goose", "proofs": "emission/field/ref-start", "contracts": "emission/field/ref-start/conditions.json"},
   {"function": "cc_temporary_ref", "module": "codegen_c.goose", "proofs": "emission/field/temporary-ref", "contracts": "emission/field/temporary-ref/conditions.json"},
   {"function": "cc_array_value_ref", "module": "codegen_c.goose", "proofs": "emission/field/array-ref", "contracts": "emission/field/array-ref/conditions.json"},
@@ -2292,5 +2293,16 @@
   {"function": "ws_push_unique_i32", "module": "watch_session.goose", "proofs": "lists/push-unique",
    "contracts": "lists/push-unique/conditions.json"},
   {"function": "cg_ws_push_unique_res", "module": "codegen.goose", "proofs": "lists/push-unique-from",
-   "contracts": "lists/push-unique-from/conditions.json"}
+   "contracts": "lists/push-unique-from/conditions.json"},
+  {"function": "coro_reset", "module": "model.goose", "auto": true},
+  {"function": "watch_chk_clear_syn_cache", "module": "checker.goose", "auto": true},
+  {"function": "driver_stats_clear", "module": "driver.goose", "auto": true},
+  {"function": "cg_watch_wasm_clear", "module": "codegen.goose", "auto": true},
+  {"function": "opt_ws_clear", "module": "optimizer.goose", "auto": true},
+  {"function": "life_watch_fp_clear", "module": "checker_lifetimes.goose", "auto": true},
+  {"function": "watch_chk_note_call", "module": "checker.goose", "auto": true, "contracts": "step_writers/watch_chk_note_call.json"},
+  {"function": "check_defer_pointee", "module": "checker.goose", "auto": true, "contracts": "step_writers/check_defer_pointee.json"},
+  {"function": "watch_set_last_probe_sid", "module": "watch.goose", "auto": true, "contracts": "step_writers/watch_set_last_probe_sid.json"},
+  {"function": "wchk_mapped_type", "module": "checker.goose", "auto": true, "contracts": "step_writers/wchk_mapped_type.json"},
+  {"function": "cg_ws_res_first_fn", "module": "codegen.goose", "auto": true}
 ]
