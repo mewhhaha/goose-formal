@@ -408,18 +408,47 @@ def own_buffer_honest() ->
   {==}
 
 # A local keeps the address of a header, never what it holds.
+def held_length() -> W.Code:
+  alone([W.Get{0n},W.Small32{8n},W.Add32{},W.Load32{0n},W.Set{1n},W.Get{1n},W.Load64{},W.Count64{},W.Shr64{}])
+
 def header_kept(plan: W.Plan) -> S.Value:
-  W.run_procedure(0n,alone([W.Get{0n},W.Small32{8n},W.Add32{},W.Load32{0n},W.Set{1n},W.Get{1n},W.Load64{},W.Count64{},W.Shr64{}]),with_table(W.Unknown{}),0n,plan,[0n,1n],8n,0n)
+  W.run_procedure(0n,held_length(),with_table(W.Unknown{}),0n,plan,[0n,1n],8n,0n)
 
 def header_not_bound_refused() ->
   {header_kept(W.Switch{W.Scalars{},W.Keep{5n,W.Switch{W.Cells{},W.Keep{4n,W.Arrived{}}}}}) == S.Fault{} : S.Value}:
   {==}
 
+# The address in the local has to be that of the named field.
+def other_header(at: Nat) -> S.Value:
+  W.run_procedure(0n,held_length(),two_tables(),0n,W.Switch{W.Scalars{},W.Keep{5n,W.Rebind{W.Cells{},1n,at,W.Keep{4n,W.Arrived{}}}}},[0n,1n,2n],8n,0n)
+
 def header_wrong_field_refused() ->
-  {header_kept(W.Switch{W.Scalars{},W.Keep{5n,W.Rebind{W.Cells{},1n,0n,W.Keep{4n,W.Arrived{}}}}}) == S.Fault{} : S.Value}:
+  {other_header(12n) == S.Fault{} : S.Value}:
+  {==}
+
+def header_right_field_honest() ->
+  {other_header(8n) == S.Good{S.Pair{S.Word{1n},S.Field{0n,S.Word{7n},S.Field{1n,S.Table{[[42n]]},S.Field{2n,S.Table{[[42n]]},S.EmptyRecord{}}}}}} : S.Value}:
   {==}
 
 def header_bound_honest() ->
   {header_kept(W.Switch{W.Scalars{},W.Keep{5n,W.Rebind{W.Cells{},1n,8n,W.Keep{4n,W.Arrived{}}}}}) ==
     S.Good{S.Pair{S.Word{1n},S.Field{0n,S.Word{7n},S.Field{1n,S.Table{[[42n]]},S.EmptyRecord{}}}}} : S.Value}:
+  {==}
+
+# A record behind a stored reference of the read-only record is not the
+# written one, also after a change of the part.
+def behind_reference(tail: List<&2,W.Instr>, plan: W.Plan) -> S.Value:
+  W.run_beside(0n,0n,steps([W.Get{1n},W.Small32{8n},W.Add32{},W.Load32{0n},W.Set{2n}],alone(tail)),
+    W.SetAt{1n,W.Record{7000n,0n,W.ReadOnly{W.Cell{8n,W.Record{9000n,0n,W.Cell{0n,W.Long{5n},W.Unknown{}}},W.Unknown{}}}},
+      receiver(W.Cell{0n,W.Long{7n},W.Unknown{}})},0n,plan,[0n],0n,0n)
+
+def reopened(n: Nat) -> W.Plan:
+  W.Switch{W.Scalars{},W.Keep{5n,W.Switch{W.Scalars{},W.Keep{n,W.Arrived{}}}}}
+
+def behind_reference_honest() ->
+  {behind_reference([W.Get{2n},W.Load64{}],reopened(2n)) == S.Good{S.Pair{S.Word{5n},S.Field{0n,S.Word{7n},S.EmptyRecord{}}}} : S.Value}:
+  {==}
+
+def behind_reference_store_refused() ->
+  {behind_reference([W.Get{2n},W.Const64{9n},W.Store64{}],reopened(3n)) == S.Fault{} : S.Value}:
   {==}

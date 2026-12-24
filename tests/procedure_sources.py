@@ -175,7 +175,7 @@ def program(seed, count):
     rng, text, names = random.Random(seed), HEADER, []
     for at, body in enumerate(FIXED):
         text += f"fn t{at}(f: Body&, kind: i64) {{ control(f, 11); {body} }}\n"
-        names.append((f"t{at}", False, None))
+        names.append((f"t{at}", False, None, False))
     for at in range(len(FIXED), count):
         results = rng.random() < 0.4
         beside = rng.choice([None, "before", "after"])

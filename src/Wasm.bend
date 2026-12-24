@@ -680,13 +680,21 @@ def limit_order(x: Nat, k: Nat, less: Bool) -> Slot:
     case _ _:
       Unknown{}
 
+# The record behind a reference of a read-only record is read-only too.
+# Without the mark a change of the part would take it for the written one.
+def kept_apart(value: Slot) -> Slot:
+  match value:
+    case Record{r,at,ReadOnly{fields}}: Record{r,at,ReadOnly{fields}}
+    case Record{r,at,fields}: Record{r,at,ReadOnly{fields}}
+    case other: other
+
 def field(cells: Slot, +offset: Nat) -> Slot:
   match cells:
     case RowData{stride, fields}:
       field(fields,offset)
     # A record that a procedure reads beside the one it writes.
     case ReadOnly{fields}:
-      field(fields,offset)
+      kept_apart(field(fields,offset))
     case Entry{key, ordinal, value, rest}:
       Bool.pick(Slot, Nat.is_eq(key, offset), value, field(rest, offset))
     case Cell{key, value, rest}:

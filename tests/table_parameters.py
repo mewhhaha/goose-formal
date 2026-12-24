@@ -222,7 +222,7 @@ def shapes():
                 read = str(error)
             assert (read is True) == good, (body, read)
             raw = json.dumps(tables).encode()
-            run = subprocess.run([*extractor.command(len(raw)), "edit", f"+{root}"], input=raw, capture_output=True)
+            run = subprocess.run([*extractor.command(len(raw)), "edit", f"={root}"], input=raw, capture_output=True)
             assert (run.returncode == 0) == good, (body, run.stderr[-300:])
     print("Rejected", sum(not good for _, good in SHAPES), "calls with another table or slice in both readers")
 
