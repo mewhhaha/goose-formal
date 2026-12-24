@@ -51,6 +51,14 @@ def pause(fuel: Nat, walk: W.Walk, +fields: W.Slot, +f: Around) -> Stop:
       pause(n,W.Walk{W.Resting{s,ls,top,room},code,plan,rest},new,f)
     case _ _ _: Astray{}
 
+# The stop behind tests that have a known outcome on this path.
+def taken(path: List<&2,Bool>, p: Stop) -> Stop:
+  match path p:
+    case True{} <> more Forked{_,yes,_}: taken(more,yes)
+    case False{} <> more Forked{_,_,no}: taken(more,no)
+    case Nil{} p: p
+    case _ _: Astray{}
+
 def waits(p: Stop) -> Bool:
   match p:
     case Waiting{_,plan,_,_,_,_,_,_,_}: lends(plan)
@@ -237,3 +245,16 @@ def called(p: Stop, +f: Around, +out: S.Value, +ok: {fits(p,f) == True{} : Bool}
     case Forked{_,_,_} _: match lending:
     case Finished{_} _: match lending:
     case Astray{} _: match lending:
+
+# The whole run, once its stack is known to suffice. The body stays
+# opaque here, so putting the two together never opens it.
+def opened(+body: W.Code, +plan: W.Plan, +ls: W.Locals, +d: Nat, +r: Nat, +at: Nat, +value: W.Slot, +rest: W.Slot, +m: Nat, +keys: List<&2,Nat>, +room: Nat, +limit: Nat, +to: S.Value,
+           input: {W.get(ls,0n) == W.Record{r,0n,W.Cell{at,value,rest}} : W.Slot},
+           enough: {Nat.is_le(W.stack_need(body),limit) == True{} : Bool},
+           run: {W.procedure_run(d,Nat.add(W.code_size(body),W.plan_size(plan)),W.Walk{W.Resting{W.EmptyStack{},ls,0n,room},body,plan,Nil{}},r,W.Cell{at,value,rest},keys,m,limit) == to : S.Value}) ->
+  {W.run_procedure(d,body,ls,m,plan,keys,room,limit) == to : S.Value}:
+  %Equal.sym(W.Slot,W.get(ls,0n),W.Record{r,0n,W.Cell{at,value,rest}},input) :
+    {W.procedure_open(d,body,ls,_,m,plan,keys,room,limit) == to : S.Value}
+  %Equal.sym(Bool,Nat.is_le(W.stack_need(body),limit),True{},enough) :
+    {S.within(_,W.procedure_run(d,Nat.add(W.code_size(body),W.plan_size(plan)),W.Walk{W.Resting{W.EmptyStack{},ls,0n,room},body,plan,Nil{}},r,W.Cell{at,value,rest},keys,m,limit)) == to : S.Value}
+  run

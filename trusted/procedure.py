@@ -285,6 +285,14 @@ class Planner:
                         following = self.first(items[j:]) if j < len(items) and items[j]["inside"] is not None else None
                         switch(following or BYTES)
                         part = following or BYTES
+                    elif part == SCALARS and j < len(items) and items[j]["lent"]:
+                        # A callee takes the record itself, not the open fields.
+                        written = max((n + 1 for n in range(k, len(run)) if run[n]["parts"]), default=k)
+                        cut = next((n for n in range(written, len(run)) if not run[n]["height"]), None)
+                        if cut is not None:
+                            keep(cut - k)
+                            switch(BYTES)
+                            part, k = BYTES, cut
                     keep(len(run) - k)
                     k = len(run)
                     break
