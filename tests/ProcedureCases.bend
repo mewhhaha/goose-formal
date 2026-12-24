@@ -452,3 +452,60 @@ def behind_reference_honest() ->
 def behind_reference_store_refused() ->
   {behind_reference([W.Get{2n},W.Const64{9n},W.Store64{}],reopened(3n)) == S.Fault{} : S.Value}:
   {==}
+
+# Loops of a procedure. This one counts the second local up from zero until
+# it reaches three, and then stores it in the first field.
+def stepping(body: List<&2,W.Instr>) -> W.Code:
+  steps([W.Const64{0n},W.Set{1n}],
+    W.Block{W.Loop{steps([W.Get{1n},W.Const64{3n},W.Eq64{},W.BrIf{1n}],alone(body)),W.End{}},
+      alone([W.Get{0n},W.Get{1n},W.Store64{}])})
+
+def next_round() -> List<&2,W.Instr>:
+  [W.Get{1n},W.Const64{1n},W.Add64{},W.Set{1n},W.Br{0n}]
+
+def looping(body: List<&2,W.Instr>, plan: W.Plan, width: Nat, rounds: Nat) -> S.Value:
+  W.run_looped(0n,0n,stepping(body),receiver(number(7n)),0n,plan,[0n],0n,0n,width,W.Trip{rounds,W.NoTrips{},W.NoTrips{}},W.NoCallee{})
+
+def looping_honest() ->
+  {looping(next_round(),kept(6n),2n,4n) == S.Good{S.Field{0n,S.Word{3n},S.EmptyRecord{}}} : S.Value}:
+  {==}
+
+def too_few_rounds_refused() ->
+  {looping(next_round(),kept(6n),2n,3n) == S.Fault{} : S.Value}:
+  {==}
+
+# A round sees nothing of the locals that the width leaves out.
+def narrow_round_refused() ->
+  {looping(next_round(),kept(6n),1n,4n) == S.Fault{} : S.Value}:
+  {==}
+
+# A loop without a limit gets no round.
+def unlimited_loop_refused() ->
+  {W.run_looped(0n,0n,stepping(next_round()),receiver(number(7n)),0n,kept(6n),[0n],0n,0n,2n,W.NoTrips{},W.NoCallee{}) == S.Fault{} : S.Value}:
+  {==}
+
+# A store in every round happens as often as in memory: 7 + 1 + 1 + 1, and
+# the last store after the loop is of the counter.
+def adding(plan: W.Plan) -> S.Value:
+  W.run_looped(0n,0n,steps([W.Const64{0n},W.Set{1n}],
+    W.Block{W.Loop{steps([W.Get{1n},W.Const64{3n},W.Eq64{},W.BrIf{1n},W.Get{0n},W.Get{0n},W.Load64{},W.Const64{1n},W.Add64{},W.Store64{}],alone(next_round())),W.End{}},
+      W.End{}}),receiver(number(7n)),0n,plan,[0n],0n,0n,2n,W.Trip{4n,W.NoTrips{},W.NoTrips{}},W.NoCallee{})
+
+def adding_honest() ->
+  {adding(kept(3n)) == S.Good{S.Field{0n,S.Word{10n},S.EmptyRecord{}}} : S.Value}:
+  {==}
+
+# The stack that a loop's body needs counts against the limit.
+def framed(limit: Nat) -> S.Value:
+  W.run_looped(0n,0n,steps([W.Const64{0n},W.Set{1n}],
+    W.Block{W.Loop{steps([W.Get{1n},W.Const64{3n},W.Eq64{},W.BrIf{1n}],W.Call{W.Groups{0n,0n},0n,
+      alone([W.ReadFrame{},W.Small32{16n},W.Sub32{},W.Tee{0n},W.WriteFrame{},W.Get{0n},W.Small32{16n},W.Add32{},W.WriteFrame{}]),alone(next_round())}),W.End{}},W.End{}}),
+    receiver(number(7n)),0n,kept(3n),[0n],0n,limit,2n,W.Trip{4n,W.NoTrips{},W.NoTrips{}},W.NoCallee{})
+
+def deep_loop_refused() ->
+  {framed(15n) == S.Fault{} : S.Value}:
+  {==}
+
+def deep_loop_honest() ->
+  {framed(16n) == S.Good{S.Field{0n,S.Word{7n},S.EmptyRecord{}}} : S.Value}:
+  {==}
