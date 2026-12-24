@@ -11,8 +11,8 @@ from trusted import capture
 ROOT = Path(__file__).resolve().parents[1]
 WASM = {
     "exchange": [
-        ("copy from another record", "200121042003100e", "200021042003100e"),
-        ("save the key in another field", "20053703002000100e", "20053703082000100e"),
+        ("copy from another record", "200121042003100f", "200021042003100f"),
+        ("save the key in another field", "20053703002000100f", "20053703082000100f"),
         ("copy to the start of the table", "2006a7410d6c6a2103", "2006a741006c6a2103")],
     "restart": [
         ("clear the flag of the row", "41013a000c", "41003a000c"),

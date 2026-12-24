@@ -106,7 +106,7 @@ fn moved(s: Set&, k: i64, f: bool, v: i64) {
 """
 UNSUPPORTED = ("late_start", "fixed_end", "other_rows", "other_count", "marks", "leaves",
                "stops", "late_pass", "returns", "twice",
-               "after", "edits", "computed", "compared", "moved")
+               "after", "computed", "compared", "moved")
 
 
 def unsupported(compiler):
@@ -120,6 +120,13 @@ def unsupported(compiler):
             assert (entry["extension"]["table"], entry["extension"]["count"]) == (0, 1), entry
             assert ("row_search" in entry) == (name != "plain"), entry
             subprocess.run([ROOT / "gooxedo", "model", source, name, "--library"], check=True, stdout=subprocess.DEVNULL)
+        # A store to one column after the search is no slot write. The
+        # rule for single statements reads it, with the search as a loop.
+        edits = capture.capture_root(ir, roots["edits"])
+        entry = edits.evidence["functions"][0]
+        assert "extension" not in entry and "row_search" not in entry and len(entry["loops"]) == 1, entry
+        assert "G.Revise{G.Member{0n, 0n}, G.Pair{G.Integer{0n}, G.Pair{G.Integer{0n}, G.Name{1n}}}}" in edits.definitions[-1]
+        subprocess.run([ROOT / "gooxedo", "model", source, "edits", "--library"], check=True, stdout=subprocess.DEVNULL)
         for name in UNSUPPORTED:
             try:
                 capture.capture_root(ir, roots[name])
