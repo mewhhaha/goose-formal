@@ -1676,6 +1676,28 @@ model takes the elements as a list, followed by the other arguments:
 This checks `Model.run(marked, set)`. The array can be read and measured
 but not changed. See [what the proof assumes](docs/trust.md#passing-a-growing-array).
 
+### Append to a growing array
+
+A void function may append numbers or records to one `T[>..]&`, alone or
+beside records that it only reads. It may first search the array and return
+at a match:
+
+```sh
+./gooxedo verify ../goose-to-wasm/selfhost/main.goose ws_push_unique_i32 examples/lists/push-unique \
+  --module ../goose-to-wasm/selfhost/watch_session.goose --wasm -O2 \
+  --contracts examples/lists/push-unique/conditions.json
+```
+
+This checks `Model.run(arr, v)`, whose result is the final array. A
+condition names the array by its parameter, as in `["len", "arr"]`.
+[ArraySearch.bend](src/ArraySearch.bend) relates the source and the compiled
+loop of a search for one number to the same run. See [what the proof
+assumes](docs/trust.md#pushing-numbers-to-an-array-beside-a-record).
+
+Two shapes are read from the source but have no result in the compiled
+model yet: a search over the records of an array, because `-O2` copies each
+of them to the stack frame, and a push of a record of exactly eight bytes.
+
 ### Append bytes while reading a record
 
 A void function may read any number of records and append to one
