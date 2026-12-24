@@ -72,10 +72,14 @@ def through(+code: W.Code, +f: W.Flow, +m: Nat) ->
   {path(W.exec(code,f,m)) == path(W.exec(code,path(f),m)) : W.Flow}:
   through_in(code,f,m,W.scratch())
 
+def exec_limit(+code: W.Code, +f: W.Flow, +m: Nat, +g: W.Flow, +budget: Nat, +limit: Nat, ok: {path(f) == g : W.Flow}) ->
+  {path(W.limited_in(code,f,m,limit,budget)) == path(W.limited_in(code,g,m,limit,budget)) : W.Flow}:
+  %ok : {path(W.limited_in(code,f,m,limit,budget)) == path(W.limited_in(code,_,m,limit,budget)) : W.Flow}
+  through_limit(code,f,m,budget,limit)
+
 def exec_in(+code: W.Code, +f: W.Flow, +m: Nat, +g: W.Flow, +budget: Nat, ok: {path(f) == g : W.Flow}) ->
   {path(W.limited_in(code,f,m,10n,budget)) == path(W.limited_in(code,g,m,10n,budget)) : W.Flow}:
-  %ok : {path(W.limited_in(code,f,m,10n,budget)) == path(W.limited_in(code,_,m,10n,budget)) : W.Flow}
-  through_in(code,f,m,budget)
+  exec_limit(code,f,m,g,budget,10n,ok)
 
 def leaving(+f: W.Flow) ->
   {path(W.leave(f)) == path(W.leave(path(f))) : W.Flow}:

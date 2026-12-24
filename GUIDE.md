@@ -413,8 +413,8 @@ something these proofs derive.
 Both also have [proofs of their compiled code](docs/wasm.md#decimal-writers),
 for a buffer with enough free space.
 
-A separate plan covers three small callers: a prefix with a number, the
-name of a type, and a cache field. These three are source proofs only.
+A separate plan covers one small caller that writes a cache field. It is
+a source proof only.
 
 ```sh
 s=../goose-to-wasm/selfhost
@@ -954,6 +954,18 @@ children. Only a name needs its symbol and type rows.
 It also proves that this call, and every recursive call below it,
 meets the [condition of the search](src/NestGuard.bend).
 
+[`cg_heap_expr_mentions_sym`](examples/tables/heap_sym) looks for a name
+of a given symbol in an expression. It calls itself for up to three
+operands, each behind a test of its link, and then for every child in a
+list. It answers yes for a missing node or past a depth of 24, so a yes
+can also mean that the search gave up. The
+[law](examples/tables/heap_sym/LAWS.bend) covers every input but allows
+only 26 nested calls. A negative depth can need more, and the law then
+promises no answer. The
+[condition](examples/tables/heap_sym/conditions.json) asks for a
+nonnegative depth, a negative or valid node and finite lists of
+children.
+
 [`life_find`](examples/tables/interval) finds a root in one set. A set
 is a run of rows in another table, sorted by root. The
 [law](examples/tables/interval/LAWS.bend) describes the search that the
@@ -987,8 +999,8 @@ the search.
 
 ### Check the iteration limit
 
-Except for the last eight, the table walks above include a `cutoff` law. With the stated
-input conditions, any finite run that returns a value agrees with the
+Except for the last nine, the table walks above include a `cutoff` law.
+With the stated input conditions, any finite run that returns a value agrees with the
 verified result. Once the number of visits exceeds the number of rows,
 all larger budgets also agree. The [counting proof](src/PathBound.bend)
 uses the number of unvisited rows, so taking a forward link is safe.

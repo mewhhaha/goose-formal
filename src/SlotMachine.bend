@@ -35,7 +35,7 @@ def writes(code: W.Code) -> W.Code:
     case _: W.End{}
 
 def run(+code: W.Code, f: W.Flow, +m: Nat) -> W.Flow:
-  W.dispatch(~W.extend_advance,~W.link_loop,~W.extend_call,code,f,m,10n,10n,W.allowance(T.code()))
+  W.dispatch(~W.extend_advance,~W.extend_loop,~W.extend_call,code,f,m,10n,10n,W.allowance(T.code()))
 
 def after(f: W.Flow, +m: Nat) -> S.Value:
   W.observe_extension(W.leave(run(writes(T.code()),W.leave(run(outside(T.code()),W.leave(run(resumed(T.code()),f,m)),m)),m)))

@@ -203,7 +203,11 @@ M8 candidates, 454 still lack a proof.
 
 The [backward search](../examples/tables/scans/opt-has-nonneg)
 checks the optimizer's list of nonnegative facts. Its caller
-[adds a symbol](../examples/optimizer/add-nonneg) to that list. The
+[adds a symbol](../examples/optimizer/add-nonneg) to that list. A
+related function [adds a guard](../examples/optimizer/add-guard), a row
+of seven columns, unless one with the same index and array is present.
+Another [adds a relation](../examples/optimizer/add-length) between the
+lengths of two arrays in the same way. The
 [numeric type search](../examples/checker/numeric-value-type)
 examines the four candidate rows beginning at a supplied index.
 Runtime checks covered 585 returns and 176 expected traps.
@@ -1381,27 +1385,43 @@ runtime import and an extern without its import are rejected, except for
 the listed externs that become instructions or helpers.
 
 This compares the text of the bodies, not their execution. A call can sit
-in code that never runs, and a changed condition or a changed helper goes
-unnoticed. Only a body proof covers what a function does.
+in code that never runs, and a changed condition goes unnoticed. Only a
+body proof covers what a function does.
+
+Each [runtime helper](../trusted/helpers.py) must have known code. The
+compiler emits the same code in every module, apart from function indices
+and message addresses. The checker names the callees and quotes the
+messages from the initial data, then compares a digest. It knows 20
+helpers, and one more shape for every way to fail. No helper may occur
+twice. The lists of moved regions and mapped pages that helpers read must
+start empty. The compiler has 27 helpers at both levels. This identifies a helper and does not prove what it does.
+Which failure a call reports, or which helper with the same signature it
+uses, is only checked where a body proof runs that call.
 
 The 3,021 functions form 97,597 pairs with equal signatures. At `-O0` the
 check notices an exchange of any pair with at least one caller, even if
 all calls are updated to match and the bodies are otherwise unchanged. The other 22 pairs have no callers. At
 `-O2` it misses 2,156 pairs that involve 769 functions, and another 4,876
 pairs have no callers after inlining. This counts exchanges of two
-functions, not longer cycles. A body proof still compares the function
-with its own source.
+functions, not longer cycles. The limit at `-O2` concerns callers without
+a proof. A body proof quotes the code at the function's own index, so it
+fails if another body sits there, unless both compute the same result. Of
+the missed pairs 438 include a function with a proof. Four of them were
+exchanged as a trial, and all four proofs failed. A test repeats this with
+a small function.
 
 [The tests](../tests/linkage.py) redirect calls, hide them in helpers and
 exchange private functions in modules that still validate and keep all
-signatures and exports. The check does not match calls to the 27 runtime
-helpers, calls to the runtime's own imports or externs that become
-instructions. A module with an indirect call is rejected. So are some
+signatures and exports. The check does not match calls to runtime helpers,
+calls to the runtime's own imports or externs that become instructions. A module with an indirect call is rejected. So are some
 valid programs. At `-O0` the compiler can repeat, move or drop a call, for
 example when it converts an array argument element by element. A helper
 can call a source function in programs with threads or function values. Of
-the 1,312 compiler fixtures and examples that build as libraries, 75 are
-rejected at `-O0` and 19 at `-O2`.
+the 1,507 compiler fixtures and examples that build as libraries, 142 are
+rejected at `-O0` and 112 at `-O2`. Of these 63 and 104 have an unknown
+helper. The compiler made it for that program, for example to convert an
+array for a function value, or it belongs to a rare feature such as a
+slice pool.
 
 ### Integer conversions
 

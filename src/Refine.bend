@@ -803,7 +803,7 @@ def execute_simulation(e, env, m):
       Unit{}
     case G.Fold{owner,cursor,acc,tmp,gate,step}:
       Unit{}
-    case G.Relay{owner,field,cursor,tmp,gate,step}:
+    case G.Relay{owner,source,field,cursor,tmp,gate,step}:
       Unit{}
     case G.SignedShr{x, y}:
       strict(~S.shr_signed, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
@@ -856,6 +856,8 @@ def execute_simulation(e, env, m):
       unary(~S.to32, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.To64{x}:
       unary(~S.to64, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
+    case G.FloatBytes{x}:
+      unary(~S.float_bytes, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.Demote{x}:
       unary(~S.demote, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.Promote{x}:
