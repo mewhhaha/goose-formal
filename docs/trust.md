@@ -978,6 +978,14 @@ its own line. Pushes, loops, a second writable record and a name for a row
 are not part of this rule. A function that returns a value beside the
 record may store only scalar fields.
 
+The model gives every table rows of its own. Two reference fields of a
+record may name one array in Goose, as in `Rec { xs: q, ys: q }`, and a
+store through `ys` then changes what `xs` reads. The theorem does not cover
+that. It assumes that the receiver, every table header and payload and
+scratch are pairwise disjoint, and the receipt says so. `checkReceiver` checks
+these ranges for a record in memory, and the engine tests below confirm that
+it refuses a shared array.
+
 A constant such as -1 stays in a compact form until something reads it,
 because Bend writes numbers out in unary. `S.replaced_by` stores such a
 constant, and `RowEdit.same` proves that it gives the same table as a store

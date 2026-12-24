@@ -1622,7 +1622,7 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     }
   }
 } else if (recordWriters.includes(name)) {
-  recordWriter(name, call, instance, signature);
+  recordWriter(name, call, instance, signature, wasm);
 } else if (name === "cg_value_array_receiver") {
   const {name: flag, address} = signature.globals[0];
   assert.equal(flag, "cg_dynamic_heap");
