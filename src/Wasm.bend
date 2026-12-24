@@ -8824,6 +8824,8 @@ type Section is Data:
   Growing{field: Nat}
   Dropping{field: Nat}
   Scalars{}
+  # The scalar fields and the existing rows of every table.
+  Cells{}
 
 type Plan is Data:
   Arrived{}
@@ -8926,6 +8928,26 @@ def from_entries(fields: Slot, entries: Slot) -> Slot:
     case Cell{off,old,rest} Entry{at,key,new,more}: Cell{off,scalar_field(old,new),from_entries(rest,more)}
     case _ _: Unknown{}
 
+# A row store names its table by the offset of the header. The number of
+# rows and their layout stay as they are.
+def open_cells(fields: Slot) -> Slot:
+  match fields:
+    case Cell{+off,Header{h,Rows{p,w,layout,xs}},rest}:
+      Entry{off,off,Header{h,Rows{p,w,SliceAt{off,plain_layout(layout)},xs}},open_cells(rest)}
+    case Cell{+off,value,rest}: Entry{off,off,value,open_cells(rest)}
+    case _: Unknown{}
+
+def cell_field(old: Slot, new: Slot) -> Slot:
+  match old new:
+    case Header{h,Rows{p,w,layout,xs}} Header{_,Rows{_,_,SliceAt{_,_},ys}}: Header{h,Rows{p,w,layout,ys}}
+    case Header{h,Rows{p,w,layout,xs}} _: Unknown{}
+    case old new: scalar_field(old,new)
+
+def close_cells(fields: Slot, entries: Slot) -> Slot:
+  match fields entries:
+    case Cell{off,old,rest} Entry{at,key,new,more}: Cell{off,cell_field(old,new),close_cells(rest,more)}
+    case _ _: Unknown{}
+
 def rows_after(value: Slot, rows: List<&2,List<&2,Nat>>) -> Slot:
   match value:
     case Header{h,Rows{p,w,layout,xs}}: Header{h,Rows{p,w,used_row(layout),rows}}
@@ -9002,10 +9024,13 @@ def drop_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: N
     case Linking{Plain{sp},Unknown{},rows,stage}: drop_step(i,s,ls,sp,rows,stage,m,budget)
     case _: Trap{}
 
-def dropping_exec(part: Section, +code: Code, f: Flow, m: Nat) -> Flow:
+# A frame can be larger than the scratch size if a known prologue in
+# these nodes opens it. stack_use counts the same prologue. A frame that
+# is already open keeps its size.
+def part_exec(part: Section, +code: Code, f: Flow, m: Nat, top: Nat) -> Flow:
   match part:
     case Dropping{at}: drive(~drop_advance,~link_loop,code,f,m,10n,10n,scratch())
-    case _: exec(code,f,m)
+    case _: limited_in(code,f,m,10n,larger(allowance(code),top))
 
 # Scalars and the caller's frame survive a change of the open part. The
 # record gets the view of the new part, and other addresses are dropped.
@@ -9015,6 +9040,7 @@ def open_record(part: Section, +r: Nat, +fields: Slot, +room: Nat) -> Slot:
     case Growing{+at}: Record{r,0n,set_part(shut_fields(fields),at,growing_field(field(fields,at)))}
     case Dropping{+at}: Record{r,0n,set_part(shut_fields(fields),at,dropping_field(field(fields,at)))}
     case Scalars{}: Mutable{r,0n,as_entries(fields)}
+    case Cells{}: Mutable{r,0n,open_cells(fields)}
 
 def open_state(part: Section, +fields: Slot, top: Nat, +room: Nat) -> State:
   match part:
@@ -9022,6 +9048,7 @@ def open_state(part: Section, +fields: Slot, top: Nat, +room: Nat) -> State:
     case Growing{at}: row_state(growing_field(field(fields,at)),top)
     case Dropping{at}: Linking{Plain{Saved{}},Unknown{},rows_held(field(fields,at)),Flag{False{}}}
     case Scalars{}: Editing{Saved{},as_entries(fields)}
+    case Cells{}: Editing{Saved{},open_cells(fields)}
 
 def open_output(part: Section, fields: Slot, room: Nat) -> Slot:
   match part:
@@ -9031,6 +9058,8 @@ def open_output(part: Section, fields: Slot, room: Nat) -> Slot:
 def opened_slot(v: Slot, +record: Slot, +out: Slot) -> Slot:
   match v:
     case Mutable{r,0n,fields}: record
+    # The length of a table before it grew is a number like any other.
+    case SavedLength{n,_}: Long{n}
     case Limit{sign,n}: Limit{sign,n}
     case Offset{n}: Offset{n}
     case Large{n}: Large{n}
@@ -9073,6 +9102,7 @@ def settle_part(part: Section, +st: State, +top: Nat, +room: Nat) -> Settled:
     case Growing{at} _: settled_rows(st,room)
     case Dropping{at} Linking{Plain{Saved{}},Unknown{},rows,Position{}}: Contents{S.table(rows),top,room}
     case Scalars{} Editing{Saved{},+entries}: Bool.pick(Settled,only_entries(entries),Values{entries,top,room},Unsettled{})
+    case Cells{} Editing{Saved{},+entries}: Bool.pick(Settled,only_entries(entries),Values{entries,top,room},Unsettled{})
     case _ _: Unsettled{}
 
 # The record after a part is settled. A new row uses up a free one.
@@ -9082,6 +9112,11 @@ def settled_fields(part: Section, +fields: Slot, value: S.Atom) -> Slot:
     case Growing{+at} S.Table{rows}: set_part(fields,at,rows_after(field(fields,at),rows))
     case Dropping{+at} S.Table{rows}: set_part(fields,at,rows_dropped(field(fields,at),rows))
     case _ _: Unknown{}
+
+def settled_entries(part: Section, fields: Slot, entries: Slot) -> Slot:
+  match part:
+    case Cells{}: close_cells(fields,entries)
+    case _: from_entries(fields,entries)
 
 # A nested procedure borrows the wanted fields. The free rows it may use
 # are taken from those of its caller.
@@ -9234,7 +9269,11 @@ def whole_slot(v: Slot, record: Slot) -> Slot:
     case Record{_,0n,RowData{_,_}}: Unknown{}
     case Record{q,0n,ReadOnly{fields}}: Record{q,0n,ReadOnly{fields}}
     case Record{_,0n,_}: record
+    # The same address, left behind by a part that opened single fields.
+    case Mutable{_,0n,_}: record
     case Long{x}: Long{x}
+    case Full32{x}: Full32{x}
+    case Small{x}: Small{x}
     case Flag{b}: Flag{b}
     case _: Unknown{}
 
@@ -9364,7 +9403,7 @@ def active_step(plan: Plan, +code: Code, more: List<&2,Route>, +part: Section, +
                 +top: Nat, +room: Nat, +m: Nat) -> Walk:
   match plan code more:
     case Keep{+n,rest} code more:
-      Walk{Active{dropping_exec(part,first_nodes(n,code),Run{ls,s,st},m),part,top,room},next_nodes(n,code),rest,more}
+      Walk{Active{part_exec(part,first_nodes(n,code),Run{ls,s,st},m,live_top(st)),part,top,room},next_nodes(n,code),rest,more}
     case Arrived{} End{} Route{next,then,under} <> others:
       left_empty(s,Walk{Active{Run{ls,under,st},part,top,room},next,then,others})
     case Within{inside,rest} Block{body,tail} more:
@@ -9420,7 +9459,7 @@ def procedure_run(depth: Nat, fuel: Nat, walk: Walk, +r: Nat, +fields: Slot, +ke
     case depth 1n+n Walk{Settling{Contents{S.Good{a},top,room},part,s,ls},code,plan,rest}:
       procedure_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,settled_fields(part,fields,a),keys,m,limit)
     case depth 1n+n Walk{Settling{Values{entries,top,room},part,s,ls},code,plan,rest}:
-      procedure_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,from_entries(fields,entries),keys,m,limit)
+      procedure_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,settled_entries(part,fields,entries),keys,m,limit)
     case depth 1n+n Walk{Resting{s,ls,top,room},code,plan,rest}:
       procedure_run(depth,n,resting_step(plan,code,rest,s,ls,top,room,r,fields,m,limit),r,fields,keys,m,limit)
     case depth 1n+n Walk{Back{Landed{new,s},ls,top,room},code,plan,rest}:

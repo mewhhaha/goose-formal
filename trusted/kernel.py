@@ -2156,7 +2156,7 @@ def audit_procedure(capture, root, emission, groups, target):
         raise ValueError("invalid written record of an emission procedure")
     observed = {f["ordinal"]: f for f in groups[written][1]}
     tables = {k: f["table"] for k, f in observed.items() if "table" in f}
-    code, events, calls = emission["code"], emission.get("events"), emission["calls"]
+    code, events, calls = emission.get("code"), emission.get("events"), emission["calls"]
     grown = [k for k, n in emission["rows"]]
     # The reported assumptions name the tables that lose a row.
     nodes = {n["id"]: n for n in capture["nodes"]}
@@ -2166,7 +2166,27 @@ def audit_procedure(capture, root, emission, groups, target):
     if any(array_calls("pop", nodes, tokens, records[i]["fields"][f["ordinal"]])
            for i, (_, group) in enumerate(groups) if i != written for f in group if "table" in f):
         raise ValueError("invalid written record of an emission procedure")
-    if (set(emission) != {"allocates", "procedure", "calls", "pushes", "pops", "stores", "events", "code", "rows"}
+    if "steps" in emission:
+        # Any record. Only the tables that change need a header with an arena.
+        changed = {*emission["pushes"], *emission["pops"], *emission.get("revises", ())}
+        if (set(emission) != {"allocates", "procedure", "steps", "calls", "pushes", "pops", "stores", "revises", "rows"}
+                | ({"written"} if len(groups) > 1 else set()) | ({"code"} if "code" in emission else set())
+                or emission["allocates"] is not False or emission["procedure"] is not True or emission["steps"] is not True
+                or root["results"] not in ([], [1], [4], [5])
+                or not changed <= set(tables) or code in changed
+                or "code" in emission and (code not in tables or tables[code]["row"] != 6 or tables[code]["mode"] != "dynamic")
+                or any(t["mode"] != "dynamic" if k in changed else t["mode"] not in ("dynamic", "inline")
+                       for k, t in tables.items())
+                or any(t["row"] == 6 for k, t in tables.items() if k in changed)
+                or not isinstance(calls, list) or any(c.get("kind") not in ("whole", "bytes", "constant") for c in calls)
+                or grown != sorted(set(emission["pushes"])) or any(type(n) is not int or n < 1 for k, n in emission["rows"])
+                or grown != [k for k, t in tables.items() if t.get("append")]
+                or sorted(set(emission["revises"])) != [k for k, t in tables.items() if t.get("revise")]
+                or any(t.get(k) for t in tables.values() for k in ("grow", "push"))
+                or sorted(set(emission["pops"])) != taken
+                or any(k not in observed or k in tables for k in emission["stores"])):
+            raise ValueError("invalid record procedure")
+    elif (set(emission) != {"allocates", "procedure", "calls", "pushes", "pops", "stores", "events", "code", "rows"}
             | ({"written"} if len(groups) > 1 else set())
             or emission["allocates"] is not False or emission["procedure"] is not True
             or root["results"] not in ([], [5]) or code == events
@@ -2959,7 +2979,7 @@ def audit_inputs(kernel, signature, capture, function, target):
         reserved = None
         for i, field in reversed(list(enumerate(observed, first))):
             table = field.get("table")
-            tag = ("buffer" if emission and emission["code"] == field["ordinal"] and not beside else
+            tag = ("buffer" if emission and emission.get("code") == field["ordinal"] and not beside else
                    "view" if table and packed_bytes(table) else
                    "table" if table else "bit" if field["type"] == 1 else "word")
             # An i64 field of a sequence of appends is its 64-bit pattern.
@@ -3227,7 +3247,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
         raise ValueError("inconsistent memory profile")
     predicate = (not signature.get("reference") and not signature.get("word_cell")
                  and signature.get("revision") is None and signature.get("receiver") is None
-                 and signature["results"] == [1])
+                 and signature["results"] == [1]
+                 and not (signature.get("emission") or {}).get("procedure"))
     result = "(Maybe -.Q2 -Bool)" if predicate else "Semantics_3a_Value"
     payload = "Bool" if predicate else "Semantics_3a_Atom"
     answer_tag = ".Some" if predicate else ".Semantics_3a_Good"

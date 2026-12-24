@@ -13,7 +13,10 @@ from .capture import record_output, record_positions
 
 TOKEN = re.compile(r"\s*(?:([A-Za-z_][\w.]*)|(\d+)n?|(.))")
 ROOM = {"choice": 11}
-NOTHING, BYTES, SCALARS = None, ("Buffer",), ("Scalars",)
+NOTHING, BYTES, SCALARS, CELLS = None, ("Buffer",), ("Scalars",), ("Cells",)
+# A use of the stack frame. A new row is built there before it is copied,
+# so the frame opens with the table that grows next.
+FRAME = ("Frame",)
 
 
 class Unplanned(ValueError):
@@ -77,8 +80,8 @@ class Trace:
     a constant was subtracted, which only removing a row does.
     """
 
-    def __init__(self, tables, callees, place):
-        self.tables, self.callees = tables, callees
+    def __init__(self, tables, callees, place, rows=False):
+        self.tables, self.callees, self.rows = tables, callees, rows
         self.locals, self.stack = {place: ("record", 0)}, []
 
     def pop(self):
@@ -97,7 +100,11 @@ class Trace:
             use(address)
             use(value)
             if address and address[0] == "record":
-                writes.append(SCALARS)
+                writes.append(CELLS if self.rows else SCALARS)
+            elif address and address[0] == "frame":
+                writes.append(FRAME)
+            elif address and address[0] == "at" and address[3:] == ("rows",):
+                writes.append(CELLS)
             elif address and address[0] == "at":
                 field = address[1]
                 if self.tables[field] == "code":
@@ -142,15 +149,20 @@ class Trace:
         elif kind == "Tee":
             self.locals[op[1]] = self.stack[-1]
         elif kind == "ReadFrame":
-            self.stack.append(NOTHING)
-            writes.append(BYTES)
+            self.stack.append(("frame",) if self.rows else NOTHING)
+            writes.append(FRAME if self.rows else BYTES)
         elif kind in PUSH:
             n = number(op)
             self.stack.append(NOTHING if n is None else ("number", n))
         elif kind in LOAD:
             address = self.pop()
             use(address)
-            if address and address[0] == "record":
+            if self.rows and address and address[0] == "at":
+                # The header leads to the rows and to the arena. A column is a number.
+                part = {0: "rows", 8: "pool"}.get(op[1] if len(op) > 1 else 0) if len(address) == 3 else None
+                self.stack.append((*address[:2], False, part) if part else
+                                  (*address[:2], False, "cursor") if address[3:] == ("pool",) else NOTHING)
+            elif address and address[0] == "record":
                 field = address[1] + (op[1] if len(op) > 1 and isinstance(op[1], int) else 0)
                 self.stack.append(("at", field, False) if field in self.tables else NOTHING)
             else:
@@ -164,7 +176,7 @@ class Trace:
         elif kind in POP:
             use(self.pop())
             if kind == "WriteFrame":
-                writes.append(BYTES)
+                writes.append(FRAME if self.rows else BYTES)
         elif kind in SAME:
             use(self.stack[-1] if self.stack else NOTHING)
         elif kind in END:
@@ -180,6 +192,8 @@ class Trace:
     @staticmethod
     def combine(kind, left, right):
         if kind in ("Add32", "Add64"):
+            if left and left[0] == "frame":
+                return left
             if left and right and left[0] == right[0] == "number":
                 return ("number", left[1] + right[1])
             for a, b in ((left, right), (right, left)):
@@ -188,15 +202,16 @@ class Trace:
                 if a and a[0] == "at":
                     return a
         if kind in ("Sub32", "Sub64") and left and left[0] == "at":
-            return ("at", left[1], bool(right and right[0] == "number"))
+            return ("at", left[1], bool(right and right[0] == "number"), *left[3:])
         if left and left[0] == "at" and kind in ("Or32", "Or64", "Shr64", "Shl64", "And32", "And64"):
             return left
         return NOTHING
 
 
 class Planner:
-    def __init__(self, tables, callees, place):
-        self.trace = Trace(tables, callees, place)
+    def __init__(self, tables, callees, place, rows=False):
+        self.trace = Trace(tables, callees, place, rows)
+        self.quiet = CELLS if rows else BYTES
         self.callees = callees
         self.opened = {}
 
@@ -233,6 +248,16 @@ class Planner:
                 trace.stack = kept
             found.append({"height": height, "parts": parts, "uses": uses, "inside": inside, "lent": lent})
         return found
+
+    def place_frame(self, items, following):
+        """Give each use of the frame to the next table that grows, or else to the bytes."""
+        for item in reversed(items):
+            if item["inside"] is not None:
+                following = self.place_frame(item["inside"], following)
+                continue
+            item["parts"] = list(dict.fromkeys((following or BYTES) if p == FRAME else p for p in item["parts"]))
+            following = next((p for p in item["parts"] if p[0] == "Growing"), following)
+        return following
 
     @staticmethod
     def first(items):
@@ -285,8 +310,8 @@ class Planner:
                     following = None
                     if part is None:
                         following = self.first(items[j:]) if j < len(items) and items[j]["inside"] is not None else None
-                        switch(following or BYTES)
-                        part = following or BYTES
+                        switch(following or self.quiet)
+                        part = following or self.quiet
                     keep(len(run) - k)
                     k = len(run)
                     break
@@ -354,7 +379,7 @@ def plan(captured, bodies, located, indices, main, space, frames):
     def effect(fn, compiled):
         """The plan of one function, over the fields that it uses itself."""
         emission = fn["emission"]
-        code = offsets[emission["code"]]
+        code = offsets[emission["code"]] if "code" in emission else None
         tables = {f["offset"]: "code" if f["offset"] == code else "rows" for f in captured.written_fields if f.get("table")}
         callees, depth, stack = {}, 0, 0
         for item in emission["calls"]:
@@ -369,8 +394,10 @@ def plan(captured, bodies, located, indices, main, space, frames):
                 name = names[index]
                 callees[index] = "resolve" if name.startswith("$resolve") else "none"
         positions = record_positions(fn)
-        planner = Planner(tables, callees, positions[record_output(fn)])
-        steps, _ = planner.steps(planner.items(nodes(parse(bodies[compiled].code))), None, code)
+        planner = Planner(tables, callees, positions[record_output(fn)], "steps" in emission)
+        items = planner.items(nodes(parse(bodies[compiled].code)))
+        planner.place_frame(items, None)
+        steps, _ = planner.steps(items, None, code)
         room = reserved(emission)
         # A callee runs above the frame of its caller.
         return steps, room, planner.opened, depth, max(peaks[compiled], own[compiled] + stack)

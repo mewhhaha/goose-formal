@@ -2268,6 +2268,7 @@
   {"function": "life_note_class_storage_read", "module": "checker_lifetimes.goose", "auto": true, "contracts": "record_writers/life_note_class_storage_read.json"},
   {"function": "life_clear_kills", "module": "checker_lifetimes.goose", "auto": true, "contracts": "record_writers/life_clear_kills.json"},
   {"function": "life_assume_link_nc", "module": "checker_lifetimes.goose", "auto": true, "contracts": "record_writers/life_assume_link_nc.json"},
+  {"function": "opt_index_pool_path", "module": "optimizer.goose", "auto": true, "contracts": "step_writers/opt_index_pool_path.json"},
   {"function": "float_bits", "module": "model.goose", "proofs": "floats/bits"},
   {"function": "set_token_float", "module": "model.goose", "proofs": "floats/setter"},
   {"function": "set_node_float", "module": "model.goose", "proofs": "floats/setter"},

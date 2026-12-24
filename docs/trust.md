@@ -988,7 +988,8 @@ opens one, stores a new number for it and returns that number. Such a
 function writes one exclusive record and
 runs its statements in order. A statement may be a call that writes code,
 a push or a pop of an i64 table, an update of a scalar field, an
-immutable i64 name or a branch. The function may return early, and it may
+immutable i64 name or a branch. The function may return early, also from a
+branch inside a branch, and it may
 return one number. Its value is the record that it leaves. Loops, a mutable name
 and an assignment to a table element are refused. Both readers of the
 checked IR apply the rule on their own.
@@ -1048,6 +1049,34 @@ the same bodies with an honest plan. For [random
 procedures](../tests/procedure_sources.py) the captured source must give
 the record that the compiled program prints, and so must the model of the
 second reader.
+
+#### Functions that write no code
+
+A function that the older shapes refuse is read by the same rule, one
+statement at a time. Then the record needs neither a code buffer nor a list
+of events. A statement may also
+
+- push a row with several columns, or a scalar row of another width;
+- assign a column of an existing row, also with `+=` and `|=`;
+- name a row of a table through a `const` borrow;
+- return or name a Boolean, i32, u32 or byte.
+
+A name for a row stands for the values that the row had at its declaration.
+Both readers refuse the function when any statement changes a table that has
+such a name. They refuse a call with an effect inside a pushed row or in an
+assignment to a row, because Goose takes the address of the row first.
+The captured evidence marks such a function with `steps`. The kernel derives
+the pushed, popped and revised tables and the written fields from the
+captured statements again, and compares them.
+
+The compiled run may hold the scalar fields and the existing rows of all
+tables at once, as the part `Cells`. A store has to hit one column of one
+existing row, with the width of that column. The length of a table and the
+address of its rows cannot change while this part is open. The model
+assumes that scalar fields, headers, rows and allocator metadata are
+pairwise disjoint, and the receipt lists this.
+
+[Adding a statement kind](statement-kinds.md) lists what a new statement needs.
 
 ### Updates of one record in any order
 
