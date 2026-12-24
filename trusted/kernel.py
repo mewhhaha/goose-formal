@@ -1010,8 +1010,12 @@ def stores_column(action, field, nodes):
 
 
 def placed_rows(field, outer, record, nodes, tokens, owner, owners):
-    """List the assignments that replace a whole row of one exclusive table with a constructed one."""
+    """List the assignments that replace a whole row of one exclusive table.
+
+    The new row is a constructed one or a record parameter that is passed by value.
+    """
     found = []
+    values = {n["symbol"] for n in nodes.values() if n["kind"] == 4 and n["type_id"] == record["id"]}
     for action in nodes.values():
         if action["kind"] != 36:
             continue
@@ -1024,8 +1028,9 @@ def placed_rows(field, outer, record, nodes, tokens, owner, owners):
             continue
         if (action["symbol"] != -1 or (action["integer"], tokens[action["token"]]) != (36, "=") or index["third"] != -1
                 or header["type_id"] != outer["id"] or not receiver_member(header, nodes, owner, owners)
-                or (item["kind"], item["type_id"], item["coerced_type"], item["captures"]) != (26, record["id"], -1, -1)
-                or nodes[item["left"]]["type_id"] != record["id"]):
+                or (item["type_id"], item["coerced_type"], item["captures"]) != (record["id"], -1, -1)
+                or not (item["kind"] == 26 and nodes[item["left"]]["type_id"] == record["id"]
+                        or item["kind"] == 17 and item["symbol"] in values)):
             raise ValueError("invalid assignment of a whole row")
         found.append(action["id"])
     return found
@@ -2125,6 +2130,11 @@ def projected_fields(capture, record, stored=None):
         if any(n["kind"] in (17, 18) and n["type_id"] == built["id"] and n["id"] not in owners
                and n["symbol"] != local for n in nodes.values()):
             used |= set(record["fields"])
+    # So does a record passed by value that becomes a whole row.
+    if by_value(record) and "steps" in (capture["functions"][0].get("emission") or {}):
+        owners = {n["left"] for n in nodes.values() if n["kind"] == 21}
+        if any(n["kind"] == 17 and n["type_id"] == record["id"] and n["id"] not in owners for n in nodes.values()):
+            used |= set(record["fields"])
     used |= {field for field, _ in views.values()}
     through = {nodes[n["left"]]["symbol"] for n in nodes.values()
                if n["kind"] == 21 and nodes[n["left"]]["kind"] == 21} & set(record["fields"])
@@ -3204,12 +3214,14 @@ def audit_inputs(kernel, signature, capture, function, target):
                 and len(writable) != (2 if link == "list" else 1)
                 or any("others" in r for r in records[1:])):
             raise ValueError("invalid projected record argument")
-        # Nothing may write beside a record passed by value. Its address can
-        # be that of the caller's own row.
+        # The address of a record passed by value can be that of the caller's own row, so nothing may
+        # write beside it. In a procedure the receipt asks for a copy apart from the written record,
+        # and no procedure hands such a value on.
         for layout in records:
             if by_value(layout) == layout["name"].endswith("&"):
                 raise ValueError("a record's name differs from how it is passed")
-        if any(map(by_value, records)) and not (root["results"] and only_reads(capture["functions"])):
+        if (any(map(by_value, records)) and "steps" not in effect
+                and not (root["results"] and only_reads(capture["functions"]))):
             raise ValueError("expected no writes beside a record passed by value")
         changed = stored_fields(capture) if stores else None
         for position, layout in enumerate(records):

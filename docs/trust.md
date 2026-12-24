@@ -704,6 +704,11 @@ row. The caller supplies canonical scalar bit patterns in declaration
 order. These are ABI assumptions. The abstract input is a list of
 field values. Only the declared ordinals are observed.
 
+The same holds for a value beside the written record of a
+[statement by statement](wasm.md) update. The caller must pass a copy, not a
+row of a table that the function writes. No proved caller does so today,
+because both readers refuse to hand a record value to such a function.
+
 A record that is only read may be shared. Its address may be the one of
 another parameter or of a table row, and the function must not write.
 

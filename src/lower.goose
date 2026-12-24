@@ -637,8 +637,8 @@ fn appended_record(ir: IR, f: Node, param: Node) -> bool {
 }
 
 fn read_value(ir: IR, f: Node, param: Node) -> bool {
-    return param.kind == N_PARAM && value_record(ir, param.ty) && f.left >= 0 &&
-           !appended_record(ir, f, param);
+    return param.kind == N_PARAM && value_record(ir, param.ty) &&
+           (ir.steps || f.left >= 0 && !appended_record(ir, f, param));
 }
 
 // A table field stores an embedded or borrowed array header or a packed
@@ -3360,7 +3360,7 @@ fn edit_cell(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = -1
 // The assignment of a constructed row to a table element.
 fn row_store(ir: IR, n: Node) -> bool {
     return n.kind == N_ASSIGN && n.left >= 0 && n.right >= 0 && ir.nodes[n.left].kind == N_INDEX &&
-           ir.nodes[n.right].kind == N_PRODUCT && ir.nodes[n.left].ty >= 0 && ir.types[ir.nodes[n.left].ty].kind == 8;
+           (ir.nodes[n.right].kind == N_PRODUCT || ir.steps && ir.nodes[n.right].kind == N_NAME) && ir.nodes[n.left].ty >= 0 && ir.types[ir.nodes[n.left].ty].kind == 8;
 }
 
 // An array stored inline in the record has its own update path.
@@ -3512,18 +3512,40 @@ fn edit_row(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = -1)
     let ir = c.ir;
     let row = ir.nodes[n.left];
     check_row(ir, row);
-    let item = scan_node(ir, n.right, N_PRODUCT);
+    let given = receiver >= 0 && ir.nodes[n.right].kind == N_NAME;
+    let item = if given { ir.nodes[n.right] } else { scan_node(ir, n.right, N_PRODUCT) };
     let base = ir.nodes[row.left];
     let slot, key = table_member(c, base, work);
     let header = if base.kind == N_UNARY { ir.nodes[base.left] } else { base };
     let plain = if receiver >= 0 { slot == receiver } else {
         mixed_record(ir, c.function) && work.ordinal == 0 && slot == c.cell && ir.types[header.ty].kind == 6
     };
-    if !plain || n.integer != 36 || n.symbol >= 0 || ir.types[header.ty].flags != 0 || item.ty != row.ty || item.left < 0 || ir.nodes[item.left].ty != row.ty {
+    if !plain || n.integer != 36 || n.symbol >= 0 || ir.types[header.ty].flags != 0 || item.ty != row.ty ||
+       !given && (item.left < 0 || ir.nodes[item.left].ty != row.ty) {
         reject(ir, n, "expected a constructed row for an exclusive slice");
     }
     out.append("S.update(");
     var count = 0;
+    if given {
+        if item.coerced >= 0 || !value_record(ir, item.ty) { reject(ir, item, "expected a record passed by value"); }
+        let from = record_local(c, item);
+        var at = ir.types[row.ty].first;
+        while at >= 0 { out.append("S.apply(~S.revise, "); count++; at = ir.nodes[at].next; }
+        out.append(str("S.member(v", slot, ", ", key, "n)"));
+        at = ir.types[row.ty].first;
+        for i in count {
+            out.append(", S.apply(~S.pair, ");
+            if ir.nodes[row.right].ty == I32 { out.append("S.widen32("); }
+            expr(c, row.right, work, out);
+            if ir.nodes[row.right].ty == I32 { out.push(')'); }
+            out.append(str(", S.apply(~S.pair, S.word(", i, "n), "));
+            given_cell(c, from, at, i, work, out);
+            out.append(")))");
+            at = ir.nodes[at].next;
+        }
+        out.append(str(", v", slot, ", ", key, "n)"));
+        return;
+    }
     var part = item.first;
     while part >= 0 { out.append("S.apply(~S.revise, "); count++; part = ir.nodes[part].next; }
     out.append(str("S.member(v", slot, ", ", key, "n)"));
@@ -11797,7 +11819,8 @@ fn emit_procedure(c: Context, start: i64, work: Work&, out: u8[>..]&) -> bool {
     var param = c.function.first;
     while param >= 0 {
         let ty = ir.nodes[param].ty;
-        if ty != I64 && ty != BOOL && !(ir.steps && step_value(ty)) && !(ty >= 0 && byte_slice(ir.types[ty])) && !projected(ir, ty) { return false; }
+        if ty != I64 && ty != BOOL && !(ir.steps && step_value(ty)) && !(ty >= 0 && byte_slice(ir.types[ty])) &&
+           !(ir.steps && value_record(ir, ty)) && !projected(ir, ty) { return false; }
         param = ir.nodes[param].next;
     }
     work.edited = slot;
@@ -12753,6 +12776,17 @@ fn initial_cell(c: Context, part: Node, work: Work&, out: u8[>..]&) {
     } else { reject(ir, value, "unsupported table initializer"); }
 }
 
+// A record passed by value becomes a row of a table as a whole.
+fn given_cell(c: Context, slot: i64, field: i64, ordinal: i64, work: Work&, out: u8[>..]&) {
+    let ty = c.ir.nodes[field].ty;
+    if ty != BOOL && ty != U8 && ty != I32 && ty != I64 && ty != U32 && ty != U64 {
+        reject(c.ir, c.ir.nodes[field], "unsupported record field");
+    }
+    work.fields.push(field);
+    if ty == BOOL { out.append(str("S.choose(S.member(v", slot, ", ", ordinal, "n), S.word(1n), S.word(0n))")); }
+    else { out.append(str("S.member(v", slot, ", ", ordinal, "n)")); }
+}
+
 fn push_item(c: Context, item_id: i64, element: i64, work: Work&, out: u8[>..]&) {
     let ir = c.ir;
     let item = ir.nodes[item_id];
@@ -12763,6 +12797,21 @@ fn push_item(c: Context, item_id: i64, element: i64, work: Work&, out: u8[>..]&)
         out.append("R.cons(");
         expr(c, item_id, work, out);
         out.append(", R.empty())");
+        return;
+    }
+    if ir.steps && item.kind == N_NAME && value_record(ir, element) {
+        let slot = record_local(c, item);
+        var field = ir.types[element].first;
+        var count = 0;
+        while field >= 0 {
+            out.append("R.cons(");
+            given_cell(c, slot, field, count, work, out);
+            out.append(", ");
+            field = ir.nodes[field].next;
+            count++;
+        }
+        out.append("R.empty()");
+        for i in count { out.push(')'); }
         return;
     }
     if item.kind == N_NAME && ir.types[element].kind == 8 {

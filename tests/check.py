@@ -4254,6 +4254,7 @@ def core_checks(work):
     import fall_through
     import record_positions
     import record_values
+    import step_rows
     import built_records
     import packed_words
     import record_transfer
@@ -4314,6 +4315,7 @@ def core_checks(work):
         (record_positions.verify,),
         (record_positions.positions, work, GOOSEW),
         (record_values.verify,),
+        (step_rows.verify,),
         (record_values.unsupported, work, GOOSEW),
         (record_values.conditions, work),
         (built_records.copies,),

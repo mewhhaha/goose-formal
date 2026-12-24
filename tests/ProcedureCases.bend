@@ -590,3 +590,45 @@ def frame_kept_refused() ->
 def read_view_ends_refused() ->
   {one_byte(W.Switch{W.Reading{},W.Keep{4n,W.Switch{W.Buffer{},W.Keep{15n,W.Arrived{}}}}},load_view(overwrite(read_view()))) == S.Fault{} : S.Value}:
   {==}
+
+# A record passed by value fills a row only as a whole: every field has the
+# place and the width of its column, and the sizes agree.
+def row_columns() -> W.Slot:
+  W.Column{0n,0n,W.Word{},W.Column{8n,1n,W.Dword{},W.Column{12n,2n,W.Boolean{},W.Unknown{}}}}
+
+def given(at: Nat, value: W.Slot, rest: W.Slot) -> W.Slot:
+  W.Cell{0n,W.Long{5n},W.Cell{at,value,rest}}
+
+def flag_last(b: Bool) -> W.Slot:
+  W.Cell{12n,W.Flag{b},W.Unknown{}}
+
+def growing_rows() -> W.State:
+  W.Writing{W.Saved{},Nil{},Nil{},0n,0n,13n,W.Area{0n,W.BaseLocals{},W.Building{13n,1n,row_columns(),row_columns(),Nil{},Nil{},False{},Nil{}}}}
+
+def pushed_value(fields: W.Slot, size: Nat) -> W.Flow:
+  W.transfer(W.Record{1000n,0n,W.ReadOnly{fields}},growing_rows(),size,W.Frontier{0n,13n},W.BaseLocals{},W.EmptyStack{})
+
+def fits(f: W.Flow) -> Bool:
+  match f:
+    case W.Fork{b,yes,no}: b
+    case _: False{}
+
+def value_fits(b: Bool) -> {fits(pushed_value(given(8n,W.Full32{6n},flag_last(b)),13n)) == True{} : Bool}:
+  {==}
+
+def value_cells(b: Bool) ->
+  {W.row_scalars(W.given_row(row_columns(),given(8n,W.Full32{6n},flag_last(b))),Nil{})
+    == [S.Scalar{Bool.pick(Nat,b,1n,0n)},S.Scalar{6n},S.Scalar{5n}] : List<&2,S.Cell>}:
+  {==}
+
+def value_size_refused(b: Bool) -> {fits(pushed_value(given(8n,W.Full32{6n},flag_last(b)),12n)) == False{} : Bool}:
+  {==}
+
+def value_width_refused(b: Bool) -> {fits(pushed_value(given(8n,W.Small{6n},flag_last(b)),13n)) == False{} : Bool}:
+  {==}
+
+def value_place_refused(b: Bool) -> {fits(pushed_value(given(9n,W.Full32{6n},flag_last(b)),13n)) == False{} : Bool}:
+  {==}
+
+def value_field_missing() -> {fits(pushed_value(given(8n,W.Full32{6n},W.Unknown{}),13n)) == False{} : Bool}:
+  {==}
