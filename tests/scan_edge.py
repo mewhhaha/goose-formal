@@ -118,8 +118,10 @@ SHAPES = [
     ("s.rows[s.n].packed = x; s.small.push(x as i32);", "", None),
     ("s.rows[s.n].packed = x; append(s, x);", "", "expected a push to a separate table in the entry"),
     ("s.rows[s.n].packed = x; s.small.push(x as i32); s.other.push(x as i32);", "", "expected pushes to one table"),
-    ("s.own[s.n].packed = x; s.small.push(x as i32);", "", "expected a mutable slice beside the push"),
-    ("let i = s.small.len; s.small.push(x as i32); return i;", " -> i64", "a narrowed push cannot return its index"),
+    # The general rule reads these two, a store to a growing array beside the
+    # push and a returned index.
+    ("s.own[s.n].packed = x; s.small.push(x as i32);", "", None),
+    ("let i = s.small.len; s.small.push(x as i32); return i;", " -> i64", None),
 ]
 
 
@@ -133,7 +135,7 @@ def shapes():
                                  capture_output=True, text=True)
             if (run.returncode == 0) != (reason is None) or (reason and reason not in run.stderr):
                 raise AssertionError(f"{body}: {run.stdout[-300:]}{run.stderr[-600:]}")
-    print("Rejected", len(SHAPES) - 1, "unsupported pushes")
+    print("Rejected", sum(reason is not None for _, _, reason in SHAPES), "unsupported pushes")
 
 
 def mutations(folder, receipt, capture):

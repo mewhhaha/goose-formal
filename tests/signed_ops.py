@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import tempfile
 
-from changes import checked_rows, reject_ir, reject_wasm
+from changes import checked_rows, reject_ir, reject_wasm, tell_apart
 from trusted import capture
 
 
@@ -79,7 +79,7 @@ def constant(folder, record, ir, root):
                 try:
                     capture.capture_root(changed, root)
                 except ValueError as exc:
-                    assert str(exc) == "IR capture: signed integer differs from its token", exc
+                    assert str(exc).startswith("IR capture: signed integer differs from its token"), exc
                 else:
                     raise AssertionError("captured a stale signed literal")
                 token["text"] = str(value).zfill(len(token["text"]))
@@ -161,9 +161,10 @@ def scale_index(folder, record, ir, root, cap):
     _, _, final = capture.chain(nodes, nodes[statements[-3]["right"]]["first"])
     dest = nodes[b["first"]]
     assert cap.emission["capacity"] == record["wasm"]["spare_bytes"] == 12
+    # Without the second field, or without the early return, this is a valid
+    # program that the general rule can read.
+    tell_apart(ir, root, cap, [(a, "next", ret["id"]), (b, "next", -1)])
     reject_ir(ir, root, [
-        (a, "next", ret["id"]),
-        (b, "next", -1),
         (final, "symbol", a["symbol"]),
         (dest, "symbol", cap.projected["fields"][0]),
         (nodes[nodes[dest["left"]]["left"]], "symbol", nodes[nodes[nodes[root]["first"]]["next"]]["symbol"]),

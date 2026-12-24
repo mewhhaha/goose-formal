@@ -41,7 +41,7 @@ fn unwind(s: Stack&, kind: i32) {
 root struct Grid { rows: Row[>..], bits: u64[>..], last: i64, seen: bool }
 
 // Rounds store into the rows that they go over.
-fn mark(g: Grid&, kind: i32) {
+fn mark_kind(g: Grid&, kind: i32) {
     for i in 0..g.rows.len {
         if g.rows[i].kind == kind { g.rows[i].next = i; g.rows[i].mark = true; }
     }
