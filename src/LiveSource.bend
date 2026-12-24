@@ -1,6 +1,5 @@
 import Base
 import ./Bits.bend as B
-import ./Model.bend as Model
 import ./RowPush.bend as R
 import ./Semantics.bend as S
 
@@ -281,11 +280,3 @@ def worked_src(+p: S.Policy, +v: S.Value, +x: S.Value, +y: S.Value, +r: S.Value,
 
 def guard_src(+p: S.Policy, +v: S.Value, +x: S.Value, +y: S.Value, +r: S.Value, +w: S.Value, +b: S.Value, +q: S.Value, +h: S.Value) -> S.Value:
   guard_step(worked_src,p,v,x,y,r,w,b,q,h)
-
-# The tied statements are the model of the whole function.
-def linked_source(+p0: List<&2,List<&2,Nat>>,+p1: List<&2,List<&2,Nat>>,+p2: List<&2,List<&2,Nat>>,+p3: List<&2,List<&2,Nat>>,+p4:Nat,+p5:Nat,+p6: List<&2,List<&2,Nat>>,+p7: List<&2,List<&2,Nat>>,+p8: List<&2,List<&2,Nat>>,+p9: List<&2,List<&2,Nat>>,+p10: List<&2,List<&2,Nat>>,+p11:Nat,+p12:Nat,+p13:Nat,+p14:Bool,+p15:Nat,+p16: List<&2,List<&2,Nat>>,+p17: List<&2,List<&2,Nat>>,+p18: List<&2,List<&2,Nat>>,+p19: List<&2,List<&2,Nat>>,+p20: List<&2,List<&2,Nat>>,+p21:Bool,+p22:Nat,+p23: List<&2,List<&2,Nat>>,+p24:Nat,+p25:Bool) ->
-  {Model.run(p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10,p11,p12,p13,p14,p15,p16,p17,p18,p19,p20,p21,p22,p23,p24,p25) ==
-   guard_src(S.Exact{},S.put(1n, S.table(p0), S.put(7n, S.table(p1), S.put(9n, S.table(p2), S.put(60n, S.table(p3), S.put(72n, S.word(p4), S.put(81n, S.word(p5), S.put(85n, S.table(p6), S.put(86n, S.table(p7), S.put(87n, S.table(p8), S.put(88n, S.table(p9), S.put(89n, S.table(p10), S.put(121n, S.word(p11), S.put(129n, S.word(p12), S.put(130n, S.word(p13), S.put(143n, S.bit(p14), S.put(155n, S.word(p15), S.put(214n, S.table(p16), S.put(215n, S.table(p17), S.put(248n, S.table(p18), S.put(249n, S.table(p19), S.put(265n, S.table(p20), S.put(287n, S.bit(p21), S.put(290n, S.word(p22), S.put(315n, S.table(p23), S.blank())))))))))))))))))))))))),S.word64(p24),S.bit(p25),S.blank(),S.blank(),S.blank(),S.blank(),S.blank()) : S.Value}:
-  match p25:
-    case False{}: {==}
-    case True{}: {==}

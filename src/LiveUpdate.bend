@@ -46,6 +46,13 @@ def guard_by(+u: Nat, +p: S.Policy, +v: S.Value, +x: S.Value, +y: S.Value, +r: S
 def Ready(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat) -> Data:
   Both(K.Listed(l,x),Both(K.Growing(c,l,x),Both(K.Held(c,x),Both(K.Long(l,x),K.Wide(u,l)))))
 
+def tick_is(+u: Nat, +v: S.Value, +x: S.Value, +y: S.Value, +r: S.Value, +w: S.Value, +b: S.Value, +q: S.Value, +h: S.Value) ->
+  {S.bind(L.more(S.Exact{},v,72n),+v => L.assign_by(L.fit_src,u,S.Exact{},v,x,y,r,w,b,q,h)) == tick_by(u,S.Exact{},v,x,y,r,w,b,q,h) : S.Value}: {==}
+
+def clock_apart(+l: D.Life, +n: Nat) -> {D.cells(D.with_clock(l,n)) == D.cells(l) : List<&2,List<&2,Nat>>}:
+  match l:
+    case D.Life{+roots,+cells,+frames,+clock,+globals,+bits,+words,+holding,+groups,+live,+grown,+epoch,+local,+nearby,+dirty,+marked,+slots,+mutated}: {==}
+
 def ticked(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +next: Next(D.clock(l)), +ready: Ready(u,c,l,x)) ->
   {state(c,D.written(c,D.with_cells(D.with_clock(l,D.more(D.clock(l))),S.replaced(D.cells(l),x,13n,V.byte(on))),x,on)) == tick_by(u,S.Exact{},state(c,l),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank()) : S.Value}:
   match l:
@@ -55,9 +62,12 @@ def ticked(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +next: Next(D.c
       (has,rest) = rest
       (long,wide) = rest
       +l : D.Life = D.Life{roots,cells,frames,clock,globals,bits,words,holding,groups,live,grown,epoch,local,nearby,dirty,marked,slots,mutated}
-      +t : D.Life = D.with_clock(l,D.more(clock))
-      %A.more_clock(c,l,next) : {state(c,D.written(c,D.with_cells(t,S.replaced(cells,x,13n,V.byte(on))),x,on)) == S.bind(_,+v => L.assign_by(L.fit_src,u,S.Exact{},v,S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank())) : S.Value}
-      K.assigned(u,c,t,x,on,listed,more,has,long,wide)
+      +t : D.Life = D.with_clock(l,D.more(D.clock(l)))
+      +new = state(c,D.written(c,D.with_cells(t,S.replaced(D.cells(l),x,13n,V.byte(on))),x,on))
+      %tick_is(u,state(c,l),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank()) : {new == _ : S.Value}
+      K.then_by(+v => L.assign_by(L.fit_src,u,S.Exact{},v,S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank()),state(c,t),D.record(c,t),new,L.more(S.Exact{},state(c,l),72n),{==},A.more_clock(c,l,next),
+        (%clock_apart(l,D.more(D.clock(l))) : {state(c,D.written(c,D.with_cells(t,S.replaced(_,x,13n,V.byte(on))),x,on)) == L.assign_by(L.fit_src,u,S.Exact{},state(c,t),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank()) : S.Value}
+          K.assigned(u,c,t,x,on,listed,more,has,long,wide)))
 
 def both_bits(+a: Bool, +b: Bool) -> {S.bit(Bool.and(a,b)) == S.binary(S.And{},S.Exact{},S.bit(a),S.bit(b)) : S.Value}:
   match a:
@@ -71,19 +81,38 @@ def visible_asked(+c: D.Fixed, +l: D.Life, +x: Nat, +inside: In(x,D.cells(l))) -
   %K.in_frame_zero(c,l,x,inside) : {new == S.binary(S.And{},S.Exact{},S.bit(Bool.not(D.discovery(c))),_) : S.Value}
   both_bits(Bool.not(D.discovery(c)),D.outermost(l,x))
 
+def visible_is(+u: Nat, +v: S.Value, +x: S.Value, +y: S.Value, +r: S.Value, +w: S.Value, +b: S.Value, +q: S.Value, +h: S.Value) ->
+  {S.bind(S.choose(S.binary(S.And{},S.Exact{},S.invert(S.member(v,143n)),L.at_root(S.Exact{},v,x)),L.more(S.Exact{},v,130n),v),+v => tick_by(u,S.Exact{},v,x,y,r,w,b,q,h)) == visible_by(u,S.Exact{},v,x,y,r,w,b,q,h) : S.Value}: {==}
+
+def risen(+c: D.Fixed, +l: D.Life, +x: Nat, +inside: In(x,D.cells(l)), +up: Next(D.epoch(l))) ->
+  {state(c,D.with_epoch(l,D.raised(D.visible(c,l,x),D.epoch(l)))) ==
+   S.choose(S.binary(S.And{},S.Exact{},S.invert(S.member(state(c,l),143n)),L.at_root(S.Exact{},state(c,l),S.word(x))),L.more(S.Exact{},state(c,l),130n),state(c,l)) : S.Value}:
+  +new = state(c,D.with_epoch(l,D.raised(D.visible(c,l,x),D.epoch(l))))
+  %visible_asked(c,l,x,inside) : {new == S.choose(_,L.more(S.Exact{},state(c,l),130n),state(c,l)) : S.Value}
+  %A.more_epoch(c,l,up) : {new == S.choose(S.bit(D.visible(c,l,x)),_,state(c,l)) : S.Value}
+  A.pick_epoch(c,l,D.visible(c,l,x),D.more(D.epoch(l)))
+
+def entered_is(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +n: Nat) ->
+  {D.with_cells(D.with_clock(D.with_epoch(l,n),D.more(D.clock(D.with_epoch(l,n)))),S.replaced(D.cells(D.with_epoch(l,n)),x,13n,V.byte(on))) ==
+   (+t : D.Life = D.with_clock(D.with_epoch(l,n),D.more(D.clock(D.with_epoch(l,n)))) D.with_cells(t,S.replaced(D.cells(t),x,13n,V.byte(on)))) : D.Life}:
+  match l:
+    case D.Life{+roots,+cells,+frames,+clock,+globals,+bits,+words,+holding,+groups,+live,+grown,+epoch,+local,+nearby,+dirty,+marked,+slots,+mutated}: {==}
+
 def seen(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +inside: In(x,D.cells(l)), +up: Next(D.epoch(l)), +next: Next(D.clock(l)),
          +ready: Ready(u,c,D.with_epoch(l,D.raised(D.visible(c,l,x),D.epoch(l))),x)) ->
   {state(c,D.written(c,D.entered(c,l,x,on),x,on)) == visible_by(u,S.Exact{},state(c,l),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank()) : S.Value}:
   match l:
     case D.Life{+roots,+cells,+frames,+clock,+globals,+bits,+words,+holding,+groups,+live,+grown,+epoch,+local,+nearby,+dirty,+marked,+slots,+mutated}:
       +l : D.Life = D.Life{roots,cells,frames,clock,globals,bits,words,holding,groups,live,grown,epoch,local,nearby,dirty,marked,slots,mutated}
-      +b = D.visible(c,l,x)
-      +t : D.Life = D.with_epoch(l,D.raised(b,epoch))
+      +n = D.raised(D.visible(c,l,x),D.epoch(l))
+      +t : D.Life = D.with_epoch(l,n)
       +new = state(c,D.written(c,D.entered(c,l,x,on),x,on))
-      %visible_asked(c,l,x,inside) : {new == S.bind(S.choose(_,L.more(S.Exact{},state(c,l),130n),state(c,l)),+v => tick_by(u,S.Exact{},v,S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank())) : S.Value}
-      %A.more_epoch(c,l,up) : {new == S.bind(S.choose(S.bit(b),_,state(c,l)),+v => tick_by(u,S.Exact{},v,S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank())) : S.Value}
-      %A.pick_epoch(c,l,b,D.more(epoch)) : {new == S.bind(_,+v => tick_by(u,S.Exact{},v,S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank())) : S.Value}
-      ticked(u,c,t,x,on,next,ready)
+      %visible_is(u,state(c,l),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank()) : {new == _ : S.Value}
+      K.then_by(+v => tick_by(u,S.Exact{},v,S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank()),state(c,t),D.record(c,t),new,
+        S.choose(S.binary(S.And{},S.Exact{},S.invert(S.member(state(c,l),143n)),L.at_root(S.Exact{},state(c,l),S.word(x))),L.more(S.Exact{},state(c,l),130n),state(c,l)),
+        {==},risen(c,l,x,inside,up),
+        (%entered_is(c,l,x,on,n) : {state(c,D.written(c,_,x,on)) == tick_by(u,S.Exact{},state(c,t),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank()) : S.Value}
+          ticked(u,c,t,x,on,next,ready)))
 
 # The bit of the symbol's slot, when the cell has a symbol with one.
 def stored_when(+c: D.Fixed, +l: D.Life, +b: Bool, +xs: List<&2,List<&2,Nat>>, +y: S.Value, yes: @e:On(b) -> {state(c,D.with_slots(l,xs)) == y : S.Value}) ->
@@ -188,14 +217,26 @@ def counted_if(+b: Bool, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool) -> D.Life:
   +l : D.Life = D.with_live(l,D.counting(b,on,D.live(l)))
   D.with_slots(l,D.stored(Bool.and(b,D.chosen(c,l,x)),D.turned(on,D.slots(l),D.place(c,l,x)),D.slots(l)))
 
+def globals_is(+v: S.Value, +x: S.Value, +y: S.Value, +r: S.Value, +w: S.Value, +b: S.Value, +q: S.Value, +h: S.Value) ->
+  {S.bind(L.more(S.Exact{},v,81n),+v => L.counted_src(S.Exact{},v,x,y,r,w,b,q,h)) == S.choose(S.bit(True{}),L.globals_src(S.Exact{},v,x,y,r,w,b,q,h),v) : S.Value}: {==}
+
+def counting_is(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool) ->
+  {slot_of(c,D.with_live(D.with_globals(l,D.more(D.globals(l))),Bool.pick(Nat,on,D.more(D.live(D.with_globals(l,D.more(D.globals(l))))),D.fewer(D.live(D.with_globals(l,D.more(D.globals(l))))))),x,on) ==
+   counted_if(True{},c,l,x,on) : D.Life}:
+  match l:
+    case D.Life{+roots,+cells,+frames,+clock,+globals,+bits,+words,+holding,+groups,+live,+grown,+epoch,+local,+nearby,+dirty,+marked,+slots,+mutated}: {==}
+
 def counted(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +b: Bool, +inside: In(x,D.cells(l)), +next: Next(D.globals(l)), +count: Countable(on,b,D.live(l)), ok: Symbol(c,l,x)) ->
   {state(c,counted_if(b,c,l,x,on)) == S.choose(S.bit(b),L.globals_src(S.Exact{},state(c,l),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank()),state(c,l)) : S.Value}:
   match l b:
     case D.Life{+roots,+cells,+frames,+clock,+globals,+bits,+words,+holding,+groups,+live,+grown,+epoch,+local,+nearby,+dirty,+marked,+slots,+mutated} True{}:
       +l : D.Life = D.Life{roots,cells,frames,clock,globals,bits,words,holding,groups,live,grown,epoch,local,nearby,dirty,marked,slots,mutated}
-      +t : D.Life = D.with_globals(l,D.more(globals))
-      %A.more_globals(c,l,next) : {state(c,counted_if(True{},c,l,x,on)) == S.bind(_,+v => L.counted_src(S.Exact{},v,S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank())) : S.Value}
-      lived(c,t,x,on,inside,count,ok)
+      +t : D.Life = D.with_globals(l,D.more(D.globals(l)))
+      %globals_is(state(c,l),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank()) : {state(c,counted_if(True{},c,l,x,on)) == _ : S.Value}
+      K.then_by(+v => L.counted_src(S.Exact{},v,S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank()),state(c,t),D.record(c,t),state(c,counted_if(True{},c,l,x,on)),L.more(S.Exact{},state(c,l),81n),
+        {==},A.more_globals(c,l,next),
+        (%counting_is(c,l,x,on) : {state(c,_) == L.counted_src(S.Exact{},state(c,t),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank()) : S.Value}
+          lived(c,t,x,on,inside,count,ok)))
     case D.Life{+roots,+cells,+frames,+clock,+globals,+bits,+words,+holding,+groups,+live,+grown,+epoch,+local,+nearby,+dirty,+marked,+slots,+mutated} False{}: {==}
 
 # What the update needs, apart from the row of the symbol.
@@ -205,6 +246,13 @@ def Fits(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool) -> Data:
 
 def after_count(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool) -> D.Life:
   D.written(c,D.entered(c,D.counted(c,l,x,on),x,on),x,on)
+
+def shared_is(+u: Nat, +v: S.Value, +x: S.Value, +y: S.Value, +r: S.Value, +w: S.Value, +b: S.Value, +q: S.Value, +h: S.Value) ->
+  {S.bind(S.choose(L.global(S.Exact{},r),L.globals_src(S.Exact{},v,x,y,r,w,b,q,h),v),+v => visible_by(u,S.Exact{},v,x,y,r,w,b,q,h)) == shared_by(u,S.Exact{},v,x,y,r,w,b,q,h) : S.Value}: {==}
+
+def counted_is(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool) -> {counted_if(D.shared(c,x),c,l,x,on) == D.counted(c,l,x,on) : D.Life}: {==}
+
+def global_is(+c: D.Fixed, +x: Nat) -> {S.bit(D.shared(c,x)) == L.global(S.Exact{},S.Good{S.Row{S.row_at(D.keys(c),x)}}) : S.Value}: {==}
 
 def shared(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +fits: Fits(u,c,l,x,on), ok: Symbol(c,l,x)) ->
   {state(c,after_count(c,l,x,on)) == shared_by(u,S.Exact{},state(c,l),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank()) : S.Value}:
@@ -217,17 +265,32 @@ def shared(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +fits: Fits(u,c
       (up,rest) = rest
       (tick,ready) = rest
       +l : D.Life = D.Life{roots,cells,frames,clock,globals,bits,words,holding,groups,live,grown,epoch,local,nearby,dirty,marked,slots,mutated}
-      %counted(c,l,x,on,D.shared(c,x),inside,next,count,ok) : {state(c,after_count(c,l,x,on)) == S.bind(_,+v => visible_by(u,S.Exact{},v,S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank())) : S.Value}
-      seen(u,c,D.counted(c,l,x,on),x,on,inside,up,tick,ready)
+      +new = state(c,after_count(c,l,x,on))
+      +t : D.Life = D.counted(c,l,x,on)
+      %shared_is(u,state(c,l),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank()) : {new == _ : S.Value}
+      K.then_by(+v => visible_by(u,S.Exact{},v,S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank()),state(c,t),D.record(c,t),new,
+        S.choose(L.global(S.Exact{},S.Good{S.Row{S.row_at(D.keys(c),x)}}),L.globals_src(S.Exact{},state(c,l),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank()),state(c,l)),
+        {==},(%counted_is(c,l,x,on) : {state(c,_) == S.choose(L.global(S.Exact{},S.Good{S.Row{S.row_at(D.keys(c),x)}}),L.globals_src(S.Exact{},state(c,l),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank()),state(c,l)) : S.Value}
+          (%global_is(c,x) : {state(c,counted_if(D.shared(c,x),c,l,x,on)) == S.choose(_,L.globals_src(S.Exact{},state(c,l),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank()),state(c,l)) : S.Value}
+            counted(c,l,x,on,D.shared(c,x),inside,next,count,ok))),
+        seen(u,c,t,x,on,inside,up,tick,ready))
+
+def keyed_is(+u: Nat, +v: S.Value, +x: S.Value, +y: S.Value, +r: S.Value, +w: S.Value, +b: S.Value, +q: S.Value, +h: S.Value) ->
+  {S.bind(S.apply(~S.index,S.member(v,60n),x),+r => shared_by(u,S.Exact{},v,x,y,r,w,b,q,h)) == keyed_by(u,S.Exact{},v,x,y,r,w,b,q,h) : S.Value}: {==}
+
+def key_row(+c: D.Fixed, +l: D.Life, +x: Nat, +here: In(x,D.keys(c))) ->
+  {S.Good{S.Row{S.row_at(D.keys(c),x)}} == S.apply(~S.index,S.member(state(c,l),60n),S.word(x)) : S.Value}:
+  %A.get_keys(c,l) : {S.Good{S.Row{S.row_at(D.keys(c),x)}} == S.apply(~S.index,_,S.word(x)) : S.Value}
+  %Equal.sym(Bool,Nat.is_lt(x,S.rows(D.keys(c))),True{},here) : {S.Good{S.Row{S.row_at(D.keys(c),x)}} == S.within(_,S.Good{S.Row{S.row_at(D.keys(c),x)}}) : S.Value}
+  {==}
 
 def keyed(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +fits: Fits(u,c,l,x,on), ok: Symbol(c,l,x)) ->
   {state(c,after_count(c,l,x,on)) == keyed_by(u,S.Exact{},state(c,l),S.word(x),S.bit(on),S.blank(),S.blank(),S.blank(),S.blank(),S.blank()) : S.Value}:
   (inside,rest) = fits
   (here,rest) = rest
-  %A.get_keys(c,l) : {state(c,after_count(c,l,x,on)) == S.bind(S.apply(~S.index,_,S.word(x)),+r => shared_by(u,S.Exact{},state(c,l),S.word(x),S.bit(on),r,S.blank(),S.blank(),S.blank(),S.blank())) : S.Value}
-  %Equal.sym(Bool,Nat.is_lt(x,S.rows(D.keys(c))),True{},here) :
-    {state(c,after_count(c,l,x,on)) == S.bind(S.within(_,S.Good{S.Row{S.row_at(D.keys(c),x)}}),+r => shared_by(u,S.Exact{},state(c,l),S.word(x),S.bit(on),r,S.blank(),S.blank(),S.blank(),S.blank())) : S.Value}
-  shared(u,c,l,x,on,fits,ok)
+  %keyed_is(u,state(c,l),S.word(x),S.bit(on),S.blank(),S.blank(),S.blank(),S.blank(),S.blank()) : {state(c,after_count(c,l,x,on)) == _ : S.Value}
+  K.then_by(+r => shared_by(u,S.Exact{},state(c,l),S.word(x),S.bit(on),r,S.blank(),S.blank(),S.blank(),S.blank()),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.Row{S.row_at(D.keys(c),x)},state(c,after_count(c,l,x,on)),
+    S.apply(~S.index,S.member(state(c,l),60n),S.word(x)),{==},key_row(c,l,x,here),shared(u,c,l,x,on,fits,ok))
 
 def worked_asked(+c: D.Fixed, +l: D.Life, +x: Nat, +inside: In(x,D.cells(l))) ->
   {S.bit(Bool.and(D.worker(c),D.outermost(l,x))) == S.binary(S.And{},S.Exact{},S.member(state(c,l),287n),L.at_root(S.Exact{},state(c,l),S.word(x))) : S.Value}:
@@ -236,18 +299,27 @@ def worked_asked(+c: D.Fixed, +l: D.Life, +x: Nat, +inside: In(x,D.cells(l))) ->
   %K.in_frame_zero(c,l,x,inside) : {new == S.binary(S.And{},S.Exact{},S.bit(D.worker(c)),_) : S.Value}
   both_bits(D.worker(c),D.outermost(l,x))
 
+def worked_is(+u: Nat, +v: S.Value, +x: S.Value, +y: S.Value, +r: S.Value, +w: S.Value, +b: S.Value, +q: S.Value, +h: S.Value) ->
+  {S.bind(S.choose(S.binary(S.And{},S.Exact{},S.member(v,287n),L.at_root(S.Exact{},v,x)),L.more(S.Exact{},v,290n),v),+v => keyed_by(u,S.Exact{},v,x,y,r,w,b,q,h)) == worked_by(u,S.Exact{},v,x,y,r,w,b,q,h) : S.Value}: {==}
+
+def moved(+c: D.Fixed, +l: D.Life, +x: Nat, +inside: In(x,D.cells(l)), +work: Next(D.mutated(l))) ->
+  {state(c,D.worked(c,l,x)) == S.choose(S.binary(S.And{},S.Exact{},S.member(state(c,l),287n),L.at_root(S.Exact{},state(c,l),S.word(x))),L.more(S.Exact{},state(c,l),290n),state(c,l)) : S.Value}:
+  +new = state(c,D.worked(c,l,x))
+  +b = Bool.and(D.worker(c),D.outermost(l,x))
+  %worked_asked(c,l,x,inside) : {new == S.choose(_,L.more(S.Exact{},state(c,l),290n),state(c,l)) : S.Value}
+  %A.more_mutated(c,l,work) : {new == S.choose(S.bit(b),_,state(c,l)) : S.Value}
+  A.pick_mutated(c,l,b,D.more(D.mutated(l)))
+
 def worked(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +work: Next(D.mutated(l)), +fits: Fits(u,c,l,x,on), ok: Symbol(c,l,x)) ->
   {state(c,D.changed(c,l,x,on)) == worked_by(u,S.Exact{},state(c,l),S.word(x),S.bit(on),S.blank(),S.blank(),S.blank(),S.blank(),S.blank()) : S.Value}:
   match l:
     case D.Life{+roots,+cells,+frames,+clock,+globals,+bits,+words,+holding,+groups,+live,+grown,+epoch,+local,+nearby,+dirty,+marked,+slots,+mutated}:
       (inside,rest) = fits
       +l : D.Life = D.Life{roots,cells,frames,clock,globals,bits,words,holding,groups,live,grown,epoch,local,nearby,dirty,marked,slots,mutated}
-      +b = Bool.and(D.worker(c),D.outermost(l,x))
-      +t : D.Life = D.with_mutated(l,D.raised(b,mutated))
-      %worked_asked(c,l,x,inside) : {state(c,D.changed(c,l,x,on)) == S.bind(S.choose(_,L.more(S.Exact{},state(c,l),290n),state(c,l)),+v => keyed_by(u,S.Exact{},v,S.word(x),S.bit(on),S.blank(),S.blank(),S.blank(),S.blank(),S.blank())) : S.Value}
-      %A.more_mutated(c,l,work) : {state(c,D.changed(c,l,x,on)) == S.bind(S.choose(S.bit(b),_,state(c,l)),+v => keyed_by(u,S.Exact{},v,S.word(x),S.bit(on),S.blank(),S.blank(),S.blank(),S.blank(),S.blank())) : S.Value}
-      %A.pick_mutated(c,l,b,D.more(mutated)) : {state(c,D.changed(c,l,x,on)) == S.bind(_,+v => keyed_by(u,S.Exact{},v,S.word(x),S.bit(on),S.blank(),S.blank(),S.blank(),S.blank(),S.blank())) : S.Value}
-      keyed(u,c,t,x,on,fits,ok)
+      +t : D.Life = D.worked(c,l,x)
+      %worked_is(u,state(c,l),S.word(x),S.bit(on),S.blank(),S.blank(),S.blank(),S.blank(),S.blank()) : {state(c,D.changed(c,l,x,on)) == _ : S.Value}
+      K.then_by(+v => keyed_by(u,S.Exact{},v,S.word(x),S.bit(on),S.blank(),S.blank(),S.blank(),S.blank(),S.blank()),state(c,t),D.record(c,t),state(c,D.changed(c,l,x,on)),S.choose(S.binary(S.And{},S.Exact{},S.member(state(c,l),287n),L.at_root(S.Exact{},state(c,l),S.word(x))),L.more(S.Exact{},state(c,l),290n),state(c,l)),{==},moved(c,l,x,inside,work),
+        keyed(u,c,t,x,on,fits,ok))
 
 # An unchanged cell ends the call, so only a change needs the rest.
 def turned_to(+a: Bool, +on: Bool, +new: S.Value, +src: S.Value, +old: S.Value, same: @yes:On(V.differs(a,on)) -> {new == src : S.Value}) ->

@@ -6,6 +6,7 @@ import ./LiveEntry.bend as N
 import ./LiveSource.bend as Q
 import ./LiveState.bend as D
 import ./LiveSummary.bend as M
+import ./LiveTie.bend as Tie
 import ./LiveUpdate.bend as Y
 import ./Model.bend as Model
 import ./Requires.bend as Requires
@@ -38,9 +39,14 @@ def after(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +ok: N.Holds(N.from_cells
 
 def final_state(+p0: List<&2,List<&2,Nat>>,+p1: List<&2,List<&2,Nat>>,+p2: List<&2,List<&2,Nat>>,+p3: List<&2,List<&2,Nat>>,+p4: Nat,+p5: Nat,+p6: List<&2,List<&2,Nat>>,+p7: List<&2,List<&2,Nat>>,+p8: List<&2,List<&2,Nat>>,+p9: List<&2,List<&2,Nat>>,+p10: List<&2,List<&2,Nat>>,+p11: Nat,+p12: Nat,+p13: Nat,+p14: Bool,+p15: Nat,+p16: List<&2,List<&2,Nat>>,+p17: List<&2,List<&2,Nat>>,+p18: List<&2,List<&2,Nat>>,+p19: List<&2,List<&2,Nat>>,+p20: List<&2,List<&2,Nat>>,+p21: Bool,+p22: Nat,+p23: List<&2,List<&2,Nat>>,+p24: Nat,+p25: Bool, +ok: {G.eval(Requires.entry(),C.inputs(p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10,p11,p12,p13,p14,p15,p16,p17,p18,p19,p20,p21,p22,p23,p24,p25),S.Exact{}) == S.bit(True{}) : S.Value}) ->
   {S.Good{D.record(D.Fixed{p3,p8,p14,p15,p21,p23},D.final(D.Fixed{p3,p8,p14,p15,p21,p23},D.Life{p0,p1,p2,p4,p5,p6,p7,p9,p10,p11,p12,p13,p16,p17,p18,p19,p20,p22},S.bits64(p24),p25))} == Model.run(p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10,p11,p12,p13,p14,p15,p16,p17,p18,p19,p20,p21,p22,p23,p24,p25) : S.Value}:
-  %Equal.sym(S.Value,Model.run(p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10,p11,p12,p13,p14,p15,p16,p17,p18,p19,p20,p21,p22,p23,p24,p25),Q.guard_src(S.Exact{},S.Good{D.record(D.Fixed{p3,p8,p14,p15,p21,p23},D.Life{p0,p1,p2,p4,p5,p6,p7,p9,p10,p11,p12,p13,p16,p17,p18,p19,p20,p22})},S.word64(p24),S.bit(p25),S.blank(),S.blank(),S.blank(),S.blank(),S.blank()),Q.linked_source(p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10,p11,p12,p13,p14,p15,p16,p17,p18,p19,p20,p21,p22,p23,p24,p25)) :
+  %Equal.sym(S.Value,Model.run(p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10,p11,p12,p13,p14,p15,p16,p17,p18,p19,p20,p21,p22,p23,p24,p25),Q.guard_src(S.Exact{},S.Good{D.record(D.Fixed{p3,p8,p14,p15,p21,p23},D.Life{p0,p1,p2,p4,p5,p6,p7,p9,p10,p11,p12,p13,p16,p17,p18,p19,p20,p22})},S.word(S.bits64(p24)),S.bit(p25),S.blank(),S.blank(),S.blank(),S.blank(),S.blank()),Tie.linked_source(p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10,p11,p12,p13,p14,p15,p16,p17,p18,p19,p20,p21,p22,p23,p24,p25)) :
     {S.Good{D.record(D.Fixed{p3,p8,p14,p15,p21,p23},D.final(D.Fixed{p3,p8,p14,p15,p21,p23},D.Life{p0,p1,p2,p4,p5,p6,p7,p9,p10,p11,p12,p13,p16,p17,p18,p19,p20,p22},S.bits64(p24),p25))} == _ : S.Value}
   after(D.Fixed{p3,p8,p14,p15,p21,p23},D.Life{p0,p1,p2,p4,p5,p6,p7,p9,p10,p11,p12,p13,p16,p17,p18,p19,p20,p22},S.bits64(p24),p25,allowed(p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10,p11,p12,p13,p14,p15,p16,p17,p18,p19,p20,p21,p22,p23,p24,p25,ok))
+
+# One evaluation of the whole tree is too long for the kernel.
+def translation(+p0: List<&2,List<&2,Nat>>,+p1: List<&2,List<&2,Nat>>,+p2: List<&2,List<&2,Nat>>,+p3: List<&2,List<&2,Nat>>,+p4: Nat,+p5: Nat,+p6: List<&2,List<&2,Nat>>,+p7: List<&2,List<&2,Nat>>,+p8: List<&2,List<&2,Nat>>,+p9: List<&2,List<&2,Nat>>,+p10: List<&2,List<&2,Nat>>,+p11: Nat,+p12: Nat,+p13: Nat,+p14: Bool,+p15: Nat,+p16: List<&2,List<&2,Nat>>,+p17: List<&2,List<&2,Nat>>,+p18: List<&2,List<&2,Nat>>,+p19: List<&2,List<&2,Nat>>,+p20: List<&2,List<&2,Nat>>,+p21: Bool,+p22: Nat,+p23: List<&2,List<&2,Nat>>,+p24: Nat,+p25: Bool) ->
+  {Model.run(p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10,p11,p12,p13,p14,p15,p16,p17,p18,p19,p20,p21,p22,p23,p24,p25) == G.eval(C.tree(),C.inputs(p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10,p11,p12,p13,p14,p15,p16,p17,p18,p19,p20,p21,p22,p23,p24,p25),S.Exact{}) : S.Value}:
+  Tie.translation(p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10,p11,p12,p13,p14,p15,p16,p17,p18,p19,p20,p21,p22,p23,p24,p25)
 
 def L.set_live(roots,cells,frames,keys,clock,globals,bits,words,holders,holding,groups,live,grown,epoch,discovery,island,local,nearby,dirty,marked,slots,worker,mutated,places,x,on,ok):
   Equal.sym(S.Value,S.Good{D.record(D.Fixed{keys,holders,discovery,island,worker,places},D.final(D.Fixed{keys,holders,discovery,island,worker,places},D.Life{roots,cells,frames,clock,globals,bits,words,holding,groups,live,grown,epoch,local,nearby,dirty,marked,slots,mutated},S.bits64(x),on))},Model.run(roots,cells,frames,keys,clock,globals,bits,words,holders,holding,groups,live,grown,epoch,discovery,island,local,nearby,dirty,marked,slots,worker,mutated,places,x,on),final_state(roots,cells,frames,keys,clock,globals,bits,words,holders,holding,groups,live,grown,epoch,discovery,island,local,nearby,dirty,marked,slots,worker,mutated,places,x,on,ok))

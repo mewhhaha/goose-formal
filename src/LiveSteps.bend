@@ -431,6 +431,23 @@ def held_then(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool) -> D.Life:
 
 def Kept(+l: D.Life, +x: Nat) -> Data: Both(Placed(x,D.holding(l),D.groups(l)),Placed(x,D.local(l),D.nearby(l)))
 
+# One edit and the steps after it, for any steps. With the real ones spelled out,
+# the kernel would run both sides to their ends.
+def after_edit(s: @+p:S.Policy -> @+v:S.Value -> @+x:S.Value -> @+y:S.Value -> @+r:S.Value -> @+w:S.Value -> @+b:S.Value -> @+q:S.Value -> @+h:S.Value -> S.Value, k: @+p:S.Policy -> @+v:S.Value -> @+x:S.Value -> @+y:S.Value -> @+r:S.Value -> @+w:S.Value -> @+b:S.Value -> @+q:S.Value -> @+h:S.Value -> S.Value,
+               +a: S.Atom, +z: S.Atom, +x: S.Value, +y: S.Value, +r: S.Value, +w: S.Value, +b: S.Value, +q: S.Value, +h: S.Value, +end: S.Value, +first: S.Value, +second: S.Value,
+               +one: {S.Good{a} == first : S.Value},
+               +same: {S.chain(second,+v => k(S.Exact{},v,x,y,r,w,b,q,h)) == s(S.Exact{},S.Good{a},x,y,r,w,b,q,h) : S.Value},
+               +two: {S.Good{z} == second : S.Value},
+               +rest: {end == k(S.Exact{},S.Good{z},x,y,r,w,b,q,h) : S.Value}) ->
+  {end == S.chain(first,+v => s(S.Exact{},v,x,y,r,w,b,q,h)) : S.Value}:
+  %one : {end == S.chain(_,+v => s(S.Exact{},v,x,y,r,w,b,q,h)) : S.Value}
+  %same : {end == _ : S.Value}
+  %two : {end == S.chain(_,+v => k(S.Exact{},v,x,y,r,w,b,q,h)) : S.Value}
+  rest
+
+def set89_is(+v: S.Value, +x: S.Value, +y: S.Value, +r: S.Value, +w: S.Value, +b: S.Value, +q: S.Value, +h: S.Value) ->
+  {S.chain(L.edit(S.Exact{},S.BitOr{64n},v,89n,L.high(w),q),+v => L.nearby_src(S.Exact{},v,x,y,r,w,b,q,h)) == L.set89_src(S.Exact{},v,x,y,r,w,b,q,h) : S.Value}: {==}
+
 def holder_up(+c: D.Fixed, +l: D.Life, +x: Nat, +ok: Kept(l,x), +more: Growing(c,l,x)) ->
   {state(c,held_then(c,l,x,True{})) == S.chain(L.edit(S.Exact{},S.BitOr{64n},state(c,l),88n,S.word(P.group(x)),S.word(V.mask(x))),+v => L.set89_src(S.Exact{},v,S.word(x),S.bit(True{}),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.word(P.group(x)),S.word(V.mask(x)),S.word(V.mask(P.group(x))),S.bit(D.holder(c,x)))) : S.Value}:
   match l:
@@ -440,9 +457,13 @@ def holder_up(+c: D.Fixed, +l: D.Life, +x: Nat, +ok: Kept(l,x), +more: Growing(c
       +l : D.Life = D.Life{roots,cells,frames,clock,globals,bits,words,holding,groups,live,grown,epoch,local,nearby,dirty,marked,slots,mutated}
       +t : D.Life = D.with_holding(l,D.turned(True{},holding,x))
       +new = state(c,held_then(c,l,x,True{}))
-      %A.edit_holding(c,l,True{},P.group(x),V.mask(x),first) : {new == S.chain(_,+v => L.set89_src(S.Exact{},v,S.word(x),S.bit(True{}),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.word(P.group(x)),S.word(V.mask(x)),S.word(V.mask(P.group(x))),S.bit(D.holder(c,x)))) : S.Value}
-      %A.edit_groups(c,t,True{},P.group(P.group(x)),V.mask(P.group(x)),second) : {new == S.chain(_,+v => L.nearby_src(S.Exact{},v,S.word(x),S.bit(True{}),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.word(P.group(x)),S.word(V.mask(x)),S.word(V.mask(P.group(x))),S.bit(D.holder(c,x)))) : S.Value}
-      nearby_up(c,D.held(l,x,True{}),x,near,held_grows(c,l,x,more))
+      after_edit(L.set89_src,L.nearby_src,D.record(c,t),D.record(c,D.held(l,x,True{})),S.word(x),S.bit(True{}),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.word(P.group(x)),S.word(V.mask(x)),S.word(V.mask(P.group(x))),S.bit(D.holder(c,x)),new,
+        L.edit(S.Exact{},S.BitOr{64n},state(c,l),88n,S.word(P.group(x)),S.word(V.mask(x))),
+        L.edit(S.Exact{},S.BitOr{64n},state(c,t),89n,L.high(S.word(P.group(x))),S.word(V.mask(P.group(x)))),
+        A.edit_holding(c,l,True{},P.group(x),V.mask(x),first),
+        set89_is(state(c,t),S.word(x),S.bit(True{}),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.word(P.group(x)),S.word(V.mask(x)),S.word(V.mask(P.group(x))),S.bit(D.holder(c,x))),
+        A.edit_groups(c,t,True{},P.group(P.group(x)),V.mask(P.group(x)),second),
+        nearby_up(c,D.held(l,x,True{}),x,near,held_grows(c,l,x,more)))
 
 def holder_down(+c: D.Fixed, +l: D.Life, +x: Nat, +ok: Kept(l,x)) ->
   {state(c,held_then(c,l,x,False{})) == S.chain(L.edit(S.Exact{},S.AndNot64{},state(c,l),88n,S.word(P.group(x)),S.word(V.mask(x))),+v => L.clear89_src(S.Exact{},v,S.word(x),S.bit(False{}),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.word(P.group(x)),S.word(V.mask(x)),S.word(V.mask(P.group(x))),S.bit(D.holder(c,x)))) : S.Value}:
@@ -463,6 +484,15 @@ def listed_grows(+c: D.Fixed, +l: D.Life, +x: Nat, +ok: Growing(c,l,x)) -> Growi
   match l:
     case D.Life{+roots,+cells,+frames,+clock,+globals,+bits,+words,+holding,+groups,+live,+grown,+epoch,+local,+nearby,+dirty,+marked,+slots,+mutated}: ok
 
+def set86_is(+v: S.Value, +x: S.Value, +y: S.Value, +r: S.Value, +w: S.Value, +b: S.Value, +q: S.Value, +h: S.Value) ->
+  {S.chain(L.edit(S.Exact{},S.BitOr{64n},v,86n,L.high(w),q),+v => L.held_up_src(S.Exact{},v,x,y,r,w,b,q,h)) == L.set86_src(S.Exact{},v,x,y,r,w,b,q,h) : S.Value}: {==}
+
+def held_up_is(+v: S.Value, +x: S.Value, +y: S.Value, +r: S.Value, +w: S.Value, +b: S.Value, +q: S.Value, +h: S.Value) ->
+  {S.choose(h,S.chain(L.edit(S.Exact{},S.BitOr{64n},v,88n,w,b),+v => L.set89_src(S.Exact{},v,x,y,r,w,b,q,h)),v) == L.held_up_src(S.Exact{},v,x,y,r,w,b,q,h) : S.Value}: {==}
+
+def sides_on(+v: S.Value, +x: S.Value, +r: S.Value, +w: S.Value, +b: S.Value, +q: S.Value, +h: S.Value) ->
+  {S.chain(L.edit(S.Exact{},S.BitOr{64n},v,85n,w,b),+v => L.set86_src(S.Exact{},v,x,S.bit(True{}),r,w,b,q,h)) == L.sides_src(S.Exact{},v,x,S.bit(True{}),r,w,b,q,h) : S.Value}: {==}
+
 def sides_up(+c: D.Fixed, +l: D.Life, +x: Nat, +ok: Listed(l,x), +more: Growing(c,l,x)) ->
   {state(c,D.written(c,l,x,True{})) == L.sides_src(S.Exact{},state(c,l),S.word(x),S.bit(True{}),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.word(P.group(x)),S.word(V.mask(x)),S.word(V.mask(P.group(x))),S.bit(D.holder(c,x))) : S.Value}:
   match l:
@@ -473,10 +503,16 @@ def sides_up(+c: D.Fixed, +l: D.Life, +x: Nat, +ok: Listed(l,x), +more: Growing(
       +t : D.Life = D.with_bits(l,D.turned(True{},bits,x))
       +u : D.Life = D.listed(l,x,True{})
       +new = state(c,D.written(c,l,x,True{}))
-      %A.edit_bits(c,l,True{},P.group(x),V.mask(x),first) : {new == S.chain(_,+v => L.set86_src(S.Exact{},v,S.word(x),S.bit(True{}),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.word(P.group(x)),S.word(V.mask(x)),S.word(V.mask(P.group(x))),S.bit(D.holder(c,x)))) : S.Value}
-      %A.edit_words(c,t,True{},P.group(P.group(x)),V.mask(P.group(x)),second) : {new == S.chain(_,+v => L.held_up_src(S.Exact{},v,S.word(x),S.bit(True{}),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.word(P.group(x)),S.word(V.mask(x)),S.word(V.mask(P.group(x))),S.bit(D.holder(c,x)))) : S.Value}
-      when(c,D.holder(c,x),held_then(c,u,x,True{}),u,S.chain(L.edit(S.Exact{},S.BitOr{64n},state(c,u),88n,S.word(P.group(x)),S.word(V.mask(x))),+v => L.set89_src(S.Exact{},v,S.word(x),S.bit(True{}),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.word(P.group(x)),S.word(V.mask(x)),S.word(V.mask(P.group(x))),S.bit(D.holder(c,x)))),
-        e => holder_up(c,u,x,later,listed_grows(c,l,x,more)))
+      %sides_on(state(c,l),S.word(x),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.word(P.group(x)),S.word(V.mask(x)),S.word(V.mask(P.group(x))),S.bit(D.holder(c,x))) : {new == _ : S.Value}
+      after_edit(L.set86_src,L.held_up_src,D.record(c,t),D.record(c,u),S.word(x),S.bit(True{}),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.word(P.group(x)),S.word(V.mask(x)),S.word(V.mask(P.group(x))),S.bit(D.holder(c,x)),new,
+        L.edit(S.Exact{},S.BitOr{64n},state(c,l),85n,S.word(P.group(x)),S.word(V.mask(x))),
+        L.edit(S.Exact{},S.BitOr{64n},state(c,t),86n,L.high(S.word(P.group(x))),S.word(V.mask(P.group(x)))),
+        A.edit_bits(c,l,True{},P.group(x),V.mask(x),first),
+        set86_is(state(c,t),S.word(x),S.bit(True{}),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.word(P.group(x)),S.word(V.mask(x)),S.word(V.mask(P.group(x))),S.bit(D.holder(c,x))),
+        A.edit_words(c,t,True{},P.group(P.group(x)),V.mask(P.group(x)),second),
+        (%held_up_is(state(c,u),S.word(x),S.bit(True{}),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.word(P.group(x)),S.word(V.mask(x)),S.word(V.mask(P.group(x))),S.bit(D.holder(c,x))) : {new == _ : S.Value}
+        when(c,D.holder(c,x),held_then(c,u,x,True{}),u,S.chain(L.edit(S.Exact{},S.BitOr{64n},state(c,u),88n,S.word(P.group(x)),S.word(V.mask(x))),+v => L.set89_src(S.Exact{},v,S.word(x),S.bit(True{}),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.word(P.group(x)),S.word(V.mask(x)),S.word(V.mask(P.group(x))),S.bit(D.holder(c,x)))),
+          e => holder_up(c,u,x,later,listed_grows(c,l,x,more)))))
 
 def sides_down(+c: D.Fixed, +l: D.Life, +x: Nat, +ok: Listed(l,x)) ->
   {state(c,D.written(c,l,x,False{})) == L.sides_src(S.Exact{},state(c,l),S.word(x),S.bit(False{}),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.word(P.group(x)),S.word(V.mask(x)),S.word(V.mask(P.group(x))),S.bit(D.holder(c,x))) : S.Value}:
@@ -579,15 +615,51 @@ def wider(+c: D.Fixed, +l: D.Life, +u: Nat, +ok: Wide(u,l)) ->
   %A.get_words(c,l) : {state(c,l) == S.choose(S.binary(S.SignedLt{},S.Exact{},S.binary(S.SignedMul{False{}},S.Exact{},S.word(u),S.length(_)),S.length(S.table(D.bits(l)))),S.Fault{},state(c,l)) : S.Value}
   idle(S.binary(S.SignedLt{},S.Exact{},S.binary(S.SignedMul{False{}},S.Exact{},S.word(u),S.length(S.table(D.words(l)))),S.length(S.table(D.bits(l)))),state(c,l),ok)
 
+# One bound value and what is done with it, for any function of it.
+def then_by(k: @+v:S.Value -> S.Value, +t: S.Value, +a: S.Atom, +end: S.Value, +first: S.Value, +is_t: {S.Good{a} == t : S.Value},
+            +one: {t == first : S.Value}, +rest: {end == k(t) : S.Value}) ->
+  {end == S.bind(first,k) : S.Value}:
+  %one : {end == S.bind(_,k) : S.Value}
+  %is_t : {end == S.bind(_,k) : S.Value}
+  %Equal.sym(S.Value,S.Good{a},t,is_t) : {end == k(_) : S.Value}
+  rest
+
+def assign_with(k: @+p:S.Policy -> @+v:S.Value -> @+x:S.Value -> @+y:S.Value -> @+r:S.Value -> @+w:S.Value -> @+b:S.Value -> @+q:S.Value -> @+h:S.Value -> S.Value, +u: Nat, +a: S.Atom, +x: S.Atom, +w: S.Atom, +y: S.Value, +r: S.Value, +v: S.Value, +end: S.Value,
+                +one: {S.Good{a} == S.update(L.put(S.member(v,7n),S.Good{x},13n,S.choose(y,S.word(1n),S.word(0n))),v,7n) : S.Value},
+                +high: {S.Good{w} == L.high(S.Good{x}) : S.Value},
+                +long: {S.Good{a} == S.choose(S.binary(S.SignedLe{},S.Exact{},S.length(S.member(S.Good{a},85n)),S.Good{w}),S.Fault{},S.Good{a}) : S.Value},
+                +wide: {S.Good{a} == S.choose(S.binary(S.SignedLt{},S.Exact{},S.binary(S.SignedMul{False{}},S.Exact{},S.word(u),S.length(S.member(S.Good{a},86n))),S.length(S.member(S.Good{a},85n))),S.Fault{},S.Good{a}) : S.Value},
+                +rest: {end == k(S.Exact{},S.Good{a},S.Good{x},y,r,S.Good{w},S.blank(),S.blank(),S.blank()) : S.Value}) ->
+  {end == L.assign_by(k,u,S.Exact{},v,S.Good{x},y,r,S.blank(),S.blank(),S.blank(),S.blank()) : S.Value}:
+  %one : {end == S.chain(_,+v => S.bind(L.high(S.Good{x}),+w => S.bind(S.choose(S.binary(S.SignedLe{},S.Exact{},S.length(S.member(v,85n)),w),S.Fault{},v),+v => S.bind(S.choose(S.binary(S.SignedLt{},S.Exact{},S.binary(S.SignedMul{False{}},S.Exact{},S.word(u),S.length(S.member(v,86n))),S.length(S.member(v,85n))),S.Fault{},v),+v => k(S.Exact{},v,S.Good{x},y,r,w,S.blank(),S.blank(),S.blank()))))) : S.Value}
+  %high : {end == S.bind(_,+w => S.bind(S.choose(S.binary(S.SignedLe{},S.Exact{},S.length(S.member(S.Good{a},85n)),w),S.Fault{},S.Good{a}),+v => S.bind(S.choose(S.binary(S.SignedLt{},S.Exact{},S.binary(S.SignedMul{False{}},S.Exact{},S.word(u),S.length(S.member(v,86n))),S.length(S.member(v,85n))),S.Fault{},v),+v => k(S.Exact{},v,S.Good{x},y,r,w,S.blank(),S.blank(),S.blank())))) : S.Value}
+  %long : {end == S.bind(_,+v => S.bind(S.choose(S.binary(S.SignedLt{},S.Exact{},S.binary(S.SignedMul{False{}},S.Exact{},S.word(u),S.length(S.member(v,86n))),S.length(S.member(v,85n))),S.Fault{},v),+v => k(S.Exact{},v,S.Good{x},y,r,S.Good{w},S.blank(),S.blank(),S.blank()))) : S.Value}
+  %wide : {end == S.bind(_,+v => k(S.Exact{},v,S.Good{x},y,r,S.Good{w},S.blank(),S.blank(),S.blank())) : S.Value}
+  rest
+
+# The same with the values under any name, so that nothing is unfolded to see they agree.
+def assign_on(k: @+p:S.Policy -> @+v:S.Value -> @+x:S.Value -> @+y:S.Value -> @+r:S.Value -> @+w:S.Value -> @+b:S.Value -> @+q:S.Value -> @+h:S.Value -> S.Value, +u: Nat, +t: S.Value, +n: S.Value, +g: S.Value, +y: S.Value, +r: S.Value, +v: S.Value, +end: S.Value,
+              +a: S.Atom, +x: S.Atom, +w: S.Atom, +is_t: {S.Good{a} == t : S.Value}, +is_n: {S.Good{x} == n : S.Value}, +is_g: {S.Good{w} == g : S.Value}) ->
+  @+one: {t == S.update(L.put(S.member(v,7n),n,13n,S.choose(y,S.word(1n),S.word(0n))),v,7n) : S.Value} ->
+  @+high: {g == L.high(n) : S.Value} ->
+  @+long: {t == S.choose(S.binary(S.SignedLe{},S.Exact{},S.length(S.member(t,85n)),g),S.Fault{},t) : S.Value} ->
+  @+wide: {t == S.choose(S.binary(S.SignedLt{},S.Exact{},S.binary(S.SignedMul{False{}},S.Exact{},S.word(u),S.length(S.member(t,86n))),S.length(S.member(t,85n))),S.Fault{},t) : S.Value} ->
+  @+rest: {end == k(S.Exact{},t,n,y,r,g,S.blank(),S.blank(),S.blank()) : S.Value} ->
+  {end == L.assign_by(k,u,S.Exact{},v,n,y,r,S.blank(),S.blank(),S.blank(),S.blank()) : S.Value}:
+  %is_t : @+one: {_ == S.update(L.put(S.member(v,7n),n,13n,S.choose(y,S.word(1n),S.word(0n))),v,7n) : S.Value} -> @+high: {g == L.high(n) : S.Value} -> @+long: {_ == S.choose(S.binary(S.SignedLe{},S.Exact{},S.length(S.member(_,85n)),g),S.Fault{},_) : S.Value} -> @+wide: {_ == S.choose(S.binary(S.SignedLt{},S.Exact{},S.binary(S.SignedMul{False{}},S.Exact{},S.word(u),S.length(S.member(_,86n))),S.length(S.member(_,85n))),S.Fault{},_) : S.Value} -> @+rest: {end == k(S.Exact{},_,n,y,r,g,S.blank(),S.blank(),S.blank()) : S.Value} -> {end == L.assign_by(k,u,S.Exact{},v,n,y,r,S.blank(),S.blank(),S.blank(),S.blank()) : S.Value}
+  %is_n : @+one: {S.Good{a} == S.update(L.put(S.member(v,7n),_,13n,S.choose(y,S.word(1n),S.word(0n))),v,7n) : S.Value} -> @+high: {g == L.high(_) : S.Value} -> @+long: {S.Good{a} == S.choose(S.binary(S.SignedLe{},S.Exact{},S.length(S.member(S.Good{a},85n)),g),S.Fault{},S.Good{a}) : S.Value} -> @+wide: {S.Good{a} == S.choose(S.binary(S.SignedLt{},S.Exact{},S.binary(S.SignedMul{False{}},S.Exact{},S.word(u),S.length(S.member(S.Good{a},86n))),S.length(S.member(S.Good{a},85n))),S.Fault{},S.Good{a}) : S.Value} -> @+rest: {end == k(S.Exact{},S.Good{a},_,y,r,g,S.blank(),S.blank(),S.blank()) : S.Value} -> {end == L.assign_by(k,u,S.Exact{},v,_,y,r,S.blank(),S.blank(),S.blank(),S.blank()) : S.Value}
+  %is_g : @+one: {S.Good{a} == S.update(L.put(S.member(v,7n),S.Good{x},13n,S.choose(y,S.word(1n),S.word(0n))),v,7n) : S.Value} -> @+high: {_ == L.high(S.Good{x}) : S.Value} -> @+long: {S.Good{a} == S.choose(S.binary(S.SignedLe{},S.Exact{},S.length(S.member(S.Good{a},85n)),_),S.Fault{},S.Good{a}) : S.Value} -> @+wide: {S.Good{a} == S.choose(S.binary(S.SignedLt{},S.Exact{},S.binary(S.SignedMul{False{}},S.Exact{},S.word(u),S.length(S.member(S.Good{a},86n))),S.length(S.member(S.Good{a},85n))),S.Fault{},S.Good{a}) : S.Value} -> @+rest: {end == k(S.Exact{},S.Good{a},S.Good{x},y,r,_,S.blank(),S.blank(),S.blank()) : S.Value} -> {end == L.assign_by(k,u,S.Exact{},v,S.Good{x},y,r,S.blank(),S.blank(),S.blank(),S.blank()) : S.Value}
+  +one => +high => +long => +wide => +rest => assign_with(k,u,a,x,w,y,r,v,end,one,high,long,wide,rest)
+
 def assigned(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +ok: Listed(l,x), +more: Growing(c,l,x), +has: Held(c,x), +long: Long(l,x), +wide: Wide(u,l)) ->
   {state(c,D.written(c,D.with_cells(l,S.replaced(D.cells(l),x,13n,V.byte(on))),x,on)) == L.assign_by(L.fit_src,u,S.Exact{},state(c,l),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank()) : S.Value}:
   match l:
     case D.Life{+roots,+cells,+frames,+clock,+globals,+bits,+words,+holding,+groups,+live,+grown,+epoch,+local,+nearby,+dirty,+marked,+slots,+mutated}:
       (inside,rest) = more
       +l : D.Life = D.Life{roots,cells,frames,clock,globals,bits,words,holding,groups,live,grown,epoch,local,nearby,dirty,marked,slots,mutated}
-      +t : D.Life = D.with_cells(l,S.replaced(cells,x,13n,V.byte(on)))
+      +t : D.Life = D.with_cells(l,S.replaced(D.cells(l),x,13n,V.byte(on)))
       +new = state(c,D.written(c,t,x,on))
-      %flag_set(c,l,x,on,inside) : {new == S.chain(_,+v => S.bind(L.high(S.word(x)),+w => S.bind(S.choose(S.binary(S.SignedLe{},S.Exact{},S.length(S.member(v,85n)),w),S.Fault{},v),+v => S.bind(S.choose(S.binary(S.SignedLt{},S.Exact{},S.binary(S.SignedMul{False{}},S.Exact{},S.word(u),S.length(S.member(v,86n))),S.length(S.member(v,85n))),S.Fault{},v),+v => L.fit_src(S.Exact{},v,S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},w,S.blank(),S.blank(),S.blank()))))) : S.Value}
-      %longer(c,t,x,on,long) : {new == S.bind(_,+v => S.bind(S.choose(S.binary(S.SignedLt{},S.Exact{},S.binary(S.SignedMul{False{}},S.Exact{},S.word(u),S.length(S.member(v,86n))),S.length(S.member(v,85n))),S.Fault{},v),+v => L.fit_src(S.Exact{},v,S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.word(P.group(x)),S.blank(),S.blank(),S.blank()))) : S.Value}
-      %wider(c,t,u,wide) : {new == S.bind(_,+v => L.fit_src(S.Exact{},v,S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.word(P.group(x)),S.blank(),S.blank(),S.blank())) : S.Value}
-      fitted(c,t,x,on,ok,flag_grows(c,l,x,on,more),has)
+      assign_on(L.fit_src,u,state(c,t),S.word(x),S.word(P.group(x)),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},state(c,l),new,
+        D.record(c,t),S.Word{x},S.Word{P.group(x)},{==},{==},{==})(
+        flag_set(c,l,x,on,inside),{==},longer(c,t,x,on,long),wider(c,t,u,wide),
+        fitted(c,t,x,on,ok,flag_grows(c,l,x,on,more),has))
