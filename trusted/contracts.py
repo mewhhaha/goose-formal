@@ -397,6 +397,13 @@ def condition(expr, args):
         operands = [condition(e, args) for e in expr[2:]]
         require(all(k in ("i32", "i64", "word") for k, _ in operands), "mask expects words")
         return "word", ("G.Binary", ("S.BitAnd", expr[1]), *(term for _, term in operands))
+    if op == "u64.mul":
+        # The low 64 bits, as a hash multiplies. The factor may use all 64.
+        require(len(expr) == 3 and type(expr[2]) is int and 0 < expr[2] < 1 << 64,
+                "u64.mul expects an unsigned word and a constant factor below 2^64")
+        kind, term = condition(expr[1], args)
+        require(kind == "word" and type(expr[1]) is not int, "u64.mul expects an unsigned word")
+        return "word", ("G.Binary", ("S.Multiply", 64), term, ("G.Magnitude", leb(expr[2])))
     if op == "i32":
         # A negative i32 is compared through its bit pattern, as in a body.
         require(len(expr) == 2 and type(expr[1]) is int and -(1 << 31) <= expr[1] < 0,
@@ -752,10 +759,26 @@ def condition(expr, args):
         math = "S.Plus" if op in ("add-safe", "i64.add") else "S.Minus"
         return ("bit" if check else "i64"), ("G.Compute", (math,), ("True" if check else "False",), *terms)
     if op == "signed":
-        # An argument, a cell and a byte fit their width. A sum of magnitudes may not.
-        require(kinds == ["word"] and (type(expr[1]) is str or expr[1][0] in ("cell", "byte")),
-                "signed expects an unsigned argument, cell or byte")
+        # An argument, a cell, a byte and these operations fit their width. A sum of magnitudes may not.
+        require(kinds == ["word"] and (type(expr[1]) is str or type(expr[1]) is list and expr[1][0] in (
+                    "cell", "byte", "unsigned", "u64.add", "u64.cast", "u64.mul", "u64.shl", "u64.shr")),
+                "signed expects an unsigned argument, cell, byte, product or shift")
         return "i64", *terms
+    if op == "unsigned":
+        require(kinds == ["i64"], "unsigned expects one i64")
+        return "word", ("G.WrapU64", *terms)
+    if op == "u64.add":
+        require(kinds == ["word", "word"] and any(type(e) is not int for e in expr[1:]),
+                "u64.add expects two unsigned operands")
+        return "word", ("G.Binary", ("S.WrapAdd", 64), *terms)
+    if op == "u64.cast":
+        require(kinds == ["i64"], "u64.cast expects one i64")
+        # A negative number faults, as it does in the source.
+        return "word", ("G.CheckedSigned", 63, *terms)
+    if op == "i64.cast":
+        require(kinds == ["word"] and type(expr[1]) is not int, "i64.cast expects an unsigned word")
+        # A word of 2^63 or more faults, as it does in the source.
+        return "i64", ("G.CheckedSigned", 63, *terms)
     if op == "defined":
         # A checked expression that overflows has no value, and then the
         # comparison has none either. The condition is not met.
@@ -843,11 +866,11 @@ def describe(expr):
     operands = [describe(e) for e in expr[1:4 if op == "child-lists" else None]]
     if op in ("u64.ctz", "u64.shl", "u64.shr", "ranked-layout", "ranked-image", "containers",
               "bitmap", "links", "arrays", "ranked-region", "tuple", "width-cache", "ranked-clone", "owners",
-              "ranked-storage", "ranked-prefix", "fixed", "ranked-tail", "tail", "ranked-frame", "frame", "i32", "defined", "signed",
+              "ranked-storage", "ranked-prefix", "fixed", "ranked-tail", "tail", "ranked-frame", "frame", "i32", "defined", "signed", "unsigned", "u64.cast", "i64.cast",
               "counted-prefix", "guarded-rows", "search-via", "via"):
         return f"{op}({', '.join(operands)})"
     if op in ("add-safe", "sub-safe", "mul-safe", "div-safe", "i64.add", "i64.sub", "i64.mul", "i64.div", "i64.rem", "u64.div", "u64.rem", "i64.shr", "i64.and", "i64.xor",
-              "i32.add", "i32.sub"):
+              "i32.add", "i32.sub", "u64.add", "u64.mul"):
         return f"{op}({operands[0]}, {operands[1]})"
     if op == "cursor-result":
         return f"({operands[0]}, advance({operands[1]}, {operands[2]}, {operands[3]}))"

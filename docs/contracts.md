@@ -2350,6 +2350,10 @@ a parameter or a JSON array with the operation first.
 | `["+", a, b]` | Addition of natural magnitudes without truncation |
 | `["add-safe", x, y]`, `["sub-safe", x, y]`, `["mul-safe", x, y]` | Whether the mathematical signed result is representable in i64 |
 | `["signed", x]` | An unsigned argument, cell or byte read as a signed i64. A `u8`, `u16` or `u32` keeps its value. Use it for the unsigned operand of an i64 sum, as in `["add-safe", a, ["signed", b]]` |
+| `["unsigned", x]` | An i64 with its bits read as an unsigned word, as in `x as! u64` |
+| `["u64.cast", x]`, `["i64.cast", x]` | The checked casts `x as u64` of an i64 and `x as i64` of an unsigned word. A number outside the new type is a fault, and then the condition is not met |
+| `["u64.add", x, y]` | The low 64 bits of an unsigned sum |
+| `["u64.mul", x, n]` | The low 64 bits of the product of an unsigned word and a constant from 1 to 2^64 − 1, as a hash multiplies. `signed` also accepts this product, such a sum, a cast and the shifts of an unsigned word |
 | `["i32", n]` | A negative i32 constant, from −2^31 to −1. It is allowed only on the right of `==`, `!=` or a signed comparison whose left operand is an i32 |
 | `["i32.add", x, y]`, `["i32.sub", x, y]` | Signed i32 sum or difference, checked for overflow under the exact policy. One operand may be a nonnegative literal |
 | `["defined", x]` | A checked i32 or i64 expression has a value, so nothing in it overflows. For example, `["defined", ["i32.sub", 0, "a"]]` excludes the i32 that cannot be negated |

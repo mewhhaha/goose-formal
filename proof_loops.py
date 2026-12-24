@@ -378,6 +378,14 @@ def small(term):
     if term.name == "Bits_3a_low" and term.args[0].name == term.args[1].name == "#":
         width, value = (a.args[0] for a in term.args)
         return term.args[1] if value < 2 ** min(width, 64) else None
+    if term.name == "Bits_3a_masked" and term.args[2] == Term("#", (0,)) and term.args[0].name == "#":
+        return term.args[2]  # Whatever the first number is, which can be a hash.
+    if term.name in ("Bits_3a_exclusive", "Bits_3a_high") and all(a.name == "#" and a.args[0] < 8192 for a in term.args):
+        # A hash of zero is zero.
+        first, *values = (a.args[0] for a in term.args)
+        if term.name == "Bits_3a_high":
+            return Term("#", (values[0] >> first,))
+        return Term("#", (values[0] ^ values[1],)) if first == 64 else None
     if term.name not in ("Bits_3a_extend", "Semantics_3a_multiply", "Semantics_3a_sum", "Semantics_3a_difference",
                          "Semantics_3a_safe", "Signed_3a_compare", "Signed_3a_high"):
         return None

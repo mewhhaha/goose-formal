@@ -10327,6 +10327,8 @@ fn loop_head(ir: IR, f: Node, bs: Binding[>..]&, id: i64, targets: i64, work: Wo
             load = save_text(start, work, out);
             names = 1;
         }
+    } else if n.kind == N_LOOP {
+        if n.left >= 0 || n.first >= 0 { reject(ir, n, "expected a loop without a test"); }
     } else {
         if n.kind != N_WHILE || n.left < 0 || ir.nodes[n.left].ty != BOOL { reject(ir, n, "expected a loop with a test"); }
         expr(Context { ir, bs, f, work.written }, n.left, work, out);
@@ -10350,6 +10352,20 @@ fn loop_head(ir: IR, f: Node, bs: Binding[>..]&, id: i64, targets: i64, work: Wo
     return LoopHead { seeds, steps, test, load, limit, names };
 }
 
+// Whether a statement can leave the given loop. Nothing behind a loop
+// without a test and without such a statement ever runs.
+recursive fn breaks_loop(ir: IR, id: i64, target: i64) -> bool {
+    let n = ir.nodes[id];
+    if n.kind == N_BREAK { return n.symbol == target; }
+    for part in [n.left, n.right, n.third] { if part >= 0 && breaks_loop(ir, part, target) { return true; } }
+    var child = n.first;
+    while child >= 0 {
+        if breaks_loop(ir, child, target) { return true; }
+        child = ir.nodes[child].next;
+    }
+    return false;
+}
+
 // A block without a value. Its type is -1 when it always leaves.
 fn plain_block(ir: IR, id: i64) -> bool {
     return id >= 0 && ir.nodes[id].kind == N_BLOCK && ir.nodes[id].ty <= 0;
@@ -10371,7 +10387,9 @@ recursive fn emit_loop(ir: IR, f: Node, bs: Binding[>..]&, id: i64, place: LoopP
         if returns { out.append("S.apply(~S.pair, S.bit(False{}), "); }
         changed_state(targets, count, out);
         if returns { out.push(')'); }
-    } else { emit_loop_statements(ir, f, bs, behind(ir, id, place), place, work, out); }
+    } else if n.kind != N_LOOP || breaks_loop(ir, n.right, id) {
+        emit_loop_statements(ir, f, bs, behind(ir, id, place), place, work, out);
+    }
     let done = save_text(start, work, out);
     let number = work.rounds;
     work.rounds += 1;
@@ -10397,13 +10415,17 @@ recursive fn emit_loop(ir: IR, f: Node, bs: Binding[>..]&, id: i64, place: LoopP
     let body = save_text(start, work, out);
     out.append(str("def loop", work.ordinal, "_", number, "(fuel: Nat"));
     loop_signature(work.shared, count + head.names, out, true, work.absent);
-    out.append("  match fuel:\n    case 0n:\n      S.Fault{}\n    case 1n++n:\n      S.choose(");
-    put_text(head.test, work, out);
-    out.append(", ");
-    put_text(body, work, out);
-    out.append(", ");
-    put_text(done, work, out);
-    out.append(")\n\n");
+    out.append("  match fuel:\n    case 0n:\n      S.Fault{}\n    case 1n++n:\n      ");
+    if n.kind == N_LOOP { put_text(body, work, out); } else {
+        out.append("S.choose(");
+        put_text(head.test, work, out);
+        out.append(", ");
+        put_text(body, work, out);
+        out.append(", ");
+        put_text(done, work, out);
+        out.push(')');
+    }
+    out.append("\n\n");
     work.helpers.append(out[start..]);
     out.resize(start, 0);
     if !nested {
