@@ -510,11 +510,14 @@ def check(folder):
         member = nodes[index["left"]]
         changes.extend([(local, "flags", local["flags"] | 1), (index, "third", index["right"]),
                         (member, "symbol", fields[0]), (ir["types"][local["type_id"]], "flags", 0)])
-    # A local of a branch must be immutable, keep its type and end there.
+    # A local of a branch must keep its type and end there. A `var` that never
+    # changes is the same program, but only the rule for statements in any order reads it.
     names = [n for n in nodes.values() if n["kind"] == 10 and n["type_id"] in (5, 9)]
     inner = [n for n in names if tokens[n["token"]]["text"] == "group"]
     for local in inner:
-        changes.append((local, "flags", local["flags"] | 1))
+        local["flags"] |= 1
+        assert capture.capture_root(ir, root).reading == "=", name
+        local["flags"] ^= 1
     for local in names:
         changes.append((local, "type_id", 14 - local["type_id"]))
     if inner:

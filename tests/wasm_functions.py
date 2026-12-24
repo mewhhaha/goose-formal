@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT))
 import private_loops
 import table_budgets
 import wasm_rules
+from trusted.capture import places
 from trusted.wasm import leaves
 
 SHARES = 4
@@ -147,6 +148,9 @@ def decoded_functions(cli, source, requests, folder, partial=False):
         records, first = [], 0
         for pointer, record in zip(capture.record_pointers, capture.records):
             fields = [dict(ordinal=f["ordinal"], offset=f["offset"]) for f in leaves(record)]
+            if record.get("variables"):
+                moved = {f["offset"]: at for f, (_, at) in zip(record["observed"], places(record, target.metadata["variable_step"]))}
+                fields = [dict(ordinal=f["ordinal"], offset=moved[f["offset"]]) for f in leaves(record)]
             records.append(dict(pointer=pointer, fields=fields))
             first += len(fields)
         out.append(dict(name=request["function"], run=re.search(r"law execution:.*?\{([WS]\..*?) == G\.eval", text, re.S)[1],
@@ -255,13 +259,15 @@ def prepare(selfhost, folder, source=ROOT / "src"):
 
 def compare(folder, share, shares, seed, rounds):
     """Run one share and return its counts. An endless loop in the engine is an error of the interpreter."""
+    # A search with more changes may take longer.
+    limit = 600 + rounds[1]
     # Nested terms need a deep stack.
     command = ("ulimit -s unlimited 2>/dev/null || ulimit -s $(ulimit -H -s); "
                'exec node --stack-size=30000 "$@"')
     log = folder / f"running-{share}.json"
     try:
         result = subprocess.run(["sh", "-c", command, "sh", ROOT / "tests/wasm_functions.mjs", folder, log,
-                                 *map(str, (share, shares, seed, *rounds))], stdout=subprocess.PIPE, text=True, timeout=600)
+                                 *map(str, (share, shares, seed, *rounds))], stdout=subprocess.PIPE, text=True, timeout=limit)
     except subprocess.TimeoutExpired:
         raise AssertionError(f"no answer for {log.read_text()}") from None
     assert not result.returncode, f"{folder.name}: {result.stdout}"

@@ -26,13 +26,14 @@ def read() -> W.Locals:
 
 def written() -> W.Locals:
   W.SetAt{0n,W.Long{9n},W.VariablesAt{W.Place{24n,8n,0n,128n,W.Place{32n,8n,0n,192n,W.NoPlace{}}},
-    W.Mutable{1000n,0n,W.Entry{128n,1n,W.Long{7n},W.Entry{192n,2n,W.Long{8n},W.Unknown{}}}},W.BaseLocals{}}}
+    W.Record{1000n,0n,W.Cell{128n,W.Long{7n},W.Cell{192n,W.Long{8n},W.Unknown{}}}},W.BaseLocals{}}}
 
 def value(xs: List<&2,W.Instr>) -> S.Value:
   W.run(alone(xs),read(),0n)
 
-def after(xs: List<&2,W.Instr>) -> S.Value:
-  W.run(alone(xs),written(),0n)
+# Functions that store to a module variable run by a plan.
+def after(count: Nat, xs: List<&2,W.Instr>) -> S.Value:
+  W.run_module(0n,alone(xs),written(),0n,W.Switch{W.Cells{},W.Keep{count,W.Arrived{}}},[1n,2n],0n,0n)
 
 def fields(x: Nat, y: Nat) -> S.Value:
   S.Good{S.Field{1n,S.Word{x},S.Field{2n,S.Word{y},S.EmptyRecord{}}}}
@@ -78,23 +79,23 @@ def widened_address_refused() ->
   {==}
 
 def number_written() ->
-  {after([W.Variable32{24n,8n,0n},W.Get{0n},W.Store64{}]) == fields(9n,8n) : S.Value}:
+  {after(3n,[W.Variable32{24n,8n,0n},W.Get{0n},W.Store64{}]) == fields(9n,8n) : S.Value}:
   {==}
 
 def second_written() ->
-  {after([W.Variable32{32n,8n,0n},W.Get{0n},W.Store64{}]) == fields(7n,9n) : S.Value}:
+  {after(3n,[W.Variable32{32n,8n,0n},W.Get{0n},W.Store64{}]) == fields(7n,9n) : S.Value}:
   {==}
 
 # The value read after a store is the stored one.
 def store_seen() ->
-  {after([W.Variable32{24n,8n,0n},W.Get{0n},W.Store64{},W.Variable32{32n,8n,0n},W.Variable32{24n,8n,0n},W.Load64{},W.Store64{}])
+  {after(7n,[W.Variable32{24n,8n,0n},W.Get{0n},W.Store64{},W.Variable32{32n,8n,0n},W.Variable32{24n,8n,0n},W.Load64{},W.Store64{}])
     == fields(9n,9n) : S.Value}:
   {==}
 
 def other_store_refused() ->
-  {after([W.Variable32{40n,8n,0n},W.Get{0n},W.Store64{}]) == S.Fault{} : S.Value}:
+  {after(3n,[W.Variable32{40n,8n,0n},W.Get{0n},W.Store64{}]) == S.Fault{} : S.Value}:
   {==}
 
 def stored_address_refused() ->
-  {after([W.Variable32{24n,8n,0n},W.Variable32{32n,8n,0n},W.Store64{}]) == S.Fault{} : S.Value}:
+  {after(3n,[W.Variable32{24n,8n,0n},W.Variable32{32n,8n,0n},W.Store64{}]) == S.Fault{} : S.Value}:
   {==}

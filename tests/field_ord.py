@@ -24,7 +24,8 @@ def check(folder):
         ("FieldReads.spanned", [
             ("another text", "41b00110fd17412c6a", "41b00110fd1741246a"),
             ("start at another column", "2010412010fd1741086a", "2010412010fd1741046a"),
-            ("signed bound of the end", "2004200556200520", "2004200555200520"),
+            ("signed bound of the end", "2004200556200520", "2004200555200520")]),
+        ("FieldReads.called", [
             ("negative length", "200520047d4220", "200420057d4220")]),
     ]:
         reject_wasm(folder, receipt, cases, goal, isolated=True)

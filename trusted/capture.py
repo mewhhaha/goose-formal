@@ -4262,7 +4262,8 @@ class Projection(GeneralLoops):
             self.lifted.clear()
             if n["kind"] == 33:
                 require(final and not rest and n["symbol"] == fn["symbol"] and n["type_id"] == 0
-                        and n["coerced_type"] == n["captures"] == -1, "expected a final return")
+                        and all(n[k] == -1 for k in ("left", "right", "third", "coerced_type", "captures")),
+                        "expected a final return")
                 if n["first"] == -1:
                     require(not entry["results"], "missing returned number")
                     return done(f"G.Return{{{answer()}}}")

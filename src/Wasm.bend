@@ -516,10 +516,6 @@ def prepare(ls: Locals, base: State) -> State:
       Editing{Saved{}, fields}
     # Bindings are pushed in parameter order. Below parameter zero
     # a nested call may retain its caller's environment.
-    case SetAt{0n, value, VariablesAt{places, Mutable{ptr, 0n, fields}, rest}}:
-      Editing{Saved{}, fields}
-    case VariablesAt{places, Mutable{ptr, 0n, fields}, rest}:
-      Editing{Saved{}, fields}
     case SetAt{0n, value, rest}:
       base
     case SetAt{i, value, rest}:
