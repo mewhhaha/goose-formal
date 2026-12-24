@@ -2524,7 +2524,7 @@ class Projection(GeneralLoops):
                                 "expected a push to a separate table in the entry")
                         entry["edit_append"] = self.pushes[output]
                         tables = [f for f in tables if f["ordinal"] != self.pushes[output]]
-                    require(len(references) == 1 and (keys or None in edited),
+                    require(len(references) == 1 and (keys or self.general and None in edited),
                             "expected one exclusive fixed-length table")
                     require("walk" not in entry, "expected a list search beside updates to two tables")
                     inline = all(f["table"]["mode"] == "inline" for f in tables if "through" not in f)

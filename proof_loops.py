@@ -284,6 +284,12 @@ class Loop(Search):
         self.limits = {}
         self.passed = False
 
+    def sign(self, term):
+        """The proof that a number has a clear sign bit, or None."""
+        if term.name == "#" and term.args[0] < 2**63:
+            return "{==}"
+        return self.clear.get(term)
+
     def last(self, term):
         return self.chain(term)[-1]
 
@@ -403,12 +409,12 @@ class Loop(Search):
         """Before the end of the table, the next index is exact and has one round less."""
         at, size = test.args
         index = self.inside[0]
-        if size not in self.clear:
+        if self.sign(size) is None:
             raise Unsupported(f"the condition must include a nonnegative length: {size.pretty()}")
         if test.name != "Nat.cmp":
             order = Term("Nat.cmp", test.args)
             shown = ",".join(map(self.text.show, test.args))
-            fact = f"Falling.counted(r{index},{shown},{self.clear[size]},b{index})"
+            fact = f"Falling.counted(r{index},{shown},{self.sign(size)},b{index})"
             return self.rewrite(left, right, test, order,
                                 call("Equal.sym", "Cmp", self.text.show(test), self.text.show(order), fact))
         one = Term("#", (1,))
@@ -443,7 +449,7 @@ class Loop(Search):
         turn = f"Count.Turn(inside,exact,{following},r{index},{show(size)})"
         name = self.helper([*self.binders(values, facts), "+inside: Cmp", "+exact: Bool", f"+{following}: Nat",
                             f"+b{index}: {turn}"], goal, body)
-        proof = f"Count.next(r{index},{show(at)},{show(size)},{self.clear[size]},b{index})"
+        proof = f"Count.next(r{index},{show(at)},{show(size)},{self.sign(size)},b{index})"
         return call(name, *values, *(n for n, _ in facts), *map(show, (test, exact, step)), proof)
 
     def falls(self, left, right, test):
@@ -462,7 +468,7 @@ class Loop(Search):
         """Above the end of the loop, the index is not zero and has a round for each step."""
         at, floor = test.args
         index, size = self.inside[0], self.by_index[self.inside[0]].size
-        if size not in self.clear or floor not in self.clear:
+        if self.sign(size) is None or self.sign(floor) is None:
             raise Unsupported(f"the condition must include nonnegative bounds: {size.pretty()} and {floor.pretty()}")
         self.text.count(left)
         self.text.count(right)
@@ -480,7 +486,7 @@ class Loop(Search):
         show = self.text.show
         turn = f"Falling.Turn(inside,r{index},{show(at)},{show(size)})"
         name = self.helper([*self.binders(values, facts), "+inside: Cmp", f"+b{index}: {turn}"], goal, body)
-        proof = (f"Falling.turn(r{index},{show(at)},{show(floor)},{show(size)},{self.clear[size]},{self.clear[floor]},"
+        proof = (f"Falling.turn(r{index},{show(at)},{show(floor)},{show(size)},{self.sign(size)},{self.sign(floor)},"
                  f"b{index})")
         return call(name, *values, *(n for n, _ in facts), show(test), proof)
 
@@ -499,7 +505,7 @@ class Loop(Search):
                 if x == lemma.counter:
                     if not self.passed:
                         return None
-                    return test, f"Falling.live(r{i},{x},{show(lemma.size)},{self.clear[lemma.size]},b{i})"
+                    return test, f"Falling.live(r{i},{x},{show(lemma.size)},{self.sign(lemma.size)},b{i})"
                 if x not in lemma.rooms:
                     raise Roomy(lemma, x)
                 return test, f"Falling.safe(r{i},{x},d{i}{x})"
@@ -581,7 +587,7 @@ class Loop(Search):
         if again:
             shown = [*(self.text.show(given[x]) for x in lemma.open), *facts]
             return call(f"h{lemma.index}", *shown) if shown else f"h{lemma.index}"
-        clear = [self.clear.get(size) for size in sizes(self.by_index)]
+        clear = [self.sign(size) for size in sizes(self.by_index)]
         if None in clear:
             raise Unsupported("the condition must include a nonnegative length for each table that a loop goes over")
         return call(lemma.name, self.text.show(rounds), *map(self.text.show, args), *clear, *facts)
@@ -597,8 +603,8 @@ class Loop(Search):
                 found.append(f"Falling.again(r{i},{lemma.counter},{show(lemma.size)},b{i})")
             elif again and not lemma.floor and at == var(f"y{i}"):
                 found.append(f"b{i}")
-            elif start and lemma.floor and (at, lemma.size) in self.limits and at in self.clear:
-                found.append(call("Falling.start", show(lemma.size), show(at), self.clear[lemma.size], self.clear[at],
+            elif start and lemma.floor and (at, lemma.size) in self.limits and self.sign(at):
+                found.append(call("Falling.start", show(lemma.size), show(at), self.sign(lemma.size), self.sign(at),
                                   self.limits[at, lemma.size]))
             elif start and not lemma.floor and at == Term("#", (0,)):
                 found.append(f"Count.start({show(lemma.size)})")
@@ -610,8 +616,8 @@ class Loop(Search):
                 found.append(f"Falling.keep(r{i},{x},d{i}{x})")
             elif again and lowers(at, x):
                 found.append(f"Falling.step(r{i},{x},d{i}{x})")
-            elif start and at in self.clear:
-                found.append(call("Falling.begin", show(lemma.size), show(at), self.clear[lemma.size], self.clear[at]))
+            elif start and self.sign(at):
+                found.append(call("Falling.begin", show(lemma.size), show(at), self.sign(lemma.size), self.sign(at)))
             else:
                 raise Unsupported(f"a loop counts down a number that can start below zero: {at.pretty()[:200]}")
         return found

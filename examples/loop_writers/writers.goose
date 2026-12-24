@@ -25,3 +25,15 @@ fn first(s: Stack&, kind: i32) {
     }
     s.seen = false;
 }
+
+fn reset(s: Stack&) { s.last = 0; s.seen = false; }
+
+// The loop ends at a constant, and an early return can hold an action.
+fn unwind(s: Stack&, kind: i32) {
+    if kind == 0 { return reset(s); }
+    s.last = 5;
+    while s.used > 0 {
+        s.used -= 1;
+        if s.rows[s.used].kind == kind { s.last -= 1; }
+    }
+}

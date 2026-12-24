@@ -8347,7 +8347,10 @@ recursive fn emit_loop_statements(ir: IR, f: Node, bs: Binding[>..]&, id: i64, p
         if n.first >= 0 {
             // The last action of a function can stand inside its return.
             if ir.nodes[n.first].ty != 0 || ir.nodes[n.first].next >= 0 || place.loop_id >= 0 { reject(ir, n, "expected a final record action"); }
-            emit_loop_statements(ir, f, bs, n.first, place, work, out);
+            let start = out.len;
+            out.append(str("v", work.written));
+            let left = LoopPlace { save_text(start, work, out), place.leave, place.again, place.ends, place.loop_id, place.valued };
+            emit_loop_statements(ir, f, bs, n.first, left, work, out);
             return;
         }
         if place.valued { out.append("S.apply(~S.pair, S.bit(True{}), "); }

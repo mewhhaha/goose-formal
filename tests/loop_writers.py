@@ -20,7 +20,7 @@ CASES = {
     # rows, used, open, seen; end
     "drain": [
         ((ROWS, 4, 5, False, 0), (ROWS, 0, 3, True), [
-            ("take two", "42017d21042002100f200437030002400240", "42027d21042002100f200437030002400240", (ROWS, 0, 3, False)),
+            ("take two", "42017d2104200210..200437030002400240", "42027d2104200210..200437030002400240", (ROWS, 0, 3, False)),
             ("test another kind", "4103470d00", "4105470d00", (ROWS, 0, 4, True)),
             ("clear the flag", "4101210320", "4100210320", (ROWS, 0, 3, False))]),
         ((ROWS, 4, 1, False, 2), (ROWS, 2, 0, False), [
@@ -44,6 +44,14 @@ CASES = {
             ("go on with the loop", "0c040b", "0c000b", (ROWS, 0, 2, False))]),
         ((ROWS, 5, 9, True, 5), (ROWS, 0, 3, True), []),
         ((ROWS, 5, 9, True, 8), (ROWS, 0, 9, False), []),
+    ],
+    # rows, used, last, seen; kind
+    "unwind": [
+        ((ROWS, 4, 9, True, 3), (ROWS, 0, 3, True), [
+            ("start at six", "42052104", "42062104", (ROWS, 0, 4, True))]),
+        ((ROWS, 4, 9, True, 0), (ROWS, 4, 0, False), [
+            ("go on behind the return", "0c010b", "0c000b", (ROWS, 0, 5, False))]),
+        (((), 0, 9, True, 3), ((), 0, 5, True), []),
     ],
 }
 
@@ -90,9 +98,12 @@ def run(folder, receipt):
         for left in (f"M.run({args})", f"G.eval(C.tree(), C.inputs({args}), S.Exact{{}})", there):
             law(left, record(after, ordinals))
         for label, old, new, wrong in changes:
-            old, new = bytes.fromhex(old), bytes.fromhex(new)
-            assert len(old) == len(new) and body.count(old) == 1 and wrong != after, label
-            changed.append(program(body.replace(old, new)).replace("def code()", f"def changed{len(changed)}()", 1))
+            # Two dots stand for the number of a called function.
+            found, = re.finditer(old, body.hex())
+            assert found.start() % 2 == 0 and len(old) == len(new) and wrong != after, label
+            code = "".join(b if b != "." else a for a, b in zip(found[0], new))
+            other = body.hex()[:found.start()] + code + body.hex()[found.end():]
+            changed.append(program(bytes.fromhex(other)).replace("def code()", f"def changed{len(changed)}()", 1))
             law(there.replace("code()", f"changed{len(changed) - 1}()", 1), record(wrong, ordinals))
     with tempfile.TemporaryDirectory() as tmp:
         for path in folder.glob("*.bend"):
@@ -132,11 +143,15 @@ def verify():
     module = Path(output.splitlines()[-1])
     subprocess.run([ROOT / "gooxedo", "replay", module, "--require-current", "--check-calls"], check=True)
     found = json.loads(module.read_bytes())["functions"]
-    assert len(found) == len(CASES)
+    names = []
     for row in found:
         folder = module.parent / f"function-{row['root']}"
-        run(folder, json.loads((folder / "receipt.json").read_bytes()))
-        links(folder)
+        receipt = json.loads((folder / "receipt.json").read_bytes())
+        if receipt["function"] in CASES:
+            run(folder, receipt)
+            links(folder)
+            names.append(receipt["function"])
+    assert sorted(names) == sorted(CASES)
 
 
 def refused(work, compiler):

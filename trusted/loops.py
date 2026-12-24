@@ -47,8 +47,8 @@ def loop_limits(functions, observed, lengths):
     if not any("loops" in f for f in functions):
         return None
     root = functions[0]
-    require(not any(root.get(k) not in (None, False) for k in OTHER_RUNNERS)
-            and not any(f.get(k) not in (None, False) for f in functions[1:] for k in OTHER_RUNNERS),
+    # The number of a field or table can be zero, which equals False.
+    require(not any(f.get(k) is not None and f.get(k) is not False for f in functions for k in OTHER_RUNNERS),
             "expected a read-only query without another kind of loop")
 
     def limit(item, own, depth=0):

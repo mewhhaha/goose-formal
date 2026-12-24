@@ -241,7 +241,7 @@ class GeneralLoops:
                 table = None
             else:
                 own, seeds, test, steps, load, table = self.item_loop(fn, n, source, names, inner)
-                if place.written is not None:
+                if place.written is not None and table[0].startswith("G.Member{"):
                     # An element is read once, so no round may store to its table.
                     self.borrowed_rows.setdefault(fn["id"], []).append(table[0])
         else:
