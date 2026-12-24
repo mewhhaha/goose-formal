@@ -2,6 +2,8 @@ import Base
 import ./LAWS.bend as L
 import ./Capture.bend as C
 import ./Goose.bend as G
+import ./LiveCalls.bend as H
+import ./LiveCallsTie.bend as Checks
 import ./LiveEntry.bend as N
 import ./LiveSource.bend as Q
 import ./LiveState.bend as D
@@ -43,6 +45,29 @@ def final_state(+p0: List<&2,List<&2,Nat>>,+p1: List<&2,List<&2,Nat>>,+p2: List<
     {S.Good{D.record(D.Fixed{p3,p8,p14,p15,p21,p23},D.final(D.Fixed{p3,p8,p14,p15,p21,p23},D.Life{p0,p1,p2,p4,p5,p6,p7,p9,p10,p11,p12,p13,p16,p17,p18,p19,p20,p22},S.bits64(p24),p25))} == _ : S.Value}
   after(D.Fixed{p3,p8,p14,p15,p21,p23},D.Life{p0,p1,p2,p4,p5,p6,p7,p9,p10,p11,p12,p13,p16,p17,p18,p19,p20,p22},S.bits64(p24),p25,allowed(p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10,p11,p12,p13,p14,p15,p16,p17,p18,p19,p20,p21,p22,p23,p24,p25,ok))
 
+# With the entry conditions of both callees checked, the update still
+# reaches the same state.
+def after_checks(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +ok: N.Holds(N.from_cells(64n,c,l,x,on))) ->
+  {S.Good{D.record(c,D.final(c,l,x,on))} == H.guard_src(S.Exact{},S.Good{D.record(c,l)},S.word(x),S.bit(on),S.blank(),S.blank(),S.blank(),S.blank(),S.blank()) : S.Value}:
+  %H.words_of_64(S.Exact{},S.Good{D.record(c,l)},S.word(x),S.bit(on),S.blank(),S.blank(),S.blank(),S.blank(),S.blank()) : {S.Good{D.record(c,D.final(c,l,x,on))} == _ : S.Value}
+  H.reached(64n,c,l,x,on,N.in_cells(64n,c,l,x,on,ok),N.next_change(64n,c,l,x,on,ok),yes => N.fits(64n,c,l,x,on,ok,yes),N.symbol_there(64n,c,l,x,on,ok))
+
+def joined(+a: S.Value, +b: S.Value, +x: S.Value, +y: S.Value, +end: S.Value, +one: {a == x : S.Value}, +two: {b == y : S.Value},
+           +left: {end == x : S.Value}, +right: {end == y : S.Value}) -> {a == b : S.Value}:
+  Equal.trans(S.Value,a,x,b,one,Equal.trans(S.Value,x,end,b,Equal.sym(S.Value,end,x,left),Equal.trans(S.Value,end,y,b,right,Equal.sym(S.Value,b,y,two))))
+
+def calls_checked(+p0: List<&2,List<&2,Nat>>,+p1: List<&2,List<&2,Nat>>,+p2: List<&2,List<&2,Nat>>,+p3: List<&2,List<&2,Nat>>,+p4: Nat,+p5: Nat,+p6: List<&2,List<&2,Nat>>,+p7: List<&2,List<&2,Nat>>,+p8: List<&2,List<&2,Nat>>,+p9: List<&2,List<&2,Nat>>,+p10: List<&2,List<&2,Nat>>,+p11: Nat,+p12: Nat,+p13: Nat,+p14: Bool,+p15: Nat,+p16: List<&2,List<&2,Nat>>,+p17: List<&2,List<&2,Nat>>,+p18: List<&2,List<&2,Nat>>,+p19: List<&2,List<&2,Nat>>,+p20: List<&2,List<&2,Nat>>,+p21: Bool,+p22: Nat,+p23: List<&2,List<&2,Nat>>,+p24: Nat,+p25: Bool, +ok: {G.eval(Requires.entry(),C.inputs(p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10,p11,p12,p13,p14,p15,p16,p17,p18,p19,p20,p21,p22,p23,p24,p25),S.Exact{}) == S.bit(True{}) : S.Value}) ->
+  {G.eval(Checks.checked(),C.inputs(p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10,p11,p12,p13,p14,p15,p16,p17,p18,p19,p20,p21,p22,p23,p24,p25),S.Exact{}) == G.eval(C.tree(),C.inputs(p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10,p11,p12,p13,p14,p15,p16,p17,p18,p19,p20,p21,p22,p23,p24,p25),S.Exact{}) : S.Value}:
+  +c : D.Fixed = D.Fixed{p3,p8,p14,p15,p21,p23}
+  +l : D.Life = D.Life{p0,p1,p2,p4,p5,p6,p7,p9,p10,p11,p12,p13,p16,p17,p18,p19,p20,p22}
+  +held : N.Holds(N.from_cells(64n,c,l,S.bits64(p24),p25)) = allowed(p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10,p11,p12,p13,p14,p15,p16,p17,p18,p19,p20,p21,p22,p23,p24,p25,ok)
+  joined(G.eval(Checks.checked(),C.inputs(p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10,p11,p12,p13,p14,p15,p16,p17,p18,p19,p20,p21,p22,p23,p24,p25),S.Exact{}),G.eval(C.tree(),C.inputs(p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10,p11,p12,p13,p14,p15,p16,p17,p18,p19,p20,p21,p22,p23,p24,p25),S.Exact{}),
+    H.guard_src(S.Exact{},S.Good{D.record(c,l)},S.word(S.bits64(p24)),S.bit(p25),S.blank(),S.blank(),S.blank(),S.blank(),S.blank()),
+    Q.guard_src(S.Exact{},S.Good{D.record(c,l)},S.word(S.bits64(p24)),S.bit(p25),S.blank(),S.blank(),S.blank(),S.blank(),S.blank()),
+    S.Good{D.record(c,D.final(c,l,S.bits64(p24),p25))},
+    Checks.evaluated(p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10,p11,p12,p13,p14,p15,p16,p17,p18,p19,p20,p21,p22,p23,p24,p25,S.Exact{}),Tie.evaluated(p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10,p11,p12,p13,p14,p15,p16,p17,p18,p19,p20,p21,p22,p23,p24,p25,S.Exact{}),
+    after_checks(c,l,S.bits64(p24),p25,held),after(c,l,S.bits64(p24),p25,held))
+
 # One evaluation of the whole tree is too long for the kernel.
 def translation(+p0: List<&2,List<&2,Nat>>,+p1: List<&2,List<&2,Nat>>,+p2: List<&2,List<&2,Nat>>,+p3: List<&2,List<&2,Nat>>,+p4: Nat,+p5: Nat,+p6: List<&2,List<&2,Nat>>,+p7: List<&2,List<&2,Nat>>,+p8: List<&2,List<&2,Nat>>,+p9: List<&2,List<&2,Nat>>,+p10: List<&2,List<&2,Nat>>,+p11: Nat,+p12: Nat,+p13: Nat,+p14: Bool,+p15: Nat,+p16: List<&2,List<&2,Nat>>,+p17: List<&2,List<&2,Nat>>,+p18: List<&2,List<&2,Nat>>,+p19: List<&2,List<&2,Nat>>,+p20: List<&2,List<&2,Nat>>,+p21: Bool,+p22: Nat,+p23: List<&2,List<&2,Nat>>,+p24: Nat,+p25: Bool) ->
   {Model.run(p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10,p11,p12,p13,p14,p15,p16,p17,p18,p19,p20,p21,p22,p23,p24,p25) == G.eval(C.tree(),C.inputs(p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10,p11,p12,p13,p14,p15,p16,p17,p18,p19,p20,p21,p22,p23,p24,p25),S.Exact{}) : S.Value}:
@@ -63,3 +88,6 @@ def Safety.total(roots,cells,frames,keys,clock,globals,bits,words,holders,holdin
 
 def Safety.satisfiable():
   ([[0n]],([[0n]],(Nil{},([[0n]],(0n,(0n,([[0n]],([[0n]],(Nil{},([[0n]],([[0n]],(0n,(0n,(0n,(False{},(0n,([[0n]],([[0n]],(Nil{},(Nil{},(Nil{},(False{},(0n,(Nil{},(0n,(True{},{==}))))))))))))))))))))))))))
+
+def Safety.calls(p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10,p11,p12,p13,p14,p15,p16,p17,p18,p19,p20,p21,p22,p23,p24,p25,allowed):
+  calls_checked(p0,p1,p2,p3,p4,p5,p6,p7,p8,p9,p10,p11,p12,p13,p14,p15,p16,p17,p18,p19,p20,p21,p22,p23,p24,p25,allowed)

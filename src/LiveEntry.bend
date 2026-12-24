@@ -585,9 +585,7 @@ def frame_when(+b: Bool, +xs: List<&2,List<&2,Nat>>, +i: Nat,
         %Equal.sym(S.Value,S.word(D.at(xs,i,95n)),got,A.read_in(xs,i,95n,a)) : Holds(S.calculate(S.Plus{},True{},S.Exact{},_,S.word(1n))) b)
       every(Nat.is_lt(i,S.rows(xs)),S.safe(S.Plus{},63n,D.at(xs,i,95n),1n),a,b)
 
-def low_ok(+i: Nat, +ok: Holds(low_half(S.word(i)))) -> On(S.fits32(S.word(i))):
-  +same = Nat.is_eq(B.extend(31n,32n,B.low(32n,i)),i)
-  also(Bool.not(Z.high(31n,i)),same,truth(same,ok))
+def low_ok(+i: Nat, +ok: Holds(low_half(S.word(i)))) -> On(K.small(i)): truth(K.small(i),ok)
 
 def again_ok(+n: Nat, +one: On(S.safe(S.Plus{},63n,n,1n)), +ok: Holds(S.calculate(S.Plus{},True{},S.Exact{},S.calculate(S.Plus{},False{},S.Exact{},S.word(n),S.word(1n)),S.word(1n)))) ->
   On(S.safe(S.Plus{},63n,D.more(n),1n)):
@@ -679,11 +677,11 @@ def next_epoch(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +ok: Holds(
 
 def root_there(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +ok: Holds(from_cells(u,c,l,x,on))) -> K.Root(l,x):
   +i = K.root_of(l,x)
-  every(Nat.is_lt(i,S.rows(D.roots(l))),S.fits32(S.word(i)),
+  every(Nat.is_lt(i,S.rows(D.roots(l))),K.small(i),
     truth(Nat.is_lt(i,S.rows(D.roots(l))),%word_there(l,x,2n,in_cells(u,c,l,x,on,ok)) : Holds(S.binary(S.Lt{},S.Exact{},S.widen32(_),S.length(S.table(D.roots(l))))) h_root(u,c,l,x,on,ok)),
     low_ok(i,%word_there(l,x,2n,in_cells(u,c,l,x,on,ok)) : Holds(low_half(S.widen32(_))) h_root_low(u,c,l,x,on,ok)))
 
-def moved(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +e: Nat, +listed: K.Listed(l,x), +inside: On(Nat.is_lt(x,S.rows(D.cells(l)))), +low: On(S.fits32(S.word(x))),
+def moved(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +e: Nat, +listed: K.Listed(l,x), +inside: On(Nat.is_lt(x,S.rows(D.cells(l)))), +low: On(K.small(x)),
           +root: K.Root(l,x), +next: On(S.safe(S.Plus{},63n,e,1n)), +grown: On(S.safe(S.Plus{},63n,D.grown(l),1n)), +ruled: K.Ruled(c,l),
           +has: K.Held(c,x), +long: K.Long(l,x), +wide: K.Wide(u,l)) -> Y.Ready(u,c,D.with_epoch(l,e),x):
   match l:

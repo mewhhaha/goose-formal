@@ -18,10 +18,21 @@ def In(i: Nat, xs: List<&2,List<&2,Nat>>) -> Data: {Nat.is_lt(i,S.rows(xs)) == T
 def Next(x: Nat) -> Data: {S.safe(S.Plus{},63n,x,1n) == True{} : Bool}
 def state(c: D.Fixed, l: D.Life) -> S.Value: S.Good{D.record(c,l)}
 
+# The number is its own low half with the sign extended. This is the entry
+# condition of the two functions that mark a row.
+def small(+i: Nat) -> Bool: Nat.is_eq(B.extend(31n,32n,B.low(32n,i)),i)
+
+def at_least(+a: Bool, +b: Bool, +ok: On(b)) -> On(Bool.or(a,b)):
+  match a:
+    case True{}: {==}
+    case False{}: ok
+
+def small_fits(+i: Nat, +ok: On(small(i))) -> On(S.fits32(S.word(i))): at_least(Bool.not(Z.high(31n,i)),small(i),ok)
+
 # Both lists take the low half of the index.
-def pushed(+ys: List<&2,List<&2,Nat>>, +i: Nat, +ok: On(S.fits32(S.word(i)))) ->
+def pushed(+ys: List<&2,List<&2,Nat>>, +i: Nat, +ok: On(small(i))) ->
   {S.table(I.appended(ys,i)) == S.apply(~S.push_row,S.table(ys),R.cons(S.cast32(S.Exact{},S.word(i)),R.empty())) : S.Value}:
-  %Equal.sym(Bool,S.fits32(S.word(i)),True{},ok) : {S.table(I.appended(ys,i)) ==
+  %Equal.sym(Bool,S.fits32(S.word(i)),True{},small_fits(i,ok)) : {S.table(I.appended(ys,i)) ==
     S.apply(~S.push_row,S.table(ys),R.cons(S.within(_,S.apply(~S.narrow,S.word(32n),S.word(i))),R.empty())) : S.Value}
   {==}
 
@@ -64,14 +75,14 @@ def root_asked(+c: D.Fixed, +l: D.Life, +i: Nat, +quiet: {S.bit(False{}) == S.me
 def after_rooted(v: S.Value, i: Nat) -> S.Value:
   S.chain(v,+v => S.update(S.apply(~S.push_row,S.member(v,249n),R.cons(S.cast32(S.Exact{},S.word(i)),R.empty())),v,249n))
 
-def listed_root(+c: D.Fixed, +l: D.Life, +i: Nat, +fit: On(S.fits32(S.word(i)))) ->
+def listed_root(+c: D.Fixed, +l: D.Life, +i: Nat, +fit: On(small(i))) ->
   {state(c,D.with_marked(l,I.appended(D.marked(l),i))) == after_rooted(state(c,l),i) : S.Value}:
   %A.get_marked(c,l) : {state(c,D.with_marked(l,I.appended(D.marked(l),i))) ==
     S.update(S.apply(~S.push_row,_,R.cons(S.cast32(S.Exact{},S.word(i)),R.empty())),state(c,l),249n) : S.Value}
   %pushed(D.marked(l),i,fit) : {state(c,D.with_marked(l,I.appended(D.marked(l),i))) == S.update(_,state(c,l),249n) : S.Value}
   A.set_marked(c,l,I.appended(D.marked(l),i))
 
-def rooted(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +i: Nat, +ok: In(i,D.roots(l)), +fit: On(S.fits32(S.word(i)))) ->
+def rooted(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +i: Nat, +ok: In(i,D.roots(l)), +fit: On(small(i))) ->
   {state(c,D.root_marked(l,i)) == L.rooted_src(S.Exact{},state(c,l),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.word(i),S.word(V.mask(x)),S.word(V.mask(P.group(x))),S.bit(D.holder(c,x))) : S.Value}:
   +v = I.raised(D.at(D.roots(l),i,16n))
   +t : D.Life = D.with_roots(l,S.replaced(D.roots(l),i,16n,v))
@@ -82,7 +93,7 @@ def rooted(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +i: Nat, +ok: In(i,D.roo
   listed_root(c,t,i,fit)
 
 def rooted_or_not(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +i: Nat, +quiet: {S.bit(False{}) == S.member(state(c,l),143n) : S.Value},
-                  +ok: In(i,D.roots(l)), +fit: On(S.fits32(S.word(i)))) ->
+                  +ok: In(i,D.roots(l)), +fit: On(small(i))) ->
   {state(c,D.pick(D.dirty_root(l,i),D.root_marked(l,i),l)) == L.root_src(S.Exact{},state(c,l),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.word(i),S.word(V.mask(x)),S.word(V.mask(P.group(x))),S.bit(D.holder(c,x))) : S.Value}:
   +b = D.dirty_root(l,i)
   %root_asked(c,l,i,quiet,ok) : {state(c,D.pick(b,D.root_marked(l,i),l)) == S.choose(_,L.rooted_src(S.Exact{},state(c,l),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.word(i),S.word(V.mask(x)),S.word(V.mask(P.group(x))),S.bit(D.holder(c,x))),state(c,l)) : S.Value}
@@ -90,7 +101,7 @@ def rooted_or_not(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +i: Nat, +quiet: 
   A.settle(c,b,D.root_marked(l,i),l)
 
 def parent(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +quiet: {S.bit(False{}) == S.member(state(c,l),143n) : S.Value}, +inside: In(x,D.cells(l)),
-           +ok: In(D.wide(D.at(D.cells(l),x,2n)),D.roots(l)), +fit: On(S.fits32(S.word(D.wide(D.at(D.cells(l),x,2n)))))) ->
+           +ok: In(D.wide(D.at(D.cells(l),x,2n)),D.roots(l)), +fit: On(small(D.wide(D.at(D.cells(l),x,2n))))) ->
   {state(c,D.pick(D.dirty_root(l,D.wide(D.at(D.cells(l),x,2n))),D.root_marked(l,D.wide(D.at(D.cells(l),x,2n))),l)) == L.leave_src(S.Exact{},state(c,l),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.word(P.group(x)),S.word(V.mask(x)),S.word(V.mask(P.group(x))),S.bit(D.holder(c,x))) : S.Value}:
   +i = D.wide(D.at(D.cells(l),x,2n))
   %A.read_cells(c,l,x,2n,inside) : {state(c,D.pick(D.dirty_root(l,i),D.root_marked(l,i),l)) ==
@@ -130,14 +141,14 @@ def cell_asked(+c: D.Fixed, +l: D.Life, +x: Nat, +quiet: {S.bit(False{}) == S.me
 def after_flagged(v: S.Value, i: Nat) -> S.Value:
   S.chain(v,+v => S.update(S.apply(~S.push_row,S.member(v,248n),R.cons(S.cast32(S.Exact{},S.word(i)),R.empty())),v,248n))
 
-def listed_cell(+c: D.Fixed, +l: D.Life, +i: Nat, +fit: On(S.fits32(S.word(i)))) ->
+def listed_cell(+c: D.Fixed, +l: D.Life, +i: Nat, +fit: On(small(i))) ->
   {state(c,D.with_dirty(l,I.appended(D.dirty(l),i))) == after_flagged(state(c,l),i) : S.Value}:
   %A.get_dirty(c,l) : {state(c,D.with_dirty(l,I.appended(D.dirty(l),i))) ==
     S.update(S.apply(~S.push_row,_,R.cons(S.cast32(S.Exact{},S.word(i)),R.empty())),state(c,l),248n) : S.Value}
   %pushed(D.dirty(l),i,fit) : {state(c,D.with_dirty(l,I.appended(D.dirty(l),i))) == S.update(_,state(c,l),248n) : S.Value}
   A.set_dirty(c,l,I.appended(D.dirty(l),i))
 
-def flagged(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +inside: In(x,D.cells(l)), +fit: On(S.fits32(S.word(x)))) ->
+def flagged(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +inside: In(x,D.cells(l)), +fit: On(small(x))) ->
   {state(c,D.cell_marked(l,x)) == L.flagged_src(S.Exact{},state(c,l),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.word(P.group(x)),S.word(V.mask(x)),S.word(V.mask(P.group(x))),S.bit(D.holder(c,x))) : S.Value}:
   +t : D.Life = D.with_cells(l,S.replaced(D.cells(l),x,14n,1n))
   %A.get_cells(c,l) : {state(c,D.cell_marked(l,x)) == after_flagged(S.update(L.put(_,S.word(x),14n,S.word(1n)),state(c,l),7n),x) : S.Value}
@@ -148,7 +159,7 @@ def flagged(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +inside: In(x,D.cells(l
 def then_leave(v: S.Value, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool) -> S.Value:
   S.chain(v,+v => L.leave_src(S.Exact{},v,S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.word(P.group(x)),S.word(V.mask(x)),S.word(V.mask(P.group(x))),S.bit(D.holder(c,x))))
 
-def flagged_or_not(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +quiet: {S.bit(False{}) == S.member(state(c,l),143n) : S.Value}, +inside: In(x,D.cells(l)), +zero: On(D.outermost(l,x)), +fit: On(S.fits32(S.word(x)))) ->
+def flagged_or_not(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +quiet: {S.bit(False{}) == S.member(state(c,l),143n) : S.Value}, +inside: In(x,D.cells(l)), +zero: On(D.outermost(l,x)), +fit: On(small(x))) ->
   {then_leave(state(c,D.pick(D.dirty_cell(l,x),D.cell_marked(l,x),l)),c,l,x,on) == L.cell_src(S.Exact{},state(c,l),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.word(P.group(x)),S.word(V.mask(x)),S.word(V.mask(P.group(x))),S.bit(D.holder(c,x))) : S.Value}:
   +b = D.dirty_cell(l,x)
   +new : S.Value = then_leave(state(c,D.pick(b,D.cell_marked(l,x),l)),c,l,x,on)
@@ -164,7 +175,7 @@ def silent(+c: D.Fixed, +l: D.Life, +q: Quiet(c)) -> {S.bit(False{}) == S.member
 
 # The row number that a cell keeps for its root, and a root in range.
 def root_of(l: D.Life, x: Nat) -> Nat: D.wide(D.at(D.cells(l),x,2n))
-def Root(+l: D.Life, +x: Nat) -> Data: {Bool.and(Nat.is_lt(root_of(l,x),S.rows(D.roots(l))),S.fits32(S.word(root_of(l,x)))) == True{} : Bool}
+def Root(+l: D.Life, +x: Nat) -> Data: {Bool.and(Nat.is_lt(root_of(l,x),S.rows(D.roots(l))),small(root_of(l,x))) == True{} : Bool}
 
 def first_of(+a: Bool, +b: Bool, +ok: On(Bool.and(a,b))) -> {a == True{} : Bool}:
   match a:
@@ -182,7 +193,7 @@ def root_kept(+l: D.Life, +x: Nat, +ok: Root(l,x)) -> Root(D.cell_marked(l,x),x)
   match l:
     case D.Life{+roots,+cells,+frames,+clock,+globals,+bits,+words,+holding,+groups,+live,+grown,+epoch,+local,+nearby,+dirty,+marked,+slots,+mutated}:
       %Equal.sym(Nat,D.at(S.replaced(cells,x,14n,1n),x,2n),D.at(cells,x,2n),N.field(cells,x,x,2n,14n,1n,Unit{})) :
-        {Bool.and(Nat.is_lt(D.wide(_),S.rows(roots)),S.fits32(S.word(D.wide(_)))) == True{} : Bool}
+        {Bool.and(Nat.is_lt(D.wide(_),S.rows(roots)),small(D.wide(_))) == True{} : Bool}
       ok
 
 def rows_kept(+l: D.Life, +x: Nat, +inside: In(x,D.cells(l))) -> In(x,D.cells(D.cell_marked(l,x))):
@@ -194,7 +205,7 @@ def rows_kept(+l: D.Life, +x: Nat, +inside: In(x,D.cells(l))) -> In(x,D.cells(D.
 def marked_root(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +q: Quiet(c), +inside: In(x,D.cells(l)), +ok: Root(l,x)) ->
   {state(c,D.pick(D.dirty_root(l,root_of(l,x)),D.root_marked(l,root_of(l,x)),l)) == L.leave_src(S.Exact{},state(c,l),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.word(P.group(x)),S.word(V.mask(x)),S.word(V.mask(P.group(x))),S.bit(D.holder(c,x))) : S.Value}:
   +a = Nat.is_lt(root_of(l,x),S.rows(D.roots(l)))
-  +b = S.fits32(S.word(root_of(l,x)))
+  +b = small(root_of(l,x))
   parent(c,l,x,on,silent(c,l,q),inside,first_of(a,b,ok),second_of(a,b,ok))
 
 def after_cell(l: D.Life, +x: Nat) -> D.Life:
@@ -209,7 +220,7 @@ def either_cell(+c: D.Fixed, +b: Bool, +new: D.Life, +old: D.Life, +x: Nat, +on:
     case True{}: yes
     case False{}: no
 
-def both_marked(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +q: Quiet(c), +inside: In(x,D.cells(l)), +zero: On(D.outermost(l,x)), +fit: On(S.fits32(S.word(x))), +ok: Root(l,x)) ->
+def both_marked(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +q: Quiet(c), +inside: In(x,D.cells(l)), +zero: On(D.outermost(l,x)), +fit: On(small(x)), +ok: Root(l,x)) ->
   {state(c,D.marked_both(l,x)) == L.cell_src(S.Exact{},state(c,l),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.word(P.group(x)),S.word(V.mask(x)),S.word(V.mask(P.group(x))),S.bit(D.holder(c,x))) : S.Value}:
   +t = D.cell_marked(l,x)
   %flagged_or_not(c,l,x,on,silent(c,l,q),inside,zero,fit) : {state(c,D.marked_both(l,x)) == _ : S.Value}
@@ -227,7 +238,7 @@ def in_frame_zero(+c: D.Fixed, +l: D.Life, +x: Nat, +inside: In(x,D.cells(l))) -
   %A.read_cells(c,l,x,1n,inside) : {S.bit(D.outermost(l,x)) == S.binary(S.Eq{},S.Exact{},_,S.word(0n)) : S.Value}
   {==}
 
-def publish(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +q: Quiet(c), +inside: In(x,D.cells(l)), +fit: On(S.fits32(S.word(x))), +ok: Root(l,x), +next: Next(D.epoch(l))) ->
+def publish(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +q: Quiet(c), +inside: In(x,D.cells(l)), +fit: On(small(x)), +ok: Root(l,x), +next: Next(D.epoch(l))) ->
   {state(c,D.pick(D.outermost(l,x),D.marked_both(D.with_epoch(l,D.more(D.epoch(l))),x),l)) == L.publish_src(S.Exact{},state(c,l),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.word(P.group(x)),S.word(V.mask(x)),S.word(V.mask(P.group(x))),S.bit(D.holder(c,x))) : S.Value}:
   match l:
     case D.Life{+roots,+cells,+frames,+clock,+globals,+bits,+words,+holding,+groups,+live,+grown,+epoch,+local,+nearby,+dirty,+marked,+slots,+mutated}:
@@ -301,7 +312,7 @@ def Both(A: Data, B: Data) -> Data: +Sigma<A, _ => B>
 
 # What the update of a live holder outside a discovery pass needs.
 def Growing(+c: D.Fixed, +l: D.Life, +x: Nat) -> Data:
-  Both(In(x,D.cells(l)),Both(On(S.fits32(S.word(x))),Both(Root(l,x),Both(Next(D.epoch(l)),Both(Next(D.grown(l)),Ruled(c,l))))))
+  Both(In(x,D.cells(l)),Both(On(small(x)),Both(Root(l,x),Both(Next(D.epoch(l)),Both(Next(D.grown(l)),Ruled(c,l))))))
 
 def grown(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +q: Quiet(c), +ok: Growing(c,l,x)) ->
   {state(c,D.published(c,l,x)) == L.island_src(S.Exact{},state(c,D.with_grown(l,D.more(D.grown(l)))),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.word(P.group(x)),S.word(V.mask(x)),S.word(V.mask(P.group(x))),S.bit(D.holder(c,x))) : S.Value}:
@@ -574,7 +585,7 @@ def root_set(+l: D.Life, +x: Nat, +v: Nat, +ok: Root(l,x)) -> Root(D.with_cells(
   match l:
     case D.Life{+roots,+cells,+frames,+clock,+globals,+bits,+words,+holding,+groups,+live,+grown,+epoch,+local,+nearby,+dirty,+marked,+slots,+mutated}:
       %Equal.sym(Nat,D.at(S.replaced(cells,x,13n,v),x,2n),D.at(cells,x,2n),N.field(cells,x,x,2n,13n,v,Unit{})) :
-        {Bool.and(Nat.is_lt(D.wide(_),S.rows(roots)),S.fits32(S.word(D.wide(_)))) == True{} : Bool}
+        {Bool.and(Nat.is_lt(D.wide(_),S.rows(roots)),small(D.wide(_))) == True{} : Bool}
       ok
 
 def flag_grows(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +ok: Growing(c,l,x)) -> Growing(c,D.with_cells(l,S.replaced(D.cells(l),x,13n,V.byte(on))),x):
