@@ -133,17 +133,18 @@ def fixture_checks(work, compiler):
                                        "--check", "--dump-ir"])
     extract = extractor.command(len(fixture))
     example = json.loads(fixture)
-    for name, module in (("insert", "Insert"), ("two_rows", "Two"), ("beyond_end", "Beyond")):
-        model = subprocess.check_output([*extract, name], input=fixture)
+    # No rule for one table fits the last four, so they are read one statement
+    # at a time. Check.bend compares the answers of their models.
+    for name, module in (("insert", "Insert"), ("two_rows", "Two"), ("beyond_end", "Beyond"), ("wrong_write", "Other"),
+                         ("hidden", "Hidden"), ("wrong_table", "Wrong"), ("new_length", "Longer")):
+        steps = module not in ("Insert", "Two", "Beyond")
+        model = subprocess.check_output([*extract, name, *["="] * steps], input=fixture)
         (work / f"{module}.bend").write_bytes(model)
         translation(work, example, capture.select(example, name)["id"], model)
-        replay_without_field(work)
+        if not steps:
+            replay_without_field(work)
     rejected(example, "unstable", "table mutation in a scalar expression")
     rejected(example, "other_owner", "append must reborrow the same table owner")
-    rejected(example, "wrong_write", "write outside appended table")
-    rejected(example, "hidden", "table mutation in a scalar expression")
-    rejected(example, "wrong_table", "push must update the mutable table")
-    rejected(example, "new_length", "expected return of the saved append index")
     changed_constructor(example)
     for name, reason in (("hidden", "table mutation in a scalar expression"),
                          ("wrong_write", "write outside appended table"),
