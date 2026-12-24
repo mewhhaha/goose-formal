@@ -227,6 +227,7 @@ def same(+e: G.Expr,+m: R.Moves,+new: G.Env,+old: G.Env,+p: S.Policy,+ok: {R.goo
     case G.Literal{+a}: refuse(G.Literal{a},m,new,old,p,ok)
     case G.Append{+a,+b}: refuse(G.Append{a,b},m,new,old,p,ok)
     case G.EmptyRow{}: refuse(G.EmptyRow{},m,new,old,p,ok)
+    case G.NoRows{}: refuse(G.NoRows{},m,new,old,p,ok)
     case G.MaskWord{+a}: refuse(G.MaskWord{a},m,new,old,p,ok)
     case G.RowCell{+a,+b}: refuse(G.RowCell{a,b},m,new,old,p,ok)
     case G.PushRow{+a,+b}: refuse(G.PushRow{a,b},m,new,old,p,ok)
