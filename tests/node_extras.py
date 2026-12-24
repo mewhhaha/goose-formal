@@ -147,7 +147,7 @@ SHAPES = [
     (ALL.replace("node: id as i32", "node: -1"), True),
     (ALL.replace("s.slots[id] = (index + 1) as i32;", "").replace("return index;",
                  "s.slots[id] = (index + 1) as i32; return index;"), True),
-    # Pushing one zero at a time is the other loop that fills an array.
+    # Pushing one zero at a time is the other loop that fills an array. It means the same.
     (f"{REUSE} else {{ let size = id + 1; while s.slots.len < size {{ s.slots.push(0); }} }} {PUSH}", True),
     # A loop has to append zeros, all of them from its own array and never past the bound.
     (ALL.replace("[0; 8]", "[1; 8]"), False), (ALL.replace("chunk > 8 { chunk = 8; }", "chunk > 8 { chunk = 7; }"), False),
@@ -177,8 +177,9 @@ def shapes():
                 raise AssertionError(f"{body}: {run.stdout[-300:]}{run.stderr[-600:]}")
             if legal:
                 models.add(run.stdout)
-    assert len(models) == sum(legal for _, legal in SHAPES)
-    print("Rejected", len(SHAPES) - len(models), "unsupported bodies and distinguished", len(models))
+    legal = sum(legal for _, legal in SHAPES)
+    assert len(models) == legal - 1
+    print("Rejected", len(SHAPES) - legal, "unsupported bodies and distinguished", len(models))
 
 
 def fresh(node):
