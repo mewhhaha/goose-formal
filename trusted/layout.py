@@ -8,7 +8,7 @@ a second time, and both must agree.
 from dataclasses import dataclass, field
 
 from . import binary
-from .capture import TYPES, borrows, holds_variables, parameter_name, row
+from .capture import TEXT_LIMIT, TYPES, borrows, holds_variables, parameter_name, row
 
 
 def expect(ok, why):
@@ -152,9 +152,9 @@ class Layout:
             yield base, r.vector()
         r.done()
 
-    def image(self, address, width, *, output=False):
+    def image(self, address, width):
         """Read an initialized range after all active segments, in order."""
-        expect(type(width) is int and 0 < width <= (4095 if output else 48) and type(address) is int
+        expect(type(width) is int and 0 < width <= TEXT_LIMIT and type(address) is int
                and 0 <= address < 1 << 20, "invalid static byte range")
         initialized = [None] * width
         for base, contents in self.active_segments():
@@ -526,7 +526,7 @@ def audit_layout(module, target, functions):
                 or fn["results"] in ([1], [12], [fn.get("slice_result", -1)]))
                and (not fn.get("writer") or beside or deferred or plain)
                and not fn.get("reference") and (fn.get("revision") is None or "record" in fn.get("emission", {}))
-               and image == parsed.image(image["address"], len(image["bytes"]), output=output or traced or reported or beside or plain),
+               and image == parsed.image(image["address"], len(image["bytes"])),
                "saved byte view differs from the module data section")
     for image in target.get("growth_images", []):
         expect(functions[0].get("writer", {}).get("record") and

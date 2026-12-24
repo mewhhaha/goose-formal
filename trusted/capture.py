@@ -92,6 +92,10 @@ def spare_room(target):
     return room
 
 
+# The longest text that a compiled constant may name.
+TEXT_LIMIT = 4095
+
+
 def byte_literal(text, limit=48):
     return (2 <= len(text) <= 2 + limit and text[0] == text[-1] == '"'
             and all(32 <= ord(ch) <= 126 and ord(ch) not in (34, 92) for ch in text[1:-1]))
@@ -1514,7 +1518,6 @@ class Projection(GeneralLoops):
         self.output_globals = {}
         self.globals = {}
         self.intrinsics = {}
-        self.printing = False
         self.products = {}
         self.built = {}
         # Changeable local copies of the returned record, by symbol.
@@ -2873,9 +2876,7 @@ class Projection(GeneralLoops):
             if args[1]["type_id"] == 4:
                 token = f"G.Widen32{{{token}}}"
             self.memory = True
-            self.printing = True
             trace = f"G.Pair{{G.Pair{{{token}, {self.term(args[2]['id'], scope)}}}, {NO_REPORT}}}"
-            self.printing = False
         if not rest:
             require(not results and after == f"G.Return{{{NO_REPORT}}}", "expected an error report at the end")
             return f"G.Return{{{trace}}}"
@@ -6278,9 +6279,7 @@ class Projection(GeneralLoops):
         entry = self.functions[next(iter(self.functions))]
         require(slot in self.editable and len(self.active) == 1 and record_slots(entry) == [slot]
                 and "trace" not in entry, "expected one output call in the entry")
-        self.printing = True
         trace = self.call(call, scope, results=[], effect=True, output=True)
-        self.printing = False
         entry["trace"] = len(entry["projected"]["fields"])
         self.edits.setdefault(slot, set()).add(None)
         return f"G.Update{{{slot}n, {entry['trace']}n, {trace}}}"
@@ -11867,14 +11866,9 @@ class Projection(GeneralLoops):
             return f"G.Name{{{bindings[sym]['slot']}n}}"
         if k == 14:
             spelling = t["text"]
-            # A message is bound to the module data like any stream payload.
-            # The bytes appended to a record field are bound the same way
-            # and can spell a line break.
-            limit = 4095 if self.printing else 48
-            root = self.functions[next(iter(self.functions))]
-            fragment = bool({"sequence", "record"} & root.get("emission", {}).keys()) or bool(root.get("writer"))
-            contents = output_bytes(spelling) if fragment else spelling[1:-1].encode()
-            require((len(contents) <= limit if fragment else byte_literal(spelling, limit))
+            # Every text is bound to the module data like a stream payload.
+            contents = output_bytes(spelling)
+            require(len(contents) <= TEXT_LIMIT
                     and byte_view(row(self.types, ty)) and n["integer"] == 0
                     and all(n[key] == -1 for key in ("first", "left", "right", "third", "symbol",
                                                     "coerced_type", "captures")), "invalid byte literal")

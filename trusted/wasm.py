@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 
 from . import procedure
-from .capture import (by_value, called_queries, chain, holds_variables, leaves, limited_queries, nested_entry, nested_queries,
+from .capture import (TEXT_LIMIT, by_value, called_queries, chain, holds_variables, leaves, limited_queries, nested_entry, nested_queries,
                       new_columns, output_bytes, packed_bytes, places, projected_records, read_only, record_positions, row,
                       self_calls, value_positions)
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
@@ -93,12 +93,25 @@ class Static:
     empty_views: bool = False
     views: set | None = None
     streams: list | None = None
-    # Error messages and the literals of a writer are as long as stream payloads.
-    messages: bool = False
     # The addresses of the module variables that the function observes.
     variables: frozenset = frozenset()
     # Quote a load and a store of the same eight bytes as one copy.
     copies: bool = False
+    # The longest text that a constant may name.
+    longest: int = 48
+
+
+def longest_text(evidence, messages):
+    """The most bytes that a packed view may name in this code.
+
+    An integer such as 2^38 + 3 has the shape of a long view, so only a
+    source that spells a long text allows one. Stream payloads and error
+    messages can come from a global.
+    """
+    if messages:
+        return TEXT_LIMIT
+    strings = {n["token"] for n in evidence["nodes"] if n["kind"] == 14}
+    return max([48, *(len(output_bytes(t["text"])) for t in evidence["tokens"] if t["id"] in strings)])
 
 
 def short_negative(*groups):
@@ -204,6 +217,8 @@ def instruction(r, op, images=None, byte_result=False, runtime=False):
         # static view is allowed to supply an address to a memory copy.
         expect(0 < third < 64, "unsupported i32.const")
         if images is not None and r.data[r.i:r.i+1] == b"\x41" and r.i + 2 <= len(r.data):
+            # One byte holds the length of a copied text. The next group of a
+            # longer number would be missed.
             images.ranges.add((address, r.data[r.i+1]))
             return f"Static32{{{n & 127}n, {second & 127}n, {third}n}}"
         return f"Literal32{{[{n & 127}n, {second & 127}n, {third}n]}}"
@@ -227,7 +242,7 @@ def instruction(r, op, images=None, byte_result=False, runtime=False):
         mask = n & (n - 1) == 0 and r.data[r.i:r.i+1] == b"\x83"
         if images and images.empty_views and 8192 <= n < 1 << 20 and not mask:
             return f"EmptyView{{{n & 127}n, {n >> 7 & 127}n, {n >> 14}n}}"
-        if images and images.views is not None and 1 <= n >> 32 <= (4095 if images.streams or images.messages else 48):
+        if images and images.views is not None and 1 <= n >> 32 <= images.longest:
             address, width = n & 0xFFFFFFFF, n >> 32
             if address < 1 << 20:
                 images.views.add((address, width))
@@ -1696,7 +1711,7 @@ def decode(ir, captured, source, indices, module):
     elif captured.report is not None:
         expect(captured.report in indices, "error reporter has no Wasm binding")
         reporter = meta["report"] = indices[captured.report]
-        images = Static(set(), set(), empty_views, set(), messages=True)
+        images = Static(set(), set(), empty_views, set())
     elif empty_views:
         strings = {n["token"] for n in captured.evidence["nodes"] if n["kind"] == 14}
         if any(t["id"] in strings and t["text"] != '""' for t in captured.evidence["tokens"]):
@@ -1709,7 +1724,8 @@ def decode(ir, captured, source, indices, module):
                    and not captured.reference and captured.revision is None,
                    "static views require a read-only predicate, i64 tag or byte view")
             images.views = set()
-            images.messages = bool(captured.writer)
+    if images:
+        images.longest = longest_text(captured.evidence, "streams" in meta or reporter is not None)
 
     marks = set()
 
@@ -1783,7 +1799,7 @@ def decode(ir, captured, source, indices, module):
         expect(buffers == 1 or (buffers == 0 and returned_slice and images and images.views),
                "returned view needs one input buffer or static literals")
     if images and images.views:
-        meta["static_views"] = [module.image(a, n, output="streams" in meta or images.messages) for a, n in sorted(images.views)]
+        meta["static_views"] = [module.image(a, n) for a, n in sorted(images.views)]
     emission = captured.emission
     if emission and "sequence" in emission:
         # The flat proof inputs place the record's fields first.
@@ -1848,6 +1864,7 @@ def decode(ir, captured, source, indices, module):
     if captured.writer and captured.writer.get("growth"):
         meta["growth_stride"] = captured.writer["growth"]
         if captured.writer.get("record") and images.ranges:
+            expect(all(n <= 48 for _, n in images.ranges), "unsupported length of a copied text")
             meta["growth_images"] = [module.image(a, n) for a, n in sorted(images.ranges)]
     elif captured.writer:
         # Count the projected source writes, independent of how many
@@ -1862,6 +1879,7 @@ def decode(ir, captured, source, indices, module):
             meta["spare_lengths"] = lengths
         if images.ranges:
             expect(len(images.ranges) == 1, "expected one static byte range")
+            expect(all(n <= 48 for _, n in images.ranges), "unsupported length of a copied text")
             meta["static_data"] = module.image(*next(iter(images.ranges)))
         # A fixed reservation is a size in W.Output, separate from the
         # individual bytes. Quote it in the same range as record sizes.

@@ -347,7 +347,7 @@ const memarg = {
   wc_load: [[0x28, 2], [0x29, 3]], wc_store: [[0x36, 2], [0x37, 3]],
   ws_load: [[0x29, 3], [0xfd, 0, 3]], ws_store: [[0x37, 3], [0xfd, 11, 3]],
 };
-if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)) {
+if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_message"].includes(name)) {
   const memory = Buffer.from(instance.exports.memory.buffer);
   const hosts = [
     "write", "print_i64", "print_u64", "print_f64", "print_f32", "print_bool",
@@ -355,11 +355,19 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     "thread_spawn", "thread_wait", "qput", "qget", "qpoll", "qlimit",
   ];
   const kinds = new Map([[2n, "a float"], [3n, "a bool"], [4n, "a string"]]);
+  const failures = new Map([
+    [0n, "reference or slice binding changes its committed root lifetime depth\n  help: rebind a new variable or keep the target storage at the same lifetime depth (§5.1)"],
+    [1n, "stored reference does not outlive the storage that receives it\n  help: store an owned copy or move the referenced storage to an outer scope that outlives the destination (§5.1)"],
+  ]);
+  const returned = "returned reference points into this invocation's local or temporary storage\n  help: return an owned value or a reference derived from a caller-provided parameter (§5.1)";
+  const wanted = (arg) => name === "cg_host_name" ? (hosts[arg] ?? "exit")
+    : name === "life_failure_message" ? (failures.get(arg) ?? returned) : (kinds.get(arg) ?? "an integer");
   function checkText(arg, expected) {
     const packed = call(arg);
     const at = Number(packed & 0xffffffffn);
-    assert.equal(packed >> 32n, BigInt(expected.length));
-    assert.deepEqual(memory.subarray(at, at + expected.length), Buffer.from(expected));
+    const bytes = Buffer.from(expected);
+    assert.equal(packed >> 32n, BigInt(bytes.length));
+    assert.deepEqual(memory.subarray(at, at + bytes.length), bytes);
   }
   if (name === "check_const_what") {
     const checker = 2048;
@@ -370,9 +378,9 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     console.log(name, "passed both checker flags");
   } else {
     const inputs = [-(1n << 63n), -1n, ...Array.from({length: 19}, (_, i) => BigInt(i)),
-      (1n << 32n) + 2n, (1n << 63n) - 1n];
+      (1n << 32n) + 1n, (1n << 32n) + 2n, (1n << 63n) - 1n];
     for (const arg of inputs) {
-      checkText(arg, name === "cg_host_name" ? (hosts[arg] ?? "exit") : (kinds.get(arg) ?? "an integer"));
+      checkText(arg, wanted(arg));
     }
     console.log(name, inputs.length, "returned byte views passed");
   }

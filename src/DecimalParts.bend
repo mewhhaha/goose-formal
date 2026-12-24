@@ -16,6 +16,10 @@ type Parts is Data:
   PlainName{bytes: List<&2,Nat>, value: Nat, next: Parts}
   # These bytes and this number appear only when the flag is set.
   PlainOption{on: Bool, bytes: List<&2,Nat>, value: Nat, next: Parts}
+  # One of two texts, chosen by the flag.
+  PlainEither{on: Bool, yes: List<&2,Nat>, no: List<&2,Nat>, next: Parts}
+  # A name that a function of its own appends.
+  PlainCalled{bytes: List<&2,Nat>, value: Nat, next: Parts}
   ClosingBytes{bytes: List<&2,Nat>}
   # An inline writer keeps its last call apart from its own result.
   ClosingCall{bytes: List<&2,Nat>}
@@ -35,12 +39,24 @@ def labelled(+out: S.Value,+bytes: List<&2,Nat>,+x: Nat) -> S.Value:
 def name(+out: S.Value,+bytes: List<&2,Nat>,+x: Nat) -> S.Value:
   S.seq(out,S.seq(S.view(bytes),S.seq(S.word(x),S.chain(put(out,bytes),+v => S.chain(D.number(v,x),+w => w)))))
 
+# The unfolded call of cc_type.
+def renamed(+out: S.Value,+bytes: List<&2,Nat>,+x: Nat) -> S.Value:
+  S.seq(out,S.seq(S.word(x),S.chain(name(out,bytes,x),+w => w)))
+
+def last(+out: S.Value,+bytes: List<&2,Nat>) -> S.Value:
+  S.chain(put(out,bytes),+w => w)
+
+def either(+on: Bool,+out: S.Value,+yes: List<&2,Nat>,+no: List<&2,Nat>) -> S.Value:
+  S.choose(S.bit(on),last(out,yes),last(out,no))
+
 def run(parts: Parts,+out: S.Value) -> S.Value:
   match parts:
     case PlainBytes{+bytes,+next}: S.chain(put(out,bytes),+v => run(next,v))
     case PlainNumber{+x,+next}: S.chain(D.number(out,x),+v => run(next,v))
     case PlainName{+bytes,+x,+next}: S.chain(name(out,bytes,x),+v => run(next,v))
     case PlainOption{+on,+bytes,+x,+next}: S.bind(S.choose(S.bit(on),labelled(out,bytes,x),out),+v => run(next,v))
+    case PlainEither{+on,+yes,+no,+next}: S.bind(either(on,out,yes,no),+v => run(next,v))
+    case PlainCalled{+bytes,+x,+next}: S.chain(renamed(out,bytes,x),+v => run(next,v))
     case ClosingBytes{+bytes}: put(out,bytes)
     case ClosingCall{+bytes}: S.chain(put(out,bytes),+w => w)
     case ClosingNumber{+x}: D.number(out,x)
@@ -56,6 +72,8 @@ def text(parts: Parts) -> List<&2,Nat>:
     case PlainNumber{x,next}: S.concat(S.signed_digits(x),text(next))
     case PlainName{bytes,x,next}: S.concat(bytes,S.concat(S.signed_digits(x),text(next)))
     case PlainOption{on,bytes,x,next}: S.concat(option(on,bytes,x),text(next))
+    case PlainEither{on,yes,no,next}: S.concat(Bool.pick(List<&2,Nat>,on,yes,no),text(next))
+    case PlainCalled{bytes,x,next}: S.concat(bytes,S.concat(S.signed_digits(x),text(next)))
     case ClosingBytes{bytes}: bytes
     case ClosingCall{bytes}: bytes
     case ClosingNumber{x}: S.signed_digits(x)
@@ -67,6 +85,8 @@ def Fits(parts: Parts) -> Type:
     case PlainNumber{x,next}: {B.low(64n,x) == x : Nat} & Fits(next)
     case PlainName{bytes,x,next}: {B.low(64n,x) == x : Nat} & Fits(next)
     case PlainOption{on,bytes,x,next}: {B.low(64n,x) == x : Nat} & Fits(next)
+    case PlainEither{on,yes,no,next}: Fits(next)
+    case PlainCalled{bytes,x,next}: {B.low(64n,x) == x : Nat} & Fits(next)
     case ClosingBytes{bytes}: Unit
     case ClosingCall{bytes}: Unit
     case ClosingNumber{x}: {B.low(64n,x) == x : Nat}
@@ -126,6 +146,16 @@ def chosen(+on: Bool,+xs: List<&2,Nat>,+ys: List<&2,Nat>,+bytes: List<&2,Nat>,+x
       %Equal.sym(List<&2,Nat>,S.concat(ys,Nil{}),ys,F.empty(ys)) : {result(xs,ys) == result(xs,_) : S.Value}
       {==}
 
+def closed(+xs: List<&2,Nat>,+ys: List<&2,Nat>,+bytes: List<&2,Nat>) ->
+  {last(result(xs,ys),bytes) == result(xs,S.concat(ys,bytes)) : S.Value}:
+  through(put(result(xs,ys),bytes),S.Buffer{xs,S.concat(ys,bytes)},placed(xs,ys,bytes))
+
+def picked(+on: Bool,+xs: List<&2,Nat>,+ys: List<&2,Nat>,+yes: List<&2,Nat>,+no: List<&2,Nat>) ->
+  {either(on,result(xs,ys),yes,no) == result(xs,S.concat(ys,Bool.pick(List<&2,Nat>,on,yes,no))) : S.Value}:
+  match on:
+    case True{}: closed(xs,ys,yes)
+    case False{}: closed(xs,ys,no)
+
 # The width stays a variable, so 2^64 is never written out.
 def masked(+k: Nat,+x: Nat) -> {B.low(k,B.low(k,x)) == B.low(k,x) : Nat}:
   N.low(k,B.low(k,x),B.low_fits(k,x))
@@ -170,6 +200,19 @@ def appended(parts,xs,ys,fit):
       +added = option(on,bytes,x)
       bound(first,next,result(xs,S.concat(ys,S.concat(added,text(next)))),
         step(first,next,xs,ys,added,chosen(on,xs,ys,bytes,x,one),appended(next,xs,S.concat(ys,added),later)))
+    case PlainEither{+on,+yes,+no,+next} fit:
+      +first = either(on,result(xs,ys),yes,no)
+      +added = Bool.pick(List<&2,Nat>,on,yes,no)
+      bound(first,next,result(xs,S.concat(ys,S.concat(added,text(next)))),
+        step(first,next,xs,ys,added,picked(on,xs,ys,yes,no),appended(next,xs,S.concat(ys,added),fit)))
+    case PlainCalled{+bytes,+x,+next} fit:
+      (one,later) = fit
+      +word = S.signed_digits(x)
+      %P.assoc(bytes,word,text(next)) :
+        {run(PlainCalled{bytes,x,next},result(xs,ys)) == result(xs,S.concat(ys,_)) : S.Value}
+      step(renamed(result(xs,ys),bytes,x),next,xs,ys,S.concat(bytes,word),
+        through(name(result(xs,ys),bytes,x),S.Buffer{xs,S.concat(ys,S.concat(bytes,word))},named(xs,ys,bytes,x,one)),
+        appended(next,xs,S.concat(ys,S.concat(bytes,word)),later))
     case ClosingBytes{+bytes} fit: placed(xs,ys,bytes)
     case ClosingCall{+bytes} fit: through(put(result(xs,ys),bytes),S.Buffer{xs,S.concat(ys,bytes)},placed(xs,ys,bytes))
     case ClosingNumber{+x} fit: integer(xs,ys,x,fit)

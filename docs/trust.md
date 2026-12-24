@@ -141,7 +141,10 @@ valid spans for both token positions when present.
 
 The [keyword proofs](../examples/lookahead/keyword) compare a source
 literal with the bytes loaded by the optimized Wasm. Source capture
-accepts up to 48 unescaped printable ASCII bytes. For a packed nonempty
+accepts literals of up to 4,095 bytes, with the escapes `\n`, `\r`, `\t`,
+`\"` and `\\`. A compiled constant is read as a view of more than 48 bytes
+only when the captured source spells a text at least that long, because
+an integer can have the same bits. For a packed nonempty
 view, the [encoder](../src/Encode.bend) reconstructs the i64 immediate
 from its address and length. The [layout audit](../trusted/layout.py)
 reads that interval from active data segments in initialization order.
