@@ -28,8 +28,8 @@ The [entry condition](conditions.json) is described under
 law uses it to exclude failures and to bound the answer. The other laws need
 no such premise.
 
-`cc_root_component_size` is proved here only as a part of `cc_frame_size`.
-It has no receipt of its own yet.
+`cc_root_component_size` is proved here as a part of `cc_frame_size`. It also
+has [a proof of its own](../root_component_size).
 
 ## Reproduce
 

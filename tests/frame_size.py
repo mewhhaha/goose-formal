@@ -334,14 +334,19 @@ def runtime(folder, record, book):
             reject_wasm(folder, record, variants, goal=goal, isolated=True)
 
 
-def check(path):
+def member(path, name):
     folder = Path(path)
     if folder.is_file():
         folder = folder.parent
     if (folder / "module.json").exists():
         members = json.loads((folder / "module.json").read_bytes())["functions"]
-        member, = (f for f in members if f["function"] == NAME)
-        folder /= f"function-{member['root']}"
+        root, = (f["root"] for f in members if f["function"] == name)
+        folder /= f"function-{root}"
+    return folder
+
+
+def check(path):
+    folder = member(path, NAME)
     record = json.loads((folder / "receipt.json").read_bytes())
     assert record["function"] == NAME and record["verdict"] == kernel.VERDICT
     assert record["wasm"]["optimization"] == 2

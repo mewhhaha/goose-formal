@@ -88,9 +88,7 @@ class GeneralLoops:
 
     def has_general_loop(self, fn):
         # A recursive query keeps the loop rule of its own shape.
-        # A record procedure reads the loops of its queries this way too.
-        chosen = self.general or self.steps and self.functions and fn["id"] != next(iter(self.functions))
-        return (chosen and not fn["flags"] & 16
+        return (self.general and not fn["flags"] & 16
                 and any(n["kind"] in (28, 29, 30) for n in self.below(self.node(fn["right"]))))
 
     def loop_function(self, fn, statements, results, scope):
@@ -103,6 +101,7 @@ class GeneralLoops:
     def start_loops(self, fn):
         entry = self.functions[fn["id"]]
         self.signed_ranges.add(fn["id"])
+        self.looping.add(fn["id"])
         self.memory = self.arithmetic = True
         entry["traversal"] = next(iter(self.functions.values()))["traversal"] = True
         entry["loops"] = []
@@ -204,13 +203,7 @@ class GeneralLoops:
             return f"G.If{{{test}, {yes}, {no}}}"
         require(not tail, "statement behind a jump")
         if n["kind"] == 33:
-            if place.written is None and not place.results:
-                # The caller of this statement list supplies the record.
-                require(n["symbol"] == fn["symbol"] and n["type_id"] == 0 and place.valued
-                        and all(n[k] == -1 for k in ("next", "first", "left", "right", "third", "captures")),
-                        "expected a return without a value")
-                answer = "G.Integer{0n}"
-            elif place.written is None:
+            if place.written is None:
                 answer = self.returned(fn, n, place.results, scope)
             else:
                 require(n["symbol"] == fn["symbol"] and all(n[k] == -1 for k in ("next", "left", "right", "third", "captures")),
@@ -342,7 +335,7 @@ class GeneralLoops:
         limit, wrapper = self.loop_limit(entry, table)
         found = {"limit": limit, "loops": held}
         place.loops.append(found)
-        live = sorted({*(self.bindings[s]["slot"] for s in scope if s not in self.same), *place.hidden})
+        live = sorted({*(self.bindings[s]["slot"] for s in scope), *place.hidden})
         same = [(s, name(s)) for s in live]
         hidden = (*place.hidden, *own)
         again = rebind([*same, *steps], "G.Recur{}")
@@ -418,18 +411,24 @@ class GeneralLoops:
     def loop_table(self, base, scope):
         """The term of a table or slice, its layout and the parameter of a slice."""
         slot = self.bindings[base["symbol"]]["slot"] if base["kind"] == 17 and base["symbol"] in scope else None
-        if base["symbol"] in self.same:
-            slot = None  # The parameter stands for a table of the record.
         if slot is not None and self.is_bytes(base["type_id"]):
             return self.term(base["id"], scope), None, slot
         data, layout = self.table(base, scope)
         return data, layout, slot
 
-    def list_callee(self, target, caller):
-        """Name a callee with loops where its call stands, since the compiler may copy it there."""
-        if target.get("loops"):
-            loops = caller.setdefault("loops", [])
-            self.open_loops.get(caller["root"], loops).append({"callee": target["root"]})
+    def list_callee(self, call, target, caller):
+        """Name a callee with loops where its call stands, since the compiler may copy it there.
+
+        In a caller without loops of its own, a call that ends several paths
+        is read once for each, but counts once.
+        """
+        key = caller["root"], call["id"]
+        if not target.get("loops") or key in self.placed:
+            return
+        if caller["root"] not in self.looping:
+            self.placed.add(key)
+        loops = caller.setdefault("loops", [])
+        self.open_loops.get(caller["root"], loops).append({"callee": target["root"]})
 
     def bound_from_call(self, target, args, caller, scope):
         """Take the limit of a loop over a slice from the call, in terms of the caller's inputs.

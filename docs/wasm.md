@@ -754,7 +754,7 @@ python3 tests/field_writers.py path/to/each-proof-folder
 ```
 
 `cc_id`, `cc_type` and `cc_undef` append a name and a number to their own
-output argument. `W.buffer_writer` runs them by the same rules, with the
+output argument, and `cc_fixed` appends a whole declaration to it. `W.buffer_writer` runs them by the same rules, with the
 bytes already in that argument kept out of the state. A target may use
 static views here, for the fixed text. `DecimalName.bend` holds the
 shared proof of the tests, the call and the last byte.

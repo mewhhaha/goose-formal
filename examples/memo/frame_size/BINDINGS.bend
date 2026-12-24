@@ -636,3 +636,96 @@ def tail_loop() -> G.Expr:
 
 def tail_gate() -> G.Expr:
   C.gate12()
+
+# The query itself, at the top of the capture. A caller of the query has the
+# same code with all slots, call numbers and constants moved.
+def at(k: Nat) -> Nat:
+  k
+
+def call(k: Nat) -> Nat:
+  k
+
+def mark(k: Nat) -> Nat:
+  k
+
+def frame_image() -> G.Expr:
+  C.body1()
+
+def frame_run() -> G.Expr:
+  C.body9()
+
+def frame_root() -> G.Expr:
+  C.body5()
+
+def frame_tail() -> G.Expr:
+  C.body12()
+
+def frame_width() -> G.Expr:
+  C.body15()
+
+def frame_prepare() -> G.Expr:
+  C.body7()
+
+def frame_region(a: G.Expr,b: G.Expr,c: G.Expr,d: G.Expr) -> G.Expr:
+  C.region0(a,b,c,d)
+
+def frame_gate_a() -> G.Expr:
+  C.gate0a()
+
+def frame_gate_b() -> G.Expr:
+  C.gate0b()
+
+def frame_gate_c() -> G.Expr:
+  C.gate0c()
+
+def frame_gate_d() -> G.Expr:
+  C.gate0d()
+
+def frame_step_a() -> G.Expr:
+  C.step0a()
+
+def frame_step_b() -> G.Expr:
+  C.step0b()
+
+def frame_step_c() -> G.Expr:
+  C.step0c()
+
+def frame_step_d() -> G.Expr:
+  C.step0d()
+
+def frame_fold_a() -> G.Expr:
+  C.fold0a()
+
+def frame_fold_b() -> G.Expr:
+  C.fold0b()
+
+def frame_fold_c() -> G.Expr:
+  C.fold0c()
+
+def frame_fold_d() -> G.Expr:
+  C.fold0d()
+
+def frame_query(plan: S.Schedule,+mode: Nat,+r: S.Value,+j: S.Value,+a: S.Value) -> S.Value:
+  M.query0(plan,mode,r,j,a)
+
+def frame_model_image(+r: S.Value,+i: S.Value) -> S.Value:
+  M.callee0(r,i)
+
+def frame_model_run(+r: S.Value,+i: S.Value) -> S.Value:
+  M.callee1(r,i)
+
+def frame_model_root(+r: S.Value,+i: S.Value) -> S.Value:
+  M.callee2(r,i)
+
+def frame_model_tail(+r: S.Value,+i: S.Value) -> S.Value:
+  M.callee3(r,i)
+
+def frame_model_width(+r: S.Value,+i: S.Value) -> S.Value:
+  M.callee4(r,i)
+
+def frame_model_prepare(+r: S.Value,+i: S.Value) -> S.Value:
+  M.callee5(r,i)
+
+# Whether the checked function is the helper that the query calls back.
+def helper_checked() -> Bool:
+  False{}

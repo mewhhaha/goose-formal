@@ -1206,6 +1206,7 @@ def compiler_runtime(name, folder):
     import control_words
     import decimal_compiled
     import events
+    import written_calls
     import field_writers
     import region_call
     import grow32
@@ -1217,6 +1218,7 @@ def compiler_runtime(name, folder):
     import record_slices
     import record_writers
     import stored_records
+    import scalar_outputs
     import text_writers
     import row_search
     import row_slices
@@ -1428,6 +1430,9 @@ def compiler_runtime(name, folder):
     elif name == "cc_frame_size":
         import frame_size
         frame_size.check(folder)
+    elif name == "cc_root_component_size":
+        import root_component_size
+        root_component_size.check(folder)
     elif name == "cc_stage_kind":
         import stage_kind
         stage_kind.check_member(folder)
@@ -1488,6 +1493,9 @@ def compiler_runtime(name, folder):
     elif name == "opt_bound_proven":
         import scan_flags
         scan_flags.proven(folder)
+    elif name == "life_fpw_field_ord":
+        import field_ord
+        field_ord.check(folder)
     elif name == "life_fpw_hash_type":
         import hash_type
         hash_type.check(folder)
@@ -1596,8 +1604,7 @@ def compiler_runtime(name, folder):
     elif name == "cg_frame_address":
         import frame_address
         frame_address.check(folder)
-    elif name == "cg_restore_publications":
-        import written_calls
+    elif name in written_calls.CASES:
         written_calls.check(folder)
     elif name in ("cg_begin", "cg_end"):
         import procedures
@@ -1611,6 +1618,8 @@ def compiler_runtime(name, folder):
         buffer_writers.check(folder)
     elif name in text_writers.CASES:
         text_writers.check(folder)
+    elif name in scalar_outputs.CHANGES:
+        scalar_outputs.check(folder)
     elif name in field_writers.CASES:
         field_writers.check(folder)
     elif name in region_call.CASES:
@@ -4398,6 +4407,8 @@ def writer_checks(work):
     writers(work)
     import after_walk
     after_walk.fixture(GOOSEW)
+    import text_literals
+    text_literals.fixture(GOOSEW)
     import number_list
     number_list.fixture(GOOSEW)
     import array_push
@@ -4415,8 +4426,12 @@ def writer_checks(work):
     procedure_sources.check(GOOSEW)
     import step_sources
     step_sources.check(GOOSEW)
+    import scalar_outputs
+    scalar_outputs.models(GOOSEW)
     import entry_conditions
     entry_conditions.check(GOOSEW)
+    import module_variables
+    module_variables.check(GOOSEW)
     import emission_stack
     emission_stack.verify()
     import record_output

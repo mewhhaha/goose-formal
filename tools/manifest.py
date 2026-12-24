@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from trusted import modulecheck, syntax
-from trusted.capture import TABLES, Projection, ReadTable, capture_root, chain
+from trusted.capture import TABLES, Projection, ReadTable, chain, read_root
 from trusted.contracts import unique_keys
 from trusted.kernel import digest
 
@@ -93,16 +93,18 @@ def observations(ir, root):
 
 def diagnose(ir, root, sources):
     try:
-        cap = capture_root(ir, root)
+        cap = read_root(ir, root)
     except ValueError as exc:
         tables = {name: ReadTable(ir[name]) for name in TABLES}
         trace = Trace(dict(tables, pointer_bytes=ir.get("pointer_bytes")))
         try:
             trace.function(ir["nodes"][root])
         except ValueError as repeated:
-            if str(repeated) != str(exc):
+            # The second reading adds its own reason. Report the first one, whose blocker is known.
+            if str(exc) != str(repeated) and not str(exc).startswith(f"{repeated} (one statement at a time: "):
                 raise ValueError(f"inconsistent projection failure for {root}") from repeated
-        return str(exc).removeprefix("IR capture: "), trace.blocker or root
+        reason = str(exc).partition(" (one statement at a time: ")[0]
+        return reason.removeprefix("IR capture: "), trace.blocker or root
     try:
         syntax.check_syntax(cap.evidence, cap.checked_rows,
                             {i: sources[i] for i in syntax.indices(cap.checked_rows)})

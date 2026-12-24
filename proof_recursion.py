@@ -41,7 +41,7 @@ OWN = "own_"
 WALKS, REPLIES = (WALK, OWN + WALK), (REPLY, OWN + REPLY)
 # The condition on the rows of a path, and where its place stands.
 PATHS = {"Semantics_3a_walked": 5, "Semantics_3a_toured": 7}
-COMPARE = ("Nat.cmp", "Signed_3a_compare", "Signed_3a_compare32")
+COMPARE = ("Nat.cmp", "Signed_3a_compare", "Signed_3a_compare32", "Semantics_3a_beside")
 TESTS = (
     "Bits_3a_test", "Bits_3a_matches", "Signed_3a_high", "Semantics_3a_safe", "Semantics_3a_product__fits",
     "Semantics_3a_negative__equal", "Semantics_3a_bound__safe", "Semantics_3a_walked",
@@ -51,7 +51,7 @@ RUN = "Wasm_3a_dispatch__by."
 # The types of terms that several goals may share as a definition.
 SHARED = {
     "Semantics_3a_cell": "Nat", "Bits_3a_extend": "Nat", "Semantics_3a_row__at": "List<&2,Nat>",
-    "Nat.cmp": "Cmp", "Signed_3a_compare": "Cmp", "Signed_3a_compare32": "Cmp",
+    "Nat.cmp": "Cmp", "Semantics_3a_beside": "Cmp", "Signed_3a_compare": "Cmp", "Signed_3a_compare32": "Cmp",
     "Cmp.is__eq": "Bool", "Cmp.is__lt": "Bool", "Cmp.is__ge": "Bool", "Bool.not": "Bool", "Bool.and": "Bool",
     ".Semantics_3a_Good": "S.Value", "Semantics_3a_choose": "S.Value", "Semantics_3a_seq": "S.Value",
     "Semantics_3a_binary__with": "S.Value", "Semantics_3a_walked": "Bool", "Semantics_3a_toured": "Bool",

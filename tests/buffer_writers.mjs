@@ -12,6 +12,10 @@ const wanted = {
   cc_id: (text, x) => text + x,
   cc_type: (text, x) => "g_t" + x,
   cc_undef: (text, x) => "#undef " + text + x + "\n",
+  // The type's number is taken from the other end, so swapped numbers show.
+  cc_fixed: (text, x, zero) => "GFixed g_fixed_" + text + x +
+    " __attribute__((cleanup(g_fixed_release)))=g_fixed_begin(sizeof(g_t" + ~x + ")," + zero +
+    ");\n#define " + text + x + " (*(g_t" + ~x + "*)g_fixed_" + text + x + ".data)\n",
 }[name];
 
 function writer(bytes) {
@@ -29,9 +33,9 @@ function writer(bytes) {
   l.value = sp + 72;
   assert.equal(a.value, 0);
 
-  return (label, value, prefix) => {
-    const bytes = Buffer.from(wanted(label, value), "latin1");
-    const dst = data + prefix, pool = dst + label.length + 96, end = dst + bytes.length;
+  return (label, value, prefix, zero) => {
+    const bytes = Buffer.from(wanted(label, value, zero), "latin1");
+    const dst = data + prefix, pool = dst + 3 * label.length + 512, end = dst + bytes.length;
     mem.fill(0xa5, page);
     // Bytes after the name differ from the free ones, so extra copies show.
     mem.fill(0x3c, text, data);
@@ -48,7 +52,8 @@ function writer(bytes) {
     expected.writeUInt32LE(end, pool);
     expected.writeUInt32LE(end - data, header + 4);
     const view = BigInt(text) | BigInt(label.length) << 32n;
-    assert.equal(name === "cc_type" ? write(header, value) : write(header, view, value), undefined);
+    assert.equal(name === "cc_type" ? write(header, value)
+      : name === "cc_fixed" ? write(header, ~value, view, value, zero) : write(header, view, value), undefined);
     assert.equal(memory.buffer, mem.buffer);
     assert.equal(s.value, sp);
     // The contents of the released frame are outside this output check.
@@ -60,7 +65,9 @@ function writer(bytes) {
 const cases = [];
 for (const value of [min, min + 1n, -10n, -1n, 0n, 9n, 10n, 4096n, max]) {
   for (const label of name === "cc_type" ? [""] : ["", "f", "GOOSE_LOCAL_", "x\u00ff".repeat(100)]) {
-    for (const prefix of [0, 17]) cases.push([label, value, prefix]);
+    for (const prefix of [0, 17]) {
+      for (const zero of name === "cc_fixed" ? [0, 1] : [0]) cases.push([label, value, prefix, zero]);
+    }
   }
 }
 const run = writer(raw);

@@ -154,3 +154,82 @@ export function typeHash(name, call, memory, signature) {
   assert(absorbed && markers && faults);
   console.log(`${name} passed ${absorbed} table hashes, ${markers} markers and ${faults} read faults.`);
 }
+
+// A field with a number of its own adds that number. Any other field adds the
+// text of its name as well, which the token of its declaration marks.
+export function fieldOrd(name, call, memory, signature) {
+  const {projected} = signature;
+  const [worker] = projected.others;
+  const [{offset, record}] = worker.observed;
+  assert.deepEqual([worker.bytes, worker.observed.length, offset, record.bytes], [119, 1, 0, 40]);
+  const at = Object.fromEntries(projected.observed.map(f => [f.name, f]));
+  assert.deepEqual(projected.observed.map(f => f.name), ["nodes", "tokens", "text", "global_node_canon"]);
+  const column = (table, key) => table.table.columns.find(c => c.name === key).offset;
+  const token = column(at.nodes, "token"), start = column(at.tokens, "start"), end = column(at.tokens, "end");
+  const body = Buffer.from(memory.buffer);
+  const context = 211, owner = 503, texts = body.length - 131, canons = texts - 45, tokens = canons - 260, nodes = tokens - 410;
+  const slice = (field, data, length) => {
+    body.writeUInt32LE(data, context + field.offset);
+    body.writeUInt32LE(length, context + field.offset + 4);
+  };
+  const mask = (1n << 64n) - 1n, low = -(2 ** 31), high = 2 ** 31 - 1;
+  const states = [[0n, 0n, 0n, 0n, 0n], [mask, mask, mask, mask, mask],
+    [0x736f6d6570736575n, 0x646f72616e646f6dn, 0x6c7967656e657261n, 0x7465646279746573n, 41n]];
+  const text = Uint8Array.from({length: 40}, (_, n) => (37 * n + 200) & 255);
+  // Empty, within a word, whole words, a rest, and the four ways to leave the text.
+  const spans = [[0, 0], [40, 40], [3, 4], [5, 13], [1, 17], [0, 40], [7, 26], [6, 5], [0, 41], [-1, 4], [low, low], [2, -1]];
+  const count = {missing: 0, numbered: 0, unnamed: 0, named: 0, empty: 0, trapped: 0};
+  const saved = Buffer.from(body);
+
+  const check = (kind, state, id, wanted) => {
+    state.forEach((v, k) => body.writeBigUInt64LE(v, owner + offset + 8 * k));
+    const expected = Buffer.from(body);
+    const invoke = () => call(context, owner, id);
+    if (wanted === null) {
+      assert.throws(invoke, /unreachable|unexpected import call/);
+      ++count.trapped;
+    } else {
+      wanted.forEach((v, k) => expected.writeBigUInt64LE(v, owner + offset + 8 * k));
+      assert.equal(invoke(), undefined);
+      assert(body.equals(expected), `${kind} ${id}`);
+      ++count[kind];
+    }
+  };
+  const place = (lengths, canon, names, ranges) => {
+    body.set(saved);
+    body.fill(0xa5, context, owner + worker.bytes + 32);
+    body.fill(0x5a, nodes - 8);
+    [[at.nodes, nodes], [at.tokens, tokens], [at.text, texts], [at.global_node_canon, canons]]
+      .forEach(([field, data], k) => slice(field, data, lengths[k]));
+    body.set(text, texts);
+    canon.forEach((v, k) => body.writeInt32LE(v, canons + 4 * k));
+    names.forEach((v, k) => body.writeInt32LE(v, nodes + at.nodes.table.stride * k + token));
+    ranges.forEach(([a, b], k) => {
+      body.writeInt32LE(a, tokens + at.tokens.table.stride * k + start);
+      body.writeInt32LE(b, tokens + at.tokens.table.stride * k + end);
+    });
+  };
+
+  for (const state of states) {
+    place([3, 2, 40, 4], [0, 1, high, 77], [0, 1, 0], [[0, 1], [1, 2]]);
+    for (const id of [-(1n << 63n), -1n, 4n, 1n << 32n, (1n << 63n) - 1n]) check("missing", state, id, absorb(state, mask));
+    [0n, 1n, BigInt(high), 77n].forEach((v, k) => check("numbered", state, BigInt(k), absorb(state, v)));
+    for (const ord of [-1, -2, low]) {
+      const first = absorb(state, BigInt.asUintN(64, BigInt(ord)));
+      // The token is absent, or the table of nodes ends before the field.
+      place([5, 2, 40, 6], [ord, ord, ord, ord, ord, ord], [-1, 2, low, high, 3], [[0, 1], [1, 2]]);
+      for (let k = 0; k < 5; ++k) check("unnamed", state, BigInt(k), first);
+      check("unnamed", state, 5n, null);
+      for (let from = 0; from < spans.length; from += 4) {
+        place([4, 4, 40, 4], [ord, ord, ord, ord], [2, 0, 3, 1], spans.slice(from, from + 4));
+        [2, 0, 3, 1].forEach((k, i) => {
+          const [a, b] = spans[from + k];
+          const known = 0 <= a && a <= b && b <= 40;
+          check(a === b ? "empty" : "named", state, BigInt(i), known ? absorbBytes(first, text.slice(a, b)) : null);
+        });
+      }
+    }
+  }
+  assert(Object.values(count).every(n => n > 0));
+  console.log(`${name} passed ${JSON.stringify(count)}`);
+}

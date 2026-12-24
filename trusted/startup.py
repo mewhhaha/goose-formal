@@ -180,7 +180,7 @@ def simulate(binary, main, *, views=()):
             expect(0 <= address < 1 << 20, "unsupported address of output global")
             packed = int.from_bytes(memory[span(address, 8)], "little")
             pointer, width = packed & MASK, packed >> 32
-            image = binary.image(pointer, width, output=True)
+            image = binary.image(pointer, width)
             data = list(memory[span(pointer, width)])
             expect(data == image["bytes"], "initialized output differs from module literal")
             result["views"].append(dict(address=address, pointer=pointer, bytes=data))

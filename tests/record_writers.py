@@ -21,6 +21,19 @@ CHANGES = {"cg_close_constructor": [
     ("count up", "42017d", "42017c"), ("another row", "2001a74103", "2003a74103"),
     ("wrong stride", "a74103746a", "a74102746a"),
     ("another field", "1741a9026a", "1741a1026a"), ("another value", "20032107", "20042107"),
+], "watch_chk_clear_syn_cache": [
+    ("one table twice", "4188a001", "41f09f01"),
+    ("one row left", "4188a001411810fd1721004100", "4188a001411810fd1721004101"),
+    ("cursor at the header", "20002802082001360200" "0b0b", "20002802082000360200" "0b0b"),
+], "watch_chk_note_call": [
+    ("another table", "4194a301", "41fca201"), ("another value", "2001a72106", "2000a72106"),
+    ("the free row to itself", "2004410810fd17290000", "2007410810fd17290000"),
+    ("cursor not moved", "20062008360200", "20062007360200"),
+    ("another length", "20032005360204", "20032002360204"),
+], "check_defer_pointee": [
+    ("another value", "2003210b", "2002210b"), ("half a row", "174118fc0a", "174110fc0a"),
+    ("cursor not moved", "2008200a360200", "20082009360200"),
+    ("another length", "20052007360204", "20052004360204"),
 ]}
 
 
@@ -44,6 +57,8 @@ def layouts():
         "twice": [("1n,9n,3n", book((0, "word", "7n"), (1, "word", "4n")))],
         "row_twice": [("0n,[[4n],[5n]],1n,8n", rows("[[4n],[9n]]", n="9n")),
                       ("0n,[[4n]],1n,8n", "S.Fault{}")],
+        "answered": [("7n,[[4n],[5n]],1n", f"S.apply(~S.pair,S.word(7n),{book((0, 'word', '7n'), (3, 'table', '[[4n],[1n]]'))})"),
+                     ("7n,[[4n]],1n", "S.Fault{}")],
         "alias": [("0n,[[4n],[5n]],0n,1n", rows("[[1n],[2n]]", n="1n")),
                   ("0n,[[4n],[5n]],1n,1n", rows("[[4n],[2n]]", n="2n")),
                   ("0n,[[4n]],0n,1n", "S.Fault{}")],
@@ -65,7 +80,7 @@ def refused():
     dump = subprocess.check_output([os.environ.get("GOOSEW", "goosew"), "--library", "-O2", "--check", "--dump-ir", SOURCE])
     ir = json.loads(dump)
     roots = {ir["tokens"][n["token"]]["text"]: n["id"] for n in ir["nodes"] if n["kind"] == 3}
-    names = ("two_books", "held", "answered")
+    names = ("two_books", "held")
     for name in names:
         refuse(name, lambda: capture.capture_root(ir, roots[name]), "IR capture: ")
         run = subprocess.run([ROOT / "gooxedo", "goals", SOURCE, name], capture_output=True, text=True)
@@ -119,7 +134,9 @@ def widths():
 
 def compiled(folder, name):
     subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
-    reject_wasm(folder, json.loads((folder / "receipt.json").read_bytes()), CHANGES[name], isolated=True)
+    # The generated proof of a longer function follows the run in a lemma of its own.
+    goal = "Target.execution" if name == "cg_close_constructor" else "ran"
+    reject_wasm(folder, json.loads((folder / "receipt.json").read_bytes()), CHANGES[name], goal, isolated=True)
 
 
 def check():

@@ -6,7 +6,9 @@ import ./SpongeText.bend as T
 import ./Wasm.bend as W
 
 # The two loops of the byte sponge on the numbers in their locals. Only
-# the step of the cursor depends on the policy.
+# the step of the cursor depends on the policy. Each loop has its own bound
+# on the trips. The function alone allows one more than it has bytes, and a
+# caller that holds a longer text allows more.
 def fits(p: S.Policy, +at: Nat, +by: Nat) -> Bool:
   match p:
     case S.Exact{}: S.safe(S.Plus{},63n,at,by)
@@ -28,8 +30,8 @@ def tail(k: Nat, +p: S.Policy, +xs: List<&2,Nat>, +s: T.Sponge, +at: Nat, +word:
           S.Fault{}),S.Fault{}),
         S.Good{T.record(T.feed(s,word))})
 
-def finish(+p: S.Policy, +xs: List<&2,Nat>, +s: T.Sponge, +at: Nat) -> S.Value:
-  S.choose(S.bit(Cmp.is_lt(Z.compare(at,S.count(xs)))),tail(1n+S.count(xs),p,xs,s,at,0n,0n),S.Good{T.record(s)})
+def finish(+t: Nat, +p: S.Policy, +xs: List<&2,Nat>, +s: T.Sponge, +at: Nat) -> S.Value:
+  S.choose(S.bit(Cmp.is_lt(Z.compare(at,S.count(xs)))),tail(t,p,xs,s,at,0n,0n),S.Good{T.record(s)})
 
 def every(+xs: List<&2,Nat>, +at: Nat, yes: S.Value) -> S.Value:
   S.choose(S.bit(held(xs,at)),S.choose(S.bit(held(xs,Nat.add(at,1n))),S.choose(S.bit(held(xs,Nat.add(at,2n))),
@@ -44,20 +46,20 @@ def block(+xs: List<&2,Nat>, +at: Nat) -> Nat:
   eight(W.byte(xs,at),W.byte(xs,Nat.add(at,1n)),W.byte(xs,Nat.add(at,2n)),W.byte(xs,Nat.add(at,3n)),
     W.byte(xs,Nat.add(at,4n)),W.byte(xs,Nat.add(at,5n)),W.byte(xs,Nat.add(at,6n)),W.byte(xs,Nat.add(at,7n)))
 
-def blocks(k: Nat, +p: S.Policy, +xs: List<&2,Nat>, +limit: Nat, +s: T.Sponge, +at: Nat) -> S.Value:
+def blocks(k: Nat, +t: Nat, +p: S.Policy, +xs: List<&2,Nat>, +limit: Nat, +s: T.Sponge, +at: Nat) -> S.Value:
   match k:
     case 0n: S.Fault{}
     case 1n+n:
       S.choose(S.bit(Cmp.is_le(Z.compare(at,limit))),
         every(xs,at,S.choose(S.bit(fits(p,at,8n)),
-          blocks(n,p,xs,limit,T.feed(s,block(xs,at)),S.sum(64n,at,8n)),S.Fault{})),
-        finish(p,xs,s,at))
+          blocks(n,t,p,xs,limit,T.feed(s,block(xs,at)),S.sum(64n,at,8n)),S.Fault{})),
+        finish(t,p,xs,s,at))
 
 def room(p: S.Policy, +n: Nat) -> Bool:
   match p:
     case S.Exact{}: S.safe(S.Minus{},63n,n,8n)
     case S.Modulo{m}: True{}
 
-def whole(+p: S.Policy, +xs: List<&2,Nat>, +s: T.Sponge) -> S.Value:
+def whole(+t: Nat, +p: S.Policy, +xs: List<&2,Nat>, +s: T.Sponge) -> S.Value:
   +n = S.count(xs)
-  S.choose(S.bit(room(p,n)),blocks(1n+n,p,xs,S.difference(64n,n,8n),T.feed(s,n),0n),S.Fault{})
+  S.choose(S.bit(room(p,n)),blocks(t,t,p,xs,S.difference(64n,n,8n),T.feed(s,n),0n),S.Fault{})

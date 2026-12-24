@@ -1,0 +1,8 @@
+[
+  {"function": "watch_set_last_probe_sid",
+   "requires": ["||", ["signed<=", ["len", ["field", "module", "watch_probes"]], 0],
+                 ["&&", ["sub-safe", ["len", ["field", "module", "watch_probes"]], 1],
+                   ["&&", ["<", ["i64.sub", ["len", ["field", "module", "watch_probes"]], 1],
+                            ["len", ["field", "module", "watch_probes"]]],
+                     ["fits-i32", "source_id"]]]]}
+]

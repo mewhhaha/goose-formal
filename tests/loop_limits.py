@@ -159,15 +159,6 @@ def evidence():
     assert check({k: v for k, v in root.items() if k != "loops"}) is None
     assert loops.source_shape(root["loops"], {}) == [[[]]]
 
-    # A callee's loop over a slice takes its limit from the call.
-    across = {"root": 2, "slots": [3, 4], "loops": [{"limit": ["length", 0], "loops": [], "bound": ["length", 1]}]}
-    assert check(root, across) == (limits, {2: [(("bytes", 4), [])]})
-    across["loops"][0]["bound"] = ["rows", 0, 2]
-    assert check(root, across) == (limits, {2: [(("rows", 1), [])]})
-    assert loops.loop_limits((root, across), observed, lengths, {1})[1] == {2: [(("bytes", 1), [])]}
-    stepping = {**root, "emission": {"steps": True}}
-    assert check(stepping, across) == check(root, across)
-
     # The compiler copies one callee into the root. It has limits of its own
     # or keeps its loops.
     calling = {**root, "loops": [{"callee": 2}, *root["loops"], {"callee": 3}]}
@@ -210,10 +201,6 @@ def evidence():
     refuse(limit(deep))
     refuse(lambda f: f["loops"][0].pop("loops"))
     refuse(lambda f: f["loops"][0].update(bound=1))
-    refuse(lambda f: f["loops"][0].update(bound=["length", 1]))  # the checked function has inputs of its own
-    for value in (["rows", 0, 3], ["length", 0], ["steps", 1], [], None):
-        refuse(lambda f: f["loops"][0].update(bound=value), where=1, functions=(root, across))
-    refuse(lambda f: f.update(emission={"steps": False}))
     refuse(lambda f: f["loops"].append({"callee": 4}))
     refuse(lambda f: f.update(loops={}))
     refuse(lambda f: f.update(projected={"id": 41}), where=1)

@@ -1,0 +1,7 @@
+[
+  {"function":"cg_sp_dropnode","requires":["&&",["<",["+",80,["len",["field","f","code"]]],2147483648],["&&",["fits-i32","base"],["&&",["fits-i32","tree"],["fits-i32","node_id"]]]]},
+  {"function":"cg_get","requires":["&&",["fits-i32",["len",["field","f","code"]]],["fits-i32","slot"]]},
+  {"function":"cg_record","requires":["&&",["fits-i32",["len",["field","f","code"]]],["&&",["fits-i32","operand"],["<","opcode",256]]]},
+  {"function":"cg_sp_node_ptr","requires":["&&",["<",["+",11,["len",["field","f","code"]]],2147483648],["&&",["fits-i32","base"],["fits-i32","node_id"]]]},
+  {"function":"wb_slice_s","requires":["<",["+",9,"at"],["len","out"]]}
+]

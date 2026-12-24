@@ -10,10 +10,10 @@ import json
 import re
 
 from . import slots
-from . import general_loops
 from .general_loops import GeneralLoops
 from .loops import loop_limits, stores_words, write_limits
 from .numeral import integer
+from .variables import with_record
 
 
 # Type IDs in goosew selfhost/model.goose, checked against the type table.
@@ -92,6 +92,10 @@ def spare_room(target):
     return room
 
 
+# The longest text that a compiled constant may name.
+TEXT_LIMIT = 4095
+
+
 def byte_literal(text, limit=48):
     return (2 <= len(text) <= 2 + limit and text[0] == text[-1] == '"'
             and all(32 <= ord(ch) <= 126 and ord(ch) not in (34, 92) for ch in text[1:-1]))
@@ -111,8 +115,8 @@ def element_bytes(ty):
 
 
 def packed_bytes(table):
-    """A byte array is read as one view. A stored byte makes each byte a row."""
-    return table.get("row") == 6 and not table.get("revise")
+    """A byte array is read as one view. A stored byte or a clear makes each byte a row."""
+    return table.get("row") == 6 and not table.get("revise") and not table.get("clear")
 
 
 def integer_slice(t):
@@ -176,16 +180,30 @@ class Selector:
         return capture_root(self._ir, self.select(name, params, module)["id"], general=general)
 
     def read(self, name, params=None, module=0, general=False):
-        """Capture a function by its shape, or else with the general rule for loops."""
+        """Capture a function by the first rule that reads it, or only with the general rule for loops."""
         if general:
             return self.capture(name, params, module, general=True)
-        try:
-            return self.capture(name, params, module)
-        except ValueError as error:
+        return read_root(self._ir, self.select(name, params, module)["id"])
+
+
+def read_root(ir, root):
+    """Capture a function by its shape, or else with the general rule for loops.
+
+    Only a function that both refuse is read with module variables as
+    the fields of a record.
+    """
+    try:
+        return capture_root(ir, root)
+    except ValueError as error:
+        for tables, loops in ((ir, True), (None, False), (None, True)):
+            tables = tables or with_record(ir, root)
+            if tables is None:
+                break
             try:
-                return self.capture(name, params, module, general=True)
+                return capture_root(tables, root, general=loops)
             except ValueError:
-                raise error from None
+                pass
+        raise error from None
 
 
 def select(ir, name, params=None, module=0):
@@ -238,6 +256,10 @@ def projected_records(function):
 # nothing else, so a new kind of update is refused beside one by default.
 READS = {"root", "function", "source", "index", "params", "slots", "results", "reference", "projected",
          "type_args", "traversal", "walk", "walks", "row_slices", "integer_slices", "loops", "built", "work_list"}
+
+
+# The bytes of a number or a Boolean behind a reference.
+SCALAR_CELLS = {1: 1, 4: 4, 5: 8, 8: 4, 9: 8}
 
 
 def only_reads(functions):
@@ -304,6 +326,23 @@ def slices_unchanged(function, bodies):
     return not slices or not projected_records(function) or not WRITES.search(bodies)
 
 
+def holds_variables(function):
+    """Whether the first parameter is the record of the module variables, which the machine doesn't pass."""
+    return any(record.get("variables") for record in projected_records(function))
+
+
+def places(record, step):
+    """The address of each observed module variable and its offset in the machine's record.
+
+    Bend counts offsets in unary, so the variables are moved next to each
+    other. The step is larger than every offset in the code. So no pointer
+    to one variable reaches another one, which memory holds elsewhere.
+    """
+    fields = [f for f in record["observed"] if "through" not in f]
+    require(len(fields) == len(record["observed"]), "unsupported part of a module variable")
+    return [(1024 + f["offset"], step * (i + 1)) for i, f in enumerate(fields)]
+
+
 def leading_records(function):
     positions = record_positions(function)
     return positions == list(range(len(positions)))
@@ -336,7 +375,8 @@ def described(record):
 
     def place(f):
         stored = f" of the record at the pointer in byte {f['reference']['offset']}" if "reference" in f else ""
-        return f"{prefix}{f['name'] or 'the array header'} at byte {f['offset']}{stored}"
+        nameless = "the value" if f["type"] in SCALAR_CELLS else "the array header"
+        return f"{prefix}{f['name'] or nameless} at byte {f['offset']}{stored}"
     return ", ".join(map(place, leaves(record)))
 
 
@@ -360,7 +400,7 @@ def record_output(function):
 # Calls in a procedure that write instruction bytes, alone or with an event.
 EMITTED = {"code", "choice", "record", "saved", "whole"}
 # The changes of a procedure that its evidence lists by field.
-STEP_EFFECTS = ("pushes", "pops", "stores", "revises")
+STEP_EFFECTS = ("pushes", "pops", "stores", "revises", "clears")
 
 
 def publishes(function):
@@ -504,18 +544,19 @@ def self_calls(function):
     return 3 if "branches" in fold else int(bool(fold))
 
 
-def frame_queries(functions):
+def frame_queries(functions, reading=False):
     """Every query that a frame query reaches, on its own pair of tables.
 
     The frame query calls itself from field loops and from one helper,
     whose body is inlined at its call. Each other query starts with fresh
-    budgets, taken from the lengths of the caller's tables.
+    budgets, taken from the lengths of the caller's tables. The checked
+    function is the frame query or its helper.
     """
-    root = functions[0]
+    root, = [f for f in functions if "frame" in f]
     layout, plan = root.get("projected"), root["frame"]
     require(layout and not layout.get("others") and len(layout["observed"]) == 2
-            and root["params"] == [layout["id"], 5] and root["slots"] == [0, 1] and root["results"] == [5]
-            and root.get("walk") == [0, plan["links"]] and root.get("revision") == plan["keys"] != plan["links"]
+            and root["params"] == [layout["id"], 5] and len(root["slots"]) == 2 and root["results"] == [5]
+            and root.get("walk") == [root["slots"][0], plan["links"]] and root.get("revision") == plan["keys"] != plan["links"]
             and {plan["keys"], plan["links"]} == {f["ordinal"] for f in layout["observed"] if "table" in f}
             and not any(k in root for k in ("fold", "descent", "descent_query", "tail_query", "receiver_walk", "guarded_scan"))
             and plan["targets"] and len(set(plan["targets"])) == len(plan["targets"])
@@ -528,6 +569,13 @@ def frame_queries(functions):
             and not any(k in helper for k in ("fold", "descent", "descent_query", "tail_query", "receiver_walk", "guarded_scan", "frame")),
             "expected a helper that passes the caller's tables back")
     recursive = ("fold", "descent", "guarded_scan", "tail_query")
+    entry = functions[0]
+    # While the query is read, its caller is not complete yet.
+    if entry is not root and not reading:
+        require(entry["root"] == helper["root"] and entry["params"] == root["params"] and entry["slots"] == [0, 1] and entry["results"] == [5]
+                and entry.get("projected") == layout and entry.get("revision") == plan["keys"]
+                and entry.get("walk") == [0, plan["links"]] and not any(k in entry for k in (*recursive, "descent_query", "receiver_walk")),
+                "expected the helper of a frame query as its caller")
     nested = [f for f in functions[1:] if any(k in f for k in recursive)]
     for f in nested:
         fold = f.get("fold", {})
@@ -551,10 +599,23 @@ def frame_queries(functions):
     return [f for f in nested if "guarded_scan" not in f]
 
 
+def called_functions(functions):
+    """The callees of the checked function, without its own recursion.
+
+    A frame query and its helper recurse as one. The proof of either covers
+    every call between the two from its own condition, as for a function that
+    calls itself. The helper is then no call to another proof. For any other
+    function that reaches the pair, both are callees.
+    """
+    own = {f["frame"]["helper"] for f in functions if "frame" in f
+           and (f is functions[0] or functions[f["frame"]["helper"]]["root"] == functions[0]["root"])}
+    return [f for f in functions[1:] if f["index"] not in own]
+
+
 def nested_queries(functions):
     """The caller and recursive queries must share one fixed pair of tables."""
     root = functions[0]
-    if "frame" in root:
+    if any("frame" in f for f in functions):
         return frame_queries(functions)
     if "tail_query" in root:
         return tail_queries(functions)
@@ -688,7 +749,7 @@ def query_loops(functions):
     # The fields of the records come before the other arguments.
     slices, records, lengths = slice_tables(root), record_positions(root), {}
     for i, ty in enumerate(root["params"]):
-        if i in records or i in root.get("same", [])[:1]:
+        if i in records:
             continue
         text = ty == 12 or ty in (root.get("slice_id"), root.get("frozen_slice_id"))
         if text or ty in slices:
@@ -820,15 +881,6 @@ class Capture:
             record = f"S.put({inner['ordinal']}n, {record}, S.blank())"
         return record
 
-    def procedure_run(self, target, prefix, args, limits=()):
-        """The run of a procedure along its plan, with the limits of its loops if it has any."""
-        how = target["procedure"]
-        keys = "[" + ", ".join(f"{f['ordinal']}n" for f in self.written_fields) + "]"
-        place = f"{self.record_positions[self.written]}n, "
-        run = f"run_looped({place}" if limits else "run_procedure(" if len(self.records) == 1 else f"run_beside({place}"
-        return (f"W.{run}{how['depth']}n, {args}, {prefix}plan(), {keys}, "
-                f"{', '.join([spare_room(target), str(how['stack']) + 'n', *limits])})")
-
     def loop_arguments(self, target):
         """The width and the limits of a query with a limit for each loop."""
         limits = query_loops(self.evidence["functions"])
@@ -881,8 +933,6 @@ class Capture:
             return (f"W.nested_entry({args}, {prefix}target{index}(), {prefix}callee{index}(), "
                     f"{len(entry['params'])}n, {entry['nest']['limit']}n, p{bound})")
         if (limits := self.loop_arguments(target)) is not None:
-            if self.emission:
-                return self.procedure_run(target, prefix, args, limits)
             runner = "listing" if any("work_list" in f for f in self.evidence["functions"]) else "looped"
             return f"W.{runner}({args}, {', '.join(limits)})"
         if (budgets := loop_budgets(self.evidence["functions"])) is not None:
@@ -917,6 +967,12 @@ class Capture:
                         if "frame" in self.evidence["functions"][0]:
                             return (f"W.pair_query({args}, {prefix}recursion(), {prefix}helper(), "
                                     f"{prefix}callee{target['helper']}(), {prefix}queries(), "
+                                    f"p{i}, {self.revision}n, {entry}, p{bound})")
+                        if "entered" in target:
+                            query, helper = target["entered"]["index"], target["helper"]
+                            other = "code" if helper == target["function_index"] else f"callee{helper}"
+                            return (f"W.enter_pair({args}, {prefix}target{query}(), {prefix}helper(), "
+                                    f"{prefix}callee{query}(), {prefix}{other}(), {prefix}queries(), "
                                     f"p{i}, {self.revision}n, {entry}, p{bound})")
                         if "tail_query" in self.evidence["functions"][0]:
                             return (f"W.tail_query({args}, {prefix}recursion(), {prefix}queries(), "
@@ -980,7 +1036,14 @@ class Capture:
         if self.link:
             return f"W.run_links({args})"
         if self.emission and self.emission.get("procedure"):
-            return self.procedure_run(target, prefix, args)
+            how = target["procedure"]
+            keys = "[" + ", ".join(f"{f['ordinal']}n" for f in self.written_fields) + "]"
+            shift = holds_variables(self.evidence["functions"][0])
+            run = ("run_module(" if self.records[self.written].get("variables") else
+                   "run_procedure(" if len(self.records) == 1 else
+                   f"run_beside({self.record_positions[self.written] - shift}n, ")
+            return (f"W.{run}{how['depth']}n, {args}, {prefix}plan(), {keys}, "
+                    f"{spare_room(target)}, {how['stack']}n)")
         if self.emission and "calls" in self.emission:
             return f"W.run_emission({args}, {emission_sites(target)}, {self.field_keys}, {target['spare_bytes']}n)"
         if self.emission and "sequence" in self.emission:
@@ -1027,9 +1090,14 @@ class Capture:
         if "span" in self.evidence["functions"][0]:
             return f"W.span({args}, {bound}n)"
         if self.embedded:
-            require(bound is None and not publishes(self.evidence["functions"][0]),
-                    "unexpected walk or answer in an embedded record update")
-            return f"S.put({self.embedded['ordinal']}n, W.run({args}), S.blank())"
+            require(not publishes(self.evidence["functions"][0]), "unexpected answer in an embedded record update")
+            run = f"W.run({args})"
+            if bound is not None:
+                require(packed_bytes(self.tables.get(bound, {})), "unexpected walk in an embedded record update")
+                # The bytes are a part of this text, so the source gives the trips.
+                parameters = ", ".join(v for v in vals.split(", ") if re.fullmatch(r"p\d+", v))
+                run = f"W.run_with({args}, G.trips(C.tree(), C.inputs({parameters})))"
+            return f"S.put({self.embedded['ordinal']}n, {run}, S.blank())"
         if self.extension:
             return f"W.run_extension({args})"
         if "built" in self.evidence["functions"][0]:
@@ -1058,11 +1126,13 @@ class Capture:
         """The mark that asks the extractor for the same reading of the function.
 
         A plus sign selects the general reading of loops, an equals sign the
-        reading of one statement at a time.
+        reading of one statement at a time. A dollar sign comes first when
+        module variables are read as the fields of a record.
         """
+        shared = "$" if holds_variables(self.evidence["functions"][0]) else ""
         if self.evidence.get("general"):
-            return "+"
-        return "=" if "steps" in (self.emission or {}) else ""
+            return shared + "+"
+        return shared + ("=" if "steps" in (self.emission or {}) else "")
 
     @property
     def globals(self):
@@ -1444,6 +1514,8 @@ class Projection(GeneralLoops):
         self.specialization = specialization
         self.separate_masks = separate_masks
         self.pointer_bytes = ir.get("pointer_bytes")
+        # The declaration of the record that holds the module variables.
+        self.module_record = ir.get("module_record")
         self.nodes = ir["nodes"]
         self.tokens = ir["tokens"]
         self.types = ir["types"]
@@ -1462,7 +1534,6 @@ class Projection(GeneralLoops):
         self.output_globals = {}
         self.globals = {}
         self.intrinsics = {}
-        self.printing = False
         self.products = {}
         self.built = {}
         # Changeable local copies of the returned record, by symbol.
@@ -1499,6 +1570,10 @@ class Projection(GeneralLoops):
         # Slots of a function with its own numbering count from here.
         self.frame = 0
         self.callees = {}
+        # The functions that the general rule for loops reads.
+        self.looping = set()
+        # Calls of queries with loops, by caller and call.
+        self.placed = set()
         self.definitions = []
         self.append_counts = {}
         # Projected fields and callees used below each function. The
@@ -1749,12 +1824,18 @@ class Projection(GeneralLoops):
         """A record, a shared growing array or a written array of numbers. A text cursor is only supported as the first parameter."""
         ref = row(self.types, ty)
         item = row(self.types, ref["element"]) if ref["kind"] == 7 else ref
+        if self.scalar_output(ref):
+            return True
         if ref["kind"] == 7 and item["kind"] == 5 and (
                 item["element"] == 5 if ref["flags"] == 0 else ref["flags"] == 4 and item["element"] != 6):
             return True
         return (ref["kind"] == 7 and item["kind"] == 8
                 and (ref["flags"] != 0 or row(self.nodes, item["declaration"])["flags"] & (1 << 43)
                      or [f["type_id"] for f in chain(self.nodes, item["first"])] != [12, 5]))
+
+    def scalar_output(self, ref):
+        """An exclusive reference to a number or a Boolean, in the reading of one statement at a time."""
+        return self.steps and ref["kind"] == 7 and ref["flags"] == 0 and ref["element"] in SCALAR_CELLS
 
     def value_parameter(self, ty):
         """A plain record passed by value."""
@@ -1787,6 +1868,8 @@ class Projection(GeneralLoops):
         table = ref if value else row(self.types, ref["element"])
         if table["kind"] == 5:
             return self.array_reference(ref, table)
+        if self.scalar_output(ref):
+            return self.scalar_reference(ref, table)
         decl, fields, sizes, offsets, offset, _ = self.record_layout(table)
         owner = bool(decl["flags"] & (1 << 43))
         prefix = "const " if ref["flags"] == 4 else ""
@@ -1797,6 +1880,7 @@ class Projection(GeneralLoops):
             "fields": [f["id"] for f in fields], "sizes": sizes,
             "observed": self.observed.setdefault(table["id"], []),
             **({"frame_offsets": offsets} if owner else {}),
+            **({"variables": True} if decl["id"] == self.module_record else {}),
         }
         return self.records[ty]
 
@@ -1815,6 +1899,30 @@ class Projection(GeneralLoops):
                 {"ordinal": 0, "type": array["id"], "name": "", "offset": 0, "table": table}]),
         }
         return self.records[ref["id"]]
+
+    def scalar_reference(self, ref, cell):
+        """A borrowed number is a record whose only field is the number."""
+        width = SCALAR_CELLS[cell["id"]]
+        require(ref["size"] == 4 and ref["storage"] == 0 and cell["size"] == width,
+                "expected a reference to a number")
+        self.check_type(cell["id"])
+        self.components[ref["id"]] = ref
+        self.memory = True
+        self.records[ref["id"]] = {
+            "id": ref["id"], "name": TYPES[cell["id"]][0] + "&", "element": cell["id"], "declaration": -1,
+            "bytes": width, "fields": [cell["id"]], "sizes": [width],
+            "observed": self.observed.setdefault(cell["id"], [{"ordinal": 0, "type": cell["id"], "name": "", "offset": 0}]),
+        }
+        return self.records[ref["id"]]
+
+    def scalar_name(self, n, scope):
+        """The slot of a name of a borrowed number, or None. The number is field zero."""
+        if n["kind"] != 17 or n["symbol"] not in scope or not self.scalar_output(row(self.types, n["type_id"])):
+            return None
+        slot, ref = self.ref_name(n, scope)
+        for user in self.active:
+            self.field_uses[user].add((ref["element"], 0))
+        return slot
 
     def only_grows(self, fn):
         """Whether the body is one loop. The growth profile checks its details."""
@@ -1895,12 +2003,46 @@ class Projection(GeneralLoops):
                                  "name": name["text"]}
         return f"G.Name{{{self.globals[sym]['slot']}n}}"
 
+    def data_places(self):
+        """The declaration token, size and address of the module's data, in the order of the declarations.
+
+        A declaration of an unknown kind ends the list, since every later address depends on it.
+        """
+        address = 1024
+        for i in range(len(self.symbols)):
+            symbol = row(self.symbols, i)
+            if not symbol["flags"] & 2 or symbol["type_id"] < 0:
+                continue
+            # The record of the variables has symbols of its own behind all others.
+            if self.module_record is not None and symbol["owner"] == self.module_record:
+                break
+            decl = row(self.nodes, symbol["node"])
+            require(symbol["owner"] == -1 and symbol["flags"] in (2, 10) and decl["kind"] == 10 and decl["symbol"] == i
+                    and decl["type_id"] == symbol["type_id"], "unsupported module data declaration")
+            try:
+                size, align = self.global_size(row(self.types, symbol["type_id"]))
+            except ValueError:
+                break
+            address += -address % align
+            require(size > 0 and address + size <= 1 << 32, "invalid module allocation")
+            yield i, decl["token"], size, address
+            address += size
+
+    def variable_layout(self, fields):
+        """The sizes of the module variables and their offsets from the first address of the module."""
+        places = {token: (size, address - 1024) for _, token, size, address in self.data_places()}
+        found = [places.get(f["token"], (0, None)) for f in fields]
+        return [size for size, _ in found], [offset for _, offset in found]
+
     def record_layout(self, table, capture=True):
         require(table["kind"] == 8 and table["flags"] == 0, "expected ordinary record")
         decl = row(self.nodes, table["declaration"])
         fields = list(chain(self.nodes, table["first"]))
         require(decl["kind"] == 5 and decl["type_id"] == table["id"]
                 and decl["first"] == table["first"] and fields, "invalid record declaration")
+        if decl["id"] == self.module_record:
+            sizes, offsets = self.variable_layout(fields)
+            return decl, fields, sizes, offsets, max(o + n for o, n in zip(offsets, sizes) if o is not None), 8
         # A root has one pointer per field in the checked table. The
         # emitted frame instead contains the components themselves.
         owner = bool(decl["flags"] & (1 << 43))
@@ -2007,6 +2149,7 @@ class Projection(GeneralLoops):
         if "observed" in ref:
             ty = field["type_id"]
             offset = ref["frame_offsets"][ordinal] if "frame_offsets" in ref else field["integer"]
+            require(offset is not None, "unknown address of a module variable")
             info = {"ordinal": ordinal, "type": ty, "name": token["text"], "offset": offset}
             if name["symbol"] not in self.drafts:
                 for user in self.active:
@@ -2097,7 +2240,7 @@ class Projection(GeneralLoops):
         if self.functions:
             return self.given.get(fn["id"])
         rows = self.nodes.source
-        for n in rows if isinstance(rows, list) else rows.values():
+        for n in rows.values() if isinstance(rows, dict) else rows:
             if n["kind"] == 20 and n["symbol"] == fn["symbol"] and n["first"] >= 0:
                 n = row(self.nodes, n["id"])
                 args = list(chain(self.nodes, n["first"]))
@@ -2233,7 +2376,8 @@ class Projection(GeneralLoops):
             mode, array = "inline", outer
         else:
             require(outer["kind"] == 6 and outer["size"] == 8 and outer["flags"] in (0, 4)
-                    and outer["array_kind"] == 5 and outer["count"] == -1, "expected a record slice")
+                    and (outer["array_kind"] == 5 or outer["id"] == 12 and outer["array_kind"] == 0)
+                    and outer["count"] == -1, "expected a record slice")
             mode = "slice" if outer["flags"] else "mutable"
             array = outer
         item = row(self.types, array["element"])
@@ -2243,10 +2387,10 @@ class Projection(GeneralLoops):
         require(mode != "mutable" or item["kind"] == 8 or item["id"] in (4, 5, 8, 9), "expected mutable record elements")
         if item["id"] == 6:
             self.check_type(6)
-            require(item["size"] == 1 and mode in ("inline", "dynamic"), "invalid byte buffer")
+            require(item["size"] == 1 and (mode in ("inline", "dynamic") or outer["id"] == 12), "invalid byte buffer")
             self.memory = True
             return {"mode": mode, "row": 6, "stride": 1, "fields": [], "columns": []}
-        if item["id"] in (4, 5, 8, 9) or item["id"] == 1 and mode == "slice":
+        if item["id"] in (4, 5, 8, 9) or item["id"] == 1 and (mode == "slice" or self.steps):
             self.check_type(item["id"])
             width = element_bytes(item["id"])
             require(item["size"] == width, "invalid integer element width")
@@ -2290,7 +2434,7 @@ class Projection(GeneralLoops):
                     "expected implicit array dereference")
         else:
             base = n
-            require(row(self.types, n["type_id"])["kind"] in (5, 6) or n["kind"] == 17 and (n["symbol"] in self.views or n["symbol"] in self.same),
+            require(row(self.types, n["type_id"])["kind"] in (5, 6) or n["kind"] == 17 and n["symbol"] in self.views,
                     "expected table storage")
         if base["kind"] == 17 and base["symbol"] in self.local_lists:
             return self.local_list(base, scope)
@@ -2465,7 +2609,7 @@ class Projection(GeneralLoops):
         # a path that never meets the first. Both bind the same slots.
         bound = self.bindings.get(sym["id"])
         # So does a procedure whose branches may return.
-        again = (bound is not None and kind == 10 and not mutable and sym["id"] not in scope
+        again = (bound is not None and kind == 10 and (not mutable or self.steps) and sym["id"] not in scope
                  and (reference is None and "deep" in self.functions[fn["id"]]
                       or self.functions[fn["id"]].get("emission", {}).get("procedure")))
         require(n["kind"] == kind and bool(n["flags"] & 1) == mutable and n["coerced_type"] == -1
@@ -2753,9 +2897,7 @@ class Projection(GeneralLoops):
             if args[1]["type_id"] == 4:
                 token = f"G.Widen32{{{token}}}"
             self.memory = True
-            self.printing = True
             trace = f"G.Pair{{G.Pair{{{token}, {self.term(args[2]['id'], scope)}}}, {NO_REPORT}}}"
-            self.printing = False
         if not rest:
             require(not results and after == f"G.Return{{{NO_REPORT}}}", "expected an error report at the end")
             return f"G.Return{{{trace}}}"
@@ -2878,7 +3020,7 @@ class Projection(GeneralLoops):
                   and all(p["right"] == -1 for p in params))
         offset_ref = word_cell = None
         borrowed = [i for i, p in enumerate(params) if row(self.types, p["type_id"])["kind"] == 7]
-        if results and len(borrowed) == 1 and row(self.types, params[borrowed[0]]["type_id"])["element"] == 5:
+        if not self.steps and results and len(borrowed) == 1 and row(self.types, params[borrowed[0]]["type_id"])["element"] == 5:
             # One exclusive scalar cell beside ordinary values and byte views.
             # Its address is distinct from every input and from the results.
             word_cell = [borrowed[0], params[borrowed[0]]["type_id"]]
@@ -3353,7 +3495,7 @@ class Projection(GeneralLoops):
                 # original receiver through the same ABI as a cache miss.
                 self.revising.add(key)
                 if fn["flags"] & 16 and entry["params"] == [projected["id"], 5] and results == [5]:
-                    if len(self.active) == 1 and self.indirect(fn, statements):
+                    if not any("frame" in self.functions.get(k, {}) for k in self.active) and self.indirect(fn, statements):
                         entry["frame"] = {"loops": [], "targets": []}
                 if fn["flags"] & 16 and entry["params"] == [projected["id"], 5] and results == [1]:
                     if plan := self.descent_query(fn, statements):
@@ -3397,7 +3539,10 @@ class Projection(GeneralLoops):
         found = found and not (self.inner_reads and results)
         require(not (self.flag_columns & set(slots) or found) or "keyed" in entry or stepped,
                 "expected fixed-length embedded tables")
-        require(key not in self.borrowed_rows or "keyed" in entry or "resized" in entry or stepped,
+        # A row of a record that this update only reads stays as it is.
+        read = tuple(f"G.Member{{{s}n, " for s in self.read_tables)
+        require("keyed" in entry or "resized" in entry or stepped
+                or all(tab.startswith(read) for tab in self.borrowed_rows.get(key, [])),
                 "expected fixed-length embedded tables")
         # A record passed by value may be the caller's own row. Without a
         # write, a copy and the original can't be told apart.
@@ -3407,8 +3552,9 @@ class Projection(GeneralLoops):
                 "expected no writes beside a returned record")
         # These profiles still find their record in the first slot.
         require(leading_records(entry) or key not in self.revising and not any(
-            k in entry for k in ("revision", "resized", "extension", "guarded_push", "append_field", "descent",
-                                 "descent_query", "tail_query", "fold", "nest", "link", "emission", "row_argument")),
+            k in entry and not (k == "emission" and "written" in entry[k])
+            for k in ("revision", "resized", "extension", "guarded_push", "append_field", "descent",
+                      "descent_query", "tail_query", "fold", "nest", "link", "emission", "row_argument")),
                 "expected a leading record for a table update")
         if key in self.revising and "rebuild" in entry:
             # Only the call to the rebuild changes the record.
@@ -3489,7 +3635,7 @@ class Projection(GeneralLoops):
         if "frame" in entry:
             plan = entry["frame"]
             plan.update(keys=entry["revision"])
-            frame_queries(list(self.functions.values()))
+            frame_queries(list(self.functions.values()), reading=True)
             folds = {f"fold{entry['index']}{x}()": f"fields{x}" for x in "abcd"[:len(plan["loops"])]}
             region = tree
             for call, param in folds.items():
@@ -4044,7 +4190,7 @@ class Projection(GeneralLoops):
         root = self.functions[next(iter(self.functions))]
         effect = entry["emission"] = {"allocates": False, "procedure": True, "calls": [], "pushes": [], "pops": [], "stores": []}
         if self.steps:
-            effect.update(steps=True, revises=[], held=[], appends=[])
+            effect.update(steps=True, revises=[], held=[], appends=[], clears=[])
         if written is not None:
             records = projected_records(entry)
             require(len({r["element"] for r in records}) == len(records), "expected records of different types")
@@ -4062,14 +4208,16 @@ class Projection(GeneralLoops):
         effect["rows"] = sorted([k, v] for k, v in room.items())
         tables = {f["ordinal"]: f["table"] for f in projected_records(entry)[record_output(entry)]["observed"] if f.get("table")}
         if self.steps:
-            changed = {*effect["pushes"], *effect["pops"], *effect["revises"]}
+            changed = {*effect["pushes"], *effect["pops"], *effect["revises"], *effect["clears"]}
             # A name for a row stands for the values it had at its declaration.
             require(not changed & set(effect.pop("held")), "a row is borrowed from a table that changes")
             require(changed | set(effect["stores"]) or effect["calls"] or effect["appends"], "expected a change of the record")
             effect["appends"].sort()
             if not effect["appends"]:
                 del effect["appends"]
-            require(all(t["mode"] == "dynamic" or t["mode"] == "inline" and k not in changed for k, t in tables.items())
+            if not effect["clears"]:
+                del effect["clears"]
+            require(all(t["mode"] == "dynamic" or t["mode"] == "inline" and k not in effect["pops"] for k, t in tables.items())
                     and ("code" not in effect or tables[effect["code"]]["row"] == 6 and not tables[effect["code"]].get("append")
                          and effect["code"] not in changed), "unsupported table in a record procedure")
             return tree
@@ -4122,15 +4270,15 @@ class Projection(GeneralLoops):
                 require(value["next"] == -1, "expected one returned number")
                 if not entry["results"]:
                     n, token = value, self.record(value)
-                elif self.emission_role(value) is None:
+                elif self.emission_role(value) is not None:
+                    # Goose widens an i32 answer without a node of its own.
+                    require([value["type_id"]] == entry["results"], "wrong return types")
+                else:
                     self.lift(fn, value, scope, entry, steps, spend)
                     require(value["type_id"] == 5 and entry["results"] == [5]
                             or self.steps and value["type_id"] in (1, 4) and entry["results"] == [value["type_id"]],
                             "expected a returned number")
                     return done(f"G.Return{{{answer(self.term(value['id'], scope))}}}")
-            if self.steps and value is None and self.only_computes(n, scope):
-                self.compute_locals(fn, n, scope, entry, steps, answer, final)
-                continue
             if n["kind"] == 27:
                 require(n["type_id"] == 0 and n["coerced_type"] == n["captures"] == -1
                         and row(self.nodes, n["left"])["type_id"] == 1, "expected a boolean guard")
@@ -4145,9 +4293,10 @@ class Projection(GeneralLoops):
                     else:
                         arms.append([arm] if arm else [])
                 leaves = [self.always_returns(a) for a in arms]
-                if any(self.can_return(a) for a in arms) or value is not None:
+                if any(self.can_return(a) or self.steps and self.sets_local(a) for a in arms) or value is not None:
                     # A branch that returns takes the rest of the function
-                    # with it, so nothing after it can run on that path.
+                    # with it, so nothing after it can run on that path. So
+                    # does one that changes a local, which the rest then reads.
                     require(final and (value is None or not rest), "return inside a nested branch")
                     require(not (all(leaves) and rest), "unreachable statements")
                     trees, before = [], self.spent
@@ -4156,6 +4305,9 @@ class Projection(GeneralLoops):
                         trees.append(self.procedure_body(fn, arm if leaf else [*arm, *rest], scope, entry, True))
                     for k in {*trees[0][1], *trees[1][1]}:
                         spend({k: max(t[1].get(k, 0) for t in trees)})
+                    # Each branch that changes a local doubles what follows it.
+                    require(not rest or not (self.steps and any(map(self.sets_local, arms)))
+                            or sum(len(t[0]) for t in trees) <= 65536, "too many paths behind a branch")
                     return done(f"G.If{{{guard}, G.Block{{{trees[0][0]}}}, G.Block{{{trees[1][0]}}}}}")
                 trees = [self.procedure_body(fn, arm, scope, entry, False) for arm in arms]
                 for k in {*trees[0][1], *trees[1][1]}:
@@ -4172,14 +4324,21 @@ class Projection(GeneralLoops):
                 entry["emission"]["revises"].append(int(key[1]))
                 steps.append(f"G.Let{{{receiver}n, G.Share{{{action}}}, ")
                 continue
+            if n["kind"] == 36 and self.steps and self.changes_local(n):
+                require(n["right"] < 0 or not self.emits(row(self.nodes, n["right"])), "effect in an assignment to a local")
+                slot, term = self.local_assign(n, scope)
+                steps.append(f"G.Let{{{slot}n, G.Share{{{term}}}, ")
+                continue
             if n["kind"] == 36:
                 if n["right"] >= 0:
                     # Goose loads the old value of `+=` before the right side runs.
                     require(token["text"] == "=" or not self.emits(row(self.nodes, n["right"])), "effect in a compound assignment")
                     self.lift(fn, row(self.nodes, n["right"]), scope, entry, steps, spend, whole=True)
                 action = self.edit_action(n, scope, receiver)
-                require(row(self.nodes, n["left"])["symbol"] in projected_records(entry)[record_output(entry)]["fields"], "expected a scalar field update")
-                ordinal = projected_records(entry)[record_output(entry)]["fields"].index(row(self.nodes, n["left"])["symbol"])
+                target, fields = row(self.nodes, n["left"]), projected_records(entry)[record_output(entry)]["fields"]
+                key = target["symbol"] if target["kind"] == 21 else row(self.types, target["type_id"])["element"]
+                require(key in fields, "expected a scalar field update")
+                ordinal = fields.index(key)
                 require("table" not in next(f for f in projected_records(entry)[record_output(entry)]["observed"] if f["ordinal"] == ordinal),
                         "expected a scalar field update")
                 entry["emission"]["stores"].append(ordinal)
@@ -4187,7 +4346,8 @@ class Projection(GeneralLoops):
                 continue
             if n["kind"] == 20 and self.builtin(n, "push"):
                 ref, item, tab, table = self.push_target(n, scope)
-                require((table["row"] == 5 or self.steps and (table["fields"] or table["row"] == 4)) and table["mode"] == "dynamic",
+                require((table["row"] == 5 or self.steps and (table["fields"] or table["row"] == 4))
+                        and table["mode"] in (("dynamic", "inline") if self.steps else ("dynamic",)),
                         "expected a push of an i64 number")
                 self.lift(fn, item, scope, entry, steps, spend, whole=True)
                 payload = self.push_item(item, table, scope, entry)
@@ -4222,6 +4382,24 @@ class Projection(GeneralLoops):
                 entry["emission"]["pops"].append(ordinal)
                 steps.append(f"G.Let{{{receiver}n, G.Update{{{receiver}n, {ordinal}n, G.DropRow{{{tab}}}}}, ")
                 continue
+            if n["kind"] == 20 and self.steps and self.builtin(n, "clear"):
+                args = list(chain(self.nodes, n["first"]))
+                self.record(row(self.nodes, n["left"]))
+                require(len(args) == 1 and n["type_id"] == 0 and n["third"] == n["right"] == n["coerced_type"] == n["captures"] == -1,
+                        "expected an array update")
+                tab, table = self.member(args[0], scope, indexed=True)
+                fields = projected_records(entry)[record_output(entry)]["fields"]
+                require(args[0]["symbol"] in fields and row(self.types, args[0]["type_id"])["flags"] == 0,
+                        "expected an exclusive growing array")
+                ordinal = fields.index(args[0]["symbol"])
+                require(tab == f"G.Member{{{receiver}n, {ordinal}n}}", "expected a table of the written record")
+                entry["emission"]["clears"].append(ordinal)
+                if table["row"] == 6:
+                    # Its rows take the place of the view of its bytes.
+                    table["clear"] = True
+                    table["columns"] = [{"name": "value", "type": 6, "offset": 0, "ordinal": 0}]
+                steps.append(f"G.Let{{{receiver}n, G.Update{{{receiver}n, {ordinal}n, G.Clear{{{tab}}}}}, ")
+                continue
             call, bound = n, None
             if n["kind"] == 10 and self.steps and row(self.types, n["type_id"])["kind"] == 7:
                 slot, line = self.bind_row(fn, n, scope)
@@ -4231,9 +4409,9 @@ class Projection(GeneralLoops):
                 steps.append(f"G.Let{{{slot}n, G.Share{{{line}}}, ")
                 continue
             if n["kind"] == 10:
-                require(n["right"] >= 0 and (n["type_id"] == 5 or self.steps and n["type_id"] in (1, 4, 6, 8))
+                require(n["right"] >= 0 and (n["type_id"] == 5 or self.steps and n["type_id"] in (1, 4, 6, 8, 9))
                         and row(self.nodes, n["right"])["type_id"] == n["type_id"]
-                        and not n["flags"] & ((1 << 23) | (not self.steps)), "expected an immutable i64 name")
+                        and not n["flags"] & ((0 if self.steps else 1) | (1 << 23)), "expected an immutable i64 name")
                 call = row(self.nodes, n["right"])
                 bound = n
             if value is not None and entry["results"]:
@@ -4254,46 +4432,6 @@ class Projection(GeneralLoops):
                 return done(f"G.Return{{{answer(number)}}}")
         require(not final or not entry["results"], "missing final return")
         return done(answer())
-
-    def only_computes(self, n, scope):
-        """Whether a statement changes nothing but locals: a loop, an assignment to a name, or an if around them."""
-        if n["kind"] not in (27, 28, 29, 36):
-            return False
-        inside = [*self.below(n)]
-        changes = [m for m in inside if m["kind"] == 36]
-        if any(row(self.nodes, m["left"])["kind"] != 17 for m in changes) or any(
-                m["kind"] == 20 and self.emission_role(m) in EMITTED for m in inside):
-            return False
-        return any(m["kind"] in (28, 29) for m in inside) or any(row(self.nodes, m["left"])["symbol"] in scope for m in changes)
-
-    def compute_locals(self, fn, n, scope, entry, steps, answer, final):
-        """Run such a statement as one value: the locals that it changes.
-
-        If it can return, the value is a pair of a flag and either the answer
-        or those locals. The record stays as it is, and the statements behind
-        it are read once.
-        """
-        inside = [*self.below(n)]
-        changed = sorted({self.bindings[row(self.nodes, m["left"])["symbol"]]["slot"] for m in inside
-                          if m["kind"] == 36 and row(self.nodes, m["left"])["symbol"] in scope})
-        returns = any(m["kind"] == 33 for m in inside)
-        require(final or not returns, "return inside a nested branch")
-        if "loops" not in entry:
-            require(not entry["index"], "expected loops in the checked function")
-            self.start_loops(fn)
-        done = f"G.Pair{{G.Boolean{{False{{}}}}, {general_loops.state(changed)}}}" if returns else general_loops.state(changed)
-        # The sentinel in place of an enclosing loop gives a loop found here a value.
-        tree = self.loop_statements(fn, [n], scope.copy(), general_loops.Place(
-            entry["results"], entry["loops"], end=done, loop=n, valued=returns))
-        self.open_loops[fn["id"]] = entry["loops"]
-        slot = self.hidden_slot(fn, -1 - n["left"], n)
-        steps.append(f"G.Let{{{slot}n, {tree}, ")
-        value = f"G.Name{{{slot}n}}"
-        if returns:
-            value = f"G.Second{{{value}}}"
-            result = answer(value if entry["results"] else None)
-            steps.append(f"G.If{{G.First{{G.Name{{{slot}n}}}}, G.Return{{{result}}}, ")
-        steps.extend(f"G.Let{{{k}n, {part}, " for k, part in general_loops.parts(changed, value))
 
     def append_slice(self, call, scope, entry):
         """Append a whole byte slice parameter to a byte field of the record."""
@@ -4330,6 +4468,16 @@ class Projection(GeneralLoops):
     def can_return(self, statements):
         """Whether a path through these statements ends the function."""
         return any(n["kind"] == 33 or n["kind"] == 27 and any(map(self.can_return, self.branch_arms(n))) for n in statements)
+
+    def changes_local(self, n):
+        """Whether an assignment changes a local name, not the number behind a reference."""
+        name = row(self.nodes, n["left"])
+        return name["kind"] == 17 and row(self.types, name["type_id"])["kind"] != 7
+
+    def sets_local(self, statements):
+        """Whether a path through these statements changes a local."""
+        return any(n["kind"] == 36 and self.changes_local(n)
+                   or n["kind"] == 27 and any(map(self.sets_local, self.branch_arms(n))) for n in statements)
 
     def always_returns(self, statements):
         """Whether every path through these statements ends the function."""
@@ -4944,7 +5092,8 @@ class Projection(GeneralLoops):
         receiver, item = args
         tab, table = self.member(receiver, scope, indexed=True)
         result = row(self.types, call["type_id"])
-        require(table["mode"] == "dynamic" and row(self.types, receiver["type_id"])["flags"] == 0
+        require((table["mode"] == "dynamic" or self.steps and table["mode"] == "inline")
+                and row(self.types, receiver["type_id"])["flags"] == 0
                 and result["kind"] == 7 and result["element"] == table["row"] and result["flags"] == 0,
                 "expected a mutable dynamic array")
         return receiver, item, tab, table
@@ -5863,7 +6012,9 @@ class Projection(GeneralLoops):
         for n in actions:
             # A return may follow the last action, so next does not tell.
             if n["kind"] == 10 and n is not actions[-1]:
-                require(slot in self.editable, "expected a local beside an exclusive update")
+                # Beside other records, rows are only borrowed from those. No
+                # store of this update can reach them.
+                require(slot in self.editable or slot not in self.read_tables, "expected a local beside an exclusive update")
                 local, value = self.edit_local(n, scope, slot)
                 own.add(n["symbol"])
                 parts.append(f"G.Let{{{local}n, {value},")
@@ -6456,9 +6607,7 @@ class Projection(GeneralLoops):
         entry = self.functions[next(iter(self.functions))]
         require(slot in self.editable and len(self.active) == 1 and record_slots(entry) == [slot]
                 and "trace" not in entry, "expected one output call in the entry")
-        self.printing = True
         trace = self.call(call, scope, results=[], effect=True, output=True)
-        self.printing = False
         entry["trace"] = len(entry["projected"]["fields"])
         self.edits.setdefault(slot, set()).add(None)
         return f"G.Update{{{slot}n, {entry['trace']}n, {trace}}}"
@@ -6548,11 +6697,14 @@ class Projection(GeneralLoops):
                 return self.edit_element(n, token, field, scope, slot)
             self.element_store = True
             return self.edit_column(n, token, field, field, scope, slot)
-        base, key, projected = self.member(field, scope)
+        cell = self.scalar_name(field, scope)
+        base, key, projected = self.member(field, scope) if cell is None else (cell, 0, True)
         require(base == slot and projected, "expected an exclusive record member")
         self.edits.setdefault(slot, set()).add(None)
-        ty = field["type_id"]
+        ty = field["type_id"] if cell is None else row(self.types, field["type_id"])["element"]
         op = token["text"]
+        require(cell is None or op == "=" and n["symbol"] == -1 and row(self.nodes, n["right"])["type_id"] == ty,
+                "expected a store of a number with the same type")
         if op in ("--", "++"):
             require(n["right"] == -1, "unexpected step operand")
             value = "G.Integer{1n}"
@@ -7798,7 +7950,7 @@ class Projection(GeneralLoops):
         A search that calls its own function for each field is not one."""
         entry = self.functions[fn["id"]]
         if (n["kind"] != 27 or n["third"] >= 0 or not fn["flags"] & 16 or fn["id"] not in self.revising
-                or (entry["index"] and "frame" not in next(iter(self.functions.values())))
+                or (entry["index"] and not any("frame" in self.functions[k] for k in self.active[:-1]))
                 or entry["results"] != [1] or entry["params"] != [entry["projected"]["id"], 5]
                 or "tail_query" in entry or "descent_query" in entry):
             return False
@@ -7865,7 +8017,39 @@ class Projection(GeneralLoops):
     def active_last(self, fn):
         """Only one helper can stand between the query and its own call."""
         chain_ = list(self.active)
-        return len(chain_) == 2 and set(chain_) == {fn["id"], next(iter(self.functions))}
+        return len(chain_) >= 2 and chain_[-1] == fn["id"] and "frame" in self.functions[chain_[-2]]
+
+    def entered_helper(self, fn):
+        """Read the helper of a frame query again below the query that it entered.
+
+        The checked function then stands twice in the program: as the caller,
+        and as the body behind each call in the query. The two have slots of
+        their own. The caller is known by another key in the meantime.
+        """
+        key, outer = fn["id"], -1 - fn["id"]
+        tables = ("functions", "reached", "field_uses", "callees")
+
+        def rename(old, new):
+            for name in tables:
+                setattr(self, name, {new if k == old else k: v for k, v in getattr(self, name).items()})
+
+        require(self.active[0] == key and len(self.active) == 2 and outer not in self.functions
+                and "frame" in self.functions[self.active[1]], "recursive call graph")
+        params = [p["symbol"] for p in chain(self.nodes, fn["first"])]
+        held = {s: f"{s} caller" for s in params}
+        require(set(params) == {s for s, b in self.bindings.items() if b["owner"] == key and s >= 0},
+                "expected a caller without locals")
+        rename(key, outer)
+        self.bindings = {held.get(s, s): b for s, b in self.bindings.items()}
+        self.active[0] = outer
+        entry = self.function(fn)
+        self.active[0] = key
+        rename(key, None)
+        rename(outer, key)
+        rename(None, outer)
+        names = {**{s: f"{s} helper" for s in params}, **{h: s for s, h in held.items()}}
+        self.bindings = {names.get(s, s): b for s, b in self.bindings.items()}
+        return entry
 
     def query_value(self, fn, item, scope, prefixes):
         value = self.query(fn, item, scope)
@@ -11013,12 +11197,21 @@ class Projection(GeneralLoops):
 
         A subslice is never longer than its base. The bound only limits how
         long execution may run, and running out of trips is a fault.
+        For a text that a record holds, the statement counts the trips of the
+        source instead, see `G.trips`.
         """
         if "cursor_span" not in target:
             return
+        require(len(args) == len(target["slots"]), "missing slice argument")
         arg = args[target["slots"].index(target["span"])]
         if arg["kind"] == 23:
             arg = row(self.nodes, arg["left"])
+        if arg["kind"] == 21:
+            # A text that a borrowed record holds bounds the trips as well.
+            _, table = self.member(arg, scope, indexed=True)
+            require("cursor_loop" not in target and packed_bytes(table), "expected the bytes of a borrowed record")
+            self.walk_table(self.functions[self.active[-1]], table)
+            return
         require(arg["kind"] == 17 and arg["type_id"] == 12 and arg["symbol"] in scope, "expected a direct byte slice")
         binding = self.bindings[arg["symbol"]]
         entry = self.functions[binding["owner"]]
@@ -11452,7 +11645,8 @@ class Projection(GeneralLoops):
             if self.steps and emission == "whole":
                 given = self.given_field(fn, args)
                 require(self.given.setdefault(fn["id"], given) == given, "calls that pass different tables of a record")
-            target = self.function(fn, stream=output)
+            target = (self.entered_helper(fn) if fn["id"] in self.active and "frame" in self.functions[self.active[-1]]
+                      else self.function(fn, stream=output))
         require(bool(target.get("output") or "report" in target) == output, "unobserved or missing output trace")
         nested = target.get("emission") or {}
         require("counted" in nested if counting else bool(nested) == (emission in ("record", "whole", "text")),
@@ -11535,7 +11729,7 @@ class Projection(GeneralLoops):
             self.append_counts[root] = self.append_counts.get(root, 0) + target.get("append_count", 1)
         require(lent is None or "word_cell" in target, "expected a callee that updates the local")
         self.forward_span(target, args, scope)
-        self.list_callee(target, self.functions[self.active[-1]])
+        self.list_callee(n, target, self.functions[self.active[-1]])
         self.bound_from_call(target, args, self.functions[self.active[-1]], scope)
         values = []
         cell = target["word_cell"][0] if "word_cell" in target else None
@@ -11990,6 +12184,10 @@ class Projection(GeneralLoops):
         if i in self.lifted:
             return f"G.Name{{{self.lifted[i]}n}}"
         k, ty, sym = n["kind"], n["type_id"], n["symbol"]
+        if k == 18 and n["integer"] == 23 and (cell := self.scalar_name(row(self.nodes, n["left"]), scope)) is not None:
+            require(ty == row(self.types, row(self.nodes, n["left"])["type_id"])["element"] and n["coerced_type"] == n["captures"] == -1,
+                    "wrong type behind a reference")
+            return f"G.Member{{{cell}n, 0n}}"
         if k == 18 and n["integer"] == 23 and ty == 5 and (
                 self.functions[next(iter(self.functions))].get("link") == "cells" or self.cell_name(n["left"], scope) is not None):
             base = row(nodes, n["left"])
@@ -12006,14 +12204,9 @@ class Projection(GeneralLoops):
             return f"G.Name{{{bindings[sym]['slot']}n}}"
         if k == 14:
             spelling = t["text"]
-            # A message is bound to the module data like any stream payload.
-            # The bytes appended to a record field are bound the same way
-            # and can spell a line break.
-            limit = 4095 if self.printing else 48
-            root = self.functions[next(iter(self.functions))]
-            fragment = bool({"sequence", "record"} & root.get("emission", {}).keys()) or bool(root.get("writer"))
-            contents = output_bytes(spelling) if fragment else spelling[1:-1].encode()
-            require((len(contents) <= limit if fragment else byte_literal(spelling, limit))
+            # Every text is bound to the module data like a stream payload.
+            contents = output_bytes(spelling)
+            require(len(contents) <= TEXT_LIMIT
                     and byte_view(row(self.types, ty)) and n["integer"] == 0
                     and all(n[key] == -1 for key in ("first", "left", "right", "third", "symbol",
                                                     "coerced_type", "captures")), "invalid byte literal")
@@ -12091,6 +12284,18 @@ class Projection(GeneralLoops):
                 self.constants.setdefault(sym, {"slot": len(self.constants), "name": name["text"],
                                                 "declaration": decl["id"], "literal": value["id"]})
                 return f"G.Literal32{{{payloads((1 << 32) - magnitude['integer'])}}}"
+            if ty == 5 and value["kind"] == 18:
+                # Among negative i64 constants only -1 has a form of its own.
+                one = row(nodes, value["left"])
+                self.record(one)
+                require(sign["text"] == "-" and value["integer"] == sign["kind"] == 22
+                        and one["kind"] == 12 and one["integer"] == 1
+                        and all(e["type_id"] == 5 and e["coerced_type"] == e["captures"] == e["symbol"]
+                                == e["first"] == e["right"] == e["third"] == e["aux"] == -1 for e in (value, one)),
+                        "expected -1 or a nonnegative literal for a global")
+                self.constants.setdefault(sym, {"slot": len(self.constants), "name": name["text"],
+                                                "declaration": decl["id"], "literal": value["id"]})
+                return "G.Boundary{True{}, 0n}"
             require(value["kind"] == 12 and value["type_id"] == ty
                     and value["coerced_type"] == value["captures"] == -1
                     and 0 <= value["integer"] < 1 << (63 if ty == 5 else TYPES[ty][3]),
@@ -12241,7 +12446,10 @@ class Projection(GeneralLoops):
                 return f"G.Binary{{S.WrapAdd{{{TYPES[ty][3]}n}}, {left}, {right}}}"
             # A count is reduced modulo the word width immediately below.
             # Keep the no-borrow obligation for ordinary u64 differences.
-            op = "S.Sub{}" if ty == 9 and not shift_count else f"S.WrapSub{{{TYPES[ty][3]}n}}"
+            # `0 - x` is the negated word. It borrows for every other x.
+            zero = row(nodes, n["left"])
+            wraps = ty == 8 or shift_count or zero["kind"] == 12 and zero["integer"] == 0
+            op = f"S.WrapSub{{{TYPES[ty][3]}n}}" if wraps else "S.Sub{}"
             return f"G.Binary{{{op}, {term(n['left'])}, {term(n['right'])}}}"
         if k == 18 and t["text"] == "~":
             require(t["kind"] == n["integer"] == 48 and sym == -1 and ty in (5, 8, 9)
@@ -12445,8 +12653,8 @@ class Projection(GeneralLoops):
             require(sym == -1 and n["third"] != -1, "expected a byte slice with an upper bound")
             self.memory = True
             base = row(nodes, n["left"])
-            if base["type_id"] == 12:
-                require(ty == 12, "cannot make a mutable slice from a const slice")
+            require(base["type_id"] != 12 or ty == 12, "cannot make a mutable slice from a const slice")
+            if base["type_id"] == 12 and base["kind"] != 21:
                 data = term(n["left"])
             else:
                 data, table = self.table(base, scope)
@@ -12482,7 +12690,7 @@ class ReadTable:
 
     def __init__(self, source):
         self.source = source
-        self.limit = len(source) if isinstance(source, list) else max(source, default=-1) + 1
+        self.limit = max(source, default=-1) + 1 if isinstance(source, dict) else len(source)
         self.used = {}
 
     def __len__(self):
@@ -12523,13 +12731,15 @@ def capture_root(ir, root, *, specialization=False, separate_masks=False, genera
 
 def project_root(ir, root, *, specialization=False, separate_masks=False, general=False, steps=False):
     tables = {name: ReadTable(ir[name]) for name in TABLES}
-    project = Projection(dict(tables, pointer_bytes=ir.get("pointer_bytes")), specialization=specialization,
+    project = Projection(dict(tables, pointer_bytes=ir.get("pointer_bytes"), module_record=ir.get("module_record")), specialization=specialization,
                          separate_masks=separate_masks, general=general, steps=steps)
     fn = project.function(row(project.nodes, root))
     name = fn["function"]
+    if any("frame" in f for f in project.functions.values()):
+        frame_queries(list(project.functions.values()))
     # A helper is captured before its caller's written records are known.
     require("stores" in fn or not project.element_store, "expected an element store beside another written record")
-    require(not any(table.get("revise") for table in project.byte_reads), "expected a byte table that is only stored")
+    require(not any(table.get("revise") or table.get("clear") for table in project.byte_reads), "expected a byte table that is only stored")
     flags = project.global_layout() if project.globals else []
     if project.output_globals:
         require(fn.get("output") and not flags, "unexpected output global")
@@ -12545,6 +12755,11 @@ def project_root(ir, root, *, specialization=False, separate_masks=False, genera
         evidence["inlined"] = project.inlined
     if project.arithmetic:
         evidence["signed_arithmetic"] = True
+    for record in projected_records(fn):
+        if record.get("variables"):
+            # The size of each variable is checked with its type.
+            for field in record["observed"]:
+                project.components.setdefault(field["type"], row(project.types, field["type"]))
     if project.components:
         evidence["components"] = list(project.components.values())
     if project.intrinsics:
@@ -12581,6 +12796,8 @@ def project_root(ir, root, *, specialization=False, separate_masks=False, genera
         evidence["globals"] = flags
         parameters = [*parameters, *([1] * len(flags))]
     checked = {"root": root, "pointer_bytes": project.pointer_bytes}
+    if holds_variables(evidence["functions"][0]):
+        checked["module_record"] = project.module_record
     for key, table in tables.items():
         checked[key] = [table.used[i] for i in sorted(table.used)]
     walk_parameters(evidence["functions"][0])
@@ -12597,7 +12814,7 @@ def replay_rows(folder):
     """
     raw = (folder / "CheckedRows.json").read_text()
     checked = json.loads(raw)
-    ir = {"pointer_bytes": checked["pointer_bytes"]}
+    ir = {"pointer_bytes": checked["pointer_bytes"], "module_record": checked.get("module_record")}
     for key in TABLES:
         table = {}
         for item in checked[key]:

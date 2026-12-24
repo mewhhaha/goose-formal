@@ -52,11 +52,6 @@ def loop_limits(functions, observed, lengths, texts=()):
     if not any("loops" in f for f in functions):
         return None
     root = functions[0]
-    # Loops that only read can also stand in the checked function of a record
-    # procedure. Its runner copies them by the same limits.
-    if (root.get("emission") or {}).get("steps") is True:
-        root = {k: v for k, v in root.items() if k != "emission"}
-        functions = [root, *({k: v for k, v in f.items() if k != "emission"} for f in functions[1:])]
     # A query that calls itself up to a limit has a limit for its loop too.
     # It needs a caller, whose "walk" names the table of that limit.
     recursive = [f for f in functions[1:] if "deep" in f]

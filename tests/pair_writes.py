@@ -91,10 +91,6 @@ REJECTED = {
                "a row is borrowed from a table that changes"),
     "nested": ("if cell > 0 { " + HELD + "reset(m, cell); if key.global { m.last = cell; } }",
                "a row is borrowed from a table that changes"),
-    # The value of a branch is its final record, never its last local.
-    "ended": ("if cell < 0 { m.last = 1; let last = m.last; return; } " + WRITES, "expected a void action"),
-    "local": ("if cell < 0 { let last = m.last; return; } " + WRITES, "expected a void action"),
-    "row": ("if cell < 0 { " + HELD + "return; } " + WRITES, "expected a void action"),
     # A growth loop must be nothing but zero pushes to the same record.
     "filled": ("while m.words.len <= cell { m.words.push(1); } " + WRITES, "expected a zero push"),
     "counted": ("while m.last < cell { m.last += 1; } " + WRITES, "expected two list search steps"),
@@ -142,6 +138,12 @@ def verify():
 ADVANCED = ("G.Revise{{G.Member{{0n, 2n}}, G.Pair{{G.Name{{1n}}, G.Pair{{G.Integer{{0n}}, G.Compute32{{S.{}{{}}, "
             "G.Column{{G.Member{{0n, 2n}}, G.Pair{{G.Name{{1n}}, G.Integer{{0n}}}}}}, G.Integer{{1n}}}}}}}}}}")
 READ = {
+    # The value of a branch is its final record, never its last local.
+    "ended": ("if cell < 0 { m.last = 1; let last = m.last; return; } " + WRITES,
+              "G.Let{2n, G.Share{G.Member{0n, 3n}}, G.Return{G.Name{0n}}}"),
+    "local": ("if cell < 0 { let last = m.last; return; } " + WRITES, "G.Let{2n, G.Share{G.Member{0n, 3n}}, G.Return{G.Name{0n}}}"),
+    "row": ("if cell < 0 { " + HELD + "return; } " + WRITES,
+            "G.Let{2n, G.Share{G.Index{G.Member{0n, 2n}, G.Name{1n}}}, G.Return{G.Name{0n}}}"),
     "narrow": ("m.keys[cell].root += 1; m.last = 2;", ADVANCED.format("Plus")),
     "lowered": ("m.keys[cell].root -= 1; m.last = 2;", ADVANCED.format("Minus")),
     "unwritten": (HELD + "if key.global { m.last = cell; }",

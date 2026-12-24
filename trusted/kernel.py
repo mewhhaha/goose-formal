@@ -9,8 +9,9 @@ import shutil
 import subprocess
 
 from . import reference, slots
-from .capture import (REPORTERS, SCALAR_ROWS, TYPES, by_value, called_queries, element_bytes, leaves, limited_queries, loop_budgets,
-                      nested_entry, nested_field, nested_queries, new_columns, only_reads, projected_records, query_bound, query_loops,
+from .capture import (REPORTERS, SCALAR_CELLS, SCALAR_ROWS, TYPES, by_value, called_queries, element_bytes, holds_variables, leaves,
+                      limited_queries, loop_budgets, nested_entry, nested_field, nested_queries, new_columns, only_reads, places,
+                      projected_records, query_bound, query_loops,
                       read_only, record_positions, search_parameter, self_calls, slice_tables, slices_unchanged,
                       stored_references, text_turns, value_positions, walk_parameter, walk_parameters)
 from .contracts import read_contracts, render, return_value
@@ -166,6 +167,7 @@ OPERANDS = {
     "Extended64": (PAIR, signed_pair),
     "Small32": (BYTE, lambda n: n < 256),
     "Static32": (BYTE * 3, lambda a, b, c: a < 128 and b < 128 and c < 64 and (b > 0 or c > 0 or a < 64)),
+    "Variable32": (BYTE * 3, lambda a, b, c: a < 128 and b < 128 and c < 64 and (b > 0 or c > 0 or a < 64)),
     "EmptyView": (BYTE * 3, lambda *xs: payloads(xs)),
     "StaticView": (BYTE * 4, lambda a, b, c, width: max(a, b, c) < 128 and width < 4096),
     "Power64": (BYTE, lambda bits: bits < 63),
@@ -252,7 +254,9 @@ def audit_profile(module, target, functions, signature):
     entries = {main: target, **{entry["function_index"]: entry for entry in target["callees"]}}
     nested = target.get("nested", []) + target.get("limited", [])
     # The helper of a pair query is the one other function that enters it.
+    # A caller outside the pair is the checked function, and can be the helper.
     helper = target.get("helper")
+    query = target["entered"]["index"] if "entered" in target else main
     for i, (plain, calls) in functions.items():
         # A function without results returns nothing in a Wasm engine.
         if "ReturnOne" in plain and (i == main or entries[i].get("runtime") is not True
@@ -261,10 +265,12 @@ def audit_profile(module, target, functions, signature):
         # A recursive call has an empty body in the term. The interpreter
         # expands it only inside the function that it belongs to.
         for kind, j in calls:
-            if not (i == j and j in nested if kind == "return" else
-                    i in (main, helper) and target.get("recursive") is True if j == main else i != j and j in entries):
+            if not (i == j and j in nested or j == query != main and (i == query or i == helper != main) if kind == "return" else
+                    i in (main, helper) and target.get("recursive") is True if j == main == query else
+                    i == query and j == helper if j == main else
+                    i == main if j == query else i != j and j in entries):
                 raise ValueError("unbound recursive Wasm call")
-            if j == helper and i != main:
+            if j == helper and i != query:
                 raise ValueError("helper of a pair query called by another function")
     for i in nested:
         reached, pending = set(), [i]
@@ -368,7 +374,7 @@ def audit_queries(kernel, target, callees, writer=False):
     layered = target.get("layered")
     if layered is not None and (type(layered) is not list or not nested or len(layered) != len(nested)
                                 or any(type(n) is not int or not 1 <= n <= 3 for n in layered)
-                                or target.get("recursive") is not True
+                                or (target.get("recursive") is True) == ("entered" in target)
                                 or target["results"] != (["i64"] if "helper" in target else ["bool"])
                                 or len(target["parameters"]) != 2 or target.keys() & {"descent", "cursor"}):
         raise ValueError("invalid tail query binding")
@@ -377,6 +383,8 @@ def audit_queries(kernel, target, callees, writer=False):
         # its calls. The index and the body must belong to one function.
         helper = target["helper"]
         entry = callees.get(helper) if type(helper) is int else None
+        if "entered" in target and helper == target["function_index"]:
+            entry = target
         if (layered is None or not entry or not 0 <= helper < 16384 or helper in nested or entry.get("runtime")
                 or entry.get("result_abi") or any(entry[k] != target[k] for k in ("parameters", "results"))
                 or target["calls"].count([helper, 2]) != 1):
@@ -384,6 +392,27 @@ def audit_queries(kernel, target, callees, writer=False):
         index = constructor("Wasm_3a_Groups", nat(helper & 127), nat(helper >> 7))
         if f"\nTarget_3a_helper : Wasm_3a_Immediate =\n  {index}\n" not in kernel:
             raise ValueError("helper index differs from the execution binding")
+    entered = target.get("entered")
+    if entered is not None:
+        # W.enter_pair links a query below its caller. The caller's code and
+        # the query's code are bound like any other pair of functions, and
+        # each call back in the query is an empty leaf.
+        query = entered.get("index")
+        callee = callees.get(query) if type(query) is int else None
+        if ("helper" not in target or entered.keys() != {"index", "calls"} or type(entered["calls"]) is not int
+                or entered["calls"] < 1 or not callee or query in nested or query == target["helper"] or not 0 <= query < 16384
+                or callee.get("runtime") or callee.get("result_abi") or callee["results"] != ["i64"]
+                or callee["parameters"] != target["parameters"][:2] or callee["parameters"][1:] != ["i64"]):
+            raise ValueError("invalid entry to a pair query")
+        index = constructor("Wasm_3a_Groups", nat(query & 127), nat(query >> 7))
+        main = target["function_index"]
+        leaves = [f"return{query}", *([f"callee{main}"] if target["helper"] == main else [])]
+        if (f"\nTarget_3a_target{query} : Wasm_3a_Immediate =\n  {index}\n" not in kernel
+                or any(f"\nTarget_3a_{leaf} : Wasm_3a_Code =\n  (.Wasm_3a_End, ())\n" not in kernel for leaf in leaves)
+                or not {f"Target_3a_field__loop{query} : {{(Wasm_3a_looping Target_3a_callee{query}) == (.True, ()) : Bool}} =",
+                        f"Target_3a_direct{query} : {{(Encode_3a_direct__child Target_3a_callee{query} +Target_3a_target{query})"
+                        " == (.True, ()) : Bool} ="} <= set(kernel.splitlines())):
+            raise ValueError("pair query differs from the execution binding")
     if not nested:
         if "nested" in target:
             raise ValueError("empty nested query binding")
@@ -425,6 +454,7 @@ def audit_queries(kernel, target, callees, writer=False):
             counts[i] = leaves
         elif (not callee or callee.get("runtime") or callee.get("result_abi")
                 or callee["parameters"][:2] != (target["parameters"][:2] if caller or target.get("recursive")
+                                                or entered is not None
                                                 else [target["parameters"][0], "i64"] if writer
                                                 else target["parameters"])
                 or callee["parameters"][2:] not in ([], ["bool"]) or len(callee["parameters"]) == 3 and layered is None
@@ -460,7 +490,7 @@ def audit_queries(kernel, target, callees, writer=False):
         if (caller or counts[i] == 2) and (f"Target_3a_direct{i} : {{(Encode_3a_direct__child Target_3a_callee{i} "
                               f"+Target_3a_target{i}) == (.True, ()) : Bool}} =") not in lines:
             raise ValueError("missing nested direct self call")
-    if (cursor or layered is not None) and ("Target_3a_cursor__loop : {(Wasm_3a_looping Target_3a_code) == (.True, ()) : Bool} ="
+    if (cursor or layered is not None and entered is None) and ("Target_3a_cursor__loop : {(Wasm_3a_looping Target_3a_code) == (.True, ()) : Bool} ="
                    not in lines):
         raise ValueError("missing receiver walk loop")
     if (f"\nTarget_3a_queries : (List -.Q2 -Wasm_3a_Immediate) =\n  {vector(indices)}\n" not in kernel):
@@ -558,6 +588,8 @@ def audit_links(kernel, module, target, functions=None, deep=None, limited=(), w
         if (type(scan) is not int or scan in nested or (scan != main and scan not in callees)
                 or 1 not in nested.values() or theorem not in kernel.splitlines()):
             raise ValueError("missing guarded scan loop or nested fold binding")
+    if "entered" in target:
+        nested[target["entered"]["index"]] = target["entered"]["calls"]
     remaining = dict.fromkeys(nested, 0)
     if recursive:
         search = target["results"] == ["bool"]
@@ -614,7 +646,7 @@ def audit_links(kernel, module, target, functions=None, deep=None, limited=(), w
                 f"\nTarget_3a_callee{main} : Wasm_3a_Code =\n  (.Wasm_3a_End, ())\n" not in kernel):
             raise ValueError("Wasm back-reference differs from the original function")
     for i, arity in target["calls"]:
-        bound = target if recursive and i == main else callees.get(i)
+        bound = target if (recursive or "entered" in target and i == target["helper"]) and i == main else callees.get(i)
         if (bound is None or type(arity) is not int or len(bound["parameters"]) +
                 int(bound.get("result_abi") == "indirect") != arity):
             raise ValueError("missing Wasm callee or wrong arity")
@@ -749,9 +781,9 @@ def audit_tree(kernel, source, functions):
         suffixes, names = [str(i)], ["fields"]
         fold = fn.get("fold", {})
         if "frame" in fn:
-            if i != 0 or len(fn["frame"]["loops"]) != 4:
+            if len(fn["frame"]["loops"]) != 4 or i and any("frame" in f for f in functions[:i]):
                 raise ValueError("invalid aggregate field traversals")
-            suffixes = [f"0{part}" for part in "abcd"]
+            suffixes = [f"{i}{part}" for part in "abcd"]
             names = [f"fields{part}" for part in "abcd"]
         elif "branches" in fold:
             if len(fold["branches"]) != 3 or i and "depth" in fold:
@@ -1270,8 +1302,29 @@ def borrowed_array(capture, record):
     return expected
 
 
+def borrowed_number(capture, record):
+    """Rebuild the single field of a number or a Boolean passed by exclusive reference.
+
+    Only a function read one statement at a time may have such a parameter.
+    """
+    types = {item["id"]: item for item in capture.get("components", [])}
+    ref, cell = types.get(record["id"]), record["element"]
+    if (not ref or tuple(ref[k] for k in ("kind", "element", "size", "flags", "storage", "tail", "length_storage"))
+            != (7, cell, 4, 0, 0, -1, -1) or "steps" not in (capture["functions"][0].get("emission") or {})):
+        raise ValueError("invalid reference to a number")
+    width = SCALAR_CELLS[cell]
+    expected = [{"ordinal": 0, "offset": 0, "type": cell, "name": ""}]
+    if record != {
+            "id": ref["id"], "name": TYPES[cell][0] + "&", "element": cell, "declaration": -1, "bytes": width,
+            "fields": [cell], "sizes": [width], "observed": expected,
+            **({"others": record["others"]} if "others" in record else {})}:
+        raise ValueError("inconsistent reference to a number")
+    return expected
+
+
 def table_layout(field, nodes, tokens, types, writable=False, revision=False, record_owner=None, owners=(), rewritten=(),
-                 rebuild=None, enlarged=False, views=None, outer=None, keyed=False, extended=False, looped=False, queried=None):
+                 rebuild=None, enlarged=False, views=None, outer=None, keyed=False, extended=False, looped=False, queried=None,
+                 stepped=False):
     """Derive stride, offsets and column ordinals from archived declarations."""
     views = views or {}
     outer = outer or types[nodes[field]["type_id"]]
@@ -1284,7 +1337,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
         mode = "dynamic"
     elif (outer["kind"], outer["array_kind"], outer["size"], outer["flags"], outer["count"]) == (5, 3, 24, 0, -1):
         mode, array = "inline", outer
-    elif ((outer["kind"], outer["size"], outer["array_kind"], outer["count"]) == (6, 8, 5, -1)
+    elif ((outer["kind"], outer["size"], outer["array_kind"], outer["count"]) == (6, 8, 0 if outer["id"] == 12 else 5, -1)
           and outer["flags"] in (0, 4)):
         mode, array = ("slice" if outer["flags"] else "mutable"), outer
         if mode == "mutable" and types[outer["element"]]["kind"] != 8 and outer["element"] not in (4, 5, 8, 9):
@@ -1297,14 +1350,18 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
     append = extended or any(call["id"] not in idle for call in array_calls("push", nodes, tokens, field, views))
     record = types[array["element"]]
     if record["id"] == 6:
-        if (mode == "slice" or tuple(record[k] for k in ("kind", "count", "flags", "size")) != (3, 8, 1, 1)
+        if (mode not in ("inline", "dynamic") and outer["id"] != 12
+                or tuple(record[k] for k in ("kind", "count", "flags", "size")) != (3, 8, 1, 1)
                 or any(t["storage"] or t["tail"] != -1 or t["length_storage"] != -1
                        for t in (outer, array, record))):
             raise ValueError("invalid byte storage")
+        if stepped and any(array_calls("clear", nodes, tokens, field, views)):
+            return {"mode": mode, "row": 6, "stride": 1, "fields": [], "clear": True,
+                    "columns": [{"ordinal": 0, "offset": 0, "type": 6, "name": "value"}]}
         return {"mode": mode, "row": 6, "stride": 1, "fields": [], "columns": []}
-    if record["id"] in (4, 5, 8, 9):
+    if record["id"] in (4, 5, 8, 9) or record["id"] == 1 and stepped:
         ty = record["id"]
-        stride = TYPES[ty][3] // 8
+        stride = element_bytes(ty)
         if (tuple(record[k] for k in ("kind", "count", "flags")) != TYPES[ty][2:]
                 or record["size"] != stride
                 or any(t["storage"] or t["tail"] != -1 or t["length_storage"] != -1
@@ -1826,11 +1883,36 @@ def referenced_fields(capture, record, ordinal, start, components, nodes, tokens
     return found
 
 
+def audit_variables(capture, record):
+    """Check that the module variables lie apart, in the order of their declarations.
+
+    Their sizes and addresses follow from the checked rows, which the replay
+    and the module check read again.
+    """
+    end = 0
+    offsets, sizes = record["frame_offsets"], record["sizes"]
+    known = [i for i, at in enumerate(offsets) if at is not None]
+    if record["variables"] is not True or known != list(range(len(known))) or not (
+            len(offsets) == len(sizes) == len(record["fields"]) == len(set(record["fields"]))):
+        raise ValueError("invalid module variables")
+    for i in known:
+        if type(offsets[i]) is not int or type(sizes[i]) is not int or offsets[i] < end or sizes[i] <= 0:
+            raise ValueError("overlapping module variables")
+        end = offsets[i] + sizes[i]
+    if record["bytes"] != end or any(f["offset"] != offsets[f["ordinal"]] for f in record["observed"]):
+        raise ValueError("inconsistent module variables")
+    entry = capture["functions"][0]
+    if entry.get("projected", {}).get("id") != record["id"] or entry["params"][0] != record["id"]:
+        raise ValueError("the module variables are not the first parameter")
+
+
 def projected_fields(capture, record, stored=None):
     """Check all field extents and rebuild the ordered set of member reads."""
     if record["declaration"] == -1:
         if stored is not None:
             raise ValueError("unsupported write to a growing array argument")
+        if record["element"] in SCALAR_CELLS:
+            return borrowed_number(capture, record)
         return borrowed_array(capture, record)
     nodes = {n["id"]: n for n in capture["nodes"]}
     tokens = {t["id"]: t["text"] for t in capture["tokens"]}
@@ -1868,7 +1950,17 @@ def projected_fields(capture, record, stored=None):
     if len(referenced) + len(through) > 1 or referenced and stored is not None:
         raise ValueError("unsupported fields behind stored references")
     flat = []
+    variables = "variables" in record
+    if variables:
+        audit_variables(capture, record)
+        if through or referenced:
+            raise ValueError("unsupported part of a module variable")
     for i, (field, size) in enumerate(zip(record["fields"], record["sizes"], strict=True)):
+        if variables:
+            # Only the rows of the variables that the function uses are kept.
+            if field not in used:
+                continue
+            offset, current = record["frame_offsets"][i], field
         node = nodes[field]
         if (node["kind"] != 6 or field != current or node["integer"] != (i * 4 if root else offset)
                 or type(size) is not int or size <= 0):
@@ -1878,6 +1970,8 @@ def projected_fields(capture, record, stored=None):
             if size != item["size"]:
                 raise ValueError("root component size mismatch")
             align = component_alignment(item, nodes)
+            if variables and offset % align:
+                raise ValueError("misaligned module variable")
             offset += -offset % align
             widest = max(widest, align)
             offsets.append(offset)
@@ -1894,7 +1988,7 @@ def projected_fields(capture, record, stored=None):
             info = {"ordinal": i, "offset": offset, "type": ty, "name": tokens[node["token"]]}
             if ty not in TYPES and components[ty]["kind"] == 8:
                 info["record"] = embedded_record(capture, record, i, components, nodes, tokens)
-            elif ty not in TYPES:
+            elif ty not in TYPES or ty == 12:
                 writable = capture["functions"][0].get("link") == "chain"
                 entry = capture["functions"][0]
                 keyed = i in entry.get("keyed", [])
@@ -1917,7 +2011,7 @@ def projected_fields(capture, record, stored=None):
                                              [record["fields"][k] for k in rewrites],
                                              rebuild and record["fields"][rebuild["count"]],
                                              "resized" in entry, views, keyed=keyed, extended=extended,
-                                             looped="loops" in entry,
+                                             looped="loops" in entry, stepped="steps" in (entry.get("emission") or {}),
                                              queried=capture if entry.get("emission", {}).get("record") is not None else None)
                 # List updates and writers of several records check their own stores and table roles.
                 if (not entry.get("link") and "stores" not in entry
@@ -1958,6 +2052,10 @@ def projected_fields(capture, record, stored=None):
             expected.append(info)
         offset += size
         current = node["next"]
+    if variables:
+        if expected != record["observed"]:
+            raise ValueError("inconsistent module variables")
+        return expected
     if root:
         offset += -offset % widest
         if offsets != record["frame_offsets"]:
@@ -2131,7 +2229,7 @@ def whole_row(nodes, item, table, constructor):
 
 def packed_bytes(table):
     """A byte array is read as one view. A stored byte makes each byte a row."""
-    return table.get("row") == 6 and not table.get("revise")
+    return table.get("row") == 6 and not table.get("revise") and not table.get("clear")
 
 
 def audit_extension(capture):
@@ -2309,14 +2407,19 @@ def audit_procedure(capture, root, emission, groups, target):
     if "steps" in emission:
         # Any record. Only the tables that change need a header with an arena.
         changed = {*emission["pushes"], *emission["pops"], *emission.get("revises", ())}
+        cleared = [k for k in tables if any(array_calls("clear", nodes, tokens, members[k]))]
         if (set(emission) != {"allocates", "procedure", "steps", "calls", "pushes", "pops", "stores", "revises", "rows"}
-                | ({"written"} if len(groups) > 1 else set()) | {k for k in ("code", "appends") if k in emission}
+                | ({"written"} if len(groups) > 1 else set()) | {k for k in ("code", "appends", "clears") if k in emission}
                 or emission["allocates"] is not False or emission["procedure"] is not True or emission["steps"] is not True
                 or root["results"] not in ([], [1], [4], [5])
                 or not changed <= set(tables) or code in changed
                 or "code" in emission and (code not in tables or tables[code]["row"] != 6 or tables[code]["mode"] != "dynamic")
-                or any(t["mode"] != "dynamic" if k in changed else t["mode"] not in ("dynamic", "inline")
+                or any(t["mode"] != "dynamic" if k in emission["pops"] else t["mode"] not in ("dynamic", "inline")
                        for k, t in tables.items())
+                or emission.get("clears", []) != cleared or "clears" in emission and not cleared
+                or any((tables[k]["row"] == 6) != (tables[k].get("clear") is True) for k in cleared)
+                or any(t.get("clear") for k, t in tables.items() if k not in cleared)
+                or code in cleared
                 or any(t["row"] == 6 for k, t in tables.items() if k in changed)
                 or not isinstance(calls, list) or any(c.get("kind") not in ("whole", "bytes", "constant") for c in calls)
                 or grown != sorted(set(emission["pushes"])) or any(type(n) is not int or n < 1 for k, n in emission["rows"])
@@ -2433,19 +2536,19 @@ def free_bytes(wasm):
     return room
 
 
-def procedure_call(slots, m, signature, wasm, limits=None):
-    """The execution of a procedure along the plan in its target, with the limits of its loops if it has any."""
+def procedure_call(slots, m, signature, wasm):
+    """The execution of a procedure along the plan in its target."""
     records = projected_records(signature)
     written = written_record(signature)
     keys = vector(nat(f["ordinal"], 8191) for f in records[written]["observed"])
     run = "run__procedure"
-    if len(records) > 1:
-        run = f"run__beside +{nat(signature['written'])}"
-    if limits is not None:
-        run = f"run__looped +{nat(signature.get('written', 0))}"
+    if records[written].get("variables"):
+        run = "run__module"
+    elif len(records) > 1:
+        # The record of module variables is no parameter of the code.
+        run = f"run__beside +{nat(signature['written'] - holds_variables(signature))}"
     return (f"(Wasm_3a_{run} +{nat(wasm['procedure']['depth'])} +Target_3a_code +{slots} +x{m} "
-            f"+Target_3a_plan +{keys} +{free_bytes(wasm)} +{nat(wasm['procedure']['stack'], 8191)}"
-            f"{''.join(' +' + term for term in limits or ())})")
+            f"+Target_3a_plan +{keys} +{free_bytes(wasm)} +{nat(wasm['procedure']['stack'], 8191)})")
 
 
 def emission_call(slots, m, observed, wasm):
@@ -2591,9 +2694,12 @@ def audit_inputs(kernel, signature, capture, function, target):
         if target is not None and (target.get("reserved_row_bytes") != table["stride"] or target.get("reserved_rows")):
             raise ValueError("invalid spare row reservation")
     listed = [fn for fn in capture["functions"] if "work_list" in fn]
-    if listed and (listed != [root] or not root.get("loops") or not only_reads(capture["functions"])
-                   or root["results"] not in ([1], [4], [5]) or root["work_list"].get("element") != 5):
+    if listed and (len(listed) != 1 or not root.get("loops") or not listed[0].get("loops") or not only_reads(capture["functions"])
+                   or root["results"] not in ([1], [4], [5]) or listed[0]["work_list"].get("element") != 5):
         raise ValueError("a local array needs a query that has loops and no other effect")
+    # The interpreter follows one array, in the body of the root.
+    if listed and target is not None and listed != [root] and listed[0]["root"] not in dict(target["loops"]["copied"]):
+        raise ValueError("a local array needs a compiled body that contains it")
     if target is not None:
         rounds = {fn["function"]: fn["rounds"] for fn in capture["functions"][1:] if "rounds" in fn}
         named = {item["function_index"]: item["name"] for item in target.get("callees", [])}
@@ -2639,9 +2745,11 @@ def audit_inputs(kernel, signature, capture, function, target):
         nest = root.get("nest")
         descent = root.get("descent_query")
         deep, tail, frame = root.get("deep"), root.get("tail_query"), root.get("frame")
+        pair = next((fn for fn in capture["functions"] if "frame" in fn), None)
         if (("recursive" in target) != any(v is not None for v in (fold, search, descent, nest, deep, tail, frame))
-                or ("layered" in target) != (tail is not None or frame is not None)
-                or ("helper" in target) != (frame is not None)
+                or ("layered" in target) != (tail is not None or pair is not None)
+                or ("helper" in target) != (pair is not None)
+                or ("entered" in target) != (pair is not None and pair is not root)
                 or ("descent" in target) != (descent is not None)):
             raise ValueError("recursive binding does not match the source traversal")
         if descent is not None and (target["recursive"] is not True or target["descent"] is not True
@@ -2675,6 +2783,27 @@ def audit_inputs(kernel, signature, capture, function, target):
                     or entry is None or any(entry[k] != v for k, v in describe(helper).items())
                     or target["calls"].count([target["function_index"], 2]) != len(frame["targets"])):
                 raise ValueError("wrong frame query receiver, key, helper or traversal")
+        if pair is not None and pair is not root:
+            plan, entries = pair["frame"], {item["function_index"]: item for item in (target, *target["callees"])}
+            helper = capture["functions"][plan["helper"]]
+            own = helper["root"] == root["root"]
+            query = entries.get(target["entered"]["index"])
+            entry = entries.get(target["helper"])
+            if (target["layered"] != [self_calls(fn) for fn in queries]
+                    or any(v is not None for v in (fold, search, descent, nest, deep, tail))
+                    or not projected or revision != plan["keys"] or pair.get("revision") != revision
+                    or root.get("walk") != [0, plan["links"]] or plan["keys"] == plan["links"]
+                    or any(len(set(plan[k])) != len(plan[k]) or any(type(i) is not int for i in plan[k])
+                           for k in ("targets", "loops"))
+                    or pair["params"] != [projected["id"], 5] or root["params"] != pair["params"]
+                    or root["slots"] != [0, 1] or root["results"] != [5] or pair["results"] != [5]
+                    or helper in queries or pair in queries or helper["params"] != pair["params"] or helper["results"] != [5]
+                    or helper.get("revision") != revision or query is None or entry is None
+                    or own != (target["helper"] == target["function_index"])
+                    or any(query[k] != v for k, v in describe(pair).items())
+                    or any(entry[k] != v for k, v in describe(helper).items())
+                    or target["entered"]["calls"] != len(plan["targets"]) - own):
+                raise ValueError("wrong caller of a frame query, or wrong helper")
         depth = fold is not None and "depth" in fold
         found = fold is not None and "stop" in fold
         if fold is not None and queries and not found:
@@ -2868,7 +2997,8 @@ def audit_inputs(kernel, signature, capture, function, target):
                        or any(len({r[key] for r in records}) != len(records) for key in ("id", "element"))):
             raise ValueError("invalid written record index")
         if (ref or not memory or [params[i] for i in positions] != [r["id"] for r in records]
-                or not root["results"] and receiver is None and not stores and not writer
+                # audit_procedure finds the record that a stepwise function writes.
+                or not root["results"] and receiver is None and not stores and not writer and "steps" not in (root.get("emission") or {})
                 and len(writable) != (2 if link == "list" else 1)
                 or any("others" in r for r in records[1:])):
             raise ValueError("invalid projected record argument")
@@ -2884,13 +3014,17 @@ def audit_inputs(kernel, signature, capture, function, target):
             projected_fields(capture, layout, changed if stores and position in stores else None)
             inner = nested_field(layout)
             if inner and (root["results"] or link or revision is not None or resized is not None or stores or root.get("emission")
-                          or root.get("guarded_push") or "walk" in root
+                          or root.get("guarded_push")
                           or receiver not in (None, len(groups))):
                 raise ValueError("an embedded record requires a scalar update")
             observed = leaves(layout)
             embedded.append(inner)
             groups.append((len(fields), observed))
             fields.extend(observed)
+        # Only the bytes of a text can bound the loops of such an update.
+        if (any(embedded) and "walk" in root
+                and ("span" in root or not packed_bytes(fields[walk_parameter(root)].get("table", {})))):
+            raise ValueError("an embedded record requires a scalar update")
         if stores == [0] and len({f["table"]["row"] for f in fields if "table" in f}) != sum("table" in f for f in fields):
             raise ValueError("slices of one row type can share rows")
         if positions != list(range(len(records))) and any(
@@ -3103,7 +3237,7 @@ def audit_inputs(kernel, signature, capture, function, target):
     formals = []
     machine = []
     next_pointer = len(params)
-    record = next_pointer + sum(t == 12 or i >= len(fields) and t in slices for i, t in enumerate(params))
+    record = next_pointer + sum(i >= len(fields) and (t == 12 or t in slices) for i, t in enumerate(params))
     addresses = {}
     next_table = record + len(groups) + (2 if link == "cells" else 0)
     emission = root.get("emission")
@@ -3236,6 +3370,11 @@ def audit_inputs(kernel, signature, capture, function, target):
         frame = constructor("Wasm_3a_ImageAt", nat(a & 127), nat(a >> 7 & 127),
                             nat(a >> 14), f"x{next_table + pos}", vector(map(nat, image["bytes"])), frame)
     bound = {}
+    if holds_variables(root) and (flags or images or (target or {}).get("output_globals") or writer
+                                  or emission and not emission.get("procedure")
+                                  or link or "built" in root):
+        raise ValueError("unsupported data beside module variables")
+    moved = {f["offset"]: at for f, (_, at) in zip(records[0]["observed"], places(records[0], target["variable_step"]))} if target is not None and holds_variables(root) else {}
     procedure = emission if emission and emission.get("procedure") else None
     for position, (first, observed) in enumerate(groups):
         written = emission and position == written_record(root)
@@ -3250,6 +3389,7 @@ def audit_inputs(kernel, signature, capture, function, target):
         cells = inner = constructor("Wasm_3a_Unknown")
         reserved = None
         for i, field in reversed(list(enumerate(observed, first))):
+            offset = nat(moved[field["offset"]] if moved and position == 0 else field["offset"], 8191)
             table = field.get("table")
             tag = ("buffer" if written and emission.get("code") == field["ordinal"] else
                    "view" if table and packed_bytes(table) else
@@ -3260,7 +3400,6 @@ def audit_inputs(kernel, signature, capture, function, target):
             if masked:
                 tag = "word64"
             ordinal = nat(field["ordinal"], 8191)
-            offset = nat(field["offset"], 8191)
             arg = f"+x{i}" if tag == "view" else f"x{i}"
             value = f"(Semantics_3a_put {ordinal} (Semantics_3a_{tag} {arg}) {value})"
             # Source proofs have no target module. Their absence of a Wasm
@@ -3279,7 +3418,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                         columns = constructor("Wasm_3a_Reserved", columns)
                 elif rebuild:
                     if field["ordinal"] != rebuild["extent"]:
-                        columns = constructor("Wasm_3a_Growable", nat(field["offset"], 8191), columns)
+                        columns = constructor("Wasm_3a_Growable", offset, columns)
                     if any(k in target for k in ("reserved_rows", "reserved_row_bytes")):
                         raise ValueError("unexpected row reservation in a table rebuild")
                 elif table.get("append"):
@@ -3293,13 +3432,13 @@ def audit_inputs(kernel, signature, capture, function, target):
                         columns = constructor("Wasm_3a_Batch", nat(count), columns)
                     columns = constructor("Wasm_3a_Reserved", columns)
                 elif table.get("grow"):
-                    columns = constructor("Wasm_3a_Growable", nat(field["offset"], 8191), columns)
+                    columns = constructor("Wasm_3a_Growable", offset, columns)
                 elif slice_edit or rewrites or stores and mutable or field["ordinal"] in (keyed or ()):
                     if table.get("push"):
                         columns = columns.replace(constructor("Wasm_3a_Unknown"),
                                                   constructor(
                                                       "Wasm_3a_Append", constructor("Wasm_3a_Spare", constructor(str(target["push_arena"])))))
-                    columns = constructor("Wasm_3a_SliceAt", nat(field["offset"], 8191), columns)
+                    columns = constructor("Wasm_3a_SliceAt", offset, columns)
                 elif revision is not None and field["ordinal"] != revision and not (queried and written):
                     columns = constructor("Wasm_3a_ReadOnly", columns)
                 ptr = addresses[i]
@@ -3464,6 +3603,15 @@ def audit_inputs(kernel, signature, capture, function, target):
         index = values[i - len(fields)] if projected else i - int(bool(ref) and i > 1)
         env = constructor("Goose_3a_Bind", nat(index), value, env)
         bound[index] = slot
+    if target is not None and holds_variables(root):
+        # The code has no parameter for this record. It names each variable by its address.
+        listed = constructor("Wasm_3a_NoPlace")
+        for a, at in reversed(places(records[0], target["variable_step"])):
+            if a >= 1 << 20:
+                raise ValueError("invalid address of a module variable")
+            listed = constructor("Wasm_3a_Place", nat(a & 127), nat(a >> 7 & 127), nat(a >> 14), nat(at, 8191), listed)
+        frame = constructor("Wasm_3a_VariablesAt", listed, bound.pop(0), frame)
+        bound = {i - 1: slot for i, slot in bound.items()}
     for index, slot in sorted(bound.items()):
         frame = constructor("Wasm_3a_SetAt", nat(index), slot, frame)
     input_definition(kernel, "Capture", formals, "Goose_3a_Env", env)
@@ -3481,7 +3629,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                     fields = constructor("Wasm_3a_Entry", nat(col["offset"], 8191), nat(col["ordinal"], 8191),
                                          unset, fields)
                 slot = constructor("Wasm_3a_Mutable", dest, nat(0), fields)
-            frame = constructor("Wasm_3a_SetAt", nat(len(root["params"])), slot, frame)
+            frame = constructor("Wasm_3a_SetAt", nat(len(root["params"]) - holds_variables(root)), slot, frame)
         if "same" in root:
             # The table occurs twice, so its inputs are marked for reuse.
             twice = set(re.findall(r"\bx[0-9]+\b", header))
@@ -3620,7 +3768,7 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
     if wasm is not None:
         actuals = [f"+x{i}" if (memory and t == 12) or (i in tables and packed_bytes(tables[i]))
                    else f"x{i}" for i, t in enumerate(params)]
-        pointers = (sum(t == 12 or i >= len(fields) and t in slices for i, t in enumerate(params)) + sum(1 + int(t["mode"] == "dynamic") for t in tables.values())
+        pointers = (sum(i >= len(fields) and (t == 12 or t in slices) for i, t in enumerate(params)) + sum(1 + int(t["mode"] == "dynamic") for t in tables.values())
                     + int(bool(signature.get("reference") or signature.get("offset_ref") or signature.get("word_cell"))) + len(records)
                     + len(stored_references(records))
                     + (2 if signature.get("link") == "cells" else 0)
@@ -3694,11 +3842,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             runner = (f"(Wasm_3a_nested__calls Target_3a_code {slots} x{m} Target_3a_recursion "
                       f"+{nat(len(nest['params']))} {nat(nest['limit'])} +x{walk})")
         elif limits is not None:
-            if signature.get("emission"):
-                runner = procedure_call(slots, m, signature, wasm, loop_arguments(wasm, limits))
-            else:
-                name, keep = ("listing", "+") if listing else ("looped", "")
-                runner = f"(Wasm_3a_{name} {keep}Target_3a_code {keep}{slots} {keep}x{m} {' '.join(loop_arguments(wasm, limits))})"
+            name, keep = ("listing", "+") if listing else ("looped", "")
+            runner = f"(Wasm_3a_{name} {keep}Target_3a_code {keep}{slots} {keep}x{m} {' '.join(loop_arguments(wasm, limits))})"
         elif budgets is not None:
             if any(type(b) is not str and b[0] not in tables for b in budgets):
                 raise ValueError("missing loop bound for a nested loop")
@@ -3782,11 +3927,18 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                         raise ValueError("missing independent field traversal bound")
                     # Inner queries are linked first. Every recursion starts
                     # with the original lengths of both tables.
-                    query, helper = "tail", ""
-                    if "helper" in wasm:
-                        query, helper = "pair", f"+Target_3a_helper Target_3a_callee{wasm['helper']} "
-                    runner = (f"(Wasm_3a_{query}__query Target_3a_code {slots} x{m} +Target_3a_recursion "
-                              f"{helper}+Target_3a_queries x{index} {key} {entry} x{walk})")
+                    if "entered" in wasm:
+                        query, helper = wasm["entered"]["index"], wasm["helper"]
+                        other = "code" if helper == wasm["function_index"] else f"callee{helper}"
+                        runner = (f"(Wasm_3a_enter__pair Target_3a_code {slots} x{m} +Target_3a_target{query} "
+                                  f"+Target_3a_helper Target_3a_callee{query} Target_3a_{other} "
+                                  f"+Target_3a_queries x{index} {key} {entry} x{walk})")
+                    else:
+                        query, helper = "tail", ""
+                        if "helper" in wasm:
+                            query, helper = "pair", f"+Target_3a_helper Target_3a_callee{wasm['helper']} "
+                        runner = (f"(Wasm_3a_{query}__query Target_3a_code {slots} x{m} +Target_3a_recursion "
+                                  f"{helper}+Target_3a_queries x{index} {key} {entry} x{walk})")
                 elif wasm.get("recursive"):
                     if walk is None or walk == index:
                         raise ValueError("missing independent field traversal bound")
@@ -3923,7 +4075,15 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             # The bound of a slice is its position in the function. A record
             # in front of it stands for all of its observed fields.
             formal = walk + len(fields) - 1 if records else walk
-            if not span and walk in tables:
+            inner = [f for f in map(nested_field, records) if f]
+            if inner and not span and packed_bytes(tables.get(walk, {})):
+                # The loops that write the embedded cells read a part of a
+                # text that another record holds. The source gives its bytes.
+                key = nat(inner[0]["ordinal"], 8191)
+                visits = f"(Goose_3a_trips Capture_3a_tree +{env})"
+                runner = f"(Wasm_3a_run__with Target_3a_code {slots} x{m} {visits})"
+                runner = f"(Semantics_3a_put {key} {runner} Semantics_3a_blank)"
+            elif not span and walk in tables:
                 runner = f"(Wasm_3a_walk Target_3a_code {slots} x{m} x{walk})"
             elif ((not records or span and len(records) == 1 and walk > 0) and len(fields) <= formal < count
                   and (params[formal] in slices or memory and params[formal] == 12)):

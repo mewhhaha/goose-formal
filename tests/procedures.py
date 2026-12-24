@@ -59,8 +59,11 @@ ACCEPTED = [
 # Read one statement at a time, because no shape of a code emitter fits.
 ROW = ("record(f, opcode, 0);", "record(f, opcode, f.depth);")
 STEPPED = [
+    # A local number may change before a call reads it.
+    [(FIRST, "    var n: i64 = 1;\n    n = n + 1;\n    control(f, n);")],
     [ROW],
     [("    byte(f.code, opcode);", "    byte(f.spare, opcode);")],
+    [(DEPTH, "f.labels.clear();")],
     # Nothing is recorded.
     [(FIRST, "    byte(f.code, 1);"), (BRANCH, "if kind == 3 { byte(f.code, 2); }")],
     # A callee names a length before it records.
@@ -100,9 +103,7 @@ REFUSED = [
     ([(POP, POP + "    byte(f.spare, 1);\n")], "different output fields"),
     ([(POP, "    f.depth = f.labels.pop();\n")], "unsupported builtin call"),
     ([("f.labels.push(kind)", "f.labels.push(f.labels.pop())")], "unsupported builtin call"),
-    ([(FIRST, "    var n: i64 = 1;\n    n = n + 1;\n    control(f, n);")], "expected an immutable i64 name"),
     ([(BRANCH, "while f.depth < 3 { control(f, 5); f.depth = f.depth + 1; }")], "expected a direct emission call"),
-    ([(DEPTH, "f.labels.clear();")], "expected a direct emission call"),
     ([(DEPTH, "f.labels[0] = 1;")], "expected a scalar field update"),
     ([(FIRST, "    defer control(f, 11);")], "expected a direct emission call"),
     ([(BRANCH, "if kind == 3 { target(f, 4); }"), ("fn target", "recursive fn target")], "table access in an update"),

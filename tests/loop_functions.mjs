@@ -24,7 +24,26 @@ function limited() {
   return () => { if (left-- === 0) throw new Cycle(); };
 }
 
+// The slot of a symbol, or the free one where a search for it ends.
+const SYMBOLS = [-1, -1, 0, 1, 2, 3, 4, 5, 6];
+function slot(slots, symbol) {
+  const step = limited(), mask = slots.length - 1;
+  let i = symbol & mask;
+  for (; at(slots, i).symbol >= 0 && slots[i].symbol !== symbol; i = i + 1 & mask) step();
+  return i;
+}
+
+const fromLibrary = (tokens, sources, token) =>
+  token >= 0 && token < tokens.length ? at(sources, tokens[token].source).library : 0;
+
 const kind = (types, i) => i < 0 || i >= types.length ? 0 : types[i].kind;
+function* parts(nodes, types, id) {
+  const step = limited();
+  for (let part = id < -1 ? -2 - id : types[id].first; part >= 0; part = at(nodes, part).next) {
+    step();
+    yield part;
+  }
+}
 const downward = (table, column) => (t, x) => {
   for (let i = t[table].length - 1; i >= 0; i--) if (t[table][i][column] === x) return i;
   return -1;
@@ -84,27 +103,48 @@ function keyHash(_, th0, th1, keys, first, count) {
   return h || 1n;
 }
 
+// Whether a value of the type can hold a view: the walk over the types
+// that it contains, the known answers before it, and the kinds that need none.
+function holdsScan({types, nodes}, type) {
+  const step = limited(), work = [type];
+  const add = x => { if (!work.includes(x)) work.push(x); };
+  for (const type of work) {
+    const t = at(types, type);
+    if (t.kind === TYPE_SLICE || t.kind === REF && t.length_storage < 0) return true;
+    if (t.kind === TYPE_ARRAY && t.element >= 0) add(t.element);
+    if ([STRUCT, ENUM, TUPLE].includes(t.kind)) {
+      for (let f = t.first; f >= 0; f = at(nodes, f).next) {
+        step();
+        if (at(nodes, f).type_id >= 0) add(nodes[f].type_id);
+      }
+    }
+  }
+  return false;
+}
+
+function holdsWalk(l, type) {
+  if (type < 0) return false;
+  const known = type < l.type_holds.length ? l.type_holds[type].value & 3 : 0;
+  return known !== 0 ? known === 2 : holdsScan(l, type);
+}
+
+const heldKinds = {"types.kind": [TYPE_ARRAY, TYPE_ARRAY, STRUCT, STRUCT, ENUM, TUPLE, 1, 4, REF, TYPE_SLICE], length_storage: [0, 3, 3, -1]};
+const heldAnswers = {...heldKinds, "type_holds.value": [0, 0, 4, 1, 2, 7]};
+
 // What each function answers, written from its source, and the values that
 // it tells apart in a column. Other columns get small numbers.
 export const loopFunctions = {
-  life_holds_scan: {
+  life_holds_scan: {list: true, columns: heldKinds, answer: holdsScan},
+  life_holds_walk: {list: true, columns: heldAnswers, answer: holdsWalk},
+  life_holds: {
     list: true,
-    columns: {"types.kind": [TYPE_ARRAY, TYPE_ARRAY, STRUCT, STRUCT, ENUM, TUPLE, 1, 4, REF, TYPE_SLICE], length_storage: [0, 3, 3, -1]},
-    answer({types, nodes}, type) {
-      const step = limited(), work = [type];
-      const add = x => { if (!work.includes(x)) work.push(x); };
-      for (const type of work) {
-        const t = at(types, type);
-        if (t.kind === TYPE_SLICE || t.kind === REF && t.length_storage < 0) return true;
-        if (t.kind === TYPE_ARRAY && t.element >= 0) add(t.element);
-        if ([STRUCT, ENUM, TUPLE].includes(t.kind)) {
-          for (let f = t.first; f >= 0; f = at(nodes, f).next) {
-            step();
-            if (at(nodes, f).type_id >= 0) add(nodes[f].type_id);
-          }
-        }
-      }
-      return false;
+    columns: heldAnswers,
+    answer(l, type) {
+      if (type < 0) return false;
+      const t = at(l.types, type);
+      if (t.kind === TYPE_SLICE) return true;
+      if (t.kind === REF) return t.length_storage < 0;
+      return [TYPE_ARRAY, STRUCT, ENUM, TUPLE].includes(t.kind) && holdsWalk(l, type);
     },
   },
   life_only_static: {
@@ -323,6 +363,23 @@ export const loopFunctions = {
       return -1;
     },
   },
+  // An id below -1 names a list of nodes, and another one a type.
+  cg_result_count: {
+    signed: true, columns: {kind: [0, VOID, TUPLE, TUPLE]},
+    answer({nodes, types}, id) {
+      const type = kind(types, id);
+      return id < -1 || type === TUPLE ? [...parts(nodes, types, id)].length : type === VOID ? 0 : 1;
+    },
+  },
+  cg_result_at: {
+    signed: true, columns: {kind: [0, VOID, TUPLE, TUPLE]},
+    answer({nodes, types}, id, index) {
+      if (id >= -1 && kind(types, id) !== TUPLE) return id;
+      let ordinal = 0;
+      for (const part of parts(nodes, types, id)) if (ordinal++ === index) return at(nodes, part).type_id;
+      return -1;
+    },
+  },
   source_spmd_find_seen: {
     columns: {"text.value": [97, 97, 98], start: [0, 0, 1, 2, 3, 4, -1], length: [0, 1, 1, 2, 2, 3, -1]},
     answer({text}, seen, normalized) {
@@ -336,6 +393,30 @@ export const loopFunctions = {
   ws_bytes_contain: {
     texts: [[0, 1, 5, 6, 7, 9], [0, 1, 1, 2, 2, 3, 8]],
     answer: (_, hay, needle) => needle.length > 0 && hay.includes(needle),
+  },
+  cg_slot_probe: {columns: {symbol: SYMBOLS}, answer: ({slots}, symbol) => slot(slots, symbol)},
+  cg_slot_at: {
+    columns: {symbol: SYMBOLS},
+    answer({slot_base, slots}, symbol) {
+      if (slot_base < 0) return slot(slots, symbol);
+      const index = symbol - slot_base;
+      return index >= 0 && index < slots.length - 1 ? index : slots.length - 1;
+    },
+  },
+  cg_has_yield: {
+    total: true,
+    answer({coro_inst, coro_spans}, node) {
+      const span = coro_inst < 0 || node < 0 ? undefined : coro_spans.find(x => x.node === node);
+      return span !== undefined && span.lo <= span.hi ? 1 : 0;
+    },
+  },
+  library_node: {
+    columns: {library: [0, 1]},
+    answer: ({nodes, tokens, sources}, node) => fromLibrary(tokens, sources, at(nodes, node).token),
+  },
+  library_token: {
+    columns: {library: [0, 1]},
+    answer: ({tokens, sources}, token) => fromLibrary(tokens, sources, token),
   },
   ws_callees_subset: {answer: (_, a, b) => a.every(x => b.includes(x))},
 };
@@ -361,7 +442,7 @@ function channelOnly({memory, a, s, n: channels, e: edges}, scratch) {
 
 export function loopFunction(name, call, programTables, exports, folder, scratch) {
   const {memory, a} = exports;
-  const {answer, columns = {}, text, texts, wide, total, list} = loopFunctions[name];
+  const {answer, columns = {}, text, texts, wide, total, list, signed} = loopFunctions[name];
   const {projected, params, integer_slices: slices = [], row_slices: rowed = []} =
     JSON.parse(readFileSync(join(folder, "capture.json"), "utf8")).functions[0];
   let seed = 11, faults = 0, cycles = 0;
@@ -454,7 +535,7 @@ export function loopFunction(name, call, programTables, exports, folder, scratch
       })));
       if (reference) bytes.writeUInt32LE(inner, at + reference.offset);
       rows(offset, table.mode === "dynamic" ? 1053 + 40 * ++headers : null, table.stride, values,
-           shape.map(({name: column, offset: place, type}) => [column, place, {1: 8, 4: 32, 5: 64, 6: 8}[type]]), reference ? inner : at);
+           shape.map(({name: column, offset: place, type}) => [column, place, {1: 8, 4: 32, 5: 64, 6: 8, 7: 32}[type]]), reference ? inner : at);
       return [field, values];
     }));
     const lent = new Map((projected.others ?? []).map(({id, observed}, k) => {
@@ -479,7 +560,7 @@ export function loopFunction(name, call, programTables, exports, folder, scratch
           compare(tables, lists, [p, ...packed]);
           continue;
         }
-        const args = params.slice(1).map(type => lent.get(type)?.record ?? (type === 1 ? below(2) : below(9) - 1));
+        const args = params.slice(1).map(type => lent.get(type)?.record ?? (type === 1 ? below(2) : signed ? below(15) - 7 : below(9) - 1));
         const words = args.map((x, k) => lent.get(params[k + 1])?.at ?? (params[k + 1] === 1 ? x : BigInt(x)));
         compare(tables, args, [p, ...words]);
       }

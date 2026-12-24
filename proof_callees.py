@@ -10,18 +10,21 @@ Nothing here is trusted. A wrong result only makes a lemma fail.
 """
 
 import re
-from itertools import product
+from contextlib import contextmanager
+from itertools import count, product
 
-from proof_stages import RUN, Stages
+from proof_stages import RUN, STARTING, Stages
 from proof_terms import FUNCTION, Term, Unsupported, binders, variables, wrap
 
 APPEND = "Semantics_3a_append"
 CHOOSE = "Semantics_3a_choose"
 EXECUTE = "Goose_3a_execute"
 LENDS = {".Wasm_3a_" + x for x in ("LendEvents", "LendSaved", "LendBytes", "LendConstant", "LendChoice")}
+ROWS, BYTES = "List<&2,List<&2,Nat>>", "List<&2,Nat>"
 LOGGED, UNSIGNED, DIGITS = "N.logged", "Parts.unsigned", "Constant.digits"
 # The byte in front of the operand of a recorded access.
 ACCESSES = {"cg_get": 32, "cg_set": 33}
+EVENTS = {*ACCESSES, "cg_record"}
 
 
 IMPORTS = """import ./Emission.bend as N
@@ -53,11 +56,52 @@ def listed(items, end=Term(".Nil")):
 
 
 def replaced(term, before, after):
-    if term == before:
-        return after
-    if term.name == "#" or not term.args:
-        return term
-    return Term(term.name, tuple(replaced(x, before, after) for x in term.args))
+    return exchanged(term, {before: after})
+
+
+def exchanged(term, names):
+    """The term with others in place of some subterms. A shared part is rewritten once."""
+    done = dict(names)
+
+    def visit(t):
+        found = done.get(t)
+        if found is None:
+            if t.name == "#" or not t.args:
+                return t
+            args = tuple(map(visit, t.args))
+            found = done[t] = t if all(x is y for x, y in zip(args, t.args)) else Term(t.name, args)
+        return found
+
+    return visit(term)
+
+
+def written(terms):
+    """Names for the largest tables and buffers that are more than a variable."""
+    found, seen = [], set()
+
+    def visit(term):
+        if term in seen:
+            return
+        seen.add(term)
+        if term.name in (LOGGED, "Semantics_3a_concat", "Semantics_3a_joined"):
+            found.append(term)
+        elif term.name != "#":
+            for x in term.args:
+                visit(x)
+
+    for term in terms:
+        visit(term)
+    rest = {part: Term("$_") for part in found}
+    taken = set().union(*(variables(exchanged(x, rest)) for x in terms)) if found else set()
+    free = (n for n in count() if not {f"$rows{n}", f"$code{n}"} & taken)
+    return {part: Term(f"${'rows' if part.name == LOGGED else 'code'}{next(free)}") for part in found}
+
+
+def typed(types, names, terms):
+    """The variables that some terms need, with the names of written parts."""
+    used = set().union(*map(variables, terms))
+    kept = {n: t for n, t in types.items() if "$" + n in used}
+    return kept | {name.name[1:]: ROWS if name.name.startswith("$rows") else BYTES for name in names.values()}
 
 
 def subterms(term, seen=None):
@@ -170,6 +214,58 @@ def separate(value):
         value = replaced(value, long, after)
 
 
+def literal(term):
+    """Whether a list is spelled out, so two of them join without a proof."""
+    return (elements(term) is not None) and term.name == ".Con"
+
+
+def grouped(value):
+    """The value with adjacent spelled bytes in one part, and the steps that lead to it."""
+    steps, join = [], "Semantics_3a_concat"
+    while True:
+        two = next((t for t in subterms(value) if t.name == join and literal(t.args[1])
+                    and t.args[0].name == join and literal(t.args[0].args[1])), None)
+        if two is None:
+            return value, steps
+        (xs, first), second = two.args[0].args, two.args[1]
+        after = Term(join, (xs, listed([*elements(first), *elements(second)])))
+        lemma = Term("Parts.assoc", (xs, first, second))
+        steps.append(f"Equal.sym(List<&2,Nat>,{two.pretty()},{after.pretty()},{lemma.pretty()})")
+        value, motive = replaced(value, two, after), replaced(value, two, Term("$_"))
+        steps[-1] = steps[-1], motive
+
+
+def alike(book, types, left, right, name="alike"):
+    """Lemmas for two results that group their bytes differently, or None.
+
+    Every flag that still picks bytes is settled first, since a callee may
+    add a byte for one value only.
+    """
+    found = {t.args[0].args[0].args[0] if t.name == CHOOSE else t.args[1] for x in (left, right) for t in subterms(x)
+             if (t.name == CHOOSE and t.args[0].name == ".Semantics_3a_Good" and t.args[0].args[0].name == ".Semantics_3a_Bit")
+             or t.name == "Bool.pick"}
+    flag = next((n for n, kind in types.items() if kind == "Bool" and Term("$" + n) in found), None)
+    binds = ", ".join(f"+{n}: {t}" for n, t in types.items())
+    head = f"def {name}({binds}) ->\n  {{{left.pretty()} ==\n   {right.pretty()} : S.Value}}:\n"
+    if flag is None:
+        (a, before), (b, after) = grouped(left), grouped(right)
+        if a != b:
+            return None
+        proof = [f"%{e} : {{{motive.pretty()} == {right.pretty()} : S.Value}}" for e, motive in before]
+        proof += [f"%{e} : {{{a.pretty()} == {motive.pretty()} : S.Value}}" for e, motive in after]
+        return [head + "".join(f"  {line}\n" for line in proof) + "  {==}"]
+    rest = {n: t for n, t in types.items() if n != flag}
+    helpers = []
+    for bit in ("True", "False"):
+        sides = (book.quote(book.unquote(replaced(x, Term("$" + flag), Term("." + bit)))) for x in (left, right))
+        more = alike(book, rest, *sides, f"{name}_{bit.lower()}")
+        if more is None:
+            return None
+        helpers += more
+    cases = "\n".join(f"    case {bit}{{}}: {name}_{bit.lower()}({', '.join(rest)})" for bit in ("True", "False"))
+    return [*helpers, head + f"  match {flag}:\n{cases}"]
+
+
 def chosen(flag, yes, no):
     """One result for both values of a flag, with the choice inside the bytes."""
     if yes == no:
@@ -189,7 +285,13 @@ def chosen(flag, yes, no):
 def applies(capture, wasm):
     """Whether a procedure is a run of direct calls that write its record."""
     emission = capture.emission or {}
-    return bool(emission.get("procedure") and emission.get("calls") and "code" in emission and not wasm["procedure"]["depth"])
+    if not (emission.get("procedure") and emission.get("calls") and "code" in emission):
+        return False
+    evidence = capture.evidence
+    words = {t["id"]: t["text"] for t in evidence["tokens"]}
+    nodes = {n["id"]: n for n in evidence["nodes"]}
+    # The runs of other callees need no lemma of their own.
+    return any(words[nodes[f["root"]]["token"]] in {*EVENTS, "wa_const"} for f in evidence["functions"])
 
 
 class Callees:
@@ -198,15 +300,38 @@ class Callees:
     def __init__(self, book, capture, wasm, target):
         self.book, self.capture = book, capture
         book.opaque.update((LOGGED, UNSIGNED, DIGITS))
+        evidence = capture.evidence
+        words = {t["id"]: t["text"] for t in evidence["tokens"]}
+        nodes = {n["id"]: n for n in evidence["nodes"]}
+        self.functions = {f["index"]: (words[nodes[f["root"]]["token"]], len(f["params"])) for f in evidence["functions"]}
+        # A callee that lends the record on is no unit. Both runs go through it.
+        self.whole = set()
+        self.search(book.quote(book.invoke("Capture_3a_tree", ())))
         self.names = {c["function_index"]: c["name"] for c in wasm["callees"]}
         # The caller's code keeps the names of its callees, apart from the runtime's.
         self.codes = {i: book.quote(book.invoke(f"Target_3a_callee{i}", ())) for i, n in self.names.items()}
-        self.spelled = {self.codes[i]: Term(f"Target.callee{i}") for i, n in self.names.items() if not n.startswith("$")}
+        self.spelled = {self.codes[i]: Term(f"Target.callee{i}") for i, n in self.names.items() if not n.startswith("$") and n not in self.whole}
         self.indices = {name: i for i in self.names if (name := self.spelled.get(self.codes[i]))}
         book.opaque.update(name.name for name in self.indices)
         self.helpers, self.count, self.shapes = [], 0, {}
         self.writer = re.search(r"^def (writer\d+)\(", target, re.M)
         self.recorded = False
+
+    def search(self, tree):
+        """Whether a tree calls a writer that records events. Note the callees that do."""
+        found = False
+        if tree.name == "#":
+            return found
+        if tree.name == ".Goose_3a_Call" and tree.args[0].args[0]:
+            name = self.functions[tree.args[0].args[0]][0]
+            if name in EVENTS:
+                return True
+            if found := self.search(tree.args[1]):
+                self.whole.add(name)
+            return found
+        for x in tree.args:
+            found = self.search(x) or found
+        return found
 
     def flags(self, term):
         """The open flags that a callee reads itself."""
@@ -216,7 +341,7 @@ class Callees:
     def direct(self, call):
         """The result of a call that runs through for every value of the flags."""
         # The code so far may name a flag too, which is no choice of this callee.
-        code = next((t for t in subterms(call) if t.name == "Semantics_3a_concat"), None)
+        code = next((t for t in subterms(call) if t.name in ("Semantics_3a_concat", "Semantics_3a_joined")), None)
         held = {} if code is None else {Term("$written"): code}
         for hole, term in held.items():
             call = replaced(call, term, hole)
@@ -260,8 +385,10 @@ class Callees:
             self.helpers += [
                 f"def {name}_ran({binds}) ->\n  {{W.constant_result({code},{state},m) == AM.paths(xs,x,{flag}) : S.Value}}:\n"
                 f"  match {flag}:\n    case True{{}}: {{==}}\n    case False{{}}: {{==}}",
+                f"def {name}_space() -> {{W.reservation({code}) == 56n : Nat}}:\n  {{==}}",
                 f"def {name}({binds}) ->\n  {{W.signed_const({code},{state},m) == S.Good{{S.Buffer{{xs,Constant.bytes(x,{flag})}}}} : S.Value}}:\n"
-                f"  Constant.compiled({code},{state},m,xs,x,{flag},{{==}},{name}_ran({args}))"]
+                f"  Constant.compiled({code},{state},m,AM.paths(xs,x,{flag}),S.Good{{S.Buffer{{xs,Constant.bytes(x,{flag})}}}},"
+                f"{name}_space(),{name}_ran({args}),Constant.paths(xs,x,{flag}))"]
         given = Term(name, (output.args[1], value, output.args[0], Term("$m"), *(Term("$" + f) for f in flags)))
         return constant(output.args[1], value, wide), given.pretty()
 
@@ -344,7 +471,7 @@ class Lending(Stages):
 
     def __init__(self, book, types, callees):
         super().__init__(book, types)
-        self.callees = callees
+        self.callees, self.general = callees, {}
 
     def shorten(self, code):
         """The code with a name for the body of each callee."""
@@ -353,6 +480,17 @@ class Lending(Stages):
         if code.name == "#" or not code.args:
             return code
         return Term(code.name, tuple(map(self.shorten, code.args)))
+
+    def turn(self, walk, frame):
+        """One turn. The stack check of a nested caller looks into the callees behind the names."""
+        value = super().turn(walk, frame)
+        if value.name != RUN or value.args[2].name != "Bool.pick":
+            return value
+        _, fits, then, _ = value.args[2].args
+        fits = exchanged(fits, {name: code for code, name in self.callees.spelled.items()})
+        if self.book.quote(self.book.unquote(fits)) != Term(".True"):
+            return value
+        return Term(RUN, (*value.args[:2], then, *value.args[3:]))
 
     def result(self, walk, frame):
         """The value after a call, and the parts of the lemma for that turn."""
@@ -392,7 +530,124 @@ class Lending(Stages):
             raise Unsupported("a call is not spelled by its runner")
         return whole
 
+    def known(self, name, *args):
+        return self.book.quote(self.book.invoke(name, tuple(map(self.book.unquote, args))))
+
+    def nested(self, fuel, walk, frame):
+        """The run of a callee that lends the record on, and the run behind it for each of its ends."""
+        state, code, after, rest = walk.args
+        lend, fn, inputs, stack, locals_, top, room = state.args
+        want, keys, free, spare, plan, _ = lend.args
+        depth, record, fields, _, m, limit = frame
+        at, self.count = self.count, self.count + 1
+        inner = (number(depth.args[0] - 1), record, self.known("Wasm_3a_borrowed__fields", fields, want, free), keys, m,
+                 self.known("Nat.sub", limit, top))
+        size = self.known("Nat.add", self.known("Wasm_3a_code__size", fn), self.known("Wasm_3a_plan__size", plan))
+        begin = Term(walk.name, (Term(".Wasm_3a_Resting", (Term(".Wasm_3a_EmptyStack"), inputs, number(0), spare)), fn, plan, Term(".Nil")))
+        ran, result = self.prove(size.args[0], begin, inner)
+        kept = {}
+        for piece in self.pieces(walk):
+            kept.setdefault(piece, Term(f"$c{len(kept)}"))
+        one, left = Term(".Succ", (Term("$fuel"),)), number(fuel - 1)
+
+        def behind(result, named):
+            back = Term(".Wasm_3a_Back", (Term("Wasm_3a_land__whole", (result, fields, want, free, stack)), locals_, top, room))
+            return Term(walk.name, (back, named(code), after, self.routes(rest, named)))
+
+        def ahead(result, count, named):
+            return self.run(count, behind(result, named), frame)
+
+        def landed(result):
+            """The run behind the callee, from one of its results."""
+            place, self.count = self.count, self.count + 1
+            here = ahead(result, left, self.named)
+            if result.name == CHOOSE and test_of(result) is not None:
+                test, yes, no = result.args
+                (first, a), (second, b) = landed(yes), landed(no)
+                end = Term(CHOOSE, (test, a, b))
+                split = Term(CHOOSE, (good(Term(".Semantics_3a_Bit", (Term("$test"),))), yes, no))
+                parts = Term(CHOOSE, (split.args[0], ahead(yes, Term("$fuel"), abstracted), ahead(no, Term("$fuel"), abstracted)))
+                middle = Term(CHOOSE, (test, ahead(yes, left, self.named), ahead(no, left, self.named)))
+                self.helpers.append(
+                    f"def fork{place}({self.binders}{codes}, +fuel: Nat, +test: Bool) ->\n  {{{ahead(split, Term('$fuel'), abstracted).pretty()} ==\n"
+                    f"   {parts.pretty()} : S.Value}}:\n  match test:\n    case True{{}}: {{==}}\n    case False{{}}: {{==}}")
+                step = f"fork{place}({given}, {left.pretty()}, {test_of(result).pretty()})"
+                proof = (f"P.both({','.join(x.pretty() for x in (test, middle.args[1], a, middle.args[2], b))},{first},{second})")
+            else:
+                back = Term(".Wasm_3a_Back", (self.known("Wasm_3a_land__whole", result, fields, want, free, stack), locals_, top, room))
+                following = Term(walk.name, (back, code, after, rest))
+                proof, end = self.prove(fuel - 1, following, frame)
+                middle = self.run(left, self.spell(following), frame)
+                hidden = Term(walk.name, (back, abstracted(code), after, self.routes(rest, abstracted)))
+                self.helpers.append(
+                    f"def land{place}({self.binders}{codes}, +fuel: Nat) ->\n  {{{ahead(result, Term('$fuel'), abstracted).pretty()} ==\n"
+                    f"   {self.run(Term('$fuel'), hidden, frame).pretty()} : S.Value}}:\n  {{==}}")
+                step = f"land{place}({given}, {left.pretty()})"
+            self.helpers.append(
+                f"def from{place}({self.binders}) ->\n  {{{here.pretty()} ==\n   {end.pretty()} : S.Value}}:\n"
+                f"  Equal.trans(S.Value,{here.pretty()},\n    {middle.pretty()},\n    {end.pretty()},\n    {step},\n    {proof})")
+            return f"from{place}({self.args})", end
+
+        def abstracted(code):
+            return kept.get(code, code)
+
+        codes = "".join(f", +{name.name[1:]}: W.Code" for name in kept.values())
+        given = ", ".join([*self.types, *(self.named(c).pretty() for c in kept)])
+        rest_proof, answer = landed(result)
+        # The callee's run has its own fuel, which follows from its code.
+        inside = Term(walk.name, (begin.args[0], abstracted(fn), plan, Term(".Nil")))
+        shown = Term(walk.name, (Term(STARTING, (lend, abstracted(fn), *state.args[2:])), abstracted(code), after, self.routes(rest, abstracted)))
+        start = self.run(one, shown, frame).pretty()
+        result_run = self.run(Term("$size"), inside, inner)
+        length = plan.pretty()
+
+        def measure(code):
+            return f"Nat.add(W.code_size({code.pretty()}),W.plan_size({length}))"
+
+        self.helpers += [
+            f"def start{at}({self.binders}{codes}, +fuel: Nat, +size: Nat, +result: S.Value,\n"
+            f"    sized: {{{measure(abstracted(fn))} == size : Nat}},\n    ran: {{{result_run.pretty()} == result : S.Value}}) ->\n"
+            f"  {{{start} ==\n   {ahead(Term('$result'), Term('$fuel'), abstracted).pretty()} : S.Value}}:\n"
+            f"  %ran : {{{start} ==\n   {ahead(Term('$_'), Term('$fuel'), abstracted).pretty()} : S.Value}}\n"
+            f"  %sized : {{{start} ==\n   {ahead(self.run(Term('$_'), inside, inner), Term('$fuel'), abstracted).pretty()} : S.Value}}\n  {{==}}",
+            f"def size{at}() -> {{{measure(self.named(fn))} == {size.pretty()} : Nat}}:\n  {{==}}"]
+        here = self.run(Term(".Succ", (left,)), self.spell(walk), frame)
+        middle = ahead(result, left, self.named)
+        step = f"start{at}({given}, {left.pretty()}, {size.pretty()}, {result.pretty()}, size{at}(), {ran})"
+        self.helpers.append(
+            f"def from{at}({self.binders}) ->\n  {{{here.pretty()} ==\n   {answer.pretty()} : S.Value}}:\n"
+            f"  Equal.trans(S.Value,{here.pretty()},\n    {middle.pretty()},\n    {answer.pretty()},\n    {step},\n    {rest_proof})")
+        return f"from{at}({self.args})", answer
+
+    @contextmanager
+    def under(self, types):
+        """Lemmas with other variables in front."""
+        kept = self.types, self.binders, self.args
+        self.types, self.binders, self.args = types, ", ".join(f"+{n}: {t}" for n, t in types.items()), ", ".join(types)
+        try:
+            yield
+        finally:
+            self.types, self.binders, self.args = kept
+
     def prove(self, fuel, walk, frame):
+        """The run from here. After a call it no longer matters how the code so far came about."""
+        names = written((*walk.args[0].args, *frame)) if walk.args[0].name == ".Wasm_3a_Resting" else {}
+        if not names:
+            return self.proceed(fuel, walk, frame)
+        plain, inner = exchanged(walk, names), tuple(exchanged(x, names) for x in frame)
+        key = fuel, plain, inner
+        if key not in self.general:
+            types = typed(self.types, names, (*plain.args, *inner))
+            with self.under(types):
+                self.general[key] = types, *self.proceed(fuel, plain, inner)
+        types, proof, result = self.general[key]
+        given = {n: n for n in types} | {name.name[1:]: part.pretty() for part, name in names.items()}
+        result = exchanged(result, {name: part for part, name in names.items()})
+        return f"{proof.split('(')[0]}({', '.join(given.values())})", result
+
+    def proceed(self, fuel, walk, frame):
+        if walk.args[0].name == STARTING:
+            return self.nested(fuel, walk, frame)
         lent = self.result(walk, frame)
         if lent is None:
             return super().prove(fuel, walk, frame)
@@ -447,12 +702,9 @@ class Body:
     def __init__(self, book, callees, names, conditions=None, checked=False):
         self.book, self.callees = book, callees
         self.conditions, self.checked = conditions, checked
-        evidence = callees.capture.evidence
-        words = {t["id"]: t["text"] for t in evidence["tokens"]}
-        nodes = {n["id"]: n for n in evidence["nodes"]}
-        self.functions = {f["index"]: (words[nodes[f["root"]]["token"]], len(f["params"])) for f in evidence["functions"]}
+        self.functions = callees.functions
         self.names = names
-        self.bodies = {}
+        self.bodies, self.shared = {}, {}
 
     def shape(self, tree):
         """The tree with the bodies of known callees taken out."""
@@ -475,7 +727,7 @@ class Body:
 
     def prepared(self, tree, environment):
         """The captured tree after its loops are unrolled, and the same for each callee."""
-        self.known = set(self.callees.names.values())
+        self.known = set(self.callees.names.values()) - self.callees.whole
         shape = self.shape(tree)
         self.real = {}
         for index, body in list(self.bodies.items()):
@@ -518,9 +770,44 @@ class Body:
         for t in subterms(value):
             if t.name == EXECUTE and re.fullmatch(r"\$b\d+", t.args[0].name) and not variables(t.args[1]) & inner:
                 return t
+        # A condition of a callee that follows from the entry condition.
+        for t in subterms(value) if self.conditions else ():
+            if t.name == CHOOSE and (test := test_of(t)) is not None and not variables(test) & inner and self.conditions.holds(test):
+                return test
+        # A choice by a flag that a later call depends on.
+        if inner and any(v.startswith("$b") for v in variables(value)):
+            return next((t for t in subterms(value) if t.name == CHOOSE and not variables(t) & inner and self.callees.direct(t)[0]), None)
         return None
 
+    def general(self, here, result, flags=(), proof=None, needs=(), other=()):
+        """A lemma on a call for any code so far, applied to the code of this call.
+
+        A need is a name, a statement on a term and its proof. The proof of
+        the lemma can use the name. Others are terms that the callee never
+        looks into, each with a name and its type.
+        """
+        fixed = {term: Term("$" + name) for name, term, _ in other}
+        names = {part: name for part, name in written((exchanged(here, {t: x for t, x in fixed.items() if x.name == "$outer"}),)).items() if part not in fixed}
+        rename = lambda x: exchanged(x, {**names, **fixed})
+        call, value = rename(here), rename(result)
+        types = typed(self.types, names, (call, value)) | {name: kind for name, _, kind in other}
+        given = ({n: n for n in types} | {name.name[1:]: part.pretty() for part, name in names.items()}
+                 | {name: term.pretty() for name, term, _ in other})
+        types |= {name: f"{{Event.fits({rename(term).pretty()}) == True{{}} : Bool}}" for name, term, _ in needs}
+        text = proof(rename) if proof else "{==}"
+        key = call, value, text
+        if key not in self.shared:
+            lemma = self.callees.lemma(types, f"{{{call.pretty()} ==\n   {value.pretty()} : S.Value}}", flags, text)
+            self.shared[key] = lemma.split("(")[0]
+        return f"{self.shared[key]}({', '.join([*given.values(), *(known for _, _, known in needs)])})"
+
     def fact(self, call):
+        if call.name not in (CHOOSE, EXECUTE):
+            proof = self.conditions.holds(call)
+            return Term(".True"), self.callees.lemma({**self.types, **self.conditions.given}, f"{{{call.pretty()} == True{{}} : Bool}}", [], proof)
+        if call.name == CHOOSE:
+            result, flags = self.callees.direct(call)
+            return result, self.general(call, result, flags)
         hole, environment, policy = call.args
         index = int(hole.name[2:])
         name = self.functions[index][0]
@@ -532,25 +819,33 @@ class Body:
             events, enabled, code, params = (member(record, i) for i in (0, 1, 2, 25))
             values = [x.args[0] for x in (events, enabled, code, params, slot)]
             result = access(*values[:4], ACCESSES[name], values[4])
-            told = Term("N.accessed", (events.args[0], enabled.args[0], params.args[0], code.args[0], number(ACCESSES[name]), slot.args[0]))
-            proof = f"N.registered({','.join(x.pretty() for x in values)},{ACCESSES[name]}n)"
+            tag, outer, inner = ACCESSES[name], environment, set(slots)
+            while inner:
+                inner.discard(outer.args[0].args[0])
+                outer = outer.args[2]
+            other = [("outer", outer, "G.Env"), ("rows", values[0], ROWS), ("code", values[2], BYTES), ("slot", values[4], "Nat")]
             if self.conditions:
-                proof = self.conditions.access(values, ACCESSES[name], here, told, self.checked)
-                return result, self.callees.lemma({**self.types, **self.conditions.given}, f"{{{here.pretty()} ==\n   {result.pretty()} : S.Value}}", [], proof)
-            return result, self.callees.lemma(self.types, f"{{{here.pretty()} ==\n   {result.pretty()} : S.Value}}", [], proof)
+                length = Term("Semantics_3a_count", (values[2],))
+                needs = [("small", length, self.conditions.fits(length)), ("fits", values[4], self.conditions.fits(values[4]))]
+                return result, self.general(here, result, (), lambda rename: self.conditions.access(
+                    [rename(x) for x in values], tag, rename(here), self.checked), needs, other)
+            return result, self.general(here, result, (), lambda rename: f"N.registered({','.join(rename(x).pretty() for x in values)},{tag}n)", (), other)
         result, flags = self.callees.direct(replaced(call, hole, ready))
         if result is None and name == "wa_const":
             buffer, value = (bound(environment, slot) for slot in self.parameters[index])
             code, wide = buffer.args[0], self.callees.wide()
             result = constant(code, value.args[0], wide)
-            fact = f"Constant.source({code.pretty()},{value.args[0].pretty()},{wide.pretty()})"
-            return result, self.callees.lemma(self.types, f"{{{here.pretty()} ==\n   {result.pretty()} : S.Value}}", [], fact)
+            return result, self.general(here, result, (), lambda rename: (
+                f"Constant.source({','.join(rename(x).pretty() for x in (code, value.args[0], wide))})"))
         if result is None:
             raise Unsupported(f"no result is known for the call of {name}")
-        return result, self.callees.lemma(self.types, f"{{{here.pretty()} ==\n   {result.pretty()} : S.Value}}", flags)
+        return result, self.general(here, result, flags)
 
-    def lemmas(self, states, value, prefix):
-        """The run of the shape with the real callees ends in the given value."""
+    def lemmas(self, states, value, prefix, begin):
+        """The run of the shape with the real callees ends in the given value.
+
+        Between two calls the bodies are variables, so no comparison opens them.
+        """
         types, args = self.types, ", ".join(self.types)
         binds = ", ".join(f"+{n}: {t}" for n, t in types.items())
         holes = {Term(f"$b{i}"): spelled for i, (spelled, _) in self.real.items()}
@@ -559,8 +854,9 @@ class Body:
         for n in reversed(range(len(states))):
             state, call, result, fact = states[n]
             after = states[n + 1][0] if n + 1 < len(states) else value
+            kind = "S.Value" if call.name in (CHOOSE, EXECUTE) else "Bool"
             helpers.append(
-                f"def {prefix}{n}({binds}{bodies},\n    ran: {{{result.pretty()} == {call.pretty()} : S.Value}},\n"
+                f"def {prefix}{n}({binds}{bodies},\n    ran: {{{result.pretty()} == {call.pretty()} : {kind}}},\n"
                 f"    rest: {{{after.pretty()} ==\n     {value.pretty()} : S.Value}}) ->\n"
                 f"  {{{state.pretty()} ==\n   {value.pretty()} : S.Value}}:\n"
                 f"  %ran : {{{replaced(state, call, Term('$_')).pretty()} ==\n   {value.pretty()} : S.Value}}\n  rest")
@@ -568,7 +864,18 @@ class Body:
             for hole, spelled in holes.items():
                 real = replaced(real, hole, spelled)
             given = "".join(f", {spelled.pretty()}" for spelled in holes.values())
-            proof = (f"{prefix}{n}({args}{given},\n    Equal.sym(S.Value,{real.pretty()},{result.pretty()},{fact}),\n    {proof})")
+            here = exchanged(state, holes)
+            wide = {**types, **(self.conditions.given if self.conditions else {})}
+            told = ", ".join(f"+{n}: {t}" for n, t in wide.items())
+            helpers.append(
+                f"def {prefix}_from{n}({told}) ->\n  {{{here.pretty()} ==\n   {value.pretty()} : S.Value}}:\n"
+                f"  {prefix}{n}({args}{given},\n    Equal.sym({kind},{real.pretty()},{result.pretty()},{fact}),\n    {proof})")
+            proof = f"{prefix}_from{n}({', '.join(wide)})"
+        if states:
+            helpers.append(
+                f"def {prefix}_begun({binds}{bodies},\n    rest: {{{states[0][0].pretty()} ==\n     {value.pretty()} : S.Value}}) ->\n"
+                f"  {{{begin} ==\n   {value.pretty()} : S.Value}}:\n  rest")
+            proof = f"{prefix}_begun({args}{given},\n    {proof})"
         return helpers, proof
 
 
@@ -636,10 +943,10 @@ def source(book, callees, names, types, policy, conditions=None, checked=False, 
     body.parameters = parameters(tree, body.functions, {})
     shape = body.prepared(tree, environment)
     states, value = body.run(shape, environment, book.unquote(policy))
-    helpers, proof = body.lemmas(states, value, name)
+    given = f"C.inputs({', '.join(names)})"
+    helpers, proof = body.lemmas(states, value, name, f"G.execute({shape.pretty()},{given},{policy.pretty()})")
     types = {**types, **(conditions.given if conditions else {})}
     binds, args = ", ".join(f"+{n}: {t}" for n, t in types.items()), ", ".join(types)
-    given = f"C.inputs({', '.join(names)})"
     real = shape
     for index, (body_name, _) in body.real.items():
         real = replaced(real, Term(f"$b{index}"), body_name)
@@ -678,7 +985,7 @@ class Conditions:
         self.args = ", ".join([*types, *self.given])
         self.project()
         self.buffer = writer
-        self.sizes = 0
+        self.sizes, self.proved, self.rooms = 0, {}, {}
 
     def split(self, value):
         """The tests that all have to hold, in order."""
@@ -711,8 +1018,7 @@ class Conditions:
 
     def fitting(self, value):
         """The position of the test that a number fits in 32 bits."""
-        bits = Term("Bits_3a_low", (number(32), value))
-        wanted = Term("Cmp.is__eq", (Term("Nat.cmp", (Term("Bits_3a_extend", (number(31), number(32), bits)), value)),))
+        wanted = self.fitted(value)
         return self.tests.index(wanted) if wanted in self.tests else None
 
     def fits(self, value):
@@ -727,28 +1033,75 @@ class Conditions:
         spare, proof = self.room(value.args[0])
         return f"Room.fits({value.pretty()},Room.start({spare}n,{value.pretty()},{LIMIT},{proof}))"
 
+    @staticmethod
+    def bound(test):
+        """The bytes that a test asks for behind a length."""
+        if test.name != "Bool.not" or test.args[0].name != "Signed_3a_high" or test.args[0].args[0] != number(31):
+            return None
+        total, spare = test.args[0].args[1], 0
+        while total.name == ".Succ":
+            total, spare = total.args[0], spare + 1
+        if total.name == "Nat.add" and total.args[0].name == "#":
+            spare, total = spare + total.args[0].args[0], total.args[1]
+        return spare, total
+
+    def holds(self, test):
+        """A proof that a callee's condition holds, or nothing."""
+        if test not in self.proved:
+            self.proved[test] = self.follows(test)
+        return self.proved[test]
+
+    def follows(self, test):
+        if test in self.tests:
+            return f"test{self.tests.index(test)}({self.args})"
+        try:
+            if (found := self.bound(test)) and found[1].name == "Semantics_3a_count":
+                spare, proof = self.room(found[1].args[0])
+                if spare < found[0]:
+                    return None
+                length = found[1].pretty()
+                rest = f"Constant.spent({spare - found[0]}n,{found[0]}n,{length},{spare}n,{LIMIT},{{==}},{proof})"
+                whole = f"Nat.add({found[0]}n,{length})"
+                return f"Constant.allowed({whole},Room.start({spare - found[0]}n,{whole},{LIMIT},{rest}))"
+            if test.name == "Cmp.is__eq" and test.args[0].name == "Nat.cmp" and self.fitted(test.args[0].args[1]) == test:
+                return self.fits(test.args[0].args[1])
+        except Unsupported:
+            pass
+        return None
+
+    @staticmethod
+    def fitted(value):
+        """The test that a number fits in 32 bits."""
+        bits = Term("Bits_3a_low", (number(32), value))
+        return Term("Cmp.is__eq", (Term("Nat.cmp", (Term("Bits_3a_extend", (number(31), number(32), bits)), value)),))
+
     def room(self, code):
-        """The bytes that may still follow, and a proof that they fit."""
-        if code.name == "Semantics_3a_concat":
+        """The bytes that may still follow, and a lemma that they fit."""
+        if code not in self.rooms:
+            left, proof = self.fresh_room(code)
+            name = f"room{len(self.rooms)}"
+            self.helpers.append(f"def {name}({self.binds}) ->\n  Z.Below(Nat.add({left}n,S.count({code.pretty()})),{LIMIT}):\n  {proof}")
+            self.rooms[code] = left, f"{name}({self.args})"
+        return self.rooms[code]
+
+    def fresh_room(self, code):
+        parts = {"Semantics_3a_concat": "written_part", "Semantics_3a_joined": "joined_part"}
+        if code.name in parts:
             before, added = code.args
             spare, proof = self.room(before)
             size, short = self.size(added)
             if size > spare:
                 raise Unsupported("the entry condition leaves too few bytes for the code")
             left = spare - size
-            return left, f"Room.grown({before.pretty()},{added.pretty()},{size}n,{left}n,{LIMIT},{short},{proof})"
+            return left, (f"Constant.{parts[code.name]}({before.pretty()},{added.pretty()},{size}n,{left}n,{spare}n,{LIMIT},"
+                          f"{{==}},{short},{proof})")
         length = Term("Semantics_3a_count", (code,))
         for i, test in enumerate(self.tests):
-            if test.name == "Bool.not" and test.args[0].name == "Signed_3a_high" and test.args[0].args[0] == number(31):
-                total, spare = test.args[0].args[1], 0
-                while total.name == ".Succ":
-                    total, spare = total.args[0], spare + 1
-                if total.name == "Nat.add" and total.args[0].name == "#":
-                    spare, total = spare + total.args[0].args[0], total.args[1]
+            if found := self.bound(test):
+                spare, total = found
                 if total == length:
                     whole = f"Nat.add({spare}n,{length.pretty()})"
-                    return spare, (f"Room.inside({whole},{LIMIT},Equal.trans(Bool,Nat.is_lt({whole},{LIMIT}),{test.pretty()},True{{}},"
-                                   f"Equal.sym(Bool,{test.pretty()},Nat.is_lt({whole},{LIMIT}),Z.within(31n,{whole})),test{i}({self.args})))")
+                    return spare, f"Constant.bounded({whole},test{i}({self.args}))"
         raise Unsupported("no condition bounds the length of the code: " + "; ".join(t.pretty() for t in self.tests))
 
     def size(self, added):
@@ -770,13 +1123,14 @@ class Conditions:
                 return most, f"{name}({flag.name[1:]})"
         raise Unsupported("the size of an added part is not known: " + added.pretty()[:200])
 
-    def access(self, values, tag, here, told, checked):
-        """A proof of the result of an access under the exact policy."""
+    def access(self, values, tag, here, checked):
+        """A proof of the result of an access, from the facts that its numbers fit."""
         events, enabled, code, params, slot = values
         length = Term("Semantics_3a_count", (code,))
         texts = [x.pretty() for x in values]
         a, b = f"Event.fits({length.pretty()})", f"Event.fits({slot.pretty()})"
-        ok = f"fitting({length.pretty()},{slot.pretty()},{self.fits(length)},{self.fits(slot)})"
+        ok = f"fitting({length.pretty()},{slot.pretty()},small,fits)"
+        told = Term("N.accessed", (events, enabled, params, code, number(tag), slot))
         read = f"I.read({','.join(texts)},{tag}n,{ok},{{==}})"
         if not checked:
             return read
