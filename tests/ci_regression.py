@@ -55,7 +55,7 @@ RUNTIME_SECONDS = {
     "gp_grow_cg_symbol_ids": 50, "gp_grow_check_scope_column": 50, "gp_grow_opt_body_results": 50,
     "gp_grow_opt_fact_deltas": 50, "gp_grow_opt_i32": 50, "gp_grow_parse_imports": 50, "gp_grow_u8": 50,
     "life_leaf_offered_in": 50, "opt_len_target_into": 50, "wchk_op_bucket_key": 50, "cache_get_u8": 40,
-    "cc_memo_prepare": 40, "cc_ref_start": 40, "cc_ref_temp": 40, "cc_run_reference": 40, "cc_split_match": 40,
+    "cc_memo_prepare": 40, "cc_ref_start": 40, "cc_ref_temp": 40, "cc_set": 60, "cc_run_reference": 40, "cc_split_match": 40,
     "cc_zero_initializer": 40, "cg_allocator_body": 40, "cg_decl_diverges": 40, "cg_float_wrap_body": 40,
     "cg_header_publish_body": 40, "cg_prefix_mapping_body": 40, "cg_scan_patch": 40, "cg_tee": 40,
     "check_numeric_value_type": 40, "gp_grow_cg_fixups": 40, "gp_grow_opt_proofs": 40,

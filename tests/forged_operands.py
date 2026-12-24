@@ -50,6 +50,33 @@ def value(groups, bits):
     return n - (1 << bits) if n >> bits - 1 else n
 
 
+def list_ready(header, size, block):
+    return [32, header, 32, size, 54, 2, 12, 32, header, 65, 0, 54, 2, 20, 32, header, 40, 2, 8, 32, block, 54, 2, 0]
+
+
+def open_list(copy, header, block, low, size, none, count, line, *handlers):
+    """The setup of a local array as WebAssembly text would assemble it."""
+    line = sleb(sum(x << 7 * i for i, x in enumerate(line)))
+    channels, memory, full = ([65, *line, 16, *uleb(low + 128 * high), 0, 11] for low, high in handlers)
+    get, put, tee = (lambda x, op=op: [op, x] for op in (32, 33, 34))
+    load, store = (lambda at, op=op: [op, 2, at] for op in (40, 54))
+    grown = [63, 0, 65, 16, 116, 75, 4, 64, *get(block), 65, 16, 118, *get(block), 65, *sleb(65535), 113, 69, 69, 106,
+             63, 0, 107, 64, 0, 65, 127, 70, 4, 64, *memory, 11]
+    return [
+        # Take a channel, find its bounds and enlarge the memory.
+        35, 3, *tee(block), 35, 8, 79, 4, 64, *channels, *get(block), 65, 1, 106, 36, 3, 35, 9, *get(block), 65, 4, 108, 106,
+        *tee(block), *load(0), *put(low), *get(block), *load(4), *tee(block), *grown,
+        # Clear the header and write the control block at the end of the channel.
+        *get(block), 65, 16, 107, *put(block), *get(copy), 65, 0, 65, 24, 252, 11, 0,
+        *get(copy), *get(low), *store(0), *get(copy), *get(block), *store(8), *get(block), 65, 0, *store(4),
+        *get(block), *get(low), *store(8), *get(copy), *load(8), *get(low), *store(0), *get(copy), *load(8), *load(0), 26,
+        # Set the length and check that the elements fit.
+        65, count, *put(size), *get(header), *load(8), *load(0), 26, 65, 0, 173, *put(none),
+        *get(header), *load(8), *tee(block), *load(0), *tee(low), *get(block), *load(8), 73, *get(low), *get(block), 75, 114,
+        *get(none), *get(block), *get(low), 107, 173, 86, 114, 4, 64, *full, *get(low), *get(none), 167, 106, *tee(block), *grown,
+        *get(header), 65, 0, *store(16), *get(header), *get(block), *store(0), *get(header), *get(size), *store(4)]
+
+
 # Each entry gives the operands and the bytes of the instruction that the
 # interpreter executes. LEB widths follow Encode.bend where it pads.
 def faithful():
@@ -106,8 +133,16 @@ def faithful():
         for top in (0, 63):
             groups = [*low, 64 + top, 127, 127, 127, 127, 127]
             yield "Negative32", (low, top), [65, *sleb(value(groups, 32), len(low) + 1)]
+    for fields in ((0, 1, 2), (127, 0, 126)):
+        yield "ListReady", fields, list_ready(*fields)
+    # The copy of the header's address may be the header or the size.
+    for fields in ((1, 1, 3, 4, 5, 6, 0, [1], (0, 0), (127, 0), (0, 1)),
+                   (5, 1, 3, 4, 5, 6, 1, [64], (5, 0), (6, 0), (7, 0)),
+                   (0, 127, 126, 125, 124, 123, 1, [127] * 4, *[(127, 127)] * 3)):
+        yield "OpenList", fields, open_list(*fields)
 
 
+LIST = 1, 1, 3, 4, 5, 6, 0, [1], (0, 0), (127, 0), (0, 1)
 # The same bytes start another instruction, or give a different constant.
 ALIASES = [
     *((tag, (128,), [op, 128]) for tag, op in (("Get", 32), ("Set", 33), ("Tee", 34), ("Br", 12), ("BrIf", 13))),
@@ -127,6 +162,9 @@ ALIASES = [
     ("Static32", (64, 0, 0), [65, *sleb(-64)]),
     ("Static32", (0, 0, 64), [65, *sleb(-(1 << 20))]),
     ("Static32", (0, 0, 128), [65, 128, 128, 128]),
+    ("ListReady", (128, 1, 2), list_ready(128, 1, 2)),
+    ("OpenList", (128, *LIST[1:]), open_list(128, *LIST[1:])),
+    ("OpenList", (*LIST[:2], 128, *LIST[3:]), open_list(*LIST[:2], 128, *LIST[3:])),
     ("Literal32", ([0] * 4 + [16],), [65, 128, 128, 128, 128, 128]),
     ("Negative32", ([], 64), [65, 128]),
 ]
@@ -136,6 +174,13 @@ OUTSIDE = [
     ("EmptyView", (0, 0, 128)), ("StaticView", (0, 128, 0, 1)), ("StaticView", (0, 0, 0, 4096)),
     ("Literal32", ([0] * 6,)), ("Literal32", ([128],)), ("Negative32", ([0] * 4, 0)), ("Negative32", ([128], 0)),
     ("Unentered", ([],)), ("Unentered", ([65, 256],)),
+    # The rules follow each local of the setup separately, and an array
+    # starts with at most one element.
+    ("ListReady", (1, 1, 2)), ("ListReady", (1, 2, 1)), ("ListReady", (3, 2, 2)),
+    *(("OpenList", (*LIST[:i], 3, *LIST[i + 1:])) for i in (0, 1, 3, 4, 5)), ("OpenList", (6, *LIST[1:])),
+    ("OpenList", (*LIST[:6], 2, *LIST[7:])),
+    *(("OpenList", (*LIST[:7], line, *LIST[8:])) for line in ([], [128], [1] * 5)),
+    *(("OpenList", (*LIST[:i], (128, 0), *LIST[i + 1:])) for i in (8, 9, 10)),
     ("Magnitude64", ([0] * 9 + [2],)), ("Magnitude64", ([0] * 11,)), ("Magnitude64", ([128],)),
 ]
 

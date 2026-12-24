@@ -85,7 +85,7 @@ def problems(members, origins, only=()):
 
 
 def instances(ir, members, origins):
-    """Name every called instance that the module check can't take from its origin.
+    """Name every callee without a proof, and every called instance that the module check can't take from its origin.
 
     It accepts a leaf over byte views (specializations.py) and a generated
     signed minimum (scalar.py), and nothing else.
@@ -93,7 +93,11 @@ def instances(ir, members, origins):
     errors = []
     called = {call["root"]: call["function"] for m in members.values() for call in m["calls"]}
     for root, name in sorted(called.items()):
-        if root in members or root not in origins:
+        if root in members:
+            continue
+        if root not in origins:
+            callers = [m["function"] for m in members.values() if any(call["root"] == root for call in m["calls"])]
+            errors.append(f"{', '.join(callers)} call {name} (root {root}), which has no plan entry")
             continue
         try:
             variant = capture_root(ir, root, specialization=True)
@@ -132,7 +136,7 @@ def main(args):
     for request in requests:
         try:
             module = paths.index((request.module or source).resolve())
-            captured = lookup.read(request.function, request.params, module)
+            captured = lookup.read(request.function, request.params, module, request.general)
             # Use the representation that the receipt stores.
             evidence = json.loads(json.dumps(captured.evidence), object_pairs_hook=unique_keys)
             members[evidence["root"]] = member(request, evidence)
