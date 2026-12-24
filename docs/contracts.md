@@ -726,13 +726,13 @@ arithmetic, because it reads their types as soon as it knows the operator.
 
 ### Recursion bounded by the rows
 
-A query on a record and a row has no depth. It may still call itself
-when its first statement after any guards binds the row at `node` to an
-immutable local, or a column of that row, as in the
+A query without a depth guard in its first statement may still call itself
+when its first statement after any guards binds the row at one of its
+numbers to an immutable local, or a column of that row, as in the
 [check for closed control flow](../examples/checker/bottom). The capture
-then allows one call more than the table has rows. A path that visits no
-row twice never needs more, and only the last call can have an index
-without a row. A guard has to answer that call, because the read of the
+then allows one call more than that table has rows. When every call
+follows a link of that row, a path that visits no row twice never needs
+more, and only the last call can have an index without a row. A guard has to answer that call, because the read of the
 row would fault. A call beyond that number faults too.
 
 ```json
@@ -773,10 +773,25 @@ stop at an earlier one. A function body that the parser has not read yet
 keeps a token number in `left`, so a condition that follows `left` from
 every row does not cover such a tree.
 
-A query of this kind needs no handwritten proof when its condition is a
-single `ends`, it calls only itself and the plan gives no expected
-result. It may hold one loop, and the first child must come from its own
-row. With `"auto": true` in the plan
+The record may be followed by up to four numbers, such as the two rows
+that [`model_top_const_eq`](../examples/codegen/recursive/top-const-eq.json)
+compares and its depth. The row that bounds the calls can come from any
+of them, and a call may pass each one on, replace it by a link or add to
+it. A condition on two rows joins one `ends` for each with `&&`. A call
+binds its arguments one after another, so an argument may not read a
+number whose place an earlier argument has taken, also when that number
+stays the same. A test like `depth > 64` on the last number changes the
+form when it is part of the first statement. With one row and a depth it
+bounds the calls, as above, and with more numbers the query then needs a
+loop. Later tests of the depth do not change the bound on the calls.
+
+A query of this kind needs no handwritten proof when its condition is one
+`ends` or several joined by `&&`, it calls only itself and the plan gives
+no expected result. It may hold one loop, for which the condition has to
+be a single `ends`, and the first child must come from its own row. A
+number that a call adds one to must have passed a test like `depth > 64`
+with a limit below 127, which keeps the sum in range. A query with a loop
+cannot have such a number yet. With `"auto": true` in the plan
 or `--auto`, the [recursive proof generator](../proof_recursion.py)
 writes the laws for all levels of calls by induction on their number:
 
@@ -1146,6 +1161,49 @@ table, including the cache writes of every child. The
 writes. The array element and the first field share one descent, so the
 optimized body has a single [link theorem](../src/StorageCode.bend) for both
 recursive calls.
+
+### Ranked tail records
+
+The [tail contract](../examples/memo/relative_tail_struct/conditions.json)
+follows `cc_relative_tail_struct`. It asks whether a record ends in a
+growing array, at any depth of last fields, and holds a link relative to
+itself.
+
+```json
+["ranked-tail", ["field", "p", "types"], ["field", "p", "nodes"], "id",
+  ["containers", "kind", 8, 9, "declaration"], ["links", "first", "next", "type_id"],
+  ["bit-set", "flags", 19], ["arrays", 5, "array_kind", 1, 2, "count", "element"],
+  ["tuple", 13, "first"], ["fixed", 0],
+  ["width-cache", "cc_memo_id", "cc_memo_flags", 20, "cc_region_width_cache"], ["tail", "tail", 3, 4]]
+```
+
+The columns are those of the ranked storage and width contracts. The last
+entry names the tail column and the modes of a growing and a grow-shrink
+array. A key outside the table is allowed and answers false. Every other
+key must fit a nonnegative signed i32. A declared struct with a tail needs
+a finite path through its tails, and at each struct on that path:
+
+- its declaration and its tail node are rows of the field table, and the
+  tail's type is negative or a row of the type table,
+- the struct has a ranked layout and ranked storage,
+- each field before the tail that is not padding has ranked storage and a
+  ranked width, and
+- the element of a growing tail array has ranked storage, and the
+  condition of `cc_self_run` if the array can only grow.
+
+The condition ignores cached answers and early exits, so it can reject a
+table on which the search would succeed.
+
+| Step | Proof |
+| --- | --- |
+| Rule | [TailRule](../src/TailRule.bend) states the answer and the revised rows, with the rules of the five queries it calls |
+| Source and calls | [TailRun](../src/TailRun.bend) follows the source and [TailRoot](../src/TailRoot.bend) joins it to the captured tree, plain and with checked calls |
+| Totality | [TailSafety](../src/TailSafety.bend) and [TailTotal](../src/TailTotal.bend) show that an admitted query answers |
+| Linked body | [TailLink](../src/TailLink.bend) rebuilds the code around its calls and [TailFlow](../src/TailFlow.bend) composes the steps between them |
+| Wasm | [TailBody](../src/TailBody.bend) follows one level, [TailWasm](../src/TailWasm.bend) the descent and [TailExecution](../src/TailExecution.bend) equates it with the source |
+
+The [receipt test](../tests/relative_tail_struct.py) compares all memory
+after each call with a separate model of the function and its callees.
 
 ### Relative field layout
 
@@ -1909,6 +1967,24 @@ the plan. In the [compiler plan](../examples/compiler.json),
 paths. `cg_terminal` applies a single definition of divergence to a
 node and its two children.
 
+### Returning a record
+
+A function that returns a record needs one value for each field, by name
+and in the order of the declaration:
+
+```json
+["record", ["from", 7], ["size", ["if", ["signed>", "a", "b"], "a", "b"]],
+           ["tag", "tag"], ["open", false], ["last", ["==", "a", "b"]]]
+```
+
+A missing field, another order or a value of another type is refused. This
+includes fields that the source fills with a default. `["i32.cast", x]`
+narrows an i64 and faults outside the i32 range, as the cast does in the
+source. Combine it with a `fits-i32` condition. With `"auto": true` and no
+returned value, the proof states that the result is defined and that the
+compiled function returns the same record. The [example](../examples/built_records/plan.json)
+has both kinds.
+
 ## Linked table queries
 
 A guard can justify a second lookup using a column of the first row.
@@ -2089,6 +2165,7 @@ a parameter or a JSON array with the operation first.
 | `["ranked-storage", types, nodes, key, containers, links, padding, arrays, tuple, fixed]` | [Fixed-storage search](#ranked-fixed-storage) through array elements and fields, stopping at open arrays. |
 | `["ranked-region", types, nodes, key, containers, links, padding, arrays, tuple, memo]` | [Recursive widths](#ranked-region-widths) with the layout and image ranks and an i32 cache bound. |
 | `["ranked-storage", types, nodes, key, containers, links, padding, arrays, tuple, fixed]` | Bounded [paths through closed arrays, records and tuples](#relative-field-layout) with i32 keys. An open array ends its path. |
+| `["ranked-tail", types, nodes, key, containers, links, padding, arrays, tuple, fixed, memo, tail]` | [Records that end in a growing array](#ranked-tail-records), with the storage and width ranks of the fields before it. |
 | `["signed<", x, y]` and `signed<=`, `signed>`, `signed>=` | Signed comparisons of two i32 or two i64 expressions. One operand may be a small literal. |
 | `["field", "p", "name"]` | Observed scalar or table member of a record parameter |
 | `["cell", table, index, "column"]` | Read an observed column (`value` for scalar elements) of a table field or a [slice parameter](trust.md#read-only-slices-of-records) at an i32 or i64 index. An i32 index is sign-extended. |
@@ -2121,6 +2198,13 @@ does not establish that it includes all the inputs you intended.
   nested calls and follows the original short-circuit control flow.
   Supply this proof in `CALLS.bend` or `PROOF.bend` if reduction alone
   cannot establish it.
+- A rule for a recursive callee can say `"checked": "entry"`. The guard then
+  stands only where another function calls it, not at the calls inside its
+  body. No receipt proves the condition at those inner calls. The callee's
+  own receipt proves that its whole recursion succeeds from the condition,
+  so use this only for a planned function. `--check-calls` and
+  `--check-group` require that receipt. The [tail query](#ranked-tail-records) uses it for three of its
+  callees. It can't be combined with `"returns"`.
 - A scalar callee rule can also specify `"returns"` in the same expression
   language as a batch plan. For example, the caller of `relay` uses
   `{"function":"relay","requires":"enabled","returns":"enabled"}`.

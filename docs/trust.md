@@ -1562,16 +1562,17 @@ theorem checks all four bytes. A frozen cache leaves the row unchanged.
 ### Recursion with a depth limit
 
 A read-only query may call itself if its entry guard bounds an i64
-depth, or if its first local after any guards reads the row at its
-index. The source model and the Wasm model each
+depth, or if its first local after any guards reads the row at one of
+its numbers. The source model and the Wasm model each
 replace a nested call with a copy of the body that has one call less,
 and with a fault once none is left. Both take the number of calls from
 the same guard constant, or from the row count of
 that table plus one. A wrong number can fail a proof but cannot make a
 false one pass, because running out faults and the safety theorem
 excludes faults. The kernel audit checks that every recursive call in
-the Wasm body names the proved function and passes three arguments, or
-two without a depth. It also compares their number with the captured
+the Wasm body names the proved function and passes all its arguments:
+three if the entry guard gives the bound, or the record and one to four
+numbers if the rows do. It also compares their number with the captured
 source calls. The Wasm model has no limit on the machine stack, as for
 other calls.
 
@@ -1649,6 +1650,22 @@ arity of three at both call sites, the `i64` and `bool` parameter types,
 and the absence of nested queries. `Wasm.mode_query` uses the bounds of an
 ordinary recursive table query, because the mode does not limit the path.
 
+### Tail queries with nested searches
+
+`cc_relative_tail_struct` calls itself once a level, outside its field
+loop, and asks four other recursive queries. Some of those ask others in
+turn, so five are linked. The capture allows this only when every query
+uses the caller's two tables. `layered` in the receipt lists how many calls
+each query makes to itself. The check compares those counts with the
+captured source, and a law about each query's code finds its field loop.
+
+`Wasm.layered` links the innermost queries first. Each query gets a depth
+and field budget from the row counts of the caller's tables. An own call
+stays open only inside its function, and any other open call becomes a
+trap. `Wasm.tail_query` then links the function itself with the same
+budgets. The [linkage proof](../src/TailLink.bend) shows that no part of
+the program is left out.
+
 ### Callers of a recursive query
 
 A caller lists the loops inside its callees (`leaves`), the recursions it
@@ -1657,6 +1674,24 @@ functions without a loop (`wrappers`). The kernel compares these lists
 with laws about each callee's code. A missing or misplaced index is an
 error. The linker replaces the leaves first and the recursions after
 them, each with a budget taken from the current tables.
+
+### The address of a returned record
+
+The caller of a function that [returns a record](wasm.md#returning-a-record)
+passes the address for it. The proofs assume that all bytes of the record
+at that address are writable and separate from every input record, every
+table and the frame of the function. The model has one state for the
+result and another for the inputs, so it does not see an overlap. A
+function that writes a field before it reads an input would give another
+answer if the caller passed the input's own address, as in `a = f(a)`. The
+proof of a function doesn't check its callers. The frame also needs its
+full reserved size above the incoming stack pointer, and the function
+checks this itself before the first store.
+
+The kernel rebuilds the offsets, widths and size of the record from the
+archived declaration. The entry condition can exclude an overflow: under
+the exact policy `["defined", ["i32.add", x, y]]` says that a sum fits.
+Without it the source has no answer for such an input and the proof fails.
 
 ## Versions and provenance
 

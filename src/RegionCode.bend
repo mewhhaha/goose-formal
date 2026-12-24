@@ -8,7 +8,7 @@ import ./ImageCode.bend as I
 import ./ImageTypeCode.bend as X
 
 def main() -> W.Code:
-  A.body(T.code())
+  A.body(T.cc_region_width_body())
 
 def choice() -> W.Code:
   A.block(4n,main())
@@ -37,7 +37,7 @@ def ops(mode: Nat) -> W.Code:
 def index(c: W.Code) -> W.Immediate:
   match c:
     case W.Call{i,_,_,_}: i
-    case _: T.recursion()
+    case _: T.cc_region_width_index()
 
 def target() -> W.Immediate:
   index(A.after(2n,A.body(choice())))
@@ -51,15 +51,10 @@ def image(+d: Nat,+n: Nat) -> W.Code:
 # The image calculation is linked once using the original table bounds.
 # Recursive width queries inherit this same code, even at smaller depths.
 def original(query: W.Code) -> W.Code:
-  A.swap(0n,T.code(),A.swap(4n,main(),A.swap(0n,choice(),call(query))))
-
-def embedded(+d: Nat,+n: Nat) ->
-  {W.embedded(T.code(),T.queries(),d,n) == original(image(d,n)) : W.Code}:
-  %X.linked(d,n) : {W.embedded(T.code(),T.queries(),d,n) == original(_) : W.Code}
-  {==}
+  A.swap(0n,T.cc_region_width_body(),A.swap(4n,main(),A.swap(0n,choice(),call(query))))
 
 def body(mode: Nat,child: W.Code) -> W.Code:
-  W.relink(ops(mode),T.recursion(),child,0n)
+  W.relink(ops(mode),T.cc_region_width_index(),child,0n)
 
 def step(mode: Nat,child: W.Code,next: W.Code) -> W.Code:
   W.rewind(body(mode,child),next)
@@ -80,10 +75,10 @@ def branch(query: W.Code,a: W.Code,b: W.Code,c: W.Code) -> W.Code:
   A.swap(32n,A.swap(0n,choice(),call(query)),cases(a,b,c))
 
 def whole(query: W.Code,a: W.Code,b: W.Code,c: W.Code) -> W.Code:
-  A.swap(0n,T.code(),A.swap(4n,main(),branch(query,a,b,c)))
+  A.swap(0n,T.cc_region_width_body(),A.swap(4n,main(),branch(query,a,b,c)))
 
 def relink(+query: W.Code,+links: Nat,+child: W.Code) ->
-  {W.relink(original(query),T.recursion(),child,links) ==
+  {W.relink(original(query),T.cc_region_width_index(),child,links) ==
    whole(query,W.unroll(links,body(0n,child)),W.unroll(links,body(1n,child)),
     W.unroll(links,body(2n,child))) : W.Code}:
   {==}
@@ -107,7 +102,7 @@ def visits(n: Nat,+s: S.Schedule,+mode: Nat,+query: W.Code,+child: W.Code,
       {==}
 
 def linked(n: Nat,links: Nat,query: W.Code) -> W.Code:
-  W.descend(n,links,T.recursion(),original(query))
+  W.descend(n,links,T.cc_region_width_index(),original(query))
 
 def descent(n: Nat,+links: Nat,+query: W.Code) ->
   {code(S.schedule(n,links),1n,query) == linked(n,links,query) : W.Code}:
@@ -130,9 +125,3 @@ def descent(n: Nat,+links: Nat,+query: W.Code) ->
       %visits(links,s,1n,query,child,ok) : {whole(query,a,b,c) == whole(query,a,_,z) : W.Code}
       %visits(links,s,2n,query,child,ok) : {whole(query,a,b,c) == whole(query,a,b,_) : W.Code}
       {==}
-
-def schedule(+d: Nat,+n: Nat) ->
-  {code(S.schedule(d,n),1n,image(d,n)) == W.descend(d,n,T.recursion(),W.embedded(T.code(),T.queries(),d,n)) : W.Code}:
-  %Equal.sym(W.Code,W.embedded(T.code(),T.queries(),d,n),original(image(d,n)),embedded(d,n)) :
-    {code(S.schedule(d,n),1n,image(d,n)) == W.descend(d,n,T.recursion(),_) : W.Code}
-  descent(d,n,image(d,n))

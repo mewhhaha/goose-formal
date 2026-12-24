@@ -41,19 +41,18 @@ def append(+child: W.Code,+f: W.Flow,+m: Nat,+n: Nat,+g: W.Flow,
   %Equal.sym(W.Flow,u,W.exec(p,f,m),bridge) : {P.view(b,_,m,n) == v : L.View}
   chosen(b,W.exec(p,f,m),g,m,n,ok)
 
-def stage(+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+ls: W.Locals,+m: Nat,+child: W.Code,+r: D.Reply,
+def stage(+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+ls: W.Locals,+m: Nat,+child: W.Code,+r: D.Reply,
           +owner: {W.get(ls,0n) == R.owner(a,xs) : W.Slot},+key: {W.get(ls,1n) == W.Long{i} : W.Slot},
           zero: {W.get(ls,3n) == W.Flag{False{}} : W.Slot},+inside: {Nat.is_lt(i,S.rows(R.initial(a))) == True{} : Bool},
-          scan: B.Goal(a,xs,i,m,C.scan()),
+          +length: {S.rows(ys) == S.rows(R.initial(a)) : Nat},scan: B.Goal(a,xs,i,m,C.scan()),
           count: H.Held(H.Count{},S.rows(R.initial(a)),r),
-          ok: {F.path(W.exec(C.check(child),R.start(K.ready(R.owner(a,xs),ls),R.initial(a)),m)) ==
+          ok: {F.path(W.exec(C.check(child),R.start(K.ready(R.owner(a,xs),ls),ys),m)) ==
                 Q.grade(K.ready(R.owner(a,xs),ls),r) : W.Flow},
-          bridge: {W.limited(Q.prefix(child),R.start(ls,R.initial(a)),m,1n+S.rows(xs)) ==
-                   W.exec(Q.prefix(child),R.start(ls,R.initial(a)),m) : W.Flow}) ->
-  Pending(a,xs,i,P.view(C.body(child,C.scan()),R.start(ls,R.initial(a)),m,1n+S.rows(xs)),
-    Bool.pick(X.Reply,K.kind(R.initial(a),i),G.after(xs,i,r),G.write(R.initial(a),i,Some{False{}}))):
+          bridge: {W.limited(Q.prefix(child),R.start(ls,ys),m,1n+S.rows(xs)) ==
+                   W.exec(Q.prefix(child),R.start(ls,ys),m) : W.Flow}) ->
+  Pending(a,xs,i,P.view(C.body(child,C.scan()),R.start(ls,ys),m,1n+S.rows(xs)),
+    Bool.pick(X.Reply,K.kind(ys,i),G.after(xs,i,r),G.write(ys,i,Some{False{}}))):
   +p = R.owner(a,xs)
-  +ys = R.initial(a)
   +f = R.start(ls,ys)
   +t = K.ready(p,ls)
   +k = K.kind(ys,i)
@@ -61,16 +60,16 @@ def stage(+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+ls: W.Locals,+m: Nat,+ch
   +n : Nat = 1n+S.rows(xs)
   +out = Bool.pick(X.Reply,k,G.after(xs,i,r),G.write(ys,i,Some{False{}}))
   %Equal.sym(L.View,P.view(C.body(child,C.scan()),f,m,n),P.view(C.scan(),g,m,n),
-    append(child,f,m,n,g,bridge,Q.execute(a,xs,i,ls,m,child,r,owner,key,inside,ok))) :
+    append(child,f,m,n,g,bridge,Q.execute(a,xs,ys,i,ls,m,child,r,owner,key,inside,ok))) :
     Pending(a,xs,i,_,out)
-  P.route(a,xs,i,t,C.scan(),m,r,k,owner,key,zero,inside,count,scan)
+  P.route(a,xs,ys,i,t,C.scan(),m,r,k,owner,key,zero,inside,length,count,scan)
 
-def execute(+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+ls: W.Locals,+m: Nat,
+def execute(+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+ls: W.Locals,+m: Nat,
             +owner: {W.get(ls,0n) == R.owner(a,xs) : W.Slot},+key: {W.get(ls,1n) == W.Long{i} : W.Slot},
             zero: {W.get(ls,3n) == W.Flag{False{}} : W.Slot},inside: {Nat.is_lt(i,S.rows(R.initial(a))) == True{} : Bool},
-            scan: B.Goal(a,xs,i,m,C.scan())) ->
-  Pending(a,xs,i,P.view(C.body(Y.size(a,xs),C.scan()),R.start(ls,R.initial(a)),m,1n+S.rows(xs)),
-    G.miss(xs,R.initial(a),i,S.Modulo{m},S.row_at(R.initial(a),i))):
-  stage(a,xs,i,ls,m,Y.size(a,xs),Y.answer(a,xs,i,m),owner,key,zero,inside,scan,
-    Y.frame(a,xs,i,m),Y.classify(a,xs,i,K.ready(R.owner(a,xs),ls),m,owner,key),
-    C.bridge(1n+S.rows(R.initial(a)),1n+S.rows(xs),R.start(ls,R.initial(a)),m,1n+S.rows(xs)))
+            +length: {S.rows(ys) == S.rows(R.initial(a)) : Nat},scan: B.Goal(a,xs,i,m,C.scan())) ->
+  Pending(a,xs,i,P.view(C.body(Y.size(a,xs),C.scan()),R.start(ls,ys),m,1n+S.rows(xs)),
+    G.miss(xs,ys,i,S.Modulo{m},S.row_at(ys,i))):
+  stage(a,xs,ys,i,ls,m,Y.size(a,xs),Y.answer(xs,ys,i,m),owner,key,zero,inside,length,scan,
+    (%length : H.Held(H.Count{},_,Y.answer(xs,ys,i,m)) Y.frame(xs,ys,i,m)),Y.classify(a,xs,ys,i,K.ready(R.owner(a,xs),ls),m,owner,key,length),
+    C.bridge(1n+S.rows(R.initial(a)),1n+S.rows(xs),R.start(ls,ys),m,1n+S.rows(xs)))

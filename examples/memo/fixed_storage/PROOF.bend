@@ -8,21 +8,20 @@ import ./Model.bend as M
 import ./Safety.bend as Safety
 import ./Semantics.bend as S
 import ./SizeClass.bend as D
-import ./StorageAgree.bend as A
 import ./StorageCases.bend as Q
 import ./StorageEntry.bend as E
 import ./StorageRule.bend as R
-import ./StorageSource.bend as P
+import ./StorageRoot.bend as P
 import ./StorageTotal.bend as U
 
 def translation(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+id: Nat) ->
   {M.run(xs,ys,id) == G.eval(C.tree(),C.inputs(xs,ys,id),S.Exact{}) : S.Value}:
   +v = G.eval(C.tree(),C.inputs(xs,ys,id),S.Exact{})
   +r = R.result(S.Exact{},xs,ys,id)
-  Equal.trans(S.Value,M.run(xs,ys,id),r,v,A.model(xs,ys,id),Equal.sym(S.Value,v,r,P.source(S.Exact{},xs,ys,id)))
+  Equal.trans(S.Value,M.run(xs,ys,id),r,v,P.model(xs,ys,id),Equal.sym(S.Value,v,r,P.source(S.Exact{},xs,ys,id)))
 
 def Laws.storage(xs,ys,id):
-  A.model(xs,ys,id)
+  P.model(xs,ys,id)
 
 def Laws.outside(xs,ys,id,out):
   +xs = xs

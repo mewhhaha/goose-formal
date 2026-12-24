@@ -4713,6 +4713,30 @@ def embedded(c: Code,+ids: List<&2,Immediate>,+depth: Nat,+visits: Nat) -> Code:
     case If64{x,y,t}:
       If64{embedded(x,ids,depth,visits),embedded(y,ids,depth,visits),embedded(t,ids,depth,visits)}
 
+# A query of a tail search can contain further queries. Expand the
+# innermost ones first, each with the budgets of the original tables.
+# A back-reference stays only where relink replaces it: in the body of
+# its own recursive function. Any other one is a trap, so no recursive
+# call can be left out of the execution.
+def layered(c: Code,+own: List<&2,Immediate>,+ids: List<&2,Immediate>,+depth: Nat,+visits: Nat) -> Code:
+  match c:
+    case End{}: End{}
+    case Step{op,t}: Step{op,layered(t,own,ids,depth,visits)}
+    case Block{b,t}: Block{layered(b,own,ids,depth,visits),layered(t,own,ids,depth,visits)}
+    case Loop{b,t}: Loop{layered(b,own,ids,depth,visits),layered(t,own,ids,depth,visits)}
+    case Call{+i,n,End{},t}:
+      Call{i,n,Bool.pick(Code,tracked(own,i),End{},exhausted()),layered(t,own,ids,depth,visits)}
+    case Call{+i,+n,+b,t}:
+      Call{i,n,Bool.pick(Code,tracked(ids,i),descend_as(depth,visits,i,n,layered(b,[i],ids,depth,visits)),
+        layered(b,[],ids,depth,visits)),layered(t,own,ids,depth,visits)}
+    case IfVoid{b,t}: IfVoid{layered(b,own,ids,depth,visits),layered(t,own,ids,depth,visits)}
+    case IfElse{x,y,t}:
+      IfElse{layered(x,own,ids,depth,visits),layered(y,own,ids,depth,visits),layered(t,own,ids,depth,visits)}
+    case If32{x,y,t}:
+      If32{layered(x,own,ids,depth,visits),layered(y,own,ids,depth,visits),layered(t,own,ids,depth,visits)}
+    case If64{x,y,t}:
+      If64{layered(x,own,ids,depth,visits),layered(y,own,ids,depth,visits),layered(t,own,ids,depth,visits)}
+
 def nested_queries(code: Code,ls: Locals,m: Nat,ids: List<&2,Immediate>,+ys: List<&2,List<&2,Nat>>,
                    key: Nat,record: S.Value,+xs: List<&2,List<&2,Nat>>) -> S.Value:
   start : Flow = Run{ls,EmptyStack{},Revising{Saved{},ys,0n,Unknown{}}}
@@ -4773,6 +4797,16 @@ def search_framed(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>, 
   +limit : Nat = 1n+S.rows(links)
   start : Flow = Run{ls,EmptyStack{},Revising{Saved{},table,0n,Unknown{}}}
   revision_result(machine(~framed_loop,ops,start,m,limit,limit,allowance(ops)),key,record)
+
+def tail_query(code: Code,ls: Locals,m: Nat,+target: Immediate,+ids: List<&2,Immediate>,table: List<&2,List<&2,Nat>>,
+               key: Nat,record: S.Value,links: List<&2,List<&2,Nat>>) -> S.Value:
+  +ys = table
+  +xs = links
+  +depth : Nat = 1n+S.rows(ys)
+  +visits : Nat = 1n+S.rows(xs)
+  start : Flow = Run{ls,EmptyStack{},Revising{Saved{},ys,0n,Unknown{}}}
+  linked = descend(depth,visits,target,layered(code,[target],ids,depth,visits))
+  revision_result(limited(linked,start,m,visits),key,record)
 
 def run_framed(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>, key: Nat, record: S.Value) -> S.Value:
   +xs = table

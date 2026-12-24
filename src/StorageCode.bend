@@ -7,7 +7,7 @@ import ./Wasm.bend as W
 # The optimized query is one labelled body: entry and cache read, the
 # four kind tests, then the cache write. Only the kind tests recurse.
 def main() -> W.Code:
-  A.body(T.code())
+  A.body(T.cc_fixed_storage_body())
 
 def dispatch() -> W.Code:
   A.block(46n,main())
@@ -23,10 +23,10 @@ def scan() -> W.Code:
 
 # An array asks for its element and never touches the field cursor.
 def array(child: W.Code) -> W.Code:
-  W.relink_as(A.body(other()),T.recursion(),2n,child,0n)
+  W.relink_as(A.body(other()),T.cc_fixed_storage_index(),2n,child,0n)
 
 def body(child: W.Code) -> W.Code:
-  W.relink_as(A.body(scan()),T.recursion(),2n,child,0n)
+  W.relink_as(A.body(scan()),T.cc_fixed_storage_index(),2n,child,0n)
 
 def step(child: W.Code,next: W.Code) -> W.Code:
   W.rewind(body(child),next)
@@ -42,10 +42,10 @@ def inner(child: W.Code,loop: W.Code) -> W.Code:
   A.swap(46n,main(),cases(child,loop))
 
 def whole(child: W.Code,loop: W.Code) -> W.Code:
-  A.swap(0n,T.code(),inner(child,loop))
+  A.swap(0n,T.cc_fixed_storage_body(),inner(child,loop))
 
 def relink(+links: Nat,+child: W.Code) ->
-  {W.relink_as(T.code(),T.recursion(),2n,child,links) ==
+  {W.relink_as(T.cc_fixed_storage_body(),T.cc_fixed_storage_index(),2n,child,links) ==
    whole(child,W.unroll(links,body(child))) : W.Code}:
   {==}
 
@@ -73,7 +73,7 @@ def visits(n: Nat,+s: S.Schedule,+child: W.Code,+ok: {code(s) == child : W.Code}
       {==}
 
 def linked(depth: Nat,n: Nat) -> W.Code:
-  W.descend(depth,1n+n,T.recursion(),T.code())
+  W.descend(depth,1n+n,T.cc_fixed_storage_index(),T.cc_fixed_storage_body())
 
 def descent(depth: Nat,+n: Nat) -> {code(S.schedule(depth,1n+n)) == linked(depth,n) : W.Code}:
   match depth:

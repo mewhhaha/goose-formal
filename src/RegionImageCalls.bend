@@ -1,6 +1,5 @@
 import Base
 import ./BINDINGS.bend as N
-import ./Capture.bend as T
 import ./Contracts.bend as K
 import ./Goose.bend as G
 import ./ImageCallFrame.bend as A
@@ -29,7 +28,7 @@ import ./SizePlan.bend as P
 # The outer query expands the two nested trees before entering its own
 # recursion. They keep every guard, at the callee's argument slots.
 def checked(depth: Nat,links: Nat) -> G.Expr:
-  G.resolve(K.guard(Q.rules(),1n,K.enforce(T.body1(),Q.rules())),depth,links)
+  G.resolve(K.guard(Q.rules(),N.region_image(),K.enforce(N.classify(),Q.rules())),depth,links)
 
 def gate(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) -> S.Value:
   E.either(E.guard(i,ys),S.binary(S.And{},S.Exact{},S.bit(M.allowed(xs,ys,i)),S.bit(O.allowed(xs,ys,i))))

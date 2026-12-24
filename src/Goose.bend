@@ -39,6 +39,7 @@ type Expr is Data:
   RankedClone{record: Nat, types: Nat, nodes: Nat, key: Nat, depth: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, owner: Nat, growing: Nat}
   RankedStorage{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, fixed: Nat}
   RankedPrefix{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays}
+  RankedTail{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, fixed: Nat, memo: S.WidthMemo, tails: S.Tails}
   RankedImage{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays}
   SearchVia{record: Nat, field: Nat, key: Nat, narrow: Bool, target: Nat, other: Nat, column: Nat, small: Bool, wanted: Nat, start: Expr}
   Search{record: Nat, field: Nat, key: Nat, narrow: Bool, column: Nat, small: Bool, wanted: Nat, start: Expr}
@@ -363,6 +364,9 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case RankedClone{record,types,nodes,key,depth,shape,arrays,tuple,first,fixed,growing}:
       +owner = lookup(env,record)
       S.clone_entry(shape,arrays,tuple,first,fixed,growing,S.member(owner,nodes),S.member(owner,types),lookup(env,key),lookup(env,depth))
+    case RankedTail{record,types,nodes,key,shape,arrays,tuple,first,fixed,memo,tails}:
+      +owner = lookup(env,record)
+      S.ranked_tail(shape,arrays,tuple,first,fixed,memo,tails,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
     case RankedStorage{record,types,nodes,key,shape,arrays,tuple,first,fixed}:
       +owner = lookup(env,record)
       S.ranked_storage(shape,arrays,tuple,first,fixed,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
@@ -785,6 +789,8 @@ def resolve(e: Expr, +depth: Nat, +links: Nat) -> Expr:
   match e:
     case Ranked{_,_,_,body}:
       Expanded{descend(depth,links,body)}
+    case RankedTree{_,_,_,body}:
+      Expanded{descend(depth,links,resolve(body,depth,links))}
     case Return{result}:
       Return{resolve(result,depth,links)}
     case Binary{op,x,y}:

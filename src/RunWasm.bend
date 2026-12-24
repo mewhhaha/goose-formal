@@ -29,7 +29,7 @@ def project(+raw: W.Code,+ls: W.Locals,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: 
      G.result(S.Modulo{m},xs,ys,i) : S.Value}
   O.active(W.embedded(T.code(),T.queries(),d,n),M.whole(child),ls,
     K.params(True{},R.owner(a,xs),i,W.BaseLocals{}),m,xs,ys,r,M.linked(d,n),args,M.budget(d,n),
-    Execute.execute(child,a,xs,i,m,Program.execute(a,xs,j,m,False{},W.BaseLocals{},B.loop(a,xs,j,m))))
+    Execute.execute(child,a,xs,ys,i,m,{==},Program.execute(a,xs,ys,j,m,False{},W.BaseLocals{},{==},B.loop(a,xs,j,m))))
 
 # Relate the header projection to the actual table before substituting
 # addresses. This keeps the linker and the size schedule abstract during

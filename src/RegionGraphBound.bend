@@ -2,6 +2,7 @@ import Base
 import ./Grid.bend as L
 import ./ImageTypeRule.bend as X
 import ./LayoutSchedule.bend as J
+import ./WidthEffect.bend as Q
 import ./RegionCache.bend as C
 import ./RegionGraph.bend as G
 import ./RegionGraphFrame.bend as T
@@ -38,6 +39,11 @@ def history(+s: S.Schedule,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>
       +zs = T.apply(xs,ys,prev)
       +r = X.run(S.Exact{},xs,zs,k)
       %Equal.sym(Nat,G.cached(T.table(zs,r),i),G.cached(zs,i),image(xs,zs,k,i,r,{==})) :
+        L.Le(_,W.score(s,xs,ys,i))
+      history(s,xs,ys,prev,i,safe,shape,valid,out)
+    case T.Query{+prev,+op}:
+      +zs = T.apply(xs,ys,prev)
+      %Equal.sym(Nat,G.cached(Q.apply(op,xs,zs),i),G.cached(zs,i),Q.kept(op,F.Width{i},xs,zs,{==})) :
         L.Le(_,W.score(s,xs,ys,i))
       history(s,xs,ys,prev,i,safe,shape,valid,out)
     case T.Write{+prev,+k,+w,+t}:
