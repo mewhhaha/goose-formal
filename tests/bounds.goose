@@ -778,3 +778,11 @@ fn two_numbers(a: const i64[:]) -> i64, i64 {
     if a.len < 2 { return 0, 0; }
     return a[0], a[1]; // yes
 }
+fn three_results(c: i64) -> i64, First, i64 {
+    var r = First { first: 1, xs: [1, 2, 3] };
+    if r.xs.len < 3 { return 0, r, 0; }
+    if c > 0 { return r.xs[1], // yes
+        First { first: 200, xs: [9] },
+        r.xs[2]; } // no
+    return 1, r, 1;
+}

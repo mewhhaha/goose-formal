@@ -335,8 +335,8 @@ value is computed. It is built in place, so nothing learned about it
 counts until all its parts are stored. A function's result is
 built where its caller keeps it, so a function that returns records,
 arrays or slices learns no length of the same kind from globals and
-references. The first of several results can share the storage of a
-returned local, so the results after it start without facts. Popping from an array, replacing it, or calling a function
+references. A result that is not a number can share the storage
+of a returned local, so the results after it start without facts. Popping from an array, replacing it, or calling a function
 that might do either drops the facts about its length. Which functions
 might is computed over the whole call graph, by the kind of array.
 Growing an array keeps `i < a.len` and its smallest size. A number that
