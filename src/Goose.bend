@@ -1093,5 +1093,29 @@ def rank_scopes(e: Expr, env: Env) -> Expr:
 def prepare(+e: Expr, env: Env) -> Expr:
   Bool.pick(Expr,needs_expansion(e,True{}),expand(e,env),e)
 
+def larger(a: Nat, b: Nat) -> Nat:
+  match a b:
+    case 0n n: n
+    case 1n+n 0n: 1n+n
+    case 1n+n 1n+k: 1n+larger(n,k)
+
+# The most visits that preparation gives a traversal of the text, wherever
+# a caller binds it. This bounds the trips of each compiled loop. The rest
+# of a traversal is in its own body and is not searched for another one. A
+# machine that runs out of trips faults, so any other number is safe too.
+def trips(e: Expr, +env: Env) -> Nat:
+  match e:
+    case Let{+slot, +x, rest}:
+      larger(trips(x,env),trips(rest,extend_scope(slot,x,env)))
+    case If{test, yes, no}:
+      larger(trips(yes,env),trips(no,env))
+    case Block{body}: trips(body,env)
+    case Call{index, frame}: trips(frame,env)
+    case Update{symbol, ordinal, value}: trips(value,env)
+    case Return{result}: trips(result,env)
+    case Share{value}: trips(value,env)
+    case Across{source, body}: S.visits(lookup(env,source))
+    case _: 0n
+
 def eval(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
   execute(prepare(e,env),env,policy)

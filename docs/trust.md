@@ -1397,6 +1397,16 @@ observed fields must be scalars. The callee must write it and no other
 argument may refer to the parent. Tables inside the embedded record,
 frame-allocated parents and updates to other parent fields are rejected.
 
+[`life_fpw_field_ord`](../examples/lifetimes/field_ord) also passes a part
+of a text, `ctx.text[a..b]`, that another record holds as a `const` slice.
+Its loops are in the callee, and the source gives the number of trips:
+`G.trips` is the most items that any traversal of the captured tree visits,
+plus one. The kernel rebuilds this limit from the tree and the inputs, so a
+receipt can't choose it. Only the bytes of a borrowed text may set it. The
+part has to lie inside the text, which is an entry condition here. The
+[checks](../tests/field_ord.py) compare 189 calls with the source rules,
+including tokens that end before they start or after the text.
+
 The [embedded example](../examples/embedded) stores the record after three
 other fields. Its automatic proofs cover two updates in a row and an
 update before an early return. The [checks](../tests/hash_type.py) change

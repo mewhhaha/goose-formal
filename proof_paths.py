@@ -1075,7 +1075,7 @@ def execution(book, capture, wasm, target):
     if "byte" in machine.used_guards:
         start += "import ./QueryByte.bend as Y\n"
     if "literal" in machine.used_guards:
-        start += "import ./Literal.bend as Literal\n"
+        start += "import ./KnownNumber.bend as Literal\n"
     if "edit" in machine.used_guards:
         start += "import ./RowEdit.bend as E\n"
     script = "\n\n".join([start, *machine.definitions, *machine.helpers,
@@ -1199,7 +1199,7 @@ import ./Assume.bend as U
     if "product-limit" in guards:
         script[0] += "import ./MulLimit.bend as Mul\n"
     if "literal" in guards:
-        script[0] += "import ./Literal.bend as Literal\n"
+        script[0] += "import ./KnownNumber.bend as Literal\n"
     if "shift" in guards:
         script[0] += "import ./Trailing.bend as Trailing\n"
     if "D.covered" in guards or "D.zero" in guards:

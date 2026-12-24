@@ -1493,6 +1493,9 @@ def compiler_runtime(name, folder):
     elif name == "opt_bound_proven":
         import scan_flags
         scan_flags.proven(folder)
+    elif name == "life_fpw_field_ord":
+        import field_ord
+        field_ord.check(folder)
     elif name == "life_fpw_hash_type":
         import hash_type
         hash_type.check(folder)

@@ -1337,7 +1337,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
         mode = "dynamic"
     elif (outer["kind"], outer["array_kind"], outer["size"], outer["flags"], outer["count"]) == (5, 3, 24, 0, -1):
         mode, array = "inline", outer
-    elif ((outer["kind"], outer["size"], outer["array_kind"], outer["count"]) == (6, 8, 5, -1)
+    elif ((outer["kind"], outer["size"], outer["array_kind"], outer["count"]) == (6, 8, 0 if outer["id"] == 12 else 5, -1)
           and outer["flags"] in (0, 4)):
         mode, array = ("slice" if outer["flags"] else "mutable"), outer
         if mode == "mutable" and types[outer["element"]]["kind"] != 8 and outer["element"] not in (4, 5, 8, 9):
@@ -1350,7 +1350,8 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
     append = extended or any(call["id"] not in idle for call in array_calls("push", nodes, tokens, field, views))
     record = types[array["element"]]
     if record["id"] == 6:
-        if (mode == "slice" or tuple(record[k] for k in ("kind", "count", "flags", "size")) != (3, 8, 1, 1)
+        if (mode not in ("inline", "dynamic") and outer["id"] != 12
+                or tuple(record[k] for k in ("kind", "count", "flags", "size")) != (3, 8, 1, 1)
                 or any(t["storage"] or t["tail"] != -1 or t["length_storage"] != -1
                        for t in (outer, array, record))):
             raise ValueError("invalid byte storage")
@@ -1987,7 +1988,7 @@ def projected_fields(capture, record, stored=None):
             info = {"ordinal": i, "offset": offset, "type": ty, "name": tokens[node["token"]]}
             if ty not in TYPES and components[ty]["kind"] == 8:
                 info["record"] = embedded_record(capture, record, i, components, nodes, tokens)
-            elif ty not in TYPES:
+            elif ty not in TYPES or ty == 12:
                 writable = capture["functions"][0].get("link") == "chain"
                 entry = capture["functions"][0]
                 keyed = i in entry.get("keyed", [])
@@ -2986,13 +2987,17 @@ def audit_inputs(kernel, signature, capture, function, target):
             projected_fields(capture, layout, changed if stores and position in stores else None)
             inner = nested_field(layout)
             if inner and (root["results"] or link or revision is not None or resized is not None or stores or root.get("emission")
-                          or root.get("guarded_push") or "walk" in root
+                          or root.get("guarded_push")
                           or receiver not in (None, len(groups))):
                 raise ValueError("an embedded record requires a scalar update")
             observed = leaves(layout)
             embedded.append(inner)
             groups.append((len(fields), observed))
             fields.extend(observed)
+        # Only the bytes of a text can bound the loops of such an update.
+        if (any(embedded) and "walk" in root
+                and ("span" in root or not packed_bytes(fields[walk_parameter(root)].get("table", {})))):
+            raise ValueError("an embedded record requires a scalar update")
         if stores == [0] and len({f["table"]["row"] for f in fields if "table" in f}) != sum("table" in f for f in fields):
             raise ValueError("slices of one row type can share rows")
         if positions != list(range(len(records))) and any(
@@ -3205,7 +3210,7 @@ def audit_inputs(kernel, signature, capture, function, target):
     formals = []
     machine = []
     next_pointer = len(params)
-    record = next_pointer + sum(t == 12 or i >= len(fields) and t in slices for i, t in enumerate(params))
+    record = next_pointer + sum(i >= len(fields) and (t == 12 or t in slices) for i, t in enumerate(params))
     addresses = {}
     next_table = record + len(groups) + (2 if link == "cells" else 0)
     emission = root.get("emission")
@@ -3736,7 +3741,7 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
     if wasm is not None:
         actuals = [f"+x{i}" if (memory and t == 12) or (i in tables and packed_bytes(tables[i]))
                    else f"x{i}" for i, t in enumerate(params)]
-        pointers = (sum(t == 12 or i >= len(fields) and t in slices for i, t in enumerate(params)) + sum(1 + int(t["mode"] == "dynamic") for t in tables.values())
+        pointers = (sum(i >= len(fields) and (t == 12 or t in slices) for i, t in enumerate(params)) + sum(1 + int(t["mode"] == "dynamic") for t in tables.values())
                     + int(bool(signature.get("reference") or signature.get("offset_ref") or signature.get("word_cell"))) + len(records)
                     + len(stored_references(records))
                     + (2 if signature.get("link") == "cells" else 0)
@@ -4041,7 +4046,15 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             # The bound of a slice is its position in the function. A record
             # in front of it stands for all of its observed fields.
             formal = walk + len(fields) - 1 if records else walk
-            if not span and walk in tables:
+            inner = [f for f in map(nested_field, records) if f]
+            if inner and not span and packed_bytes(tables.get(walk, {})):
+                # The loops that write the embedded cells read a part of a
+                # text that another record holds. The source gives its bytes.
+                key = nat(inner[0]["ordinal"], 8191)
+                visits = f"(Goose_3a_trips Capture_3a_tree +{env})"
+                runner = f"(Wasm_3a_run__with Target_3a_code {slots} x{m} {visits})"
+                runner = f"(Semantics_3a_put {key} {runner} Semantics_3a_blank)"
+            elif not span and walk in tables:
                 runner = f"(Wasm_3a_walk Target_3a_code {slots} x{m} x{walk})"
             elif ((not records or span and len(records) == 1 and walk > 0) and len(fields) <= formal < count
                   and (params[formal] in slices or memory and params[formal] == 12)):
