@@ -10,6 +10,7 @@ import json
 import re
 
 from . import slots
+from . import general_loops
 from .general_loops import GeneralLoops
 from .loops import loop_limits, write_limits
 from .numeral import integer
@@ -2194,7 +2195,7 @@ class Projection(GeneralLoops):
                     "expected implicit array dereference")
         else:
             base = n
-            require(row(self.types, n["type_id"])["kind"] in (5, 6) or n["kind"] == 17 and n["symbol"] in self.views,
+            require(row(self.types, n["type_id"])["kind"] in (5, 6) or n["kind"] == 17 and (n["symbol"] in self.views or n["symbol"] in self.same),
                     "expected table storage")
         if base["kind"] == 17 and integer_slice(row(self.types, base["type_id"])):
             return self.term(base["id"], scope), self.table_layout(base["type_id"])
@@ -3993,6 +3994,10 @@ class Projection(GeneralLoops):
                             or self.steps and value["type_id"] in (1, 4) and entry["results"] == [value["type_id"]],
                             "expected a returned number")
                     return done(f"G.Return{{{answer(self.term(value['id'], scope))}}}")
+            if self.steps and value is None and self.only_computes(n, scope):
+                require(final or not self.can_return([n]) and not self.loop_returns(n), "return inside a nested branch")
+                self.compute_locals(fn, n, scope, entry, steps, answer)
+                continue
             if n["kind"] == 27:
                 require(n["type_id"] == 0 and n["coerced_type"] == n["captures"] == -1
                         and row(self.nodes, n["left"])["type_id"] == 1, "expected a boolean guard")
@@ -4095,7 +4100,7 @@ class Projection(GeneralLoops):
             if n["kind"] == 10:
                 require(n["right"] >= 0 and (n["type_id"] == 5 or self.steps and n["type_id"] in (1, 4, 6, 8))
                         and row(self.nodes, n["right"])["type_id"] == n["type_id"]
-                        and not n["flags"] & (1 | (1 << 23)), "expected an immutable i64 name")
+                        and not n["flags"] & ((1 << 23) | (not self.steps)), "expected an immutable i64 name")
                 call = row(self.nodes, n["right"])
                 bound = n
             if value is not None and entry["results"]:
@@ -4104,18 +4109,59 @@ class Projection(GeneralLoops):
             self.lift(fn, call, scope, entry, steps, spend)
             if bound is not None and role is None:
                 term = self.term(call["id"], scope)
-                slot = self.bind(fn, bound, 10, scope)
+                slot = self.bind(fn, bound, 10, scope, mutable=bool(bound["flags"] & 1))
                 steps.append(f"G.Let{{{slot}n, G.Share{{{term}}}, ")
                 continue
             require(role is not None, "expected a direct emission call")
             number = self.instruct(fn, call, role, scope, entry, steps, spend, bound is not None or bool(value and entry["results"]))
             if bound is not None:
-                slot = self.bind(fn, bound, 10, scope)
+                slot = self.bind(fn, bound, 10, scope, mutable=bool(bound["flags"] & 1))
                 steps.append(f"G.Let{{{slot}n, G.Share{{{number}}}, ")
             elif value is not None and entry["results"]:
                 return done(f"G.Return{{{answer(number)}}}")
         require(not final or not entry["results"], "missing final return")
         return done(answer())
+
+    def loop_returns(self, n):
+        """Whether a loop in this statement can end the function."""
+        return any(k["kind"] in (28, 29) and any(m["kind"] == 33 for m in self.below(k)) for k in self.below(n))
+
+    def only_computes(self, n, scope):
+        """Whether a statement changes nothing but locals: a loop, an assignment to a name, or an if around them."""
+        if n["kind"] not in (27, 28, 29, 36):
+            return False
+        inside = [*self.below(n)]
+        changes = [m for m in inside if m["kind"] == 36]
+        if any(row(self.nodes, m["left"])["kind"] != 17 for m in changes) or self.emits(n):
+            return False
+        return any(m["kind"] in (28, 29) for m in inside) or any(row(self.nodes, m["left"])["symbol"] in scope for m in changes)
+
+    def compute_locals(self, fn, n, scope, entry, steps, answer):
+        """Run such a statement as one value: the locals that it changes.
+
+        If it can return, the value is a pair of a flag and either the answer
+        or those locals. The record stays as it is, and the statements behind
+        it are read once.
+        """
+        inside = [*self.below(n)]
+        changed = sorted({self.bindings[row(self.nodes, m["left"])["symbol"]]["slot"] for m in inside
+                          if m["kind"] == 36 and row(self.nodes, m["left"])["symbol"] in scope})
+        returns = any(m["kind"] == 33 for m in inside)
+        if "loops" not in entry:
+            require(not entry["index"], "expected loops in the checked function")
+            self.start_loops(fn)
+        done = f"G.Pair{{G.Boolean{{False{{}}}}, {general_loops.state(changed)}}}" if returns else general_loops.state(changed)
+        # The sentinel in place of an enclosing loop gives a loop found here a value.
+        tree = self.loop_statements(fn, [n], scope.copy(), general_loops.Place(
+            entry["results"], entry["loops"], end=done, loop=n, valued=returns))
+        slot = self.hidden_slot(fn, -1 - n["left"], n)
+        steps.append(f"G.Let{{{slot}n, {tree}, ")
+        value = f"G.Name{{{slot}n}}"
+        if returns:
+            value = f"G.Second{{{value}}}"
+            result = answer(value if entry["results"] else None)
+            steps.append(f"G.If{{G.First{{G.Name{{{slot}n}}}}, G.Return{{{result}}}, ")
+        steps.extend(f"G.Let{{{k}n, {part}, " for k, part in general_loops.parts(changed, value))
 
     def append_slice(self, call, scope, entry):
         """Append a whole byte slice parameter to a byte field of the record."""
