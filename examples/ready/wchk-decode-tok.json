@@ -1,0 +1,1 @@
+[{"function": "wchk_decode_tok", "requires": ["if", ["==", "src", ["i32", -2]], ["add-safe", "dtok_base", ["widen", "off"]], ["if", ["signed>=", "src", 0], ["&&", ["<", ["widen", "src"], ["len", ["field", "p", "sources"]]], ["add-safe", ["cell", ["field", "p", "sources"], ["widen", "src"], "token_start"], ["widen", "off"]]], true]]}]

@@ -112,6 +112,11 @@ const UPDATES = {
     f.frame_bytes = add(f.frame_bytes, bytes);
     return offset;
   },
+  life_leaf_stamp(l, leaf) {
+    const high = at(l.frames, l.frame).activation * (1n << 32n);
+    if (high < LOW || high > HIGH) throw new Outside();
+    at(l.leaf_stamps, leaf).value = add(high, l.recursion_epoch);
+  },
   life_note_class_storage_read(l, owner, root) {
     if (!(l.discovery && l.cls_act > 0n && owner === l.island)) return;
     if ((at(l.roots, root).flags & 8n) === 0n) l.cls_read_nonone = 1n;
