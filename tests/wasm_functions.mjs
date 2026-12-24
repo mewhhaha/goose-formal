@@ -483,7 +483,7 @@ class Layout {
       case 'Record': case 'Mutable': {
         const ordinals = new Map()
         for (let c = slot.initial; c?.value; c = c.rest) ordinals.set(c.ordinal, Number(c.offset))
-        this.records.push({ base: slot.address, writable: slot.$ === 'Mutable', ordinals, fields: this.fields(slot) })
+        this.records.push({ base: slot.address, writable: slot.$ === 'Mutable', closed: slot.fields?.$ === 'ReadOnly', ordinals, fields: this.fields(slot) })
         return slot.address
       }
       case 'RefWord': put(before, Number(slot.address), 8, slot.value); this.cells.unshift(Number(slot.address)); return slot.address
@@ -556,7 +556,7 @@ class Answer {
     const { records, tables, output } = this.layout, writable = records.filter(r => r.writable)
     const fields = states.filter(s => s.$ === 'Field' || s.$ === 'EmptyRecord')
     // Some writers take their record as a borrowed one. Its fields tell which it is.
-    const holder = s => records.find(r => s.$ === 'Field' && this.offsets(r).has(s.ordinal)) ?? records[0]
+    const holder = s => records.find(r => !r.closed && s.$ === 'Field' && this.offsets(r).has(s.ordinal)) ?? records[0]
     fields.forEach((s, i) => this.fields(fields.length > 1 ? writable.find(r => r.base === this.f.base(i)) ?? holder(s) : writable[0] ?? holder(s), s))
     const buffer = states.find(s => s.$ === 'Buffer')
     if (buffer) this.rows(output ?? tables.find(t => t.bytes && t.header), items(buffer.prefix).concat(items(buffer.appended)).map(b => [b]))
