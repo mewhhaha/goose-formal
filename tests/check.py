@@ -1241,9 +1241,7 @@ def compiler_runtime(name, folder):
         import array_argument
         array_argument.check(folder)
     elif name == "cc_zero_initializer":
-        import emission_stack
-    emission_stack.verify()
-    import record_output
+        import record_output
         record_output.check(folder)
     elif name in control_words.NAMES:
         control_words.check(folder)
@@ -4279,6 +4277,8 @@ def writer_checks(work):
     number_list.fixture(GOOSEW)
     import cached_search
     cached_search.check(GOOSEW)
+    import emission_stack
+    emission_stack.verify()
     import record_output
     record_output.shapes(GOOSEW)
     import resolve_component
