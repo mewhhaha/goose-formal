@@ -18,7 +18,7 @@ CASES = {
     # The last call goes to one of two functions, whose numbers stand in the other record.
     "cg_sp_call_newnode": [
         ("write instead of a read", "2001420010e50e", "2001420010e60e"), ("another operand", "2001420110e50e", "2001420210e50e"),
-        ("the unchecked function", "41cc046a", "41f4036a"), ("another limit for short numbers", "20114280015a", "20114281015a"),
+        ("the unchecked function", "41cc046a", "41f4036a"), ("another limit for short numbers", "20114280015a0d002009210b", "20114281015a0d002009210b"),
         ("bytes into the events", "41056a410410fd17", "41006a410410fd17"),
     ],
     "cg_sp_call_2": [
@@ -28,7 +28,7 @@ CASES = {
     ],
     "cg_sp_call_delete": [
         ("write instead of a read", "2001420010e50e", "2001420010e60e"), ("another operand", "2001200310e50e", "2001200410e50e"),
-        ("the unchecked function", "41dc046a", "4184046a"), ("another limit for short numbers", "20144280015a", "20144281015a"),
+        ("the unchecked function", "41dc046a", "4184046a"), ("another limit for short numbers", "20144280015a0d00200c210e", "20144281015a0d00200c210e"),
         ("bytes into the events", "41056a410410fd17", "41006a410410fd17"),
     ],
 }
@@ -53,7 +53,7 @@ def check(folder):
     receipt = json.loads((folder / "receipt.json").read_bytes())
     assert {"translation", "total", "satisfiable", "calls", "execution", "compiled"} <= receipt["checks"].keys()
     ir, root, body = checked_rows(folder)
-    nodes, fields, emission = ir["nodes"], body.projected["fields"], body.emission
+    nodes, fields, emission = ir["nodes"], body.records[body.written]["fields"], body.emission
     assert emission["procedure"] and not emission["stores"]
     evidence, changes = json.loads((folder / "capture.json").read_bytes()), []
     # The written record can stand behind others that are only read.
