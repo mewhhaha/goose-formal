@@ -138,3 +138,81 @@ def spelling(tokens, start):
             expect(want == got, "helper source differs from the checked body")
     expect(len(set(bound.values())) == len(names), "helper reuses a name")
     return bound["{name}"]
+
+
+def row_write(get, text, statements, receiver):
+    """Match a new row that reuses the row at a count or is appended.
+
+    let {item} = Row { ... };
+    if {table}.len == {count} { {table}.push({item}); } else { {table}[{count}] = {item}; }
+    {count} += 1;
+
+    The test may also be `{count} < {table}.len` with its arms exchanged. Returns
+    None for another shape. The caller still checks each node it translates.
+    """
+    if len(statements) != 3 or [n["kind"] for n in statements] != [10, 27, 36]:
+        return None
+    local, choice, step = statements
+    literal = get(local["right"]) if local["right"] >= 0 else None
+    if literal is None or literal["kind"] != 26 or choice["third"] < 0:
+        return None
+
+    def bare(n):
+        return n["coerced_type"] == n["captures"] == -1
+
+    def field(i):
+        """A field of the receiver. A dynamic table has one more dereference."""
+        n = get(i)
+        if n["kind"] == 18 and n["integer"] == 23:
+            expect(bare(n), "converted table")
+            n = get(n["left"])
+        base = get(n["left"])
+        expect(n["kind"] == 21 and base["kind"] == 18 and base["integer"] == 23 and bare(n) and bare(base),
+               "expected a field of the record")
+        owner = get(base["left"])
+        expect(owner["kind"] == 17 and owner["symbol"] == receiver and bare(owner), "expected a field of the same record")
+        return n
+
+    def arm(i):
+        block = get(i)
+        expect(block["kind"] == 11 and block["type_id"] == 0 and bare(block), "expected a void block")
+        return operands(get, block["first"], 1)[0]
+
+    def item(n):
+        expect(n["kind"] == 17 and n["symbol"] == local["symbol"] and n["type_id"] == local["type_id"] and bare(n),
+               "expected the new row")
+
+    def builtin(n, name, count):
+        label = get(n["left"])
+        expect(n["kind"] == 20 and text(n) == name and bare(n) and label["kind"] == 17 and text(label) == name,
+               f"expected the {name} builtin")
+        return operands(get, n["first"], count)
+
+    expect(local["flags"] & ((1 << 23) | 1) == 0 and local["left"] == -1 and bare(local) and bare(literal)
+           and literal["type_id"] == local["type_id"] and local["symbol"] >= 0, "expected an immutable new row")
+    test = get(choice["left"])
+    expect(choice["type_id"] == 0 and text(choice) == "if" and bare(choice) and test["kind"] == 19
+           and test["type_id"] == 1 and test["symbol"] == -1 and bare(test)
+           and (test["integer"], text(test)) in ((37, "=="), (39, "<")), "expected a test of the count")
+    count = field(test["left"])
+    size, = builtin(get(test["right"]), "len", 1)
+    table = field(size["id"])
+    equal = test["integer"] == 37
+    push, store = (arm(choice[k]) for k in (("right", "third") if equal else ("third", "right")))
+    target, value = builtin(push, "push", 2)
+    item(value)
+    place = get(store["left"])
+    expect(store["kind"] == 36 and store["type_id"] == 0 and store["integer"] == 36 and text(store) == "="
+           and store["symbol"] == -1 and bare(store) and place["kind"] == 22 and bare(place)
+           and place["first"] == place["third"] == place["symbol"] == -1, "expected a plain row store")
+    item(get(store["right"]))
+    one = get(step["right"]) if step["right"] >= 0 else None
+    expect(step["type_id"] == 0 and step["symbol"] == -1 and bare(step)
+           and ((step["integer"], text(step)) == (34, "++") and one is None
+                or (step["integer"], text(step)) == (26, "+=") and one is not None and one["kind"] == 12
+                and one["integer"] == 1 and one["type_id"] == ITEM and bare(one)), "expected one increment")
+    expect(all(field(i)["symbol"] == table["symbol"] for i in (target["id"], place["left"]))
+           and all(field(i)["symbol"] == count["symbol"] for i in (place["right"], step["left"]))
+           and count["symbol"] != table["symbol"] and count["type_id"] == ITEM, "expected one table and its count")
+    return {"local": local, "literal": literal, "choice": choice, "test": test, "table": table, "count": count,
+            "push": push, "store": store, "place": place, "step": step, "equal": equal}

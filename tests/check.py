@@ -1525,6 +1525,9 @@ def compiler_runtime(name, folder):
     elif name == "opt_add_nonneg":
         import slot_append
         slot_append.check(folder, GOOSEW)
+    elif name in ("push_instantiation", "life_push_future"):
+        import row_slot
+        row_slot.check(folder, GOOSEW if name == "push_instantiation" else None)
     elif name == "opt_add_guard_raw":
         import guard_append
         guard_append.check(folder, GOOSEW)
@@ -4297,6 +4300,8 @@ def writer_checks(work):
     procedure_attacks.verify()
     import procedure_sources
     procedure_sources.check(GOOSEW)
+    import emission_stack
+    emission_stack.verify()
     import record_output
     record_output.shapes(GOOSEW)
     import resolve_component

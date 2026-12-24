@@ -1371,6 +1371,9 @@ def store32(offset: Nat, stack: Stack, ls: Locals, state: State) -> Flow:
       write_cell(index,Nat.add(at,off),cols,4n,S.Scalar{Bool.pick(Nat,b,1n,0n)},ls,s,st)
     case off Push{Offset{x},Push{Frame{at},s}} st:
       stage(Nat.add(at,off),4n,S.Scalar{B.low(32n,x)},ls,s,st)
+    # An i32 argument already has at most 32 bits.
+    case off Push{Full32{x},Push{Frame{at},s}} st:
+      stage(Nat.add(at,off),4n,S.Scalar{x},ls,s,st)
     # Inlining can fold a narrowed constructor argument into i32.const.
     case off Push{Small{x},Push{Frame{at},s}} st:
       stage(Nat.add(at,off),4n,S.Scalar{B.low(32n,x)},ls,s,st)
@@ -5971,6 +5974,25 @@ def replace_row(st: State, size: Nat, at: Nat, i: Nat, ls: Locals, s: Stack, fie
       Fork{ok,Run{ls,s,Linking{Writing{sp,Nil{},Nil{},0n,0n,cap,area},fields,xs,change}},Trap{}}
     case _ _: Trap{}
 
+# The header of a table stored inside the record has no pointer of its
+# own. Its address is the address of the field.
+def inside(value: Slot, address: Slot) -> Slot:
+  match value:
+    case Inline{rows}: Header{0n,rows}
+    case _: address
+
+def header_address(address: Slot, fields: Slot) -> Slot:
+  match address:
+    case Mutable{ptr,+at,old}: inside(field(fields,at),Mutable{ptr,at,old})
+    case other: other
+
+def header_access(i: Instr, s: Stack, fields: Slot) -> Stack:
+  match i s:
+    case Load32{off} Push{p,rest}: Push{header_address(p,fields),rest}
+    case Load64{} Push{p,rest}: Push{header_address(p,fields),rest}
+    case Store32{off} Push{v,Push{p,rest}}: Push{v,Push{header_address(p,fields),rest}}
+    case _ other: other
+
 # A record that reuses a spare row or appends one, and then updates its
 # scalar fields. Linking keeps the table and the fields apart, so a load
 # after either write sees the current version.
@@ -5981,6 +6003,10 @@ def extend_step(+inst: Instr, +stack: Stack, +ls: Locals, +st: State, +fields: S
       push(loaded32(field(fields,at)),ls,s,Linking{st,fields,xs,edit})
     case Store64{} Push{Long{x},Push{Existing{i,Reserved{cols},at},s}}:
       revise_cell(cols,at,8n,x,i,ls,s,st,fields,xs,edit)
+    case Load8{} Push{Mutable{ptr,at,old},s}:
+      load_field(field(fields,at),False{},ls,s,Linking{st,fields,xs,edit})
+    case Eq64{} Push{SavedLength{n,j},Push{Long{i},s}}:
+      Run{ls,Push{Flag{Nat.is_eq(i,n)},s},Linking{st,fields,xs,edit}}
     # The guard compares the signed count with the zero-extended length.
     case LtS64{} Push{SavedLength{n,j},Push{Long{i},s}}:
       Run{ls,Push{Flag{Cmp.is_lt(Z.compare(i,n))},s},Linking{st,fields,xs,edit}}
@@ -5991,7 +6017,9 @@ def extend_step(+inst: Instr, +stack: Stack, +ls: Locals, +st: State, +fields: S
 
 def extend_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
   match state:
-    case Linking{st,fields,rows,edit}: extend_step(i,s,ls,st,fields,rows,edit,m,budget)
+    case Linking{st,+fields,rows,edit}:
+      +op = i
+      extend_step(op,header_access(op,s,fields),ls,st,fields,rows,edit,m,budget)
     case _: Trap{}
 
 # The receiver as a read-only callee sees it before the first write.
@@ -6053,10 +6081,14 @@ def extend_start(+ls: Locals, receiver: Slot) -> Flow:
     case Mutable{ptr,0n,Entry{off,key,Header{h,Rows{p,+stride,Reserved{+cols},+xs}},rest}}:
       cells : Slot = Entry{off,key,Header{h,Rows{p,stride,Reserved{cols},xs}},rest}
       Run{ls,EmptyStack{},Linking{row_writer(stride,cols,xs),cells,xs,Unknown{}}}
+    case Mutable{ptr,0n,Entry{off,key,Inline{Rows{p,+stride,Reserved{+cols},+xs}},rest}}:
+      cells : Slot = Entry{off,key,Inline{Rows{p,stride,Reserved{cols},xs}},rest}
+      Run{ls,EmptyStack{},Linking{row_writer(stride,cols,xs),cells,xs,Unknown{}}}
     case _: Trap{}
 
 def extended(fields: Slot, table: S.Value) -> S.Value:
   match fields:
+    case Entry{off,key,Inline{rows},rest}: S.put(key,table,snapshot(rest))
     case Entry{off,key,Header{h,rows},rest}: S.put(key,table,snapshot(rest))
     case _: S.Fault{}
 
@@ -8181,6 +8213,75 @@ def emission_open(ls: Locals, base: Slot, +room: Nat, +code: Code, +sites: List<
     case Record{+r,0n,+fields}:
       emission_run(visits(code),Reach{reopen(ls,r,fields,buffer_bytes(fields),0n,room),code,Nil{}},r,fields,sites,keys,m)
     case _: S.Fault{}
+
+# The frame that the compiler reserves around a body: one prologue, one
+# write of the raised pointer and one that restores it.
+def counts_frame(code: Code, +scale: Nat) -> Nat:
+  match code:
+    case End{}: 0n
+    case Step{ReadFrame{},tail}: Nat.add(scale,counts_frame(tail,scale))
+    case Step{WriteFrame{},tail}: Nat.add(scale,counts_frame(tail,scale))
+    case Step{inst,tail}: counts_frame(tail,scale)
+    case Block{body,tail}: Nat.add(counts_frame(body,scale),counts_frame(tail,scale))
+    # A write in a loop can run any number of times.
+    case Loop{body,tail}: Nat.add(counts_frame(body,4n),counts_frame(tail,scale))
+    case Call{i,n,body,tail}: counts_frame(tail,scale)
+    case IfVoid{yes,tail}: Nat.add(counts_frame(yes,scale),counts_frame(tail,scale))
+    case IfElse{yes,no,tail}: Nat.add(counts_frame(yes,scale),Nat.add(counts_frame(no,scale),counts_frame(tail,scale)))
+    case If32{yes,no,tail}: Nat.add(counts_frame(yes,scale),Nat.add(counts_frame(no,scale),counts_frame(tail,scale)))
+    case If64{yes,no,tail}: Nat.add(counts_frame(yes,scale),Nat.add(counts_frame(no,scale),counts_frame(tail,scale)))
+
+# The first write after the prologue takes the end of the frame from the
+# local that the prologue left it in. Only the limit check comes before it.
+def raises(code: Code, +i: Nat) -> Bool:
+  match code:
+    case Step{Get{j},Step{WriteFrame{},tail}}: Nat.is_eq(i,j)
+    case Step{ReadFrame{},tail}: False{}
+    case Step{WriteFrame{},tail}: False{}
+    case Step{Set{j},tail}: Bool.and(Bool.not(Nat.is_eq(i,j)),raises(tail,i))
+    case Step{Tee{j},tail}: Bool.and(Bool.not(Nat.is_eq(i,j)),raises(tail,i))
+    case Step{Ones64{j},tail}: Bool.and(Bool.not(Nat.is_eq(i,j)),raises(tail,i))
+    case Step{inst,tail}: raises(tail,i)
+    case IfVoid{+yes,tail}: Bool.and(Bool.not(assigns(yes,i)),Bool.and(Nat.is_eq(counts_frame(yes,1n),0n),raises(tail,i)))
+    case _: False{}
+
+def opens_frame(code: Code) -> Bool:
+  match code:
+    case Step{ReadFrame{},Step{Tee{i},Step{FrameAdd{size},Step{Tee{j},tail}}}}: raises(tail,j)
+    case Step{ReadFrame{},Step{Tee{i},Step{Small32{n},Step{Add32{},Step{Tee{j},tail}}}}}: raises(tail,j)
+    case _: False{}
+
+# A body of that form uses exactly the frame that its prologue names. The
+# final check of the pointer rules out any other third access.
+def tidy_frame(+code: Code) -> Bool:
+  +n = counts_frame(code,1n)
+  Bool.or(Nat.is_eq(n,0n),Bool.and(Nat.is_eq(n,3n),opens_frame(code)))
+
+def frame_use(tidy: Bool, frames: Frames) -> Nat:
+  match tidy frames:
+    case True{} Depth{n,child}: n
+    case False{} Depth{n,child}: larger(scratch(),n)
+
+# The stack that a body and its callees can use while they are live. The
+# runner lets every other body move the pointer by the scratch size.
+def framed_use(code: Code) -> Frames:
+  match code:
+    case End{}: Depth{0n,0n}
+    case Step{inst,tail}: framed_use(tail)
+    case Block{body,tail}: join_frames(framed_use(body),framed_use(tail))
+    case Loop{body,tail}: join_frames(framed_use(body),framed_use(tail))
+    case Call{i,n,+body,tail}:
+      +inner = stack_frames(body)
+      join_frames(Depth{0n,Nat.add(frame_use(tidy_frame(body),inner),peak(framed_use(body)))},framed_use(tail))
+    case IfVoid{yes,tail}: join_frames(framed_use(yes),framed_use(tail))
+    case IfElse{yes,no,tail}: join_frames(framed_use(yes),join_frames(framed_use(no),framed_use(tail)))
+    case If32{yes,no,tail}: join_frames(framed_use(yes),join_frames(framed_use(no),framed_use(tail)))
+    case If64{yes,no,tail}: join_frames(framed_use(yes),join_frames(framed_use(no),framed_use(tail)))
+
+# Runners that give each call a frame region of its own do not compare
+# their sum with a limit. The stated reservation has to cover it.
+def frame_total(+code: Code) -> Nat:
+  Nat.add(frame_use(tidy_frame(code),stack_frames(code)),peak(framed_use(code)))
 
 def run_emission(+code: Code, +ls: Locals, +m: Nat, +sites: List<&2,Site>, +keys: List<&2,Nat>, +room: Nat) -> S.Value:
   emission_open(ls,get(ls,0n),room,code,sites,keys,m)
