@@ -3060,7 +3060,7 @@ def audit_inputs(kernel, signature, capture, function, target):
     bound = {}
     if holds_variables(root) and (flags or images or (target or {}).get("output_globals") or writer or emission or link):
         raise ValueError("unsupported data beside module variables")
-    moved = {f["offset"]: at for f, (_, at) in zip(records[0]["observed"], places(records[0]))} if holds_variables(root) else {}
+    moved = {f["offset"]: at for f, (_, at) in zip(records[0]["observed"], places(records[0], target["variable_step"]))} if target is not None and holds_variables(root) else {}
     procedure = emission if emission and emission.get("procedure") else None
     for position, (first, observed) in enumerate(groups):
         beside = procedure and position != written_record(root)
@@ -3287,10 +3287,10 @@ def audit_inputs(kernel, signature, capture, function, target):
         index = values[i - len(fields)] if projected else i - int(bool(ref) and i > 1)
         env = constructor("Goose_3a_Bind", nat(index), value, env)
         bound[index] = slot
-    if holds_variables(root):
+    if target is not None and holds_variables(root):
         # The code has no parameter for this record. It names each variable by its address.
         listed = constructor("Wasm_3a_NoPlace")
-        for a, at in reversed(places(records[0])):
+        for a, at in reversed(places(records[0], target["variable_step"])):
             if a >= 1 << 20:
                 raise ValueError("invalid address of a module variable")
             listed = constructor("Wasm_3a_Place", nat(a & 127), nat(a >> 7 & 127), nat(a >> 14), nat(at, 8191), listed)

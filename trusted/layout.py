@@ -185,6 +185,25 @@ class Layout:
             "body_offset": base, "instruction_offset": base + body.i, "end_offset": base + length,
         }
 
+    def variable_step(self, entries):
+        """A distance that no pointer in these bodies can cross with the offset of a load or store.
+
+        The machine lists the variables that a function uses at multiples of
+        this step. It adds no number to a pointer that is not at offset zero.
+        """
+        from .linkage import MEMORY, OPERANDS, direct_calls
+        largest = 0
+        for entry in entries:
+            _, offset, length = self.bodies[entry["function_index"] - self.imported]
+            start = offset + entry["instruction_offset"] - entry["body_offset"]
+            found = []
+            direct_calls(self.code, start, offset + length, found)
+            for i in found:
+                if OPERANDS[self.code[i]] == MEMORY:
+                    largest = max(largest, Reader(self.code[i + 2:i + 7]).u32())
+        # A load can also name the last word of an array header, or a second word.
+        return largest // 32 * 32 + 64
+
 
 def layout(module):
     r = Reader(module)
@@ -512,6 +531,8 @@ def audit_layout(module, target, functions):
         image = target["static_data"]
         expect(functions[0].get("writer") and image == parsed.image(image["address"], len(image["bytes"])),
                "saved literal differs from the module data section")
+    step = parsed.variable_step([target, *target.get("callees", [])]) if holds_variables(functions[0]) else None
+    expect(target.get("variable_step") == step, "offsets of the module variables do not fit the code")
     pages = False
     for position, entry in enumerate([target, *target.get("callees", [])]):
         reader, actual, fields = parsed.body(entry["function_index"])

@@ -4386,6 +4386,8 @@ def writer_checks(work):
     step_sources.check(GOOSEW)
     import entry_conditions
     entry_conditions.check(GOOSEW)
+    import module_variables
+    module_variables.check(GOOSEW)
     import emission_stack
     emission_stack.verify()
     import record_output

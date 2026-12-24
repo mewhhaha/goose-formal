@@ -313,15 +313,16 @@ def holds_variables(function):
     return any(record.get("variables") for record in projected_records(function))
 
 
-def places(record):
+def places(record, step):
     """The address of each observed module variable and its offset in the machine's record.
 
     Bend counts offsets in unary, so the variables are moved next to each
-    other. Each keeps a part of its own, larger than any variable.
+    other. The step is larger than every offset in the code. So no pointer
+    to one variable reaches another one, which memory holds elsewhere.
     """
     fields = [f for f in record["observed"] if "through" not in f]
     require(len(fields) == len(record["observed"]), "unsupported part of a module variable")
-    return [(1024 + f["offset"], 32 * i) for i, f in enumerate(fields)]
+    return [(1024 + f["offset"], step * (i + 1)) for i, f in enumerate(fields)]
 
 
 def leading_records(function):

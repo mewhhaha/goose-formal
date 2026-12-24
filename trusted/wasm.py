@@ -684,7 +684,7 @@ class Target:
             if capture.evidence["functions"][0].get("guarded_push"):
                 # The machine starts from the reserved table of the first cell.
                 order.sort(key=lambda item: not item[1].get("table", {}).get("append"))
-            moved = dict(places(layout)) if layout.get("variables") else {}
+            moved = dict(places(layout, self.metadata["variable_step"])) if layout.get("variables") else {}
             for i, field in reversed(order):
                 offset = moved[1024 + field["offset"]] if moved else field["offset"]
                 if table := field.get("table"):
@@ -815,7 +815,7 @@ class Target:
         if holds_variables(capture.evidence["functions"][0]):
             # The first parameter is no local. The code names its fields by address.
             listed = "W.NoPlace{}"
-            for a, at in reversed(places(capture.records[0])):
+            for a, at in reversed(places(capture.records[0], self.metadata["variable_step"])):
                 expect(a < 1 << 20, "variable address exceeds three signed LEB groups")
                 listed = f"W.Place{{{a & 127}n, {a >> 7 & 127}n, {a >> 14}n, {at}n, {listed}}}"
             locals_ = f"W.VariablesAt{{{listed}, {slots.pop(0)}, {locals_}}}"
@@ -1509,7 +1509,7 @@ def decode(ir, captured, source, indices, module):
     active = set()
     reporter = None
     empty_views = any(n["kind"] == 14 for n in captured.evidence["nodes"])
-    variables = ({a for a, _ in places(captured.records[0])} if holds_variables(functions[0]) else set())
+    variables = ({a for a, _ in places(captured.records[0], 1)} if holds_variables(functions[0]) else set())
     images = (Static({g["address"] for g in captured.globals}, set(), empty_views)
               if captured.writer or captured.globals or empty_views or variables else None)
     if variables:
@@ -1717,6 +1717,8 @@ def decode(ir, captured, source, indices, module):
     if captured.reference:
         meta["record"] = {"bytes": 16, "slice_offset": 0, "position_offset": 8}
     meta["callees"] = [located[i][1] for i in bodies if i != main]
+    if variables:
+        meta["variable_step"] = module.variable_step([meta, *meta["callees"]])
     meta["calls"] = bodies[main].calls
     if nest:
         expect(meta["calls"].count([main, len(functions[0]["params"])]) == len(nest["calls"])
