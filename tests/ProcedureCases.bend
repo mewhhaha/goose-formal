@@ -251,3 +251,88 @@ def beside_opened_honest() ->
 def beside_opened_refused() ->
   {beside_opened(W.ReadOnly{W.Cell{0n,W.Long{5n},W.Cell{8n,bytes(),W.Unknown{}}}}) == S.Fault{} : S.Value}:
   {==}
+
+# The part for single fields and rows. Rows of both tables may change while
+# it is open. The number of rows and every other part stay as they are.
+def two_tables() -> W.Locals:
+  receiver(W.Cell{0n,W.Long{7n},W.Cell{8n,numbers(2000n,3000n),W.Cell{12n,numbers(4000n,5000n),W.Unknown{}}}})
+
+def row_at(field: Nat, at: Nat) -> List<&2,W.Instr>:
+  [W.Get{0n},W.Small32{field},W.Add32{},W.Load32{0n},W.Load64{},W.Wrap64{},W.Const64{at},W.Wrap64{},W.Small32{3n},W.Shl32{},W.Add32{}]
+
+def cells(body: W.Code, plan: W.Plan) -> S.Value:
+  W.run_procedure(0n,body,two_tables(),0n,plan,[0n,1n,2n],8n,0n)
+
+def opened(n: Nat, rest: W.Plan) -> W.Plan:
+  W.Switch{W.Cells{},W.Keep{n,rest}}
+
+def tables(number: Nat, first: Nat, second: Nat) -> S.Value:
+  S.Good{S.Field{0n,S.Word{number},S.Field{1n,S.Table{[[first]]},S.Field{2n,S.Table{[[second]]},S.EmptyRecord{}}}}}
+
+def set_row(field: Nat, at: Nat) -> W.Code:
+  steps(row_at(field,at),alone([W.Const64{9n},W.Store64{}]))
+
+def cells_first_honest() -> {cells(set_row(8n,0n),opened(13n,W.Arrived{})) == tables(7n,9n,42n) : S.Value}:
+  {==}
+
+def cells_second_honest() -> {cells(set_row(12n,0n),opened(13n,W.Arrived{})) == tables(7n,42n,9n) : S.Value}:
+  {==}
+
+# There is only one row, and nothing in this body compares the index.
+def cells_range_refused() -> {cells(set_row(8n,1n),opened(13n,W.Arrived{})) == S.Fault{} : S.Value}:
+  {==}
+
+# A narrower store would leave the upper bytes of the number behind.
+def cells_width_refused() ->
+  {cells(steps(row_at(8n,0n),alone([W.Small32{9n},W.Store32{0n}])),opened(13n,W.Arrived{})) == S.Fault{} : S.Value}:
+  {==}
+
+# One field and two rows, with the first row read back after its store.
+def cells_mixed_honest() ->
+  {cells(steps(row_at(8n,0n),steps([W.Const64{9n},W.Store64{},W.Get{0n}],steps(row_at(8n,0n),alone([W.Load64{},W.Store64{}])))),
+    opened(27n,W.Arrived{})) == tables(9n,9n,42n) : S.Value}:
+  {==}
+
+# The address of a row is forgotten when another part opens.
+def cells_kept_address(first: Nat, second: Nat) -> S.Value:
+  cells(steps(row_at(8n,0n),alone([W.Set{1n},W.Get{1n},W.Const64{9n},W.Store64{}])),opened(first,opened(second,W.Arrived{})))
+
+def cells_address_honest() -> {cells_kept_address(0n,15n) == tables(7n,9n,42n) : S.Value}:
+  {==}
+
+def cells_address_refused() -> {cells_kept_address(12n,3n) == S.Fault{} : S.Value}:
+  {==}
+
+# A table must not lose a row in this part.
+def cells_drop_refused() ->
+  {W.run_procedure(0n,drop_row(0n),two_tables(),0n,opened(19n,W.Arrived{}),[0n,1n,2n],8n,0n) == S.Fault{} : S.Value}:
+  {==}
+
+# A callee may get the record itself, but not a place inside it.
+def cells_lent(place: List<&2,W.Instr>, first: Nat) -> S.Value:
+  W.run_procedure(1n,steps(place,W.Call{W.Groups{0n,0n},1n,store_nine(),W.End{}}),two_tables(),0n,
+    opened(first,W.LendWhole{[0n],[0n],[0n],0n,kept(3n),W.Arrived{}}),[0n,1n,2n],8n,0n)
+
+def cells_lent_honest() -> {cells_lent([W.Get{0n}],1n) == tables(9n,42n,42n) : S.Value}:
+  {==}
+
+def cells_lent_field_refused() -> {cells_lent([W.Get{0n},W.Small32{8n},W.Add32{}],3n) == S.Fault{} : S.Value}:
+  {==}
+
+def cells_lent_row_refused() -> {cells_lent(row_at(8n,0n),11n) == S.Fault{} : S.Value}:
+  {==}
+
+# A frame above the usual 48 bytes needs its prologue in one stretch, and
+# the stated stack has to hold it.
+def wide_frame(first: Nat, second: Nat, limit: Nat) -> S.Value:
+  W.run_procedure(0n,alone([W.ReadFrame{},W.Tee{2n},W.Small32{64n},W.Add32{},W.WriteFrame{},W.Get{2n},W.WriteFrame{}]),
+    receiver(W.Cell{0n,bytes(),W.Unknown{}}),0n,W.Switch{W.Buffer{},W.Keep{first,W.Keep{second,W.Arrived{}}}},[0n],8n,limit)
+
+def wide_frame_honest() -> {wide_frame(5n,2n,64n) == S.Good{S.Field{0n,S.Buffer{[],[]},S.EmptyRecord{}}} : S.Value}:
+  {==}
+
+def wide_frame_limit_refused() -> {wide_frame(5n,2n,63n) == S.Fault{} : S.Value}:
+  {==}
+
+def wide_frame_hidden_refused() -> {wide_frame(4n,3n,64n) == S.Fault{} : S.Value}:
+  {==}

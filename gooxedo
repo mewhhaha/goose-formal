@@ -179,15 +179,16 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Agreement.bend", "Memo.bend", "MemoRo
                      "RelativeCache.bend", "RelativeCases.bend", "RelativeCode.bend", "RelativeDispatch.bend",
                      "RelativeEnter.bend", "RelativeEntry.bend", "RelativeExecution.bend", "RelativeFetch.bend",
                      "RelativeFields.bend", "RelativeFrame.bend", "RelativeKind.bend", "RelativeLoop.bend",
-                     "RelativeProbe.bend", "RelativeQuery.bend", "RelativeRule.bend", "RelativeSource.bend",
-                     "RelativeStable.bend", "RelativeStart.bend", "RelativeStore.bend", "RelativeTest.bend",
+                     "RelativeProbe.bend", "RelativeQuery.bend", "RelativeRoot.bend", "RelativeRule.bend", "RelativeSource.bend",
+                     "RelativeStable.bend", "RelativeText.bend", "RelativeStart.bend", "RelativeStore.bend", "RelativeTest.bend",
                      "RelativeTotal.bend", "RelativeVisit.bend", "RelativeWasm.bend",
                      "StorageAdvance.bend", "StorageAgree.bend", "StorageArray.bend", "StorageBranch.bend",
                      "StorageCache.bend", "StorageCases.bend", "StorageCode.bend", "StorageDispatch.bend",
                      "StorageEnter.bend", "StorageEntry.bend", "StorageExecution.bend", "StorageFetch.bend",
                      "StorageFields.bend", "StorageFrame.bend", "StorageGraph.bend", "StorageLoop.bend",
-                     "StorageProbe.bend", "StorageQuery.bend", "StorageRule.bend", "StorageSlot.bend",
+                     "StorageProbe.bend", "StorageQuery.bend", "StorageRoot.bend", "StorageRule.bend", "StorageSlot.bend",
                      "StorageSource.bend", "StorageStable.bend", "StorageStart.bend", "StorageStore.bend",
+                     "StorageText.bend",
                      "StorageTest.bend", "StorageTotal.bend", "StorageVisit.bend", "StorageWasm.bend",
                      "GuardedSource.bend", "GuardedPath.bend", "NamespaceSource.bend", "RecordSelfSource.bend",
                      "SliceParamSource.bend",
@@ -275,7 +276,7 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Agreement.bend", "Memo.bend", "MemoRo
                      "Literal.bend", "Grid.bend", "Rounding.bend", "FloatFold.bend", "DivideBound.bend", "MulLimit.bend",
                      "Sleb.bend", "SignedGroups.bend", "SignedWrite.bend", "SignedMachine.bend",
                      "Width.bend", "WidthMachine.bend", "Rows.bend", "RowPush.bend", "Event.bend", "EventInstruction.bend", "EventMachine.bend",
-                     "EventAllocation.bend", "EventReturn.bend", "Emission.bend", "EmissionRoom.bend", "EmissionMachine.bend", "NodeWrites.bend", "NodeLinks.bend",
+                     "Allocation.bend", "EventAllocation.bend", "EventReturn.bend", "Emission.bend", "EmissionRoom.bend", "EmissionMachine.bend", "ProcedureCalls.bend", "NodeWrites.bend", "NodeLinks.bend",
                      "OperandRows.bend", "OperandDecision.bend", "OperandSource.bend",
                      "OperandSafety.bend", "OperandMachine.bend",
                      "NodeProjection.bend", "ListLinks.bend", "OrderedLink.bend", "TypeLink.bend",
@@ -303,7 +304,19 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Agreement.bend", "Memo.bend", "MemoRo
                      "ParserBounds.bend", "ParserLiteral.bend", "ParserMachine.bend", "LookMachine.bend",
                      "ByteScan.bend", "Each.bend", "Window.bend", "TokenWindow.bend", "WindowMachine.bend", "TokenCompare.bend", "KeywordMachine.bend",
                      "CompareMachine.bend", "Names.bend", "NameMachine.bend", "Intern.bend",
-                     "Rehash.bend", "Vacancy.bend", "Relocation.bend", "Capacity.bend", "Occupancy.bend", "Buckets.bend")
+                     "Rehash.bend", "Vacancy.bend", "Relocation.bend", "Capacity.bend", "Occupancy.bend", "Buckets.bend",
+                     "MemoStable.bend", "NestedModel.bend", "RegionGraphLater.bend", "RegionRoot.bend", "Rename.bend",
+                     "RenameQuery.bend", "RenameRun.bend", "RenameSlots.bend", "SelfCall.bend", "TailAgree.bend",
+                     "TailCache.bend", "TailCalls.bend", "TailCases.bend", "TailCount.bend", "TailFrames.bend",
+                     "TailGraph.bend", "TailHistory.bend", "TailLevel.bend", "TailLoop.bend", "TailMemo.bend",
+                     "TailModel.bend", "TailNested.bend", "TailParts.bend", "TailPlain.bend", "TailQueries.bend",
+                     "TailRoot.bend", "TailRooted.bend", "TailRule.bend", "TailRun.bend", "TailSafety.bend",
+                     "TailScan.bend", "TailSource.bend", "TailTotal.bend", "TailValue.bend",
+                     "CallCode.bend", "CallExecution.bend", "RegionInduction.bend", "SearchCall.bend",
+                     "StorageInduction.bend", "TailBody.bend", "WidthEffect.bend", "TailCall.bend", "TailCode.bend", "TailEnds.bend",
+                     "TailEnter.bend", "TailExecution.bend", "TailFields.bend", "TailFlow.bend", "TailGrow.bend",
+                     "TailLink.bend", "TailProbe.bend", "TailReply.bend", "TailSearch.bend", "TailSteps.bend",
+                     "TailStore.bend", "TailTests.bend", "TailWalk.bend", "TailWasm.bend")
 SUPPORT_FILES = ("Memory.bend", "Records.bend", "RecordWrite.bend", "Tables.bend", "Store.bend",
                  "Bounds.bend", "Slices.bend", "Packing.bend", "Scan.bend", "Loop.bend")
 USER_PROOFS = ("LAWS.bend", "PROOF.bend")
@@ -542,6 +555,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                           **({"offset_ref": captured.offset_ref} if captured.offset_ref else {}),
                           **({"word_cell": captured.word_cell} if captured.word_cell else {}),
                           **({"emission": captured.emission} if captured.emission else {}),
+                          **({"same": root["same"]} if "same" in (root := captured.evidence["functions"][0]) else {}),
                           **({"written": captured.record_positions[captured.written]}
                              if "written" in (captured.emission or {}) else {}),
                           **({"link": captured.link} if captured.link else {}),
@@ -1093,6 +1107,10 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 f"{stride} * max(0, signed(request) - length) writable bytes before the control block. "
                 "Length and addresses fit u32. The header, payload and allocator metadata are "
                 "disjoint and within fewer than 65536 pages.")
+        elif "steps" in (captured.emission or {}) and "code" not in captured.emission:
+            receipt["assumptions"].append(
+                "The scalar fields, table headers, rows and allocator metadata of the written record are "
+                "pairwise disjoint and disjoint from scratch and every other input.")
         elif captured.writer or captured.emission:
             capacity = str(receipt["wasm"]["spare_bytes"])
             if lengths := receipt["wasm"].get("spare_lengths"):
@@ -1247,7 +1265,8 @@ def report_scope(record):
             if "returns" in scope["entry"]:
                 print("Verified cursor result " + describe(scope["entry"]["returns"]))
         for rule in scope["calls"]:
-            print(f"Checked calls to {rule['function']} against " + describe(rule["requires"]))
+            where = "on entry " if "checked" in rule else ""
+            print(f"Checked calls to {rule['function']} {where}against " + describe(rule["requires"]))
             if "returns" in rule:
                 print(f"Proved substitution for {rule['function']} returning " + describe(rule["returns"]))
 

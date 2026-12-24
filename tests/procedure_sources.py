@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT))
 from trusted import capture
 from tools import extractor
 
-HEADER = """struct Event { start: i32, operand: i32, opcode: u8 }
+HEADER = """struct Event { start: i32 = 0, operand: i32 = 0, opcode: u8 = 0 }
 struct Body { events: Event[>..]&, record_events: bool, code: u8[>..]&, spare: u8[>..]&, labels: i64[>..]&, depth: i64 }
 struct Prog { limit: i64, unused: i64, sizes: i64[>..]&, wide: bool }
 inline fn byte(out: u8[>..]&, value: i64) { out.push((value & 255) as u8); }
@@ -34,6 +34,7 @@ inline fn bump(f: Body&, value: i64) -> i64 { f.depth = f.depth + value; control
 inline fn small(f: Body&, value: i64) -> bool { byte(f.code, 14); if value > 2 { return false; } f.depth = value; return true; }
 inline fn size(p: const Prog&, f: Body&, value: i64) -> i64 { control(f, value); return p.sizes[0] + f.depth; }
 """
+COLUMNS = [("start", "i32"), ("operand", "i32"), ("opcode", "u8")]
 INPUTS = [(rec, kind) for rec in (False, True) for kind in (0, 1, 3, 4)]
 
 
@@ -42,10 +43,12 @@ class Gen:
         """The record that is only read comes before the edited one, after it, or not at all."""
         self.rng, self.beside, self.fresh = rng, beside, 0
         self.callees = [c for c in callees if beside or not c[2]]
+        # Half of the functions also build, change and read whole rows.
+        self.rows = rng.choice([(0, 0, 0), (3, 3, 2)])
 
     def call(self, callee, names):
         name, _, beside = callee
-        return f"{name}({arguments(beside)}, {self.value(names, True)})"
+        return f"{name}({arguments(beside)}, {self.value(names, not self.rows[0])})"
 
     def value(self, names, simple=False):
         r = self.rng
@@ -74,8 +77,8 @@ class Gen:
         """Statements. A final list may return early."""
         r, out, names = self.rng, [], list(names)
         for _ in range(r.randrange(1, 5)):
-            kind = r.choices(["control", "byte", "push", "pop", "depth", "flag", "let", "if", "early", "local", "whole"],
-                             [5, 3, 3, 2, 3, 1, 3, 4 if depth else 0, 2 if final and depth else 0, 2, 2])[0]
+            kind = r.choices(["control", "byte", "push", "pop", "depth", "flag", "let", "if", "early", "local", "whole", "row", "cell", "view"],
+                             [5, 3, 3, 2, 3, 1, 3, 4 if depth else 0, 2 if final and depth else 0, 2, 2, *self.rows])[0]
             if kind == "control":
                 out.append(f"control(f, {self.value(names, True)});")
             elif kind == "byte":
@@ -92,6 +95,20 @@ class Gen:
                 self.fresh += 1
                 right = self.value(names) if kind == "let" else f"{r.choice(['local', 'saved'])}(f, {self.value(names, True)})"
                 out.append(f"let n{self.fresh} = {right};")
+                names.append(f"n{self.fresh}")
+            elif kind == "row":
+                parts = [f"{field}: ({self.value(names)}) as {width}" for field, width in COLUMNS]
+                out.append(f"f.events.push(Event {{ {', '.join(p for p in parts if r.random() < 0.8)} }});")
+            elif kind == "cell":
+                field, width = r.choice(COLUMNS)
+                if r.random() < 0.2:
+                    out.append(f"f.labels[{r.randrange(4)}] = {self.value(names)};")
+                else:
+                    out.append(f"f.events[{r.randrange(2)}].{field} = ({self.value(names)}) as {width};")
+            elif kind == "view":
+                self.fresh += 1
+                out.append(f"let v{self.fresh}: const Event& = f.events[{r.randrange(2)}];")
+                out.append(f"let n{self.fresh} = v{self.fresh}.{r.choice(COLUMNS)[0]} as i64 + {self.value(names)};")
                 names.append(f"n{self.fresh}")
             elif kind == "whole" and self.callees:
                 callee = r.choice(self.callees)
@@ -148,7 +165,7 @@ def program(seed, count):
     for at, (name, results, beside) in enumerate(names):
         for rec, kind in INPUTS:
             main += (f"  run{at}({str(rec).lower()}, {kind});\n")
-        runs += (f"fn run{at}(rec: bool, kind: i64) {{ var ev: Event[>..] = []; var co: u8[>..] = [65]; var sp: u8[>..] = [];"
+        runs += (f"fn run{at}(rec: bool, kind: i64) {{ var ev: Event[>..] = [Event {{ start: 1, operand: 2, opcode: 3 }}, Event {{ start: 4, operand: 5, opcode: 6 }}]; var co: u8[>..] = [65]; var sp: u8[>..] = [];"
                  " var la: i64[>..] = [2, 5, 1, 0, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3];"
                  " var f = Body { events: ev, record_events: rec, code: co, spare: sp, labels: la, depth: 4 };"
                  " var si: i64[>..] = [6, 1]; var p = Prog { limit: 3, unused: 8, sizes: si, wide: true };"
@@ -203,12 +220,11 @@ def state(observed, rec, depth, events, code, labels):
         ("labels", f"S.Table{{[{', '.join(f'[{x}n]' for x in labels)}]}}"), ("depth", f"S.Word{{{depth}n}}")])
 
 
-def generated(ir, names, roots):
-    """The model of each function from the other reader, or None if it refuses."""
+def generated(ir, name, root, steps):
+    """The model of a function from the other reader, or None if it refuses."""
     raw = json.dumps(ir).encode()
-    runs = {name: subprocess.run([*extractor.command(len(raw)), name, str(roots[name])], input=raw, capture_output=True)
-            for name in names}
-    return {name: out.stdout.decode() if out.returncode == 0 else None for name, out in runs.items()}
+    out = subprocess.run([*extractor.command(len(raw)), name, f"{'+' if steps else ''}{root}"], input=raw, capture_output=True)
+    return out.stdout.decode() if out.returncode == 0 else None
 
 
 def run(seed, count, goosew):
@@ -225,7 +241,6 @@ def run(seed, count, goosew):
         words = {t["id"]: t["text"] for t in ir["tokens"]}
         roots = {words[n["token"]]: n["id"] for n in ir["nodes"] if n["kind"] == 3}
         why, used, parts, errors = {}, 0, [], []
-        models = generated(ir, [name for name, *_ in names], roots)
         for at, (name, results, beside) in enumerate(names):
             try:
                 body = capture.capture_root(ir, roots[name])
@@ -239,11 +254,12 @@ def run(seed, count, goosew):
                 # A writer of one byte field, which gives only that field.
                 why["byte field"] = why.get("byte field", 0) + 1
                 continue
-            if models[name] is None:
+            model = generated(ir, name, roots[name], body.emission.get("steps"))
+            if model is None:
                 errors.append((name, "refused by the generator"))
                 continue
             used += 1
-            (work / f"Model{at}.bend").write_text(models[name])
+            (work / f"Model{at}.bend").write_text(model)
             observed = {f["name"] for record in [body.projected, *body.projected.get("others", [])]
                         for f in record["observed"]}
             defs = "\n".join(body.definitions)
@@ -251,7 +267,7 @@ def run(seed, count, goosew):
             parts.append(defs)
             for k, (rec, kind) in enumerate(INPUTS):
                 got = native[at * len(INPUTS) + k]
-                start, given = state(observed, rec, 4, [], [65], [2, 5, 1, 0] + [3] * 16)
+                start, given = state(observed, rec, 4, [[1, 2, 3], [4, 5, 6]], [65], [2, 5, 1, 0] + [3] * 16)
                 end, _ = state(observed, got["rec"], got["depth"], got["E"], got["C"], got["L"])
                 if results:
                     end = f"S.Pair{{S.Word{{{got['got']}n}}, {end}}}"

@@ -308,9 +308,16 @@ class Search:
         narrow = Term("Signed_3a_compare32", (field, zero))
         wide = Term("Signed_3a_compare", (Term("Bits_3a_extend", (*widths, field)), zero))
         other = wide if pivot == narrow else narrow
+        lemma = f"D.zero({field.pretty()})"
+        if other in self.decided:
+            # The path has already settled the test at the other width.
+            self.used_guards.add("D.zero")
+            if pivot == narrow:
+                lemma = f"Equal.sym(Cmp, {wide.pretty()}, {narrow.pretty()}, {lemma})"
+            return pivot, other, lemma
         if any(other == t for x in data for t in terms(x)):
             self.used_guards.add("D.zero")
-            return wide, narrow, f"D.zero({field.pretty()})"
+            return wide, narrow, lemma
         return None
 
     def byte_read(self, data):
@@ -523,7 +530,8 @@ class Search:
             if goal == "L.returns" and (lemma := self.product_limit(*data)):
                 return lemma
             steps = []
-            for before, after, lemma in self.same_number(data):
+            while found := next(self.same_number(data), None):
+                before, after, lemma = found
                 self.used_guards.add("same")
                 motive = self.statement([self.render(replace(t, before, abstract("_"))) for t in data])
                 steps.append(f"%{lemma} : {motive}")

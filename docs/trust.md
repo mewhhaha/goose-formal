@@ -1011,6 +1011,34 @@ procedures](../tests/procedure_sources.py) the captured source must give
 the record that the compiled program prints, and so must the model of the
 second reader.
 
+#### Functions that write no code
+
+A function that the older shapes refuse is read by the same rule, one
+statement at a time. Then the record needs neither a code buffer nor a list
+of events. A statement may also
+
+- push a row with several columns, or a scalar row of another width;
+- assign a column of an existing row, also with `+=` and `|=`;
+- name a row of a table through a `const` borrow;
+- return or name a Boolean, i32, u32 or byte.
+
+A name for a row stands for the values that the row had at its declaration.
+Both readers refuse the function when any statement changes a table that has
+such a name. They refuse a call with an effect inside a pushed row or in an
+assignment to a row, because Goose takes the address of the row first.
+The captured evidence marks such a function with `steps`. The kernel derives
+the pushed, popped and revised tables and the written fields from the
+captured statements again, and compares them.
+
+The compiled run may hold the scalar fields and the existing rows of all
+tables at once, as the part `Cells`. A store has to hit one column of one
+existing row, with the width of that column. The length of a table and the
+address of its rows cannot change while this part is open. The model
+assumes that scalar fields, headers, rows and allocator metadata are
+pairwise disjoint, and the receipt lists this.
+
+[Adding a statement kind](statement-kinds.md) lists what a new statement needs.
+
 ### Updates of one record in any order
 
 [`life_clear_kills`](../examples/record_writers/life_clear_kills.json)
@@ -1579,16 +1607,17 @@ theorem checks all four bytes. A frozen cache leaves the row unchanged.
 ### Recursion with a depth limit
 
 A read-only query may call itself if its entry guard bounds an i64
-depth, or if its first local after any guards reads the row at its
-index. The source model and the Wasm model each
+depth, or if its first local after any guards reads the row at one of
+its numbers. The source model and the Wasm model each
 replace a nested call with a copy of the body that has one call less,
 and with a fault once none is left. Both take the number of calls from
 the same guard constant, or from the row count of
 that table plus one. A wrong number can fail a proof but cannot make a
 false one pass, because running out faults and the safety theorem
 excludes faults. The kernel audit checks that every recursive call in
-the Wasm body names the proved function and passes three arguments, or
-two without a depth. It also compares their number with the captured
+the Wasm body names the proved function and passes all its arguments:
+three if the entry guard gives the bound, or the record and one to four
+numbers if the rows do. It also compares their number with the captured
 source calls. The Wasm model has no limit on the machine stack, as for
 other calls.
 
@@ -1665,6 +1694,22 @@ that both edges forward the parameter itself. The kernel check fixes the
 arity of three at both call sites, the `i64` and `bool` parameter types,
 and the absence of nested queries. `Wasm.mode_query` uses the bounds of an
 ordinary recursive table query, because the mode does not limit the path.
+
+### Tail queries with nested searches
+
+`cc_relative_tail_struct` calls itself once a level, outside its field
+loop, and asks four other recursive queries. Some of those ask others in
+turn, so five are linked. The capture allows this only when every query
+uses the caller's two tables. `layered` in the receipt lists how many calls
+each query makes to itself. The check compares those counts with the
+captured source, and a law about each query's code finds its field loop.
+
+`Wasm.layered` links the innermost queries first. Each query gets a depth
+and field budget from the row counts of the caller's tables. An own call
+stays open only inside its function, and any other open call becomes a
+trap. `Wasm.tail_query` then links the function itself with the same
+budgets. The [linkage proof](../src/TailLink.bend) shows that no part of
+the program is left out.
 
 ### Callers of a recursive query
 

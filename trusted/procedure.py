@@ -211,6 +211,17 @@ class Trace:
         return NOTHING
 
 
+def mentions(node):
+    """The locals that a node reads and assigns, in the order of the code."""
+    if node[0] == "Step":
+        if node[1][0] in ("Get", "Set", "Tee"):
+            yield node[1][:2]
+    elif node[0] != "Call":
+        for body in node[1:]:
+            for inner in nodes(body):
+                yield from mentions(inner)
+
+
 class Planner:
     def __init__(self, tables, callees, place, rows=False):
         self.trace = Trace(tables, callees, place, rows)
@@ -249,7 +260,10 @@ class Planner:
                 kept = trace.stack[:-1] if node[0] == "IfVoid" else list(trace.stack)
                 inside = self.items(body)
                 trace.stack = kept
-            found.append({"height": height, "parts": parts, "uses": uses, "inside": inside, "lent": lent})
+            # The locals that hold the address of a table's header before the node.
+            headers = {i: v[1] for i, v in before[0].items() if v and v[0] == "at" and v[2:] == (False,)}
+            found.append({"height": height, "parts": parts, "uses": uses, "inside": inside, "lent": lent,
+                          "headers": headers, "mentions": list(mentions(node))})
         return found
 
     def place_frame(self, items, following):
@@ -280,7 +294,18 @@ class Planner:
     def field(part, code):
         return code if part == BYTES else part[1] if part and len(part) > 1 else None
 
-    def steps(self, items, part, code):
+    @staticmethod
+    def header(items, after, part, code):
+        """A local with the address of a header in the new part that is read again, and the field."""
+        first = {}
+        for kind, i in [m for item in items for m in item["mentions"]] + after:
+            first.setdefault(i, kind)
+        for i, at in items[0]["headers"].items():
+            if first.get(i) == "Get" and (part == CELLS or at == Planner.field(part, code)):
+                return i, at
+        return None
+
+    def steps(self, items, part, code, after=()):
         """A list of steps and the part that is open after them.
 
         A part stays open while its addresses are in use. The next one
@@ -295,8 +320,9 @@ class Planner:
                 else:
                     steps.append(["Keep", n])
 
-        def switch(new):
-            steps.append(["Switch", new])
+        def switch(new, at):
+            held = self.header(items[at:], list(after), new, code) if at < len(items) else None
+            steps.append(["Rebind", (new, *held)] if held else ["Switch", new])
             if new[0] == "Growing":
                 self.opened[new[1]] = self.opened.get(new[1], 0) + 1
 
@@ -313,7 +339,7 @@ class Planner:
                     following = None
                     if part is None:
                         following = self.first(items[j:]) if j < len(items) and items[j]["inside"] is not None else None
-                        switch(following or self.quiet)
+                        switch(following or self.quiet, i + k)
                         part = following or self.quiet
                     keep(len(run) - k)
                     k = len(run)
@@ -328,7 +354,7 @@ class Planner:
                     while cut < want and run[cut]["height"]:
                         cut += 1
                 keep(cut - k)
-                switch(new)
+                switch(new, i + cut)
                 part = new
                 # Go past the write that asked for this part.
                 keep(want + 1 - cut)
@@ -341,7 +367,8 @@ class Planner:
                     for field, n in item["lent"]["rows"].items():
                         self.opened[field] = self.opened.get(field, 0) + n
                 else:
-                    inner, _ = self.steps(item["inside"], part, code)
+                    later = [m for x in items[i + 1:] for m in x["mentions"]] + list(after)
+                    inner, _ = self.steps(item["inside"], part, code, later)
                     steps.append(["Within", inner])
                 part = None
                 i += 1
@@ -352,26 +379,28 @@ def natural(n):
     return f"{n}n"
 
 
+def opening(part):
+    return f"W.{part[0]}{{{', '.join(natural(x) for x in part[1:])}}}"
+
+
 def vector(xs):
     return "[" + ", ".join(natural(x) for x in xs) + "]"
 
 
-def term(steps, same=None):
-    """Render steps as nested constructors.
-
-    `same` is a parameter that holds the header of a table of the record,
-    and the offset of that table. Every new part shows it again.
-    """
+def term(steps):
+    """Render steps as nested constructors."""
     out = "W.Arrived{}"
     for step in reversed(steps):
         kind, value = step
         if kind == "Keep":
             out = f"W.Keep{{{value}n, {out}}}"
         elif kind == "Switch":
-            part = f"W.{value[0]}{{{', '.join(natural(x) for x in value[1:])}}}"
-            out = f"W.Rebind{{{part}, {natural(same[0])}, {natural(same[1])}, {out}}}" if same else f"W.Switch{{{part}, {out}}}"
+            out = f"W.Switch{{{opening(value)}, {out}}}"
+        elif kind == "Rebind":
+            part, i, at = value
+            out = f"W.Rebind{{{opening(part)}, {natural(i)}, {natural(at)}, {out}}}"
         elif kind == "Within":
-            out = f"W.Within{{{term(value, same)}, {out}}}"
+            out = f"W.Within{{{term(value)}, {out}}}"
         else:
             out = f"W.{value['name']}{{{', '.join([*value['operands'], out])}}}"
             if value.get("slices"):
@@ -405,14 +434,12 @@ def plan(captured, bodies, located, indices, main, space, frames):
                 callees[index] = "resolve" if name.startswith("$resolve") else "none"
         positions = record_positions(fn)
         planner = Planner(tables, callees, positions[record_output(fn)], "steps" in emission)
-        same = None
         if "same" in fn:
-            same = fn["same"][0], offsets[fn["same"][1]]
-            planner.trace.locals[same[0]] = ("at", same[1], False)
+            planner.trace.locals[fn["same"][0]] = ("at", offsets[fn["same"][1]], False)
         items = planner.items(nodes(parse(bodies[compiled].code)))
         planner.place_frame(items, None)
         steps, _ = planner.steps(items, None, code)
-        steps = term(steps, same)
+        steps = term(steps)
         room = reserved(emission)
         # A callee runs above the frame of its caller.
         return steps, room, planner.opened, depth, max(peaks[compiled], own[compiled] + stack)

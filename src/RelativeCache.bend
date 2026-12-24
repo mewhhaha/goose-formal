@@ -1,6 +1,6 @@
 import Base
+import ./BINDINGS.bend as N
 import ./Bits.bend as B
-import ./Capture.bend as T
 import ./Contracts.bend as K
 import ./Goose.bend as G
 import ./ImageTypeRule.bend as X
@@ -9,7 +9,6 @@ import ./MemoRows.bend as M
 import ./RegionCache.bend as C
 import ./RegionCacheSource.bend as Y
 import ./RelativeRule.bend as R
-import ./Requires.bend as Q
 import ./Semantics.bend as S
 import ./SizeBounds.bend as L
 import ./SizeClass.bend as D
@@ -21,7 +20,7 @@ def policy(check: Bool,p: S.Policy) -> S.Policy:
 # The memo call checks are the same as for the storage cache. The shift
 # stays a variable in every shared step.
 def guard(check: Bool,id: Nat,+e: G.Expr) -> G.Expr:
-  Bool.pick(G.Expr,check,K.guard(Q.rules(),id,K.enforce(e,Q.rules())),e)
+  Bool.pick(G.Expr,check,K.guard(N.relative_rules(),id,K.enforce(e,N.relative_rules())),e)
 
 # A checked call needs an i32 key inside the table at every callee.
 def Small(check: Bool,i: Nat) -> Data:
@@ -95,7 +94,7 @@ def loaded(+own: Bool,+check: Bool,+p: S.Policy,+ys: List<&2,List<&2,Nat>>,+i: N
 # The setter for a Boolean calls the setter for a two-bit code, which
 # calls the invalidation. Every call check uses the same table length.
 def save(check: Bool,p: S.Policy,+r: S.Value,i: Nat,k: Nat,+b: S.Value) -> S.Value:
-  S.seq(r,S.seq(b,G.execute(guard(check,3n,T.body3()),G.Bind{22n,b,G.Bind{21n,S.word(k),
+  S.seq(r,S.seq(b,G.execute(guard(check,3n,N.relative_set()),G.Bind{22n,b,G.Bind{21n,S.word(k),
     G.Bind{20n,S.word(i),G.Bind{19n,r,G.EmptyEnv{}}}}},p)))
 
 def checked(+check: Bool,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+k: Nat,

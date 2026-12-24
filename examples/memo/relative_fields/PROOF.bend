@@ -5,11 +5,10 @@ import ./ImageTypeRule.bend as X
 import ./ImageTypeTotal.bend as T
 import ./LAWS.bend as L
 import ./Model.bend as M
-import ./RelativeAgree.bend as A
 import ./RelativeCases.bend as P
 import ./RelativeEntry.bend as E
 import ./RelativeRule.bend as Q
-import ./RelativeSource.bend as W
+import ./RelativeRoot.bend as W
 import ./RelativeTotal.bend as U
 import ./Safety.bend as Safety
 import ./Semantics.bend as S
@@ -20,10 +19,10 @@ def translation(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+id: Nat,+
   {M.run(xs,ys,id,own) == G.eval(C.tree(),C.inputs(xs,ys,id,own),S.Exact{}) : S.Value}:
   +v = G.eval(C.tree(),C.inputs(xs,ys,id,own),S.Exact{})
   +r = Q.result(own,S.Exact{},xs,ys,id)
-  Equal.trans(S.Value,M.run(xs,ys,id,own),r,v,A.model(own,xs,ys,id),Equal.sym(S.Value,v,r,W.source(own,S.Exact{},xs,ys,id)))
+  Equal.trans(S.Value,M.run(xs,ys,id,own),r,v,W.model(own,xs,ys,id),Equal.sym(S.Value,v,r,W.source(own,S.Exact{},xs,ys,id)))
 
 def L.relative(xs,ys,id,own):
-  A.model(own,xs,ys,id)
+  W.model(own,xs,ys,id)
 
 # Replace the reply of the rule by the one a case selects.
 def replied(+own: Bool,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+r: X.Reply,

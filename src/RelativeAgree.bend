@@ -1,9 +1,9 @@
 import Base
+import ./BINDINGS.bend as N
 import ./ClonePlan.bend as L
 import ./Goose.bend as G
 import ./ImageTypeRule.bend as X
 import ./LayoutSchedule.bend as O
-import ./Model.bend as M
 import ./RegionCacheSource.bend as Y
 import ./RelativeBranch.bend as B
 import ./RelativeCache.bend as K
@@ -24,10 +24,10 @@ def run(s: S.Schedule,own: Bool,tuple: Bool,xs: List<&2,List<&2,Nat>>,ys: List<&
   U.run(s,own,S.Exact{},tuple,xs,ys,at)
 
 def query0(s: S.Schedule,own: Bool,r: S.Value,i: S.Value) -> S.Value:
-  M.query0(s,r,i,S.bit(own),S.Fault{})
+  N.relative_model(s,r,i,S.bit(own),S.Fault{})
 
 def visit0(s: S.Schedule,own: Bool,v: S.Value,r: S.Value,j: S.Value) -> S.Value:
-  M.query0(s,r,j,S.bit(own),v)
+  N.relative_model(s,r,j,S.bit(own),v)
 
 def Call(+s: S.Schedule,+own: Bool,+xs: List<&2,List<&2,Nat>>) -> Type:
   @+ys: List<&2,List<&2,Nat>> -> @+i: Nat ->
@@ -159,9 +159,9 @@ def whole(sub: S.Schedule,rest: S.Schedule,+own: Bool,+r: S.Value) -> Q.Scope():
 # The part of a query after the choice of its memo shift. The shift is
 # an argument, so no comparison ever expands a memo mask.
 def keyed(sub: S.Schedule,rest: S.Schedule,+own: Bool,+r: S.Value,+i: S.Value,+k: S.Value) -> S.Value:
-  S.bind(M.callee0(r,i,k),+hit => S.choose(F.ne(hit,0n),S.apply(~S.pair,F.eq(hit,2n),r),
+  S.bind(N.relative_load(r,i,k),+hit => S.choose(F.ne(hit,0n),S.apply(~S.pair,F.eq(hit,2n),r),
     S.bind(F.borrow(r,5n,i),+at => S.chain(whole(sub,rest,own,r)(hit,at),+out => S.bind(S.second(out),+q => S.bind(S.first(out),+b =>
-      S.chain(M.callee1(q,i,k,b),+last => S.apply(~S.pair,b,last))))))))
+      S.chain(N.relative_save(q,i,k,b),+last => S.apply(~S.pair,b,last))))))))
 
 def split(+sub: S.Schedule,+tail: S.Schedule,+own: Bool,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
   {query0(S.Query{S.Visit{sub,tail}},own,Y.input(xs,ys),S.word(i)) ==
@@ -282,6 +282,7 @@ def induction(+s: S.Schedule,+shape: Bool,+own: Bool,+xs: List<&2,List<&2,Nat>>,
     case S.Query{fields} False{}: O.absurd(Goal(S.Query{fields},False{},own,xs),O.impossible(valid))
     case S.Visit{sub,tail} True{}: O.absurd(Goal(S.Visit{sub,tail},True{},own,xs),O.impossible(valid))
 
-def model(+own: Bool,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
-  {M.run(xs,ys,i,own) == U.result(own,S.Exact{},xs,ys,i) : S.Value}:
+# One query with fresh budgets, at the top or inside another query.
+def query_result(+own: Bool,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
+  {N.relative_model(R.plan(xs,ys),Y.input(xs,ys),S.word(i),S.bit(own),S.Fault{}) == U.result(own,S.Exact{},xs,ys,i) : S.Value}:
   induction(R.plan(xs,ys),True{},own,xs,L.schedule(1n+S.rows(ys),S.rows(xs)))(ys,i)
