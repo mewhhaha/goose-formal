@@ -122,16 +122,16 @@ class Rounds(Text):
         return super().plain(term)
 
 
-def generalise(types, lemma, new, fresh):
+def generalise(types, lemma, new, fresh, taken=frozenset()):
     """The most specific sides that cover a statement and a new goal, the new variables, and the
     tables whose number of rows they keep."""
-    pairs, kinds, kept = {}, {}, {}
+    pairs, kinds, kept, stays = {}, {}, {}, set()
 
     def opened(a, b, ty):
         if (a, b) not in pairs:
             if ty is None:
                 raise Unsupported(f"no type for the part of a round {a.pretty()[:120]} / {b.pretty()[:120]}")
-            reuse = a.name[1:] in lemma.open and a.name[1:] not in kinds
+            reuse = a.name[1:] in lemma.open and a.name[1:] not in kinds and a.name[1:] not in taken
             name = a.name[1:] if reuse else f"x{next(fresh)}"
             pairs[a, b] = var(name)
             kinds[name] = ty
@@ -151,6 +151,7 @@ def generalise(types, lemma, new, fresh):
 
     def cover(a, b, ty, seen):
         if a == b:
+            stays.update(variables(a))
             return a
         chain = a.name in (".Wasm_3a_SetAt", ".Goose_3a_Bind")
         if (a.name != b.name or len(a.args) != len(b.args) or a.name == "#" or a.name.startswith("$")
@@ -164,7 +165,11 @@ def generalise(types, lemma, new, fresh):
             return Term(a.name, (slot, visit(value, other, kind[1]), visit(rest, tail, kind[2], seen | {slot})))
         return Term(a.name, tuple(visit(x, y, t) for x, y, t in zip(a.args, b.args, types.arguments(a, ty))))
 
-    return tuple(visit(a, b, None) for a, b in zip(lemma.sides, new)), kinds, kept
+    sides = tuple(visit(a, b, None) for a, b in zip(lemma.sides, new))
+    if clash := stays & set(kinds):
+        # A variable that stays in one place and changes in another needs two names.
+        return generalise(types, lemma, new, fresh, taken | clash)
+    return sides, kinds, kept
 
 
 def original(table):
@@ -1071,7 +1076,7 @@ class Loop(Search):
 
     def covers(self, lemma, sides):
         """Whether one statement can hold for both, or what follows the loop differs."""
-        merged, kinds = generalise(self.plan.types, lemma, sides, count(10**6))
+        merged, kinds, _ = generalise(self.plan.types, lemma, sides, count(10**6))
         follows = set().union(*(variables(ahead(t)) for t in merged))
         # A number that is -1 at first and an index later has two forms.
         return not any(ty == "S.Atom" or ty == "S.Value" and x in follows for x, ty in kinds.items())
