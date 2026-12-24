@@ -136,10 +136,6 @@ def cleared(+n: Nat,+end: W.Ended) -> {F.guarded(after0(n,room(n)),end) == end :
     {F.guarded(tests(n,f1(n),f2(n),f3(n),f4(n),f5(n),_),end) == end : W.Ended}
   fitting(n,end)
 
-def ended(+xs: List<&2,Nat>,+t: Nat,+prefix: List<&2,Nat>,+x: Nat,+zero: Bool,+h: Nat,+q: Nat,+i0: Nat,+i1: Nat,+i2: Nat,+i3: Nat,+i4: Nat,+i5: Nat,+i6: Nat,+i7: Nat,+i8: Nat,+i9: Nat,+i10: Nat,+m: Nat) -> W.Ended:
-  +args = Target.inputs(xs,t,prefix,x,zero,h,q,i0,i1,i2,i3,i4,i5,i6,i7,i8,i9,i10)
-  W.buffer_ended(Target.code(),W.get(args,0n),args,m)
-
 # The five numbers, last one first, each with the bytes in front of it.
 def calls(+prefix: List<&2,Nat>,+kind: Nat,+number: Nat,+zero: Bool,+h: Nat) -> F.Calls:
   F.Pending{number,h,L.then(L.close_cast(),L.then(L.pinned(),prefix)),
@@ -152,7 +148,8 @@ def last(+prefix: List<&2,Nat>,+t: Nat,+x: Nat,+zero: Bool,+h: Nat) -> W.Ended:
   N.ending(calls(prefix,B.low(64n,t),B.low(64n,x),zero,h),L.data())
 
 def ran(+xs: List<&2,Nat>,+t: Nat,+prefix: List<&2,Nat>,+x: Nat,+zero: Bool,+h: Nat,+q: Nat,+i0: Nat,+i1: Nat,+i2: Nat,+i3: Nat,+i4: Nat,+i5: Nat,+i6: Nat,+i7: Nat,+i8: Nat,+i9: Nat,+i10: Nat,+m: Nat) ->
-  {ended(xs,t,prefix,x,zero,h,q,i0,i1,i2,i3,i4,i5,i6,i7,i8,i9,i10,m) == F.guarded(after0(S.count(prefix),room(S.count(prefix))),last(prefix,t,x,zero,h)) : W.Ended}:
+  {W.buffer_ended(Target.code(),W.get(Target.inputs(xs,t,prefix,x,zero,h,q,i0,i1,i2,i3,i4,i5,i6,i7,i8,i9,i10),0n),Target.inputs(xs,t,prefix,x,zero,h,q,i0,i1,i2,i3,i4,i5,i6,i7,i8,i9,i10),m) ==
+   F.guarded(after0(S.count(prefix),room(S.count(prefix))),last(prefix,t,x,zero,h)) : W.Ended}:
   match zero:
     case True{}: {==}
     case False{}: {==}
@@ -175,6 +172,25 @@ def spelled(+prefix: List<&2,Nat>,+kind: Nat,+number: Nat,+zero: Bool,+h: Nat,
   %low_number : {P.text(F.ordered(calls(prefix,kind,number,zero,h),P.ClosingCall{L.data()})) == L.fixed(prefix,B.low(64n,kind),_,zero) : List<&2,Nat>}
   written(prefix,kind,number,zero,h)
 
+# These hold for any run, so checking them runs no code.
+def finish(+end: W.Ended,+xs: List<&2,Nat>,+prefix: List<&2,Nat>,+t: Nat,+x: Nat,+zero: Bool,+h: Nat,+m: Nat,
+           run: {end == F.guarded(after0(S.count(prefix),room(S.count(prefix))),last(prefix,t,x,zero,h)) : W.Ended}) ->
+  {W.field_result_of(end,xs,m) == P.result(xs,L.fixed(prefix,B.low(64n,t),B.low(64n,x),zero)) : S.Value}:
+  +kind = B.low(64n,t)
+  +number = B.low(64n,x)
+  %spelled(prefix,kind,number,zero,h,P.masked(64n,t),P.masked(64n,x)) : {W.field_result_of(end,xs,m) == P.result(xs,_) : S.Value}
+  F.finished(end,calls(prefix,kind,number,zero,h),T.writer0(),L.data(),xs,m,
+    Equal.trans(W.Ended,end,F.guarded(after0(S.count(prefix),room(S.count(prefix))),last(prefix,t,x,zero,h)),last(prefix,t,x,zero,h),
+      run,cleared(S.count(prefix),last(prefix,t,x,zero,h))),
+    Caller.written(calls(prefix,kind,number,zero,h),m))
+
+def told(+code: W.Code,+args: W.Locals,+m: Nat,+xs: List<&2,Nat>,+answer: S.Value,
+         start: {xs == W.buffer_prefix(W.get(args,0n)) : List<&2,Nat>},
+         done: {W.field_result_of(W.buffer_ended(code,W.get(args,0n),args,m),xs,m) == answer : S.Value}) ->
+  {W.buffer_writer(code,args,m) == answer : S.Value}:
+  %start : {W.field_result_of(W.buffer_ended(code,W.get(args,0n),args,m),_,m) == answer : S.Value}
+  done
+
 def Target.execution(xs,t,prefix,x,zero,h,q,i0,i1,i2,i3,i4,i5,i6,i7,i8,i9,i10,m):
   +xs = xs
   +t = t
@@ -195,15 +211,10 @@ def Target.execution(xs,t,prefix,x,zero,h,q,i0,i1,i2,i3,i4,i5,i6,i7,i8,i9,i10,m)
   +i9 = i9
   +i10 = i10
   +m = m
-  +end = ended(xs,t,prefix,x,zero,h,q,i0,i1,i2,i3,i4,i5,i6,i7,i8,i9,i10,m)
-  +kind = B.low(64n,t)
-  +number = B.low(64n,x)
-  +answer : S.Atom = S.Buffer{xs,L.fixed(prefix,kind,number,zero)}
+  +args = Target.inputs(xs,t,prefix,x,zero,h,q,i0,i1,i2,i3,i4,i5,i6,i7,i8,i9,i10)
+  +answer : S.Atom = S.Buffer{xs,L.fixed(prefix,B.low(64n,t),B.low(64n,x),zero)}
   +source = G.eval(C.tree(),C.inputs(xs,t,prefix,x,zero),S.Modulo{m})
   %Equal.sym(S.Value,source,S.Good{answer},R.returned(C.tree(),C.inputs(xs,t,prefix,x,zero),m,answer,L.emit(xs,t,prefix,x,zero))) :
-    {W.field_result_of(end,xs,m) == _ : S.Value}
-  %spelled(prefix,kind,number,zero,h,P.masked(64n,t),P.masked(64n,x)) : {W.field_result_of(end,xs,m) == P.result(xs,_) : S.Value}
-  F.finished(end,calls(prefix,kind,number,zero,h),T.writer0(),L.data(),xs,m,
-    Equal.trans(W.Ended,end,F.guarded(after0(S.count(prefix),room(S.count(prefix))),last(prefix,t,x,zero,h)),last(prefix,t,x,zero,h),
-      ran(xs,t,prefix,x,zero,h,q,i0,i1,i2,i3,i4,i5,i6,i7,i8,i9,i10,m),cleared(S.count(prefix),last(prefix,t,x,zero,h))),
-    Caller.written(calls(prefix,kind,number,zero,h),m))
+    {W.buffer_writer(Target.code(),args,m) == _ : S.Value}
+  told(Target.code(),args,m,xs,S.Good{answer},{==},
+    finish(W.buffer_ended(Target.code(),W.get(args,0n),args,m),xs,prefix,t,x,zero,h,m,ran(xs,t,prefix,x,zero,h,q,i0,i1,i2,i3,i4,i5,i6,i7,i8,i9,i10,m)))
