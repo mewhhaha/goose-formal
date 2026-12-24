@@ -9494,6 +9494,7 @@ def procedure_fields(fields: Slot, keys: List<&2,Nat>) -> S.Value:
     case Cell{off,Header{h,Packed{p,n,xs}},rest} key <> more: S.put(key,S.buffer(xs),procedure_fields(rest,more))
     # A byte field that the procedure only reads.
     case Cell{off,Header{h,DirectSlice{p,n,xs}},rest} key <> more: S.put(key,S.view(xs),procedure_fields(rest,more))
+    case Cell{off,Inline{DirectSlice{p,n,xs}},rest} key <> more: S.put(key,S.view(xs),procedure_fields(rest,more))
     case Cell{off,Header{h,Rows{p,w,layout,xs}},rest} key <> more: S.put(key,S.table(xs),procedure_fields(rest,more))
     case Cell{off,value,rest} key <> more: S.put(key,scalar(value),procedure_fields(rest,more))
     case Unknown{} Nil{}: S.blank()

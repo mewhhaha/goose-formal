@@ -18,7 +18,7 @@ from threading import Lock
 
 import proof_callees
 import proof_search
-from proof_stages import Stages
+from proof_stages import Named, Stages
 from proof_terms import FUNCTION, Book, Neutral, Term, Unsupported, natural, variables, wrap
 from trusted.capture import holds_variables, spare_room, walk_parameter
 
@@ -819,6 +819,27 @@ def inspect(bend, run, source, modules, expected):
         return Book((dest / "Inspect.bendtt").read_text())
 
 
+def named_numbers(script):
+    """Give each larger number a name. BendTT writes a number in unary at every place where it occurs.
+
+    The last two lemmas keep their numbers. Their statements name the runner
+    with the arguments of Target.bend, and the kernel sees that two runs are
+    the same without running them only when the arguments are spelled alike.
+    """
+    found = {}
+
+    def name(match):
+        found[int(match[1])] = f"k{match[1]}"
+        return f"k{match[1]}()"
+
+    lines = script.split("\n")
+    start = next(i for i, line in enumerate(lines) if line.startswith("def "))
+    end = next(i for i, line in enumerate(lines) if line.startswith("def ran("))
+    body = re.sub(r"\b(\d{2,})n\b(?!\+)", name, "\n".join(lines[start:end]))
+    numbers = [f"def k{n}() -> Nat:\n  {n}n\n" for n in sorted(found)]
+    return "\n".join([*lines[:start], *numbers, body, *lines[end:]])
+
+
 def execution(book, capture, wasm, target):
     """Compare the compiled body with the source on every path."""
     params = {f"p{i}": capture.param_type(i) for i in range(len(capture.parameters))}
@@ -876,17 +897,9 @@ def execution(book, capture, wasm, target):
         start += "import ./QueryByte.bend as Y\n"
     if "edit" in machine.used_guards:
         start += "import ./RowEdit.bend as E\n"
-    return (
-        "\n\n".join(
-            [
-                start,
-                *machine.definitions,
-                *machine.helpers,
-                f"def Target.execution({', '.join(ps)}):\n{duplicate}  {term}",
-            ]
-        )
-        + "\n"
-    )
+    script = "\n\n".join([start, *machine.definitions, *machine.helpers,
+                          f"def Target.execution({', '.join(ps)}):\n{duplicate}  {term}"]) + "\n"
+    return named_numbers(script) if stepwise(capture) and clears_many(capture) else script
 
 
 def proof(book, capture, contracts, expected, target, supplied_laws=False, wasm=None):
@@ -1033,6 +1046,10 @@ def opened(book, capture, names):
     return keys, place, record, fields, (program, locals_, order)
 
 
+def clears_many(capture):
+    return len(capture.emission.get("clears", ())) > 6
+
+
 def started(book, capture, wasm, names):
     """The run of a procedure below its stack check, and the arguments of the lemma that joins the two."""
     how = wasm["procedure"]
@@ -1045,7 +1062,8 @@ def started(book, capture, wasm, names):
     begun = book.invoke("ProcedureRun_3a_begun", (
         natural(how["depth"]), program[0], locals_, abstract("m"), program[1], order,
         room, natural(how["stack"]), book.unquote(record), book.unquote(fields)))
-    split = how["depth"] or "steps" not in capture.emission
+    # Many tables that are cleared one by one take too long in one go.
+    split = how["depth"] or "steps" not in capture.emission or clears_many(capture)
     return begun, (keys, place, record, fields, parts if split else None)
 
 
@@ -1136,6 +1154,8 @@ def joined(book, capture, wasm, names, types, run, keys, place, record, fields, 
     found = f"W.module_record({inputs})" if place is None else f"W.get({inputs},{place}n)"
     before = []
     if parts:
+        if stages is None and clears_many(capture):
+            stages = Named(book, types)
         before, whole, result = staged(book, how, types, wasm, given, args, names, record, fields, keys, parts, stages)
         run = run(result) if callable(run) else run
         before.append(f"def agreed({binders}) ->\n  {{{result.pretty()} ==\n    {source} : S.Value}}:\n  {run}")

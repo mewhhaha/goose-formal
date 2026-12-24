@@ -25,7 +25,7 @@ import proof_search
 import proof_writers
 from tools import ci_timing, extractor, workers
 from trusted import bend as elaborator, byte_machine, modulecheck, syntax
-from trusted.capture import Selector, by_value, capture_root, described, replay_rows
+from trusted.capture import Selector, by_value, capture_root, described, holds_variables, places, replay_rows
 from trusted.contracts import describe, read_contracts, render, return_value, unique_keys
 from trusted.kernel import VERDICT, audit, digest, kernel_check, kernel_path
 from trusted.layout import checked_indices, layout
@@ -912,10 +912,23 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             "A channel of the data stack is free when the local array is opened. The channel and the frame do not "
             "overlap the inputs or each other, and every push finds room in the channel and in memory. "
             "The program stops when a push finds no room.")
+    # The module variables are an input of the theorem and no parameter of the function.
+    hidden = holds_variables(captured.evidence["functions"][0])
+
+    def declared(place):
+        return place + 1 - hidden
+
     for i, layout in enumerate(captured.records):
         description = described(layout)
-        place = captured.record_positions[i]
-        position = "leading" if not place else f"parameter {place + 1}"
+        if layout.get("variables"):
+            names = ", ".join(f"{f['name']} at address {address}" for f, (address, _) in zip(layout["observed"], places(layout, 1)))
+            receipt["assumptions"].append(
+                "The record module stands for the module variables that the function or a callee uses. It is no parameter of the "
+                "function, and record parameters are counted without it. Its projected inputs are the values of these variables "
+                f"on entry, in declaration order: {names}. No other code changes them during the call.")
+            continue
+        place = declared(captured.record_positions[i])
+        position = "leading" if place == 1 else f"parameter {place}"
         if by_value(layout):
             receipt["assumptions"].append(
                 f"The {position} {layout['name']} value arrives as the address of a complete record that stays "
@@ -928,7 +941,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
     if same := captured.evidence["functions"][0].get("same"):
         field, = (f["name"] for f in captured.written_fields if f["ordinal"] == same[1])
         receipt["assumptions"].append(
-            f"Parameter {same[0] + 1} is the field {field} of the record. The theorem says nothing about another table.")
+            f"Parameter {declared(same[0])} is the field {field} of the record. The theorem says nothing about another table.")
     if len(captured.records) > 1:
         receipt["assumptions"].append(
             "Each reference obeys its Goose borrowing rules. All projections of shared bytes must agree.")
@@ -942,6 +955,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
     procedure = captured.emission if (captured.emission or {}).get("procedure") else None
     if captured.projected:
         taken = procedure["pops"] if procedure else []
+        cleared = procedure.get("clears", []) if procedure else []
 
         def changed(i):
             return any(captured.fields[i] is f for f in captured.written_fields)
@@ -954,20 +968,30 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 receipt["assumptions"].append(f"p{i} is a live byte buffer in element order. {effect}")
                 continue
             columns = ", ".join(f"{c['name']} at ordinal {c['ordinal']}" for c in table["columns"])
-            access = "writable exclusive" if table.get("append") or table.get("revise") or table.get("grow") or captured.link or changed(i) and captured.fields[i]["ordinal"] in taken else "read-only"
+            access = "writable exclusive" if table.get("append") or table.get("revise") or table.get("grow") or captured.link or changed(i) and captured.fields[i]["ordinal"] in {*taken, *cleared} else "read-only"
             receipt["assumptions"].append(
                 f"p{i} is a live {access} table of rows in declaration order. "
                 f"Each observed scalar has its declared bit width. Missing trailing values denote zero. "
                 f"Observed columns are {columns or 'none'}.")
         if procedure and len(captured.records) > 1:
-            place = captured.record_positions[captured.written] + 1
-            receipt["assumptions"].append(
-                f"Record parameter {place} is exclusive and the only one that is written. Its fields, table headers and table "
-                "contents, with their free space, are disjoint from every other record parameter and everything behind it.")
+            others = "every other record parameter and everything behind it"
+            if captured.records[captured.written].get("variables"):
+                receipt["assumptions"].append(
+                    "Only the module variables are written. Their storage, table headers and table contents, with their free "
+                    f"space, are disjoint from {others}. So no record parameter may be a variable or a row of a variable.")
+            else:
+                if hidden:
+                    others += (", and from every module variable listed above with its table header and table contents. "
+                               "So it may not be a variable or a row of a variable")
+                receipt["assumptions"].append(
+                    f"Record parameter {declared(captured.record_positions[captured.written])} is exclusive and the only one that "
+                    "is written. Its fields, table headers and table contents, with their free space, are disjoint from "
+                    f"{others}.")
         if procedure:
             receipt["assumptions"].append(
-                ("The result pairs the returned number with the receiver projected onto its observed fields after the call."
-                 if captured.results else "The result is the receiver projected onto its observed fields after the call."))
+                ("The result pairs the returned number with the " if captured.results else "The result is the ")
+                + ("record module" if captured.records[captured.written].get("variables") else "receiver")
+                + " projected onto its observed fields after the call.")
         if captured.revision is not None:
             output = ("The result pairs the scalar answer with the receiver projected onto the entire updated table. "
                       if captured.results else "The result is the receiver projected onto the entire updated table. ")
@@ -1048,7 +1072,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "The result is the receiver projected onto every updated table. "
                 "No table changes its length or moves. Earlier stores are visible to later loads.")
         elif captured.collected is not None:
-            place = captured.record_positions[captured.output_record] + 1
+            place = declared(captured.record_positions[captured.output_record])
             receipt["assumptions"].append(
                 f"Parameter {place} is an exclusive growing array that owns its pool. Its header, elements and pool are "
                 "pairwise disjoint and disjoint from every other input. The pool cursor is the end of the last element, "
@@ -1072,7 +1096,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "metadata are disjoint from all records, from the headers and contents of their tables and "
                 f"from all static data. The result is the final contents of p{captured.output_input}.")
         elif captured.stores:
-            names = ", ".join(str(captured.record_positions[i] + 1) for i in captured.stores)
+            names = ", ".join(str(declared(captured.record_positions[i])) for i in captured.stores)
             receipt["assumptions"].append(
                 "The referenced record is exclusive. Its fields, slice headers and slice contents are pairwise "
                 "disjoint and disjoint from every other input. Slice lengths are unchanged. "
@@ -1086,9 +1110,10 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 writable, = [i for i, r in enumerate(captured.records) if not r["name"].startswith("const ")]
             else:
                 writable = captured.receiver
-            writable = captured.record_positions[writable] + 1
+            writable = ("The record module" if captured.records[writable].get("variables") else
+                        f"Record parameter {declared(captured.record_positions[writable])}")
             receipt["assumptions"].append(
-                f"Record parameter {writable} is writable and disjoint from every other input, "
+                f"{writable} is writable and disjoint from every other input, "
                 "including the headers and contents of any observed tables. "
                 + ("The result pairs the Boolean answer with the final projection of that record."
                    if captured.results else "The result is the final projection of that record."))
@@ -1112,8 +1137,10 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "the token and the message of that call, if there is one. Nothing is claimed about its effect.")
         elif not captured.results:
             receipt["assumptions"].append(
-                "The referenced record is exclusive and disjoint from all other inputs. "
-                "The result is the final projection of every read or written field.")
+                ("The storage of the module variables, their table headers and their table contents are disjoint from "
+                 "all other inputs. " if hidden and len(captured.records) == 1 else
+                 "The referenced record is exclusive and disjoint from all other inputs. ")
+                + "The result is the final projection of every read or written field.")
     if captured.returns_view:
         receipt["assumptions"].append(
             "Slice results expose their offset, length and backing bytes. The pointer of a literal empty "
@@ -1194,6 +1221,10 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "The immutable slice occupies valid linear memory at its packed address, "
                 "with address + length <= 2^32.")
         for layout in captured.records:
+            if layout.get("variables"):
+                receipt["assumptions"].append(
+                    "Linear memory holds each listed module variable at its address, in little-endian order.")
+                continue
             shape = "aligned root frame" if "frame_offsets" in layout else "packed record"
             receipt["assumptions"].append(
                 f"The {layout['bytes']}-byte {shape} fits in linear memory at its "
@@ -1229,6 +1260,10 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                     receipt["assumptions"].append(
                         f"The arena cursor of p{i}, field {field['name']}, is at the end of its last row. The cursor and the "
                         "header length are writable and disjoint from the rows, scratch and other live fields.")
+                elif field["ordinal"] in cleared:
+                    receipt["assumptions"].append(
+                        f"A call can remove all rows of p{i}, field {field['name']}. Its header length and its arena cursor are "
+                        "writable and disjoint from scratch and other live fields. The table base stays where it is.")
         if count := receipt["wasm"].get("reserved_rows"):
             size = receipt["wasm"]["reserved_row_bytes"]
             receipt["assumptions"].append(

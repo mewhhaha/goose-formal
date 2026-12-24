@@ -108,11 +108,13 @@ def bodies(cli, goosew, path, folder):
 
 
 def machine():
+    cases = "VariableCases.bend", "ClearCases.bend"
     with tempfile.TemporaryDirectory() as folder:
-        for file in [*(ROOT / "src").glob("*.bend"), ROOT / "tests/VariableCases.bend"]:
+        for file in [*(ROOT / "src").glob("*.bend"), *(ROOT / "tests" / name for name in cases)]:
             shutil.copy(file, folder)
-        result = subprocess.run(["bend", "VariableCases.bend", "--check-only"], cwd=folder, capture_output=True, text=True)
-        assert not result.returncode and "ALL PROOFS CHECK" in result.stdout, result.stdout + result.stderr
+        for name in cases:
+            result = subprocess.run(["bend", name, "--check-only"], cwd=folder, capture_output=True, text=True)
+            assert not result.returncode and "ALL PROOFS CHECK" in result.stdout, result.stdout + result.stderr
 
 
 def check(goosew):

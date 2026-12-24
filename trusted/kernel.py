@@ -1284,9 +1284,9 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             return {"mode": mode, "row": 6, "stride": 1, "fields": [], "clear": True,
                     "columns": [{"ordinal": 0, "offset": 0, "type": 6, "name": "value"}]}
         return {"mode": mode, "row": 6, "stride": 1, "fields": [], "columns": []}
-    if record["id"] in (4, 5, 8, 9):
+    if record["id"] in (4, 5, 8, 9) or record["id"] == 1 and stepped:
         ty = record["id"]
-        stride = TYPES[ty][3] // 8
+        stride = element_bytes(ty)
         if (tuple(record[k] for k in ("kind", "count", "flags")) != TYPES[ty][2:]
                 or record["size"] != stride
                 or any(t["storage"] or t["tail"] != -1 or t["length_storage"] != -1

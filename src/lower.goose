@@ -655,7 +655,7 @@ fn row_type(ir: IR, ty: i64) -> i64 {
         element = outer.element;
     }
     if element < 0 { return -1; }
-    if element == U8 || scalar_element(element) { return element; }
+    if element == U8 || scalar_element(element) || ir.steps && element == BOOL { return element; }
     let t = ir.types[element];
     if t.kind != 8 || t.flags != 0 || t.declaration < 0 ||
        (ir.nodes[t.declaration].flags & F_ROOT) != 0 { return -1; }

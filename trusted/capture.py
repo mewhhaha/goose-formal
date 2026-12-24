@@ -2231,7 +2231,7 @@ class Projection(GeneralLoops):
             require(item["size"] == 1 and mode in ("inline", "dynamic"), "invalid byte buffer")
             self.memory = True
             return {"mode": mode, "row": 6, "stride": 1, "fields": [], "columns": []}
-        if item["id"] in (4, 5, 8, 9) or item["id"] == 1 and mode == "slice":
+        if item["id"] in (4, 5, 8, 9) or item["id"] == 1 and (mode == "slice" or self.steps):
             self.check_type(item["id"])
             width = element_bytes(item["id"])
             require(item["size"] == width, "invalid integer element width")
