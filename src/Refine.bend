@@ -744,6 +744,9 @@ def execute_simulation(e, env, m):
     case G.RankedClone{record,types,nodes,key,depth,shape,arrays,tuple,first,fixed,growing}:
       +owner = G.lookup(env,record)
       refl(S.clone_entry(shape,arrays,tuple,first,fixed,growing,S.member(owner,nodes),S.member(owner,types),G.lookup(env,key),G.lookup(env,depth)))
+    case G.RankedTail{record,types,nodes,key,shape,arrays,tuple,first,fixed,memo,tails}:
+      +owner = G.lookup(env,record)
+      refl(S.ranked_tail(shape,arrays,tuple,first,fixed,memo,tails,S.member(owner,nodes),S.member(owner,types),G.lookup(env,key)))
     case G.RankedStorage{record,types,nodes,key,shape,arrays,tuple,first,fixed}:
       +owner = G.lookup(env,record)
       refl(S.ranked_storage(shape,arrays,tuple,first,fixed,S.member(owner,nodes),S.member(owner,types),G.lookup(env,key)))

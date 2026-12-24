@@ -1,5 +1,5 @@
 import Base
-import ./Capture.bend as T
+import ./BINDINGS.bend as N
 import ./Contracts.bend as K
 import ./Goose.bend as G
 import ./LayoutSchedule.bend as L
@@ -53,7 +53,7 @@ def loop(+check: Bool,+image: G.Expr,+g: V.Group,+n: Nat,+links: Nat,+sub: S.Sch
       unroll(g,n,links,child)
 
 def frame(check: Bool) -> G.Expr:
-  +body = T.region0(T.fold0a(),T.fold0b(),T.fold0c())
+  +body = N.region_code()
   Bool.pick(G.Expr,check,K.enforce(body,Q.rules()),body)
 
 def plug(+check: Bool,+depth: Nat,+links: Nat,+child: G.Expr) ->
@@ -125,45 +125,22 @@ def induction(+check: Bool,+s: S.Schedule,+query: Bool,+g: V.Group,+p: S.Policy,
     case S.Query{fields} False{}: L.absurd(Goal(check,S.Query{fields},False{},g,p,xs,total),L.impossible(valid))
     case S.Visit{sub,tail} True{}: L.absurd(Goal(check,S.Visit{sub,tail},True{},g,p,xs,total),L.impossible(valid))
 
-def execute(+check: Bool,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,
+# Keep the schedule and both spellings of the code opaque while they are joined:
+# comparing them in place would run the whole scan.
+def joined(+check: Bool,+p: S.Policy,+s: S.Schedule,+from: G.Expr,+to: G.Expr,same: {from == to : G.Expr},
+           +xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+outer: G.Env,
+           ran: W.Call(check,s,from,p,xs,S.rows(ys)),ok: W.Need(check,s,1n,xs,ys,D.At{i})) ->
+  {G.execute(to,W.input(V.receiver(xs,ys),S.word(i),outer),p) == C.value(xs,R.run(s,p,1n,xs,ys,D.At{i},0n)) : S.Value}:
+  %same : {G.execute(_,W.input(V.receiver(xs,ys),S.word(i),outer),p) == C.value(xs,R.run(s,p,1n,xs,ys,D.At{i},0n)) : S.Value}
+  ran(ys,i,outer,{==},ok)
+
+def execute(+check: Bool,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+outer: G.Env,
             ok: W.Need(check,S.schedule(1n+S.rows(ys),1n+S.rows(xs)),1n,xs,ys,D.At{i})) ->
   {G.execute(tree(check,1n+S.rows(ys),1n+S.rows(xs),1n+S.rows(ys)),
-    W.input(V.receiver(xs,ys),S.word(i),G.EmptyEnv{}),B.policy(check,p)) ==
+    W.input(V.receiver(xs,ys),S.word(i),outer),B.policy(check,p)) ==
    R.result(B.policy(check,p),xs,ys,i) : S.Value}:
-  +depth : Nat = 1n+S.rows(ys)
-  +links : Nat = 1n+S.rows(xs)
-  %rejoin(check,depth,links,depth) :
-    {G.execute(_,W.input(V.receiver(xs,ys),S.word(i),G.EmptyEnv{}),B.policy(check,p)) ==
-       R.result(B.policy(check,p),xs,ys,i) : S.Value}
-  induction(check,S.schedule(depth,links),True{},V.Tuples{},p,xs,S.rows(ys),L.schedule(depth,links))(ys,i,G.EmptyEnv{},{==},ok)
-
-# Compare the prepared syntax and the argument frame before evaluation.
-# Direct conversion at S.Value would unfold all three nested programs.
-def project(+actual: G.Expr,+env: G.Env,+p: S.Policy,+body: G.Expr,+scope: G.Env,+q: S.Policy,
-            +xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,
-            syntax: {G.Block{body} == G.prepare(actual,env) : G.Expr},args: {scope == env : G.Env},
-            policy: {q == p : S.Policy},done: {G.execute(body,scope,q) == R.result(q,xs,ys,i) : S.Value}) ->
-  {G.eval(actual,env,p) == R.result(p,xs,ys,i) : S.Value}:
-  %syntax : {G.execute(_,env,p) == R.result(p,xs,ys,i) : S.Value}
-  %args : {G.execute(body,_,p) == R.result(p,xs,ys,i) : S.Value}
-  %policy : {G.execute(body,scope,_) == R.result(_,xs,ys,i) : S.Value}
-  done
-
-def source(+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
-  {G.eval(T.tree(),T.inputs(xs,ys,i),p) == R.result(p,xs,ys,S.bits64(i)) : S.Value}:
-  +d : Nat = 1n+S.rows(ys)
-  +n : Nat = 1n+S.rows(xs)
-  +j = S.bits64(i)
-  project(T.tree(),T.inputs(xs,ys,i),p,tree(False{},d,n,d),
-    W.input(V.receiver(xs,ys),S.word(j),G.EmptyEnv{}),B.policy(False{},p),xs,ys,j,
-    {==},{==},{==},execute(False{},p,xs,ys,j,{==}))
-
-def checked(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,
-            ok: W.Need(True{},S.schedule(1n+S.rows(ys),1n+S.rows(xs)),1n,xs,ys,D.At{S.bits64(i)})) ->
-  {G.eval(K.enforce(T.tree(),Q.rules()),T.inputs(xs,ys,i),S.Exact{}) == R.result(S.Exact{},xs,ys,S.bits64(i)) : S.Value}:
-  +d : Nat = 1n+S.rows(ys)
-  +n : Nat = 1n+S.rows(xs)
-  +j = S.bits64(i)
-  project(K.enforce(T.tree(),Q.rules()),T.inputs(xs,ys,i),S.Exact{},tree(True{},d,n,d),
-    W.input(V.receiver(xs,ys),S.word(j),G.EmptyEnv{}),B.policy(True{},S.Exact{}),xs,ys,j,
-    {==},{==},{==},execute(True{},S.Exact{},xs,ys,j,ok))
+  +s : S.Schedule = S.schedule(1n+S.rows(ys),1n+S.rows(xs))
+  joined(check,B.policy(check,p),s,code(check,s,V.Tuples{},xs,S.rows(ys)),
+    tree(check,1n+S.rows(ys),1n+S.rows(xs),1n+S.rows(ys)),
+    rejoin(check,1n+S.rows(ys),1n+S.rows(xs),1n+S.rows(ys)),xs,ys,i,outer,
+    induction(check,s,True{},V.Tuples{},p,xs,S.rows(ys),L.schedule(1n+S.rows(ys),1n+S.rows(xs))),ok)

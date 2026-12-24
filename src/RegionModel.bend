@@ -2,7 +2,7 @@ import Base
 import ./ImageTypeRule.bend as X
 import ./ImageTypeSource.bend as I
 import ./LayoutSchedule.bend as L
-import ./Model.bend as M
+import ./BINDINGS.bend as N
 import ./RegionBranch.bend as A
 import ./RegionCache.bend as C
 import ./RegionCacheSource.bend as T
@@ -12,14 +12,14 @@ import ./Semantics.bend as S
 import ./SizeClass.bend as D
 
 def image(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
-  {M.callee0(V.receiver(xs,ys),S.word(i)) == X.result(S.Exact{},xs,ys,i) : S.Value}:
-  I.raw_model(xs,ys,i,M.callee0(V.receiver(xs,ys),S.word(i)),{==})
+  {N.image_model(V.receiver(xs,ys),S.word(i)) == X.result(S.Exact{},xs,ys,i) : S.Value}:
+  I.raw_model(xs,ys,i,N.image_model(V.receiver(xs,ys),S.word(i)),{==})
 
 def column(r: S.Value,table: Nat,v: S.Value,k: Nat) -> S.Value:
   S.apply(~S.column,S.member(r,table),S.apply(~S.pair,v,S.word(k)))
 
 def loop(s: S.Schedule,g: V.Group,r: S.Value,first: S.Value) -> S.Value:
-  S.bind(first,+j => A.pass(M.query0(s,V.tag(g),r,j,S.word(0n))))
+  S.bind(first,+j => A.pass(N.region_query(s,V.tag(g),r,j,S.word(0n))))
 
 def classify(+s: S.Schedule,+r: S.Value,+v: S.Value) -> S.Value:
   +d = column(r,5n,v,3n)
@@ -41,7 +41,7 @@ def body(s: S.Schedule,i: Nat,v: S.Value) -> S.Value:
     S.choose(S.first(pair),S.apply(~S.pair,S.word(1n),r),borrow(s,r,i))))
 
 def miss(s: S.Schedule,xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,+i: Nat) -> S.Value:
-  T.save(S.Exact{},i,body(s,i,M.callee0(V.receiver(xs,ys),S.word(i))))
+  T.save(S.Exact{},i,body(s,i,N.image_model(V.receiver(xs,ys),S.word(i))))
 
 def aligned(+s: S.Schedule,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
   {V.call(S.Query{s},xs,ys,S.word(i)) == T.begin(S.Exact{},xs,ys,i,miss(s,xs,ys,i)) : S.Value}:
@@ -144,7 +144,7 @@ def simulate(+s: S.Schedule,+xs: List<&2,List<&2,Nat>>,
     %Equal.sym(S.Value,V.call(S.Query{s},xs,ys,S.word(i)),T.begin(p,xs,ys,i,work),aligned(s,xs,ys,i)) :
       {_ == C.value(xs,V.answer(S.Query{s},xs,ys,i)) : S.Value}
     T.query(p,xs,ys,i,work,r,outside => inside => valid => cold =>
-      %Equal.sym(S.Value,M.callee0(V.receiver(xs,ys),S.word(i)),X.value(xs,v),image(xs,ys,i)) :
+      %Equal.sym(S.Value,N.image_model(V.receiver(xs,ys),S.word(i)),X.value(xs,v),image(xs,ys,i)) :
         {T.save(p,i,body(s,i,_)) == want : S.Value}
       %Equal.sym(S.Value,body(s,i,X.value(xs,v)),C.value(xs,r),inspect(s,xs,i,v,structs,tuples,enums)) :
         {T.save(p,i,_) == want : S.Value}
@@ -171,8 +171,9 @@ def induction(+s: S.Schedule,+query: Bool,+xs: List<&2,List<&2,Nat>>,
     case S.Query{fields} False{}: L.absurd(V.Goal(False{},S.Query{fields},xs),L.impossible(valid))
     case S.Visit{sub,tail} True{}: L.absurd(V.Goal(True{},S.Visit{sub,tail},xs),L.impossible(valid))
 
-def exact(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
-  {M.run(xs,ys,i) == R.result(S.Exact{},xs,ys,S.bits64(i)) : S.Value}:
+# One query with fresh budgets, at the top or inside another query.
+def query(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
+  {V.call(S.schedule(1n+S.rows(ys),1n+S.rows(xs)),xs,ys,S.word(i)) == R.result(S.Exact{},xs,ys,i) : S.Value}:
   +depth : Nat = 1n+S.rows(ys)
   +links : Nat = 1n+S.rows(xs)
-  induction(S.schedule(depth,links),True{},xs,L.schedule(depth,links))(ys,S.bits64(i))
+  induction(S.schedule(depth,links),True{},xs,L.schedule(depth,links))(ys,i)

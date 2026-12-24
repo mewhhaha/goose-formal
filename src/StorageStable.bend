@@ -1,6 +1,7 @@
 import Base
 import ./CloneStable.bend as C
 import ./ImageTypeRule.bend as X
+import ./MemoStable.bend as K
 import ./Semantics.bend as S
 import ./RelativeRule.bend as Q
 import ./RelativeStable.bend as L
@@ -16,14 +17,14 @@ def child(+sub: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>) -> R.Child()
 def fields(+s: S.Schedule,+p: S.Policy,+xs: List<&2,List<&2,Nat>>) -> R.Fields():
   +ys => +at => R.run(s,p,xs,ys,at)
 
-def commit(+q: H.Probe,+old: Nat,+i: Nat,+r: X.Reply,safe: {H.stable(q) == True{} : Bool},
+def commit(+q: H.Probe,+old: Nat,+i: Nat,+r: X.Reply,safe: {H.observable(q) == True{} : Bool},
            held: C.Held(q,old,r)) -> C.Held(q,old,R.commit(i,r)):
   match r:
     case X.Failed{}: Unit{}
     case X.Flagged{+b,+ys}:
       +out = R.changed(ys,i,b)
       C.pick(q,old,Nat.is_lt(i,S.rows(ys)),X.Flagged{b,out},X.Failed{},
-        Equal.trans(Nat,H.read(q,out),H.read(q,ys),old,C.update(q,ys,i,12n,b,safe),held),Unit{})
+        Equal.trans(Nat,H.read(q,out),H.read(q,ys),old,K.update(q,ys,i,12n,b,safe,K.storage()),held),Unit{})
 
 def Child(+q: H.Probe,child: R.Child()) -> Type:
   @+ys: List<&2,List<&2,Nat>> -> @+i: Nat -> C.Held(q,H.read(q,ys),child(ys,i))
@@ -55,7 +56,7 @@ def choose(+q: H.Probe,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+ro
         C.pick(q,old,en,no,scan,{==},walk(ys,at)))))
 
 def query(+q: H.Probe,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,
-          +sub: S.Schedule,+tail: S.Schedule,safe: {H.stable(q) == True{} : Bool},
+          +sub: S.Schedule,+tail: S.Schedule,safe: {H.observable(q) == True{} : Bool},
           ih: Child(q,child(sub,p,xs)),walk: Fields(q,fields(S.Visit{sub,tail},p,xs))) ->
   C.Held(q,H.read(q,ys),R.query(p,xs,ys,i,child(sub,p,xs),fields(S.Visit{sub,tail},p,xs))):
   +old = H.read(q,ys)
@@ -97,7 +98,7 @@ def visit(+q: H.Probe,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<
           C.pick(q,old,D.active(row),item,skip,ih(ys,k),{==}),next),Unit{}),{==})
 
 def frame(+s: S.Schedule,+q: H.Probe,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,
-          +at: D.Cursor,+safe: {H.stable(q) == True{} : Bool}) ->
+          +at: D.Cursor,+safe: {H.observable(q) == True{} : Bool}) ->
   C.Held(q,H.read(q,ys),R.run(s,p,xs,ys,at)):
   match s at:
     case S.Query{S.Visit{+sub,+tail}} D.At{+i}:
@@ -133,7 +134,7 @@ def read(+op: Change,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+zs: 
   match op:
     case Run{s,p,at}:
       %same : C.Held(q,H.read(q,ys),_)
-      frame(s,q,p,xs,ys,at,safe)
+      frame(s,q,p,xs,ys,at,H.accepted(q,safe))
     case Relative{s,own,p,tuple,at}:
       %same : C.Held(q,H.read(q,ys),_)
-      L.frame(s,q,own,p,tuple,xs,ys,at,safe)
+      L.frame(s,q,own,p,tuple,xs,ys,at,H.accepted(q,safe))

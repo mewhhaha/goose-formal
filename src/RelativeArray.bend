@@ -54,7 +54,7 @@ def split(+child: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<
   {==}
 
 def raw(child: W.Code,p: W.Slot,key: Nat,o: W.Slot,+ls: W.Locals,ys: List<&2,List<&2,Nat>>,+m: Nat) -> W.Flow:
-  close(W.exec(J.first(J.DirectCall{I.recursion(),3n,child},store()),W.push(o,ls,W.Push{W.Long{key},W.Push{p,W.EmptyStack{}}},R.state(ys)),m),m)
+  close(W.exec(J.first(J.DirectCall{I.cc_relative_fields_index(),3n,child},store()),W.push(o,ls,W.Push{W.Long{key},W.Push{p,W.EmptyStack{}}},R.state(ys)),m),m)
 
 def ask(+child: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+ls: W.Locals,+m: Nat) ->
   {push(child,N.ready(R.owner(a,xs),i,ls),ys,R.owner(a,xs),m) ==
@@ -116,7 +116,7 @@ def execute(+s: S.Schedule,+a: R.ABI,+own: Bool,+xs: List<&2,List<&2,Nat>>,+ys: 
   +f = T.invoke(c,p,key,o,v,ys,m)
   +g = R.bind(U.end(r),v)
   +h = raw(c,p,key,o,v,ys,m)
-  +call : J.Item = J.DirectCall{I.recursion(),3n,c}
+  +call : J.Item = J.DirectCall{I.cc_relative_fields_index(),3n,c}
   +st : W.Flow = W.push(o,v,W.Push{W.Long{key},W.Push{p,W.EmptyStack{}}},R.state(ys))
   %Equal.sym(W.Flow,F.path(W.exec(arm(c),R.start(v,ys),m)),
     Bool.pick(W.Flow,e,old,Bool.pick(W.Flow,Bool.not(l),z,Bool.pick(W.Flow,Cmp.is_lt(n),z,old))),split(c,a,xs,ys,i,ls,m)) : {_ == want : W.Flow}

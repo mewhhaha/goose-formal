@@ -1,5 +1,5 @@
 import Base
-import ./Capture.bend as T
+import ./BINDINGS.bend as N
 import ./Goose.bend as G
 import ./Semantics.bend as S
 import ./StorageCache.bend as K
@@ -8,7 +8,7 @@ import ./StorageCache.bend as K
 # is a parameter, so aligning the two sides never expands a memo mask.
 def region(+check: Bool,+k: Nat,child: G.Expr,fields: G.Expr) -> G.Expr:
   G.If{G.Binary{S.Or{}, G.Binary{S.SignedLt{}, G.Name{1n}, G.Integer{0n}}, G.Binary{S.SignedGe{}, G.Name{1n}, G.Length{G.Member{0n, 5n}}}}, G.Block{G.Return{G.Pair{G.Boolean{True{}}, G.Name{0n}}}},
-    G.Let{5n, G.Call{1n, G.Let{2n, G.Name{0n}, G.Let{3n, G.Name{1n}, G.Let{4n, G.Integer{k}, K.guard(check,1n,T.body1())}}}},
+    G.Let{5n, G.Call{1n, G.Let{2n, G.Name{0n}, G.Let{3n, G.Name{1n}, G.Let{4n, G.Integer{k}, K.guard(check,1n,N.storage_get())}}}},
     G.If{G.Binary{S.Ne{}, G.Name{5n}, G.Integer{0n}}, G.Block{G.Return{G.Pair{G.Binary{S.Eq{}, G.Name{5n}, G.Integer{2n}}, G.Name{0n}}}},
     G.Let{6n, G.Let{6n, G.Name{1n}, G.Second{G.Pair{G.Index{G.Member{0n, 5n}, G.Name{6n}}, G.Name{6n}}}},
     G.Let{7n, G.Boolean{True{}},
@@ -20,15 +20,15 @@ def region(+check: Bool,+k: Nat,child: G.Expr,fields: G.Expr) -> G.Expr:
     G.Pair{G.Name{7n}, G.Name{0n}}}}}}}}}}}}},
     G.Let{0n, G.Second{G.Name{15n}},
     G.Let{7n, G.First{G.Name{15n}},
-    G.Let{0n, G.Call{2n, G.Let{16n, G.Name{0n}, G.Let{17n, G.Name{1n}, G.Let{18n, G.Integer{k}, G.Let{19n, G.Name{7n}, K.guard(check,2n,T.body2())}}}}},
+    G.Let{0n, G.Call{2n, G.Let{16n, G.Name{0n}, G.Let{17n, G.Name{1n}, G.Let{18n, G.Integer{k}, G.Let{19n, G.Name{7n}, K.guard(check,2n,N.storage_set())}}}}},
     G.Return{G.Pair{G.Name{7n}, G.Name{0n}}}}}}}}}}}}
 
 def loop(n: Nat,links: Nat,child: G.Expr) -> G.Expr:
-  G.short_fold(n,0n,8n,12n,13n,T.gate0(),G.plug(T.step0(),links,child))
+  G.short_fold(n,0n,8n,12n,13n,N.storage_gate(),G.plug(N.storage_step(),links,child))
 
 def visit(child: G.Expr,rest: G.Expr) -> G.Expr:
   +out : G.Expr = G.Pair{G.Name{12n},G.Name{0n}}
-  G.If{T.gate0(),G.Let{13n,G.plug(T.step0(),0n,child),G.Let{8n,G.Second{G.Name{13n}},
+  G.If{N.storage_gate(),G.Let{13n,G.plug(N.storage_step(),0n,child),G.Let{8n,G.Second{G.Name{13n}},
     G.Let{12n,G.First{G.First{G.Name{13n}}},G.Let{0n,G.Second{G.First{G.Name{13n}}},G.If{G.Name{12n},out,rest}}}}},out}
 
 def input(r: S.Value,i: S.Value,env: G.Env) -> G.Env:

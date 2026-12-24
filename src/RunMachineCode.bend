@@ -9,6 +9,9 @@ import ./SizeReturn.bend as R
 import ./SizeLoad.bend as H
 import ./Signed.bend as Z
 
+def runner() -> W.Code:
+  T.cc_self_run_body()
+
 def tail() -> W.Code:
   W.Step{W.Set{2n},W.Step{W.Br{0n},W.End{}}}
 
@@ -23,13 +26,13 @@ def call(site: W.Code,body: W.Code) -> W.Code:
     case _: W.exhausted()
 
 def whole(body: W.Code) -> W.Code:
-  +main = A.body(C.runner())
+  +main = A.body(runner())
   op = call(A.after(41n,main),body)
   W.Block{A.take(41n,main,op),last()}
 
 def linked(+depth: Nat,+visits: Nat) ->
-  {W.embedded(C.runner(),T.queries(),depth,visits) == whole(C.whole(C.size(depth,visits))) : W.Code}:
-  %C.linked(depth,visits) : {W.embedded(C.runner(),T.queries(),depth,visits) == whole(_) : W.Code}
+  {W.embedded(runner(),T.queries(),depth,visits) == whole(C.whole(C.size(depth,visits))) : W.Code}:
+  %C.linked(depth,visits) : {W.embedded(runner(),T.queries(),depth,visits) == whole(_) : W.Code}
   {==}
 
 def budget(+depth: Nat,+visits: Nat) ->
@@ -63,10 +66,10 @@ def choice(+ys: List<&2,List<&2,Nat>>,neg: Bool,+ge: Bool,+lt: Bool,kind: Bool,a
   Bool.pick(W.Flow,neg,no,load(ge,lt,Bool.pick(W.Flow,kind,no,
     load(ge,lt,Bool.pick(W.Flow,Bool.not(array),load(ge,lt,yes),no)))))
 
-def execute(+body: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+m: Nat,+n: Nat) ->
-  {R.finish(W.limited(whole(body),R.start(params(R.owner(a,xs),i),R.initial(a)),m,n)) ==
-    choice(R.initial(a),Cmp.is_lt(Z.compare(i,0n)),Nat.is_ge(i,S.rows(R.initial(a))),Nat.is_lt(i,S.rows(R.initial(a))),
-      Nat.is_ne(S.cell(S.row_at(R.initial(a),i),0n),5n),Nat.is_ne(S.cell(S.row_at(R.initial(a),i),9n),3n),
-      R.finish(post(W.resume(child(body,R.owner(a,xs),S.cell(S.row_at(R.initial(a),i),1n),R.initial(a),m,n),
+def execute(+body: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+m: Nat,+n: Nat) ->
+  {R.finish(W.limited(whole(body),R.start(params(R.owner(a,xs),i),ys),m,n)) ==
+    choice(ys,Cmp.is_lt(Z.compare(i,0n)),Nat.is_ge(i,S.rows(R.initial(a))),Nat.is_lt(i,S.rows(R.initial(a))),
+      Nat.is_ne(S.cell(S.row_at(ys,i),0n),5n),Nat.is_ne(S.cell(S.row_at(ys,i),9n),3n),
+      R.finish(post(W.resume(child(body,R.owner(a,xs),S.cell(S.row_at(ys,i),1n),ys,m,n),
         ready(R.owner(a,xs),i)),m,n))) : W.Flow}:
   {==}

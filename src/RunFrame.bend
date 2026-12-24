@@ -124,6 +124,7 @@ def total(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,ok: Allo
 def precondition(rules: K.Rules,+index: Nat) -> G.Expr:
   match rules:
     case K.CheckCall{target,e,rest}: Bool.pick(G.Expr,Nat.is_eq(target,index),e,precondition(rest,index))
+    case K.CheckEntry{target,e,rest}: Bool.pick(G.Expr,Nat.is_eq(target,index),e,precondition(rest,index))
     case _: G.Abort{}
 
 def scope(e: G.Expr) -> G.Expr:
