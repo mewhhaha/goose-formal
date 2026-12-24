@@ -1,4 +1,4 @@
-// Compare compiled queries on narrow integers and on an array receiver.
+// Compare compiled queries on narrow integers, opcodes and an array receiver.
 import assert from "node:assert/strict";
 
 const LOW = -(2n ** 31n), HIGH = 2n ** 31n - 1n;
@@ -44,12 +44,53 @@ function decodedNode(name, call) {
   let count = 0;
   const bases = [...ends, LOW - HIGH, LOW * 2n, HIGH * 2n];
   for (const code of ends) for (const mod of bases) for (const synth of bases) {
-    // Negating the least i32 overflows before the 2 is subtracted.
+    // The least i32 has no negation.
     if (code === LOW) continue;
     const want = code === -1n ? -1n : code >= 0n ? mod + code : synth - code - 2n;
     if (!fits(want)) continue;
     assert.equal(BigInt(call(Number(code), mod, synth)), want);
     count++;
+  }
+  return count;
+}
+
+function decodedScope(name, call) {
+  let count = 0;
+  const bases = [...ends, LOW * 2n, HIGH * 2n];
+  for (const code of ends) for (const scope of bases) for (const base of bases) {
+    // The least i32 has no negation.
+    if (code === LOW) continue;
+    const want = code === -1n ? -1n : code === -2n ? scope : code >= 0n ? code : base - code - 3n;
+    if (!fits(want)) continue;
+    assert.equal(BigInt(call(Number(code), scope, base)), want);
+    count++;
+  }
+  return count;
+}
+
+// Opcodes from the Wasm specification: i32, i64, f32, f64. A second
+// entry is the unsigned form.
+const TOKENS = {PLUS: 21n, MINUS: 22n, MUL: 23n, DIV: 24n, MOD: 25n, BITAND: 49n, BITOR: 50n, XOR: 51n, SHL: 43n, SHR: 44n, EQ: 37n, DOTEQ: 19n, NEQ: 38n, DOTNEQ: 20n, LT: 39n, GT: 40n, LTEQ: 41n, GTEQ: 42n};
+const OPCODES = {
+  PLUS: [[0x6a], [0x7c], 0x92, 0xa0], MINUS: [[0x6b], [0x7d], 0x93, 0xa1], MUL: [[0x6c], [0x7e], 0x94, 0xa2],
+  DIV: [[0x6d, 0x6e], [0x7f, 0x80], 0x95, 0xa3], MOD: [[0x6f, 0x70], [0x81, 0x82]],
+  BITAND: [[0x71], [0x83]], BITOR: [[0x72], [0x84]], XOR: [[0x73], [0x85]],
+  SHL: [[0x74], [0x86]], SHR: [[0x75, 0x76], [0x87, 0x88]],
+  EQ: [[0x46], [0x51], 0x5b, 0x61], NEQ: [[0x47], [0x52], 0x5c, 0x62], DOTEQ: [[0x46], [0x51]], DOTNEQ: [[0x47], [0x52]],
+  LT: [[0x48, 0x49], [0x53, 0x54], 0x5d, 0x63], GT: [[0x4a, 0x4b], [0x55, 0x56], 0x5e, 0x64],
+  LTEQ: [[0x4c, 0x4d], [0x57, 0x58], 0x5f, 0x65], GTEQ: [[0x4e, 0x4f], [0x59, 0x5a], 0x60, 0x66],
+};
+
+function numericOpcode(name, call) {
+  const rows = new Map(Object.entries(TOKENS).map(([key, token]) => [token, OPCODES[key]]));
+  let count = 0;
+  for (let op = -1n; op <= 64n; op++) for (const [column, type] of [0x7fn, 0x7en, 0x7dn, 0x7cn].entries()) {
+    for (const unsigned of [0, 1]) {
+      const entry = rows.get(op)?.[column] ?? 0;
+      const want = Array.isArray(entry) ? entry[unsigned] ?? entry[0] : entry;
+      assert.equal(call(op, type, unsigned), BigInt(want), `operator ${op} at ${type}`);
+      count++;
+    }
   }
   return count;
 }
@@ -87,6 +128,8 @@ const CASES = {
   life_isl_get_len: (name, call, {instance}) => boundedLength(name, call, instance),
   parse_rebase_index: rebasedIndex,
   wchk_decode_node: decodedNode,
+  wchk_decode_scope: decodedScope,
+  cg_numeric_opcode: numericOpcode,
   cg_inline_array_receiver: (name, call, {programTables}) => inlineReceiver(name, call, programTables),
 };
 export const narrowQueries = Object.keys(CASES);
