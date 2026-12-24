@@ -727,12 +727,13 @@ arithmetic, because it reads their types as soon as it knows the operator.
 ### Recursion bounded by the rows
 
 A query on a record and a row has no depth. It may still call itself
-when its first statement tests `node < 0` and its second one binds
-the row at `node` to an immutable local, as in the
+when its first statement after any guards binds the row at `node` to an
+immutable local, or a column of that row, as in the
 [check for closed control flow](../examples/checker/bottom). The capture
 then allows one call more than the table has rows. A path that visits no
-row twice never needs more, and the last call is the one that returns at
-a negative index. A call beyond that number faults.
+row twice never needs more, and only the last call can have an index
+without a row. A guard has to answer that call, because the read of the
+row would fault. A call beyond that number faults too.
 
 ```json
 ["ends", ["field", "p", "nodes"], "node", [
@@ -750,9 +751,32 @@ reaches may hold anything. A route can be followed more often than the
 query does. Here the first one also covers a block that a jump can leave
 early, for which the query answers without a call.
 
+Such a query can also loop over the children of its row, as
+[`cg_index_effects`](../examples/codegen/recursive/index-effects.json) does:
+
+```goose
+var child = n.first;
+while child >= 0 {
+    if cg_index_effects(p, child) { return true; }
+    child = p.nodes[child].next;
+}
+```
+
+The body may start with immutable locals. Then it needs at least one
+guard, and all of them have to return the same answer. The last statement
+moves the cursor along a link. Only the tests of the guards can hold
+nested calls. Each start of a loop gets one visit more than its table has
+rows, apart from the bound on the calls, and a visit beyond that number
+faults. The condition has to name the first child and the `next` link as
+routes. It then covers the later children too, although the query may
+stop at an earlier one. A function body that the parser has not read yet
+keeps a token number in `left`, so a condition that follows `left` from
+every row does not cover such a tree.
+
 A query of this kind needs no handwritten proof when its condition is a
 single `ends`, it calls only itself and the plan gives no expected
-result. With `"auto": true` in the plan
+result. It may hold one loop, and the first child must come from its own
+row. With `"auto": true` in the plan
 or `--auto`, the [recursive proof generator](../proof_recursion.py)
 writes the laws for all levels of calls by induction on their number:
 
