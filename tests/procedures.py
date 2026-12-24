@@ -30,6 +30,9 @@ ACCEPTED = [
     [],
     [(BRANCH, "if kind == 4 { return; }\n    " + BRANCH)],
     [(POP, "    if kind == 9 { control(f, 1); return; }\n" + POP)],
+    # A path may return from a branch inside a branch. Every other path goes on with the same statements.
+    [(BRANCH, "if kind < 9 { if kind == 4 { return; } let at = f.depth; control(f, at); }\n    let n = f.depth; control(f, n);")],
+    [(BRANCH, "if kind < 9 { if kind == 4 { return; } else { control(f, 6); return; } }")],
     # A saved length keeps its value while the buffer grows.
     [(FIRST, "    let n = f.code.len;\n" + FIRST + "\n    f.depth = n;")],
     [(DEPTH, "f.depth = f.code.len;")],

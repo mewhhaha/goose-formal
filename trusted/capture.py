@@ -1259,6 +1259,7 @@ class Projection:
         self.borrowed_rows = {}
         # Expressions that an earlier step has already evaluated, and their slots.
         self.lifted = {}
+        self.spent = set()
         self.written = {}
         self.flag_columns = set()
         self.constants = {}
@@ -2018,8 +2019,10 @@ class Projection:
         # A bounded query may hold a second copy of its last statements, on
         # a path that never meets the first. Both bind the same slots.
         bound = self.bindings.get(sym["id"])
-        again = (bound is not None and kind == 10 and not mutable and reference is None
-                 and "deep" in self.functions[fn["id"]] and sym["id"] not in scope)
+        # So does a procedure whose branches may return.
+        again = (bound is not None and kind == 10 and not mutable and sym["id"] not in scope
+                 and (reference is None and "deep" in self.functions[fn["id"]]
+                      or self.functions[fn["id"]].get("emission", {}).get("procedure")))
         require(n["kind"] == kind and bool(n["flags"] & 1) == mutable and n["coerced_type"] == -1
                 and sym["node"] == n["id"] and sym["type_id"] == ty
                 and sym["owner"] == fn["id"] and (bound is None or again),
@@ -3475,9 +3478,9 @@ class Projection:
         receiver = record_slots(entry)[record_output(entry)]
         self.editable.add(receiver)
         # A callee may be read while its caller evaluates an expression.
-        outer, self.lifted = self.lifted, {}
+        outer, self.lifted, self.spent = (self.lifted, self.spent), {}, set()
         tree, room = self.procedure_body(fn, statements, scope, entry, True)
-        self.lifted = outer
+        self.lifted, self.spent = outer
         for key in STEP_EFFECTS:
             if key in effect:
                 effect[key] = sorted(set(effect[key]))
@@ -3560,17 +3563,16 @@ class Projection:
                         arms.append(list(chain(self.nodes, arm["first"])) if arm["first"] >= 0 else [])
                     else:
                         arms.append([arm] if arm else [])
-                leaves = [bool(a) and a[-1]["kind"] == 33 for a in arms]
-                if any(leaves) or value is not None:
+                leaves = [self.always_returns(a) for a in arms]
+                if any(self.can_return(a) for a in arms) or value is not None:
                     # A branch that returns takes the rest of the function
                     # with it, so nothing after it can run on that path.
                     require(final and (value is None or not rest), "return inside a nested branch")
                     require(not (all(leaves) and rest), "unreachable statements")
-                    trees = []
+                    trees, before = [], self.spent
                     for arm, leaf in zip(arms, leaves):
-                        inner = arm if leaf else [*arm, *rest]
-                        require(leaf or not rest or not any(m["kind"] == 10 for m in arm), "a branch-local name before more statements")
-                        trees.append(self.procedure_body(fn, inner, scope, entry, True))
+                        self.spent = set(before)
+                        trees.append(self.procedure_body(fn, arm if leaf else [*arm, *rest], scope, entry, True))
                     for k in {*trees[0][1], *trees[1][1]}:
                         spend({k: max(t[1].get(k, 0) for t in trees)})
                     return done(f"G.If{{{guard}, G.Block{{{trees[0][0]}}}, G.Block{{{trees[1][0]}}}}}")
@@ -3614,7 +3616,9 @@ class Projection:
                     for part in chain(self.nodes, item["first"]):
                         self.observe_column(part, table)
                     # A function can build several rows.
-                    entry.setdefault("packed_constructors", []).append(entry.pop("row_constructor"))
+                    constructor = entry.pop("row_constructor")
+                    if constructor not in entry.setdefault("packed_constructors", []):
+                        entry["packed_constructors"].append(constructor)
                 else:
                     table["columns"] = [{"name": "value", "type": table["row"], "offset": 0, "ordinal": 0}]
                 entry["emission"]["pushes"].append(ordinal)
@@ -3667,6 +3671,21 @@ class Projection:
         require(not final or not entry["results"], "missing final return")
         return done(answer())
 
+    def branch_arms(self, n):
+        """The statements of both arms of an if."""
+        arms = [row(self.nodes, n[side]) if n[side] >= 0 else None for side in ("right", "third")]
+        return [[] if a is None else [a] if a["kind"] != 11 else
+                list(chain(self.nodes, a["first"])) if a["first"] >= 0 else [] for a in arms]
+
+    def can_return(self, statements):
+        """Whether a path through these statements ends the function."""
+        return any(n["kind"] == 33 or n["kind"] == 27 and any(map(self.can_return, self.branch_arms(n))) for n in statements)
+
+    def always_returns(self, statements):
+        """Whether every path through these statements ends the function."""
+        return bool(statements) and (statements[-1]["kind"] == 33 or statements[-1]["kind"] == 27
+                                     and all(map(self.always_returns, self.branch_arms(statements[-1]))))
+
     def instruct(self, fn, node, role, scope, entry, steps, spend, used):
         """Append one call's effect on the receiver. Return the term of its number."""
         effect, receiver = entry["emission"], record_slots(entry)[record_output(entry)]
@@ -3712,8 +3731,7 @@ class Projection:
             steps.append(f"G.Let{{{receiver}n, G.Share{{{call}}}, ")
             number = None
         else:
-            saved = len(self.bindings)
-            self.bindings[-1 - node["id"]] = {"slot": saved, "type": "effect", "owner": fn["id"], "name": None, "node": node["id"]}
+            saved = self.temporary(fn, node)
             steps.append(f"G.Let{{{saved}n, G.Share{{{call}}}, ")
             name = f"G.Name{{{saved}n}}"
             number = f"G.First{{{name}}}"
@@ -6521,6 +6539,13 @@ class Projection:
 
     def temporary(self, fn, n):
         """Allocate one unnamed slot for the value of a source node."""
+        if self.functions[fn["id"]].get("emission", {}).get("procedure"):
+            # The statements after a branch are read once for each path.
+            # On one path, a step still runs only once.
+            require(n["id"] not in self.spent, "shared stateful expression")
+            self.spent.add(n["id"])
+            if -1 - n["id"] in self.bindings:
+                return self.bindings[-1 - n["id"]]["slot"]
         temp = self.next_slot()
         require(-1 - n["id"] not in self.bindings, "shared stateful expression")
         self.bindings[-1 - n["id"]] = {"slot": temp, "type": "effect", "owner": fn["id"],

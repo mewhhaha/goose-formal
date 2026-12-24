@@ -119,20 +119,18 @@ class Gen:
                     names.append(f"n{self.fresh}")
                 out.append(call + ";")
             elif kind == "if":
-                text = f"if {self.cond(names)} {{ {self.block(names, depth - 1, False, False)} }}"
+                text = f"if {self.cond(names)} {{ {self.block(names, depth - 1, final, results)} }}"
                 if r.random() < 0.5:
-                    text += f" else {{ {self.block(names, depth - 1, False, False)} }}"
+                    text += f" else {{ {self.block(names, depth - 1, final, results)} }}"
                 out.append(text)
             elif kind == "early":
                 inner = self.block(names, 0, False, False)
                 back = f"return {self.value(names)};" if results else "return;"
                 text = f"{{ {inner} {back} }}"
                 if r.random() < 0.5:
-                    other = self.block(names, 0, False, False)
-                    if "let " not in other:
-                        pair = [text, f"{{ {other} }}"]
-                        r.shuffle(pair)
-                        text = " else ".join(pair)
+                    pair = [text, f"{{ {self.block(names, 0, False, False)} }}"]
+                    r.shuffle(pair)
+                    text = " else ".join(pair)
                 out.append(f"if {self.cond(names)} {text}")
         return " ".join(out)
 

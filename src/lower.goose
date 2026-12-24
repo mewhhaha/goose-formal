@@ -9622,6 +9622,30 @@ fn last_kind(ir: IR, body: i64) -> i64 {
     return kind;
 }
 
+// Whether a path through an arm of an if ends the function.
+recursive fn can_return(ir: IR, arm: i64) -> bool {
+    if arm < 0 { return false; }
+    let n = ir.nodes[arm];
+    if n.kind == N_RETURN { return true; }
+    if n.kind == N_IF { return can_return(ir, n.right) || can_return(ir, n.third); }
+    if n.kind != N_BLOCK { return false; }
+    var id = n.first;
+    while id >= 0 { if can_return(ir, id) { return true; } id = ir.nodes[id].next; }
+    return false;
+}
+
+// Whether every path through an arm of an if ends the function.
+recursive fn always_returns(ir: IR, arm: i64) -> bool {
+    if arm < 0 { return false; }
+    let n = ir.nodes[arm];
+    if n.kind == N_RETURN { return true; }
+    if n.kind == N_IF { return always_returns(ir, n.right) && always_returns(ir, n.third); }
+    if n.kind != N_BLOCK { return false; }
+    var id = n.first;
+    while id >= 0 && ir.nodes[id].next >= 0 { id = ir.nodes[id].next; }
+    return id >= 0 && always_returns(ir, id);
+}
+
 fn writes_buffer(ir: IR, id: i64) -> bool {
     if id < 0 || ir.nodes[id].kind != N_CALL || ir.nodes[id].first < 0 { return false; }
     let dest = ir.nodes[ir.nodes[id].first];
@@ -9873,9 +9897,9 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
         let ctx = Context { ir, bindings, f, -1 };
         if n.kind == N_IF {
             if n.ty != 0 || n.left < 0 || ir.nodes[n.left].ty != BOOL { reject(ir, n, "expected a Boolean guard"); }
-            let yes = last_kind(ir, n.right) == N_RETURN;
-            let no = last_kind(ir, n.third) == N_RETURN;
-            let leaves = yes || no || returned;
+            let yes = always_returns(ir, n.right);
+            let no = always_returns(ir, n.third);
+            let leaves = can_return(ir, n.right) || can_return(ir, n.third) || returned;
             if leaves && (!final || (returned && more) || (yes && no && more)) { reject(ir, n, "return inside a nested branch"); }
             if !leaves { out.append("S.chain("); close++; }
             out.append("S.choose(");
@@ -9886,11 +9910,6 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
                 if side >= 0 && ir.nodes[side].kind == N_BLOCK { first = ir.nodes[side].first; }
                 var after = -1;
                 if leaves && !(if i == 0 { yes } else { no }) && more {
-                    var item = first;
-                    while item >= 0 {
-                        if ir.nodes[item].kind == N_VARIABLE { reject(ir, ir.nodes[item], "a branch-local name before more statements"); }
-                        item = ir.nodes[item].next;
-                    }
                     after = waiting;
                     if ir.nodes[id].next >= 0 {
                         after = work.later.len;

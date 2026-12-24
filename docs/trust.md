@@ -954,7 +954,8 @@ opens one, stores a new number for it and returns that number. Such a
 function takes one exclusive record and
 runs its statements in order. A statement may be a call that writes code,
 a push or a pop of an i64 table, an update of a scalar field, an
-immutable i64 name or a branch. The function may return early, and it may
+immutable i64 name or a branch. The function may return early, also from a
+branch inside a branch, and it may
 return one number. Its value is the record that it leaves. Loops, a mutable name
 and an assignment to a table element are refused. Both readers of the
 checked IR apply the rule on their own.
