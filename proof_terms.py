@@ -493,6 +493,13 @@ class Book:
                 if value < 1 << min(*(a.args[0] for a in expr.args[:-1]), 8):
                     return wrap("False") if fn == "Signed_3a_high" else natural(value)
             return expr
+        # The bytes of a literal in a closed mask are closed as well.
+        if fn == "Bits_3a_masked":
+            expr = self.wrap_call(fn, args)
+            if all(a.name == "#" for a in expr.args):
+                width, a, b = (x.args[0] for x in expr.args)
+                return natural(a & b & ((1 << width) - 1))
+            return expr
         if fn.startswith(("Bits_3a_", "Signed_3a_")):
             return self.wrap_call(fn, args)
         if fn not in self.functions:
