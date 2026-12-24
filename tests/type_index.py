@@ -1,5 +1,4 @@
 """Exercise the rebuild and the extension of the type index and reject changed bodies."""
-from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import re
@@ -292,22 +291,24 @@ def bodies(folder, receipt):
     print("Interpreted", len(cases), "rebuild bodies")
 
 
-# Every changed body still validates. Its first failing lemma is the goal.
-CHANGES = {
-    "test": [("new types", "51450d000c01", "53450d000c01")],
-    "short": [("bucket count", "53450d00428008", "57450d00428008"), ("first size", "4280082103", "4280102103")],
-    "doubled": [("doubling", "4201862103", "4202862103"), ("doubling limit", "7e53450d01", "7e57450d01")],
-    "wipe": [("cleared length", "4100210c200b200c36", "4101210c200b200c36"),
-             ("empty bucket", "200a220c210d427f2104", "200a220c210d42002104")],
-    "relink_loop": [("relink limit", "20032004590d01", "20032004550d01")],
-    "opened": [("append limit", "42208853450d01", "42208857450d01"),
-               ("new link", "41106a220c210d427f2104", "41106a220c210d42002104")],
-    "seeded": [("array kind", "4205520d00427f2108", "4206520d00427f2108"),
-               ("array declaration", "0d00427f2108", "0d0042002108")],
-    "round_count": [("hashed column", "20068542b3", "20078542b3")],
-    "round_array": [("last shift of the hash", "2209420188", "2209420288")],
-    "closed_plain": [("count step", "29030042017c2103", "29030042027c2103")],
-}
+# Every changed body still validates. The proof quotes the original one in TypeSyncCode.
+CHANGES = [
+    ("new types", "51450d000c01", "53450d000c01"),
+    ("bucket count", "53450d00428008", "57450d00428008"),
+    ("first size", "4280082103", "4280102103"),
+    ("doubling", "4201862103", "4202862103"),
+    ("doubling limit", "7e53450d01", "7e57450d01"),
+    ("cleared length", "4100210c200b200c36", "4101210c200b200c36"),
+    ("empty bucket", "200a220c210d427f2104", "200a220c210d42002104"),
+    ("relink limit", "20032004590d01", "20032004550d01"),
+    ("append limit", "42208853450d01", "42208857450d01"),
+    ("new link", "41106a220c210d427f2104", "41106a220c210d42002104"),
+    ("array kind", "4205520d00427f2108", "4206520d00427f2108"),
+    ("array declaration", "0d00427f2108", "0d0042002108"),
+    ("hashed column", "20068542b3", "20078542b3"),
+    ("last shift of the hash", "2209420188", "2209420288"),
+    ("count step", "29030042017c2103", "29030042027c2103"),
+]
 
 
 def check(folder):
@@ -317,10 +318,7 @@ def check(folder):
     shapes()
     bodies(folder, receipt)
     subprocess.run(["node", TESTS / "type_index.mjs", folder], check=True)
-    with ThreadPoolExecutor(3) as pool:
-        for run in [pool.submit(reject_wasm, folder, receipt, cases, f"BACKEND.{goal}", isolated=True)
-                    for goal, cases in CHANGES.items()]:
-            run.result()
+    reject_wasm(folder, receipt, CHANGES, "BACKEND.same_code", isolated=True)
 
 
 if __name__ == "__main__":

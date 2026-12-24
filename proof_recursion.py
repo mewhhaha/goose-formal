@@ -94,7 +94,7 @@ class Text:
         if "_3a_" in fn:
             module, fn = fn.split("_3a_", 1)
             return ALIASES[module] + "." + fn.replace("__", "_")
-        return (self.local + fn if fn in (WALK, REPLY) else fn).replace("__", "_")
+        return (self.local + fn if fn.startswith((WALK, REPLY)) else fn).replace("__", "_")
 
     def plain(self, term):
         name = term.name
@@ -135,6 +135,10 @@ class Text:
         return text
 
 
+class Restart(Exception):
+    """A loop needs a wider description of its state."""
+
+
 class Hypotheses:
     """The facts about nested calls that a proof turns out to need."""
 
@@ -150,6 +154,21 @@ class Hypotheses:
         return [(name, args) for args, name in self.found.items()]
 
 
+def rests(middle, show):
+    """What the caller still does, from the innermost block outwards."""
+    todo = []
+    for block in reversed(middle):
+        if block.name.startswith(RUN):
+            todo.append(f"Rec.Then{{{show(block.args[0])}}}")
+        elif block.name == "Wasm_3a_leave":
+            todo.append("Rec.Unblock{}")
+        elif block.name == "Wasm_3a_restore":
+            todo.append(f"Rec.Keep{{{show(block.args[0])}}}")
+        else:
+            raise Unsupported(f"a nested call below {block.name}")
+    return todo
+
+
 class Search:
     """Split the tests that block an equality until both sides agree."""
 
@@ -161,18 +180,26 @@ class Search:
         self.prefix = prefix
         self.kind = kind
         self.text = Text(self.params, prefix, local, plan.book.types)
+        self.text.names.update(plan.shown)
         self.helpers = []
         self.memo = {}
         self.reduced = {}
         self.told = Hypotheses("told", "")
         self.kept = Hypotheses("kept", "")
+        self.rounds = Hypotheses("round", "")
         self.fresh = 0
-        # The tests on the way to the current goal, for error messages.
+        # The tests decided on the way to the current goal. Code that runs
+        # later can repeat one of them.
+        self.seen = {}
+        self.tests = {}
+        # The same tests for error messages.
         self.path = []
         # Proves the kind of a nested reply, where a proof may use it.
         self.known = None
-        # The nested calls of a totality proof, which each need a promise.
-        self.asked = None
+        # A totality proof may fall back on the facts that follow its goal.
+        self.total = False
+        # The loop whose locals are open, and what is known about them.
+        self.loop = None
 
     def simplify(self, term):
         if term not in self.reduced:
@@ -210,57 +237,153 @@ class Search:
         return name
 
     def scope(self, data, body):
-        free = set().union(*map(variables, data))
+        free = set().union(*map(variables, data), *(
+            variables(test) for test, (name, _, _) in self.seen.items() if re.search(rf"\b{name}\b", body)))
         values = [p for p in self.params if p in self.base or p in free]
         facts = []
-        for table in (self.told, self.kept):
-            for name, args in table.items():
-                if re.search(rf"\b{name}\b", body):
-                    facts.append((name, self.fact(table, args)))
+        for name, kind in self.facts():
+            if re.search(rf"\b{name}\b", body):
+                facts.append((name, kind))
         return values, facts
 
+    def facts(self):
+        facts = [("fits", self.plan.fits(self.loop, "ls"))] if self.loop is not None else []
+        for table in (self.told, self.kept, self.rounds):
+            facts += [(name, self.fact(table, args)) for name, args in table.items()]
+        return facts + [(name, f"{{{case}{{}} == {self.text.show(test)} : {kind}}}")
+                        for test, (name, case, kind) in self.seen.items()]
+
     def fact(self, table, args):
-        kind = "Told" if table is self.told else "Kept"
-        return call(kind, *self.plan.fact_args(kind, args, self.text, self))
+        kind = {id(self.told): "Told", id(self.kept): "Kept", id(self.rounds): "Round"}[id(table)]
+        return self.plan.fact(kind, args, self.text, self)
 
     def prove(self, left, right):
         key = left, right
         if left == right:
             return "{==}"
+        if key in self.memo and self.memo[key] is not None:
+            # A proof can only use the tests that this path decided too.
+            names = {name for name, _, _ in self.seen.values()}
+            if not set(re.findall(r"\bseen\d+_\w+\b", self.memo[key])) <= names:
+                del self.memo[key]
         if key not in self.memo:
             self.memo[key] = None
-            self.memo[key] = self.step(left, right)
+            try:
+                self.memo[key] = self.step(left, right)
+            except Unsupported:
+                del self.memo[key]
+                raise
         if self.memo[key] is None:
             raise Unsupported("the search repeats a goal")
         return self.memo[key]
 
+    def leaf(self, left, right):
+        """Choose the facts that contradict a fault.
+
+        The goal is false on this path, so one of the facts behind it has
+        to be false as well. Each one that is looked at doubles the work,
+        so try them alone, or next to the promise about a nested call.
+        """
+        facts, rest = [], left
+        while rest.name == "Recursion_3a_unless":
+            facts.append(rest.args[0])
+            rest = rest.args[1]
+        if rest == Term(".True"):
+            facts.append(rest)
+
+        def broken(fact):
+            fact = fact.args[0] if fact.args else fact
+            while fact.name == "Recursion_3a_implies":
+                fact = fact.args[1]
+            return fact.name == ".False"
+
+        promises = [(i,) for i, fact in enumerate(facts) if broken(fact)]
+        # The row of a loop is there, which each fact about its links needs.
+        row = tuple(i for i, fact in enumerate(facts) if fact.args and fact.args[0].name == "Recursion_3a_landed")
+        others = [(i, *row) for i, fact in enumerate(facts) if not any(t.name == WALK for t in terms(fact))
+                  and (i,) not in promises and i not in row]
+        if rest == Term(".True"):
+            promises, others = [(len(facts) - 1,)], []
+        tries = [*promises, *(p + o for p in promises for o in others)] or others
+        failed = None
+        for choice in tries:
+            if len(choice) == len(facts) and rest != Term(".True"):
+                return None
+            goal = Term(".False")
+            for i in sorted(choice, reverse=True):
+                goal = Term("Recursion_3a_unless", (facts[i], goal))
+            memo, helpers = dict(self.memo), len(self.helpers)
+            try:
+                proof = self.prove(self.simplify(goal), right)
+            except Unsupported as error:
+                failed = failed or error
+                self.memo = memo
+                del self.helpers[helpers:]
+                continue
+            self.text.count(left)
+            show = self.text.show
+            keep = ",".join("True{}" if i in choice else "False{}" for i in range(len(facts)))
+            body = f"  Rec.picked([{keep}],[{','.join(map(show, facts))}],{proof})\n"
+            values, known = self.scope((left, right), body)
+            name = self.helper(self.binders(values, known), self.goal(left, right), body)
+            return call(name, *values, *(n for n, _ in known))
+        raise failed or Unsupported(
+            "Safety.total: found no proof that the condition excludes a fault after these tests: " + " ".join(self.path))
+
     def step(self, left, right):
+        if self.total and left.name == "Recursion_3a_unless" and left.args[0].name == "Bool.not":
+            if proof := self.leaf(left, right):
+                return proof
         a, b = self.difference(left, right)
         for side in (a, b):
             chain = self.chain(side)
             last = chain[-1]
             # Decide where a route leads before asking what follows.
-            while last.name == "Semantics_3a_walked" and last.args[5] in self.book.blocked:
+            path = list(chain)
+            while last.name == "Semantics_3a_walked" and last not in self.seen and last.args[5] in self.book.blocked:
                 chain = self.chain(last.args[5])
+                path += chain
                 last = chain[-1]
+            for test in path:
+                if test in self.seen:
+                    name, case, _ = self.seen[test]
+                    return self.rewrite(left, right, test, Term("." + case), name)
             if last.name == "Semantics_3a_walked":
                 if lemma := {".Semantics_3a_Ended": "over", ".Semantics_3a_Missing": "lost"}.get(last.args[5].name):
                     fact = call(f"Rec.{lemma}", *map(self.text.show, last.args[:5]))
                     return self.rewrite(left, right, last, Term(".True" if lemma == "over" else ".False"), fact)
+            if any(t.name == "Wasm_3a_unroll" for t in chain):
+                if self.chain(b)[-1].name != WALK:
+                    continue
+                return self.repeated(left, right, chain)
+            if last.name == "$ls" and chain[-2].name in ("Wasm_3a_get", "Wasm_3a_shared"):
+                return self.local(left, right, chain[-2])
             if last.name.startswith("$") and self.params[last.name[1:]] == "W.Code":
+                below = Term("Wasm_3a_shared", (var("ls"),))
+                if self.loop is not None and any(t == below for t in terms(chain[-2])):
+                    return self.local(left, right, below)
                 return self.returned(left, right, chain)
+            if last.name == WALK and (values := self.plan.open_values(last)):
+                # A nested call also faults with one of its arguments.
+                for i, value in values:
+                    if value.name == ".Semantics_3a_Fault":
+                        return self.rewrite(left, right, last, value, self.missed(last, i))
+                chain = self.chain(values[0][1])
+                last = chain[-1]
             if last.name == WALK:
                 return self.replied(left, right, last)
             if last.name in COMPARE:
+                if len(chain) > 1 and (proof := self.inside(chain[-2])):
+                    return self.rewrite(left, right, chain[-2], Term(".True"), proof)
                 if pair := self.signs(left, right, last):
                     return self.rewrite(left, right, *pair)
                 return self.split(left, right, *self.comparison(left, right, chain))
             if self.is_test(last) or last.name.startswith("$") and self.params[last.name[1:]] == "Bool":
                 return self.split(left, right, last, "Bool", (".True", ".False"))
-            if last.name == REPLY:
+            if last.name.startswith(REPLY):
                 return self.answer(left, right, last)
         path = " ".join(self.path)
-        if self.asked is not None and (a.name, b.name) == (".False", ".True"):
+        if self.total and (a.name, b.name) == (".False", ".True"):
             raise Unsupported(f"Safety.total: found no proof that the condition excludes a fault after these tests: {path or 'none'}")
         raise Unsupported(f"{self.prefix}: no test decides {self.text.show(a)[:400]} == {self.text.show(b)[:400]}, after: {path}")
 
@@ -272,6 +395,29 @@ class Search:
             if order not in whole:
                 return test, "Bool", (".True", ".False")
         return order, "Cmp", (".LT", ".EQ", ".GT")
+
+    def shown(self, goal):
+        """Prove a Boolean test from one that this path decided."""
+        for test, (name, case, _) in self.seen.items():
+            if self.simplify(replace(goal, test, Term("." + case))) == Term(".True"):
+                return f"(%{name} : {{True{{}} == {self.text.show(replace(goal, test, var('_')))} : Bool}} {{==}})"
+        return None
+
+    def inside(self, test):
+        """A signed test `0 <= i && i < n` also bounds the row that is read."""
+        if test.name != "Cmp.is__lt" or test.args[0].name != "Nat.cmp":
+            return None
+        i, n = test.args[0].args
+        sign = Term("Signed_3a_compare", (i, Term("#", (0,))))
+        below = self.shown(Term("Cmp.is__lt", (Term("Signed_3a_compare", (i, n)),)))
+        if below is None:
+            return None
+        show = self.text.show
+        above = self.shown(Term("Cmp.is__ge", (sign,)))
+        if above is None:
+            above = self.shown(Term("Bool.not", (Term("Cmp.is__lt", (sign,)),)))
+            above = above and f"Rec.upward({show(sign)},{above})"
+        return above and f"Rec.inside({show(i)},{show(n)},{above},{below})"
 
     def signs(self, left, right, test):
         """A link may be tested before and after it is widened."""
@@ -287,9 +433,12 @@ class Search:
         narrow = Term("Signed_3a_compare32", (field, zero))
         wide = Term("Signed_3a_compare", (Term("Bits_3a_extend", (*widths, field)), zero))
         other = wide if test == narrow else narrow
-        if not any(t == other for side in (left, right) for t in terms(side)):
+        lemma = f"Link.zero({self.text.show(field)})"
+        if test == narrow and wide in self.seen:
+            return narrow, wide, f"Equal.sym(Cmp,{self.text.show(narrow)},{self.text.show(wide)},{lemma})"
+        if narrow not in self.seen and not any(t == other for side in (left, right) for t in terms(side)):
             return None
-        return wide, narrow, f"Link.zero({self.text.show(field)})"
+        return wide, narrow, lemma
 
     def rewrite(self, left, right, before, after, lemma):
         self.text.count(left)
@@ -311,17 +460,31 @@ class Search:
         open_ = var("test")
         goal = self.goal(replace(left, test, open_), replace(right, test, open_))
         body = "  match test:\n"
+        key = f"seen{self.tests.setdefault(test, len(self.tests))}"
+        used = False
         for case in cases:
             value = Term(case)
             # The routes are in the condition already, so name only its rows.
             shown = "the next rows are allowed" if test.name == "Semantics_3a_walked" else test.pretty()
             self.path.append(f"{shown} = {case[1:]};")
-            proof = self.prove(*(self.simplify(replace(x, test, value)) for x in (left, right)))
-            self.path.pop()
+            before = self.seen
+            name = f"{key}_{case[1:]}"
+            self.seen = {**before, test: (name, case[1:], kind)}
+            try:
+                proof = self.prove(*(self.simplify(replace(x, test, value)) for x in (left, right)))
+            finally:
+                self.seen = before
+                self.path.pop()
+            if re.search(rf"\b{name}\b", proof):
+                used = True
+                proof = re.sub(rf"\b{name}\b", "seen", proof)
             body += f"    case {case[1:]}{{}}: {proof}\n"
         values, facts = self.scope((left, right), body)
-        name = self.helper([*self.binders(values, facts), f"+test: {kind}"], goal, body)
-        return call(name, *values, *(n for n, _ in facts), self.text.show(test))
+        seen = [f"+seen: {{test == {self.text.show(test)} : {kind}}}"] if used else []
+        if used:
+            values = [p for p in self.params if p in values or p in variables(test)]
+        name = self.helper([*self.binders(values, facts), f"+test: {kind}", *seen], goal, body)
+        return call(name, *values, *(n for n, _ in facts), self.text.show(test), *(["{==}"] if used else []))
 
     def answer(self, left, right, reply):
         """A nested query either faults or has an answer."""
@@ -340,19 +503,62 @@ class Search:
         name = self.helper([*self.binders(values, facts), f"+test: Maybe<&2,Bool>"], goal, body)
         return call(name, *values, *(n for n, _ in facts), self.text.show(reply))
 
-    def reply(self, walk):
-        """The reply that stands for a nested query in the source."""
-        fuel, policy = walk.args[:2]
-        args = self.plan.arguments(walk.args[2:])
-        reply = Term(REPLY, (fuel, policy, *args))
-        return args, reply, Term("Recursion_3a_of", (Term("Recursion_3a_bit", (reply,)),))
-
     def replied(self, left, right, walk):
-        args, _, value = self.reply(walk)
-        if self.asked is not None:
-            self.asked.name(args)
-        fact = self.known(walk, args) if self.known else self.kept.name(args)
+        stage, args = self.plan.read(walk)
+        value = self.plan.reply_value(walk, stage, args)
+        key = stage, walk.args[2] if self.plan.loops else None, args
+        fact = self.known(walk, stage, args) if self.known else self.kept.name(key)
         return self.rewrite(left, right, walk, value, fact)
+
+    def missed(self, walk, i):
+        args = self.plan.arguments([*walk.args[5 + len(self.plan.locals_):]], i)
+        return call(self.text.local + f"missed{i}", *map(self.text.show, (walk.args[0], walk.args[3], walk.args[4], *args)))
+
+    def local(self, left, right, read):
+        """Read a local that every round of the loop leaves the same."""
+        if read.name == "Wasm_3a_shared":
+            at, value = f"Rec.below(loop{self.loop}_count()", Term(".Wasm_3a_BaseLocals")
+        else:
+            at = f"Rec.slot({self.plan.slot(self.loop, read.args[1].args[0])}n"
+            value = self.plan.slot_pattern(self.loop, read.args[1].args[0])
+        name = f"loop{self.loop}"
+        lemma = (f"{at},{name}_values({', '.join([*self.plan.passed, *self.plan.cursors_of(self.loop)])}),"
+                 f"{name}_kept(ls),fits)")
+        return self.rewrite(left, right, read, value, lemma)
+
+    def repeated(self, left, right, chain):
+        """The rounds of a loop that are left answer the whole query."""
+        at = next(i for i, t in enumerate(chain) if t.name == "Wasm_3a_unroll")
+        observe, *middle, run = chain[:at]
+        visits, body = chain[at].args
+        if observe != left or right.name != WALK or run.args[1] != self.plan.started(run.args[1].args[0]):
+            raise Unsupported("a loop that is not the last step of its query")
+        stage, args = self.plan.read(right)
+        if right.args[2] != visits:
+            raise Unsupported("a loop with another number of visits")
+        # A block with nothing after it does not count, see Rec.trim.
+        whole = middle
+        middle = [t for t in middle if not (t.name.startswith(RUN) and t.args[0].name == ".Wasm_3a_End")]
+        self.plan.site(stage, middle, body, run.args[1].args[0], args)
+        self.text.count(left)
+        show = self.text.show
+        fact = self.rounds.name((stage, visits, args, run.args[1].args[0]))
+        body = f"  %{self.known(right, stage, args)} : {self.goal(left, var('_'))}\n"
+        here = ", ".join(map(show, (var("kc"), var("all"), *map(var, self.plan.passed))))
+        rest = f"loop{stage}_rest({here})"
+        flow = (f"W.limited(W.unroll({show(visits)},loop{stage}_body(kc,all)),"
+                f"started({show(run.args[1].args[0])}),m,all)")
+        value = show(self.plan.reply_value(right, stage, args).args[0])
+        root = "True{}" if observe.name == "Wasm_3a_observe" else "False{}"
+        if middle != whole:
+            rest = f"[{','.join(rests(whole, show))}]"
+            fact = f"Rec.trimmed({rest},{flow},{value},m,all,{fact})"
+        if root == "True{}":
+            fact = f"Rec.outside(Rec.carry({rest},{flow},m,all),{value},{fact})"
+        body += f"  {fact}\n"
+        values, facts = self.scope((left, right), body)
+        name = self.helper(self.binders(values, facts), self.goal(left, right), body)
+        return call(name, *values, *(n for n, _ in facts))
 
     def returned(self, left, right, chain):
         """Continue the emitted code with the reply of its nested call."""
@@ -362,20 +568,11 @@ class Search:
         *blocks, resume = middle
         if resume.name != "Wasm_3a_resume" or not run.name.startswith(RUN):
             raise Unsupported(f"a nested call below {resume.name}")
-        todo = []
-        for block in reversed(blocks):
-            if block.name.startswith(RUN):
-                todo.append(f"Rec.Then{{{self.text.show(block.args[0])}}}")
-            elif block.name == "Wasm_3a_leave":
-                todo.append("Rec.Unblock{}")
-            elif block.name == "Wasm_3a_restore":
-                todo.append(f"Rec.Keep{{{self.text.show(block.args[0])}}}")
-            else:
-                raise Unsupported(f"a nested call below {block.name}")
+        todo = rests(blocks, self.text.show)
         locals_ = resume.args[1]
         args = self.plan.machine_arguments(run)
-        walk = Term(WALK, (var("k"), self.plan.modulo, *self.plan.values(args)))
-        _, reply, value = self.reply(walk)
+        walk = self.plan.nested_walk(var("k"), self.plan.modulo, self.plan.values(args))
+        value = self.plan.reply_value(walk, self.plan.loops, args)
         flow = Term("Recursion_3a_back", (value.args[0], locals_))
         for block in reversed(blocks):
             at = next(i for i, x in enumerate(block.args) if self.plan.is_flow(x))
@@ -391,7 +588,7 @@ class Search:
         body = ""
         if goal_right != right:
             motive = self.goal(left, replace(right, walk, var("_")))
-            body += f"  %{self.known(walk, args)} : {motive}\n"
+            body += f"  %{self.known(walk, self.plan.loops, args)} : {motive}\n"
         root = "True{}" if observe.name == "Wasm_3a_observe" else "False{}"
         body += (f"  Rec.passes({root},[{','.join(todo)}],{show(run)},{show(locals_)},{show(value.args[0])},m,"
                  f"{show(run.args[3])},{show(goal_right)},{fact},{rest})\n")
@@ -413,11 +610,15 @@ def same(pattern, term, found):
 
 
 class Plan:
-    """The parts of one recursive query that its proofs share."""
+    """The parts of one recursive query that its proofs share.
+
+    A query runs in stages. Stage 0 up to the number of loops minus one
+    are its loops, where a loop only starts one of a lower stage. The last
+    stage is the entry of a call.
+    """
 
     def __init__(self, book, capture, model):
         self.book = book
-        book.opaque |= {WALK, REPLY}
         book.fuel, book.nodes = 30_000_000, 60_000_000
         self.model = model
         self.types = {f"p{i}": capture.param_type(i) for i in range(len(capture.parameters))}
@@ -430,7 +631,12 @@ class Plan:
         deep = self.tree.args[0]
         if self.tree.name != ".Goose_3a_Block" or deep.name != ".Goose_3a_LimitedRows":
             raise Unsupported("expected a query bounded by its rows. One with a depth limit needs a handwritten proof")
-        self.body = deep.args[2]
+        self.walks = [t for t in ordered(deep.args[2]) if t.name == ".Goose_3a_Walk"]
+        self.loops = len(self.walks)
+        if self.loops > 1:
+            raise Unsupported("expected at most one loop. A query with more needs a handwritten proof")
+        self.body = self.opened(deep.args[2])
+        book.opaque |= {WALK, REPLY, *(f"{REPLY}{j}" for j in range(self.loops))}
         inputs = book.quote(book.invoke("Capture_3a_inputs", tuple(map(var, self.names))))
         self.slots, self.inputs = [], []
         while inputs.name == ".Goose_3a_Bind":
@@ -441,17 +647,46 @@ class Plan:
         self.slots.reverse()
         self.inputs.reverse()
         self.values_ = [f"v{i}" for i in range(len(self.slots))]
-        self.one_level()
         # One call for each row, and one for the end of the path.
-        record, table = deep.args[:2]
+        self.budget = self.rows(*deep.args[:2])
+        self.more = {"all": "Nat"} if self.loops else {}
+        if self.loops:
+            tables = {w.args[:2] for w in self.walks}
+            if len(tables) > 1:
+                raise Unsupported("expected loops over the links of one table")
+            self.visits = self.rows(*tables.pop())
+        # The local names that a loop can read, and those of each loop.
+        self.local_slots, self.reach = [], {}
+        self.turns, self.calls, self.scopes = {}, {}, {}
+        self.explore()
+        self.locals_ = [f"l{s.args[0]}" for s in self.local_slots]
+        # The state of each loop: its values in the source, and what the
+        # emitted code keeps in its locals.
+        self.patterns, self.sites, self.needed = {}, {}, {}
+        # Terms with a definition of their own in the proofs.
+        self.shown = {}
+        # The typed calls of each stage.
+        self.asks = {}
+        self.cursors = [f"c{i}" for i in range(4)] if self.loops else []
+
+    def rows(self, record, table):
         value = self.inputs[self.slots.index(record)]
         calls = self.normal(Term("Semantics_3a_visits", (Term("Semantics_3a_member", (value, table)),)))
         if calls.name != ".Succ":
             raise Unsupported("expected a bound by the rows of a table")
-        self.budget = calls.args[0]
+        return calls.args[0]
 
     def normal(self, term):
         return self.book.quote(self.book.unquote(term))
+
+    def opened(self, term):
+        """The body, where each loop has the same open number of rounds."""
+        if not term.args or term.name == "#":
+            return term
+        args = tuple(map(self.opened, term.args))
+        if term.name == ".Goose_3a_Walk":
+            return Term("Goose_3a_walk", (var("all"), *args[2:]))
+        return Term(term.name, args)
 
     def bound(self, values, rest):
         env = rest
@@ -459,76 +694,299 @@ class Plan:
             env = Term(".Goose_3a_Bind", (slot, value, env))
         return env
 
-    def one_level(self):
-        """Name the nested calls in one level of the source tree."""
+    def nested(self, walk, visits):
+        """What is left of a loop whose body holds the nested calls."""
+        zero = Term("#", (0,))
+        rounds = Term("Goose_3a_walk", (visits, *walk.args[1:]))
+        return Term("Goose_3a_plug", (rounds, zero, Term("Goose_3a_descend", (var("k"), zero, self.body))))
+
+    def explore(self):
+        """Name the calls in each stage of the source."""
+        # A loop comes before the ones after it, which get lower stages.
+        self.shapes = [self.opened(w) for w in reversed(self.walks)]
         fuel = Term(".Succ", (var("k"),))
-        run = Term("Goose_3a_execute", (Term("Goose_3a_descend", (fuel, Term("#", (0,)), self.body)),
-                                        self.bound(map(var, self.values_), var("e")), var("p")))
-        level = self.normal(run)
-        self.calls, self.scopes = [], []
-        self.turn = self.abstracted(level)
+        env = self.bound(map(var, self.values_), var("e"))
+        level = Term("Goose_3a_execute", (Term("Goose_3a_descend", (fuel, Term("#", (0,)), self.body)), env, var("p")))
+        self.found = []
+        self.stage(self.loops, level, var("e"))
+        known = {s for scope in self.reach.values() for s in scope}
+        self.local_slots = sorted(known - set(self.slots), key=lambda s: s.args[0])
+        if set(self.reach) != set(range(self.loops)):
+            raise Unsupported("a loop that its query never reaches")
+
+    def stage(self, stage, run, rest):
+        self.calls[stage], self.scopes[stage] = [], []
+        self.here = stage
+        turn = self.abstracted(self.normal(run))
+        self.turns[stage] = turn
+        for call_, env in list(zip(self.calls[stage], self.scopes[stage])):
+            if call_[0] == self.loops or call_[0] in self.turns:
+                continue
+            j = call_[0]
+            run = self.nested(self.shapes[j], Term(".Succ", (var("f"),)))
+            self.stage(j, Term("Goose_3a_execute", (run, var("e"), var("p"))), var("e"))
+
+    def bindings(self, env):
+        found = {}
+        while env.name == ".Goose_3a_Bind":
+            found.setdefault(env.args[0], env.args[1])
+            env = env.args[2]
+        if env != var("e"):
+            raise Unsupported("an unknown scope")
+        return found
 
     def abstracted(self, term):
         if term.name == "Goose_3a_execute":
             tree, env, _ = term.args
+            if tree.name == "Goose_3a_plug" and tree.args[0].name == "Goose_3a_walk":
+                return self.round(tree, env)
             if tree.name != "Goose_3a_descend" or tree.args[0] != var("k"):
                 raise Unsupported("an open tree besides the nested call")
-            args = []
+            args, whole = [], env
             for slot in reversed(self.slots):
                 if env.name != ".Goose_3a_Bind" or env.args[0] != slot:
                     raise Unsupported("a nested call binds other names")
                 args.append(env.args[1])
                 env = env.args[2]
-            return self.child(tuple(reversed(args)), env)
+            return self.child((self.loops, None, tuple(reversed(args))), env)
         if not term.args or term.name == "#":
             return term
         return Term(term.name, tuple(map(self.abstracted, term.args)))
 
-    def child(self, args, env):
-        for nested in args:
+    def round(self, tree, env):
+        visits, *shape = tree.args[0].args
+        j = next((j for j, w in enumerate(self.shapes) if tree == self.nested(w, visits)), None)
+        if j is None or visits not in (var("all"), var("f")) or j > self.here or j == self.here and visits != var("f"):
+            raise Unsupported("a loop in an unexpected place")
+        here = self.bindings(env)
+        scope = set(here) | self.reach.get(self.here, set())
+        if self.here == self.loops:
+            scope |= set(self.slots)
+        if self.reach.setdefault(j, scope) != scope:
+            raise Unsupported("a loop that sees other names each time")
+        return self.child((j, visits, tuple(sorted(here.items(), key=lambda x: x[0].args[0]))), env)
+
+    def child(self, key, env):
+        for _, nested in key[2] if key[1] is not None else enumerate(key[2]):
             if any(t.name == "Goose_3a_execute" for t in terms(nested)):
                 raise Unsupported("a nested call inside the argument of another")
-        for i, known in enumerate(self.calls):
-            if known == args:
+        calls = self.calls[self.here]
+        for i, known in enumerate(calls):
+            if known == key:
                 return var(f"c{i}")
-        self.calls.append(args)
-        self.scopes.append(env)
-        return var(f"c{len(self.calls) - 1}")
+        calls.append(key)
+        self.scopes[self.here].append(env)
+        return var(f"c{len(calls) - 1}")
 
-    # A nested call evaluates its arguments before its body, so the
-    # abstract call also stands for those tests.
-    def level(self, fuel, policy, values):
-        """One level of the query, with its nested calls closed."""
-        term = self.sequence(self.turn)
-        for i, args in enumerate(self.calls):
-            nested = Term(WALK, (var("fuel"), var("p"), *args))
-            if fuel == Term("#", (0,)):
-                nested = self.entered(Term(".Semantics_3a_Fault"), args)
-            term = replace(term, var(f"c{i}"), nested)
-        found = dict(zip(self.values_, values), fuel=fuel, p=policy)
-        return substitute(self.entered(term, map(var, self.values_)), found)
+    # A loop reads its names from an open scope. Give them the same names
+    # as the parameters of the stage.
+    def named(self, term):
+        if term.name == "Goose_3a_lookup" and term.args[0] == var("e"):
+            return self.name_of(term.args[1])
+        if not term.args or term.name == "#":
+            return term
+        return Term(term.name, tuple(map(self.named, term.args)))
+
+    def name_of(self, slot):
+        return var(self.values_[self.slots.index(slot)] if slot in self.slots else f"l{slot.args[0]}")
+
+    def called(self, stage, i):
+        """The stage, the visits and the values of a call in a stage."""
+        j, visits, args = self.calls[stage][i]
+        if j == self.loops:
+            return j, Term("#", (0,)), [Term(".Semantics_3a_Fault")] * len(self.locals_), list(map(self.named, args))
+        found = {s: self.named(v) for s, v in args}
+        missing = (lambda s: self.name_of(s)) if stage < self.loops else (lambda s: Term(".Semantics_3a_Fault"))
+        return (j, visits, [found.get(s) or missing(s) for s in self.local_slots],
+                [found.get(s) or self.name_of(s) for s in self.slots])
+
+    def walk(self, n, stage, visits, policy, locals_, values):
+        if not self.loops:
+            return Term(WALK, (n, policy, *values))
+        return Term(WALK, (n, Term("#", (stage,)), visits, var("all"), policy, *locals_, *values))
+
+    def nested_walk(self, n, policy, values):
+        return self.walk(n, self.loops, Term("#", (0,)), policy, [Term(".Semantics_3a_Fault")] * len(self.locals_), values)
+
+    def turn(self, stage):
+        """One level, with a variable for each call.
+
+        A nested call evaluates its arguments before its body, so the
+        variable also stands for those tests.
+        """
+        term = self.turns[stage]
+        for i, (j, _, args) in enumerate(self.calls[stage]):
+            if j == self.loops:
+                term = replace(term, self.entered(var(f"c{i}"), args), var(f"c{i}"))
+        term = self.named(term)
+        return self.entered(term, map(var, self.values_)) if stage == self.loops else term
+
+    def level(self, stage, fuel, visits, policy, locals_, values):
+        """One level of the query, with its calls closed."""
+        found = dict(zip([*self.locals_, *self.values_], [*locals_, *values]), p=policy, f=visits)
+        for i in range(len(self.calls[stage])):
+            j, rounds, ls, vs = self.called(stage, i)
+            if j == self.loops and fuel == Term("#", (0,)):
+                nested = self.entered(Term(".Semantics_3a_Fault"), vs)
+            else:
+                nested = self.walk(fuel if j == self.loops else Term(".Succ", (fuel,)), j, rounds, var("p"), ls, vs)
+            found[f"c{i}"] = substitute(nested, {k: v for k, v in found.items() if not k.startswith("c")})
+        return substitute(self.turn(stage), found)
 
     def entered(self, term, args):
         for value in reversed(list(args)):
             term = Term("Semantics_3a_seq", (value, term))
         return term
 
-    def sequence(self, term):
-        """Drop the tests of the arguments around each abstract call."""
-        for i, args in enumerate(self.calls):
-            term = replace(term, self.entered(var(f"c{i}"), args), var(f"c{i}"))
-        return term
-
     def values(self, args):
         return [substitute(v, dict(zip(self.names, args))) for v in self.inputs]
 
-    def arguments(self, values):
+    def state(self, stage, args=None):
+        """The values of a stage as terms of the parameters and cursors."""
+        if stage == self.loops:
+            values = self.inputs
+            locals_ = [Term(".Semantics_3a_Fault")] * len(self.locals_)
+        else:
+            pattern = self.patterns.get(stage)
+            if pattern is None:
+                raise Unsupported("a loop whose values are not known yet")
+            locals_, values = pattern[:len(self.locals_)], pattern[len(self.locals_):]
+        if args is not None:
+            names = dict(zip(self.scope(stage), args))
+            locals_, values = ([substitute(v, names) for v in x] for x in (locals_, values))
+        return list(locals_), list(values)
+
+    def cursors_of(self, stage):
+        if stage == self.loops:
+            return []
+        used = set().union(*map(variables, self.patterns[stage]))
+        return [c for c in self.cursors if c in used]
+
+    def scope(self, stage):
+        """The typed variables that describe a stage."""
+        if stage == self.loops:
+            return self.names
+        return [*self.names, *self.cursors_of(stage)]
+
+    def read(self, walk):
+        """Read the typed variables of a call from its source values."""
+        if not self.loops:
+            return 0, self.arguments(walk.args[2:])
+        stage = walk.args[1].args[0]
+        values = walk.args[5:]
+        if stage == self.loops:
+            return stage, self.arguments(values[len(self.locals_):])
+        pattern = self.patterns.get(stage)
+        if pattern is None:
+            self.patterns[stage] = values
+            raise Restart
+        found = {n: var(n) for n in self.names}
+        if not all(same(a, b, found) for a, b in zip(pattern, values)):
+            self.patterns[stage] = self.widened(pattern, values)
+            raise Restart
+        return stage, tuple(found[n] for n in self.scope(stage))
+
+    def widened(self, pattern, values):
+        names = {}
+
+        def join(a, b):
+            if a == b:
+                return a
+            if a.name in {"$" + c for c in self.cursors}:
+                return names.setdefault(a, a)
+            if a.name == b.name and a.name.startswith(".") and len(a.args) == len(b.args) and a.args:
+                return Term(a.name, tuple(map(join, a.args, b.args)))
+            used = {t.name[1:] for t in names.values()} | set().union(*map(variables, pattern))
+            fresh = next((c for c in self.cursors if c not in used), None)
+            if fresh is None:
+                raise Unsupported("a loop with more state than expected")
+            return names.setdefault((a, b), var(fresh))
+        return tuple(map(join, pattern, values))
+
+    def open_values(self, walk):
+        """The arguments of a nested call that still depend on a test."""
+        if not self.loops or walk.args[1].args[0] != self.loops:
+            return []
+        values = walk.args[5 + len(self.locals_):]
+        return [(i, v) for i, v in enumerate(values) if v.name != ".Semantics_3a_Good"]
+
+    def arguments(self, values, missing=None):
         """Read the parameters of a nested call from its source values."""
         found = {}
-        if not all(same(a, b, found) for a, b in zip(self.inputs, values)):
+        if missing is not None:
+            found = {n: Term("#", (0,)) for n in variables(self.inputs[missing])}
+        if not all(i == missing or same(a, b, found) for i, (a, b) in enumerate(zip(self.inputs, values))):
             raise Unsupported("a nested call passes other values: "
                               + ", ".join(v.pretty()[:200] for v in values))
         return tuple(found[n] for n in self.names)
+
+    def reply_value(self, walk, stage, args):
+        """The reply that stands for a call in the source."""
+        if not self.loops:
+            head = walk.args[:2]
+        elif stage == self.loops:
+            head = walk.args[0], walk.args[3], walk.args[4]
+        else:
+            head = walk.args[0], *walk.args[2:5]
+        reply = Term(REPLY if stage == self.loops else f"{REPLY}{stage}", (*head, *args))
+        return Term("Recursion_3a_of", (Term("Recursion_3a_bit", (reply,)),))
+
+    # What the emitted code keeps in its locals while a loop runs.
+    def site(self, stage, middle, body, locals_, args):
+        site = self.sites.setdefault(stage, {"rest": middle, "body": body, "seen": []})
+        text = Text({}, "", "User.", self.book.types)
+        if (rests(middle, text.show), body) != (rests(site["rest"], text.show), site["body"]):
+            raise Unsupported("a loop that leaves other code to its caller each time")
+        found, rest = {}, locals_
+        while rest.name == ".Wasm_3a_SetAt":
+            found.setdefault(rest.args[0].args[0], rest.args[1])
+            rest = rest.args[2]
+        entry = rest != var("ls")
+        cursors = dict(zip(self.cursors_of(stage), args[len(self.names):]))
+        if (found, cursors) in site["seen"]:
+            return
+        before = {i: self.slot_pattern(stage, i) for i in self.needed.get(stage, ())}
+        if not entry:
+            found = {i: found.get(i) or self.slot_pattern(stage, i) for i in {*found, *site["seen"][0][0]}}
+        site["seen"].append((found, cursors))
+        if any(self.slot_pattern(stage, i) != t for i, t in before.items()):
+            raise Restart
+
+    def slot_pattern(self, stage, index):
+        seen = self.sites[stage]["seen"]
+        if any(index not in found for found, _ in seen):
+            raise Unsupported(f"a loop reads local {index}, which its caller does not set")
+        # Two paths can start the loop in the same state.
+        states = []
+        for found, cursors in seen:
+            if (found[index], cursors) not in states:
+                states.append((found[index], cursors))
+        values, maps = [v for v, _ in states], [c for _, c in states]
+
+        def join(values, depth=0):
+            if len(values) > 1 or depth < 2:
+                for c in maps[0]:
+                    if all(m[c] == v for m, v in zip(maps, values)):
+                        return var(c)
+            if all(v == values[0] for v in values):
+                first = values[0]
+                if len(values) > 1 or depth > 0 or not first.args or first.name not in (".Wasm_3a_Full32", ".Wasm_3a_Long"):
+                    return first
+            if any(v.name != values[0].name or len(v.args) != len(values[0].args) or not v.args for v in values):
+                raise Unsupported(f"a loop changes local {index} in an unknown way")
+            return Term(values[0].name, tuple(join([v.args[i] for v in values], depth + 1) for i in range(len(values[0].args))))
+        return join(values)
+
+    def slot(self, stage, index):
+        """The place of a local among those that a loop is known to keep."""
+        needed = self.needed.setdefault(stage, [])
+        if index not in needed:
+            needed.append(index)
+        return needed.index(index)
+
+    def fits(self, stage, locals_, args=None):
+        args = args or [*self.names, *self.pointers, *self.cursors_of(stage)]
+        return f"Fits{stage}({', '.join([*args, locals_])})"
 
     def machine(self, pointers, arity):
         self.pointers = pointers
@@ -542,13 +1000,15 @@ class Plan:
             rest = rest.args[2]
         for index, slot in sorted(slots, key=lambda s: -s[0].args[0]):
             rest = Term(".Wasm_3a_SetAt", (index, slot, rest))
-        self.nested = rest
+        self.nested_locals = rest
         self.passed = [*self.names, *pointers]
+        # Loops of the callees that the code links keep their own bound.
+        self.rounds = var("all") if self.loops else Term("#", (1,))
         self.linked = self.normal(Term("Wasm_3a_relink__as", (
-            self.code, self.recursion, Term("#", (arity,)), var("kc"), Term("#", (1,)))))
+            self.code, self.recursion, Term("#", (arity,)), var("kc"), self.rounds)))
 
-    def run(self, locals_):
-        return Term("Wasm_3a_limited", (self.linked, self.started(locals_), var("m"), Term("#", (1,))))
+    def run(self, code, locals_):
+        return Term("Wasm_3a_limited", (code, self.started(locals_), var("m"), self.rounds))
 
     def started(self, locals_):
         plain = Term(".Wasm_3a_Plain", (Term(".Wasm_3a_Saved"),))
@@ -556,7 +1016,7 @@ class Plan:
 
     def machine_arguments(self, run):
         found = {}
-        if not same(self.started(self.nested), run.args[1], found):
+        if not same(self.started(self.nested_locals), run.args[1], found):
             raise Unsupported("a nested call starts from other locals: " + run.args[1].pretty()[:600])
         for pointer in self.pointers:
             if found.setdefault(pointer, var(pointer)) != var(pointer):
@@ -567,11 +1027,27 @@ class Plan:
         return term.name.startswith(RUN) or term.name in (
             "Wasm_3a_leave", "Wasm_3a_restore", "Wasm_3a_resume", "Wasm_3a_finish")
 
-    def fact_args(self, kind, args, text, search):
-        shown = [text.show(a) for a in args]
+    def fact(self, kind, key, text, search):
+        show = text.show
+        more = list(self.more)
         if kind == "Told":
-            return ["kc", "k", *shown, *self.pointers, "m"]
-        return ["k", text.show(search.policy), *shown]
+            return call("Told", "kc", *more, "k", *map(show, key), *self.pointers, "m")
+        stage, visits, args = key[:3]
+        if kind == "Kept":
+            if stage == self.loops:
+                return call("Kept", "k", *more, show(search.policy), *map(show, args))
+            fuel = "1n+k"
+            return call(f"Kept{stage}", fuel, show(visits), *more, show(search.policy), *map(show, args))
+        here = [*map(show, args[:len(self.names)]), *self.pointers, *map(show, args[len(self.names):])]
+        return call(f"Round{stage}", "kc", *more, "k", show(visits), *here, show(key[3]), "m")
+
+
+def ordered(term):
+    """The parts of a term in the order of the program."""
+    yield term
+    if term.name != "#":
+        for child in term.args:
+            yield from ordered(child)
 
 
 def substitute(term, values):
@@ -586,260 +1062,872 @@ def binders(params):
     return ", ".join(f"+{n}: {t}" for n, t in params.items())
 
 
+def listed(*parts):
+    """Join the parts of an argument list that are not empty."""
+    return ", ".join(p for part in parts for p in ([part] if isinstance(part, str) else part) if p)
+
+
 def source(plan, policy_checks):
     """The query as a recursive function, and its agreement with both captures."""
-    text = Text({}, "", types=plan.book.types)
-    show = text.show
-    vs = plan.values_
-    formal = ", ".join(f"+{v}: S.Value" for v in vs)
-    here = ", ".join(vs)
-    calls = [", ".join(map(show, args)) for args in plan.calls]
-    names = [f"c{i}" for i in range(len(calls))]
-    opened = lambda values: ", ".join(values)
-    out = [f"""def strip(t: G.Expr) -> G.Expr:
-  match t:
-    case G.Block{{G.LimitedRows{{_,_,x}}}}: x
-    case _: G.Abort{{}}
+    # The search for these finds the typed values of the loops.
+    checked = [kinds(plan, *check) for check in policy_checks]
+    show = Text({}, "", types=plan.book.types).show
+    loops, more = plan.loops, list(plan.more)
+    vs, ls = plan.values_, plan.locals_
+    formal = [f"+{x}: S.Value" for x in [*ls, *vs]]
+    here = [*ls, *vs]
+    stages = range(loops + 1)
+    grow = [f"+{n}: {t}" for n, t in plan.more.items()]
 
-def body() -> G.Expr:
-  strip(C.tree())
+    def walk(n, stage, visits, policy, values):
+        return call("walk", *([n, f"{stage}n", visits, *more] if loops else [n]), policy, *values)
 
-# The captured tree with a number of nested calls.
-def source(n: Nat, p: S.Policy, {formal}, e: G.Env) -> S.Value:
-  {show(plan.entered(var("run"), map(var, vs))).replace("run", "G.execute(G.descend(n,0n,body())," + show(plan.bound(map(var, vs), var("e"))) + ",p)")}
+    def shown(stage, i, policy, n="k"):
+        """A call of a stage, as text."""
+        j, visits, locals_, values = plan.called(stage, i)
+        fix = lambda t: re.sub(r"\bp\b", policy, show(t))
+        values = [fix(v) for v in [*locals_, *values]]
+        return j, show(visits), values, walk(n if j == loops else f"1n+{n}", j, show(visits), policy, values)
 
-# One level of the query, given the values of its nested calls.
-def turn({opened(["+p: S.Policy", formal, *(f"+{c}: S.Value" for c in names)])}) -> S.Value:
-  {show(plan.entered(plan.sequence(plan.turn), map(var, vs)))}
+    count = [len(plan.calls[s]) for s in stages]
+    out = []
+    if loops:
+        out.append(f"""# The captured body, with one number of rounds for all its loops.
+def body(+all: Nat) -> G.Expr:
+  {show(plan.body)}
 
-def walk(n: Nat, +p: S.Policy, {formal}) -> S.Value:
-  match n:
-    case 0n: {show(plan.entered(Term(".Semantics_3a_Fault"), map(var, vs)))}
-    case 1n+ +k: turn({opened(["p", here, *(f"walk(k,p,{c})" for c in calls)])})
-"""]
-
-    def agree(name, params, left, step, policy, calls):
-        steps = []
-        for i, c in enumerate(calls):
-            done = [step(j) for j in range(i)]
-            todo = [f"walk(k,{policy},{calls[j]})" for j in range(i + 1, len(calls))]
-            motive = f"{{{left('1n+k')} == turn({opened([policy, here, *done, '_', *todo])}) : S.Value}}"
-            steps.append(f"      %{name}({step(i).split('(', 1)[1]} : {motive}\n")
-        return (f"def {name}({params}) -> {{{left('n')} == walk(n,{policy},{here}) : S.Value}}:\n"
-                f"  match n:\n    case 0n: {{==}}\n    case 1n+ +k:\n" + "".join(steps) + "      {==}\n")
-
-    scopes = [show(s) for s in plan.scopes]
-    out.append("# Names that a level binds do not reach the nested calls.\n" + agree(
-        "captured", f"n: Nat, +p: S.Policy, {formal}, +e: G.Env", lambda n: f"source({n},p,{here},e)",
-        lambda i: f"source(k,p,{calls[i]},{scopes[i]})", "p", calls))
-    model = plan.model
-    exact = [re.sub(r"\bp\b", "S.Exact{}", c) for c in calls]
-    out.append(agree("modelled", f"n: Nat, {formal}", lambda n: f"M.{model}({n},{here})",
-                     lambda i: f"M.{model}(k,{exact[i]})", "S.Exact{}", exact))
-    ps = binders(plan.types)
-    out.append(f"""# A nested call faults or has an answer.
-def reply(+n: Nat, +p: S.Policy, {ps}) -> Maybe<&2,Bool>:
-  S.predicate(walk(n,p,{", ".join(map(show, plan.inputs))}))
-
-def Kept(+n: Nat, +p: S.Policy, {ps}) -> Data:
-  {{Rec.of(Rec.bit(reply(n,p,{", ".join(plan.names)}))) == walk(n,p,{", ".join(map(show, plan.inputs))}) : S.Value}}
+def tree(+n: Nat, +all: Nat) -> G.Expr:
+  G.descend(n,0n,body(all))
 """)
-    for name, policy, extra in policy_checks:
-        out.append(kinds(plan, name, policy, extra))
-    return "\n".join(out)
+        for j, w in enumerate(plan.shapes):
+            out.append(f"""def loop{j}(f: Nat, +n: Nat, +all: Nat) -> G.Expr:
+  G.plug({show(Term(w.name, (var("f"), *w.args[1:])))},0n,tree(n,all))
+""")
+    else:
+        out.append("""def strip(t: G.Expr) -> G.Expr:
+  match t:
+    case G.Block{G.LimitedRows{_,_,x}}: x
+    case _: G.Abort{}
+
+def tree(n: Nat) -> G.Expr:
+  G.descend(n,0n,strip(C.tree()))
+""")
+    run = f"G.execute(tree({listed('n', more)}),{show(plan.bound(map(var, vs), var('e')))},p)"
+    out.append(f"""# The captured tree with a number of nested calls.
+def source({listed("+n: Nat", grow, "+p: S.Policy", formal[len(ls):], "+e: G.Env")}) -> S.Value:
+  {show(plan.entered(var("run"), map(var, vs))).replace("run", run)}
+""")
+    for s in stages:
+        names = [f"+c{i}: S.Value" for i in range(count[s])]
+        out.append(f"""# One level of the query, given the values of its calls.
+def turn{s}({listed("+p: S.Policy", formal, names)}) -> S.Value:
+  {show(plan.turn(s))}
+""")
+    turn = lambda s, policy, calls: call(f"turn{s}", policy, *here, *calls)
+    fault = show(plan.entered(Term(".Semantics_3a_Fault"), map(var, vs)))
+    level = lambda s: turn(s, "p", [shown(s, i, "p")[3] for i in range(count[s])])
+    if loops:
+        cases = f"    case 0n _ _: {fault}\n"
+        for s in range(loops):
+            cases += f"    case 1n+ +k {s}n 0n: S.Fault{{}}\n    case 1n+ +k {s}n 1n+ +f: {level(s)}\n"
+        cases += f"    case 1n+ +k {loops}n _: {level(loops)}\n    case 1n+_ _ _: S.Fault{{}}\n"
+        out.append(f"def walk({listed('n: Nat, stage: Nat, visits: Nat', grow, '+p: S.Policy', formal)}) -> S.Value:\n"
+                   f"  match n stage visits:\n{cases}")
+    else:
+        out.append(f"def walk({listed('n: Nat, +p: S.Policy', formal)}) -> S.Value:\n"
+                   f"  match n:\n    case 0n: {fault}\n    case 1n+ +k: {level(0)}\n")
+
+    def rewrites(s, left, policy, step):
+        """Replace the calls of a level by the walks that they equal."""
+        text = ""
+        walks = [shown(s, i, policy)[3] for i in range(count[s])]
+        for i in range(count[s]):
+            done = [step(s, j)[0] for j in range(i)]
+            text += (f"      %{step(s, i)[1]} : "
+                     f"{{{left} == {turn(s, policy, [*done, '_', *walks[i + 1:]])} : S.Value}}\n")
+        return text + "      {==}\n"
+
+    # The captured tree.
+    lookups = {j: [f"G.lookup(e,{s.args[0]}n)" if s in plan.reach[j] else f"l{s.args[0]}" for s in plan.local_slots]
+               + [f"G.lookup(e,{s.args[0]}n)" for s in plan.slots] for j in range(loops)}
+
+    def scoped(s, text):
+        """A loop has its values in the scope, not in its parameters."""
+        if s < loops:
+            for name, value in zip(here, lookups[s]):
+                text = re.sub(rf"\b{name}\b", value, text)
+        return text
+
+    def captured(s, i):
+        j, visits, values, _ = shown(s, i, "p")
+        env = show(plan.scopes[s][i])
+        if j == loops:
+            args = values[len(ls):]
+            left = call("source", "k", *more, "p", *args, env)
+            proof = call("captured", *(["k", "0n", "0n"] if loops else ["k"]), *more, "p", *(["S.Fault{}"] * len(ls)), *args, env)
+        else:
+            left = f"G.execute(loop{j}({visits},k,all),{env},p)"
+            proof = call("captured", "k", f"{j + 1}n", visits, "all", "p", *values, env)
+        return scoped(s, left), scoped(s, proof)
+
+    if loops:
+        kinds_ = f"    case 0n: {{{call('source', 'n', 'all', 'p', *vs, 'e')} == {walk('n', loops, '0n', 'p', ['S.Fault{}'] * len(ls) + vs)} : S.Value}}\n"
+        for j in range(loops):
+            kinds_ += f"    case {j + 1}n: {{G.execute(loop{j}(f,n,all),e,p) == {walk('1n+n', j, 'f', 'p', lookups[j])} : S.Value}}\n"
+        params = listed("+all: Nat, +p: S.Policy", formal, "+e: G.Env")
+        body = ""
+        for s in [loops, *range(loops)]:
+            at = 0 if s == loops else s + 1
+            if s == loops:
+                body += f"    case 0n 0n _: {{==}}\n    case 1n+ +k 0n _:\n"
+                left = call("source", "1n+k", "all", "p", *vs, "e")
+                body += rewrites(s, left, "p", captured).replace("turn" + str(s) + "(p, " + ", ".join(here), "turn" + str(s) + "(p, " + ", ".join(["S.Fault{}"] * len(ls) + vs))
+            else:
+                body += f"    case +k {at}n 0n: {{==}}\n    case +k {at}n 1n+ +f:\n"
+                text = rewrites(s, "LEFT", "p", captured)
+                body += scoped(s, text).replace("LEFT", f"G.execute(loop{s}(1n+f,k,all),e,p)")
+        out.append(f"""# What the scopes of the captured tree mean at each stage. Names that a
+# level binds do not reach the nested calls.
+def Captured({listed("+n: Nat, stage: Nat, +f: Nat", params)}) -> Data:
+  match stage:
+{kinds_}    case _: {{0n == 0n : Nat}}
+
+def captured({listed("n: Nat, stage: Nat, f: Nat", params)}) -> {call("Captured", "n", "stage", "f", "all", "p", *here, "e")}:
+  match n stage f:
+{body}    case _ {beyond(plan)} _: {{==}}
+""")
+    else:
+        out.append(f"""# Names that a level binds do not reach the nested calls.
+def captured({listed("n: Nat, +p: S.Policy", formal, "+e: G.Env")}) -> {{{call("source", "n", "p", *vs, "e")} == {walk("n", 0, "", "p", vs)} : S.Value}}:
+  match n:
+    case 0n: {{==}}
+    case 1n+ +k:
+{rewrites(0, call("source", "1n+k", "p", *vs, "e"), "p", captured)}""")
+
+    # The model, which counts the rounds of its loops itself.
+    model = plan.model
+    if loops:
+        root, field = plan.walks[0].args[:2]
+        everything = f"S.visits(S.member({vs[plan.slots.index(root)]},{show(field)}))"
+
+    def modelled(s, i):
+        j, visits, values, _ = shown(s, i, "S.Exact{}")
+        if not loops:
+            return call(f"M.{model}", "k", *values), call("modelled", "k", *values)
+        args = ["k" if j == loops else "1n+k", f"{j}n", visits, *values]
+        return tuple(call(f, *args).replace("all", everything) for f in (f"M.{model}", "modelled"))
+
+    if loops:
+        cases = ""
+        for s in stages:
+            if s < loops:
+                cases += f"    case 0n {s}n _: {{==}}\n    case 1n+ +k {s}n 0n: {{==}}\n    case 1n+ +k {s}n 1n+ +f:\n"
+            else:
+                cases += f"    case 0n _ _: {{==}}\n    case 1n+ +k {s}n _:\n"
+            at = (f"{s}n", "1n+f") if s < loops else (f"{loops}n", "0n")
+            left = call(f"M.{model}", "1n+k", *at, *here)
+            cases += re.sub(r"\ball\b", everything, rewrites(s, left, "S.Exact{}", modelled))
+        out.append(f"""def modelled({listed("n: Nat, stage: Nat, f: Nat", formal)}) ->
+  {{{call(f"M.{model}", "n", "stage", "f", *here)} == {call("walk", "n", "stage", "f", everything, "S.Exact{}", *here)} : S.Value}}:
+  match n stage f:
+{cases}    case 1n+_ {beyond(plan)} _: {{==}}
+""")
+    else:
+        out.append(f"""def modelled({listed("n: Nat", formal)}) -> {{{call(f"M.{model}", "n", *vs)} == {walk("n", 0, "", "S.Exact{}", vs)} : S.Value}}:
+  match n:
+    case 0n: {{==}}
+    case 1n+ +k:
+{rewrites(0, call(f"M.{model}", "1n+k", *vs), "S.Exact{}", modelled)}""")
+
+    # Its typed values, and the replies of its calls.
+    ps = binders(plan.types)
+    policy = "+p: S.Policy"
+    entry = typed(plan, loops, "n", "0n", "p", show)
+    names = ", ".join(plan.names)
+    out.append(f"""# A nested call faults or has an answer.
+def reply({listed("+n: Nat", grow, policy, ps)}) -> Maybe<&2,Bool>:
+  S.predicate({entry})
+
+def Kept({listed("+n: Nat", grow, policy, ps)}) -> Data:
+  {{Rec.of(Rec.bit({call("reply", "n", *more, "p", names)})) == {entry} : S.Value}}
+""")
+    for i, name in enumerate(vs if loops else ()):
+        if plan.inputs[i].args[0].name != ".Semantics_3a_Word":
+            continue
+        values = [show(v) for v in plan.inputs]
+        values[i] = "S.Fault{}"
+        out.append(f"""def missed{i}(n: Nat, +all: Nat, {policy}, {ps}) -> {{S.Fault{{}} == {walk("n", loops, "0n", "p", ["S.Fault{}"] * len(ls) + values)} : S.Value}}:
+  match n:
+    case 0n: {{==}}
+    case 1n+_: {{==}}
+""")
+    for j in range(loops):
+        state = binders({**plan.types, **{c: "Nat" for c in plan.cursors_of(j)}})
+        value = typed(plan, j, "n", "f", "p", show)
+        out.append(f"""def reply{j}({listed("+n: Nat, +f: Nat", grow, policy, state)}) -> Maybe<&2,Bool>:
+  S.predicate({value})
+
+def Kept{j}({listed("+n: Nat, +f: Nat", grow, policy, state)}) -> Data:
+  {{Rec.of(Rec.bit({call(f"reply{j}", "n", "f", *more, "p", *plan.scope(j))})) == {value} : S.Value}}
+""")
+    return "\n".join([*out, *checked])
+
+
+def beyond(plan):
+    """A pattern for the numbers that are not a stage."""
+    return "1n+" * (plan.loops + 1) + "_"
+
+
+def typed(plan, stage, n, visits, policy, show, args=None):
+    """A stage of the query on typed values, as text."""
+    locals_, values = plan.state(stage, args)
+    head = [n, f"{stage}n", visits, "all"] if plan.loops else [n]
+    return call("walk", *head, policy, *map(show, [*locals_, *values]))
 
 
 def kinds(plan, name, policy, extra):
     """Every answer of the query has the kind that the model reads."""
-    params = {"k": "Nat", **extra, **plan.types}
-    check = Search(plan, params, name + "_kind", "Bool")
-    check.policy = policy
-    level = plan.level(var("k"), policy, plan.inputs)
-    goal = Term("Recursion_3a_is__bit", (level,))
-    proof = check.prove(check.simplify(goal), Term(".True"))
-    facts = [(n, check.fact(check.kept, args)) for n, args in check.kept.items()]
-    show = check.text.show
-    names = plan.names
-    more = "".join(e + "," for e in extra)
-    walk = lambda n, args: f"walk({n},{show(policy)},{', '.join(show(v) for v in plan.values(args))})"
-    here = tuple(map(var, names))
-    ih = [f"Rec.kept_bit({walk('k', args)},{name}_has(k,{more}{','.join(map(show, args))}))"
-          for _, args in check.kept.items()]
-    header = binders({**extra, **plan.types})
-    return "\n\n".join([*check.text.definitions, *check.helpers, f"""def {name}_level({", ".join(check.binders(params, facts))}) ->
-  Rec.Yes(Rec.is_bit({walk("1n+k", here)})):
+    out, cases = [], {}
+    loops, more = plan.loops, plan.more
+    # A search meets the loops of its stage, so those stages come later.
+    order = range(loops, -1, -1)
+    for stage in order:
+        explored(plan, stage, policy, extra)
+    cursors = [c for c in plan.cursors if any(c in plan.cursors_of(j) for j in range(loops))]
+    keys = [*more, *extra, *plan.names]
+    header = binders({**more, **extra, **plan.types})
+    whole = binders({**more, **extra, **plan.types, **{c: "Nat" for c in cursors}})
+    plain = Text({}, "", types=plan.book.types).show
+
+    def ih(key, show):
+        stage, visits, args = key
+        visits = show(visits) if loops else ""
+        args = list(map(show, args))
+        n = "k" if stage == loops else "1n+k"
+        at = [n, f"{stage}n", visits] if loops else [n]
+        full = [*more, *extra, *args[:len(plan.names)], *filled(plan, stage, cursors, args)]
+        return (f"Rec.kept_bit({typed(plan, stage, n, visits, show(policy), show, key[2])},"
+                f"{call(name + '_has', *at, *full)})")
+
+    for stage in order:
+        state = {c: "Nat" for c in plan.cursors_of(stage)}
+        params = {"k": "Nat", **({"f": "Nat"} if stage < loops else {}), **more, **extra, **plan.types, **state}
+        check = Search(plan, params, f"{name}{stage}_kind" if loops else f"{name}_kind", "Bool")
+        check.policy = policy
+        level = plan.level(stage, var("k"), var("f"), policy, *plan.state(stage))
+        goal = Term("Recursion_3a_is__bit", (level,))
+        proof = check.prove(check.simplify(goal), Term(".True"))
+        facts = check.facts()
+        plan.asks[stage] = list(check.kept.found)
+        hyps = [ih(key, check.text.show) for _, key in check.kept.items()]
+        out += [*check.text.definitions, *check.helpers]
+        this = typed(plan, stage, "1n+k", "1n+f" if stage < loops else "0n", plain(policy), plain)
+        out.append(f"""def {name}{stage}_level({", ".join(check.binders(params, facts))}) ->
+  Rec.Yes(Rec.is_bit({this})):
   {proof}
+""")
+        used = call(f"{name}{stage}_level", *params, *hyps)
+        if not loops:
+            cases[stage] = f"    case 0n: {{==}}\n    case 1n+ +k: {used}\n"
+        elif stage < loops:
+            cases[stage] = f"    case 0n {stage}n _: {{==}}\n    case 1n+ +k {stage}n 0n: {{==}}\n    case 1n+ +k {stage}n 1n+ +f: {used}\n"
+        else:
+            cases[stage] = f"    case 0n {stage}n _: {{==}}\n    case 1n+ +k {stage}n _: {used}\n    case _ {beyond(plan)} _: {{==}}\n"
+    cases = "".join(cases[s] for s in sorted(cases))
+    here = plan.names
+    if loops:
+        choices = "".join(f"    case {j}n: {typed(plan, j, 'n', 'f', plain(policy), plain)}\n" for j in range(loops))
+        out.append(f"""def {name}_stage({listed("+n: Nat, stage: Nat, +f: Nat", whole)}) -> S.Value:
+  match stage:
+{choices}    case {loops}n: {typed(plan, loops, "n", "0n", plain(policy), plain)}
+    case _: S.Fault{{}}
 
-def {name}_has(n: Nat, {header}) -> Rec.Yes(Rec.is_bit({walk("n", here)})):
+def {name}_has({listed("n: Nat, stage: Nat, f: Nat", whole)}) -> Rec.Yes(Rec.is_bit({call(name + "_stage", "n", "stage", "f", *keys, *cursors)})):
+  match n stage f:
+{cases}""")
+    else:
+        out.append(f"""def {name}_has(n: Nat, {header}) -> Rec.Yes(Rec.is_bit({typed(plan, 0, "n", "", plain(policy), plain)})):
   match n:
-    case 0n: {{==}}
-    case 1n+ +k: {name}_level({", ".join([*params, *ih])})
+{cases}""")
+    at = ["n", f"{loops}n", "0n"] if loops else ["n"]
+    out.append(f"""def {name}(+n: Nat, {header}) -> {call("Kept", "n", *more, plain(policy), *here)}:
+  Rec.kept_bit({typed(plan, loops, "n", "0n", plain(policy), plain)},{call(name + "_has", *at, *keys, *filled(plan, loops, cursors, here))})
+""")
+    for j in range(loops):
+        scope = plan.scope(j)
+        state = binders({**more, **extra, **plan.types, **{c: "Nat" for c in plan.cursors_of(j)}})
+        out.append(f"""def {name}{j}(+n: Nat, +f: Nat, {state}) -> {call(f"Kept{j}", "n", "f", *more, plain(policy), *scope)}:
+  Rec.kept_bit({typed(plan, j, "n", "f", plain(policy), plain)},{call(name + "_has", "n", f"{j}n", "f", *keys, *filled(plan, j, cursors, scope))})
+""")
+    return "\n\n".join(out)
 
-def {name}(+n: Nat, {header}) -> Kept(n,{show(policy)},{", ".join(names)}):
-  Rec.kept_bit({walk("n", here)},{name}_has(n,{more}{",".join(names)}))
-"""])
+
+def explored(plan, stage, policy, extra):
+    """Find the typed values of the loops that a stage reaches."""
+    params = {"k": "Nat", "f": "Nat", **plan.more, **extra, **plan.types, **{c: "Nat" for c in plan.cursors}}
+    check = Search(plan, params, "found", "Bool")
+    check.policy = policy
+    level = plan.level(stage, var("k"), var("f"), policy, *plan.state(stage))
+    check.prove(check.simplify(Term("Recursion_3a_is__bit", (level,))), Term(".True"))
+
+
+def filled(plan, stage, cursors, args):
+    """The cursors of a stage, with a zero for those of other stages."""
+    known = dict(zip(plan.cursors_of(stage), args[len(plan.names):])) if stage < plan.loops else {}
+    return [known.get(c, "0n") for c in cursors]
 
 
 def execution(plan):
-    """The emitted code of one level, for the entry and for a nested call."""
+    """The emitted code of each stage, for the entry and for a nested call."""
     out = []
+    loops, more = plan.loops, plan.more
     pointers = {p: "Nat" for p in plan.pointers}
-    params = {"kc": "W.Code", "k": "Nat", **plan.types, **pointers, "m": "Nat"}
+    base = {"kc": "W.Code", **more, "k": "Nat"}
     here = list(plan.types)
     inputs = ", ".join(plan.passed)
     formal = binders({**plan.types, **pointers})
-    first = Text({}, "", types=plan.book.types)
-    out.append(f"""def linked(+kc: W.Code) -> W.Code:
-  W.relink_as(T.code(),T.recursion(),{plan.arity}n,kc,1n)
+    plain = Text({}, "", "User.", plan.book.types).show
+    rounds = plain(plan.rounds)
+    grow = [f"+{n}: {t}" for n, t in more.items()]
+    walk = lambda stage, n, f: "User." + typed(plan, stage, n, f, "S.Modulo{m}", plain)
+    known = lambda search: lambda walk, stage, args: (
+        call("User.replied", "k", *more, "m", *map(search.text.show, args)) if stage == loops else
+        call(f"User.replied{stage}", "1n+k", search.text.show(walk.args[2]), *more, "m", *map(search.text.show, args)))
+    searches = {}
 
-def child(n: Nat) -> W.Code:
-  W.descend_as(n,1n,T.recursion(),{plan.arity}n,T.code())
+    def search_level(name, params, left, right, loop=None):
+        search = Search(plan, params, name, local="User.")
+        search.policy = plan.modulo
+        search.known = known(search)
+        search.loop = loop
+        proof = search.prove(search.simplify(left), search.simplify(right))
+        searches[name] = search
+        return search, proof
+
+    levels = []
+    for name, observe, locals_, text in (
+            ("inner", "CallResult_3a_exact", plan.nested_locals, f"nested_inputs({inputs})"),
+            ("outer", "Wasm_3a_observe", plan.locals, f"T.inputs({inputs})")):
+        params = {**base, **plan.types, **pointers, "m": "Nat"}
+        search, proof = search_level(name, params, Term(observe, (plan.run(plan.linked, locals_),)),
+                                     plan.level(loops, var("k"), None, plan.modulo, *plan.state(loops)))
+        fn = "Out.exact" if name == "inner" else "W.observe"
+        levels += [*search.text.definitions, *search.helpers, f"""def {name}_level({", ".join(search.binders(params, search.facts()))}) ->
+  {{{fn}(W.limited(linked({listed("kc", more)}),started({text}),m,{rounds})) == {walk(loops, "1n+k", "0n")} : S.Value}}:
+  {proof}
+"""]
+    # A loop can need more of its locals to show what it keeps of them.
+    fitting = {}
+    for j in range(loops - 1, -1, -1):
+        cursors = plan.cursors_of(j)
+        params = {**base, "f": "Nat", **plan.types, **pointers, **{c: "Nat" for c in cursors}, "ls": "W.Locals", "m": "Nat"}
+        site = plan.sites[j]
+        flow = plan.run(Term("Wasm_3a_unroll", (Term(".Succ", (var("f"),)), site["body"])), var("ls"))
+        for block in reversed(site["rest"]):
+            at = next(i for i, x in enumerate(block.args) if plan.is_flow(x))
+            flow = Term(block.name, (*block.args[:at], flow, *block.args[at + 1:]))
+        level = plan.level(j, var("k"), var("f"), plan.modulo, *plan.state(j))
+        search, proof = search_level(f"loop{j}", params, Term("CallResult_3a_exact", (flow,)), level, j)
+        state = ", ".join([*here, *plan.pointers, *cursors])
+        levels += [*search.text.definitions, *search.helpers, f"""def loop{j}_level({", ".join(search.binders(params, search.facts()))}) ->
+  {call(f"Round{j}", "kc", *more, "k", "1n+f", state, "ls", "m")}:
+  %Equal.sym(S.Value,{plain(plan.reply_value(plan.walk(var("1n+k"), j, var("1n+f"), plan.modulo, *plan.state(j)), j, tuple(map(var, plan.scope(j)))))},{walk(j, "1n+k", "1n+f")},
+    User.replied{j}(1n+k,1n+f,{", ".join([*more, "m", *here, *cursors])})) :
+    {{Out.exact(Rec.carry(loop{j}_rest(kc,all,{inputs}),W.limited(W.unroll(1n+f,loop{j}_body(kc,all)),started(ls),m,all),m,all)) == _ : S.Value}}
+  {proof}
+"""]
+
+    union = [c for c in plan.cursors if any(c in plan.cursors_of(j) for j in range(loops))]
+    cursors_ = binders({c: "Nat" for c in union})
+
+    def claims(name, n, loop=None):
+        """The facts of a level, each from an earlier step of the induction."""
+        search, text = searches[name], []
+        show = search.text.show
+        for args in search.told.found:
+            if loops:
+                text.append(call("nested", n, "0n", "0n", *more, *map(show, args), *plan.pointers, *["0n"] * len(union), "W.BaseLocals{}", "m", "{==}"))
+            else:
+                text.append(call("nested", n, *map(show, args), *plan.pointers, "m"))
+        for i, (j, visits, args, locals_) in enumerate(search.rounds.found):
+            fits = fitted(name, i, j, args, locals_, loop)
+            args = list(map(show, args))
+            text.append(call("nested", n, f"{j + 1}n", show(visits), *more, *args[:len(here)], *plan.pointers,
+                             *filled(plan, j, union, args), show(locals_), "m", fits))
+        return text
+
+    def fitted(name, i, j, args, locals_, loop):
+        """The locals of the next round still hold what the loop reads."""
+        if loop is None:
+            return "{==}"
+        params = {**plan.types, **pointers, **{c: "Nat" for c in plan.cursors_of(loop)}, "ls": "W.Locals"}
+        search = Search(plan, params, f"{name}_fits{i}_", "W.Locals")
+        search.loop = loop
+        names = dict(zip(plan.scope(j), args))
+        # The search can find more locals to keep.
+        done = -1
+        while done != len(plan.needed.setdefault(j, [])):
+            done = len(plan.needed[j])
+            left, right = Term(".Wasm_3a_BaseLocals"), Term("Wasm_3a_shared", (locals_,))
+            for index in reversed(plan.needed[j]):
+                at = Term("#", (index,))
+                left = Term(".Wasm_3a_SetAt", (at, substitute(plan.slot_pattern(j, index), names), left))
+                right = Term(".Wasm_3a_SetAt", (at, Term("Wasm_3a_get", (locals_, at)), right))
+            proof = search.prove(search.simplify(left), search.simplify(right))
+        show = search.text.show
+        shown = list(map(show, args))
+        fits.extend([*search.text.definitions, *search.helpers, f"""def {name}_fits{i}({", ".join(search.binders(params, search.facts()))}) ->
+  {plan.fits(j, show(locals_), [*shown[:len(here)], *plan.pointers, *shown[len(here):]])}:
+  {proof}
+"""])
+        return call(f"{name}_fits{i}", *params, "fits")
+
+    fits = []
+    inner, outer = claims("inner", "k"), claims("outer", "n")
+    turns = {j: claims(f"loop{j}", "n", j) for j in range(loops)}
+    # A list may have grown for a loop whose claims were already written.
+    known_ = {j: len(x) for j, x in plan.needed.items()}
+    fits.clear()
+    turns = {j: claims(f"loop{j}", "n", j) for j in range(loops)}
+    if known_ != {j: len(x) for j, x in plan.needed.items()}:
+        raise Unsupported("the locals that a loop keeps do not settle")
+
+    head = f"""def linked({listed("+kc: W.Code", grow)}) -> W.Code:
+  W.relink_as(T.code(),T.recursion(),{plan.arity}n,kc,{rounds})
+
+def child({listed("n: Nat", grow)}) -> W.Code:
+  W.descend_as(n,{rounds},T.recursion(),{plan.arity}n,T.code())
 
 # The locals of a nested call. The entry binds the same ones in another order.
 def nested_inputs({formal}) -> W.Locals:
-  {first.show(plan.nested)}
+  {plain(plan.nested_locals)}
 
 def started(+ls: W.Locals) -> W.Flow:
   W.Run{{ls,W.EmptyStack{{}},W.Plain{{W.Saved{{}}}}}}
 
-def Told(+kc: W.Code, +k: Nat, {formal}, +m: Nat) -> Data:
-  {{Out.exact(W.limited(kc,started(nested_inputs({inputs})),m,1n)) == Rec.of(Rec.bit(User.reply(k,S.Modulo{{m}},{", ".join(here)}))) : S.Value}}
+def Told({listed("+kc: W.Code", grow, "+k: Nat", formal, "+m: Nat")}) -> Data:
+  {{Out.exact(W.limited(kc,started(nested_inputs({inputs})),m,{rounds})) == Rec.of(Rec.bit({call("User.reply", "k", *more, "S.Modulo{m}", *here)})) : S.Value}}
+"""
+    out.append(head)
+    for j in range(loops):
+        cursors = plan.cursors_of(j)
+        state = binders({**plan.types, **pointers, **{c: "Nat" for c in cursors}})
+        site = plan.sites[j]
+        rest = rests(site["rest"], plain)
+        kept = lambda value, base: "".join(f"W.SetAt{{{i}n,{value(i)}," for i in plan.needed[j]) + base + "}" * len(plan.needed[j])
+        out.append(f"""# The rounds of a loop, what its query does after them, and the locals
+# that each round leaves the same.
+def loop{j}_body(+kc: W.Code, +all: Nat) -> W.Code:
+  {plain(site["body"])}
+
+def loop{j}_rest(+kc: W.Code, +all: Nat, {formal}) -> List<&2,Rec.Rest>:
+  [{",".join(rest)}]
+
+def loop{j}_count() -> Nat:
+  {len(plan.needed[j])}n
+
+def loop{j}_values({state}) -> W.Locals:
+  {kept(lambda i: plain(plan.slot_pattern(j, i)), "W.BaseLocals{}")}
+
+def loop{j}_kept(+ls: W.Locals) -> W.Locals:
+  {kept(lambda i: f"W.get(ls,{i}n)", "W.shared(ls)")}
+
+def Fits{j}({state}, +ls: W.Locals) -> Data:
+  {{loop{j}_values({", ".join([*plan.passed, *cursors])}) == loop{j}_kept(ls) : W.Locals}}
+
+def Round{j}(+kc: W.Code, +all: Nat, +k: Nat, +f: Nat, {state}, +ls: W.Locals, +m: Nat) -> Data:
+  {{Out.exact(Rec.carry(loop{j}_rest(kc,all,{inputs}),W.limited(W.unroll(f,loop{j}_body(kc,all)),started(ls),m,all),m,all)) ==
+    Rec.of(Rec.bit(User.reply{j}(1n+k,f,all,S.Modulo{{m}},{", ".join(plan.scope(j))}))) : S.Value}}
 """)
-    seen = {}
-    walk = lambda n: f"User.walk({n},S.Modulo{{m}},{', '.join(first.show(v) for v in plan.inputs)})"
-    for name, observe, locals_, text in (
-            ("inner", "CallResult_3a_exact", plan.nested, f"nested_inputs({inputs})"),
-            ("outer", "Wasm_3a_observe", plan.locals, f"T.inputs({inputs})")):
-        search = Search(plan, params, name, local="User.")
-        search.policy = plan.modulo
-        search.known = lambda walk, args, search=search: call(
-            "User.replied", "k", "m", *map(search.text.show, args))
-        left = search.simplify(Term(observe, (plan.run(locals_),)))
-        right = search.simplify(plan.level(var("k"), plan.modulo, plan.inputs))
-        proof = search.prove(left, right)
-        facts = [(n, search.fact(search.told, args)) for n, args in search.told.items()]
-        seen[name] = [args for _, args in search.told.items()], search
-        fn = "Out.exact" if name == "inner" else "W.observe"
-        out += [*search.text.definitions, *search.helpers, f"""def {name}_level({", ".join(search.binders(params, facts))}) ->
-  {{{fn}(W.limited(linked(kc),started({text}),m,1n)) == {walk("1n+k")} : S.Value}}:
-  {proof}
-"""]
-    asked, search = seen["inner"]
-    nest = lambda n, args, search: call("nested", n, *map(search.text.show, args), *plan.pointers, "m")
-    ih = [nest("k", args, search) for args in asked]
-    top = [nest("n", args, seen["outer"][1]) for args in seen["outer"][0]]
-    out.append(f"""def nested(n: Nat, {formal}, +m: Nat) -> Told(child(n),n,{inputs},m):
+    out += [*levels, *fits]
+    entered = f"""      %Equal.sym(S.Value,Rec.of(Rec.bit({call("User.reply", "1n+k", *more, "S.Modulo{m}", *here)})),{walk(loops, "1n+k", "0n")},{call("User.replied", "1n+k", *more, "m", *here)}) :
+        {{Out.exact(W.limited({call("child", "1n+k", *more)},started(nested_inputs({inputs})),m,{rounds})) == _ : S.Value}}
+      inner_level({", ".join([call("child", "k", *more), *more, "k", inputs, "m", *inner])})
+"""
+    if loops:
+        state = [*plan.passed, *union]
+        claim = fit = body = ""
+        for j in range(loops):
+            mine = [*plan.passed, *plan.cursors_of(j)]
+            claim += f"    case {j + 1}n: {call(f'Round{j}', 'child(n,all)', 'all', 'n', 'f', *mine, 'ls', 'm')}\n"
+            fit += f"    case {j + 1}n: {plan.fits(j, 'ls', mine)}\n"
+            body += f"""    case +n {j + 1}n 0n: {{==}}
+    case +n {j + 1}n 1n+ +f:
+      {call(f"loop{j}_level", "child(n,all)", "all", "n", "f", *mine, "ls", "m", "fits", *turns[j])}
+"""
+        whole = listed("+all: Nat", formal, cursors_, "+ls: W.Locals")
+        out.append(f"""def Claim(+n: Nat, stage: Nat, +f: Nat, {whole}, +m: Nat) -> Data:
+  match stage:
+    case 0n: Told(child(n,all),all,n,{inputs},m)
+{claim}    case _: {{0n == 0n : Nat}}
+
+def Fits(stage: Nat, {listed(formal, cursors_, "+ls: W.Locals")}) -> Data:
+  match stage:
+{fit}    case _: {{0n == 0n : Nat}}
+
+# The call of a query comes before its loops, and a loop before those
+# that start it.
+def nested(n: Nat, stage: Nat, f: Nat, {whole}, +m: Nat, +fits: {call("Fits", "stage", *state, "ls")}) -> {call("Claim", "n", "stage", "f", "all", *state, "ls", "m")}:
+  match n stage f:
+    case 0n 0n _: {{==}}
+    case 1n+ +k 0n _:
+{entered}{body}    case _ {beyond(plan)} _: {{==}}
+""")
+    else:
+        out.append(f"""def nested(n: Nat, {formal}, +m: Nat) -> Told(child(n),n,{inputs},m):
   match n:
     case 0n: {{==}}
     case 1n+ +k:
-      %Equal.sym(S.Value,Rec.of(Rec.bit(User.reply(1n+k,S.Modulo{{m}},{", ".join(here)}))),{walk("1n+k")},User.replied(1n+k,m,{", ".join(here)})) :
-        {{Out.exact(W.limited(child(1n+k),started(nested_inputs({inputs})),m,1n)) == _ : S.Value}}
-      inner_level({", ".join(["child(k)", "k", inputs, "m", *ih])})
-
-def T.execution({inputs}, m):
-{"".join(f"  +{p} = {p}{chr(10)}" for p in [*plan.passed, "m"])}  +n = {first.show(plan.budget)}
-  %Equal.sym(S.Value,User.source(1n+n,S.Modulo{{m}},{", ".join(first.show(v) for v in plan.inputs)},G.EmptyEnv{{}}),{walk("1n+n")},
-    User.captured(1n+n,S.Modulo{{m}},{", ".join(first.show(v) for v in plan.inputs)},G.EmptyEnv{{}})) :
-    {{W.observe(W.limited(linked(child(n)),started(T.inputs({inputs})),m,1n)) == _ : S.Value}}
-  outer_level({", ".join(["child(n)", "n", inputs, "m", *top])})
+{entered}""")
+    bound = f"  +all = Rec.more({plain(plan.visits)})\n" if loops else ""
+    code = call("child", "n", *more)
+    source_ = call("User.source", "1n+n", *more, "S.Modulo{m}", *map(plain, plan.inputs), "G.EmptyEnv{}")
+    faults = ["S.Fault{}"] * len(plan.locals_)
+    agreed = call("User.captured", "1n+n", *(["0n", "0n"] if loops else []), *more, "S.Modulo{m}", *faults, *map(plain, plan.inputs), "G.EmptyEnv{}")
+    out.append(f"""def T.execution({inputs}, m):
+{"".join(f"  +{p} = {p}{chr(10)}" for p in [*plan.passed, "m"])}  +n = {plain(plan.budget)}
+{bound}  %Equal.sym(S.Value,{source_},{walk(loops, "1n+n", "0n")},
+    {agreed}) :
+    {{W.observe(W.limited(linked({listed(code, more)}),started(T.inputs({inputs})),m,{rounds})) == _ : S.Value}}
+  outer_level({", ".join([code, *more, "n", inputs, "m", *outer])})
 """)
     return "\n\n".join(out)
 
 
 def totality(plan, entry, supplied_laws=False):
     """Every call that the entry condition allows has an answer."""
-    text = Text({}, "", types=plan.book.types)
-    show = text.show
+    plain = Text({}, "", types=plan.book.types)
+    show = plain.show
     walked = [t for t in terms(entry) if t.name == "Semantics_3a_walked"]
-    if entry.name != ".Semantics_3a_Good" or entry.args[0].name != ".Semantics_3a_Bit" or not walked:
+    if entry.name != ".Semantics_3a_Good" or entry.args[0].name != ".Semantics_3a_Bit" or not walked or entry.args[0].args[0] != walked[0]:
         raise Unsupported("expected a single `ends` as the entry condition")
-    condition = walked[0]
-    if entry.args[0].args[0] != condition:
-        raise Unsupported("expected a single `ends` as the entry condition")
-    routes = condition.args[3]
-    allowed = lambda n, args: substitute(Term(condition.name, (condition.args[0], n, *condition.args[2:])), dict(zip(plan.names, args)))
-    answered = lambda n, args: Term("Recursion_3a_answered", (Term(WALK, (n, plan.exact, *plan.values(args))),))
-    promise = lambda k, n, args: Term("Recursion_3a_implies", (allowed(k, args), answered(n, args)))
-    here = tuple(map(var, plan.names))
-    formal = binders(plan.types)
-    out = [f"""def allowed(+n: Nat, {formal}) -> Bool:
-  {show(allowed(var("n"), here))}
+    condition = plan.condition = walked[0]
+    loops, more, names = plan.loops, plan.more, plan.names
+    here = tuple(map(var, names))
+    zero = Term("#", (0,))
+    succ = lambda t: Term(".Succ", (t,))
+    union = [c for c in plan.cursors if any(c in plan.cursors_of(j) for j in range(loops))]
 
-def served(+k: Nat, +n: Nat, {formal}) -> Bool:
-  Rec.implies(allowed(k,{", ".join(plan.names)}),{show(answered(var("n"), here))})
-"""]
-    texts = {}
-    for name, start in (("last", False), ("next", True)):
-        params = {"k": "Nat", "n1": "Nat", **plan.types} if start else dict(plan.types)
-        # The number of nested calls stays closed, and only the rows that
-        # the condition visits follow the induction.
-        fuel = var("n1") if start else Term("#", (0,))
-        level = Term("Recursion_3a_answered", (plan.level(fuel, plan.exact, plan.inputs),))
-        rows = Term(".Succ", (var("k"),)) if start else Term("#", (0,))
-        goal = Term("Recursion_3a_implies", (allowed(rows, here), level))
-        calls = []
-        while True:
-            search = Search(plan, params, name, "Bool")
-            search.policy = plan.exact
-            search.known = lambda walk, args, search=search: call("answers", search.text.show(walk.args[0]), *map(search.text.show, args))
-            search.asked = Hypotheses("", "")
-            left = Term(".False")
-            for args in reversed(calls):
-                left = Term("Recursion_3a_unless", (Term("Bool.not", (promise(var("k"), fuel, args),)), left))
-            left = Term("Recursion_3a_unless", (goal, left))
-            try:
-                proof = search.prove(search.simplify(left), Term(".True"))
-                break
-            except Unsupported:
-                more = [args for args in search.asked.found if args not in calls]
-                if not start or not more:
-                    raise
-                calls += more
-        texts[name] = calls, search
-        rest = ["False{}"]
-        shows = search.text.show
-        served = [f"served(k,n1,{','.join(map(shows, args))})" for args in calls]
-        for s in reversed(served):
-            rest.insert(0, f"Rec.unless(Bool.not({s}),{rest[0]})")
-        whole = f"served({'1n+k,1n+n1' if start else '0n,1n'},{','.join(plan.names)})"
-        out += [*search.text.definitions, *search.helpers]
-        out.append(f"""def {name}_level({", ".join(search.binders(params, []))}) -> Rec.Yes(Rec.unless({whole},{rest[0]})):
-  {proof}
+    def allowed(n, args):
+        return substitute(Term(condition.name, (condition.args[0], n, *condition.args[2:])), dict(zip(names, args)))
+
+    # The loops go over rows of the table that the condition visits.
+    rows = [n for n in names if plan.types[n] == "Nat" and n in variables(condition.args[5])]
+    if loops and len(rows) != 1:
+        raise Unsupported("expected a condition on the rows from one argument")
+    if condition.args[0] != Term(".False"):
+        raise Unsupported("expected a condition on complete paths")
+    paths_text = show(condition.args[3])
+    plan.shown = {condition.args[3]: "routes()"}
+    plain.names = dict(plan.shown)
+    routes, count = condition.args[3], 0
+    while routes.name == ".Con":
+        routes, count = routes.args[1], count + 1
+    table = condition.args[4]
+    place = lambda args: substitute(condition.args[5], dict(zip(names, args)))
+    implies = lambda a, b: Term("Recursion_3a_implies", (a, b))
+
+    def heads(stage, args):
+        """The row that each cursor of a loop is at."""
+        found = []
+        known = dict(zip(plan.scope(stage), args))
+        turn = set(terms(plan.turn(stage)))
+        for name, pattern in zip([*plan.locals_, *plan.values_], plan.patterns[stage]):
+            if not variables(pattern) & set(plan.cursors):
+                continue
+            value = pattern
+            if Term("Semantics_3a_widen32", (var(name),)) in turn:
+                value = plan.normal(Term("Semantics_3a_widen32", (pattern,)))
+            if value.name != ".Semantics_3a_Good" or value.args[0].name != ".Semantics_3a_Word":
+                raise Unsupported("a loop over something else than row numbers")
+            found.append(tuple(substitute(value.args[0].args[0], known) if n == rows[0] else var(n) for n in names))
+        return found
+
+    def premises(stage, outer, inner, args):
+        """What the condition has to give a call, with its budgets."""
+        if stage == loops:
+            return [allowed(inner, args)]
+        node = args[:len(names)]
+        return [allowed(outer, node), Term("Recursion_3a_landed", (place(node),)),
+                *(allowed(inner, h) for h in heads(stage, args))]
+
+    def owed(stage, n, visits, outer, inner, args, known=0):
+        walk = plan.walk(n, stage, visits, plan.exact, *plan.state(stage, args))
+        whole = Term("Recursion_3a_answered", (walk,))
+        for premise in reversed(premises(stage, outer, inner, args)[known:]):
+            whole = implies(premise, whole)
+        return whole
+
+    out = [f"def routes() -> List<&2,S.Route>:\n  {paths_text}\n"]
+    state = binders({**plan.types, **{c: "Nat" for c in union}})
+    whole = ", ".join([*names, *union])
+    budgets = "+outer: Nat, +inner: Nat"
+    if loops:
+        choices = "".join(f"    case {j}n: {show(owed(j, var('n'), var('f'), var('outer'), var('inner'), tuple(map(var, plan.scope(j)))))}\n"
+                          for j in range(loops))
+        out.append(f"""# What the condition promises at each stage. One budget counts the steps
+# from the row of the call, the other those from the cursor of a loop.
+def owed(+n: Nat, stage: Nat, +f: Nat, +all: Nat, {budgets}, {state}) -> Bool:
+  match stage:
+{choices}    case {loops}n: {show(owed(loops, var("n"), zero, var("outer"), var("inner"), here))}
+    case _: True{{}}
 """)
-        texts[name] = calls, served, rest, whole, shows
-    calls, served, rest, whole, shows = texts["next"]
-    body = f"next_level(k,1n+k,{','.join(plan.names)})"
-    whole = whole.replace("1n+n1", "2n+k")
-    fix = lambda s: re.sub(r"\bn1\b", "1n+k", s)
-    for i, args in enumerate(calls):
-        body = f"Rec.trust({whole},{fix(served[i])},{fix(rest[i + 1])},total(k,{','.join(map(shows, args))}),\n        {body})"
-    names = ", ".join(plan.names)
+    else:
+        out.append(f"""def owed(+n: Nat, {budgets}, {state}) -> Bool:
+  {show(owed(0, var("n"), zero, var("outer"), var("inner"), here))}
+""")
+
+    def owed_text(stage, n, f, outer, inner, args):
+        args = list(args)
+        return call("owed", n, *([f"{stage}n", f, "all"] if loops else []), outer, inner,
+                    *args[:len(names)], *filled(plan, stage, union, args))
+
+    def claim(stage, visits, args, outer, inner, looping):
+        """An earlier step of the induction, with its budgets."""
+        n = "n1" if stage == loops else "1n+n1"
+        if not loops:
+            return call("total", n, inner, *args, "deep")
+        # What is known about each budget: its place below the number of
+        # calls and below the number of rows. The cursor of a loop has a
+        # step less than the row of its call, see margin.
+        first = {"k": "Rec.less(1n+k,n1,deep)" if looping else "deep", "k1": "deep1"}.get(inner, "deep")
+        wide = {"k": "Rec.less(1n+k,all,wide)", "k1": "Rec.less(1n+k1,all,wide1)"}.get(inner, "wide")
+        if stage == loops:
+            bounds = first, first, wide, wide, f"Rec.within_same(1n+{inner})"
+            visits, outer = f"1n+{inner}", inner
+        else:
+            step = "Rec.less(2n+k,1n+n1,deep)" if looping and inner == "k" else first
+            bounds = "deep1" if looping else "deep", step, "wide1" if looping else "wide", wide, "left" if visits == "f" else wide
+        return call("total", n, f"{stage}n", visits, "all", outer, inner, *args[:len(names)],
+                    *filled(plan, stage, union, args), *bounds)
+
+    def case(stage, outer, inner):
+        """One stage, where each budget is used up or has a step left."""
+        name = f"total{stage}_" + ("" if stage == loops else "s" if outer else "z") + {None: "", False: "z", True: "s"}[inner]
+        params = {**({"k1": "Nat"} if outer else {}), **({"k": "Nat"} if inner else {}),
+                  **({"inner": "Nat"} if inner is None else {}), "n1": "Nat",
+                  **({"f": "Nat"} if stage < loops else {}), **more, **plan.types,
+                  **{c: "Nat" for c in plan.cursors_of(stage)}}
+        b1 = succ(var("k1")) if outer else zero
+        b = var("inner") if inner is None else succ(var("k")) if inner else zero
+        mine = tuple(map(var, plan.scope(stage)))
+        given = premises(stage, b1, b, mine)
+        goal = Term("Recursion_3a_answered", (plan.walk(succ(var("n1")), stage, succ(var("f")) if stage < loops else zero,
+                                                        plan.exact, *plan.state(stage)),))
+        hyps = [f"Rec.truth({show(g)},on{i})" for i, g in enumerate(given)]
+        # Each fact, and its proof from the premises.
+        facts = []
+
+        def paths(position, budget, hyp):
+            at = place(position)
+            shown = ", ".join([show(condition.args[3]), show(table), show(at), hyp])
+            if budget == zero:
+                facts.append((Term("Recursion_3a_gone", (at,)), f"Rec.spent({show(condition.args[3])}, {shown})"))
+                return
+            facts.append((Term("Recursion_3a_present", (at,)), f"Rec.standing({show(budget)}, {show(condition.args[3])}, {shown})"))
+            for j in range(count):
+                facts.append((Term("Recursion_3a_leads", (budget.args[0], Term("#", (j,)), condition.args[3], table, at)),
+                              f"Rec.led({j}n, {show(budget.args[0])}, {shown})"))
+
+        promises = []
+        if stage == loops:
+            paths(here, b, hyps[0])
+        elif outer:
+            facts.append((given[1], hyps[1]))
+            paths(here, b1, hyps[0])
+            for position, hyp in zip(heads(stage, mine), hyps[2:]):
+                paths(position, b, hyp)
+        for s, visits, args in plan.asks[stage]:
+            # The rounds that are left bound the steps from the cursor.
+            spots = heads(stage, mine) if stage < loops else []
+            for k in ["k"] if args in spots else [k for k in ("k", "k1") if k in params and (k == "k" or visits != var("f"))]:
+                shown = list(map(show, args))
+                if args in spots:
+                    # A call on the cursor itself, with all that is left.
+                    at = spots.index(args) + 2
+                    promise = owed(s, var("n1"), zero, b, b, args, known=1)
+                    text = owed_text(s, "n1", "0n", show(b), show(b), shown)
+                    proof = f"Rec.meant({show(given[at])},{show(promise)},{hyps[at]},owed{len(promises)})"
+                    first = k = show(b)
+                elif s == loops:
+                    promise, first = owed(s, var("n1"), zero, var(k), var(k), args), k
+                    text = owed_text(s, "n1", "0n", k, k, shown)
+                    proof = f"owed{len(promises)}"
+                else:
+                    first = "k" if stage == loops else "k1"
+                    whole_ = succ(var("n1")), visits, succ(var(first)), var(k), args
+                    first = "1n+" + first
+                    # A loop also knows that its row is there.
+                    known = 1 if stage == loops else 2
+                    promise = owed(s, *whole_, known=known)
+                    text = owed_text(s, "1n+n1", show(visits), first, k, shown)
+                    proof = f"owed{len(promises)}"
+                    for i in range(known):
+                        proof = f"Rec.meant({show(given[i])},{show(owed(s, *whole_, known=i + 1))},{hyps[i]},{proof})"
+                promises.append((text, claim(s, show(visits) if visits is not None else "0n", shown, first, k, stage < loops)))
+                facts.append((promise, proof))
+        ons = [f"on{i}" for i in range(len(given))]
+        end = show(goal)
+        result = end
+        for i in reversed(range(len(given))):
+            result = f"Rec.implies(b{i},{result})"
+        text = ", ".join([*(f"+{p}: {t}" for p, t in params.items()), *(f"b{i}: Bool" for i in range(len(given))),
+                          *(f"+on{i}: {{b{i} == {show(g)} : Bool}}" for i, g in enumerate(given)),
+                          *(f"+owed{i}: Rec.Yes({p})" for i, (p, _) in enumerate(promises))])
+        body = ""
+        for i in range(len(given)):
+            pattern = ["True{}"] * i + ["False{}"] + ["_"] * (len(given) - i - 1)
+            body += f"    case {' '.join(pattern)}: {{==}}\n"
+        if stage < loops and not outer:
+            body = "".join(f"    case {' '.join(x)}: {{==}}\n" for x in (["False{}", *["_"] * (len(given) - 1)], ["True{}", "False{}", *["_"] * (len(given) - 2)]))
+            rest = end
+            for i in reversed(range(2, len(given))):
+                rest = f"Rec.implies(b{i},{rest})"
+            at = show(place(here))
+            routes_ = show(condition.args[3])
+            body += (f"    case True{{}} True{{}} {' '.join('+b' + str(i) for i in range(2, len(given)))}: "
+                     f"Empty.absurd(Rec.Yes({rest}),Rec.apart({at},{hyps[1]},Rec.spent({routes_},{routes_},{show(table)},{at},{hyps[0]})))\n")
+        else:
+            search = Search(plan, params, f"{name}_", "Bool")
+            search.policy = plan.exact
+            search.total = True
+            search.known = lambda walk, s, args: (
+                call("answers" if s == loops else f"answers{s}", search.text.show(walk.args[0]),
+                     *([search.text.show(walk.args[2])] if s < loops else []), *more, *map(search.text.show, args)))
+            level = Term("Recursion_3a_answered", (plan.level(stage, var("n1"), var("f"), plan.exact, *plan.state(stage)),))
+            left = Term(".False")
+            for fact, _ in reversed(facts):
+                left = Term("Recursion_3a_unless", (Term("Bool.not", (fact,)), left))
+            proof = search.prove(search.simplify(Term("Recursion_3a_unless", (level, left))), Term(".True"))
+            typed_ = ", ".join(search.binders(params, []))
+            passed = ", ".join(params)
+            out.extend([*search.text.definitions, *search.helpers])
+            for i, (fact, _) in enumerate(facts):
+                out.append(f"def {name}_fact{i}({typed_}) -> Bool:\n  {show(fact)}")
+            out.append(f"def {name}_rest{len(facts)}({typed_}) -> Bool:\n  False{{}}")
+            for i in reversed(range(len(facts))):
+                out.append(f"def {name}_rest{i}({typed_}) -> Bool:\n  Rec.unless(Bool.not({name}_fact{i}({passed})),{name}_rest{i + 1}({passed}))")
+            chain = proof
+            for i in range(len(facts)):
+                chain = (f"Rec.trust({end},{name}_fact{i}({passed}),{name}_rest{i + 1}({passed}),fact{i},\n    {chain})")
+            listed_ = ", ".join(f"+fact{i}: Rec.Yes({name}_fact{i}({passed}))" for i in range(len(facts)))
+            out.append(f"""def {name}_level({typed_}, {listed_}) -> Rec.Yes({end}):
+  Rec.settled({end},{chain})
+""")
+            body += f"    case {' '.join(['True{}'] * len(given))}: {name}_level({passed}, {', '.join(p for _, p in facts)})\n"
+        out.append(f"""def {name}({text}) -> Rec.Yes({result}):
+  match {' '.join(f'b{i}' for i in range(len(given)))}:
+{body}""")
+        return call(name, *params, *map(show, given), *["{==}"] * len(given), *(p for _, p in promises))
+
+    cases = {}
+    for stage in range(loops + 1):
+        # A budget that is used up only allows a path that has ended.
+        options = ((False, False), (False, True)) if stage == loops else ((False, None), (True, False), (True, True))
+        cases[stage] = [(outer, inner, case(stage, outer, inner)) for outer, inner in options]
+
+    def absurd(n, stage, f):
+        return call("owed", n, *([stage, f, "all"] if loops else []), "outer", "inner", whole)
+
+    if loops:
+        hyps = ("+deep1: Rec.Yes(Rec.within(1n+outer,n)), +deep: Rec.Yes(Rec.within(margin(stage,inner),n)), "
+                "+wide1: Rec.Yes(Rec.within(1n+outer,all)), +wide: Rec.Yes(Rec.within(1n+inner,all)), +left: Rec.Yes(Rec.within(1n+inner,f))")
+        body = "".join(f"    case 0n {s}n +f +outer +inner: Empty.absurd(Rec.Yes({absurd('0n', f'{s}n', 'f')}),Rec.never(deep))\n"
+                       for s in range(loops + 1)) + f"    case 0n {beyond(plan)} _ _ _: {{==}}\n"
+        for s in range(loops):
+            body += f"    case 1n+ +n1 {s}n 0n +outer +inner: Empty.absurd(Rec.Yes({absurd('1n+n1', f'{s}n', '0n')}),Rec.never(left))\n"
+            for outer, inner, text in cases[s]:
+                pattern = "1n+ +k1" if outer else "0n", {None: "+inner", True: "1n+ +k", False: "0n"}[inner]
+                body += f"    case 1n+ +n1 {s}n 1n+ +f {' '.join(pattern)}:\n      {text}\n"
+        for _, inner, text in cases[loops]:
+            body += f"    case 1n+ +n1 {loops}n _ +outer {'1n+ +k' if inner else '0n'}:\n      {text}\n"
+        body += f"    case 1n+_ {beyond(plan)} _ _ _: {{==}}\n"
+        cursor = "".join(f"    case {s}n: 2n+inner\n" for s in range(loops))
+        out.append(f"""def margin(stage: Nat, inner: Nat) -> Nat:
+  match stage:
+{cursor}    case _: 1n+inner
+
+def total(n: Nat, stage: Nat, f: Nat, +all: Nat, outer: Nat, inner: Nat, {state}, {hyps}) -> Rec.Yes({call("owed", "n", "stage", "f", "all", "outer", "inner", whole)}):
+  match n stage f outer inner:
+{body}""")
+    else:
+        body = f"    case 0n +inner: Empty.absurd(Rec.Yes({call('owed', '0n', 'inner', 'inner', whole)}),Rec.never(deep))\n"
+        for _, inner, text in cases[0]:
+            body += f"    case 1n+ +n1 {'1n+ +k' if inner else '0n'}:\n      {text}\n"
+        out.append(f"""def total(n: Nat, inner: Nat, {state}, +deep: Rec.Yes(Rec.within(1n+inner,n))) -> Rec.Yes({call("owed", "n", "inner", "inner", whole)}):
+  match n inner:
+{body}""")
+
+    listing = ", ".join(names)
+    values = [show(v) for v in plan.inputs]
+    model = call(f"M.{plan.model}", "1n+n", *([f"{loops}n", "0n"] if loops else []), *["S.Fault{}"] * len(plan.locals_), *values)
+    walk = typed(plan, loops, "1n+n", "0n", "S.Exact{}", show)
+    agreed = call("modelled", "1n+n", *([f"{loops}n", "0n"] if loops else []), *["S.Fault{}"] * len(plan.locals_), *values)
+    source_ = call("source", "1n+n", *more, "S.Exact{}", *values, "G.EmptyEnv{}")
+    captured = call("captured", "1n+n", *(["0n", "0n"] if loops else []), *more, "S.Exact{}", *["S.Fault{}"] * len(plan.locals_), *values, "G.EmptyEnv{}")
+    if loops and plan.visits != plan.budget:
+        raise Unsupported("expected loops over the table that bounds the calls")
+    setup = "".join(f"  +{p} = {p}\n" for p in names) + f"  +n = {show(plan.budget)}\n" + ("  +all = Rec.more(n)\n" if loops else "")
+    same_ = "Rec.within_same(1n+n)"
+    promised = (call("total", "1n+n", f"{loops}n", "1n+n", "all", "n", "n", *names, *["0n"] * len(union), *[same_] * 5)
+                if loops else call("total", "1n+n", "n", *names, same_))
+    kept = call("answers_has", "1n+n", *([f"{loops}n", "0n", "all"] if loops else []), *names, *["0n"] * len(union))
     law = "Safety.total" if supplied_laws else "L.defined"
-    alias = "" if supplied_laws else f"def Safety.total({names}, ok):\n  L.defined({names}, ok)\n\n"
-    out.append(f"""def total(n: Nat, {formal}) -> Rec.Yes(served(n,1n+n,{names})):
-  match n:
-    case 0n: Rec.settled(served(0n,1n,{names}),last_level({names}))
-    case 1n+ +k: Rec.settled({whole},{body})
+    alias = "" if supplied_laws else f"def Safety.total({listing}, ok):\n  L.defined({listing}, ok)\n\n"
+    out.append(f"""def {law}({listing}, ok):
+{setup}  %Equal.sym(S.Value,{model},{walk},
+    {agreed}) : (&a: Bool -> {{S.predicate(_) == Some{{a}} : Maybe<&2,Bool>}})
+  Rec.given_bit({walk},{kept},
+    Rec.meant({show(allowed(var("n"), here))},Rec.answered({walk}),
+      Rec.holds({show(allowed(var("n"), here))},ok),{promised}))
 
-def {law}({names}, ok):
-{"".join(f"  +{p} = {p}{chr(10)}" for p in plan.names)}  +n = {show(plan.budget)}
-  %Equal.sym(S.Value,M.{plan.model}(1n+n,{", ".join(show(v) for v in plan.inputs)}),walk(1n+n,S.Exact{{}},{", ".join(show(v) for v in plan.inputs)}),
-    modelled(1n+n,{", ".join(show(v) for v in plan.inputs)})) : (&a: Bool -> {{S.predicate(_) == Some{{a}} : Maybe<&2,Bool>}})
-  Rec.given_bit(walk(1n+n,S.Exact{{}},{", ".join(show(v) for v in plan.inputs)}),answers_has(1n+n,{names}),
-    Rec.meant(allowed(n,{names}),Rec.answered(walk(1n+n,S.Exact{{}},{", ".join(show(v) for v in plan.inputs)})),
-      Rec.holds(allowed(n,{names}),ok),total(n,{names})))
-
-{alias}def translation({formal}) -> {{M.run({names}) == S.predicate(G.eval(C.tree(),C.inputs({names}),S.Exact{{}})) : Maybe<&2,Bool>}}:
-  +n = {show(plan.budget)}
-  %Equal.sym(S.Value,M.{plan.model}(1n+n,{", ".join(show(v) for v in plan.inputs)}),walk(1n+n,S.Exact{{}},{", ".join(show(v) for v in plan.inputs)}),
-    modelled(1n+n,{", ".join(show(v) for v in plan.inputs)})) :
-    {{S.predicate(_) == S.predicate(source(1n+n,S.Exact{{}},{", ".join(show(v) for v in plan.inputs)},G.EmptyEnv{{}})) : Maybe<&2,Bool>}}
-  %Equal.sym(S.Value,source(1n+n,S.Exact{{}},{", ".join(show(v) for v in plan.inputs)},G.EmptyEnv{{}}),walk(1n+n,S.Exact{{}},{", ".join(show(v) for v in plan.inputs)}),
-    captured(1n+n,S.Exact{{}},{", ".join(show(v) for v in plan.inputs)},G.EmptyEnv{{}})) :
-    {{S.predicate(walk(1n+n,S.Exact{{}},{", ".join(show(v) for v in plan.inputs)})) == S.predicate(_) : Maybe<&2,Bool>}}
+{alias}def translation({binders(plan.types)}) -> {{M.run({listing}) == S.predicate(G.eval(C.tree(),C.inputs({listing}),S.Exact{{}})) : Maybe<&2,Bool>}}:
+{setup.replace("".join(f"  +{p} = {p}{chr(10)}" for p in names), "")}  %Equal.sym(S.Value,{model},{walk},
+    {agreed}) :
+    {{S.predicate(_) == S.predicate({source_}) : Maybe<&2,Bool>}}
+  %Equal.sym(S.Value,{source_},{walk},
+    {captured}) :
+    {{S.predicate({walk}) == S.predicate(_) : Maybe<&2,Bool>}}
   {{==}}
 """)
     return "\n\n".join(out)
+
+
+def example(plan):
+    """A row without links meets the condition.
+
+    The smallest negative link is too large for the numbers that the
+    kernel evaluates, so its sign is all that the proof may use.
+    """
+    steps = [t for t in terms(plan.condition) if t.name == ".Semantics_3a_Step"]
+    if any(t not in ("Nat", "List<&2, List<&2, Nat>>") for t in plan.types.values()):
+        return None
+    links = {t.args[1].args[0] for t in steps}
+    row = Term(".Nil")
+    for column in reversed(range(1 + max(links, default=0))):
+        row = Term(".Con", (var("j") if column in links else Term("#", (0,)), row))
+    rows = Term(".Con", (row, Term(".Nil")))
+    values = {n: Term("#", (0,)) if t == "Nat" else rows for n, t in plan.types.items()}
+    wide = lambda t: Term("Bits_3a_extend", (Term("#", (31,)), Term("#", (32,)), t))
+    zero = Term("#", (0,))
+    test = Term("Signed_3a_compare", (wide(var("j")), zero))
+    # Bend computes this extension, but the terms here leave it alone.
+    condition = plan.normal(replace(plan.normal(substitute(plan.condition, values)), wide(zero), zero))
+    if plan.normal(replace(condition, test, Term(".LT"))) != Term(".True"):
+        return None
+    show = Text({}, "", types=plan.book.types).show
+    result = f"{{G.eval(Requires.entry(),C.inputs({', '.join(plan.names)}),S.Exact{{}}) == S.bit(True{{}}) : S.Value}}"
+    answer = f"""%Equal.sym(Cmp,Z.compare(D.wide(j),0n),LT{{}},D.negative(j,sign)) :
+    {{S.bit({show(replace(condition, test, var('_')))}) == S.bit(True{{}}) : S.Value}} {{==}}"""
+    for name, type_ in reversed(plan.types.items()):
+        result = f"(&{name}: {type_} -> {result})"
+        answer = f"({show(values[name])},{answer})"
+    return f"""def example(+j: Nat, sign: {{Z.high(31n,j) == True{{}} : Bool}}) -> {result}:
+  {answer}
+
+def Safety.satisfiable():
+  example(Z.weight(31n),D.high(31n))
+"""
 
 
 def inspect(bend, run, source_folder, modules):
@@ -885,7 +1973,7 @@ def propose(bend, run, source_folder, modules, model, capture, contracts, expect
             return proof(book, modules, model, capture, contracts, supplied_laws)
         except RecursionError as error:
             raise Unsupported("the search for a recursive proof reached the recursion limit") from error
-        except (IndexError, KeyError, StopIteration, Neutral) as error:
+        except Neutral as error:
             raise Unsupported("the search could not reduce the exported program") from error
         finally:
             sys.setrecursionlimit(limit)
@@ -895,18 +1983,30 @@ def proof(book, modules, model, capture, contracts, supplied_laws):
     plan = Plan(book, capture, re.search(r"^def (deep\d+)\(", model, re.M)[1])
     condition = plan.normal(Term("Goose_3a_eval", (
         Term("Requires_3a_entry"), Term("Capture_3a_inputs", tuple(map(var, plan.names))), plan.exact)))
-    script = "\n".join([
-        IMPORTS + """import ./Query.bend as Q
+    if "Target.bend" in modules:
+        plan.machine([*capture.record_pointers, *capture.table_pointers], len(capture.evidence["functions"][0]["params"]))
+
+    def written():
+        script = "\n".join([
+            IMPORTS + """import ./Query.bend as Q
 import ./Model.bend as M
 import ./Capture.bend as C
 import ./Requires.bend as Requires
 import ./Safety.bend as Safety
 import ./LAWS.bend as L
-""",
-        source(plan, [("replied", plan.modulo, {"m": "Nat"}), ("answers", plan.exact, {})]),
-        totality(plan, condition, supplied_laws),
-        proof_search.witness(capture, plan.names, contracts.scope["entry"]["requires"])])
-    if "Target.bend" not in modules:
-        return script, None
-    plan.machine([*capture.record_pointers, *capture.table_pointers], len(capture.evidence["functions"][0]["params"]))
-    return script, IMPORTS + "import ./Target.bend as T\nimport ./PROOF.bend as User\n\n" + execution(plan)
+""" + ("import ./Cursor32.bend as D\n" if plan.loops else ""),
+            source(plan, [("replied", plan.modulo, {"m": "Nat"}), ("answers", plan.exact, {})]),
+            totality(plan, condition, supplied_laws),
+            plan.loops and example(plan)
+            or proof_search.witness(capture, plan.names, contracts.scope["entry"]["requires"])])
+        if "Target.bend" not in modules:
+            return script, None
+        return script, IMPORTS + "import ./Target.bend as T\nimport ./PROOF.bend as User\n\n" + execution(plan)
+
+    # Each restart describes the state of a loop in wider terms.
+    for _ in range(40):
+        try:
+            return written()
+        except Restart:
+            continue
+    raise Unsupported("the state of a loop does not settle")

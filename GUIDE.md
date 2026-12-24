@@ -413,8 +413,8 @@ something these proofs derive.
 Both also have [proofs of their compiled code](docs/wasm.md#decimal-writers),
 for a buffer with enough free space.
 
-A separate plan covers three small callers: a prefix with a number, the
-name of a type, and a cache field. These three are source proofs only.
+A separate plan covers one small caller that writes a cache field. It is
+a source proof only.
 
 ```sh
 s=../goose-to-wasm/selfhost
@@ -1692,6 +1692,14 @@ final buffer. A write to a record and a second buffer are rejected, and so
 are a loop or a scratch array in the function itself. A helper that only
 takes the buffer may still have them. See [what the proof
 assumes](docs/trust.md#appending-bytes-while-reading-a-record).
+
+A writer with many tests may be too large to run at once in the kernel
+("out of fuel"). [Trail.bend](src/Trail.bend) follows one path at a time.
+State the outcome of each test on the path with an equation, list the tests
+in a route and prove `Trail.Reaches`. `Trail.reached` turns that into a
+statement about the whole code. [The proof of
+`cg_normalize`](examples/emission/normalize/BACKEND.bend) covers nine paths
+this way.
 
 ### Pass several borrowed records
 

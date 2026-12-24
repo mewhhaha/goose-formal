@@ -1,0 +1,12 @@
+[
+  {
+    "function": "opt_diverges",
+    "params": "Program&,i64",
+    "requires": ["ends", ["field", "p", "nodes"], "node", [
+      [["==", "kind", 20], ["symbol", ["field", "p", "symbols"]]],
+      [["==", "kind", 11], ["last", ["field", "p", "nodes"]]],
+      [["==", "kind", 27], ["right", ["field", "p", "nodes"]]],
+      [["==", "kind", 27], ["third", ["field", "p", "nodes"]]]
+    ]]
+  }
+]

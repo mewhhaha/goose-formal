@@ -30,8 +30,12 @@ def operands(get, first, count):
     return items
 
 
-def body(get, text, fn, array, word):
-    """Check every node of one instance. `get` returns a node by its ID."""
+def body(get, text, types, fn, array, word):
+    """Check every node of one instance.
+
+    `get` returns a node by its ID and `types` a type by its ID.
+    """
+    element = types(array["element"])["element"]
     def plain(i, kind, ty, op=0):
         n = get(i)
         expect((n["kind"], n["type_id"], n["integer"]) == (kind, ty, op)
@@ -55,7 +59,7 @@ def body(get, text, fn, array, word):
     expect(fn["kind"] == 3 and fn["flags"] & (8 | GENERIC | CHECKED | 65536) == CHECKED
            and fn["left"] == fn["third"] == fn["captures"] == -1 and fn["origin"] >= 0, "wrong instance")
     arr, length, item = params = operands(get, fn["first"], 3)
-    expect([p["type_id"] for p in params] == [array["id"], word["id"], ITEM]
+    expect([p["type_id"] for p in params] == [array["id"], word["id"], element]
            and all(p["kind"] == 4 and p["right"] == -1 for p in params)
            and len({p["symbol"] for p in params}) == 3 and all(p["symbol"] >= 0 for p in params), "wrong parameters")
     # Both borrows are exclusive, so the caller has to pass two fields.
@@ -74,13 +78,17 @@ def body(get, text, fn, array, word):
     store, = operands(get, reuse["first"], 1)
     plain(store["id"], 36, 0, 36)
     expect(text(store) == "=" and store["symbol"] == -1, "expected a plain store")
-    place = plain(store["left"], 22, ITEM)
+    place = plain(store["left"], 22, element)
     expect(place["first"] == place["third"] == place["symbol"] == -1, "expected one index")
     read(place["left"], arr, array["element"])
     read(place["right"], length, ITEM)
     name(store["right"], item)
     push, = operands(get, append["first"], 1)
-    target, value = builtin(push["id"], word["id"], "push", 2)
+    # The unused result is an exclusive reference to the new row.
+    added = types(push["type_id"])
+    expect((added["kind"], added["element"], added["flags"], added["size"], added["storage"]) == (7, element, 0, 4, 0),
+           "expected a reference to the appended row")
+    target, value = builtin(push["id"], added["id"], "push", 2)
     name(target["id"], arr)
     name(value["id"], item)
     plain(step["id"], 36, 0, 34)
@@ -90,7 +98,10 @@ def body(get, text, fn, array, word):
 
 
 def arguments(get, call, receiver):
-    """Match a call on two different fields of one borrowed record."""
+    """Match a call on two different fields of one borrowed record.
+
+    The item is a local, or the constructor of a row for a record table.
+    """
     def field(i):
         n = get(i)
         base = get(n["left"])
@@ -107,8 +118,9 @@ def arguments(get, call, receiver):
     expect(borrow["kind"] == 18 and borrow["integer"] == 49
            and borrow["coerced_type"] == borrow["captures"] == -1, "expected a borrowed count")
     data, count = field(table["id"]), field(borrow["left"])
-    expect(data["symbol"] != count["symbol"] and count["type_id"] == item["type_id"] == ITEM
-           and item["kind"] == 17, "expected a table, its count and a local item")
+    expect(data["symbol"] != count["symbol"] and count["type_id"] == ITEM
+           and (item["kind"] == 26 or item["kind"] == 17 and item["type_id"] == ITEM),
+           "expected a table, its count and a local item")
     return data, count, item, borrow["type_id"]
 
 
@@ -126,3 +138,81 @@ def spelling(tokens, start):
             expect(want == got, "helper source differs from the checked body")
     expect(len(set(bound.values())) == len(names), "helper reuses a name")
     return bound["{name}"]
+
+
+def row_write(get, text, statements, receiver):
+    """Match a new row that reuses the row at a count or is appended.
+
+    let {item} = Row { ... };
+    if {table}.len == {count} { {table}.push({item}); } else { {table}[{count}] = {item}; }
+    {count} += 1;
+
+    The test may also be `{count} < {table}.len` with its arms exchanged. Returns
+    None for another shape. The caller still checks each node it translates.
+    """
+    if len(statements) != 3 or [n["kind"] for n in statements] != [10, 27, 36]:
+        return None
+    local, choice, step = statements
+    literal = get(local["right"]) if local["right"] >= 0 else None
+    if literal is None or literal["kind"] != 26 or choice["third"] < 0:
+        return None
+
+    def bare(n):
+        return n["coerced_type"] == n["captures"] == -1
+
+    def field(i):
+        """A field of the receiver. A dynamic table has one more dereference."""
+        n = get(i)
+        if n["kind"] == 18 and n["integer"] == 23:
+            expect(bare(n), "converted table")
+            n = get(n["left"])
+        base = get(n["left"])
+        expect(n["kind"] == 21 and base["kind"] == 18 and base["integer"] == 23 and bare(n) and bare(base),
+               "expected a field of the record")
+        owner = get(base["left"])
+        expect(owner["kind"] == 17 and owner["symbol"] == receiver and bare(owner), "expected a field of the same record")
+        return n
+
+    def arm(i):
+        block = get(i)
+        expect(block["kind"] == 11 and block["type_id"] == 0 and bare(block), "expected a void block")
+        return operands(get, block["first"], 1)[0]
+
+    def item(n):
+        expect(n["kind"] == 17 and n["symbol"] == local["symbol"] and n["type_id"] == local["type_id"] and bare(n),
+               "expected the new row")
+
+    def builtin(n, name, count):
+        label = get(n["left"])
+        expect(n["kind"] == 20 and text(n) == name and bare(n) and label["kind"] == 17 and text(label) == name,
+               f"expected the {name} builtin")
+        return operands(get, n["first"], count)
+
+    expect(local["flags"] & ((1 << 23) | 1) == 0 and local["left"] == -1 and bare(local) and bare(literal)
+           and literal["type_id"] == local["type_id"] and local["symbol"] >= 0, "expected an immutable new row")
+    test = get(choice["left"])
+    expect(choice["type_id"] == 0 and text(choice) == "if" and bare(choice) and test["kind"] == 19
+           and test["type_id"] == 1 and test["symbol"] == -1 and bare(test)
+           and (test["integer"], text(test)) in ((37, "=="), (39, "<")), "expected a test of the count")
+    count = field(test["left"])
+    size, = builtin(get(test["right"]), "len", 1)
+    table = field(size["id"])
+    equal = test["integer"] == 37
+    push, store = (arm(choice[k]) for k in (("right", "third") if equal else ("third", "right")))
+    target, value = builtin(push, "push", 2)
+    item(value)
+    place = get(store["left"])
+    expect(store["kind"] == 36 and store["type_id"] == 0 and store["integer"] == 36 and text(store) == "="
+           and store["symbol"] == -1 and bare(store) and place["kind"] == 22 and bare(place)
+           and place["first"] == place["third"] == place["symbol"] == -1, "expected a plain row store")
+    item(get(store["right"]))
+    one = get(step["right"]) if step["right"] >= 0 else None
+    expect(step["type_id"] == 0 and step["symbol"] == -1 and bare(step)
+           and ((step["integer"], text(step)) == (34, "++") and one is None
+                or (step["integer"], text(step)) == (26, "+=") and one is not None and one["kind"] == 12
+                and one["integer"] == 1 and one["type_id"] == ITEM and bare(one)), "expected one increment")
+    expect(all(field(i)["symbol"] == table["symbol"] for i in (target["id"], place["left"]))
+           and all(field(i)["symbol"] == count["symbol"] for i in (place["right"], step["left"]))
+           and count["symbol"] != table["symbol"] and count["type_id"] == ITEM, "expected one table and its count")
+    return {"local": local, "literal": literal, "choice": choice, "test": test, "table": table, "count": count,
+            "push": push, "store": store, "place": place, "step": step, "equal": equal}

@@ -1,0 +1,14 @@
+[
+  {
+    "function": "check_branch_array_literal",
+    "params": "Program&,i64",
+    "requires": ["ends", ["field", "p", "nodes"], "node", [
+     [["==", "kind", 24], ["type_id", ["field", "p", "types"]]],
+     [["==", "kind", 11], ["last", ["field", "p", "nodes"]]],
+     [["==", "kind", 27], ["third", ["field", "p", "nodes"]]],
+     [["==", "kind", 31], ["first", ["field", "p", "nodes"]]],
+     [true, ["right", ["field", "p", "nodes"]]],
+     [true, ["next", ["field", "p", "nodes"]]]
+    ]]
+  }
+]
