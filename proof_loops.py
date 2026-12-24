@@ -1071,7 +1071,7 @@ class Loop(Search):
 
     def covers(self, lemma, sides):
         """Whether one statement can hold for both, or what follows the loop differs."""
-        merged, kinds = generalise(self.plan.types, lemma, sides, count(10**6))
+        merged, kinds, _ = generalise(self.plan.types, lemma, sides, count(10**6))
         follows = set().union(*(variables(ahead(t)) for t in merged))
         # A number that is -1 at first and an index later has two forms.
         return not any(ty == "S.Atom" or ty == "S.Value" and x in follows for x, ty in kinds.items())
