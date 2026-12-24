@@ -8575,7 +8575,11 @@ def procedure_open(+depth: Nat, +code: Code, +ls: Locals, base: Slot, +m: Nat, +
 def run_procedure(+depth: Nat, +code: Code, +ls: Locals, +m: Nat, +plan: Plan, +keys: List<&2,Nat>, +room: Nat, +limit: Nat) -> S.Value:
   procedure_open(depth,code,ls,get(ls,0n),m,plan,keys,room,limit)
 
-<<<<<<< HEAD
+# The same with records beside the written one, which has the given place.
+# The others are marked as read only, and stay as they are.
+def run_beside(+at: Nat, +depth: Nat, +code: Code, +ls: Locals, +m: Nat, +plan: Plan, +keys: List<&2,Nat>, +room: Nat, +limit: Nat) -> S.Value:
+  procedure_open(depth,code,ls,get(ls,at),m,plan,keys,room,limit)
+
 # A function can store a floating-point value in its own stack frame and
 # read the bytes back. The frame starts empty and lies above every record,
 # so each instruction reaches either the frame or the record. The bytes
@@ -8647,9 +8651,3 @@ def run_values(+code: Code, +ls: Locals, m: Nat) -> S.Value:
   frame : State = Writing{Saved{},Nil{},Nil{},0n,0n,0n,Area{0n,BaseLocals{},Unknown{}}}
   start : Flow = Run{ls,EmptyStack{},Stores{prepare(ls,initial(get(ls,0n))),frame}}
   observe_values(drive(~values_step,~values_loop,code,start,m,10n,10n,allowance(code)))
-=======
-# The same with records beside the written one, which has the given place.
-# The others are marked as read only, and stay as they are.
-def run_beside(+at: Nat, +depth: Nat, +code: Code, +ls: Locals, +m: Nat, +plan: Plan, +keys: List<&2,Nat>, +room: Nat, +limit: Nat) -> S.Value:
-  procedure_open(depth,code,ls,get(ls,at),m,plan,keys,room,limit)
->>>>>>> effect-calls-base

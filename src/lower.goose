@@ -3774,19 +3774,15 @@ fn edit_action(c: Context, id: i64, work: Work&, out: u8[>..]&) {
         if slot != c.cell { reject(ir, target, "update to a different record"); }
         out.append("S.update(");
         if n.integer == 36 && n.right >= 0 && ir.nodes[n.right].ty == target.ty {
-<<<<<<< HEAD
-            expr(c, n.right, work, out);
+            expr(read, n.right, work, out);
         } else if n.integer == 36 && n.right >= 0 && target.ty == I32 && ir.nodes[n.right].ty == I64 {
             emit_low(ir, ir.nodes[n.right], out);
         } else if (n.integer == 26 || n.integer == 27) && n.symbol < 0 && target.ty == I32 && n.right >= 0 &&
                   ir.nodes[n.right].ty == I32 {
             open_step(n.integer == 26, I32, work, out);
             out.append(str("S.member(v", c.cell, ", ", key, "n), "));
-            expr(c, n.right, work, out);
-            out.push(')');
-=======
             expr(read, n.right, work, out);
->>>>>>> effect-calls-base
+            out.push(')');
         } else if target.ty == U64 && n.symbol < 0 && (n.integer == 26 || n.integer == 33) &&
                   n.right >= 0 && ir.nodes[n.right].ty == U64 {
             let op = if n.integer == 26 { "WrapAdd" } else { "BitXor" };
@@ -9511,33 +9507,13 @@ fn emit_field_call(c: Context, id: i64, bytes: bool, work: Work&, out: u8[>..]&,
         let symbol = ir.nodes[n.first].symbol;
         if work.byte_field >= 0 && work.byte_field != symbol { reject(ir, n, "different output field"); }
         work.byte_field = symbol;
-<<<<<<< HEAD
         if prior >= 0 { out.append(str("v", prior)); }
-        else { out.append(str("S.member(v0, ", ordinal, "n)")); }
-    } else {
-        if record_local(c, ir.nodes[n.first]) != 0 { reject(ir, n, "different table owner"); }
-        out.append("v0");
-=======
-        if prior { out.append("prefix"); }
         else { out.append(str("S.member(", owner, ", ", ordinal, "n)")); }
->>>>>>> effect-calls-base
     }
     var arg = if bytes { ir.nodes[n.first].next } else { n.first };
     var param = if bytes { ir.nodes[f.first].next } else { f.first };
     var position = if bytes { 1 } else { 0 };
     while arg >= 0 && param >= 0 {
-<<<<<<< HEAD
-        let ty = ir.nodes[arg].ty;
-        if ty != ir.nodes[param].ty || (ty != I64 && !(bytes && ty >= 0 && byte_slice(ir.types[ty]))) {
-            reject(ir, n, "expected i64 writer operand");
-        }
-        if bytes && prior >= 0 { field_operand(c, arg, work); }
-        out.append(", ");
-        let compact = ir.nodes[arg].kind == N_INTEGER && wrapped_input(ir, f, ir.nodes[param]);
-        expr(c, arg, work, out, false, false, -1, compact);
-        arg = ir.nodes[arg].next;
-        param = ir.nodes[param].next;
-=======
         let given = ir.nodes[arg]; let formal = ir.nodes[param];
         if position > 0 { out.append(", "); }
         if projected(ir, formal.ty) {
@@ -9549,13 +9525,17 @@ fn emit_field_call(c: Context, id: i64, bytes: bool, work: Work&, out: u8[>..]&,
             if (slot == work.written) != (position == place) { reject(ir, n, "different table owner"); }
             out.append(str("v", slot));
         } else {
-            if given.ty != formal.ty || (given.ty != I64 && given.ty != BOOL) { reject(ir, n, "expected i64 writer operand"); }
-            expr(c, arg, work, out);
+            let ty = given.ty;
+            if ty != formal.ty || (ty != I64 && (bytes || ty != BOOL) && !(bytes && ty >= 0 && byte_slice(ir.types[ty]))) {
+                reject(ir, n, "expected i64 writer operand");
+            }
+            if bytes && prior >= 0 { field_operand(c, arg, work); }
+            let compact = given.kind == N_INTEGER && wrapped_input(ir, f, formal);
+            expr(c, arg, work, out, false, false, -1, compact);
         }
         arg = given.next;
         param = formal.next;
         position++;
->>>>>>> effect-calls-base
     }
     if arg >= 0 || param >= 0 { reject(ir, n, "wrong writer arity"); }
     flag_args(work.shared, true, false, out);

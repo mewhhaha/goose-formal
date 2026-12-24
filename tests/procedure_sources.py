@@ -125,18 +125,13 @@ class Gen:
         tail = f" return {self.value([])};" if results else ""
         giving = [c for c in self.callees if c[1]]
         if results and giving and self.rng.random() < 0.3:
-<<<<<<< HEAD
-            tail = f" return {self.rng.choice(giving)}(f, {self.value([], True)});"
-        return f"fn {name}(f: Body&, kind: i64){' -> i64' if results else ''} {{ {first}; {body}{tail} }}\n"
-=======
             tail = f" return {self.call(self.rng.choice(giving), [])};"
         taken = arguments(self.beside).replace("p", "p: const Prog&").replace("f", "f: Body&")
-        return f"fn {name}({taken}, kind: i64){' -> i64' if results else ''} {{ control(f, 11); {body}{tail} }}\n"
+        return f"fn {name}({taken}, kind: i64){' -> i64' if results else ''} {{ {first}; {body}{tail} }}\n"
 
 
 def arguments(beside):
     return {None: "f", "before": "p, f", "after": "f, p"}[beside]
->>>>>>> effect-calls-base
 
 
 def program(seed, count):
@@ -240,14 +235,12 @@ def run(seed, count, goosew):
             except Exception as error:
                 errors.append((name, repr(error)))
                 continue
-<<<<<<< HEAD
             if not body.emission.get("procedure"):
                 # A writer of one byte field, which gives only that field.
                 why["byte field"] = why.get("byte field", 0) + 1
-=======
+                continue
             if models[name] is None:
                 errors.append((name, "refused by the generator"))
->>>>>>> effect-calls-base
                 continue
             used += 1
             (work / f"Model{at}.bend").write_text(models[name])
@@ -286,13 +279,8 @@ def check(goosew, seeds=(1, 2), count=30):
         used, why, errors, good, out = run(seed, count, goosew)
         assert not errors, (seed, errors)
         assert good, (seed, out[:2000])
-<<<<<<< HEAD
         assert used > count // 3, (seed, used, why)
-        print("Read", used, "of", count, "random procedures. All agree with native runs.")
-=======
-        assert used > count // 2, (seed, used, why)
         print("Read", used, "of", count, "random procedures. Both readers agree with native runs.")
->>>>>>> effect-calls-base
 
 
 if __name__ == "__main__":
