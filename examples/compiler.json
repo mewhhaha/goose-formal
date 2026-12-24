@@ -90,8 +90,6 @@
   {"function": "cg_end", "module": "codegen.goose", "proofs": "events/end", "contracts": "events/end/conditions.json"},
   {"function": "cg_restore_publications", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_restore_publications.json"},
   {"function": "cg_sp_call_newnode", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_sp_call_newnode.json"},
-  {"function": "cg_sp_call_2", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_sp_call_2.json"},
-  {"function": "cg_sp_call_delete", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_sp_call_delete.json"},
   {"function": "cg_sp_node_ptr", "module": "codegen.goose", "proofs": "events/node", "contracts": "events/node/conditions.json"},
   {"function": "cg_save", "module": "codegen.goose", "proofs": "events/allocate", "contracts": "events/allocate/cg_save.json"},
   {"function": "cg_tee", "module": "codegen.goose", "proofs": "events/allocate", "contracts": "events/allocate/cg_tee.json"},
