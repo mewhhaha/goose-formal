@@ -23,6 +23,7 @@ import { classOrdinal } from "./record_slices.mjs";
 import { decodeRoot } from "./stored_records.mjs";
 import { namespaceAliases } from "./ns_alias.mjs";
 import { resolveComponent } from "./resolve_component.mjs";
+import { narrowQueries, narrowQuery } from "./narrow_queries.mjs";
 import { nestedCalls } from "./nested_calls.mjs";
 import { nestedEntry } from "./nested_entry.mjs";
 import { heapSearch } from "./heap_search.mjs";
@@ -1617,6 +1618,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
       assert.equal(call(x), Number(expected));
     }
   }
+} else if (narrowQueries.includes(name)) {
+  narrowQuery(name, call, {instance, programTables});
 } else if (name === "cg_value_array_receiver") {
   const {name: flag, address} = signature.globals[0];
   assert.equal(flag, "cg_dynamic_heap");
