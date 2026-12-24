@@ -51,6 +51,20 @@ def separated(nodes, root):
     return nodes
 
 
+def tell_apart(ir, root, original, changes):
+    """Each change gives a program of its own. The reader refuses it or captures another tree."""
+    for node, key, wrong in changes:
+        prior = node[key]
+        assert prior != wrong
+        node[key] = wrong
+        try:
+            other = capture.capture_root(ir, root).modules()["Capture.bend"]
+        except ValueError:
+            other = None
+        assert other != original.modules()["Capture.bend"], f"missed a changed source at {node['id']}.{key}"
+        node[key] = prior
+
+
 def reject_ir(ir, root, changes):
     for node, key, wrong in changes:
         prior = node[key]
