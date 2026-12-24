@@ -31,10 +31,12 @@ def verdicts(source, ir):
               if (m := re.search(r"// (yes|no|kept)$", line))}
     accesses = []
     for n in ir["nodes"]:
-        if n["kind"] != 22:
+        if n["kind"] not in (22, 23):
             continue
         token = ir["tokens"][n["token"]]
         if not ir["sources"][token["source"]].endswith(source.name):
+            continue
+        if n["kind"] == 23 and token["line"] not in labels:
             continue
         label = labels[token["line"]]
         n["flags"] |= bounds.PROVEN
