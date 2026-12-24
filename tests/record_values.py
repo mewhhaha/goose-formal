@@ -109,8 +109,12 @@ fn handed(it: Item, extra: i64) -> i64 { return weight(it, extra); }
         found, = [n["id"] for n in ir["nodes"] if n["kind"] == 3 and ir["tokens"][n["token"]]["text"] == name
                   and ir["sources"][ir["tokens"][n["token"]]["source"]] == str(bad)]
         return found
-    for name, why in (("put", "expected no writes beside a record passed by value"), ("keep", ""), ("late", ""), ("cell", ""), ("behind", ""), ("copied", "")):
-        reject(why, lambda: capture.capture_root(ir, root(name)))
+    for name, why in (("put", "expected no writes beside a record passed by value"), ("keep", ""), ("late", ""), ("cell", ""), ("behind", ""), ("copied", None)):
+        # Both readers know a record as a result. The Wasm rules have no copy of one.
+        if why is None:
+            capture.capture_root(ir, root(name))
+        else:
+            reject(why, lambda: capture.capture_root(ir, root(name)))
         run = subprocess.run([ROOT / "gooxedo", "goals", bad, name, "--module", bad, "--wasm", "-O2"], capture_output=True, text=True)
         assert run.returncode == 1 and "Traceback" not in run.stderr, (name, run.stderr)
     # The machine copies a value that is handed on. No rule covers the copy.

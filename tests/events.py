@@ -75,8 +75,10 @@ def check_source(folder):
         parts = [n for n in nodes.values() if n["kind"] == 48]
         start, operand, opcode = sorted(parts, key=lambda n: nodes[n["symbol"]]["integer"])
         branch, = [n for n in nodes.values() if n["kind"] == 27]
-        changes = [(branch, "third", branch["right"]), (opcode, "symbol", operand["symbol"]),
-                   (nodes[operand["symbol"]], "integer", 0), (nodes[start["right"]], "flags", 512)]
+        changes = [(opcode, "symbol", operand["symbol"]), (nodes[operand["symbol"]], "integer", 0),
+                   (nodes[start["right"]], "flags", 512)]
+        # A valid program, which the general rule can read.
+        tell_apart(ir, root, original, [(branch, "third", branch["right"])])
     reject_ir(ir, root, changes)
 
 
