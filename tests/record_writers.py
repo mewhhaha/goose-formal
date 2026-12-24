@@ -116,6 +116,7 @@ def widths():
 
 
 def compiled(folder, name):
+    subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
     reject_wasm(folder, json.loads((folder / "receipt.json").read_bytes()), CHANGES[name], isolated=True)
 
 

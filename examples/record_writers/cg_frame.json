@@ -1,12 +1,19 @@
 [
   {"function": "cg_frame",
-   "requires": ["if",
-                 ["signed<=", "align", 1],
-                 ["defined", ["i64.add", ["field", "f", "frame_bytes"], "bytes"]],
-                 ["defined",
-                   ["i64.add",
-                     ["i64.and",
-                       ["i64.sub", ["i64.add", ["field", "f", "frame_bytes"], "align"], 1],
-                       ["i64.sub", 0, "align"]],
-                     "bytes"]]]}
+   "requires": ["&&",
+                 ["||", ["signed<=", "align", 1],
+                   ["&&", ["add-safe", ["field", "f", "frame_bytes"], "align"],
+                     ["&&", ["sub-safe", ["i64.add", ["field", "f", "frame_bytes"], "align"], 1],
+                            ["sub-safe", 0, "align"]]]],
+                 ["if", ["signed<=", "align", 1],
+                   ["add-safe", ["field", "f", "frame_bytes"], "bytes"],
+                   ["add-safe",
+                     ["i64.and", ["i64.sub", ["i64.add", ["field", "f", "frame_bytes"], "align"], 1],
+                                 ["i64.sub", 0, "align"]],
+                     "bytes"]]]},
+  {"function": "cg_align",
+   "requires": ["||", ["signed<=", "alignment", 1],
+                 ["&&", ["add-safe", "value", "alignment"],
+                   ["&&", ["sub-safe", ["i64.add", "value", "alignment"], 1],
+                          ["sub-safe", 0, "alignment"]]]]}
 ]

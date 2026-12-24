@@ -991,7 +991,8 @@ and the kernel checks the finished proof. Most of these functions need an
 entry condition, because a missing row or an overflowing counter faults.
 [Small functions](../tests/record_writers.goose) cover two equal indices, a
 name read before its field is overwritten, a branch that falls through and
-an early return.
+an early return. [Engine tests](../tests/record_writers.mjs) run the compiled
+functions beside the same updates in JavaScript and compare the whole page.
 
 ### Passing a growing array
 
