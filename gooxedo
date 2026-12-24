@@ -1309,6 +1309,10 @@ def original_request(receipt):
     elif proofs is not None:
         for name in (*USER_PROOFS, "BINDINGS.bend", "BACKEND.bend", "CALLS.bend"):
             if name in receipt["artifacts_sha256"]:
+                if name == "BACKEND.bend" and "assumes" in receipt and not (proofs / name).is_file():
+                    # Derived by the path search. reproduce() derives it again
+                    # and compares the hash, so a deleted file still fails.
+                    continue
                 actual = proof_file(proofs, name, receipt["function"])
                 compare(receipt["artifacts_sha256"][name], digest(actual.read_bytes()), name)
     for filename, sha in receipt["sources_sha256"].items():
