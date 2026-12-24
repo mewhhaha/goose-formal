@@ -259,7 +259,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "UnsignedQuery.bend", "ScalarCall.bend",
                      "TypeSize.bend", "SizeMachine.bend", "QueryBranch.bend", "Paged.bend", "FlagField.bend",
                      "Owner.bend", "Scalar.bend", "Lifetime.bend", "Lookup.bend", "Auto.bend", "Guard.bend",
-                     "PathSearch.bend", "LinkedGuard.bend", "QueryByte.bend", "Assume.bend", "Mask.bend", "MaskPacking.bend", "MaskMachine.bend", "MaskWrite.bend", "Leb.bend",
+                     "PathSearch.bend", "LinkedGuard.bend", "QueryByte.bend", "RowEdit.bend", "Assume.bend", "Mask.bend", "MaskPacking.bend", "MaskMachine.bend", "MaskWrite.bend", "Leb.bend",
                      "Groups.bend", "LebWrite.bend", "LebMachine.bend", "Complement.bend",
                      "CompactGroups.bend", "FixedWriter.bend", "FixedMachine.bend", "CountedMachine.bend", "CursorGroups.bend", "CursorMachine.bend", "SignedOp.bend", "SignedOpMachine.bend",
                      "SignedConst.bend", "SignedConstMachine.bend",

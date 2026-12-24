@@ -713,7 +713,7 @@ fn member(c: Context, n: Node, work: Work&, table: bool = false) -> i64, i64 {
             let readable = c.cell < 0 || writer(ir, c.function);
             let supported = if table { row_type(ir, n.ty) >= 0 && (readable || edits(ir, c.function)) }
                             else { n.ty == BOOL || n.ty == U8 || n.ty == I64 || n.ty == U64 ||
-                                   ((n.ty == I32 || n.ty == U32) && readable) };
+                                   n.ty == I32 || n.ty == U32 };
             if n.ty != field.ty || !supported {
                 reject(ir, n, "unsupported record field type");
             }
@@ -973,12 +973,34 @@ fn cell_update(c: Context, n: Node, work: Work&, out: u8[>..]&) {
     } else { reject(ir, n, "unsupported cursor assignment"); }
 }
 
-// A Boolean query can publish its findings in scalar fields of one
+// Whether a body only binds scalars, assigns record fields, calls
+// setters, branches and returns. Such a function can return a number.
+fn plain_update(ir: IR, first: i64) -> bool {
+    var todo: i64[>..] = [first];
+    while todo.len > 0 {
+        let id = todo.pop();
+        if id < 0 { continue; }
+        let n = ir.nodes[id];
+        todo.push(n.next);
+        if n.kind == N_IF { todo.push(n.right); todo.push(n.third); }
+        else if n.kind == N_BLOCK { todo.push(n.first); }
+        else if n.kind == N_ASSIGN {
+            if n.left < 0 || ir.nodes[n.left].kind != N_MEMBER || ir.nodes[ir.nodes[n.left].left].kind == N_INDEX { return false; }
+        } else if n.kind == N_CALL {
+            if n.ty != 0 || n.symbol < 0 || ir.symbols[n.symbol].declaration < 0 { return false; }
+        } else if n.kind != N_VARIABLE && n.kind != N_RETURN { return false; }
+    }
+    return true;
+}
+
+// A query can publish its findings in scalar fields of one
 // exclusive record. Find the parameters assigned directly in its body.
 // emit_answer checks every statement and rejects a different owner.
 fn answer_slot(ir: IR, f: Node) -> i64 {
-    if f.first < 0 || f.left < 0 || f.right < 0 || ir.nodes[f.left].ty != BOOL ||
-       ir.nodes[f.left].next >= 0 { return -1; }
+    if f.first < 0 || f.left < 0 || f.right < 0 || ir.nodes[f.left].next >= 0 { return -1; }
+    let result = ir.nodes[f.left].ty;
+    if result != BOOL && ((result != I32 && result != I64 && result != U64) ||
+                          !plain_update(ir, ir.nodes[f.right].first)) { return -1; }
     var todo: i64[>..] = [ir.nodes[f.right].first];
     var output = -1;
     while todo.len > 0 {
@@ -2669,7 +2691,7 @@ recursive fn emit_answer(ir: IR, f: Node, owner: Node, bs: Binding[>..]&, id: i6
     let saved = bs.len;
     if n.kind == N_RETURN {
         if n.next >= 0 || n.symbol != f.symbol || n.first < 0 || ir.nodes[n.first].next >= 0 ||
-           ir.nodes[n.first].ty != BOOL { reject(ir, n, "expected one Boolean result"); }
+           ir.nodes[n.first].ty != ir.nodes[f.left].ty { reject(ir, n, "expected one final result"); }
         if answer_call(ir, n.first) { expr(c, n.first, work, out, true); return; }
         out.append("S.apply(~S.pair, ");
         expr(c, n.first, work, out);
@@ -2686,6 +2708,15 @@ recursive fn emit_answer(ir: IR, f: Node, owner: Node, bs: Binding[>..]&, id: i6
         expr(c, n.right, work, out);
         out.append(str(", +v", bs.len, " => "));
         bs.push(Binding { n.symbol, n.ty });
+        emit_answer(ir, f, owner, bs, n.next, rest, at, fuel - 1, work, out);
+        out.push(')');
+    } else if n.kind == N_CALL || n.kind == N_ASSIGN && n.left >= 0 && ir.nodes[n.left].kind == N_MEMBER &&
+              ir.nodes[ir.nodes[n.left].left].kind != N_INDEX &&
+              (n.integer != 36 || ir.nodes[n.left].ty == I32 && n.right >= 0 && ir.nodes[n.right].ty == I64) {
+        out.append("S.bind(");
+        edit_action(Context { ir, bs, f, latest(bs, owner.symbol) }, id, work, out);
+        out.append(str(", +v", bs.len, " =>\n    "));
+        bs.push(Binding { owner.symbol, owner.ty });
         emit_answer(ir, f, owner, bs, n.next, rest, at, fuel - 1, work, out);
         out.push(')');
     } else if n.kind == N_ASSIGN {
@@ -3018,6 +3049,16 @@ fn edit_element(c: Context, n: Node, work: Work&, out: u8[>..]&) {
     out.append(str("))), v", slot, ", ", key, "n)"));
 }
 
+// The checked sum or difference that += or -= stores in a signed field.
+fn open_step(sum: bool, ty: i64, work: Work&, out: u8[>..]&) {
+    let op = if sum { "S.Plus{}" } else { "S.Minus{}" };
+    if ty == I32 { out.append(str("S.calculate_at(31n, ", op, ", False{}, S.Exact{}, ")); }
+    else {
+        work.arithmetic = true;
+        out.append(str("S.calculate(", op, ", False{}, S.Exact{}, "));
+    }
+}
+
 // A constructed row replaces an existing row of a slice. Change one
 // column at a time.
 fn edit_row(c: Context, n: Node, work: Work&, out: u8[>..]&) {
@@ -3070,6 +3111,15 @@ fn edit_row(c: Context, n: Node, work: Work&, out: u8[>..]&) {
 
 // The record and table stay at the same address. An update to an
 // existing row must see all the earlier writes in this branch.
+// A stored i64 of -1 has a rule of its own.
+fn compact_constant(value: const u8[:]) -> bool {
+    if value == "S.boundary(True{}, 0n)" { return false; }
+    for name in ["S.boundary(", "S.literal32("] {
+        if value.len > name.len && value[0..name.len] == name { return true; }
+    }
+    return false;
+}
+
 fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = -1) {
     let ir = c.ir;
     let field = ir.nodes[n.left];
@@ -3083,7 +3133,7 @@ fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = 
     }
     let mixed = work.ordinal == 0 && mixed_record(ir, c.function);
     let mark = n.integer == 32 && field.ty == U32 && ir.nodes[row.right].kind == N_NAME;
-    let add = n.integer == 26 && field.ty == I64;
+    let step = (n.integer == 26 || n.integer == 27) && (field.ty == I64 || field.ty == I32);
     let join = n.integer == 32 && field.ty == U8;
     let mask = mark && mixed && n.right >= 0 && ir.nodes[n.right].ty == U32;
     let total = mixed && n.integer == 26 && field.ty == I32 && ir.nodes[row.right].kind == N_NAME && n.right >= 0 && ir.nodes[n.right].ty == I32;
@@ -3092,8 +3142,9 @@ fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = 
     let clear = n.integer == 31 && field.ty == I64 && ir.nodes[row.right].kind == N_NAME && n.right >= 0 &&
                 ir.nodes[n.right].kind == N_UNARY && ir.nodes[n.right].integer == 48 && ir.nodes[n.right].ty == I64;
     let widen = n.integer == 36 && field.ty == I64 && n.right >= 0 && ir.nodes[n.right].ty == I32;
+    let narrow = n.integer == 36 && field.ty == I32 && n.right >= 0 && ir.nodes[n.right].ty == I64;
     if n.symbol >= 0 || n.right < 0 ||
-       (!mark && !clear && !widen && !total && ((n.integer != 36 && !add && !join && !union) || ir.nodes[n.right].ty != field.ty)) ||
+       (!mark && !clear && !widen && !total && !narrow && ((n.integer != 36 && !step && !join && !union) || ir.nodes[n.right].ty != field.ty)) ||
        (field.ty != BOOL && field.ty != I32 && field.ty != U32 && field.ty != I64 && field.ty != U8) || field.coerced >= 0 || row.third >= 0 {
         reject(ir, n, "expected an integer or Boolean column assignment");
     }
@@ -3131,9 +3182,12 @@ fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = 
         out.append(", ");
         expr(c, n.right, work, out);
         out.push(')');
-    } else if add {
-        work.arithmetic = true;
-        out.append("S.calculate(S.Plus{}, False{}, S.Exact{}, ");
+    } else if narrow {
+        out.append("S.apply(~S.pair, ");
+        emit_low(ir, ir.nodes[n.right], out);
+        out.append(", S.word(0n))");
+    } else if step {
+        open_step(n.integer == 26, field.ty, work, out);
         expr(c, n.left, work, out);
         out.append(", ");
         expr(c, n.right, work, out);
@@ -3159,10 +3213,19 @@ fn edit_column(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = 
         out.append(", ");
         expr(c, mask.left, work, out);
         out.push(')');
-    } else {
-        if widen { out.append("S.widen32("); }
+    } else if widen {
+        out.append("S.widen32(");
         expr(c, n.right, work, out);
-        if widen { out.push(')'); }
+        out.push(')');
+    } else {
+        // The number behind a constant such as -1 is too large for a proof
+        // to compare. A pair with zero keeps its compact form.
+        var value: u8[>..] = [];
+        expr(c, n.right, work, value);
+        let constant = compact_constant(value);
+        if constant { out.append("S.apply(~S.pair, "); }
+        out.append(value);
+        if constant { out.append(", S.word(0n))"); }
     }
     out.append(str("))), v", slot, ", ", key, "n)"));
 }
@@ -3889,6 +3952,14 @@ fn edit_action(c: Context, id: i64, work: Work&, out: u8[>..]&) {
         out.append("S.update(");
         if n.integer == 36 && n.right >= 0 && ir.nodes[n.right].ty == target.ty {
             expr(c, n.right, work, out);
+        } else if n.integer == 36 && n.right >= 0 && target.ty == I32 && ir.nodes[n.right].ty == I64 {
+            emit_low(ir, ir.nodes[n.right], out);
+        } else if (n.integer == 26 || n.integer == 27) && n.symbol < 0 && target.ty == I32 && n.right >= 0 &&
+                  ir.nodes[n.right].ty == I32 {
+            open_step(n.integer == 26, I32, work, out);
+            out.append(str("S.member(v", c.cell, ", ", key, "n), "));
+            expr(c, n.right, work, out);
+            out.push(')');
         } else if target.ty == U64 && n.symbol < 0 && (n.integer == 26 || n.integer == 33) &&
                   n.right >= 0 && ir.nodes[n.right].ty == U64 {
             let op = if n.integer == 26 { "WrapAdd" } else { "BitXor" };

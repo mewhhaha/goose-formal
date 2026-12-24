@@ -994,6 +994,42 @@ procedures](../tests/procedure_sources.py) the captured source must give
 the record that the compiled program prints. That test covers the capture,
 not the second reader.
 
+### Updates of one record in any order
+
+[`life_clear_kills`](../examples/record_writers/life_clear_kills.json)
+and [`life_assume_link_nc`](../examples/record_writers/life_assume_link_nc.json)
+set scalar fields of one record and fields of existing rows in its tables.
+Stores, immutable names, branches and early returns may come in any order.
+Every statement is applied to the record that the statements before it
+left, so a later read sees an earlier store and a name keeps the value from
+its own line. Pushes, loops, a second writable record and a name for a row
+are not part of this rule. A function that returns a value beside the
+record may store only scalar fields.
+
+The model gives every table rows of its own. Two reference fields of a
+record may name one array in Goose, as in `Rec { xs: q, ys: q }`, and a
+store through `ys` then changes what `xs` reads. The theorem does not cover
+that. It assumes that the receiver, every table header and payload and
+scratch are pairwise disjoint, and the receipt says so. `checkReceiver` checks
+these ranges for a record in memory, and the engine tests below confirm that
+it refuses a shared array.
+
+A constant such as -1 stays in a compact form until something reads it,
+because Bend writes numbers out in unary. `S.replaced_by` stores such a
+constant, and `RowEdit.same` proves that it gives the same table as a store
+of the number itself. [Store tests](../tests/StoreWidths.bend) check that
+an instruction which covers less or more than the field at its address is
+refused.
+
+These functions have generated proofs (`"auto": true`). The generator is
+not trusted. It proposes rewrites from [RowEdit.bend](../src/RowEdit.bend),
+and the kernel checks the finished proof. Most of these functions need an
+entry condition, because a missing row or an overflowing counter faults.
+[Small functions](../tests/record_writers.goose) cover two equal indices, a
+name read before its field is overwritten, a branch that falls through and
+an early return. [Engine tests](../tests/record_writers.mjs) run the compiled
+functions beside the same updates in JavaScript and compare the whole page.
+
 ### Passing a growing array
 
 A parameter such as `const u8[>..]&` or `Row[>..]&` holds the address of

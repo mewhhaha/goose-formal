@@ -337,8 +337,8 @@ EMITTED = {"code", "choice", "record", "saved", "whole"}
 
 
 def publishes(function):
-    """A Boolean query that returns its answer with one updated scalar record."""
-    return "receiver" in function and function["results"] == [1]
+    """A function that returns one number or Boolean with one updated scalar record."""
+    return "receiver" in function and len(function["results"]) == 1
 
 
 def walk_parameter(function):
@@ -1631,9 +1631,7 @@ class Projection:
                     info["table"] = self.table_layout(ty)
             else:
                 self.check_type(ty)
-                width = {1: 1, 5: 8, 6: 1, 9: 8}
-                if self.functions[next(iter(self.functions))]["results"]:
-                    width.update({4: 4, 8: 4})
+                width = {1: 1, 4: 4, 5: 8, 6: 1, 8: 4, 9: 8}
                 require(ref["sizes"][ordinal] == width.get(ty),
                         "unsupported record field type")
             if not present:
@@ -2759,9 +2757,14 @@ class Projection:
                                 "expected a push to a separate table in the entry")
                         entry["edit_append"] = self.pushes[output]
                         tables = [f for f in tables if f["ordinal"] != self.pushes[output]]
-                    require(len(references) == 1 and keys, "expected one exclusive fixed-length table")
+                    require(len(references) == 1 and (keys or None in edited),
+                            "expected one exclusive fixed-length table")
                     require("walk" not in entry, "expected a list search beside updates to two tables")
                     inline = all(f["table"]["mode"] == "inline" for f in tables if "through" not in f)
+                    # Exclusive tables behind references never share rows, so
+                    # they can change together with the record's own fields.
+                    mixed = (not inline and all(f["table"]["mode"] in ("inline", "dynamic") for f in tables)
+                             and (None in edited or len(keys) != 1 or output in self.flag_columns))
                     scalar = any(f["table"]["row"] in TYPES for f in tables if f["ordinal"] in keys)
                     # A borrowed row is read once, at its binding. This matches
                     # the source only while no store can reach its table.
@@ -2772,7 +2775,7 @@ class Projection:
                         # An element store does not know yet whether the array also grows.
                         if f["ordinal"] in keys and f["table"]["mode"] == "inline" and f["table"]["row"] in TYPES:
                             f["table"]["revise"] = True
-                    if inline and output not in self.pushes and (None in edited or len(keys) > 1 or scalar or borrowed
+                    if mixed and output not in self.pushes or inline and output not in self.pushes and (None in edited or len(keys) > 1 or scalar or borrowed
                                    or self.idle_loops or self.inner_tables or self.free_rows or output in self.flag_columns):
                         # Every store names its table by the header's offset, so
                         # several tables and scalar fields can change together.
@@ -2789,7 +2792,7 @@ class Projection:
                                 "scalar edits require a single writable record slice")
                     require(output not in self.pushes or tables[0]["table"]["mode"] == "mutable",
                             "expected a mutable slice beside the push")
-        elif (projected and results == [1]
+        elif (projected and (results == [1] or results in ([4], [5], [9]) and self.plain_update(statements))
               and (owner := self.answer_owner(statements, [params[i] for i in positions])) is not None):
             require(row(self.types, references[owner]["id"])["flags"] == 0, "expected a writable record")
             entry["receiver"] = owner
@@ -4468,8 +4471,27 @@ class Projection:
         self.memory = self.arithmetic = True
         return f"G.Across{{{source}n, G.If{{{test},\n    {again},\n    {finish}}}}}"
 
+    def plain_update(self, statements):
+        """Whether a body only binds scalars, assigns record fields, calls setters, branches and returns."""
+        for n in statements:
+            if n["kind"] == 11:
+                if not self.plain_update(chain(self.nodes, n["first"]) if n["first"] >= 0 else []):
+                    return False
+            elif n["kind"] == 27:
+                if not self.plain_update(row(self.nodes, n[k]) for k in ("right", "third") if n[k] >= 0):
+                    return False
+            elif n["kind"] == 36:
+                if row(self.nodes, n["left"])["kind"] != 21 or row(self.nodes, row(self.nodes, n["left"])["left"])["kind"] == 22:
+                    return False
+            elif n["kind"] == 20:
+                if n["type_id"] != 0 or n["symbol"] < 0 or row(self.symbols, n["symbol"])["node"] < 0:
+                    return False
+            elif n["kind"] not in (10, 33):
+                return False
+        return True
+
     def answer_owner(self, statements, params):
-        """Find the record assigned directly by a Boolean query.
+        """Find the record assigned directly by a query.
 
         This only selects the return shape. answer() still checks every
         statement, including that each write goes to this record.
@@ -4505,8 +4527,9 @@ class Projection:
         require(n["coerced_type"] == n["captures"] == -1, "expected a plain statement")
         if n["kind"] == 33:
             values = list(chain(self.nodes, n["first"]))
-            require(not rest and n["symbol"] == fn["symbol"] and [v["type_id"] for v in values] == [1],
-                    "expected one final Boolean result")
+            require(not rest and n["symbol"] == fn["symbol"]
+                    and [v["type_id"] for v in values] == self.functions[fn["id"]]["results"],
+                    "expected one final result")
             value = values[0]
             if value["kind"] == 20 and value["symbol"] >= 0:
                 decl = row(self.symbols, value["symbol"])["node"]
@@ -4527,7 +4550,10 @@ class Projection:
             value = self.term(n["right"], scope)
             local = self.bind(fn, n, 10, scope)
             return f"G.Let{{{local}n, {value},\n    {self.answer(fn, rest, scope, slot, after)}}}"
-        require(n["type_id"] == 0, "unsupported statement in a Boolean query")
+        require(n["type_id"] == 0, "unsupported statement in a query that updates a record")
+        if n["kind"] == 20:
+            return (f"G.Let{{{slot}n, {self.edit_action(n, scope, slot)},\n    "
+                    f"{self.answer(fn, rest, scope, slot, after)}}}")
         if n["kind"] == 27:
             block = row(self.nodes, n["right"])
             require(token["text"] == "if" and n["third"] == -1 and block["kind"] == 11
@@ -4541,9 +4567,14 @@ class Projection:
             require(actions and actions[-1]["kind"] == 33 or len(tail) <= 16384, "too many paths in a Boolean query")
             body = self.answer(fn, actions, set(scope), slot, tail)
             return f"G.If{{{guard},\n    {body},\n    {tail}}}"
-        require(n["kind"] == 36 and token["text"] == "=" and n["integer"] == token["kind"]
-                and n["symbol"] == -1, "expected a plain field assignment")
-        field, rhs = row(self.nodes, n["left"]), row(self.nodes, n["right"])
+        require(n["kind"] == 36, "expected a plain field assignment")
+        field = row(self.nodes, n["left"])
+        rhs = row(self.nodes, n["right"]) if n["right"] >= 0 else None
+        if token["text"] != "=" or (rhs["type_id"], field["type_id"]) == (5, 4):
+            require(row(self.nodes, field["left"])["kind"] != 22, "table access through a published record")
+            return (f"G.Let{{{slot}n, {self.edit_action(n, scope, slot)},\n    "
+                    f"{self.answer(fn, rest, scope, slot, after)}}}")
+        require(n["integer"] == token["kind"] and n["symbol"] == -1, "expected a plain field assignment")
         base, key, projected = self.member(field, scope)
         require(base == slot and projected, "write outside the returned record")
         value = self.term(rhs["id"], scope)
@@ -5261,9 +5292,15 @@ class Projection:
             require(n["right"] == -1, "unexpected step operand")
             value = "G.Integer{1n}"
         else:
-            require(row(self.nodes, n["right"])["type_id"] == ty, "assignment conversion")
-            value = self.term(n["right"], scope)
-        if ty == 9 and op in ("+=", "^="):
+            kind = row(self.nodes, n["right"])["type_id"]
+            narrow = (op, ty, kind) == ("=", 4, 5)
+            require(kind == ty or narrow, "assignment conversion")
+            value = self.low_literal(n["right"]) if narrow else self.term(n["right"], scope)
+        if ty == 4 and op in ("+=", "-="):
+            require(n["symbol"] == -1 and n["integer"] == (26 if op == "+=" else 27),
+                    "expected built-in i32 field update")
+            value = self.stepped(op, ty, f"G.Member{{{slot}n, {key}n}}", value)
+        elif ty == 9 and op in ("+=", "^="):
             tag, code = ("WrapAdd", 26) if op == "+=" else ("BitXor", 33)
             require(n["symbol"] == -1 and n["integer"] == code, "expected built-in u64 field update")
             value = f"G.Binary{{S.{tag}{{64n}}, G.Member{{{slot}n, {key}n}}, {value}}}"
@@ -5893,6 +5930,14 @@ class Projection:
         change = f"G.Pair{{{at}, G.Pair{{G.Integer{{0n}}, {self.term(value['id'], scope)}}}}}"
         return f"G.Update{{{slot}n, {key}n, G.Revise{{{tab}, {change}}}}}"
 
+    def stepped(self, op, ty, old, amount):
+        """The checked sum or difference that `+=` or `-=` stores in an i32 or i64 field."""
+        sign = {"+=": "Plus", "-=": "Minus"}[op]
+        if ty == 4:
+            return f"G.Compute32{{S.{sign}{{}}, {old}, {amount}}}"
+        self.arithmetic = True
+        return f"G.Compute{{S.{sign}{{}}, False{{}}, {old}, {amount}}}"
+
     def edit_column(self, action, token, field, index, scope, slot):
         """A store through the unique mutable borrow changes one existing row.
         The element of an integer table is its own row."""
@@ -5902,19 +5947,23 @@ class Projection:
         mark = merge and field["type_id"] == 8
         union = merge and field["type_id"] == value["type_id"] == 5
         join = merge and field["type_id"] == value["type_id"] == 6
-        add = action["integer"] == 26 and token["text"] == "+=" and field["type_id"] == value["type_id"] == 5
+        step = ((token["text"], action["integer"]) in (("+=", 26), ("-=", 27))
+                and field["type_id"] == value["type_id"] in (4, 5))
         plain = action["integer"] == 36 and token["text"] == "=" and field["type_id"] == value["type_id"] in (1, 4, 5, 6, 8)
         several = "stores" in self.functions[self.active_function(scope)["id"]]
         clear = (action["integer"] == 31 and token["text"] == "&=" and field["type_id"] == value["type_id"] == 5
                  and value["kind"] == 18 and value["integer"] == 48)
         widen = (action["integer"] == 36 and token["text"] == "="
                  and field["type_id"] == 5 and value["type_id"] == 4)
+        # A negated literal in the i32 range keeps its i64 type.
+        narrow = (action["integer"] == 36 and token["text"] == "="
+                  and field["type_id"] == 4 and value["type_id"] == 5)
         # A field of a slice row keeps its type under a built-in += or |=.
         mixed = "stores" in self.functions[next(iter(self.functions))]
         total = mixed and action["integer"] == 26 and token["text"] == "+=" and field["type_id"] == value["type_id"] == 4
         mask = mark and mixed and value["type_id"] == 8
         require(slot in self.editable and action["symbol"] == -1
-                and (plain or mark or union or clear or widen or total or (add or join) and not several)
+                and (plain or mark or union or clear or widen or narrow or total or (step or join) and not several)
                 and field["coerced_type"] == field["captures"] == -1
                 and index["third"] == -1, "expected an integer or Boolean column assignment")
         base, table = self.row_index(index, scope, scalar=element, store=element)
@@ -5947,11 +5996,12 @@ class Projection:
             old = self.term(field["id"], scope)
             width = 8 if join else 64
             rhs = f"G.Binary{{S.BitOr{{{width}n}}, {old}, {self.term(value['id'], scope)}}}"
-        elif add:
+        elif step:
             # The index is pure, so reading the old value selects the same row.
-            self.arithmetic = True
             old = self.term(field["id"], scope)
-            rhs = f"G.Compute{{S.Plus{{}}, False{{}}, {old}, {self.term(value['id'], scope)}}}"
+            rhs = self.stepped(token["text"], field["type_id"], old, self.term(value["id"], scope))
+        elif narrow:
+            rhs = self.low_literal(value["id"])
         elif clear:
             token = self.record(value)
             mask = row(self.nodes, value["left"])
@@ -5970,6 +6020,12 @@ class Projection:
             # Rows hold integers. A bool is stored as the byte 1 or 0.
             self.flag_columns.add(slot)
             rhs = f"G.If{{{rhs}, G.Integer{{1n}}, G.Integer{{0n}}}}"
+        if (rhs.startswith(("G.Literal32{", "G.Boundary{"))
+                and rhs != "G.Boundary{True{}, 0n}"):
+            # The number behind such a constant is too large for a proof to
+            # compare. A pair with zero keeps its compact form. A stored
+            # i64 of -1 has a rule of its own.
+            rhs = f"G.Pair{{{rhs}, G.Integer{{0n}}}}"
         change = f"G.Pair{{{i}, G.Pair{{G.Integer{{{column}n}}, {rhs}}}}}"
         return f"G.Update{{{slot}n, {key}n, G.Revise{{{base}, {change}}}}}"
 

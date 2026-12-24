@@ -1625,9 +1625,10 @@ def decode(ir, captured, source, indices, module):
         if "W.ReturnOne{}" in body.code:
             expect(located[i][1]["name"] == "$resolve_pages", "return outside single-result helper")
         if "W.RestoreAliases{}" in body.code:
-            expect((captured.tables or captured.writer) and resolver, "unexpected forwarding list restore")
+            expect((captured.tables or captured.writer or captured.receiver is not None) and resolver, "unexpected forwarding list restore")
         if "W.ReadAliases{}" in body.code and not captured.writer:
-            expect(located[i][1].get("runtime") or (captured.tables and resolver),
+            expect(located[i][1].get("runtime")
+                   or ((captured.tables or captured.receiver is not None) and resolver),
                    "forwarding list read outside resolver profile")
     if resolver and not captured.writer:
         meta["empty_channels"] = True

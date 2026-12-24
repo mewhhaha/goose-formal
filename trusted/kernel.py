@@ -942,6 +942,7 @@ def changed_tables(capture, record, nodes):
     assignment of any other form is an error, never something to skip.
     """
     owners = record_owners(capture, record, nodes)
+    tokens = {t["id"]: t["text"] for t in capture["tokens"]}
     locals_ = {n["symbol"] for n in nodes.values() if n["kind"] == 10 and n["flags"] & 1}
     changed = set(pushed_tables(capture, record, nodes))
     for action in nodes.values():
@@ -951,9 +952,14 @@ def changed_tables(capture, record, nodes):
         if target["kind"] == 17 and target["symbol"] in locals_:
             continue
         if receiver_member(target, nodes, record, owners) and target["type_id"] in TYPES:
+            if not scalar_store(action, target, nodes, tokens):
+                raise ValueError("unrecognized field assignment beside several tables")
             continue
         index = nodes[target["left"]] if target["kind"] == 21 else target
         header = nodes[index["left"]] if index["kind"] == 22 and index["third"] == -1 else index
+        if header is not index and header["kind"] == 18 and header["integer"] == 23 and header["coerced_type"] == -1:
+            # The table is stored behind an exclusive reference.
+            header = nodes[header["left"]]
         if header is index or not receiver_member(header, nodes, record, owners):
             raise ValueError("unrecognized assignment beside several tables")
         if target is index and index["type_id"] not in TYPES:
@@ -1366,10 +1372,13 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             types_ = member["type_id"], nodes[action["right"]]["type_id"]
             plain = (action["integer"] == 36 and tokens[action["token"]] == "="
                       and (types_ in ((4, 4), (5, 5), (8, 8), (5, 4)) or keyed and types_ == (1, 1)))
-            step = ((action["integer"], tokens[action["token"]], member["type_id"]) in ((26, "+=", 5), (32, "|=", 6))
+            step = ((action["integer"], tokens[action["token"]], member["type_id"]) in
+                    ((26, "+=", 5), (32, "|=", 6), (27, "-=", 5), (26, "+=", 4), (27, "-=", 4))
                     and member["type_id"] == nodes[action["right"]]["type_id"])
+            narrow = (action["integer"] == 36 and tokens[action["token"]] == "=" and member["type_id"] == 4
+                      and negated_literal(nodes[action["right"]], nodes, tokens))
             if (action["symbol"] != -1 or member["kind"] != 21 or member["symbol"] not in fields
-                    or not (plain or step or flag_store(action, member, index, nodes, tokens)
+                    or not (plain or step or narrow or flag_store(action, member, index, nodes, tokens)
                             or flag_union(action, member, index, nodes, tokens)
                             or flag_clear(action, member, index, nodes, tokens))
                     or index["kind"] != 22 or header["kind"] != 21 or header["symbol"] != field):
@@ -1418,6 +1427,14 @@ def flag_union(action, member, index, nodes, tokens):
             and nodes[index["right"]]["kind"] == 17)
 
 
+def negated_literal(value, nodes, tokens):
+    """A literal such as -1 that is stored in an i32 field but keeps its i64 type."""
+    if (value["kind"], value["integer"], value["type_id"], tokens[value["token"]]) != (18, 22, 5, "-"):
+        return False
+    digits = nodes[value["left"]]
+    return digits["kind"] == 12 and digits["type_id"] == 5 and 0 < digits["integer"] <= 1 << 31
+
+
 def scalar_store(action, member, nodes, tokens):
     """A built-in assignment to a scalar field, with the operators the projection models."""
     op, ty = tokens[action["token"]], member["type_id"]
@@ -1427,10 +1444,15 @@ def scalar_store(action, member, nodes, tokens):
         return ty in (5, 9) and action["right"] == -1
     if op == "++":
         return ty == 5 and action["right"] == -1 and action["integer"] == 34
-    if action["right"] == -1 or nodes[action["right"]]["type_id"] != ty:
+    if action["right"] == -1:
         return False
-    return (op == "=" and action["integer"] == 36 and ty in (1, 5, 6, 9)
-            or op == "+=" and action["integer"] == 26 and ty in (5, 9)
+    if (op, ty, action["integer"]) == ("=", 4, 36) and negated_literal(nodes[action["right"]], nodes, tokens):
+        return True
+    if nodes[action["right"]]["type_id"] != ty:
+        return False
+    return (op == "=" and action["integer"] == 36 and ty in (1, 4, 5, 6, 9)
+            or op == "+=" and action["integer"] == 26 and ty in (4, 5, 9)
+            or op == "-=" and action["integer"] == 27 and ty == 4
             or op == "^=" and action["integer"] == 33 and ty == 9
             or op == "-=" and ty in (5, 9))
 
@@ -2242,7 +2264,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                 raise ValueError("unexpected stream output signature")
     receiver = root.get("receiver")
     if "receiver" in root and (type(receiver) is not int or not projected
-                               or root["results"] not in ([], [1]) or root.get("link") or root.get("emission") or root.get("guarded_push")
+                               or root["results"] not in ([], [1], [4], [5], [9]) or root.get("link") or root.get("emission") or root.get("guarded_push")
                                or root.get("revision") is not None):
         raise ValueError("invalid output record selection")
     stores = root.get("stores")
@@ -2389,7 +2411,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                 or target["calls"].count([target["function_index"], len(root["params"])]) != 2 - bool(queries)):
             raise ValueError("recursive search differs from the source traversal")
     keyed = root.get("keyed")
-    if "keyed" in root and (type(keyed) is not list or not keyed or any(type(k) is not int for k in keyed)
+    if "keyed" in root and (type(keyed) is not list or any(type(k) is not int for k in keyed)
                             or keyed != sorted(set(keyed)) or not projected or root["results"]
                             or link or revision is not None or receiver is not None
                             or any(k in root for k in ("guarded_push", "emission", "row_argument", "walk", "resized",
@@ -2489,7 +2511,7 @@ def audit_inputs(kernel, signature, capture, function, target):
         positions = record_positions(root)
         writable = [i for i, layout in enumerate(records) if not read_only(layout)]
         # A void update names its output only when the choice is not unique.
-        # A Boolean query always names the record paired with its answer.
+        # A function with a result always names the record paired with it.
         if receiver is not None and (receiver not in writable or not root["results"] and len(writable) < 2):
             raise ValueError("invalid output record index")
         if stores and (not set(stores) <= set(writable)
@@ -2553,8 +2575,8 @@ def audit_inputs(kernel, signature, capture, function, target):
                     or keyed != [f["ordinal"] for f in tables if f["table"].get("revise")]
                     or [f["ordinal"] for f in tables if f["table"].get("push")] != root.get("pushes", [])
                     or keyed != changed_tables(capture, projected, {n["id"]: n for n in capture["nodes"]})
-                    or any(f["table"]["mode"] != ("dynamic" if "through" in f else "inline")
-                           or f["table"].get("append") for f in tables)
+                    or any(f["table"]["mode"] not in (("dynamic",) if "through" in f else ("inline", "dynamic"))
+                           or f["table"].get("append") for f in tables) or not tables
                     or any(t not in TYPES or t == 12 for t in params[len(fields):])):
                 raise ValueError("invalid layout for an update of several tables")
         if collected is not None:

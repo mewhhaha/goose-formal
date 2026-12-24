@@ -1210,6 +1210,7 @@ def compiler_runtime(name, folder):
     import lookahead
     import branch_walks
     import record_slices
+    import record_writers
     import stored_records
     import row_search
     import row_slices
@@ -1258,6 +1259,8 @@ def compiler_runtime(name, folder):
         record_slices.check(folder)
     elif name in stored_records.NAMES:
         stored_records.check(folder)
+    elif name in record_writers.CHANGES:
+        record_writers.compiled(folder, name)
     elif name in row_search.CHANGES:
         row_search.check(folder)
     elif name in branch_walks.NAMES:
@@ -4309,6 +4312,8 @@ def writer_checks(work):
     procedures.bodies()
     import procedure_attacks
     procedure_attacks.verify()
+    import record_writers
+    record_writers.check()
     import procedure_sources
     procedure_sources.check(GOOSEW)
     import emission_stack
