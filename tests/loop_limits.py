@@ -164,8 +164,12 @@ def evidence():
     assert write() == ("7", main + "W.NoTrips())", "W.NoCallee()")
     assert write([2, 1], [3, 2])[1] == ("W.Trip(1+S.rows(input1),W.NoTrips()," + main + "W.Kept(W.Kept(W.NoTrips()))))")
 
-    def refuse(change, where=0):
-        functions = copy.deepcopy([root, callee])
+    # A query that calls itself up to a limit brings the table of that limit.
+    query = {"root": 4, "slots": [5], "projected": record, "deep": {"table": 2}, "walk": [5, 2]}
+    assert check({**root, "walk": [0, 2]}, callee, query) == check(root, callee)
+
+    def refuse(change, where=0, functions=(root, callee)):
+        functions = copy.deepcopy([*functions])
         change(functions[where])
         try:
             check(*functions)
@@ -195,7 +199,14 @@ def evidence():
     for key in ("rounds", "fold", "writer"):
         refuse(lambda f: f.update({key: {"id": 1}}))
         refuse(lambda f: f.update({key: {"id": 1}}), where=1)
-    print("Refused 26 lists of loop limits")
+    refuse(lambda f: f.update(walk=[0, 2]))
+    refuse(lambda f: f.update(walks=[[0, 2], [0, 3]]), functions=(root, callee, query))
+    refuse(lambda f: f.update(deep={"table": 2}), functions=(root, callee, query))
+    refuse(lambda f: f.update(loops=[]), where=2, functions=(root, callee, query))
+    refuse(lambda f: f.update(walk=[3, 2]), where=1, functions=(root, callee, query))
+    for key in ("stores", "resized", "lists", "counter_loop", "span", "rounds"):
+        refuse(lambda f: f.update({key: 0}), where=2, functions=(root, callee, query))
+    print("Refused 37 lists of loop limits")
 
 
 if __name__ == "__main__":

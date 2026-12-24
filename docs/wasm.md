@@ -1396,6 +1396,13 @@ way as it would be in the callee.
 The [examples](../tests/loop_limits.py) run compiled nested, sequential
 and called loops and check that a limit with one round too few faults.
 
+`looped_calling` also allows calls of queries that call themselves up to
+a limit. Such a query keeps the rules it has under `limited`: each entry
+has its number of calls, and each call its number of rounds. The capture lists no limit for its loop. The
+caller names one table for the rounds. A wrong choice can again only lose
+an answer. The [examples](../tests/loop_calls.py) compare the source and
+the compiled code of three such callers with native runs.
+
 A record that a loop writes is one more value that changes from round to
 round. The [generator](../proof_loops.py) finds the statement about the
 remaining rounds, as for a query. A field that a loop counts down needs a

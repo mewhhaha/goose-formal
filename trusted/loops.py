@@ -47,6 +47,15 @@ def loop_limits(functions, observed, lengths):
     if not any("loops" in f for f in functions):
         return None
     root = functions[0]
+    # A query that calls itself up to a limit has a limit for its loop too.
+    # It needs a caller, whose "walk" names the table of that limit.
+    recursive = [f for f in functions[1:] if "deep" in f]
+    other = {"loops", *OTHER_RUNNERS} - {"deep", "walk", "reference"}
+    require(not any(f.get(k) is not None and f.get(k) is not False for f in recursive for k in other),
+            "expected a read-only recursive query without other limits")
+    functions = [f for f in functions if f not in recursive]
+    if recursive:
+        functions[0] = {k: v for k, v in root.items() if k != "walk"}
     # The number of a field or table can be zero, which equals False.
     require(not any(f.get(k) is not None and f.get(k) is not False for f in functions for k in OTHER_RUNNERS),
             "expected a read-only query without another kind of loop")

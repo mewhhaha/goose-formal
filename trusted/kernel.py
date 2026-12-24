@@ -3184,6 +3184,16 @@ def float_frame(root, source):
     return "float_frame" in root
 
 
+def loop_arguments(wasm, limits):
+    """The width and the limits of a query with a limit for each loop."""
+    def call(name, *args):
+        return (constructor(name.replace("W.", "Wasm_3a_"), *args) if name.startswith("W.") else
+                f"({name.replace('S.', 'Semantics_3a_')} {' '.join(a.replace('input', 'x') for a in args)})")
+    return write_limits(wasm["loops"], *limits, call=call,
+                        number=lambda n, term: nat(n) if term is None else constructor("Succ", term),
+                        plus=lambda a, b: f"(Nat.add {a} {b})")
+
+
 def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=None, walks=None, span=False,
                  breaks=False, nest=None, budgets=None, deep=None, limited=(), values=False, depth=False,
                  limits=None):
@@ -3315,7 +3325,10 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             entries = [constructor("Wasm_3a_Query", f"Target_3a_target{i}", nat(arity), bounded(*bound))
                        for i, (arity, *bound) in zip(wasm.get("limited", []), limited)]
             code = "Target_3a_code"
-            if deep is None:
+            if limits is not None:
+                runner = (f"(Wasm_3a_looped__calling {code} {slots} x{m} {' '.join(loop_arguments(wasm, limits))} "
+                          f"{vector(entries)} {visits})")
+            elif deep is None:
                 runner = f"(Wasm_3a_calling {code} +{slots} x{m} {vector(entries)} +{visits})"
             elif not wasm.get("recursive"):
                 raise ValueError("missing recursive binding")
@@ -3337,14 +3350,7 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             runner = (f"(Wasm_3a_nested__calls Target_3a_code {slots} x{m} Target_3a_recursion "
                       f"+{nat(len(nest['params']))} {nat(nest['limit'])} +x{walk})")
         elif limits is not None:
-            root, callees = limits
-            def call(name, *args):
-                return (constructor(name.replace("W.", "Wasm_3a_"), *args) if name.startswith("W.") else
-                        f"({name.replace('S.', 'Semantics_3a_')} {' '.join(a.replace('input', 'x') for a in args)})")
-            limits = write_limits(wasm["loops"], root, callees, call=call,
-                                  number=lambda n, term: nat(n) if term is None else constructor("Succ", term),
-                                  plus=lambda a, b: f"(Nat.add {a} {b})")
-            runner = f"(Wasm_3a_looped Target_3a_code {slots} x{m} {' '.join(limits)})"
+            runner = f"(Wasm_3a_looped Target_3a_code {slots} x{m} {' '.join(loop_arguments(wasm, limits))})"
         elif budgets is not None:
             if any(type(b) is not str and b[0] not in tables for b in budgets):
                 raise ValueError("missing loop bound for a nested loop")

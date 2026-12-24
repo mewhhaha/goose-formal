@@ -2286,7 +2286,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         let at = ir.nodes[n.right];
         if at.kind == N_BINARY && at.integer == 21 && at.aux == I64 && at.coerced < 0 &&
            ir.nodes[at.left].ty == I64 && ir.nodes[at.right].ty == I64 &&
-           !signed_range(ir, c.function) && !(work.general && contains_loop(ir, c.function.right)) {
+           !signed_range(ir, c.function) && !(work.general && general_loop(ir, c.function)) {
             emit_sum(c, at, work, out);
         } else { expr(c, n.right, work, out); }
         out.push(')');
@@ -9297,6 +9297,11 @@ fn contains_loop(ir: IR, id: i64) -> bool {
     return contains_kind(ir, id, N_WHILE, N_WHILE) || contains_kind(ir, id, N_FOR, N_FOR) || contains_kind(ir, id, N_LOOP, N_LOOP);
 }
 
+// A recursive query keeps the loop rule of its own shape.
+fn general_loop(ir: IR, f: Node) -> bool {
+    return (f.flags & 16) == 0 && contains_loop(ir, f.right);
+}
+
 // The parameter or local that holds the target of a longer assignment.
 fn stored_base(ir: IR, target: i64) -> i64 {
     var id = target;
@@ -9872,7 +9877,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     let body_start = out.len;
     if ir.nodes[f.right].kind != N_BLOCK { reject(ir, f, "expected a function block"); }
     id = ir.nodes[f.right].first;
-    if work.general && contains_loop(ir, f.right) {
+    if work.general && general_loop(ir, f) {
         if f.left < 0 && output_slot >= 0 && output_slot == cell && work.ordinal == 0 && link_mode(ir, f) == 0 { work.written = cell; }
         else if cell >= 0 || work.revising || f.left < 0 { reject(ir, f, "expected loops in a read-only function with a result"); }
         emit_loop_function(ir, f, bindings, id, start, work, out);

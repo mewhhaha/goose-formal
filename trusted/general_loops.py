@@ -87,7 +87,9 @@ class GeneralLoops:
             yield from self.below(child)
 
     def has_general_loop(self, fn):
-        return self.general and any(n["kind"] in (28, 29, 30) for n in self.below(self.node(fn["right"])))
+        # A recursive query keeps the loop rule of its own shape.
+        return (self.general and not fn["flags"] & 16
+                and any(n["kind"] in (28, 29, 30) for n in self.below(self.node(fn["right"]))))
 
     def loop_function(self, fn, statements, results, scope):
         entry = self.functions[fn["id"]]
