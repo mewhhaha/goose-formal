@@ -2666,11 +2666,11 @@ class Projection:
                             and all(f["table"]["mode"] == "dynamic" for f in tables),
                             "expected a rebuilt table, a table with new rows and a fixed table")
                     entry["rebuild"] = {"table": cleared[0], "rows": pushed, "count": scalars[0], "extent": extent}
-                elif entry["index"] and None not in edited and len(keys) > 1:
+                elif (entry["index"] and None not in edited and len(keys) > 1
+                      and "extent" in self.functions[self.active[-2]]):
                     # The caller rebuilds these tables, so its own evidence
                     # covers every table that both functions use.
                     require(len(references) == 1 and not self.reached[key]
-                            and "extent" in self.functions[self.active[-2]]
                             and all(f["table"]["mode"] == "dynamic" for f in tables if f["ordinal"] in keys),
                             "expected updates to separate dynamic tables only")
                     entry["rewrites"] = sorted(keys)
@@ -4855,7 +4855,8 @@ class Projection:
             self.arithmetic = True
             value = f"G.Compute{{S.Plus{{}}, False{{}}, G.Member{{{slot}n, {key}n}}, {value}}}"
         elif op != "=":
-            require(ty in (5, 9) and op in ("-=", "--"), "unsupported record assignment")
+            require(ty in (5, 9) and n["symbol"] == -1 and (op, n["integer"]) in (("-=", 27), ("--", 35)),
+                    "unsupported record assignment")
             tag = "SignedSub" if ty == 5 else "Sub"
             value = f"G.Binary{{S.{tag}{{}}, G.Member{{{slot}n, {key}n}}, {value}}}"
         return f"G.Update{{{slot}n, {key}n, {value}}}"

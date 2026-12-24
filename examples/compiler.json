@@ -2206,6 +2206,7 @@
   {"function": "life_is_holder_cell", "module": "checker_lifetimes.goose", "proofs": "bitmap/holder", "contracts": "bitmap/holder/conditions.json"},
   {"function": "life_mark_dirty_gcell", "module": "checker_lifetimes.goose", "proofs": "lifetimes/dirty-cell", "contracts": "lifetimes/dirty-cell/conditions.json"},
   {"function": "life_mark_dirty_groot", "module": "checker_lifetimes.goose", "proofs": "lifetimes/dirty-root", "contracts": "lifetimes/dirty-root/conditions.json"},
+  {"function": "life_set_live", "module": "checker_lifetimes.goose", "proofs": "lifetimes/set-live", "contracts": "lifetimes/set-live/conditions.json"},
   {"function": "validation_contains_binding", "module": "checker_validation.goose", "proofs": "tables/nested", "contracts": "tables/nested/conditions.json"},
   {"function": "validation_fresh_local", "module": "checker_validation.goose", "proofs": "tables/fresh", "contracts": "tables/fresh/conditions.json"},
   {"function": "life_set_kept", "module": "checker_lifetimes.goose", "proofs": "lifetimes/kept"},
