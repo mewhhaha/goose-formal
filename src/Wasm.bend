@@ -9378,9 +9378,7 @@ def drop_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: N
 def part_exec(part: Section, +code: Code, f: Flow, m: Nat, top: Nat) -> Flow:
   match part:
     case Dropping{at}: drive(~drop_advance,~link_loop,code,f,m,10n,10n,scratch())
-    # Outside a function with limits no loop has the form of a round mark:
-    # its body would leave a value behind, which no valid module does.
-    case _: machine(~round_start,code,f,m,10n,10n,larger(allowance(code),top))
+    case _: limited_in(code,f,m,10n,larger(allowance(code),top))
 
 # Scalars and the caller's frame survive a change of the open part. The
 # record gets the view of the new part, and other addresses are dropped.
@@ -9876,23 +9874,6 @@ def procedure_run(depth: Nat, fuel: Nat, walk: Walk, +r: Nat, +fields: Slot, +ke
         Walk{Resting{EmptyStack{},input,0n,k},fn,plan,Nil{}},r,borrowed_fields(fields,want,free),inner,m,Nat.sub(limit,top))
       procedure_run(1n+depth,n,Walk{Back{land_whole(result,fields,want,free,s),ls,top,room},code,after,rest},r,fields,keys,m,limit)
     case _ _ _: S.Fault{}
-
-# Loops that only read run inside one part, copied as often as their limits
-# say. The stack and the number of turns are those of the original code,
-# since a turn never enters a loop.
-def procedure_looped(+depth: Nat, +code: Code, +ls: Locals, base: Slot, +m: Nat, +plan: Plan, +keys: List<&2,Nat>,
-                     room: Nat, +limit: Nat, copies: Code) -> S.Value:
-  match base:
-    case Record{_,0n,RowData{_,_}}: S.Fault{}
-    case Record{_,0n,ReadOnly{_}}: S.Fault{}
-    case Record{r,0n,fields}:
-      S.within(Nat.is_le(stack_need(code),limit),
-        procedure_run(depth,Nat.add(code_size(code),plan_size(plan)),Walk{Resting{EmptyStack{},ls,0n,room},copies,plan,Nil{}},r,fields,keys,m,limit))
-    case _: S.Fault{}
-
-def run_looped(+at: Nat, +depth: Nat, +code: Code, +ls: Locals, +m: Nat, +plan: Plan, +keys: List<&2,Nat>, +room: Nat, +limit: Nat,
-               +width: Nat, +trips: Trips, +callees: Callees) -> S.Value:
-  procedure_looped(depth,code,ls,get(ls,at),m,plan,keys,room,limit,with_trips(code,width,trips,callees))
 
 def procedure_open(+depth: Nat, +code: Code, +ls: Locals, base: Slot, +m: Nat, +plan: Plan, +keys: List<&2,Nat>,
                    room: Nat, +limit: Nat) -> S.Value:
