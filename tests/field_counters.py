@@ -76,13 +76,18 @@ def fresh(nodes, node, **changes):
 def refuse_shorter(folder, ir, root, original, node, after, label):
     """Leave out the statements between two others. The rest can be a valid writer of another shape."""
     prior, node["next"] = node["next"], after["id"]
+    refuse_either(folder, ir, root, original, label)
+    node["next"] = prior
+
+
+def refuse_either(folder, ir, root, original, label):
+    """Refuse a changed program in the capture, or else by its text and by the proved tree."""
     try:
         capture.capture_root(ir, root)
     except ValueError as error:
         print(f"The capture refuses {label}: {error}")
     else:
         refuse_variant(folder, ir, root, original, label)
-    node["next"] = prior
 
 
 def refuse_variant(folder, ir, root, original, label):
@@ -127,14 +132,14 @@ def searched_sources(folder):
         (start, "coerced_type", 4), (start, "first", fresh(nodes, nodes[nodes[search["first"]]["next"]])),
         (third, "next", -1), (out, "integer", 24), (ret, "first", -1),
     ])
-    # The rule for one statement at a time reads these programs, so the comparisons have to refuse them.
+    # The rule for one statement at a time can read such programs, and then the comparisons have to refuse them.
     other = nodes[nodes[search["first"]]["next"]]["symbol"]
     for node, key, wrong, label in (
         (guard, "third", fresh(nodes, arm, first=-1), "an empty else"),
         (nodes[ret["first"]], "symbol", other, "another number as the answer"),
     ):
         prior, node[key] = node[key], wrong
-        refuse_variant(folder, ir, root, original, label)
+        refuse_either(folder, ir, root, original, label)
         node[key] = prior
     refuse_shorter(folder, ir, root, original, ref, ret, "a new number without its text")
 

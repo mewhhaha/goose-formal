@@ -77,14 +77,16 @@ class GeneralLoops:
             i = found[-1]["next"]
         return found
 
-    def below(self, n):
+    def below(self, n, above=()):
         """A node and everything inside it, in the order left, right, third, children."""
+        require(n["id"] not in above, "cyclic node")
         yield n
+        above = {*above, n["id"]}
         for key in ("left", "right", "third"):
             if n[key] >= 0:
-                yield from self.below(self.node(n[key]))
+                yield from self.below(self.node(n[key]), above)
         for child in self.siblings(n["first"]):
-            yield from self.below(child)
+            yield from self.below(child, above)
 
     def has_general_loop(self, fn):
         # A recursive query keeps the loop rule of its own shape.
