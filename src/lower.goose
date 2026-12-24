@@ -584,12 +584,20 @@ fn array_reference(ir: IR, ty: i64) -> bool {
     return row_type(ir, ty) >= 0;
 }
 
+// A borrowed number that a function read one statement at a time may store
+// to. It has the layout of a record whose only field is that number.
+fn scalar_output(ir: IR, ty: i64) -> bool {
+    if !ir.steps || ty < 0 { return false; }
+    let r = ir.types[ty];
+    return r.kind == 7 && r.flags == 0 && (r.element == BOOL || scalar_element(r.element));
+}
+
 // A plain record reference can be observed through scalar fields. For
 // a non-void function every use must still be a read or a reborrow
 // by a read-only helper. No reference value may escape.
 fn projected(ir: IR, ty: i64) -> bool {
     if ty < 0 || cursor_type(ir, ty) { return false; }
-    if array_reference(ir, ty) { return true; }
+    if array_reference(ir, ty) || scalar_output(ir, ty) { return true; }
     let r = ir.types[ty];
     if r.kind != 7 || (r.flags != 0 && r.flags != 4) || r.element < 0 { return false; }
     let t = ir.types[r.element];
@@ -2035,6 +2043,10 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.append(if n.integer == 0 { "S.bit(False{})" } else { "S.bit(True{})" });
     } else if n.kind == N_UNARY && n.integer == 23 && n.ty == I64 && cell_name(c, n.left) {
         out.append(str("v", c.cell));
+    } else if n.kind == N_UNARY && n.integer == 23 && n.left >= 0 && scalar_output(ir, ir.nodes[n.left].ty) {
+        if n.ty != ir.types[ir.nodes[n.left].ty].element || n.coerced >= 0 { reject(ir, n, "wrong type behind a reference"); }
+        work.memory = true;
+        out.append(str("S.member(v", record_local(c, ir.nodes[n.left]), ", 0n)"));
     } else if n.kind == N_UNARY && n.integer == 22 && n.ty == I64 && n.left >= 0 {
         let v = ir.nodes[n.left];
         if v.ty != I64 || v.coerced >= 0 || n.symbol >= 0 {
@@ -4372,6 +4384,18 @@ fn edit_action(c: Context, id: i64, work: Work&, out: u8[>..]&) {
         edit_row(c, n, work, out);
     } else if column_assignment(ir, n) {
         edit_column(c, n, work, out);
+    } else if n.kind == N_ASSIGN && n.left >= 0 && scalar_output(ir, ir.nodes[n.left].ty) {
+        // Only an ordinary store of a value with the number's own type.
+        let target = ir.nodes[n.left];
+        let read = Context { ir, c.bindings, c.function, -1 };
+        if record_local(read, target) != c.cell { reject(ir, target, "store to a different output"); }
+        if n.integer != 36 || n.right < 0 || n.symbol >= 0 || ir.nodes[n.right].ty != ir.types[target.ty].element {
+            reject(ir, n, "expected a store of a number with the same type");
+        }
+        work.memory = true;
+        out.append("S.update(");
+        expr(read, n.right, work, out);
+        out.append(str(", v", c.cell, ", 0n)"));
     } else if n.kind == N_ASSIGN && n.left >= 0 && ir.nodes[n.left].kind == N_MEMBER {
         let target = ir.nodes[n.left];
         // A procedure reads every record that it holds, as in its other steps.
@@ -10846,6 +10870,25 @@ recursive fn always_returns(ir: IR, arm: i64) -> bool {
     return id >= 0 && always_returns(ir, id);
 }
 
+// An assignment to a local name, not to the number behind a reference.
+fn changes_local(ir: IR, n: Node) -> bool {
+    return ir.steps && n.kind == N_ASSIGN && n.left >= 0 && ir.nodes[n.left].kind == N_NAME &&
+           ir.nodes[n.left].ty >= 0 && ir.types[ir.nodes[n.left].ty].kind != 7;
+}
+
+// Whether a path through an arm of an if changes a local. The statements
+// after the if then belong to both arms, as they do after a return.
+recursive fn sets_local(ir: IR, arm: i64) -> bool {
+    if arm < 0 { return false; }
+    let n = ir.nodes[arm];
+    if changes_local(ir, n) { return true; }
+    if n.kind == N_IF { return sets_local(ir, n.right) || sets_local(ir, n.third); }
+    if n.kind != N_BLOCK { return false; }
+    var id = n.first;
+    while id >= 0 { if sets_local(ir, id) { return true; } id = ir.nodes[id].next; }
+    return false;
+}
+
 fn writes_buffer(ir: IR, id: i64) -> bool {
     if id < 0 || ir.nodes[id].kind != N_CALL || ir.nodes[id].first < 0 { return false; }
     let dest = ir.nodes[ir.nodes[id].first];
@@ -11133,7 +11176,8 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
             if n.ty != 0 || n.left < 0 || ir.nodes[n.left].ty != BOOL { reject(ir, n, "expected a Boolean guard"); }
             let yes = always_returns(ir, n.right);
             let no = always_returns(ir, n.third);
-            let leaves = can_return(ir, n.right) || can_return(ir, n.third) || returned;
+            let leaves = can_return(ir, n.right) || can_return(ir, n.third) || returned ||
+                         sets_local(ir, n.right) || sets_local(ir, n.third);
             if leaves && (!final || (returned && more) || (yes && no && more)) { reject(ir, n, "return inside a nested branch"); }
             if !leaves { out.append("S.chain("); close++; }
             out.append("S.choose(");
@@ -11155,6 +11199,12 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
             out.push(')');
             if leaves { ended = true; break; }
             out.append(str(", +v", work.edited, " => "));
+        } else if changes_local(ir, n) {
+            if n.right >= 0 && emits_inside(ir, n.right, 32, false) { reject(ir, n, "effect in an assignment to a local"); }
+            out.append("S.chain(");
+            let name = local_assignment(ctx, n, -1, work, out);
+            out.append(str(", +v", latest(bindings, name.symbol), " => "));
+            close++;
         } else if n.kind == N_ASSIGN {
             if ir.steps && column_assignment(ir, n) && !embedded_element(ir, n) {
                 // The address of the row is taken before the right side runs.
@@ -11221,8 +11271,8 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
                 continue;
             }
             if n.kind == N_VARIABLE {
-                if n.right < 0 || (n.ty != I64 && !(ir.steps && (step_value(n.ty) || n.ty == U8 || n.ty == U32))) ||
-                   (n.flags & (F_VAR | F_MULTI)) != 0 || ir.nodes[n.right].ty != n.ty {
+                if n.right < 0 || (n.ty != I64 && !(ir.steps && (step_value(n.ty) || n.ty == U8 || n.ty == U32 || n.ty == U64))) ||
+                   (n.flags & F_MULTI) != 0 || ((n.flags & F_VAR) != 0 && !ir.steps) || ir.nodes[n.right].ty != n.ty {
                     reject(ir, n, "expected an immutable i64 name");
                 }
                 call = n.right;
@@ -13037,6 +13087,13 @@ recursive fn record_inputs(ir: IR, ty: i64, fields: const i64[:], byte_field: i6
         args.append(str("S.put(0n, S.", if bytes { "view" } else { "table" }, "(p", i, "), S.blank())"));
         return i + 1;
     }
+    if ty == BOOL || scalar_element(ty) {
+        if i != 0 { out.append(", "); }
+        out.append(str("+p", i, ": ", bend_type(ty, memory)));
+        let convert = if ty == BOOL { "bit" } else if masked && (ty == I64 || ty == U64) { "word64" } else { "word" };
+        args.append(str("S.put(0n, S.", convert, "(p", i, "), S.blank())"));
+        return i + 1;
+    }
     var close = 0;
     var ordinal = 0;
     var id = ir.types[ty].first;
@@ -13306,7 +13363,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, general
         args.append(str("p", i));
         i += 1;
     }
-    let predicate = f.left >= 0 && !stateful(ir, f) && !returns_receiver(ir, f) && answer_slot(ir, f) < 0 &&
+    let predicate = f.left >= 0 && !procedure && !stateful(ir, f) && !returns_receiver(ir, f) && answer_slot(ir, f) < 0 &&
                     ir.nodes[f.left].ty == BOOL && ir.nodes[f.left].next < 0;
     out.append(if predicate { ") -> Maybe<&2, Bool>:\n  S.predicate(" } else { ") -> S.Value:\n  " });
     out.append(str("fn", root, "(")); out.append(args); out.push(')');

@@ -59,6 +59,16 @@ def full_width(t):
     return t
 
 
+def subtracted(t):
+    """Finish the differences of small literals. The kernel computes them again."""
+    if not t.args or t.name == "#":
+        return t
+    t = Term(t.name, tuple(map(subtracted, t.args)))
+    if t.name == "Semantics_3a_difference" and all(a.name == "#" for a in t.args) and t.args[2].args[0] <= t.args[1].args[0] < 256:
+        return Term("#", (t.args[1].args[0] - t.args[2].args[0],))
+    return t
+
+
 def abstract(prefix):
     return Term("$" + prefix)
 
@@ -140,6 +150,8 @@ class Search:
         # A store can bring back a test that the path has already
         # decided. Such a test keeps the evidence of its outcome.
         self.remember = remember
+        # Whether a number that equals a literal settles later tests of it.
+        self.literals = False
         self.repeated = set()
         self.decided = {}
         self.facts = {}
@@ -567,13 +579,22 @@ class Search:
                 del self.helpers[helpers:], self.definitions[definitions:]
                 self.memo, self.shared, self.uses = dict(memo), dict(shared), dict(uses)
                 self.active, self.path, self.decided, self.facts = set(), [], {}, {}
+            except Unsupported:
+                if not self.remember or self.literals:
+                    raise
+                # Most proofs don't need this, so it only runs after a failure.
+                self.literals = True
+                helpers, definitions, self.size, memo, shared, uses = before
+                del self.helpers[helpers:], self.definitions[definitions:]
+                self.memo, self.shared, self.uses = dict(memo), dict(shared), dict(uses)
+                self.active, self.path, self.decided, self.facts = set(), [], {}, {}
 
     def decision(self, pivot):
         """The recorded outcome of a test that the path has already made."""
         if not self.remember:
             return None
         if pivot not in self.decided:
-            return self.ranked(pivot)
+            return self.ranked(pivot) or self.literal(pivot)
         self.keep(pivot)
         name, ctor, _ = self.facts[pivot]
         return pivot, Term("." + ctor), name
@@ -611,6 +632,47 @@ class Search:
             self.used_guards.add("edit")
             return t, value, f"E.read_back({', '.join(x.pretty() for x in table.args)}, {inside})"
         return None
+
+    def literal(self, pivot):
+        """A test of a number that the path has found equal to a literal."""
+        if not self.literals:
+            return None
+        parts = set(terms(pivot))
+        for test, outcome in self.decided.items():
+            if test.name != "Nat.cmp" or outcome != "EQ" or test.args[1].name != "#" or test.args[0] not in parts:
+                continue
+            number, value = test.args
+            if mask := self.low_mask(pivot, number, value):
+                self.keep(test)
+                self.used_guards.add("literal")
+                return pivot, Term(".True"), (f"Literal.mask(~number => {mask}, {number.pretty()}, {value.pretty()}, "
+                                              f"{self.facts[test][0]}, Unit{{}}, Unit{{}}, Unit{{}})")
+            after = self.simplify(subtracted(replace(pivot, number, value)))
+            if after.name not in (".LT", ".EQ", ".GT", ".True", ".False"):
+                continue
+            self.keep(test)
+            self.used_guards.add("literal")
+            kind = "flag" if after.name in (".True", ".False") else "order"
+            use = replace(pivot, number, abstract("number")).pretty()
+            return pivot, after, f"Literal.{kind}(~number => {use}, {number.pretty()}, {value.pretty()}, {self.facts[test][0]})"
+        return None
+
+    def low_mask(self, pivot, number, value):
+        """The shift count in the overflow test of `(1 << count) - 1`, if it is below 63."""
+        one, word = Term("#", (1,)), Term("#", (64,))
+        if (pivot.name != "Semantics_3a_safe" or pivot.args[0].name != ".Semantics_3a_Minus"
+                or pivot.args[1] != Term("#", (63,)) or pivot.args[3] != one):
+            return None
+        shifted = pivot.args[2]
+        if shifted.name != "Bits_3a_low" or shifted.args[0] != word or shifted.args[1].name != "Bits_3a_shift":
+            return None
+        count, base = shifted.args[1].args
+        if base != one or count.name != "Bits_3a_low" or count.args[0] != Term("#", (6,)):
+            return None
+        width = self.simplify(subtracted(replace(count.args[1], number, value)))
+        if width.name != "#" or not 0 <= width.args[0] < 63:
+            return None
+        return replace(count.args[1], number, abstract("number")).pretty()
 
     def ranked(self, pivot):
         """An index that passed a signed check of both ends is a row number."""
@@ -989,6 +1051,8 @@ import ./Assume.bend as U
         script[0] += "import ./DecimalGuard.bend as Digit\n"
     if "product-limit" in guards:
         script[0] += "import ./MulLimit.bend as Mul\n"
+    if "literal" in guards:
+        script[0] += "import ./Literal.bend as Literal\n"
     if "shift" in guards:
         script[0] += "import ./Trailing.bend as Trailing\n"
     if "D.covered" in guards or "D.zero" in guards:
