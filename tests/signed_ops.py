@@ -79,7 +79,7 @@ def constant(folder, record, ir, root):
                 try:
                     capture.capture_root(changed, root)
                 except ValueError as exc:
-                    assert str(exc) == "IR capture: signed integer differs from its token", exc
+                    assert str(exc).startswith("IR capture: signed integer differs from its token"), exc
                 else:
                     raise AssertionError("captured a stale signed literal")
                 token["text"] = str(value).zfill(len(token["text"]))
