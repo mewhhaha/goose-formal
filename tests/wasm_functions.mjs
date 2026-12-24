@@ -383,7 +383,8 @@ class Layout {
       else if ($ === 'GlobalView') {
         // Startup has stored a slice in this global variable.
         put(before, at, 8, this.view({ $: 'Packed', address: this.take(items(locals.bytes).length), data: locals.bytes }))
-      } else assert.deepEqual([...slice(before, at, items(locals.bytes).length)], items(locals.bytes).map(Number), 'constant data')
+      } else if ($ === 'VariablesAt') this.records.push(this.variables(locals))
+      else assert.deepEqual([...slice(before, at, items(locals.bytes).length)], items(locals.bytes).map(Number), 'constant data')
     }
   }
 
@@ -442,11 +443,19 @@ class Layout {
     return Object.assign(t, { header: at, end, room: end })
   }
 
-  fields(record) {
+  /** Module variables. The interpreter holds them in one record, but each has an address of its own. */
+  variables({ places, record }) {
+    const address = new Map()
+    for (; places.rest; places = places.rest) address.set(places.at, places.low + places.mid * 128n + places.high * 16384n)
+    const home = offset => address.get(offset) ?? assert.fail(`${this.f.name}: no variable at ${offset}`)
+    return { base: record.address, writable: record.$ === 'Mutable', ordinals: new Map(), fields: this.fields(record, home) }
+  }
+
+  fields(record, home = offset => record.address + offset) {
     const fields = new Map()
     let c = record.fields ?? record.initial
     if (c.$ === 'ReadOnly') c = c.columns
-    for (; c.value; c = c.rest) fields.set(Number(c.offset), this.field(Number(record.address + c.offset), c.value))
+    for (; c.value; c = c.rest) fields.set(Number(c.offset), this.field(Number(home(c.offset)), c.value))
     // A position is a record with a single number.
     known(['Unknown', 'Position'].includes(c.$), `unknown field ${c.$}`)
     return fields
