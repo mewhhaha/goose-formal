@@ -1,6 +1,7 @@
 import Base
 import ./CloneStable.bend as C
 import ./ImageTypeRule.bend as X
+import ./MemoStable.bend as K
 import ./Semantics.bend as S
 import ./RelativeRule.bend as Q
 import ./SizeClass.bend as D
@@ -15,14 +16,20 @@ def child(+sub: S.Schedule,+own: Bool,+p: S.Policy,+xs: List<&2,List<&2,Nat>>) -
 def fields(+s: S.Schedule,+own: Bool,+p: S.Policy,+tuple: Bool,+xs: List<&2,List<&2,Nat>>) -> R.Fields():
   +ys => +at => Q.run(s,own,p,tuple,xs,ys,at)
 
-def commit(+q: H.Probe,+old: Nat,+own: Bool,+i: Nat,+r: X.Reply,safe: {H.stable(q) == True{} : Bool},
+def update(+q: H.Probe,own: Bool,+ys: List<&2,List<&2,Nat>>,+i: Nat,+b: Bool,safe: {H.observable(q) == True{} : Bool}) ->
+  {H.read(q,Q.changed(own,ys,i,b)) == H.read(q,ys) : Nat}:
+  match own:
+    case True{}: K.update(q,ys,i,10n,b,safe,K.owned())
+    case False{}: K.update(q,ys,i,8n,b,safe,K.pooled())
+
+def commit(+q: H.Probe,+old: Nat,+own: Bool,+i: Nat,+r: X.Reply,safe: {H.observable(q) == True{} : Bool},
            held: C.Held(q,old,r)) -> C.Held(q,old,Q.commit(own,i,r)):
   match r:
     case X.Failed{}: Unit{}
     case X.Flagged{+b,+ys}:
       +out = Q.changed(own,ys,i,b)
       C.pick(q,old,Nat.is_lt(i,S.rows(ys)),X.Flagged{b,out},X.Failed{},
-        Equal.trans(Nat,H.read(q,out),H.read(q,ys),old,C.update(q,ys,i,Q.shift(own),b,safe),held),Unit{})
+        Equal.trans(Nat,H.read(q,out),H.read(q,ys),old,update(q,own,ys,i,b,safe),held),Unit{})
 
 def Child(+q: H.Probe,child: R.Child()) -> Type:
   @+ys: List<&2,List<&2,Nat>> -> @+i: Nat -> C.Held(q,H.read(q,ys),child(ys,i))
@@ -55,7 +62,7 @@ def choose(+q: H.Probe,+own: Bool,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&
     C.pick(q,old,Nat.is_eq(k,5n),c,rest,C.pick(q,old,shut,item,no,ih(ys,key),{==}),walk(t,ys,at)))
 
 def query(+q: H.Probe,+own: Bool,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,
-          +sub: S.Schedule,+tail: S.Schedule,safe: {H.stable(q) == True{} : Bool},
+          +sub: S.Schedule,+tail: S.Schedule,safe: {H.observable(q) == True{} : Bool},
           ih: Child(q,child(sub,own,p,xs)),walk: Scan(q,scan(S.Visit{sub,tail},own,p,xs))) ->
   C.Held(q,H.read(q,ys),Q.query(own,p,xs,ys,i,child(sub,own,p,xs),scan(S.Visit{sub,tail},own,p,xs))):
   +old = H.read(q,ys)
@@ -97,7 +104,7 @@ def visit(+q: H.Probe,+own: Bool,+p: S.Policy,+tuple: Bool,+xs: List<&2,List<&2,
           C.pick(q,old,Q.active(tuple,ys,row),item,skip,ih(ys,k),{==}),next),Unit{}),{==})
 
 def frame(+s: S.Schedule,+q: H.Probe,+own: Bool,+p: S.Policy,+tuple: Bool,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,
-          +at: D.Cursor,+safe: {H.stable(q) == True{} : Bool}) ->
+          +at: D.Cursor,+safe: {H.observable(q) == True{} : Bool}) ->
   C.Held(q,H.read(q,ys),Q.run(s,own,p,tuple,xs,ys,at)):
   match s at:
     case S.Query{S.Visit{+sub,+tail}} D.At{+i}:

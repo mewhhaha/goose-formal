@@ -14,7 +14,7 @@ import ./RegionGraph.bend as J
 import ./RegionGraphTotal.bend as T
 import ./RegionModel.bend as P
 import ./RegionRule.bend as R
-import ./RegionSource.bend as Z
+import ./RegionRoot.bend as Z
 import ./Requires.bend as Q
 import ./Safety.bend as Safety
 import ./Semantics.bend as S
@@ -22,7 +22,7 @@ import ./SizeClass.bend as D
 import ./Token.bend as V
 
 def L.width(xs,ys,id):
-  P.exact(xs,ys,id)
+  Z.model(xs,ys,id)
 
 def work(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) -> K.Reply:
   P.after(I.fields(xs,ys),xs,i,X.run(S.Exact{},xs,ys,i))
@@ -168,5 +168,5 @@ def translation(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) -
   {M.run(xs,ys,i) == G.eval(C.tree(),C.inputs(xs,ys,i),S.Exact{}) : S.Value}:
   +actual = G.eval(C.tree(),C.inputs(xs,ys,i),S.Exact{})
   +out = R.result(S.Exact{},xs,ys,S.bits64(i))
-  Equal.trans(S.Value,M.run(xs,ys,i),out,actual,P.exact(xs,ys,i),
+  Equal.trans(S.Value,M.run(xs,ys,i),out,actual,Z.model(xs,ys,i),
     Equal.sym(S.Value,actual,out,Z.source(S.Exact{},xs,ys,i)))

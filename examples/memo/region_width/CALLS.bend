@@ -5,7 +5,7 @@ import ./Goose.bend as G
 import ./ImageGraph.bend as H
 import ./RegionGraph.bend as J
 import ./RegionRule.bend as R
-import ./RegionSource.bend as P
+import ./RegionRoot.bend as P
 import ./Requires.bend as Q
 import ./Safety.bend as Safety
 import ./Semantics.bend as S
