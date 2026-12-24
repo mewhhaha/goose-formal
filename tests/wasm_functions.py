@@ -142,7 +142,8 @@ def decoded_functions(cli, source, requests, folder, partial=False):
             if not partial:
                 raise
             continue
-        text = "\n".join(target.modules(capture))
+        # The machine for index arrays needs the entry condition as a premise.
+        text = "\n".join(target.modules(capture, *[bool(capture.placed)] * 2))
         found = {name: (params, body.strip()) for name, params, body in
                  re.findall(r"^def (\w+)\((.*)\) -> .*:\n((?: .*\n)*)", text, re.M)}
         records, first = [], 0
