@@ -22,6 +22,7 @@ const groups = n => ({ $: "Groups", low: n % 128, high: Math.floor(n / 128) });
 // last two count the turns of loops.
 const TYPES = [I32, I32, I64, I64, I64, I64];
 const COMPARE = ["Eq64", "Ne64", "LtS64", "GtS64", "LeS64", "GeS64", "Lt64", "Le64", "Ge64"];
+const COMPARE32 = ["Eq32", "Ne32", "LtS32", "GtS32", "LeS32", "GeS32", "Lt32", "Gt32", "Le32", "Ge32"];
 const used = new Map();
 const note = name => used.set(name, (used.get(name) ?? 0) + 1);
 
@@ -34,7 +35,7 @@ function expression(type, depth, context) {
     return node(next => ({ $: name, yes, no, next }));
   };
   if (type === I32) {
-    const kind = depth ? random(14) : random(4);
+    const kind = depth ? random(18) : random(4);
     if (kind === 0) return [local(I32)];
     if (kind === 1) return [instr(pick(["False32", "True32", "ReadSP", "ReadAliases"]))];
     if (kind === 2) return [instr("Small32", { value: random(256) })];
@@ -42,20 +43,26 @@ function expression(type, depth, context) {
     if (kind === 4) return [...e(I32), instr("Eqz32")];
     if (kind === 5) return [...e(I64), instr("Eqz64")];
     if (kind < 8) return [...e(I64), ...e(I64), instr(pick(COMPARE))];
-    if (kind === 8) return [...e(I32), ...e(I32), instr(pick(["Eq32", "Ne32", "Add32", "And32"]))];
+    if (kind === 8) return [...e(I32), ...e(I32), instr(pick(["Add32", "And32", "Mul32"]))];
     if (kind === 9) return [...e(I32), instr("Load8")];
     if (kind === 10) return [...e(I32), instr("Load32", { offset: random(64) })];
     if (kind === 11) return [...e(I32), instr("LoadField", { wide: false, offset: groups(random(300)) })];
     if (kind === 12) return [...e(I32), instr("Tee", { index: random(2) })];
+    if (kind === 13) return [...e(I32), ...e(I32), instr(pick(COMPARE32))];
+    if (kind === 14) return [...e(I64), instr("Wrap64")];
+    // Any count is allowed, although compilers use small ones.
+    if (kind === 15) return [...e(I32), ...(random(4) ? [instr("Small32", { value: random(40) })] : e(I32)), instr("Shl32")];
     return [...e(I32), arms("If32", I32)];
   }
-  const kind = depth ? random(8) : random(2);
+  const kind = depth ? random(11) : random(2);
   if (kind === 0) return [local(I64)];
-  if (kind === 1) return [instr("Const64", { value: random(128) })];
+  if (kind === 1) return [random(3) ? instr("Const64", { value: random(128) }) : instr("Count64")];
   if (kind < 4) return [...e(I64), ...e(I64), instr(pick(["And64", "Or64", "Xor64", "Sub64", "Mul64"]))];
   if (kind === 4) return [...e(I32), instr("Load64")];
   if (kind === 5) return [...e(I32), instr("LoadField", { wide: true, offset: groups(random(300)) })];
   if (kind === 6) return [...e(I64), instr("Tee", { index: 2 + random(2) })];
+  if (kind === 7) return [...e(I32), instr("ExtendS32")];
+  if (kind === 8) return [...e(I64), ...(random(4) ? [instr("Const64", { value: random(70) })] : e(I64)), instr("Shr64")];
   return [...e(I32), arms("If64", I64)];
 }
 
@@ -69,7 +76,7 @@ function statements(count, depth, context) {
     const kind = random(depth ? 14 : 5);
     if (kind < 3) { const at = random(4); out.push(...expression(TYPES[at], 2, context), instr("Set", { index: at })); }
     else if (kind === 3) out.push(...expression(pick([I32, I64]), 2, context), instr("Drop"));
-    else if (kind === 4) out.push(...expression(I32, 1, context), instr("WriteSP"));
+    else if (kind === 4) out.push(...(random(4) ? [...expression(I32, 1, context), instr("WriteSP")] : [instr("ReadAliases"), instr("RestoreAliases")]));
     else if (kind === 5 && open) out.push(...expression(I32, 2, context), instr("BrIf", { depth: label() }));
     else if (kind === 6 && open && !random(3)) return code(out, code([instr("Br", { depth: label() })]));
     else if (kind === 7 || kind === 8) { const body = statements(2, depth - 1, inside()); out.push(node(next => ({ $: "Block", body, next }))); }
@@ -156,7 +163,7 @@ const empty = { $: "Run", env: { $: "Base" }, stack: { $: "Empty" }, memory: lis
 assert.equal(model.main({ $: "Loop", body: code([instr("Br", { depth: 0 })]), next: { $: "End" } }, 5, empty).$, "Unknown");
 const expected = ["Get", "Set", "Tee", "Drop", "ReadSP", "WriteSP", "ReadAliases", "False32", "True32", "Small32", "Large32", "Const64",
   "Eqz32", "Eqz64", "Load64", "Load8", "Load32", "LoadField", "Br", "BrIf", ...COMPARE, "And64", "Or64", "Xor64", "Sub64", "Mul64",
-  "Eq32", "Ne32", "Add32", "And32", "Block", "Loop", "IfVoid", "IfElse", "If32", "If64", "Call"];
+  ...COMPARE32, "Add32", "And32", "Mul32", "Shl32", "Wrap64", "ExtendS32", "Shr64", "Count64", "RestoreAliases", "Block", "Loop", "IfVoid", "IfElse", "If32", "If64", "Call"];
 assert.deepEqual(expected.filter(name => !(used.get(name) > 20)), []);
 assert(counts.returned > 300 && counts.traps > 100, JSON.stringify(counts));
 console.log(`Compared ${counts.returned + counts.traps} programs with the engine, ${counts.traps} of them traps, and skipped ${counts.skipped} with large numbers.`);

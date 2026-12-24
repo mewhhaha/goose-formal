@@ -1,0 +1,3 @@
+[
+  {"function": "cg_type_kind", "module": "codegen.goose", "proofs": "../examples/tables/kind"}
+]
