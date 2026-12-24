@@ -11,6 +11,7 @@ import { floatValue } from "./float_value.mjs";
 import { floatBits, floatSetter, floatWriter } from "./float_bits.mjs";
 import { literalTree } from "./literal_tree.mjs";
 import { bottomCheck } from "./bottom.mjs";
+import { loopFunctions, loopFunction } from "./loop_functions.mjs";
 import { recursiveQueries, recursiveQuery } from "./recursive.mjs";
 import { floatLiteralTree } from "./float_literal_tree.mjs";
 import { floatTree } from "./float_tree.mjs";
@@ -1103,6 +1104,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   floatWriter(name, call, instance.exports, wasm.scratch_bytes);
 } else if (name === "check_literal_tree") {
   literalTree(call, programTables);
+} else if (name in loopFunctions) {
+  loopFunction(name, call, programTables, instance.exports, dir);
 } else if (name in recursiveQueries) {
   recursiveQuery(name, call, programTables);
 } else if (name === "check_bottom") {
