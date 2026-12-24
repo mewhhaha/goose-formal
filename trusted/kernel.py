@@ -1758,6 +1758,46 @@ def projected_fields(capture, record, stored=None):
     return expected + flat
 
 
+def audit_offset_writer(nodes, types, fn, declared):
+    """Check a helper that writes a number into its caller's scratch bytes.
+
+    It may change only the bytes and the offset that it is passed, and every
+    call has to pass a local array and a local number. Returns its stores.
+    """
+    data, offset, _ = (p["symbol"] for p in siblings(nodes[fn["root"]]["first"], nodes))
+    cell = types.get(fn["offset_ref"], {})
+    if (fn["results"] or fn.get("reference") is not None or fn["params"] != [fn["slice_id"], fn["offset_ref"], 5]
+            or tuple(cell.get(k) for k in ("kind", "element", "flags", "storage")) != (7, 5, 0, 0)
+            or fn["slice_id"] in TYPES or fn["slice_id"] in types
+            or set(fn) != {"root", "function", "source", "index", "params", "slots", "results", "reference",
+                           "slice_id", "offset_ref"}):
+        raise ValueError("invalid scratch writer")
+    stores, work = set(), [nodes[fn["root"]]["right"]]
+    while work:
+        n = nodes.get(work.pop())
+        if n is None:
+            continue
+        work += [n[k] for k in ("left", "right", "third", "first", "next")]
+        if n["kind"] == 36:
+            target = nodes[n["left"]]
+            base = nodes[target["left"]] if target["kind"] == 22 else {}
+            if not (target["kind"] == 17 and (target["symbol"] == offset or target["symbol"] in declared)
+                    or base.get("kind") == 17 and base["symbol"] == data):
+                raise ValueError("a scratch writer changes something else")
+            stores.add(n["id"])
+    calls = [n for n in nodes.values() if n["kind"] == 20 and n["symbol"] == nodes[fn["root"]]["symbol"]]
+    for call in calls:
+        first, second, _ = siblings(call["first"], nodes)
+        cell = nodes.get(second["left"], {})
+        array = nodes.get(declared.get(first["symbol"], {}).get("right"), {})
+        if (first["kind"] != 17 or array.get("kind") != 25 or second["kind"] != 18 or second["integer"] != 49
+                or cell.get("kind") != 17 or declared.get(cell["symbol"], {}).get("type_id") != 5):
+            raise ValueError("a scratch writer needs a local array and a local offset")
+    if not calls:
+        raise ValueError("a scratch writer without a call")
+    return stores
+
+
 def audit_output(capture, root):
     """Check a void writer that reads records, and return its buffer's position.
 
@@ -1772,7 +1812,9 @@ def audit_output(capture, root):
     effects = ("receiver", "revision", "link", "emission", "guarded_push", "stores", "offset_ref", "word_cell",
                "resized", "edit_append", "extension", "append_field", "keyed", "pushes", "lists")
     ref, array = types.get(writer["id"]), types.get(writer["element"])
-    if (set(writer) - {"slice_id"} != {"name", "id", "element", "position"} or writer["name"] != "u8[>..]&"
+    frames = any("scratch_blocks" in f.get("writer", {}) for f in capture["functions"])
+    if (writer.get("frames", False) is not frames
+            or set(writer) - {"slice_id", "frames"} != {"name", "id", "element", "position"} or writer["name"] != "u8[>..]&"
             or type(position) is not int or not 0 <= position < len(params) or params.count(writer["id"]) != 1
             or params[position] != writer["id"] or root["results"] or root.get("reference") is not None
             or not capture["uses_memory"] or not ref or not array
@@ -1782,12 +1824,16 @@ def audit_output(capture, root):
             or set(root) - {"root", "function", "source", "index", "params", "slots", "results", "reference",
                             "writer", "projected"}):
         raise ValueError("invalid output buffer beside a record")
-    buffers = {}
+    declared = {n["symbol"]: n for n in nodes.values() if n["kind"] == 10 and n["flags"] & 1}
+    buffers, scratch = {}, set()
     for fn in capture["functions"]:
         for param in siblings(nodes[fn["root"]]["first"], nodes):
             if param["type_id"] == writer["id"]:
                 buffers[param["symbol"]] = fn["root"]
         own = fn.get("writer")
+        if "offset_ref" in fn:
+            scratch |= audit_offset_writer(nodes, types, fn, declared)
+            continue
         if fn is not root and own and (fn["results"] or fn.get("reference") is not None or "growth" in own
                                        or any(own.get(k) != writer[k] for k in ("name", "id", "element"))):
             raise ValueError("a helper has to write the caller's own buffer")
@@ -1795,11 +1841,17 @@ def audit_output(capture, root):
             raise ValueError("a function without a result has to write the output buffer")
         if fn.get("reference") is not None or any(k in fn for k in effects):
             raise ValueError("a query beside an output buffer may not change its records")
+    # Every other call without a result writes through its first argument.
+    offsets = {nodes[f["root"]]["symbol"] for f in capture["functions"] if "offset_ref" in f}
+    for n in nodes.values():
+        if n["kind"] == 20 and n["type_id"] == 0 and n["symbol"] not in offsets:
+            target = nodes.get(n["first"], {})
+            if target.get("kind") != 17 or target["symbol"] not in buffers:
+                raise ValueError("a call writes to something else than the output buffer")
     # A store may reach a mutable local, the bytes of an array that a local
     # owns, or a byte of the buffer. A view of a record's bytes is no local array.
-    declared = {n["symbol"]: n for n in nodes.values() if n["kind"] == 10 and n["flags"] & 1}
     for n in nodes.values():
-        if n["kind"] != 36:
+        if n["kind"] != 36 or n["id"] in scratch:
             continue
         target = nodes.get(n["left"], {})
         if target.get("kind") == 17 and target["symbol"] in declared:
@@ -2049,6 +2101,32 @@ def check_integer_slice(capture, kind, element):
         raise ValueError("invalid integer slice layout")
 
 
+def audit_report(capture, target):
+    """Match an error report with its reporter, beside no other effect."""
+    root = capture["functions"][0]
+    projected, report = root.get("projected"), root.get("report")
+    if "report" in root:
+        # The record is only read, and the proof ends at the call of the
+        # reporter. Every callee that reports passes its errors to the same one.
+        reporter = next((n for n in capture["nodes"] if n["id"] == report), None)
+        names = {t["id"]: t["text"] for t in capture["tokens"]}
+        if (type(report) is not int or reporter is None or reporter["kind"] != 3 or names[reporter["token"]] not in REPORTERS
+                or not projected or "others" in projected or root["results"] not in ([], [5])
+                or root["params"][0] != projected["id"] or root["params"].count(projected["id"]) != 1
+                or report in [fn["root"] for fn in capture["functions"]]
+                or any(fn.get("report", report) != report for fn in capture["functions"][1:])
+                or any(f.get("table", {}).get(k) for f in projected["observed"] for k in ("append", "revise", "grow"))
+                or any(root.get(k) is not None for k in (
+                    "reference", "writer", "product", "receiver", "link", "revision", "emission", "guarded_push", "edit_append",
+                    "extension", "walk", "walks", "span", "stores", "resized", "rewrites", "rebuild", "keyed", "output", "trace",
+                    "fold", "descent", "descent_query", "deep", "nest", "rounds", "inner_walk", "word_cell", "offset_ref",
+                    "row_argument", "append_field", "collected", "row_search", "float_frame"))
+                or target is not None and type(target.get("report")) is not int):
+            raise ValueError("invalid error report")
+    elif any("report" in fn for fn in capture["functions"]) or target is not None and "report" in target:
+        raise ValueError("unlisted error report")
+
+
 def audit_inputs(kernel, signature, capture, function, target):
     """Rebuild the kernel input definitions from the declaration's ABI.
 
@@ -2114,26 +2192,7 @@ def audit_inputs(kernel, signature, capture, function, target):
     elif printers and "output" not in root:
         raise ValueError("unobserved stream output")
     report = root.get("report")
-    if "report" in root:
-        # The record is only read, and the proof ends at the call of the
-        # reporter. Every callee that reports passes its errors to the same one.
-        reporter = next((n for n in capture["nodes"] if n["id"] == report), None)
-        names = {t["id"]: t["text"] for t in capture["tokens"]}
-        if (type(report) is not int or reporter is None or reporter["kind"] != 3 or names[reporter["token"]] not in REPORTERS
-                or not projected or "others" in projected or root["results"] not in ([], [5])
-                or root["params"][0] != projected["id"] or root["params"].count(projected["id"]) != 1
-                or report in [fn["root"] for fn in capture["functions"]]
-                or any(fn.get("report", report) != report for fn in capture["functions"][1:])
-                or any(f.get("table", {}).get(k) for f in projected["observed"] for k in ("append", "revise", "grow"))
-                or any(root.get(k) is not None for k in (
-                    "reference", "writer", "product", "receiver", "link", "revision", "emission", "guarded_push", "edit_append",
-                    "extension", "walk", "walks", "span", "stores", "resized", "rewrites", "rebuild", "keyed", "output", "trace",
-                    "fold", "descent", "descent_query", "deep", "nest", "rounds", "inner_walk", "word_cell", "offset_ref",
-                    "row_argument", "append_field", "collected", "row_search", "float_frame"))
-                or target is not None and type(target.get("report")) is not int):
-            raise ValueError("invalid error report")
-    elif any("report" in fn for fn in capture["functions"]) or target is not None and "report" in target:
-        raise ValueError("unlisted error report")
+    audit_report(capture, target)
     extension = root.get("extension")
     if "extension" in root:
         audit_extension(capture)
@@ -3230,6 +3289,9 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             entry = constructor("Wasm_3a_Run", slots, constructor("Wasm_3a_EmptyStack"), state)
             runner = (f"(Wasm_3a_observe (Wasm_3a_limited__in Target_3a_code {entry} x{m} +{nat(10)} "
                       "(Wasm_3a_allowance Target_3a_code)))")
+            if signature["writer"].get("frames"):
+                runner = (f"(Wasm_3a_observe (Wasm_3a_fixed__in +Target_3a_code {entry} x{m} "
+                          "(Wasm_3a_reservation Target_3a_code)))")
         elif signature.get("writer", {}).get("fixed"):
             runner = f"(Wasm_3a_fixed__writer +Target_3a_code +{slots} x{m})"
         elif signature.get("writer", {}).get("deferred"):
