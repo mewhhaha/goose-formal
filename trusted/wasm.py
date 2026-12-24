@@ -1449,7 +1449,7 @@ def decode(ir, captured, source, indices, module):
             meta["output_globals"] = initialized_output(module, functions[0])
         images = Static(set(), set(), empty_views, set(), meta["streams"])
     elif (captured.emission and "sequence" in captured.emission
-          or captured.writer and captured.writer.get("deferred")):
+          or captured.writer and captured.writer.get("deferred") and not captured.projected):
         images = Static(set(), set(), empty_views, set())
     elif captured.trace is not None:
         meta["streams"] = output_imports(module)
@@ -1463,7 +1463,9 @@ def decode(ir, captured, source, indices, module):
         if any(t["id"] in strings and t["text"] != '""' for t in captured.evidence["tokens"]):
             tag = (captured.results == [5] and captured.projected and buffers == 1
                    and not captured.link and not captured.emission and not captured.product)
-            expect((captured.results == [1] or tag or returned_slice or captured.writer and captured.projected)
+            # A writer without modes of its own appends its literals to one buffer.
+            plain = captured.writer and (captured.projected or set(captured.writer) == {"name", "id", "element"})
+            expect((captured.results == [1] or tag or returned_slice or plain)
                    and not captured.globals
                    and not captured.reference and captured.revision is None,
                    "static views require a read-only predicate, i64 tag or byte view")

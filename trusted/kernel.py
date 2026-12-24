@@ -1862,8 +1862,10 @@ def audit_output(capture, root):
                "resized", "edit_append", "extension", "append_field", "keyed", "pushes", "lists")
     ref, array = types.get(writer["id"]), types.get(writer["element"])
     frames = any("scratch_blocks" in f.get("writer", {}) for f in capture["functions"])
-    if (writer.get("frames", False) is not frames
-            or set(writer) - {"slice_id", "frames"} != {"name", "id", "element", "position"} or writer["name"] != "u8[>..]&"
+    # Calls of a decimal writer are set aside, so none may need a frame beside it.
+    deferred = any("scratch_loops" in f.get("writer", {}) for f in capture["functions"][1:])
+    if (writer.get("frames", False) is not frames or writer.get("deferred", False) is not deferred or frames and deferred
+            or set(writer) - {"slice_id", "frames", "deferred"} != {"name", "id", "element", "position"} or writer["name"] != "u8[>..]&"
             or type(position) is not int or not 0 <= position < len(params) or params.count(writer["id"]) != 1
             or params[position] != writer["id"] or root["results"] or root.get("reference") is not None
             or not capture["uses_memory"] or not ref or not array
@@ -2860,8 +2862,9 @@ def audit_inputs(kernel, signature, capture, function, target):
            and params.count(12) + sum(f.get("table", {}).get("row") == 6 for f in fields) == 1)
     deferred = bool(writer and writer.get("deferred"))
     beside = bool(writer and projected)
-    if images and (flags or ref or writer and not (beside or deferred) or revision is not None
-                   or not (streams or trace is not None or report is not None or view_result or predicate or tag or beside or deferred
+    plain = bool(writer) and set(writer) == {"name", "id", "element"}
+    if images and (flags or ref or writer and not (beside or deferred or plain) or revision is not None
+                   or not (streams or trace is not None or report is not None or view_result or predicate or tag or beside or deferred or plain
                            or emission and "sequence" in emission)):
         raise ValueError("expected a predicate, i64 tag or byte view without global flags")
     for image in (target or {}).get("output_globals", []):
@@ -3437,6 +3440,9 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             if signature["writer"].get("frames"):
                 runner = (f"(Wasm_3a_observe (Wasm_3a_fixed__in +Target_3a_code {entry} x{m} "
                           "(Wasm_3a_reservation Target_3a_code)))")
+            elif signature["writer"].get("deferred"):
+                runner = (f"(Wasm_3a_beside__writer +Target_3a_code +{slots} +x{m} "
+                          f"+{nat(signature['writer']['position'])})")
         elif signature.get("writer", {}).get("fixed"):
             runner = f"(Wasm_3a_fixed__writer +Target_3a_code +{slots} x{m})"
         elif signature.get("writer", {}).get("deferred"):

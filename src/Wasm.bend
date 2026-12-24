@@ -5595,6 +5595,22 @@ def buffer_prefix(out: Slot) -> List<&2,Nat>:
 def buffer_writer(+code: Code,+ls: Locals,+m: Nat) -> S.Value:
   field_result_of(buffer_ended(code,get(ls,0n),ls,m),buffer_prefix(get(ls,0n)),m)
 
+# The same calls in a body that also reads records. The array stands at any
+# position, and no store can reach a record.
+def beside_ended(+code: Code,out: Slot,ls: Locals,+m: Nat,+position: Nat) -> Ended:
+  match out:
+    case Output{h,xs,+room,Unknown{}}:
+      state : State = Writing{Saved{},Nil{},Nil{},0n,0n,room,Area{0n,BaseLocals{},Unknown{}}}
+      start : Flow = Run{SetAt{position,Output{h,Nil{},1n+room,Unknown{}},ls},EmptyStack{},state}
+      Bool.pick(Ended,calls_apart(code,False{}),
+        ended(dispatch_by(~field_block,~advance_step,~bounded,~field_call,code,start,m,10n,10n,reservation(code))),
+        Ended{Unknown{},S.Fault{}})
+    case _: Ended{Unknown{},S.Fault{}}
+
+def beside_writer(+code: Code,+ls: Locals,+m: Nat,+position: Nat) -> S.Value:
+  +out = get(ls,position)
+  field_result_of(beside_ended(code,out,ls,m,position),buffer_prefix(out),m)
+
 # A field writer can also count up one i64 field of its record. The new
 # number replaces the old one in the parameter. Every other copy of the
 # record address still names the old number, so none of them survives.
