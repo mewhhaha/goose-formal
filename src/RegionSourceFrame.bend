@@ -1,5 +1,5 @@
 import Base
-import ./Capture.bend as T
+import ./BINDINGS.bend as N
 import ./Goose.bend as G
 import ./ImageTypeFrame.bend as I
 import ./ImageTypeRule.bend as X
@@ -19,39 +19,39 @@ import ./SizeFrame.bend as P
 # Ordinary and contract-instrumented code share the entire caller.
 # The equality with the independently captured root checks every slot.
 def region(image: G.Expr,prepare: G.Expr,fields: G.Expr, items: G.Expr, variants: G.Expr) -> G.Expr:
-  G.If{G.Binary{S.Or{}, G.Binary{S.SignedLt{}, G.Name{1n}, G.Integer{0n}}, G.Binary{S.SignedGe{}, G.Name{1n}, G.Length{G.Member{0n, 5n}}}}, G.Block{G.Return{G.Pair{G.Integer{0n}, G.Name{0n}}}},
-    G.If{G.Binary{S.And{}, G.Binary{S.Eq{}, G.Column{G.Member{0n, 5n}, G.Pair{G.Name{1n}, G.Integer{24n}}}, G.Cast32{G.Name{1n}}}, G.Binary{S.Ne{}, G.Binary{S.BitAnd{32n}, G.Column{G.Member{0n, 5n}, G.Pair{G.Name{1n}, G.Integer{25n}}}, G.Power{20n}}, G.Integer{0n}}}, G.Block{G.Return{G.Pair{G.Widen32{G.Column{G.Member{0n, 5n}, G.Pair{G.Name{1n}, G.Integer{27n}}}}, G.Name{0n}}}},
-    G.Let{2n, G.Integer{0n},
-    G.Let{54n, G.Share{G.Let{41n, G.Share{G.Call{1n, G.Let{3n, G.Name{0n}, G.Let{4n, G.Name{1n}, image}}}}, G.Let{0n, G.Second{G.Name{41n}}, G.If{G.First{G.Name{41n}}, G.Pair{G.Integer{1n}, G.Name{0n}}, G.Block{G.Let{42n, G.Let{42n, G.Name{1n}, G.Second{G.Pair{G.Index{G.Member{0n, 5n}, G.Name{42n}}, G.Name{42n}}}},
-    G.Let{53n, G.Share{G.If{G.Binary{S.Eq{}, G.Column{G.Member{0n, 5n}, G.Pair{G.Name{42n}, G.Integer{0n}}}, G.Constant{1n, 5n}}, G.Pair{G.If{G.Binary{S.Or{}, G.Binary{S.Or{}, G.Binary{S.Eq{}, G.Column{G.Member{0n, 5n}, G.Pair{G.Name{42n}, G.Integer{9n}}}, G.Constant{8n, 0n}}, G.Binary{S.Eq{}, G.Column{G.Member{0n, 5n}, G.Pair{G.Name{42n}, G.Integer{9n}}}, G.Constant{2n, 1n}}}, G.Binary{S.Eq{}, G.Column{G.Member{0n, 5n}, G.Pair{G.Name{42n}, G.Integer{9n}}}, G.Constant{3n, 2n}}}, G.Integer{0n}, G.Integer{1n}}, G.Name{0n}}, G.If{G.Binary{S.And{}, G.Binary{S.Eq{}, G.Column{G.Member{0n, 5n}, G.Pair{G.Name{42n}, G.Integer{0n}}}, G.Constant{4n, 8n}}, G.Binary{S.SignedGe{}, G.Column{G.Member{0n, 5n}, G.Pair{G.Name{42n}, G.Integer{3n}}}, G.Integer{0n}}}, G.Block{G.Let{43n, G.Column{G.Member{0n, 4n}, G.Pair{G.Column{G.Member{0n, 5n}, G.Pair{G.Name{42n}, G.Integer{3n}}}, G.Integer{4n}}},
-    G.Let{45n, G.Share{fields},
-    G.Let{0n, G.Second{G.Name{45n}},
-    G.Let{2n, G.First{G.Name{45n}},
-    G.Pair{G.Name{2n}, G.Name{0n}}}}}}}, G.If{G.Binary{S.Eq{}, G.Column{G.Member{0n, 5n}, G.Pair{G.Name{42n}, G.Integer{0n}}}, G.Constant{13n, 13n}}, G.Block{G.Let{46n, G.Column{G.Member{0n, 5n}, G.Pair{G.Name{42n}, G.Integer{4n}}},
-    G.Let{48n, G.Share{items},
-    G.Let{0n, G.Second{G.Name{48n}},
-    G.Let{2n, G.First{G.Name{48n}},
-    G.Pair{G.Name{2n}, G.Name{0n}}}}}}}, G.If{G.Binary{S.And{}, G.Binary{S.Eq{}, G.Column{G.Member{0n, 5n}, G.Pair{G.Name{42n}, G.Integer{0n}}}, G.Constant{5n, 9n}}, G.Binary{S.SignedGe{}, G.Column{G.Member{0n, 5n}, G.Pair{G.Name{42n}, G.Integer{3n}}}, G.Integer{0n}}}, G.Block{G.Let{49n, G.Column{G.Member{0n, 4n}, G.Pair{G.Column{G.Member{0n, 5n}, G.Pair{G.Name{42n}, G.Integer{3n}}}, G.Integer{4n}}},
-    G.Let{52n, G.Share{variants},
-    G.Let{0n, G.Second{G.Name{52n}},
-    G.Let{2n, G.First{G.Name{52n}},
-    G.Pair{G.Name{2n}, G.Name{0n}}}}}}}, G.Pair{G.Name{2n}, G.Name{0n}}}}}}},
-    G.Let{0n, G.Second{G.Name{53n}},
-    G.Let{2n, G.First{G.Name{53n}},
-    G.Pair{G.Name{2n}, G.Name{0n}}}}}}}}}}},
-    G.Let{0n, G.Second{G.Name{54n}},
-    G.Let{2n, G.First{G.Name{54n}},
-    G.Let{0n, G.Call{7n, G.Let{31n, G.Name{0n}, G.Let{32n, G.Name{1n}, prepare}}},
-    G.Let{0n, G.Update{0n, 5n, G.Revise{G.Member{0n, 5n}, G.Pair{G.Name{1n}, G.Pair{G.Integer{27n}, G.Cast32{G.Name{2n}}}}}},
-    G.Let{0n, G.Update{0n, 5n, G.Revise{G.Member{0n, 5n}, G.Pair{G.Name{1n}, G.Pair{G.Integer{25n}, G.Binary{S.BitOr{32n}, G.Column{G.Member{0n, 5n}, G.Pair{G.Name{1n}, G.Integer{25n}}}, G.Power{20n}}}}}},
-    G.Return{G.Pair{G.Name{2n}, G.Name{0n}}}}}}}}}}}}
+  G.If{G.Binary{S.Or{}, G.Binary{S.SignedLt{}, G.Name{N.region_slot(1n)}, G.Integer{0n}}, G.Binary{S.SignedGe{}, G.Name{N.region_slot(1n)}, G.Length{G.Member{N.region_slot(0n), 5n}}}}, G.Block{G.Return{G.Pair{G.Integer{0n}, G.Name{N.region_slot(0n)}}}},
+    G.If{G.Binary{S.And{}, G.Binary{S.Eq{}, G.Column{G.Member{N.region_slot(0n), 5n}, G.Pair{G.Name{N.region_slot(1n)}, G.Integer{24n}}}, G.Cast32{G.Name{N.region_slot(1n)}}}, G.Binary{S.Ne{}, G.Binary{S.BitAnd{32n}, G.Column{G.Member{N.region_slot(0n), 5n}, G.Pair{G.Name{N.region_slot(1n)}, G.Integer{25n}}}, G.Power{20n}}, G.Integer{0n}}}, G.Block{G.Return{G.Pair{G.Widen32{G.Column{G.Member{N.region_slot(0n), 5n}, G.Pair{G.Name{N.region_slot(1n)}, G.Integer{27n}}}}, G.Name{N.region_slot(0n)}}}},
+    G.Let{N.region_slot(2n), G.Integer{0n},
+    G.Let{N.region_slot(54n), G.Share{G.Let{N.region_slot(41n), G.Share{G.Call{N.region_image(), G.Let{N.region_slot(3n), G.Name{N.region_slot(0n)}, G.Let{N.region_slot(4n), G.Name{N.region_slot(1n)}, image}}}}, G.Let{N.region_slot(0n), G.Second{G.Name{N.region_slot(41n)}}, G.If{G.First{G.Name{N.region_slot(41n)}}, G.Pair{G.Integer{1n}, G.Name{N.region_slot(0n)}}, G.Block{G.Let{N.region_slot(42n), G.Let{N.region_slot(42n), G.Name{N.region_slot(1n)}, G.Second{G.Pair{G.Index{G.Member{N.region_slot(0n), 5n}, G.Name{N.region_slot(42n)}}, G.Name{N.region_slot(42n)}}}},
+    G.Let{N.region_slot(53n), G.Share{G.If{G.Binary{S.Eq{}, G.Column{G.Member{N.region_slot(0n), 5n}, G.Pair{G.Name{N.region_slot(42n)}, G.Integer{0n}}}, G.Constant{N.region_mark(1n), 5n}}, G.Pair{G.If{G.Binary{S.Or{}, G.Binary{S.Or{}, G.Binary{S.Eq{}, G.Column{G.Member{N.region_slot(0n), 5n}, G.Pair{G.Name{N.region_slot(42n)}, G.Integer{9n}}}, G.Constant{N.region_mark(8n), 0n}}, G.Binary{S.Eq{}, G.Column{G.Member{N.region_slot(0n), 5n}, G.Pair{G.Name{N.region_slot(42n)}, G.Integer{9n}}}, G.Constant{N.region_mark(2n), 1n}}}, G.Binary{S.Eq{}, G.Column{G.Member{N.region_slot(0n), 5n}, G.Pair{G.Name{N.region_slot(42n)}, G.Integer{9n}}}, G.Constant{N.region_mark(3n), 2n}}}, G.Integer{0n}, G.Integer{1n}}, G.Name{N.region_slot(0n)}}, G.If{G.Binary{S.And{}, G.Binary{S.Eq{}, G.Column{G.Member{N.region_slot(0n), 5n}, G.Pair{G.Name{N.region_slot(42n)}, G.Integer{0n}}}, G.Constant{N.region_mark(4n), 8n}}, G.Binary{S.SignedGe{}, G.Column{G.Member{N.region_slot(0n), 5n}, G.Pair{G.Name{N.region_slot(42n)}, G.Integer{3n}}}, G.Integer{0n}}}, G.Block{G.Let{N.region_slot(43n), G.Column{G.Member{N.region_slot(0n), 4n}, G.Pair{G.Column{G.Member{N.region_slot(0n), 5n}, G.Pair{G.Name{N.region_slot(42n)}, G.Integer{3n}}}, G.Integer{4n}}},
+    G.Let{N.region_slot(45n), G.Share{fields},
+    G.Let{N.region_slot(0n), G.Second{G.Name{N.region_slot(45n)}},
+    G.Let{N.region_slot(2n), G.First{G.Name{N.region_slot(45n)}},
+    G.Pair{G.Name{N.region_slot(2n)}, G.Name{N.region_slot(0n)}}}}}}}, G.If{G.Binary{S.Eq{}, G.Column{G.Member{N.region_slot(0n), 5n}, G.Pair{G.Name{N.region_slot(42n)}, G.Integer{0n}}}, G.Constant{N.region_mark(13n), 13n}}, G.Block{G.Let{N.region_slot(46n), G.Column{G.Member{N.region_slot(0n), 5n}, G.Pair{G.Name{N.region_slot(42n)}, G.Integer{4n}}},
+    G.Let{N.region_slot(48n), G.Share{items},
+    G.Let{N.region_slot(0n), G.Second{G.Name{N.region_slot(48n)}},
+    G.Let{N.region_slot(2n), G.First{G.Name{N.region_slot(48n)}},
+    G.Pair{G.Name{N.region_slot(2n)}, G.Name{N.region_slot(0n)}}}}}}}, G.If{G.Binary{S.And{}, G.Binary{S.Eq{}, G.Column{G.Member{N.region_slot(0n), 5n}, G.Pair{G.Name{N.region_slot(42n)}, G.Integer{0n}}}, G.Constant{N.region_mark(5n), 9n}}, G.Binary{S.SignedGe{}, G.Column{G.Member{N.region_slot(0n), 5n}, G.Pair{G.Name{N.region_slot(42n)}, G.Integer{3n}}}, G.Integer{0n}}}, G.Block{G.Let{N.region_slot(49n), G.Column{G.Member{N.region_slot(0n), 4n}, G.Pair{G.Column{G.Member{N.region_slot(0n), 5n}, G.Pair{G.Name{N.region_slot(42n)}, G.Integer{3n}}}, G.Integer{4n}}},
+    G.Let{N.region_slot(52n), G.Share{variants},
+    G.Let{N.region_slot(0n), G.Second{G.Name{N.region_slot(52n)}},
+    G.Let{N.region_slot(2n), G.First{G.Name{N.region_slot(52n)}},
+    G.Pair{G.Name{N.region_slot(2n)}, G.Name{N.region_slot(0n)}}}}}}}, G.Pair{G.Name{N.region_slot(2n)}, G.Name{N.region_slot(0n)}}}}}}},
+    G.Let{N.region_slot(0n), G.Second{G.Name{N.region_slot(53n)}},
+    G.Let{N.region_slot(2n), G.First{G.Name{N.region_slot(53n)}},
+    G.Pair{G.Name{N.region_slot(2n)}, G.Name{N.region_slot(0n)}}}}}}}}}}},
+    G.Let{N.region_slot(0n), G.Second{G.Name{N.region_slot(54n)}},
+    G.Let{N.region_slot(2n), G.First{G.Name{N.region_slot(54n)}},
+    G.Let{N.region_slot(0n), G.Call{N.region_prepare_index(), G.Let{N.region_slot(31n), G.Name{N.region_slot(0n)}, G.Let{N.region_slot(32n), G.Name{N.region_slot(1n)}, prepare}}},
+    G.Let{N.region_slot(0n), G.Update{N.region_slot(0n), 5n, G.Revise{G.Member{N.region_slot(0n), 5n}, G.Pair{G.Name{N.region_slot(1n)}, G.Pair{G.Integer{27n}, G.Cast32{G.Name{N.region_slot(2n)}}}}}},
+    G.Let{N.region_slot(0n), G.Update{N.region_slot(0n), 5n, G.Revise{G.Member{N.region_slot(0n), 5n}, G.Pair{G.Name{N.region_slot(1n)}, G.Pair{G.Integer{25n}, G.Binary{S.BitOr{32n}, G.Column{G.Member{N.region_slot(0n), 5n}, G.Pair{G.Name{N.region_slot(1n)}, G.Integer{25n}}}, G.Power{20n}}}}}},
+    G.Return{G.Pair{G.Name{N.region_slot(2n)}, G.Name{N.region_slot(0n)}}}}}}}}}}}}
 
 def prepare(check: Bool) -> G.Expr:
   match check:
-    case False{}: T.body7()
+    case False{}: N.region_prepare()
     case True{}:
-      G.If{G.Binary{S.And{}, G.Binary{S.Lt{}, G.Name{32n}, G.Length{G.Member{31n, 5n}}},
-        G.Binary{S.Lt{}, G.Name{32n}, G.Power{31n}}},T.body7(),G.Abort{}}
+      G.If{G.Binary{S.And{}, G.Binary{S.Lt{}, G.Name{N.region_slot(32n)}, G.Length{G.Member{N.region_slot(31n), 5n}}},
+        G.Binary{S.Lt{}, G.Name{N.region_slot(32n)}, G.Power{31n}}},N.region_prepare(),G.Abort{}}
 
 def column(r: S.Value,table: Nat,v: S.Value,k: Nat) -> S.Value:
   S.apply(~S.column,S.member(r,table),S.apply(~S.pair,v,S.word(k)))
@@ -64,7 +64,7 @@ def classify(a: G.Expr,b: G.Expr,c: G.Expr,+p: S.Policy,+env: G.Env,+r: S.Value,
   +head = column(r,4n,d,4n)
   +k = column(r,5n,v,0n)
   +ok = S.binary(S.SignedGe{},S.Exact{},d,S.word(0n))
-  +scope : G.Env = G.Bind{42n,v,env}
+  +scope : G.Env = G.Bind{N.region_slot(42n),v,env}
   A.pass(S.choose(A.eq(k,5n),S.apply(~S.pair,S.choose(A.fixed(column(r,5n,v,9n)),S.word(0n),S.word(1n)),r),
     S.choose(S.binary(S.And{},S.Exact{},A.eq(k,8n),ok),loop(a,p,V.Structs{},scope,head),
       S.choose(A.eq(k,13n),loop(b,p,V.Tuples{},scope,column(r,5n,v,4n)),
@@ -77,15 +77,15 @@ def borrow(a: G.Expr,b: G.Expr,c: G.Expr,p: S.Policy,env: G.Env,+r: S.Value,+i: 
 
 def body(a: G.Expr,b: G.Expr,c: G.Expr,p: S.Policy,env: G.Env,i: Nat,v: S.Value) -> S.Value:
   S.chain(v,+pair => S.bind(S.second(pair),+r =>
-    S.choose(S.first(pair),S.apply(~S.pair,S.word(1n),r),borrow(a,b,c,p,G.Bind{0n,r,G.Bind{41n,pair,env}},r,i))))
+    S.choose(S.first(pair),S.apply(~S.pair,S.word(1n),r),borrow(a,b,c,p,G.Bind{N.region_slot(0n),r,G.Bind{N.region_slot(41n),pair,env}},r,i))))
 
 def base(xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,i: Nat,env: G.Env) -> G.Env:
-  G.Bind{2n,S.word(0n),W.input(V.receiver(xs,ys),S.word(i),env)}
+  G.Bind{N.region_slot(2n),S.word(0n),W.input(V.receiver(xs,ys),S.word(i),env)}
 
 def saved(check: Bool,+p: S.Policy,+i: Nat,env: G.Env,value: S.Value) -> S.Value:
   S.chain(value,+a => S.bind(S.second(a),+r => S.bind(S.first(a),+w =>
     K.put(i,S.seq(r,G.execute(prepare(check),
-        G.Bind{32n,S.word(i),G.Bind{31n,r,G.Bind{2n,w,G.Bind{0n,r,G.Bind{54n,a,env}}}}},p)),S.cast32(p,w),w))))
+        G.Bind{N.region_slot(32n),S.word(i),G.Bind{N.region_slot(31n),r,G.Bind{N.region_slot(2n),w,G.Bind{N.region_slot(0n),r,G.Bind{N.region_slot(54n),a,env}}}}},p)),S.cast32(p,w),w))))
 
 def miss(check: Bool,image: G.Expr,a: G.Expr,b: G.Expr,c: G.Expr,+p: S.Policy,
          +xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,env: G.Env) -> S.Value:
@@ -110,19 +110,19 @@ def rejected(+s: S.Schedule,+p: S.Policy,+g: V.Group,+xs: List<&2,List<&2,Nat>>,
 
 def enter(+check: Bool,+s: S.Schedule,+code: G.Expr,+p: S.Policy,+g: V.Group,+xs: List<&2,List<&2,Nat>>,
           +total: Nat,+ys: List<&2,List<&2,Nat>>,+env: G.Env,+j: Nat,
-          r: {G.lookup(env,0n) == V.receiver(xs,ys) : S.Value},v: {G.lookup(env,2n) == S.word(0n) : S.Value},
+          r: {G.lookup(env,N.region_slot(0n)) == V.receiver(xs,ys) : S.Value},v: {G.lookup(env,N.region_slot(2n)) == S.word(0n) : S.Value},
           count: {S.rows(ys) == total : Nat},ok: W.Need(check,s,V.tag(g),xs,ys,D.At{V.index(g,j)}),
           ih: W.Walk(check,s,code,p,g,xs,total)) ->
   {G.execute(code,G.Bind{W.cursor(g),S.word(j),env},p) ==
    C.value(xs,R.run(s,p,V.tag(g),xs,ys,D.At{V.index(g,j)},0n)) : S.Value}:
   match g:
-    case V.Structs{}: ih(ys,j,0n,G.Bind{43n,S.word(j),env},r,{==},v,count,ok)
-    case V.Tuples{}: ih(ys,j,0n,G.Bind{46n,S.word(j),env},r,{==},v,count,ok)
-    case V.Enums{}: ih(ys,j,0n,G.Bind{49n,S.word(j),env},r,{==},v,count,ok)
+    case V.Structs{}: ih(ys,j,0n,G.Bind{N.region_slot(43n),S.word(j),env},r,{==},v,count,ok)
+    case V.Tuples{}: ih(ys,j,0n,G.Bind{N.region_slot(46n),S.word(j),env},r,{==},v,count,ok)
+    case V.Enums{}: ih(ys,j,0n,G.Bind{N.region_slot(49n),S.word(j),env},r,{==},v,count,ok)
 
 def entered(+check: Bool,+s: S.Schedule,+code: G.Expr,+p: S.Policy,+g: V.Group,+xs: List<&2,List<&2,Nat>>,
             +total: Nat,+ys: List<&2,List<&2,Nat>>,+env: G.Env,+j: Nat,
-            r: {G.lookup(env,0n) == V.receiver(xs,ys) : S.Value},v: {G.lookup(env,2n) == S.word(0n) : S.Value},
+            r: {G.lookup(env,N.region_slot(0n)) == V.receiver(xs,ys) : S.Value},v: {G.lookup(env,N.region_slot(2n)) == S.word(0n) : S.Value},
             count: {S.rows(ys) == total : Nat},ok: W.Need(check,s,V.tag(g),xs,ys,D.At{V.index(g,j)}),
             ih: W.Walk(check,s,code,p,g,xs,total)) ->
   {loop(code,p,g,env,S.word(j)) == C.value(xs,R.run(s,p,V.tag(g),xs,ys,D.At{V.index(g,j)},0n)) : S.Value}:
@@ -134,7 +134,7 @@ def entered(+check: Bool,+s: S.Schedule,+code: G.Expr,+p: S.Policy,+g: V.Group,+
 
 def declared(+check: Bool,+s: S.Schedule,+code: G.Expr,+p: S.Policy,+g: V.Group,+xs: List<&2,List<&2,Nat>>,
              +total: Nat,+ys: List<&2,List<&2,Nat>>,+env: G.Env,+j: Nat,+inside: Bool,
-             r: {G.lookup(env,0n) == V.receiver(xs,ys) : S.Value},v: {G.lookup(env,2n) == S.word(0n) : S.Value},
+             r: {G.lookup(env,N.region_slot(0n)) == V.receiver(xs,ys) : S.Value},v: {G.lookup(env,N.region_slot(2n)) == S.word(0n) : S.Value},
              count: {S.rows(ys) == total : Nat},
              ok: W.Need(check,s,V.tag(g),xs,ys,Bool.pick(D.Cursor,inside,D.At{V.index(g,j)},D.Outside{})),
              ih: W.Walk(check,s,code,p,g,xs,total)) ->
@@ -148,7 +148,7 @@ def declared(+check: Bool,+s: S.Schedule,+code: G.Expr,+p: S.Policy,+g: V.Group,
 # branch needs the graph certificate for its starting cursor.
 def named(+check: Bool,+s: S.Schedule,+code: G.Expr,+p: S.Policy,+g: V.Group,+xs: List<&2,List<&2,Nat>>,
           +total: Nat,+ys: List<&2,List<&2,Nat>>,+env: G.Env,+j: Nat,+inside: Bool,+active: Bool,
-          r: {G.lookup(env,0n) == V.receiver(xs,ys) : S.Value},v: {G.lookup(env,2n) == S.word(0n) : S.Value},
+          r: {G.lookup(env,N.region_slot(0n)) == V.receiver(xs,ys) : S.Value},v: {G.lookup(env,N.region_slot(2n)) == S.word(0n) : S.Value},
           count: {S.rows(ys) == total : Nat},
           ok: W.Need(check,s,V.tag(g),xs,ys,Bool.pick(D.Cursor,active,
             Bool.pick(D.Cursor,inside,D.At{V.index(g,j)},D.Outside{}),D.NoFields{})),
@@ -162,7 +162,7 @@ def named(+check: Bool,+s: S.Schedule,+code: G.Expr,+p: S.Policy,+g: V.Group,+xs
 
 def arms(+check: Bool,+s: S.Schedule,+a: G.Expr,+b: G.Expr,+c: G.Expr,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,
          +total: Nat,+ys: List<&2,List<&2,Nat>>,+env: G.Env,+k: Nat,+d: Nat,+n: Nat,+first: Nat,
-         r: {G.lookup(env,0n) == V.receiver(xs,ys) : S.Value},v: {G.lookup(env,2n) == S.word(0n) : S.Value},
+         r: {G.lookup(env,N.region_slot(0n)) == V.receiver(xs,ys) : S.Value},v: {G.lookup(env,N.region_slot(2n)) == S.word(0n) : S.Value},
          count: {S.rows(ys) == total : Nat},
          ok: W.Need(check,s,R.mode(k),xs,ys,Bool.pick(D.Cursor,Nat.is_eq(k,13n),D.At{first},D.first(xs,k,d))),
          structs: W.Walk(check,s,a,p,V.Structs{},xs,total),tuples: W.Walk(check,s,b,p,V.Tuples{},xs,total),
@@ -195,14 +195,14 @@ def arms(+check: Bool,+s: S.Schedule,+a: G.Expr,+b: G.Expr,+c: G.Expr,+p: S.Poli
 
 def fields(+check: Bool,+s: S.Schedule,+a: G.Expr,+b: G.Expr,+c: G.Expr,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,
            +total: Nat,+ys: List<&2,List<&2,Nat>>,+env: G.Env,+i: Nat,
-           owner: {G.lookup(env,0n) == V.receiver(xs,ys) : S.Value},seed: {G.lookup(env,2n) == S.word(0n) : S.Value},
+           owner: {G.lookup(env,N.region_slot(0n)) == V.receiver(xs,ys) : S.Value},seed: {G.lookup(env,N.region_slot(2n)) == S.word(0n) : S.Value},
            count: {S.rows(ys) == total : Nat},+inside: {Nat.is_lt(i,S.rows(ys)) == True{} : Bool},
            ok: {Bool.pick(Bool,check,H.fields(s,xs,ys,S.row_at(ys,i)),True{}) == True{} : Bool},
            structs: W.Walk(check,s,a,p,V.Structs{},xs,total),tuples: W.Walk(check,s,b,p,V.Tuples{},xs,total),
            enums: W.Walk(check,s,c,p,V.Enums{},xs,total)) ->
   {borrow(a,b,c,p,env,V.receiver(xs,ys),i) == C.value(xs,A.choose(s,p,xs,ys,i)) : S.Value}:
   +r = V.receiver(xs,ys)
-  +scope : G.Env = G.Bind{42n,S.word(i),env}
+  +scope : G.Env = G.Bind{N.region_slot(42n),S.word(i),env}
   +row = S.row_at(ys,i)
   +k = S.cell(row,0n)
   +d = S.cell(row,3n)
@@ -257,7 +257,7 @@ def inspect(+check: Bool,+s: S.Schedule,+a: G.Expr,+b: G.Expr,+c: G.Expr,+p: S.P
     case X.Flagged{False{},+zs}:
       +held : {S.rows(zs) == S.rows(ys) : Nat} = held
       +r = V.receiver(xs,zs)
-      +scope : G.Env = G.Bind{0n,r,G.Bind{41n,X.value(xs,X.Flagged{False{},zs}),base(xs,ys,i,env)}}
+      +scope : G.Env = G.Bind{N.region_slot(0n),r,G.Bind{N.region_slot(41n),X.value(xs,X.Flagged{False{},zs}),base(xs,ys,i,env)}}
       identity : {S.rows(zs) == total : Nat} =
         %count : {S.rows(zs) == _ : Nat}
         held

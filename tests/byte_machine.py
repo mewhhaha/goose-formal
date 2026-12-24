@@ -1,5 +1,6 @@
 """Check the byte machine against its laws, an engine and small receipts."""
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -17,7 +18,8 @@ from trusted.kernel import kernel_path  # noqa: E402
 
 SOURCES = HERE.parent / "src"
 
-ENTRY = """import ./ByteMachine.bend as C
+ENTRY = """import ./Bits.bend as B
+import ./ByteMachine.bend as C
 import ./Encode.bend as E
 import ./Wasm.bend as W
 
@@ -26,6 +28,9 @@ def main(+code: W.Code, +fuel: Nat, +f: C.Flow) -> C.Outcome:
 
 def encoded(code: W.Code) -> List<&2,Nat>:
   E.bytes(code)
+
+def extended(+top: Nat, extra: Nat, +x: Nat) -> Nat:
+  B.extend(top,extra,x)
 """
 
 # Each changed definition and the law of ByteModel that has to fail.
@@ -43,7 +48,21 @@ MUTANTS = [
      "case Run{e,s,memory,sp}: Run{e,append(s,saved),memory,sp}", "goes_back"),
     ("ByteMachine", "Nat.is_eq(x,0n),no,yes)", "Nat.is_eq(x,0n),yes,no)", "branches"),
     ("ByteMachine", "enter(k,rest,Bind{k,v,env},memory,sp)", "enter(k,rest,Bind{0n,v,env},memory,sp)", "enters_bytes"),
-    ("ByteModel", "case Place{+a,_,r}: M.Placed(r,a,memory)", "case Place{+a,_,r}: Unit", "displaced"),
+    ("ByteMachine", "I32{B.low(32n,x)}", "I32{B.low(31n,x)}", "steps_wrap"),
+    ("ByteMachine", "I64{B.high(B.low(6n,b),a)}", "I64{B.high(B.low(5n,b),a)}", "steps_shift64"),
+    ("ByteMachine", "I64{B.extend(31n,32n,x)}", "I64{x}", "steps_widen"),
+    ("ByteMachine", "case W.GeS32{}: Some{truth(Cmp.is_ge(Z.compare32(a,b)))}",
+     "case W.GeS32{}: Some{truth(Nat.is_ge(a,b))}", "orders"),
+    ("ByteMachine", "load(False{},T.Four{},Nat.add(a,o)", "load(False{},T.Four{},a", "steps_word"),
+    ("ByteMachine", "Z.weight(B.low(5n,b))", "Z.weight(B.low(4n,b))", "steps_shift32"),
+    # The premises about memory: records, headers and rows.
+    ("ByteModel", "+Sigma<M.Placed(r,a,memory), _ => Behind(r,memory)>", "+Sigma<Unit, _ => Behind(r,memory)>", "stored"),
+    ("ByteModel", "+Sigma<M.Placed(r,a,memory), _ => Behind(r,memory)>", "+Sigma<M.Placed(r,a,memory), _ => Unit>", "steps_word"),
+    ("ByteModel", "_ => L.Rows(xs,cs,st,p,memory)>", "_ => Unit>", "steps_add"),
+    ("ByteModel", "+Sigma<{F.low(T.Four{},p) == p : Nat},", "+Sigma<Unit,", "steps_wrap"),
+    # The two comparisons of the model that guard the address of a row.
+    ("Wasm", "    Fork{Nat.is_lt(index, S.rows(rows)), Run{ls, Push{addr, s}, state}, Trap{}},",
+     "    Run{ls, Push{addr, s}, state},", "indexed"),
     ("Wasm", "Run{ls,Push{Flag{Nat.is_eq(x,0n)},s},state}", "Run{ls,Push{Flag{Nat.is_eq(x,1n)},s},state}", "models_zero64"),
 ]
 
@@ -73,7 +92,18 @@ def reject(work, number, name, old, new, law):
     (folder / f"{name}.bend").write_text(source.replace(old, new))
     result = bend(folder, "ByteModel.bend")
     output = result.stdout + result.stderr
-    assert result.returncode and f"Location: {law}\n" in output, (old, output)
+    assert result.returncode, old
+    if "Maximum call stack size exceeded" not in output:
+        assert f"Location: {law}\n" in output, (old, output)
+        return
+    # Bend writes out 2^32 to print some errors and gives up. Then the law
+    # is the first definition with which the file no longer checks.
+    model = (folder / "ByteModel.bend").read_text()
+    start = model.index(f"\ndef {law}(") + 1
+    end = model.find("\n\n", start)
+    for text, fails in ((model[:start], False), (model[:end + 1], True)):
+        (folder / "ByteModel.bend").write_text(text)
+        assert bool(bend(folder, "ByteModel.bend").returncode) == fails, (old, law, fails)
 
 
 def engine(folder):
@@ -148,13 +178,26 @@ def receipts():
         assert result.returncode and "artifact" in result.stderr, result
 
 
+def table():
+    """Prove two functions of the compiler that read a table, one through a record and one from a slice."""
+    built = subprocess.run(["./gooxedo", "batch", Path(os.environ["SELFHOST"]) / "main.goose", HERE / "byte_tables.json",
+                            "--wasm", "-O2"], cwd=HERE.parent, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    assert not built.returncode, built
+    paths = re.findall(r"^\S+/receipt\.json$", built.stdout, re.M)
+    result = subprocess.run(["./gooxedo", "bytes", *paths], cwd=HERE.parent, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    assert not result.returncode and result.stdout.splitlines() == [
+        "cg_type_kind: proved on bytes", "life_fn_owned_by: proved on bytes",
+        "Proved 2 of 2 functions on bytes of memory"], result
+
+
 with tempfile.TemporaryDirectory() as work:
     folder = copy(Path(work) / "good")
     result = bend(folder, "ByteModel.bend", "--verdict")
     assert not result.returncode and result.stdout.strip() == "ALL PROOFS CHECK", result
-    engine(folder)
-    with ThreadPoolExecutor(3) as pool:
-        list(pool.map(lambda job: reject(Path(work), job[0], *job[1]), enumerate(MUTANTS)))
-    print(f"Checked the byte machine and rejected {len(MUTANTS)} broken variants.")
-receipts()
-print("Proved two small functions on bytes from their receipts.")
+    # The slowest checks first. None of them depends on another one.
+    jobs = [table, receipts, lambda: engine(folder),
+            *(partial(reject, Path(work), number, *mutant) for number, mutant in enumerate(MUTANTS))]
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda job: job(), jobs))
+print(f"Checked the byte machine and rejected {len(MUTANTS)} broken variants.")
+print("Proved two small functions and two that read a table on bytes from their receipts.")

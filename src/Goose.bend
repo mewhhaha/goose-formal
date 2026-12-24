@@ -39,6 +39,7 @@ type Expr is Data:
   RankedClone{record: Nat, types: Nat, nodes: Nat, key: Nat, depth: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, owner: Nat, growing: Nat}
   RankedStorage{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, fixed: Nat}
   RankedPrefix{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays}
+  RankedTail{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, fixed: Nat, memo: S.WidthMemo, tails: S.Tails}
   RankedImage{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays}
   SearchVia{record: Nat, field: Nat, key: Nat, narrow: Bool, target: Nat, other: Nat, column: Nat, small: Bool, wanted: Nat, start: Expr}
   Search{record: Nat, field: Nat, key: Nat, narrow: Bool, column: Nat, small: Bool, wanted: Nat, start: Expr}
@@ -113,6 +114,8 @@ type Expr is Data:
   Second{pair: Expr}
   # Close a written buffer, so that a later length sees all of it.
   Settle{buffer: Expr}
+  # A table without its last row. An empty table has none to give up.
+  DropRow{table: Expr}
   From32{operand: Expr}
   Ctz64{operand: Expr}
   From64{operand: Expr}
@@ -298,6 +301,7 @@ def replaces(sym: Nat, rhs: Expr) -> Bool:
     case Update{i,c,Second{x}}: True{}
     case Update{i,c,First{x}}: True{}
     case Update{i,c,Settle{x}}: True{}
+    case Update{i,c,DropRow{x}}: True{}
     case Call{id, Let{slot, Name{prior}, body}}:
       Nat.is_eq(sym,prior)
     case _:
@@ -357,6 +361,9 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case RankedClone{record,types,nodes,key,depth,shape,arrays,tuple,first,fixed,growing}:
       +owner = lookup(env,record)
       S.clone_entry(shape,arrays,tuple,first,fixed,growing,S.member(owner,nodes),S.member(owner,types),lookup(env,key),lookup(env,depth))
+    case RankedTail{record,types,nodes,key,shape,arrays,tuple,first,fixed,memo,tails}:
+      +owner = lookup(env,record)
+      S.ranked_tail(shape,arrays,tuple,first,fixed,memo,tails,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
     case RankedStorage{record,types,nodes,key,shape,arrays,tuple,first,fixed}:
       +owner = lookup(env,record)
       S.ranked_storage(shape,arrays,tuple,first,fixed,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
@@ -513,6 +520,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.second(execute(p, env, policy))
     case Settle{x}:
       S.settle(execute(x, env, policy))
+    case DropRow{x}:
+      S.drop_row(execute(x, env, policy))
     case From32{x}:
       S.from32(execute(x, env, policy))
     case Ctz64{x}:
@@ -684,6 +693,8 @@ def expands(e: Expr, +fixed: Bool, +tables: Bool) -> Bool:
       expands(pair,fixed,tables)
     case Settle{buffer}:
       expands(buffer,fixed,tables)
+    case DropRow{table}:
+      expands(table,fixed,tables)
     case From32{operand}:
       expands(operand,fixed,tables)
     case Ctz64{operand}:
@@ -769,6 +780,8 @@ def resolve(e: Expr, +depth: Nat, +links: Nat) -> Expr:
   match e:
     case Ranked{_,_,_,body}:
       Expanded{descend(depth,links,body)}
+    case RankedTree{_,_,_,body}:
+      Expanded{descend(depth,links,resolve(body,depth,links))}
     case Return{result}:
       Return{resolve(result,depth,links)}
     case Binary{op,x,y}:
@@ -960,6 +973,8 @@ def unfold(+n: Nat, +scoped: Bool, e: Expr, +env: Env) -> Expr:
       Second{unfold(n,scoped,pair,env)}
     case _ Settle{buffer}:
       Settle{unfold(n,scoped,buffer,env)}
+    case _ DropRow{table}:
+      DropRow{unfold(n,scoped,table,env)}
     case _ From32{operand}:
       From32{unfold(n,scoped,operand,env)}
     case _ Ctz64{operand}:

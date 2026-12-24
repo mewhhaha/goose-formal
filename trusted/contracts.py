@@ -65,6 +65,20 @@ def ranked_layout(expr, args):
         require(type(depth) is str and depth in args and args[depth][0] == "i64" and depth != expr[3],
                 "expected a distinct signed depth parameter")
         expr = expr[:4] + expr[5:9]
+    ending = expr[0] == "ranked-tail"
+    if ending:
+        require(len(expr) == 12, "ranked-tail expects storage rules, a width cache and tail modes")
+        cache, ends = expr[10:]
+        *head, product, column, fixed = ranked_layout(["ranked-storage", *expr[1:10]], args)[1]
+        memo = ranked_layout(["ranked-region", *expr[1:9], cache], args)[1][-1]
+        require(isinstance(ends, list) and len(ends) == 4 and ends[0] == "tail"
+                and all(type(m) is int and 0 <= m <= 8191 for m in ends[2:])
+                and len({*ends[2:], *expr[7][3:5], fixed}) == 5,
+                "expected a tail column and two distinct growing array modes")
+        ordinal, narrow = link_column(args, expr[1], ends[1])
+        require(narrow == ("False",), "expected an i64 tail column")
+        return "bit", ("G.RankedTail", *head[1:], product, column, fixed, memo,
+                       ("S.TailColumns", ordinal, *ends[2:]))
     region = expr[0] == "ranked-region"
     storage = expr[0] == "ranked-storage"
     image = clone or region or storage or expr[0] in ("ranked-image", "ranked-prefix")
@@ -324,7 +338,8 @@ def condition(expr, args):
         return counted_prefix(expr, args)
     if op == "probe":
         return probe(expr, args)
-    if op in ("ranked-layout", "ranked-image", "ranked-region", "ranked-clone", "ranked-storage", "ranked-prefix"):
+    if op in ("ranked-layout", "ranked-image", "ranked-region", "ranked-clone", "ranked-storage", "ranked-prefix",
+              "ranked-tail"):
         return ranked_layout(expr, args)
     if op == "mask":
         require(len(expr) == 4 and type(expr[1]) is int and expr[1] in (8, 16, 32, 64),
@@ -696,7 +711,7 @@ def describe(expr):
     operands = [describe(e) for e in expr[1:4 if op == "child-lists" else None]]
     if op in ("u64.ctz", "u64.shl", "u64.shr", "ranked-layout", "ranked-image", "containers",
               "bitmap", "links", "arrays", "ranked-region", "tuple", "width-cache", "ranked-clone", "owners",
-              "ranked-storage", "ranked-prefix", "fixed", "i32", "defined", "signed",
+              "ranked-storage", "ranked-prefix", "fixed", "ranked-tail", "tail", "i32", "defined", "signed",
               "counted-prefix", "guarded-rows", "search-via", "via"):
         return f"{op}({', '.join(operands)})"
     if op in ("add-safe", "sub-safe", "mul-safe", "div-safe", "i64.add", "i64.sub", "i64.mul", "i64.div", "i64.rem", "u64.div", "u64.rem", "i64.shr", "i64.and", "i64.xor",
@@ -895,7 +910,8 @@ def parse_contracts(raw, capture):
     results = {}
     for rule in requests:
         require(isinstance(rule, dict) and {"function", "requires"} <= rule.keys()
-                and not rule.keys() - {"function", "params", "requires", "returns"}
+                and not rule.keys() - {"function", "params", "requires", "returns", "checked"}
+                and rule.get("checked", "entry") == "entry"
                 and isinstance(rule["function"], str) and isinstance(rule.get("params", ""), str),
                 "expected function, optional params and requires")
         matches = []
@@ -915,6 +931,8 @@ def parse_contracts(raw, capture):
         args = argument_types(fn, params, capture)
         kind, term = condition(rule["requires"], args)
         require(kind == "bit", "precondition must return bool")
+        require("checked" not in rule or index != 0 and "returns" not in rule,
+                "only a callee without a return summary can be checked on entry")
         if "returns" in rule and fn.get("reference"):
             results[index] = cursor_result(rule["returns"], fn, params, args)
         elif "returns" in rule:
@@ -930,11 +948,13 @@ def parse_contracts(raw, capture):
     calls = None
     summaries = None
     for index in reversed(sorted(conditions)):
+        # A backedge always reenters the recursion that contains it.
+        check = "K.CheckEntry" if "checked" in selected[index] else "K.CheckCall"
         if results:
             tail = summaries or ("K.NoChecks",)
             summaries = (("K.Summarize", index, conditions[index], results[index], tail)
-                         if index in results else ("K.CheckCall", index, conditions[index], tail))
-        calls = ("K.CheckCall", index, conditions[index], calls or ("K.NoChecks",))
+                         if index in results else (check, index, conditions[index], tail))
+        calls = (check, index, conditions[index], calls or ("K.NoChecks",))
     scope = {"entry": selected.get(0),
              "calls": [{"index": k, **selected[k]} for k in sorted(conditions)]}
     return Contracts(entry, calls, scope, summaries, effect)

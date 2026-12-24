@@ -67,7 +67,7 @@ struct Node {
     integer: i64 = 0, flags: i64 = 0, coerced: i64 = -1, captures: i64 = -1,
 }
 struct Token {
-    source: i64 = -1, line: i64 = -1, target: i64 = -1, len_name: bool = false, bytes_name: bool = false, push_name: bool = false, resize_name: bool = false,
+    source: i64 = -1, line: i64 = -1, target: i64 = -1, len_name: bool = false, bytes_name: bool = false, push_name: bool = false, pop_name: bool = false, resize_name: bool = false,
     clear_name: bool = false,
     append_name: bool = false, format_name: bool = false, literal_len: i64 = -1, literal_at: i64 = 0, stream: i64 = -1,
     from_bits: i64 = -1, to_bits: i64 = -1, ctz: bool = false, discard: bool = false, reporter: bool = false,
@@ -148,6 +148,7 @@ fn read_token(r: json::Reader&, requests: u8[:][:], literals: u16[>..]&) -> Toke
             t.len_name = s == "len";
             t.bytes_name = s == "bytes_of";
             t.push_name = s == "push";
+            t.pop_name = s == "pop";
             t.resize_name = s == "resize";
             t.clear_name = s == "clear";
             t.append_name = s == "append";
@@ -219,7 +220,8 @@ fn mark_reports(nodes: const Node[:], tokens: const Token[:], symbols: const Sym
             var id = todo.pop();
             while id >= 0 {
                 let n = nodes[id];
-                if n.left >= 0 { todo.push(n.left); }
+                // A body that the compiler has not parsed keeps a token there.
+                if n.left >= 0 && n.kind != N_BLOCK { todo.push(n.left); }
                 if n.right >= 0 { todo.push(n.right); }
                 if n.third >= 0 { todo.push(n.third); }
                 if n.first >= 0 { todo.push(n.first); }
