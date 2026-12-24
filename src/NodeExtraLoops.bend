@@ -154,8 +154,11 @@ def enter() -> W.Code:
   body(loop(N.code(),4n))
 
 # The locals that no visit changes.
+def held(+size: W.Slot, +length: W.Slot, +top: W.Slot, +id: Nat, +p: N.Place, +fs: W.Slot) -> W.Locals:
+  W.SetAt{31n,W.Unknown{},W.SetAt{30n,W.Unknown{},W.SetAt{29n,W.Unknown{},W.SetAt{28n,W.Unknown{},W.SetAt{27n,W.Unknown{},W.SetAt{26n,W.Unknown{},W.SetAt{25n,W.Unknown{},W.SetAt{24n,W.Unknown{},W.SetAt{23n,W.Unknown{},W.SetAt{22n,W.Unknown{},W.SetAt{21n,W.Unknown{},W.SetAt{20n,W.Unknown{},W.SetAt{19n,W.Unknown{},W.SetAt{18n,W.Unknown{},W.SetAt{17n,W.Frame{4096n},W.SetAt{16n,top,W.SetAt{15n,W.Frame{0n},W.SetAt{14n,W.Unknown{},W.SetAt{13n,W.Unknown{},W.SetAt{12n,W.Unknown{},W.SetAt{11n,W.Unknown{},W.SetAt{10n,W.Unknown{},W.SetAt{9n,W.Unknown{},W.SetAt{8n,W.Unknown{},W.SetAt{7n,length,W.SetAt{6n,W.Unknown{},W.SetAt{5n,W.Unknown{},W.SetAt{4n,W.Unknown{},W.SetAt{3n,size,W.SetAt{2n,W.Unknown{},W.SetAt{1n,W.Long{id},W.SetAt{0n,W.Mutable{N.record(p),0n,fs},W.BaseLocals{}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}
+
 def fixed(+size: W.Slot, +length: W.Slot, +id: Nat, +p: N.Place, +fs: W.Slot) -> W.Locals:
-  W.SetAt{31n,W.Unknown{},W.SetAt{30n,W.Unknown{},W.SetAt{29n,W.Unknown{},W.SetAt{28n,W.Unknown{},W.SetAt{27n,W.Unknown{},W.SetAt{26n,W.Unknown{},W.SetAt{25n,W.Unknown{},W.SetAt{24n,W.Unknown{},W.SetAt{23n,W.Unknown{},W.SetAt{22n,W.Unknown{},W.SetAt{21n,W.Unknown{},W.SetAt{20n,W.Unknown{},W.SetAt{19n,W.Unknown{},W.SetAt{18n,W.Unknown{},W.SetAt{17n,W.Frame{4096n},W.SetAt{16n,W.Unknown{},W.SetAt{15n,W.Frame{0n},W.SetAt{14n,W.Unknown{},W.SetAt{13n,W.Unknown{},W.SetAt{12n,W.Unknown{},W.SetAt{11n,W.Unknown{},W.SetAt{10n,W.Unknown{},W.SetAt{9n,W.Unknown{},W.SetAt{8n,W.Unknown{},W.SetAt{7n,length,W.SetAt{6n,W.Unknown{},W.SetAt{5n,W.Unknown{},W.SetAt{4n,W.Unknown{},W.SetAt{3n,size,W.SetAt{2n,W.Unknown{},W.SetAt{1n,W.Long{id},W.SetAt{0n,W.Mutable{N.record(p),0n,fs},W.BaseLocals{}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}
+  held(size,length,W.Unknown{},id,p,fs)
 
 def working(+fs: W.Slot) -> W.State:
   W.Linking{W.Copying{W.Saved{},8288n,W.Unknown{}},fs,Nil{},W.Unknown{}}

@@ -28,7 +28,7 @@ import ./Wasm.bend as W
 def scope(o: A.Site) -> W.Locals:
   match o:
     case A.Site{+nodes,+slots,+direct,+extras,+count,+id,+p}:
-      W.SetAt{16n,W.Mutable{N.record(p),0n,N.fields(nodes,slots,direct,extras,count,p)},L.fixed(W.Unknown{},W.Unknown{},id,p,N.fields(nodes,slots,direct,extras,count,p))}
+      L.held(W.Unknown{},W.Unknown{},W.Mutable{N.record(p),0n,N.fields(nodes,slots,direct,extras,count,p)},id,p,N.fields(nodes,slots,direct,extras,count,p))
 
 def before(+o: A.Site, +g: List<&2,List<&2,Nat>>, +i: Nat, +edit: W.Slot) -> W.Flow:
   W.Run{W.SetAt{6n,W.Long{i},scope(o)},W.EmptyStack{},W.Linking{W.Copying{W.Saved{},8288n,W.Unknown{}},A.fields(o,g),Nil{},edit}}
