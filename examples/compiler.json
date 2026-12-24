@@ -309,6 +309,7 @@
   {"function": "cc_undef", "module": "codegen_c.goose", "proofs": "emission/decimal/undef"},
   {"function": "cc_emit_local_field_store", "module": "codegen_c.goose", "proofs": "emission/field/store"},
   {"function": "cc_ref_temp", "module": "codegen_c.goose", "proofs": "emission/field/ref-temp", "contracts": "emission/field/ref-temp/conditions.json"},
+  {"function": "cc_set", "module": "codegen_c.goose", "proofs": "emission/field/set"},
   {"function": "cc_ref_start", "module": "codegen_c.goose", "proofs": "emission/field/ref-start", "contracts": "emission/field/ref-start/conditions.json"},
   {"function": "cc_temporary_ref", "module": "codegen_c.goose", "proofs": "emission/field/temporary-ref", "contracts": "emission/field/temporary-ref/conditions.json"},
   {"function": "cc_array_value_ref", "module": "codegen_c.goose", "proofs": "emission/field/array-ref", "contracts": "emission/field/array-ref/conditions.json"},
