@@ -745,6 +745,8 @@ class Capture:
             if self.results:
                 return f"W.run_revised({args}, p0, {self.revision}n)"
             return f"S.put({self.revision}n, W.run_edits({args}, p0), S.blank())"
+        if self.stores == [0]:
+            return f"W.run_mixed({args}, " + ("0n)" if bound is None else f"1n+S.rows(p{bound}))")
         if self.stores:
             return f"W.run_stores({args})"
         if self.resized:
@@ -1084,6 +1086,9 @@ class Capture:
             if ty in (5, 9) and (self.arithmetic or self.counter_loop
                                   or self.writer and (self.writer.get("loop_bound") or self.writer.get("growth"))):
                 tag = "word64"
+            if ty in (4, 8) and self.stores == [0]:
+                # A stored 32-bit argument has to be the word that reaches memory.
+                tag = "word32"
             if i == self.output_input:
                 tag = "table" if self.writer.get("record") else "buffer"
             env = f"G.Bind{{{slot}n, S.{tag}(p{i}), {env}}}"
@@ -2566,7 +2571,9 @@ class Projection:
         elif (projected and not results and not entry["index"] and len(references) == 1
               and (plan := self.is_row_slot(statements, params[0]))):
             tree = self.row_slot(fn, statements, plan, scope, entry)
-        elif projected and not results and len(stores := self.edit_owners(fn, statements, references, record_slots(entry))) > 1:
+        elif projected and not results and (self.mixed_writes(fn, statements, references) or
+                                            len(self.edit_owners(fn, statements, references, record_slots(entry))) > 1):
+            stores = [0] if len(references) == 1 else self.edit_owners(fn, statements, references, record_slots(entry))
             require(not entry["index"], "nested update of several records")
             entry["stores"] = stores
             tree = self.store_body(fn, statements, scope, entry, references)
@@ -2918,13 +2925,13 @@ class Projection:
             return None
         return last["integer"] if 0 <= last["integer"] < 254 else None
 
-    def push_cell(self, part, field, scope):
+    def push_cell(self, part, field, scope, unsigned=False):
         """Check the expanded initializer against its column and literal default."""
         ty = field["type_id"]
         self.check_type(ty)
         label = self.record(part)
         size = 1 if ty == 1 else TYPES[ty][3] // 8
-        require(ty in (1, 4, 5, 6) and row(self.types, ty)["size"] == size
+        require(ty in ((1, 4, 5, 6, 8) if unsigned else (1, 4, 5, 6)) and row(self.types, ty)["size"] == size
                 and part["kind"] == 48 and part["symbol"] == field["id"]
                 and part["type_id"] == ty and part["flags"] in (0, 1 << 24)
                 and part["captures"] == part["coerced_type"] == -1
@@ -2953,7 +2960,7 @@ class Projection:
             require(token["text"] == "0", "expected zero initializer")
             return "G.Integer{0n}"
         call = value["kind"] == 20 and ty == 5 and "extent" in self.functions[self.active[-1]]
-        if not default and ty == value["type_id"] and (call or (value["kind"], ty) in ((17, 4), (17, 5), (21, 5))):
+        if not default and ty == value["type_id"] and (call or (value["kind"], ty) in ((17, 4), (17, 5), (17, 8), (21, 5))):
             return self.term(value["id"], scope)
         if value["kind"] == 18 and ty in (4, 5):
             one = row(self.nodes, value["left"])
@@ -3001,21 +3008,28 @@ class Projection:
             return "G.RowCell{" + self.term(item["id"], scope) + ", G.EmptyRow{}}"
         require(table["fields"] and item["kind"] == 26 and self.record(item)["text"] == "{",
                 "expected a record constructor in push")
-        target = row(self.nodes, item["left"])
-        decl = row(self.nodes, row(self.types, table["row"])["declaration"])
-        require(target["kind"] == 38 and target["type_id"] == table["row"]
-                and target["symbol"] == decl["symbol"] and target["symbol"] >= 0
-                and self.record(target)["text"] == self.record(decl)["text"],
-                "push constructor differs from table element")
-        parts = list(chain(self.nodes, item["first"]))
-        require(len(parts) == len(table["fields"]), "incomplete push constructor")
-        entry["row_constructor"] = {"item": item["id"], "declaration": decl["id"]}
-        cells = [self.push_cell(part, row(self.nodes, field), scope)
-                 for part, field in zip(parts, table["fields"], strict=True)]
+        self.row_constructor(item, table, entry)
+        cells = [self.push_cell(part, field, scope) for part, field in self.row_parts(item, table)]
         result = "G.EmptyRow{}"
         for cell in reversed(cells):
             result = f"G.RowCell{{{cell}, {result}}}"
         return result
+
+    def row_constructor(self, item, table, entry):
+        """Record that the item names the element type of the table."""
+        target = row(self.nodes, item["left"])
+        decl = row(self.nodes, row(self.types, table["row"])["declaration"])
+        require(item["type_id"] == table["row"] and target["kind"] == 38 and target["type_id"] == table["row"]
+                and target["symbol"] == decl["symbol"] and target["symbol"] >= 0
+                and self.record(target)["text"] == self.record(decl)["text"],
+                "push constructor differs from table element")
+        entry["row_constructor"] = {"item": item["id"], "declaration": decl["id"]}
+
+    def row_parts(self, item, table):
+        """Pair each expanded initializer with its declared column."""
+        parts = list(chain(self.nodes, item["first"]))
+        require(len(parts) == len(table["fields"]), "incomplete push constructor")
+        return [(part, row(self.nodes, field)) for part, field in zip(parts, table["fields"], strict=True)]
 
     def is_record_writer(self, statements):
         kinds = [s["kind"] for s in statements]
@@ -4377,6 +4391,48 @@ class Projection:
             self.observe_column(part, table)
         return f"G.Update{{{slot}n, {key}n, G.Resize{{{tab}, G.Pair{{{length}, {cells}}}}}}}"
 
+    def mixed_writes(self, fn, statements, references):
+        """Whether one exclusive record takes stores into a slice and into another field.
+
+        The profile is for a loop, a constructed row or stores into two slices.
+        Any other update of one record has an older form.
+        """
+        if len(references) != 1 or row(self.types, references[0]["id"])["flags"] or self.functions[fn["id"]]["index"]:
+            return False
+        fields, slices, special = set(), set(), False
+        todo = list(statements)
+        seen = set()
+        while todo:
+            n = todo.pop()
+            if n["id"] in seen:
+                return False
+            seen.add(n["id"])
+            if n["kind"] in (11, 33):
+                todo.extend(chain(self.nodes, n["first"]))
+            elif n["kind"] in (27, 28):
+                special |= n["kind"] == 28
+                todo.extend(row(self.nodes, n[k]) for k in ("right", "third") if n[k] >= 0)
+            elif n["kind"] == 20:
+                return False
+            elif n["kind"] == 36:
+                access = row(self.nodes, n["left"])
+                if access["kind"] == 17:
+                    continue
+                item = row(self.nodes, access["left"]) if access["kind"] == 21 else access
+                indexed = item["kind"] == 22
+                if indexed:
+                    access = row(self.nodes, item["left"])
+                if access["kind"] != 21:
+                    return False
+                kind = row(self.types, access["type_id"])["kind"]
+                if indexed and kind != 6:
+                    return False
+                if indexed:
+                    slices.add(access["symbol"])
+                    special |= row(self.nodes, n["right"])["kind"] == 26
+                fields.add(access["symbol"])
+        return len(slices) > 0 and len(fields) > 1 and (special or len(slices) > 1)
+
     def edit_owners(self, fn, statements, references, slots):
         """Suggest the written records. Each update still has to prove it uses its own slot."""
         candidates = [i for i, r in enumerate(references) if row(self.types, r["id"])["flags"] == 0]
@@ -4462,6 +4518,10 @@ class Projection:
         for slot in reversed(owned[:-1]):
             result = f"G.Pair{{G.Name{{{slot}n}}, {result}}}"
         tree = self.store_actions(fn, statements, scope, set(owned), result, result)
+        if len(owned) == 1:
+            require(len(self.functions) == 1, "expected an update of one record without a query")
+            tables = [f["table"]["row"] for f in references[0]["observed"] if "table" in f]
+            require(len(set(tables)) == len(tables), "slices of one row type can share rows")
         written = {slot for slot in owned if self.edits.get(slot)}
         require(written == set(owned), "missing update of a writable record")
         for i in entry["stores"]:
@@ -4477,6 +4537,8 @@ class Projection:
         if not actions:
             return rest
         n, *later = actions
+        if n["kind"] == 10 and n["flags"] & 1 and later and later[0]["kind"] == 28:
+            return self.store_probe(fn, n, *later, scope=scope, owned=owned, rest=rest, result=result)
         if n["kind"] == 33:
             self.record(n)
             require(n["symbol"] == fn["symbol"] and n["next"] == n["coerced_type"] == -1
@@ -4533,6 +4595,105 @@ class Projection:
         for step in reversed(prefixes):
             tree = f"{step} {tree}}}"
         return tree
+
+    def store_probe(self, fn, seed, loop, *later, scope, owned, rest, result):
+        """Search the rows of one table with an i64 cursor.
+
+        The body binds scalars, may update the record and return at the
+        first match, and otherwise only moves the cursor. The statements
+        after the loop run where its test fails.
+        """
+        get = lambda i: row(self.nodes, i)
+        entry = self.functions[fn["id"]]
+        block = get(loop["right"])
+        self.record(block)
+        body = list(chain(self.nodes, block["first"]))
+        require(self.record(loop)["text"] == "while" and loop["type_id"] == 0
+                and loop["first"] == loop["third"] == loop["coerced_type"] == loop["captures"] == -1
+                and seed["type_id"] == 5 and seed["captures"] == -1 and seed["right"] >= 0
+                and get(seed["right"])["type_id"] == 5 and get(loop["left"])["type_id"] == 1
+                and block["kind"] == 11 and block["next"] == block["coerced_type"] == block["captures"] == -1
+                and len(body) >= 2 and [a["kind"] for a in body[-2:]] == [27, 36]
+                and all(a["kind"] == 10 for a in body[:-2])
+                and "probe" not in entry and "walk" not in entry and len(owned) == 1, "expected one probe of the record")
+        *names, guard, move = body
+        start = self.term(seed["right"], scope)
+        inner = scope.copy()
+        slot = self.bind(fn, seed, 10, inner, mutable=True)
+        after = inner.copy()
+        test = self.term(loop["left"], inner)
+        # The first table read of the test at the cursor bounds the visits.
+        read = get(get(loop["left"])["left"])
+        require(get(loop["left"])["kind"] == 19 and read["kind"] == 22 and get(read["right"])["kind"] == 17
+                and get(read["right"])["symbol"] == seed["symbol"], "expected a test of the row at the cursor")
+        _, table = self.row_index(read, inner, scalar=True)
+        root, field = self.walk_table(entry, table)
+        require({root} == owned, "expected rows of the written record")
+        entry["probe"] = {"loop": loop["id"], "cursor": seed["id"]}
+        bound = []
+        for name in names:
+            require(name["type_id"] in TYPES and not name["flags"] & (1 << 23 | 1) and name["right"] >= 0
+                    and get(name["right"])["type_id"] == name["type_id"], "expected an unconverted immutable scalar")
+            value = self.term(name["right"], inner)
+            bound.append((self.bind(fn, name, 10, inner), value))
+
+        def visible(tree):
+            for local, value in reversed(bound):
+                tree = f"G.Let{{{local}n, {value}, {tree}}}"
+            return tree
+
+        hit = get(guard["right"])
+        self.record(hit)
+        actions = list(chain(self.nodes, hit["first"]))
+        require(self.record(guard)["text"] == "if" and guard["type_id"] == 0 and get(guard["left"])["type_id"] == 1
+                and guard["third"] == guard["coerced_type"] == guard["captures"] == -1
+                and hit["kind"] == 11 and hit["next"] == hit["coerced_type"] == hit["captures"] == -1
+                and actions and actions[-1]["kind"] == 33, "expected a returning match")
+        stop = visible(self.term(guard["left"], inner))
+        found = visible(self.store_actions(fn, actions, inner.copy(), owned, result, result))
+        target = get(move["left"])
+        self.record(target)
+        require(self.record(move)["text"] == "=" and move["integer"] == 36 and move["type_id"] == 0
+                and move["symbol"] == move["coerced_type"] == move["captures"] == -1
+                and target["kind"] == 17 and target["symbol"] == seed["symbol"]
+                and target["coerced_type"] == target["captures"] == -1
+                and get(move["right"])["type_id"] == 5, "expected one move of the cursor")
+        step = visible(self.term(move["right"], inner))
+        finish = self.store_actions(fn, later, after, owned, rest, result)
+        self.memory = True
+        return (f"G.Let{{{slot}n, {start}, G.Walk{{{root}n, {field}n, {slot}n, {test}, {stop}, "
+                f"{found}, {step}, {finish}}}}}")
+
+    def edit_row(self, action, token, index, scope, slot):
+        """Store one constructed row over an existing row of a slice."""
+        entry = self.functions[next(iter(self.functions))]
+        item = row(self.nodes, action["right"])
+        base, table = self.row_index(index, scope)
+        owner = row(self.nodes, index["left"])
+        receiver, key, _ = self.table_field(owner, scope)
+        require(slot in self.editable and "stores" in entry and "row_constructor" not in entry
+                and token["text"] == "=" and action["integer"] == 36 and action["symbol"] == -1
+                and item["kind"] == 26 and self.record(item)["text"] == "{"
+                and item["captures"] == item["coerced_type"] == -1 and receiver == slot and base == f"G.Member{{{slot}n, {key}n}}"
+                and table["mode"] == "mutable" and row(self.types, owner["type_id"])["flags"] == 0,
+                "expected a constructed row for an exclusive slice")
+        self.edits.setdefault(slot, set()).add(key)
+        table["revise"] = True
+        at = self.row_key(index, scope)
+        self.row_constructor(item, table, entry)
+        for ordinal, (part, field) in enumerate(self.row_parts(item, table)):
+            require(self.observe_column(part, table) == ordinal, "wrong column order")
+            cell = self.push_cell(part, field, scope, unsigned=True)
+            base = f"G.Revise{{{base}, G.Pair{{{at}, G.Pair{{G.Integer{{{ordinal}n}}, {cell}}}}}}}"
+        return f"G.Update{{{slot}n, {key}n, {base}}}"
+
+    def table_field(self, owner, scope):
+        """The record and field that hold a table."""
+        if owner["kind"] == 18:
+            owner = row(self.nodes, owner["left"])
+        access = row(self.nodes, owner["left"])
+        receiver, ref = self.ref_name(row(self.nodes, access["left"]), scope)
+        return receiver, ref["fields"].index(owner["symbol"]), ref
 
     def continues(self, fn, n):
         """Whether an action binds a local, returns or runs an updating query, and so needs what follows it."""
@@ -4652,6 +4813,8 @@ class Projection:
         field = row(self.nodes, n["left"])
         if field["kind"] == 21 and row(self.nodes, field["left"])["kind"] == 22:
             return self.edit_column(n, token, field, row(self.nodes, field["left"]), scope, slot)
+        if field["kind"] == 22 and row(self.nodes, n["right"])["kind"] == 26:
+            return self.edit_row(n, token, field, scope, slot)
         if field["kind"] == 22:
             header = row(self.nodes, field["left"])
             name = row(self.nodes, header["left"]) if header["kind"] == 18 else header
@@ -5319,8 +5482,12 @@ class Projection:
                  and value["kind"] == 18 and value["integer"] == 48)
         widen = (action["integer"] == 36 and token["text"] == "="
                  and field["type_id"] == 5 and value["type_id"] == 4)
+        # A field of a slice row keeps its type under a built-in += or |=.
+        mixed = "stores" in self.functions[next(iter(self.functions))]
+        total = mixed and action["integer"] == 26 and token["text"] == "+=" and field["type_id"] == value["type_id"] == 4
+        mask = mark and mixed and value["type_id"] == 8
         require(slot in self.editable and action["symbol"] == -1
-                and (plain or mark or union or clear or widen or (add or join) and not several)
+                and (plain or mark or union or clear or widen or total or (add or join) and not several)
                 and field["coerced_type"] == field["captures"] == -1
                 and index["third"] == -1, "expected an integer or Boolean column assignment")
         base, table = self.row_index(index, scope, scalar=element, store=element)
@@ -5341,11 +5508,14 @@ class Projection:
         else:
             column = self.observe_column(field, table)
         i = self.row_key(index, scope)
-        if mark or union:
+        if mark or union or total:
             require(row(self.nodes, index["right"])["kind"] == 17, "expected an immutable index expression")
         if mark:
             old = self.term(field["id"], scope)
-            rhs = f"G.Binary{{S.BitOr{{32n}}, {old}, {self.flag_mask(value)}}}"
+            other = self.term(value["id"], scope) if mask else self.flag_mask(value)
+            rhs = f"G.Binary{{S.BitOr{{32n}}, {old}, {other}}}"
+        elif total:
+            rhs = f"G.Compute32{{S.Plus{{}}, {self.term(field['id'], scope)}, {self.term(value['id'], scope)}}}"
         elif join or union:
             old = self.term(field["id"], scope)
             width = 8 if join else 64
@@ -9578,7 +9748,7 @@ class Projection:
                 arg = term(n["right"])
                 return f"G.Compute{{S.Plus{{}}, False{{}}, {arg}, {arg}}}"
             return f"G.Binary{{S.SignedMul{{False{{}}}}, {term(n['left'])}, {term(n['right'])}}}"
-        if k == 19 and t["text"] in ("^", "*") and ty in (6, 7, 8, 9):
+        if k == 19 and t["text"] in ("^", "*") and (ty in (6, 7, 8, 9) or ty == 5 and t["text"] == "^"):
             op, kind = ("BitXor", 51) if t["text"] == "^" else ("Multiply", 23)
             require(sym == -1 and t["kind"] == n["integer"] == kind
                     and ty == n["aux"] == row(nodes, n["left"])["type_id"] == row(nodes, n["right"])["type_id"],

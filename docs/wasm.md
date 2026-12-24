@@ -1722,6 +1722,19 @@ unspecified. Runtime checks prefill the output with nonzero bytes,
 read the actual global before and after each call, and compare all
 linear memory outside the reserved area.
 
+## Updating several slices of one record
+
+`run_mixed` runs a function that writes scalar fields and rows of several
+slices of one record, such as
+[`opt_collect_fact`](../examples/optimizer/collect-fact). The record, its
+slices and a scratch frame under the stack pointer are separate places.
+The function can build a row in that frame and copy it over an existing
+row. The copy is accepted only if the cells written before it fill the
+row without a gap. One loop at the top level can search a table of slots,
+with at most one visit for each row and one more. A run that needs
+more visits is a fault. A normal return requires the restored stack
+pointer and an empty operand stack.
+
 ## Updating an existing byte
 
 [`life_mark_set`](../examples/lifetimes/mark) takes an exclusive
