@@ -347,7 +347,7 @@ class Planner:
                         cut = next((n for n in range(written, len(run)) if not run[n]["height"]), None)
                         if cut is not None:
                             keep(cut - k)
-                            switch(BYTES)
+                            switch(BYTES, i + cut)
                             part, k = BYTES, cut
                     keep(len(run) - k)
                     k = len(run)
