@@ -126,6 +126,7 @@ jobs:
           python3 tests/check_readers.py
           python3 tests/direct_runs.py
           python3 tests/slot_cases.py
+          python3 tools/check_names.py
           python3 tests/local_gate.py
           python3 tests/follow_gate.py
           python3 tests/workers.py

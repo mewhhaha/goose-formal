@@ -6,6 +6,7 @@ import ./Capture.bend as C
 import ./Goose.bend as G
 import ./Iteration.bend as I
 import ./ProbeSource.bend as U
+import ./ProbeWalk.bend as Walk
 import ./ProbeTable.bend as T
 import ./Query.bend as Q
 import ./Semantics.bend as S
@@ -119,7 +120,7 @@ def outer(+order: Cmp, +x: Nat, +ys: List<&2,List<&2,Nat>>, +key: Nat, +i: Nat, 
   {test(order,Nat.is_eq(x,0n),Nat.cmp(index(x),S.rows(ys)),
     Nat.is_eq(B.extend(31n,32n,T.get(ys,index(x))),key),i,again) ==
    S.choose(S.bind(S.within(Cmp.is_lt(order),S.word(x)),
-     +v => U.lookup(U.root([],ys),S.word(key),v,S.Modulo{m})),S.word(i),again) : S.Value}:
+     +v => Walk.lookup(Walk.root([],ys),S.word(key),v,S.Modulo{m})),S.word(i),again) : S.Value}:
   match order:
     case EQ{}:
       {==}
@@ -129,7 +130,7 @@ def outer(+order: Cmp, +x: Nat, +ys: List<&2,List<&2,Nat>>, +key: Nat, +i: Nat, 
       inner(Nat.is_eq(x,0n),Nat.cmp(index(x),S.rows(ys)),T.get(ys,index(x)),key,i,again)
 
 def spec(n: Nat, xs: List<&2,List<&2,Nat>>, ys: List<&2,List<&2,Nat>>, key: Nat, mask: Nat, i: Nat, m: Nat) -> S.Value:
-  U.walk(n,U.root(xs,ys),S.word(key),S.word(mask),S.word(i),S.Modulo{m})
+  Walk.walk(n,Walk.root(xs,ys),S.word(key),S.word(mask),S.word(i),S.Modulo{m})
 
 def next(+n: Nat, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +key: Nat, +mask: Nat,
          +i: Nat, +m: Nat, +again: S.Value, ih: {again == spec(n,xs,ys,key,mask,advance(mask,i),m) : S.Value}) ->
@@ -195,7 +196,7 @@ def enter(+k: Nat, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +r: N
 def budget(n: Nat, +xs: List<&2,List<&2,Nat>>, +ys: List<&2,List<&2,Nat>>, +r: Nat, +a: Nat, +b: Nat,
            +c: Nat, +d: Nat, +key: Nat, +m: Nat) ->
   {W.run_with(Target.code(),layout(record(xs,ys,r,a,b,c,d),key),m,n) ==
-   U.start(n,U.root(xs,ys),key,U.mask(S.rows(xs),S.Modulo{m}),S.Modulo{m}) : S.Value}:
+   Walk.start(n,Walk.root(xs,ys),key,Walk.mask(S.rows(xs),S.Modulo{m}),S.Modulo{m}) : S.Value}:
   match n:
     case 0n:
       {==}
@@ -215,6 +216,6 @@ def Target.execution(xs,ys,id,r,a,b,c,d,m):
   +key = S.bits64(id)
   +p : S.Policy = S.Modulo{m}
   %Equal.sym(S.Value,G.eval(C.tree(),C.inputs(xs,ys,id),p),
-      U.start(n,U.root(xs,ys),key,U.mask(S.rows(xs),p),p),U.source(xs,ys,id,p)) :
+      Walk.start(n,Walk.root(xs,ys),key,Walk.mask(S.rows(xs),p),p),U.source(xs,ys,id,p)) :
     {W.walk(Target.code(),Target.inputs(xs,ys,id,r,a,b,c,d),m,xs) == _ : S.Value}
   budget(n,xs,ys,r,a,b,c,d,key,m)

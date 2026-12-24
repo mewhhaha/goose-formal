@@ -2947,6 +2947,28 @@ that the code behind the call needs. The lemmas that join both parts take
 the code and the hash as arguments. Otherwise the kernel runs the body
 again for every step.
 
+### Entering row numbers in index arrays
+
+[`node_extra_index`](../examples/tables/node-extras/BACKEND.bend) runs under
+`W.run_placed`. The body has 1,905 instructions and six loops, one of them a
+nested call to `node_extra_slot`. [`NodeExtraMachine`](../src/NodeExtraMachine.bend)
+cuts it into the loops and the code between them. The files named
+`NodeExtra*.bend` follow one path each: a known entry, a longer direct array,
+a negative id with a free slot, and a rebuild that doubles the hash table or
+creates the first 32 slots. [`NodeExtraRun`](../src/NodeExtraRun.bend) joins them.
+
+[`Trek`](../src/Trek.bend) states that a run follows a route: the list of
+the branches it takes. A path has one lemma for its route, with the
+code as an opaque argument, so the kernel never compares two copies
+of the body. The hash stays opaque as well.
+
+[Live tests](../tests/node_extras.mjs) run the function on real memory for
+known, new, colliding and rebuilt entries and compare every byte.
+[Changed bodies](../tests/node_extras.py) are interpreted on small records. An
+entry without its offset, a second offset, or a counter that stays gives a
+wrong answer, so its statement is false. A partial fill, a copy past the
+filled chunk and a partial row read unknown bytes and fault.
+
 ## Assumptions and limits
 
 - Both initial verification and standalone replay read the saved module's

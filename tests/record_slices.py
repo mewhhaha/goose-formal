@@ -40,7 +40,7 @@ READS = set("""
     CursorPrefix ZeroBytes Part CursorSuffix SignedText Each Step Pair First Second From32 Ctz64 From64 To32 To64
     Demote Promote Ordered WrapI8 WrapI16 Widen16 Cast32 Widen32 CheckedSigned Reinterpret Call CastU64
     WrapU64 Not Compute32 Compute Binary If Let Return Block Share
-    Below ShortCells Trail Widen8 CastInt FloatBytes NoRows EmptyFields Fields
+    Below ShortCells Trail Widen8 CastInt FloatBytes NoRows EmptyFields Fields SingleCells Negatives
 """.split())
 
 
@@ -141,6 +141,16 @@ def layouts():
     print("Evaluated", sum(map(len, goals.values())), "calls with slices beside a record")
 
 
+def terms():
+    """Each term of the source language either writes or is listed above."""
+    text = (ROOT / "src/Goose.bend").read_text()
+    text = text[text.index("\ntype Expr") + 1:]
+    known = set(re.findall(r"^  ([A-Z]\w*)\{", text[:re.search(r"\n(def|law|type) ", text).start()], re.M))
+    writes = set(re.search(r"\((.*)\)", capture.WRITES.pattern).group(1).split("|"))
+    assert writes.isdisjoint(READS) and writes | READS == known, known ^ (writes | READS)
+    return len(known)
+
+
 def writers():
     """A write to the record could change what a slice of its table shows."""
     dump = subprocess.check_output([os.environ.get("GOOSEW", "goosew"), "--library", "-O2", "--check", "--dump-ir", SOURCE])
@@ -153,13 +163,6 @@ def writers():
     for name in (*names, "delegated"):
         run = subprocess.run([ROOT / "gooxedo", "goals", SOURCE, name], capture_output=True, text=True)
         assert run.returncode == 1 and "Traceback" not in run.stderr, run.stderr
-
-    # Each term of the source language either writes or is listed above.
-    text = (ROOT / "src/Goose.bend").read_text()
-    text = text[text.index("\ntype Expr") + 1:]
-    terms = set(re.findall(r"^  ([A-Z]\w*)\{", text[:re.search(r"\n(def|law|type) ", text).start()], re.M))
-    writes = set(re.search(r"\((.*)\)", capture.WRITES.pattern).group(1).split("|"))
-    assert writes.isdisjoint(READS) and writes | READS == terms, terms ^ (writes | READS)
     print("Rejected", len(names) + 1, "writers beside a slice")
 
 
@@ -169,6 +172,7 @@ def check(folder):
     source(folder)
     evidence(folder, receipt)
     layouts()
+    terms()
     writers()
     for goal, cases in CHANGES.items():
         reject_wasm(folder, receipt, cases, goal=goal)

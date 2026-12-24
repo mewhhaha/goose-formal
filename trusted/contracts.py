@@ -543,6 +543,14 @@ def condition(expr, args):
         column, signed = link_column(args, expr[1], expr[2])
         require(signed == ("True",), "short-cells expects a signed i32 column")
         return "bit", ("G.ShortCells", *table[1:], column)
+    if op == "single-cells":
+        require(len(expr) == 2, "single-cells expects a table")
+        domain, table = condition(expr[1], args)
+        require(domain == "table" and table[0] == "G.Member", "single-cells expects an observed table")
+        observed = [key for key in args if type(key) is tuple and key[:-1] == tuple(expr[1][1:])
+                    and key[-1] is not None]
+        require(observed == [(*expr[1][1:], "value")], "single-cells expects an array of numbers")
+        return "bit", ("G.SingleCells", *table[1:])
     if op in ("visits", "ends"):
         return visits(expr, args)
     if op == "valid-runs":
@@ -628,6 +636,13 @@ def condition(expr, args):
             return "bit", ("G.Search", *table[1:], *column, *compared, args[name][1], start)
         gate = row_test(test, args, expr[1])
         return "bit", ("G.Chain", *table[1:], *column, gate, start)
+    if op == "negatives":
+        require(len(expr) == 3, "negatives expects a table and a column")
+        domain, table = condition(expr[1], args)
+        require(domain == "table" and table[0] == "G.Member", "negatives expects an observed table")
+        column, signed = link_column(args, expr[1], expr[2])
+        require(signed == ("True",), "negatives expects a signed i32 column")
+        return "i64", ("G.Negatives", *table[1:], column)
     if op == "below":
         require(len(expr) == 4, "below expects a table, a column and an i64 limit")
         domain, table = condition(expr[1], args)
@@ -868,8 +883,12 @@ def describe(expr):
     if op == "valid-views":
         tab, lo, hi, data = operands
         return f"valid_views({tab}.{lo}, {tab}.{hi}, {data})"
+    if op == "negatives":
+        return f"negatives({operands[0]}.{operands[1]})"
     if op == "short-cells":
         return f"short_cells({operands[0]}.{operands[1]})"
+    if op == "single-cells":
+        return f"single_cells({operands[0]})"
     if op == "valid-runs":
         return f"valid_runs({operands[0]}.{operands[1]}, {operands[0]}.{operands[2]}, {operands[3]})"
     if op == "child-lists":

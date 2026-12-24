@@ -121,7 +121,7 @@ def searched_sources(folder):
     search, start = nodes[found["right"]], nodes[ref["right"]]
     out = nodes[nodes[first["first"]]["left"]]
     reject_ir(ir, root, [
-        (found, "type_id", 1), (found, "next", first["id"]), (guard, "next", first["id"]), (test, "integer", 60), (nodes[test["left"]], "symbol", ref["symbol"]),
+        (found, "type_id", 1), (found, "next", first["id"]), (guard, "next", first["id"]), (guard, "right", -1), (test, "integer", 60), (nodes[test["left"]], "symbol", ref["symbol"]),
         (nodes[leave["first"]], "symbol", ref["symbol"]), (leave, "first", -1),
         (search, "symbol", start["symbol"]), (start, "symbol", search["symbol"]), (start, "type_id", 1),
         (start, "coerced_type", 4), (start, "first", fresh(nodes, nodes[nodes[search["first"]]["next"]])),
@@ -130,7 +130,7 @@ def searched_sources(folder):
     # The rule for one statement at a time reads these programs, so the comparisons have to refuse them.
     other = nodes[nodes[search["first"]]["next"]]["symbol"]
     for node, key, wrong, label in (
-        (guard, "right", -1, "a test without an early return"), (guard, "third", fresh(nodes, arm, first=-1), "an empty else"),
+        (guard, "third", fresh(nodes, arm, first=-1), "an empty else"),
         (nodes[ret["first"]], "symbol", other, "another number as the answer"),
     ):
         prior, node[key] = node[key], wrong

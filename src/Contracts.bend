@@ -93,6 +93,10 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.ValidViews{record,field,lo,hi,bytes}
     case G.ShortCells{record, field, key}:
       G.ShortCells{record,field,key}
+    case G.Negatives{record, field, key}:
+      G.Negatives{record,field,key}
+    case G.SingleCells{record, field}:
+      G.SingleCells{record,field}
     case G.Reaches{record, field, routes, last, start, depth}:
       G.Reaches{record,field,routes,last,start,depth}
     case G.Ends{record, field, routes, start}:

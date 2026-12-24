@@ -67,8 +67,9 @@ PUSH = {"Small32", "Large32", "Static32", "Variable32", "Literal32", "Negative32
         "ReadLimit", "Pages", "ReadAliases", "Ones64"}
 SAME = {"Eqz32", "Eqz64", "Wrap64", "Extend32", "ExtendS32", "Extend8", "Extend16", "Ctz64", "Grow"}
 POP = {"Drop", "BrIf", "RestoreAliases", "WriteFrame"}
-STORE = {"Store32", "Store64", "StoreByte", "StoreHalf", "StorePair", "StoreBytes64", "StoreNext64", "StoreField"}
-LOAD = {"Load32", "Load64", "Load8", "LoadPair", "LoadBytes64", "LoadU16", "LoadS16", "LoadField"}
+STORE = {"Store32", "Store64", "StoreByte", "StoreHalf", "StorePair", "StoreBytes32", "StoreBytes64",
+         "StoreNext64", "StoreField", "StoreF32", "StoreF64"}
+LOAD = {"Load32", "Load64", "Load8", "LoadPair", "LoadBytes32", "LoadBytes64", "LoadU16", "LoadS16", "LoadField"}
 END = {"Br", "Abort", "DeadCall", "Unreachable"}
 
 
@@ -489,14 +490,10 @@ def plan(captured, bodies, located, indices, main, space, frames, moved=None):
         fn = next((f for f in functions if indices.get(f["root"]) == index), None)
         if fn is None or fn["results"] or fn.get("emission") or fn.get("writer", {}).get("name") != "u8[>..]&":
             return None
-        kind = "constant" if len(fn["params"]) == 2 and framed(index) else "bytes"
+        # A writer of signed constants needs a larger frame than the one for sizes.
+        kind = "constant" if len(fn["params"]) == 2 and peaks[index] >= 56 else "bytes"
         spare, lengths = space(fn["index"])
         return None if lengths else lend({"kind": kind, "function": fn["index"]}, fn, index)[0]
-
-    def framed(index, seen=()):
-        """Whether a compiled function or one of its callees moves the scratch pointer."""
-        return "W.ReadFrame" in bodies[index].code or any(
-            framed(i, (*seen, index)) for i, _ in bodies[index].calls if i in bodies and i not in seen)
 
     def reserved(emission):
         """Bytes appended by the source, over every call that it makes."""

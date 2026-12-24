@@ -740,6 +740,10 @@ def execute_simulation(e, env, m):
       refl(S.valid_views(S.member(x,field),lo,hi,S.member(x,bytes)))
     case G.ShortCells{record, field, key}:
       refl(S.short_cells(S.member(G.lookup(env,record),field),key))
+    case G.Negatives{record, field, key}:
+      refl(S.negatives(S.member(G.lookup(env,record),field),key))
+    case G.SingleCells{record, field}:
+      refl(S.single_cells(S.member(G.lookup(env,record),field)))
     case G.Reaches{record, field, routes, last, start, depth}:
       refl(S.reaches(G.lookup(env,record),field,routes,last,G.lookup(env,start),G.level(env,depth)))
     case G.Ends{record, field, routes, start}:

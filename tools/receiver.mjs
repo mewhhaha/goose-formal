@@ -103,17 +103,23 @@ function checkTables(projected, receiver, revised, view, region, addresses, aren
   return tables;
 }
 
-// A rebuild clears, refills and extends its tables in place. Each one owns
-// its pool, and the reservation holds every row that it has at any time. The
-// caller states the largest lengths, since they depend on the program.
-function checkRebuild({projected, rebuild}, receiver, view, region, {addresses, lengths}) {
+// A rebuild clears, refills and extends its tables in place, and a function
+// can keep the row numbers of a growing table in arrays that grow too. Each
+// growing table owns its pool, and the reservation holds every row that it
+// has at any time. The caller states the largest lengths, since they depend
+// on the program.
+function checkGrowing({projected, rebuild, placed}, receiver, view, region, {addresses, lengths}) {
+  // Whether a table grows, and the flags that the capture gives it.
+  const role = rebuild
+    ? k => [k !== rebuild.extent, {revise: k !== rebuild.extent, clear: k === rebuild.table, append: k === rebuild.rows}]
+    : k => [k === placed.rows || placed.arrays.includes(k), {grow: placed.arrays.includes(k), append: k === placed.rows}];
   const tables = new Map();
   for (const {name, ordinal, offset, table} of projected.observed) {
     if (!table) continue;
-    const writable = ordinal !== rebuild.extent;
+    const [writable, flags] = role(ordinal);
     check(table.mode === "dynamic" && Number.isInteger(table.stride) && table.stride > 0 &&
-          (table.revise === true) === writable && (table.clear === true) === (ordinal === rebuild.table) &&
-          (table.append === true) === (ordinal === rebuild.rows), `inconsistent write role for ${name}`);
+          ["revise", "clear", "append", "grow"].every(flag => (table[flag] === true) === (flags[flag] ?? false)),
+          `inconsistent write role for ${name}`);
     const header = view.getUint32(receiver + offset, true);
     region(`${name} header`, header, 24);
     check(view.getUint32(header + 20, true) === 0, `alias tag for ${name}`);
@@ -121,7 +127,8 @@ function checkRebuild({projected, rebuild}, receiver, view, region, {addresses, 
     check(!addresses || data === addresses[name], `wrong payload for ${name}`);
     tables.set(ordinal, {name, writable, header, data, rows: view.getUint32(header + 4, true), stride: table.stride});
   }
-  check(tables.size === 3, "expected the tables of a rebuild");
+  const named = rebuild ? [rebuild.table, rebuild.rows, rebuild.extent] : [placed.rows, ...placed.arrays];
+  check(named.every(k => tables.has(k)) && (!rebuild || tables.size === 3), "expected the tables of the receipt");
   for (const table of tables.values()) {
     const {name, writable, header, data, rows, stride} = table;
     region(`${name} payload`, data, rows * stride);
@@ -140,15 +147,15 @@ function checkRebuild({projected, rebuild}, receiver, view, region, {addresses, 
 }
 
 export function checkReceiver({signature, wasm}, memory, receiver, options = {}) {
-  const {revision, rewrites, keyed, rebuild, projected} = signature;
+  const {revision, rewrites, keyed, rebuild, placed, projected} = signature;
   // A keyed receipt lists every array that changes. All are embedded.
-  const revised = rebuild ? [rebuild.table] : rewrites ?? keyed ?? [revision];
+  const revised = rebuild ? [rebuild.table] : placed ? placed.arrays : rewrites ?? keyed ?? [revision];
   check(Array.isArray(revised) && revised.length > 0 && revised.every(k => Number.isInteger(k) && k >= 0) &&
         (keyed === undefined || revision === undefined) && projected && !projected.others &&
         (keyed !== undefined || !projected.frame_offsets), "expected a single existing-row receiver");
   const {view, region} = storage(signature, wasm, memory, options);
   region("receiver", receiver, projected.bytes);
-  if (rebuild) return checkRebuild(signature, receiver, view, region, options);
+  if (rebuild || placed) return checkGrowing(signature, receiver, view, region, options);
   const tables = checkTables(projected, receiver, revised, view, region, options.addresses, wasm.push_arena,
                              signature.edit_append);
   check(tables.filter(t => t.writable).length === revised.length, "expected every writable table");

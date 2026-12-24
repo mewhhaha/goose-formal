@@ -58,6 +58,8 @@ root struct Work {
     pending: i64[>..], fields: i64[>..], later: Later[>..], cleared_bytes: i64[>..],
     // Recursive functions used by the definition being written.
     helpers: u8[>..],
+    // The code behind branches of a function that places rows.
+    tails: u8[>..],
     flags: i64[>..], shared: i64[>..], views: ArrayView[>..],
     // The fields of the byte arrays read as one view.
     byte_reads: i64[>..], walks: i64 = 0,
@@ -851,7 +853,7 @@ fn member(c: Context, n: Node, work: Work&, table: bool = false) -> i64, i64 {
         let field = ir.nodes[id];
         if field.kind != N_FIELD { reject(ir, field, "expected field declaration"); }
         if n.symbol == id {
-            let readable = c.cell < 0 || writer(ir, c.function);
+            let readable = c.cell < 0 || writer(ir, c.function) || places_rows(ir, c.function);
             let supported = if table { (n.ty == BYTES || row_type(ir, n.ty) >= 0) && (readable || edits(ir, c.function)) }
                             else { n.ty == BOOL || n.ty == U8 || n.ty == I64 || n.ty == U64 ||
                                    n.ty == I32 || n.ty == U32 };
@@ -2024,7 +2026,8 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         }
         if n.ty == BOOL { out.append(", S.word(0n))"); }
         if n.ty == I16 { out.push(')'); }
-    } else if n.kind == N_MEMBER && (c.cell < 0 || edits(ir, c.function) || reads_records(ir, c.function)) {
+    } else if n.kind == N_MEMBER && (c.cell < 0 || edits(ir, c.function) || reads_records(ir, c.function) ||
+               places_rows(ir, c.function)) {
         let slot, position = member(c, n, work);
         out.append(str("S.member(v", slot, ", ", position, "n)"));
     } else if n.kind == N_MEMBER {
@@ -9663,6 +9666,290 @@ fn last_depth(ir: IR, f: Node) -> i64 {
     return last.integer;
 }
 
+// The returned number of a kind-33 node, or -1 if it ends a block without one.
+fn returned_number(ir: IR, n: Node) -> i64 {
+    if n.kind != N_RETURN || n.first < 0 || (ir.nodes[n.first].ty != I64 && ir.nodes[n.first].ty != I32) { return -1; }
+    return n.first;
+}
+
+recursive fn returns_number(ir: IR, id: i64) -> bool {
+    var at = id;
+    while at >= 0 {
+        let n = ir.nodes[at];
+        if returned_number(ir, n) >= 0 { return true; }
+        if n.kind == N_IF && ((n.right >= 0 && returns_number(ir, ir.nodes[n.right].first)) ||
+                              (n.third >= 0 && returns_number(ir, ir.nodes[n.third].first))) { return true; }
+        at = n.next;
+    }
+    return false;
+}
+
+// Count the assignments to i32 elements and the rows pushed as literals.
+recursive fn placements(ir: IR, id: i64) -> i64, i64 {
+    var stores = 0;
+    var pushes = 0;
+    var at = id;
+    while at >= 0 {
+        let n = ir.nodes[at];
+        if n.kind == N_ASSIGN && n.left >= 0 && ir.nodes[n.left].kind == N_INDEX && ir.nodes[n.left].ty == I32 { stores++; }
+        if push_builtin(ir, n) && n.first >= 0 && ir.nodes[n.first].next >= 0 &&
+           ir.nodes[ir.nodes[n.first].next].kind == N_PRODUCT { pushes++; }
+        if n.kind == N_IF || n.kind == N_WHILE || n.kind == N_FOR {
+            for part in [n.right, n.third] {
+                if part >= 0 {
+                    let a, b = placements(ir, ir.nodes[part].first);
+                    stores += a;
+                    pushes += b;
+                }
+            }
+        }
+        at = n.next;
+    }
+    return stores, pushes;
+}
+
+// A function that records new rows in an index of i32 entries and returns
+// the number of the row.
+fn places_rows(ir: IR, f: Node) -> bool {
+    if f.first < 0 || f.left < 0 || ir.nodes[f.left].ty != I64 || ir.nodes[f.left].next >= 0 ||
+       !projected(ir, ir.nodes[f.first].ty) || ir.types[ir.nodes[f.first].ty].flags != 0 { return false; }
+    var id = ir.nodes[f.first].next;
+    while id >= 0 {
+        if ir.nodes[id].ty < BOOL || ir.nodes[id].ty > U64 { return false; }
+        id = ir.nodes[id].next;
+    }
+    let stores, pushes = placements(ir, ir.nodes[f.right].first);
+    return stores > 0 && pushes > 0;
+}
+
+// An i32 array of the record, as an operand of one of its updates.
+fn entry_array(c: Context, header: Node, work: Work&) -> i64 {
+    let ir = c.ir;
+    if row_type(ir, header.ty) != I32 || ir.types[header.ty].flags != 0 { reject(ir, header, "expected a mutable i32 array"); }
+    let slot, key = table_member(c, header, work);
+    if slot != c.cell { reject(ir, header, "write outside the exclusive record"); }
+    return key;
+}
+
+fn place_entry(c: Context, n: Node, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let item = ir.nodes[n.left];
+    if n.integer != 36 || n.symbol >= 0 || n.right < 0 || ir.nodes[n.right].ty != I32 || item.kind != N_INDEX || item.ty != I32 ||
+       item.coerced >= 0 || item.integer != 0 || item.symbol >= 0 || item.third >= 0 || item.left < 0 || item.right < 0 ||
+       (ir.nodes[item.right].ty != I64 && ir.nodes[item.right].ty != I32) {
+        reject(ir, n, "expected an i32 element assignment");
+    }
+    let key = entry_array(c, ir.nodes[item.left], work);
+    let narrow = ir.nodes[item.right].ty == I32;
+    out.append(str("S.update(S.apply(~S.revise, S.member(v", c.cell, ", ", key, "n), S.apply(~S.pair, "));
+    if narrow { out.append("S.widen32("); }
+    expr(c, item.right, work, out);
+    if narrow { out.push(')'); }
+    out.append(", S.apply(~S.pair, S.word(0n), ");
+    expr(c, n.right, work, out);
+    out.append(str("))), v", c.cell, ", ", key, "n)"));
+}
+
+// The array that a loop fills with zeros up to the length in a local.
+fn zeros_until(c: Context, loop_id: i64, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let test = loop_test(ir, ir.nodes[loop_id]);
+    let size = ir.nodes[test.left];
+    if size.kind != N_CALL || size.first < 0 || ir.nodes[test.right].kind != N_NAME { reject(ir, test, "expected a loop up to an array length"); }
+    let key = entry_array(c, ir.nodes[size.first], work);
+    work.memory = true;
+    out.append("S.choose(");
+    expr(c, ir.nodes[loop_id].left, work, out);
+    out.append(str(", S.update(S.apply(~S.resize, S.member(v", c.cell, ", ", key, "n), S.apply(~S.pair, "));
+    expr(c, test.right, work, out);
+    out.append(str(", S.apply(~S.row_cell, S.word(0n), S.Good{S.PendingRow{Nil{}}}))), v", c.cell, ", ", key, "n), v", c.cell, ")"));
+}
+
+// Clear an array, or store entries for every row of another table.
+recursive fn place_loop(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, id: i64, work: Work&, out: u8[>..]&) {
+    let n = ir.nodes[id];
+    let c = Context { ir, bs, f, cell };
+    if n.left < 0 || n.right < 0 || n.first < 0 || n.third >= 0 || ir.nodes[n.right].kind != N_BLOCK { reject(ir, n, "expected a loop over a table"); }
+    let span = ir.nodes[n.left];
+    let item = ir.nodes[n.first];
+    if span.kind == N_RANGE {
+        // The capture checks that the loop clears every element.
+        let limit = ir.nodes[span.right];
+        if limit.kind != N_CALL || limit.first < 0 { reject(ir, span, "expected a loop over all elements"); }
+        let key = entry_array(c, ir.nodes[limit.first], work);
+        out.append("S.choose(S.binary(S.SignedLt{}, S.Exact{}, S.word(0n), ");
+        expr(c, span.right, work, out);
+        out.append(str("), S.update(S.apply(~S.resize, S.clear(S.member(v", cell, ", ", key, "n)), S.apply(~S.pair, "));
+        expr(c, span.right, work, out);
+        out.append(str(", S.apply(~S.row_cell, S.word(0n), S.Good{S.PendingRow{Nil{}}}))), v", cell, ", ", key, "n), v", cell, ")"));
+        return;
+    }
+    if item.next < 0 || ir.nodes[item.next].ty != I64 { reject(ir, n, "expected the rows of a table and their numbers"); }
+    let owner, key = if span.kind == N_UNARY { table_member(c, span, work) } else { member(c, span, work, true) };
+    if owner != cell { reject(ir, span, "expected a table of the record"); }
+    let saved = bs.len;
+    bs.push(Binding { ir.nodes[item.next].symbol, I64 });
+    let repeat = work.repeats;
+    work.repeats++;
+    let at = saved;
+    let mark = out.len;
+    out.append(str("def place", f.symbol, "_", repeat, "(n: Nat"));
+    for i in bs.len { out.append(str(", +v", i, ": S.Value")); }
+    flag_args(work.shared, true, true, out);
+    out.append(str(") -> S.Value:\n  match n:\n    case 0n: S.Fault{}\n    case 1n+n:\n      S.choose(S.binary(S.SignedLt{}, S.Exact{}, v", at,
+                    ", S.length(S.member(v", cell, ", ", key, "n))), S.chain(S.bind(S.apply(~S.index, S.member(v", cell, ", ", key, "n), v", at,
+                    "), +v", bs.len, " => "));
+    bs.push(Binding { item.symbol, item.ty });
+    place_block(ir, f, cell, bs, ir.nodes[n.right].first, work, out);
+    bs.pop();
+    work.arithmetic = true;
+    out.append(str("), +v", cell, " => S.bind(S.calculate(S.Plus{}, False{}, S.Exact{}, v", at, ", S.word(1n)), +v", at,
+                    " => place", f.symbol, "_", repeat, "(n"));
+    for i in bs.len { out.append(str(", v", i)); }
+    flag_args(work.shared, true, false, out);
+    out.append(str("))), v", cell, ")\n\n"));
+    // Definitions cannot nest, so move this one before the function.
+    work.helpers.append(out[mark..]);
+    out.resize(mark, 0);
+    out.append(str("S.bind(S.word(0n), +v", at, " => place", f.symbol, "_", repeat, "(S.visits(S.member(v", cell, ", ", key, "n))"));
+    for i in bs.len { out.append(str(", v", i)); }
+    flag_args(work.shared, true, false, out);
+    out.append("))");
+    while bs.len > saved { bs.pop(); }
+}
+
+// The record after one statement.
+recursive fn place_edit(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, id: i64, work: Work&, out: u8[>..]&) {
+    let n = ir.nodes[id];
+    if n.kind == N_RETURN && n.first >= 0 {
+        // The checker wraps the last loop of a block in its result.
+        if ir.nodes[n.first].kind != N_WHILE && ir.nodes[n.first].kind != N_FOR { reject(ir, n, "expected a loop"); }
+        place_edit(ir, f, cell, bs, n.first, work, out);
+    } else if n.kind == N_IF {
+        if n.left < 0 || ir.nodes[n.left].ty != BOOL || n.right < 0 || n.ty != 0 || n.coerced >= 0 { reject(ir, n, "expected an if statement"); }
+        out.append("S.choose(");
+        expr(Context { ir, bs, f, cell }, n.left, work, out);
+        out.append(", ");
+        place_block(ir, f, cell, bs, ir.nodes[n.right].first, work, out);
+        out.append(", ");
+        place_block(ir, f, cell, bs, if n.third >= 0 { ir.nodes[n.third].first } else { -1 }, work, out);
+        out.push(')');
+    } else if n.kind == N_WHILE {
+        zeros_until(Context { ir, bs, f, cell }, id, work, out);
+    } else if n.kind == N_FOR {
+        place_loop(ir, f, cell, bs, id, work, out);
+    } else if n.kind == N_ASSIGN && n.left >= 0 && ir.nodes[n.left].kind == N_INDEX {
+        place_entry(Context { ir, bs, f, cell }, n, work, out);
+    } else { edit_action(Context { ir, bs, f, cell }, id, work, out); }
+}
+
+// Bind a local or the next version of the record. Returns the last
+// statement that the binding covers.
+recursive fn place_step(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, id: i64, own: i64, work: Work&, out: u8[>..]&) -> i64 {
+    let n = ir.nodes[id];
+    let c = Context { ir, bs, f, cell };
+    if n.kind == N_VARIABLE && ir.types[n.ty].kind == 5 {
+        // A zero array on the stack and the loop that appends its slices.
+        if n.next < 0 { reject(ir, n, "expected a loop that appends zeros"); }
+        var action = n.next;
+        if ir.nodes[action].kind == N_RETURN { action = ir.nodes[action].first; }
+        out.append("S.chain(");
+        zeros_until(c, action, work, out);
+        out.append(str(", +v", cell, " => "));
+        return n.next;
+    }
+    if n.kind == N_VARIABLE {
+        if n.symbol < 0 || n.right < 0 || (n.ty != I64 && n.ty != I32) || ir.nodes[n.right].ty != n.ty || (n.flags & F_MULTI) != 0 {
+            reject(ir, n, "expected an integer binding without conversion");
+        }
+        out.append("S.bind(");
+        expr(c, n.right, work, out);
+        out.append(str(", +v", bs.len, " => "));
+        bs.push(Binding { n.symbol, n.ty });
+        return id;
+    }
+    if n.kind == N_IF && n.right >= 0 && n.third < 0 && ir.nodes[n.right].first >= 0 {
+        let step = ir.nodes[ir.nodes[n.right].first];
+        if step.kind == N_ASSIGN && step.next < 0 && step.left >= 0 && ir.nodes[step.left].kind == N_NAME {
+            if latest(bs, ir.nodes[step.left].symbol) < own { reject(ir, n, "expected a local of the same block"); }
+            out.append("S.bind(");
+            let next = local_assignment(c, step, n.left, work, out);
+            out.append(str(", +v", bs.len, " => "));
+            bs.push(next);
+            return id;
+        }
+    }
+    out.append("S.chain(");
+    place_edit(ir, f, cell, bs, id, work, out);
+    out.append(str(", +v", cell, " => "));
+    return id;
+}
+
+// Thread the record through a block that does not return.
+recursive fn place_block(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, first: i64, work: Work&, out: u8[>..]&) {
+    let saved = bs.len;
+    var close = 0;
+    var id = first;
+    while id >= 0 {
+        id = ir.nodes[place_step(ir, f, cell, bs, id, saved, work, out)].next;
+        close++;
+    }
+    out.append(str("v", cell));
+    for i in close { out.push(')'); }
+    while bs.len > saved { bs.pop(); }
+}
+
+// Every exit pairs the returned number with the current record. A branch
+// that can end without a return goes on with the statements behind it,
+// whose text is work.tails[from..to].
+recursive fn place(ir: IR, f: Node, cell: i64, bs: Binding[>..]&, first: i64, from: i64, to: i64, work: Work&, out: u8[>..]&) {
+    let saved = bs.len;
+    var close = 0;
+    var id = first;
+    while id >= 0 {
+        let n = ir.nodes[id];
+        let number = returned_number(ir, n);
+        if number >= 0 {
+            if n.next >= 0 || n.symbol != f.symbol || ir.nodes[number].next >= 0 { reject(ir, n, "expected one final row number"); }
+            let narrow = ir.nodes[number].ty == I32;
+            out.append("S.apply(~S.pair, ");
+            if narrow { out.append("S.widen32("); }
+            expr(Context { ir, bs, f, cell }, number, work, out);
+            if narrow { out.push(')'); }
+            out.append(str(", v", cell, ")"));
+            break;
+        }
+        if n.kind == N_IF && (returns_number(ir, ir.nodes[n.right].first) || (n.third >= 0 && returns_number(ir, ir.nodes[n.third].first))) {
+            var start = from;
+            var end = to;
+            if n.next >= 0 {
+                let mark = out.len;
+                place(ir, f, cell, bs, n.next, from, to, work, out);
+                start = work.tails.len;
+                work.tails.append(out[mark..]);
+                end = work.tails.len;
+                out.resize(mark, 0);
+            }
+            out.append("S.choose(");
+            expr(Context { ir, bs, f, cell }, n.left, work, out);
+            out.append(", ");
+            place(ir, f, cell, bs, ir.nodes[n.right].first, start, end, work, out);
+            out.append(", ");
+            place(ir, f, cell, bs, if n.third >= 0 { ir.nodes[n.third].first } else { -1 }, start, end, work, out);
+            out.push(')');
+            break;
+        }
+        id = ir.nodes[place_step(ir, f, cell, bs, id, saved, work, out)].next;
+        close++;
+    }
+    if id < 0 {
+        if from == to { reject(ir, f, "missing return"); }
+        out.append(work.tails[from..to]);
+    }
+    for i in close { out.push(')'); }
+    while bs.len > saved { bs.pop(); }
+}
+
 // Loops in any nesting, read one statement at a time. Each loop becomes a
 // function of its remaining rounds and all live locals. A local keeps its
 // position when it changes, so text for the statements behind a branch fits
@@ -10594,6 +10881,17 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     let body_start = out.len;
     if ir.nodes[f.right].kind != N_BLOCK { reject(ir, f, "expected a function block"); }
     id = ir.nodes[f.right].first;
+    if places_rows(ir, f) {
+        work.memory = true;
+        out.append("  ");
+        for i in bindings.len { out.append(str("S.seq(v", i, ", ")); }
+        let count = bindings.len;
+        place(ir, f, 0, &bindings, id, 0, 0, work, out);
+        for i in count { out.push(')'); }
+        out.append("\n\n");
+        place_helpers(start, work, out);
+        return;
+    }
     if work.general && general_loop(ir, f) {
         if f.left < 0 && output_slot >= 0 && output_slot == cell && work.ordinal == 0 && link_mode(ir, f) == 0 { work.written = cell; }
         else if cell >= 0 || work.revising || f.left < 0 { reject(ir, f, "expected loops in a read-only function with a result"); }

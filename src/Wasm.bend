@@ -1848,13 +1848,13 @@ def union(a: Nat, b: Nat) -> Nat:
 def scratch() -> Nat:
   48n
 
-# The aligned, positive two-byte signed LEBs beyond Small32. A zero
+# The aligned, positive signed LEBs of two groups beyond Small32. A zero
 # result denotes an unsupported pair, never a successful allocation.
 def frame_amount(size: Immediate) -> Nat:
   match size:
     case Groups{+lo,+hi}:
       ok = Bool.and(Bool.and(Nat.is_lt(lo,128n),Nat.is_eq(Nat.mod(lo,8n),0n)),
-                    Bool.and(Nat.is_ge(hi,2n),Nat.is_lt(hi,64n)))
+                    Bool.and(Nat.is_ge(hi,2n),Nat.is_lt(hi,128n)))
       Bool.pick(Nat,ok,number(Groups{lo,hi}),0n)
 
 # The ordinary interpreter uses a conservative execution limit based on
@@ -2644,6 +2644,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     case GeS64{} Push{Power{bits}, Push{Wide{a}, s}}:
       Run{ls, Push{Flag{Bool.not(Z.fits(bits,a))}, s}, state}
     case Ge64{} Push{Power{bits}, Push{Wide{a}, s}}:
+      Run{ls, Push{Flag{Z.high(bits,a)}, s}, state}
+    case Ge64{} Push{Power{bits}, Push{Long{a}, s}}:
       Run{ls, Push{Flag{Z.high(bits,a)}, s}, state}
     case Or64{} Push{Long{b}, Push{Wide{a}, s}}:
       Run{ls, Push{Wide{union(a,b)}, s}, state}
@@ -9847,6 +9849,14 @@ def wanted(n: Nat, fields: List<&2,Nat>) -> Nat:
     case 1n+n at <> rest: wanted(n,rest)
     case _ Nil{}: 0n
 
+# An i64 argument is a pattern of 64 bits, as in subframe. A writer of
+# all its bits has no proof for a larger number.
+def patterns(ls: Locals) -> Locals:
+  match ls:
+    case SetAt{i,Wide{x},rest}: SetAt{i,Wide{B.low(64n,x)},patterns(rest)}
+    case SetAt{i,v,rest}: SetAt{i,v,patterns(rest)}
+    case ls: ls
+
 def slice_length(stack: Stack, n: Nat) -> Nat:
   match stack n:
     case Push{Packed{ptr,size,data},rest} 0n: size
@@ -9896,7 +9906,7 @@ def lend_to(plan: Plan, code: Code, more: List<&2,Route>, +s: Stack, +ls: Locals
       result = run(fn,event_input(operands(n,s),r,lent_fields(fields,[locals],[True{}])),m)
       Walk{Back{land_local(result,fields,locals,opened_stack(below(n,s))),ls,top,room},tail,rest,more}
     case LendBytes{+k,rest} Call{i,+n,fn,tail}:
-      result = run(fn,buffer_input(n,operands(n,s),open_buffer(fields,k),shared_inputs(ls)),m)
+      result = run(fn,patterns(buffer_input(n,operands(n,s),open_buffer(fields,k),shared_inputs(ls))),m)
       Walk{Back{land_bytes(result,fields,opened_stack(below(n,s))),ls,top,Nat.sub(room,k)},tail,rest,more}
     case LendConstant{+k,rest} Call{i,+n,fn,tail}:
       result = signed_const(fn,buffer_input(n,operands(n,s),open_buffer(fields,k),shared_inputs(ls)),m)
@@ -10171,6 +10181,431 @@ def run_values(+code: Code, +ls: Locals, m: Nat) -> S.Value:
   frame : State = Writing{Saved{},Nil{},Nil{},0n,0n,0n,Area{0n,BaseLocals{},Unknown{}}}
   start : Flow = Run{ls,EmptyStack{},Stores{prepare(ls,initial(get(ls,0n))),frame}}
   observe_values(drive(~values_step,~values_loop,code,start,m,10n,10n,allowance(code)))
+
+# A function can keep the row numbers of a table in several index arrays,
+# enlarge or refill them and append a row to the table. All of them are
+# dynamic arrays of one exclusive record, and their rows never move.
+# The frame holds at most one area with a known content: bytes that are
+# zero, a copied row, or the leading words of a new row.
+def frame_top(st: State) -> Nat:
+  match st:
+    case Copying{sp,top,old}: top
+    case _: 0n
+
+# The words of a new row, the last one first. Each one is followed by the
+# next address, so the row has no gaps.
+def noted_cell(+width: Nat, value: Slot) -> List<&2,S.Cell>:
+  match value:
+    case AllOnes32{}: Bool.pick(List<&2,S.Cell>,Nat.is_eq(width,4n),[S.Ones{32n}],Nil{})
+    case Offset{x}: Bool.pick(List<&2,S.Cell>,Nat.is_eq(width,4n),[S.Scalar{B.low(32n,x)}],Nil{})
+    case Flag{False{}}: [S.Scalar{0n}]
+    case Long{x}: Bool.pick(List<&2,S.Cell>,Nat.is_eq(width,8n),[S.Scalar{x}],Nil{})
+    case Limit{True{},0n}: Bool.pick(List<&2,S.Cell>,Nat.is_eq(width,8n),[S.Ones{64n}],Nil{})
+    case _: Nil{}
+
+def noted_before(edit: Slot, +at: Nat) -> Slot:
+  match edit:
+    case Entry{+off,+width,value,rest}:
+      Bool.pick(Slot,Nat.is_eq(Nat.add(off,width),at),Entry{off,width,value,rest},Unknown{})
+    case _: Unknown{}
+
+def note_word(cells: List<&2,S.Cell>, +at: Nat, +width: Nat, value: Slot, ls: Locals, s: Stack, +st: State, fields: Slot, edit: Slot) -> Flow:
+  match cells:
+    case c <> Nil{}:
+      Fork{Nat.is_le(Nat.add(at,width),frame_top(st)),
+        Run{ls,s,index_state(st,fields,Entry{at,width,value,noted_before(edit,at)})},Trap{}}
+    case _: Trap{}
+
+def noted_words(edit: Slot) -> Nat:
+  match edit:
+    case Entry{off,width,value,rest}: 1n+noted_words(rest)
+    case _: 0n
+
+def column_count(cols: Slot) -> Nat:
+  match cols:
+    case Column{off,key,kind,more}: 1n+column_count(more)
+    case _: 0n
+
+def has_column(cols: Slot, +base: Nat, +at: Nat, +width: Nat, +ordinal: Nat) -> Bool:
+  match cols:
+    case Column{off,+key,+kind,more}:
+      here = Bool.and(Nat.is_eq(Nat.add(base,off),at),Bool.and(Nat.is_eq(column_size(kind),width),Nat.is_eq(key,ordinal)))
+      Bool.or(here,has_column(more,base,at,width,ordinal))
+    case _: False{}
+
+# The words fill the row from its base to its end, and each one is the
+# whole column with the same place in declaration order.
+def fills_row(edit: Slot, +cols: Slot, +base: Nat, +end: Nat) -> Bool:
+  match edit:
+    case Entry{+off,+width,value,+rest}:
+      last = Bool.and(Nat.is_eq(Nat.add(off,width),end),has_column(cols,base,off,width,noted_words(rest)))
+      Bool.and(last,fills_row(rest,cols,base,off))
+    case _: Nat.is_eq(base,end)
+
+def note_front(word: List<&2,S.Cell>, cells: List<&2,S.Cell>) -> List<&2,S.Cell>:
+  match word:
+    case c <> more: c <> cells
+    case Nil{}: cells
+
+def noted_cells(edit: Slot, cells: List<&2,S.Cell>) -> List<&2,S.Cell>:
+  match edit:
+    case Entry{off,width,value,rest}: noted_cells(rest,note_front(noted_cell(width,value),cells))
+    case _: cells
+
+def growing_stride(value: Slot) -> Nat:
+  match value:
+    case Header{h,Rows{p,w,Growable{key,cols},xs}}: w
+    case _: 0n
+
+def growing_columns(value: Slot) -> Slot:
+  match value:
+    case Header{h,Rows{p,w,Growable{key,cols},xs}}: cols
+    case _: Unknown{}
+
+# One row behind the current ones. The space was checked for its bytes.
+def note_row(+edit: Slot, key: Nat, +stride: Nat, +at: Nat, +length: Nat, +n: Nat, fields: Slot, ls: Locals, s: Stack, st: State) -> Flow:
+  match fields:
+    case Cell{+owner,Enlarge{Room{agreed,seen,bytes}},+rest}:
+      +cols = growing_columns(field(rest,owner))
+      whole = Bool.and(fills_row(edit,cols,at,Nat.add(at,n)),Nat.is_eq(column_count(cols),noted_words(edit)))
+      same = Bool.and(Bool.and(Nat.is_eq(key,owner),Nat.is_eq(n,stride)),whole)
+      rows = S.rows(rows_in(field(rest,owner)))
+      current = Bool.and(agreed,Bool.and(Nat.is_eq(bytes,stride),Bool.and(Nat.is_eq(seen,length),Nat.is_eq(length,rows))))
+      Fork{same,Run{ls,s,index_state(st,Cell{owner,Enlarge{Copied{current,noted_cells(edit,Nil{}),False{}}},rest},Unknown{})},Trap{}}
+    case _: Trap{}
+
+# The same for a single word that is stored at the cursor itself.
+def note_number(cells: List<&2,S.Cell>, key: Nat, +stride: Nat, +length: Nat, fields: Slot, ls: Locals, s: Stack, st: State, edit: Slot) -> Flow:
+  match cells fields:
+    case c <> Nil{} Cell{+owner,Enlarge{Room{agreed,seen,bytes}},+rest}:
+      whole = dword_columns(growing_columns(field(rest,owner)),0n,1n)
+      same = Bool.and(Bool.and(Nat.is_eq(key,owner),Nat.is_eq(stride,4n)),whole)
+      rows = S.rows(rows_in(field(rest,owner)))
+      current = Bool.and(agreed,Bool.and(Nat.is_eq(bytes,stride),Bool.and(Nat.is_eq(seen,length),Nat.is_eq(length,rows))))
+      Fork{same,Run{ls,s,index_state(st,Cell{owner,Enlarge{Copied{current,[c],False{}}},rest},edit)},Trap{}}
+    case _ _: Trap{}
+
+# Several zero words from an area of the frame that holds only zeros.
+def note_zeros(edit: Slot, +at: Nat, +n: Nat, factor: Nat, key: Nat, +stride: Nat, +length: Nat, fields: Slot, ls: Locals, s: Stack, st: State) -> Flow:
+  match edit fields:
+    case FrameView{+from,+size} Cell{+owner,Enlarge{Room{agreed,seen,bytes}},+rest}:
+      held = Bool.and(Nat.is_eq(at,from),Nat.is_le(Nat.mul(n,4n),size))
+      whole = Bool.and(dword_columns(growing_columns(field(rest,owner)),0n,1n),held)
+      same = Bool.and(Bool.and(Nat.is_eq(key,owner),Bool.and(Nat.is_eq(stride,4n),Nat.is_eq(factor,4n))),whole)
+      rows = S.rows(rows_in(field(rest,owner)))
+      current = Bool.and(agreed,Bool.and(Nat.is_eq(bytes,Nat.mul(n,4n)),Bool.and(Nat.is_eq(seen,length),Nat.is_eq(length,rows))))
+      Fork{same,
+        Run{ls,s,index_state(st,Cell{owner,Enlarge{Added{current,S.repeated_rows(n,[0n]),False{}}},rest},FrameView{from,size})},Trap{}}
+    case _ _: Trap{}
+
+# The cursor moves behind the bytes that were just initialized.
+def note_edge(+key: Nat, pool: Nat, +length: Nat, +bytes: Nat, fields: Slot, ls: Locals, s: Stack, st: State, edit: Slot) -> Flow:
+  match fields:
+    case Cell{+owner,Enlarge{Added{+current,+added,False{}}},+rest}:
+      same = Bool.and(Nat.is_eq(key,pool),Nat.is_eq(key,owner))
+      moved = Bool.and(Nat.is_eq(length,S.rows(rows_in(field(rest,key)))),
+        Nat.is_eq(bytes,Nat.mul(S.rows(added),growing_stride(field(rest,key)))))
+      Fork{Bool.and(same,Bool.and(current,moved)),
+        Run{ls,s,index_state(st,Cell{owner,Enlarge{Added{current,added,True{}}},rest},edit)},Trap{}}
+    case Cell{+owner,Enlarge{Copied{+current,+cells,False{}}},+rest}:
+      same = Bool.and(Nat.is_eq(key,pool),Nat.is_eq(key,owner))
+      moved = Bool.and(Nat.is_eq(length,S.rows(rows_in(field(rest,key)))),
+        Nat.is_eq(bytes,growing_stride(field(rest,key))))
+      Fork{Bool.and(same,Bool.and(current,moved)),
+        Run{ls,s,index_state(st,Cell{owner,Enlarge{Copied{current,cells,True{}}},rest},edit)},Trap{}}
+    case _: Trap{}
+
+# A word of a row as it is now, whenever its address was computed.
+def note_read(value: Slot, +i: Nat, +at: Nat, ls: Locals, s: Stack, st: State) -> Flow:
+  match value:
+    case Header{h,Rows{p,w,Growable{key,cols},+xs}}:
+      Fork{Nat.is_lt(i,S.rows(xs)),push(loaded32(field(project(cols,S.row_at(xs,i)),at)),ls,s,st),Trap{}}
+    case _: Trap{}
+
+# An assignment needs the record without an unfinished push.
+def note_entry(change: Slot, fields: Slot, +key: Nat, ls: Locals, s: Stack, st: State, edit: Slot) -> Flow:
+  match change fields:
+    case Changed{+i,+k,+x} Entry{+off,+ordinal,+value,+rest}:
+      +all : Slot = Entry{off,ordinal,value,rest}
+      +xs = rows_in(field(all,key))
+      Fork{Nat.is_lt(i,S.rows(xs)),
+        Run{ls,s,index_state(st,set_rows(all,key,S.replaced(xs,i,k,x)),edit)},Trap{}}
+    case _ _: Trap{}
+
+def note_copy(value: Slot, +i: Nat, +n: Nat, +stride: Nat, +to: Nat, ls: Locals, s: Stack, +st: State, fields: Slot) -> Flow:
+  match value:
+    case Header{h,Rows{p,+w,Growable{key,cols},+xs}}:
+      whole = Bool.and(Nat.is_eq(n,stride),Nat.is_eq(n,w))
+      inside = Bool.and(Nat.is_lt(i,S.rows(xs)),Nat.is_le(Nat.add(to,n),frame_top(st)))
+      Fork{Bool.and(whole,inside),Run{ls,s,index_state(st,fields,Cell{to,RowArgument{n,S.row_at(xs,i)},cols})},Trap{}}
+    case _: Trap{}
+
+def copied_word(edit: Slot, +at: Nat) -> Slot:
+  match edit:
+    case Cell{+from,RowArgument{size,+row},cols}:
+      Bool.pick(Slot,Nat.is_le(from,at),loaded32(field(project(cols,row),Nat.sub(at,from))),Unknown{})
+    case _: Unknown{}
+
+def zero_area(+at: Nat, +n: Nat, ls: Locals, s: Stack, +st: State, fields: Slot) -> Flow:
+  Fork{Nat.is_le(Nat.add(at,n),frame_top(st)),Run{ls,s,index_state(st,fields,FrameView{at,n})},Trap{}}
+
+def move_zeros(edit: Slot, +n: Nat, +from: Nat, +to: Nat, ls: Locals, s: Stack, +st: State, fields: Slot) -> Flow:
+  match edit:
+    case FrameView{+at,+size}:
+      Fork{Bool.and(Nat.is_eq(at,from),Nat.is_le(n,size)),zero_area(to,n,ls,s,st,fields),Trap{}}
+    case _: Trap{}
+
+# Zeros over zeros. The address is an element of the loop below.
+def same_zeros(edit: Slot, at: Nat, stride: Nat, ls: Locals, s: Stack, st: State, fields: Slot) -> Flow:
+  match edit:
+    case FrameView{+from,+size}:
+      Fork{Bool.and(Nat.is_eq(at,from),Nat.is_eq(stride,4n)),Run{ls,s,index_state(st,fields,FrameView{from,size})},Trap{}}
+    case _: Trap{}
+
+def note_step(+i: Instr, +s: Stack, +ls: Locals, +st: State, +fields: Slot, +edit: Slot, m: Nat, budget: Nat) -> Flow:
+  match i s:
+    case Add32{} Push{Large{+n},Push{Frame{at},t}}:
+      +end = Nat.add(at,n)
+      Fork{Nat.is_le(end,budget),Run{ls,Push{Frame{end},t},index_state(st,fields,edit)},Trap{}}
+    case Fill{} Push{Large{+n},Push{Flag{False{}},Push{Frame{at},t}}}: zero_area(at,n,ls,t,st,fields)
+    case Copy{} Push{Large{+n},Push{Frame{from},Push{Frame{to},t}}}:
+      move_zeros(edit,n,from,to,ls,t,st,fields)
+    case Copy{} Push{Scaled{n,w},Push{Frame{at},Push{Enlarge{Edge{key,stride,length}},t}}}:
+      note_zeros(edit,at,n,w,key,stride,length,fields,ls,t,st)
+    case Copy{} Push{Small{n},Push{Frame{at},Push{Enlarge{Edge{key,stride,length}},t}}}:
+      note_row(edit,key,stride,at,length,n,fields,ls,t,st)
+    case Copy{} Push{Small{n},Push{Existing{row,RowData{stride,Growable{key,cols}},0n},Push{Frame{to},t}}}:
+      note_copy(field(fields,key),row,n,stride,to,ls,t,st,fields)
+    case Load32{off} Push{Frame{at},t}: push(copied_word(edit,Nat.add(at,off)),ls,t,index_state(st,fields,edit))
+    case Store32{0n} Push{+v,Push{Frame{at},t}}: note_word(noted_cell(4n,v),at,4n,v,ls,t,st,fields,edit)
+    case Store64{} Push{+v,Push{Frame{at},t}}: note_word(noted_cell(8n,v),at,8n,v,ls,t,st,fields,edit)
+    case Load32{off} Push{Existing{row,RowData{w,Growable{key,cols}},at},t}:
+      note_read(field(fields,key),row,Nat.add(at,off),ls,t,index_state(st,fields,edit))
+    case Store32{off} Push{v,Push{Existing{row,RowData{w,Growable{key,cols}},at},t}}:
+      note_entry(edit32(v,cols,Nat.add(at,off),row),fields,key,ls,t,st,edit)
+    case Store32{0n} Push{+v,Push{Enlarge{Edge{key,stride,length}},t}}:
+      note_number(noted_cell(4n,v),key,stride,length,fields,ls,t,st,edit)
+    # The space is counted in bytes here.
+    case Gt64{} Push{Enlarge{Space64{key,w,length}},Push{Long{n},t}}:
+      index_flow(reserve(fields,key,length,n,Saved{},ls,t),st,edit)
+    case Add32{} Push{Offset{n},Push{Enlarge{Edge{key,w,length}},t}}:
+      Run{ls,Push{Enlarge{NewEdge{key,length,B.low(32n,n)}},t},index_state(st,fields,edit)}
+    case Store32{0n} Push{Enlarge{NewEdge{key,length,n}},Push{Enlarge{Arena{pool}},t}}:
+      note_edge(key,pool,length,n,fields,ls,t,st,edit)
+    # A count that is known to be small.
+    case Gt32{} Push{Large{n},Push{Offset{x},t}}:
+      Run{ls,Push{Flag{Nat.is_gt(B.low(32n,x),n)},t},index_state(st,fields,edit)}
+    # Take a slice of the zero area apart and put it together again. The
+    # area ends within the frame, so its length fits the upper word.
+    case Extend32{} Push{Offset{n},t}: Run{ls,Push{Long{B.low(32n,n)},t},index_state(st,fields,edit)}
+    case Extend32{} Push{Full32{n},t}: Run{ls,Push{Long{n},t},index_state(st,fields,edit)}
+    case Or64{} Push{Shifted64{+n,32n},Push{SliceBase{at},t}}:
+      Fork{Nat.is_le(n,frame_top(st)),Run{ls,Push{FrameView{at,n},t},index_state(st,fields,edit)},Trap{}}
+    # An element of the zero area.
+    case Mul32{} Push{Small{n},Push{Enlarge{Here{left}},t}}: Run{ls,Push{Enlarge{HereOffset{n}},t},index_state(st,fields,edit)}
+    case Add32{} Push{Enlarge{HereOffset{w}},Push{Frame{at},t}}: Run{ls,Push{Enlarge{HereCell{at,w}},t},index_state(st,fields,edit)}
+    case Store32{0n} Push{Flag{False{}},Push{Enlarge{HereCell{at,w}},t}}: same_zeros(edit,at,w,ls,t,st,fields)
+    case op t: index_step(op,t,ls,st,fields,edit,m,budget)
+
+def note_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
+  match state:
+    case Linking{st,fields,Nil{},edit}: note_step(i,s,ls,st,fields,edit,m,budget)
+    case _: Trap{}
+
+# A query with a number runs alone on a read-only view of the record.
+def note_view(fields: Slot) -> Slot:
+  match fields:
+    case Entry{at,ordinal,Header{h,Rows{p,w,Growable{key,cols},xs}},rest}: Cell{at,Header{h,Rows{p,w,cols,xs}},note_view(rest)}
+    case Entry{at,ordinal,value,rest}: Cell{at,value,note_view(rest)}
+    case _: Unknown{}
+
+# The first field that the query reads bounds its visits.
+def queried_field(code: Code) -> Nat:
+  match code:
+    case Step{Small32{k},Step{Add32{},_}}: k
+    case Step{_,tail}: queried_field(tail)
+    case Call{_,_,_,tail}: queried_field(tail)
+    case Block{body,_}: queried_field(body)
+    case _: 0n
+
+def note_query(+value: S.Value, ls: Locals, s: Stack, state: State) -> Flow:
+  Fork{is_word(value),Run{ls,Push{Long{number_of(value)},s},state},Trap{}}
+
+# What a call asks for, if it is a query with a number on the record.
+type Question is Data:
+  Inquired{key: Nat, ptr: Nat, stack: Stack, state: State, fields: Slot, edit: Slot}
+  Uninquired{}
+
+def note_question(arity: Nat, stack: Stack, state: State) -> Question:
+  match arity stack state:
+    case 2n Push{Long{x},Push{Mutable{r,0n,old},s}} Linking{st,Entry{at,ordinal,value,rest},Nil{},edit}:
+      Inquired{x,r,s,st,Entry{at,ordinal,value,rest},edit}
+    case _ _ _: Uninquired{}
+
+def note_called(question: Question, +body: Code, ls: Locals, m: Nat, normal: Flow) -> Flow:
+  match question:
+    case Inquired{x,r,s,st,+fields,edit}:
+      +record : Slot = Record{r,0n,note_view(fields)}
+      visits = record_visits(record,queried_field(body))
+      note_query(run_with(body,SetAt{1n,Long{x},SetAt{0n,record,BaseLocals{}}},m,visits),ls,s,index_state(st,fields,edit))
+    case Uninquired{}: normal
+
+def note_call(body: Code, arity: Nat, stack: Stack, state: State, ls: Locals, m: Nat, normal: Flow) -> Flow:
+  note_called(note_question(arity,stack,state),body,ls,m,normal)
+
+# The counters of a loop keep their value from one visit to the next.
+# Every other local that the loop assigns is unknown at each visit.
+def note_counters(code: Code) -> List<&2,Nat>:
+  match code:
+    case Step{Get{+i},Step{Const64{1n},Step{Add64{},Step{Set{j},next}}}}:
+      Bool.pick(List<&2,Nat>,Nat.is_eq(i,j),i <> Nil{},note_counters(next))
+    case Step{Get{+i},Step{Const64{1n},Step{Add64{},Step{Get{k},Step{And64{},Step{Set{j},next}}}}}}:
+      Bool.pick(List<&2,Nat>,Nat.is_eq(i,j),i <> Nil{},note_counters(next))
+    case Step{i,next}: note_counters(next)
+    case Block{body,next}: note_counters(next)
+    case Loop{body,next}: note_counters(next)
+    case If32{yes,no,next}: note_counters(next)
+    case If64{yes,no,next}: note_counters(next)
+    case IfVoid{yes,next}: note_counters(next)
+    case IfElse{yes,no,next}: note_counters(next)
+    case Call{i,n,body,next}: note_counters(next)
+    case End{}: Nil{}
+
+def note_carry(counters: List<&2,Nat>, +ls: Locals, scope: Locals) -> Locals:
+  match counters:
+    case +i <> more: SetAt{i,index_long(get(ls,i)),note_carry(more,ls,scope)}
+    case Nil{}: scope
+
+type Lap is Data:
+  Onto{locals: Locals, state: State}
+  Off{flow: Flow}
+  Strayed{}
+
+def note_lap(f: Flow) -> Lap:
+  match f:
+    case Fork{b,l,r}: Bool.pick(Lap,b,note_lap(l),note_lap(r))
+    case Jump{0n,ls,st}: Onto{ls,st}
+    case Jump{1n+d,ls,st}: Off{Jump{d,ls,st}}
+    case _: Strayed{}
+
+# Running out of visits is a fault, so the bound needs no proof here.
+def note_laps(~handle: Code -> Locals -> State -> Flow -> Nat -> Nat -> Flow,
+               fuel: Nat, lap: Lap, +body: Code, +counters: List<&2,Nat>, +scope: Locals, +m: Nat, +budget: Nat) -> Flow:
+  match fuel lap:
+    case k Off{f}: f
+    case 1n+k Onto{ls,st}:
+      start : Flow = Run{note_carry(counters,ls,scope),EmptyStack{},st}
+      next = note_lap(dispatch(~note_advance,~handle,~note_call,body,start,m,0n,0n,budget))
+      note_laps(~handle,k,next,body,counters,scope,m,budget)
+    case _ _: Trap{}
+
+def note_number_of(value: Slot) -> Nat:
+  match value:
+    case Long{x}: x
+    case _: 0n
+
+def note_limit(code: Code, +ls: Locals) -> Nat:
+  match code:
+    case Step{Get{i},Step{LtS64{},Step{Eqz32{},Step{BrIf{1n},tail}}}}: note_number_of(get(ls,i))
+    case Step{i,next}: note_limit(next,ls)
+    case Block{body,next}: note_limit(next,ls)
+    case If64{yes,no,next}: note_limit(next,ls)
+    case Call{i,n,body,next}: note_limit(next,ls)
+    case _: 0n
+
+def note_rows(fields: Slot) -> Nat:
+  match fields:
+    case Entry{at,ordinal,Header{h,Rows{p,w,cols,xs}},rest}: Nat.add(S.rows(xs),note_rows(rest))
+    case Entry{at,ordinal,value,rest}: note_rows(rest)
+    case _: 0n
+
+def note_top(state: State) -> Nat:
+  match state:
+    case Linking{st,fields,xs,edit}: frame_top(st)
+    case _: 0n
+
+def note_fuel(body: Code, ls: Locals, state: State) -> Nat:
+  match state:
+    case Linking{st,fields,Nil{},edit}: 2n+Nat.add(note_limit(body,ls),note_rows(fields))
+    case _: 0n
+
+# The first locals as they are, without the writes before them. So a loop
+# does not depend on the way to it. Any later local is unknown.
+def note_window(n: Nat, +ls: Locals) -> Locals:
+  match n:
+    case 0n: BaseLocals{}
+    case 1n+i:
+      +i = i
+      SetAt{i,get(ls,i),note_window(i,ls)}
+
+def note_rounds(~handle: Code -> Locals -> State -> Flow -> Nat -> Nat -> Flow,
+                 +body: Code, +ls: Locals, +state: State, m: Nat) -> Flow:
+  scope : Locals = note_window(32n,forget(body,200n,ls))
+  note_laps(~handle,note_fuel(body,ls,state),Onto{ls,state},body,note_counters(body),scope,m,note_top(state))
+
+# The compiler clears a zeroed area once more, word by word. A visit may
+# only store a zero into that area and count on. The rules see whether the
+# counter is at its end and nothing else about it, so one visit stands for
+# all and the last one for the exit.
+def note_cleared(f: Flow, last: Bool) -> Bool:
+  match f last:
+    case Fork{b,l,r} +e: Bool.pick(Bool,b,note_cleared(l,e),note_cleared(r,e))
+    case Jump{1n,SetAt{i,Enlarge{Here{0n}},SetAt{t,Unknown{},ls}},
+              Linking{Copying{Saved{},top,Unknown{}},Enlarge{FillBound{}},Nil{},FrameView{at,n}}} True{}: True{}
+    case Jump{0n,SetAt{+i,Enlarge{Next{left}},SetAt{y,v,SetAt{x,a,SetAt{+j,Enlarge{Here{old}},SetAt{t,Unknown{},ls}}}}},
+              Linking{Copying{Saved{},top,Unknown{}},Enlarge{FillBound{}},Nil{},FrameView{at,n}}} False{}:
+      Bool.and(Nat.is_eq(i,j),Bool.and(Nat.is_eq(x,1n+j),Nat.is_eq(y,2n+j)))
+    case _ e: False{}
+
+def note_clear(left: Nat, body: Code, i: Nat, ls: Locals, top: Nat, at: Nat, n: Nat, m: Nat, budget: Nat) -> Flow:
+  state : State = index_state(Copying{Saved{},top,Unknown{}},Enlarge{FillBound{}},FrameView{at,n})
+  drive(~note_advance,~nested,body,Run{SetAt{i,Enlarge{Here{left}},ls},EmptyStack{},state},m,0n,0n,budget)
+
+def note_count(value: Slot) -> Nat:
+  match value:
+    case Offset{x}: B.low(32n,x)
+    case _: 0n
+
+# A bound that is not a known number says nothing about the turns.
+def note_counted(value: Slot) -> Bool:
+  match value:
+    case Offset{x}: True{}
+    case _: False{}
+
+def note_zero_loop(counter: Slot, base: Slot, +count: Nat, +body: Code, +i: Nat, c: Nat, +ls: Locals, state: State, +m: Nat, +budget: Nat) -> Flow:
+  match counter base state:
+    case Flag{False{}} Frame{+at} Linking{Copying{Saved{},+top,Unknown{}},+fields,Nil{},FrameView{+from,+size}}:
+      +frame : Locals = SetAt{2n+i,Unknown{},SetAt{1n+i,Unknown{},SetAt{c,Enlarge{FillBound{}},ls}}}
+      again = note_cleared(note_clear(1n,body,i,frame,top,from,size,m,budget),False{})
+      ends = note_cleared(note_clear(0n,body,i,frame,top,from,size,m,budget),True{})
+      inside = Bool.and(Nat.is_eq(at,from),Nat.is_le(Nat.mul(count,4n),size))
+      done : Locals = SetAt{2n+i,Unknown{},SetAt{1n+i,Unknown{},SetAt{i,Unknown{},ls}}}
+      Fork{Bool.and(inside,Bool.and(again,ends)),
+        Jump{0n,done,index_state(Copying{Saved{},top,Unknown{}},fields,FrameView{from,size})},Trap{}}
+    case _ _ _: Trap{}
+
+def note_inner(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
+  match body:
+    # The runtime helpers leave their loops at once.
+    case Step{ReadAliases{},tail}: loop_result(Step{ReadAliases{},tail},ls,state,first)
+    case Loop{inner,tail}: loop_result(Loop{inner,tail},ls,state,first)
+    case Step{Get{2n},Step{Eqz32{},tail}}: loop_result(Step{Get{2n},Step{Eqz32{},tail}},ls,state,first)
+    case other: note_rounds(~nested,other,ls,state,m)
+
+def note_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
+  match body:
+    case Step{Get{+i},Step{Get{+c},Step{Ge32{},Step{BrIf{1n},Step{Get{+b},tail}}}}}:
+      +ls = ls
+      visit : Code = Step{Get{i},Step{Get{c},Step{Ge32{},Step{BrIf{1n},Step{Get{b},tail}}}}}
+      Fork{Bool.and(note_counted(get(ls,c)),Bool.and(outside(c,i),outside(b,i))),note_zero_loop(get(ls,i),get(ls,b),note_count(get(ls,c)),visit,i,c,ls,state,m,limit),Trap{}}
+    case Step{ReadAliases{},tail}: loop_result(Step{ReadAliases{},tail},ls,state,first)
+    case Loop{inner,tail}: loop_result(Loop{inner,tail},ls,state,first)
+    case Step{Get{2n},Step{Eqz32{},tail}}: loop_result(Step{Get{2n},Step{Eqz32{},tail}},ls,state,first)
+    case other: note_rounds(~note_inner,other,ls,state,m)
+
+def run_placed(+code: Code, +ls: Locals, m: Nat) -> S.Value:
+  +room = allowance(code)
+  rebuilt_answer(dispatch(~note_advance,~note_loop,~note_call,code,index_enter(ls,get(ls,0n)),m,room,room,room))
 
 # A function can first build its result as a local record. The result
 # address and the stack frame are disjoint. The frame starts with that

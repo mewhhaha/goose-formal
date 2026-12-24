@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter, defaultdict
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -11,6 +12,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from tools import workers
 from trusted import modulecheck, syntax
 from trusted.capture import TABLES, Projection, ReadTable, called_functions, chain, read_root
 from trusted.contracts import unique_keys
@@ -186,9 +188,10 @@ def summarize(folder, archive, calls, replay):
     modules, families, blockers = defaultdict(list), defaultdict(list), defaultdict(list)
     first = Counter()
     rows = []
-    for root, (name, line, index) in declared.items():
+    # Reading every function is most of the work. The processes share the IR.
+    diagnoses = workers.ordered(lambda root: diagnose(ir, root, sources), declared, min(os.cpu_count(), 4))
+    for (root, (name, line, index)), (failure, blocker) in zip(declared.items(), diagnoses, strict=True):
         module = ir["sources"][index]
-        failure, blocker = diagnose(ir, root, sources)
         if failure is not None:
             first[re.sub(r"\b[0-9]+\b", "*", failure)] += 1
             blockers[blocker].append(root)

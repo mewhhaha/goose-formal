@@ -407,6 +407,28 @@ returns the first row in the bucket of a hash. Its
 there is a type that it does not cover yet. The [law](../examples/tables/type-find/LAWS.bend)
 gives the answer and the record after the call.
 
+### Number the rows of a table
+
+[`node_extra_index`](../examples/tables/node-extras) returns the row of
+`node_extras` that belongs to a node, and adds the row if there is none. An
+array holds the number of each row plus one, so zero means no row. A
+non-negative id is a position in `node_extra_direct`, which is filled with
+zeros up to that position first. A negative id is looked up in the hash table
+`node_extra_slots`, which is rebuilt with twice the size at half load.
+
+[`X.result`](../src/NodeExtras.bend) defines the result. Two more
+[laws](../examples/tables/node-extras/LAWS.bend) describe it. An entry that
+exists is used again and changes nothing. After any call the entry of the id
+is the answer plus one, and that row holds the id. For a direct entry that
+existed before, the second law assumes that its row was the right one,
+because the function does not check it.
+
+The [condition](../examples/tables/node-extras/conditions.json) keeps the
+lengths and the id below 2³⁰, since an entry has 32 bits. For a direct entry
+it says that the entry names an existing row. For a negative id it says that
+the hash table is empty or satisfies the condition of `node_extra_slot`, and
+that a rebuild finds a free slot for every row with a negative node.
+
 ### Beside a record update
 
 A void body that edits its record can also make one call to a stream
@@ -2355,6 +2377,8 @@ a parameter or a JSON array with the operation first.
 | `["earlier", table, column]` | Every signed link is negative or points to a strictly earlier row |
 | `["below", table, column, limit]` | Every signed entry of the column is negative or smaller than the i64 limit. The limit counts as unsigned, so a negative one allows every entry. See the [hash index](../examples/tables/type-index) |
 | `["short-cells", table, column]` | Every cell of the signed i32 column is a 32-bit pattern. Tables in memory always satisfy this |
+| `["single-cells", table]` | Every row of an array of numbers is one cell. Tables in memory always satisfy this |
+| `["negatives", table, column]` | Number of rows whose i32 cell is negative, usable as i64 in signed comparisons. See the [node extras](../examples/tables/node-extras) |
 | `["rows-within", table, column, target]` | [Every signed link](#rows-in-a-second-table) is negative or names a row of the target table |
 | `["valid-runs", table, first, count, target]` | Each row names an empty run or a [run of rows](#runs-of-rows) inside the target table |
 | `["child-lists", table, first, next, [column, ...]]` | Every row has a finite list of children, and each other child is negative or a row |

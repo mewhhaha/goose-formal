@@ -44,14 +44,17 @@ def automatic(capture, names):
     return "\n".join(lines)
 
 
-def conditional_run(writer, contracts):
+def conditional_run(writer, contracts, placed=None):
     """Whether the compiled run is only claimed under the entry condition.
 
     A writer beside records prints a number of a table through a call. The
     source prints the stored number and the machine its 64 bits, which are
     the same only if the condition says that the number fits.
+
+    The machine for index arrays counts its loops by the lengths of the
+    arrays, which is enough for the inputs that the condition admits.
     """
-    return bool(writer and writer.get("deferred") and "position" in writer
+    return bool((placed or writer and writer.get("deferred") and "position" in writer)
                 and contracts and contracts.entry)
 
 
@@ -125,7 +128,7 @@ law {law}:
             context += "  for +dest: Nat\n"
         machine = capture.machine("Target.", ", ".join(names), target[0].metadata)
         transport = "Target.compiled"
-        guard = ", allowed" if conditional_run(capture.writer, contracts) else ""
+        guard = ", allowed" if conditional_run(capture.writer, contracts, capture.placed) else ""
     else:
         machine = f"G.eval(C.tree(), C.inputs({args}), S.Modulo{{m}})"
         transport, guard = "preservation", ""
