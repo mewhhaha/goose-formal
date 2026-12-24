@@ -2369,6 +2369,7 @@
   {"function": "life_watch_fp_clear", "module": "checker_lifetimes.goose", "auto": true},
   {"function": "cc_scratch_reset", "module": "codegen_c.goose", "auto": true},
   {"function": "life_isl_clear_dec_tables", "module": "checker_lifetimes.goose", "auto": true},
+  {"function": "cg_ws_clear_pending", "module": "codegen.goose", "auto": true},
   {"function": "watch_syntax_slot", "module": "watch.goose", "auto": true, "contracts": "step_writers/watch_syntax_slot.json"},
   {"function": "watch_chk_note_call", "module": "checker.goose", "auto": true, "contracts": "step_writers/watch_chk_note_call.json"},
   {"function": "check_defer_pointee", "module": "checker.goose", "auto": true, "contracts": "step_writers/check_defer_pointee.json"},

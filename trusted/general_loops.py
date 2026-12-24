@@ -146,8 +146,8 @@ class GeneralLoops:
             # The other arm of a guard can be a guard itself.
             return self.loop_statements(fn, [block], scope.copy(), place)
         self.record(block)
-        require(block["kind"] == 11 and block["next"] == block["coerced_type"] == block["captures"] == -1,
-                "expected a block")
+        require(block["kind"] == 11 and block["type_id"] in (-1, 0)
+                and block["next"] == block["coerced_type"] == block["captures"] == -1, "expected a block")
         return self.loop_statements(fn, self.siblings(block["first"]), scope.copy(), place)
 
     def loop_statements(self, fn, items, scope, place):

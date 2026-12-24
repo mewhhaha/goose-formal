@@ -10350,9 +10350,14 @@ fn loop_head(ir: IR, f: Node, bs: Binding[>..]&, id: i64, targets: i64, work: Wo
     return LoopHead { seeds, steps, test, load, limit, names };
 }
 
+// A block without a value. Its type is -1 when it always leaves.
+fn plain_block(ir: IR, id: i64) -> bool {
+    return id >= 0 && ir.nodes[id].kind == N_BLOCK && ir.nodes[id].ty <= 0;
+}
+
 recursive fn emit_loop(ir: IR, f: Node, bs: Binding[>..]&, id: i64, place: LoopPlace, work: Work&, out: u8[>..]&) {
     let n = ir.nodes[id];
-    if n.ty != 0 || n.third >= 0 || n.right < 0 || ir.nodes[n.right].kind != N_BLOCK {
+    if n.ty != 0 || n.third >= 0 || !plain_block(ir, n.right) {
         reject(ir, n, "expected an ordinary loop");
     }
     let count = bs.len;
@@ -10490,8 +10495,8 @@ recursive fn emit_loop_statements(ir: IR, f: Node, bs: Binding[>..]&, id: i64, p
         emit_loop_statements(ir, f, bs, behind(ir, id, place), place, work, out);
         out.push(')');
     } else if n.kind == N_IF {
-        if n.left < 0 || ir.nodes[n.left].ty != BOOL || n.ty != 0 || n.right < 0 || ir.nodes[n.right].kind != N_BLOCK ||
-           (n.third >= 0 && ir.nodes[n.third].kind != N_BLOCK && (ir.nodes[n.third].kind != N_IF || ir.nodes[n.third].next >= 0)) { reject(ir, n, "expected a Boolean guard"); }
+        if n.left < 0 || ir.nodes[n.left].ty != BOOL || n.ty != 0 || !plain_block(ir, n.right) ||
+           (n.third >= 0 && !plain_block(ir, n.third) && (ir.nodes[n.third].kind != N_IF || ir.nodes[n.third].next >= 0)) { reject(ir, n, "expected a Boolean guard"); }
         // Both arms continue behind the guard with the same text.
         var rest = place.end;
         let more = behind(ir, id, place) >= 0;

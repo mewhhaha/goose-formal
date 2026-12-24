@@ -55,6 +55,9 @@ const UPDATES = {
   coro_reset([c]) { reset(c); },
   cc_scratch_reset([s]) { reset(s); },
   life_isl_clear_dec_tables([module]) { reset(module); },
+  cg_ws_clear_pending([module]) {
+    reset(module, {cg_ws_pend_active: 0n, cg_ws_pend_is_aot: 0n, cg_ws_pend_same_layout: 0n, cg_ws_pend_sid: -1n, cg_ws_pend_payload_len: 0n});
+  },
   watch_chk_clear_syn_cache([module]) { reset(module); },
   driver_stats_clear([module]) { reset(module, {ws_stats_valid: 0n, ws_stats_functions: 0n}); },
   cg_watch_wasm_clear([module]) {
