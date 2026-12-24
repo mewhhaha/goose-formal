@@ -1,0 +1,74 @@
+import Base
+import ./NodeExtraHashed.bend as H
+import ./NodeExtraHashedRun.bend as G
+import ./NodeExtraInsert.bend as I
+import ./NodeExtraLoops.bend as L
+import ./NodeExtraMachine.bend as N
+import ./NodeExtraQuery.bend as Q
+import ./NodeExtraRebuild.bend as Y
+import ./NodeExtras.bend as X
+import ./NodeExtraSearch.bend as T
+import ./NodeExtraSteps.bend as P
+import ./ProbeResult.bend as D
+import ./ProbeTable.bend as B
+import ./Semantics.bend as S
+import ./Signed.bend as Z
+import ./Trek.bend as K
+import ./Wasm.bend as W
+
+# The compiled function gives the row of a negative id, or a new one, and
+# leaves the record that the source leaves.
+
+# The compiled search of a table that is ready for it.
+def replied(+h: X.Hash, +hash: T.Hashed(h), +nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2,Nat>>, +direct: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +count: Nat, +id: Nat, +p: N.Place, +m: Nat,
+            +ready: T.Ready(slots,S.rows(extras))) -> Q.Reply(N.search(),nodes,slots,direct,extras,count,id,p,m,X.position(h,slots,extras,id)):
+  Q.found(h,hash,nodes,slots,direct,extras,count,id,p,m,ready,T.answered(h,hash,slots,extras,id,ready),D.answer(slots,extras,id,B.shape(slots,S.rows(extras),
+    %Equal.sym(Bool,S.ready(slots,S.rows(extras)),True{},ready) : {S.bit(_) == S.bit(True{}) : S.Value} {==})))
+
+def inside(+h: X.Hash, +hash: T.Hashed(h), +slots: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +id: Nat, +ready: T.Ready(slots,S.rows(extras))) -> {Nat.is_lt(X.position(h,slots,extras,id),S.rows(slots)) == True{} : Bool}:
+  Pair.snd({D.start(1n+S.rows(slots),slots,extras,id,S.Exact{}) == S.word(X.position(h,slots,extras,id)) : S.Value},{Nat.is_lt(X.position(h,slots,extras,id),S.rows(slots)) == True{} : Bool},T.answered(h,hash,slots,extras,id,ready))
+
+def Ends(+query: W.Code, +h: X.Hash, +nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2,Nat>>, +direct: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +count: Nat, +id: Nat, +p: N.Place, +m: Nat) -> Type:
+  G.Ran(query,nodes,slots,direct,extras,count,id,p,m,X.answer(B.get(slots,X.position(h,slots,extras,id)),S.rows(extras),X.record(nodes,slots,direct,extras,count),X.hashed(h,nodes,slots,direct,extras,count,id)))
+
+def full(b: Bool, +slots: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +fit: I.Fit(b,slots,extras), +same: {b == True{} : Bool}) -> I.Fit(True{},slots,extras):
+  %same : I.Fit(_,slots,extras)
+  fit
+
+def overfull(n: Nat) -> {Bool.not(Nat.is_lt(n,0n)) == True{} : Bool}:
+  match n:
+    case 0n: {==}
+    case 1n+k: {==}
+
+def whole(slots: List<&2,List<&2,Nat>>, +w: Nat, +depth: Y.Depth(w), +h: X.Hash, +hash: T.Hashed(h), +nodes: List<&2,List<&2,Nat>>, +direct: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +count: Nat, +id: Nat, +p: N.Place, +m: Nat,
+          +neg: {Z.high(63n,id) == True{} : Bool}, +few: P.Few(S.rows(extras)), +some: P.Few(count), +small: P.Few(S.rows(slots)), +cells: {S.single_rows(slots) == True{} : Bool},
+          +fit: I.Fit(X.crowded(slots,count),slots,extras), +view: H.View(slots,S.rows(extras))) -> Ends(N.search(),h,nodes,slots,direct,extras,count,id,p,m):
+  match slots:
+    case Nil{}:
+      +o = overfull(Z.twice(count))
+      +room = full(X.crowded(Nil{},count),Nil{},extras,fit,o)
+      +t = X.rebuilt(h,Nil{},extras)
+      +ready = I.searchable(True{},w,depth,h,Nil{},extras,few,room)
+      %Equal.sym(Nat,B.get(Nil{},X.position(h,Nil{},extras,id)),0n,H.none(X.position(h,Nil{},extras,id))) :
+        G.Ran(N.search(),nodes,Nil{},direct,extras,count,id,p,m,X.answer(_,S.rows(extras),X.record(nodes,Nil{},direct,extras,count),X.hashed(h,nodes,Nil{},direct,extras,count,id)))
+      %Equal.sym(Bool,X.crowded(Nil{},count),True{},o) : G.Ran(N.search(),nodes,Nil{},direct,extras,count,id,p,m,G.made(h,nodes,I.table(_,h,Nil{},extras),direct,extras,count,id))
+      G.begins(N.search(),nodes,Nil{},direct,extras,count,id,p,m,w,depth,h,hash,neg,few,some,small,cells,o,room,{==},
+        replied(h,hash,nodes,t,direct,extras,count,id,p,m,ready),inside(h,hash,t,extras,id,ready))
+    case +a <> +rest:
+      +j = X.position(h,a <> rest,extras,id)
+      +t = I.table(X.crowded(a <> rest,count),h,a <> rest,extras)
+      +ready = I.searchable(X.crowded(a <> rest,count),w,depth,h,a <> rest,extras,few,fit)
+      +here = inside(h,hash,a <> rest,extras,id,view)
+      G.finds(B.get(a <> rest,j),N.search(),nodes,a <> rest,direct,extras,count,id,p,m,j,w,depth,h,hash,neg,few,some,small,cells,fit,
+        replied(h,hash,nodes,a <> rest,direct,extras,count,id,p,m,view),here,{==},H.light(a <> rest,S.rows(extras),j,H.linked(a <> rest,S.rows(extras),view),here),{==},{==},{==},
+        replied(h,hash,nodes,t,direct,extras,count,id,p,m,ready),inside(h,hash,t,extras,id,ready),{==})
+
+# The search is back in the code of the function.
+def ran(+w: Nat, +depth: Y.Depth(w), +h: X.Hash, +hash: T.Hashed(h), +nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2,Nat>>, +direct: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +count: Nat, +id: Nat, +p: N.Place, +m: Nat,
+        +neg: {Z.high(63n,id) == True{} : Bool}, +cells: {S.single_rows(slots) == True{} : Bool}, +facts: H.Facts(slots,extras,count,id)) ->
+  {W.rebuilt_answer(K.run(~W.note_loop,N.code(),N.start(nodes,slots,direct,extras,count,id,p),m,8288n,8288n,8288n)) ==
+   X.answer(B.get(slots,X.position(h,slots,extras,id)),S.rows(extras),X.record(nodes,slots,direct,extras,count),X.hashed(h,nodes,slots,direct,extras,count,id)) : S.Value}:
+  (+few,(+some,(+small,(+fits,(+fit,+view))))) = facts
+  %L.asked() : {W.rebuilt_answer(K.run(~W.note_loop,_,N.start(nodes,slots,direct,extras,count,id,p),m,8288n,8288n,8288n)) ==
+    X.answer(B.get(slots,X.position(h,slots,extras,id)),S.rows(extras),X.record(nodes,slots,direct,extras,count),X.hashed(h,nodes,slots,direct,extras,count,id)) : S.Value}
+  whole(slots,w,depth,h,hash,nodes,direct,extras,count,id,p,m,neg,few,some,small,cells,fit,view)
