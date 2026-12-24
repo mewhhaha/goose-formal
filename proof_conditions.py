@@ -28,6 +28,17 @@ def number(term):
     return term.args[0] if term.name == "#" else None
 
 
+def expanded(term):
+    """The word that a list of seven-bit groups spells at 32 bits."""
+    if term.name != "Bits_3a_expand" or number(term.args[1]) != 32:
+        return None
+    groups, word, shift = term.args[0], 0, 0
+    while groups.name == ".Con":
+        word |= number(groups.args[0]) << shift
+        groups, shift = groups.args[1], shift + 7
+    return word
+
+
 class Names:
     """Spell a term of the evaluation as an expression of a condition."""
 
@@ -102,12 +113,31 @@ class Names:
                 return ["mask", number(term.args[0]), left[0], right[0]], "word"
         if term.name == "Bits_3a_low" and number(term.args[0]) == 64:
             return self.value(term.args[1])
-        if term.name == "Semantics_3a_sum":
-            left, right = map(self.value, term.args[-2:])
-            sign = {".Semantics_3a_Plus": "i64.add", ".Semantics_3a_Minus": "i64.sub"}.get(term.args[0].name, "i64.add")
+        if term.name in ("Semantics_3a_sum", "Semantics_3a_difference") and number(term.args[0]) == 64:
+            left, right = map(self.value, term.args[1:])
+            sign = "i64.add" if term.name == "Semantics_3a_sum" else "i64.sub"
             if left and right and {left[1], right[1]} <= {"i64", "literal"}:
                 return [sign, left[0], right[0]], "i64"
+        if term.name == "Semantics_3a_multiply" and number(term.args[0]) == 64:
+            return self.scaled("i64.mul", *term.args[1:])
+        if term.name == "Semantics_3a_bound__result" and number(term.args[1]) == 64:
+            return self.from_boundary({"Plus": "i64.add", "Minus": "i64.sub"}, term.args[0], *term.args[2:])
         return None
+
+    def scaled(self, op, a, b):
+        """A product with a constant power of two, given by its exponent."""
+        factor = self.value(a)
+        if factor and factor[1] == "i64" and b.name == "Semantics_3a_factor" and b.args[0] == a:
+            return [op, factor[0], 1 << number(b.args[1])], "i64"
+        return None
+
+    def from_boundary(self, names, op, sign, bits, right):
+        """A sum or difference with the largest or smallest number of a width as its left side."""
+        other = self.value(right)
+        if not other or other[1] != "i64":
+            return None
+        limit = 1 << number(bits)
+        return [names[op.name.rpartition("_")[2]], -limit if sign == Term(".True") else limit - 1, other[0]], "i64"
 
     def test(self, pivot, cases):
         """A condition that holds exactly when the test has one of these outcomes."""
@@ -140,9 +170,16 @@ class Names:
             found = op and [op, sides[0][0], sides[1][0]]
         elif pivot.name == "Signed_3a_high" and number(pivot.args[0]) == 63 and sides[1] and sides[1][1] == "i64":
             found = ["negative", sides[1][0]]
-        elif pivot.name == "Semantics_3a_product__fits" and all(sides):
-            found = ["mul-safe", sides[0][0], sides[1][0]]
-        return found and (found if cases == ("True",) else ["!", found])
+        elif pivot.name == "Bits_3a_matches" and sides[1] and sides[1][1] == "i32":
+            word = expanded(pivot.args[0])
+            if word is not None and word >= 1 << 31:
+                found = ["==", sides[1][0], ["i32", word - (1 << 32)]]
+        elif pivot.name == "Semantics_3a_product__fits":
+            found = self.scaled("mul-safe", *pivot.args)
+        elif pivot.name == "Semantics_3a_bound__safe" and number(pivot.args[1]) == 63:
+            found = self.from_boundary({"Plus": "add-safe", "Minus": "sub-safe"}, pivot.args[0], *pivot.args[2:])
+        found = found[0] if isinstance(found, tuple) else found
+        return found and (found if cases == ("True",) else negated(found))
 
 
 OPERATIONS = {
@@ -162,6 +199,8 @@ class Paths(Search):
         if test in self.decided:
             return self.decided[test]
         a, b = test.args
+        if a == b:
+            return "EQ"
         if test.name != "Nat.cmp":
             other = Term("Signed_3a_compare32", (a.args[2], b)) if a.name == "Bits_3a_extend" and test.name == "Signed_3a_compare" else None
             return self.decided.get(other) if b == ZERO else None
@@ -255,8 +294,27 @@ class Condition:
         return result
 
 
+def negated(test):
+    return ["!=", *test[1:]] if test[0] == "==" else ["!", test]
+
+
+def opposite(a, b):
+    """Whether one of the two always holds, as far as their spelling shows it."""
+    if a == negated(b) or b == negated(a):
+        return True
+    # A length is never negative, so both orders read it as the same number.
+    return any(x[0] == "signed<=" and x[2] == 0 and x[1][0] == "len" and y == ["<", 0, x[1]]
+               for x, y in ((a, b), (b, a)) if isinstance(x[1], list))
+
+
+def alternatives(test):
+    return [test] if test[0] != "||" else [part for side in test[1:] for part in alternatives(side)]
+
+
 def either(a, b):
     if a is True or b is True:
+        return True
+    if a and b and any(opposite(x, y) for x in alternatives(a) for y in alternatives(b)):
         return True
     return b if a is False else a if b is False else ["||", a, b]
 

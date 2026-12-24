@@ -2149,6 +2149,22 @@ prove that at least one input is admitted. They never limit the universal
 proof. A satisfiable condition can need a witness outside the search.
 Use a proof directory to supply one.
 
+## Finding a condition
+
+A function without loops and recursion needs no condition written by hand:
+
+```sh
+python3 tools/find_condition.py --module checker_lifetimes.goose --out /tmp/conditions life_leaf_stamp
+```
+
+The tool follows the captured source to every fault and every broken
+condition of a planned callee, and joins what excludes them. The file it
+writes goes to `--contracts`. The result is a proposal: the proof has to
+show that it is enough, and every caller has to meet it. Where a condition
+cannot express a test of the function, the tool asks for more than
+necessary and says so. Read the result for such a demand, or for one that
+no caller meets.
+
 ## Writing a condition
 
 Use a nonempty JSON list. Each rule must identify one declaration
