@@ -45,7 +45,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "VisitMachine.bend", "LinearDecision.bend", "LinearSource.bend", "PathUse.bend", "WalkFrame.bend",
                      "EncodedScalar.bend", "Sentinel.bend",
                      "ByteEntry.bend", "ByteField.bend", "ByteFrame.bend", "ByteGuard.bend", "ByteRound.bend",
-                     "ByteCallCode.bend", "ByteCallEntry.bend", "ByteCallFlow.bend", "ByteCallLoop.bend", "ByteCallTurn.bend", "ByteShape.bend",
+                     "ByteCallCode.bend", "ByteCallEntry.bend", "ByteCallFlow.bend", "ByteCallLoop.bend", "ByteCallTurn.bend", "ByteShape.bend", "ConstantRow.bend",
                      "FrameOwner.bend", "ByteCallSource.bend", "FrameOwnerCode.bend", "FrameOwnerEntry.bend", "FrameOwnerLast.bend",
                      "FrameOwnerMachine.bend", "FrameOwnerModel.bend", "FrameOwnerSafety.bend", "FrameOwnerSource.bend",
                      "FrameOwnerStart.bend", "FrameOwnerTurn.bend", "RoundFlow.bend", "SlotKind.bend",
