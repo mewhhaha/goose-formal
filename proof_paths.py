@@ -520,6 +520,8 @@ def eligible(capture, contracts):
     """Keep the specialized arithmetic lemmas for simple guarded reads."""
     if capture.report is not None:
         return not (contracts and contracts.calls and not contracts.entry)
+    if capture.built:
+        return not (contracts and contracts.calls)
     if (
         not (capture.tables or capture.arithmetic
              or any("G.CheckedSigned{6n," in d or "G.Ctz64{" in d for d in capture.definitions))
@@ -690,13 +692,15 @@ import ./Assume.bend as U
         reporter = wasm.get("report")
         images = [f"image{i}" for i, _ in enumerate(wasm.get("static_views", []))] if reporter is not None else []
         views = [f"ptr{i}" for i, t in enumerate(capture.parameters) if t == 12] if reporter is not None else []
-        vs = [*names, *views, *capture.record_pointers, *capture.table_pointers, *images]
+        vs = [*names, *views, *capture.record_pointers, *capture.table_pointers, *images, *(["dest"] if capture.built else [])]
         ps = [*vs, "m"]
         machine = Search(book, {**dict.fromkeys(ps, "Nat"), **params}, "part", predicate=capture.predicate)
         modulus = abstract("m")
         locals_ = book.invoke("Target_3a_inputs", tuple(map(abstract, vs)))
         code = book.invoke("Target_3a_code", ())
-        if reporter is None:
+        if capture.built:
+            compiled = book.invoke("Wasm_3a_run__built", (code, locals_, modulus))
+        elif reporter is None:
             compiled = book.invoke("Wasm_3a_run", (code, locals_, modulus))
         else:
             index = book.unquote(Term("#", (reporter,)))
@@ -733,6 +737,10 @@ import ./Assume.bend as U
 
 def propose(bend, run, source, modules, capture, contracts, expected, supplied_laws=False, wasm=None):
     book = inspect(bend, run, source, modules, expected)
+    return reduce(lambda: proof(book, capture, contracts, expected, "Target.bend" in modules, supplied_laws, wasm))
+
+
+def reduce(search):
     # BendTT represents naturals and lists as nested constructor pairs, so an
     # offset of a few thousand bytes in a record takes as many frames.
     # The recursion limit is shared by all threads. Keep another search
@@ -742,7 +750,7 @@ def propose(bend, run, source, modules, capture, contracts, expected, supplied_l
         limit = sys.getrecursionlimit()
         try:
             sys.setrecursionlimit(max(limit, 40000))
-            return proof(book, capture, contracts, expected, "Target.bend" in modules, supplied_laws, wasm)
+            return search()
         except RecursionError as exc:
             raise Unsupported("branch search reached the recursion limit") from exc
         except (IndexError, KeyError, StopIteration, Neutral) as exc:

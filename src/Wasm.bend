@@ -8009,3 +8009,122 @@ def run_values(+code: Code, +ls: Locals, m: Nat) -> S.Value:
   frame : State = Writing{Saved{},Nil{},Nil{},0n,0n,0n,Area{0n,BaseLocals{},Unknown{}}}
   start : Flow = Run{ls,EmptyStack{},Stores{prepare(ls,initial(get(ls,0n))),frame}}
   observe_values(drive(~values_step,~values_loop,code,start,m,10n,10n,allowance(code)))
+
+# A function can first build its result as a local record. The result
+# address and the stack frame are disjoint. The frame starts with that
+# record, so its bytes get the same fields, all unset at first.
+def unset_width(value: Slot) -> Nat:
+  match value:
+    case Column{0n,0n,width,Unknown{}}: column_size(width)
+    case _: 0n
+
+# The number of bytes in a packed record without any stored field.
+def unset_bytes(layout: Slot, +at: Nat) -> Maybe<&2,Nat>:
+  match layout:
+    case Entry{off,ordinal,value,rest}:
+      +size = unset_width(value)
+      Bool.pick(Maybe<&2,Nat>,Bool.and(Nat.is_eq(off,at),Nat.is_lt(0n,size)),unset_bytes(rest,Nat.add(at,size)),None{})
+    case Unknown{}: Some{at}
+    case _: None{}
+
+def exactly(size: Maybe<&2,Nat>, n: Nat) -> Bool:
+  match size:
+    case Some{k}: Nat.is_eq(k,n)
+    case None{}: False{}
+
+def within_frame(size: Maybe<&2,Nat>, top: Nat) -> Bool:
+  match size:
+    case Some{k}: Nat.is_le(k,top)
+    case None{}: False{}
+
+# A copy moves each field at its own offset and width. One missing field
+# or one with another type makes the whole copy unknown.
+def copy_value(layout: Slot, value: Slot, at: Nat, ordinal: Nat, rest: Slot) -> Slot:
+  match layout value:
+    case _ Unknown{}: Unknown{}
+    case Column{0n,0n,Dword{},Unknown{}} v: fill_field(dword_value(v),at,ordinal,rest)
+    case Column{0n,0n,Word{},Unknown{}} v: fill_field(first_value(Word{},v,True{}),at,ordinal,rest)
+    case Column{0n,0n,width,Unknown{}} v: fill_field(first_value(width,v,False{}),at,ordinal,rest)
+    case _ _: Unknown{}
+
+def copy_fields(layout: Slot, +source: Slot, done: Slot) -> Slot:
+  match layout:
+    case Entry{+off,ordinal,value,rest}:
+      copy_value(value,field(source,off),off,ordinal,copy_fields(rest,source,done))
+    case Unknown{}: done
+    case _: Unknown{}
+
+def drafted(result: State, sp: Slot, top: Nat, fields: Slot, ls: Locals, s: Stack) -> Flow:
+  match fields:
+    case Unknown{}: Trap{}
+    case cells: Run{ls,s,Stores{result,Copying{sp,top,cells}}}
+
+def delivered(fields: Slot, frame: State, ls: Locals, s: Stack) -> Flow:
+  match fields:
+    case Unknown{}: Trap{}
+    case cells: Run{ls,s,Stores{Editing{Saved{},cells},frame}}
+
+# Entering the frame lays out the record. Leaving it drops every field.
+def framed(+result: Slot, f: Flow) -> Flow:
+  match f:
+    case Run{ls,s,Copying{sp,+top,Unknown{}}}:
+      Bool.pick(Flow,within_frame(unset_bytes(result,0n),top),Run{ls,s,Stores{Editing{Saved{},result},Copying{sp,top,result}}},Trap{})
+    case Run{ls,s,Plain{sp}}: Run{ls,s,Stores{Editing{Saved{},result},Plain{sp}}}
+    case Fork{b,yes,no}: Fork{b,framed(result,yes),framed(result,no)}
+    case _: Trap{}
+
+def beside_draft(mine: Bool, i: Instr, s: Stack, ls: Locals, result: Slot, frame: State, m: Nat, budget: Nat) -> Flow:
+  match mine:
+    case True{}: ahead(frame,step_with(i,s,ls,Editing{Saved{},result},m,budget))
+    case False{}: beside(Editing{Saved{},result},step_with(i,s,ls,frame,m,budget))
+
+def other_step(+i: Instr, +s: Stack, ls: Locals, result: Slot, frame: State, m: Nat, budget: Nat) -> Flow:
+  beside_draft(record_operand(i,s),i,s,ls,result,frame,m,budget)
+
+# Assign a local in place. The list of locals then has the same shape
+# after both arms of a branch, whichever of them assigned one.
+def assigned(ls: Locals, +n: Nat, +value: Slot) -> Locals:
+  match ls:
+    case SetAt{+k,old,+rest}:
+      Bool.pick(Locals,Nat.is_eq(k,n),SetAt{k,value,rest},SetAt{k,old,assigned(rest,n,value)})
+    case other: SetAt{n,value,other}
+
+def draft_step(i: Instr, s: Stack, +ls: Locals, +result: Slot, +frame: State, m: Nat, budget: Nat) -> Flow:
+  match i s frame:
+    case Set{n} Push{v,rest} fr: Run{assigned(ls,n,v),rest,Stores{Editing{Saved{},result},fr}}
+    case Tee{n} Push{+v,rest} fr: Run{assigned(ls,n,v),Push{v,rest},Stores{Editing{Saved{},result},fr}}
+    case WriteFrame{} st fr: framed(result,step_with(WriteFrame{},st,ls,fr,m,budget))
+    case Copy{} Push{Small{+n},Push{Record{ptr,0n,+cells},Push{Frame{0n},rest}}} Copying{sp,top,old}:
+      Bool.pick(Flow,exactly(unset_bytes(result,0n),n),drafted(Editing{Saved{},result},sp,top,copy_fields(result,cells,Unknown{}),ls,rest),Trap{})
+    case Copy{} Push{Small{+n},Push{Record{ptr,0n,+cells},Push{Mutable{dest,0n,initial},rest}}} fr:
+      Bool.pick(Flow,exactly(unset_bytes(result,0n),n),delivered(copy_fields(result,cells,Unknown{}),fr,ls,rest),Trap{})
+    case Copy{} Push{Small{+n},Push{Frame{0n},Push{Mutable{dest,0n,initial},rest}}} Copying{sp,top,+cells}:
+      Bool.pick(Flow,exactly(unset_bytes(result,0n),n),delivered(cells,Copying{sp,top,cells},ls,rest),Trap{})
+    case Copy{} _ _: Trap{}
+    case Store32{off} Push{v,Push{Frame{at},rest}} Copying{sp,top,cells}:
+      drafted(Editing{Saved{},result},sp,top,overwrite32(cells,Nat.add(at,off),v),ls,rest)
+    case StoreByte{} Push{v,Push{Frame{at},rest}} Copying{sp,top,cells}:
+      drafted(Editing{Saved{},result},sp,top,overwrite(cells,at,v,False{}),ls,rest)
+    case Store64{} Push{v,Push{Frame{at},rest}} Copying{sp,top,cells}:
+      drafted(Editing{Saved{},result},sp,top,overwrite(cells,at,v,True{}),ls,rest)
+    case op st fr:
+      other_step(op,st,ls,result,fr,m,budget)
+
+def draft_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
+  match state:
+    case Stores{Editing{Saved{},result},frame}: draft_step(i,s,ls,result,frame,m,budget)
+    case _: Trap{}
+
+# The frame has to be released, and the result has to be the record itself.
+def observe_draft(f: Flow) -> S.Value:
+  match f:
+    case Run{ls,stack,Stores{Editing{Saved{},fields},Plain{Saved{}}}}: built(stack,Editing{Saved{},fields})
+    case Fork{b,yes,no}: S.choose(S.bit(b),observe_draft(yes),observe_draft(no))
+    case _: S.Fault{}
+
+def draft_run(+code: Code, f: Flow, m: Nat, budget: Nat) -> Flow:
+  drive(~draft_advance,~link_loop,code,f,m,10n,10n,budget)
+
+def run_drafted(+code: Code, +ls: Locals, m: Nat) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},Stores{prepare(ls,Plain{Saved{}}),Plain{Saved{}}}}
+  observe_draft(draft_run(code,start,m,allowance(code)))

@@ -1503,6 +1503,10 @@ def audit_built(capture):
                 if n["kind"] == 26 and n["type_id"] == item["id"]]
     expected = {"name": tokens[decl["token"]], "id": item["id"], "declaration": decl["id"], "fields": fields,
                 "types": types, "offsets": offsets, "bytes": size}
+    # A changeable copy lives in the frame until the function returns it.
+    drafts = [n["id"] for n in capture["nodes"] if n["kind"] == 10 and n["type_id"] == item["id"]]
+    if drafts:
+        expected["local"], = drafts
     if (not fields or item["size"] != size
             or repr({k: v for k, v in built.items() if k != "literals"}) != repr(expected)
             or sorted(built.get("literals", []), key=lambda x: x["item"]) != sorted(literals, key=lambda x: x["item"])):
@@ -1656,6 +1660,14 @@ def projected_fields(capture, record, stored=None):
                 and nodes[nodes[n["left"]]["left"]]["kind"] == 21}
     # The record behind a stored reference may have the type of a parameter.
     used = {n["symbol"] for n in nodes.values() if n["kind"] == 21 and n["id"] not in followed}
+    # A copy of a whole record into the result reads every field.
+    built = capture["functions"][0].get("built")
+    if built and record["element"] == built["id"]:
+        owners = {n["left"] for n in nodes.values() if n["kind"] == 21}
+        local = nodes[built["local"]]["symbol"] if "local" in built else None
+        if any(n["kind"] in (17, 18) and n["type_id"] == built["id"] and n["id"] not in owners
+               and n["symbol"] != local for n in nodes.values()):
+            used |= set(record["fields"])
     through = {nodes[n["left"]]["symbol"] for n in nodes.values()
                if n["kind"] == 21 and nodes[n["left"]]["kind"] == 21} & set(record["fields"])
     if len(through) > 1 or through and "keyed" not in capture["functions"][0]:
@@ -2074,7 +2086,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                     "reference", "writer", "product", "receiver", "link", "revision", "emission", "guarded_push", "edit_append",
                     "extension", "walk", "walks", "span", "stores", "resized", "rewrites", "rebuild", "keyed", "output", "trace",
                     "fold", "descent", "descent_query", "deep", "nest", "rounds", "inner_walk", "word_cell", "offset_ref",
-                    "row_argument", "append_field", "collected", "row_search", "float_frame"))
+                    "row_argument", "append_field", "collected", "row_search", "float_frame", "built"))
                 or target is not None and type(target.get("report")) is not int):
             raise ValueError("invalid error report")
     elif any("report" in fn for fn in capture["functions"]) or target is not None and "report" in target:
@@ -3168,7 +3180,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
         elif signature.get("extension"):
             runner = f"(Wasm_3a_run__extension +Target_3a_code +{slots} x{m})"
         elif signature.get("built"):
-            runner = f"(Wasm_3a_run__built +Target_3a_code +{slots} x{m})"
+            run = "drafted" if "local" in signature["built"] else "built"
+            runner = f"(Wasm_3a_run__{run} +Target_3a_code +{slots} x{m})"
         elif signature.get("receiver") is not None and signature["results"]:
             if walk is None:
                 runner = f"(Wasm_3a_run__answer Target_3a_code {slots} x{m})"

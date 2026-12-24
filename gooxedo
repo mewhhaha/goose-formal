@@ -17,6 +17,7 @@ from threading import Lock
 
 import checkpoints
 import proof_machine
+import proof_drafts
 import proof_paths
 import proof_recursion
 import proof_search
@@ -294,7 +295,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "TypeHash.bend", "BucketIndex.bend", "Links.bend", "SliceChain.bend", "Chains.bend",
                      "PathComplete.bend", "PathBound.bend", "PathLoop.bend", "WalkFinish.bend", "NodeWalk.bend", "NodeMachine.bend", "PathSource.bend",
                      "PathBranch.bend", "PathMachine.bend", "Token.bend", "TokenMachine.bend",
-                     "ByteMatch.bend", "SelectedFlow.bend", "StaticCompare.bend", "StaticViews.bend", "RecordCompare.bend", "OptionChain.bend", "OptionSource.bend",
+                     "ByteMatch.bend", "SelectedFlow.bend", "Drafts.bend", "StaticCompare.bend", "StaticViews.bend", "RecordCompare.bend", "OptionChain.bend", "OptionSource.bend",
                      "TokenLoop.bend", "TokenSite.bend", "TokenCall.bend", "TokenBranch.bend",
                      "ParserBounds.bend", "ParserLiteral.bend", "ParserMachine.bend", "LookMachine.bend",
                      "ByteScan.bend", "Each.bend", "Window.bend", "TokenWindow.bend", "WindowMachine.bend", "TokenCompare.bend", "KeywordMachine.bend",
@@ -722,6 +723,10 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
             if recursive:
                 proof, backend = proof_recursion.propose(bend, run, ROOT / "src", modules, model.decode(), captured,
                                                          contracts, expected, supplied_laws)
+            elif captured.built and "local" in captured.built:
+                proof, backend = proof_drafts.propose(bend, run, ROOT / "src", modules, captured)
+                if proof is None or contracts is not None or post is not None or supplied_laws:
+                    proof = proof_search.script(captured, contracts, post, supplied_laws)
             else:
                 proof, backend = proof_paths.propose(bend, run, ROOT / "src", modules, captured,
                                                      contracts, expected, supplied_laws,

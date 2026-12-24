@@ -807,7 +807,8 @@ class Capture:
             return f"W.run_extension({args})"
         if "built" in self.evidence["functions"][0]:
             require(bound is None, "unexpected walk in a function that returns a record")
-            return f"W.run_built({args})"
+            drafted = "local" in self.evidence["functions"][0]["built"]
+            return f"W.run_{'drafted' if drafted else 'built'}({args})"
         if publishes(self.evidence["functions"][0]):
             return f"W.walk_answer({args}, p{bound})" if bound is not None else f"W.run_answer({args})"
         if walk_parameters(self.evidence["functions"][0]) is not None:
@@ -1184,6 +1185,8 @@ class Projection:
         self.printing = False
         self.products = {}
         self.built = {}
+        # Changeable local copies of the returned record, by symbol.
+        self.drafts = {}
         self.row_slices = {}
         self.records = {}
         self.byte_reads = []
@@ -1315,14 +1318,121 @@ class Projection:
                 default = row(self.nodes, row(self.nodes, part["symbol"])["right"])
                 self.record(default)
                 require((default["kind"], default["token"]) == (value["kind"], value["token"]), "wrong field default")
-            # A negated literal in the i32 range keeps its i64 type.
-            narrow = (ty, value["type_id"]) == (4, 5)
-            require(narrow or value["type_id"] == ty, "conversion in a field initializer")
-            values.append(self.low_literal(value["id"]) if narrow else self.term(value["id"], scope))
+            values.append(self.field_value(value, ty, scope))
         tree = "G.EmptyFields{}"
         for i, value in reversed(list(enumerate(values))):
             tree = f"G.Fields{{{i}n, {value}, {tree}}}"
         return tree
+
+    def field_value(self, value, ty, scope):
+        """The new value of one field of a returned record."""
+        # A negated literal in the i32 range keeps its i64 type.
+        narrow = (ty, value["type_id"]) == (4, 5)
+        require(narrow or value["type_id"] == ty, "conversion in a field of a returned record")
+        return self.low_literal(value["id"]) if narrow else self.term(value["id"], scope)
+
+    def whole_record(self, n, scope):
+        """A copy of a complete record, from a local or a parameter. It reads every field."""
+        name = n
+        if n["kind"] == 18:
+            self.record(n)
+            require(n["integer"] == 23 and n["coerced_type"] == n["captures"] == -1, "expected implicit dereference")
+            name = row(self.nodes, n["left"])
+        slot, ref = self.ref_name(name, scope)
+        layout = self.built[n["type_id"]]
+        require(ref["element"] == n["type_id"] and ref["fields"] == layout["fields"] and "observed" in ref,
+                "expected a record of the returned type")
+        if name["symbol"] not in self.drafts:
+            for ordinal, (field, ty, offset) in enumerate(
+                    zip(layout["fields"], layout["types"], layout["offsets"], strict=True)):
+                for user in self.active:
+                    self.field_uses[user].add(ordinal)
+                if not any(f["ordinal"] == ordinal for f in ref["observed"]):
+                    ref["observed"].append({"ordinal": ordinal, "type": ty, "offset": offset,
+                                            "name": self.record(row(self.nodes, field))["text"]})
+            ref["observed"].sort(key=lambda f: f["ordinal"])
+        return f"G.Name{{{slot}n}}"
+
+    def draft(self, fn, n, rest, results, scope):
+        """A changeable local record that the function returns at the end.
+
+        It starts as a copy or a literal. The statements behind it only
+        change its fields, so the copy never shares an address with its source.
+        """
+        entry = self.functions[fn["id"]]
+        layout = self.built[n["type_id"]]
+        require(entry["index"] == 0 and not self.drafts and fn["id"] not in self.revising
+                and n["flags"] & (1 | 1 << 23) == 1 and n["left"] == n["first"] == n["third"] == -1,
+                "expected one changeable local record")
+        value = row(self.nodes, n["right"])
+        require(value["type_id"] == n["type_id"], "conversion of a local record")
+        start = self.term(value["id"], scope)
+        slot = self.bind(fn, n, 10, scope, {"name": layout["name"]}, mutable=True)
+        widths = {1: 1, 4: 4, 5: 8, 6: 1, 8: 4, 9: 8}
+        self.drafts[n["symbol"]] = {"id": n["type_id"], "name": layout["name"], "element": n["type_id"],
+                                    "fields": layout["fields"], "sizes": [widths[t] for t in layout["types"]],
+                                    "observed": []}
+        layout["local"] = n["id"]
+        steps = self.draft_steps(fn, rest[:-1], scope, slot)
+        last = rest[-1]
+        result = row(self.nodes, last["first"]) if last["first"] >= 0 else last
+        require(result["kind"] == 17 and result["symbol"] == n["symbol"], "expected the local record as the result")
+        tree = self.returned(fn, last, results, scope)
+        for step in reversed(steps):
+            tree = f"{step} {tree}}}"
+        return f"G.Let{{{slot}n, {start}, {tree}}}"
+
+    def draft_steps(self, fn, actions, scope, slot):
+        """One binding for each statement. Every change makes the next version of the record."""
+        steps = []
+        for n in actions:
+            if n["kind"] == 10:
+                self.record(n)
+                require(n["flags"] & (1 | 1 << 23) == 0 and n["right"] >= 0
+                        and row(self.nodes, n["right"])["type_id"] == n["type_id"],
+                        "expected an immutable scalar beside a local record")
+                value = self.term(n["right"], scope)
+                steps.append(f"G.Let{{{self.bind(fn, n, 10, scope)}n, {value},")
+            else:
+                steps.append(f"G.Let{{{slot}n, G.Share{{{self.draft_change(fn, n, scope, slot)}}},")
+        return steps
+
+    def draft_change(self, fn, n, scope, slot):
+        token = self.record(n)
+        require(n["type_id"] == 0 and n["coerced_type"] == n["captures"] == -1, "expected a change of a local record")
+        if n["kind"] == 11:
+            require(n["first"] >= 0, "empty change of a local record")
+            inner = set(scope)
+            tree = f"G.Name{{{slot}n}}"
+            for step in reversed(self.draft_steps(fn, list(chain(self.nodes, n["first"])), inner, slot)):
+                tree = f"{step} {tree}}}"
+            return f"G.Block{{{tree}}}"
+        if n["kind"] == 27:
+            require(row(self.nodes, n["left"])["type_id"] == 1, "expected a boolean guard")
+            test = self.term(n["left"], scope)
+            yes = self.draft_change(fn, row(self.nodes, n["right"]), scope, slot)
+            no = (self.draft_change(fn, row(self.nodes, n["third"]), scope, slot) if n["third"] >= 0
+                  else f"G.Name{{{slot}n}}")
+            return f"G.If{{{test}, {yes}, {no}}}"
+        require(n["kind"] == 36 and n["integer"] == token["kind"] and n["symbol"] == -1,
+                "expected a change of a local record")
+        field = row(self.nodes, n["left"])
+        base, key, observed = self.member(field, scope)
+        require(base == slot and observed, "expected a field of the local record")
+        ty, op = field["type_id"], token["text"]
+        old = f"G.Member{{{slot}n, {key}n}}"
+        value = self.field_value(row(self.nodes, n["right"]), ty, scope)
+        if op == "+=":
+            require(ty in (4, 5), "unsupported addition to a field")
+            self.arithmetic = True
+            value = (f"G.Compute32{{S.Plus{{}}, {old}, {value}}}" if ty == 4 else
+                     f"G.Compute{{S.Plus{{}}, False{{}}, {old}, {value}}}")
+        elif op == "|=":
+            require(ty in (6, 8, 9), "unsupported bits of a field")
+            value = f"G.Binary{{S.BitOr{{{TYPES[ty][3]}n}}, {old}, {value}}}"
+        else:
+            require(op == "=", "unsupported change of a field")
+        return f"G.Update{{{slot}n, {key}n, {value}}}"
 
     def root_alignment(self, item):
         """Slot alignment for the supported Wasm32 root-owner components."""
@@ -1528,6 +1638,9 @@ class Projection:
         require(n["kind"] == 17 and n["symbol"] in scope and n["coerced_type"] == -1
                 and n["captures"] == -1, "invalid reference name")
         binding = self.bindings[n["symbol"]]
+        if n["symbol"] in self.drafts:
+            require(n["type_id"] == self.drafts[n["symbol"]]["id"], "wrong local record")
+            return binding["slot"], self.drafts[n["symbol"]]
         owner = self.functions[binding["owner"]]
         position = owner["slots"].index(binding["slot"])
         refs = borrowed_parameters(owner)
@@ -1598,8 +1711,9 @@ class Projection:
             ty = field["type_id"]
             offset = ref["frame_offsets"][ordinal] if "frame_offsets" in ref else field["integer"]
             info = {"ordinal": ordinal, "type": ty, "name": token["text"], "offset": offset}
-            for user in self.active:
-                self.field_uses[user].add(ordinal)
+            if name["symbol"] not in self.drafts:
+                for user in self.active:
+                    self.field_uses[user].add(ordinal)
             present = next((f for f in ref["observed"] if f["ordinal"] == ordinal), None)
             if indexed:
                 root = self.functions[next(iter(self.functions))]
@@ -6880,6 +6994,9 @@ class Projection:
                 if second and second["kind"] == 28 and any(self.functions[fn["id"]].get(k) for k in ("projected", "row_slices")):
                     return self.walk(fn, n, second, [*pending, statements[-1]], results, scope)
                 prefixes.append(self.scan(fn, n, second, scope))
+            elif n["kind"] == 10 and n["type_id"] in self.built:
+                require(not nested and not falls, "expected a local record outside of branches")
+                return self.draft(fn, n, [*pending, statements[-1]], results, scope)
             elif n["kind"] == 10:
                 if n["type_id"] not in TYPES and row(self.types, n["type_id"])["kind"] in (7, 8):
                     slot, value = self.bind_row(fn, n, scope)
@@ -9264,13 +9381,13 @@ class Projection:
                 values = f"Con{{{b}n, {values}}}"
             return f"G.Literal{{{values}}}"
         require(n["coerced_type"] == -1 and n["captures"] == -1
-                and (ty in TYPES or (k in (20, 26) and ty in self.products) or k == 26 and ty in self.built
+                and (ty in TYPES or (k in (20, 26) and ty in self.products) or k in (17, 18, 26) and ty in self.built
                      or (k == 23 and mutable_bytes(row(self.types, ty)) and byte_view(row(self.types, ty)))),
                 f"unsupported type or coercion at node {i}")
         if (value := self.integer_term(n, t, scope)) is not None:
             return value
-        if k == 26 and ty in self.built:
-            return self.record_literal(n, scope)
+        if ty in self.built:
+            return self.record_literal(n, scope) if k == 26 else self.whole_record(n, scope)
         if k == 26 and ty in self.products:
             label = row(nodes, n["left"])
             self.record(label)

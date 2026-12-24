@@ -1,0 +1,6 @@
+[
+  {"function": "make", "returns": ["record", ["from", "from"], ["size", 0], ["tag", "tag"], ["open", "open"], ["last", false]]},
+  {"function": "either", "returns": ["record", ["from", 7], ["size", ["if", ["signed>", "a", "b"], "a", "b"]], ["tag", "tag"], ["open", false], ["last", ["==", "a", "b"]]]},
+  {"function": "merge"},
+  {"function": "settle"}
+]
