@@ -1581,6 +1581,10 @@ i64 range, a slice or a table, and any nesting of these with `break`,
 the shapes described above. Only when none of them fits does it capture
 the whole call graph [one statement at a time](../trusted/general_loops.py),
 which the evidence records as `general`.
+A plan entry with `"general": true`, or the option `--general`, asks for
+this reading even if a known shape fits. The automatic proof needs that
+for [`cc_place_type`](../examples/loops/cc_place_type.json), whose loop
+also fits a shape that has only handwritten proofs.
 
 Every loop runs a limited number of rounds, taken from the inputs: one
 for each element of the slice or row of the table that it moves through,

@@ -172,8 +172,10 @@ class Selector:
     def capture(self, name, params=None, module=0, general=False):
         return capture_root(self._ir, self.select(name, params, module)["id"], general=general)
 
-    def read(self, name, params=None, module=0):
+    def read(self, name, params=None, module=0, general=False):
         """Capture a function by its shape, or else with the general rule for loops."""
+        if general:
+            return self.capture(name, params, module, general=True)
         try:
             return self.capture(name, params, module)
         except ValueError as error:
