@@ -1294,11 +1294,15 @@ fn repeats(ir: IR, n: Node) -> i64 {
 fn signed_range(ir: IR, f: Node) -> bool {
     if f.right < 0 { return false; }
     if word_cell(ir, f) >= 0 { return true; }
-    var at = ir.nodes[f.right].first;
-    while at >= 0 {
-        let n = ir.nodes[at];
+    var todo: i64[>..] = [ir.nodes[f.right].first];
+    while todo.len > 0 {
+        let id = todo.pop();
+        if id < 0 { continue; }
+        let n = ir.nodes[id];
+        todo.push(n.next);
         if n.kind == N_FOR && n.left >= 0 && ir.nodes[n.left].kind == N_RANGE { return true; }
-        at = n.next;
+        if n.kind == N_IF { todo.push(n.right); todo.push(n.third); }
+        else if n.kind == N_BLOCK { todo.push(n.first); }
     }
     return false;
 }
