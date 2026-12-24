@@ -732,7 +732,7 @@ and i8 or i16 comparisons with a negated literal.
 
 ### Conversions between f32 and f64
 
-`as! f32` on an f64 and `as f64` on an f32 act on bit lists in
+`as f32` or `as! f32` on an f64 and `as f64` on an f32 act on bit lists in
 [the source semantics](../src/Semantics.bend). Narrowing drops 29 or
 more fraction bits and rounds to nearest with ties to even. A carry can
 turn a subnormal into the smallest normal value or the largest normal

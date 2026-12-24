@@ -2568,11 +2568,22 @@ def audit_inputs(kernel, signature, capture, function, target):
         # Every call receives the one referenced byte array. The kernel
         # checks the reservation where the machine is applied below.
         base = len(fields) - 1
-        if (set(emission) != {"allocates", "code", "sequence"} or emission["allocates"] is not False
+        counted = emission.get("counted")
+        # A search before the count reads one more table.
+        search = emission.get("search")
+        extra = {k for k in ("counted", "search") if emission.get(k) is not None}
+        # A counting writer observes the byte array and its counter only,
+        # so the machine cannot store another field unseen.
+        if (set(emission) != {"allocates", "code", "sequence"} | extra
+                or search is not None and (counted is None or type(search) is not int or search == emission["code"])
+                or counted is not None and (len(fields) != 2 + (search is not None) or not capture.get("signed_arithmetic")
+                                            or [f["type"] for f in fields if f["ordinal"] == counted and "table" not in f] != [5])
+                or root["results"] != ([5] if counted is not None else []) or emission["allocates"] is not False
                 or type(emission["sequence"]) is not int or emission["sequence"] < len(root["params"])
-                or len(groups) != 1 or root["results"] or any(t not in TYPES for t in root["params"][1:])
-                or [f["ordinal"] for f in fields if "table" in f] != [emission["code"]]
-                or any(f["table"]["mode"] != "dynamic" or f["table"]["row"] != 6 or f["table"].get("append")
+                or len(groups) != 1 or any(t not in TYPES for t in root["params"][1:])
+                or sorted(f["ordinal"] for f in fields if "table" in f) != sorted({emission["code"], search} - {None})
+                or any(f["table"]["mode"] != "dynamic" or f["table"].get("append")
+                       or (f["table"]["row"] == 6) != (f["ordinal"] == emission["code"])
                        for f in fields if "table" in f)
                 or target is not None and (
                     type(target.get("spare_bytes")) is not int or not 0 <= target["spare_bytes"] <= 8191
@@ -3063,7 +3074,20 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                 for j, pos in enumerate(wasm.get("spare_lengths", [])):
                     count = f"(Semantics_3a_count x{pos})"
                     room = f"(Nat.add {room} {count})" if j or wasm["spare_bytes"] else count
-                runner = f"(Wasm_3a_field__writer +Target_3a_code +{slots} +x{m} +{room})"
+                if "counted" in emission:
+                    entry = "Semantics_3a_blank"
+                    for i, f in reversed(list(enumerate(signature["projected"]["observed"]))):
+                        tag = ("buffer" if f["ordinal"] == emission["code"] else
+                               "table" if f["ordinal"] == emission.get("search") else "word64")
+                        entry = f"(Semantics_3a_put {nat(f['ordinal'], 8191)} (Semantics_3a_{tag} x{i}) {entry})"
+                    call = f"(Wasm_3a_field__counter +Target_3a_code +{slots} +x{m} +{room}"
+                    if "search" in emission:
+                        rows, = [i for i, f in enumerate(signature["projected"]["observed"]) if f["ordinal"] == emission["search"]]
+                        call = f"(Wasm_3a_search__counter +Target_3a_code +{slots} +x{m} +{room} +x{rows}"
+                    runner = (f"{call} "
+                              f"{nat(emission['counted'], 8191)} {nat(emission['code'], 8191)} {entry})")
+                else:
+                    runner = f"(Wasm_3a_field__writer +Target_3a_code +{slots} +x{m} +{room})"
             elif "pair" in emission:
                 runner = f"(Wasm_3a_field__pairs +Target_3a_code {slots} x{m})"
             elif "branches" in emission:
@@ -3231,7 +3255,10 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             # The bytes of a floating-point value live in a private frame.
             if runner != f"(Wasm_3a_run Target_3a_code {slots} x{m})":
                 raise ValueError("the bytes of a floating-point value need an ordinary function")
-            runner = f"(Wasm_3a_run__values +Target_3a_code +{slots} x{m})"
+            if records and signature.get("writer"):
+                raise ValueError("unexpected record beside the bytes of a floating-point value")
+            name = "write__values" if signature.get("writer") else "run__values"
+            runner = f"(Wasm_3a_{name} +Target_3a_code +{slots} x{m})"
         expected["Target_3a_execution"] = (bind(inputs)
             + f"{{{runner} == {evaluate(m)} : Semantics_3a_Value}}")
         expected["Target_3a_compiled"] = transfer(inputs, runner, True)
