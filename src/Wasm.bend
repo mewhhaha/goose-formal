@@ -9607,6 +9607,7 @@ def observe_list(f: Flow) -> S.Value:
 def listed_within(code: Code, f: Flow, m: Nat, budget: Nat) -> Flow:
   dispatch_by(~work_block,~work_advance,~work_loop,~ordinary_call,code,f,m,10n,10n,budget)
 
-def listing(+code: Code, +ls: Locals, +m: Nat, width: Nat, trips: Trips, +callees: Callees) -> S.Value:
+def listing(+code: Code, +ls: Locals, +m: Nat, width: Nat, trips: Trips, callees: Callees) -> S.Value:
+  +callees = callees
   start : Flow = Run{ls,EmptyStack{},work_state(ListBefore{},Nil{},0n,Unknown{},prepare(ls,initial(get(ls,0n))))}
   Bool.pick(S.Value,work_shape(code,callees),observe_list(listed_within(with_trips(code,width,trips,callees),start,m,allowance(code))),S.Fault{})

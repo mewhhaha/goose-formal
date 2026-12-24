@@ -1395,6 +1395,9 @@ stop because it is full, so it does not notice a mistake there.
 at the end of such an array: its elements are different rows of a table, so
 it never has more rows than that table. [WorkSearch.bend](../src/WorkSearch.bend)
 describes a loop that looks for a number in the array.
+
+### Loops that write a record
+
 A record that a loop writes is one more value that changes from round to
 round. The [generator](../proof_loops.py) finds the statement about the
 remaining rounds, as for a query. A field that a loop counts down needs a
