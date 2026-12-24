@@ -9346,13 +9346,12 @@ class Projection:
                     values[1] = (f"G.Endpoint{{{self.term(at['left'], scope)}, "
                                  f"{self.term(at['right'], scope)}}}")
                     check = f"G.Binary{{S.Le{{}}, {values[1]}, G.Length{{{values[0]}}}}}"
-        if recursive is None or deep is not None:
-            # A function that a rebuild called first has low slots as well, and
-            # a recursive call binds its own. The parameters are bound in order,
-            # so no later argument may read one. The record stays the same.
-            for i, slot in enumerate(target["slots"]):
-                read = {int(k) for v in values[i + 1:] for k in re.findall(r"G\.(?:Name|Member)\{(\d+)n", v)}
-                require(slot not in read or recursive is not None and i == 0, "an argument reads a slot that the call binds")
+        # A function that a rebuild called first has low slots as well, and a
+        # recursive call binds its own. The parameters are bound in order, so no
+        # later argument may read one. A recursive call keeps its record.
+        for i, slot in enumerate(target["slots"]):
+            read = {int(k) for v in values[i + 1:] for k in re.findall(r"G\.(?:Name|Member)\{(\d+)n", v)}
+            require(slot not in read or recursive is not None and i == 0, "an argument reads a slot that the call binds")
         frame = f"body{target['index']}()" if recursive is None else "G.Recur{}"
         for slot, value in reversed(list(zip(target["slots"], values))):
             frame = f"G.Let{{{slot}n, {value}, {frame}}}"

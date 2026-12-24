@@ -726,13 +726,13 @@ arithmetic, because it reads their types as soon as it knows the operator.
 
 ### Recursion bounded by the rows
 
-A query on a record and a row has no depth. It may still call itself
-when its first statement after any guards binds the row at `node` to an
-immutable local, or a column of that row, as in the
+A query without a depth guard in its first statement may still call itself
+when its first statement after any guards binds the row at one of its
+numbers to an immutable local, or a column of that row, as in the
 [check for closed control flow](../examples/checker/bottom). The capture
-then allows one call more than the table has rows. A path that visits no
-row twice never needs more, and only the last call can have an index
-without a row. A guard has to answer that call, because the read of the
+then allows one call more than that table has rows. When every call
+follows a link of that row, a path that visits no row twice never needs
+more, and only the last call can have an index without a row. A guard has to answer that call, because the read of the
 row would fault. A call beyond that number faults too.
 
 ```json
@@ -779,16 +779,19 @@ compares and its depth. The row that bounds the calls can come from any
 of them, and a call may pass each one on, replace it by a link or add to
 it. A condition on two rows joins one `ends` for each with `&&`. A call
 binds its arguments one after another, so an argument may not read a
-number whose place an earlier argument has taken. A test like
-`depth > 64` that is not part of the first statement does not change the
-bound on the calls.
+number whose place an earlier argument has taken, also when that number
+stays the same. A test like `depth > 64` on the last number changes the
+form when it is part of the first statement. With one row and a depth it
+bounds the calls, as above, and with more numbers the query then needs a
+loop. Later tests of the depth do not change the bound on the calls.
 
 A query of this kind needs no handwritten proof when its condition is one
 `ends` or several joined by `&&`, it calls only itself and the plan gives
 no expected result. It may hold one loop, for which the condition has to
 be a single `ends`, and the first child must come from its own row. A
 number that a call adds one to must have passed a test like `depth > 64`
-with a limit below 127, which keeps the sum in range. With `"auto": true` in the plan
+with a limit below 127, which keeps the sum in range. A query with a loop
+cannot have such a number yet. With `"auto": true` in the plan
 or `--auto`, the [recursive proof generator](../proof_recursion.py)
 writes the laws for all levels of calls by induction on their number:
 

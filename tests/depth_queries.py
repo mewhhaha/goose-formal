@@ -44,6 +44,19 @@ recursive fn query(t: Tree&, a: i64, node: i64, b: i64) -> bool {
 }
 """
 
+NESTED = """struct Node { left: i64, first: i64, next: i64, kind: i32 }
+struct Tree { nodes: Node[>..] }
+
+recursive fn query(t: Tree&, a: i64, node: i64, depth: i64) -> bool {
+    if a < 0 || node < 0 || depth > 8 { return false; }
+    let n = t.nodes[node];
+    if n.kind == 1 { return query(t, a, n.left, depth + 1); }
+    var child = n.first;
+    while child >= 0 { if query(t, a, child, depth + 1) { return true; } child = t.nodes[child].next; }
+    return n.left == a;
+}
+"""
+
 LOOP = """struct Node { left: i64, first: i64, next: i64, kind: i32 }
 struct Tree { nodes: Node[>..] }
 
@@ -217,6 +230,15 @@ def check(work, compiler):
         # The model passes all arguments at once, so any order is right there.
         assert name == "numbers that change places" or extract(text) is None, name
     print("Captured queries with up to four numbers and rejected", len(wrong), "other shapes")
+    # The same order holds for a query with a depth and a loop.
+    nested = NESTED.replace("(t, a, n.left, depth + 1)", "(t, node, a, depth + 1)")
+    assert nested != NESTED and "nest" in project(NESTED).evidence["functions"][0]
+    try:
+        project(nested)
+    except ValueError as exc:
+        assert "reads a slot that the call binds" in str(exc), exc
+    else:
+        raise AssertionError("accepted numbers that change places beside a loop")
     # Without a call to itself, a function marked recursive needs no bound.
     call = "    if n.kind == 1 { return query(t, n.left) && query(t, n.right); }\n"
     plain = ROWS.replace(call, "")

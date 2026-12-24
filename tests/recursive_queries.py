@@ -6,6 +6,7 @@ import tempfile
 
 from branch_walks import check_examples
 from changes import checked_rows, reject_ir, reject_wasm
+from trusted import kernel
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -248,6 +249,30 @@ def capture_checks(folder):
     reject_ir(ir, root, changes)
 
 
+def arity_checks(folder, record):
+    """The kernel audit rejects a call or a signature with another number of arguments."""
+    module = (folder / "Module.wasm").read_bytes()
+    proof = (folder / "Proof.bendtt").read_text()
+    fn = json.loads((folder / "capture.json").read_bytes())["functions"][0]
+    target, deep = record["wasm"], fn["deep"]
+    kernel.audit_links(proof, module, target, deep=deep)
+    count, own = len(target["parameters"]), target["function_index"]
+    direct = next(line for line in proof.splitlines() if line.startswith("Target_3a_direct : "))
+    calls = [[i, n + (i == own)] for i, n in target["calls"]]
+    for name, text, changed in [
+            ("one parameter less", proof, {**target, "parameters": target["parameters"][:-1]}),
+            ("one parameter more", proof, {**target, "parameters": [*target["parameters"], "i64"]}),
+            ("a call with one more argument", proof, {**target, "calls": calls}),
+            ("no direct call", proof.replace(direct, direct.replace(f"+{kernel.nat(count)}", f"+{kernel.nat(count + 1)}")
+                                             if count > 3 else ""), target)]:
+        try:
+            kernel.audit_links(text, module, changed, deep=deep)
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted {name}")
+    print("Rejected 4 other argument counts")
+
+
 def missing_route(record, name):
     """A condition that leaves out a link the query follows gets no proof."""
     conditions = json.loads((ROOT / f"examples/{name}.json").read_text())
@@ -267,6 +292,7 @@ def check(folder):
     name = record["function"]
     subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
     capture_checks(folder)
+    arity_checks(folder, record)
     conditions = {"cg_replayable": "codegen/recursive/replayable", "cc_has_yield": "codegen/recursive/has-yield",
                   "opt_diverges": "optimizer/recursive/diverges", "model_top_const_eq": "codegen/recursive/top-const-eq"}
     if name in conditions:
