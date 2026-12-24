@@ -1526,8 +1526,8 @@ theorem checks all four bytes. A frozen cache leaves the row unchanged.
 ### Recursion with a depth limit
 
 A read-only query may call itself if its entry guard bounds an i64
-depth, or if it first tests for a negative row index and then reads the
-row at that index. The source model and the Wasm model each
+depth, or if its first local after any guards reads the row at its
+index. The source model and the Wasm model each
 replace a nested call with a copy of the body that has one call less,
 and with a fault once none is left. Both take the number of calls from
 the same guard constant, or from the row count of
@@ -1553,6 +1553,15 @@ statements after the outer `if`. The capture then holds a copy of them
 on that path. The query is read-only, so a copy cannot repeat an effect.
 Each copy binds its immutable locals in the same slots. No statement can
 read such a local before its declaration in the same copy.
+
+Such a query may also walk the children of its row and call itself in
+the guards of that loop. `Goose.plug` puts the copy of the body into the
+tests of an `if` as well as its branches, because a guard is a test. The
+source model gives each walk the row count of its table plus one as its
+number of visits, and the extracted model counts them in a parameter of
+its own. In the Wasm model a loop gets the same number each time that a
+call starts it. Both fault when none is left, so too small a number
+cannot make a false proof pass.
 
 ### Updating an existing list tail
 

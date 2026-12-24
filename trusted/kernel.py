@@ -2166,6 +2166,32 @@ def check_integer_slice(capture, kind, element):
         raise ValueError("invalid integer slice layout")
 
 
+def audit_report(capture, target):
+    """Match an error report with its reporter, beside no other effect."""
+    root = capture["functions"][0]
+    projected, report = root.get("projected"), root.get("report")
+    if "report" in root:
+        # The record is only read, and the proof ends at the call of the
+        # reporter. Every callee that reports passes its errors to the same one.
+        reporter = next((n for n in capture["nodes"] if n["id"] == report), None)
+        names = {t["id"]: t["text"] for t in capture["tokens"]}
+        if (type(report) is not int or reporter is None or reporter["kind"] != 3 or names[reporter["token"]] not in REPORTERS
+                or not projected or "others" in projected or root["results"] not in ([], [5])
+                or root["params"][0] != projected["id"] or root["params"].count(projected["id"]) != 1
+                or report in [fn["root"] for fn in capture["functions"]]
+                or any(fn.get("report", report) != report for fn in capture["functions"][1:])
+                or any(f.get("table", {}).get(k) for f in projected["observed"] for k in ("append", "revise", "grow"))
+                or any(root.get(k) is not None for k in (
+                    "reference", "writer", "product", "receiver", "link", "revision", "emission", "guarded_push", "edit_append",
+                    "extension", "walk", "walks", "span", "stores", "resized", "rewrites", "rebuild", "keyed", "output", "trace",
+                    "fold", "descent", "descent_query", "deep", "nest", "rounds", "inner_walk", "word_cell", "offset_ref",
+                    "row_argument", "append_field", "collected", "row_search", "float_frame"))
+                or target is not None and type(target.get("report")) is not int):
+            raise ValueError("invalid error report")
+    elif any("report" in fn for fn in capture["functions"]) or target is not None and "report" in target:
+        raise ValueError("unlisted error report")
+
+
 def audit_inputs(kernel, signature, capture, function, target):
     """Rebuild the kernel input definitions from the declaration's ABI.
 
@@ -2231,26 +2257,7 @@ def audit_inputs(kernel, signature, capture, function, target):
     elif printers and "output" not in root:
         raise ValueError("unobserved stream output")
     report = root.get("report")
-    if "report" in root:
-        # The record is only read, and the proof ends at the call of the
-        # reporter. Every callee that reports passes its errors to the same one.
-        reporter = next((n for n in capture["nodes"] if n["id"] == report), None)
-        names = {t["id"]: t["text"] for t in capture["tokens"]}
-        if (type(report) is not int or reporter is None or reporter["kind"] != 3 or names[reporter["token"]] not in REPORTERS
-                or not projected or "others" in projected or root["results"] not in ([], [5])
-                or root["params"][0] != projected["id"] or root["params"].count(projected["id"]) != 1
-                or report in [fn["root"] for fn in capture["functions"]]
-                or any(fn.get("report", report) != report for fn in capture["functions"][1:])
-                or any(f.get("table", {}).get(k) for f in projected["observed"] for k in ("append", "revise", "grow"))
-                or any(root.get(k) is not None for k in (
-                    "reference", "writer", "product", "receiver", "link", "revision", "emission", "guarded_push", "edit_append",
-                    "extension", "walk", "walks", "span", "stores", "resized", "rewrites", "rebuild", "keyed", "output", "trace",
-                    "fold", "descent", "descent_query", "deep", "nest", "rounds", "inner_walk", "word_cell", "offset_ref",
-                    "row_argument", "append_field", "collected", "row_search", "float_frame"))
-                or target is not None and type(target.get("report")) is not int):
-            raise ValueError("invalid error report")
-    elif any("report" in fn for fn in capture["functions"]) or target is not None and "report" in target:
-        raise ValueError("unlisted error report")
+    audit_report(capture, target)
     extension = root.get("extension")
     if "extension" in root:
         audit_extension(capture)

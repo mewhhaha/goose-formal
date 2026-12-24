@@ -100,7 +100,7 @@ REJECTED = {
     "lowered": ("m.keys[cell].root -= 1; m.last = 2;", "expected an integer or Boolean column assignment"),
     # A growth loop must be nothing but zero pushes to the same record.
     "filled": ("while m.words.len <= cell { m.words.push(1); } " + WRITES, "expected a zero push"),
-    "counted": ("while m.last < cell { m.last += 1; } " + WRITES, "expected an i64 cursor"),
+    "counted": ("while m.last < cell { m.last += 1; } " + WRITES, "expected two list search steps"),
     "mixed": ("while m.words.len <= cell { m.words.push(0); m.last = 1; } " + WRITES, "expected an i64 cursor"),
     "twofold": ("while cell < 9 && m.words.len <= cell { m.words.push(0); } " + WRITES, "expected one comparison in a growth guard"),
     "straight": ("m.words.push(0); m.words.push(1); m.last = 2;", "expected one push to each array"),

@@ -92,4 +92,5 @@ def check(folder):
                 (nodes[nodes[arg["third"]]["first"]], "type_id", 4),
             ])
     if record["wasm"]["optimization"] == 2:
-        reject_wasm(folder, record, CASES[name])
+        # Bend needs over 14 GB to print the wrong mask of this one.
+        reject_wasm(folder, record, CASES[name], isolated=name == "cc_memo_set2")
