@@ -727,8 +727,8 @@ arithmetic, because it reads their types as soon as it knows the operator.
 ### Recursion bounded by the rows
 
 A query on a record and a row has no depth. It may still call itself
-when its first statement tests `node < 0` and its second one binds
-the row at `node` to an immutable local, as in the
+when its first statement after any guards binds the row at `node` to an
+immutable local, or a column of that row, as in the
 [check for closed control flow](../examples/checker/bottom). The capture
 then allows one call more than the table has rows. A path that visits no
 row twice never needs more, and the last call is the one that returns at

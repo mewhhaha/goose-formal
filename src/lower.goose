@@ -8284,25 +8284,23 @@ fn plain_statements(ir: IR, first: i64) -> bool {
     return true;
 }
 
-// Without a depth, the rows of a table bound the calls. The query tests
-// `node < 0` and then reads the row there. Return the expression that
-// reads it.
+// Without a depth, the rows of a table bound the calls. After any guards
+// the query binds the row at `node`, or reads its first local from it.
+// Return the expression that reads the row.
 fn row_bound(ir: IR, f: Node) -> i64 {
-    let id = ir.nodes[f.right].first;
+    var id = ir.nodes[f.right].first;
     if (f.flags & 16) == 0 || id < 0 || f.first < 0 || f.left < 0 || ir.nodes[f.left].ty != BOOL ||
        ir.nodes[f.left].next >= 0 || !projected(ir, ir.nodes[f.first].ty) { return -1; }
     let node = ir.nodes[f.first].next;
-    if node < 0 || ir.nodes[node].next >= 0 || ir.nodes[node].ty != I64 || ir.nodes[id].kind != N_IF ||
-       !plain_statements(ir, id) { return -1; }
-    let below = ir.nodes[ir.nodes[id].left];
-    if below.kind != N_BINARY || below.integer != 39 || below.aux != I64 { return -1; }
-    let key = ir.nodes[below.left]; let zero = ir.nodes[below.right];
-    if key.kind != N_NAME || key.symbol != ir.nodes[node].symbol || zero.kind != N_INTEGER || zero.integer != 0 ||
-       ir.nodes[id].next < 0 { return -1; }
-    let first = ir.nodes[ir.nodes[id].next];
+    if node < 0 || ir.nodes[node].next >= 0 || ir.nodes[node].ty != I64 || !plain_statements(ir, id) { return -1; }
+    while id >= 0 && ir.nodes[id].kind == N_IF { id = ir.nodes[id].next; }
+    if id < 0 { return -1; }
+    let first = ir.nodes[id];
     if first.kind != N_VARIABLE || first.right < 0 { return -1; }
-    let index = if ir.nodes[first.right].kind == N_INDEX { first.right } else { row_value(ir, ir.nodes[first.right]) };
-    if index < 0 || scalar_element(ir.nodes[index].ty) || !counter(ir.nodes[ir.nodes[index].right], ir.nodes[node].symbol) { return -1; }
+    let value = ir.nodes[first.right];
+    let index = if value.kind == N_INDEX { first.right } else if value.kind == N_MEMBER { value.left } else { row_value(ir, value) };
+    if index < 0 || ir.nodes[index].kind != N_INDEX || scalar_element(ir.nodes[index].ty) ||
+       !counter(ir.nodes[ir.nodes[index].right], ir.nodes[node].symbol) { return -1; }
     return index;
 }
 

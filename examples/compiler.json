@@ -929,6 +929,8 @@
   {"function": "cg_index_effects", "module": "codegen.goose", "auto": true, "contracts": "codegen/recursive/index-effects.json"},
   {"function": "cc_has_yield", "module": "codegen_c.goose", "auto": true, "contracts": "codegen/recursive/has-yield.json"},
   {"function": "opt_has_defer", "module": "optimizer.goose", "auto": true, "contracts": "optimizer/recursive/has-defer.json"},
+  {"function": "opt_diverges", "module": "optimizer.goose", "auto": true, "contracts": "optimizer/recursive/diverges.json"},
+  {"function": "type_holds_linear", "module": "model.goose", "auto": true, "contracts": "codegen/recursive/holds-linear.json"},
   {"function": "check_literal_tree", "module": "checker.goose", "proofs": "checker/literal-tree",
    "contracts": "checker/literal-tree/conditions.json"},
   {"function": "check_float_constant_tree", "module": "checker.goose", "proofs": "checker/float-constant-tree",
