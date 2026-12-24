@@ -6,6 +6,7 @@ import ./CodeSplit.bend as C
 import ./Grid.bend as G
 import ./LocationAppend.bend as O
 import ./LocationCode.bend as L
+import ./LocationFuel.bend as Fu
 import ./LocationLine.bend as Li
 import ./LocationLoop.bend as Lo
 import ./LocationNumber.bend as M
@@ -43,14 +44,11 @@ def written(+ls: W.Locals,+d: Nat,+h: Nat,+text: List<&2,Nat>,+a: Nat,+b: Nat,+p
   +l2 : W.Locals = W.SetAt{13n,W.Long{n},W.SetAt{8n,W.Used{n,cap},W.SetAt{13n,W.Used64{n,cap},l1}}}
   W.SetAt{11n,W.Frontier{n,cap},W.SetAt{10n,W.Frontier{0n,cap},W.SetAt{9n,W.Pool{},l2}}}
 
-def program(+q: Nat,+d: Nat,+h: Nat,+text: List<&2,Nat>,+r: W.Slot) -> W.Slot:
-  W.Record{q,0n,W.Cell{0n,W.Header{h,W.Packed{d,S.count(text),text}},r}}
-
 def fresh(+xs: List<&2,Nat>,+cap: Nat,+mem: W.Locals) -> W.State:
   W.Writing{W.Saved{},xs,[],0n,0n,cap,W.Area{64n,mem,W.Apart{}}}
 
 def copies(+ls: W.Locals,+at: Nat,+a: Nat,+b: Nat,+s: Nat,+q: Nat,+d: Nat,+h: Nat,+text: List<&2,Nat>,+r: W.Slot,+ptr: Nat,+xs: List<&2,Nat>,+cap: Nat,+mem: W.Locals,+m: Nat,+limit: Nat,
-           +hp: O.Holds(ls,0n,program(q,d,h,text,r)),+out: O.Holds(ls,2n,O.out(ptr,xs,cap))) ->
+           +hp: O.Holds(ls,0n,Lo.program(q,d,h,text,r)),+out: O.Holds(ls,2n,O.out(ptr,xs,cap))) ->
   {F.path(L.part(J.emit(J.prefix(L.piece(74n,140n)),W.End{}),O.running(W.SetAt{5n,K.source_row(at,a,b,s),ls},fresh(xs,cap,mem)),m,limit)) ==
    copied(Bool.or(W.greater(a,S.sum(64n,a,b)),W.greater(S.sum(64n,a,b),S.count(text))),Nat.is_le(Nat.add(a,size(a,b)),S.count(text)),
      Nat.is_le(size(a,b),cap),Nat.is_le(S.count(path(text,a,size(a,b))),cap),
@@ -62,9 +60,9 @@ def copies(+ls: W.Locals,+at: Nat,+a: Nat,+b: Nat,+s: Nat,+q: Nat,+d: Nat,+h: Na
      O.running(written(l5,d,h,text,a,b,ptr,xs,cap),O.writing(xs,path(text,a,size(a,b)),size(a,b),cap,mem)))
   %Equal.sym(W.Slot,W.get(ls,2n),O.out(ptr,xs,cap),out) :
     {F.path(L.part(J.emit(J.prefix(L.piece(75n,139n)),W.End{}),W.push(_,l5,W.EmptyStack{},fresh(xs,cap,mem)),m,limit)) == want : W.Flow}
-  %Equal.sym(W.Slot,W.get(ls,0n),program(q,d,h,text,r),hp) :
+  %Equal.sym(W.Slot,W.get(ls,0n),Lo.program(q,d,h,text,r),hp) :
     {F.path(L.part(J.emit(J.prefix(L.piece(79n,135n)),W.End{}),W.push(_,W.SetAt{6n,O.out(ptr,xs,cap),l5},W.EmptyStack{},fresh(xs,cap,mem)),m,limit)) == want : W.Flow}
-  %Equal.sym(W.Slot,W.get(ls,0n),program(q,d,h,text,r),hp) :
+  %Equal.sym(W.Slot,W.get(ls,0n),Lo.program(q,d,h,text,r),hp) :
     {F.path(L.part(J.emit(J.prefix(L.piece(121n,93n)),W.End{}),W.add64(a,b,_,held(l5,d,h,text,a,ptr,xs,cap),W.EmptyStack{},fresh(xs,cap,mem)),m,limit)) == want : W.Flow}
   {==}
 
@@ -105,23 +103,11 @@ def back(a: Nat,s: Nat,p: A.Truth(Nat.is_le(a,s))) -> {Nat.add(a,S.difference(64
     case 1n+ +i 1n+ +j: %back(i,j,p) : {1n+Nat.add(i,S.difference(64n,j,i)) == 1n+_ : Nat}
       {==}
 
-def none(x: Nat,p: Z.Below(x,0n)) -> Empty:
-  match x:
-    case 0n: p
-    case 1n+i: p
-
-# A slice inside the text has exactly its length.
-def taken(n: Nat,xs: List<&2,Nat>,p: G.Le(n,S.count(xs))) -> {S.count(S.take_bytes(n,xs)) == n : Nat}:
-  match n xs:
-    case 0n _: {==}
-    case 1n+i Nil{}: Empty.absurd({S.count(S.take_bytes(1n+i,[])) == 1n+i : Nat},none(i,p))
-    case 1n+ +i x <> +t: %taken(i,t,p) : {1n+S.count(S.take_bytes(i,t)) == 1n+_ : Nat}
-      {==}
-
+# The path has exactly the length of the slice.
 def cut(a: Nat,+n: Nat,xs: List<&2,Nat>,p: G.Le(Nat.add(a,n),S.count(xs))) -> {S.count(S.take_bytes(n,S.drop_bytes(a,xs))) == n : Nat}:
   match a xs:
-    case 0n _: taken(n,xs,p)
-    case 1n+ +i Nil{}: Empty.absurd({S.count(S.take_bytes(n,S.drop_bytes(1n+i,[]))) == n : Nat},none(Nat.add(i,n),p))
+    case 0n _: Fu.taken(n,xs,p)
+    case 1n+ +i Nil{}: Empty.absurd({S.count(S.take_bytes(n,S.drop_bytes(1n+i,[]))) == n : Nat},Fu.none(Nat.add(i,n),p))
     case 1n+i x <> t: cut(i,n,t,p)
 
 def truth(+b: Bool,eq: {b == True{} : Bool}) -> A.Truth(b):
