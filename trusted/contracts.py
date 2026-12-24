@@ -323,6 +323,14 @@ def leb(value):
     return groups
 
 
+def fits_word(expr):
+    """Whether an unsigned expression has at most 64 bits by its form. A sum with `+` may have more."""
+    if type(expr) is list and expr[0] == "u64.shr":
+        return fits_word(expr[1])  # It shifts out low bits and cuts nothing at the top.
+    return type(expr) is str or type(expr) is list and expr[0] in (
+        "cell", "byte", "unsigned", "u64.add", "u64.cast", "u64.mul", "u64.shl")
+
+
 def probe(expr, args):
     """Follow the slots of a table round, as a hash probe does."""
     require(len(expr) == 8, "probe expects slots, rows, column, key, start and two conditions")
@@ -760,9 +768,8 @@ def condition(expr, args):
         return ("bit" if check else "i64"), ("G.Compute", (math,), ("True" if check else "False",), *terms)
     if op == "signed":
         # An argument, a cell, a byte and these operations fit their width. A sum of magnitudes may not.
-        require(kinds == ["word"] and (type(expr[1]) is str or type(expr[1]) is list and expr[1][0] in (
-                    "cell", "byte", "unsigned", "u64.add", "u64.cast", "u64.mul", "u64.shl", "u64.shr")),
-                "signed expects an unsigned argument, cell, byte, product or shift")
+        require(kinds == ["word"] and fits_word(expr[1]),
+                "signed expects an unsigned argument, cell, byte, product or shift that fits 64 bits")
         return "i64", *terms
     if op == "unsigned":
         require(kinds == ["i64"], "unsigned expects one i64")
@@ -776,7 +783,8 @@ def condition(expr, args):
         # A negative number faults, as it does in the source.
         return "word", ("G.CheckedSigned", 63, *terms)
     if op == "i64.cast":
-        require(kinds == ["word"] and type(expr[1]) is not int, "i64.cast expects an unsigned word")
+        require(kinds == ["word"] and (fits_word(expr[1]) or type(expr[1]) is list and expr[1][0] == "mask"),
+                "i64.cast expects an unsigned word that fits 64 bits")
         # A word of 2^63 or more faults, as it does in the source.
         return "i64", ("G.CheckedSigned", 63, *terms)
     if op == "defined":

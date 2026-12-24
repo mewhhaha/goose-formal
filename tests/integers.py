@@ -104,6 +104,7 @@ def conditions(folder):
                  ["signed<", ["i32", -5], "a"], ["==", 3, ["i32", -1]], ["defined", ["i32", -1]], ["mask", 32, "a", ["i32", -1]],
                  ["if", True, "a", ["i32", -1]], ["i32.add", "a", ["i32", -1]],
                  ["defined", ["==", "a", 0]], ["signed", "a"], ["signed", ["+", "c", "c"]], ["signed", 3],
+                 ["signed", ["u64.shr", ["+", "c", "c"], 0]], ["i64.cast", ["+", "c", "c"]], ["i64.cast", ["u64.shr", ["+", "c", "c"], 1]],
                  ["unsigned", "c"], ["unsigned", "a"], ["u64.cast", "c"], ["i64.cast", "b"], ["i64.cast", 3], ["u64.add", 1, 2],
                  ["u64.add", "b", "c"], ["u64.mul", "b", 3], ["u64.mul", "c", 0], ["u64.mul", "c", 1 << 64], ["u64.mul", 3, 3]):
         try:
