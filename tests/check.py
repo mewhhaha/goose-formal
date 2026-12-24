@@ -544,6 +544,11 @@ def changed_list(work, folder):
     pair_writes.check_push(folder, json.loads((folder / "receipt.json").read_bytes()))
 
 
+def changed_live(work, folder):
+    import pair_writes
+    pair_writes.check_live(folder)
+
+
 def changed_mark_limit(work, folder):
     case = work / "mark_past_end"
     shutil.copytree(folder, case)
@@ -1658,6 +1663,7 @@ COMPILER_CASES = (
     ("life_mark_set", changed_mark_limit),
     ("life_mark_dirty_gcell", changed_list),
     ("life_mark_dirty_groot", changed_list),
+    ("life_set_live", changed_live),
     ("life_reset_validation", changed_epoch),
     ("cg_static_prefix", changed_threshold),
     ("parse_at_fatal_eof", changed_cursor_guard),

@@ -35,6 +35,15 @@ def again(*nested):
     return "Get{0n}", "Get{1n}", "Ne64{}", either(("Get{2n}", "WriteFrame{}"), nested)
 
 
+def helper(*items):
+    """A call of another function, whose body starts with these."""
+    return lambda tail: f"W.Call{{W.Groups{{6n,0n}},0n,{code(*items, 'True32{}')},{tail}}}"
+
+
+def marker(tail):
+    return f"W.Loop{{W.Block{{W.End{{}},W.End{{}}}},{tail}}}"
+
+
 GOOD = query()
 CASES = [
     ("one nested call", GOOD, 2, "S.bit(True{})"),
@@ -50,6 +59,15 @@ CASES = [
      query(after=("Drop{}", "True32{}", "Set{4n}"), last=("Get{2n}", "Set{4n}")), 2, None),
     ("a flag as an ignored answer", query(after=("Drop{}", "True32{}", "Set{4n}")), 2, "S.bit(True{})"),
     ("another stack pointer after the call", query(close=("True32{}", "WriteSP{}", "Get{2n}", "WriteFrame{}")), 2, None),
+    # A helper runs in the frame of its caller. It cannot close that frame
+    # with the empty loop that marks a nested body.
+    ("a helper", query(last=(helper("True32{}", "Drop{}"), "Set{4n}")), 2, "S.bit(True{})"),
+    ("a helper with an empty loop", query(last=(helper("True32{}", "Drop{}", marker), "Set{4n}"), close=()), 1, None, 1),
+    ("the same with its frame closed", query(last=(helper("True32{}", "Drop{}", marker), "Set{4n}")), 2, None),
+    ("a helper that starts with an empty loop", query(last=(helper(marker), "Set{4n}")), 2, None),
+    ("an empty loop in the query", query(last=(marker, "True32{}", "Set{4n}")), 2, None),
+    ("a call after the frame is closed", query(arguments=("Get{2n}", "WriteFrame{}", "Get{1n}", "Get{1n}")), 2, None),
+    ("the other stack pointer as an argument", query(arguments=("Get{1n}", "ReadSP{}")), 2, None),
     # The caller has to have its own frame when it calls.
     ("a call without a frame", code("Get{0n}", "Get{1n}", "Ne64{}", either(
         ("Get{1n}", "Get{1n}", call, "Set{4n}"), ("True32{}", "Set{4n}")), "Get{4n}"), 2, None),

@@ -84,7 +84,8 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "SpongeWhole.bend", "SpongeEntire.bend",
                      "SuffixMachine.bend", "SuffixLaw.bend", "ByteWord.bend", "CursorMatch.bend", "CursorMatchMachine.bend", "CheckedCast.bend", "Conversion.bend", "SignMask.bend", "NarrowSum.bend", "WordMachine.bend", "CacheInline.bend",
                      "HashWords.bend",
-                     "HashFrame.bend", "PairWrites.bend", "LiveCell.bend", "BitmapChange.bend", "IdleGrowth.bend", "SlotBits.bend", "IslandCount.bend", "DirtyList.bend",
+                     "HashFrame.bend", "PairWrites.bend", "LiveCell.bend", "BitmapChange.bend", "IdleGrowth.bend", "SlotBits.bend", "IslandCount.bend", "DirtyList.bend", "SteadyJoin.bend", "Stages.bend",
+                     "LiveState.bend", "LiveSource.bend", "LiveTie.bend", "LiveFields.bend", "LiveSteps.bend", "LiveUpdate.bend", "LiveEntry.bend", "LiveSummary.bend", "LiveCalls.bend", "LiveCallsTie.bend",
                      "FieldAgreement.bend", "QueryAgreement.bend",
                      "SizeClass.bend", "SizePlan.bend", "SizeVisit.bend", "SizeMemo.bend", "SizeRoot.bend",
                      "SizeStart.bend", "SizeDecision.bend", "SizeQuery.bend", "SizeSource.bend", "SizeFrame.bend",
@@ -1230,15 +1231,16 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             ceiling = ("at or below global 10 and " if limits & 1 else "")
             if limits & 2:
                 ceiling += "at or below 8 MiB and "
-            size = f"{scratch}-byte"
+            size = f"{scratch}-byte writable scratch area"
             if receipt["wasm"].get("recursive"):
-                # Nested calls stack their frames, one for each call on a path.
+                # Nested calls stack their frames, and each one needs its own.
                 root = captured.evidence["functions"][0]
                 calls, table = query_bound(root, root)
                 limit = f"one more than the rows of p{table}" if calls is None else str(calls)
-                size = f"{scratch}-byte (for each nested call, of which there are at most {limit})"
+                size = (f"writable scratch area with {scratch} bytes for each call of {captured.evidence['functions'][0]['function']} "
+                        f"that is active at the same time, the first one included, which are at most {limit},")
             receipt["assumptions"].append(
-                f"Global 0 starts a disjoint {size} writable scratch area ending {ceiling}"
+                f"Global 0 starts a disjoint {size} ending {ceiling}"
                 "within the current memory of fewer than 65536 pages. Scratch contents may change.")
         if captured.returns_view:
             receipt["assumptions"].append(

@@ -465,7 +465,10 @@ def check(folder):
                   "type_has_field_defaults": ["codegen/recursive/declared-defaults"],
                   "cg_snapshot_field": ["codegen/recursive/snapshot-field", False, 0],
                   "check_pattern_literal": ["checker/recursive/pattern-literal"],
-                  "check_valueless_tail": ["checker/recursive/valueless-tail"]}
+                  "check_valueless_tail": ["checker/recursive/valueless-tail"],
+                  "check_tail_contains": ["checker/recursive/tail-contains"],
+                  "check_obvious_void_body": ["checker/recursive/obvious-void-body"],
+                  "operation_unsigned_leaf": ["checker/recursive/unsigned-leaf", True]}
     if name in conditions:
         missing_route(record, *conditions[name])
     check_examples(folder, CASES[name])

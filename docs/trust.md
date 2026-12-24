@@ -1640,12 +1640,17 @@ faults unless the arguments are the record and plain numbers, since an
 address in the frame of the caller would mean another place in the call.
 It also faults unless the call gives back both stack pointers as they
 were and answers with a flag. Only then does the caller get its copied
-row back. The receipt states the bytes of one frame. The region that must
-be free at global 0 is that size times the number of calls on a path,
-which is one more than the rows of the table that bounds them. A real
-stack that is too small makes the program trap. Only the query itself may
-have a frame, not its callees, and it may not call other recursive
-queries. [Small bodies](../tests/frame_calls.py) check each of these rules.
+row back. An empty loop marks the nested body for the model, so a query
+faults if its code or a callee holds such a loop itself.
+
+The receipt states the bytes of one frame. The region that must be free
+at global 0 is that size times the number of calls that are active at the
+same time, which the proof only bounds by one more than the rows of the
+table. A program with a small stack and a deep tree can need more than it
+has. Its prologue then traps, and the theorem says nothing about that run.
+Only the query itself may have a frame, not its callees, and it may not
+call other recursive queries.
+[Small bodies](../tests/frame_calls.py) check each of these rules.
 
 A read-only predicate on the same record may call these queries, also
 if it is one of them. Its capture lists each one by function index with its own number of calls,

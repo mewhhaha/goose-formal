@@ -4504,9 +4504,9 @@ def limited_calls(code: Code, +ls: Locals, m: Nat, target: Immediate, arity: Nat
 # itself. The nested call starts with a frame of its own, whose addresses
 # count from zero again. Give it nothing that names the frame of its
 # caller, and give the caller its frame back only when the call has
-# restored both stack pointers and returned a flag. The marker is an empty
-# loop around the nested body, which no compiled loop looks like, because
-# every loop of the query itself has been unrolled.
+# restored both stack pointers and returned a flag. An empty loop marks
+# the nested body. A compiled body may not hold such a loop itself, see
+# unmarked.
 def apart_marker() -> Code:
   Block{End{},End{}}
 
@@ -4552,9 +4552,24 @@ def descend_apart(depth: Nat, +visits: Nat, +target: Immediate, +arity: Nat, +bo
     case 0n: exhausted()
     case 1n+n: relink_as(body,target,arity,Loop{apart_marker(),descend_apart(n,visits,target,arity,body)},visits)
 
+# No loop of the query or of a callee may pass for the marker.
+def unmarked(c: Code) -> Bool:
+  match c:
+    case End{}: True{}
+    case Step{op,tail}: unmarked(tail)
+    case Block{body,tail}: Bool.and(unmarked(body),unmarked(tail))
+    case Loop{Block{End{},End{}},tail}: False{}
+    case Loop{body,tail}: Bool.and(unmarked(body),unmarked(tail))
+    case Call{i,n,body,tail}: Bool.and(unmarked(body),unmarked(tail))
+    case IfVoid{yes,tail}: Bool.and(unmarked(yes),unmarked(tail))
+    case IfElse{yes,no,tail}: Bool.and(unmarked(yes),Bool.and(unmarked(no),unmarked(tail)))
+    case If32{yes,no,tail}: Bool.and(unmarked(yes),Bool.and(unmarked(no),unmarked(tail)))
+    case If64{yes,no,tail}: Bool.and(unmarked(yes),Bool.and(unmarked(no),unmarked(tail)))
+
 def limited_frames(+code: Code, +ls: Locals, m: Nat, target: Immediate, arity: Nat, calls: Nat, +visits: Nat) -> S.Value:
   start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
-  observe(framed(descend_apart(calls,visits,target,arity,code),start,m,visits,frame_size(code)))
+  Bool.pick(S.Value,unmarked(code),
+    observe(framed(descend_apart(calls,visits,target,arity,code),start,m,visits,frame_size(code))),S.Fault{})
 
 # A callee that calls itself, with its number of arguments and of calls.
 type Query is Data:
@@ -6156,6 +6171,28 @@ def traced_observe(f: Flow, +key: Nat, +out: Nat, +err: Nat) -> S.Value:
 def run_traced(+code: Code, +ls: Locals, m: Nat, key: Nat, out: Nat, err: Nat) -> S.Value:
   start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
   traced_observe(limited_in(code,start,m,10n,allowance(code)),key,out,err)
+# A long body reuses its temporaries, so equal values can lie at
+# different depths of the assignment history on two paths that meet.
+# Repeat the current value of the first 18 locals before a statement
+# that starts from any local or an inlined call. Backedge.prefix_preserves
+# proves that every lookup keeps its value.
+def steady(i: Instr, s: Stack, ls: Locals) -> Locals:
+  match i s:
+    case Get{_} EmptyStack{}: prefix(18n,ls)
+    case ReadAliases{} EmptyStack{}: prefix(18n,ls)
+    case _ _: ls
+
+def steady_step(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
+  +i = i
+  +s = s
+  step_with(i,s,steady(i,s,ls),state,m,budget)
+
+def steadily(code: Code, f: Flow, m: Nat) -> Flow:
+  dispatch(~steady_step,~bounded,~ordinary_call,code,f,m,10n,10n,scratch())
+
+def run_steady(+code: Code, +ls: Locals, m: Nat) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
+  observe(dispatch(~steady_step,~bounded,~ordinary_call,code,start,m,10n,10n,allowance(code)))
 
 # A function can end by passing an error to a routine that has no proof.
 # The state then holds the target, the record and the arguments of that
