@@ -1474,9 +1474,26 @@ def row_slice(capture, kind):
         raise ValueError("invalid record slice layout")
     formals = {n["symbol"] for n in nodes.values() if n["kind"] == 4 and n["type_id"] == kind}
     bindings = {n["symbol"]: n for n in nodes.values() if n["kind"] == 10 and n["right"] >= 0}
+    # A loop over the slice binds each row itself, and maybe its position.
+    items = set()
+    for loop in nodes.values():
+        if loop["kind"] == 29 and loop["first"] >= 0 and nodes[loop["left"]]["kind"] == 17 and nodes[loop["left"]]["symbol"] in formals:
+            item = nodes[loop["first"]]
+            names = [item] + ([nodes[item["next"]]] if item["next"] >= 0 else [])
+            symbols = [n["symbol"] for n in names]
+            if (nodes[loop["left"]]["type_id"] != kind or item["type_id"] != record["id"] or names[-1]["next"] != -1
+                    or any(n["kind"] != 48 or n["flags"] or n["symbol"] < 0 for n in names)
+                    or any(n["type_id"] != 5 for n in names[1:]) or len({*symbols}) != len(symbols)
+                    or {*symbols} & (items | {*bindings} | formals)):
+                raise ValueError("invalid slice iteration binding")
+            items.add(item["symbol"])
     used = set()
     for node in nodes.values():
-        if node["kind"] == 21 and (index := indexed_base(node, nodes, bindings, types)):
+        if node["kind"] == 21 and nodes[node["left"]]["kind"] == 17 and nodes[node["left"]]["symbol"] in items:
+            if nodes[node["left"]]["type_id"] != record["id"]:
+                raise ValueError("inconsistent slice iteration item")
+            used.add(node["symbol"])
+        elif node["kind"] == 21 and (index := indexed_base(node, nodes, bindings, types)):
             base = nodes[index["left"]]
             if base["kind"] == 17 and base["symbol"] in formals:
                 if base["type_id"] != kind or index["type_id"] != record["id"]:
@@ -3366,7 +3383,8 @@ def audit_inputs(kernel, signature, capture, function, target):
             # cell. It cannot arise from an ordinary record's field list.
             entry = constructor("Wasm_3a_Entry", nat(0), nat(0), slot, constructor("Wasm_3a_Position"))
             slot = constructor("Wasm_3a_Mutable", f"x{record}", nat(0), entry)
-        elif word_cell and i == 0 and t == 12:
+        elif (word_cell or "loops" in root) and i == 0 and t == 12:
+            # Its sums are ordinary i64 sums, not positions in this text.
             slot = constructor("Wasm_3a_DirectSlice", pointer, f"(Semantics_3a_count {name})", name)
         if link == "cells" and i in (1, 2):
             slot = constructor("Wasm_3a_RefWord", f"x{record+i}", nat(8 * (i - 1)), name)

@@ -235,6 +235,10 @@ class Roomy(Exception):
     """A variable that some rounds of a loop count down, which can become negative."""
 
 
+class Spanned(Exception):
+    """A part of a text that a loop reads, as its start, its length and the length of the text."""
+
+
 class Widen(Exception):
     """An arrival that the current statement about a loop does not cover."""
 
@@ -260,6 +264,8 @@ class Lemma:
         # Tables that a round can store into, with a table of the same length
         # that no round changes.
         self.kept = dict(kept or {})
+        # Parts of texts that no round changes.
+        self.spans = []
         # Variables that go up by at most one from zero, and those that do not.
         self.tallies, self.others = [], []
         free = set().union(*map(variables, sides)) - {"n"}
@@ -317,7 +323,8 @@ def own_facts(lemma, rounds):
 
 def same_lengths(lemma):
     show = Rounds(lemma.params, "", "").show
-    return {f"k{lemma.index}{x}": f"{{S.rows({show(t)}) == S.rows({x}) : Nat}}" for x, t in lemma.kept.items()}
+    return {**{f"k{lemma.index}{x}": f"{{S.rows({show(t)}) == S.rows({x}) : Nat}}" for x, t in lemma.kept.items()},
+            **{f"p{lemma.index}part{i}": call("Part.Within", *map(show, span)) for i, span in enumerate(lemma.spans)}}
 
 
 def sizes(lemmas):
@@ -347,6 +354,10 @@ def hypothesis(lemmas, lemma, rounds):
 def lowers(term, x):
     """Whether a term is one less than a variable."""
     return term == Term("Semantics_3a_difference", (Term("#", (64,)), var(x or ""), Term("#", (1,))))
+
+
+def at_most(a, b):
+    return Term("Cmp.is__le", (Term("Nat.cmp", (a, b)),))
 
 
 def small(term):
@@ -461,7 +472,7 @@ class Loop(Search):
             return proof
         for side in (left, right):
             for term in terms(side):
-                if fact := self.stored(term):
+                if fact := self.stored(term) or self.seen and self.kind != "Bool" and self.parted(term):
                     return self.rewrite(left, right, term, *fact)
         a, b = self.difference(left, right)
         if left.name == UNLESS and left.args[1] == right == Term(".True"):
@@ -495,6 +506,8 @@ class Loop(Search):
                 return self.rewrite(left, right, *fact)
             if (fact := self.upto(side, test)) is not None:
                 return self.rewrite(left, right, *fact)
+            if fact := self.inside_part(test):
+                return self.rewrite(left, right, test, Term(".LT"), fact)
             if fact := self.there.get(test):
                 return self.rewrite(left, right, test, Term(".LT"), call("Equal.sym", "Cmp", self.text.show(test), "LT{}", fact))
             if tests := self.interval(left, right, test):
@@ -560,8 +573,12 @@ class Loop(Search):
         """Once a value equals a constant, no other test of that value is open."""
         if kind == "Bool" and test.name == "Cmp.is__eq" and test.args[0].name == "Nat.cmp":
             value, constant = test.args[0].args
-            if constant.name == "#" and value.name != "#" and any(
+            # The length of an input is the same in every round, that of a part of a text is not.
+            if value.name == "Semantics_3a_count" and constant.name == "Nat.sub":
+                value, constant = constant, value
+            if (constant.name == "#" and value.name != "#" or constant.name == "Semantics_3a_count" and value.name == "Nat.sub") and any(
                     t.name in ("Nat.cmp", "Signed_3a_compare") and t.args[0] == value and t.args[1] != constant
+                    or constant.name != "#" and t != test.args[0] and value in t.args
                     for side in (left, right) for t in terms(side)):
                 return self.replaced(left, right, test, value, constant)
         if kind == "Bool" and test.name in ("Cmp.is__lt", "Cmp.is__ge") and test.args[0].name == "Signed_3a_compare":
@@ -576,6 +593,10 @@ class Loop(Search):
             self.text.count(side)
         goal = self.goal(*(replace(x, test, var("test")) for x in (left, right)))
         shown, number = self.text.show(value), self.text.show(constant)
+        same = f"Nat.is_eq({','.join(map(self.text.show, test.args[0].args))})"
+        equal = f"Count.equal({shown},{number},sure)"
+        if test.args[0].args[0] != value:
+            equal = f"Equal.sym(Nat,{number},{shown},Count.equal({number},{shown},sure))"
         body = "  match test:\n"
         before, key = self.seen, f"seen{self.tests.setdefault(test, len(self.tests))}"
         for case in (".True", ".False"):
@@ -586,16 +607,16 @@ class Loop(Search):
             if case == ".True" and sides[0] != sides[1]:
                 known = [self.simplify(replace(x, value, constant)) for x in sides]
                 motive = self.goal(*(replace(x, value, var("_")) for x in sides))
-                proof = f"\n      %Count.equal({shown},{number},sure) : {motive}\n      {self.prove(*known)}"
+                proof = f"\n      %{equal} : {motive}\n      {self.prove(*known)}"
             else:
                 proof = " " + self.prove(*sides)
             self.seen = before
-            proof = re.sub(rf"\b{name}\b", f"Equal.sym(Bool,Nat.is_eq({shown},{number}),{case[1:]}{{}},sure)", proof)
+            proof = re.sub(rf"\b{name}\b", f"Equal.sym(Bool,{same},{case[1:]}{{}},sure)", proof)
             self.path.pop()
             body += f"    case {case[1:]}{{}}:{proof}\n"
         values, facts = self.scope((left, right), body)
         name = self.helper([*self.binders(values, facts), "+test: Bool",
-                            f"+sure: {{Nat.is_eq({shown},{number}) == test : Bool}}"], goal, body)
+                            f"+sure: {{{same} == test : Bool}}"], goal, body)
         return call(name, *values, *(n for n, _ in facts), self.text.show(test), "{==}")
 
     def fetched(self, left, right, read):
@@ -1097,7 +1118,85 @@ class Loop(Search):
                 *(self.counted_up(lemma, rounds, given[x], x, again) for x in lemma.tallies),
                 *(self.room(lemma, rounds, given[x], x, again) for x in lemma.rooms),
                 *(self.same_length(given[x], substitute(t, {p: v for p, v in given.items() if p not in lemma.open}))
-                  for x, t in lemma.kept.items())]
+                  for x, t in lemma.kept.items()),
+                *(self.span(lemma, i, tuple(substitute(t, given) for t in span), again) for i, span in enumerate(lemma.spans))]
+
+    def span(self, lemma, number, span, again):
+        """The fact that a part ends inside its text, from the checks that made it."""
+        if again and span == lemma.spans[number]:
+            return f"p{lemma.index}part{number}"
+        if proof := self.ending(*span):
+            return proof
+        raise Unsupported(f"no check that a part of a text ends inside it: {span[0].pretty()[:200]}")
+
+    def decided(self):
+        """The tests that hold on this path, with the names of the facts."""
+        return {test: name for test, (name, case, _) in self.seen.items() if case == "True"}
+
+    def ending(self, start, size, total):
+        show, decided = self.text.show, self.decided()
+        for test in decided:
+            if test.name != "Cmp.is__le" or test.args[0].name != "Nat.cmp" or test.args[0].args[0] != start:
+                continue
+            end = test.args[0].args[1]
+            within = decided.get(at_most(end, total))
+            same = within and self.equal_length(Term("Nat.sub", (end, start)), size)
+            if same:
+                return call("Part.part", show(start), show(end), show(size), show(total), same, decided[test], within)
+        return None
+
+    def equal_length(self, rest, size):
+        """The proof that a checked length equals that of a part."""
+        show, decided = self.text.show, self.decided()
+        if rest == size:
+            return "{==}"
+        for a, b in ((rest, size), (size, rest)):
+            if fact := decided.get(Term("Cmp.is__eq", (Term("Nat.cmp", (a, b)),))):
+                same = call("Count.equal", show(a), show(b),
+                            f"Equal.sym(Bool,True{{}},Nat.is_eq({show(a)},{show(b)}),{fact})")
+                return same if a == rest else call("Equal.sym", "Nat", show(rest), show(size), same)
+        return None
+
+    def parted(self, term):
+        """What compiled code computes for a checked slice, in the form that the source has."""
+        show, decided = self.text.show, self.decided()
+        # The other check of the same slice can come first.
+        if term.name == "Wasm_3a_greater" and any(test.name == "Cmp.is__le" and {*test.args[0].args} & {*term.args} for test in self.seen):
+            return Term("Bool.not", (at_most(*term.args),)), call("PartCode.greater", *map(show, term.args))
+        if term.name == "Semantics_3a_difference" and term.args[0] == Term("#", (64,)):
+            end, start = term.args[1:]
+            if fact := decided.get(at_most(start, end)):
+                return Term("Nat.sub", (end, start)), call("PartCode.minus", show(end), show(start), fact)
+        if term.name == "Nat.sub":
+            for test in decided:
+                sides = test.args[0].args if test.name == "Cmp.is__eq" and test.args[0].name == "Nat.cmp" else ()
+                size = next((x for x in sides if x.name == "Semantics_3a_count"), None)
+                if size and term in sides:
+                    return size, self.equal_length(term, size)
+        if term.name == "Cmp.is__le" and term.args[0].name == "Nat.cmp" and term.args[0].args[0].name == "Nat.add":
+            (start, size), total = term.args[0].args[0].args, term.args[0].args[1]
+            if fact := self.ending(start, size, total):
+                return Term(".True"), call("Equal.sym", "Bool", show(term), "True{}", fact)
+        return None
+
+    def inside_part(self, test):
+        """The fact that a position before the end of a part is before the end of its text."""
+        if not self.around or test.name != "Nat.cmp" or test.args[0].name != "Nat.add":
+            return None
+        lemma = self.by_index[self.around[0]]
+        (start, at), total = test.args[0].args, test.args[1]
+        order = Term("Nat.cmp", (at, lemma.size))
+        before = self.there.get(order)
+        if not before and self.seen.get(order, (None, None))[1] == "LT":
+            before = f"Equal.sym(Cmp,LT{{}},{self.text.show(order)},{self.seen[order][0]})"
+        if not before or at.name[1:] not in lemma.open or at.name[1:] in variables(start):
+            return None
+        span = start, lemma.size, total
+        if span not in lemma.spans:
+            raise Spanned(lemma, span)
+        show = self.text.show
+        fact = call("Part.inside", *map(show, (start, at, lemma.size, total)), before, f"p{lemma.index}part{lemma.spans.index(span)}")
+        return call("Equal.sym", "Cmp", show(test), "LT{}", fact)
 
     def counted_up(self, lemma, rounds, at, x, again):
         """The fact that a variable has not counted more than the finished rounds."""
@@ -1257,6 +1356,11 @@ def induct(plan, name, params, left, right, kind, source=None):
                 forget(lemmas, old.index)
         except Counted as counted:
             lemma, lemma.counter, lemma.way, lemma.floor = counted.args
+            texts.clear()
+            forget(lemmas, lemma.index)
+        except Spanned as part:
+            lemma, span = part.args
+            lemma.spans.append(span)
             texts.clear()
             forget(lemmas, lemma.index)
         except Roomy as roomy:
@@ -1687,6 +1791,8 @@ def {law}({given}):
 {alias}def translation({formal}) -> {{M.run({names}) == {value} : {result}}}:
   same({names})
 """, *([witness(plan, capture, condition)] if condition else [])])
+    if "Part." in script:
+        script = script.replace("import ./Falling.bend as Falling\n", "import ./Falling.bend as Falling\nimport ./TextPart.bend as Part\n")
     if "Capped." in script:
         script = script.replace("import ./Falling.bend as Falling\n", "import ./Falling.bend as Falling\nimport ./Capped.bend as Capped\n")
     if target is None:
@@ -1701,7 +1807,9 @@ def {law}({given}):
     plan.local = "User." if callee else ""
     runs = induct(plan, "runs", inputs_, machine, modulo, "S.Value", modulo)
     here = ", ".join(inputs_)
-    return script, IMPORTS + f"""import ./Target.bend as T
+    parts = "".join(f"import ./{module}.bend as {name}\n" for module, name in (("TextPart", "Part"), ("TextPartCode", "PartCode"))
+                    if f"{name}." in runs)
+    return script, IMPORTS + parts + f"""import ./Target.bend as T
 import ./Capture.bend as C
 import ./Guard.bend as H
 import ./Countdown.bend as Count

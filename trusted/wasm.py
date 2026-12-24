@@ -855,6 +855,8 @@ class Target:
                     slot = f"W.Mutable{{record, 0n, W.Entry{{0n, 0n, {slot}, W.Position{{}}}}}}"
                 elif i == 0 and t == 12:
                     slot = slot.replace("W.Packed{", "W.DirectSlice{")
+            if "loops" in root and i == 0 and t == 12:
+                slot = slot.replace("W.Packed{", "W.DirectSlice{")
             if capture.link == "cells" and i in (1, 2):
                 slot = f"W.RefWord{{record{i}, {8 * (i - 1)}n, p{i}}}"
             slots[capture.value_slot(i)] = slot

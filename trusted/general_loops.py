@@ -411,11 +411,7 @@ class GeneralLoops:
             value = f"G.Index{{{data}, {name(at)}}}"
             slot = self.bind(fn, item, 48, scope, {"name": label})
             self.local_rows[item["symbol"]] = (layout, False)
-        # The position is less than the length, so the next one is an exact sum.
-        # The Wasm rules also bound a sum by the bytes of the first parameter.
-        exact = layout is None and table[2] == self.functions[fn["id"]]["slots"][0]
-        step = (f"G.Endpoint{{{name(at)}, G.Integer{{1n}}}}" if exact else
-                f"G.Compute{{S.Plus{{}}, False{{}}, {name(at)}, G.Integer{{1n}}}}")
+        step = f"G.Compute{{S.Plus{{}}, False{{}}, {name(at)}, G.Integer{{1n}}}}"
         test = f"G.Binary{{S.Lt{{}}, {name(at)}, G.Length{{{data}}}}}"
         return [at], ["G.Integer{0n}"], test, [(at, step)], [(slot, value)], table
 
@@ -472,10 +468,32 @@ class GeneralLoops:
                 if shared:
                     record, field = self.table_source(caller, layout)
                     tables.append(["rows", record if caller is root else root["slots"][0], field])
+        self.share_limit(target, args, texts, caller, root)
         # Slices that are compared have one length, and that of a parameter is an input.
         for item in waiting:
             if texts or tables:
                 item["bound"] = (texts or tables)[0]
+
+    def share_limit(self, target, args, texts, caller, root):
+        """Bound a callee's loops over a slice by one that no round of the caller changes.
+
+        The rounds are counted once, before the caller's first round, when
+        another slice can still have another length.
+        """
+        fixed = [i for i, a in enumerate(args) if caller is root and self.is_bytes(a["type_id"]) and a["kind"] == 17
+                 and a["symbol"] in self.bindings and self.bindings[a["symbol"]]["slot"] in root["slots"]]
+        if not texts or not fixed:
+            return
+        moving = [target["slots"][i] for i, a in enumerate(args) if self.is_bytes(a["type_id"]) and i not in fixed]
+        label = f"def body{target['index']}("
+        for at, text in enumerate(self.definitions):
+            if text.startswith(label):
+                for slot in moving:
+                    text = text.replace(f"G.Across{{{slot}n, ", f"G.Across{{{target['slots'][fixed[0]]}n, ")
+                self.definitions[at] = text
+        for item in target["loops"]:
+            if item.get("limit", [None])[0] == "length" and item["limit"][1] not in fixed:
+                item["limit"] = ["length", fixed[0]]
 
     def loop_limit(self, entry, table):
         """The input that bounds the rounds, and the term that expands them."""

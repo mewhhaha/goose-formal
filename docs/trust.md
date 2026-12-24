@@ -1819,10 +1819,15 @@ running one round and generalizing the result. It proves by induction
 that the model agrees with the source, that every admitted input returns
 and that the compiled code gives the same answer.
 
-The position in a loop over the bytes of the first parameter is an exact
-sum. It is always less than the length, so the sum can't wrap. The Wasm rules
-need this form because they bound such a sum by the memory of that parameter.
-For every other element loop the position is an ordinary `i64` sum.
+The limits of a callee's loops are taken before the caller's first round. If
+the callee loops over a part of a text, that part can be longer in a later
+round. So when the first call also passes a text parameter of the checked
+function, as in `same_bytes(part, name)`, the length of that parameter is the
+limit. After a test that both have the same length, it fits every round.
+
+The position in an element loop is an ordinary `i64` sum. In a function with
+such loops the Wasm rules don't take a sum for a position in the text of the
+first parameter, which they do in functions that only cut that text.
 
 A function may return two `i64` values. The compiled code then returns both on
 the stack.

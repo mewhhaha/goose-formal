@@ -312,6 +312,20 @@ export const loopFunctions = {
       return -1;
     },
   },
+  source_spmd_find_seen: {
+    columns: {"text.value": [97, 97, 98], start: [0, 0, 1, 2, 3, 4, -1], length: [0, 1, 1, 2, 2, 3, -1]},
+    answer({text}, seen, normalized) {
+      return seen.findIndex(({start, length}) => {
+        const end = start + length;
+        if (start < 0 || end < start || end > text.length) throw new RangeError(`${start}..${end}`);
+        return Buffer.from(text.slice(start, end).map(x => x.value)).equals(normalized);
+      });
+    },
+  },
+  ws_bytes_contain: {
+    texts: [[0, 1, 5, 6, 7, 9], [0, 1, 1, 2, 2, 3, 8]],
+    answer: (_, hay, needle) => needle.length > 0 && hay.includes(needle),
+  },
   ws_callees_subset: {answer: (_, a, b) => a.every(x => b.includes(x))},
 };
 
@@ -336,8 +350,8 @@ function channelOnly({memory, a, s, n: channels, e: edges}, scratch) {
 
 export function loopFunction(name, call, programTables, exports, folder, scratch) {
   const {memory, a} = exports;
-  const {answer, columns = {}, text, wide, total, list} = loopFunctions[name];
-  const {projected, params, integer_slices: slices = []} =
+  const {answer, columns = {}, text, texts, wide, total, list} = loopFunctions[name];
+  const {projected, params, integer_slices: slices = [], row_slices: rowed = []} =
     JSON.parse(readFileSync(join(folder, "capture.json"), "utf8")).functions[0];
   let seed = 11, faults = 0, cycles = 0;
   const seen = new Map();
@@ -371,6 +385,20 @@ export function loopFunction(name, call, programTables, exports, folder, scratch
       }
       const before = Buffer.from(bytes), view = bytes.subarray(start);
       compare({}, [view], [BigInt(view.length) << 32n | BigInt(start)]);
+      assert(bytes.equals(before));
+      continue;
+    }
+    if (texts) { // short texts of two letters
+      const bytes = Buffer.from(memory.buffer);
+      let start = bytes.length;
+      const views = texts.map(lengths => {
+        const size = lengths[below(lengths.length)];
+        start -= size;
+        for (let i = 0; i < size; i++) bytes[start + i] = 97 + below(2);
+        return bytes.subarray(start, start + size);
+      });
+      const before = Buffer.from(bytes);
+      compare({}, views, views.map(x => BigInt(x.length) << 32n | BigInt(x.byteOffset)));
       assert(bytes.equals(before));
       continue;
     }
@@ -423,8 +451,23 @@ export function loopFunction(name, call, programTables, exports, folder, scratch
       return [id, {at, record: fill(at, observed)}];
     }));
     const tables = fill(p, projected.observed);
+    const lists = [], packed = [];
+    if (rowed.length) { // a slice of rows and a text
+      const [{table: {stride, columns: shape}}] = rowed, count = below(4), size = below(4);
+      lists.push(Array.from({length: count}, (_, i) => Object.fromEntries(shape.map(({name: column, offset}) => {
+        const value = columns[column][below(columns[column].length)];
+        bytes.writeBigInt64LE(BigInt(value), 7001 + stride * i + offset);
+        return [column, value];
+      }))), Buffer.from(Array.from({length: size}, () => 97 + below(2))));
+      bytes.set(lists[1], 8001);
+      packed.push(BigInt(count) << 32n | 7001n, BigInt(size) << 32n | 8001n);
+    }
     (alone || readOnly)(() => {
       for (let i = 0; i < 6; i++) {
+        if (rowed.length) {
+          compare(tables, lists, [p, ...packed]);
+          continue;
+        }
         const args = params.slice(1).map(type => lent.get(type)?.record ?? (type === 1 ? below(2) : below(9) - 1));
         const words = args.map((x, k) => lent.get(params[k + 1])?.at ?? (params[k + 1] === 1 ? x : BigInt(x)));
         compare(tables, args, [p, ...words]);
@@ -434,6 +477,6 @@ export function loopFunction(name, call, programTables, exports, folder, scratch
   // The random tables have to reach different answers and, except for a
   // search that is always in range, a read outside a table.
   assert(seen.size > 1 && [...seen.values()].reduce((x, y) => x + y) > 500, `${name}: ${[...seen]}`);
-  assert(faults > 20 || total || name.startsWith("coro_") || name === "cg_yield_span" || text || slices.length, `${name}: ${faults} faults`);
+  assert(faults > 20 || total || name.startsWith("coro_") || name === "cg_yield_span" || text || texts || slices.length, `${name}: ${faults} faults`);
   console.log(name, [...seen.values()].reduce((x, y) => x + y), "answers of", seen.size, "kinds,", faults, "traps and", cycles, "cycles left out");
 }
