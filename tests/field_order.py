@@ -1,11 +1,13 @@
 """Reject field writers whose appends cannot be stated one after another.
 
 Both extractors see the same checked program. The text of one record field
-changes with every append while the captured record keeps its first text, so
-neither may accept an operand that reads that field. The machine has the
+changes with every append. The rule for a list of appends keeps the first
+text, so it may not accept an operand that reads that field. The rule for
+one statement at a time does accept it, and reads the new text. The machine has the
 same problem with a length it read before a call, so DeferredCalls.bend
 checks where it may set a call aside.
 """
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -18,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools import extractor
 from trusted import capture
+import row_push
 
 PRELUDE = """
 struct Writer { out: u8[>..]&, other: u8[>..]&, live: i64 = 0, text: u8[>..]& }
@@ -57,20 +60,50 @@ REJECTED = {
         "field_store": 'text(f.out, "a"); f.live = n; text(f.out, "b");',
     },
 }
+# The rule for a known shape rejects all of these. Read one statement at a
+# time, every statement sees the text that the last one left, so only two stay.
+REFUSED = ("text_argument", "two_outputs")
+# The arguments of some models and the text that they leave.
+ANSWERS = {
+    "length_argument": ("Nil{}, 0n", "[97n,49n]"),
+    "helper_argument": ("[65n], 0n", "[65n,97n,50n]"),
+    "first_argument": ("[65n], 0n", "[65n,49n,97n]"),
+    "length_condition": ("[65n], 1n", "[65n,97n,98n]"),
+    "early_condition": ("[65n], 0n", "[65n]"),
+}
 READS = ("read of the output field between appends", "record used between appends")
 
 
 def capture_accepts(ir, node):
     try:
-        capture.capture_root(ir, node)
+        return True, capture.capture_root(ir, node).reading
     except ValueError as error:
         return False, str(error)
-    return True, ""
 
 
 def lower_accepts(data, name, node):
     result = subprocess.run([*map(str, extractor.command(len(data))), name, str(node)], input=data, capture_output=True)
     return result.returncode == 0, result.stderr.decode()
+
+
+def one_at_a_time(folder, ir, data, name, node):
+    """Compare both readings of a writer whose statements each see the record that the last one left."""
+    work = Path(folder) / name
+    work.mkdir()
+    for path in (ROOT / "src").glob("*.bend"):
+        shutil.copy(path, work)
+    model = subprocess.check_output([*map(str, extractor.command(len(data))), name, f"={node}"], input=data)
+    row_push.translation(work, ir, node, model)
+    if name in ANSWERS:
+        given, left = ANSWERS[name]
+        (work / "Answer.bend").write_text(f"""import Base
+import ./Semantics.bend as S
+import ./Model.bend as M
+
+def answer() -> {{M.run({given}) == S.put(0n,S.buffer({left}),S.blank()) : S.Value}}:
+  {{==}}
+""")
+        subprocess.run(["bend", "Answer.bend", "--verdict"], check=True, cwd=work, stdout=subprocess.DEVNULL)
 
 
 def machine():
@@ -91,16 +124,26 @@ def check():
         path = Path(folder) / "writers.goose"
         path.write_text(source)
         data = subprocess.check_output([goosew, "--library", "-O2", "--check", "--dump-ir", path])
-    ir = json.loads(data)
-    nodes = {ir["tokens"][n["token"]]["text"]: n["id"] for n in ir["nodes"] if n["kind"] == 3}
-    for name in writers:
-        for label, (accepted, why) in [("capture", capture_accepts(ir, nodes[name])),
-                                       ("lower", lower_accepts(data, name, nodes[name]))]:
-            if accepted != (name in ACCEPTED):
-                raise AssertionError(f"{label}: {name}: {why or 'accepted'}")
+        ir = json.loads(data)
+        nodes = {ir["tokens"][n["token"]]["text"]: n["id"] for n in ir["nodes"] if n["kind"] == 3}
+        steps = []
+        for name in writers:
+            known, why = lower_accepts(data, name, nodes[name])
+            if known != (name in ACCEPTED):
+                raise AssertionError(f"lower: {name}: {why or 'accepted'}")
+            accepted, found = capture_accepts(ir, nodes[name])
+            if accepted != (name not in REFUSED) or accepted and (found == "=") == (name in ACCEPTED):
+                raise AssertionError(f"capture: {name}: {found or 'accepted'}")
             if name in reads and not any(text in why for text in READS):
-                raise AssertionError(f"{label}: {name} was rejected for another reason: {why}")
-    print("Rejected", len(reads) + len(others), "writers in both extractors and accepted", len(ACCEPTED))
+                raise AssertionError(f"lower: {name} was rejected for another reason: {why}")
+            if name in REFUSED and lower_accepts(data, name, f"={nodes[name]}")[0]:
+                raise AssertionError(f"lower: {name}: accepted one statement at a time")
+            if accepted and name not in ACCEPTED:
+                steps.append(name)
+        with ThreadPoolExecutor(os.cpu_count()) as pool:
+            for done in [pool.submit(one_at_a_time, folder, ir, data, name, nodes[name]) for name in steps]:
+                done.result()
+        print("Accepted", len(ACCEPTED), "writers, read", len(steps), "one statement at a time and rejected", len(REFUSED))
 
 
 if __name__ == "__main__":
