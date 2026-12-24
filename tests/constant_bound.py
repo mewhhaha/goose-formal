@@ -6,9 +6,12 @@ import tempfile
 
 from branch_walks import check_examples
 from changes import checked_rows, reject_ir, reject_wasm
+from tools import extractor
 from trusted import capture
 
 ROOT = Path(__file__).resolve().parents[1]
+# The general rule for loops cannot read these two either.
+REFUSED = {"first", "changed"}
 LOOP = "var best: i64 = -1; for i in {range} {{ let g: const Guard& = s.guards[{row}]; {body} }} return best;"
 # The body of the loop, its range and row, and the two rejections.
 UNSUPPORTED = {
@@ -53,7 +56,10 @@ def unsupported(compiler):
             f"{{ {LOOP.format(range=limit, row=row, body=body)} }}\n"
             for name, (body, limit, row, _, _) in UNSUPPORTED.items())
             + "".join(f"fn {name}(s: const State&, sym: i64) -> {result} {{ {body} }}\n" for name, (result, body) in BODIES.items()))
-        ir = json.loads(subprocess.check_output([compiler, "--library", "-O2", "--check", "--dump-ir", source]))
+        checked = subprocess.check_output([compiler, "--library", "-O2", "--check", "--dump-ir", source])
+        ir = json.loads(checked)
+        command = extractor.command(len(checked))
+        lookup = capture.Selector(ir)
         cases = {name: case[3:] for name, case in UNSUPPORTED.items()} | {name: ("", "") for name in BODIES}
         for name, (why, reason) in cases.items():
             root, = [n for n in ir["nodes"] if n["kind"] == 3 and ir["tokens"][n["token"]]["text"] == name]
@@ -63,9 +69,19 @@ def unsupported(compiler):
                 assert why in str(exc), (name, exc)
             else:
                 raise AssertionError(f"accepted {name}")
+            run = subprocess.run([*command, name, str(root["id"])], input=checked, capture_output=True)
+            assert run.returncode and reason in run.stderr.decode(), (name, run)
+            # The general rule for loops may read such a program. Then both
+            # readers have to read it.
+            try:
+                lookup.read(name)
+            except ValueError:
+                read = False
+            else:
+                read = True
             run = subprocess.run([ROOT / "gooxedo", "model", source, name, "--library"], capture_output=True, text=True)
-            assert run.returncode and "failed (exit 1)" in run.stderr and reason in run.stderr, (name, run)
-    print(f"Both projections rejected {len(cases)} unsupported folds")
+            assert read == (run.returncode == 0) == (name not in REFUSED), (name, read, run)
+    print(f"Both projections rejected {len(cases)} unsupported folds as this shape, and {len(REFUSED)} in every way")
 
 
 def source_changes(folder):

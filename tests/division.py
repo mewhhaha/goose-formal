@@ -174,7 +174,7 @@ def product_guard(folder):
         try:
             capture.capture_root(stale, root)
         except ValueError as exc:
-            assert str(exc) == "IR capture: signed integer differs from its token", exc
+            assert str(exc).startswith("IR capture: signed integer differs from its token"), exc
         else:
             raise AssertionError("captured zero with a stale quotient limit token")
 

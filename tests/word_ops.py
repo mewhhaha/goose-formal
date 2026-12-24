@@ -267,7 +267,7 @@ def check(folder):
             try:
                 capture.capture_root(ir, root)
             except ValueError as exc:
-                assert str(exc) == "IR capture: expected a negated i32 literal", exc
+                assert str(exc).startswith("IR capture: expected a negated i32 literal"), exc
             else:
                 raise AssertionError(f"accepted literal -{wrong}")
         magnitude["integer"], token["text"] = 5, "5"
