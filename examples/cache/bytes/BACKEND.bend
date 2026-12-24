@@ -7,6 +7,7 @@ import ./SelectedFlow.bend as F
 import ./Semantics.bend as S
 import ./SpongeCode.bend as O
 import ./SpongeEntire.bend as Y
+import ./SpongeReply.bend as Reply
 import ./SpongeRun.bend as R
 import ./SpongeStart.bend as Q
 import ./SpongeText.bend as T
@@ -42,7 +43,7 @@ def machine(+code: W.Code, +a: Nat, +b: Nat, +c: Nat, +d: Nat, +k: Nat, +xs: Lis
   Equal.trans(S.Value,W.observe(W.limited_in(W.Block{O.back(0n,O.root()),W.End{}},start,m,l,u)),
     W.observe(W.leave(W.limited_in(O.back(0n,O.root()),start,m,l,u))),out,
     opened(O.back(0n,O.root()),Q.locals0(a,b,c,d,k,xs,ptr,r),O.editing(a,b,c,d,k),m,l,u),
-    Y.whole(a,b,c,d,k,xs,ptr,r,m,1n+S.count(xs),u))
+    Y.whole(Reply.Alone{},a,b,c,d,k,xs,ptr,r,m,1n+S.count(xs),u))
 
 def Target.execution(a,b,c,d,k,xs,ptr,r,m):
   +a = a
