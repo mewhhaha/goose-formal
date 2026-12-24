@@ -20,6 +20,31 @@ def checked_rows(folder):
     return ir, root, original
 
 
+def separated(nodes, root):
+    """Give every place in a changed tree its own node, as the checker does.
+
+    An edit can point a second parent at a node. The readers refuse such a
+    tree at once, so the comparison under test would never run.
+    """
+    nodes, seen = dict(nodes), set()
+    extra = max(nodes) + 1
+    todo = [root]
+    while todo:
+        n = nodes[todo.pop()]
+        assert n["id"] not in seen
+        seen.add(n["id"])
+        for field in ("left", "right", "third", "first", "next"):
+            child = n[field]
+            if child not in nodes:  # The saved rows end with the function.
+                continue
+            if child in seen or child in todo:
+                nodes[extra] = {**nodes[child], "id": extra}
+                n = nodes[n["id"]] = {**n, field: extra}
+                child, extra = extra, extra + 1
+            todo.append(child)
+    return nodes
+
+
 def reject_ir(ir, root, changes):
     for node, key, wrong in changes:
         prior = node[key]

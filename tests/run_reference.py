@@ -7,7 +7,7 @@ import tempfile
 
 import guarded_layout as guards
 from layouts import packed
-from changes import checked_rows, reject_wasm
+from changes import checked_rows, reject_wasm, separated
 from recursive_wasm import reject
 from tools import layout_witness as L
 from trusted import capture, contracts, kernel, layout, syntax
@@ -140,7 +140,7 @@ def selections(folder, sources, proof):
         changed = nodes.copy()
         for i, field, value in edits:
             changed[i] = {**changed[i], field: value}
-        variant = capture.capture_root({**ir, "nodes": changed}, root)
+        variant = capture.capture_root({**ir, "nodes": separated(changed, root)}, root)
         quote = variant.modules()["Capture.bend"]
         assert quote.split("def tree()")[1] != original.split("def tree()")[1]
         reject("cc_run_reference differs from checked syntax", syntax.check_syntax,
