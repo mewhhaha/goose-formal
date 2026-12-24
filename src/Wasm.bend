@@ -693,6 +693,11 @@ def packed_load(value: Slot, ls: Locals, stack: Stack, state: State) -> Flow:
       view : Slot = Published{stride,layout,1n+n,Nat.add(1n+n,S.rows(xs))}
       Fork{Bool.and(Nat.is_eq(width,stride),Nat.is_eq(pos,Nat.mul(1n+n,stride))),
         Run{ls,Push{view,stack},st},Trap{}}
+    case Rows{base,width,Reserved{columns},old} Writing{sp,buf,ys,1n+n,pos,cap,area}: Trap{}
+    # Bytes appended to a separate buffer leave this table as it was. A
+    # table with rows under construction keeps another image in its area.
+    case Rows{base,width,columns,rows} Writing{sp,buf,ys,1n+n,pos,cap,Area{top,mem,Unknown{}}}:
+      Run{ls,Push{Rows{base,width,columns,rows},stack},Writing{sp,buf,ys,1n+n,pos,cap,Area{top,mem,Unknown{}}}}
     case _ Writing{sp,buf,ys,1n+n,pos,cap,area}: Trap{}
     case x st: push(x,ls,stack,st)
 
@@ -5072,6 +5077,8 @@ def literal32_bits(v: Slot) -> List<&2,Bool>:
     case Full32{n}: B.digits(32n,n)
     case Offset{n}: B.digits(32n,n)
     case AllOnes32{}: B.ones(32n)
+    case Mask{}: B.digits(32n,255n)
+    case LowMask{}: B.expand([127n,127n,3n],32n)
     case Pattern{+bits}: Bool.pick(List<&2,Bool>,Nat.is_eq(B.width(bits),32n),bits,Nil{})
     case _: Nil{}
 
@@ -7326,6 +7333,110 @@ def observe_stores(f: Flow) -> S.Value:
 def run_stores(+code: Code, +ls: Locals, m: Nat) -> S.Value:
   start : Flow = Run{ls,EmptyStack{},open_stores(ls,Plain{Saved{}})}
   observe_stores(drive(~stores_advance,~link_loop,code,start,m,10n,10n,allowance(code)))
+
+# One record can also stage a whole row in a scratch frame and copy it
+# over an existing row. The frame belongs to the part that every record
+# shares. Its cells have to be written once each, in address order.
+def staged_end(data: Slot) -> Nat:
+  match data:
+    case Cell{at,Long{x},rest}: Nat.add(8n,at)
+    case Cell{at,v,rest}: Nat.add(4n,at)
+    case _: 0n
+
+def stage_cell(+at: Nat, size: Nat, v: Slot, sp: Slot, +top: Nat, +data: Slot, record: State, ls: Locals, s: Stack) -> Flow:
+  ok = Bool.and(Nat.is_eq(at,staged_end(data)),Nat.is_le(Nat.add(at,size),top))
+  Fork{ok,Run{ls,s,Stores{record,Copying{sp,top,Cell{at,v,data}}}},Trap{}}
+
+def columns_size(cols: Slot) -> Nat:
+  match cols:
+    case Column{off,key,kind,rest}: Nat.add(column_size(kind),columns_size(rest))
+    case _: 0n
+
+# The copy changes one column at a time, as the source does. A column
+# without a staged cell of its size leaves no record.
+def place_row(cols: Slot, +layout: Slot, +data: Slot, +key: Nat, +i: Nat, fields: Slot) -> Slot:
+  match cols:
+    case Column{+off,k,kind,rest}:
+      change : Slot = slice_change(field(data,off),column_size(kind),off,i,layout)
+      place_row(rest,layout,data,key,i,changed_slice(change,fields,key))
+    case Unknown{}: fields
+    case _: Unknown{}
+
+def beside_flow(f: Flow, others: State) -> Flow:
+  match f:
+    case Run{ls,s,record}: Run{ls,s,Stores{record,others}}
+    case _: Trap{}
+
+def copy_staged(cols: Slot, +size: Nat, +stride: Nat, i: Nat, +data: Slot, record: State, others: State, ls: Locals, s: Stack) -> Flow:
+  match cols record:
+    case SliceAt{key,+layout} Editing{sp,fields}:
+      whole = Bool.and(Nat.is_eq(size,stride),Bool.and(Nat.is_eq(size,staged_end(data)),Nat.is_eq(size,columns_size(layout))))
+      Fork{whole,beside_flow(stored(place_row(layout,layout,data,key,i,fields),sp,ls,s),others),Trap{}}
+    case _ _: Trap{}
+
+# Scalar steps may also open, address and close the scratch frame.
+def scratch_result(f: Flow, record: State) -> Flow:
+  match f:
+    case Run{ls,s,Plain{sp}}: Run{ls,s,Stores{record,Plain{sp}}}
+    case Run{ls,s,Copying{sp,top,data}}: Run{ls,s,Stores{record,Copying{sp,top,data}}}
+    case Jump{d,ls,Plain{sp}}: Jump{d,ls,Stores{record,Plain{sp}}}
+    case Jump{d,ls,Copying{sp,top,data}}: Jump{d,ls,Stores{record,Copying{sp,top,data}}}
+    case Fork{b,yes,no}:
+      +record = record
+      Fork{b,scratch_result(yes,record),scratch_result(no,record)}
+    case _: Trap{}
+
+def mixed_step(+i: Instr, +stack: Stack, +ls: Locals, record: State, others: State, +m: Nat, +budget: Nat) -> Flow:
+  match i stack others:
+    case Store64{} Push{Long{x},Push{Frame{at},s}} Copying{sp,top,data}:
+      stage_cell(at,8n,Long{x},sp,top,data,record,ls,s)
+    case Store32{off} Push{v,Push{Frame{at},s}} Copying{sp,top,data}:
+      stage_cell(Nat.add(off,at),4n,v,sp,top,data,record,ls,s)
+    case Copy{} Push{Small{size},Push{Frame{0n},Push{Owned{0n,Existing{i,RowData{stride,cols},0n}},s}}} Copying{sp,top,data}:
+      copy_staged(cols,size,stride,i,data,record,Copying{sp,top,Unknown{}},ls,s)
+    case i Push{Owned{0n,+a},+s} others:
+      +record = record
+      +others = others
+      Bool.pick(Flow,takes_address(i),
+        ahead(others,owned_result(step_with(i,Push{a,EmptyStack{}},BaseLocals{},record,m,budget),0n,ls,s)),
+        scratch_result(step_with(i,Push{Owned{0n,a},s},ls,others,m,budget),record))
+    case i Push{+v,Push{Owned{0n,+a},+s}} others:
+      +record = record
+      +others = others
+      Bool.pick(Flow,joins_address(i),
+        ahead(others,owned_result(step_with(i,Push{v,Push{a,EmptyStack{}}},BaseLocals{},record,m,budget),0n,ls,s)),
+        scratch_result(step_with(i,Push{v,Push{Owned{0n,a},s}},ls,others,m,budget),record))
+    case i s others: scratch_result(step_with(i,s,ls,others,m,budget),record)
+
+def mixed_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
+  match state:
+    case Stores{record,others}: mixed_step(i,s,ls,record,others,m,budget)
+    case _: Trap{}
+
+# The probe has one visit for each row and one more. Every visit starts
+# from the current values of the locals up to the highest one read. A
+# nested loop is not part of this profile.
+def mixed_rounds(fuel: Nat, +body: Code, f: Flow, +m: Nat) -> Flow:
+  match fuel f:
+    case k Fork{b,yes,no}:
+      +k : Nat = k
+      Fork{b,mixed_rounds(k,body,yes,m),mixed_rounds(k,body,no,m)}
+    case 0n Jump{0n,ls,state}: Trap{}
+    case 1n+n Jump{0n,ls,state}:
+      start : Flow = Run{prefix(1n+highest(body,0n),ls),EmptyStack{},state}
+      mixed_rounds(n,body,drive(~mixed_advance,~link_loop,body,start,m,10n,10n,allowance(body)),m)
+    case _ Jump{1n+d,ls,state}: Jump{d,ls,state}
+    case _ other: other
+
+def mixed_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
+  match body:
+    case Step{Get{i},Step{size,Call{index,2n,resolver,tail}}}:
+      mixed_rounds(limit,Step{Get{i},Step{size,Call{index,2n,resolver,tail}}},Jump{0n,ls,state},m)
+    case _: once(first)
+
+def run_mixed(+code: Code, +ls: Locals, m: Nat, visits: Nat) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},open_stores(ls,Plain{Saved{}})}
+  observe_stores(drive(~mixed_advance,~mixed_loop,code,start,m,visits,10n,allowance(code)))
 
 # A record can own a dynamic table next to its scalar fields and one
 # fixed slice. The linking state keeps the current fields, its base state

@@ -47,6 +47,12 @@ def bits64(x: Nat) -> Nat:
 def word64(x: Nat) -> Value:
   word(bits64(x))
 
+def bits32(x: Nat) -> Nat:
+  B.low(32n,x)
+
+def word32(x: Nat) -> Value:
+  word(bits32(x))
+
 def boundary(negative: Bool, bits: Nat) -> Value:
   Good{Limit{negative, bits}}
 
