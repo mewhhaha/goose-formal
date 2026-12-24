@@ -395,3 +395,18 @@ def upto(at: Nat, size: Nat, +low: {True{} == Cmp.is_lt(Nat.cmp(at,size)) : Bool
 def upto_order(+at: Nat, +size: Nat, low: {LT{} == Nat.cmp(at,size) : Cmp}) ->
   {True{} == Cmp.is_le(Nat.cmp(Nat.add(at,1n),size)) : Bool}:
   upto(at,size,%low : {True{} == Cmp.is_lt(_) : Bool} {==})
+
+# One of two opposite tests decides the other.
+def straight(c: Cmp) -> {Bool.not(Cmp.is_lt(c)) == Cmp.is_ge(c) : Bool}:
+  match c:
+    case LT{}: {==}
+    case EQ{}: {==}
+    case GT{}: {==}
+
+def not_below(+c: Cmp, +b: Bool, known: {b == Cmp.is_ge(c) : Bool}) -> {Bool.not(b) == Cmp.is_lt(c) : Bool}:
+  %Equal.sym(Bool,b,Cmp.is_ge(c),known) : {Bool.not(_) == Cmp.is_lt(c) : Bool}
+  Z.reverse(c)
+
+def not_from(+c: Cmp, +b: Bool, known: {b == Cmp.is_lt(c) : Bool}) -> {Bool.not(b) == Cmp.is_ge(c) : Bool}:
+  %Equal.sym(Bool,b,Cmp.is_lt(c),known) : {Bool.not(_) == Cmp.is_ge(c) : Bool}
+  straight(c)

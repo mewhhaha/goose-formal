@@ -312,8 +312,9 @@ def lowers(term, x):
 
 def small(term):
     """The value of a calculation with numbers far below every limit, if it is one."""
-    if term.name == "Bits_3a_low" and term.args[0] in (Term("#", (32,)), Term("#", (64,))):
-        return term.args[1] if term.args[1].name == "#" and term.args[1].args[0] < 1 << term.args[0].args[0] else None
+    if term.name == "Bits_3a_low" and term.args[0].name == "#":
+        width, value = term.args
+        return value if value.name == "#" and value.args[0] < 1 << min(width.args[0], 64) else None
     if term.name not in ("Bits_3a_extend", "Semantics_3a_multiply", "Semantics_3a_sum", "Semantics_3a_difference",
                          "Semantics_3a_safe", "Signed_3a_compare"):
         return None
@@ -412,6 +413,8 @@ class Loop(Search):
             if left.name == UNLESS and is_loop(self.last(left.args[1])):
                 ends.append(self.last(left.args[1]))
             return self.arrive(left, right, ends)
+        if any(map(is_loop, ends)) and (sides := self.unrolled(left, right, a, b)):
+            return self.prove(*sides)
         # A read shares its test with the loop, so this comes before that test is decided.
         for part in (t for side in (left, right) for t in terms(side) if t.name == "Semantics_3a_fetch"):
             if variables(part) <= set(self.params):
@@ -428,6 +431,8 @@ class Loop(Search):
                         return self.rewrite(left, right, asked, Term(".False"), f"Equal.sym(Bool,Cmp.is_lt({order}),False{{}},{fact})")
                     if asked.name == "Cmp.is__ge":
                         return self.rewrite(left, right, asked, Term(".True"), f"not_less({order},{fact})")
+            if (fact := self.opposite(side)) is not None:
+                return self.rewrite(left, right, *fact)
             if (fact := self.upto(side, test)) is not None:
                 return self.rewrite(left, right, *fact)
             if tests := self.interval(left, right, test):
@@ -474,7 +479,10 @@ class Loop(Search):
         goal = self.goal(*(replace(x, test, var("test")) for x in (left, right)))
         shown, number = self.text.show(value), self.text.show(constant)
         body = "  match test:\n"
+        before, key = self.seen, f"seen{self.tests.setdefault(test, len(self.tests))}"
         for case in (".True", ".False"):
+            name = f"{key}_{case[1:]}"
+            self.seen = {**before, test: (name, case[1:], "Bool")}
             sides = [self.simplify(replace(x, test, Term(case))) for x in (left, right)]
             self.path.append(f"{test.pretty()} = {case[1:]};")
             if case == ".True" and sides[0] != sides[1]:
@@ -483,6 +491,8 @@ class Loop(Search):
                 proof = f"\n      %Count.equal({shown},{number},sure) : {motive}\n      {self.prove(*known)}"
             else:
                 proof = " " + self.prove(*sides)
+            self.seen = before
+            proof = re.sub(rf"\b{name}\b", f"Equal.sym(Bool,Nat.is_eq({shown},{number}),{case[1:]}{{}},sure)", proof)
             self.path.pop()
             body += f"    case {case[1:]}{{}}:{proof}\n"
         values, facts = self.scope((left, right), body)
@@ -499,6 +509,28 @@ class Loop(Search):
         value = Term(".Semantics_3a_Good", (Term(".Semantics_3a_Word", (Term(element, (data, i)),)),))
         return self.rewrite(left, right, read, Term("Semantics_3a_within", (inside, value)),
                             f"{lemma}({self.text.show(data)},{self.text.show(i)})")
+
+    def unrolled(self, left, right, a, b):
+        """The first round of a loop that only one side still has, because the other side tested its end before it."""
+        waiting = [self.last(t) for t in (a, b) if is_loop(self.last(t))]
+        over = [t for t in (a, b) if not any(map(is_loop, terms(t)))]
+        if len(waiting) != 1 or len(over) != 1 or waiting[0].args[0].name != ".Succ":
+            return None
+        rounds, = waiting[0].args[0].args
+        sides = (self.plan.normal(substitute(start_loops(t, set(waiting)), {FUEL.name[1:]: Term(".Succ", (FUEL,))}))
+                 for t in (left, right))
+        return [self.simplify(replace(t, FUEL, rounds)) for t in sides]
+
+    def opposite(self, side):
+        """A test that an earlier one of the same numbers decided."""
+        for test in self.chain(side):
+            other, lemma = {"Cmp.is__lt": ("Cmp.is__ge", "not_below"),
+                            "Cmp.is__ge": ("Cmp.is__lt", "not_from")}.get(test.name, (None, None))
+            if other and (known := self.seen.get(Term(other, test.args))):
+                fact, case, _ = known
+                return (test, Term(".False" if case == "True" else ".True"),
+                        f"Count.{lemma}({self.text.show(test.args[0])},{case}{{}},{fact})")
+        return None
 
     def upto(self, side, test):
         """The compiled code checks the next index too, which an earlier test of the index decides."""

@@ -16,6 +16,9 @@ function at(rows, i) {
   return rows[i];
 }
 
+// A result as an unsigned 64-bit number.
+const text64 = x => String(BigInt.asUintN(64, BigInt(x)));
+
 function limited() {
   let left = 5000;
   return () => { if (left-- === 0) throw new Cycle(); };
@@ -73,6 +76,13 @@ const placeColumns = {
 
 const nodeKinds = [IF, MATCH, BLOCK, LOOP, MEMBER, MEMBER, INDEX, SLICE, UNARY, UNARY, 17];
 const typeKinds = [TYPE_SLICE, REF, STRUCT, STRUCT, STRUCT, TUPLE, TUPLE];
+
+function keyHash(_, th0, th1, keys, first, count) {
+  const word = x => BigInt.asUintN(64, x), mix = h => h ^ h >> 29n;
+  let h = mix(word(th0 * 11400714819323198485n) ^ word(th1 * 14029467366897019727n) ^ word(BigInt(count) * 1609587929392839161n));
+  for (let i = 0; i < count; i++) h = mix(word((h ^ word(BigInt(at(keys, first + i)))) * 1099511628211n));
+  return h || 1n;
+}
 
 // What each function answers, written from its source, and the values that
 // it tells apart in a column. Other columns get small numbers.
@@ -178,6 +188,8 @@ export const loopFunctions = {
     text: {lengths: [64, 64, 64, 63, 65, 0], usual: "0123456789abcdef09af", other: "/:`gAF\0\x80\xff"},
     answer: (_, text) => text.length === 64 && /^[0-9a-f]*$/.test(String.fromCharCode(...text)),
   },
+  life_isl_key_hash_i32: {answer: keyHash, wide: false},
+  life_isl_key_hash_i64: {answer: keyHash, wide: true},
   check_global_value: {
     columns: {flags: [0, 0, 1, 1, 2, 5, 1 + 2 ** 40]},
     answer({symbols}, symbol) {
@@ -234,7 +246,7 @@ export const loopFunctions = {
 };
 
 export function loopFunction(name, call, programTables, {memory, a, s: sp}, folder) {
-  const {answer, columns = {}, text} = loopFunctions[name];
+  const {answer, columns = {}, text, wide} = loopFunctions[name];
   const {projected, params, integer_slices: slices = []} =
     JSON.parse(readFileSync(join(folder, "capture.json"), "utf8")).functions[0];
   let seed = 11, faults = 0, cycles = 0;
@@ -246,7 +258,7 @@ export function loopFunction(name, call, programTables, {memory, a, s: sp}, fold
   function compare(tables, args, record) {
     let expected;
     try {
-      expected = [answer(tables, ...args)].flat().map(Number).join();
+      expected = [answer(tables, ...args)].flat().map(text64).join();
     } catch (error) {
       if (error instanceof Cycle) { cycles++; return; } // the compiled loop goes around too
       assert(error instanceof RangeError, error);
@@ -256,7 +268,7 @@ export function loopFunction(name, call, programTables, {memory, a, s: sp}, fold
       faults++;
       return;
     }
-    assert.equal([call(...record)].flat().map(Number).join(), expected, `${args} ${JSON.stringify(tables)}`);
+    assert.equal([call(...record)].flat().map(text64).join(), expected, `${args} ${JSON.stringify(tables)}`);
     seen.set(expected, 1 + (seen.get(expected) ?? 0));
   }
 
@@ -269,6 +281,18 @@ export function loopFunction(name, call, programTables, {memory, a, s: sp}, fold
       }
       const before = Buffer.from(bytes), view = bytes.subarray(start);
       compare({}, [view], [BigInt(view.length) << 32n | BigInt(start)]);
+      assert(bytes.equals(before));
+      continue;
+    }
+    if (wide !== undefined) { // a hash over a part of a slice, from two words
+      const bytes = Buffer.from(memory.buffer), size = wide ? 8 : 4;
+      const keys = Array.from({length: below(6)}, () => below(3) ? below(2 ** 31 - 1) - 2 ** 30 : below(9) - 4);
+      const start = bytes.length - size * keys.length;
+      keys.forEach((x, i) => wide ? bytes.writeBigInt64LE(BigInt(x), start + 8 * i) : bytes.writeInt32LE(x, start + 4 * i));
+      const words = [0, 1].map(() => below(9) ? BigInt(below(2 ** 31 - 1)) ** 2n + BigInt(below(9)) : 0n);
+      const before = Buffer.from(bytes), range = [below(5) - 1, below(6) - 1];
+      compare({}, [...words, keys, ...range],
+              [...words, BigInt(keys.length) << 32n | BigInt(start), ...range.map(BigInt)]);
       assert(bytes.equals(before));
       continue;
     }
