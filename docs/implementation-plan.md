@@ -509,8 +509,8 @@ pinned compiler revision, `life_shrink_array` (line 6566) calls both
 holder scans and `life_candidates` (line 7006) calls the live scan.
 `gooxedo goals` reports “unsupported record field type” for the first
 and “expected an immutable scalar initializer” for the second. Neither caller has a replayed proof here. Modeling their
-parameters and updates, including how `life_set_live` preserves the
-directory, is separate work.
+parameters is separate work. [`life_set_live`](../examples/lifetimes/set-live)
+is proved to preserve the three directories.
 
 ## M8–M10 — Scale and close the inventory
 

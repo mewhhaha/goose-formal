@@ -78,6 +78,8 @@ def positive(+gate: S.Gate, +row: List<&2,Nat>, +order: Cmp, +i: Nat, +v: S.Valu
       checked(order,S.follows(S.Either{a,b},i,row),i,v)
     case S.BitSet{k,b}:
       checked(order,S.follows(S.BitSet{k,b},i,row),i,v)
+    case S.BitClear{k,b}:
+      checked(order,S.follows(S.BitClear{k,b},i,row),i,v)
     case S.Nonnegative{k,s}:
       checked(order,S.follows(S.Nonnegative{k,s},i,row),i,v)
     case S.WhileLink32{k}:
