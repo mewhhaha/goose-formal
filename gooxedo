@@ -718,7 +718,9 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
     recursive = (proofs is None or proofs.is_file()) and proof_recursion.eligible(captured)
     # A loop over the rows of a table has one by induction on its rounds.
     looping = (proofs is None or proofs.is_file()) and proof_loops.eligible(captured)
-    modules = captured.modules(manual_translation=bool(manual) or recursive or looping)
+    # Many statements in one record have one with a step for each statement.
+    stepwise = (proofs is None or proofs.is_file()) and proof_paths.clears_many(captured)
+    modules = captured.modules(manual_translation=bool(manual) or recursive or looping or stepwise)
     if version >= 6:
         modules["CheckedRows.json"] = captured.rows_json()
     kinds = {n["kind"] for n in captured.evidence["nodes"]}

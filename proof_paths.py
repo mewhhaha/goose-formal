@@ -1107,6 +1107,8 @@ import ./Assume.bend as U
         imports += "import ./Mask.bend as Mask\n"
     if entry:
         imports += "import ./Requires.bend as Requires\nimport ./Query.bend as Q\n"
+    if clears_many(capture):
+        imports += "import ./Model.bend as M\n"
     binders = ", ".join(names + (["allowed"] if entry else []))
     repeat = "".join(f"  +{n} = {n}\n" for n in names)
     remember = writes_record(capture)
@@ -1158,6 +1160,8 @@ import ./Assume.bend as U
         *total.helpers,
         proof_search.totality(binders, f"{repeat}  {result}", supplied_laws),
     ]
+    if clears_many(capture):
+        script += translated(book, params, book.quote(actual))
     if entry:
         script.append(proof_search.witness(capture, names, contracts.scope["entry"]["requires"]))
     guards = set(total.used_guards)
@@ -1336,6 +1340,82 @@ def staged(book, how, types, wasm, given, args, names, record, fields, order, pa
     return helpers, joined, result
 
 
+# Steps between two spellings of an evaluation. With variables for the tree
+# and the environment, the kernel cannot run it.
+STATEMENTS = """def evaluated(+e: G.Expr, +env: G.Env, +policy: S.Policy) ->
+  {G.execute(G.prepare(e,env),env,policy) == G.eval(e,env,policy) : S.Value}:
+  {==}
+
+def unblocked(+e: G.Expr, +env: G.Env, +policy: S.Policy) ->
+  {G.execute(e,env,policy) == G.execute(G.Block{e},env,policy) : S.Value}:
+  {==}"""
+
+
+def statements(book, types, result, policy):
+    """Evaluate the source tree one statement at a time, and compare what it leaves with a result.
+
+    Each new record repeats the one before it, so the kernel cannot evaluate
+    a long list of statements in one comparison. Every statement gets a
+    lemma, in which the statements behind it are a variable.
+    """
+    inputs = tuple(abstract(n) for n in types if re.fullmatch(r"p[0-9]+", n))
+    env = book.quote(book.invoke("Capture_3a_inputs", inputs))
+    tree = body = book.quote(book.invoke("Capture_3a_tree", ()))
+    if body.name == ".Goose_3a_Block":
+        body, = body.args
+    binders, args = ", ".join(f"+{n}: {t}" for n, t in types.items()), ", ".join(types)
+    m = policy.pretty()
+    known, first = f"C.inputs({', '.join(x.pretty() for x in inputs)})", env.pretty()
+    lemmas = [STATEMENTS,
+              f"def bound({binders}) ->\n  {{{first} == {known} : G.Env}}:\n  {{==}}",
+              f"def prepared({binders}) ->\n  {{{tree.pretty()} == G.prepare(C.tree(),{first}) : G.Expr}}:\n  {{==}}"]
+    turns, start = [], body
+    while body.name == ".Goose_3a_Let" and env.name == ".Goose_3a_Bind":
+        slot, value, rest = body.args
+        execute = lambda env: book.quote(book.invoke("Goose_3a_execute", tuple(map(book.unquote, (value, env, policy)))))
+        state, tail = execute(env), env.args[2]
+        if state.name != ".Semantics_3a_Good":
+            break
+        # Most statements only read the newest record, whatever stands behind it.
+        short = Term(env.name, (*env.args[:2], abstract("env")))
+        alone = execute(short) == state
+        here, name = (short if alone else env).pretty(), f"statement{len(turns)}"
+        free = binders + ", +env: G.Env" * alone
+        sym = slot.pretty()
+        lemmas += [
+            f"def {name}_value({free}) ->\n  {{{state.pretty()} == G.execute({value.pretty()},{here},{m}) : S.Value}}:\n  {{==}}",
+            f"def {name}({free}, +result: S.Value, +rest: G.Expr,\n"
+            f"    next: {{result == G.execute(rest,G.Bind{{{sym},{state.pretty()},{here}}},{m}) : S.Value}}) ->\n"
+            f"  {{result == G.execute(G.Let{{{sym},{value.pretty()},rest}},{here},{m}) : S.Value}}:\n"
+            f"  %{name}_value({args}{', env' * alone}) :\n"
+            f"    {{result == S.stage(G.replaces({sym},{value.pretty()}),_,+v => G.execute(rest,G.Bind{{{sym},v,{here}}},{m})) : S.Value}}\n"
+            f"  next"]
+        turns.append(f"{name}({args}, {tail.pretty() + ', ' if alone else ''}{result.pretty()},\n    {rest.pretty()},")
+        env, body = Term(".Goose_3a_Bind", (slot, state, env)), rest
+    lemmas.append(f"def last({binders}) ->\n  {{{result.pretty()} ==\n    G.execute({body.pretty()},{env.pretty()},{m}) : S.Value}}:\n  {{==}}")
+    proof = reduce(lambda rest, turn: f"{turn}\n    {rest})", reversed(turns), f"last({args})")
+    goal = lambda x: f"{{{result.pretty()} ==\n    {x} : S.Value}}"
+    proof = "\n  ".join([
+        f"%bound({args}) : {goal(f'G.eval(C.tree(),_,{m})')}",
+        f"%evaluated(C.tree(),{first},{m}) : {goal('_')}",
+        f"%prepared({args}) : {goal(f'G.execute(_,{first},{m})')}",
+        *([f"%unblocked({start.pretty()},{first},{m}) : {goal('_')}"] if tree != start else []),
+        proof])
+    return lemmas, proof
+
+
+def translated(book, params, result):
+    """The proof that the model of a function with many statements is the value of its source tree."""
+    names, exact = ", ".join(params), Term(".Semantics_3a_Exact")
+    binders = ", ".join(f"+{n}: {t}" for n, t in params.items())
+    lemmas, proof = statements(book, params, result, exact)
+    source = f"G.eval(C.tree(),C.inputs({names}),S.Exact{{}})"
+    return [*lemmas,
+            f"def modeled({binders}) ->\n  {{{result.pretty()} == M.run({names}) : S.Value}}:\n  {{==}}",
+            f"def translation({binders}) -> {{M.run({names}) == {source} : S.Value}}:\n"
+            f"  %modeled({names}) : {{_ == {source} : S.Value}}\n  {proof}"]
+
+
 def joined(book, capture, wasm, names, types, run, keys, place, record, fields, parts, stages=None):
     """Join the stack check, the record's place and the run. Each is a lemma, so the kernel evaluates it once."""
     how, args = wasm["procedure"], ", ".join([*names, "m"])
@@ -1350,7 +1430,11 @@ def joined(book, capture, wasm, names, types, run, keys, place, record, fields, 
     if parts:
         if stages is None and clears_many(capture):
             stages = Named(book, types)
+        named = isinstance(stages, Named)
         before, whole, result = staged(book, how, types, wasm, given, args, names, record, fields, keys, parts, stages)
+        if named:
+            lemmas, run = statements(book, types, result, Term(".Semantics_3a_Modulo", (abstract("m"),)))
+            before += lemmas
         run = run(result) if callable(run) else run
         before.append(f"def agreed({binders}) ->\n  {{{result.pretty()} ==\n    {source} : S.Value}}:\n  {run}")
         run = (f"Equal.trans(S.Value,P.begun({given},{fields.pretty()}),\n    {result.pretty()},\n    {source},\n"

@@ -752,8 +752,9 @@ def condition(expr, args):
         math = "S.Plus" if op in ("add-safe", "i64.add") else "S.Minus"
         return ("bit" if check else "i64"), ("G.Compute", (math,), ("True" if check else "False",), *terms)
     if op == "signed":
-        # Only an argument is known to fit its width. A sum of magnitudes may not.
-        require(kinds == ["word"] and type(expr[1]) is str, "signed expects an unsigned argument")
+        # An argument, a cell and a byte fit their width. A sum of magnitudes may not.
+        require(kinds == ["word"] and (type(expr[1]) is str or expr[1][0] in ("cell", "byte")),
+                "signed expects an unsigned argument, cell or byte")
         return "i64", *terms
     if op == "defined":
         # A checked expression that overflows has no value, and then the

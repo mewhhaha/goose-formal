@@ -26,8 +26,9 @@ function intern(numbers, entries, id) {
   entries.push(narrow(id));
   return next;
 }
-// The optimized code does not check this sum.
-const next = x => BigInt.asIntN(64, x + 1n);
+// The optimized code does not check 64-bit sums.
+const word64 = x => BigInt.asIntN(64, x);
+const next = x => word64(x + 1n);
 // Reuse the row behind the used ones, or add one.
 function put(rows, used, row) {
   if (used < BigInt(rows.length)) { at(rows, used); rows[Number(used)] = row; }
@@ -52,6 +53,8 @@ const UPDATES = {
     b.flags[Number(i)] = 1n;
   },
   coro_reset([c]) { reset(c); },
+  cc_scratch_reset([s]) { reset(s); },
+  life_isl_clear_dec_tables([module]) { reset(module); },
   watch_chk_clear_syn_cache([module]) { reset(module); },
   driver_stats_clear([module]) { reset(module, {ws_stats_valid: 0n, ws_stats_functions: 0n}); },
   cg_watch_wasm_clear([module]) {
@@ -78,6 +81,18 @@ const UPDATES = {
   },
   wchk_mapped_type([module], store_tid) {
     return store_tid < 0n ? -1n : at(module.watch_chk_type_map, store_tid);
+  },
+  watch_syntax_slot([module, p], id) {
+    if (id < 0n) return -1n;
+    const {token} = at(p.nodes, id);
+    if (token < 0n) return -1n;
+    const {source} = at(p.tokens, token), known = module.watch_source_modules;
+    if (source >= BigInt(known.length)) return -1n;
+    const index = at(known, source);
+    if (index < 0n) return -1n;
+    const {root, node_count, nodes} = at(module.watch_modules, index);
+    const offset = word64(id - word64(at(p.sources, source).root - root));
+    return offset < 0n || offset >= node_count ? -1n : word64(nodes + offset);
   },
   wchk_ty_rec_eq([{watch_chk_tuple_elems: elements}, a, b], extra) {
     if (["kind", "a", "b", "c", "d", "e"].some(x => a[x] !== b[x])) return 0;
@@ -163,6 +178,9 @@ const UPDATES = {
 };
 // Values that a table field often has, so that many calls get past the tests.
 const COMMON = {
+  watch_syntax_slot: {
+    token: [0n, 1n, 2n], source: [0n, 1n, 2n], value: [0n, 1n, 2n], root: [0n, 1n, 2n], node_count: [1n, 2n, 3n],
+  },
   cg_const_divisor: {
     kind: [TY_INT, N_INTEGER], storage: [0n], index_type: [-1n], count: [8n, 16n, 32n, 64n],
     integer: [-(1n << 63n), -1n, 0n, 1n, 127n, 128n, 255n, 256n, 65535n, 65536n,
@@ -199,6 +217,7 @@ function random(state) {
 
 function store(bytes, type, pos, value) {
   if (type === 1 || type === 6) bytes.writeUInt8(Number(value), pos);
+  else if (type === 7) bytes.writeUInt16LE(Number(value), pos);
   else if (type === 4) bytes.writeInt32LE(Number(value), pos);
   else bytes.writeBigInt64LE(value, pos);
 }
@@ -214,6 +233,7 @@ export function stepWriter(name, call, instance, {signature, wasm}) {
     if (field in common && pick(8)) return common[field][pick(common[field].length)];
     if (type === 1) return BigInt(pick(2));
     if (type === 6) return BigInt(pick(256));
+    if (type === 7) return BigInt(pick(4) ? pick(4) : pick(65536));
     if (pick(40)) return [-2n, -1n, -1n, 0n, 0n, 1n, 2n, 3n, 3n, 3n, 1n << 28n][pick(11)];
     const limit = 2n ** (type === 4 ? 31n : 63n);
     return [-limit, 1n - limit, limit - 2n, limit - 1n][pick(4)];
