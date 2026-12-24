@@ -1,0 +1,217 @@
+"""Prove what the loops of a source tree unfold to, one binding at a time.
+
+The kernel copies the values of all earlier locals with each binding when it
+unfolds a whole tree. The laws in src/Unfolding.bend take one step each. The
+value of a local is a variable in what follows, unless it only names another.
+"""
+
+from proof_recursion import var, variables
+from proof_terms import Term, Unsupported
+
+LET, BIND = ".Goose_3a_Let", ".Goose_3a_Bind"
+WRAPPERS = {".Goose_3a_Block": "block", ".Goose_3a_Return": "returned", ".Goose_3a_Share": "shared",
+            ".Goose_3a_Not": "inverted"}
+
+
+def number(term):
+    if term.name != "#":
+        raise Unsupported("a slot without a number")
+    return term.args[0]
+
+
+class Unfolding:
+    def __init__(self, name, params, normal, show):
+        self.name, self.types = name, dict(params)
+        self.normal, self.show = normal, show
+        self.definitions = []
+
+    def looked(self, env, slot):
+        while env.name == BIND:
+            if number(env.args[0]) == slot:
+                return env.args[1]
+            env = env.args[2]
+        raise Unsupported("a local without a value")
+
+    def lemma(self, tree, env, to):
+        """A call of the law that `tree` unfolds to `to` with the locals in `env`."""
+        proof = self.step(tree, env, to)
+        free = variables(tree) | variables(env) | variables(to)
+        used = [p for p in self.types if p in free]
+        fn = f"{self.name}_unfold{len(self.definitions)}"
+        formal = ", ".join(f"+{p}: {self.types[p]}" for p in used)
+        self.definitions.append(f"def {fn}({formal}) ->\n  {{Unfold.unfold({self.show(tree)},{self.show(env)}) =="
+                                f" {self.show(to)} : G.Expr}}:\n  {proof}\n")
+        return lambda **values: f"{fn}({', '.join(values.get(p, p) for p in used)})"
+
+    def law(self, name, terms, *proofs):
+        return f"Unfold.{name}({', '.join([*map(self.show, terms), *proofs])})"
+
+    def step(self, tree, env, to):
+        if tree == to:
+            return "{==}"
+        same = tree.name == to.name and len(tree.args) == len(to.args)
+        if tree.name == LET and same:
+            slot, first, rest = tree.args
+            _, value, after = to.args
+            begun = self.lemma(first, env, value)()
+            if rest == after:
+                return self.law("let_last", (slot, first, rest, env, value, after), "{==}", begun, self.lemma(rest, env, after)())
+            if value.name == ".Goose_3a_Name":
+                known = self.looked(env, number(value.args[0]))
+                then = self.lemma(rest, Term(BIND, (slot, known, env)), after)()
+            else:
+                # Only the size of a table or a slice matters, and this local is neither.
+                local = f"v{sum(t == 'S.Value' for t in self.types.values())}"
+                known = Term("Goose_3a_sizing", (value, env))
+                self.types[local] = "S.Value"
+                then = self.lemma(rest, Term(BIND, (slot, Term("$" + local), env)), after)(**{local: self.show(known)})
+                del self.types[local]
+            return self.law("let_scope", (slot, first, rest, env, value, after, known), "{==}", begun, "{==}", then)
+        if tree.name == ".Goose_3a_If" and same:
+            proofs = [self.lemma(a, env, b)() for a, b in zip(tree.args, to.args)]
+            return self.law("branch", (*tree.args, env, *to.args), *proofs)
+        if tree.name == ".Goose_3a_Binary" and same:
+            (op, *parts), values = tree.args, to.args[1:]
+            return self.law("combined", (op, *parts, env, *values), *(self.lemma(a, env, b)() for a, b in zip(parts, values)))
+        if tree.name == ".Goose_3a_Pair" and same:
+            return self.law("paired", (*tree.args, env, *to.args), *(self.lemma(a, env, b)() for a, b in zip(tree.args, to.args)))
+        if tree.name in WRAPPERS and same:
+            return self.law(WRAPPERS[tree.name], (*tree.args, env, *to.args), self.lemma(tree.args[0], env, to.args[0])())
+        if tree.name == ".Goose_3a_Call" and same:
+            index, body = tree.args
+            return self.law("called", (index, body, env, to.args[1]), self.lemma(body, env, to.args[1])())
+        if to.name == ".Goose_3a_Expanded" and to.args[0].name == "Goose_3a_descend" and \
+                tree.name in (".Goose_3a_LimitedRows", ".Goose_3a_Across"):
+            size, _, after = to.args[0].args
+            *slots, body = tree.args
+            extent = self.looked(env, number(slots[0]))
+            if len(slots) == 2:
+                extent = Term("Semantics_3a_member", (extent, slots[1]))
+            if self.normal(Term("Semantics_3a_visits", (extent,))) != size:
+                raise Unsupported("a loop whose limit depends on a changed local")
+            return self.law("rows" if len(slots) == 2 else "elements", (*slots, body, env, after, size), "{==}",
+                            self.lemma(body, env, after)())
+        raise Unsupported(f"no law that unfolds {tree.name}")
+
+
+def expanded(name, params, tree, env, to, normal, show):
+    """The laws up to `name`, which says what G.prepare makes of the captured tree."""
+    steps = Unfolding(name, params, normal, show)
+    whole, inputs = normal(tree), normal(env)
+    proof = steps.lemma(whole, inputs, to)()
+    formal = ", ".join(f"+{p}: {t}" for p, t in params.items())
+    return [*steps.definitions, f"def {name}({formal}) ->\n"
+            f"  {{G.prepare({show(tree)},{show(env)}) == {show(to)} : G.Expr}}:\n"
+            f"  Unfold.start({show(whole)},{show(tree)},{show(inputs)},{show(env)},{show(to)},{{==}},{{==}},{{==}},{proof})"]
+
+
+INSIDE = {".Goose_3a_Block": "in_block", ".Goose_3a_Return": "in_return", ".Goose_3a_Share": "in_share",
+          ".Goose_3a_Call": "in_call"}
+
+
+def calls_first(tree):
+    """Whether a tree is a call, or its first local without a known value is one."""
+    while tree.name in INSIDE and tree.name != ".Goose_3a_Call":
+        tree = tree.args[0]
+    return tree.name == ".Goose_3a_Call" or tree.name == LET and calls_first(tree.args[1])
+
+
+class Running:
+    """Say what a tree with its loops as variables runs to, one local or branch at a time.
+
+    The kernel writes out the value of a strict local at each of its uses, and
+    runs it again at each. Here what follows a local is checked for any value.
+    """
+
+    # A value with fewer characters needs no parts.
+    SMALL = 1000
+
+    def __init__(self, name, params, policy, normal, show):
+        self.name, self.types, self.policy = name, dict(params), policy
+        self.normal, self.show = normal, show
+        self.definitions = []
+
+    def formal(self):
+        return ", ".join(f"+{p}: {t}" for p, t in self.types.items())
+
+    def define(self, word, text):
+        """Name a value or a check for the locals that are known here."""
+        name = f"{self.name}_{word}{len(self.definitions)}"
+        self.definitions.append(f"def {name}({self.formal()}) -> {text}")
+        return f"{name}({', '.join(self.types)})"
+
+    def value(self, tree, env):
+        return self.normal(Term("Goose_3a_execute", (tree, env, self.policy)))
+
+    def law(self, word, terms, *rest):
+        return f"Unfold.{word}({', '.join([*map(self.show, terms), *rest])})"
+
+    def leaf(self, left, goal):
+        return self.define("part", f"\n  {{{left} == {goal} : S.Value}}:\n  {{==}}")
+
+    def named(self, tree, env):
+        """The name of the value of a tree, and the proof that the tree runs to it."""
+        text = self.show(self.value(tree, env))
+        if len(text) < self.SMALL:
+            return text, "{==}"
+        name = self.define("value", f"S.Value:\n  {text}")
+        return name, self.step(tree, env, name)
+
+    def after(self, slot, rest, env, value):
+        """What follows a local, checked for any value of it and then used for the given one."""
+        local = f"w{sum(t == 'S.Value' for t in self.types.values())}"
+        self.types[local] = "S.Value"
+        env = Term(BIND, (slot, Term("$" + local), env))
+        text, proof = self.named(rest, env)
+        if "$" not in text and proof == "{==}":
+            text = self.define("value", f"S.Value:\n  {text}")
+        run = self.show(Term("Goose_3a_execute", (rest, env, self.policy)))
+        check = self.define("after", f"\n  {{{run} == {text} : S.Value}}:\n  {proof}")
+        del self.types[local]
+        return tuple(x.replace(f", {local})", f", {value})") for x in (text, check))
+
+    def step(self, tree, env, goal):
+        if tree.name in INSIDE:
+            return self.law(INSIDE[tree.name], (*tree.args, env, self.policy), goal, self.step(tree.args[-1], env, goal))
+        if tree.name == LET:
+            slot, first, rest = tree.args
+            value = self.value(first, env)
+            if value.name == ".Semantics_3a_Good":
+                then = self.step(rest, Term(BIND, (slot, value, env)), goal)
+                return self.law("let_good", (slot, first, rest, env, self.policy, value.args[0]), goal, "{==}", then)
+            name, proof = self.named(first, env)
+            if self.normal(Term("Goose_3a_replaces", (slot, first))) == Term(".True"):
+                body = f"+v => G.execute({self.show(rest)},G.Bind{{{self.show(slot)},v,{self.show(env)}}},{self.show(self.policy)})"
+                return self.law("let_open", (slot, first, rest, env, self.policy), name, goal, proof,
+                                self.leaf(f"S.stage(True{{}},{name},{body})", goal))
+            after, then = self.after(slot, rest, env, name)
+            return self.law("let_strict", (slot, first, rest, env, self.policy), name, after, goal, "{==}", proof, then,
+                            self.leaf(f"S.seq({name},{after})", goal))
+        if tree.name == ".Goose_3a_If":
+            parts = [self.named(x, env) for x in tree.args]
+            names = [name for name, _ in parts]
+            return self.law("chosen", (*tree.args, env, self.policy), *names, goal, *(proof for _, proof in parts),
+                            self.leaf(f"S.choose({', '.join(names)})", goal))
+        return self.leaf(self.show(Term("Goose_3a_execute", (tree, env, self.policy))), goal)
+
+
+def reached(name, params, tree, inputs, policy, to, normal, show, named=False):
+    """The laws up to `name`, which says that a tree with its loops as variables runs to `to`.
+
+    With `named`, the statement names the tree and its value. A caller that puts
+    programs in place of the loops then compares two names. BendTT would
+    otherwise run both sides with those programs.
+    """
+    run = Running(name, params, policy, normal, show)
+    env = normal(inputs)
+    goal = run.define("end", f"S.Value:\n  {to}")
+    proof = run.law("entered", (tree, inputs, env, policy), goal, "{==}", run.step(tree, env, goal))
+    if named:
+        whole = Term(f"{name}_start", tuple(map(var, params)))
+        opened = show(tree)
+        named_run = lambda t: f"G.execute({t},{show(inputs)},{show(policy)})"
+        return [f"def {name}_start({run.formal()}) -> G.Expr:\n  {opened}", *run.definitions,
+                f"def {name}({run.formal()}) ->\n  {{{named_run(show(whole))} == {goal} : S.Value}}:\n"
+                f"  %Equal.sym(G.Expr,{show(whole)},{opened},{{==}}) : {{{named_run('_')} == {goal} : S.Value}}\n  {proof}"]
+    begun = show(Term("Goose_3a_execute", (tree, inputs, policy)))
+    return [*run.definitions, f"def {name}({run.formal()}) ->\n  {{{begun} == {to} : S.Value}}:\n  {proof}"]

@@ -2890,7 +2890,8 @@ single function offline with Python, BendTT and a previously approved certificat
 
 During `bend --verdict`, a [small adapter](trusted/record.py) saves
 the kernel input as `Proof.bendtt` and runs the standalone BendTT kernel
-on that file. Gooxedo requires the complete verdict and audits the
+on that file. For a large proof it only saves the input, and Gooxedo runs
+BendTT once Bend has ended. Gooxedo requires the complete verdict and audits the
 statements in those same bytes before issuing a receipt. A standard Bend installation builds the kernel
 using Lean 4.34.0 on first use. Set `BENDTT` if you have a separate build.
 

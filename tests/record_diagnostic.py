@@ -1,8 +1,7 @@
 """Bind record_diagnostic's optimized body to a proof of its source rule.
 
-The proof covers the whole body, but it runs the parts one after another
-instead of through the compiler plan. The function therefore stays outside
-the count of proved functions. Pass a directory containing Module.wasm,
+The proof covers the whole body, but it runs the parts one after another. The
+compiler plan has a generated proof of the same function. Pass a directory containing Module.wasm,
 Checked.json and Stats.json for an -O2 library build of the pinned compiler.
 """
 from concurrent.futures import ThreadPoolExecutor
@@ -24,6 +23,8 @@ from trusted import kernel, reference, wasm
 from trusted.layout import Reader, checked_indices, layout
 
 NAME = "record_diagnostic"
+# They record a warning, at a place or at a token.
+CALLERS = ("warn_at", "warn")
 # Copies a changed header to its aliases. Without aliases it does nothing.
 FORWARD = 3068
 THEOREMS = ("split", "recorded")
@@ -321,6 +322,29 @@ def changes(data):
     yield "restored frame", at(b"\x20\x08\x24\0\x0b") + 1, 9
 
 
+def caller_changes(raw, module, callers):
+    """Edit the two callers. The places are offsets in the module."""
+    def edit(label, name, pattern, offset, value, count=1):
+        _, _, entry = module.body(callers[name])
+        start = entry["instruction_offset"]
+        found = [m.start() for m in re.finditer(re.escape(pattern), raw[start:entry["end_offset"]])]
+        assert len(found) == count, (label, len(found))
+        return label, start + found[-1] + offset, value, name
+
+    # The table goes to record_diagnostic as the address of a field.
+    field = lambda offset: bytes([0x41, offset, 0x6a])
+    yield edit("warn_at table", "warn_at", field(56), 1, 12)
+    yield edit("warn_at start", "warn_at", b"\x20\x01\x20\x02\x20\x03", 3, 3)
+    yield edit("warn_at end", "warn_at", b"\x20\x01\x20\x02\x20\x03", 5, 2)
+    yield edit("warn_at severity", "warn_at", b"\x20\x04\x42\0", 3, 1)
+    yield edit("token source", "warn", field(28), 1, 12)
+    yield edit("token start", "warn", field(8), 1, 12)
+    yield edit("token end", "warn", b"\xac\x21\x08\x20\x04\x41\x20" + bytes([0x10, RESOLVER & 127 | 128, RESOLVER >> 7])
+               + field(12), 11, 8)
+    yield edit("copied token", "warn", b"\x41\x20\xfc\x0a", 1, 8)
+    yield edit("place without a token", "warn", b"\x42\0\x42\0\x42\0\x20\x07\x42\0", 3, 1)
+
+
 def inside(nodes, i):
     while i != -1:
         yield nodes[i]
@@ -437,9 +461,15 @@ def check(folder):
         with ThreadPoolExecutor(os.cpu_count()) as pool:
             list(pool.map(rejects, cases))
         print(f"{NAME}: rejected", len(cases), "requoted instruction changes")
+    # The two callers have generated proofs in the compiler plan only.
+    callers = {}
+    for name in CALLERS:
+        node, = [f["id"] for f in stats["function_names"] if f["name"] == name]
+        callers[name] = checked_indices(ir, module, stats)[node]
     # Bound the run if a changed loop stops advancing.
     subprocess.run(["node", ROOT / "tests/record_diagnostic.mjs", folder / "Module.wasm"], check=True, timeout=120,
-                   input=json.dumps({"index": index, "start": start, "changes": cases}).encode())
+                   input=json.dumps({"index": index, "start": start, "callers": callers,
+                                     "changes": [*cases, *caller_changes(raw, module, callers)]}).encode())
 
 
 if __name__ == "__main__":

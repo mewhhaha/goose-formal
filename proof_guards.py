@@ -50,6 +50,11 @@ def is_guard(term):
     return term.name == "Semantics_3a_choose" and term.args[2] == FAULT
 
 
+def guarded(term):
+    """Whether a condition is asked in a term, also in what a value is bound to."""
+    return any(is_guard(t) or t.name == "function" and guarded(t.args[1]) for t in terms(term))
+
+
 def questions(checked):
     """A value that is there only if every condition holds, asked in the order of the evaluation."""
     if any(t.name == ".Goose_3a_Abort" for t in terms(checked)):
@@ -66,7 +71,7 @@ def questions(checked):
 
     def ask(term):
         term = plain(term)
-        if not any(map(is_guard, terms(term))):
+        if not guarded(term):
             return None
         if is_guard(term):
             condition, value, _ = term.args
@@ -85,6 +90,14 @@ def questions(checked):
             known.update(before)
             rest = Term(term.name, (plain(term.args[0]), *arms))
             return Term("Semantics_3a_seq", (first, rest)) if first and arms != [TRUE, TRUE] else first or rest
+        if term.name == "Semantics_3a_chain" and guarded(term.args[1]):
+            first = ask(term.args[0])
+            before = dict(known)
+            name, body = term.args[1].args
+            rest = Term(term.name, (plain(term.args[0]), Term("function", (name, ask(body)))))
+            known.clear()
+            known.update(before)
+            return Term("Semantics_3a_seq", (first, rest)) if first else rest
         found = None
         for i, part in enumerate(term.args):
             more = ask(part)
@@ -100,6 +113,8 @@ def questions(checked):
 
 class Closed(Search):
     """Compare two programs that wait for the same loops, with the result of each loop as a variable."""
+
+    LONGEST = 12_000_000
 
     def step(self, left, right):
         for side in self.difference(left, right):

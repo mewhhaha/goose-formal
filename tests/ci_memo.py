@@ -3,10 +3,12 @@
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -178,6 +180,36 @@ class Memo(unittest.TestCase):
                            GOOXEDO_PROOF=str(book))
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.runs, ["bend"])
+
+    def test_large_proofs(self):
+        # Bend then only saves the book. Gooxedo has to run the kernel itself,
+        # also when it reuses a record of Bend.
+        elaborate = runpy.run_path(str(ROOT / "gooxedo"))["elaborate"]
+        kernel = self.temp / "bendtt"
+
+        def check(text, limit):
+            folder = self.folder(PROOF="import Base\n", Verify=f"import Base\n{text}\n")
+            self.count.write_text("")
+            with patch.dict(os.environ, self.env, clear=True), patch.dict(elaborate.__globals__, LARGE_PROOF=limit):
+                try:
+                    elaborate(folder, "bend", kernel, folder / "Proof.bendtt", True, None, None, "example")
+                    accepted = True
+                except ValueError:
+                    accepted = False
+            return accepted, self.count.read_text().split()
+
+        self.assertEqual(check("# fine", 0), (True, ["bend", "kernel"]))
+        self.assertEqual(check("# fine", 0), (True, []))
+        self.assertEqual(check("# reject", 0), (False, ["bend", "kernel"]))
+        self.assertEqual(check("# reject", 0), (False, []))
+        self.assertEqual(check("# reject crash", 0), (False, ["bend"]))
+        # The usual order never takes the saved answer as a verdict.
+        self.assertFalse(check("# reject", 10**9)[0])
+        for adapter, runs in (("record_later", ["bend"]), ("record", ["bend", "kernel"])):
+            folder = self.folder()
+            self.bend(folder, BENDTT=str(ROOT / f"trusted/{adapter}.py"), GOOXEDO_KERNEL=str(kernel),
+                      GOOXEDO_PROOF=str(folder / "Proof.bendtt"))
+            self.assertEqual(self.runs, runs)
 
     def test_kernel_rejection(self):
         book = self.root / "changed.bendtt"

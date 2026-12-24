@@ -639,6 +639,7 @@ mode zero in `cc_pool_mode`.
 A cell expression names a column by its Goose field name. Only columns
 already observed by the program are available. An out-of-range lookup
 in an evaluated condition faults, so the input fails the precondition.
+The index is a signed parameter, a column or a nonnegative literal.
 Short-circuit operators let the condition avoid that lookup altogether.
 A Boolean column can guard a later lookup. For example, the
 [visibility contract](../examples/lifetimes/visible/conditions.json)

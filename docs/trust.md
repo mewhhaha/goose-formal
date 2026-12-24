@@ -62,7 +62,7 @@ relationships between members. One certificate covers only one member.
 | Interpreter identity | [reference.py](../trusted/reference.py) fingerprints the transitive kernel definitions and archived library files against reviewed profiles. | The reference versions were reviewed correctly. Identity alone cannot establish semantic correctness. |
 | Wasm agreement | The encoding theorem fixes instruction bytes. Execution and agreement theorems use [Wasm](../src/Wasm.bend) and [Encode](../src/Encode.bend). | Selection of the code span, ABI and memory layout, interpreter fidelity, valid memory, import and runtime assumptions in the receipt. No native execution or general compiler theorem follows. |
 | Archive coverage | [modulecheck.py](../trusted/modulecheck.py) reconstructs the inventory and member identities. | The chosen scope and compiler enumeration are complete for the intended project. Unchecked callers and platform providers need separate evidence. |
-| Acceptance of evidence | [record.py](../trusted/record.py) records BendTT input. Replay or detached checking runs BendTT. | Soundness of BendTT, its Lean build and runtime, Python, the checker in use, SHA-256, local tools and host. Treat full replay as a build with trusted inputs. |
+| Acceptance of evidence | [record.py](../trusted/record.py) records BendTT input. For large proofs [record_later.py](../trusted/record_later.py) only saves it, and `gooxedo` runs BendTT when Bend has ended, so that the two don't need memory at once. Replay or detached checking runs BendTT. | Soundness of BendTT, its Lean build and runtime, Python, the checker in use, SHA-256, local tools and host. Treat full replay as a build with trusted inputs. |
 
 ### Large instruction bodies
 
@@ -1112,8 +1112,13 @@ The compiled code copies such a row to its stack frame. The part `Holding`
 accepts one copy of exactly one complete row, from the start of a row that
 exists. When the part closes, every local that led into the frame only leads
 to the copied values, and frame addresses on the operand stack are forgotten.
-No instruction that follows may read the stack pointer, also not in a block
-or in a function that is called. So no address is left that a store to the
+No instruction that follows may read the stack pointer, also not in a block.
+The same holds for a function that is called, unless the plan runs it with
+parts of its own. Such a call may ask for the pointer while the pointer
+still lies above the copy. The runner checks when the part closes that the
+copy ends there, so the frames of these calls lie behind it. Once the code
+moves the pointer back, nothing that follows may have a frame. So no address
+is left that a store to the
 frame accepts, and the copy stays as it is until the end. One function can
 hold one copy. As with other frames, the frame must lie apart from the record
 and its tables.
@@ -1139,6 +1144,11 @@ first call in the program decides which field that is. The evidence keeps
 it as `same`, the receipt says that the theorem covers no other table, and
 the kernel checks that every captured call passes this field of the record
 it lends. Two calls in one graph that pass different fields are refused.
+A caller can pass another field than the one in the callee's own proof, as
+`warn_at` does with `p.warnings`. That proof then says nothing about the call.
+The caller's proof runs the callee's body on the field that it passes, so it
+covers the call. The module check counts such calls as `other_table` and asks for
+no call condition there.
 In the compiled code the parameter and the field are two ways to the
 address of one table header. The theorem takes this address for both.
 When a part opens, the plan can let a local that holds the address of a
@@ -1157,7 +1167,11 @@ do the loops of the callees, also those that a loop calls in each round.
 
 `W.run_looped` runs the compiled body. It copies each loop as often as its
 limit says before the run starts. The limits of the stack and of the runner's own turns
-come from the original body. A limit that is too small faults. The limit of a loop over a slice
+come from the original body. A callee gets four turns for each step of its plan,
+because its code already holds the copies, whose number depends on the inputs. The rounds
+of a loop are copies of one body, so the stack that a callee needs is that of
+one round. This relies on the module being valid Wasm, which the proof run
+checks first. A limit that is too small faults. The limit of a loop over a slice
 in a callee is given by the checked function: the length of its own slice
 parameter, or of the text that the slice is part of. A wrong choice loses a
 proof and cannot make one, so the capture may take it from any call.

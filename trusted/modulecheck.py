@@ -258,6 +258,8 @@ def group_obligations(folder, functions, *, transfer=None):
     specialized = summary["specialized_pairs"]
     return [f"Matched {summary['conditional']} conditional caller-callee pairs including nested calls.",
             *([f"Matched {specialized} generated calls to identical unconditional functions over bytes."] if specialized else []),
+            *([f"{summary['other_table']} calls pass another table than the callee's own proof covers. "
+               "Only the proofs of the callers cover them."] if summary["other_table"] else []),
             f"Matched {summary['returns']} scalar return summaries against independent member proofs.",
             f"Matched {summary['effects']} cursor effect summaries against independent member proofs.",
             "Entry requirements for calls from outside the checked trees", *(remaining or ["None"])]
@@ -301,10 +303,20 @@ def _specializations(folder, archive, members, missing, *, build, transfer_only)
     return proved
 
 
+def another_table(call, member):
+    """Whether a call passes another table of its record than the callee's own proof is about.
+
+    That proof says nothing about the call. The proof of the caller runs the
+    callee's body on the table that it passes.
+    """
+    return None not in (call.get("same"), member.get("same")) and call["same"] != member["same"]
+
+
 def _match_calls(folder, functions, compiler=None, *, build=False, transfer_only=False):
     entries = {}
     returns = {}
     callers = {}
+    declared = {}
     exported = set()
     errors = []
     for item in functions:
@@ -320,6 +332,7 @@ def _match_calls(folder, functions, compiler=None, *, build=False, transfer_only
         capture = json.loads(raw)
         if next(n for n in capture["nodes"] if n["id"] == root)["flags"] & 4:
             exported.add(root)
+        declared[root] = capture["functions"][0]
         rules = {}
         summaries = {}
         entries[root] = None
@@ -365,7 +378,7 @@ def _match_calls(folder, functions, compiler=None, *, build=False, transfer_only
                     entries[root] = None  # The concrete leaf was proved for all arguments.
     checked = unconditional = specialized = 0
     remaining = []
-    reused = effects = 0
+    reused = effects = apart = 0
     for root, (caller, functions, rules, summaries) in callers.items():
         if entries[root] is not None:
             role = "export" if root in exported else "internal"
@@ -379,6 +392,13 @@ def _match_calls(folder, functions, compiler=None, *, build=False, transfer_only
                     key = variants[key]["origin"]
             if key not in entries:
                 errors.append(f"{label} has no member proof")
+            elif fn["root"] not in variants and (fn.get("same") is None) != (declared[key].get("same") is None):
+                errors.append(f"{label} is about a table of the record on one side only")
+            elif fn["root"] not in variants and another_table(fn, declared[key]):
+                apart += 1
+                if fn["index"] in summaries:
+                    errors.append(f"{label} has a return summary for another table")
+                continue
             elif entries[key] is not None:
                 if fn["index"] not in rules:
                     errors.append(f"{label} has no call condition")
@@ -400,6 +420,6 @@ def _match_calls(folder, functions, compiler=None, *, build=False, transfer_only
                         reused += 1
     if errors:
         raise ValueError("unresolved call obligations\n" + "\n".join(errors))
-    return {"pairs": checked + unconditional, "conditional": checked, "unconditional": unconditional,
+    return {"pairs": checked + unconditional + apart, "other_table": apart, "conditional": checked, "unconditional": unconditional,
             "returns": reused, "effects": effects, "specialized_pairs": specialized,
             "specializations": list(variants.values())}, remaining

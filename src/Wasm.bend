@@ -1953,8 +1953,13 @@ def allowance(code: Code) -> Nat:
 type Frames is Data:
   Depth{local: Nat, nested: Nat}
 
-def larger(+a: Nat,+b: Nat) -> Nat:
-  Bool.pick(Nat,Nat.is_gt(a,b),a,b)
+# Each argument is read once, so that a long piece of code with many nested
+# maxima stays cheap to evaluate.
+def larger(a: Nat,b: Nat) -> Nat:
+  match a b:
+    case 0n b: b
+    case 1n+a 0n: 1n+a
+    case 1n+a 1n+b: 1n+larger(a,b)
 
 def join_frames(a: Frames,b: Frames) -> Frames:
   match a b:
@@ -9880,7 +9885,9 @@ def settle_part(part: Section, +st: State, +top: Nat, +room: Nat) -> Settled:
     # A store to anything but the frame would have left another state.
     case Reading{} Plain{Saved{}}: Unchanged{0n,room}
     case Reading{} Copying{Saved{},now,_}: Unchanged{now,room}
-    case Holding{} Copying{Saved{},now,Cell{at,RowData{width,data},Unknown{}}}: HeldRow{at,data,now,room}
+    # Callees use the stack from the pointer on, so the copy has to end below it.
+    case Holding{} Copying{Saved{},+now,Cell{+at,RowData{width,data},Unknown{}}}:
+      Bool.pick(Settled,Nat.is_le(Nat.add(at,width),now),HeldRow{at,data,now,room},Unsettled{})
     # A branch can leave without the copy.
     case Holding{} Copying{Saved{},now,_}: Unchanged{now,room}
     case Holding{} Plain{Saved{}}: Unchanged{0n,room}
@@ -10011,11 +10018,51 @@ def routes_frameless(rest: List<&2,Route>) -> Bool:
 def broken() -> Walk:
   Walk{Broken{},End{},Arrived{},Nil{}}
 
+def pops(code: Code) -> Bool:
+  match code:
+    case End{}: False{}
+    case Step{WriteFrame{},tail}: True{}
+    case Step{inst,tail}: pops(tail)
+    case Block{body,tail}: Bool.or(pops(body),pops(tail))
+    case Loop{body,tail}: Bool.or(pops(body),pops(tail))
+    case Call{i,n,body,tail}: Bool.or(pops(body),pops(tail))
+    case IfVoid{yes,tail}: Bool.or(pops(yes),pops(tail))
+    case IfElse{yes,no,tail}: Bool.or(pops(yes),Bool.or(pops(no),pops(tail)))
+    case If32{yes,no,tail}: Bool.or(pops(yes),Bool.or(pops(no),pops(tail)))
+    case If64{yes,no,tail}: Bool.or(pops(yes),Bool.or(pops(no),pops(tail)))
+
+# Whether code with a plan leaves the bytes below the stack pointer alone. It
+# doesn't ask for the pointer itself. A callee that the plan runs on its own
+# may, as long as the pointer is where it was: its frames lie above. `calm`
+# says that nothing after this code has a frame, so that the pointer may go
+# back here.
+def spares(plan: Plan, +code: Code, +calm: Bool) -> Bool:
+  match plan code:
+    case Switch{part,rest} code: spares(rest,code,calm)
+    case Rebind{part,i,at,rest} code: spares(rest,code,calm)
+    case Keep{+n,rest} code:
+      +now = first_nodes(n,code)
+      +next = next_nodes(n,code)
+      Bool.and(Bool.and(frameless(now),Bool.or(Bool.not(pops(now)),Bool.and(calm,frameless(next)))),spares(rest,next,calm))
+    case Within{inside,rest} Block{+body,+tail}:
+      Bool.and(spares(inside,body,Bool.and(calm,frameless(tail))),spares(rest,tail,calm))
+    case Within{inside,rest} IfVoid{+yes,+tail}:
+      Bool.and(spares(inside,yes,Bool.and(calm,frameless(tail))),spares(rest,tail,calm))
+    case LendWhole{want,keys,free,k,own,rest} Call{i,n,fn,+tail}: spares(rest,tail,calm)
+    case LendSlices{slices,LendWhole{want,keys,free,k,own,rest}} Call{i,n,fn,+tail}: spares(rest,tail,calm)
+    case _ code: Bool.and(frameless(code),Bool.or(calm,Bool.not(pops(code))))
+
+def routes_spare(rest: List<&2,Route>) -> Bool:
+  match rest:
+    case Nil{}: True{}
+    case Route{+code,plan,under} <> +more: Bool.and(spares(plan,code,routes_frameless(more)),routes_spare(more))
+
 # From here on no frame address is left that a store accepts, and none can
-# be made, because nothing that follows asks for the stack pointer. So the
-# frame keeps its bytes until the end, also after the pointer goes back.
-def hold_frame(+at: Nat, data: Slot, top: Nat, room: Nat, s: Stack, ls: Locals, +code: Code, plan: Plan, +rest: List<&2,Route>) -> Walk:
-  Bool.pick(Walk,Bool.and(frameless(code),routes_frameless(rest)),
+# be made, because nothing that follows asks for the stack pointer, except
+# callees that run above the frame. So the frame keeps its bytes until the
+# end, also after the pointer goes back.
+def hold_frame(+at: Nat, data: Slot, top: Nat, room: Nat, s: Stack, ls: Locals, +code: Code, +plan: Plan, +rest: List<&2,Route>) -> Walk:
+  Bool.pick(Walk,Bool.and(spares(plan,code,routes_frameless(rest)),routes_spare(rest)),
     Walk{Resting{frameless_stack(s),held_locals(ls,at,data),top,room},code,plan,frameless_routes(rest)},broken())
 
 # Read the effect of a callee back into the fields of its caller.
@@ -10207,7 +10254,8 @@ def left_empty(s: Stack, walk: Walk) -> Walk:
 
 # The bytes of stack that a function may use on its own or through its
 # callees. The runner lets any body with a frame move the pointer by the
-# scratch size, whether or not it starts with a known prologue.
+# scratch size, whether or not it starts with a known prologue. The rounds
+# of a loop are copies of one body, so the first one stands for all.
 def stack_use(code: Code) -> Frames:
   match code:
     case End{}: Depth{0n,0n}
@@ -10219,6 +10267,7 @@ def stack_use(code: Code) -> Frames:
     case Step{WriteFrame{},tail}: join_frames(Depth{scratch(),0n},stack_use(tail))
     case Step{inst,tail}: stack_use(tail)
     case Block{body,tail}: join_frames(stack_use(body),stack_use(tail))
+    case Loop{Step{Get{width},End{}},Block{body,Loop{Step{Get{again},End{}},copies}}}: stack_use(body)
     case Loop{body,tail}: join_frames(stack_use(body),stack_use(tail))
     case Call{i,n,body,tail}: join_frames(Depth{0n,peak(stack_use(body))},stack_use(tail))
     case IfVoid{yes,tail}: join_frames(stack_use(yes),stack_use(tail))
@@ -10342,6 +10391,12 @@ def procedure_run(depth: Nat, fuel: Nat, walk: Walk, +r: Nat, +fields: Slot, +ke
       procedure_run(1n+depth,n,Walk{Back{land_whole(result,fields,want,free,s),ls,top,room},code,after,rest},r,fields,keys,m,limit)
     case _ _ _: S.Fault{}
 
+# The turns of a callee with loops. Its code already holds the copies, so its
+# size would depend on the inputs. A turn only takes a step of the plan, and a
+# number that is too small only loses the answer.
+def plan_turns(+plan: Plan) -> Nat:
+  Nat.mul(4n,plan_size(plan))
+
 # The same for a function with loops. A choice inside a part costs no turn
 # here: a loop can make one in each round, and no number of turns that
 # follows from the code covers them all.
@@ -10368,7 +10423,7 @@ def looped_run(depth: Nat, fuel: Nat, walk: Walk, +r: Nat, +fields: Slot, +keys:
     case depth 1n+n Walk{Back{Landed{new,s},ls,top,room},code,plan,rest}:
       looped_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,new,keys,m,limit)
     case 1n++depth 1n+n Walk{Starting{LendWhole{+want,inner,+free,k,+plan,_},+fn,input,s,ls,+top,room},code,after,rest}:
-      result = looped_run(depth,Nat.add(code_size(fn),plan_size(plan)),
+      result = looped_run(depth,plan_turns(plan),
         Walk{Resting{EmptyStack{},input,0n,k},fn,plan,Nil{}},r,borrowed_fields(fields,want,free),inner,m,Nat.sub(limit,top))
       looped_run(1n+depth,n,Walk{Back{land_whole(result,fields,want,free,s),ls,top,room},code,after,rest},r,fields,keys,m,limit)
     case _ _ _: S.Fault{}

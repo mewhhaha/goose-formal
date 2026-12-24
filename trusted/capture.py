@@ -1583,6 +1583,8 @@ class Projection(GeneralLoops):
         self.looping = set()
         # Calls of queries with loops, by caller and call.
         self.placed = set()
+        # Loops whose limit is a parameter of their function's caller, by the root of that caller.
+        self.unsettled = {}
         self.definitions = []
         self.append_counts = {}
         # Projected fields and callees used below each function. The
@@ -4513,7 +4515,6 @@ class Projection(GeneralLoops):
         returns = any(m["kind"] == 33 for m in inside)
         require(final or not returns, "return inside a nested branch")
         if "loops" not in entry:
-            require(not entry["index"], "expected loops in the checked function")
             self.start_loops(fn)
         done = f"G.Pair{{G.Boolean{{False{{}}}}, {general_loops.state(changed)}}}" if returns else general_loops.state(changed)
         # The sentinel in place of an enclosing loop gives a loop found here a value.
@@ -11892,13 +11893,15 @@ class Projection(GeneralLoops):
             values.append(f"G.Name{{{slot}n}}" if emission != "text" else
                           f"G.Update{{{slot}n, {nested['code']}n, G.Name{{{prior}n}}}}")
         require(len(args) == len(target["params"]) and
-                all(a["type_id"] == ty or (a["type_id"], ty) == (4, 5) or
+                all(a["type_id"] == ty or (a["type_id"] in (4, 6, 7, 8) and ty == 5) or
                     (ty == target.get("frozen_slice_id") and byte_view(row(self.types, a["type_id"])))
                     for pos, (a, ty) in enumerate(zip(args, target["params"])) if pos not in borrowed)
                 and ([n["type_id"]] if results is None else results) == target["results"], "call signature mismatch")
         for i, t in enumerate(target["params"]):
             if t == 5 and args[i]["type_id"] == 4:
                 values[i] = f"G.Widen32{{{values[i]}}}"
+            elif t == 5 and args[i]["type_id"] in (6, 7, 8):
+                values[i] = f"G.WidenUnsigned{{{TYPES[args[i]['type_id']][3]}n, 64n, {values[i]}}}"
         # The bounded loop profile binds a word to its 64-bit machine
         # pattern at every entry, including calls from another writer.
         if target.get("counter_loop") or target.get("writer", {}).get("loop_bound"):

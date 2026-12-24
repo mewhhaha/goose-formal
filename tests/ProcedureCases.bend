@@ -684,6 +684,38 @@ def held_callee_refused() ->
   {held_callee(app([W.Get{0n},W.WriteFrame{}],spoiled(0n))) == S.Fault{} : S.Value}:
   {==}
 
+# A callee with a plan of its own may ask for the pointer. Its frame lies
+# above the copy as long as the pointer is still there, and the copy ends
+# below it.
+def own_frame() -> W.Code:
+  alone(app(framing(),[W.Get{1n},W.Load64{},W.Drop{},W.Get{1n},W.WriteFrame{}]))
+
+def framing_of(size: Nat) -> List<&2,W.Instr>:
+  app([W.ReadFrame{},W.Tee{1n},W.Small32{size},W.Add32{},W.WriteFrame{},W.Get{1n}],app(row_at(8n,0n),[W.Small32{8n},W.Copy{}]))
+
+def held_lent(size: Nat, before: List<&2,W.Instr>, count: Nat) -> S.Value:
+  W.run_procedure(1n,
+    steps(framing_of(size),steps(before,W.Step{W.Get{0n},W.Call{W.Groups{0n,0n},1n,own_frame(),alone(app([W.Get{1n},W.Load64{}],close_held()))}})),
+    with_table(W.Unknown{}),0n,
+    W.Switch{W.Holding{},W.Keep{19n,W.Switch{W.Reading{},W.Keep{count,
+      W.LendWhole{[0n,8n],[0n,1n],[0n,0n],0n,then_read(24n),then_read(4n)}}}}},[0n,1n],8n,96n)
+
+def held_lent_honest() ->
+  {held_lent(16n,Nil{},1n) == held_row(app([W.Get{1n},W.Load64{}],close_held()),then_read(4n)) : S.Value}:
+  {==}
+
+def held_lent_closed_refused() ->
+  {held_lent(16n,close_held(),3n) == S.Fault{} : S.Value}:
+  {==}
+
+def held_lent_reopened_refused() ->
+  {held_lent(16n,[W.ReadFrame{},W.Drop{}],3n) == S.Fault{} : S.Value}:
+  {==}
+
+def held_lent_above_refused() ->
+  {held_lent(4n,Nil{},1n) == S.Fault{} : S.Value}:
+  {==}
+
 # An address behind the copy can't lead back into it.
 def held_behind_refused() ->
   {held_row(app(app([W.Get{1n},W.Small32{8n},W.Add32{},W.True32{},W.Sub32{},W.True32{},W.StoreByte{}],[W.Get{1n},W.Load64{}]),close_held()),
