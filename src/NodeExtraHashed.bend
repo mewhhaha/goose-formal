@@ -9,6 +9,7 @@ import ./NodeExtraSearch.bend as Q
 import ./NodeExtraSteps.bend as P
 import ./NodeExtraTable.bend as N
 import ./ProbeTable.bend as T
+import ./RootKeys.bend as K
 import ./Semantics.bend as S
 import ./Signed.bend as Z
 import ./IntervalTotal.bend as B
@@ -110,7 +111,7 @@ def searched(slots: List<&2,List<&2,Nat>>, +checked: Bool, +w: Nat, +depth: R.De
 
 # What the entry condition says about the record when the id is negative.
 def Facts(+slots: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +count: Nat, +id: Nat) -> Data:
-  +Sigma<P.Few(S.rows(extras)), _ => +Sigma<P.Few(count), _ => +Sigma<P.Few(S.rows(slots)), _ => +Sigma<I.Narrow(id), _ =>
+  +Sigma<P.Few(S.rows(extras)), _ => +Sigma<P.Few(count), _ => +Sigma<P.Few(S.rows(slots)), _ => +Sigma<{K.fit(id) == True{} : Bool}, _ =>
     +Sigma<I.Fit(X.crowded(slots,count),slots,extras), _ => View(slots,S.rows(extras))>>>>>
 
 # A negative id finds its row in the hash table or gets a new one.
@@ -118,6 +119,12 @@ def hashed(+checked: Bool, +w: Nat, +depth: R.Depth(w), +h: X.Hash, +hash: Q.Has
            facts: Facts(slots,extras,count,id)) ->
   {M.hashed(checked,X.record(nodes,slots,direct,extras,count),S.word(id),S.word(id)) ==
    X.answer(T.get(slots,X.position(h,slots,extras,id)),S.rows(extras),X.record(nodes,slots,direct,extras,count),X.hashed(h,nodes,slots,direct,extras,count,id)) : S.Value}:
-  (+few,(+some,(+small,(+narrow,(+fit,+view))))) = facts
+  (+few,(+some,(+small,(+whole,(+fit,+view))))) = facts
   searched(slots,checked,w,depth,h,hash,nodes,direct,extras,count,id,X.hashed(h,nodes,slots,direct,extras,count,id),few,small,view,
-    I.inserted(X.crowded(slots,count),checked,w,depth,h,hash,nodes,slots,direct,extras,count,id,few,some,small,narrow,{==},fit))
+    I.inserted(X.crowded(slots,count),checked,w,depth,h,hash,nodes,slots,direct,extras,count,id,few,some,small,K.cast(id,whole),{==},fit))
+
+def shaped(+a: Bool, +b: Bool, ok: {Bool.and(a,b) == True{} : Bool}) -> {a == True{} : Bool}:
+  N.both({a == True{} : Bool},a,b,ok,one => _ => one)
+
+def powered(+slots: List<&2,List<&2,Nat>>, +n: Nat, ready: Q.Ready(slots,n)) -> {S.power_of_two(63n,S.rows(slots)) == True{} : Bool}:
+  shaped(S.power_of_two(63n,S.rows(slots)),Bool.and(S.vacancy(slots),S.references(slots,n)),ready)

@@ -130,3 +130,22 @@ def result(+h: Hash, +nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2,Nat>
            +extras: List<&2,List<&2,Nat>>, +count: Nat, +id: Nat) -> S.Value:
   answer(entry(h,slots,direct,extras,id),S.rows(extras),record(nodes,slots,direct,extras,count),
     inserted(h,nodes,slots,direct,extras,count,id))
+
+def listed(v: S.Value) -> List<&2,List<&2,Nat>>:
+  match v:
+    case S.Good{S.Table{xs}}: xs
+    case _: []
+
+# The answer names a row, the record afterwards has that row as the entry of
+# id, and the first column of the row is id again.
+def names(+h: Hash, after: S.Atom, +id: Nat) -> Bool:
+  match after:
+    case S.Pair{S.Word{+row},+r}:
+      +extras = listed(S.member(S.Good{r},8n))
+      Bool.and(Nat.is_eq(entry(h,listed(S.member(S.Good{r},6n)),listed(S.member(S.Good{r},7n)),extras,id),1n+row),J.accepts(1n+row,extras,id))
+    case _: False{}
+
+# An entry of the direct index names a row of the same id. The search checks
+# this for a hashed id.
+def honest(+direct: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +id: Nat) -> Bool:
+  Bool.or(Z.high(63n,id),J.accepts(T.get(direct,id),extras,id))

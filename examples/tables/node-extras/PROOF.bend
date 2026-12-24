@@ -1,0 +1,109 @@
+import Base
+import ./Bits.bend as B
+import ./Bucket.bend as K
+import ./Capture.bend as C
+import ./Contracts.bend as Q
+import ./Goose.bend as G
+import ./LAWS.bend as L
+import ./Model.bend as Model
+import ./NodeExtraAllowed.bend as A
+import ./NodeExtraLaws.bend as E
+import ./NodeExtraModel.bend as M
+import ./NodeExtraSource.bend as F
+import ./NodeExtraTree.bend as T
+import ./NodeExtras.bend as X
+import ./Requires.bend as Requires
+import ./Safety.bend as Safety
+import ./Semantics.bend as S
+
+# The generated model computes what the shared program computes.
+def modelled(+nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2,Nat>>, +direct: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +count: Nat, +id: Nat) ->
+  E.Agrees(Model.run(nodes,slots,direct,extras,count,id),nodes,slots,direct,extras,count,S.bits64(id)):
+  +r = X.record(nodes,slots,direct,extras,count)
+  E.agrees(Model.run(nodes,slots,direct,extras,count,id),r,S.word64(id),F.key(S.word64(id)),E.keyed(64n,id),F.modelled(r,S.word64(id)))
+
+def evaluated(+checked: Bool, +nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2,Nat>>, +direct: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +count: Nat, +id: Nat) ->
+  {G.eval(T.tree(checked),C.inputs(nodes,slots,direct,extras,count,id),S.Exact{}) == M.whole(checked,X.record(nodes,slots,direct,extras,count),S.word64(id),S.word64(id)) : S.Value}:
+  T.evaluated(14n,checked,X.record(nodes,slots,direct,extras,count),S.word64(id))
+
+# The same for a tree that the program reduces to.
+def sourced(+checked: Bool, +tree: G.Expr, same: {tree == T.tree(checked) : G.Expr}, +nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2,Nat>>, +direct: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +count: Nat, +id: Nat) ->
+  {G.eval(tree,C.inputs(nodes,slots,direct,extras,count,id),S.Exact{}) == M.whole(checked,X.record(nodes,slots,direct,extras,count),S.word64(id),S.word64(id)) : S.Value}:
+  %Equal.sym(G.Expr,tree,T.tree(checked),same) : {G.eval(_,C.inputs(nodes,slots,direct,extras,count,id),S.Exact{}) == M.whole(checked,X.record(nodes,slots,direct,extras,count),S.word64(id),S.word64(id)) : S.Value}
+  evaluated(checked,nodes,slots,direct,extras,count,id)
+
+def translation(+nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2,Nat>>, +direct: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +count: Nat, +id: Nat) ->
+  {Model.run(nodes,slots,direct,extras,count,id) == G.eval(C.tree(),C.inputs(nodes,slots,direct,extras,count,id),S.Exact{}) : S.Value}:
+  +whole = M.whole(False{},X.record(nodes,slots,direct,extras,count),S.word64(id),S.word64(id))
+  Equal.trans(S.Value,Model.run(nodes,slots,direct,extras,count,id),whole,G.eval(C.tree(),C.inputs(nodes,slots,direct,extras,count,id),S.Exact{}),
+    modelled(nodes,slots,direct,extras,count,id),
+    Equal.sym(S.Value,G.eval(C.tree(),C.inputs(nodes,slots,direct,extras,count,id),S.Exact{}),whole,sourced(False{},C.tree(),T.captured(),nodes,slots,direct,extras,count,id)))
+
+# The entry condition over the fields of the record.
+def Given(+nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2,Nat>>, +direct: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +count: Nat, +id: Nat) -> Data:
+  {A.allowed(nodes,slots,direct,extras,count,S.bits64(id)) == S.bit(True{}) : S.Value}
+
+def condition(+nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2,Nat>>, +direct: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +count: Nat, +id: Nat) ->
+  {G.eval(Requires.entry(),C.inputs(nodes,slots,direct,extras,count,id),S.Exact{}) == A.allowed(nodes,slots,direct,extras,count,S.bits64(id)) : S.Value}:
+  {==}
+
+def given(+nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2,Nat>>, +direct: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +count: Nat, +id: Nat,
+          ok: {G.eval(Requires.entry(),C.inputs(nodes,slots,direct,extras,count,id),S.Exact{}) == S.bit(True{}) : S.Value}) -> Given(nodes,slots,direct,extras,count,id):
+  %condition(nodes,slots,direct,extras,count,id) : {_ == S.bit(True{}) : S.Value}
+  ok
+
+def L.node_extra_index(nodes,slots,direct,extras,count,id,allowed):
+  +nodes = nodes
+  +slots = slots
+  +direct = direct
+  +extras = extras
+  +count = count
+  +id = id
+  E.law_result(Model.run(nodes,slots,direct,extras,count,id),nodes,slots,direct,extras,count,S.bits64(id),modelled(nodes,slots,direct,extras,count,id),allowed)
+
+def L.node_extra_reuse(nodes,slots,direct,extras,count,id,allowed,row,found):
+  +nodes = nodes
+  +slots = slots
+  +direct = direct
+  +extras = extras
+  +count = count
+  +id = id
+  E.reused(X.Hash{64n,K.first()},Model.run(nodes,slots,direct,extras,count,id),nodes,slots,direct,extras,count,S.bits64(id),row,
+    E.law_result(Model.run(nodes,slots,direct,extras,count,id),nodes,slots,direct,extras,count,S.bits64(id),modelled(nodes,slots,direct,extras,count,id),allowed),found)
+
+def L.node_extra_names(nodes,slots,direct,extras,count,id,allowed,honest,after,ran):
+  +nodes = nodes
+  +slots = slots
+  +direct = direct
+  +extras = extras
+  +count = count
+  +id = id
+  E.law_names(Model.run(nodes,slots,direct,extras,count,id),nodes,slots,direct,extras,count,S.bits64(id),after,modelled(nodes,slots,direct,extras,count,id),allowed,honest,ran)
+
+def Safety.total(nodes,slots,direct,extras,count,id,allowed):
+  +nodes = nodes
+  +slots = slots
+  +direct = direct
+  +extras = extras
+  +count = count
+  +id = id
+  E.law_total(Model.run(nodes,slots,direct,extras,count,id),nodes,slots,direct,extras,count,S.bits64(id),modelled(nodes,slots,direct,extras,count,id),given(nodes,slots,direct,extras,count,id,allowed))
+
+def Safety.satisfiable():
+  ([],([],([],([],(0n,(0n,{==}))))))
+
+# Every search meets the condition of node_extra_slot.
+def Safety.calls(nodes,slots,direct,extras,count,id,allowed):
+  +nodes = nodes
+  +slots = slots
+  +direct = direct
+  +extras = extras
+  +count = count
+  +id = id
+  +checked = Q.enforce(C.tree(),Requires.rules())
+  +inputs = C.inputs(nodes,slots,direct,extras,count,id)
+  +one = M.whole(True{},X.record(nodes,slots,direct,extras,count),S.word64(id),S.word64(id))
+  +two = M.whole(False{},X.record(nodes,slots,direct,extras,count),S.word64(id),S.word64(id))
+  Equal.trans(S.Value,G.eval(checked,inputs,S.Exact{}),one,G.eval(C.tree(),inputs,S.Exact{}),sourced(True{},checked,{==},nodes,slots,direct,extras,count,id),
+    Equal.trans(S.Value,one,two,G.eval(C.tree(),inputs,S.Exact{}),E.law_calls(nodes,slots,direct,extras,count,S.bits64(id),given(nodes,slots,direct,extras,count,id,allowed)),
+      Equal.sym(S.Value,G.eval(C.tree(),inputs,S.Exact{}),two,sourced(False{},C.tree(),T.captured(),nodes,slots,direct,extras,count,id))))
