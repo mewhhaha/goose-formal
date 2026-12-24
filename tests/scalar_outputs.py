@@ -22,14 +22,14 @@ CHANGES = {
         ("width test", "42c000530d00", "42c000570d00"),
         ("mask", "42017d86", "42027d86"),
         ("limit test", "200a570d01", "200a590d01"),
-        ("another value", "2005410810fd17200a3703", "2005410810fd1720083703"),
+        ("another value", "2005410810fd17200a3703", "2005410810fd1720093703"),
     ],
     "cc_const_scalar_elem": [
         ("negation", "7d210c", "7c210c"),
         ("largest number", "80808080f8ff005a", "80808080f0ff005a"),
         ("order", "8080f8ff005a", "8080f8ff0056"),
         ("sign", "7f85210e", "7f84210e"),
-        ("another value", "200b210a2006", "200d210a2006"),
+        ("another value", "200e210a2006", "200d210a2006"),
     ],
 }
 
