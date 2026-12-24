@@ -1312,7 +1312,8 @@ def compiler_runtime(name, folder):
         import bottom
         bottom.check(folder)
     elif name in ("cc_loop_path", "cg_replayable", "check_empty_tree", "check_branch_array_literal", "check_proven_nonnull",
-                  "opt_diverges", "type_holds_linear", "cg_index_effects", "cc_has_yield", "opt_has_defer"):
+                  "opt_diverges", "type_holds_linear", "cg_index_effects", "cc_has_yield", "opt_has_defer",
+                  "model_top_const_eq", "model_may_same_type", "cg_private_place"):
         import recursive_queries
         recursive_queries.check(folder)
     elif name == "check_literal_tree":
