@@ -1533,6 +1533,9 @@ def compiler_runtime(name, folder):
     elif name == "opt_len_target_into":
         import record_answers
         record_answers.len_target(folder)
+    elif name == "opt_length_le":
+        import length_le
+        length_le.check(folder, GOOSEW)
     elif name == "opt_sym_const_ub":
         import constant_bound
         constant_bound.check(folder, GOOSEW)
@@ -4221,6 +4224,7 @@ def core_checks(work):
     import field_order
     import fixed_writers
     import conditional_pair
+    import loop_writers
     overlapping(work, [
         (wasm_immediates.check, work),
         (wasm_control.check, work),
@@ -4256,6 +4260,8 @@ def core_checks(work):
         (scan_flags.unsupported, work, GOOSEW),
         (fall_through.verify,),
         (fall_through.refused, work, GOOSEW),
+        (loop_writers.verify,),
+        (loop_writers.refused, work, GOOSEW),
         (record_positions.verify,),
         (record_positions.positions, work, GOOSEW),
         (record_values.verify,),
@@ -4372,6 +4378,12 @@ def writer_checks(work):
     nested_entry.fixture()
     import nested_scans
     nested_scans.fixture(GOOSEW)
+    import each_condition
+    each_condition.verify()
+    import loop_sources
+    loop_sources.verify(GOOSEW)
+    import loop_limits
+    loop_limits.fixture(GOOSEW)
     checked_casts(work)
     import list_links
     list_links.fixture(work)

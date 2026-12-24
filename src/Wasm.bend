@@ -4624,6 +4624,144 @@ def nested_loops(code: Code, ls: Locals, m: Nat, outer: Nat, inner: Nat, ids: Li
   start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
   observe(nested_within(budgeted(code,outer,inner,ids),start,m,allowance(code)))
 
+# The limits of all loops in one body, in the order of the code. `inside`
+# holds the loops of this loop's body and `rest` the loops after it. A kept
+# loop has no limit here and runs under the rules for loops in a callee.
+type Trips is Data:
+  NoTrips{}
+  Trip{count: Nat, inside: Trips, rest: Trips}
+  Kept{rest: Trips}
+
+# The number of locals and the limits of some direct or indirect callees.
+type Callees is Data:
+  NoCallee{}
+  Callee{index: Immediate, width: Nat, trips: Trips, rest: Callees}
+
+def trip_count(trips: Trips) -> Nat:
+  match trips:
+    case NoTrips{}: 0n
+    case Trip{n,inside,rest}: n
+    case Kept{rest}: 0n
+
+def trips_inside(trips: Trips) -> Trips:
+  match trips:
+    case NoTrips{}: NoTrips{}
+    case Trip{n,inside,rest}: inside
+    case Kept{rest}: NoTrips{}
+
+def trips_after(trips: Trips) -> Trips:
+  match trips:
+    case NoTrips{}: NoTrips{}
+    case Trip{n,inside,rest}: rest
+    case Kept{rest}: rest
+
+def is_kept(trips: Trips) -> Bool:
+  match trips:
+    case Kept{rest}: True{}
+    case _: False{}
+
+# The limits that are left behind the loops of a piece of code. A call has
+# its own limits.
+def trips_left(c: Code, trips: Trips) -> Trips:
+  match c:
+    case End{}: trips
+    case Step{op,t}: trips_left(t,trips)
+    case Block{b,t}: trips_left(t,trips_left(b,trips))
+    case Loop{b,t}: trips_left(t,trips_after(trips))
+    case Call{i,n,b,t}: trips_left(t,trips)
+    case IfVoid{b,t}: trips_left(t,trips_left(b,trips))
+    case IfElse{x,y,t}: trips_left(t,trips_left(y,trips_left(x,trips)))
+    case If32{x,y,t}: trips_left(t,trips_left(y,trips_left(x,trips)))
+    case If64{x,y,t}: trips_left(t,trips_left(y,trips_left(x,trips)))
+
+def has_trips(+i: Immediate, callees: Callees) -> Bool:
+  match callees:
+    case NoCallee{}: False{}
+    case Callee{h,width,trips,t}: Bool.or(same_index(i,h),has_trips(i,t))
+
+def callee_trips(+i: Immediate, callees: Callees) -> Trips:
+  match callees:
+    case NoCallee{}: NoTrips{}
+    case Callee{h,width,trips,t}: Bool.pick(Trips,same_index(i,h),trips,callee_trips(i,t))
+
+def callee_width(+i: Immediate, callees: Callees) -> Nat:
+  match callees:
+    case NoCallee{}: 0n
+    case Callee{h,width,trips,t}: Bool.pick(Nat,same_index(i,h),width,callee_width(i,t))
+
+# Every round starts at such a mark. Valid code has no loop that only reads
+# a local, because the value would be left on the stack.
+def round_mark(width: Nat, next: Code) -> Code:
+  Loop{Step{Get{width},End{}},next}
+
+def recent(n: Nat, +ls: Locals, base: Locals) -> Locals:
+  match n:
+    case 0n: base
+    case 1n+ +i: SetAt{i,get(ls,i),recent(i,ls,base)}
+
+# Keep the current value of every local and forget the assignments before.
+# All rounds then start from locals of the same form. A local at or above
+# the width reads as unknown.
+def new_round(+width: Nat, +ls: Locals) -> Locals:
+  recent(width,ls,shared(ls))
+
+def round_start(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
+  match body:
+    case Step{Get{width},End{}}: Run{new_round(width,ls),EmptyStack{},state}
+    case other: bounded(other,ls,state,first,m,limit)
+
+# Copies of a loop body. The block takes the place of the loop's label, so a
+# branch to it starts the next round and an outward branch crosses as many
+# labels as before.
+def rounds_left(n: Nat, +width: Nat, +body: Code) -> Code:
+  match n:
+    case 0n: exhausted()
+    case 1n+k: Block{body,round_mark(width,rounds_left(k,width,body))}
+
+# The original body must end with an unconditional branch to the loop. It
+# then never falls out of the loop, and the code behind it is unreachable.
+def all_rounds(b: Code, +n: Nat, +width: Nat, body: Code) -> Code:
+  Bool.pick(Code,returns(b),round_mark(width,rounds_left(n,width,body)),exhausted())
+
+# Copy each loop body as often as its limit says, on every entry. The code
+# traps when it needs another copy. A listed callee gets its own limits.
+# Other callees, such as the address resolver, keep their loops.
+def with_trips(c: Code, +width: Nat, +trips: Trips, +callees: Callees) -> Code:
+  match c:
+    case End{}: End{}
+    case Step{op,t}: Step{op,with_trips(t,width,trips,callees)}
+    case Block{+b,t}: Block{with_trips(b,width,trips,callees),with_trips(t,width,trips_left(b,trips),callees)}
+    case Loop{+b,t}:
+      Bool.pick(Code,is_kept(trips),Loop{b,with_trips(t,width,trips_after(trips),callees)},
+        all_rounds(b,trip_count(trips),width,with_trips(b,width,trips_inside(trips),callees)))
+    case Call{+i,n,+b,t}:
+      Call{i,n,Bool.pick(Code,has_trips(i,callees),with_trips(b,callee_width(i,callees),callee_trips(i,callees),callees),b),
+        with_trips(t,width,trips,callees)}
+    case IfVoid{+b,t}: IfVoid{with_trips(b,width,trips,callees),with_trips(t,width,trips_left(b,trips),callees)}
+    case IfElse{+x,+y,t}:
+      +after = trips_left(x,trips)
+      IfElse{with_trips(x,width,trips,callees),with_trips(y,width,after,callees),with_trips(t,width,trips_left(y,after),callees)}
+    case If32{+x,+y,t}:
+      +after = trips_left(x,trips)
+      If32{with_trips(x,width,trips,callees),with_trips(y,width,after,callees),with_trips(t,width,trips_left(y,after),callees)}
+    case If64{+x,+y,t}:
+      +after = trips_left(x,trips)
+      If64{with_trips(x,width,trips,callees),with_trips(y,width,after,callees),with_trips(t,width,trips_left(y,after),callees)}
+
+# The budget is the largest frame that the code may allocate.
+def looped_within(code: Code, f: Flow, m: Nat, budget: Nat) -> Flow:
+  machine(~round_start,code,f,m,10n,10n,budget)
+
+# Run a function whose loops all have a limit. A wrong limit can only lose
+# an answer, because a loop that needs more rounds traps. A loop without a
+# limit gets no round at all. The same holds for the width: a local that is
+# left out reads as unknown after a round.
+def looped(code: Code, ls: Locals, m: Nat, width: Nat, trips: Trips, callees: Callees) -> S.Value:
+  +code = code
+  +ls = ls
+  start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
+  observe(looped_within(with_trips(code,width,trips,callees),start,m,allowance(code)))
+
 def recursive(code: Code, ls: Locals, m: Nat, target: Immediate, table: List<&2,List<&2,Nat>>,
               key: Nat, record: S.Value, links: List<&2,List<&2,Nat>>) -> S.Value:
   +rows = table

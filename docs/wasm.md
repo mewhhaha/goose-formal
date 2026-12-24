@@ -1369,6 +1369,44 @@ reading of the source, and for 855 of them also all memory outside the
 frame. The [mutation checks](../tests/defer_body.py) change both walks,
 the copied entry, the skip and both answers.
 
+### A limit for each loop
+
+[`looped`](../src/Wasm.bend) runs a function with any nesting and order
+of loops, which either only reads or writes the fields of one record. The capture lists the loops in source order, each with
+the number of rounds that it may start. This number depends only on the
+inputs: one more than the rows of a table or the length of a slice, a
+literal of at most 65, or a sum of these. [`loops.py`](../trusted/loops.py)
+checks the list and writes the limits for the theorem. Decoding refuses a
+function whose compiled loops are nested or ordered in another way than
+the loops in the source.
+
+Every round is a copy of the loop body in a block that takes the place of
+the loop's label, as in `restarts`. Before each round the runner writes
+down the current value of every local and forgets the assignments that
+led to it, so that all rounds start from locals of the same form. A proof
+can then use one statement for any number of rounds that are left. A loop
+that needs more rounds than its limit traps, and so does a loop without a
+limit. A wrong limit therefore can only lose an answer.
+
+A called function can have limits of its own. The loops of other callees
+run under the rules for [other loops](#loops), as before. The compiler can
+copy a small callee into its caller. The capture therefore also lists the
+calls of functions with loops, and a copied loop is treated in the same
+way as it would be in the callee.
+The [examples](../tests/loop_limits.py) run compiled nested, sequential
+and called loops and check that a limit with one round too few faults.
+
+A record that a loop writes is one more value that changes from round to
+round. The [generator](../proof_loops.py) finds the statement about the
+remaining rounds, as for a query. A field that a loop counts down needs a
+fact beside it. The index of the table is always below the rounds that are
+left, so its last value is never read, and any other counter may pass zero,
+because it cannot reach the least signed word in the rounds that are left.
+[`Falling.bend`](../src/Falling.bend) proves both. The entry condition must
+say that the counters start at zero or above. The
+[examples](../tests/loop_writers.py) run each function on concrete records,
+and its compiled code with one changed instruction.
+
 ## Integer reads
 
 `make words` checks the compiled integer readers against a

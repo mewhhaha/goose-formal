@@ -9,13 +9,13 @@ import shutil
 import subprocess
 
 from . import reference, slots
-from .capture import (REPORTERS, SCALAR_ROWS, TYPES, by_value, called_queries, element_bytes, leaves,
-                      limited_queries, loop_budgets, nested_entry, nested_field, nested_queries, only_reads,
-                      projected_records, query_bound, read_only, record_positions, search_parameter, self_calls,
-                      slice_tables, slices_unchanged, stored_references, text_turns, value_positions, walk_parameter,
-                      walk_parameters)
+from .capture import (REPORTERS, SCALAR_ROWS, TYPES, by_value, called_queries, element_bytes, leaves, limited_queries, loop_budgets,
+                      nested_entry, nested_field, nested_queries, only_reads, projected_records, query_bound, query_loops,
+                      read_only, record_positions, search_parameter, self_calls, slice_tables, slices_unchanged,
+                      stored_references, text_turns, value_positions, walk_parameter, walk_parameters)
 from .contracts import read_contracts, render, return_value
 from .layout import Reader, aggregate_loops, audit_layout, describe, layout, skip_body
+from .loops import write_limits
 
 
 VERDICT = "ALL PROOFS CHECK"
@@ -468,7 +468,7 @@ def audit_limited(kernel, target, callees, queries, deep=None):
     for i, query in zip(limited, queries):
         callee = callees.get(i)
         arity = len(query["params"])
-        if (not callee or callee.get("runtime") or callee.get("result_abi") or not 2 <= arity <= 5 or "last" in query["deep"] and arity != 3
+        if (not callee or callee.get("runtime") or callee.get("result_abi") or not 2 <= arity <= (6 if "marks" in query["deep"] else 5) or "last" in query["deep"] and arity != 3
                 or len(callee["parameters"]) != arity or callee["parameters"][1:] != ["i64"] * (arity - 1)
                 or callee["results"] != ["bool"]):
             raise ValueError("invalid recursive query signature")
@@ -476,15 +476,20 @@ def audit_limited(kernel, target, callees, queries, deep=None):
         if (f"\nTarget_3a_target{i} : Wasm_3a_Immediate =\n  {index}\n" not in kernel or
                 f"\nTarget_3a_return{i} : Wasm_3a_Code =\n  (.Wasm_3a_End, ())\n" not in kernel):
             raise ValueError("recursive query leaf differs from the original function")
-        child = recursive_edge(f"Target_3a_callee{i}", f"Target_3a_target{i}", arity)
+        child = recursive_edge(f"Target_3a_callee{i}", f"Target_3a_target{i}", arity, "marks" in query["deep"])
         if f"Target_3a_direct{i} : {{{child} == (.True, ()) : Bool}} =" not in lines:
             raise ValueError("missing direct recursive call")
         counts[i] = len(query["deep"]["targets"])
     return counts
 
 
-def recursive_edge(code, index, arity):
-    """The test for a call of a function to itself, outside its loops."""
+def recursive_edge(code, index, arity, marks=False):
+    """The test for a call of a function to itself.
+
+    It is outside the loops, except in a query that marks its rows.
+    """
+    if marks:
+        return f"(Encode_3a_site__as {code} +{index} +{nat(arity)} +(.False, ()) +(.True, ()))"
     if arity > 3:
         return f"(Encode_3a_site__as {code} +{index} +{nat(arity)} +(.True, ()) +(.False, ()))"
     return f"(Encode_3a_{'depth' if arity == 3 else 'direct'}__child {code} +{index})"
@@ -561,7 +566,7 @@ def audit_links(kernel, module, target, functions=None, deep=None, limited=()):
         if not descent and not deep and not layered and theorem not in kernel.splitlines():
             raise ValueError("missing direct field-loop self call")
         leaf = (f"{site}+{nat(arity)} +(.True, ()) +(.False, ()))" if nest else
-                recursive_edge("Target_3a_code", "Target_3a_recursion", arity))
+                recursive_edge("Target_3a_code", "Target_3a_recursion", arity, bool(deep) and "marks" in deep))
         if search and not lone and f"Target_3a_direct : {{{leaf} == (.True, ()) : Bool}} =" not in kernel.splitlines():
             raise ValueError("missing direct non-loop self call")
         if (f"\nTarget_3a_recursion : Wasm_3a_Immediate =\n  {index}\n" not in kernel or
@@ -999,7 +1004,7 @@ def pushed_tables(capture, record, nodes):
     tokens = {t["id"]: t["text"] for t in capture["tokens"]}
     types = {t["id"]: t for t in capture["components"]}
     owners = record_owners(capture, record, nodes)
-    idle = idle_growth(nodes, tokens)
+    idle = set() if any("loops" in fn for fn in capture["functions"]) else idle_growth(nodes, tokens)
     found = []
     for i, push in nodes.items():
         if push["kind"] != 20 or tokens[push["token"]] != "push" or i in idle:
@@ -1185,7 +1190,7 @@ def borrowed_array(capture, record):
 
 
 def table_layout(field, nodes, tokens, types, writable=False, revision=False, record_owner=None, owners=(), rewritten=(),
-                 rebuild=None, enlarged=False, views=None, outer=None, keyed=False, extended=False):
+                 rebuild=None, enlarged=False, views=None, outer=None, keyed=False, extended=False, looped=False):
     """Derive stride, offsets and column ordinals from archived declarations."""
     views = views or {}
     outer = outer or types[nodes[field]["type_id"]]
@@ -1205,7 +1210,8 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             raise ValueError("invalid mutable row type")
     else:
         raise ValueError("invalid table reference")
-    idle = idle_growth(nodes, tokens) if keyed else ()
+    # A function with modelled loops has no loop that only grows an array.
+    idle = idle_growth(nodes, tokens) if keyed and not looped else ()
     # The helper of a slot write appends through its own parameter.
     append = extended or any(call["id"] not in idle for call in array_calls("push", nodes, tokens, field, views))
     record = types[array["element"]]
@@ -1759,7 +1765,8 @@ def projected_fields(capture, record, stored=None):
                 info["table"] = table_layout(field, nodes, tokens, components, writable, revision, record, owners,
                                              [record["fields"][k] for k in rewrites],
                                              rebuild and record["fields"][rebuild["count"]],
-                                             "resized" in entry, views, keyed=keyed, extended=extended)
+                                             "resized" in entry, views, keyed=keyed, extended=extended,
+                                             looped="loops" in entry)
                 # List updates and writers of several records check their own stores and table roles.
                 if (not entry.get("link") and "stores" not in entry
                         and not info["table"].keys() & {"revise", "append", "grow"}
@@ -2238,7 +2245,7 @@ def audit_report(capture, target):
                     "reference", "writer", "product", "receiver", "link", "revision", "emission", "guarded_push", "edit_append",
                     "extension", "walk", "walks", "span", "stores", "resized", "rewrites", "rebuild", "keyed", "output", "trace",
                     "fold", "descent", "descent_query", "tail_query", "deep", "nest", "rounds", "inner_walk", "word_cell", "offset_ref",
-                    "row_argument", "append_field", "collected", "row_search", "float_frame"))
+                    "row_argument", "append_field", "collected", "row_search", "float_frame", "loops"))
                 or target is not None and type(target.get("report")) is not int):
             raise ValueError("invalid error report")
     elif any("report" in fn for fn in capture["functions"]) or target is not None and "report" in target:
@@ -2324,6 +2331,17 @@ def audit_inputs(kernel, signature, capture, function, target):
         if (set(rounds.values()) - {65} or root.get("rounds", 65) != 65 or len(set(listed)) != len(listed)
                 or [named.get(i) for i in listed] != [n for n in rounds if n in named.values()]):
             raise ValueError("loops over integers differ from the source")
+        # Bind the limits of each callee to its own compiled function, unless
+        # the compiler copied it into its callers.
+        limited = target.get("loops", {"callees": [], "copied": []})
+        copied = dict(limited["copied"])
+        looping = [[fn["function"], fn["root"]] for fn in capture["functions"][1:]
+                   if fn.get("loops") and fn["root"] not in copied]
+        if (("loops" in target) != any("loops" in fn for fn in capture["functions"])
+                or not set(copied) <= {fn["root"] for fn in capture["functions"][1:]}
+                or any(type(n) is not int or n < 1 for n in copied.values())
+                or [[named.get(i), f] for i, f, _ in limited["callees"]] != looping):
+            raise ValueError("loop limits differ from the source")
         entry = nested_entry(capture["functions"])
         queries = [entry] if entry else nested_queries(capture["functions"])
         if target.get("nested_calls") != (len(set(entry["nest"]["calls"])) if entry else None):
@@ -2382,10 +2400,11 @@ def audit_inputs(kernel, signature, capture, function, target):
                 raise ValueError("recursive aggregate differs from the source traversal")
         if deep is not None and (target["recursive"] is not True or not projected or revision is not None
                 or fold is not None or search is not None or queries or root["results"] != [1] or target["results"] != ["bool"]
-                or not 2 <= len(root["params"]) <= 5 or root["slots"] != list(range(len(root["params"])))
+                or not 2 <= len(root["params"]) <= (6 if "marks" in deep else 5) or root["slots"] != list(range(len(root["params"])))
                 or root["params"] != [projected["id"], *[5] * (len(root["params"]) - 1)]
-                or set(deep) != {"last" if "last" in deep else "table", "targets"} or "last" in deep and len(root["params"]) != 3
-                or any(type(deep[k]) is not int or not 0 <= deep[k] < 254 for k in deep if k != "targets")
+                or set(deep) - {"marks"} != {"last" if "last" in deep else "table", "targets"}
+                or "marks" in deep and (deep["marks"] is not True or "last" in deep) or "last" in deep and len(root["params"]) != 3
+                or any(type(deep[k]) is not int or not 0 <= deep[k] < 254 for k in deep if k not in ("targets", "marks"))
                 or not deep["targets"] or len(set(deep["targets"])) != len(deep["targets"])):
             raise ValueError("wrong depth-limited receiver, parameters or calls")
         if nest is not None and (target["recursive"] is not True or not projected or revision is not None
@@ -2425,10 +2444,10 @@ def audit_inputs(kernel, signature, capture, function, target):
                                                   "stores", "edit_append", "trace", "extension", "lists"))):
         raise ValueError("invalid update of several tables")
     # Each loop aborts the model if entered and traps in the quoted code.
-    loops = sum(n["kind"] == 28 for n in capture["nodes"]) if keyed is not None else 0
+    loops = sum(n["kind"] == 28 for n in capture["nodes"]) if keyed is not None and "loops" not in root else 0
     if type(root.get("idle_loops", 0)) is not int or root.get("idle_loops", 0) != loops:
         raise ValueError("unlisted growth loop")
-    if "pushes" in root and (keyed is None or not root["pushes"] or repr(root["pushes"]) != repr(
+    if "pushes" in root and (keyed is None or "loops" in root or not root["pushes"] or repr(root["pushes"]) != repr(
             pushed_tables(capture, projected, {n["id"]: n for n in capture["nodes"]}))):
         raise ValueError("invalid pushes beside several tables")
     slice_edit = False
@@ -3126,7 +3145,8 @@ def float_frame(root, source):
 
 
 def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=None, walks=None, span=False,
-                 breaks=False, nest=None, budgets=None, deep=None, limited=(), values=False, depth=False):
+                 breaks=False, nest=None, budgets=None, deep=None, limited=(), values=False, depth=False,
+                 limits=None):
     """Match the whole theorem, including quantifiers and all premises.
 
     Reconstruct the expected BendTT terms from the checked signature, without
@@ -3276,6 +3296,15 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                 raise ValueError("missing loop bound for nested calls")
             runner = (f"(Wasm_3a_nested__calls Target_3a_code {slots} x{m} Target_3a_recursion "
                       f"+{nat(len(nest['params']))} {nat(nest['limit'])} +x{walk})")
+        elif limits is not None:
+            root, callees = limits
+            def call(name, *args):
+                return (constructor(name.replace("W.", "Wasm_3a_"), *args) if name.startswith("W.") else
+                        f"({name.replace('S.', 'Semantics_3a_')} {' '.join(a.replace('input', 'x') for a in args)})")
+            limits = write_limits(wasm["loops"], root, callees, call=call,
+                                  number=lambda n, term: nat(n) if term is None else constructor("Succ", term),
+                                  plus=lambda a, b: f"(Nat.add {a} {b})")
+            runner = f"(Wasm_3a_looped Target_3a_code {slots} x{m} {' '.join(limits)})"
         elif budgets is not None:
             if any(type(b) is not str and b[0] not in tables for b in budgets):
                 raise ValueError("missing loop bound for a nested loop")
@@ -3548,7 +3577,8 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False):
                            loop_budgets(capture["functions"]),
                            *audited_bounds(capture["functions"]),
                            values=float_frame(root, source),
-                           depth="depth" in root.get("fold", {})) if signature else {})
+                           depth="depth" in root.get("fold", {}),
+                           limits=query_loops(capture["functions"])) if signature else {})
     if pin:
         checks["interpreters"] = reference.audit(folder, kernel, target is not None, scope is not None)
     if "\nMask_3a_signed__zero :" in kernel:
