@@ -92,7 +92,7 @@ def lent(plan: W.Plan, code: W.Code, +s: W.Stack, ls: W.Locals, +fields: W.Slot,
     case W.LendLocal{at,rest} W.Call{i,n,fn,tail} Around{d,r,keys,m,limit}:
       W.run(fn,W.event_input(W.operands(n,s),r,W.lent_fields(fields,[at],[True{}])),m)
     case W.LendBytes{k,rest} W.Call{i,+n,fn,tail} Around{d,r,keys,m,limit}:
-      W.run(fn,W.buffer_input(n,W.operands(n,s),W.open_buffer(fields,k),W.shared_inputs(ls)),m)
+      W.run(fn,W.patterns(W.buffer_input(n,W.operands(n,s),W.open_buffer(fields,k),W.shared_inputs(ls))),m)
     case W.LendConstant{k,rest} W.Call{i,+n,fn,tail} Around{d,r,keys,m,limit}:
       W.signed_const(fn,W.buffer_input(n,W.operands(n,s),W.open_buffer(fields,k),W.shared_inputs(ls)),m)
     case W.LendChoice{rest} W.Call{i,n,fn,tail} Around{d,r,keys,m,limit}:
