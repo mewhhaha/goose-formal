@@ -145,10 +145,94 @@ standard. The compiled interpreter is rewritten to use unbounded
 integers, with shortcuts for three functions that count down by one or
 two. The test does not cover:
 
-- memory, locals, globals, control flow, calls and constants
 - `select`, and the rules that join a literal with the next instruction
 - the symbolic forms for addresses, and any form of an operand that the
   test does not list
+
+The next test covers memory, locals, control flow, calls and constants.
+
+## Comparing whole functions with an engine
+
+[Another test](../tests/wasm_functions.py) runs whole functions in the
+interpreter and in Node. It takes all functions of the
+[compiler plan](../examples/compiler.json), over 200 small functions of
+the [examples](../examples), and the loops that once [deceived](../tests/private_loops.py)
+the interpreter. Each is decoded as for a proof, with its own runner. The test
+
+1. draws random inputs,
+2. lays them out in linear memory, with random bytes around them,
+3. runs the interpreter, whose answer says how memory must look afterwards,
+4. runs the engine, and compares the results, the memory that holds the
+   inputs, the constant data, the stack pointers and the writes to the
+   host.
+
+In half of the runs the inputs lie at or just below the address 2^31,
+where an i32 becomes negative, so that many of them cross it. The inputs
+of many writers promise room: a number of free bytes in a buffer or of
+free rows in a table. In half of the runs there is exactly that much, and
+an answer that needs more fails the test. Writers without such a promise
+check the room themselves.
+
+Proofs only need the interpreter to be right about code that the compiler
+emits, but a wrong rule can hide there until some function reaches it. So
+the test also changes the functions at random: it moves, copies and
+deletes statements and expressions, and replaces instructions and their
+operands. The interpreter may refuse a changed function. It must not give
+an answer that differs from the engine's. A change that the interpreter
+accepts is a start for further changes.
+
+Changes of a long function seldom reach a wrong rule. Five wrong
+shortcuts for loops and array updates that earlier reviews found all fail
+this test on the small loops, but not on the compiler functions alone. A
+new kind of runner or input should come with a small example.
+
+One run takes about two minutes on four cores. After a change of
+`src/Wasm.bend`, search longer and with other random numbers. The three
+rounds are visits of each unchanged function, changes of each compiler
+function and changes of each small one:
+
+```sh
+python3 tests/wasm_functions.py path/to/selfhost --rounds 6 100 2500 --seed 2
+```
+
+The test lists functions with a kind of input that it does not know yet
+as `NOT COMPARED`. It fails when these are more than two in a hundred, and
+for any unknown kind of answer.
+Teach [its layout](../tests/wasm_functions.mjs) the new kind.
+
+The compiled interpreter is rewritten as in the test above. For the long
+compiler functions it also takes only the side of a fork whose condition
+holds. The small functions and the loops keep all rules for forks.
+
+The test is a random search, so passing it is no proof that a rule is
+right. We planted wrong rules to see what it finds:
+
+- The normal run found exchanged sides of a fork, a wrong number of
+  results, missing room in a lent array, too many new rows in a table and
+  a wrong value of a new row.
+- Only a much longer search of the few functions that reach these rules
+  found a skipped length update after a push and ignored offsets of stores
+  to a row.
+- Even such a search did not find `>` for `>=` between a number and a
+  length, or a recursive call without its body. The normal run also misses
+  a sign extension of a pointer above 2^31, an emission procedure that may
+  use nine bytes more than promised, and an update by a called function
+  that no longer refuses a record without tables. Some of these
+  may only make the interpreter refuse more, which this test cannot see.
+
+It does not cover:
+
+- inputs that break the memory layout which the contracts require, such as
+  overlapping records or an array without its control block
+- the contents of the frames and of free room in arrays, which may hold
+  anything after the call
+- closed channels of the data stack, the other global variables of the
+  runtime, and memory far from the inputs
+- changed operands of the instructions that open a local array
+- growth of memory, since enough pages exist from the start
+- limits that a runner takes as an argument, such as the bytes of stack of an
+  emission procedure
+- the bit patterns of NaN results, and calls into the host other than writes
 
 ## Integer bounds
 
