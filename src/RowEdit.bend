@@ -136,6 +136,12 @@ def length(+xs: List<&2,List<&2,Nat>>, i: Nat, k: Nat, v: Nat) ->
       %length(t,n,k,v) : {1n+S.rows(t) == 1n+_ : Nat}
       {==}
 
+# A table keeps a known number of rows over any number of stores.
+def still(+xs: List<&2,List<&2,Nat>>, +i: Nat, +k: Nat, +v: Nat, +n: Nat, same: {n == S.rows(xs) : Nat}) ->
+  {n == S.rows(S.replaced(xs,i,k,v)) : Nat}:
+  %length(xs,i,k,v) : {n == _ : Nat}
+  same
+
 def padding(n: Nat) -> {n == Nat.add(n,0n) : Nat}:
   match n:
     case 0n: {==}
@@ -147,6 +153,10 @@ def padding(n: Nat) -> {n == Nat.add(n,0n) : Nat}:
 def narrow_sum(+n: Nat, +a: Nat, +b: Nat) -> {S.sum(n,a,b) == B.low(n,S.sum(n,a,b)) : Nat}:
   %Equal.sym(Nat,n,Nat.add(n,0n),padding(n)) : {S.sum(n,a,b) == B.low(n,S.sum(_,a,b)) : Nat}
   Equal.sym(Nat,B.low(n,S.sum(Nat.add(n,0n),a,b)),S.sum(n,a,b),N.reduced(n,0n,a,b))
+
+# A narrow store of an argument that already has its width.
+def low_again(+n: Nat, +x: Nat) -> {B.low(n,x) == B.low(n,B.low(n,x)) : Nat}:
+  Equal.sym(Nat,B.low(n,B.low(n,x)),B.low(n,x),B.recover(n,B.low(n,x),B.low_fits(n,x)))
 
 def impossible(-T: Type, wrong: {True{} == False{} : Bool}) -> T:
   Empty.absurd(T,%wrong : Bool.pick(Type,_,Unit,Empty) Unit{})
@@ -227,6 +237,11 @@ def length_by(+xs: List<&2,List<&2,Nat>>, +i: Nat, +k: Nat, +v: S.Atom) ->
   {S.rows(xs) == S.rows(S.replaced_by(xs,i,k,v)) : Nat}:
   %same(xs,i,k,v) : {S.rows(xs) == S.rows(_) : Nat}
   length(xs,i,k,S.compact_word(v))
+
+def still_by(+xs: List<&2,List<&2,Nat>>, +i: Nat, +k: Nat, +v: S.Atom, +n: Nat, same: {n == S.rows(xs) : Nat}) ->
+  {n == S.rows(S.replaced_by(xs,i,k,v)) : Nat}:
+  %length_by(xs,i,k,v) : {n == _ : Nat}
+  same
 
 def field_by(+xs: List<&2,List<&2,Nat>>, +i: Nat, +k: Nat, +v: S.Atom, +j: Nat, +c: Nat,
              +other: {Nat.is_eq(k,c) == False{} : Bool}) ->

@@ -1,0 +1,1 @@
+[{"function":"life_isl_make_alt","requires":["&&",["fits-i32","r"],["fits-i32","fr"]]}]
