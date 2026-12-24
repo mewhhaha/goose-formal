@@ -1,0 +1,1 @@
+[{"function": "library_token", "requires": ["||", ["negative", "token"], ["||", ["signed>=", "token", ["len", ["field", "p", "tokens"]]], ["<", ["cell", ["field", "p", "tokens"], "token", "source"], ["len", ["field", "p", "sources"]]]]]}]

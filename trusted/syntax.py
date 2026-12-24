@@ -13,7 +13,7 @@ from pathlib import Path
 import re
 
 from . import slots
-from .capture import TYPES, parameter_name
+from .capture import TYPES, parameter_name, projected_records
 from .layout import describe
 from .numeral import integer
 
@@ -311,6 +311,11 @@ class Checked:
         for g in evidence.get("globals", []):
             require(g["name"] not in self.constants, "ambiguous global name")
             self.constants[g["name"]] = g["symbol"]
+        # The record of the module variables is not in the source. Its token
+        # marks the parameter, the arguments and the references to it.
+        records = {r["declaration"] for f in evidence["functions"] for r in projected_records(f) if r.get("variables")}
+        require(len(records) <= 1, "more than one record of module variables")
+        self.hidden = {self.nodes[i]["token"] for i in records}
         self.targets = {n["symbol"]: self.tokens[n["token"]]["text"] for n in self.nodes.values()
                         if n["kind"] == 3}
         self.defaults = {n["symbol"]: [(self.nodes.get(p["right"]), p["type_id"])
@@ -329,6 +334,8 @@ class Checked:
         self.bindings = {}
         self.positions = {}
         for i, t in self.tokens.items():
+            if i in self.hidden:
+                continue
             source = sources[t["source"]]
             self.positions[i] = source.locate(t)
 
@@ -342,7 +349,8 @@ class Checked:
         while head != -1:
             require(head not in seen, "cyclic node list")
             seen.add(head)
-            yield self.nodes[head]
+            if self.nodes[head]["token"] not in self.hidden:
+                yield self.nodes[head]
             head = self.nodes[head]["next"]
 
     def field_type(self, ty):
@@ -491,6 +499,12 @@ class Checked:
             else:
                 require(token[1] == target, f"call at byte {token[0]} names a different function")
             return "call", token, args
+        if k == 21 and self.nodes[left]["token"] in self.hidden:
+            variable = self.nodes[n["symbol"]]
+            require(token[1] not in self.bindings and token[1] == self.tokens[variable["token"]]["text"],
+                    f"{token[1]} at byte {token[0]} is not a module variable")
+            self.check_variable(variable)
+            return "name", token
         if k == 21:
             return "member", token, self.shape(left)
         if k == 22:
@@ -595,6 +609,14 @@ class Checked:
         parser = self.parser(self.nodes[helper])
         name = slots.spelling(parser.tokens, parser.i)
         require(name == self.tokens[self.nodes[helper]["token"]]["text"], "slot helper name differs from source")
+
+    def check_variable(self, field):
+        """The declaration of a module variable, whose type and initial value the proof does not use."""
+        source, place = self.sources[self.tokens[field["token"]]["source"]], self.positions[field["token"]]
+        depth = 0
+        for _, text in source.tokens[:place]:
+            depth += (text in ("{", "(", "[")) - (text in ("}", ")", "]"))
+        require(place and source.tokens[place - 1][1] == "var" and depth == 0, "expected a mutable module variable")
 
     def check_intrinsic(self, root, link):
         decl = self.nodes[root]

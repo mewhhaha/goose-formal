@@ -19,7 +19,7 @@ from trusted.contracts import unique_keys
 GROUPS = {
     "regression-core": (check.core_checks, check.final_checks),
     "regression-arithmetic": (check.arithmetic_checks,),
-    "regression-library": (check.library_checks,),
+    "regression-library": (check.library_checks, check.wasm_functions),
     "regression-frontend": (check.frontend_suite, check.writer_checks,
                             check.compiler_reads, check.growth, check.interner, check.moved_loads),
     "regression-rows": (check.row_push,),
@@ -36,7 +36,7 @@ RUNTIME_SECONDS = {
     "cc_emit_local_field_store": 180, "check_literal_tree": 180, "driver_size": 180, "expansion_query": 180,
     "cc_fixed_storage": 170, "check_resolve_component": 170, "cc_needs_clone": 160, "cc_region_width": 160,
     "cc_variable_prefix_frame": 160, "driver_set_target": 160, "cg_wire_advance": 150, "cc_u64": 140,
-    "cg_const_integer": 140, "cg_frame_owner": 140, "cg_scan_node_flag": 140, "cc_relative_tail_struct": 180, "driver_set_color": 140,
+    "cg_const_integer": 140, "cg_frame_owner": 140, "cg_scan_node_flag": 140, "cc_relative_tail_struct": 180, "cc_frame_size": 420, "cc_root_component_size": 420, "driver_set_color": 140,
     "driver_set_error_format": 140, "cg_scan_capture_edge": 120, "check_align": 120, "check_root_head": 120,
     "life_leaf_offered": 120, "life_par_set_wl_r2s": 120, "life_par_ss_set": 120, "opt_add_nonneg": 120,
     "opt_mul_safe": 120, "validation_fresh_local": 120, "cc_region_call": 110, "cc_self_relative_image": 110,

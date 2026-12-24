@@ -141,7 +141,10 @@ valid spans for both token positions when present.
 
 The [keyword proofs](../examples/lookahead/keyword) compare a source
 literal with the bytes loaded by the optimized Wasm. Source capture
-accepts up to 48 unescaped printable ASCII bytes. For a packed nonempty
+accepts literals of up to 4,095 bytes, with the escapes `\n`, `\r`, `\t`,
+`\"` and `\\`. A compiled constant is read as a view of more than 48 bytes
+only when the captured source spells a text at least that long, because
+an integer can have the same bits. For a packed nonempty
 view, the [encoder](../src/Encode.bend) reconstructs the i64 immediate
 from its address and length. The [layout audit](../trusted/layout.py)
 reads that interval from active data segments in initialization order.
@@ -1100,6 +1103,26 @@ run a compiled function with wrong plans, addresses and instructions.
 
 [Adding a statement kind](statement-kinds.md) lists what a new statement needs.
 
+### A number as an output
+
+[`cg_const_divisor`](../examples/step_writers/cg_const_divisor.json) and
+[`cc_const_scalar_elem`](../examples/step_writers/cc_const_scalar_elem.json)
+return a Boolean and write a second result through `i64&` or `u64&`. The
+capture reads such a reference as a record whose only field is the number,
+so everything about writers of one record holds for it. The theorem gives
+the number after the call on every path, also where the function returns
+without a store. The receipt assumes that the number overlaps none of the
+records that the function reads. The kernel takes the width from the type
+of the reference and refuses a record of this form in any other rule.
+A function with two such outputs is not covered.
+
+These functions also change local variables. A store to a local rebinds its
+name, and a branch that stores to one carries the rest of the body with it.
+
+The model lets a `u64` difference fault when it borrows, with two exceptions
+that wrap as in the machine: a shift count, of which only the low bits
+matter, and `0 - x`, which Goose code uses for the negated word.
+
 ### Updates of one record in any order
 
 [`life_clear_kills`](../examples/record_writers/life_clear_kills.json)
@@ -1184,6 +1207,12 @@ stack frame, with its exact reservation. The helper that fills the scratch
 array may write only to the array and the offset it is passed, and each call
 must pass a local array and a local number. A read of a table row is allowed
 again after the first write, since the rows and the buffer are disjoint.
+
+A function that prints a table cell through the shared number writer agrees
+with its machine code only for a cell that fits in 64 bits. Its compiled
+theorem therefore has the entry condition as a premise. The kernel requires
+that premise exactly for writers with a deferred number call beside a record
+and with an archived condition, and it refuses the statement without it.
 
 The model assumes that the buffer header, bytes, reservation and allocator
 data overlap none of the records, their tables or the static data. The
@@ -1304,6 +1333,45 @@ new path contains the owner and its component. Both branches clear
 failure in the two models. The runtime tests compare the entire memory
 image, including the source table and the other fields of the state.
 
+### Reading and writing module variables
+
+A function that uses a mutable module variable, itself or through a call, is read as if it received one more
+record as its first parameter. Its name is `module`, and its fields are all `var` declarations of the program.
+Conditions name them as `["field", "module", "watch_probes"]`. The theorem holds for every value of the
+variables, not only for the initial ones. `trusted/variables.py` and `src/variables.goose` add this record to
+the checked IR independently. The record is constant unless the function or a callee writes a variable. The
+source check compares each use with a top-level `var` of that name.
+
+The compiled function has no such parameter. It names each variable by a fixed address, which follows from the
+order, size and alignment of the declarations. The theorem's `VariablesAt` entry lists the addresses of the used
+variables. `Variable32` encodes as an ordinary `i32.const` and gives a pointer only for a listed address. Every
+other number faults when the code loads from it, and an address faults when the code computes with it.
+
+The address rule itself is checked against the whole module in [places.py](../trusted/places.py). Without
+optimization, each body has to contain the address of each variable that its source names, and of no other one.
+Optimized bodies may only contain those that their source can reach. Runtime helpers may contain none.
+
+Bend counts offsets in unary, so the machine does not use the real distances between variables. It lists them at
+multiples of a step that is larger than every static offset in the quoted code, and it adds nothing to a pointer
+that is not at offset zero. So no access can reach another variable, although memory holds it at another
+distance. The layout audit computes the step again from the module's bytes.
+
+A function that writes a variable must not reach it in a second way. The readers refuse a call that passes the
+variable by reference beside the record. A caller from outside has to keep its records apart from the module's
+memory, as for several records. The receipt names each variable with its address and lists this assumption when
+the function writes anything and also takes a record.
+
+`clear()` empties a growing array of the written record, also one whose header lies inside the record. The code
+stores the length zero and then moves the cursor of the arena back to the start of the array. The plan part
+`Clearing` covers both stores. It ends only after the second one, so a body that forgets it faults. The source
+side replaces the rows by none, and `tests/ClearCases.bend` lists wrong bodies that have to fault.
+
+A push can also grow an array whose header lies inside the record. While it grows, its header is the first field
+that the machine sees, and no other field keeps free rows. The receipt lists the free row that the push needs.
+The code copies a row of eight bytes from the stack with one load and one store of eight bytes at any alignment.
+`CopyEight` stands for this pair and has its encoding. It copies the staged cells from the frame to the free row
+and faults everywhere else. `tests/record_writers.py` changes such bodies in compiled functions of the compiler.
+
 ### Updating a record inside another record
 
 [`life_fpw_hash_type`](../examples/lifetimes/hash_type) passes `w.sha` to
@@ -1328,6 +1396,16 @@ embedded record must be the parent's only observed field, and all its
 observed fields must be scalars. The callee must write it and no other
 argument may refer to the parent. Tables inside the embedded record,
 frame-allocated parents and updates to other parent fields are rejected.
+
+[`life_fpw_field_ord`](../examples/lifetimes/field_ord) also passes a part
+of a text, `ctx.text[a..b]`, that another record holds as a `const` slice.
+Its loops are in the callee, and the source gives the number of trips:
+`G.trips` is the most items that any traversal of the captured tree visits,
+plus one. The kernel rebuilds this limit from the tree and the inputs, so a
+receipt can't choose it. Only the bytes of a borrowed text may set it. The
+part has to lie inside the text, which is an entry condition here. The
+[checks](../tests/field_ord.py) compare 189 calls with the source rules,
+including tokens that end before they start or after the text.
 
 The [embedded example](../examples/embedded) stores the record after three
 other fields. Its automatic proofs cover two updates in a row and an
@@ -1449,6 +1527,14 @@ that these arrays and their headers overlap neither the receiver nor any
 array that the function writes, and each caller has to establish it.
 `checkReceiver` checks it for the arguments of a call.
 Conditions name the field as `["field", "h", "fixed.slots"]`.
+
+A function that writes nothing, and whose callees write nothing, may read
+such tables from any parent that it borrows, `const` or not.
+[`life_in_scope`](../examples/inner_tables/life_in_scope.json) reads
+`l.ro.scope_ranges` this way. It doesn't matter there whether the arrays
+overlap, so these receipts need no assumption about that. The capture and
+the audit both check that no function in the graph has a store. A
+function that writes can't call such a query yet.
 
 #### Fields behind a stored reference
 
@@ -1682,7 +1768,32 @@ and one to four numbers if the rows do. It also compares their number
 with the captured source calls. The Wasm model has no limit on the
 machine stack, as for other calls.
 
-A read-only predicate on the same record may call these queries, also
+A query that copies its row keeps the copy in a stack frame while it
+calls itself, as [`check_tail_contains`](../examples/checker/recursive/tail-contains.json)
+does. `W.limited_frames` then starts each nested call without a frame, so
+the addresses in it count from zero again. This describes the real stack,
+because the call allocates its frame above that of its caller. The model
+faults unless the arguments are the record and plain numbers, since an
+address in the frame of the caller would mean another place in the call.
+It also faults unless the call gives back both stack pointers as they
+were and answers with a flag, a 64-bit number or a constant such as -1.
+None of these can hold an address. Only then does the caller get its copied
+row back. A loop that holds only an empty block marks the nested body for
+the model, so a query faults if its code or a callee has such a loop.
+
+The receipt states the bytes of one frame. The region that must be free
+at global 0 is that size times the number of calls that are active at the
+same time, which the proof only bounds by one more than the rows of the
+table. A program with a small stack and a deep tree can need more than it
+has. A query with a depth limit counts its calls from the limit instead.
+The theorem says nothing about such a run. Its prologue traps if it
+compares the frame with global 10, as the compiler's stack check does.
+Only the query itself may have a frame, not its callees, and it may not
+call other recursive queries.
+[Small bodies](../tests/frame_calls.py) check each of these rules.
+
+A read-only predicate on the same record may call these queries if they
+answer with a flag, also
 if it is one of them. Its capture lists each one by function index with its own number of calls,
 taken from the guard or from the row count, and the Wasm model attaches a
 bounded copy of the body at every call to that index. A caller that
@@ -1772,6 +1883,45 @@ trap. `Wasm.tail_query` then links the function itself with the same
 budgets. The [linkage proof](../src/TailLink.bend) shows that no part of
 the program is left out.
 
+### Two functions that call each other
+
+`cc_frame_size` calls itself and `cc_root_component_size`, which calls it
+back. The capture accepts such a helper only if its last statement returns
+that call, on the same record. The key may differ and the helper may do more
+before it: its whole body stands at the call in the captured tree, so the
+source proof covers what it does. For Wasm the decoder also requires that the
+helper has no loop and calls back once. The evidence
+lists the helper, the field loops and the callee of each nested frame under
+`frame`, and the receipt names the helper's Wasm index.
+
+`Wasm.pair_query` links the other queries first, as a tail query does. Each
+level then replaces the call of the helper by the helper's own body, whose
+call back takes the same child as a direct call. So the two functions share
+one budget of depth and fields, and neither can recurse without using it.
+The kernel requires that the main function calls the helper once, that only
+it does so, that both take the caller's record and an i64 key and return
+an i64, and that a theorem states the helper's index. An own call of either
+function that is left after linking becomes a trap.
+
+`cc_root_component_size` is also proved as a function of its own. It then
+stands twice in the program: as the checked function, and as the body behind
+each call in the query. The capture reads it twice, with other slots for the
+second copy, and only accepts a caller that is the query's helper.
+`Wasm.enter_pair` builds the query and its helper as above, below the code of
+the caller. The receipt lists the query's Wasm index and its number of own
+calls under `entered`. The kernel compares both with the capture and
+with laws about the query's code, and binds every own call of the pair to the
+function that it belongs to.
+
+The two functions form one recursion. The proof of either one starts from
+its own condition and covers every call between the two, as for a function
+that calls itself. So the [check of calls](proof-gate.md) doesn't count the
+helper as a callee of these two, and their condition files have no rule for
+it. The checked function's call of the query does need a rule. Nothing
+compares the helper's own condition with the calls inside the recursion. The
+proof that the whole program returns covers them. For any other function that
+calls the pair, both are callees. The capture refuses such a function for now.
+
 ### Callers of a recursive query
 
 A caller lists the loops inside its callees (`leaves`), the recursions it
@@ -1811,11 +1961,40 @@ running one round and generalizing the result. It proves by induction
 that the model agrees with the source, that every admitted input returns
 and that the compiled code gives the same answer.
 
+If the caller of a function with a condition has a loop, or the function
+has one, [`proof_guards.py`](../proof_guards.py) proves that each call
+meets the condition. It writes a value that asks only those conditions, in
+the order of the evaluation, and shows that the caller's condition gives
+an answer to all of them. Then the checked program and the source program
+agree, with the result of each loop as a variable. A call with a condition
+inside a loop still needs a manual proof. The plan proves
+[`cg_slot_at`](../examples/loops/cg_slot_at.json) this way.
+
+The limits of a callee's loops are taken before the caller's first round. If
+the callee loops over a part of a text, that part can be longer in a later
+round. So when the first call also passes a text parameter of the checked
+function, as in `same_bytes(part, name)`, the length of that parameter is the
+limit. After a test that both have the same length, it fits every round.
+
+The position in an element loop is an ordinary `i64` sum. In a function with
+such loops the Wasm rules don't take a sum for a position in the text of the
+first parameter, which they do in functions that only cut that text.
+
+A function may return two `i64` values. The compiled code then returns both on
+the stack.
+
+`x++` and `x--` on a mutable `i64` local are checked sums with 1. An `i64`
+module constant may also be -1. Other negative `i64` constants are refused.
+The model compares an `i64` with a written `-2^k` in `S.against`, the same
+order as elsewhere, which waits for the other operand so that a checker never
+writes out the constant.
+
 Not covered are writes, table growth, records built by the
 function, and loops that move through nothing the inputs bound.
 
 [Generated programs](../tests/loop_sources.py) compare the captured
-meaning with native runs, including programs that have to fault.
+meaning with native runs, including programs that have to fault and loops
+over texts.
 [Runtime tests](../tests/loop_functions.mjs) compare the compiled
 [compiler functions](../examples/loops) with their source on random
 tables, including indices outside a table.

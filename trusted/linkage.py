@@ -194,8 +194,11 @@ def fixed_flags(ir):
     return {symbol: value for symbol, value in flags.items() if symbol not in changed}, changed
 
 
-def source_calls(ir, indices, imports, optimization=0):
-    """List the calls of each function in the order of their evaluation."""
+def source_calls(ir, indices, imports, optimization=0, uses=None):
+    """List the calls of each function in the order of their evaluation.
+
+    Also add the symbols that each function names to uses, if given.
+    """
     nodes, symbols, tokens = ir["nodes"], ir["symbols"], ir["tokens"]
 
     def spelled(param):
@@ -278,7 +281,7 @@ def source_calls(ir, indices, imports, optimization=0):
             return False
         return any(n["kind"] in JUMPS for n in chain(nodes, nodes[arm]["first"]))
 
-    def collect(first):
+    def collect(first, found=None):
         calls = []
         seen = set()
         # A call comes after its arguments. Visit it a second time then.
@@ -300,12 +303,15 @@ def source_calls(ir, indices, imports, optimization=0):
                 continue
             if node["kind"] == CALL:
                 stack.append((i, True))
+            elif node["kind"] == NAME and found is not None and node["symbol"] not in flags:
+                found.add(node["symbol"])
             dead = skipped(node) if optimization == 0 else None
             stack.extend((node[key], False) for key in reversed(LINKS) if key != dead)
             stack.append((node["captures"], False))
         return [i for i in calls if i is not None]
 
-    result = {index: collect([nodes[root][key] for key in reversed(LINKS)] + [nodes[root]["captures"]])
+    named = (lambda index: None) if uses is None else (lambda index: uses.setdefault(index, set()))
+    result = {index: collect([nodes[root][key] for key in reversed(LINKS)] + [nodes[root]["captures"]], named(index))
               for root, index in indices.items()}
     start = []
     main = []
@@ -361,7 +367,8 @@ def check(ir, binary, indices, optimization):
     expect(not binary.has_start, "a start section is outside the call check")
     imports = import_indices(binary)
     explained = {*indices.values(), *(i for found in imports.values() for i in found)}
-    expected, initial, main = source_calls(ir, indices, imports, optimization)
+    uses = {}
+    expected, initial, main = source_calls(ir, indices, imports, optimization, uses)
     actual = module_calls(binary)
     limit = None if optimization == 0 else reachable(expected)
     names = {index: root for root, index in indices.items()}
@@ -417,6 +424,7 @@ def check(ir, binary, indices, optimization):
             else:
                 bounded("the start wrapper", calls, set(initial).union(*(limit.get(i, ()) for i in initial)))
     # helpers.py reads instructions with direct_calls above.
-    from . import helpers
+    from . import helpers, places
     known = helpers.check(binary, [i for i in actual if i not in names and i != wrappers[0]])
+    places.check(ir, binary, indices, uses, limit, wrappers[0])
     return {"functions": len(indices), "calls": total, "runtime_calls": runtime, "helpers": sorted(known.values())}

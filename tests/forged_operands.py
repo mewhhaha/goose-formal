@@ -111,6 +111,7 @@ def faithful():
             yield "Extended64", ((low, high),), [66, *sleb(n)]
     for a, b, c in ((0, 0, 1), (127, 127, 63)):
         yield "Static32", (a, b, c), [65, *sleb(a + (b << 7) + (c << 14))]
+        yield "Variable32", (a, b, c), [65, *sleb(a + (b << 7) + (c << 14))]
     for a, b, c in ((0, 0, 1), (127, 127, 63), (127, 127, 127)):
         n = a + (b << 7) + (c << 14)
         yield "EmptyView", (a, b, c), [66, *sleb(n)]
@@ -162,6 +163,9 @@ ALIASES = [
     ("Static32", (64, 0, 0), [65, *sleb(-64)]),
     ("Static32", (0, 0, 64), [65, *sleb(-(1 << 20))]),
     ("Static32", (0, 0, 128), [65, 128, 128, 128]),
+    ("Variable32", (64, 0, 0), [65, *sleb(-64)]),
+    ("Variable32", (0, 0, 64), [65, *sleb(-(1 << 20))]),
+    ("Variable32", (0, 0, 128), [65, 128, 128, 128]),
     ("ListReady", (128, 1, 2), list_ready(128, 1, 2)),
     ("OpenList", (128, *LIST[1:]), open_list(128, *LIST[1:])),
     ("OpenList", (*LIST[:2], 128, *LIST[3:]), open_list(*LIST[:2], 128, *LIST[3:])),
@@ -483,6 +487,28 @@ def recursion():
                   {0: [leaf(1)], 1: []}, {0: [call(7)]}):
         reject(unbound, profile, calls)
     reject(unbound, lambda: profile({0: [call(1)], 1: [call(0)]}, recursive=True))
+    # Two functions may call each other only as a query and its one helper.
+    pair = dict(nested=[2], recursive=True, layered=[1], helper=1)
+    profile({0: [call(0), *entry], 1: [call(0)], 2: [leaf(2)]}, **pair)
+    for calls in ({0: [call(0), *entry], 1: [call(0)], 2: [leaf(2), call(0)]}, {0: entry, 1: [call(1)], 2: []},
+                  {0: entry, 1: [leaf(1)], 2: []}):
+        reject("", lambda: profile(calls, **pair))
+    reject("helper of a pair query called by another function",
+           lambda: profile({0: entry, 1: [call(0)], 2: [call(1)]}, **pair))
+    # Function 0 enters query 1. It can also be the helper that the query calls.
+    entered = dict(nested=[2], layered=[1], entered={"index": 1, "calls": 1})
+    own, other = dict(entered, helper=0), dict(entered, helper=3)
+    profile({0: [call(1)], 1: [leaf(1), call(0), call(2)], 2: [leaf(2)]}, **own)
+    profile({0: [call(1), call(2)], 1: [leaf(1), call(3), call(2)], 2: [leaf(2)], 3: [leaf(1)]}, **other)
+    for calls in ({0: [call(1), call(0)], 1: [], 2: []}, {0: [call(1), leaf(1)], 1: [], 2: []},
+                  {0: [call(1)], 1: [call(1)], 2: []}, {0: [call(1)], 1: [call(2)], 2: [call(1)]},
+                  {0: [call(1)], 1: [call(2)], 2: [leaf(1)]}, {0: [call(1)], 1: [call(2)], 2: [call(0)]}):
+        reject(unbound, lambda: profile(calls, **own))
+    for calls in ({0: [call(1)], 1: [call(0)], 2: [], 3: []}, {0: [call(1)], 1: [call(3)], 2: [], 3: [call(1)]},
+                  {0: [call(1)], 1: [call(3)], 2: [], 3: [call(0)]}):
+        reject(unbound, lambda: profile(calls, **other))
+    reject("helper of a pair query called by another function",
+           lambda: profile({0: [call(1), call(3)], 1: [call(3)], 2: [], 3: [leaf(1)]}, **other))
     crossed = "nested query calls another recursive query"
     for calls in ({0: entry, 1: [leaf(1), call(2)], 2: [leaf(2)]},
                   {0: entry, 1: [leaf(1), call(3)], 2: [leaf(2)], 3: [call(2)]}):

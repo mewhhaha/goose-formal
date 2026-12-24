@@ -22,9 +22,25 @@ import ./SizePlan.bend as P
 def Ready(+check: Bool,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+outer: G.Env) -> Type:
   C.Ready(check,p,xs,ys,i,A.size(check,p,xs,ys,i,outer,A.child(check,1n+S.rows(ys),1n+S.rows(xs))))
 
+# The code and its answer stay opaque while the loop gets its other name.
+def renamed(+p: S.Policy,+from: G.Expr,+to: G.Expr,+a: G.Env,+b: G.Env,+r: Maybe<&2,Bool>,
+            code: {from == to : G.Expr},same: {a == b : G.Env},ran: {G.execute(from,a,p) == W.value(r) : S.Value}) ->
+  {G.execute(to,b,p) == C.value(r) : S.Value}:
+  %code : {G.execute(_,b,p) == C.value(r) : S.Value}
+  %same : {G.execute(from,_,p) == C.value(r) : S.Value}
+  ran
+
+def coded(+n: Nat) -> {W.code(n) == A.fields(n) : G.Expr}:
+  {==}
+
+def scoped(+env: G.Env,+j: Nat) -> {W.scope(env,j,False{},False{}) == G.Bind{N.slot(36n),B.state(j),env} : G.Env}:
+  {==}
+
 def walk(+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+i: Nat) -> B.Walk(p,xs,i):
   +ys => +j => +env => owner => key =>
-    W.walk(1n+S.rows(xs),p,xs,ys,i,j,False{},False{},env,owner,key)
+    renamed(p,W.code(1n+S.rows(xs)),A.fields(1n+S.rows(xs)),W.scope(env,j,False{},False{}),G.Bind{N.slot(36n),B.state(j),env},
+      R.walk(1n+S.rows(xs),xs,ys,i,S.link(True{},j),False{},False{}),coded(1n+S.rows(xs)),scoped(env,j),
+      W.walk(1n+S.rows(xs),p,xs,ys,i,j,False{},False{},env,owner,key))
 
 def dispatch(+check: Bool,+p: S.Policy,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+outer: G.Env,
              ready: Ready(check,p,xs,ys,i,outer)) ->

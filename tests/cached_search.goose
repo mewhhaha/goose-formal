@@ -54,3 +54,47 @@ recursive fn width(p: Program&, id: i64) -> i64 {
     save(p, id, 0, (result + 1) as u32);
     return result;
 }
+
+// A frame query as in cc_frame_size: field loops, a tail call and a helper
+// that calls the query back.
+recursive fn frame(p: Program&, id: i64) -> i64 {
+    if id < 0 || id >= p.types.len { return 0; }
+    if p.types[id].memo_id == (id as i32) && (p.types[id].memo_flags & (1 << 21)) != 0 { return p.types[id].element; }
+    var size: i64 = 0;
+    if width(p, id) == 90 { size = 24; }
+    else {
+        let t: const Type& = p.types[id];
+        if t.kind == 2 {
+            size = 8 + frame(p, p.nodes[t.first].type_id);
+        } else if t.kind == 3 {
+            var field = t.first;
+            while field >= 0 {
+                if p.nodes[field].flags == 0 { size += component(p, p.nodes[field].type_id); }
+                field = p.nodes[field].next;
+            }
+        } else if t.kind == 4 {
+            size = t.first; var field = t.first;
+            while field >= 0 {
+                let n: const Node& = p.nodes[field];
+                if n.flags == 0 { size += frame(p, n.type_id) - p.types[n.type_id].first; }
+                field = n.next;
+            }
+        } else {
+            var most: i64 = 0; var field = t.first;
+            while field >= 0 {
+                let one = frame(p, p.nodes[field].type_id);
+                if one > most { most = one; }
+                field = p.nodes[field].next;
+            }
+            size = t.first + most;
+        }
+    }
+    prepare(p, id);
+    p.types[id].element = size;
+    p.types[id].memo_flags |= (1 << 21);
+    return size;
+}
+recursive fn component(p: Program&, id: i64) -> i64 {
+    if id >= 0 && p.types[id].kind == 6 { return 10; }
+    return frame(p, id);
+}

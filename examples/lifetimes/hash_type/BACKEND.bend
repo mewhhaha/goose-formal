@@ -25,9 +25,9 @@ type Place is Data:
 
 def site(p: Place) -> F.Site:
   match p:
-    case Marked{}: F.Uses{21n,3n,3n}
-    case First{}: F.Uses{4n,4n,9n}
-    case Second{}: F.Uses{4n,4n,15n}
+    case Marked{}: F.Uses{22n,21n,3n,3n,3n}
+    case First{}: F.Uses{22n,4n,4n,9n,3n}
+    case Second{}: F.Uses{22n,4n,4n,15n,3n}
 
 def root() -> W.Code:
   A.body(Target.code())
@@ -145,7 +145,7 @@ def between(+p: Place,+e: Entry,+y: Nat,+x: Nat,+z: Nat,+a: Nat,+b: Nat,+c: Nat)
 
 def closing(+p: Place,+e: Entry,+y: Nat,+x: Nat,+z: Nat,+f: Nat,+g: Nat,+h: Nat,+lanes: C.Lanes,+k: Nat,+m: Nat) ->
   {P.path(I.outside(close(p),F.lanes(lanes,k,between(p,e,y,x,z,f,g,h)),m)) ==
-   P.path(F.flow(F.finished(lanes,owner(e),cells(e),k,item(p,x),between(p,e,y,x,z,f,g,h)),
+   P.path(F.flow(F.finished(site(p),lanes,owner(e),cells(e),k,item(p,x),between(p,e,y,x,z,f,g,h)),
      H.after(lanes,k,item(p,x)))) : W.Flow}:
   match p e lanes:
     case Marked{} Inputs{xs,ys,H.Hash{q,w,o,i,j},n,r,s,u,v} C.Four{a,b,c,d}: {==}

@@ -22,6 +22,7 @@ from itertools import count, islice, product
 from pathlib import Path
 
 import proof_calls
+import proof_guards
 import proof_search
 from proof_paths import STORES, _reduction_lock, replace, row_edit, terms
 from proof_recursion import ALIASES, IMPORTS, RUN, Search, Text, call, substitute, var, variables
@@ -110,6 +111,8 @@ class Types:
 class Rounds(Text):
     """Print a run with separate budgets for each loop."""
 
+    aliases = {**ALIASES, "Countdown": "Count"}
+
     def plain(self, term):
         if term.name.startswith(RUN):
             code, flow, m, limit, inner, budget = term.args
@@ -120,16 +123,16 @@ class Rounds(Text):
         return super().plain(term)
 
 
-def generalise(types, lemma, new, fresh):
+def generalise(types, lemma, new, fresh, taken=frozenset()):
     """The most specific sides that cover a statement and a new goal, the new variables, and the
     tables whose number of rows they keep."""
-    pairs, kinds, kept = {}, {}, {}
+    pairs, kinds, kept, stays = {}, {}, {}, set()
 
     def opened(a, b, ty):
         if (a, b) not in pairs:
             if ty is None:
                 raise Unsupported(f"no type for the part of a round {a.pretty()[:120]} / {b.pretty()[:120]}")
-            reuse = a.name[1:] in lemma.open and a.name[1:] not in kinds
+            reuse = a.name[1:] in lemma.open and a.name[1:] not in kinds and a.name[1:] not in taken
             name = a.name[1:] if reuse else f"x{next(fresh)}"
             pairs[a, b] = var(name)
             kinds[name] = ty
@@ -149,7 +152,11 @@ def generalise(types, lemma, new, fresh):
 
     def cover(a, b, ty, seen):
         if a == b:
+            stays.update(variables(a))
             return a
+        if a.name == b.name == "Bits_3a_extend" and a.args[:2] == b.args[:2] and (a.args[2], b.args[2]) in pairs:
+            # The program keeps a link as it is, and the condition its widened copy.
+            return Term(a.name, (*a.args[:2], pairs[a.args[2], b.args[2]]))
         chain = a.name in (".Wasm_3a_SetAt", ".Goose_3a_Bind")
         if (a.name != b.name or len(a.args) != len(b.args) or a.name == "#" or a.name.startswith("$")
                 or not a.args or ty == "Nat" or chain and (a.args[0] != b.args[0] or a.args[0] in seen)):
@@ -162,7 +169,11 @@ def generalise(types, lemma, new, fresh):
             return Term(a.name, (slot, visit(value, other, kind[1]), visit(rest, tail, kind[2], seen | {slot})))
         return Term(a.name, tuple(visit(x, y, t) for x, y, t in zip(a.args, b.args, types.arguments(a, ty))))
 
-    return tuple(visit(a, b, None) for a, b in zip(lemma.sides, new)), kinds, kept
+    sides = tuple(visit(a, b, None) for a, b in zip(lemma.sides, new))
+    if clash := stays & set(kinds):
+        # A variable that stays in one place and changes in another needs two names.
+        return generalise(types, lemma, new, fresh, taken | clash)
+    return sides, kinds, kept
 
 
 def original(table):
@@ -180,6 +191,22 @@ def match(pattern, term, names, found):
     if pattern.name == "#":
         return pattern == term
     return all(match(a, b, names, found) for a, b in zip(pattern.args, term.args))
+
+
+def ahead(term):
+    """What follows the loops that run next."""
+    done = {}
+
+    def visit(t):
+        if is_loop(t) and t.args[0] == FUEL:
+            return FUEL
+        if not t.args or t.name == "#":
+            return t
+        if t not in done:
+            done[t] = Term(t.name, tuple(map(visit, t.args)))
+        return done[t]
+
+    return visit(term)
 
 
 def start_loops(term, loops):
@@ -212,6 +239,10 @@ class Roomy(Exception):
     """A variable that some rounds of a loop count down, which can become negative."""
 
 
+class Spanned(Exception):
+    """A part of a text that a loop reads, as its start, its length and the length of the text."""
+
+
 class Widen(Exception):
     """An arrival that the current statement about a loop does not cover."""
 
@@ -237,6 +268,8 @@ class Lemma:
         # Tables that a round can store into, with a table of the same length
         # that no round changes.
         self.kept = dict(kept or {})
+        # Parts of texts that no round changes.
+        self.spans = []
         # Variables that go up by at most one from zero, and those that do not.
         self.tallies, self.others = [], []
         free = set().union(*map(variables, sides)) - {"n"}
@@ -294,7 +327,8 @@ def own_facts(lemma, rounds):
 
 def same_lengths(lemma):
     show = Rounds(lemma.params, "", "").show
-    return {f"k{lemma.index}{x}": f"{{S.rows({show(t)}) == S.rows({x}) : Nat}}" for x, t in lemma.kept.items()}
+    return {**{f"k{lemma.index}{x}": f"{{S.rows({show(t)}) == S.rows({x}) : Nat}}" for x, t in lemma.kept.items()},
+            **{f"p{lemma.index}part{i}": call("Part.Within", *map(show, span)) for i, span in enumerate(lemma.spans)}}
 
 
 def sizes(lemmas):
@@ -324,6 +358,10 @@ def hypothesis(lemmas, lemma, rounds):
 def lowers(term, x):
     """Whether a term is one less than a variable."""
     return term == Term("Semantics_3a_difference", (Term("#", (64,)), var(x or ""), Term("#", (1,))))
+
+
+def at_most(a, b):
+    return Term("Cmp.is__le", (Term("Nat.cmp", (a, b)),))
 
 
 def small(term):
@@ -438,7 +476,7 @@ class Loop(Search):
             return proof
         for side in (left, right):
             for term in terms(side):
-                if fact := self.stored(term):
+                if fact := self.stored(term) or self.seen and self.kind != "Bool" and self.parted(term):
                     return self.rewrite(left, right, term, *fact)
         a, b = self.difference(left, right)
         if left.name == UNLESS and left.args[1] == right == Term(".True"):
@@ -450,6 +488,12 @@ class Loop(Search):
             if left.name == UNLESS and is_loop(self.last(left.args[1])):
                 ends.append(self.last(left.args[1]))
             return self.arrive(left, right, ends)
+        if any(map(is_loop, ends)) and (sides := self.unrolled(left, right, a, b)):
+            return self.prove(*sides)
+        # A read shares its test with the loop, so this comes before that test is decided.
+        for part in (t for side in (left, right) for t in terms(side) if t.name == "Semantics_3a_fetch"):
+            if variables(part) <= set(self.params):
+                return self.fetched(left, right, part)
         for side in (a, b):
             test = self.last(side)
             if test.name == "Signed_3a_compare" and test.args[1] == Term("#", (0,)):
@@ -462,9 +506,17 @@ class Loop(Search):
                         return self.rewrite(left, right, asked, Term(".False"), f"Equal.sym(Bool,Cmp.is_lt({order}),False{{}},{fact})")
                     if asked.name == "Cmp.is__ge":
                         return self.rewrite(left, right, asked, Term(".True"), f"not_less({order},{fact})")
+            if (fact := self.opposite(side)) is not None:
+                return self.rewrite(left, right, *fact)
+            if (fact := self.upto(side, test)) is not None:
+                return self.rewrite(left, right, *fact)
+            if fact := self.inside_part(test):
+                return self.rewrite(left, right, test, Term(".LT"), fact)
             if fact := self.there.get(test):
                 return self.rewrite(left, right, test, Term(".LT"), call("Equal.sym", "Cmp", self.text.show(test), "LT{}", fact))
             if tests := self.interval(left, right, test):
+                if test == tests[1] and test.args[0] not in self.settled and self.apart(left, right, *tests):
+                    return self.signed(left, right, test)
                 return self.bounded(left, right, *tests)
             if self.kind == "Bool" and (found := self.nonnegative(side)):
                 return self.length(left, right, *found)
@@ -525,10 +577,19 @@ class Loop(Search):
         """Once a value equals a constant, no other test of that value is open."""
         if kind == "Bool" and test.name == "Cmp.is__eq" and test.args[0].name == "Nat.cmp":
             value, constant = test.args[0].args
-            if constant.name == "#" and value.name != "#" and any(
+            # The length of an input is the same in every round, that of a part of a text is not.
+            if value.name == "Semantics_3a_count" and constant.name == "Nat.sub":
+                value, constant = constant, value
+            if (constant.name == "#" and value.name != "#" or constant.name == "Semantics_3a_count" and value.name == "Nat.sub") and any(
                     t.name in ("Nat.cmp", "Signed_3a_compare") and t.args[0] == value and t.args[1] != constant
+                    or constant.name != "#" and t != test.args[0] and value in t.args
                     for side in (left, right) for t in terms(side)):
                 return self.replaced(left, right, test, value, constant)
+        if kind == "Bool" and test.name in ("Cmp.is__lt", "Cmp.is__ge") and test.args[0].name == "Signed_3a_compare":
+            order = test.args[0]
+            # What is not evaluated yet can ask for this sign again.
+            if order.args[1] == Term("#", (0,)) and order.args[0].name in ("Semantics_3a_cell", "Bits_3a_extend"):
+                return self.signed(left, right, order)
         return super().split(left, right, test, kind, cases)
 
     def replaced(self, left, right, test, value, constant):
@@ -536,22 +597,79 @@ class Loop(Search):
             self.text.count(side)
         goal = self.goal(*(replace(x, test, var("test")) for x in (left, right)))
         shown, number = self.text.show(value), self.text.show(constant)
+        same = f"Nat.is_eq({','.join(map(self.text.show, test.args[0].args))})"
+        equal = f"Count.equal({shown},{number},sure)"
+        if test.args[0].args[0] != value:
+            equal = f"Equal.sym(Nat,{number},{shown},Count.equal({number},{shown},sure))"
         body = "  match test:\n"
+        before, key = self.seen, f"seen{self.tests.setdefault(test, len(self.tests))}"
         for case in (".True", ".False"):
+            name = f"{key}_{case[1:]}"
+            self.seen = {**before, test: (name, case[1:], "Bool")}
             sides = [self.simplify(replace(x, test, Term(case))) for x in (left, right)]
             self.path.append(f"{test.pretty()} = {case[1:]};")
             if case == ".True" and sides[0] != sides[1]:
                 known = [self.simplify(replace(x, value, constant)) for x in sides]
                 motive = self.goal(*(replace(x, value, var("_")) for x in sides))
-                proof = f"\n      %Count.equal({shown},{number},sure) : {motive}\n      {self.prove(*known)}"
+                proof = f"\n      %{equal} : {motive}\n      {self.prove(*known)}"
             else:
                 proof = " " + self.prove(*sides)
+            self.seen = before
+            proof = re.sub(rf"\b{name}\b", f"Equal.sym(Bool,{same},{case[1:]}{{}},sure)", proof)
             self.path.pop()
             body += f"    case {case[1:]}{{}}:{proof}\n"
         values, facts = self.scope((left, right), body)
         name = self.helper([*self.binders(values, facts), "+test: Bool",
-                            f"+sure: {{Nat.is_eq({shown},{number}) == test : Bool}}"], goal, body)
+                            f"+sure: {{{same} == test : Bool}}"], goal, body)
         return call(name, *values, *(n for n, _ in facts), self.text.show(test), "{==}")
+
+    def fetched(self, left, right, read):
+        """Decide whether a read of a list succeeds apart from the element that it finds."""
+        data, i = read.args
+        compiled = "m" in self.params  # The compiled code reads the element with the interpreter's own function.
+        element, lemma = ("Wasm_3a_byte", "Frames.fetched") if compiled else ("Countdown_3a_element", "Count.fetched")
+        inside = Term("Cmp.is__lt", (Term("Nat.cmp", (i, Term("Semantics_3a_count", (data,)))),))
+        value = Term(".Semantics_3a_Good", (Term(".Semantics_3a_Word", (Term(element, (data, i)),)),))
+        return self.rewrite(left, right, read, Term("Semantics_3a_within", (inside, value)),
+                            f"{lemma}({self.text.show(data)},{self.text.show(i)})")
+
+    def unrolled(self, left, right, a, b):
+        """The first round of a loop that only one side still has, because the other side tested its end before it."""
+        waiting = [self.last(t) for t in (a, b) if is_loop(self.last(t))]
+        over = [t for t in (a, b) if not any(map(is_loop, terms(t)))]
+        if len(waiting) != 1 or len(over) != 1 or waiting[0].args[0].name != ".Succ":
+            return None
+        rounds, = waiting[0].args[0].args
+        sides = (self.plan.normal(substitute(start_loops(t, set(waiting)), {FUEL.name[1:]: Term(".Succ", (FUEL,))}))
+                 for t in (left, right))
+        return [self.simplify(replace(t, FUEL, rounds)) for t in sides]
+
+    def opposite(self, side):
+        """A test that an earlier one of the same numbers decided."""
+        for test in self.chain(side):
+            other, lemma = {"Cmp.is__lt": ("Cmp.is__ge", "not_below"),
+                            "Cmp.is__ge": ("Cmp.is__lt", "not_from")}.get(test.name, (None, None))
+            if other and (known := self.seen.get(Term(other, test.args))):
+                fact, case, _ = known
+                return (test, Term(".False" if case == "True" else ".True"),
+                        f"Count.{lemma}({self.text.show(test.args[0])},{case}{{}},{fact})")
+        return None
+
+    def upto(self, side, test):
+        """The compiled code checks the next index too, which an earlier test of the index decides."""
+        asked = [None, *self.chain(side)][-2]
+        if not asked or asked.name != "Cmp.is__le" or test.name != "Nat.cmp" or test.args[0].name != "Nat.add":
+            return None
+        next_, size = test.args
+        order = Term("Nat.cmp", (next_.args[0], size))
+        below = Term("Cmp.is__lt", (order,))
+        if next_.args[1] != Term("#", (1,)):
+            return None
+        for known, case, lemma in ((below, "True", "upto"), (order, "LT", "upto_order")):
+            if known in self.seen and self.seen[known][1] == case:
+                shown = ",".join(map(self.text.show, order.args))
+                return asked, Term(".True"), f"Count.{lemma}({shown},{self.seen[known][0]})"
+        return None
 
     def signs(self, left, right, test):
         """Test a link that is the index of a read as the read does, and only once."""
@@ -560,8 +678,9 @@ class Loop(Search):
             wide = Term("Bits_3a_extend", (Term("#", (31,)), Term("#", (32,)), test.args[0]))
             at = Term("Signed_3a_compare", (wide, test.args[1]))
             show = self.text.show
-            if wide in self.settled or wide in self.negative or pair and any(
-                    t.name == at.name and t.args[0] == wide and t != at for side in (left, right) for t in terms(side)):
+            decided = any(Term(name, (at,)) in self.seen for name in ("Cmp.is__lt", "Cmp.is__ge")) or at in self.seen
+            asked = [t for side in (left, right) for t in terms(side) if t.name == at.name and t.args[0] == wide]
+            if wide in self.settled or wide in self.negative or decided or at in asked or pair and asked:
                 return test, at, f"Equal.sym(Cmp,{show(test)},{show(at)},Link.zero({show(test.args[0])}))"
         return pair
 
@@ -640,9 +759,12 @@ class Loop(Search):
         index = self.around[0]
         lemma = self.by_index[index]
         at, size = test.args[0], lemma.size
-        if self.sign(size) is None:
+        after = Term("Nat.add", (at, Term("#", (1,))))
+        # The position in the bytes of the first parameter goes up by an unbounded sum.
+        plain = lemma.way == "up" and any(after in terms(side) for side in (left, right))
+        if self.sign(size) is None and not (plain and test.name == "Nat.cmp"):
             self.uncounted(size)
-        cap = self.capped(test.args[1], size) if test.args[1] != size else None
+        cap = self.capped(test.args[1], size) if test.args[1] != size and not plain else None
         if not cap and lemma.way == "up" and test.name != "Nat.cmp":
             order = Term("Nat.cmp", test.args)
             shown = ",".join(map(self.text.show, test.args))
@@ -661,6 +783,9 @@ class Loop(Search):
             parts = {"positive": test, "exact": parts["exact"]}
             go, stop, never = (".GT", ".True"), ((".EQ", None), (".LT", None)), [(".GT", ".False")]
             relation, proof = "Back", "previous"
+        if plain:
+            step, parts, never = after, {"inside": test}, []
+            go, stop, relation, proof = (".LT",), ((".EQ",), (".GT",)), "Onward", "forward"
         if cap:
             proof = "next"
         self.text.count(left)
@@ -702,8 +827,8 @@ class Loop(Search):
         again = re.search(rf"\bat{index}\b", body)
         same = [f"+at{index}: {{{show(test)} == inside : Cmp}}"] if again else []
         name = self.helper([*self.binders(values, facts), *kinds, f"+{following}: Nat", f"b{index}: {turn}", *same], goal, body)
-        ends = f"{show(test.args[1])},{self.sign(size)},{cap}" if cap else self.sign(size)
-        proof = f"{module}.{proof}(r{index},{show(at)},{show(size)},{ends},b{index})"
+        ends = [show(test.args[1]), self.sign(size), cap] if cap else [] if plain else [self.sign(size)]
+        proof = f"{module}.{proof}({','.join([f'r{index}', show(at), show(size), *ends, f'b{index}'])})"
         return call(name, *values, *(n for n, _ in facts), *map(show, (*parts.values(), step)), proof, *["{==}"] * len(same))
 
     def falls(self, left, right, test):
@@ -782,6 +907,45 @@ class Loop(Search):
                 if (low in seen or index in self.settled) and inside in seen:
                     return inside, low, high
         return None
+
+    def apart(self, left, right, inside, low, high):
+        """Whether a loop runs between the test of a sign and the read of the row."""
+        if not any(is_loop(t) for side in (left, right) for t in terms(side)):
+            return False
+        ahead = self.difference(*(self.simplify(replace(t, low, Term(".GT"))) for t in (left, right)))
+        return not any(t in (high, inside) for side in ahead for t in self.chain(side))
+
+    def signed(self, left, right, test):
+        """Decide the sign of an index alone, so that a loop before its read keeps what follows unevaluated."""
+        self.text.count(left)
+        self.text.count(right)
+        index = test.args[0]
+        put = lambda value: [replace(t, test, value) for t in (left, right)]
+        goal = self.goal(*put(var("lo")))
+        sign, minus = f"sign{len(self.settled)}", f"minus{len(self.negative)}"
+        body = "  match lo:\n"
+        for known, name, cases in ((self.negative, minus, (".LT",)), (self.settled, sign, (".EQ", ".GT"))):
+            known[index] = name
+            before = dict(self.memo)
+            for case in cases:
+                self.path.append(f"{test.pretty()} = {case[1:]};")
+                body += f"    case {case[1:]}{{}}: {self.prove(*map(self.simplify, put(Term(case))))}\n"
+                self.path.pop()
+            del known[index]
+            # A proof that uses the fact ends with it.
+            self.memo = {key: text for key, text in self.memo.items()
+                         if key in before or not text or not re.search(rf"\b{name}\b", text)}
+        values, facts = self.scope((left, right), body)
+        show = self.text.show
+        checks, proofs = ["+lo: Cmp"], []
+        if re.search(rf"\b{sign}\b", body):
+            checks.append(f"+{sign}: {{Cmp.is_lt({show(test)}) == Cmp.is_lt(lo) : Bool}}")
+            proofs.append("{==}")
+        if re.search(rf"\b{minus}\b", body):
+            checks.append(f"+{minus}: {{{show(test)} == lo : Cmp}}")
+            proofs.append("{==}")
+        name = self.helper([*self.binders(values, facts), *checks], goal, body)
+        return call(name, *values, *(n for n, _ in facts), show(test), *proofs)
 
     def tallies(self, test):
         """Whether a test asks if a variable of this loop can go up by one."""
@@ -907,8 +1071,17 @@ class Loop(Search):
         # A model loop and a path have arguments that change from round to round.
         key = tuple(t.name if t.name.startswith("Model") else Term(t.name, t.args[1:5]) for t in loops)
         sides = tuple(start_loops(t, set(loops)) for t in (left, right))
-        lemma = self.lemmas.get(key)
-        args = lemma and lemma.instance(sides)
+        if rounds.name == ".Succ" and any(t.name == ".Semantics_3a_Limit" for loop in loops for t in terms(loop)):
+            # A search that starts from -1 ends in its first round.
+            ended = [self.plan.normal(substitute(t, {FUEL.name[1:]: Term(".Succ", (FUEL,))})) for t in sides]
+            if not any(FUEL in terms(t) for t in ended):
+                return self.prove(*map(self.simplify, ended))
+        for form in count():
+            lemma = self.lemmas.get((*key, form))
+            args = lemma and lemma.instance(sides)
+            if args is not None or not lemma or self.covers(lemma, sides):
+                key = *key, form
+                break
         if args is None:
             raise Widen(key, sides, self.params, rounds.args[0] if rounds.name == ".Succ" else None)
         self.used[key] = lemma
@@ -927,6 +1100,13 @@ class Loop(Search):
             self.uncounted(sizes(self.by_index)[clear.index(None)])
         return call(lemma.name, self.text.show(rounds), *map(self.text.show, args), *clear, *self.given.values(), *facts)
 
+    def covers(self, lemma, sides):
+        """Whether one statement can hold for both, or what follows the loop differs."""
+        merged, kinds, _ = generalise(self.plan.types, lemma, sides, count(10**6))
+        follows = set().union(*(variables(ahead(t)) for t in merged))
+        # A number that is -1 at first and an index later has two forms.
+        return not any(ty == "S.Atom" or ty == "S.Value" and x in follows for x, ty in kinds.items())
+
     def uncounted(self, size):
         """Without a condition on a length, only a test in the condition can show that an index is an i64."""
         for lemma in self.by_index.values():
@@ -943,7 +1123,85 @@ class Loop(Search):
                 *(self.counted_up(lemma, rounds, given[x], x, again) for x in lemma.tallies),
                 *(self.room(lemma, rounds, given[x], x, again) for x in lemma.rooms),
                 *(self.same_length(given[x], substitute(t, {p: v for p, v in given.items() if p not in lemma.open}))
-                  for x, t in lemma.kept.items())]
+                  for x, t in lemma.kept.items()),
+                *(self.span(lemma, i, tuple(substitute(t, given) for t in span), again) for i, span in enumerate(lemma.spans))]
+
+    def span(self, lemma, number, span, again):
+        """The fact that a part ends inside its text, from the checks that made it."""
+        if again and span == lemma.spans[number]:
+            return f"p{lemma.index}part{number}"
+        if proof := self.ending(*span):
+            return proof
+        raise Unsupported(f"no check that a part of a text ends inside it: {span[0].pretty()[:200]}")
+
+    def decided(self):
+        """The tests that hold on this path, with the names of the facts."""
+        return {test: name for test, (name, case, _) in self.seen.items() if case == "True"}
+
+    def ending(self, start, size, total):
+        show, decided = self.text.show, self.decided()
+        for test in decided:
+            if test.name != "Cmp.is__le" or test.args[0].name != "Nat.cmp" or test.args[0].args[0] != start:
+                continue
+            end = test.args[0].args[1]
+            within = decided.get(at_most(end, total))
+            same = within and self.equal_length(Term("Nat.sub", (end, start)), size)
+            if same:
+                return call("Part.part", show(start), show(end), show(size), show(total), same, decided[test], within)
+        return None
+
+    def equal_length(self, rest, size):
+        """The proof that a checked length equals that of a part."""
+        show, decided = self.text.show, self.decided()
+        if rest == size:
+            return "{==}"
+        for a, b in ((rest, size), (size, rest)):
+            if fact := decided.get(Term("Cmp.is__eq", (Term("Nat.cmp", (a, b)),))):
+                same = call("Count.equal", show(a), show(b),
+                            f"Equal.sym(Bool,True{{}},Nat.is_eq({show(a)},{show(b)}),{fact})")
+                return same if a == rest else call("Equal.sym", "Nat", show(rest), show(size), same)
+        return None
+
+    def parted(self, term):
+        """What compiled code computes for a checked slice, in the form that the source has."""
+        show, decided = self.text.show, self.decided()
+        # The other check of the same slice can come first.
+        if term.name == "Wasm_3a_greater" and any(test.name == "Cmp.is__le" and {*test.args[0].args} & {*term.args} for test in self.seen):
+            return Term("Bool.not", (at_most(*term.args),)), call("PartCode.greater", *map(show, term.args))
+        if term.name == "Semantics_3a_difference" and term.args[0] == Term("#", (64,)):
+            end, start = term.args[1:]
+            if fact := decided.get(at_most(start, end)):
+                return Term("Nat.sub", (end, start)), call("PartCode.minus", show(end), show(start), fact)
+        if term.name == "Nat.sub":
+            for test in decided:
+                sides = test.args[0].args if test.name == "Cmp.is__eq" and test.args[0].name == "Nat.cmp" else ()
+                size = next((x for x in sides if x.name == "Semantics_3a_count"), None)
+                if size and term in sides:
+                    return size, self.equal_length(term, size)
+        if term.name == "Cmp.is__le" and term.args[0].name == "Nat.cmp" and term.args[0].args[0].name == "Nat.add":
+            (start, size), total = term.args[0].args[0].args, term.args[0].args[1]
+            if fact := self.ending(start, size, total):
+                return Term(".True"), call("Equal.sym", "Bool", show(term), "True{}", fact)
+        return None
+
+    def inside_part(self, test):
+        """The fact that a position before the end of a part is before the end of its text."""
+        if not self.around or test.name != "Nat.cmp" or test.args[0].name != "Nat.add":
+            return None
+        lemma = self.by_index[self.around[0]]
+        (start, at), total = test.args[0].args, test.args[1]
+        order = Term("Nat.cmp", (at, lemma.size))
+        before = self.there.get(order)
+        if not before and self.seen.get(order, (None, None))[1] == "LT":
+            before = f"Equal.sym(Cmp,LT{{}},{self.text.show(order)},{self.seen[order][0]})"
+        if not before or at.name[1:] not in lemma.open or at.name[1:] in variables(start):
+            return None
+        span = start, lemma.size, total
+        if span not in lemma.spans:
+            raise Spanned(lemma, span)
+        show = self.text.show
+        fact = call("Part.inside", *map(show, (start, at, lemma.size, total)), before, f"p{lemma.index}part{lemma.spans.index(span)}")
+        return call("Equal.sym", "Cmp", show(test), "LT{}", fact)
 
     def counted_up(self, lemma, rounds, at, x, again):
         """The fact that a variable has not counted more than the finished rounds."""
@@ -1036,6 +1294,9 @@ class Loop(Search):
 
 
 class Plan:
+    # A callee that calls itself answers true or false.
+    answer, kind = "Bool", "bit"
+
     def __init__(self, book, types):
         self.book = book
         self.types = types
@@ -1103,6 +1364,11 @@ def induct(plan, name, params, left, right, kind, source=None):
                 forget(lemmas, old.index)
         except Counted as counted:
             lemma, lemma.counter, lemma.way, lemma.floor = counted.args
+            texts.clear()
+            forget(lemmas, lemma.index)
+        except Spanned as part:
+            lemma, span = part.args
+            lemma.spans.append(span)
             texts.clear()
             forget(lemmas, lemma.index)
         except Roomy as roomy:
@@ -1338,7 +1604,7 @@ def answers_of(text, predicate):
 
 def inspect(bend, run, source_folder, modules, model, predicate=True):
     """Export the computational terms of the captures and the emitted code."""
-    aliases = {**ALIASES, "Contracts": "K"}
+    aliases = {**Rounds.aliases, "Contracts": "K"}
     with tempfile.TemporaryDirectory() as temp:
         folder = Path(temp)
         wanted = [f"{module}.bend" for module in aliases]
@@ -1358,7 +1624,7 @@ def inspect(bend, run, source_folder, modules, model, predicate=True):
         present = {a: b for a, b in aliases.items() if (folder / f"{a}.bend").exists()}
         (folder / "Inspect.bend").write_text(
             "import Base\n" + "".join(f"import ./{module}.bend as {alias}\n" for module, alias in present.items())
-            + answers_of(EXTRA, predicate))
+            + answers_of(EXTRA, predicate) + proof_guards.DEFINITIONS)
         types = Types({path.stem: path.read_text() for path in folder.glob("*.bend")})
         run(bend, "Inspect.bend", "-o", "Inspect.bendtt", cwd=folder)
         return LoopBook((folder / "Inspect.bendtt").read_text()), types
@@ -1371,8 +1637,8 @@ def eligible(capture):
 def propose(bend, run, source_folder, modules, model, capture, contracts, expected, supplied_laws=False, target=None):
     """Write PROOF.bend and BACKEND.bend for a query with loops."""
     recursive = proof_calls.eligible(capture)
-    if contracts and contracts.calls and not recursive or recursive and supplied_laws or expected is not None:
-        raise Unsupported("a loop with call conditions or an expected result needs a manual proof")
+    if recursive and supplied_laws or expected is not None:
+        raise Unsupported("a loop with an expected result needs a manual proof")
     book, types = inspect(bend, run, source_folder, modules, model, capture.predicate)
     with _reduction_lock:
         limit = sys.getrecursionlimit()
@@ -1386,6 +1652,26 @@ def propose(bend, run, source_folder, modules, model, capture, contracts, expect
             raise Unsupported(f"the search could not reduce the exported program: {error!r}") from error
         finally:
             sys.setrecursionlimit(limit)
+
+
+def guards(plan, params, source, present, allowed):
+    """Prove that every call meets the condition of its function."""
+    exact = Term(".Semantics_3a_Exact")
+    inputs = Term("Capture_3a_inputs", tuple(map(var, params)))
+    tree = Term("Contracts_3a_enforce", (Term("Capture_3a_tree"), Term("Requires_3a_rules")))
+    checked, plain = Term("Goose_3a_eval", (tree, inputs, exact)), source(exact)
+    wanted = proof_guards.questions(plan.normal(checked))
+    there = Term("reached", (wanted,))
+    total = Term(UNLESS, (there, Term("Bool.not", (allowed,)))) if allowed else there
+    names = ", ".join(params)
+    formal = ", ".join(f"+{p}: {t}" for p, t in params.items())
+    show = Rounds({}, "", "").show
+    on = f"asked({show(there)},{show(allowed)},allows({show(allowed.args[0])},ok),asks({names}))" if allowed else f"asks({names})"
+    ok = f", ok: {{{show(allowed.args[0])} == S.bit(True{{}}) : S.Value}}" if allowed else ""
+    return [proof_guards.LEMMAS, induct(plan, "asks", params, total, Term(".True"), "Bool"),
+            proof_guards.compare(plan, params, wanted, checked, plain),
+            f"def Safety.calls({names}{', ok' if allowed else ''}):\n" + "".join(f"  +{p} = {p}\n" for p in params)
+            + f"  decided({show(there)},{show(checked)},{show(plain)},{on},closed({names}))\n"]
 
 
 def target_names(modules):
@@ -1411,6 +1697,24 @@ def machine_limits(capture, target):
     return write_limits(target, root, callees, call=build, number=number, plus=lambda a, b: Term("Nat.add", (a, b)))
 
 
+def edged(term, edges):
+    """Put 1 + a variable for the numbers of bits k of the constants -2^k, other than -1."""
+    if term.name == ".Goose_3a_Boundary" and term.args[0] == Term(".True") and term.args[1].args[0]:
+        return Term(term.name, (term.args[0], Term(".Succ", (edges.setdefault(term.args[1].args[0], var(f"edge{len(edges)}")),))))
+    if not term.args or term.name == "#":
+        return term
+    return Term(term.name, tuple(edged(t, edges) for t in term.args))
+
+
+def beyond(test, edges):
+    """Whether a term compares a small number with a constant -2^k."""
+    if test.name != "Signed_3a_compare" or test.args[0].name != "#" or test.args[1].name != "Bits_3a_boundary":
+        return False
+    sign, bits = test.args[1].args
+    return (sign == Term(".True") and bits.name == ".Succ" and bits.args[0] in edges.values()
+            and test.args[0].args[0] < 64)
+
+
 def witness(plan, capture, condition):
     """Give an input that meets the condition. Links in it can be negative, and then a chain ends."""
     lines = {"narrow": "+narrow: {Z.compare(B.extend(31n,32n,low),0n) == LT{} : Cmp}",
@@ -1419,6 +1723,9 @@ def witness(plan, capture, condition):
     limits = [n for n in dict.fromkeys(proof_search.literals(condition)) if n < 64]
     width = 1 + max([0, *(t.args[0] for t in terms(plan.book.quote(plan.book.unquote(Term("Requires_3a_entry"))))
                           if t.name == "#" and t.args[0] < 256)])
+    # The kernel would write out a constant such as -2, so the condition is met for any such constant.
+    edges = {}
+    tree = edged(plan.book.quote(plan.book.unquote(Term("Requires_3a_entry"))), edges)
     zero, nil = Term("#", (0,)), Term(".Nil")
     pack = lambda items: nil if not items else Term(".Con", (items[0], pack(items[1:])))
     rows = [nil, pack([nil]), *(pack([pack([cell] * width)]) for cell in (var("low"), var("least")))]
@@ -1439,7 +1746,7 @@ def witness(plan, capture, condition):
         if sample in tried:
             continue
         tried.add(sample)
-        term = Term("Goose_3a_eval", (Term("Requires_3a_entry"), Term("Capture_3a_inputs", sample), Term(".Semantics_3a_Exact")))
+        term = Term("Goose_3a_eval", (tree if edges else Term("Requires_3a_entry"), Term("Capture_3a_inputs", sample), Term(".Semantics_3a_Exact")))
         search = Loop(plan, {"low": "Nat", "least": "Nat", "below": "Nat"}, "meets", "S.Value", {})
         search.negative = {Term("Bits_3a_extend", (Term("#", (31,)), Term("#", (32,)), var("low"))): "narrow",
                            var("least"): "wide",
@@ -1450,7 +1757,14 @@ def witness(plan, capture, condition):
             # The value 0 - 1 after a loop that counts down is open too.
             minus = Term("Semantics_3a_difference", tuple(Term("#", (n,)) for n in (64, 0, 1)))
             left = search.simplify(replace(left, minus, var("below")))
-            proof = re.sub(r"\bbelow\b", "S.difference(64n,0n,1n)", search.prove(
+            # A small number is above a constant such as -2.
+            steps, clear = "", {}
+            while test := next((t for t in terms(left) if beyond(t, edges)), None):
+                fact = clear.setdefault(test, f"clear{len(clear)}")
+                steps += (f"%Equal.sym(Cmp,{search.text.show(test)},GT{{}},{fact}) : "
+                          f"{{{search.text.show(replace(left, test, var('_')))} == S.bit(True{{}}) : S.Value}}\n  ")
+                left = search.simplify(replace(left, test, Term(".GT")))
+            proof = re.sub(r"\bbelow\b", "S.difference(64n,0n,1n)", steps + search.prove(
                 left, Term(".Semantics_3a_Good", (Term(".Semantics_3a_Bit", (Term(".True"),)),))))
         except (Unsupported, Widen):
             continue
@@ -1461,11 +1775,29 @@ def witness(plan, capture, condition):
         show = search.text.show
         shown = [show(x) for x in sample]
         actual = [re.sub(r"\bleast\b", "Z.weight(63n)", re.sub(r"\blow\b", "Z.weight(31n)", x)) for x in shown]
-        return "\n\n".join([*search.text.definitions, *search.helpers, f"""def met(+low: Nat, +least: Nat, {", ".join(lines.values())}) ->
+        met = [f"""def met(+low: Nat, +least: Nat, {", ".join(lines.values())}) ->
   {{G.eval(Requires.entry(),C.inputs({", ".join(shown)}),S.Exact{{}}) == S.bit(True{{}}) : S.Value}}:
-  {proof}
-
-def Safety.satisfiable():
+  {proof}"""]
+        if edges:
+            # Then the constants of this condition, which are only compared as trees.
+            actual_tree = show(tree)
+            for bits, edge in edges.items():
+                actual_tree = re.sub(rf"\b{edge.name[1:]}\b", f"{bits - 1}n", actual_tree)
+            facts = [f"+{n}: {{{show(t)} == GT{{}} : Cmp}}" for t, n in clear.items()]
+            bits_of = {edge: bits for bits, edge in edges.items()}
+            known = []
+            for t in clear:
+                x, k = t.args[0].args[0], bits_of[t.args[1].args[1].args[0]]
+                known.append(f"Count.beyond({k - 1}n,{63 - k}n,{x}n,{{==}},{{==}},{{==}})")
+            formal = ", ".join(["+low: Nat", "+least: Nat", *lines.values()])
+            met = [f"""def met_with({", ".join([*(f"+{e.name[1:]}: Nat" for e in edges.values()), formal, *facts])}) ->
+  {{G.eval({show(tree)},C.inputs({", ".join(shown)}),S.Exact{{}}) == S.bit(True{{}}) : S.Value}}:
+  {proof}""", f"""def met_tree() -> {{{actual_tree} == Requires.entry() : G.Expr}}:
+  {{==}}""", f"""def met({formal}) ->
+  {{G.eval(Requires.entry(),C.inputs({", ".join(shown)}),S.Exact{{}}) == S.bit(True{{}}) : S.Value}}:
+  %met_tree() : {{G.eval(_,C.inputs({", ".join(shown)}),S.Exact{{}}) == S.bit(True{{}}) : S.Value}}
+  {call("met_with", *(f"{k - 1}n" for k in edges), "low", "least", *lines, *known)}"""]
+        return "\n\n".join([*search.text.definitions, *search.helpers, *met, f"""def Safety.satisfiable():
   {"".join(f"({x}," for x in actual)}met(Z.weight(31n),Z.weight(63n),Count.least32(),Count.least(),Count.minus_one()){")" * len(actual)}
 """])
     raise Unsupported("no simple input meets the condition")
@@ -1498,6 +1830,8 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
         plan.given, held = callee.granted(entry)
         guarded = Term("Goose_3a_eval", (Term("Contracts_3a_enforce", (Term("Capture_3a_tree"), Term("Requires_3a_rules"))), inputs, exact))
         checked = [induct(plan, "calls", params, guarded, source(exact), "S.Value", (guarded, source(exact)))]
+    elif contracts and contracts.calls:
+        checked = guards(plan, params, source, present, allowed if condition else None)
     answers = induct(plan, "answers", params, total, Term(".True"), "Bool")
     plan.given = {}
     value = f"G.eval(C.tree(),C.inputs({names}),S.Exact{{}})"
@@ -1525,7 +1859,7 @@ import ./Model.bend as M
 import ./Capture.bend as C
 import ./Safety.bend as Safety
 import ./LAWS.bend as L
-""" + ("import ./Requires.bend as Requires\n" if condition else "") + (proof_calls.SOURCE if callee else "")
+""" + ("import ./Requires.bend as Requires\n" if condition else "") + (proof_calls.SOURCE if callee else "import ./Requires.bend as Req\nimport ./Contracts.bend as K\n" if checked else "")
         + SIGNS + answers_of(EXTRA + HELPERS, capture.predicate), *([callee.source] if callee else []), same, *checked, answers, f"""
 def {law}({given}):
 {repeat}  {defined}
@@ -1533,6 +1867,8 @@ def {law}({given}):
 {alias}def translation({formal}) -> {{M.run({names}) == {value} : {result}}}:
   same({names})
 """, *([witness(plan, capture, condition)] if condition else [])])
+    if "Part." in script:
+        script = script.replace("import ./Falling.bend as Falling\n", "import ./Falling.bend as Falling\nimport ./TextPart.bend as Part\n")
     if "Capped." in script:
         script = script.replace("import ./Falling.bend as Falling\n", "import ./Falling.bend as Falling\nimport ./Capped.bend as Capped\n")
     if target is None:
@@ -1547,7 +1883,9 @@ def {law}({given}):
     plan.local = "User." if callee else ""
     runs = induct(plan, "runs", inputs_, machine, modulo, "S.Value", modulo)
     here = ", ".join(inputs_)
-    return script, IMPORTS + f"""import ./Target.bend as T
+    parts = "".join(f"import ./{module}.bend as {name}\n" for module, name in (("TextPart", "Part"), ("TextPartCode", "PartCode"))
+                    if f"{name}." in runs)
+    return script, IMPORTS + parts + f"""import ./Target.bend as T
 import ./Capture.bend as C
 import ./Guard.bend as H
 import ./Countdown.bend as Count

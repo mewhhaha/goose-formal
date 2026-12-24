@@ -8,7 +8,7 @@ a second time, and both must agree.
 from dataclasses import dataclass, field
 
 from . import binary
-from .capture import TYPES, borrows, parameter_name, row
+from .capture import TEXT_LIMIT, TYPES, borrows, holds_variables, parameter_name, row
 
 
 def expect(ok, why):
@@ -152,9 +152,9 @@ class Layout:
             yield base, r.vector()
         r.done()
 
-    def image(self, address, width, *, output=False):
+    def image(self, address, width):
         """Read an initialized range after all active segments, in order."""
-        expect(type(width) is int and 0 < width <= (4095 if output else 48) and type(address) is int
+        expect(type(width) is int and 0 < width <= TEXT_LIMIT and type(address) is int
                and 0 <= address < 1 << 20, "invalid static byte range")
         initialized = [None] * width
         for base, contents in self.active_segments():
@@ -184,6 +184,25 @@ class Layout:
             "function_index": index, "exports": self.exports.get(index, []), "local_groups": groups,
             "body_offset": base, "instruction_offset": base + body.i, "end_offset": base + length,
         }
+
+    def variable_step(self, entries):
+        """A distance that no pointer in these bodies can cross with the offset of a load or store.
+
+        The machine lists the variables that a function uses at multiples of
+        this step. It adds no number to a pointer that is not at offset zero.
+        """
+        from .linkage import MEMORY, OPERANDS, direct_calls
+        largest = 0
+        for entry in entries:
+            _, offset, length = self.bodies[entry["function_index"] - self.imported]
+            start = offset + entry["instruction_offset"] - entry["body_offset"]
+            found = []
+            direct_calls(self.code, start, offset + length, found)
+            for i in found:
+                if OPERANDS[self.code[i]] == MEMORY:
+                    largest = max(largest, Reader(self.code[i + 2:i + 7]).u32())
+        # A load can also name the last word of an array header, or a second word.
+        return largest // 32 * 32 + 64
 
 
 def layout(module):
@@ -290,7 +309,7 @@ def checked_signature(function, actual):
         return bytes(0x7f if t in (1, 2, 3, 4, 6, 7, 8) or t in references else codes.get(t, 0x7e)
                      for t in types)
 
-    params = abi(function["params"])
+    params = abi(function["params"][holds_variables(function):])
     results = function["results"]
     if product := function.get("product"):
         expect(results in ([product["id"]], [product["id"], 1]), "unexpected product result")
@@ -501,12 +520,13 @@ def audit_layout(module, target, functions):
                and not fn.get("link") and not fn.get("product"))
         beside = bool(fn.get("projected")) and "position" in (fn.get("writer") or {})
         deferred = bool((fn.get("writer") or {}).get("deferred"))
-        fragment = "sequence" in fn.get("emission", {}) or deferred
+        plain = set(fn.get("writer") or {}) == {"name", "id", "element"}
+        fragment = "sequence" in fn.get("emission", {}) or deferred or plain
         expect((output or traced or reported or tag or beside or fragment
                 or fn["results"] in ([1], [12], [fn.get("slice_result", -1)]))
-               and (not fn.get("writer") or beside or deferred)
+               and (not fn.get("writer") or beside or deferred or plain)
                and not fn.get("reference") and (fn.get("revision") is None or "record" in fn.get("emission", {}))
-               and image == parsed.image(image["address"], len(image["bytes"]), output=output or traced or reported or beside),
+               and image == parsed.image(image["address"], len(image["bytes"])),
                "saved byte view differs from the module data section")
     for image in target.get("growth_images", []):
         expect(functions[0].get("writer", {}).get("record") and
@@ -516,6 +536,8 @@ def audit_layout(module, target, functions):
         image = target["static_data"]
         expect(functions[0].get("writer") and image == parsed.image(image["address"], len(image["bytes"])),
                "saved literal differs from the module data section")
+    step = parsed.variable_step([target, *target.get("callees", [])]) if holds_variables(functions[0]) else None
+    expect(target.get("variable_step") == step, "offsets of the module variables do not fit the code")
     pages = False
     for position, entry in enumerate([target, *target.get("callees", [])]):
         reader, actual, fields = parsed.body(entry["function_index"])

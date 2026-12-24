@@ -1,4 +1,5 @@
 import Base
+import ./Bits.bend as B
 import ./EmissionRoom.bend as Room
 import ./LebWrite.bend as LW
 import ./Parts.bend as Parts
@@ -33,12 +34,16 @@ def source(+xs: List<&2,Nat>, +x: Nat, +wide: Bool) ->
   written(xs,x,wide,A.source(xs,x,wide),A.emitted(xs,x,wide))
 
 # The compiled writer, given its run without the check of its stack.
-def compiled(+code: W.Code, +ls: W.Locals, +m: Nat, +xs: List<&2,Nat>, +x: Nat, +wide: Bool, space: {W.reservation(code) == 56n : Nat},
-             ran: {W.constant_result(code,ls,m) == AM.paths(xs,x,wide) : S.Value}) ->
-  {W.signed_const(code,ls,m) == S.Good{S.Buffer{xs,bytes(x,wide)}} : S.Value}:
-  Equal.trans(S.Value,W.signed_const(code,ls,m),W.constant_result(code,ls,m),S.Good{S.Buffer{xs,bytes(x,wide)}},SM.checked(code,ls,m,space),
-    Equal.trans(S.Value,W.constant_result(code,ls,m),AM.paths(xs,x,wide),S.Good{S.Buffer{xs,bytes(x,wide)}},ran,
-      written(xs,x,wide,AM.paths(xs,x,wide),AM.emitted(xs,x,wide))))
+# Both values are variables here, so the kernel never opens them.
+def compiled(+code: W.Code, +ls: W.Locals, +m: Nat, +paths: S.Value, +to: S.Value, space: {W.reservation(code) == 56n : Nat},
+             ran: {W.constant_result(code,ls,m) == paths : S.Value}, are: {paths == to : S.Value}) ->
+  {W.signed_const(code,ls,m) == to : S.Value}:
+  Equal.trans(S.Value,W.signed_const(code,ls,m),W.constant_result(code,ls,m),to,SM.checked(code,ls,m,space),
+    Equal.trans(S.Value,W.constant_result(code,ls,m),paths,to,ran,are))
+
+def paths(+xs: List<&2,Nat>, +x: Nat, +wide: Bool) ->
+  {AM.paths(xs,x,wide) == S.Good{S.Buffer{xs,bytes(x,wide)}} : S.Value}:
+  written(xs,x,wide,AM.paths(xs,x,wide),AM.emitted(xs,x,wide))
 
 def size(+x: Nat, +wide: Bool) -> Z.Below(S.count(bytes(x,wide)),12n):
   %spelled(x,wide) : Z.Below(S.count(_),12n)
@@ -62,3 +67,39 @@ def counted(+zs: List<&2,Nat>, +w: Nat) -> {S.count(S.append(zs,w)) == 1n+S.coun
 def longer(+x: Nat, +wide: Bool, +w: Nat) -> Z.Below(S.count(Bool.pick(Nat,wide,66n,65n) <> S.append(digits(x,wide),w)),13n):
   %Equal.sym(Nat,S.count(S.append(digits(x,wide),w)),1n+S.count(digits(x,wide)),counted(digits(x,wide),w)) : Z.Below(1n+_,13n)
   size(x,wide)
+
+# An entry condition on a length, as the bound that the size lemmas use.
+# The length is a variable, so Bend never spells the bound itself.
+def bounded(+n: Nat, ok: {Bool.not(Z.high(31n,n)) == True{} : Bool}) -> Z.Below(n,Z.weight(31n)):
+  +bound = Z.weight(31n)
+  +small = Bool.not(Z.high(31n,n))
+  Room.inside(n,bound,Equal.trans(Bool,Nat.is_lt(n,bound),small,True{},Equal.sym(Bool,small,Nat.is_lt(n,bound),Z.within(31n,n)),ok))
+
+def allowed(+n: Nat, room: Z.Below(n,Z.weight(31n))) -> {Bool.not(Z.high(31n,n)) == True{} : Bool}:
+  +bound = Z.weight(31n)
+  Equal.trans(Bool,Bool.not(Z.high(31n,n)),Nat.is_lt(n,bound),True{},Z.within(31n,n),Room.below(n,bound,room))
+
+# A callee that adds nothing for one value of a flag leaves the buffer as it was.
+def grown(+xs: List<&2,Nat>, +ys: List<&2,Nat>, +n: Nat, +k: Nat, +cap: Nat, short: Z.Below(S.count(ys),1n+n),
+          room: Z.Below(Nat.add(n,Nat.add(k,S.count(xs))),cap)) -> Z.Below(Nat.add(k,S.count(S.joined(xs,ys))),cap):
+  match ys:
+    case Nil{}: Room.start(n,Nat.add(k,S.count(xs)),cap,room)
+    case +y <> +more: Room.grown(xs,y <> more,n,k,cap,short,room)
+
+# One more part of the code, out of the bytes that the condition leaves.
+# All numbers are variables here, for the same reason.
+def spent(+n: Nat, +k: Nat, +x: Nat, +all: Nat, +cap: Nat, sum: {Nat.add(n,k) == all : Nat}, room: Z.Below(Nat.add(all,x),cap)) ->
+  Z.Below(Nat.add(n,Nat.add(k,x)),cap):
+  %B.associate(n,k,x) : Z.Below(_,cap)
+  %Equal.sym(Nat,Nat.add(n,k),all,sum) : Z.Below(Nat.add(_,x),cap)
+  room
+
+def written_part(+xs: List<&2,Nat>, +ys: List<&2,Nat>, +n: Nat, +k: Nat, +all: Nat, +cap: Nat, sum: {Nat.add(n,k) == all : Nat},
+                 short: Z.Below(S.count(ys),1n+n), room: Z.Below(Nat.add(all,S.count(xs)),cap)) ->
+  Z.Below(Nat.add(k,S.count(S.concat(xs,ys))),cap):
+  Room.grown(xs,ys,n,k,cap,short,spent(n,k,S.count(xs),all,cap,sum,room))
+
+def joined_part(+xs: List<&2,Nat>, +ys: List<&2,Nat>, +n: Nat, +k: Nat, +all: Nat, +cap: Nat, sum: {Nat.add(n,k) == all : Nat},
+                short: Z.Below(S.count(ys),1n+n), room: Z.Below(Nat.add(all,S.count(xs)),cap)) ->
+  Z.Below(Nat.add(k,S.count(S.joined(xs,ys))),cap):
+  grown(xs,ys,n,k,cap,short,spent(n,k,S.count(xs),all,cap,sum,room))

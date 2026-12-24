@@ -164,6 +164,8 @@ class Names:
                 if cases == ("EQ", "GT"):
                     return ["!", ["negative", left]]
             op = COMPARISONS[cases]
+            if op not in ("==", "!=") and not {kind, other} <= {"i32", "i64", "literal"}:
+                return None
             return [op if op in ("==", "!=") else "signed" + op, left, right]
         if pivot.name == "Semantics_3a_safe" and all(sides) and number(pivot.args[1]) == 63:
             op = {".Semantics_3a_Plus": "add-safe", ".Semantics_3a_Minus": "sub-safe"}.get(pivot.args[0].name)

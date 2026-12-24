@@ -88,6 +88,14 @@ class Stages:
             self.codes[code] = Term(f"ahead{len(self.codes)}")
         return self.codes[code]
 
+    def standing(self, at, fuel, walk, frame):
+        """The run from one turn on, as the lemmas that join the turns name it."""
+        return self.run(fuel, self.spell(walk), frame)
+
+    def stated(self, goal, here, value, following, kept):
+        """The statement of one turn. The code behind it is a variable."""
+        return goal(kept)
+
     def run(self, fuel, walk, frame):
         depth, record, fields, keys, m, limit = frame
         return Term(RUN, (depth, fuel, walk, record, fields, keys, m, limit))
@@ -116,9 +124,13 @@ class Stages:
         at, self.count = self.count, self.count + 1
         value = self.turn(walk, frame)
         runs = self.ahead(value)
-        results = [self.prove(fuel - 1, run.args[2], (run.args[0], *run.args[3:])) for run in runs]
+        results, places = [], []
+        for run in runs:
+            places.append(self.count)
+            results.append(self.prove(fuel - 1, run.args[2], (run.args[0], *run.args[3:])))
         # The code that the next turns still see is a variable of this one.
-        spelled = [self.spell(run.args[2]) for run in runs]
+        for run in runs:
+            self.spell(run.args[2])
         kept = {}
         for run in runs:
             for code in self.pieces(run.args[2]):
@@ -152,17 +164,22 @@ class Stages:
             given += f", fits{at}()"
             closed = replaced(fits, {name: code for name, code in real.items()})
             self.helpers.append(f"def fits{at}() -> {{True{{}} == {closed.pretty()} : Bool}}:\n  {{==}}")
-        self.helpers.append(f"def turn{at}({self.binders}{variables}) ->\n  {goal(kept)}:\n  {proof}{{==}}")
-        left = Term("#", (fuel - 1,))
-        following = {run: self.run(left, walk, (run.args[0], *run.args[3:])) for run, walk in zip(runs, spelled)}
+        self.helpers.append(f"def turn{at}({self.binders}{variables}) ->\n"
+                            f"  {self.stated(goal, (at, walk, frame), value, zip(runs, places), kept)}:\n  {proof}{{==}}")
+        left = self.fuel(fuel - 1)
+        following = {run: self.standing(place, left, run.args[2], (run.args[0], *run.args[3:])) for run, place in zip(runs, places)}
         middle, result = replaced(value, following), replaced(value, {run: r for run, (_, r) in zip(runs, results)})
         proofs = iter(name for name, _ in results)
-        here = self.run(Term(".Succ", (left,)), self.spell(walk), frame)
+        here = self.standing(at, Term(".Succ", (left,)), walk, frame)
         step = f"turn{at}({', '.join([*self.types, *(code.pretty() for code in real.values()), left.pretty()])}{given})"
-        body = (f"Equal.trans(S.Value,{here.pretty()},\n    {middle.pretty()},\n    {result.pretty()},\n"
+        spoken = self.reached(result)
+        body = (f"Equal.trans(S.Value,{here.pretty()},\n    {middle.pretty()},\n    {spoken.pretty()},\n"
                 f"    {step},\n    {self.joined(middle, result, proofs)})")
-        self.helpers.append(f"def from{at}({self.binders}) ->\n  {{{here.pretty()} ==\n   {result.pretty()} : S.Value}}:\n  {body}")
+        self.helpers.append(f"def from{at}({self.binders}) ->\n  {{{here.pretty()} ==\n   {spoken.pretty()} : S.Value}}:\n  {body}")
         return f"from{at}({self.args})", result
+
+    def reached(self, value):
+        return value
 
     def view(self, walk, frame, value, runs, kept):
         """Name the code of this turn, and list the code whose first statement the runner looks at."""
@@ -220,10 +237,16 @@ class Stages:
                 return True, found
         return False, None
 
+    def fuel(self, count):
+        return Term("#", (count,))
+
+    def running(self, value):
+        return value.name == RUN
+
     def joined(self, before, after, proofs):
         if before == after:
             return "{==}"
-        if before.name == RUN:
+        if self.running(before):
             return next(proofs)
         test, a, b = before.args
         _, c, d = after.args
@@ -251,3 +274,56 @@ class Stages:
             out.append(f"def {name.name}() -> W.Code:\n  {ahead_of(code, inner).pretty()}")
         return out
 
+
+class Named(Stages):
+    """The same turns with a name for each walk and each record.
+
+    A record of many tables is long, and every lemma that joins two turns
+    would check it several times.
+    """
+
+    def __init__(self, book, types):
+        super().__init__(book, types)
+        self.places, self.results = {}, {}
+
+    def place(self, at, fuel, walk, frame, code):
+        """The run from this turn on. The function `code` spells each piece of code that is still ahead."""
+        depth, record, fields, *rest = frame
+        pieces = list(dict.fromkeys(self.pieces(walk)))
+        here = tuple(Term(f"${n}") for n in self.types)
+        if at not in self.places:
+            self.places[at] = f"walk{at}", f"fields{at}"
+            names = {piece: Term(f"$x{i}") for i, piece in enumerate(pieces)}
+            state, start, plan, routes = walk.args
+            shape = Term(walk.name, (called(state, lambda c: names.get(c, c)), names.get(start, start), plan,
+                                     self.routes(routes, lambda c: names.get(c, c))))
+            binders = self.binders + "".join(f", +{x.name[1:]}: W.Code" for x in names.values())
+            self.helpers.append(f"def walk{at}({binders}) -> W.Walk:\n  {shape.pretty()}")
+            self.helpers.append(f"def fields{at}({self.binders}) -> W.Slot:\n  {fields.pretty()}")
+            run = self.run(Term("$fuel"), Term(f"walk{at}", (*here, *names.values())), (depth, record, Term(f"fields{at}", here), *rest))
+            self.helpers.append(f"def at{at}({binders}, +fuel: Nat) -> S.Value:\n  {run.pretty()}")
+        return Term(f"at{at}", (*here, *map(code, pieces), fuel))
+
+    def fuel(self, count):
+        """The kernel compares two runs at once only when their fuel is spelled alike."""
+        return reduce(lambda n, _: Term(".Succ", (n,)), range(count), Term(".Zero"))
+
+    def running(self, value):
+        return value.name.startswith("at") and value.name[2:].isdigit()
+
+    def reached(self, value):
+        """A name for a result, which every lemma after a turn repeats."""
+        if value not in self.results:
+            self.results[value] = Term(f"result{len(self.results)}", tuple(Term(f"${n}") for n in self.types))
+            self.helpers.append(f"def {self.results[value].name}({self.binders}) -> S.Value:\n  {value.pretty()}")
+        return self.results[value]
+
+    def standing(self, at, fuel, walk, frame):
+        return self.place(at, fuel, walk, frame, self.named)
+
+    def stated(self, goal, here, value, following, kept):
+        at, walk, frame = here
+        fuel = Term("$fuel")
+        start = self.place(at, Term(".Succ", (fuel,)), walk, frame, kept.__getitem__)
+        after = {run: self.place(place, fuel, run.args[2], (run.args[0], *run.args[3:]), kept.__getitem__) for run, place in following}
+        return f"{{{start.pretty()} ==\n   {replaced(value, after).pretty()} : S.Value}}"

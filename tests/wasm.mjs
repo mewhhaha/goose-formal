@@ -43,10 +43,11 @@ import { chooseRecord, scanFlags, storeByte } from "./scan_flags.mjs";
 import { fallsThrough, runBranches } from "./fall_through.mjs";
 import { placed, recordPositions } from "./record_positions.mjs";
 import { byValue, recordValues } from "./record_values.mjs";
+import { readyFunctions, readyFunction } from "./ready_functions.mjs";
 import { buildsRecord, builtRecords } from "./built_records.mjs";
 import { scanRegion } from "./scan_region.mjs";
 import { boundedLength, byteCursor, cursorMatch } from "./byte_cursor.mjs";
-import { cacheRound, typeHash } from "./cache_round.mjs";
+import { cacheRound, fieldOrd, typeHash } from "./cache_round.mjs";
 import { cellMasks, dirtyList, idleGrowth, innerRead, islandCount, liveCell, pairWrites, setLive } from "./pair_writes.mjs";
 import { decimal } from "./decimal_text.mjs";
 import { imageCaller, recursiveLayout } from "./recursive_layout.mjs";
@@ -183,7 +184,7 @@ const profiled = wasm.empty_pages ? expose(expose(globals, 6, 3, "u"), 8, 3, "a"
   : wasm.spare_bytes || wasm.spare_lengths || wasm.empty_channels || wasm.growth_stride
     ? expose(globals, 11, 3, "a") : globals;
 const listed = loopFunctions[name]?.list ? expose(expose(profiled, 3, 3, "n"), 9, 3, "e") : profiled;
-const module = new WebAssembly.Module((wasm.growth_stride || wasm.procedure) && wasm.scratch_bytes
+const module = new WebAssembly.Module((wasm.growth_stride || wasm.procedure || wasm.recursive) && wasm.scratch_bytes
   ? expose(listed, 10, 3, "l") : listed);
 const imports = {};
 for (const dependency of WebAssembly.Module.imports(module)) {
@@ -298,11 +299,18 @@ function programTables(nodes, types, symbols, destinations) {
   rows(48, 1133, 112, symbols, [["token", 0], ["type", 8], ["node", 16], ["flags", 40], ["next", 48], ["owner", 56], ["index", 72],
                                  ["parent", 96], ["component", 104]]);
   if (destinations) rows(53, 1173, 67, destinations, [["type", 0], ["elements", 24, 8]], c);
-  const readOnly = run => {
+  // A function may write to its own stack frame, and with calls to `room` bytes.
+  const readOnly = (run, room = 0) => {
     const before = Buffer.from(bytes);
     run();
     assert.equal(instance.exports.memory.buffer, memory);
     assert.equal(instance.exports.a.value, 0);
+    const own = Math.max(room, wasm.scratch_bytes ?? 0);
+    if (own) {
+      const {value} = instance.exports.s;
+      assert(value + own <= start);
+      bytes.copy(before, value, value, value + own);
+    }
     assert(bytes.equals(before));
   };
   return {p, c, bytes, rows, readOnly};
@@ -339,7 +347,7 @@ const memarg = {
   wc_load: [[0x28, 2], [0x29, 3]], wc_store: [[0x36, 2], [0x37, 3]],
   ws_load: [[0x29, 3], [0xfd, 0, 3]], ws_store: [[0x37, 3], [0xfd, 11, 3]],
 };
-if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)) {
+if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_message"].includes(name)) {
   const memory = Buffer.from(instance.exports.memory.buffer);
   const hosts = [
     "write", "print_i64", "print_u64", "print_f64", "print_f32", "print_bool",
@@ -347,11 +355,19 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     "thread_spawn", "thread_wait", "qput", "qget", "qpoll", "qlimit",
   ];
   const kinds = new Map([[2n, "a float"], [3n, "a bool"], [4n, "a string"]]);
+  const failures = new Map([
+    [0n, "reference or slice binding changes its committed root lifetime depth\n  help: rebind a new variable or keep the target storage at the same lifetime depth (§5.1)"],
+    [1n, "stored reference does not outlive the storage that receives it\n  help: store an owned copy or move the referenced storage to an outer scope that outlives the destination (§5.1)"],
+  ]);
+  const returned = "returned reference points into this invocation's local or temporary storage\n  help: return an owned value or a reference derived from a caller-provided parameter (§5.1)";
+  const wanted = (arg) => name === "cg_host_name" ? (hosts[arg] ?? "exit")
+    : name === "life_failure_message" ? (failures.get(arg) ?? returned) : (kinds.get(arg) ?? "an integer");
   function checkText(arg, expected) {
     const packed = call(arg);
     const at = Number(packed & 0xffffffffn);
-    assert.equal(packed >> 32n, BigInt(expected.length));
-    assert.deepEqual(memory.subarray(at, at + expected.length), Buffer.from(expected));
+    const bytes = Buffer.from(expected);
+    assert.equal(packed >> 32n, BigInt(bytes.length));
+    assert.deepEqual(memory.subarray(at, at + bytes.length), bytes);
   }
   if (name === "check_const_what") {
     const checker = 2048;
@@ -362,9 +378,9 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     console.log(name, "passed both checker flags");
   } else {
     const inputs = [-(1n << 63n), -1n, ...Array.from({length: 19}, (_, i) => BigInt(i)),
-      (1n << 32n) + 2n, (1n << 63n) - 1n];
+      (1n << 32n) + 1n, (1n << 32n) + 2n, (1n << 63n) - 1n];
     for (const arg of inputs) {
-      checkText(arg, name === "cg_host_name" ? (hosts[arg] ?? "exit") : (kinds.get(arg) ?? "an integer"));
+      checkText(arg, wanted(arg));
     }
     console.log(name, inputs.length, "returned byte views passed");
   }
@@ -894,6 +910,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     }
     assert(bytes.equals(before));
   }
+} else if (readyFunctions.includes(name)) {
+  readyFunction(name, call, instance.exports.memory, signature);
 } else if (buildsRecord(name, signature)) {
   builtRecords(name, call, instance.exports.memory, instance.exports.s, wasm.scratch_bytes);
 } else if (byValue(name, signature)) {
@@ -1114,7 +1132,21 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
 } else if (name in loopFunctions) {
   loopFunction(name, call, programTables, instance.exports, dir, wasm.scratch_bytes);
 } else if (name in recursiveQueries) {
-  recursiveQuery(name, call, programTables);
+  // A trap leaves the stack pointer inside the frames that it cut off.
+  const {s} = instance.exports, top = s?.value;
+  const framed = (...values) => {
+    let after = top;
+    try {
+      const answer = call(...values);
+      after = s.value;
+      return answer;
+    } finally {
+      s.value = top;
+      assert.equal(after, top);
+    }
+  };
+  const {l} = instance.exports, size = wasm.scratch_bytes;
+  recursiveQuery(name, size ? framed : call, programTables, size && {size, most: Math.floor((l.value - top) / size)});
 } else if (name === "check_bottom") {
   bottomCheck(call, programTables);
 } else if (name === "check_float_constant_tree") {
@@ -4067,6 +4099,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   ({set_live: liveCell, set_cell: cellMasks, reserve: idleGrowth, hold: innerRead, set_contents: islandCount,
     mark_cell: dirtyList, mark_root: dirtyList, life_mark_dirty_gcell: dirtyList, life_mark_dirty_groot: dirtyList, life_set_live: setLive,
   }[name] ?? pairWrites)(name, call, instance.exports.memory, signature, wasm);
+} else if (name === "life_fpw_field_ord") {
+  fieldOrd(name, call, instance.exports.memory, signature);
 } else if (name === "life_fpw_hash_type") {
   typeHash(name, call, instance.exports.memory, signature);
 } else if (name === "cache_rotr32" || name === "cache_rotl64") {

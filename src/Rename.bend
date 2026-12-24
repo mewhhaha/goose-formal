@@ -59,6 +59,7 @@ def move(e: G.Expr,+m: Moves) -> G.Expr:
     case G.RankedLayout{r,t,n,k,s}: G.RankedLayout{name(slots(m),r),t,n,name(slots(m),k),s}
     case G.RankedRegion{r,t,n,k,s,a,u,f,w}: G.RankedRegion{name(slots(m),r),t,n,name(slots(m),k),s,a,u,f,w}
     case G.RankedTail{r,t,n,k,s,a,u,f,w,c,l}: G.RankedTail{name(slots(m),r),t,n,name(slots(m),k),s,a,u,f,w,c,l}
+    case G.RankedFrame{r,t,n,k,s,a,u,f,w,c,l,z}: G.RankedFrame{name(slots(m),r),t,n,name(slots(m),k),s,a,u,f,w,c,l,z}
     case G.RankedStorage{r,t,n,k,s,a,u,f,w}: G.RankedStorage{name(slots(m),r),t,n,name(slots(m),k),s,a,u,f,w}
     case G.RankedImage{r,t,n,k,s,a}: G.RankedImage{name(slots(m),r),t,n,name(slots(m),k),s,a}
     case G.Walk{r,f,c,a,b,d,s,t}: G.Walk{name(slots(m),r),f,name(slots(m),c),move(a,m),move(b,m),move(d,m),move(s,m),move(t,m)}
@@ -112,6 +113,7 @@ def good(e: G.Expr,+m: Names) -> Bool:
     case G.RankedLayout{r,t,n,k,s}: both(known(m,r),known(m,k))
     case G.RankedRegion{r,t,n,k,s,a,u,f,w}: both(known(m,r),known(m,k))
     case G.RankedTail{r,t,n,k,s,a,u,f,w,c,l}: both(known(m,r),known(m,k))
+    case G.RankedFrame{r,t,n,k,s,a,u,f,w,c,l,z}: both(known(m,r),known(m,k))
     case G.RankedStorage{r,t,n,k,s,a,u,f,w}: both(known(m,r),known(m,k))
     case G.RankedImage{r,t,n,k,s,a}: both(known(m,r),known(m,k))
     case G.Walk{r,f,c,a,b,d,s,t}:

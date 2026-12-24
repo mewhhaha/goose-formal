@@ -49,6 +49,8 @@ function signed(n) {
 // Each part is either an access, which may add an event, or plain bytes.
 const read = slot => ({event: 32, slot}), write = slot => ({event: 33, slot});
 const programs = {
+  cg_sp_dropnode: ([start, tree, node], wide) => [...programs.cg_sp_node_ptr([start, node], wide),
+    read(tree), [41, 3, 16], [55, 3, 8], read(tree), read(node), [55, 3, 16]],
   cg_wire_advance: ([cursor, amount], wide) => [read(cursor),
     [wide ? 66 : 65, ...signed(wide ? amount : BigInt.asIntN(32, amount))], [wide ? 124 : 106], write(cursor)],
   cg_sp_node_ptr: ([start, node], wide) => [read(start), read(node), [66, 9, 134], ...(wide ? [[124]] : [[167], [106]])],
@@ -119,13 +121,14 @@ function check(args, {enabled, wide, offset, prior, params, slot = 0n, used = 0}
 }
 
 const slots = [0n, 6n, 7n, 127n, 128n, 16384n, 2147483647n, -1n, -2147483648n];
-const values = name !== "cg_sp_node_ptr"
+const values = !name.startsWith("cg_sp_")
   ? [0n, 63n, 64n, -64n, -65n, 8191n, 8192n, -8193n, 2147483648n, -(1n << 63n), (1n << 63n) - 1n] : slots;
 for (const enabled of [false, true]) for (const wide of [false, true]) {
   for (const [offset, prior, params] of [[0, 0, 7n], [3, 5, 0n], [257, 2, 128n]]) {
     for (const first of slots) for (const second of values) {
       if (framed) check([second], {enabled, wide, offset, prior, params, slot: first, used: count % 2});
       else if (name === "cg_restore_publications") { if (second === 0n) check([first], {enabled, wide, offset, prior, params}); }
+      else if (name === "cg_sp_dropnode") check([first, second, slots[count % slots.length]], {enabled, wide, offset, prior, params});
       else check([first, second], {enabled, wide, offset, prior, params});
     }
   }

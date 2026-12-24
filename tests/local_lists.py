@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -76,6 +77,7 @@ def cursors():
         "fresh": steps(*start, rounds, *push(7), *finally_),
         "below a block": steps(*start, *cursor, rounds, *ends, *late, *finish, *finally_),
         "below a guard": steps(*start, *cursor, "True32{}", ("IfVoid", [rounds]), *ends, *late, *finish, *finally_),
+        "opened twice": steps(*start, rounds, *push(7), get(2), "WriteChannels{}", get(1), "WriteFrame{}", *start[1:], rounds, *push(7), *finally_),
         "in a guard": steps(*start, "True32{}", ("IfVoid", [rounds]), *push(7), *finally_),
     }
 
@@ -120,7 +122,37 @@ def fixture(goosew):
         result = subprocess.run(["bend", "Cases.bend"], cwd=tmp, capture_output=True, text=True)
         assert result.returncode == 0 and "ALL PROOFS CHECK" in result.stdout, (result.stdout + result.stderr)[:3000]
     print(f"Ran {len(cases) - len(changes) - len(old)} cases with a local array and refused {len(changes) + len(old)} broken programs")
+    copied()
     operands()
+
+
+def copied():
+    """Run a function that asks a table first, with the compiled copy of the loops of its callee."""
+    done = subprocess.run([sys.executable, ROOT / "gooxedo", "goals", Path(__file__).with_suffix(".goose"), "guarded", "--library",
+                           "--wasm", "-O2"], check=True, capture_output=True, text=True)
+    folder = Path(done.stdout.split()[-1])
+    try:
+        # Keep the definitions of the target, without its open goals.
+        text = (folder / "Target.bend").read_text()
+        (folder / "Code.bend").write_text(text[:text.index("\nlaw linkage")])
+        limits, = set(re.findall(r"inputs\([^)]*\), m, (.*?)\) == G\.eval", text))
+        chain, cycle = "[[0n, 1n, 1n], [0n, 2n, 1n], [0n, 0n, 6n]]", "[[0n, 1n, 1n], [0n, 0n, 1n]]"
+        cases = [(chain, "[]", 0, YES), (cycle, "[]", 1, NO), (cycle, "[[0n, 0n]]", 0, NO), (cycle, "[[0n, 2n]]", 0, YES),
+                 (chain, "[[0n, 1n]]", 0, NO), (chain, "[[0n, 1n]]", 1, YES), (chain, "[]", 3, FAULT)]
+        parts = ["import Base", *(f"import ./{name}.bend as {short}" for name, short in
+                                  [("Semantics", "S"), ("Wasm", "W"), ("Goose", "G"), ("Capture", "C"), ("Code", "T")])]
+        for i, (types, nodes, start, value) in enumerate(cases):
+            given = f"{types}, {nodes}, {start}n"
+            bound = limits.replace("S.rows(p0)", f"S.rows({types})")
+            parts.append(f"law machine{i}: {{W.listing(T.code(), T.inputs({given}, 4096n, 8192n, 12288n), 4096n, {bound}) == {value} : S.Value}}\n"
+                         f"def machine{i}(): {{==}}\n"
+                         f"law source{i}: {{G.eval(C.tree(), C.inputs({given}), S.Exact{{}}) == {value} : S.Value}}\ndef source{i}(): {{==}}")
+        (folder / "Cases.bend").write_text("\n".join(parts) + "\n")
+        result = subprocess.run(["bend", "Cases.bend"], cwd=folder, capture_output=True, text=True)
+        assert result.returncode == 0 and "ALL PROOFS CHECK" in result.stdout, (result.stdout + result.stderr)[:3000]
+    finally:
+        shutil.rmtree(folder)
+    print(f"Ran {len(cases)} cases of a function that contains a copy of its callee's loops")
 
 
 def operands():

@@ -211,6 +211,7 @@ def entered(h: H.State,t: H.Item,+env: G.Env,+p: S.Policy,+code: G.Expr,run: Run
     S.Good{H.atom(H.absorb(h,t))} : S.Value}:
   match t:
     case H.Marker{+bits}: run(h,H.Marker{bits},env)
+    case H.Ones{}: run(h,H.Ones{},env)
     case H.Cell{+x}: run(h,H.Cell{x},env)
 
 def left_calls(+first: List<&2,List<&2,Nat>>,+second: List<&2,List<&2,Nat>>,+i: Nat,+p: S.Policy,

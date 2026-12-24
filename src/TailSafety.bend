@@ -1,9 +1,11 @@
 import Base
+import ./FrameGraph.bend as FG
 import ./ImageTypeRule.bend as X
 import ./WidthEffect.bend as Q
 import ./RegionGraphFrame.bend as T
 import ./RegionGraphPreserve.bend as RP
 import ./RunRule.bend as RR
+import ./RegionCacheFrame.bend as CF
 import ./Semantics.bend as S
 import ./Signed.bend as Z
 import ./SizeBounds.bend as B
@@ -27,7 +29,7 @@ def live(+xs: U.Rows(),+ys: U.Rows(),+zs: U.Rows(),+log: T.Trace,+i: Nat,
 # A column that no query revises still has its first value.
 def read(+xs: U.Rows(),+ys: U.Rows(),+zs: U.Rows(),+log: T.Trace,+i: Nat,+c: Nat,-next: @+v: Nat -> X.Reply,
          +done: T.Done(xs,ys,zs,log),+safe: T.Safe(xs,ys,log),
-         stable: {F.stable(F.Cell{i,c}) == True{} : Bool},apart: {Nat.is_ne(c,27n) == True{} : Bool},
+         stable: {F.stable(F.Cell{i,c}) == True{} : Bool},apart: {CF.unaltered(F.Cell{i,c}) == True{} : Bool},
          inside: {Nat.is_lt(i,S.rows(ys)) == True{} : Bool},
          good: V.Good(xs,ys,next(S.cell(S.row_at(ys,i),c)))) -> V.Good(xs,ys,U.cell(zs,i,c,next)):
   %Equal.sym(Nat,S.cell(S.row_at(zs,i),c),S.cell(S.row_at(ys,i),c),P.cell(xs,ys,zs,log,i,c,done,safe,stable,apart)) :
@@ -174,7 +176,7 @@ def first(+xs: U.Rows(),+ys: U.Rows(),+zs: U.Rows(),+log: T.Trace,+k: Nat,+a: Bo
       V.also(xs,ys,U.flip(U.permit(v,r)),f,g,
         V.also(xs,ys,U.permit(v,r),U.keep(False{}),U.keep(True{}),
           V.permitted(xs,ys,v,r,V.admits(xs,zs,k,here,open),
-            V.asked(xs,ys,zs,log,Q.Run{k},r,{==},V.selfrun(xs,zs,k,here,open),done,safe)),
+            V.asked(xs,ys,zs,log,Q.Run{k},r,{==},{==},V.selfrun(xs,zs,k,here,open),done,safe)),
           V.keep(xs,ys,False{}),V.keep(xs,ys,True{})),
         +ts => +later => +did => +kept => yes(ts,later,did,kept,row,both),no)
 
@@ -352,14 +354,52 @@ def choose(+n: Nat,+xs: U.Rows(),+ys: U.Rows(),+zs: U.Rows(),+log: T.Trace,+i: N
         +shut => (log,done,safe))),
     +other => (log,done,safe))
 
+# A positive answer comes from a record with a tail field. Later queries
+# may read it from the cache, so the history records that fact.
+def Truthful(+b: Bool,r: X.Reply) -> Data:
+  match r:
+    case X.Failed{}: {True{} == True{} : Bool}
+    case X.Flagged{a,_}: {Bool.or(Bool.not(a),b) == True{} : Bool}
+
+def certain(+r: X.Reply) -> Truthful(True{},r):
+  match r:
+    case X.Failed{}: {==}
+    case X.Flagged{+a,_}: V.later(Bool.not(a))
+
+def truthful(+a: Bool,+l: Bool,+r: Bool,+t: Bool,+zs: U.Rows(),+yes: X.Reply) ->
+  Truthful(Bool.and(Bool.and(a,Bool.not(Bool.and(a,r))),t),Bool.pick(X.Reply,a,Bool.pick(X.Reply,l,
+    Bool.pick(X.Reply,Bool.and(Bool.not(r),t),yes,X.Flagged{False{},zs}),X.Failed{}),X.Flagged{False{},zs})):
+  match a l r t:
+    case False{} _ _ _: {==}
+    case True{} False{} _ _: {==}
+    case True{} True{} True{} _: {==}
+    case True{} True{} False{} False{}: {==}
+    case True{} True{} False{} True{}: certain(yes)
+
+def sound(+xs: U.Rows(),+ys: U.Rows(),+zs: U.Rows(),+log: T.Trace,+i: Nat,+done: T.Done(xs,ys,zs,log),+safe: T.Safe(xs,ys,log),+yes: X.Reply) ->
+  Truthful(FG.ends(xs,S.row_at(ys,i)),shaped(xs,X.Flagged{False{},zs},yes,S.cell(S.row_at(zs,i),0n),S.cell(S.row_at(zs,i),3n),S.cell(S.row_at(zs,i),16n))):
+  +row = S.row_at(ys,i)
+  +new = S.row_at(zs,i)
+  +no : X.Reply = X.Flagged{False{},zs}
+  +d = S.cell(row,3n)
+  +t = S.cell(row,16n)
+  +e = FG.ends(xs,row)
+  %Equal.sym(Nat,S.cell(new,0n),S.cell(row,0n),P.cell(xs,ys,zs,log,i,0n,done,safe,{==},{==})) :
+    Truthful(e,shaped(xs,no,yes,_,S.cell(new,3n),S.cell(new,16n)))
+  %Equal.sym(Nat,S.cell(new,3n),d,P.cell(xs,ys,zs,log,i,3n,done,safe,{==},{==})) :
+    Truthful(e,shaped(xs,no,yes,S.cell(row,0n),_,S.cell(new,16n)))
+  %Equal.sym(Nat,S.cell(new,16n),t,P.cell(xs,ys,zs,log,i,16n,done,safe,{==},{==})) :
+    Truthful(e,shaped(xs,no,yes,S.cell(row,0n),d,_))
+  truthful(G.named(row),Nat.is_lt(d,S.rows(xs)),D.root(S.row_at(xs,d)),D.nonnegative(t),zs,yes)
+
 def commit(+xs: U.Rows(),+ys: U.Rows(),+i: Nat,+r: X.Reply,+inside: {Nat.is_lt(i,S.rows(ys)) == True{} : Bool},
-           good: V.Good(xs,ys,r)) -> V.Good(xs,ys,U.commit(i,r)):
+           +sound: Truthful(FG.ends(xs,S.row_at(ys,i)),r),good: V.Good(xs,ys,r)) -> V.Good(xs,ys,U.commit(i,r)):
   match r:
     case X.Failed{}: good
     case X.Flagged{+b,+zs}:
       (+log,+done,+safe) = good
       V.only(xs,ys,Nat.is_lt(i,S.rows(zs)),X.Flagged{b,U.changed(zs,i,b)},live(xs,ys,zs,log,i,done,safe,inside),
-        (T.Query{log,Q.Answer{i,b}},T.queried(xs,ys,zs,log,Q.Answer{i,b},done),safe))
+        (T.Query{log,Q.Answer{i,b}},T.queried(xs,ys,zs,log,Q.Answer{i,b},done),both(Bool.or(Bool.not(b),FG.ends(xs,S.row_at(ys,i))),T.safe(xs,ys,log),sound,safe)))
 
 def select(+xs: U.Rows(),+ys: U.Rows(),+zs: U.Rows(),+log: T.Trace,+h: Maybe<&2,D.Class>,+r: X.Reply,
            done: T.Done(xs,ys,zs,log),safe: T.Safe(xs,ys,log),good: V.Good(xs,ys,r)) ->
@@ -385,7 +425,7 @@ def query(+n: Nat,+xs: U.Rows(),+ys: U.Rows(),+zs: U.Rows(),+log: T.Trace,+i: Na
       +inside = H.inside(i,ys,old)
       V.only(xs,ys,Bool.and(a,b),v,both(a,b,live(xs,ys,zs,log,i,done,safe,inside),K.left(B.small(i),named(n,xs,ys,i),facts)),
         select(xs,ys,zs,log,U.lookup(zs,i),U.commit(i,r),done,safe,
-          commit(xs,ys,i,r,inside,choose(n,xs,ys,zs,log,i,done,safe,inside,K.right(B.small(i),named(n,xs,ys,i),facts),next)))))
+          commit(xs,ys,i,r,inside,sound(xs,ys,zs,log,i,done,safe,U.inspect(U.Checked{},xs,zs,i,child(n,xs))),choose(n,xs,ys,zs,log,i,done,safe,inside,K.right(B.small(i),named(n,xs,ys,i),facts),next)))))
 
 def run(+n: Nat,+xs: U.Rows(),+ys: U.Rows()) -> Child(n,xs,ys):
   match n:

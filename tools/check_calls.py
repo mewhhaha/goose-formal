@@ -19,7 +19,7 @@ from types import SimpleNamespace
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from trusted import modulecheck
-from trusted.capture import Selector, capture_root
+from trusted.capture import Selector, called_functions, capture_root
 from trusted.contracts import parse_contracts, unique_keys
 from trusted.specializations import byte_predicate, byte_writer
 
@@ -47,7 +47,7 @@ def member(request, evidence):
             rules[rule["index"]] = canonical(rule["requires"])
             if "returns" in rule:
                 summaries[rule["index"]] = canonical(rule["returns"])
-    calls = [dict(index=fn["index"], root=fn["root"], function=fn["function"]) for fn in evidence["functions"][1:]]
+    calls = [dict(index=fn["index"], root=fn["root"], function=fn["function"]) for fn in called_functions(evidence["functions"])]
     return dict(function=request.function, contracts=request.contracts, entry=entry, returns=returns,
                 rules=rules, summaries=summaries, calls=calls)
 

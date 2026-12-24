@@ -15,8 +15,8 @@ export function load(path) {
 }
 
 // Tests are [name, key, result, writes, initial]. Both lists hold
-// [row, memo flags, tag = row, cached width]. A row with no entry starts
-// cold, and a missing width leaves the width cache alone.
+// [row, memo flags, tag = row, cached width, cached frame size]. A row with
+// no entry starts cold, and a missing number leaves its cache alone.
 export function exercise(raw, index, types, nodes, tests, calls = 2) {
   assert(WebAssembly.validate(raw));
   const module = new WebAssembly.Module(expose(expose(expose(raw, index), 11, 3, "a"), 1, 3, "s"));
@@ -50,12 +50,14 @@ export function exercise(raw, index, types, nodes, tests, calls = 2) {
     mem.fill(0xff, at + 160, at + TYPE);
   });
   const base = Buffer.from(mem), expected = Buffer.from(mem);
+  // JSON has no undefined, so a missing width or size also comes as null.
   function set(entries) {
-    for (const [i, flags, tag = i, width] of entries) {
+    for (const [i, flags, tag = i, width, frame] of entries) {
       const at = start + i * TYPE + 160;
       expected.writeInt32LE(tag, at);
       expected.writeUInt32LE(flags, at + 4);
-      if (width !== undefined) expected.writeInt32LE(width, at + 16);
+      if (frame != null) expected.writeBigInt64LE(BigInt(frame), at + 8);
+      if (width != null) expected.writeInt32LE(width, at + 16);
     }
   }
   for (const [name, key, result, writes = [], initial = []] of tests) {

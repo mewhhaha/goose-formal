@@ -65,12 +65,14 @@ def check_bytes(folder, receipt):
     store = nodes[blocks["next"]]
     changes += [(nodes[store["left"]], "type_id", 5), (nodes[store["right"]], "type_id", 8)]
     reject_ir(ir, root, changes)
-    for goal, label, before, after in [
-        ("SpongeMix.part4", "block stride", "200742087c2107", "200742107c2107"),
-        ("SpongeBytes.byte1", "byte order", "42088684", "42108684"),
-        ("SpongeTrip.head", "block bound", "20072014550d01", "20072014590d01"),
-        ("SpongeEntire.head", "tail predicate", "20072001422088590d00", "20072001422088550d00"),
-        ("SpongeFold.load", "tail shift", "200342087c2103", "200342107c2103"),
-        ("SpongeStore.work1", "state writeback", "20042102", "20052102"),
+    # The lemmas about the sponge run a fixed copy of this body. The proof
+    # compares the compiled code with that copy in one place.
+    for label, before, after in [
+        ("block stride", "200742087c2107", "200742107c2107"),
+        ("byte order", "42088684", "42108684"),
+        ("block bound", "20072014550d01", "20072014590d01"),
+        ("tail predicate", "20072001422088590d00", "20072001422088550d00"),
+        ("tail shift", "200342087c2103", "200342107c2103"),
+        ("state writeback", "20042102", "20052102"),
     ]:
-        reject_wasm(folder, receipt, [(label, before, after)], goal, isolated=True)
+        reject_wasm(folder, receipt, [(label, before, after)], "shell", isolated=True)

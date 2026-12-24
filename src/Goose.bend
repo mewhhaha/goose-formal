@@ -41,6 +41,7 @@ type Expr is Data:
   RankedStorage{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, fixed: Nat}
   RankedPrefix{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays}
   RankedTail{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, fixed: Nat, memo: S.WidthMemo, tails: S.Tails}
+  RankedFrame{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, fixed: Nat, memo: S.WidthMemo, tails: S.Tails, frames: S.Frames}
   RankedImage{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays}
   SearchVia{record: Nat, field: Nat, key: Nat, narrow: Bool, target: Nat, other: Nat, column: Nat, small: Bool, wanted: Nat, start: Expr}
   Search{record: Nat, field: Nat, key: Nat, narrow: Bool, column: Nat, small: Bool, wanted: Nat, start: Expr}
@@ -373,6 +374,9 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case RankedTail{record,types,nodes,key,shape,arrays,tuple,first,fixed,memo,tails}:
       +owner = lookup(env,record)
       S.ranked_tail(shape,arrays,tuple,first,fixed,memo,tails,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
+    case RankedFrame{record,types,nodes,key,shape,arrays,tuple,first,fixed,memo,tails,frames}:
+      +owner = lookup(env,record)
+      S.ranked_frame(shape,arrays,tuple,first,fixed,memo,tails,frames,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
     case RankedStorage{record,types,nodes,key,shape,arrays,tuple,first,fixed}:
       +owner = lookup(env,record)
       S.ranked_storage(shape,arrays,tuple,first,fixed,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
@@ -1088,6 +1092,30 @@ def rank_scopes(e: Expr, env: Env) -> Expr:
 
 def prepare(+e: Expr, env: Env) -> Expr:
   Bool.pick(Expr,needs_expansion(e,True{}),expand(e,env),e)
+
+def larger(a: Nat, b: Nat) -> Nat:
+  match a b:
+    case 0n n: n
+    case 1n+n 0n: 1n+n
+    case 1n+n 1n+k: 1n+larger(n,k)
+
+# The most visits that preparation gives a traversal of the text, wherever
+# a caller binds it. This bounds the trips of each compiled loop. The rest
+# of a traversal is in its own body and is not searched for another one. A
+# machine that runs out of trips faults, so any other number is safe too.
+def trips(e: Expr, +env: Env) -> Nat:
+  match e:
+    case Let{+slot, +x, rest}:
+      larger(trips(x,env),trips(rest,extend_scope(slot,x,env)))
+    case If{test, yes, no}:
+      larger(trips(yes,env),trips(no,env))
+    case Block{body}: trips(body,env)
+    case Call{index, frame}: trips(frame,env)
+    case Update{symbol, ordinal, value}: trips(value,env)
+    case Return{result}: trips(result,env)
+    case Share{value}: trips(value,env)
+    case Across{source, body}: S.visits(lookup(env,source))
+    case _: 0n
 
 def eval(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
   execute(prepare(e,env),env,policy)

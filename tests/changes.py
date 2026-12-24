@@ -154,6 +154,11 @@ def quoting(folder, record, target, callee=None):
     body = data[target["instruction_offset"]:target["end_offset"]]
     arities = dict(record["wasm"]["calls"])
     flags = {g["address"] for g in record["signature"].get("globals", [])}
+    records = capture.projected_records({"projected": record["signature"].get("projected")})
+    variables = {a for a, _ in capture.places(records[0], 1)} if records and records[0].get("variables") else set()
+    copies = record["wasm"].get("procedure") and any(
+        f["table"].get("append") and f["table"]["fields"] and f["table"]["stride"] == 8
+        for r in records for f in r["observed"] if "table" in f)
     # An empty alias list says nothing about string constants. Use the
     # original source evidence to distinguish packed views from powers of two.
     evidence = json.loads((folder / "capture.json").read_bytes())
@@ -165,10 +170,11 @@ def quoting(folder, record, target, callee=None):
     def quote(raw):
         byte_result = record["signature"]["results"] in ([6], [7], [8])
         images = None
-        if views or flags or record["signature"].get("writer") or "streams" in record["wasm"] or "report" in record["wasm"]:
+        if views or flags or record["signature"].get("writer") or "streams" in record["wasm"] or "report" in record["wasm"] or variables or copies:
             images = wasm.Static(flags, set(), views, set() if record["wasm"].get("static_views") else None,
-                                 record["wasm"].get("streams"), "report" in record["wasm"]
-                                 or "position" in (record["signature"].get("writer") or {}))
+                                 record["wasm"].get("streams"),
+                                 longest=wasm.longest_text(evidence, "streams" in record["wasm"] or "report" in record["wasm"]),
+                                 variables=variables, copies=bool(copies))
         code = wasm.Body.read(Reader(raw), arities.get, [], images, byte_result, loops, pushes).declaration(index)
         # A called recursion quotes its own call by the index alone.
         return code if index is None else code.replace(f"n, callee{index}(),", f"n, return{index}(),")

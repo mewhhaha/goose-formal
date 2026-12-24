@@ -22,3 +22,9 @@ fn collect(p: const Program&, ty: i64) -> i64 {
     while at < work.len { let t: const Kind& = p.types[work[at]]; at += 1; if t.kind > 0 { work.push(t.element); } }
     return work.len;
 }
+
+// Known answers come first. The compiler copies the walk into this function.
+fn guarded(p: const Program&, ty: i64) -> bool {
+    if ty < p.nodes.len { let known = p.nodes[ty].next; if known != 0 { return known == 2; } }
+    return reaches(p, ty);
+}

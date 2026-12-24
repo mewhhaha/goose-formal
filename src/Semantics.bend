@@ -2101,6 +2101,22 @@ def threshold(op: Op, inclusive: Bool, bits: Nat, x: Nat) -> Value:
 def lower_bound(+k: Nat, +x: Nat) -> Bool:
   Bool.or(Bool.not(Z.high(63n,x)),Z.high(Nat.sub(64n,k),1n+B.high(k,x)))
 
+# The order of x and the constant -2^k. For k above zero this waits for
+# x, so that comparing two programs does not write out the constant.
+def beside(+k: Nat, x: Nat) -> Cmp:
+  match x:
+    case 0n:
+      Z.compare(0n,B.boundary(True{},k))
+    case 1n+y:
+      Z.compare(1n+y,B.boundary(True{},k))
+
+def against(k: Nat, x: Nat) -> Cmp:
+  match k:
+    case 0n:
+      Z.compare(x,B.boundary(True{},0n))
+    case 1n+j:
+      beside(1n+j,x)
+
 # Compare the actual 64-bit pattern of a compact negative constant.
 # Equality works on bits, while ordered comparisons must inspect signs.
 def negative(op: Op, bits: Nat, x: Nat) -> Value:
@@ -2116,9 +2132,9 @@ def negative(op: Op, bits: Nat, x: Nat) -> Value:
     case SignedGe{}:
       bit(lower_bound(bits,x))
     case SignedGt{}:
-      bit(Cmp.is_gt(Z.compare(x,B.boundary(True{},bits))))
+      bit(Cmp.is_gt(against(bits,x)))
     case SignedLe{}:
-      bit(Cmp.is_le(Z.compare(x,B.boundary(True{},bits))))
+      bit(Cmp.is_le(against(bits,x)))
     case _:
       Fault{}
 
@@ -2163,6 +2179,8 @@ def with_flags(op: Op, a: Nat, xs: List<&2,Bool>) -> Value:
       bit(Bool.not(B.signed_below(B.digits(32n,a),B.truncate(32n,xs),True{})))
     case SignedGe32{}:
       bit(Bool.not(B.signed_below(B.digits(32n,a),B.truncate(32n,xs),False{})))
+    case Lt{}:
+      bit(B.unsigned_below(B.digits(64n,a),B.truncate(64n,xs),False{}))
     case Multiply{32n}:
       Good{Flags{B.digits(32n,by_literal(32n,a,xs))}}
     case Multiply{64n}:
@@ -3021,4 +3039,165 @@ def ranked_tail(shape: Layout,arrays: Arrays,tuple: Nat,first: Nat,fixed: Nat,me
   match nodes types:
     case Good{Table{xs}} Good{Table{+ys}}:
       bit(tail(1n+rows(ys),shape,arrays,tuple,first,fixed,memo,tails,xs,ys,start))
+    case _ _: Fault{}
+
+# A frame adds the frames of all fields, or of the last field when the
+# record ends in a growing tail. The magnitude below counts every branch,
+# so it bounds each partial sum. An old cached frame may be stale and is
+# charged at its actual size. An old tail answer must fit its record.
+type Frames is Data:
+  FrameColumns{size: Nat, tag: Nat, width: Nat, bit: Nat, answer: Nat, sort: Nat, owner: Nat, mark: Nat}
+
+# A table can hold a number that is no signed 64-bit word. It then counts
+# as itself, which is more than any sum may reach.
+def frame_size(+x: Nat) -> Nat:
+  Bool.pick(Nat,Z.high(64n,x),x,region_abs(x))
+
+def frame_hit(memo: WidthMemo,bit: Nat,+row: List<&2,Nat>,i: Nat) -> Bool:
+  match memo:
+    case WidthColumns{tag,flags,_,_}:
+      Bool.and(Nat.is_eq(cell(row,tag),B.low(32n,i)),B.test(bit,cell(row,flags)))
+
+def frame_cached(memo: WidthMemo,frames: Frames,+row: List<&2,Nat>,i: Nat) -> Nat:
+  match frames:
+    case FrameColumns{_,_,width,bit,_,_,_,_}:
+      Bool.pick(Nat,frame_hit(memo,bit,row,i),frame_size(cell(row,width)),0n)
+
+def frame_record(shape: Layout,+row: List<&2,Nat>) -> Bool:
+  match shape:
+    case Columns{k,a,_,d,_,_,_,_,_}: Bool.and(Nat.is_eq(cell(row,k),a),Cmp.is_ge(Z.compare(cell(row,d),0n)))
+
+def frame_decl(shape: Layout,row: List<&2,Nat>) -> Nat:
+  match shape:
+    case Columns{_,_,_,d,_,_,_,_,_}: cell(row,d)
+
+# A root owns its fields: it is a record whose declaration is marked.
+def frame_root(+shape: Layout,frames: Frames,+xs: List<&2,List<&2,Nat>>,+row: List<&2,Nat>) -> Bool:
+  match shape frames:
+    case Columns{k,a,b,d,f,n,c,+flags,p} FrameColumns{_,_,_,_,_,sort,owner,mark}:
+      +decl = row_at(xs,cell(row,d))
+      Bool.and(frame_record(Columns{k,a,b,d,f,n,c,flags,p},row),
+        Bool.and(Nat.is_eq(link(True{},cell(decl,sort)),owner),Nat.is_ne(B.single(mark,cell(decl,flags)),0n)))
+
+def frame_stop(tails: Tails,row: List<&2,Nat>) -> Nat:
+  match tails:
+    case TailColumns{t,_,_}: cell(row,t)
+
+def frame_ends(+shape: Layout,+tails: Tails,+frames: Frames,+xs: List<&2,List<&2,Nat>>,+row: List<&2,Nat>) -> Bool:
+  Bool.and(Bool.and(frame_record(shape,row),Bool.not(frame_root(shape,frames,xs,row))),
+    Cmp.is_ge(Z.compare(frame_stop(tails,row),0n)))
+
+def frame_last(shape: Layout,tails: Tails,xs: List<&2,List<&2,Nat>>,row: List<&2,Nat>) -> Nat:
+  match shape:
+    case Columns{_,_,_,_,_,_,c,_,_}: link(True{},cell(row_at(xs,frame_stop(tails,row)),c))
+
+# The queries for an image and for an array that refers to itself.
+def frame_image(+shape: Layout,+arrays: Arrays,tails: Tails,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) -> Bool:
+  match arrays tails:
+    case Elements{+k,+tag,+m,a,b,c,+key} TailColumns{_,grow,_}:
+      +here : Arrays = Elements{k,tag,m,a,b,c,key}
+      +row = row_at(ys,i)
+      Bool.and(Bool.and(tail_layout(shape,xs,ys,i),image(schedule(1n+rows(ys),2n+rows(xs)),shape,here,xs,ys,word(i))),
+        Bool.or(Nat.is_ne(cell(row,k),tag),Bool.or(Nat.is_ne(cell(row,m),grow),tail_image(shape,here,xs,ys,cell(row,key)))))
+
+# A root reads no tail answer. Any other type may read an old one.
+def frame_tail(+shape: Layout,+arrays: Arrays,+tuple: Nat,+first: Nat,+fixed: Nat,+memo: WidthMemo,+tails: Tails,+frames: Frames,
+               +xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,last: Bool) -> Bool:
+  match frames:
+    case FrameColumns{s,t,w,b,+answer,o,p,q}:
+      +here : Frames = FrameColumns{s,t,w,b,answer,o,p,q}
+      +row = row_at(ys,i)
+      +ends = frame_ends(shape,tails,here,xs,row)
+      Bool.and(Bool.or(Bool.not(frame_hit(memo,answer,row,i)),ends),
+        Bool.and(Bool.or(frame_root(shape,here,xs,row),
+            tail(1n+rows(ys),shape,arrays,tuple,first,fixed,memo,tails,xs,ys,word(i))),
+          Bool.pick(Bool,ends,Bool.and(Nat.is_lt(frame_stop(tails,row),rows(xs)),last),True{})))
+
+def frame_enum(shape: Layout,+row: List<&2,Nat>) -> Bool:
+  match shape:
+    case Columns{k,_,b,d,_,_,_,_,_}: Bool.and(Nat.is_eq(cell(row,k),b),Cmp.is_ge(Z.compare(cell(row,d),0n)))
+
+# The fields of a root and the payloads of an enum may have no type.
+def frame_loose(+shape: Layout,+frames: Frames,+xs: List<&2,List<&2,Nat>>,+row: List<&2,Nat>) -> Bool:
+  Bool.or(frame_root(shape,frames,xs,row),frame_enum(shape,row))
+
+def frame_links(shape: Layout,skip: Bool,loose: Bool,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+j: Nat,
+                child: @+k: Nat -> Bool,rest: @+v: Value -> Bool) -> Bool:
+  match shape:
+    case Columns{_,_,_,_,_,next,key,flags,pad}:
+      +row = row_at(xs,j)
+      +k = link(True{},cell(row,key))
+      +active = Bool.or(Bool.not(skip),Nat.is_eq(B.single(pad,cell(row,flags)),0n))
+      +inside = Bool.or(Bool.and(loose,Cmp.is_lt(Z.compare(k,0n))),Nat.is_lt(k,rows(ys)))
+      Bool.pick(Bool,Cmp.is_ge(Z.compare(j,0n)),
+        Bool.and(Nat.is_lt(j,rows(xs)),
+          Bool.and(Bool.pick(Bool,active,Bool.and(inside,child(k)),True{}),rest(word(link(True{},cell(row,next)))))),True{})
+
+def frame(plan: Schedule,+shape: Layout,+arrays: Arrays,+tuple: Nat,+first: Nat,+fixed: Nat,+memo: WidthMemo,+tails: Tails,
+          +frames: Frames,+skip: Bool,+loose: Bool,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,start: Value) -> Bool:
+  match plan start:
+    case Query{Visit{+sub,+rest}} Good{Word{+i}}:
+      +row = row_at(ys,i)
+      +outside = Bool.or(Cmp.is_lt(Z.compare(i,0n)),Cmp.is_ge(Z.compare(i,rows(ys))))
+      +last = frame(sub,shape,arrays,tuple,first,fixed,memo,tails,frames,False{},False{},xs,ys,word(frame_last(shape,tails,xs,row)))
+      +fields = frame(Visit{sub,rest},shape,arrays,tuple,first,fixed,memo,tails,frames,region_record(shape,row),
+        frame_loose(shape,frames,xs,row),xs,ys,region_head(shape,tuple,first,xs,row))
+      +width = Bool.or(Bool.not(frame_enum(shape,row)),tail_width(shape,arrays,tuple,first,memo,xs,ys,i))
+      Bool.or(outside,Bool.and(Bool.not(Z.high(31n,i)),Bool.and(frame_image(shape,arrays,tails,xs,ys,i),
+        Bool.and(Bool.or(Bool.not(frame_record(shape,row)),Nat.is_lt(frame_decl(shape,row),rows(xs))),
+          Bool.and(frame_tail(shape,arrays,tuple,first,fixed,memo,tails,frames,xs,ys,i,last),Bool.and(width,fields))))))
+    case Visit{sub,rest} Good{Word{+j}}:
+      frame_links(shape,skip,loose,xs,ys,j,
+        +k => frame(sub,shape,arrays,tuple,first,fixed,memo,tails,frames,False{},False{},xs,ys,word(k)),
+        +v => frame(rest,shape,arrays,tuple,first,fixed,memo,tails,frames,skip,loose,xs,ys,v))
+    case Visit{_,_} Good{Limit{True{},0n}}: True{}
+    case _ _: False{}
+
+# An image takes 24 bytes and a self-relative run 32. An encoded integer
+# in a root takes 10 bytes, and a pointer or a tail length takes 8.
+def frame_own(frames: Frames,+row: List<&2,Nat>) -> Nat:
+  match frames:
+    case FrameColumns{size,tag,_,_,_,_,_,_}: Nat.add(32n,Nat.add(frame_size(cell(row,size)),frame_size(cell(row,tag))))
+
+def frame_item(shape: Layout,skip: Bool,frames: Frames,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+j: Nat,
+               child: @+k: Nat -> Nat,rest: @+v: Value -> Nat) -> Nat:
+  match shape frames:
+    case Columns{_,_,_,_,_,next,key,flags,pad} FrameColumns{size,_,_,_,_,_,_,_}:
+      +row = row_at(xs,j)
+      +k = link(True{},cell(row,key))
+      +active = Bool.or(Bool.not(skip),Nat.is_eq(B.single(pad,cell(row,flags)),0n))
+      +here = Nat.add(10n,Nat.add(frame_size(cell(row_at(ys,k),size)),child(k)))
+      Bool.pick(Nat,Cmp.is_ge(Z.compare(j,0n)),
+        Nat.add(Bool.pick(Nat,active,here,0n),rest(word(link(True{},cell(row,next))))),0n)
+
+def frame_weight(plan: Schedule,+shape: Layout,+tuple: Nat,+first: Nat,+memo: WidthMemo,+tails: Tails,+frames: Frames,+skip: Bool,
+                 +xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,start: Value) -> Nat:
+  match plan start:
+    case Query{Visit{+sub,+rest}} Good{Word{+i}}:
+      +row = row_at(ys,i)
+      +outside = Bool.or(Cmp.is_lt(Z.compare(i,0n)),Cmp.is_ge(Z.compare(i,rows(ys))))
+      +last = Bool.pick(Nat,frame_ends(shape,tails,frames,xs,row),
+        frame_weight(sub,shape,tuple,first,memo,tails,frames,False{},xs,ys,word(frame_last(shape,tails,xs,row))),0n)
+      +fields = frame_weight(Visit{sub,rest},shape,tuple,first,memo,tails,frames,region_record(shape,row),xs,ys,
+        region_head(shape,tuple,first,xs,row))
+      Bool.pick(Nat,outside,0n,region_max(frame_cached(memo,frames,row,i),
+        Nat.add(frame_own(frames,row),Nat.add(last,fields))))
+    case Visit{sub,rest} Good{Word{+j}}:
+      frame_item(shape,skip,frames,xs,ys,j,
+        +k => frame_weight(sub,shape,tuple,first,memo,tails,frames,False{},xs,ys,word(k)),
+        +v => frame_weight(rest,shape,tuple,first,memo,tails,frames,skip,xs,ys,v))
+    case _ _: 0n
+
+# Every sum is signed and has 64 bits.
+def frame_allowed(+shape: Layout,arrays: Arrays,+tuple: Nat,+first: Nat,fixed: Nat,+memo: WidthMemo,+tails: Tails,+frames: Frames,
+                  +xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+start: Value) -> Bool:
+  +plan = schedule(1n+rows(ys),1n+rows(xs))
+  Bool.and(frame(plan,shape,arrays,tuple,first,fixed,memo,tails,frames,False{},False{},xs,ys,start),
+    Bool.not(Z.high(63n,frame_weight(plan,shape,tuple,first,memo,tails,frames,False{},xs,ys,start))))
+
+def ranked_frame(shape: Layout,arrays: Arrays,tuple: Nat,first: Nat,fixed: Nat,memo: WidthMemo,tails: Tails,frames: Frames,
+                 nodes: Value,types: Value,start: Value) -> Value:
+  match nodes types:
+    case Good{Table{xs}} Good{Table{ys}}:
+      bit(frame_allowed(shape,arrays,tuple,first,fixed,memo,tails,frames,xs,ys,start))
     case _ _: Fault{}

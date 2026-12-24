@@ -1,0 +1,1 @@
+[{"function": "check_narrowed_add", "requires": ["&&", ["<=", ["field", "c", "narrowed_count"], ["len", ["field", "c", "narrowed_variables"]]], ["add-safe", ["field", "c", "narrowed_count"], 1]]}]
