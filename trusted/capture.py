@@ -931,6 +931,10 @@ class Capture:
         if self.evidence["functions"][0].get("float_frame"):
             require(bound is None, "unexpected walk beside the bytes of a floating-point value")
             return f"W.write_values({args})" if self.writer else f"W.run_values({args})"
+        if self.keyed is not None and len(self.keyed) > 4:
+            # Too long to check in one run. The proof splits it into stages.
+            require(bound is None, "unexpected walk in an update of several tables")
+            return f"W.run_steady({args})"
         return f"W.walk({args}, p{bound})" if bound is not None else f"W.run({args})"
 
     def rows_json(self):
@@ -2829,11 +2833,11 @@ class Projection(GeneralLoops):
                             and all(f["table"]["mode"] == "dynamic" for f in tables),
                             "expected a rebuilt table, a table with new rows and a fixed table")
                     entry["rebuild"] = {"table": cleared[0], "rows": pushed, "count": scalars[0], "extent": extent}
-                elif entry["index"] and None not in edited and len(keys) > 1:
+                elif (entry["index"] and None not in edited and len(keys) > 1
+                      and "extent" in self.functions[self.active[-2]]):
                     # The caller rebuilds these tables, so its own evidence
                     # covers every table that both functions use.
                     require(len(references) == 1 and not self.reached[key]
-                            and "extent" in self.functions[self.active[-2]]
                             and all(f["table"]["mode"] == "dynamic" for f in tables if f["ordinal"] in keys),
                             "expected updates to separate dynamic tables only")
                     entry["rewrites"] = sorted(keys)
@@ -2935,7 +2939,7 @@ class Projection(GeneralLoops):
                 entry["deep"] = {"last": last, "targets": []}
             elif (projected and fn["flags"] & 16 and key not in self.revising and results == [1]
                     and 1 < len(entry["params"]) < 6 and set(entry["params"][1:]) == {5} and "descent" not in entry
-                    and (len(params) == 2 or self.depth_limit(statements[0], params[-1]) is None)
+                    and (len(params) < 4 or self.depth_limit(statements[0], params[-1]) is None)
                     and (index := self.row_bound(params, statements)) is not None):
                 tab, _ = self.row_index(index, scope)
                 entry["deep"] = {"table": next(f["ordinal"] for f in projected["observed"]
@@ -3155,8 +3159,11 @@ class Projection(GeneralLoops):
         return self.cursor_index(body, name["symbol"])
 
     def last_depth(self, params, statements):
-        """Read the last depth that a query visits from an entry guard `... || depth > K`."""
-        if not self.plain_statements(statements):
+        """Read the last depth that a query visits from an entry guard `... || depth > K`.
+
+        A query that ends with a loop over children counts its calls by the rows.
+        """
+        if not self.plain_statements(statements) or any(n["kind"] == 28 for n in statements):
             return None
         test = row(self.nodes, statements[0]["left"]) if statements[0]["kind"] == 27 else None
         if test is None or test["kind"] != 19 or test["integer"] != 53:
@@ -5600,7 +5607,8 @@ class Projection(GeneralLoops):
             self.arithmetic = True
             value = f"G.Compute{{S.Plus{{}}, False{{}}, G.Member{{{slot}n, {key}n}}, {value}}}"
         elif op != "=":
-            require(ty in (5, 9) and op in ("-=", "--"), "unsupported record assignment")
+            require(ty in (5, 9) and n["symbol"] == -1 and (op, n["integer"]) in (("-=", 27), ("--", 35)),
+                    "unsupported record assignment")
             if ty == 5 and self.general:
                 # The rounds of a loop bound the difference, which can be negative.
                 self.arithmetic = True

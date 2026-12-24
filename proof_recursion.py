@@ -23,6 +23,7 @@ ALIASES = {
     "Semantics": "S", "Goose": "G", "Wasm": "W", "Bits": "B", "Signed": "Z", "Model": "M", "Capture": "C",
     "Target": "T", "Recursion": "Rec", "CallResult": "Out", "Requires": "Req", "Marks": "Marks",
     "RowEdit": "E",
+    "Contracts": "K",
 }
 IMPORTS = """import Base
 import ./Semantics.bend as S
@@ -35,10 +36,16 @@ import ./Recursion.bend as Rec
 import ./LinkedGuard.bend as Link
 """
 WALK, REPLY = "walk", "reply"
+# The same two for the query that also checks the conditions of its calls.
+OWN = "own_"
+WALKS, REPLIES = (WALK, OWN + WALK), (REPLY, OWN + REPLY)
+# The condition on the rows of a path, and where its place stands.
+PATHS = {"Semantics_3a_walked": 5, "Semantics_3a_toured": 7}
 COMPARE = ("Nat.cmp", "Signed_3a_compare", "Signed_3a_compare32")
 TESTS = (
     "Bits_3a_test", "Bits_3a_matches", "Signed_3a_high", "Semantics_3a_safe", "Semantics_3a_product__fits",
     "Semantics_3a_negative__equal", "Semantics_3a_bound__safe", "Semantics_3a_walked",
+    "Semantics_3a_toured",
 )
 RUN = "Wasm_3a_dispatch__by."
 # The types of terms that several goals may share as a definition.
@@ -47,7 +54,7 @@ SHARED = {
     "Nat.cmp": "Cmp", "Signed_3a_compare": "Cmp", "Signed_3a_compare32": "Cmp",
     "Cmp.is__eq": "Bool", "Cmp.is__lt": "Bool", "Cmp.is__ge": "Bool", "Bool.not": "Bool", "Bool.and": "Bool",
     ".Semantics_3a_Good": "S.Value", "Semantics_3a_choose": "S.Value", "Semantics_3a_seq": "S.Value",
-    "Semantics_3a_binary__with": "S.Value", "Semantics_3a_walked": "Bool",
+    "Semantics_3a_binary__with": "S.Value", "Semantics_3a_walked": "Bool", "Semantics_3a_toured": "Bool",
     "Recursion_3a_unless": "Bool", "Recursion_3a_implies": "Bool",
     "Wasm_3a_observe": "S.Value", "CallResult_3a_exact": "S.Value", RUN: "W.Flow", "Wasm_3a_leave": "W.Flow",
     ".Wasm_3a_Record": "W.Slot", ".Wasm_3a_Rows": "W.Slot", ".Wasm_3a_Header": "W.Slot",
@@ -98,6 +105,8 @@ class Text:
         if "_3a_" in fn:
             module, fn = fn.split("_3a_", 1)
             return ALIASES[module] + "." + fn.replace("__", "_")
+        if fn.startswith(OWN):
+            return fn[len(OWN):]
         return (self.local + fn if fn.startswith((WALK, REPLY)) else fn).replace("__", "_")
 
     def plain(self, term):
@@ -140,6 +149,14 @@ class Text:
                 text = call(fn, *args)
         self.names[term] = text
         return text
+
+
+def owned(term):
+    """The same term about the query that checks its calls."""
+    if not term.args or term.name == "#":
+        return term
+    name = OWN + term.name if term.name.startswith((WALK, REPLY)) else term.name
+    return Term(name, tuple(map(owned, term.args)))
 
 
 class Restart(Exception):
@@ -205,6 +222,8 @@ class Search:
         self.known = None
         # A totality proof may fall back on the facts that follow its goal.
         self.total = False
+        # What the entry condition asks of the arguments beside the paths.
+        self.asked = ()
         # The loop whose locals are open, and what is known about them.
         self.loop = None
 
@@ -227,6 +246,8 @@ class Search:
         # A walk over a known number of routes still unfolds.
         if term.name == "Semantics_3a_walked":
             return term.args[1].name.startswith("$")
+        if term.name == "Semantics_3a_toured":
+            return term.args[2 if term.args[1] == Term("#", (0,)) and not term.args[0].name.startswith("$") else 0].name.startswith("$")
         return term.name in (*COMPARE, *TESTS)
 
     def difference(self, left, right):
@@ -306,15 +327,15 @@ class Search:
 
         promises = [(i,) for i, fact in enumerate(facts) if broken(fact)]
         # The row of a loop is there, which each fact about its links needs.
-        row = tuple(i for i, fact in enumerate(facts) if fact.args and fact.args[0].name == "Recursion_3a_landed")
-        others = [(i, *row) for i, fact in enumerate(facts) if not any(t.name == WALK for t in terms(fact))
+        row = tuple(i for i, fact in enumerate(facts) if fact.args and (fact.args[0].name == "Recursion_3a_landed" or fact.args[0] in self.asked))
+        others = [(i, *row) for i, fact in enumerate(facts) if not any(t.name in WALKS for t in terms(fact))
                   and (i,) not in promises and i not in row]
         if rest == Term(".True"):
             promises, others = [(len(facts) - 1,)], []
         tries = [*promises, *(p + o for p in promises for o in others)] or others
         if self.total and len(self.plan.conditions) > 1 and rest != Term(".True"):
             # Each condition on a row can owe one of the facts.
-            steps = [i for i, in others if any(t.name == "Semantics_3a_walked" for t in terms(facts[i]))] if not row else []
+            steps = [i for i, in others if any(t.name in PATHS for t in terms(facts[i]))] if not row else []
             tries += [p + (a, b) for p in promises for a, b in itertools.combinations(steps, 2)]
         failed = None
         for choice in tries:
@@ -351,17 +372,25 @@ class Search:
             last = chain[-1]
             # Decide where a route leads before asking what follows.
             path = list(chain)
-            while last.name == "Semantics_3a_walked" and last not in self.seen and last.args[5] in self.book.blocked:
-                chain = self.chain(last.args[5])
+            while last.name in PATHS and last not in self.seen and last.args[PATHS[last.name]] in self.book.blocked:
+                chain = self.chain(last.args[PATHS[last.name]])
                 path += chain
                 last = chain[-1]
             for test in path:
                 if test in self.seen:
                     name, case, _ = self.seen[test]
                     return self.rewrite(left, right, test, Term("." + case), name)
-            if last.name == "Semantics_3a_walked":
-                if lemma := {".Semantics_3a_Ended": "over", ".Semantics_3a_Missing": "lost"}.get(last.args[5].name):
-                    fact = call(f"Rec.{lemma}", *map(self.text.show, last.args[:5]))
+            if last.name in PATHS:
+                lemma = {".Semantics_3a_Ended": "over", ".Semantics_3a_Missing": "lost"}.get(last.args[PATHS[last.name]].name)
+                fact = None
+                if last.name == "Semantics_3a_walked":
+                    fact = lemma and call(f"Rec.{lemma}", *map(self.text.show, last.args[:5]))
+                elif lemma == "lost":
+                    fact = call("Rec.tour_lost", *map(self.text.show, last.args[:7]))
+                elif lemma and last.args[1] == Term("#", (1,)):
+                    # A loop can run out of visits before its list ends.
+                    fact = call("Rec.tour_over", *map(self.text.show, (last.args[0], *last.args[3:7])))
+                if fact:
                     return self.rewrite(left, right, last, Term(".True" if lemma == "over" else ".False"), fact)
             if any(t.name == "Wasm_3a_unroll" for t in chain):
                 if self.chain(b)[-1].name != WALK:
@@ -374,14 +403,14 @@ class Search:
                 if self.loop is not None and any(t == below for t in terms(chain[-2])):
                     return self.local(left, right, below)
                 return self.returned(left, right, chain)
-            if last.name == WALK and (values := self.plan.open_values(last)):
+            if last.name in WALKS and (values := self.plan.open_values(last)):
                 # A nested call also faults with one of its arguments.
                 for i, value in values:
                     if value.name == ".Semantics_3a_Fault":
                         return self.rewrite(left, right, last, value, self.missed(last, i))
                 chain = self.chain(values[0][1])
                 last = chain[-1]
-            if last.name == WALK:
+            if last.name in WALKS:
                 return self.replied(left, right, last)
             if last.name in COMPARE:
                 if len(chain) > 1 and (proof := self.inside(chain[-2])):
@@ -393,7 +422,7 @@ class Search:
                 return self.split(left, right, *self.comparison(left, right, chain))
             if self.is_test(last) or last.name.startswith("$") and self.params[last.name[1:]] == "Bool":
                 return self.split(left, right, last, "Bool", (".True", ".False"))
-            if last.name.startswith(REPLY):
+            if last.name.startswith(REPLIES):
                 return self.answer(left, right, last)
         path = " ".join(self.path)
         if self.total and (a.name, b.name) == (".False", ".True"):
@@ -432,12 +461,17 @@ class Search:
             return None
         sign = Term("Signed_3a_compare", (i, zero))
         above = self.shown(Term("Cmp.is__ge", (sign,)))
+        narrow = None
+        if i.name == "Bits_3a_extend" and i.args[:2] == (Term("#", (31,)), Term("#", (32,))):
+            # The link may be tested before it is widened.
+            narrow = Term("Signed_3a_compare32", (i.args[2], zero))
+        if above is None and narrow and (above := self.shown(Term("Cmp.is__ge", (narrow,)))):
+            above = f"Rec.widened_link({show(i.args[2])},{above})"
         if above is None:
             passed = lambda order: Term("Bool.not", (Term("Cmp.is__lt", (order,)),))
             above = self.shown(passed(sign))
-            if above is None and i.name == "Bits_3a_extend" and i.args[:2] == (Term("#", (31,)), Term("#", (32,))):
-                # The link was tested before it was widened.
-                above = self.shown(passed(Term("Signed_3a_compare32", (i.args[2], zero))))
+            if above is None and narrow:
+                above = self.shown(passed(narrow))
                 above = above and f"Rec.widened({show(i.args[2])},{above})"
             above = above and f"Rec.upward({show(sign)},{above})"
         return above and f"Rec.inside({show(i)},{show(n)},{above},{below})"
@@ -500,7 +534,7 @@ class Search:
         for case in cases:
             value = Term(case)
             # The routes are in the condition already, so name only its rows.
-            shown = "the next rows are allowed" if test.name == "Semantics_3a_walked" else test.pretty()
+            shown = "the next rows are allowed" if test.name in PATHS else test.pretty()
             self.path.append(f"{shown} = {case[1:]};")
             before = self.seen
             name = f"{key}_{case[1:]}"
@@ -541,6 +575,8 @@ class Search:
     def replied(self, left, right, walk):
         stage, args = self.plan.read(walk)
         value = self.plan.reply_value(walk, stage, args)
+        if walk.name != WALK:
+            value = owned(value)
         key = stage, walk.args[2] if self.plan.loops else None, args
         fact = self.known(walk, stage, args) if self.known else self.kept.name(key)
         return self.rewrite(left, right, walk, value, fact)
@@ -548,7 +584,7 @@ class Search:
     def missed(self, walk, i):
         args = self.plan.arguments([*self.plan.passed_values(walk)], i)
         head = (walk.args[0], walk.args[3], walk.args[4]) if self.plan.loops else walk.args[:2]
-        return call(self.text.local + f"missed{i}", *map(self.text.show, (*head, *args)))
+        return call((self.text.local if walk.name == WALK else "") + f"missed{i}", *map(self.text.show, (*head, *args)))
 
     def local(self, left, right, read):
         """Read a local that every round of the loop leaves the same."""
@@ -653,7 +689,7 @@ class Plan:
     stage is the entry of a call.
     """
 
-    def __init__(self, book, capture, model):
+    def __init__(self, book, capture, model, tree=None):
         self.book = book
         book.fuel, book.nodes = 30_000_000, 60_000_000
         self.model = model
@@ -663,16 +699,16 @@ class Plan:
             raise Unsupported("expected a recursive query that answers true or false")
         self.modulo = Term(".Semantics_3a_Modulo", (var("m"),))
         self.exact = Term(".Semantics_3a_Exact")
-        self.tree = book.quote(book.invoke("Capture_3a_tree", ()))
+        self.tree = tree or book.quote(book.invoke("Capture_3a_tree", ()))
         deep = self.tree.args[0]
         if self.tree.name != ".Goose_3a_Block" or deep.name != ".Goose_3a_LimitedRows":
             raise Unsupported("expected a query bounded by its rows. One with a depth limit needs a handwritten proof")
         self.walks = [t for t in ordered(deep.args[2]) if t.name == ".Goose_3a_Walk"]
         self.loops = len(self.walks)
-        if self.loops > 1:
-            raise Unsupported("expected at most one loop. A query with more needs a handwritten proof")
+        if self.loops > 2:
+            raise Unsupported("expected at most two loops. A query with more needs a handwritten proof")
         self.body = self.opened(deep.args[2])
-        book.opaque |= {WALK, REPLY, *(f"{REPLY}{j}" for j in range(self.loops))}
+        book.opaque |= {*WALKS, *REPLIES, *(f"{reply}{j}" for reply in REPLIES for j in range(self.loops))}
         inputs = book.quote(book.invoke("Capture_3a_inputs", tuple(map(var, self.names))))
         self.slots, self.inputs = [], []
         while inputs.name == ".Goose_3a_Bind":
@@ -780,6 +816,49 @@ class Plan:
             j = call_[0]
             run = self.nested(self.shapes[j], Term(".Succ", (var("f"),)))
             self.stage(j, Term("Goose_3a_execute", (run, var("e"), var("p"))), var("e"))
+
+    def match_model(self, count):
+        """Find which local name each number of a loop in the model stands for.
+
+        The capture has a slot for each local. The model gives two locals the
+        same number when no path has both.
+        """
+        size = count - len(self.slots)
+        fault = Term(".Semantics_3a_Fault")
+        self.model_locals = {self.loops: [None] * size}
+        name = "Model_3a_" + self.model.replace("_", "__")
+        todo = [self.loops] if self.loops else []
+        while todo:
+            stage = todo.pop()
+            here = [var(n) if n else fault for n in self.model_locals[stage]]
+            visits = Term(".Succ", (var("f"),)) if stage < self.loops else Term("#", (0,))
+            level = self.normal(Term(name, (Term(".Succ", (var("k"),)), Term("#", (stage,)), visits, *here, *map(var, self.values_))))
+            for call_ in terms(level):
+                if call_.name != name or call_.args[1] == Term("#", (self.loops,)):
+                    continue
+                j = call_.args[1].args[0]
+                if j in self.model_locals:
+                    continue
+                known = next(self.called(stage, i)[2] for i, c in enumerate(self.calls[stage]) if c[0] == j)
+                # Names that the loop reads, in the order of the source.
+                names, found = list(self.locals_), []
+                for value in reversed(call_.args[3:3 + size]):
+                    at = next((i for i in reversed(range(len(names))) if value != fault and known[i] == value), None)
+                    found.append(None if at is None else names[at])
+                    names = names if at is None else names[:at]
+                self.model_locals[j] = found[::-1]
+                todo.append(j)
+        if set(self.model_locals) != set(range(self.loops + 1)) and self.loops:
+            raise Unsupported("a loop that the model never reaches")
+        # Most queries have the same names in both.
+        self.same_names = not self.loops or all(self.model_locals[j] == self.locals_ for j in range(self.loops))
+
+    def model_values(self, stage, values):
+        """The values of the model's locals, from those of the capture."""
+        if self.same_names:
+            return list(values)
+        found = dict(zip(self.locals_, values))
+        return [found[n] if n else "S.Fault{}" for n in self.model_locals[stage]] + list(values[len(self.locals_):])
 
     def bindings(self, env):
         found = {}
@@ -1135,8 +1214,11 @@ def listed(*parts):
     return ", ".join(p for part in parts for p in ([part] if isinstance(part, str) else part) if p)
 
 
-def source(plan, policy_checks):
-    """The query as a recursive function, and its agreement with both captures."""
+def source(plan, policy_checks, tree="C.tree()"):
+    """The query as a recursive function, and its agreement with both captures.
+
+    For another tree than the captured one there is no model to agree with.
+    """
     # The search for these finds the typed values of the loops.
     checked = [kinds(plan, *check) for check in policy_checks]
     show = Text({}, "", types=plan.book.types).show
@@ -1172,13 +1254,13 @@ def tree(+n: Nat, +all: Nat) -> G.Expr:
   G.plug({show(Term(w.name, (var("f"), *w.args[1:])))},0n,tree(n,all))
 """)
     else:
-        out.append("""def strip(t: G.Expr) -> G.Expr:
+        out.append(f"""def strip(t: G.Expr) -> G.Expr:
   match t:
-    case G.Block{G.LimitedRows{_,_,x}}: x
-    case _: G.Abort{}
+    case G.Block{{G.LimitedRows{{_,_,x}}}}: x
+    case _: G.Abort{{}}
 
 def tree(n: Nat) -> G.Expr:
-  G.descend(n,0n,strip(C.tree()))
+  G.descend(n,0n,strip({tree}))
 """)
     run = f"G.execute(tree({listed('n', more)}),{show(plan.bound(map(var, vs), var('e')))},p)"
     out.append(f"""# The captured tree with a number of nested calls.
@@ -1282,10 +1364,13 @@ def captured({listed("n: Nat, +p: S.Policy", formal, "+e: G.Env")}) -> {{{call("
         j, visits, values, _ = shown(s, i, "S.Exact{}")
         if not loops:
             return call(f"M.{model}", "k", *values), call("modelled", "k", *values)
-        args = ["k" if j == loops else "1n+k", f"{j}n", visits, *values]
-        return tuple(call(f, *args).replace("all", everything) for f in (f"M.{model}", "modelled"))
+        args = ["k" if j == loops else "1n+k", f"{j}n", visits]
+        return tuple(call(f, *args, *given).replace("all", everything)
+                     for f, given in ((f"M.{model}", plan.model_values(j, values)), ("modelled", values)))
 
-    if loops:
+    if tree != "C.tree()":
+        pass
+    elif loops:
         cases = ""
         for s in stages:
             if s < loops:
@@ -1293,10 +1378,20 @@ def captured({listed("n: Nat, +p: S.Policy", formal, "+e: G.Env")}) -> {{{call("
             else:
                 cases += f"    case 0n _ _: {{==}}\n    case 1n+ +k {s}n _:\n"
             at = (f"{s}n", "1n+f") if s < loops else (f"{loops}n", "0n")
-            left = call(f"M.{model}", "1n+k", *at, *here)
+            left = call(f"M.{model}", "1n+k", *at, *plan.model_values(s, here))
             cases += re.sub(r"\ball\b", everything, rewrites(s, left, "S.Exact{}", modelled))
+        given = here
+        if not plan.same_names:
+            # Two locals can share a number in the model, each in its own loop.
+            given = [f"number{i}({', '.join(['stage', *ls])})" for i in range(len(plan.model_locals[loops]))] + vs
+            for i in range(len(plan.model_locals[loops])):
+                rows_ = "".join(f"    case {j}n: {plan.model_locals[j][i]}\n" for j in range(loops) if plan.model_locals[j][i])
+                out.append(f"""def number{i}({listed("stage: Nat", [f"{x}: S.Value" for x in ls])}) -> S.Value:
+  match stage:
+{rows_}    case _: S.Fault{{}}
+""")
         out.append(f"""def modelled({listed("n: Nat, stage: Nat, f: Nat", formal)}) ->
-  {{{call(f"M.{model}", "n", "stage", "f", *here)} == {call("walk", "n", "stage", "f", everything, "S.Exact{}", *here)} : S.Value}}:
+  {{{call(f"M.{model}", "n", "stage", "f", *given)} == {call("walk", "n", "stage", "f", everything, "S.Exact{}", *here)} : S.Value}}:
   match n stage f:
 {cases}    case 1n+_ {beyond(plan)} _: {{==}}
 """)
@@ -1673,22 +1768,22 @@ def nested(n: Nat, stage: Nat, f: Nat, {whole}, +m: Nat, +fits: {call("Fits", "s
     return "\n\n".join(out)
 
 
-def decided(plan, name, params, end, level, facts):
-    """A level has an answer when these facts hold."""
-    plain = Text({}, "", types=plan.book.types)
+def decided(plan, name, params, end, goal, facts, extra=(), local=""):
+    """The goal about a level holds when these facts do."""
+    plain = Text({}, "", local, types=plan.book.types)
     plain.names = dict(plan.shown)
     out, show, more = [], plain.show, list(plan.more)
-    search = Search(plan, params, f"{name}_", "Bool")
+    search = Search(plan, params, f"{name}_", "Bool", local)
     search.policy = plan.exact
     search.total = True
+    search.asked = [search.simplify(t) for t in extra]
     search.known = lambda walk, s, args: (
-        call("answers" if s == plan.loops else f"answers{s}", search.text.show(walk.args[0]),
+        call((local if walk.name == WALK else "") + ("answers" if s == plan.loops else f"answers{s}"), search.text.show(walk.args[0]),
              *([search.text.show(walk.args[2])] if s < plan.loops else []), *more, *map(search.text.show, args)))
-    level = Term("Recursion_3a_answered", (level,))
     left = Term(".False")
     for fact, _ in reversed(facts):
         left = Term("Recursion_3a_unless", (Term("Bool.not", (fact,)), left))
-    proof = search.prove(search.simplify(Term("Recursion_3a_unless", (level, left))), Term(".True"))
+    proof = search.prove(search.simplify(Term("Recursion_3a_unless", (goal, left))), Term(".True"))
     typed_ = ", ".join(search.binders(params, []))
     passed = ", ".join(params)
     out.extend([*search.text.definitions, *search.helpers])
@@ -1774,7 +1869,7 @@ def marked_totality(plan, entry, supplied_laws, limit, seen):
         given.append((f"Marks.Entry({goal(1, 'n1', '0n', args)},n1,{limit},{rows},{show(mark)})",
                       call("total", "n1", "1n", "0n", "all", *shown, "0n", "wide")))
     end = goal(0, "1n+n1", "1n+f")
-    out = decided(plan, "total0", params, end, plan.level(0, var("n1"), var("f"), plan.exact, *plan.state(0)), facts)
+    out = decided(plan, "total0", params, end, answered(plan.level(0, var("n1"), var("f"), plan.exact, *plan.state(0))), facts)
     typed_ = ", ".join(f"+{p}: {t}" for p, t in params.items())
     passed = ", ".join(params)
     owed = ", ".join(f"+owed{i}: Rec.Yes({p})" for i, (p, _) in enumerate(given))
@@ -1789,7 +1884,7 @@ def marked_totality(plan, entry, supplied_laws, limit, seen):
     passed = ", ".join(params)
     typed_ = ", ".join(f"+{p}: {t}" for p, t in params.items())
     end, first = goal(1, "1n+n1", "0n"), goal(0, "1n+n1", "all", at(zero))
-    level = plan.level(1, var("n1"), None, plan.exact, *plan.state(1))
+    level = answered(plan.level(1, var("n1"), None, plan.exact, *plan.state(1)))
     began = answered(plan.walk(succ, 0, var("all"), plan.exact, *plan.state(0, at(zero))))
     if [(s, v, a) for s, v, a in plan.asks[1]] != [(0, var("all"), at(zero))]:
         raise Unsupported("a query that does more than its loop")
@@ -1831,9 +1926,9 @@ def start({typed_}, {owed}, +enough: Rec.Yes(Rec.within(1n+{rows},1n+n1)), +allo
     return "\n\n".join([*out, *law])
 
 
-def listing_length(items):
-    """The number of items of a list."""
-    return 1 + listing_length(items.args[1]) if items.name == ".Con" else 0
+def items_of(items):
+    """The items of a list."""
+    return [items.args[0], *items_of(items.args[1])] if items.name == ".Con" else []
 
 
 def conjuncts(entry):
@@ -1846,17 +1941,38 @@ def conjuncts(entry):
     return [*parts, bit(entry)] if bit(entry) else []
 
 
-def totality(plan, entry, supplied_laws=False):
-    """Every call that the entry condition allows has an answer."""
+def totality(plan, entry, supplied_laws=False, own=None):
+    """Every call that the entry condition allows has an answer.
+
+    With `own`, the query that checks the conditions of its calls, the
+    claim is that both have the same answer. The checks then all succeed.
+    """
     if plan.marks:
+        if own:
+            raise Unsupported("a query that marks its rows and has call conditions needs a manual proof")
         return marked_totality(plan, entry, supplied_laws, *marked(plan))
-    plain = Text({}, "", types=plan.book.types)
+    local = "User." if own else ""
+    plain = Text({}, "", local, types=plan.book.types)
     show = plain.show
-    conditions = conjuncts(entry)
-    if not conditions or any(c.name != "Semantics_3a_walked" for c in conditions):
-        raise Unsupported("expected one or more `ends` as the entry condition")
+    parts = conjuncts(entry)
+    conditions = [c for c in parts if c.name in PATHS]
+    # Tests of the arguments can follow, such as `id >= 0`.
+    extra = parts[len(conditions):]
+    if not conditions or conditions != parts[:len(conditions)]:
+        raise Unsupported("expected one or more `ends` as the entry condition, and any other test after them")
     condition = conditions[0]
+    # A condition on two tables counts the visits of a loop itself.
+    tour = condition.name == "Semantics_3a_toured"
+    if tour and (not plan.loops or len(conditions) > 1):
+        raise Unsupported("expected one condition on two tables beside a loop")
+    if tour:
+        rounds = Term(".Succ", (plan.visits,))
+        if condition.args[5] != rounds:
+            raise Unsupported("expected loops over the second table of the condition")
+        condition = Term(condition.name, (*condition.args[:5], var("all"), *condition.args[6:]))
+        conditions = [condition]
     plan.conditions = conditions
+    plan.extra = extra
     loops, more, names = plan.loops, plan.more, plan.names
     here = tuple(map(var, names))
     zero = Term("#", (0,))
@@ -1864,21 +1980,22 @@ def totality(plan, entry, supplied_laws=False):
     union = [c for c in plan.cursors if any(c in plan.cursors_of(j) for j in range(loops))]
 
     def allowed(n, args, condition=condition):
-        return substitute(Term(condition.name, (condition.args[0], n, *condition.args[2:])), dict(zip(names, args)))
+        budgets = (n, *condition.args[1:]) if tour else (condition.args[0], n, *condition.args[2:])
+        return substitute(Term(condition.name, budgets), dict(zip(names, args)))
 
     # The loops go over rows of the table that the condition visits.
-    rows = [n for n in names if plan.types[n] == "Nat" and n in variables(condition.args[5])]
+    rows = [n for n in names if plan.types[n] == "Nat" and n in variables(condition.args[PATHS[condition.name]])]
     if loops and (len(rows) != 1 or len(conditions) > 1):
         raise Unsupported("expected a condition on the rows from one argument")
-    if any(c.args[0] != Term(".False") for c in conditions):
+    if not tour and any(c.args[0] != Term(".False") for c in conditions):
         raise Unsupported("expected a condition on complete paths")
     # Conditions on several arguments often allow the same steps.
     plan.shown = {}
     for c in conditions:
-        plan.shown.setdefault(c.args[3], f"routes{len(plan.shown) or ''}()")
-    written = [f"def {name} -> List<&2,S.Route>:\n  {show(steps)}\n" for steps, name in plan.shown.items()]
+        plan.shown.setdefault(c.args[4 if tour else 3], f"routes{len(plan.shown) or ''}()")
+    written = [f"def {name} -> List<&2,S.{'Hop' if tour else 'Route'}>:\n  {show(steps)}\n" for steps, name in plan.shown.items()]
     plain.names = dict(plan.shown)
-    place = lambda args, c=condition: substitute(c.args[5], dict(zip(names, args)))
+    place = lambda args, c=condition: substitute(c.args[PATHS[c.name]], dict(zip(names, args)))
     implies = lambda a, b: Term("Recursion_3a_implies", (a, b))
 
     def heads(stage, args):
@@ -1894,21 +2011,38 @@ def totality(plan, entry, supplied_laws=False):
                 value = plan.normal(Term("Semantics_3a_widen32", (pattern,)))
             if value.name != ".Semantics_3a_Good" or value.args[0].name != ".Semantics_3a_Word":
                 raise Unsupported("a loop over something else than row numbers")
-            found.append(tuple(substitute(value.args[0].args[0], known) if n == rows[0] else var(n) for n in names))
+            index = substitute(value.args[0].args[0], known)
+            if tour:
+                table = Term(".Semantics_3a_Good", (Term(".Semantics_3a_Table", plan.visits.args),))
+                found.append(plan.normal(Term("Semantics_3a_enter", (table, index))))
+                continue
+            found.append(tuple(index if n == rows[0] else var(n) for n in names))
         return found
 
-    def premises(stage, outer, inner, args):
+    def along(outer, visits, at):
+        """What the condition says about the cursor of a loop over the second table."""
+        return Term(condition.name, (outer, zero, visits, *condition.args[3:7], at))
+
+    def premises(stage, outer, inner, args, visits=None):
         """What the condition has to give a call, with its budgets."""
         if stage == loops:
-            return [allowed(inner, args, c) for c in conditions]
+            return [*(allowed(inner, args, c) for c in conditions), *(substitute(c, dict(zip(names, args))) for c in extra)]
         node = args[:len(names)]
         return [allowed(outer, node), Term("Recursion_3a_landed", (place(node),)),
-                *(allowed(inner, h) for h in heads(stage, args))]
+                *(substitute(t, dict(zip(names, node))) for t in tested), *(along(outer, visits, h) if tour else allowed(inner, h) for h in heads(stage, args))]
+
+    def claimed(value):
+        """The claim about a value of the query."""
+        if own is None:
+            return Term("Recursion_3a_answered", (value(plan),))
+        return Term("Recursion_3a_agreed", (owned(value(own)), value(plan)))
+
+    def walked(stage, n, visits, args=None):
+        return claimed(lambda p: p.walk(n, stage, visits, p.exact, *p.state(stage, args)))
 
     def owed(stage, n, visits, outer, inner, args, known=0):
-        walk = plan.walk(n, stage, visits, plan.exact, *plan.state(stage, args))
-        whole = Term("Recursion_3a_answered", (walk,))
-        for premise in reversed(premises(stage, outer, inner, args)[known:]):
+        whole = walked(stage, n, visits, args)
+        for premise in reversed(premises(stage, outer, inner, args, visits)[known:]):
             whole = implies(premise, whole)
         return whole
 
@@ -1919,8 +2053,11 @@ def totality(plan, entry, supplied_laws=False):
     sums = {t.args[2] for t in terms(level) if t.name == "Semantics_3a_safe"} if plan.reduced else set()
     limits = {n: sorted({t.args[1].args[0] for t in terms(level) if t.name == "Signed_3a_compare" and t.args[0] == var(n)
                          and t.args[1].name == "#" and 0 < t.args[1].args[0] < 127}) for n in plan.reduced if var(n) in sums}
-    if loops and limits:
-        raise Unsupported("a number that grows beside a loop")
+    # A loop comes after the tests of its query, so it has to know them.
+    below = lambda n, limit: Term("Cmp.is__le", (Term("Signed_3a_compare", (var(n), Term("#", (limit,)))),))
+    tested = [below(n, k) for n, ks in limits.items() for k in ks] if loops else []
+    if len(tested) > len(limits):
+        raise Unsupported("a number with several limits beside a loop")
     words = [f"+word_{n}: Rec.Yes(Rec.word_at(64n,{n}))" for n in limits]
 
     def word(name, arg):
@@ -1958,6 +2095,8 @@ def owed(+n: Nat, stage: Nat, +f: Nat, +all: Nat, {budgets}, {state}) -> Bool:
         n = "n1" if stage == loops else "1n+n1"
         if not loops:
             return call("total", n, inner, *args, "deep", *kept)
+        if tour:
+            return call("total", n, f"{stage}n", visits, "all", outer, *args[:len(names)], *filled(plan, stage, union, args), "deep", *kept)
         # What is known about each budget: its place below the number of
         # calls and below the number of rows. The cursor of a loop has a
         # step less than the row of its call, see margin.
@@ -1970,7 +2109,7 @@ def owed(+n: Nat, stage: Nat, +f: Nat, +all: Nat, {budgets}, {state}) -> Bool:
             step = "Rec.less(2n+k,1n+n1,deep)" if looping and inner == "k" else first
             bounds = "deep1" if looping else "deep", step, "wide1" if looping else "wide", wide, "left" if visits == "f" else wide
         return call("total", n, f"{stage}n", visits, "all", outer, inner, *args[:len(names)],
-                    *filled(plan, stage, union, args), *bounds)
+                    *filled(plan, stage, union, args), *bounds, *kept)
 
     def case(stage, outer, inner):
         """One stage, where each budget is used up or has a step left."""
@@ -1981,47 +2120,71 @@ def owed(+n: Nat, stage: Nat, +f: Nat, +all: Nat, {budgets}, {state}) -> Bool:
                   **{c: "Nat" for c in plan.cursors_of(stage)}}
         b1 = succ(var("k1")) if outer else zero
         b = var("inner") if inner is None else succ(var("k")) if inner else zero
+        if tour and stage < loops:
+            del params["inner"]
+            b = b1
         mine = tuple(map(var, plan.scope(stage)))
-        given = premises(stage, b1, b, mine)
-        goal = Term("Recursion_3a_answered", (plan.walk(succ(var("n1")), stage, succ(var("f")) if stage < loops else zero,
-                                                        plan.exact, *plan.state(stage)),))
+        given = premises(stage, b1, b, mine, succ(var("f")) if stage < loops else zero)
+        goal = walked(stage, succ(var("n1")), succ(var("f")) if stage < loops else zero)
         hyps = [f"Rec.truth({show(g)},on{i})" for i, g in enumerate(given)]
         # Each fact, and its proof from the premises.
         facts = []
 
         def paths(position, budget, hyp, condition=condition):
+            if tour:
+                # A place in the second table is given by itself.
+                second = not isinstance(position, tuple)
+                at = position if second else place(position)
+                hops = condition.args[4]
+                fixed = [show(t) for t in (hops, *condition.args[5:7], at)]
+                if budget == zero:
+                    facts.append((Term("Recursion_3a_gone", (at,)), call("Rec.tour_spent", fixed[0], *fixed, hyp)))
+                    return
+                m = budget.args[0]
+                here_at = (zero, succ(var("f"))) if second else (Term("#", (1,)), zero)
+                facts.append((Term("Recursion_3a_present", (at,)),
+                              call("Rec.tour_standing", show(here_at[0]), show(m), show(here_at[1]), fixed[0], *fixed, hyp)))
+                for j, hop in enumerate(items_of(hops)):
+                    if (hop.args[0] == Term(".True")) == second:
+                        g = var("f") if second else zero
+                        facts.append((Term("Recursion_3a_hopping", (m, here_at[0], g, Term("#", (j,)), hops, *condition.args[5:7], at)),
+                                      call("Rec.hop_second" if second else "Rec.hop_first", f"{j}n", show(m), *([show(g)] if second else []), *fixed, hyp)))
+                return
             at, table = place(position, condition), condition.args[4]
             shown = ", ".join([show(condition.args[3]), show(table), show(at), hyp])
             if budget == zero:
                 facts.append((Term("Recursion_3a_gone", (at,)), f"Rec.spent({show(condition.args[3])}, {shown})"))
                 return
             facts.append((Term("Recursion_3a_present", (at,)), f"Rec.standing({show(budget)}, {show(condition.args[3])}, {shown})"))
-            for j in range(listing_length(condition.args[3])):
+            for j in range(len(items_of(condition.args[3]))):
                 facts.append((Term("Recursion_3a_leads", (budget.args[0], Term("#", (j,)), condition.args[3], table, at)),
                               f"Rec.led({j}n, {show(budget.args[0])}, {shown})"))
 
         promises = []
-        for n, tested in limits.items():
-            for limit in tested:
-                facts.append((implies(Term("Cmp.is__le", (Term("Signed_3a_compare", (var(n), Term("#", (limit,)))),)),
+        for n, ks in limits.items():
+            for limit in ks:
+                facts.append((implies(below(n, limit),
                                       Term("Semantics_3a_safe", (Term(".Semantics_3a_Plus"), Term("#", (63,)), var(n), Term("#", (1,))))),
                               f"Rec.room({n},{limit}n,(Rec.small({limit}n,Unit{{}}),Rec.small({limit}n,Unit{{}})),Rec.small({limit+1}n,Unit{{}}),word_{n})"))
         if stage == loops:
             for c, hyp in zip(conditions, hyps):
                 paths(here, b, hyp, c)
+            facts += list(zip(given, hyps))[len(conditions):]
         elif outer:
             facts.append((given[1], hyps[1]))
+            facts += list(zip(given, hyps))[2:2 + len(tested)]
             paths(here, b1, hyps[0])
-            for position, hyp in zip(heads(stage, mine), hyps[2:]):
+            for position, hyp in zip(heads(stage, mine), hyps[2 + len(tested):]):
                 paths(position, b, hyp)
         for s, visits, args in plan.asks[stage]:
             # The rounds that are left bound the steps from the cursor.
-            spots = heads(stage, mine) if stage < loops else []
-            for k in ["k"] if args in spots else [k for k in ("k", "k1") if k in params and (k == "k" or visits != var("f"))]:
+            spots = [place(h) for h in heads(stage, mine)] if stage < loops and not tour else []
+            here_ = place(args) if s == loops else None
+            for k in ["k"] if here_ in spots else [k for k in ("k", "k1") if k in params and (tour or k == "k" or visits != var("f"))]:
                 shown = list(map(show, args))
-                if args in spots:
+                if here_ in spots:
                     # A call on the cursor itself, with all that is left.
-                    at = spots.index(args) + 2
+                    at = spots.index(here_) + 2 + len(tested)
                     promise = owed(s, var("n1"), zero, b, b, args, known=1)
                     text = owed_text(s, "n1", "0n", show(b), show(b), shown)
                     proof = f"Rec.meant({show(given[at])},{show(promise)},{hyps[at]},owed{len(promises)})"
@@ -2032,12 +2195,12 @@ def owed(+n: Nat, stage: Nat, +f: Nat, +all: Nat, {budgets}, {state}) -> Bool:
                     proof = f"owed{len(promises)}"
                 else:
                     first = "k" if stage == loops else "k1"
-                    whole_ = succ(var("n1")), visits, succ(var(first)), var(k), args
+                    whole_ = succ(var("n1")), visits, succ(var(first)), succ(var(k)) if tour else var(k), args
                     first = "1n+" + first
                     # A loop also knows that its row is there.
-                    known = 1 if stage == loops else 2
+                    known = 1 if stage == loops else 2 + len(tested)
                     promise = owed(s, *whole_, known=known)
-                    text = owed_text(s, "1n+n1", show(visits), first, k, shown)
+                    text = owed_text(s, "1n+n1", show(visits), first, first if tour else k, shown)
                     proof = f"owed{len(promises)}"
                     for i in range(known):
                         proof = f"Rec.meant({show(given[i])},{show(owed(s, *whole_, known=i + 1))},{hyps[i]},{proof})"
@@ -2062,12 +2225,14 @@ def owed(+n: Nat, stage: Nat, +f: Nat, +all: Nat, {budgets}, {state}) -> Bool:
             for i in reversed(range(2, len(given))):
                 rest = f"Rec.implies(b{i},{rest})"
             at, table = show(place(here)), condition.args[4]
-            routes_ = show(condition.args[3])
+            routes_ = show(condition.args[4 if tour else 3])
+            gone = (call("Rec.tour_spent", routes_, routes_, *map(show, condition.args[5:7]), at, hyps[0]) if tour
+                    else f"Rec.spent({routes_},{routes_},{show(table)},{at},{hyps[0]})")
             body += (f"    case True{{}} True{{}} {' '.join('+b' + str(i) for i in range(2, len(given)))}: "
-                     f"Empty.absurd(Rec.Yes({rest}),Rec.apart({at},{hyps[1]},Rec.spent({routes_},{routes_},{show(table)},{at},{hyps[0]})))\n")
+                     f"Empty.absurd(Rec.Yes({rest}),Rec.apart({at},{hyps[1]},{gone}))\n")
         else:
-            out.extend(decided(plan, name, params, end,
-                               plan.level(stage, var("n1"), var("f"), plan.exact, *plan.state(stage)), facts))
+            level = claimed(lambda p: p.level(stage, var("n1"), var("f"), p.exact, *p.state(stage)))
+            out.extend(decided(plan, name, params, end, level, facts, extra, local))
             passed = ", ".join(params)
             body += f"    case {' '.join(['True{}'] * len(given))}: {name}_level({passed}, {', '.join(p for _, p in facts)})\n"
         out.append(f"""def {name}({text}) -> Rec.Yes({result}):
@@ -2079,12 +2244,37 @@ def owed(+n: Nat, stage: Nat, +f: Nat, +all: Nat, {budgets}, {state}) -> Bool:
     for stage in range(loops + 1):
         # A budget that is used up only allows a path that has ended.
         options = ((False, False), (False, True)) if stage == loops else ((False, None), (True, False), (True, True))
+        if tour and stage < loops:
+            options = (False, None), (True, None)
         cases[stage] = [(outer, inner, case(stage, outer, inner)) for outer, inner in options]
 
     def absurd(n, stage, f):
         return call("owed", n, *([stage, f, "all"] if loops else []), "outer", "inner", whole)
 
-    if loops:
+    if tour:
+        body = ""
+        for s in range(loops):
+            # A path in the second table counts the visits that the loop has left.
+            mine = tuple(map(var, plan.scope(s)))
+            given = premises(s, var("inner"), None, mine, zero)
+            cursor = given[-1]
+            text = show(walked(s, succ(var("n1")), zero))
+            proof = call("Rec.idle", "inner", *map(show, cursor.args[3:]), text)
+            text = f"Rec.implies({show(cursor)},{text})"
+            for premise in reversed(given[:-1]):
+                proof = f"Rec.past({show(premise)},{text},{proof})"
+                text = f"Rec.implies({show(premise)},{text})"
+            body += f"    case 1n+ +n1 {s}n 0n +inner:\n      {proof}\n"
+            for outer, _, text in cases[s]:
+                body += f"    case 1n+ +n1 {s}n 1n+ +f {'1n+ +k1' if outer else '0n'}:\n      {text}\n"
+        for _, inner, text in cases[loops]:
+            body += f"    case 1n+ +n1 {loops}n _ {'1n+ +k' if inner else '0n'}:\n      {text}\n"
+        goal = lambda n, stage, f: call("owed", n, stage, f, "all", "inner", "inner", whole)
+        body = f"    case 0n +stage +f +inner: Empty.absurd(Rec.Yes({goal('0n', 'stage', 'f')}),Rec.never(deep))\n{body}    case 1n+_ {beyond(plan)} _ _: {{==}}\n"
+        out.append(f"""def total(n: Nat, stage: Nat, f: Nat, +all: Nat, inner: Nat, {listed(state, "+deep: Rec.Yes(Rec.within(1n+inner,n))", words)}) -> Rec.Yes({goal("n", "stage", "f")}):
+  match n stage f inner:
+{body}""")
+    elif loops:
         hyps = ("+deep1: Rec.Yes(Rec.within(1n+outer,n)), +deep: Rec.Yes(Rec.within(margin(stage,inner),n)), "
                 "+wide1: Rec.Yes(Rec.within(1n+outer,all)), +wide: Rec.Yes(Rec.within(1n+inner,all)), +left: Rec.Yes(Rec.within(1n+inner,f))")
         body = "".join(f"    case 0n {s}n +f +outer +inner: Empty.absurd(Rec.Yes({absurd('0n', f'{s}n', 'f')}),Rec.never(deep))\n"
@@ -2102,7 +2292,7 @@ def owed(+n: Nat, stage: Nat, +f: Nat, +all: Nat, {budgets}, {state}) -> Bool:
   match stage:
 {cursor}    case _: 1n+inner
 
-def total(n: Nat, stage: Nat, f: Nat, +all: Nat, outer: Nat, inner: Nat, {state}, {hyps}) -> Rec.Yes({call("owed", "n", "stage", "f", "all", "outer", "inner", whole)}):
+def total(n: Nat, stage: Nat, f: Nat, +all: Nat, outer: Nat, inner: Nat, {listed(state, hyps, words)}) -> Rec.Yes({call("owed", "n", "stage", "f", "all", "outer", "inner", whole)}):
   match n stage f outer inner:
 {body}""")
     else:
@@ -2113,20 +2303,24 @@ def total(n: Nat, stage: Nat, f: Nat, +all: Nat, outer: Nat, inner: Nat, {state}
   match n inner:
 {body}""")
 
-    if loops and plan.visits != plan.budget:
+    if loops and plan.visits != plan.budget and not tour:
         raise Unsupported("expected loops over the table that bounds the calls")
     walk = typed(plan, loops, "1n+n", "0n", "S.Exact{}", show)
     same_ = "Rec.within_same(1n+n)"
-    promised = (call("total", "1n+n", f"{loops}n", "1n+n", "all", "n", "n", *names, *["0n"] * len(union), *[same_] * 5)
+    promised = (call("total", "1n+n", f"{loops}n", "0n", "all", "n", *names, *["0n"] * len(union), same_, *(f"word_{n}" for n in limits)) if tour
+                else call("total", "1n+n", f"{loops}n", "1n+n", "all", "n", "n", *names, *["0n"] * len(union), *[same_] * 5, *(f"word_{n}" for n in limits))
                 if loops else call("total", "1n+n", "n", *names, same_, *(f"word_{n}" for n in limits)))
     # The parts of the condition, each from the whole of it.
-    parts = [show(allowed(var("n"), here, c)) for c in conditions]
+    parts = [show(p) for p in premises(loops, var("n"), var("n"), here)]
     both, given, proof = f"S.bit({parts[-1]})", promised, "ok"
     after = [both]
     for part in reversed(parts[:-1]):
         both = f"S.choose(S.bit({part}),{both},S.bit(False{{}}))"
         after.insert(0, both)
     whole_ = f"Rec.answered({walk})"
+    if own:
+        checked, walk = typed(own, loops, "1n+n", "0n", "S.Exact{}", show), local + walk
+        whole_ = f"Rec.agreed({checked},{walk})"
     held = []
     for part, rest_ in zip(parts, after[1:]):
         held.append(f"Rec.first_part({part},{rest_},{proof})")
@@ -2137,43 +2331,66 @@ def total(n: Nat, stage: Nat, f: Nat, +all: Nat, outer: Nat, inner: Nat, {state}
         for other in reversed(parts[i + 1:]):
             after = f"Rec.implies({other},{after})"
         given = f"Rec.meant({part},{after},{held[i]},{given})"
-    return "\n\n".join([*out, *conclusion(plan, show, len(union), supplied_laws, both, given, len(parts) > 1, limits, words)])
+    return "\n\n".join([*out, *conclusion(plan, show, len(union), supplied_laws, both, given, len(parts) > 1, limits, words, own)])
 
 
-def conclusion(plan, show, cursors, supplied_laws, both, given, shared=False, limits=(), words=()):
+def conclusion(plan, show, cursors, supplied_laws, both, given, shared=False, limits=(), words=(), own=None):
     """The laws about the query, from its answer below the condition `both`."""
     loops, more, names = plan.loops, plan.more, plan.names
+    local = "User." if own else ""
     out = []
     listing = ", ".join(names)
     values = [show(v) for v in plan.inputs]
-    model = call(f"M.{plan.model}", "1n+n", *([f"{loops}n", "0n"] if loops else []), *["S.Fault{}"] * len(plan.locals_), *values)
+    model = call(f"M.{plan.model}", "1n+n", *([f"{loops}n", "0n"] if loops else []),
+                 *(["S.Fault{}"] * (len(plan.model_locals[loops]) if loops else 0)), *values)
     walk = typed(plan, loops, "1n+n", "0n", "S.Exact{}", show)
     agreed = call("modelled", "1n+n", *([f"{loops}n", "0n"] if loops else []), *["S.Fault{}"] * len(plan.locals_), *values)
     source_ = call("source", "1n+n", *more, "S.Exact{}", *values, "G.EmptyEnv{}")
     captured = call("captured", "1n+n", *(["0n", "0n"] if loops else []), *more, "S.Exact{}", *["S.Fault{}"] * len(plan.locals_), *values, "G.EmptyEnv{}")
-    setup = "".join(f"  +{p} = {p}\n" for p in names) + f"  +n = {show(plan.budget)}\n" + ("  +all = Rec.more(n)\n" if loops else "")
+    # A condition on two tables counts the rounds of a loop by the second.
+    rounds_of = show(plan.visits) if loops and plan.visits != plan.budget else "n"
+    setup = "".join(f"  +{p} = {p}\n" for p in names) + f"  +n = {show(plan.budget)}\n" + (f"  +all = Rec.more({rounds_of})\n" if loops else "")
     kept = call("answers_has", "1n+n", *([f"{loops}n", "0n", "all"] if loops else []), *names, *["0n"] * cursors)
     law = "Safety.total" if supplied_laws else "L.defined"
     mark = "+" if shared else ""
-    if mark and not plan.reduced:
-        setup += "  +ok = ok\n"
     alias = "" if supplied_laws else f"def Safety.total({listing}, ok):\n  L.defined({listing}, ok)\n\n"
     formal = binders(plan.types)
-    defined, translated = f"def {law}({listing}, ok):\n{setup}", f"""def translation({formal}) ->
+    again = "  +ok = ok\n" if mark and not plan.reduced else ""
+    # The rounds of a loop have to be the rows of its table.
+    rounds = f"  +n = {show(plan.budget)}\n  +all = Rec.more({rounds_of})\n" if loops else ""
+    calls = "" if loops else "+n: Nat, "
+    fixed = {"n": show(plan.budget), "all": f"Rec.more({show(plan.visits)})"} if loops else {}
+    stated = lambda text: re.sub(r"\b(n|all)\b", lambda m: fixed.get(m[1], m[1]), text)
+    given_ = f"""{mark}ok: {{{stated(both)} == S.bit(True{{}}) : S.Value}}{"".join(", " + w for w in words)}"""
+    lowered = [f"Rec.lowered({n})" for n in limits]
+    if own:
+        # `source` and `walk` here are those that check the calls.
+        checked, walk = typed(own, loops, "1n+n", "0n", "S.Exact{}", show), local + walk
+        settled = call("captured", "1n+n", *(["0n", "0n"] if loops else []), *more, "S.Exact{}", *["S.Fault{}"] * len(own.locals_), *values, "G.EmptyEnv{}")
+        steps = f"""  %Equal.sym(S.Value,{source_},{checked},
+    {settled}) :
+    {{_ == {local}{source_} : S.Value}}
+  %Equal.sym(S.Value,{local}{source_},{walk},
+    {local}{captured}) :
+    {{{checked} == _ : S.Value}}
+  Rec.agreed_same({checked},{walk},{given})
+"""
+        law = f"def Safety.calls({listing}, ok):\n{setup}"
+        if not plan.reduced:
+            return [f"{law}{again}{steps}"]
+        # The entry is one use of a theorem about numbers that are reduced.
+        return [f"""def agreement({calls}{formal}, {given_}) ->
+  {{{stated(source_)} == {local}{stated(source_)} : S.Value}}:
+{rounds}{steps}""", f"{law}  agreement({listed([] if loops else 'n', plan.entry(show), 'ok', lowered)})\n"]
+    defined, translated = f"def {law}({listing}, ok):\n{setup}{again}", f"""def translation({formal}) ->
   {{M.run({listing}) == S.predicate(G.eval(C.tree(),C.inputs({listing}),S.Exact{{}})) : Maybe<&2,Bool>}}:
 {setup.replace("".join(f"  +{p} = {p}{chr(10)}" for p in names), "")}"""
     uses = []
     if plan.reduced:
         # The entry is one use of two theorems about numbers that are reduced.
-        # The rounds of a loop have to be the rows of its table.
         entry = listed([] if loops else ["n"], plan.entry(show))
-        uses = [f"{defined}  entered_total({listed(entry, "ok", [f"Rec.lowered({n})" for n in limits])})\n", f"{translated}  entered({entry})\n"]
-        rounds = f"  +n = {show(plan.budget)}\n  +all = Rec.more(n)\n" if loops else ""
-        calls = "" if loops else "+n: Nat, "
-        rows = show(plan.budget)
-        fixed = {"n": rows, "all": f"Rec.more({rows})"} if loops else {}
-        stated = lambda text: re.sub(r"\b(n|all)\b", lambda m: fixed.get(m[1], m[1]), text)
-        defined = f"""def entered_total({calls}{formal}, {mark}ok: {{{both} == S.bit(True{{}}) : S.Value}}{"".join(", " + w for w in words)}) ->
+        uses = [f"{defined}  entered_total({listed(entry, "ok", lowered)})\n", f"{translated}  entered({entry})\n"]
+        defined = f"""def entered_total({calls}{formal}, {given_}) ->
   (&a: Bool -> {{S.predicate({stated(model)}) == Some{{a}} : Maybe<&2,Bool>}}):
 {rounds}"""
         translated = f"""def entered({calls}{formal}) -> {{S.predicate({stated(model)}) == S.predicate({stated(source_)}) : Maybe<&2,Bool>}}:
@@ -2201,7 +2418,7 @@ def example(plan):
     The smallest negative link is too large for the numbers that the
     kernel evaluates, so its sign is all that the proof may use.
     """
-    steps = [t for c in plan.conditions for t in terms(c) if t.name == ".Semantics_3a_Step"]
+    steps = [t for c in plan.conditions for t in terms(c) if t.name in (".Semantics_3a_Step", ".Semantics_3a_Need")]
     if any(t not in ("Nat", "List<&2, List<&2, Nat>>") for t in plan.types.values()):
         return None
     links = {t.args[1].args[0] for t in steps}
@@ -2214,13 +2431,21 @@ def example(plan):
     zero = Term("#", (0,))
     test = Term("Signed_3a_compare", (wide(var("j")), zero))
     # Bend computes this extension, but the terms here leave it alone.
+    if any(plan.normal(substitute(c, values)) != Term(".True") for c in plan.extra):
+        return None
     condition = plan.normal(replace(plan.normal(substitute(plan.conditions[0], values)), wide(zero), zero))
     if plan.normal(replace(condition, test, Term(".LT"))) != Term(".True"):
         return None
     show = Text({}, "", types=plan.book.types).show
     result = f"{{G.eval(Requires.entry(),C.inputs({', '.join(plan.names)}),S.Exact{{}}) == S.bit(True{{}}) : S.Value}}"
+    shown_ = f"S.bit({show(replace(condition, test, var('_')))})"
+    if plan.extra:
+        rest = "S.bit(True{})"
+        for _ in plan.extra[1:]:
+            rest = f"S.choose(S.bit(True{{}}),{rest},S.bit(False{{}}))"
+        shown_ = f"S.choose({shown_},{rest},S.bit(False{{}}))"
     answer = f"""%Equal.sym(Cmp,Z.compare(D.wide(j),0n),LT{{}},D.negative(j,sign)) :
-    {{S.bit({show(replace(condition, test, var('_')))}) == S.bit(True{{}}) : S.Value}} {{==}}"""
+    {{{shown_} == S.bit(True{{}}) : S.Value}} {{==}}"""
     for name, type_ in reversed(plan.types.items()):
         result = f"(&{name}: {type_} -> {result})"
         answer = f"({show(values[name])},{answer})"
@@ -2232,7 +2457,7 @@ def Safety.satisfiable():
 """
 
 
-def inspect(bend, run, source_folder, modules, marks):
+def inspect(bend, run, source_folder, modules, model, marks):
     """Export the computational terms of the captures and the emitted code."""
     with tempfile.TemporaryDirectory() as temp:
         folder = Path(temp)
@@ -2244,6 +2469,7 @@ def inspect(bend, run, source_folder, modules, marks):
         for name in ("Capture", "Requires"):
             if f"{name}.bend" in modules:
                 (folder / f"{name}.bend").write_text(modules[f"{name}.bend"])
+        (folder / "Model.bend").write_text(model)
         if "Target.bend" in modules:
             code = re.findall(
                 r"^def (?:(?:code|recursion|callee\d+)(?:_(?:first|second|part\d+|rest\d+))?|return\d+|inputs)"
@@ -2267,12 +2493,15 @@ def eligible(capture):
 
 
 def propose(bend, run, source_folder, modules, model, capture, contracts, expected, supplied_laws=False):
-    """Write PROOF.bend and BACKEND.bend for a recursive query."""
+    """Write PROOF.bend, BACKEND.bend and CALLS.bend for a recursive query.
+
+    The last two are None without a Wasm build and without call conditions.
+    """
     if not contracts or not contracts.entry:
         raise Unsupported("a recursive query needs a condition on the rows that it visits")
-    if contracts.calls or expected is not None:
-        raise Unsupported("a recursive query with call conditions or an expected result needs a manual proof")
-    book = inspect(bend, run, source_folder, modules, marks_rows(capture))
+    if contracts.summaries or expected is not None:
+        raise Unsupported("a recursive query with call results or an expected result needs a manual proof")
+    book = inspect(bend, run, source_folder, modules, model, marks_rows(capture))
     with _reduction_lock:
         limit = sys.getrecursionlimit()
         try:
@@ -2287,7 +2516,13 @@ def propose(bend, run, source_folder, modules, model, capture, contracts, expect
 
 
 def proof(book, modules, model, capture, contracts, supplied_laws):
-    plan = Plan(book, capture, re.search(r"^def (deep\d+)\(", model, re.M)[1])
+    name, listed_ = re.search(r"^def (deep\d+)\((.*)\) -> S\.Value:$", model, re.M).groups()
+    plan = Plan(book, capture, name)
+    plan.match_model(listed_.count("S.Value"))
+    own = None
+    if contracts.calls:
+        checked = Term("Contracts_3a_enforce", (Term("Capture_3a_tree"), Term("Requires_3a_rules")))
+        own = Plan(book, capture, name, plan.normal(checked))
     condition = plan.plain(plan.normal(Term("Goose_3a_eval", (
         Term("Requires_3a_entry"), Term("Capture_3a_inputs", tuple(map(var, plan.names))), plan.exact))))
     plan.marks = marks_rows(capture)
@@ -2307,9 +2542,20 @@ import ./LAWS.bend as L
             totality(plan, condition, supplied_laws),
             plan.loops and not plan.marks and example(plan)
             or proof_search.witness(capture, plan.names, contracts.scope["entry"]["requires"])])
-        if "Target.bend" not in modules:
-            return script, None
-        return script, IMPORTS + "import ./Target.bend as T\nimport ./PROOF.bend as User\n\n" + execution(plan)
+        backend = calls = None
+        if "Target.bend" in modules:
+            backend = IMPORTS + "import ./Target.bend as T\nimport ./PROOF.bend as User\n\n" + execution(plan)
+        if own:
+            calls = "\n".join([IMPORTS + """import ./Query.bend as Q
+import ./Capture.bend as C
+import ./Requires.bend as Requires
+import ./Contracts.bend as K
+import ./Safety.bend as Safety
+import ./PROOF.bend as User
+""", source(own, [("answers", own.exact, {})], "K.enforce(C.tree(),Requires.rules())"), totality(plan, condition, own=own)])
+            if own.patterns != plan.patterns:
+                raise Unsupported("the checks of the calls change what a loop keeps")
+        return script, backend, calls
 
     # Each restart describes the state of a loop in wider terms.
     for _ in range(40):
