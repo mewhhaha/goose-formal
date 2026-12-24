@@ -678,7 +678,7 @@ def copy_helpers(folder):
                 pending.append(folder / name)
 
 
-# The size of generated proof scripts from which Bend and BendTT run one after the other.
+# The size of the proof scripts from which Bend and BendTT run one after the other.
 LARGE_PROOF = 4_000_000
 
 

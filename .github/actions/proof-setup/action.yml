@@ -100,8 +100,8 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/memo/delta
-        key: memo-pr-${{ hashFiles('goose-formal/tools/ci_memo.py', 'goose-formal/.github/workflows/proofs.yml', 'goose-formal/.github/actions/proof-setup/action.yml', 'goose-formal/trusted/record.py') }}-${{ inputs.job }}--${{ github.run_id }}-${{ github.run_attempt }}
-        restore-keys: memo-pr-${{ hashFiles('goose-formal/tools/ci_memo.py', 'goose-formal/.github/workflows/proofs.yml', 'goose-formal/.github/actions/proof-setup/action.yml', 'goose-formal/trusted/record.py') }}-${{ inputs.job }}--
+        key: memo-pr-${{ hashFiles('goose-formal/tools/ci_memo.py', 'goose-formal/.github/workflows/proofs.yml', 'goose-formal/.github/actions/proof-setup/action.yml', 'goose-formal/trusted/record.py', 'goose-formal/trusted/record_later.py') }}-${{ inputs.job }}--${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: memo-pr-${{ hashFiles('goose-formal/tools/ci_memo.py', 'goose-formal/.github/workflows/proofs.yml', 'goose-formal/.github/actions/proof-setup/action.yml', 'goose-formal/trusted/record.py', 'goose-formal/trusted/record_later.py') }}-${{ inputs.job }}--
 
     - name: Record verdicts and reuse the ones with identical inputs
       if: env.CI_TOOLS_SHA256 != ''
