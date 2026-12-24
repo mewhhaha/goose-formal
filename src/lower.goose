@@ -44,7 +44,7 @@ root struct Work {
     // Such a loop can change one record, at this position, and go through a
     // local array, with a limit of its own.
     general: bool = false, text: u8[>..], list_limit: Text = Text { .. }, written: i64 = -1,
-    pending: i64[>..], fields: i64[>..], later: Later[>..],
+    pending: i64[>..], fields: i64[>..], later: Later[>..], cleared_bytes: i64[>..],
     // Recursive functions used by the definition being written.
     helpers: u8[>..],
     flags: i64[>..], shared: i64[>..], views: ArrayView[>..],
@@ -251,6 +251,7 @@ fn writes_parameter(ir: IR, f: Node, symbol: i64) -> bool {
             if push_builtin(ir, n) && n.first >= 0 && ir.nodes[n.first].kind == N_NAME &&
                ir.nodes[n.first].symbol == path.receiver { return true; }
             if fills_field(ir, n, path.receiver) { return true; }
+            if ir.steps && clear_builtin(ir, n) && clears_field(ir, n, path.receiver) { return true; }
             let at = ir.symbols[n.symbol].declaration;
             if at < 0 { continue; }
             let callee = ir.nodes[at];
@@ -3286,6 +3287,19 @@ fn clear_builtin(ir: IR, n: Node) -> bool {
     let s = ir.symbols[n.symbol];
     return s.flags == (S_FUNCTION | S_BUILTIN) && s.declaration < 0 &&
            s.name >= 0 && ir.tokens[s.name].clear_name;
+}
+
+// Whether a clear names an array that is a field of this parameter.
+fn clears_field(ir: IR, n: Node, receiver: i64) -> bool {
+    var base = n.first;
+    if base < 0 || ir.nodes[base].kind != N_MEMBER { return false; }
+    while base >= 0 {
+        let b = ir.nodes[base];
+        if b.kind == N_NAME { return b.symbol == receiver; }
+        if b.kind != N_MEMBER && !(b.kind == N_UNARY && b.integer == 23) { return false; }
+        base = b.left;
+    }
+    return false;
 }
 
 fn resize_builtin(ir: IR, n: Node) -> bool {
@@ -11187,6 +11201,17 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
             out.append(str("S.chain(S.update(S.settle(S.apply(~S.splice, S.member(v", work.edited, ", ", key, "n), v", from,
                            ")), v", work.edited, ", ", key, "n), +v", work.edited, " => "));
             close++;
+        } else if ir.steps && clear_builtin(ir, n) {
+            let array = ir.nodes[n.first];
+            if n.ty != 0 || n.coerced >= 0 || array.kind != N_MEMBER || array.next >= 0 || ir.types[array.ty].flags != 0 {
+                reject(ir, n, "expected an exclusive growing array");
+            }
+            let slot, key = member(ctx, array, work, true);
+            if slot != work.edited { reject(ir, n, "expected a table of the record"); }
+            if row_type(ir, array.ty) == U8 { work.cleared_bytes.push(array.symbol); }
+            out.append(str("S.chain(S.update(S.clear(S.member(v", work.edited, ", ", key, "n)), v", work.edited, ", ", key, "n), +v",
+                           work.edited, " => "));
+            close++;
         } else if push_builtin(ir, n) || pop_builtin(ir, n) {
             let pushes = push_builtin(ir, n);
             if n.first < 0 || ir.types[ir.nodes[n.first].ty].flags != 0 ||
@@ -13027,7 +13052,7 @@ fn lower(ir: IR, target: i64, selected: const u8[:], general: bool, out: u8[>..]
 // contributes its own fields in place. The trace of the outer record is
 // one more field after the declared ones. Signed arithmetic of a field
 // writer reads an i64 field as its 64-bit pattern.
-recursive fn record_inputs(ir: IR, ty: i64, fields: const i64[:], byte_field: i64, stored_bytes: i64, memory: bool,
+recursive fn record_inputs(ir: IR, ty: i64, fields: const i64[:], byte_field: i64, stored_bytes: i64, cleared_bytes: const i64[:], memory: bool,
                            first: i64, out: u8[>..]&, args: u8[>..]&, trace: i64 = -1, masked: bool = false) -> i64 {
     var i = first;
     if ir.types[ty].kind == 5 {
@@ -13047,11 +13072,13 @@ recursive fn record_inputs(ir: IR, ty: i64, fields: const i64[:], byte_field: i6
         if used {
             args.append(str("S.put(", ordinal, "n, "));
             if ir.types[field.ty].kind == 8 {
-                i = record_inputs(ir, field.ty, fields, byte_field, stored_bytes, memory, i, out, args, -1, masked);
+                i = record_inputs(ir, field.ty, fields, byte_field, stored_bytes, cleared_bytes, memory, i, out, args, -1, masked);
             } else {
                 if i != 0 { out.append(", "); }
                 let row = row_type(ir, field.ty);
-                let view = row == U8 && id != stored_bytes;
+                var view = row == U8 && id != stored_bytes;
+                // The rows of a byte array that is cleared take the place of its view.
+                for cleared in cleared_bytes { if cleared == id { view = false; } }
                 let kind = if view { "List<&2, Nat>" }
                            else if row >= 0 { "List<&2, List<&2, Nat>>" }
                            else { bend_type(field.ty, memory) };
@@ -13124,6 +13151,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, general
     var byte_field = -1;
     var stored_bytes = -1;
     var byte_reads: i64[>..] = [];
+    var cleared_bytes: i64[>..] = [];
     var sequence = false;
     var procedure = false;
     var trace = -1;
@@ -13142,7 +13170,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, general
         }
         if defs[index].emitted { continue; }
         if defs[index].start >= 0 { reject(ir, ir.nodes[index], "recursive call graph"); }
-        var work = Work { constants: [], scans: [], ordinal: ordinal, stages: stages, indexed: [], inner: [], general: general, text: [], pending: [], fields: [], flags: [], shared: [], byte_reads: [], passes: [], resumes: [], lifted: [], given: [], .. };
+        var work = Work { constants: [], scans: [], ordinal: ordinal, stages: stages, indexed: [], inner: [], general: general, text: [], pending: [], fields: [], cleared_bytes: [], flags: [], shared: [], byte_reads: [], passes: [], resumes: [], lifted: [], given: [], .. };
         for callee in passes { if callee == index { work.passed = true; } }
         for s in ir.same { if s.function == index { work.same_field = if index == root { s.field } else { -1 }; } }
         for s in given { if s.function == index { work.same_field = s.field; } }
@@ -13164,6 +13192,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, general
             stored_bytes = work.stored_bytes;
         }
         byte_reads.append(work.byte_reads);
+        cleared_bytes.append(work.cleared_bytes);
         passes.append(work.passes);
         if work.row_push { imports_rows = true; }
         defs[index].end = bodies.len;
@@ -13186,6 +13215,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, general
 
     for field in byte_reads {
         if field == stored_bytes && field >= 0 { reject(ir, ir.nodes[root], "expected a byte table that is only stored"); }
+        for cleared in cleared_bytes { if field == cleared { reject(ir, ir.nodes[root], "expected a byte table that is only cleared"); } }
     }
     if imports_rows { out.append("import ./RowPush.bend as R\n\n"); }
     for index in order {
@@ -13205,7 +13235,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, general
         let ty = ir.nodes[id].ty;
         if ir.steps && position(ir, f, id) == same_position(ir, f) { id = ir.nodes[id].next; continue; }
         if projected(ir, ty) && !growth_loop(ir, f) || read_value(ir, f, ir.nodes[id]) {
-            i = record_inputs(ir, if value_record(ir, ty) { ty } else { ir.types[ty].element }, fields, byte_field, stored_bytes, memory, i, out, records, trace,
+            i = record_inputs(ir, if value_record(ir, ty) { ty } else { ir.types[ty].element }, fields, byte_field, stored_bytes, cleared_bytes, memory, i, out, records, trace,
                               arithmetic && field_writer);
             ends.push(records.len);
         }

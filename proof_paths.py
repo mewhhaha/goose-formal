@@ -20,7 +20,7 @@ import proof_callees
 import proof_search
 from proof_stages import Stages
 from proof_terms import FUNCTION, Book, Neutral, Term, Unsupported, natural, variables, wrap
-from trusted.capture import spare_room, walk_parameter
+from trusted.capture import holds_variables, spare_room, walk_parameter
 
 
 _reduction_lock = Lock()
@@ -1020,8 +1020,11 @@ def opened(book, capture, names):
     """The written record in front of a procedure's run, and the order of its fields."""
     keys = [f["ordinal"] for f in capture.written_fields]
     place = capture.record_positions[capture.written] if len(capture.records) > 1 else 0
+    # The record of the module variables is in no local, and other records then stand one place lower.
+    place = None if capture.records[capture.written].get("variables") else place - bool(holds_variables(capture.evidence["functions"][0]))
     locals_ = book.invoke("Target_3a_inputs", tuple(map(abstract, names)))
-    base = book.quote(book.invoke("Wasm_3a_get", (locals_, natural(place))))
+    base = book.quote(book.invoke("Wasm_3a_module__record", (locals_,)) if place is None else
+                      book.invoke("Wasm_3a_get", (locals_, natural(place))))
     if base.name != ".Wasm_3a_Record" or base.args[2].name != ".Wasm_3a_Cell":
         raise Unsupported("expected the written record among the parameters")
     record, _, fields = base.args
@@ -1129,7 +1132,8 @@ def joined(book, capture, wasm, names, types, run, keys, place, record, fields, 
     source = f"G.eval(C.tree(),C.inputs({', '.join(n for n in types if re.fullmatch(r'p[0-9]+', n))}),S.Modulo{{m}})"
     given = (f"{how['depth']}n,Target.code(),{inputs},m,Target.plan(),[{', '.join(f'{k}n' for k in keys)}],"
              f"{spare_room(wasm)},{how['stack']}n,{record.pretty()}")
-    lemma = "opened(" if len(capture.records) == 1 else f"opened_beside({place}n,"
+    lemma = "opened_module(" if place is None else "opened(" if len(capture.records) == 1 else f"opened_beside({place}n,"
+    found = f"W.module_record({inputs})" if place is None else f"W.get({inputs},{place}n)"
     before = []
     if parts:
         before, whole, result = staged(book, how, types, wasm, given, args, names, record, fields, keys, parts, stages)
@@ -1139,7 +1143,7 @@ def joined(book, capture, wasm, names, types, run, keys, place, record, fields, 
                f"    {whole},\n    agreed({args}))")
     helpers = [
         *before,
-        f"def place({binders}) ->\n  {{W.get({inputs},{place}n) == W.Record{{{record.pretty()},0n,{fields.pretty()}}} : W.Slot}}:\n  {{==}}",
+        f"def place({binders}) ->\n  {{{found} == W.Record{{{record.pretty()},0n,{fields.pretty()}}} : W.Slot}}:\n  {{==}}",
         f"def stack() -> {{Nat.is_le(W.stack_need(Target.code()),{how['stack']}n) == True{{}} : Bool}}:\n  {{==}}",
         f"def ran({binders}) ->\n  {{P.begun({given},{fields.pretty()}) ==\n    {source} : S.Value}}:\n  {run}",
     ]

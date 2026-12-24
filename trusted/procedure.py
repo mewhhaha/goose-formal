@@ -80,9 +80,11 @@ class Trace:
     a constant was subtracted, which only removing a row does.
     """
 
-    def __init__(self, tables, callees, place, rows=False):
-        self.tables, self.callees, self.rows = tables, callees, rows
-        self.locals, self.stack = {place: ("record", 0)}, []
+    def __init__(self, tables, callees, place, rows=False, variables=(), inline=()):
+        self.tables, self.callees, self.rows, self.inline = tables, callees, rows, inline
+        # The addresses of module variables stand for a record that no local holds.
+        self.variables = dict(variables)
+        self.locals, self.stack = {} if variables else {place: ("record", 0)}, []
 
     def pop(self):
         return self.stack.pop() if self.stack else NOTHING
@@ -99,12 +101,18 @@ class Trace:
         def store(address, value):
             use(address)
             use(value)
-            if address and address[0] == "record":
+            if address and address[0] == "record" and address[1] in self.inline:
+                writes.append(("Clearing", address[1]))
+            elif address and address[0] == "record":
                 writes.append(CELLS if self.rows else SCALARS)
             elif address and address[0] == "frame":
                 writes.append(FRAME)
             elif address and address[0] == "at" and address[3:] == ("rows",):
                 writes.append(CELLS)
+            # The length zero, then a cursor of the arena that does not come from the old one.
+            elif self.rows and address and address[0] == "at" and (
+                    value == ("number", 0) if len(address) == 3 else address[3] == "pool" and (value or ())[3:] != ("cursor",)):
+                writes.append(("Clearing", address[1]))
             elif address and address[0] == "at":
                 field = address[1]
                 if self.tables[field] == "code":
@@ -153,14 +161,20 @@ class Trace:
             writes.append(FRAME if self.rows else BYTES)
         elif kind in PUSH:
             n = number(op)
-            self.stack.append(NOTHING if n is None else ("number", n))
+            if kind == "Variable32":
+                self.stack.append(("record", self.variables.get(op[1] + (op[2] << 7) + (op[3] << 14), 0)))
+            else:
+                self.stack.append(NOTHING if n is None else ("number", n))
         elif kind in LOAD:
             address = self.pop()
             use(address)
             if self.rows and kind == "Load64" and address and address[0] == "at" and self.tables[address[1]] == "code":
                 # The open buffer has no header that is read as a whole.
                 writes.append(CELLS)
-            if self.rows and address and address[0] == "at":
+            if address and address[0] == "record" and address[1] in self.inline:
+                part = {0: "rows", 8: "pool"}.get(op[1] if len(op) > 1 else 0)
+                self.stack.append(("at", address[1], False, part) if part else NOTHING)
+            elif self.rows and address and address[0] == "at":
                 # The header leads to the rows and to the arena. A column is a number.
                 part = {0: "rows", 8: "pool"}.get(op[1] if len(op) > 1 else 0) if len(address) == 3 else None
                 self.stack.append((*address[:2], False, part) if part else
@@ -223,8 +237,8 @@ def mentions(node):
 
 
 class Planner:
-    def __init__(self, tables, callees, place, rows=False):
-        self.trace = Trace(tables, callees, place, rows)
+    def __init__(self, tables, callees, place, rows=False, variables=(), inline=()):
+        self.trace = Trace(tables, callees, place, rows, variables, inline)
         self.quiet = CELLS if rows else BYTES
         self.callees = callees
         self.opened = {}
@@ -416,18 +430,24 @@ def term(steps):
     return out
 
 
-def plan(captured, bodies, located, indices, main, space, frames):
-    """The plan of a procedure with its nesting depth, reserved bytes, rows and stack."""
+def plan(captured, bodies, located, indices, main, space, frames, moved=None):
+    """The plan of a procedure with its nesting depth, reserved bytes, rows and stack.
+
+    The code names a module variable by its address. The machine's record
+    holds it at another offset, which `moved` gives.
+    """
     own, peaks = frames
     functions = captured.evidence["functions"]
-    offsets = {f["ordinal"]: f["offset"] for f in captured.written_fields}
+    offsets = {f["ordinal"]: moved[1024 + f["offset"]] if moved else f["offset"] for f in captured.written_fields}
+    back = {offsets[f["ordinal"]]: f["offset"] for f in captured.written_fields}
     names = {i: located[i][1]["name"] for i in bodies}
 
     def effect(fn, compiled):
         """The plan of one function, over the fields that it uses itself."""
         emission = fn["emission"]
         code = offsets[emission["code"]] if "code" in emission else None
-        tables = {f["offset"]: "code" if f["offset"] == code else "rows" for f in captured.written_fields if f.get("table")}
+        tables = {offsets[f["ordinal"]]: "code" if offsets[f["ordinal"]] == code else "rows"
+                  for f in captured.written_fields if f.get("table")}
         callees, depth, stack = {}, 0, 0
         for item in emission["calls"]:
             callee = functions[item["function"]]
@@ -441,7 +461,8 @@ def plan(captured, bodies, located, indices, main, space, frames):
                 name = names[index]
                 callees[index] = "resolve" if name.startswith("$resolve") else inlined(index) or "none"
         positions = record_positions(fn)
-        planner = Planner(tables, callees, positions[record_output(fn)], "steps" in emission)
+        planner = Planner(tables, callees, positions[record_output(fn)], "steps" in emission, (moved or {}).items(),
+                          {offsets[f["ordinal"]] for f in captured.written_fields if f.get("table", {}).get("mode") == "inline"})
         if "same" in fn:
             planner.trace.locals[fn["same"][0]] = ("at", offsets[fn["same"][1]], False)
         items = planner.items(nodes(parse(bodies[compiled].code)))
@@ -520,4 +541,4 @@ def plan(captured, bodies, located, indices, main, space, frames):
 
     steps, room, rows, depth, stack = effect(functions[0], main)
     return {"plan": steps, "depth": depth, "room": room, "stack": stack,
-            "rows": [[k, n] for k, n in sorted(rows.items()) if n]}
+            "rows": [[back.get(k, k), n] for k, n in sorted(rows.items()) if n]}

@@ -1736,8 +1736,12 @@ def decode(ir, captured, source, indices, module):
             spare, lengths = writer_space(ir, functions, index)
             expect(not lengths and spare == room, "unsupported byte reservation")
         if emission.get("procedure"):
+            if variables:
+                meta["variable_step"] = module.variable_step([located[i][1] for i in bodies])
+                moved = dict(places(captured.records[0], meta["variable_step"]))
             meta["procedure"] = procedure.plan(captured, bodies, located, indices, main,
-                                               lambda index: writer_space(ir, functions, index), frame_peaks(bodies, main, 48))
+                                               lambda index: writer_space(ir, functions, index), frame_peaks(bodies, main, 48),
+                                               moved if variables else {})
             meta["spare_bytes"] = meta["procedure"]["room"]
             if appends := emission.get("appends"):
                 positions = value_positions(functions[0])

@@ -111,8 +111,8 @@ def element_bytes(ty):
 
 
 def packed_bytes(table):
-    """A byte array is read as one view. A stored byte makes each byte a row."""
-    return table.get("row") == 6 and not table.get("revise")
+    """A byte array is read as one view. A stored byte or a clear makes each byte a row."""
+    return table.get("row") == 6 and not table.get("revise") and not table.get("clear")
 
 
 def integer_slice(t):
@@ -387,7 +387,7 @@ def record_output(function):
 # Calls in a procedure that write instruction bytes, alone or with an event.
 EMITTED = {"code", "choice", "record", "saved", "whole"}
 # The changes of a procedure that its evidence lists by field.
-STEP_EFFECTS = ("pushes", "pops", "stores", "revises")
+STEP_EFFECTS = ("pushes", "pops", "stores", "revises", "clears")
 
 
 def publishes(function):
@@ -934,7 +934,10 @@ class Capture:
         if self.emission and self.emission.get("procedure"):
             how = target["procedure"]
             keys = "[" + ", ".join(f"{f['ordinal']}n" for f in self.written_fields) + "]"
-            run = "run_procedure(" if len(self.records) == 1 else f"run_beside({self.record_positions[self.written]}n, "
+            shift = holds_variables(self.evidence["functions"][0])
+            run = ("run_module(" if self.records[self.written].get("variables") else
+                   "run_procedure(" if len(self.records) == 1 else
+                   f"run_beside({self.record_positions[self.written] - shift}n, ")
             return (f"W.{run}{how['depth']}n, {args}, {prefix}plan(), {keys}, "
                     f"{spare_room(target)}, {how['stack']}n)")
         if self.emission and "calls" in self.emission:
@@ -3990,7 +3993,7 @@ class Projection(GeneralLoops):
         root = self.functions[next(iter(self.functions))]
         effect = entry["emission"] = {"allocates": False, "procedure": True, "calls": [], "pushes": [], "pops": [], "stores": []}
         if self.steps:
-            effect.update(steps=True, revises=[], held=[], appends=[])
+            effect.update(steps=True, revises=[], held=[], appends=[], clears=[])
         if written is not None:
             records = projected_records(entry)
             require(len({r["element"] for r in records}) == len(records), "expected records of different types")
@@ -4008,14 +4011,17 @@ class Projection(GeneralLoops):
         effect["rows"] = sorted([k, v] for k, v in room.items())
         tables = {f["ordinal"]: f["table"] for f in projected_records(entry)[record_output(entry)]["observed"] if f.get("table")}
         if self.steps:
-            changed = {*effect["pushes"], *effect["pops"], *effect["revises"]}
+            changed = {*effect["pushes"], *effect["pops"], *effect["revises"], *effect["clears"]}
             # A name for a row stands for the values it had at its declaration.
             require(not changed & set(effect.pop("held")), "a row is borrowed from a table that changes")
             require(changed | set(effect["stores"]) or effect["calls"] or effect["appends"], "expected a change of the record")
             effect["appends"].sort()
             if not effect["appends"]:
                 del effect["appends"]
-            require(all(t["mode"] == "dynamic" or t["mode"] == "inline" and k not in changed for k, t in tables.items())
+            cleared = set(effect["clears"]) - {*effect["pushes"], *effect["pops"], *effect["revises"]}
+            if not effect["clears"]:
+                del effect["clears"]
+            require(all(t["mode"] == "dynamic" or t["mode"] == "inline" and (k not in changed or k in cleared) for k, t in tables.items())
                     and ("code" not in effect or tables[effect["code"]]["row"] == 6 and not tables[effect["code"]].get("append")
                          and effect["code"] not in changed), "unsupported table in a record procedure")
             return tree
@@ -4164,6 +4170,24 @@ class Projection(GeneralLoops):
                 table["columns"] = [{"name": "value", "type": 5, "offset": 0, "ordinal": 0}]
                 entry["emission"]["pops"].append(ordinal)
                 steps.append(f"G.Let{{{receiver}n, G.Update{{{receiver}n, {ordinal}n, G.DropRow{{{tab}}}}}, ")
+                continue
+            if n["kind"] == 20 and self.steps and self.builtin(n, "clear"):
+                args = list(chain(self.nodes, n["first"]))
+                self.record(row(self.nodes, n["left"]))
+                require(len(args) == 1 and n["type_id"] == 0 and n["third"] == n["right"] == n["coerced_type"] == n["captures"] == -1,
+                        "expected an array update")
+                tab, table = self.member(args[0], scope, indexed=True)
+                fields = projected_records(entry)[record_output(entry)]["fields"]
+                require(args[0]["symbol"] in fields and row(self.types, args[0]["type_id"])["flags"] == 0,
+                        "expected an exclusive growing array")
+                ordinal = fields.index(args[0]["symbol"])
+                require(tab == f"G.Member{{{receiver}n, {ordinal}n}}", "expected a table of the written record")
+                entry["emission"]["clears"].append(ordinal)
+                if table["row"] == 6:
+                    # Its rows take the place of the view of its bytes.
+                    table["clear"] = True
+                    table["columns"] = [{"name": "value", "type": 6, "offset": 0, "ordinal": 0}]
+                steps.append(f"G.Let{{{receiver}n, G.Update{{{receiver}n, {ordinal}n, G.Clear{{{tab}}}}}, ")
                 continue
             call, bound = n, None
             if n["kind"] == 10 and self.steps and row(self.types, n["type_id"])["kind"] == 7:
@@ -11961,7 +11985,7 @@ def project_root(ir, root, *, specialization=False, separate_masks=False, genera
     name = fn["function"]
     # A helper is captured before its caller's written records are known.
     require("stores" in fn or not project.element_store, "expected an element store beside another written record")
-    require(not any(table.get("revise") for table in project.byte_reads), "expected a byte table that is only stored")
+    require(not any(table.get("revise") or table.get("clear") for table in project.byte_reads), "expected a byte table that is only stored")
     flags = project.global_layout() if project.globals else []
     if project.output_globals:
         require(fn.get("output") and not flags, "unexpected output global")
@@ -11977,6 +12001,11 @@ def project_root(ir, root, *, specialization=False, separate_masks=False, genera
         evidence["inlined"] = project.inlined
     if project.arithmetic:
         evidence["signed_arithmetic"] = True
+    for record in projected_records(fn):
+        if record.get("variables"):
+            # The size of each variable is checked with its type.
+            for field in record["observed"]:
+                project.components.setdefault(field["type"], row(project.types, field["type"]))
     if project.components:
         evidence["components"] = list(project.components.values())
     if project.intrinsics:

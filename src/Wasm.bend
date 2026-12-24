@@ -9053,6 +9053,8 @@ type Section is Data:
   Buffer{}
   Growing{field: Nat}
   Dropping{field: Nat}
+  # Removing every row of a table.
+  Clearing{field: Nat}
   Scalars{}
   # The scalar fields and the existing rows of every table.
   Cells{}
@@ -9140,6 +9142,14 @@ def dropping_field(value: Slot) -> Slot:
     case Header{h,Rows{p,8n,layout,xs}}: Header{h,Pool{}}
     case _: Unknown{}
 
+# The header of a table that loses all its rows, at the end of a pointer
+# or inside the record itself.
+def clearing_field(value: Slot) -> Slot:
+  match value:
+    case Header{h,Rows{p,w,layout,xs}}: Header{h,Pool{}}
+    case Inline{Rows{p,w,layout,xs}}: Inline{Pool{}}
+    case _: Unknown{}
+
 def set_part(fields: Slot, +at: Nat, +new: Slot) -> Slot:
   match fields:
     case Cell{+off,value,rest}: Cell{off,Bool.pick(Slot,Nat.is_eq(off,at),new,value),set_part(rest,at,new)}
@@ -9205,11 +9215,13 @@ def rows_after(value: Slot, rows: List<&2,List<&2,Nat>>) -> Slot:
 def rows_dropped(value: Slot, rows: List<&2,List<&2,Nat>>) -> Slot:
   match value:
     case Header{h,Rows{p,w,layout,xs}}: Header{h,Rows{p,w,layout,rows}}
+    case Inline{Rows{p,w,layout,xs}}: Inline{Rows{p,w,layout,rows}}
     case _: Unknown{}
 
 def rows_held(value: Slot) -> List<&2,List<&2,Nat>>:
   match value:
     case Header{h,Rows{p,w,layout,xs}}: xs
+    case Inline{Rows{p,w,layout,xs}}: xs
     case _: Nil{}
 
 def row_state(value: Slot, top: Nat) -> State:
@@ -9273,12 +9285,66 @@ def drop_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: N
     case Linking{Plain{sp},Unknown{},rows,stage}: drop_step(i,s,ls,sp,rows,stage,m,budget)
     case _: Trap{}
 
+# Whether a value is the address of the header that is being cleared.
+def cleared_table(value: Slot) -> Bool:
+  match value:
+    case Pool{}: True{}
+    case Inline{Pool{}}: True{}
+    case _: False{}
+
+def cleared_header(value: Slot) -> Bool:
+  match value:
+    case Header{h,Pool{}}: True{}
+    case Record{r,at,fields}: cleared_table(field(fields,at))
+    case _: False{}
+
+# The start of the array, its arena and the tag of a full length. Nothing
+# else of the header is known, not even the length.
+def clear_load(off: Nat, ls: Locals, s: Stack, +sp: Slot, rows: List<&2,List<&2,Nat>>, stage: Slot) -> Flow:
+  match off:
+    case 0n: Run{ls,Push{Ending{Origin{}},s},Linking{Plain{sp},Unknown{},rows,stage}}
+    case 8n: Run{ls,Push{Pool{},s},Linking{Plain{sp},Unknown{},rows,stage}}
+    case 20n: Run{ls,Push{Flag{False{}},s},Linking{Plain{sp},Unknown{},rows,stage}}
+    case _: Trap{}
+
+def cleared_cursor(stage: Slot, ls: Locals, s: Stack, sp: Slot, rows: List<&2,List<&2,Nat>>) -> Flow:
+  match stage:
+    case Flag{True{}}: Run{ls,s,Linking{Plain{sp},Unknown{},rows,Position{}}}
+    case _: Trap{}
+
+# Removing every row of a table. Code stores the length zero and then moves
+# the cursor of the arena back to the start of the array. The part cannot
+# end between the two stores.
+def clear_step(i: Instr, stack: Stack, +ls: Locals, +sp: Slot, +rows: List<&2,List<&2,Nat>>, +stage: Slot, +m: Nat, +budget: Nat) -> Flow:
+  match i stack:
+    case Load32{+off} Push{+v,+s}:
+      other = retain(shared_result(step_with(Load32{off},Push{v,s},ls,Plain{sp},m,budget)),Unknown{},rows,stage)
+      Bool.pick(Flow,cleared_header(v),clear_load(off,ls,s,sp,rows,stage),other)
+    case Load64{} Push{+v,+s}:
+      other = retain(shared_result(step_with(Load64{},Push{v,s},ls,Plain{sp},m,budget)),Unknown{},rows,stage)
+      Bool.pick(Flow,cleared_header(v),Trap{},other)
+    case Store32{4n} Push{Flag{False{}},Push{v,s}}:
+      Bool.pick(Flow,cleared_header(v),Run{ls,s,Linking{Plain{sp},Unknown{},Nil{},Flag{True{}}}},Trap{})
+    case Store32{0n} Push{Ending{Origin{}},Push{Pool{},s}}: cleared_cursor(stage,ls,s,sp,rows)
+    # The state of this part does not know how much of the frame is live.
+    case ReadFrame{} s: Trap{}
+    case WriteFrame{} s: Trap{}
+    case ReadSP{} s: Trap{}
+    case WriteSP{} s: Trap{}
+    case op s: retain(shared_result(step_with(op,s,ls,Plain{sp},m,budget)),Unknown{},rows,stage)
+
+def clear_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
+  match state:
+    case Linking{Plain{sp},Unknown{},rows,stage}: clear_step(i,s,ls,sp,rows,stage,m,budget)
+    case _: Trap{}
+
 # A frame can be larger than the scratch size if a known prologue in
 # these nodes opens it. stack_use counts the same prologue. A frame that
 # is already open keeps its size.
 def part_exec(part: Section, +code: Code, f: Flow, m: Nat, top: Nat) -> Flow:
   match part:
     case Dropping{at}: drive(~drop_advance,~link_loop,code,f,m,10n,10n,scratch())
+    case Clearing{at}: drive(~clear_advance,~link_loop,code,f,m,10n,10n,scratch())
     case _: limited_in(code,f,m,10n,larger(allowance(code),top))
 
 # Scalars and the caller's frame survive a change of the open part. The
@@ -9288,6 +9354,7 @@ def open_record(part: Section, +r: Nat, +fields: Slot, +room: Nat) -> Slot:
     case Buffer{}: Record{r,0n,open_fields(shut_fields(fields),room)}
     case Growing{+at}: Record{r,0n,set_part(viewed_fields(fields),at,growing_field(field(fields,at)))}
     case Dropping{+at}: Record{r,0n,set_part(viewed_fields(fields),at,dropping_field(field(fields,at)))}
+    case Clearing{+at}: Record{r,0n,set_part(viewed_fields(fields),at,clearing_field(field(fields,at)))}
     case Scalars{}: Mutable{r,0n,as_entries(fields)}
     case Cells{}: Mutable{r,0n,open_cells(fields)}
 
@@ -9296,6 +9363,7 @@ def open_state(part: Section, +fields: Slot, top: Nat, +room: Nat) -> State:
     case Buffer{}: Writing{Saved{},buffer_bytes(fields),Nil{},0n,0n,room,Area{top,BaseLocals{},Unknown{}}}
     case Growing{at}: row_state(growing_field(field(fields,at)),top)
     case Dropping{at}: Linking{Plain{Saved{}},Unknown{},rows_held(field(fields,at)),Flag{False{}}}
+    case Clearing{at}: Linking{Plain{Saved{}},Unknown{},rows_held(field(fields,at)),Flag{False{}}}
     case Scalars{}: Editing{Saved{},as_entries(fields)}
     case Cells{}: Editing{Saved{},open_cells(fields)}
 
@@ -9324,6 +9392,8 @@ def opened_slot(v: Slot, +record: Slot, +out: Slot) -> Slot:
 def opened_locals(ls: Locals, +record: Slot, +out: Slot) -> Locals:
   match ls:
     case SetAt{i,v,old}: SetAt{i,opened_slot(v,record,out),opened_locals(old,record,out)}
+    # The module variables are the record of this procedure.
+    case VariablesAt{places,v,old}: VariablesAt{places,opened_slot(v,record,out),opened_locals(old,record,out)}
     case other: other
 
 def opened_stack(s: Stack) -> Stack:
@@ -9356,6 +9426,7 @@ def settle_part(part: Section, +st: State, +top: Nat, +room: Nat) -> Settled:
       Contents{S.within(Nat.is_le(pos,cap),emitted_bytes(st)),live_top(st),Nat.sub(cap,pos)}
     case Growing{at} _: settled_rows(st,room)
     case Dropping{at} Linking{Plain{Saved{}},Unknown{},rows,Position{}}: Contents{S.table(rows),top,room}
+    case Clearing{at} Linking{Plain{Saved{}},Unknown{},rows,Position{}}: Contents{S.table(rows),top,room}
     case Scalars{} Editing{Saved{},+entries}: Bool.pick(Settled,only_entries(entries),Values{entries,top,room},Unsettled{})
     case Cells{} Editing{Saved{},+entries}: Bool.pick(Settled,only_entries(entries),Values{entries,top,room},Unsettled{})
     case _ _: Unsettled{}
@@ -9366,6 +9437,7 @@ def settled_fields(part: Section, +fields: Slot, value: S.Atom) -> Slot:
     case Buffer{} S.Buffer{xs,ys}: new_bytes(fields,S.joined(xs,ys))
     case Growing{+at} S.Table{rows}: set_part(fields,at,rows_after(field(fields,at),rows))
     case Dropping{+at} S.Table{rows}: set_part(fields,at,rows_dropped(field(fields,at),rows))
+    case Clearing{+at} S.Table{rows}: set_part(fields,at,rows_dropped(field(fields,at),rows))
     case _ _: Unknown{}
 
 def settled_entries(part: Section, fields: Slot, entries: Slot) -> Slot:
@@ -9790,6 +9862,16 @@ def procedure_open(+depth: Nat, +code: Code, +ls: Locals, base: Slot, +m: Nat, +
 # the buffer, and bytes of stack for the function and all its callees.
 def run_procedure(+depth: Nat, +code: Code, +ls: Locals, +m: Nat, +plan: Plan, +keys: List<&2,Nat>, +room: Nat, +limit: Nat) -> S.Value:
   procedure_open(depth,code,ls,get(ls,0n),m,plan,keys,room,limit)
+
+# The same for the record of all module variables. No local holds it.
+def module_record(ls: Locals) -> Slot:
+  match ls:
+    case SetAt{i,v,old}: module_record(old)
+    case VariablesAt{places,record,old}: record
+    case _: Unknown{}
+
+def run_module(+depth: Nat, +code: Code, +ls: Locals, +m: Nat, +plan: Plan, +keys: List<&2,Nat>, +room: Nat, +limit: Nat) -> S.Value:
+  procedure_open(depth,code,ls,module_record(ls),m,plan,keys,room,limit)
 
 # The same with records beside the written one, which has the given place.
 # The others are marked as read only, and stay as they are.

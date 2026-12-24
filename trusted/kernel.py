@@ -1249,7 +1249,8 @@ def borrowed_array(capture, record):
 
 
 def table_layout(field, nodes, tokens, types, writable=False, revision=False, record_owner=None, owners=(), rewritten=(),
-                 rebuild=None, enlarged=False, views=None, outer=None, keyed=False, extended=False, looped=False, queried=None):
+                 rebuild=None, enlarged=False, views=None, outer=None, keyed=False, extended=False, looped=False, queried=None,
+                 stepped=False):
     """Derive stride, offsets and column ordinals from archived declarations."""
     views = views or {}
     outer = outer or types[nodes[field]["type_id"]]
@@ -1279,6 +1280,9 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
                 or any(t["storage"] or t["tail"] != -1 or t["length_storage"] != -1
                        for t in (outer, array, record))):
             raise ValueError("invalid byte storage")
+        if stepped and any(array_calls("clear", nodes, tokens, field, views)):
+            return {"mode": mode, "row": 6, "stride": 1, "fields": [], "clear": True,
+                    "columns": [{"ordinal": 0, "offset": 0, "type": 6, "name": "value"}]}
         return {"mode": mode, "row": 6, "stride": 1, "fields": [], "columns": []}
     if record["id"] in (4, 5, 8, 9):
         ty = record["id"]
@@ -1912,7 +1916,7 @@ def projected_fields(capture, record, stored=None):
                                              [record["fields"][k] for k in rewrites],
                                              rebuild and record["fields"][rebuild["count"]],
                                              "resized" in entry, views, keyed=keyed, extended=extended,
-                                             looped="loops" in entry,
+                                             looped="loops" in entry, stepped="steps" in (entry.get("emission") or {}),
                                              queried=capture if entry.get("emission", {}).get("record") is not None else None)
                 # List updates and writers of several records check their own stores and table roles.
                 if (not entry.get("link") and "stores" not in entry
@@ -2127,7 +2131,7 @@ def whole_row(nodes, item, table, constructor):
 
 def packed_bytes(table):
     """A byte array is read as one view. A stored byte makes each byte a row."""
-    return table.get("row") == 6 and not table.get("revise")
+    return table.get("row") == 6 and not table.get("revise") and not table.get("clear")
 
 
 def audit_extension(capture):
@@ -2305,14 +2309,20 @@ def audit_procedure(capture, root, emission, groups, target):
     if "steps" in emission:
         # Any record. Only the tables that change need a header with an arena.
         changed = {*emission["pushes"], *emission["pops"], *emission.get("revises", ())}
+        # Only a clear works on a header inside the record itself.
+        cleared = [k for k in tables if any(array_calls("clear", nodes, tokens, members[k]))]
         if (set(emission) != {"allocates", "procedure", "steps", "calls", "pushes", "pops", "stores", "revises", "rows"}
-                | ({"written"} if len(groups) > 1 else set()) | {k for k in ("code", "appends") if k in emission}
+                | ({"written"} if len(groups) > 1 else set()) | {k for k in ("code", "appends", "clears") if k in emission}
                 or emission["allocates"] is not False or emission["procedure"] is not True or emission["steps"] is not True
                 or root["results"] not in ([], [1], [4], [5])
                 or not changed <= set(tables) or code in changed
                 or "code" in emission and (code not in tables or tables[code]["row"] != 6 or tables[code]["mode"] != "dynamic")
                 or any(t["mode"] != "dynamic" if k in changed else t["mode"] not in ("dynamic", "inline")
                        for k, t in tables.items())
+                or emission.get("clears", []) != cleared or "clears" in emission and not cleared
+                or any((tables[k]["row"] == 6) != (tables[k].get("clear") is True) for k in cleared)
+                or any(t.get("clear") for k, t in tables.items() if k not in cleared)
+                or code in cleared
                 or any(t["row"] == 6 for k, t in tables.items() if k in changed)
                 or not isinstance(calls, list) or any(c.get("kind") not in ("whole", "bytes", "constant") for c in calls)
                 or grown != sorted(set(emission["pushes"])) or any(type(n) is not int or n < 1 for k, n in emission["rows"])
@@ -2435,8 +2445,11 @@ def procedure_call(slots, m, signature, wasm):
     written = written_record(signature)
     keys = vector(nat(f["ordinal"], 8191) for f in records[written]["observed"])
     run = "run__procedure"
-    if len(records) > 1:
-        run = f"run__beside +{nat(signature['written'])}"
+    if records[written].get("variables"):
+        run = "run__module"
+    elif len(records) > 1:
+        # The record of module variables is no parameter of the code.
+        run = f"run__beside +{nat(signature['written'] - holds_variables(signature))}"
     return (f"(Wasm_3a_{run} +{nat(wasm['procedure']['depth'])} +Target_3a_code +{slots} +x{m} "
             f"+Target_3a_plan +{keys} +{free_bytes(wasm)} +{nat(wasm['procedure']['stack'], 8191)})")
 
@@ -3183,7 +3196,8 @@ def audit_inputs(kernel, signature, capture, function, target):
         frame = constructor("Wasm_3a_ImageAt", nat(a & 127), nat(a >> 7 & 127),
                             nat(a >> 14), f"x{next_table + pos}", vector(map(nat, image["bytes"])), frame)
     bound = {}
-    if holds_variables(root) and (flags or images or (target or {}).get("output_globals") or writer or emission
+    if holds_variables(root) and (flags or images or (target or {}).get("output_globals") or writer
+                                  or emission and not emission.get("procedure")
                                   or link or "built" in root):
         raise ValueError("unsupported data beside module variables")
     moved = {f["offset"]: at for f, (_, at) in zip(records[0]["observed"], places(records[0], target["variable_step"]))} if target is not None and holds_variables(root) else {}
