@@ -765,6 +765,15 @@ class Capture:
             record = f"S.put({inner['ordinal']}n, {record}, S.blank())"
         return record
 
+    def procedure_run(self, target, prefix, args, limits=()):
+        """The run of a procedure along its plan, with the limits of its loops if it has any."""
+        how = target["procedure"]
+        keys = "[" + ", ".join(f"{f['ordinal']}n" for f in self.written_fields) + "]"
+        place = f"{self.record_positions[self.written]}n, "
+        run = f"run_looped({place}" if limits else "run_procedure(" if len(self.records) == 1 else f"run_beside({place}"
+        return (f"W.{run}{how['depth']}n, {args}, {prefix}plan(), {keys}, "
+                f"{', '.join([spare_room(target), str(how['stack']) + 'n', *limits])})")
+
     def machine(self, prefix, vals, target):
         args = f"{prefix}code(), {prefix}inputs({vals}), m"
         if self.offset_ref:
@@ -806,6 +815,8 @@ class Capture:
             limits = write_limits(target["loops"], root, callees, call=call,
                                   number=lambda n, term: f"{n}n" + (f"+{term}" if term else ""),
                                   plus=lambda a, b: f"Nat.add({a}, {b})")
+            if self.emission:
+                return self.procedure_run(target, prefix, args, limits)
             return f"W.looped({args}, {', '.join(limits)})"
         if (budgets := loop_budgets(self.evidence["functions"])) is not None:
             budgets = ", ".join(b if type(b) is str else f"1n+S.rows(p{b[0]})" for b in budgets)
@@ -896,11 +907,7 @@ class Capture:
         if self.link:
             return f"W.run_links({args})"
         if self.emission and self.emission.get("procedure"):
-            how = target["procedure"]
-            keys = "[" + ", ".join(f"{f['ordinal']}n" for f in self.written_fields) + "]"
-            run = "run_procedure(" if len(self.records) == 1 else f"run_beside({self.record_positions[self.written]}n, "
-            return (f"W.{run}{how['depth']}n, {args}, {prefix}plan(), {keys}, "
-                    f"{spare_room(target)}, {how['stack']}n)")
+            return self.procedure_run(target, prefix, args)
         if self.emission and "calls" in self.emission:
             return f"W.run_emission({args}, {emission_sites(target)}, {self.field_keys}, {target['spare_bytes']}n)"
         if self.emission and "sequence" in self.emission:
