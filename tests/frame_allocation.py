@@ -182,9 +182,9 @@ def same_body() -> {{J.emit(J.prefix(prefix()),rest()) == code() : W.Code}}:
         kernel.audit_links(book, raw, dict(entry, calls=calls, index_encoding="uleb2",
                                            callees=[dict(child, parameters=["i32", "i32"])]))
         kernel.audit_scratch(book, peak)
-        for size in (0, 48, 256, 3112, 3119, 3128, 3248, 8184, 8192, -1, True, 3120.0):
+        for size in (0, 48, 256, 3112, 3119, 3128, 3248, 8184, 8192, 16384, -1, True, 3120.0):
             reject(kernel.audit_scratch, book, size)
-        for size in (-1, 257, 8192, True, 3120.0):
+        for size in (-1, 257, 8191, 16384, True, 3120.0):
             reject(wasm.scratch_literal, size)
         reject(kernel.nat, 256)
         changed = bytearray(raw)

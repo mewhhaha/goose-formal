@@ -11,7 +11,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from changes import checked_rows
 from closed_terms import ClosedBook
-from trusted import bend, kernel, wasm
+from trusted import bend, kernel, reference, wasm
 from trusted.capture import capture_root
 from trusted.layout import Reader
 
@@ -92,8 +92,55 @@ def signature(folder, receipt):
         entry, = (f["table"] for f in function["projected"]["observed"] if f["name"] == name)
         return entry
 
+    capture = json.loads(raw)
+    texts = {t["id"]: t["text"] for t in capture["tokens"]}
+    nodes = {n["id"]: n for n in capture["nodes"]}
+    record = capture["functions"][0]["projected"]
+    names = {f["name"]: record["fields"][f["ordinal"]] for f in record["observed"]}
+
+    def call(name, array):
+        found = [n for n in nodes.values() if n["kind"] == 20 and texts[n["token"]] == name
+                 and nodes[n["first"]]["symbol"] == names[array]]
+        return found[0]
+
+    def rename(node, text):
+        """Change the text of one node in the archived rows."""
+        def change(f, s, c):
+            token = max(t["id"] for t in c["tokens"]) + 1
+            old, = (t for t in c["tokens"] if t["id"] == node["token"])
+            c["tokens"].append({**old, "id": token, "text": text})
+            row, = (n for n in c["nodes"] if n["id"] == node["id"])
+            row["token"] = token
+        return change
+
+    def edit(node, **fields):
+        def change(f, s, c):
+            row, = (n for n in c["nodes"] if n["id"] == node["id"])
+            row.update(fields)
+        return change
+
+    pushed, appended = call("push", "node_extra_slots"), call("append", "node_extra_direct")
+    zero, view = nodes[nodes[pushed["first"]]["next"]], nodes[nodes[appended["first"]]["next"]]
+    zeros = nodes[view["left"]]
+    decl, = (n for n in nodes.values() if n["kind"] == 10 and n["symbol"] == zeros["symbol"])
+    item = nodes[nodes[decl["right"]]["first"]]
+    store = next(n for n in nodes.values() if n["kind"] == 36 and nodes[n["left"]]["kind"] == 22)
+    visit = next(n for n in nodes.values() if n["kind"] == 29 and nodes[n["left"]]["symbol"] == names["node_extras"])
+    row_push = call("push", "node_extras")
+
     audit()
-    changes = [
+    # Each change leaves the evidence as it is. Only the archived rows tell.
+    rows = [
+        ("a push of one", edit(zero, integer=1)), ("another text of zero", rename(zero, "1")),
+        ("a wide zero", edit(zero, type_id=5)), ("two pushed values", edit(zero, next=view["id"])),
+        ("a pop of the slots", rename(pushed, "pop")), ("a clear of the direct index", rename(appended, "clear")),
+        ("an append of something else", edit(view, kind=17)), ("a slice with a start", edit(view, right=zero["id"])),
+        ("an array of ones", edit(item, integer=1)), ("an array without a fill", edit(nodes[decl["right"]], kind=17)),
+        ("a compound store", rename(store, "+=")), ("a store of a wide number", edit(nodes[store["right"]], type_id=5)),
+        ("a row number of another type", edit(nodes[nodes[visit["first"]]["next"]], type_id=4)),
+        ("a push during the visit", edit(nodes[visit["right"]], first=row_push["id"])),
+    ]
+    changes = rows + [
         ("no roles", lambda f, s, c: (f.pop("placed"), s.pop("placed"))),
         ("roles missing from the receipt", lambda f, s, c: s.pop("placed")),
         ("roles missing from the capture", lambda f, s, c: f.pop("placed")),
@@ -119,6 +166,32 @@ def signature(folder, receipt):
         else:
             raise AssertionError(f"accepted {label}")
     print("Rejected", len(changes), "changes to the index arrays")
+    copies(proof)
+
+
+def copies(proof):
+    """The fingerprint leaves out template copies of the proof, unless a statement names one."""
+    book = reference.declarations(proof)
+    kept = reference.separate(book, "wasm")
+    extra = sorted(book.keys() - kept.keys())
+    pinned = reference.closure(kept, "wasm")
+    assert extra and all(reference.INSTANCE.search(name) for name in extra)
+    # A reached copy or any other definition of the interpreter still counts.
+    reached = next(name for name in kept if name.startswith("Wasm_3a_dispatch.q"))
+    for name in (reached, "Wasm_3a_run__placed", "Wasm_3a_note__loop"):
+        changed = {**book, name: book[name] + " "}
+        assert reference.closure(reference.separate(changed, "wasm"), "wasm") != pinned, name
+    changed = {**book, extra[0]: book[extra[0]] + " ", "Wasm_3a_spare": "Wasm_3a_spare : Nat =\n  (.Zero, ())"}
+    assert reference.closure(reference.separate({**book, extra[0]: book[extra[0]] + " "}, "wasm"), "wasm") == pinned
+    assert reference.closure(reference.separate(changed, "wasm"), "wasm") != pinned
+    for name in ("certified", "Target_3a_execution", "LAWS_3a_node__extra__index"):
+        head, _, body = book[name].partition("\n")
+        try:
+            reference.separate({**book, name: f"{head.removesuffix('=')}{extra[0]} =\n{body}"}, "wasm")
+        except ValueError:
+            continue
+        raise AssertionError(f"{name} may name a copy that nothing pins")
+    print("Rejected 7 changes to the pinned interpreter")
 
 
 SMALL = """struct Extra { node: i32 = -1, spare: i32 = -1 }
