@@ -227,7 +227,7 @@ def left(lemma, rounds, at):
 
 def copied(lemmas):
     """The facts that a proof can use more than once."""
-    return {n for i, x in lemmas.items() for n in [f"b{i}"][:bool(x.floor)] + [f"d{i}{y}" for y in x.rooms]}
+    return {n for i, x in lemmas.items() for n in [f"b{i}"][:bool(x.counter)] + [f"d{i}{y}" for y in x.rooms]}
 
 
 def outer_facts(lemmas, lemma):
@@ -393,7 +393,7 @@ class Loop(Search):
     def counts(self, test):
         """Whether a test compares the index of this loop with the end of its table."""
         lemma = self.by_index[self.inside[0]]
-        if lemma.floor or test.name != "Nat.cmp" or test.args[1] != lemma.size or test.args[0].name[1:] not in lemma.open:
+        if lemma.floor or test.name not in ("Nat.cmp", "Signed_3a_compare") or test.args[1] != lemma.size or test.args[0].name[1:] not in lemma.open:
             return False
         if lemma.counter is None:
             raise Counted(lemma, test.args[0].name[1:], None)
@@ -405,6 +405,12 @@ class Loop(Search):
         index = self.inside[0]
         if size not in self.clear:
             raise Unsupported(f"the condition must include a nonnegative length: {size.pretty()}")
+        if test.name != "Nat.cmp":
+            order = Term("Nat.cmp", test.args)
+            shown = ",".join(map(self.text.show, test.args))
+            fact = f"Falling.counted(r{index},{shown},{self.clear[size]},b{index})"
+            return self.rewrite(left, right, test, order,
+                                call("Equal.sym", "Cmp", self.text.show(test), self.text.show(order), fact))
         one = Term("#", (1,))
         exact = Term("Semantics_3a_safe", (Term(".Semantics_3a_Plus"), Term("#", (63,)), at, one))
         step = Term("Semantics_3a_sum", (Term("#", (64,)), at, one))
@@ -436,7 +442,7 @@ class Loop(Search):
         show = self.text.show
         turn = f"Count.Turn(inside,exact,{following},r{index},{show(size)})"
         name = self.helper([*self.binders(values, facts), "+inside: Cmp", "+exact: Bool", f"+{following}: Nat",
-                            f"b{index}: {turn}"], goal, body)
+                            f"+b{index}: {turn}"], goal, body)
         proof = f"Count.next(r{index},{show(at)},{show(size)},{self.clear[size]},b{index})"
         return call(name, *values, *(n for n, _ in facts), *map(show, (test, exact, step)), proof)
 
@@ -473,7 +479,7 @@ class Loop(Search):
         facts = [(n, t) for n, t in facts if n != f"b{index}"]
         show = self.text.show
         turn = f"Falling.Turn(inside,r{index},{show(at)},{show(size)})"
-        name = self.helper([*self.binders(values, facts), "+inside: Cmp", f"b{index}: {turn}"], goal, body)
+        name = self.helper([*self.binders(values, facts), "+inside: Cmp", f"+b{index}: {turn}"], goal, body)
         proof = (f"Falling.turn(r{index},{show(at)},{show(floor)},{show(size)},{self.clear[size]},{self.clear[floor]},"
                  f"b{index})")
         return call(name, *values, *(n for n, _ in facts), show(test), proof)

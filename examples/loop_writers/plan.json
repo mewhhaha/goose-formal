@@ -1,0 +1,5 @@
+[
+  {"function": "drain", "contracts": "drain.json", "auto": true},
+  {"function": "latest", "contracts": "latest.json", "auto": true},
+  {"function": "first", "contracts": "first.json", "auto": true}
+]

@@ -10,7 +10,7 @@ import ./Signed.bend as Z
 # A loop over the elements of a table starts with one round more than the
 # table has elements. Its index and its remaining rounds always add up to
 # that number, so the rounds cannot run out before the index reaches the end.
-def Left(rounds: Nat, +at: Nat, +size: Nat) -> Type:
+def Left(rounds: Nat, +at: Nat, +size: Nat) -> Data:
   match rounds:
     case 0n:
       Empty
@@ -18,7 +18,7 @@ def Left(rounds: Nat, +at: Nat, +size: Nat) -> Type:
       {Nat.add(at,rest) == size : Nat}
 
 # Before the end, the next index is exact and the invariant holds again.
-def Turn(inside: Cmp, exact: Bool, +next: Nat, +rest: Nat, +size: Nat) -> Type:
+def Turn(inside: Cmp, exact: Bool, +next: Nat, +rest: Nat, +size: Nat) -> Data:
   match inside exact:
     case LT{} True{}:
       Left(rest,next,size)

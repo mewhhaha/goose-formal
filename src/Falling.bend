@@ -40,7 +40,7 @@ def above(+r: Nat, x: Nat, +size: Nat) -> Bool:
 def Above(+r: Nat, +x: Nat, +size: Nat) -> Data:
   Rec.Yes(above(r,x,size))
 
-def Turn(inside: Cmp, +r: Nat, +x: Nat, +size: Nat) -> Type:
+def Turn(inside: Cmp, +r: Nat, +x: Nat, +size: Nat) -> Data:
   match inside:
     case GT{}: Above(r,x,size)
     case _: Unit
@@ -300,3 +300,14 @@ def inside(+r: Nat, x: Nat, +size: Nat, +ok: Above(r,x,size)) ->
       R.smaller(w,size,T.grow(w,r,size,
         most(1n+w,r,first(Nat.is_le(1n+w,r),Nat.is_le(r,size),ok)),
         most(r,size,second(Nat.is_le(1n+w,r),Nat.is_le(r,size),ok))))
+
+# An index that counts up to the length is compared as a signed word in some
+# loops. Neither number is negative, so the order is the same.
+def counted(+rest: Nat, +at: Nat, +size: Nat, +small: {Z.high(63n,size) == False{} : Bool},
+            +left: {Nat.add(at,rest) == size : Nat}) -> {Z.compare(at,size) == Nat.cmp(at,size) : Cmp}:
+  plain(at,size,
+    positive(63n,at,size,size,small,
+      %left : Rec.Yes(Nat.is_le(at,_))
+      M.weak(at,rest),
+      same(size)),
+    small)
