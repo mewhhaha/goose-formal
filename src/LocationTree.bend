@@ -166,3 +166,86 @@ def known(+u: Bool,+v: Bool,+p: X.Program,+t: Nat,+xs: List<&2,Nat>,+r: List<&2,
         {body(S.count(text),p,t,xs,r,q,m,S.apply(~S.splice,S.Good{S.Buffer{xs,[]}},S.within(_,S.Good{S.Buffer{[],P.path(text,a,n)}}))) ==
          Kn.spelled(text,xs,P.path(text,a,n),S.cell(r,2n),S.cell(q,1n)) : S.Value}
       runs(p,t,xs,r,q,m,P.path(text,a,n))
+
+# A row of a table is read once, inside the table or not at all.
+def loaded(+b: Bool,+row: List<&2,Nat>) -> S.Value: S.within(b,S.Good{S.Row{row}})
+
+def filed(+k: Nat,+p: X.Program,+t: Nat,+xs: List<&2,Nat>,+q: List<&2,Nat>,+m: Nat,+w: S.Value) -> S.Value:
+  S.seq(w,G.execute(file(1n+k),G.Bind{4n,w,G.Bind{3n,S.Good{S.Row{q}},env(p,t,xs)}},S.Modulo{m}))
+
+def places(+b: Bool,+p: X.Program,+t: Nat,+xs: List<&2,Nat>,+r: List<&2,Nat>,+q: List<&2,Nat>,+m: Nat) ->
+  {filed(S.count(X.bytes(p)),p,t,xs,q,m,loaded(b,r)) ==
+   S.within(b,Kn.placed(X.bytes(p),xs,S.cell(r,0n),S.cell(r,1n),S.cell(r,2n),S.cell(q,1n))) : S.Value}:
+  match b:
+    case False{}: {==}
+    case True{}:
+      +text = X.bytes(p)
+      +k = S.count(text)
+      +a = S.cell(r,0n)
+      +s = Kn.end(a,S.cell(r,1n))
+      Equal.trans(S.Value,G.execute(file(1n+k),rows(p,t,xs,r,q),S.Modulo{m}),
+        body(k,p,t,xs,r,q,m,cut(Nat.is_le(a,s),Nat.is_le(s,k),xs,text,a,Nat.sub(s,a))),
+        Kn.placed(text,xs,a,S.cell(r,1n),S.cell(r,2n),S.cell(q,1n)),
+        splits(k,p,t,xs,r,q,m),known(Nat.is_le(a,s),Nat.is_le(s,k),p,t,xs,r,q,m,{==},{==}))
+
+def tests(+k: Nat,+p: X.Program,+t: Nat,+xs: List<&2,Nat>,+q: List<&2,Nat>,+m: Nat) ->
+  {G.execute(token(1n+k),G.Bind{3n,S.Good{S.Row{q}},env(p,t,xs)},S.Modulo{m}) ==
+   S.choose(S.bit(X.lower(S.cell(q,6n),S.rows(X.sources(p)))),
+     filed(k,p,t,xs,q,m,loaded(Nat.is_lt(S.cell(q,6n),S.rows(X.sources(p))),S.row_at(X.sources(p),S.cell(q,6n)))),
+     S.Good{S.Buffer{xs,X.SOURCE()}}) : S.Value}: {==}
+
+def choice(+b: Bool,+x: S.Value,+y: S.Value) -> {S.choose(S.bit(b),x,y) == Bool.pick(S.Value,b,x,y) : S.Value}:
+  match b:
+    case True{}: {==}
+    case False{}: {==}
+
+def locates(+p: X.Program,+t: Nat,+xs: List<&2,Nat>,+m: Nat) ->
+  {G.execute(token(1n+S.count(X.bytes(p))),G.Bind{3n,S.Good{S.Row{S.row_at(X.tokens(p),t)}},env(p,t,xs)},S.Modulo{m}) == X.located(p,t,xs) : S.Value}:
+  +k = S.count(X.bytes(p))
+  +q = S.row_at(X.tokens(p),t)
+  +i = S.cell(q,6n)
+  +n = S.rows(X.sources(p))
+  +r = S.row_at(X.sources(p),i)
+  +x = filed(k,p,t,xs,q,m,loaded(Nat.is_lt(i,n),r))
+  +y : S.Value = S.Good{S.Buffer{xs,X.SOURCE()}}
+  Equal.trans(S.Value,G.execute(token(1n+k),G.Bind{3n,S.Good{S.Row{q}},env(p,t,xs)},S.Modulo{m}),S.choose(S.bit(X.lower(i,n)),x,y),X.located(p,t,xs),
+    tests(k,p,t,xs,q,m),
+    Equal.trans(S.Value,S.choose(S.bit(X.lower(i,n)),x,y),Bool.pick(S.Value,X.lower(i,n),x,y),X.located(p,t,xs),choice(X.lower(i,n),x,y),
+      %places(Nat.is_lt(i,n),p,t,xs,r,q,m) : {Bool.pick(S.Value,X.lower(i,n),x,y) == Bool.pick(S.Value,X.lower(i,n),_,y) : S.Value}
+      {==}))
+
+def indexed(+k: Nat,+p: X.Program,+t: Nat,+xs: List<&2,Nat>,+m: Nat,+w: S.Value) -> S.Value:
+  S.seq(w,G.execute(token(1n+k),G.Bind{3n,w,env(p,t,xs)},S.Modulo{m}))
+
+def looks(+b: Bool,+p: X.Program,+t: Nat,+xs: List<&2,Nat>,+m: Nat) ->
+  {indexed(S.count(X.bytes(p)),p,t,xs,m,loaded(b,S.row_at(X.tokens(p),t))) == S.within(b,X.located(p,t,xs)) : S.Value}:
+  match b:
+    case True{}: locates(p,t,xs,m)
+    case False{}: {==}
+
+def asks(+k: Nat,+p: X.Program,+t: Nat,+xs: List<&2,Nat>,+m: Nat) ->
+  {G.execute(tree(1n+k),env(p,t,xs),S.Modulo{m}) ==
+   S.choose(S.choose(S.bit(X.negative(t)),S.bit(True{}),S.bit(X.beyond(t,S.rows(X.tokens(p))))),S.Good{S.Buffer{xs,X.UNKNOWN()}},
+     indexed(k,p,t,xs,m,loaded(Nat.is_lt(t,S.rows(X.tokens(p))),S.row_at(X.tokens(p),t)))) : S.Value}: {==}
+
+def either(+a: Bool,+b: Bool,+x: S.Value,+y: S.Value) ->
+  {S.choose(S.choose(S.bit(a),S.bit(True{}),S.bit(b)),x,y) == Bool.pick(S.Value,Bool.or(a,b),x,y) : S.Value}:
+  match a b:
+    case True{} _: {==}
+    case False{} True{}: {==}
+    case False{} False{}: {==}
+
+# The captured source gives the answer for every program, token and buffer.
+def source(+p: X.Program,+t: Nat,+xs: List<&2,Nat>,+m: Nat) -> {G.eval(Ca.tree(),env(p,t,xs),S.Modulo{m}) == X.answer(p,t,xs) : S.Value}:
+  +k = S.count(X.bytes(p))
+  +a = X.negative(t)
+  +b = X.beyond(t,S.rows(X.tokens(p)))
+  +i = Nat.is_lt(t,S.rows(X.tokens(p)))
+  +x : S.Value = S.Good{S.Buffer{xs,X.UNKNOWN()}}
+  +y = indexed(k,p,t,xs,m,loaded(i,S.row_at(X.tokens(p),t)))
+  +run = G.execute(tree(1n+k),env(p,t,xs),S.Modulo{m})
+  Equal.trans(S.Value,G.eval(Ca.tree(),env(p,t,xs),S.Modulo{m}),run,X.answer(p,t,xs),prepares(p,t,xs,m),
+    Equal.trans(S.Value,run,S.choose(S.choose(S.bit(a),S.bit(True{}),S.bit(b)),x,y),X.answer(p,t,xs),asks(k,p,t,xs,m),
+      Equal.trans(S.Value,S.choose(S.choose(S.bit(a),S.bit(True{}),S.bit(b)),x,y),Bool.pick(S.Value,Bool.or(a,b),x,y),X.answer(p,t,xs),either(a,b,x,y),
+        %looks(i,p,t,xs,m) : {Bool.pick(S.Value,Bool.or(a,b),x,y) == Bool.pick(S.Value,Bool.or(a,b),x,_) : S.Value}
+        {==})))
