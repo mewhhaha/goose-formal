@@ -3566,6 +3566,79 @@ fn range_search(c: Context, loop_id: i64, work: Work&, helper: u8[>..]&, out: u8
     helper.append(", next)))), S.bit(False{}))\n\n");
 }
 
+// Whether a loop goes over the elements of a borrowed array.
+fn searches_elements(ir: IR, n: Node) -> bool {
+    let source = ir.nodes[n.left];
+    if source.kind == N_NAME { return array_reference(ir, source.ty); }
+    if source.kind != N_RANGE || source.right < 0 { return false; }
+    let end = ir.nodes[source.right];
+    if end.kind != N_CALL || !ir.tokens[end.token].len_name || end.first < 0 { return false; }
+    let array = ir.nodes[end.first];
+    return array.kind == N_UNARY && array.integer == 23 && array.left >= 0 &&
+           ir.nodes[array.left].kind == N_NAME && array_reference(ir, ir.nodes[array.left].ty);
+}
+
+// Return at the first element of the borrowed array that passes a test. The
+// body has no effect, so its outcome is whether there is such an element.
+fn element_search(c: Context, n: Node, work: Work&, helper: u8[>..]&, out: u8[>..]&) {
+    let ir = c.ir;
+    let source = ir.nodes[n.left];
+    let each = source.kind == N_NAME;
+    let name = scan_node(ir, n.first, N_BINDING);
+    let body = scan_node(ir, n.right, N_BLOCK);
+    let found = scan_node(ir, body.first, N_IF);
+    let done = scan_node(ir, found.right, N_BLOCK);
+    let ret = scan_node(ir, done.first, N_RETURN);
+    let array = if each { source } else { ir.nodes[ir.nodes[ir.nodes[source.right].first].left] };
+    let element = row_type(ir, array.ty);
+    if n.third >= 0 || n.ty != 0 || n.coerced >= 0 || work.ordinal != 0 || work.shared.len != 0 || work.revising ||
+       name.symbol < 0 || name.next >= 0 || name.ty != (if each { element } else { I64 }) ||
+       record_local(c, array) != c.cell || source.coerced >= 0 {
+        reject(ir, n, "expected a search of the written array");
+    }
+    if !each && (source.ty != I64 || source.integer != 17 || source.left < 0 || ir.nodes[source.left].ty != I64 ||
+                 (ir.nodes[source.left].kind != N_NAME && ir.nodes[source.left].kind != N_INTEGER)) {
+        reject(ir, source, "expected a range up to the length");
+    }
+    if found.left < 0 || ir.nodes[found.left].ty != BOOL || found.third >= 0 || found.next >= 0 || found.ty != 0 ||
+       ret.symbol != c.function.symbol || ret.next >= 0 || ret.first >= 0 {
+        reject(ir, found, "expected a bare return at the first match");
+    }
+    work.arithmetic = true;
+    work.memory = true;
+    let pos = c.bindings.len;
+    let rows = str("S.member(v", c.cell, ", 0n)");
+    out.append(str("search(S.visits(", rows, ")"));
+    for i in pos { out.append(str(", v", i)); }
+    out.append(", ");
+    if each { out.append("S.word(0n)"); } else { expr(c, source.left, work, out); }
+    out.push(')');
+    helper.append("def search(fuel: Nat");
+    loop_signature(work.shared, pos + 1, helper, true);
+    helper.append("  match fuel:\n    case 0n: S.Fault{}\n    case 1n+n:\n      S.choose(S.binary(");
+    helper.append(if each { "S.Lt{}" } else { "S.SignedLt{}" });
+    helper.append(str(", S.Exact{}, v", pos, ", S.length(", rows, ")), "));
+    var bindings: Binding[>..] = [];
+    bindings.append(c.bindings);
+    bindings.push(Binding { if each { -1 } else { name.symbol }, I64 });
+    if each {
+        if ir.types[element].kind == 8 {
+            helper.append(str("S.bind(S.apply(~S.index, ", rows, ", v", pos, ")"));
+        } else {
+            helper.append(str("S.bind(S.apply(~S.column, ", rows, ", S.apply(~S.pair, v", pos, ", S.word(0n)))"));
+        }
+        helper.append(str(", +v", pos + 1, " => "));
+        bindings.push(Binding { name.symbol, name.ty });
+    }
+    let visited = Context { ir, bindings, c.function, c.cell };
+    helper.append("S.choose(");
+    expr(visited, found.left, work, helper);
+    helper.append(str(", S.bit(True{}), S.bind(S.calculate(S.Plus{}, False{}, S.Exact{}, v", pos, ", S.word(1n)), +next => search(n"));
+    for i in pos { helper.append(str(", v", i)); }
+    helper.append(if each { ", next))))" } else { ", next)))" });
+    helper.append(", S.bit(False{}))\n\n");
+}
+
 // Whether the loop returns at a row in place of updating the record.
 fn searches_list(ir: IR, n: Node) -> bool {
     if n.right < 0 || ir.nodes[n.right].first < 0 { return false; }
@@ -3882,23 +3955,32 @@ fn push_integer(c: Context, n: Node, work: Work&, out: u8[>..]&) {
     out.append(str(", R.empty())), v", c.cell, ", ", key, "n)"));
 }
 
-// Append one i64 to a borrowed array. An i32 is widened as in an assignment.
-fn collect_number(c: Context, n: Node, work: Work&, out: u8[>..]&) {
+// Append one element to a borrowed array. An i32 is widened as in an
+// assignment to an i64.
+fn collect_row(c: Context, n: Node, work: Work&, out: u8[>..]&) {
     let ir = c.ir;
     let receiver = ir.nodes[n.first];
     if n.third >= 0 || n.right >= 0 || n.coerced >= 0 || receiver.coerced >= 0 || receiver.next < 0 ||
-       ir.types[ir.types[receiver.ty].element].element != I64 || ir.types[receiver.ty].flags != 0 ||
-       record_local(c, receiver) != c.cell {
+       ir.types[receiver.ty].flags != 0 || record_local(c, receiver) != c.cell {
         reject(ir, n, "expected a push to the collected array");
     }
+    let element = ir.types[ir.types[receiver.ty].element].element;
     let item = ir.nodes[receiver.next];
-    if item.next >= 0 || item.coerced >= 0 || (item.ty != I64 && item.ty != I32) { reject(ir, item, "expected a signed number"); }
     work.memory = true;
-    out.append(str("S.update(S.apply(~S.push_row, S.member(v", c.cell, ", 0n), S.apply(~S.row_cell, "));
-    if item.ty == I32 { out.append("S.widen32("); }
-    expr(c, receiver.next, work, out);
-    if item.ty == I32 { out.push(')'); }
-    out.append(str(", S.Good{S.PendingRow{Nil{}}})), v", c.cell, ", 0n)"));
+    out.append(str("S.update(S.apply(~S.push_row, S.member(v", c.cell, ", 0n), "));
+    if ir.types[element].kind == 8 {
+        work.row_push = true;
+        push_item(c, receiver.next, element, work, out);
+    } else {
+        if item.next >= 0 || item.coerced >= 0 || (element != I64 && element != I32) ||
+           (item.ty != element && item.ty != I32) { reject(ir, item, "expected a signed number"); }
+        out.append("S.apply(~S.row_cell, ");
+        if item.ty != element { out.append("S.widen32("); }
+        expr(c, receiver.next, work, out);
+        if item.ty != element { out.push(')'); }
+        out.append(", S.Good{S.PendingRow{Nil{}}})");
+    }
+    out.append(str("), v", c.cell, ", 0n)"));
 }
 
 // One call or assignment on the current version of the record.
@@ -3919,7 +4001,7 @@ fn edit_action(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     if push_builtin(ir, n) {
         let embedded = n.first >= 0 && ir.types[ir.nodes[n.first].ty].kind == 5;
         if n.first >= 0 && ir.nodes[n.first].kind == N_NAME && array_reference(ir, ir.nodes[n.first].ty) {
-            collect_number(c, n, work, out);
+            collect_row(c, n, work, out);
         } else if embedded && scalar_element(row_type(ir, ir.nodes[n.first].ty)) { push_integer(c, n, work, out); }
         else if embedded { push_table(c, n, work, out); }
         else { edit_push(c, n, work, out); }
@@ -8643,7 +8725,8 @@ fn computed_edits(ir: IR, f: Node, first: i64, bs: Binding[>..]&, cell: i64,
     while ir.nodes[id].next >= 0 {
         let n = ir.nodes[id];
         if (n.kind == N_VARIABLE && (!multiple || !leading)) ||
-           (n.kind == N_IF && n.right >= 0 && ir.nodes[n.right].ty < 0) {
+           (n.kind == N_IF && n.right >= 0 && ir.nodes[n.right].ty < 0) ||
+           (n.kind == N_FOR && searches_elements(ir, n)) {
             compute = true;
         }
         if n.kind != N_VARIABLE { leading = false; }
@@ -8683,7 +8766,8 @@ fn computed_edits(ir: IR, f: Node, first: i64, bs: Binding[>..]&, cell: i64,
         } else if n.kind == N_FOR {
             if prelude.len != 0 { reject(ir, n, "expected one search before a slot write"); }
             out.append("S.choose(");
-            range_search(c, id, work, prelude, out);
+            if searches_elements(ir, n) { element_search(c, n, work, prelude, out); }
+            else { range_search(c, id, work, prelude, out); }
             out.append(str(", v", cell, ", "));
         } else if n.kind == N_WHILE && searches_list(ir, n) {
             if ir.nodes[ir.nodes[n.right].first].kind == N_ASSIGN {

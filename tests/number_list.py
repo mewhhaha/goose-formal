@@ -167,6 +167,8 @@ def fixture(goosew):
                      ("[[8n,0n]],[],0n", "S.Fault{}")],  # cycle
         "first_again": [(f"{nodes},[[5n]],1n", result((1 << 64) - 1, 5, out=[5])),
                         (f"{nodes},[],0n", result(8, 8, out=[]))],
+        "read_only": [(f"{nodes},[[5n]],1n", result((1 << 64) - 1, out=[5])),
+                      (f"{nodes},[],2n", "S.Fault{}")],
     }
     for name, rows_of in cases.items():
         out = subprocess.check_output([ROOT / "gooxedo", "goals", "--library", source, name],
@@ -175,7 +177,7 @@ def fixture(goosew):
     ir = json.loads(subprocess.check_output([goosew, "--library", "--check", "--dump-ir", source]))
     names = {t["id"]: t["text"] for t in ir["tokens"]}
     roots = {names[n["token"]]: n["id"] for n in ir["nodes"] if n["kind"] == 3}
-    refused = ("after_move", "nested", "two_arrays", "read_only")
+    refused = ("after_move", "nested", "two_arrays")
     for name in refused:
         try:
             capture.capture_root(ir, roots[name])

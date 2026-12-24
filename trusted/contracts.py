@@ -320,6 +320,9 @@ def condition(expr, args):
         return "word", ("G.Integer", expr)
     if type(expr) is str:
         require(expr in args, f"unknown parameter {expr!r}")
+        if (expr, "") in args:
+            # A borrowed array is a record with one unnamed field.
+            return condition(["field", expr, ""], args)
         domain, slot = args[expr]
         return domain, ("G.Name", slot)
     require(isinstance(expr, list) and expr and isinstance(expr[0], str), "expected an expression")

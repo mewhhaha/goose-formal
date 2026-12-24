@@ -21,4 +21,5 @@ fn after_move(p: Prog&, id: i64, out: i64[>..]&) {
 fn helper(p: Prog&, id: i64, out: i64[>..]&) { out.push(id); }
 fn nested(p: Prog&, id: i64, out: i64[>..]&) { helper(p, id, out); }
 fn two_arrays(p: Prog&, id: i64, out: i64[>..]&, other: i64[>..]&) { out.push(id); other.push(id); }
+// The pushes also show which array is written.
 fn read_only(p: const Prog&, id: i64, out: i64[>..]&) { out.push(p.nodes[id].value); }
