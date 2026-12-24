@@ -46,8 +46,8 @@ def kernel_path():
     raise ValueError("set BENDTT to your compiled BendTT kernel, or run bend --verdict first")
 
 
-def kernel_check(folder):
-    kernel = kernel_path()
+def kernel_check(folder, kernel=None):
+    kernel = kernel or kernel_path()
     env = dict(os.environ, LEAN_STACK_SIZE_KB="4194304")
     result = subprocess.run([kernel, folder / "Proof.bendtt"], env=env, text=True,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)

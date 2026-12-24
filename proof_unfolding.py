@@ -5,7 +5,7 @@ unfolds a whole tree. The laws in src/Unfolding.bend take one step each. The
 value of a local is a variable in what follows, unless it only names another.
 """
 
-from proof_recursion import variables
+from proof_recursion import var, variables
 from proof_terms import Term, Unsupported
 
 LET, BIND = ".Goose_3a_Let", ".Goose_3a_Bind"
@@ -195,11 +195,23 @@ class Running:
         return self.leaf(self.show(Term("Goose_3a_execute", (tree, env, self.policy))), goal)
 
 
-def reached(name, params, tree, inputs, policy, to, normal, show):
-    """The laws up to `name`, which says that a tree with its loops as variables runs to `to`."""
+def reached(name, params, tree, inputs, policy, to, normal, show, named=False):
+    """The laws up to `name`, which says that a tree with its loops as variables runs to `to`.
+
+    With `named`, the statement names the tree and its value. A caller that puts
+    programs in place of the loops then compares two names. BendTT would
+    otherwise run both sides with those programs.
+    """
     run = Running(name, params, policy, normal, show)
     env = normal(inputs)
     goal = run.define("end", f"S.Value:\n  {to}")
     proof = run.law("entered", (tree, inputs, env, policy), goal, "{==}", run.step(tree, env, goal))
+    if named:
+        whole = Term(f"{name}_start", tuple(map(var, params)))
+        opened = show(tree)
+        named_run = lambda t: f"G.execute({t},{show(inputs)},{show(policy)})"
+        return [f"def {name}_start({run.formal()}) -> G.Expr:\n  {opened}", *run.definitions,
+                f"def {name}({run.formal()}) ->\n  {{{named_run(show(whole))} == {goal} : S.Value}}:\n"
+                f"  %Equal.sym(G.Expr,{show(whole)},{opened},{{==}}) : {{{named_run('_')} == {goal} : S.Value}}\n  {proof}"]
     begun = show(Term("Goose_3a_execute", (tree, inputs, policy)))
     return [*run.definitions, f"def {name}({run.formal()}) ->\n  {{{begun} == {to} : S.Value}}:\n  {proof}"]

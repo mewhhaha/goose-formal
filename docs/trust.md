@@ -62,7 +62,7 @@ relationships between members. One certificate covers only one member.
 | Interpreter identity | [reference.py](../trusted/reference.py) fingerprints the transitive kernel definitions and archived library files against reviewed profiles. | The reference versions were reviewed correctly. Identity alone cannot establish semantic correctness. |
 | Wasm agreement | The encoding theorem fixes instruction bytes. Execution and agreement theorems use [Wasm](../src/Wasm.bend) and [Encode](../src/Encode.bend). | Selection of the code span, ABI and memory layout, interpreter fidelity, valid memory, import and runtime assumptions in the receipt. No native execution or general compiler theorem follows. |
 | Archive coverage | [modulecheck.py](../trusted/modulecheck.py) reconstructs the inventory and member identities. | The chosen scope and compiler enumeration are complete for the intended project. Unchecked callers and platform providers need separate evidence. |
-| Acceptance of evidence | [record.py](../trusted/record.py) records BendTT input. Replay or detached checking runs BendTT. | Soundness of BendTT, its Lean build and runtime, Python, the checker in use, SHA-256, local tools and host. Treat full replay as a build with trusted inputs. |
+| Acceptance of evidence | [record.py](../trusted/record.py) records BendTT input. For large generated proofs [record_later.py](../trusted/record_later.py) only saves it, and `gooxedo` runs BendTT when Bend has ended, so that the two don't need memory at once. Replay or detached checking runs BendTT. | Soundness of BendTT, its Lean build and runtime, Python, the checker in use, SHA-256, local tools and host. Treat full replay as a build with trusted inputs. |
 
 ### Large instruction bodies
 

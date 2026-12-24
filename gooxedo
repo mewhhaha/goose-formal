@@ -678,10 +678,18 @@ def copy_helpers(folder):
                 pending.append(folder / name)
 
 
+# The size of generated proof scripts from which Bend and BendTT run one after the other.
+LARGE_PROOF = 4_000_000
+
+
 def elaborate(folder, bend, kernel, proof, generate, proofs, law_source, label):
     # Keep Bend scope and kernel checks. Archive
     # this very elaboration instead of separately exporting a second one.
-    env = dict(os.environ, BENDTT=str(ROOT / "trusted/record.py"),
+    # Bend keeps its memory while BendTT runs. For a large proof the two need
+    # over 12 GB together, so BendTT starts after Bend.
+    size = sum(f.stat().st_size for f in map(folder.__truediv__, ("PROOF.bend", "BACKEND.bend")) if f.is_file())
+    later = size > LARGE_PROOF and proof == (folder / "Proof.bendtt").resolve()
+    env = dict(os.environ, BENDTT=str(ROOT / "trusted" / ("record_later.py" if later else "record.py")),
                GOOXEDO_KERNEL=str(kernel), GOOXEDO_PROOF=str(proof))
     command = elaborator.command(bend, folder, env)
     # Keep temporary elaboration files on the same filesystem as the
@@ -704,6 +712,9 @@ def elaborate(folder, bend, kernel, proof, generate, proofs, law_source, label):
     verdict = result.stdout.decode().strip()
     if verdict != VERDICT or not proof.is_file():
         raise ValueError(f"no complete BendTT verdict for {label}\n{verdict}")
+    if later:
+        with ci_timing.phase("bendtt", proof=proof):
+            kernel_check(folder, kernel)
 
 
 def prepare(folder, model, captured, target, receipt, proofs, conditions, version, *, draft=False):
