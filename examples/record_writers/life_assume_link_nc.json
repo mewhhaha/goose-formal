@@ -1,0 +1,13 @@
+[
+  {"function": "life_assume_link_nc",
+   "requires": ["&&",
+                 ["<", "frame", ["len", ["field", "l", "frames"]]],
+                 ["&&",
+                   ["<", "at", ["len", ["field", "l", "assumes"]]],
+                   ["&&",
+                     ["fits-i32", ["cell", ["field", "l", "frames"], "frame", "assumptions"]],
+                     ["defined",
+                       ["i32.add",
+                         ["cell", ["field", "l", "frames"], "frame", "noncautious_ver"],
+                         1]]]]]}
+]

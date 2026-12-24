@@ -113,6 +113,8 @@ type Expr is Data:
   Second{pair: Expr}
   # Close a written buffer, so that a later length sees all of it.
   Settle{buffer: Expr}
+  # A table without its last row. An empty table has none to give up.
+  DropRow{table: Expr}
   From32{operand: Expr}
   Ctz64{operand: Expr}
   From64{operand: Expr}
@@ -298,6 +300,7 @@ def replaces(sym: Nat, rhs: Expr) -> Bool:
     case Update{i,c,Second{x}}: True{}
     case Update{i,c,First{x}}: True{}
     case Update{i,c,Settle{x}}: True{}
+    case Update{i,c,DropRow{x}}: True{}
     case Call{id, Let{slot, Name{prior}, body}}:
       Nat.is_eq(sym,prior)
     case _:
@@ -513,6 +516,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.second(execute(p, env, policy))
     case Settle{x}:
       S.settle(execute(x, env, policy))
+    case DropRow{x}:
+      S.drop_row(execute(x, env, policy))
     case From32{x}:
       S.from32(execute(x, env, policy))
     case Ctz64{x}:
@@ -684,6 +689,8 @@ def expands(e: Expr, +fixed: Bool, +tables: Bool) -> Bool:
       expands(pair,fixed,tables)
     case Settle{buffer}:
       expands(buffer,fixed,tables)
+    case DropRow{table}:
+      expands(table,fixed,tables)
     case From32{operand}:
       expands(operand,fixed,tables)
     case Ctz64{operand}:
@@ -960,6 +967,8 @@ def unfold(+n: Nat, +scoped: Bool, e: Expr, +env: Env) -> Expr:
       Second{unfold(n,scoped,pair,env)}
     case _ Settle{buffer}:
       Settle{unfold(n,scoped,buffer,env)}
+    case _ DropRow{table}:
+      DropRow{unfold(n,scoped,table,env)}
     case _ From32{operand}:
       From32{unfold(n,scoped,operand,env)}
     case _ Ctz64{operand}:

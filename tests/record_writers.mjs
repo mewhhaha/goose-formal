@@ -2,9 +2,11 @@
 // JavaScript. The receipt says where the fields and rows are, and every
 // other byte of the page has to stay the same.
 import assert from "node:assert/strict";
+import { checkReceiver } from "../tools/receiver.mjs";
 
 const LOW = -(2n ** 63n), HIGH = 2n ** 63n - 1n;
 const BITS = {4: 32n, 5: 64n};
+const wrap32 = v => BigInt.asIntN(32, v);
 
 // A sum that overflows is outside the entry condition.
 class Outside extends Error {}
@@ -19,6 +21,10 @@ class Fault extends Error {}
 function at(rows, i) {
   if (i < 0n || i >= BigInt(rows.length)) throw new Fault();
   return rows[Number(i)];
+}
+
+function counted(l, root) {
+  return at(l.roots, root).frame === 0n && at(l.roots, root).class_frame < 0n;
 }
 
 const less = (o, key) => { o[key] = add(o[key], -1n); };
@@ -61,6 +67,54 @@ const UPDATES = {
       if (at(s.rows, s.used).kind === kind) less(s, "last");
     }
   },
+  cc_region_slot(f, width) {
+    const slot = f.region_live;
+    f.region_live = add(f.region_live, width);
+    if (f.region_live > f.region_peak) f.region_peak = f.region_live;
+    return slot;
+  },
+  cg_close_constructor(f, state, opened, node, destination, raw) {
+    if (opened) at(f.constructions, state).open = add(at(f.constructions, state).open, -1n);
+    Object.assign(f, {active_node: node, active_destination: destination, raw_node: raw});
+  },
+  cg_frame(f, bytes, align) {
+    f.frame_used = 1n;
+    if (align > 1n) f.frame_bytes = add(add(f.frame_bytes, align), -1n) & -align;
+    const offset = f.frame_bytes;
+    f.frame_bytes = add(f.frame_bytes, bytes);
+    return offset;
+  },
+  life_note_class_storage_read(l, owner, root) {
+    if (!(l.discovery && l.cls_act > 0n && owner === l.island)) return;
+    if ((at(l.roots, root).flags & 8n) === 0n) l.cls_read_nonone = 1n;
+    if (l.cls_read_cls_first === -1n) l.cls_read_cls_first = root;
+    else if (l.cls_read_cls_first !== root) l.cls_read_cls_first = -2n;
+  },
+  life_clear_kills(l, root) {
+    if (at(l.roots, root).first_kill === -1n) return;
+    if (l.par_val_worker && counted(l, root)) l.par_groot_mutated = add(l.par_groot_mutated, 1n);
+    at(l.roots, root).first_kill = -1n;
+    l.live_epoch = add(l.live_epoch, 1n);
+    l.holder_grow_epoch = add(l.holder_grow_epoch, 1n);
+    if (l.island > 0n) {
+      const frame = at(l.frames, l.island);
+      frame.local_grow_epoch = add(frame.local_grow_epoch, 1n);
+    }
+    if (counted(l, root)) l.global_live_epoch = add(l.global_live_epoch, 1n);
+  },
+  life_assume_link_nc(l, frame, link) {
+    const row = at(l.assumes, link), f = at(l.frames, frame);
+    if (wrap32(f.assumptions) !== f.assumptions || f.noncautious_ver === 2n ** 31n - 1n) throw new Outside();
+    row.next = f.assumptions;
+    f.assumptions = link;
+    f.noncautious_ver += 1n;
+    row.ver = f.noncautious_ver;
+    if (row.query < 3n) {
+      if (row.index >= f.class_base) f.has_gs_assume = 1n;
+    } else if (row.index >= f.class_base || (row.query === 4n || row.query === 5n) && row.subject >= f.class_base) {
+      f.has_deep_assume = 1n;
+    }
+  },
 };
 export const recordWriters = Object.keys(UPDATES);
 
@@ -78,7 +132,22 @@ function store(bytes, type, pos, value) {
   else bytes.writeBigInt64LE(value, pos);
 }
 
-export function recordWriter(name, call, instance, signature) {
+// Goose allows two reference fields to name one array. The model gives each
+// field rows of its own, so the layout check has to refuse such a record.
+function refuseShared(receipt, memory, record) {
+  const view = new DataView(memory.buffer);
+  const headers = receipt.signature.projected.observed.filter(f => f.table).map(({offset, table}) =>
+    table.mode === "dynamic" ? view.getUint32(record + offset, true) : record + offset);
+  const [first, second] = headers.filter(h => view.getUint32(h + 4, true) > 0);
+  if (second === undefined) return 0;
+  const own = view.getUint32(second, true);
+  view.setUint32(second, view.getUint32(first, true), true);
+  assert.throws(() => checkReceiver(receipt, memory, record), /overlaps/);
+  view.setUint32(second, own, true);
+  return 1;
+}
+
+export function recordWriter(name, call, instance, signature, wasm) {
   const memory = Buffer.from(instance.exports.memory.buffer);
   const {observed, bytes: size} = signature.projected;
   // The record stands for its observed fields in the list of parameters.
@@ -96,6 +165,7 @@ export function recordWriter(name, call, instance, signature) {
   const record = 8203, tables = record + size + 61;
   const counts = {returns: 0, faults: 0, outside: 0};
   const changed = new Set();
+  let shared = 0;
   for (let run = 0; run < 20000; run++) {
     // Neighbours of the record and of every row hold a pattern.
     let next = tables;
@@ -118,7 +188,7 @@ export function recordWriter(name, call, instance, signature) {
       memory.writeUInt32LE(next, header);
       memory.writeUInt32LE(rows, header + 4);
       memory.writeUInt32LE(rows, header + 8);
-      memory.fill(0, header + 12, header + 20);
+      memory.fill(0, header + 12, header + 24);
       model[field.name] = Array.from({length: rows}, (_, i) => {
         const row = {};
         for (const column of columns) {
@@ -132,6 +202,10 @@ export function recordWriter(name, call, instance, signature) {
     }
     assert(next < tables + 9000 && next < memory.length);
     for (const [type, pos, read] of places) store(memory, type, pos, read());
+    if (signature.keyed?.length) {
+      checkReceiver({signature, wasm}, instance.exports.memory, record);
+      shared += refuseShared({signature, wasm}, instance.exports.memory, record);
+    }
     const before = Buffer.from(memory), old = places.map(([, , read]) => read());
     const args = params.map(value);
     let answer, fault = false;
@@ -156,6 +230,7 @@ export function recordWriter(name, call, instance, signature) {
     assert.equal(Buffer.compare(memory, before), 0, `${name}(${args}) left other memory`);
     counts.returns++;
   }
+  if (signature.keyed?.length && observed.filter(f => f.table).length > 1) assert(shared > 0, "no shared array was tried");
   assert(counts.returns >= 500, `${name} returned only ${counts.returns} times`);
   console.log(name, "matched", counts, "and changed", [...changed].sort().join(", "));
 }
