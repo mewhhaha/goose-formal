@@ -189,7 +189,13 @@ def chosen(flag, yes, no):
 def applies(capture, wasm):
     """Whether a procedure is a run of direct calls that write its record."""
     emission = capture.emission or {}
-    return bool(emission.get("procedure") and emission.get("calls") and "code" in emission and not wasm["procedure"]["depth"])
+    if not (emission.get("procedure") and emission.get("calls") and "code" in emission) or wasm["procedure"]["depth"]:
+        return False
+    evidence = capture.evidence
+    words = {t["id"]: t["text"] for t in evidence["tokens"]}
+    nodes = {n["id"]: n for n in evidence["nodes"]}
+    # The runs of other callees need no lemma of their own.
+    return any(words[nodes[f["root"]]["token"]] in {*ACCESSES, "wa_const"} for f in evidence["functions"])
 
 
 class Callees:
