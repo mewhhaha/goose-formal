@@ -1420,8 +1420,8 @@ record starts with the same words, and its tag at offset 20 must be zero.
 These laws cover a record of the machine state `Editing` or a constant
 record without an array that is being appended to. They assume that the
 list holds bytes, so its elements are below 256, and that addresses fit
-u32, which holds for every address inside a 32-bit memory. No function
-receipt uses them so far. Not covered yet:
+u32, which holds for every address inside a 32-bit memory. `gooxedo bytes`
+below uses the laws about loads from constant records. Not covered yet:
 
 - the words of an array header inside the record that `i32.load` reads,
   other than its tag (`fixed_tag`, `current_tag`);
@@ -1489,6 +1489,63 @@ byte memory with Node's engine, checks an example and breaks the definitions.
 
 ```sh
 python3 tests/flat_memory.py
+```
+
+### Function results on bytes
+
+A receipt says that a function's Wasm body gives the source's result when
+it runs in the model, where a record is a list of fields. `gooxedo bytes`
+adds that the same body gives that result on a memory of bytes.
+
+```sh
+./gooxedo bytes build/proof-abc/receipt.json
+```
+
+It takes Wasm receipts, or a module receipt for all of its functions. For
+each one it checks the archive, proves the theorem `on_bytes` beside the
+archived proof and rechecks everything with the kernel. It writes no new
+receipt. Functions that it doesn't cover are listed with the first reason,
+which is `a proof` if the body can be written down but some path leaves it.
+
+[ByteMachine](../src/ByteMachine.bend) is a second interpreter of the same
+instruction terms, whose encoding the receipt compares with the compiled
+module. Its operands are plain i32 and i64 numbers and its memory is a list
+of bytes, so it knows nothing about records or pointers. An instruction
+without a rule makes the result `Unknown`, never a value or a trap.
+
+[ByteModel](../src/ByteModel.bend) proves once, for every body made of its
+instructions, that both machines agree. `follows` says that its own
+interpreter gives the model's result, and `carries` that the byte machine
+stays in the matching state. `refined` combines them with a receipt's
+execution theorem. For a function it states:
+
+- if every record argument is `Placed` in memory and memory has at most
+  2^32 bytes, and the source gives a value at the receipt's modulus, then
+  the byte machine returns that value and leaves memory and the stack
+  pointer unchanged;
+- if the source faults, nothing. The receipt separately proves that the
+  source function doesn't, under its preconditions if it has any.
+
+It assumes, as the receipts do, that the list of moved arrays (global 11)
+is empty. [byte_machine.py](../trusted/byte_machine.py) writes the body and
+its arguments in the terms of ByteModel. The kernel compares them with the
+receipt's own `Target.bend`, and the command compares the whole statement
+in the kernel's input with one built from the receipt's execution law.
+
+Not covered yet are loops, recursion, functions without a result, stores and records
+that the function writes, tables, slices, arrays inside a record, and
+several instructions, such as shifts, division and most 32-bit operations.
+At -O2, 17 of the planned compiler functions pass so far.
+
+[The test](../tests/byte_machine.py) runs random programs on the byte
+machine and in Node's engine and compares results, traps and the stack
+pointer, including loops and calls. Programs with numbers from 2^48 are
+skipped, so wrapping subtraction and negative i64 numbers are not compared
+there. For speed the test replaces four compiled helpers by JavaScript:
+halving, the lowest bit, subtraction and the length of memory. It also breaks definitions and proves two small receipts on bytes.
+
+```sh
+python3 tests/byte_machine.py
 ```
 
 ## A mutable record
