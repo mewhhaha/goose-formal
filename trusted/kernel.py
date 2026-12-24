@@ -2389,16 +2389,19 @@ def free_bytes(wasm):
     return room
 
 
-def procedure_call(slots, m, signature, wasm):
-    """The execution of a procedure along the plan in its target."""
+def procedure_call(slots, m, signature, wasm, limits=None):
+    """The execution of a procedure along the plan in its target, with the limits of its loops if it has any."""
     records = projected_records(signature)
     written = written_record(signature)
     keys = vector(nat(f["ordinal"], 8191) for f in records[written]["observed"])
     run = "run__procedure"
     if len(records) > 1:
         run = f"run__beside +{nat(signature['written'])}"
+    if limits is not None:
+        run = f"run__looped +{nat(signature.get('written', 0))}"
     return (f"(Wasm_3a_{run} +{nat(wasm['procedure']['depth'])} +Target_3a_code +{slots} +x{m} "
-            f"+Target_3a_plan +{keys} +{free_bytes(wasm)} +{nat(wasm['procedure']['stack'], 8191)})")
+            f"+Target_3a_plan +{keys} +{free_bytes(wasm)} +{nat(wasm['procedure']['stack'], 8191)}"
+            f"{''.join(' +' + term for term in limits or ())})")
 
 
 def emission_call(slots, m, observed, wasm):
@@ -3594,8 +3597,11 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             runner = (f"(Wasm_3a_nested__calls Target_3a_code {slots} x{m} Target_3a_recursion "
                       f"+{nat(len(nest['params']))} {nat(nest['limit'])} +x{walk})")
         elif limits is not None:
-            name, keep = ("listing", "+") if listing else ("looped", "")
-            runner = f"(Wasm_3a_{name} {keep}Target_3a_code {keep}{slots} {keep}x{m} {' '.join(loop_arguments(wasm, limits))})"
+            if signature.get("emission"):
+                runner = procedure_call(slots, m, signature, wasm, loop_arguments(wasm, limits))
+            else:
+                name, keep = ("listing", "+") if listing else ("looped", "")
+                runner = f"(Wasm_3a_{name} {keep}Target_3a_code {keep}{slots} {keep}x{m} {' '.join(loop_arguments(wasm, limits))})"
         elif budgets is not None:
             if any(type(b) is not str and b[0] not in tables for b in budgets):
                 raise ValueError("missing loop bound for a nested loop")

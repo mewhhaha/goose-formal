@@ -88,7 +88,9 @@ class GeneralLoops:
 
     def has_general_loop(self, fn):
         # A recursive query keeps the loop rule of its own shape.
-        return (self.general and not fn["flags"] & 16
+        # A record procedure reads the loops of its queries this way too.
+        chosen = self.general or self.steps and self.functions and fn["id"] != next(iter(self.functions))
+        return (chosen and not fn["flags"] & 16
                 and any(n["kind"] in (28, 29, 30) for n in self.below(self.node(fn["right"]))))
 
     def loop_function(self, fn, statements, results, scope):
@@ -149,6 +151,7 @@ class GeneralLoops:
 
     def loop_statements(self, fn, items, scope, place):
         """Every path through these statements returns, or ends in one of the terms of the place."""
+        self.open_loops[fn["id"]] = place.loops
         if not items:
             require(place.end is not None, "missing final return")
             return place.end
@@ -201,7 +204,13 @@ class GeneralLoops:
             return f"G.If{{{test}, {yes}, {no}}}"
         require(not tail, "statement behind a jump")
         if n["kind"] == 33:
-            if place.written is None:
+            if place.written is None and not place.results:
+                # The caller of this statement list supplies the record.
+                require(n["symbol"] == fn["symbol"] and n["type_id"] == 0 and place.valued
+                        and all(n[k] == -1 for k in ("next", "first", "left", "right", "third", "captures")),
+                        "expected a return without a value")
+                answer = "G.Integer{0n}"
+            elif place.written is None:
                 answer = self.returned(fn, n, place.results, scope)
             else:
                 require(n["symbol"] == fn["symbol"] and all(n[k] == -1 for k in ("next", "left", "right", "third", "captures")),
@@ -287,7 +296,7 @@ class GeneralLoops:
         self.record(n)
         body = self.node(n["right"])
         require(n["type_id"] == 0 and n["third"] == n["captures"] == -1 and body["kind"] == 11, "expected an ordinary loop")
-        inner = scope.copy()
+        inner, held = scope.copy(), []
         inside = [*self.below(body)]
         # The names of the enclosing scope that a round can change.
         targets = {self.node(m["left"])["symbol"] for m in inside if m["kind"] == 36}
@@ -315,6 +324,7 @@ class GeneralLoops:
             require(self.tokens[n["token"]]["text"] == "while" and n["first"] == -1
                     and self.node(n["left"])["type_id"] == 1, "expected a while loop with a Boolean test")
             own, seeds, steps, load, table = [], [], [], [], None
+            held = self.open_loops[fn["id"]] = []
             test = self.term(n["left"], inner)
             inside = [*self.below(self.node(n["left"])), *inside]
         if table is None:
@@ -330,9 +340,9 @@ class GeneralLoops:
         elif table[1] is not None and "limit" in table[1]:
             table = table[1]["limit"]
         limit, wrapper = self.loop_limit(entry, table)
-        found = {"limit": limit, "loops": []}
+        found = {"limit": limit, "loops": held}
         place.loops.append(found)
-        live = sorted({*(self.bindings[s]["slot"] for s in scope), *place.hidden})
+        live = sorted({*(self.bindings[s]["slot"] for s in scope if s not in self.same), *place.hidden})
         same = [(s, name(s)) for s in live]
         hidden = (*place.hidden, *own)
         again = rebind([*same, *steps], "G.Recur{}")
@@ -412,10 +422,60 @@ class GeneralLoops:
     def loop_table(self, base, scope):
         """The term of a table or slice, its layout and the parameter of a slice."""
         slot = self.bindings[base["symbol"]]["slot"] if base["kind"] == 17 and base["symbol"] in scope else None
+        if base["symbol"] in self.same:
+            slot = None  # The parameter stands for a table of the record.
         if slot is not None and self.is_bytes(base["type_id"]):
             return self.term(base["id"], scope), None, slot
         data, layout = self.table(base, scope)
         return data, layout, slot
+
+    def list_callee(self, target, caller):
+        """Name a callee with loops where its call stands, since the compiler may copy it there."""
+        if target.get("loops"):
+            loops = caller.setdefault("loops", [])
+            self.open_loops.get(caller["root"], loops).append({"callee": target["root"]})
+
+    def bound_from_call(self, target, args, caller, scope):
+        """Take the limit of a loop over a slice from the call, in terms of the caller's inputs.
+
+        The first call decides for all. A limit that is too small only loses
+        the proof, so nothing depends on this choice being right.
+        """
+        waiting = [item for item in target.get("loops", ()) if "callee" not in item
+                   and item["limit"][0] == "length" and "bound" not in item]
+        if not waiting:
+            return
+        root = next(iter(self.functions.values()))
+        texts, tables = [], []
+        for arg in args:
+            if not self.is_bytes(arg["type_id"]):
+                continue
+            slot = self.bindings[arg["symbol"]]["slot"] if arg["kind"] == 17 and arg["symbol"] in self.bindings else None
+            if slot is not None:
+                if caller is root and slot in root["slots"]:
+                    texts.append(["length", root["slots"].index(slot)])
+                continue
+            if arg["kind"] == 20:
+                # A part of a text that a callee returns.
+                called = self.node(self.symbols[arg["symbol"]]["node"])
+                arg = next((m for m in self.below(self.node(called["right"])) if m["kind"] == 23), arg)
+            base = self.node(arg["left"]) if arg["kind"] == 23 else None
+            if base and base["kind"] == 17 and base["symbol"] in self.bindings:
+                # A part of a slice is never longer than the slice.
+                slot = self.bindings[base["symbol"]]["slot"]
+                if caller is root and slot in root["slots"]:
+                    tables.append(["length", root["slots"].index(slot)])
+            elif base and base["kind"] in (18, 21):
+                _, layout = self.table(base, {*self.bindings})
+                shared = caller is root or (caller.get("projected") and root.get("projected")
+                                            and caller["projected"]["id"] == root["projected"]["id"])
+                if shared:
+                    record, field = self.table_source(caller, layout)
+                    tables.append(["rows", record if caller is root else root["slots"][0], field])
+        # Slices that are compared have one length, and that of a parameter is an input.
+        for item in waiting:
+            if texts or tables:
+                item["bound"] = (texts or tables)[0]
 
     def loop_limit(self, entry, table):
         """The input that bounds the rounds, and the term that expands them."""
