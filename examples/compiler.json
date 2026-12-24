@@ -2298,5 +2298,7 @@
   {"function": "ws_push_unique_i32", "module": "watch_session.goose", "proofs": "lists/push-unique",
    "contracts": "lists/push-unique/conditions.json"},
   {"function": "cg_ws_push_unique_res", "module": "codegen.goose", "proofs": "lists/push-unique-from",
-   "contracts": "lists/push-unique-from/conditions.json"}
+   "contracts": "lists/push-unique-from/conditions.json"},
+  {"function": "cg_const_divisor", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_const_divisor.json"},
+  {"function": "cc_const_scalar_elem", "module": "codegen_c.goose", "auto": true, "contracts": "step_writers/cc_const_scalar_elem.json"}
 ]

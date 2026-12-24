@@ -339,7 +339,8 @@ def described(record):
 
     def place(f):
         stored = f" of the record at the pointer in byte {f['reference']['offset']}" if "reference" in f else ""
-        return f"{prefix}{f['name'] or 'the array header'} at byte {f['offset']}{stored}"
+        nameless = "the value" if f["type"] in SCALAR_CELLS else "the array header"
+        return f"{prefix}{f['name'] or nameless} at byte {f['offset']}{stored}"
     return ", ".join(map(place, leaves(record)))
 
 
