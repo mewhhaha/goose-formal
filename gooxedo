@@ -370,6 +370,8 @@ class Request:
     returns: object | None = None
     # The unproved function whose call ends the proof. None if there is none.
     assumes: str | None = None
+    # Whether to skip the known shapes and capture each loop with the general rule.
+    general: bool = False
 
 
 def read_plan(plan, source):
@@ -381,16 +383,18 @@ def read_plan(plan, source):
         if (not isinstance(item, dict) or "function" not in item
                 or ("proofs" in item) == ("auto" in item or "returns" in item)
                 or ("auto" in item and item["auto"] is not True)
+                or ("general" in item and item["general"] is not True)
                 or ("returns" in item and item["returns"] is None)
-                or item.keys() - {"function", "proofs", "auto", "module", "params", "contracts", "returns", "assumes"}
+                or item.keys() - {"function", "proofs", "auto", "module", "params", "contracts", "returns", "assumes", "general"}
                 or any(not isinstance(v, str) or (k != "params" and not v.strip())
-                       for k, v in item.items() if k not in ("auto", "returns"))):
+                       for k, v in item.items() if k not in ("auto", "returns", "general"))):
             raise ValueError(f"invalid proof request at index {i}")
         module = source.parent / item["module"] if "module" in item else None
         contracts = plan.parent / item["contracts"] if "contracts" in item else None
         proofs = plan.parent / item["proofs"] if "proofs" in item else None
         post = proof_search.expand_result(item.get("returns"))
-        requests.append(Request(item["function"], item.get("params"), module, proofs, contracts, post, item.get("assumes")))
+        requests.append(Request(item["function"], item.get("params"), module, proofs, contracts, post, item.get("assumes"),
+                                "general" in item))
     return keep_apart(requests)
 
 
@@ -401,8 +405,8 @@ def keep_apart(requests):
 
 
 def extract(source, function, optimization=None, params=None, module=None, returns=None, library=False, hosted_pages=None,
-            assumes=None):
-    request = Request(function, params, Path(module) if module else None, returns=returns, assumes=assumes)
+            assumes=None, general=False):
+    request = Request(function, params, Path(module) if module else None, returns=returns, assumes=assumes, general=general)
     return extract_many(source, [request], optimization, library=library, hosted_pages=hosted_pages)[0]
 
 
@@ -481,7 +485,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
         indices.append(index)
         node = lookup.select(request.function, request.params, index)
         try:
-            checked.append(lookup.read(request.function, request.params, index))
+            checked.append(lookup.read(request.function, request.params, index, request.general))
         except ValueError:
             checked.append(None)  # The extractor explains it with a position.
         # The plus sign selects the general reading of loops in the extractor.
@@ -509,7 +513,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
     if paths[0] != source.resolve() or any(by_path.get(p) != value for p, value in initial.items()):
         raise ValueError("input changed during extraction")
     inputs = {name: by_path[p] for name, p in zip(tables["sources"], paths)}
-    checked = [captured or lookup.read(r.function, r.params, index)
+    checked = [captured or lookup.read(r.function, r.params, index, r.general)
                for captured, r, index in zip(checked, requests, indices)]
     for request, captured in zip(requests, checked):
         reporter = captured.reporter if captured.report is not None else None
@@ -543,6 +547,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
         results.append((model, captured, target, {
             **shared, "function": request.function, "params": request.params,
             **({"returns": request.returns} if request.returns is not None else {}),
+            **({"general": True} if request.general else {}),
             **({"module": tables["sources"][index]} if index else {}),
             "signature": {"parameters": captured.parameters, "results": captured.results,
                           "memory": captured.memory, "reference": captured.reference,
@@ -1383,7 +1388,7 @@ def original_request(receipt):
         compare(sha, digest(Path(filename).read_bytes()), filename)
     module = Path(receipt["module"]) if "module" in receipt else None
     return Request(receipt["function"], receipt.get("params"), module, proofs, conditions, receipt.get("returns"),
-                   *receipt.get("assumes", []))
+                   *receipt.get("assumes", [None]), "general" in receipt)
 
 
 def reproduce(receipt, request, extraction):
@@ -1856,7 +1861,7 @@ def replay(path, kernel_only, current, check_calls=False, checkout=None, *, chec
     request = original_request(receipt)
     extraction = extract(Path(receipt["source"]).resolve(), request.function,
                          receipt.get("wasm", {}).get("optimization"), request.params, request.module, request.returns,
-                         library="--library" in receipt["flags"],
+                         general=request.general, library="--library" in receipt["flags"],
                          hosted_pages=modulecheck.hosted_pages(receipt["flags"]), assumes=request.assumes)
     reproduce(receipt, request, extraction)
     report_reference([receipt])
@@ -1959,6 +1964,8 @@ def main():
             cmd.add_argument("--params", help="select an overload by comma-separated parameter types")
             cmd.add_argument("--assumes", metavar="NAME",
                              help="end an incomplete proof at the call of this unproved function")
+            cmd.add_argument("--general", action="store_true",
+                             help="capture every loop with the general rule, even if its shape is known")
         if name == "verify":
             cmd.add_argument("proofs", nargs="?", type=Path, help="Bend law file or directory containing laws and proofs")
             cmd.add_argument("--auto", action="store_true", help="prove totality without a proof directory")
@@ -2333,7 +2340,8 @@ def main():
         return
     if args.command == "model":
         sys.stdout.buffer.write(extract(args.source.resolve(), args.function, params=args.params,
-                                        module=args.module, library=args.library, assumes=args.assumes)[0])
+                                        module=args.module, library=args.library, assumes=args.assumes,
+                                        general=args.general)[0])
     else:
         if args.O is not None and not args.wasm:
             parser.error("-O requires --wasm")
@@ -2370,7 +2378,8 @@ def main():
                 post = proof_search.expand_result(json.loads(args.returns, object_pairs_hook=unique_keys))
                 if post is None:
                     parser.error("--returns requires a JSON expression")
-            requests = [Request(args.function, args.params, args.module, args.proofs, args.contracts, post, args.assumes)]
+            requests = [Request(args.function, args.params, args.module, args.proofs, args.contracts, post, args.assumes,
+                                args.general)]
         extractions = extract_many(source, requests, level, archive, tree, complete, args.library)
 
         if args.command == "goals":

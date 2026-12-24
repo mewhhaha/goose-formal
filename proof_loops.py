@@ -781,7 +781,7 @@ class Loop(Search):
         ordered = any(order in terms(replace(side, tests[0], var("inside"))) for side in (left, right))
         if ordered:
             tests = order, *tests[1:]
-        sign = f"sign{len(self.settled)}"
+        sign, minus = f"sign{len(self.settled)}", f"minus{len(self.negative)}"
 
         def put(values):
             sides = left, right
@@ -808,7 +808,12 @@ class Loop(Search):
                     # The same goal is left for zero and for a positive index.
                     self.settled[index] = sign
                     self.memo.update(settled)
+                elif not known:
+                    self.negative[index] = minus
                 proof = self.prove(*map(self.simplify, sides))
+                if not known and self.negative.pop(index, None):
+                    self.memo = {key: text for key, text in self.memo.items()
+                                 if not text or not re.search(rf"\b{minus}\b", text)}
                 if not known and self.settled.pop(index, None):
                     settled = {key: text for key, text in self.memo.items() if text and re.search(rf"\b{sign}\b", text)}
                     self.memo = {key: text for key, text in self.memo.items() if key not in settled}
@@ -827,6 +832,9 @@ class Loop(Search):
         proofs = [f"H.covered({show(index)},{show(size)})"]
         if re.search(rf"\b{sign}\b", body):
             checks.append(f"+{sign}: {{Cmp.is_lt({show(tests[1])}) == Cmp.is_lt(lo) : Bool}}")
+            proofs.append("{==}")
+        if re.search(rf"\b{minus}\b", body):
+            checks.append(f"+{minus}: {{{show(tests[1])} == lo : Cmp}}")
             proofs.append("{==}")
         name = self.helper([*self.binders(values, facts), *checks], goal, body)
         return call(name, *given, *map(show, tests), *proofs)

@@ -229,6 +229,7 @@
   {"function": "cc_dispatch_parameter", "module": "codegen_c.goose", "contracts": "loops/cc_dispatch_parameter.json", "auto": true},
   {"function": "cg_frame_prefix", "module": "codegen.goose", "contracts": "loops/cg_frame_prefix.json", "auto": true},
   {"function": "life_set_is_shallow_for", "module": "checker_lifetimes.goose", "contracts": "loops/life_set_is_shallow_for.json", "auto": true},
+  {"function": "cc_place_type", "module": "codegen_c_storage.goose", "contracts": "loops/cc_place_type.json", "auto": true, "general": true},
   {"function": "operation_array_operand", "module": "checker_operations.goose", "proofs": "row_push/array_operand", "contracts": "row_push/array_operand/conditions.json"},
   {"function": "operation_field_operand", "module": "checker_operations.goose", "proofs": "row_push/field_operand", "contracts": "row_push/field_operand/conditions.json"},
   {"function": "operation_value_type", "module": "checker_operations.goose", "proofs": "tables/resolve", "contracts": "tables/resolve/conditions.json"},
