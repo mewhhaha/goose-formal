@@ -1237,8 +1237,8 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 root = captured.evidence["functions"][0]
                 calls, table = query_bound(root, root)
                 limit = f"one more than the rows of p{table}" if calls is None else str(calls)
-                size = (f"writable scratch area with {scratch} bytes for each call of {captured.evidence['functions'][0]['function']} "
-                        f"that is active at the same time, the first one included, which are at most {limit},")
+                size = (f"writable scratch area with {scratch} bytes for each call of {root['function']} that is active "
+                        f"at the same time (counting the first call, there can be at most {limit}),")
             receipt["assumptions"].append(
                 f"Global 0 starts a disjoint {size} ending {ceiling}"
                 "within the current memory of fewer than 65536 pages. Scratch contents may change.")

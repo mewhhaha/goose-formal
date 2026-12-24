@@ -4504,9 +4504,9 @@ def limited_calls(code: Code, +ls: Locals, m: Nat, target: Immediate, arity: Nat
 # itself. The nested call starts with a frame of its own, whose addresses
 # count from zero again. Give it nothing that names the frame of its
 # caller, and give the caller its frame back only when the call has
-# restored both stack pointers and returned a flag. An empty loop marks
-# the nested body. A compiled body may not hold such a loop itself, see
-# unmarked.
+# restored both stack pointers and returned a flag. A loop that
+# holds only an empty block marks the nested body. A compiled body may not
+# have such a loop itself, see unmarked.
 def apart_marker() -> Code:
   Block{End{},End{}}
 

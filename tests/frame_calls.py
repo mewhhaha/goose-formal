@@ -60,12 +60,12 @@ CASES = [
     ("a flag as an ignored answer", query(after=("Drop{}", "True32{}", "Set{4n}")), 2, "S.bit(True{})"),
     ("another stack pointer after the call", query(close=("True32{}", "WriteSP{}", "Get{2n}", "WriteFrame{}")), 2, None),
     # A helper runs in the frame of its caller. It cannot close that frame
-    # with the empty loop that marks a nested body.
+    # with the loop around an empty block that marks a nested body.
     ("a helper", query(last=(helper("True32{}", "Drop{}"), "Set{4n}")), 2, "S.bit(True{})"),
-    ("a helper with an empty loop", query(last=(helper("True32{}", "Drop{}", marker), "Set{4n}"), close=()), 1, None, 1),
+    ("a helper with a marker", query(last=(helper("True32{}", "Drop{}", marker), "Set{4n}"), close=()), 1, None, 1),
     ("the same with its frame closed", query(last=(helper("True32{}", "Drop{}", marker), "Set{4n}")), 2, None),
-    ("a helper that starts with an empty loop", query(last=(helper(marker), "Set{4n}")), 2, None),
-    ("an empty loop in the query", query(last=(marker, "True32{}", "Set{4n}")), 2, None),
+    ("a helper that starts with a marker", query(last=(helper(marker), "Set{4n}")), 2, None),
+    ("a marker in the query", query(last=(marker, "True32{}", "Set{4n}")), 2, None),
     ("a call after the frame is closed", query(arguments=("Get{2n}", "WriteFrame{}", "Get{1n}", "Get{1n}")), 2, None),
     ("the other stack pointer as an argument", query(arguments=("Get{1n}", "ReadSP{}")), 2, None),
     # The caller has to have its own frame when it calls.
