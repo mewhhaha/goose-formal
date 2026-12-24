@@ -2727,7 +2727,7 @@ class Projection:
         elif (projected and results == [5] and not entry["index"] and len(references) == 1
               and row(self.types, projected["id"])["flags"] == 0 and self.places_rows(statements)):
             output = record_slots(entry)[0]
-            entry["placed"] = {}
+            entry["placed"] = {"literals": []}
             self.editable.add(output)
             tree = self.place(fn, statements, scope, set(), output, None)
             rows, edited = self.pushes.get(output), self.edits.get(output, set())
@@ -2737,7 +2737,7 @@ class Projection:
             require(rows is not None and rows not in edited and arrays and len(scalars) <= 1
                     and all(t["mode"] == "dynamic" and bool(t.get("grow")) == (k in arrays) for k, t in tables.items())
                     and tables[rows]["fields"], "expected index arrays beside one table with new rows")
-            entry["placed"] = {"rows": rows, "arrays": arrays, "scalars": scalars}
+            entry["placed"].update(rows=rows, arrays=arrays, scalars=scalars)
         elif writer and (buf["element"] != 6 or
                          (len(statements) == 1 and statements[0]["kind"] == 33 and statements[0]["first"] >= 0
                           and row(self.nodes, statements[0]["first"])["kind"] == 28)):
@@ -5029,6 +5029,11 @@ class Projection:
         payload = self.push_item(item, table, scope, entry)
         table["append"] = True
         if table["fields"]:
+            if "placed" in entry:
+                # A function can push rows in several branches.
+                found = {}
+                self.row_constructor(item, table, found)
+                entry["placed"]["literals"].append(found["row_constructor"])
             for part in chain(self.nodes, item["first"]):
                 self.observe_column(part, table)
         else:
