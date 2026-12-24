@@ -30,7 +30,7 @@ CHANGES = {
         ("zero test", "2001420052", "2001420352"),
         ("one test", "2001420152", "2001420252"),
         ("first address", "42cfe18180c000", "42d0e18180c000"),
-        ("third length", "42d7e18180c000", "42d7e18180b000"),
+        ("third length", "42d7e18180c000", "42d7e18180d000"),
     ],
     "diag_append_did_you_mean": [
         ("first address", "42a1ea82808002", "42a2ea82808002"),
@@ -56,12 +56,12 @@ CHANGES = {
         ("type column", "10fd1741086a410810fd17", "10fd1741106a410810fd17"),
         ("row stride", "41f0006c", "41f1006c"),
         ("type name", "429ac4858030", "429bc4858030"),
-        ("cast length", "4296c48580c000", "4296c48580b000"),
+        ("cast length", "4296c48580c000", "4296c48580d000"),
         ("closing length", "42a9c4858030", "42a9c4858020"),
     ],
 }
-# The lemma that runs the code. One body is small enough to run at once.
-GOALS = {"driver_link_flags": "Target.execution", "driver_opt_flag": "Target.execution"}
+# The lemma that runs the code. Two bodies are small enough to run at once.
+GOALS = {"driver_link_flags": "execution", "driver_opt_flag": "Target.execution"}
 CASES = tuple(CHANGES)
 
 

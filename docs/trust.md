@@ -1185,6 +1185,12 @@ array may write only to the array and the offset it is passed, and each call
 must pass a local array and a local number. A read of a table row is allowed
 again after the first write, since the rows and the buffer are disjoint.
 
+A function that prints a table cell through the shared number writer agrees
+with its machine code only for a cell that fits in 64 bits. Its compiled
+theorem therefore has the entry condition as a premise. The kernel requires
+that premise exactly for writers with a deferred number call beside a record
+and with an archived condition, and it refuses the statement without it.
+
 The model assumes that the buffer header, bytes, reservation and allocator
 data overlap none of the records, their tables or the static data. The
 receipt lists this. Growing the buffer past its reservation remains open.
