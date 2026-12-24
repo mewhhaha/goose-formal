@@ -1833,11 +1833,14 @@ def witness(plan, capture, condition):
         choices.append([Term(".False"), Term(".True")] if kind == "Bool" else numbers if kind == "Nat" else
                        rows if kind == "List<&2,List<&2,Nat>>" else [nil, pack([zero])])
     first = [c[0] for c in choices]
+    # A row of ones, for a condition that divides, comes last.
+    ones = [] if 1 in limits else [pack([pack([Term("#", (1,))] * width)])]
+    wider = [c + ones if c is rows else c for c in choices]
     # First the same rows in every table, and then a change in one input only.
     same = [[x if c is rows else c[0] for c in choices] for x in rows]
     one = [[*first[:i], x, *first[i + 1:]] for i, c in enumerate(choices) for x in c]
     tried = set()
-    for sample in (*same, *one, *islice(product(*choices), 400)):
+    for sample in (*same, *one, *islice(product(*choices), 400), *islice(product(*wider), 400 if ones else 0)):
         sample = tuple(sample)
         if sample in tried:
             continue
