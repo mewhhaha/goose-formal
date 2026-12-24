@@ -762,3 +762,19 @@ fn defaults() -> i64 {
     let d = Drains { .. };
     return d.all[2].x; // yes
 }
+// The first of several results can share the local that is returned.
+struct First { first: i64, xs: i64[] }
+fn two_results(c: i64) -> First, i64 {
+    var r = First { first: 1, xs: [1, 2, 3] };
+    if r.xs.len < 3 || r.first < 0 || r.first >= PRIMES.len { return r, 0; }
+    if c > 1 { return First { first: 200, xs: [9] },
+        r.xs[2]; } // no
+    if c > 0 { return First { first: 200, xs: [9] },
+        PRIMES[r.first]; } // no
+    return r, r.xs[2]; // no
+}
+fn use_two() -> i64 { let x, y = two_results(2); return x.first + y; }
+fn two_numbers(a: const i64[:]) -> i64, i64 {
+    if a.len < 2 { return 0, 0; }
+    return a[0], a[1]; // yes
+}

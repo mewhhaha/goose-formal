@@ -341,7 +341,8 @@ class Flow:
         own = not row(self.symbols, root)["flags"] & GLOBAL
 
         def apart(cell, place, written):
-            # A result never lies in a variable of this function.
+            # A result only shares a variable of this function that is also
+            # returned. RETURN sees to the values that follow it.
             return (own and place.root is None and not place.fields and cell[0].direct or
                     written is not None and self.c.apart(self.f, cell, place, written))
         known = self.arrays[key] and all(apart(cell, *new) for new in self.building for cell in self.arrays[key])
@@ -802,8 +803,12 @@ class Flow:
         if k == CALL and builtin(self.c, n) == "read" and n["type_id"] in (-1, 0):
             if self.c.text(row(self.symbols, n["symbol"])["name_token"]) == "assert":
                 return self.condition(n["first"], facts)[0]
+        stored = False
         for child in self.c.children(n):
-            facts = self.visit(child["id"], facts)
+            # Storing one result can overwrite a local that another return
+            # gives back, before the next result is computed.
+            facts = self.visit(child["id"], frozenset() if stored and facts is not None else facts)
+            stored |= k in (RETURN, BREAK) and self.c.store.kind(child["type_id"]) not in NUMBERS
         if facts is None or k in PLAIN and k not in (INDEX, PART):
             return facts
         if k == PART:
