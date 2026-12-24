@@ -3152,9 +3152,12 @@ def audit_inputs(kernel, signature, capture, function, target):
         if stores and (not set(stores) <= set(writable)
                        or any(len({r[key] for r in records}) != len(records) for key in ("id", "element"))):
             raise ValueError("invalid written record index")
+        # A procedure names the record that it writes, and audit_procedure compares that with its body.
+        # Its runner gets every other one as read only, so a write there faults.
+        effect = root.get("emission") or {}
+        named = effect.get("procedure") is True and effect.get("written") in writable
         if (ref or not memory or [params[i] for i in positions] != [r["id"] for r in records]
-                # audit_procedure finds the record that a stepwise function writes.
-                or not root["results"] and receiver is None and not stores and not writer and "steps" not in (root.get("emission") or {})
+                or not root["results"] and receiver is None and not stores and not writer and not named and "steps" not in effect
                 and len(writable) != (2 if link == "list" else 1)
                 or any("others" in r for r in records[1:])):
             raise ValueError("invalid projected record argument")

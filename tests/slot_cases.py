@@ -4,9 +4,12 @@ Bend reports a missing case only when a proof uses the module. This finds it wit
 """
 from pathlib import Path
 import re
+import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from trusted import procedure
 
 
 def constructors(module, kind):
@@ -42,7 +45,21 @@ def check(module, prefix, kind, least):
     return checked
 
 
+def accesses():
+    """The planner follows addresses through loads and stores. One that it doesn't know leaves a wrong stack."""
+    known = {name for name in constructors("Wasm.bend", "Instr") if name.startswith(("Load", "Store"))}
+    listed = procedure.LOAD | procedure.STORE
+    assert known == listed, f"only one side knows {', '.join(sorted(known ^ listed))}"
+    for name in known:
+        trace = procedure.Trace({}, {}, 0)
+        trace.stack = [("record", 0)] + [procedure.NOTHING] * (name in procedure.STORE)
+        writes, _ = trace.follow(("Step", (name, 0, 0)))
+        assert (writes, trace.stack) == (([procedure.SCALARS], []) if name in procedure.STORE else ([], [procedure.NOTHING])), name
+    return len(known)
+
+
 def main():
+    print("Followed", accesses(), "kinds of loads and stores")
     print("Found every machine value in", check("Wasm.bend", "W", "Slot", 6), "exhaustive matches")
     print("Found every source expression in", check("Goose.bend", "G", "Expr", 5), "exhaustive matches")
 

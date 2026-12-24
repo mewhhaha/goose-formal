@@ -21,7 +21,8 @@ CHOOSE = "Semantics_3a_choose"
 EXECUTE = "Goose_3a_execute"
 LENDS = {".Wasm_3a_" + x for x in ("LendEvents", "LendSaved", "LendBytes", "LendConstant", "LendChoice")}
 ROWS, BYTES = "List<&2,List<&2,Nat>>", "List<&2,Nat>"
-LOGGED, UNSIGNED, DIGITS = "N.logged", "Parts.unsigned", "Constant.digits"
+JOINED = "Semantics_3a_joined"
+LOGGED, UNSIGNED, DIGITS, ENCODED = "N.logged", "Parts.unsigned", "Constant.digits", "Leb.encode"
 # The byte in front of the operand of a recorded access.
 ACCESSES = {"cg_get": 32, "cg_set": 33}
 EVENTS = {*ACCESSES, "cg_record"}
@@ -30,14 +31,18 @@ EVENTS = {*ACCESSES, "cg_record"}
 IMPORTS = """import ./Emission.bend as N
 import ./Parts.bend as Parts
 import ./ConstantCall.bend as Constant
+import ./Immediate.bend as IM
 """
-MACHINES = """import ./EmissionMachine.bend as HM
+MACHINES = """import ./AccessCall.bend as Get
 import ./EventMachine.bend as EM
-import ./FieldCalls.bend as F
 import ./Fields.bend as FM
 import ./LebCall.bend as Call
 import ./LebMachine.bend as LM
 import ./SignedAddressMachine.bend as AM
+"""
+ALONE = """import ./CallMachine.bend as CM
+import ./Leb.bend as Leb
+import ./LebAlone.bend as Alone
 """
 
 
@@ -161,6 +166,11 @@ def constant(code, value, wide):
     """The result of an address constant with an unknown value. Its first byte is known."""
     first = Term("Bool.pick", (Term("Nat"), wide, number(66), number(65)))
     return good(Term(".Semantics_3a_Buffer", (code, Term(".Con", (first, Term(DIGITS, (value, wide)))))))
+
+
+def instruction(code, tag, value):
+    """The result of an instruction with one number that is not known."""
+    return good(Term(".Semantics_3a_Buffer", (code, Term(".Con", (tag, Term(UNSIGNED, (value,)))))))
 
 
 def elements(term):
@@ -299,7 +309,7 @@ class Callees:
 
     def __init__(self, book, capture, wasm, target):
         self.book, self.capture = book, capture
-        book.opaque.update((LOGGED, UNSIGNED, DIGITS))
+        book.opaque.update((LOGGED, UNSIGNED, DIGITS, ENCODED))
         evidence = capture.evidence
         words = {t["id"]: t["text"] for t in evidence["tokens"]}
         nodes = {n["id"]: n for n in evidence["nodes"]}
@@ -315,7 +325,7 @@ class Callees:
         book.opaque.update(name.name for name in self.indices)
         self.helpers, self.count, self.shapes = [], 0, {}
         self.writer = re.search(r"^def (writer\d+)\(", target, re.M)
-        self.recorded = False
+        self.recorded, self.alone = False, False
 
     def search(self, tree):
         """Whether a tree calls a writer that records events. Note the callees that do."""
@@ -392,6 +402,24 @@ class Callees:
         given = Term(name, (output.args[1], value, output.args[0], Term("$m"), *(Term("$" + f) for f in flags)))
         return constant(output.args[1], value, wide), given.pretty()
 
+    def digits(self, index, whole):
+        """The compiled number writer for any value. The caller masks it."""
+        value, output = local(whole.args[1], 1).args[0], local(whole.args[1], 0)
+        if value.name != "Bits_3a_low" or value.args[0] != number(64):
+            raise Unsupported("a number is not masked for its writer")
+        if not any(h.startswith("def digits(") for h in self.helpers):
+            if not self.writer:
+                raise Unsupported("a number needs the code of its writer")
+            self.alone = True
+            self.helpers += [
+                f"def digits_code() -> {{Target.callee{index}() == Target.{self.writer[1]}() : W.Code}}:\n  {{==}}",
+                f"def digits(+xs: List<&2,Nat>, +x: Nat, +ptr: Nat, +m: Nat) ->\n"
+                f"  {{W.run(Target.callee{index}(),LM.arguments_in(W.BaseLocals{{}},ptr,xs,B.low(64n,x)),m) == S.Good{{S.Buffer{{xs,Leb.encode(10n,B.low(64n,x))}}}} : S.Value}}:\n"
+                f"  Alone.called(Target.callee{index}(),digits_code(),xs,x,ptr,m)"]
+        # Bend runs the writer to compare another name for its digits.
+        result = good(Term(".Semantics_3a_Buffer", (output.args[1], Term(ENCODED, (number(10), value)))))
+        return result, Term("digits", (output.args[1], value.args[1], output.args[0], Term("$m"))).pretty()
+
     def lemma(self, types, statement, flags, proof="{==}"):
         name = f"fact{self.count}"
         self.count += 1
@@ -422,11 +450,16 @@ class Callees:
             # The lemma, the call and its result are spelled alike. The kernel
             # then compares them without a look at the callee.
             given = (events, enabled, code, params, slot, pointer, data0, header0, data2, header2, Term("$m"))
-            lent = Term("HM.fields", (Term("HM.row"), events, code, enabled, params, data0, header0, data2, header2))
-            locals_ = whole.args[1]
-            whole = replaced(whole, locals_, replaced(locals_, fields, lent))
+            lent = Term("Get.input", (events, enabled, code, params, slot, pointer, data0, header0, data2, header2))
+            whole = replaced(whole, whole.args[1], lent)
             told = Term("N.accessed", (events, enabled, params, code, number(tag), slot))
             return result, told, whole, Term(f"access{index}", given).pretty()
+        elif name == "wb_u" and variables(local(whole.args[1], 1)):
+            # The writer's loop does not end for a number that is not known.
+            result, proof = self.digits(index, whole)
+            value, output = local(whole.args[1], 1).args[0], local(whole.args[1], 0)
+            lent = Term("LM.arguments_in", (Term(".Wasm_3a_BaseLocals"), output.args[0], output.args[1], value))
+            return result, result, replaced(whole, whole.args[1], lent), proof
         else:
             result, flags = self.direct(replaced(call, hole, self.codes[index]))
             proof = "{==}"
@@ -449,9 +482,8 @@ class Callees:
         state = ("+events: List<&2,List<&2,Nat>>, +on: Bool, +code: List<&2,Nat>, +params: Nat, +slot: Nat, +r: Nat, "
                  "+d: Nat, +h: Nat, +b: Nat, +k: Nat, +m: Nat")
         given, inner = "events,on,code,params,slot,r,d,h,b,k,m", f"events,on,code,params,slot,{tag}n"
-        fields = "W.SetAt{1n,W.Long{slot},W.SetAt{0n,W.Record{r,0n,HM.fields(HM.row(),events,code,on,params,d,h,b,k)},W.BaseLocals{}}}"
+        fields = "Get.input(events,on,code,params,slot,r,d,h,b,k)"
         writer = f"FM.Procedure{{Call.code(),9n+{name}_more(),W.BaseLocals{{}}}}"
-        source, after = f"EM.source({inner})", f"N.accessed(events,on,params,code,{tag}n,slot)"
         self.helpers += [
             f"def {name}_more() -> Nat:\n  Nat.sub(LM.allowance({code}),9n)",
             f"""def {name}_in(+fuel: Nat, {state}) ->
@@ -459,11 +491,8 @@ class Callees:
    EM.paths_in({inner},{writer},fuel,k,m) : S.Value}}:
   {{==}}""",
             f"""def {name}({state}) ->
-  {{W.emit({code},{fields},m,11n) == {after} : S.Value}}:
-  HM.linked({code},{fields},m,EM.paths_in({inner},{writer},10n,k,m),
-    {source},{after},{name}_in(10n,{given}),
-    HM.finished_with({writer},{tag}n,events,on,code,params,slot,k,m,F.all_at({name}_more(),W.BaseLocals{{}},EM.fields({tag}n,slot),k,m)),
-    N.registered({inner}))"""]
+  {{W.emit({code},{fields},m,11n) == N.accessed(events,on,params,code,{tag}n,slot) : S.Value}}:
+  Get.accessed({name}_more(),{code},{tag}n,{given},{name}_in(10n,{given}))"""]
 
 
 class Lending(Stages):
@@ -481,12 +510,17 @@ class Lending(Stages):
             return code
         return Term(code.name, tuple(map(self.shorten, code.args)))
 
-    def turn(self, walk, frame):
-        """One turn. The stack check of a nested caller looks into the callees behind the names."""
-        value = super().turn(walk, frame)
+    # More of them make the kernel repeat work.
+    stride = 24
+
+    def turn(self, walk, frame, stride=1):
+        """Some turns. The stack check of a nested caller looks into the callees behind the names."""
+        value = super().turn(walk, frame, stride)
         if value.name != RUN or value.args[2].name != "Bool.pick":
             return value
         _, fits, then, _ = value.args[2].args
+        if then.args[0].name != STARTING:
+            return value
         fits = exchanged(fits, {name: code for code, name in self.callees.spelled.items()})
         if self.book.quote(self.book.unquote(fits)) != Term(".True"):
             return value
@@ -696,6 +730,14 @@ class Lending(Stages):
         return f"from{at}({self.args})", answer
 
 
+class Split(Unsupported):
+    """The calls after a test depend on its outcome."""
+
+    def __init__(self, name):
+        super().__init__(f"the calls after a test of {name} depend on its outcome")
+        self.name = name
+
+
 class Body:
     """The captured body of a caller, with a variable for every callee that has a known result."""
 
@@ -727,7 +769,7 @@ class Body:
 
     def prepared(self, tree, environment):
         """The captured tree after its loops are unrolled, and the same for each callee."""
-        self.known = set(self.callees.names.values()) - self.callees.whole
+        self.known = {*self.callees.names.values(), "wb_op"} - self.callees.whole
         shape = self.shape(tree)
         self.real = {}
         for index, body in list(self.bodies.items()):
@@ -761,6 +803,9 @@ class Body:
             states.append((value, call, result, fact))
             value = self.book.quote(self.book.unquote(replaced(value, call, result)))
         if any(v.startswith("$b") for v in variables(value)):
+            test = next((x for t in subterms(value) if t.name == CHOOSE and (x := test_of(t)) and x.name[1:] in self.types), None)
+            if test:
+                raise Split(test.name[1:])
             raise Unsupported("a call depends on another call without a known result")
         return states, value
 
@@ -824,6 +869,8 @@ class Body:
                 inner.discard(outer.args[0].args[0])
                 outer = outer.args[2]
             other = [("outer", outer, "G.Env"), ("rows", values[0], ROWS), ("code", values[2], BYTES), ("slot", values[4], "Nat")]
+            # A known number also stands in other places of the call.
+            other = [item for item in other if item[1].name != "#"]
             if self.conditions:
                 length = Term("Semantics_3a_count", (values[2],))
                 needs = [("small", length, self.conditions.fits(length)), ("fits", values[4], self.conditions.fits(values[4]))]
@@ -837,6 +884,12 @@ class Body:
             result = constant(code, value.args[0], wide)
             return result, self.general(here, result, (), lambda rename: (
                 f"Constant.source({','.join(rename(x).pretty() for x in (code, value.args[0], wide))})"))
+        if result is None and name == "wb_op":
+            buffer, tag, value = (bound(environment, slot).args[0] for slot in self.parameters[index])
+            byte = self.book.quote(self.book.invoke("Bits_3a_low", (self.book.unquote(number(8)), self.book.unquote(tag))))
+            result = instruction(buffer, byte, value)
+            return result, self.general(here, result, (), lambda rename: (
+                f"IM.instruction({','.join(rename(x).pretty() for x in (buffer, tag, value))})"))
         if result is None:
             raise Unsupported(f"no result is known for the call of {name}")
         return result, self.general(here, result, flags)
@@ -877,6 +930,32 @@ class Body:
                 f"  {{{begin} ==\n   {value.pretty()} : S.Value}}:\n  rest")
             proof = f"{prefix}_begun({args}{given},\n    {proof})"
         return helpers, proof
+
+
+def shortened(value, types, helpers):
+    """The end of a run with an inlined instruction as one value, and a proof that it is the same.
+
+    The compiled code stores a short number itself. A long one goes to
+    the number writer, whose bytes then name the instruction.
+    """
+    if value.name != CHOOSE:
+        return value, None
+    test, yes, no = value.args
+    if yes.name == CHOOSE and yes.args[1].name == ".Semantics_3a_Good" and (
+            found := next((t for t in subterms(yes.args[1]) if t.name == JOINED and t.args[1].name == ENCODED), None)):
+        (code, tag), number_ = found.args[0].args, found.args[1].args[1].args[1]
+        record = yes.args[1].args[0]
+        rows, on, params = (member(record, i).args[0] for i in (0, 1, 25))
+        end = replaced(yes.args[1], found, Term("Semantics_3a_concat", (code, Term(".Con", (tag.args[0], Term(UNSIGNED, (number_,)))))))
+        binds, name = ", ".join(f"+{n}: {t}" for n, t in types.items()), f"instruction{len(helpers)}"
+        given = ",".join(x.pretty() for x in (rows, on, params, code, tag.args[0], number_))
+        helpers.append(f"def {name}({binds}) ->\n  {{{value.pretty()} ==\n   {end.pretty()} : S.Value}}:\n"
+                       f"  CM.instruction({given},{yes.args[1].pretty()},CM.slowly({given}))")
+        return end, f"{name}({', '.join(types)})"
+    (a, first), (b, second) = shortened(yes, types, helpers), shortened(no, types, helpers)
+    if not first and not second:
+        return value, None
+    return Term(CHOOSE, (test, a, b)), (f"P.both({','.join(x.pretty() for x in (test, yes, a, no, b))},{first or '{==}'},{second or '{==}'})")
 
 
 def parameters(tree, functions, found):
@@ -930,9 +1009,10 @@ def test_of(choice):
     return None
 
 
-def source(book, callees, names, types, policy, conditions=None, checked=False, name="source"):
+def source(book, callees, names, types, policy, conditions=None, checked=False, name="source", known=None):
     """A proof that the captured body has the returned value."""
-    environment = book.invoke("Capture_3a_inputs", tuple(Term("$" + n) for n in names))
+    known = known or {}
+    environment = book.invoke("Capture_3a_inputs", tuple(known.get(n, Term("$" + n)) for n in names))
     tree, spelled = book.invoke("Capture_3a_tree", ()), Term("C.tree")
     if checked:
         tree = book.invoke("Contracts_3a_enforce", (tree, book.invoke("Requires_3a_rules", ())))
@@ -942,29 +1022,56 @@ def source(book, callees, names, types, policy, conditions=None, checked=False, 
     body.types = types
     body.parameters = parameters(tree, body.functions, {})
     shape = body.prepared(tree, environment)
-    states, value = body.run(shape, environment, book.unquote(policy))
-    given = f"C.inputs({', '.join(names)})"
+    whole = {**types, **(conditions.given if conditions else {})}
+    binds, args = ", ".join(f"+{n}: {t}" for n, t in whole.items()), ", ".join(whole)
+
+    def evaluated(known):
+        return f"G.eval({spelled.pretty()},C.inputs({', '.join(known[n].pretty() if n in known else n for n in names)}),{policy.pretty()})"
+
+    try:
+        states, value = body.run(shape, environment, book.unquote(policy))
+    except Split as split:
+        # Follow each outcome of the test on its own.
+        helpers, values = [], []
+        for part, flag in (("yes", ".True"), ("no", ".False")):
+            more, _, end = source(book, callees, names, types, policy, conditions, checked, f"{name}_{part}", {**known, split.name: Term(flag)})
+            helpers += more
+            values.append(end)
+        value = Term(CHOOSE, (good(Term(".Semantics_3a_Bit", (Term("$" + split.name),))), *values))
+        yes, no = (x.pretty() for x in values)
+        helpers += [
+            f"def {name}_sides(test: Bool, -run: @-b:Bool -> S.Value, +a: S.Value, +c: S.Value, yes: {{run(True{{}}) == a : S.Value}}, no: {{run(False{{}}) == c : S.Value}}) ->\n"
+            f"  {{run(test) == S.choose(S.bit(test),a,c) : S.Value}}:\n  match test:\n    case True{{}}: yes\n    case False{{}}: no",
+            f"def {name}_run({binds}) ->\n  {{{evaluated(known)} ==\n   {value.pretty()} : S.Value}}:\n"
+            f"  {name}_sides({split.name},b => {evaluated({**known, split.name: Term('$b')})},\n    {yes},\n    {no},\n"
+            f"    {name}_yes_run({args}),{name}_no_run({args}))"]
+        return finished(book, helpers, value, types, name, args, binds, evaluated(known))
+    given = f"C.inputs({', '.join(known[n].pretty() if n in known else n for n in names)})"
     helpers, proof = body.lemmas(states, value, name, f"G.execute({shape.pretty()},{given},{policy.pretty()})")
-    types = {**types, **(conditions.given if conditions else {})}
-    binds, args = ", ".join(f"+{n}: {t}" for n, t in types.items()), ", ".join(types)
     real = shape
     for index, (body_name, _) in body.real.items():
         real = replaced(real, Term(f"$b{index}"), body_name)
     helpers += [
         f"def {name}_prepared(+env: G.Env) ->\n  {{G.prepare({spelled.pretty()},env) == {real.pretty()} : G.Expr}}:\n  {{==}}",
-        f"def {name}_run({binds}) ->\n  {{G.eval({spelled.pretty()},{given},{policy.pretty()}) ==\n   {value.pretty()} : S.Value}}:\n"
+        f"def {name}_run({binds}) ->\n  {{{evaluated(known)} ==\n   {value.pretty()} : S.Value}}:\n"
         f"  %Equal.sym(G.Expr,G.prepare({spelled.pretty()},{given}),{real.pretty()},{name}_prepared({given})) :\n"
         f"    {{G.execute(_,{given},{policy.pretty()}) ==\n     {value.pretty()} : S.Value}}\n  {proof}"]
+    if known:
+        return helpers, f"{name}_run({args})", value
+    return finished(book, helpers, value, types, name, args, binds, evaluated(known))
+
+
+def finished(book, helpers, value, types, name, args, binds, evaluated):
+    """The run with its open tests in front."""
     simple = {n: t for n, t in types.items() if n != "allowed"}
     end, same = branched(book, value, simple, name, helpers)
     if same is None:
         return helpers, f"{name}_run({args})", value
     helpers.append(
-        f"def {name}_result({binds}) ->\n  {{G.eval({spelled.pretty()},{given},{policy.pretty()}) ==\n   {end.pretty()} : S.Value}}:\n"
-        f"  Equal.trans(S.Value,G.eval({spelled.pretty()},{given},{policy.pretty()}),\n    {value.pretty()},\n    {end.pretty()},\n"
+        f"def {name}_result({binds}) ->\n  {{{evaluated} ==\n   {end.pretty()} : S.Value}}:\n"
+        f"  Equal.trans(S.Value,{evaluated},\n    {value.pretty()},\n    {end.pretty()},\n"
         f"    {name}_run({args}),\n    {same})")
-    value = end
-    return helpers, f"{name}_result({args})", value
+    return helpers, f"{name}_result({args})", end
 
 
 LIMIT = "Z.weight(31n)"
@@ -1144,7 +1251,6 @@ TOTAL = """import ./Contracts.bend as K
 import ./Event.bend as Event
 import ./EventInstruction.bend as I
 import ./EmissionRoom.bend as Room
-import ./Immediate.bend as IM
 import ./Model.bend as Model
 import ./Query.bend as Q
 import ./Requires.bend as Requires

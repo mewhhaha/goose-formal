@@ -119,5 +119,11 @@ def inside(x: Nat, y: Nat, small: {Nat.is_lt(x,y) == True{} : Bool}) -> Z.Below(
     case 0n 1n+j: Unit{}
     case 1n+i 1n+j: inside(i,j,small)
 
+# The length stays a variable here. Bend writes out the limit as soon as
+# it compares it with a number that has a known part.
+def short(+n: Nat, small: {Bool.not(Z.high(31n,n)) == True{} : Bool}) -> {Nat.is_lt(n,Z.weight(31n)) == True{} : Bool}:
+  Equal.trans(Bool,Nat.is_lt(n,Z.weight(31n)),Bool.not(Z.high(31n,n)),True{},
+    Equal.sym(Bool,Bool.not(Z.high(31n,n)),Nat.is_lt(n,Z.weight(31n)),Z.within(31n,n)),small)
+
 def holds(+b: Bool, ok: {S.bit(b) == S.bit(True{}) : S.Value}) -> {b == True{} : Bool}:
   sure(b,H.yes(S.bit(b),ok))

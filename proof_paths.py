@@ -1288,6 +1288,10 @@ def called(book, capture, wasm, target, machine, names, slots):
         meaning = f"parts({', '.join(types)})"
 
     def agreed(result):
+        ended, step = proof_callees.shortened(result, types, before)
+        if step:
+            return (f"Equal.trans(S.Value,{result.pretty()},\n    {ended.pretty()},\n    {source},\n    {step},\n"
+                    f"    {agreed(ended)})")
         lemmas = proof_callees.alike(book, types, result, value) if result != value else None
         if lemmas:
             before.extend(lemmas)
@@ -1297,7 +1301,7 @@ def called(book, capture, wasm, target, machine, names, slots):
 
     helpers, term = joined(book, capture, wasm, slots, types, agreed, keys, place, record, fields, parts, stages)
     start = (IMPORTS + "import ./Wasm.bend as W\nimport ./Target.bend as Target\nimport ./ProcedureRun.bend as P\n"
-             + proof_callees.IMPORTS + (proof_callees.MACHINES if callees.recorded else "")
+             + proof_callees.IMPORTS + (proof_callees.MACHINES if callees.recorded else "") + (proof_callees.ALONE if callees.alone else "")
              + ("import ./RowEdit.bend as E\n" if "edit" in machine.used_guards else ""))
     duplicate = "".join(f"  +{n} = {n}\n" for n in types)
     return "\n\n".join([start, *callees.helpers, *machine.definitions, *machine.helpers, *before, *helpers,

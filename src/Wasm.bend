@@ -2645,6 +2645,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Flag{Bool.not(Z.fits(bits,a))}, s}, state}
     case Ge64{} Push{Power{bits}, Push{Wide{a}, s}}:
       Run{ls, Push{Flag{Z.high(bits,a)}, s}, state}
+    case Ge64{} Push{Power{bits}, Push{Long{a}, s}}:
+      Run{ls, Push{Flag{Z.high(bits,a)}, s}, state}
     case Or64{} Push{Long{b}, Push{Wide{a}, s}}:
       Run{ls, Push{Wide{union(a,b)}, s}, state}
     case And64{} Push{Long{+mask}, Push{Wide{+x}, s}}:
@@ -9847,6 +9849,14 @@ def wanted(n: Nat, fields: List<&2,Nat>) -> Nat:
     case 1n+n at <> rest: wanted(n,rest)
     case _ Nil{}: 0n
 
+# An i64 argument is a pattern of 64 bits, as in subframe. A writer of
+# all its bits has no proof for a larger number.
+def patterns(ls: Locals) -> Locals:
+  match ls:
+    case SetAt{i,Wide{x},rest}: SetAt{i,Wide{B.low(64n,x)},patterns(rest)}
+    case SetAt{i,v,rest}: SetAt{i,v,patterns(rest)}
+    case ls: ls
+
 def slice_length(stack: Stack, n: Nat) -> Nat:
   match stack n:
     case Push{Packed{ptr,size,data},rest} 0n: size
@@ -9896,7 +9906,7 @@ def lend_to(plan: Plan, code: Code, more: List<&2,Route>, +s: Stack, +ls: Locals
       result = run(fn,event_input(operands(n,s),r,lent_fields(fields,[locals],[True{}])),m)
       Walk{Back{land_local(result,fields,locals,opened_stack(below(n,s))),ls,top,room},tail,rest,more}
     case LendBytes{+k,rest} Call{i,+n,fn,tail}:
-      result = run(fn,buffer_input(n,operands(n,s),open_buffer(fields,k),shared_inputs(ls)),m)
+      result = run(fn,patterns(buffer_input(n,operands(n,s),open_buffer(fields,k),shared_inputs(ls))),m)
       Walk{Back{land_bytes(result,fields,opened_stack(below(n,s))),ls,top,Nat.sub(room,k)},tail,rest,more}
     case LendConstant{+k,rest} Call{i,+n,fn,tail}:
       result = signed_const(fn,buffer_input(n,operands(n,s),open_buffer(fields,k),shared_inputs(ls)),m)

@@ -60,6 +60,7 @@ def install(code: W.Code, +at: W.Immediate, +fn: W.Code) -> W.Code:
     case W.Step{i,tail}: W.Step{i,install(tail,at,fn)}
     case W.Block{body,tail}: W.Block{install(body,at,fn),install(tail,at,fn)}
     case W.IfVoid{yes,tail}: W.IfVoid{yes,install(tail,at,fn)}
+    case W.If32{yes,no,tail}: W.If32{yes,no,install(tail,at,fn)}
     case W.Call{+i,n,old,tail}: W.Call{i,n,Bool.pick(W.Code,W.same_index(i,at),fn,old),install(tail,at,fn)}
     case other: other
 

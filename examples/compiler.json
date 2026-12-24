@@ -92,6 +92,7 @@
   {"function": "cg_frame_address", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_frame_address.json"},
   {"function": "cg_sp_dropnode", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_sp_dropnode.json"},
   {"function": "cg_restore_publications", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_restore_publications.json"},
+  {"function": "cg_sp_call_newnode", "module": "codegen.goose", "auto": true, "contracts": "step_writers/cg_sp_call_newnode.json"},
   {"function": "cg_sp_node_ptr", "module": "codegen.goose", "proofs": "events/node", "contracts": "events/node/conditions.json"},
   {"function": "cg_save", "module": "codegen.goose", "proofs": "events/allocate", "contracts": "events/allocate/cg_save.json"},
   {"function": "cg_tee", "module": "codegen.goose", "proofs": "events/allocate", "contracts": "events/allocate/cg_tee.json"},
