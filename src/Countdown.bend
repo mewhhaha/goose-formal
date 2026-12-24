@@ -350,3 +350,48 @@ def fetched(data: List<&2,Nat>, i: Nat) -> {S.within(Cmp.is_lt(Nat.cmp(i,S.count
       {==}
     case h <> t 1n+j:
       fetched(t,j)
+
+# The same round if the next index is an unbounded sum.
+def Onward(inside: Cmp, +next: Nat, +rest: Nat, +size: Nat) -> Data:
+  match inside:
+    case LT{}:
+      Left(rest,next,size)
+    case _:
+      Unit
+
+def forward_from(inside: Cmp, +next: Nat, +rest: Nat, +size: Nat, left: Left(rest,next,size)) -> Onward(inside,next,rest,size):
+  match inside:
+    case LT{}: left
+    case EQ{}: Unit{}
+    case GT{}: Unit{}
+
+def zero_low(m: Nat) -> {Cmp.is_le(Nat.cmp(0n,m)) == True{} : Bool}:
+  match m:
+    case 0n: {==}
+    case 1n+k: {==}
+
+def forward_at(+at: Nat, rest: Nat) -> Onward(Nat.cmp(at,Nat.add(at,rest)),Nat.add(at,1n),rest,Nat.add(at,rest)):
+  match rest:
+    case 0n:
+      %Equal.sym(Cmp,Nat.cmp(at,Nat.add(at,0n)),EQ{},finished(at)) : Onward(_,Nat.add(at,1n),0n,Nat.add(at,0n))
+      Unit{}
+    case 1n+ +i:
+      forward_from(Nat.cmp(at,Nat.add(at,1n+i)),Nat.add(at,1n),1n+i,Nat.add(at,1n+i),shift(at,i))
+
+def forward(+rest: Nat, +at: Nat, +size: Nat, left: {Nat.add(at,rest) == size : Nat}) ->
+  Onward(Nat.cmp(at,size),Nat.add(at,1n),rest,size):
+  %left : Onward(Nat.cmp(at,_),Nat.add(at,1n),rest,_)
+  forward_at(at,rest)
+
+# An index below a length is at most the length after one more step.
+def upto(at: Nat, size: Nat, +low: {True{} == Cmp.is_lt(Nat.cmp(at,size)) : Bool}) ->
+  {True{} == Cmp.is_le(Nat.cmp(Nat.add(at,1n),size)) : Bool}:
+  match at size:
+    case 0n 0n: low
+    case 0n 1n+ +m: Equal.sym(Bool,Cmp.is_le(Nat.cmp(0n,m)),True{},zero_low(m))
+    case 1n+n 0n: low
+    case 1n+n 1n+m: upto(n,m,low)
+
+def upto_order(+at: Nat, +size: Nat, low: {LT{} == Nat.cmp(at,size) : Cmp}) ->
+  {True{} == Cmp.is_le(Nat.cmp(Nat.add(at,1n),size)) : Bool}:
+  upto(at,size,%low : {True{} == Cmp.is_lt(_) : Bool} {==})

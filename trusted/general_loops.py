@@ -327,7 +327,11 @@ class GeneralLoops:
             value = f"G.Index{{{data}, {name(at)}}}"
             slot = self.bind(fn, item, 48, scope, {"name": label})
             self.local_rows[item["symbol"]] = (layout, False)
-        step = f"G.Compute{{S.Plus{{}}, False{{}}, {name(at)}, G.Integer{{1n}}}}"
+        # The position is less than the length, so the next one is an exact sum.
+        # The Wasm rules also bound a sum by the bytes of the first parameter.
+        exact = layout is None and table[2] == self.functions[fn["id"]]["slots"][0]
+        step = (f"G.Endpoint{{{name(at)}, G.Integer{{1n}}}}" if exact else
+                f"G.Compute{{S.Plus{{}}, False{{}}, {name(at)}, G.Integer{{1n}}}}")
         test = f"G.Binary{{S.Lt{{}}, {name(at)}, G.Length{{{data}}}}}"
         return [at], ["G.Integer{0n}"], test, [(at, step)], [(slot, value)], table
 

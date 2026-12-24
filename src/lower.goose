@@ -9072,9 +9072,16 @@ fn loop_head(ir: IR, f: Node, bs: Binding[>..]&, id: i64, targets: i64, work: Wo
             put_text(table, work, out);
             out.append("))");
             test = save_text(start, work, out);
-            out.append(str(", S.calculate(S.Plus{}, False{}, S.Exact{}, v", count, ", S.word(1n))"));
-            steps = save_text(start, work, out);
             let bytes = source.kind == N_NAME && byte_slice(ir.types[source.ty]);
+            // The position is less than the length, so the next one is an
+            // exact sum. The Wasm rules also bound a sum by the bytes of the
+            // first parameter.
+            if bytes && work.text[table.start..table.end] == "v0" {
+                out.append(str(", S.apply(~S.endpoint, v", count, ", S.word(1n))"));
+            } else {
+                out.append(str(", S.calculate(S.Plus{}, False{}, S.Exact{}, v", count, ", S.word(1n))"));
+            }
+            steps = save_text(start, work, out);
             if if bytes { item.ty != U8 } else { row_type(ir, source.ty) != item.ty } {
                 reject(ir, item, "expected an element of the table");
             }

@@ -428,6 +428,8 @@ class Loop(Search):
                         return self.rewrite(left, right, asked, Term(".False"), f"Equal.sym(Bool,Cmp.is_lt({order}),False{{}},{fact})")
                     if asked.name == "Cmp.is__ge":
                         return self.rewrite(left, right, asked, Term(".True"), f"not_less({order},{fact})")
+            if (fact := self.upto(side, test)) is not None:
+                return self.rewrite(left, right, *fact)
             if tests := self.interval(left, right, test):
                 if test == tests[1] and test.args[0] not in self.settled and self.apart(left, right, *tests):
                     return self.signed(left, right, test)
@@ -497,6 +499,22 @@ class Loop(Search):
         value = Term(".Semantics_3a_Good", (Term(".Semantics_3a_Word", (Term(element, (data, i)),)),))
         return self.rewrite(left, right, read, Term("Semantics_3a_within", (inside, value)),
                             f"{lemma}({self.text.show(data)},{self.text.show(i)})")
+
+    def upto(self, side, test):
+        """The compiled code checks the next index too, which an earlier test of the index decides."""
+        asked = [None, *self.chain(side)][-2]
+        if not asked or asked.name != "Cmp.is__le" or test.name != "Nat.cmp" or test.args[0].name != "Nat.add":
+            return None
+        next_, size = test.args
+        order = Term("Nat.cmp", (next_.args[0], size))
+        below = Term("Cmp.is__lt", (order,))
+        if next_.args[1] != Term("#", (1,)):
+            return None
+        for known, case, lemma in ((below, "True", "upto"), (order, "LT", "upto_order")):
+            if known in self.seen and self.seen[known][1] == case:
+                shown = ",".join(map(self.text.show, order.args))
+                return asked, Term(".True"), f"Count.{lemma}({shown},{self.seen[known][0]})"
+        return None
 
     def signs(self, left, right, test):
         """Test a link that is the index of a read as the read does, and only once."""
@@ -581,7 +599,10 @@ class Loop(Search):
         index = self.around[0]
         lemma = self.by_index[index]
         at, size = test.args[0], lemma.size
-        if self.sign(size) is None:
+        after = Term("Nat.add", (at, Term("#", (1,))))
+        # The position in the bytes of the first parameter goes up by an unbounded sum.
+        plain = lemma.way == "up" and any(after in terms(side) for side in (left, right))
+        if self.sign(size) is None and not (plain and test.name == "Nat.cmp"):
             self.uncounted(size)
         if lemma.way == "up" and test.name != "Nat.cmp":
             order = Term("Nat.cmp", test.args)
@@ -601,6 +622,9 @@ class Loop(Search):
             parts = {"positive": test, "exact": parts["exact"]}
             go, stop, never = (".GT", ".True"), ((".EQ", None), (".LT", None)), [(".GT", ".False")]
             relation, proof = "Back", "previous"
+        if plain:
+            step, parts, never = after, {"inside": test}, []
+            go, stop, relation, proof = (".LT",), ((".EQ",), (".GT",)), "Onward", "forward"
         self.text.count(left)
         self.text.count(right)
 
@@ -630,7 +654,8 @@ class Loop(Search):
         turn = f"Count.{relation}({','.join(parts)},{following},r{index},{show(size)})"
         kinds = [f"+{n}: {'Bool' if n == 'exact' else 'Cmp'}" for n in parts]
         name = self.helper([*self.binders(values, facts), *kinds, f"+{following}: Nat", f"b{index}: {turn}"], goal, body)
-        proof = f"Count.{proof}(r{index},{show(at)},{show(size)},{self.sign(size)},b{index})"
+        small = "" if plain else self.sign(size) + ","
+        proof = f"Count.{proof}(r{index},{show(at)},{show(size)},{small}b{index})"
         return call(name, *values, *(n for n, _ in facts), *map(show, (*parts.values(), step)), proof)
 
     def falls(self, left, right, test):
