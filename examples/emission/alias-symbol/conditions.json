@@ -1,0 +1,6 @@
+[
+  {"function": "cc_alias_symbol", "requires": ["&&",
+    ["<", "symbol", ["len", ["field", "p", "symbols"]]],
+    ["==", ["i64.add", ["cell", ["field", "p", "symbols"], "symbol", "type_id"], 0],
+      ["cell", ["field", "p", "symbols"], "symbol", "type_id"]]]}
+]

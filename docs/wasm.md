@@ -628,8 +628,9 @@ in order. An append that is not finished before a call is a fault.
 
 Lengths and addresses are relative to the last call, so none may survive
 one. The caller drops them from its locals. A call below a condition or
-a loop is a fault, and so are operands below a block and a helper whose
-own body calls a number writer. The same holds for the source: the
+a loop is a fault, and so are operands below a block. A helper may call a
+number writer itself. Its callers then drop their lengths and addresses
+too, and may hold no operand. The same holds for the source: the
 captured record keeps the bytes it had on entry, so both extractors
 reject a condition or an argument that reads the output field. See
 [field_order.py](../tests/field_order.py).
@@ -675,6 +676,39 @@ static views here, for the fixed text. `DecimalName.bend` holds the
 shared proof of the tests, the call and the last byte.
 [buffer_writers.py](../tests/buffer_writers.py) compares all of memory in
 Node and rejects changed instructions.
+
+#### Writers that print numbers of a table
+
+[`cc_relative_origin`](../examples/emission/pool-origin/LAWS.bend) and
+[`cc_alias_symbol`](../examples/emission/alias-symbol/LAWS.bend) also read
+the compiler's record. `W.beside_writer` runs them. The byte array may
+stand at any position, and records are read-only as in
+[the other writers beside a record](trust.md#appending-bytes-while-reading-a-record).
+
+The model holds a table cell as an unbounded number. The source prints
+that number and the machine prints its 64 bits, so the two agree only for
+a cell that fits. The function's entry condition says so, with
+`["==", ["i64.add", cell, 0], cell]`. `Target.execution` and
+`Target.compiled` therefore take that condition as a premise. The kernel
+derives the premise from the archived condition, and only for these
+writers. All others are still compared with the source for every input.
+[StoredNumber](../src/StoredNumber.bend) gets the two facts out of the
+condition.
+
+`cc_alias_symbol` calls `cc_undef`, which calls `cc_number`. A call that is
+set aside restarts the relative lengths, so `W.undeferred` makes each
+caller on the way back forget the lengths and addresses that it read
+before. A caller that still holds an operand makes the result a fault.
+[DeferredCalls](../tests/DeferredCalls.bend) has a refused body for each
+rule.
+
+[TextCalls](../src/TextCalls.bend) compares a chain of calls with the
+model by induction, one callee at a time. [TextRoom](../src/TextRoom.bend)
+settles all tests of the free space at once. In both, give a text the same
+name on each side. The kernel evaluates two terms in full as soon as they
+are spelled differently. [text_writers.py](../tests/text_writers.py) runs
+the bodies in Node and rejects changed instructions, statements and
+evidence.
 
 ### The text of a source location
 

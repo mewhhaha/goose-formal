@@ -29,7 +29,7 @@ from trusted.capture import Selector, by_value, capture_root, described, replay_
 from trusted.contracts import describe, read_contracts, render, return_value, unique_keys
 from trusted.kernel import VERDICT, audit, digest, kernel_check, kernel_path
 from trusted.layout import checked_indices, layout
-from trusted.obligations import require_total
+from trusted.obligations import conditional_run, require_total
 from trusted.wasm import decode
 
 
@@ -221,7 +221,7 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Agreement.bend", "Memo.bend", "MemoRo
                      "NameExecution.bend",
                      "NSAliasMachine.bend",
                      "ResolveSource.bend", "ResolveMachine.bend", "ResolveSteps.bend",
-                     "Trail.bend", "TrailRow.bend", "Append.bend", "ArraySearch.bend",
+                     "Trail.bend", "TrailRow.bend", "Append.bend", "ArraySearch.bend", "TextRoom.bend", "TextCalls.bend", "StoredNumber.bend",
                      "SizeFresh.bend", "FreshSchedule.bend", "FreshStore.bend", "ClassWrite.bend",
                      "ClassInvariant.bend",
                      "ClassQuery.bend", "ClassFields.bend", "ClassSound.bend", "ClassWarm.bend",
@@ -745,7 +745,7 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
         # The path search relates an error report to the source on its own.
         derived = not generate and captured.report is not None and not (proofs / "BACKEND.bend").is_file()
         external = split or derived or backend is not None or (not generate and (proofs / "BACKEND.bend").is_file())
-        modules["Target.bend"], finish = quoted.modules(captured, external)
+        modules["Target.bend"], finish = quoted.modules(captured, external, conditional_run(captured.writer, contracts))
         imports = "import ./Target.bend as Target\n"
         if external:
             if backend is not None:
@@ -1131,7 +1131,8 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             receipt["assumptions"].append(
                 "The referenced global view descriptors and their bytes retain the values "
                 "computed by the checked startup path up to main.")
-        fragments = "sequence" in (captured.emission or {}) or bool((captured.writer or {}).get("deferred"))
+        fragments = ("sequence" in (captured.emission or {}) or bool((captured.writer or {}).get("deferred"))
+                     or set(captured.writer or {}) == {"name", "id", "element"})
         if ((captured.returns_view or captured.output or captured.trace is not None or captured.report is not None or fragments
              or captured.records and captured.writer) and receipt["wasm"].get("static_views")):
             receipt["assumptions"].append(

@@ -501,10 +501,11 @@ def audit_layout(module, target, functions):
                and not fn.get("link") and not fn.get("product"))
         beside = bool(fn.get("projected")) and "position" in (fn.get("writer") or {})
         deferred = bool((fn.get("writer") or {}).get("deferred"))
-        fragment = "sequence" in fn.get("emission", {}) or deferred
+        plain = set(fn.get("writer") or {}) == {"name", "id", "element"}
+        fragment = "sequence" in fn.get("emission", {}) or deferred or plain
         expect((output or traced or reported or tag or beside or fragment
                 or fn["results"] in ([1], [12], [fn.get("slice_result", -1)]))
-               and (not fn.get("writer") or beside or deferred)
+               and (not fn.get("writer") or beside or deferred or plain)
                and not fn.get("reference") and (fn.get("revision") is None or "record" in fn.get("emission", {}))
                and image == parsed.image(image["address"], len(image["bytes"])),
                "saved byte view differs from the module data section")

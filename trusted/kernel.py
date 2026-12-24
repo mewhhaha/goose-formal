@@ -16,6 +16,7 @@ from .capture import (REPORTERS, SCALAR_ROWS, TYPES, by_value, called_queries, e
 from .contracts import read_contracts, render, return_value
 from .layout import Reader, aggregate_loops, audit_layout, describe, layout, skip_body
 from .loops import stores_words, write_limits
+from .obligations import conditional_run
 
 
 VERDICT = "ALL PROOFS CHECK"
@@ -1981,8 +1982,11 @@ def audit_output(capture, root):
     ref, array = types.get(writer["id"]), types.get(writer["element"])
     # A frame for scratch bytes and a loop over a text have different limits.
     frames = any("scratch_blocks" in f.get("writer", {}) for f in capture["functions"])
-    if (writer.get("frames", False) is not frames or frames and "turns" in writer
-            or set(writer) - {"slice_id", "turns", "frames"} != {"name", "id", "element", "position"} or writer["name"] != "u8[>..]&"
+    # Calls of a decimal writer are set aside, so none may need a frame beside it.
+    deferred = any("scratch_loops" in f.get("writer", {}) for f in capture["functions"][1:])
+    if (writer.get("frames", False) is not frames or writer.get("deferred", False) is not deferred
+            or frames + deferred + ("turns" in writer) > 1
+            or set(writer) - {"slice_id", "turns", "frames", "deferred"} != {"name", "id", "element", "position"} or writer["name"] != "u8[>..]&"
             or type(position) is not int or not 0 <= position < len(params) or params.count(writer["id"]) != 1
             or params[position] != writer["id"] or root["results"] or root.get("reference") is not None
             or not capture["uses_memory"] or not ref or not array
@@ -3129,8 +3133,9 @@ def audit_inputs(kernel, signature, capture, function, target):
            and params.count(12) + sum(f.get("table", {}).get("row") == 6 for f in fields) == 1)
     deferred = bool(writer and writer.get("deferred"))
     beside = bool(writer and projected)
-    if images and (flags or ref or writer and not (beside or deferred) or revision is not None and not queried
-                   or not (streams or trace is not None or report is not None or view_result or predicate or tag or beside or deferred
+    plain = bool(writer) and set(writer) == {"name", "id", "element"}
+    if images and (flags or ref or writer and not (beside or deferred or plain) or revision is not None and not queried
+                   or not (streams or trace is not None or report is not None or view_result or predicate or tag or beside or deferred or plain
                            or emission and "sequence" in emission)):
         raise ValueError("expected a predicate, i64 tag or byte view without global flags")
     for image in (target or {}).get("output_globals", []):
@@ -3481,9 +3486,9 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
     def answers(term, i):
         return f"{{{term} == ({answer_tag}, (x{i}, ())) : {result}}}"
 
-    def transfer(inputs, runner, reuse):
-        i = len(inputs)
-        return (bind(inputs, reuse) + f"∀x{i} : {payload} -> ∀x{i+1} : {answers(model, i)} -> "
+    def transfer(inputs, runner, reuse, guarded=False):
+        i = len(inputs) + int(guarded)
+        return (bind(inputs, reuse) + (f"∀x{len(inputs)} : {condition} -> " if guarded else "") + f"∀x{i} : {payload} -> ∀x{i+1} : {answers(model, i)} -> "
                 + answers(observe(runner), i))
 
     conditional = bool(contracts and contracts.entry)
@@ -3778,6 +3783,9 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             if signature["writer"].get("frames"):
                 runner = (f"(Wasm_3a_observe (Wasm_3a_fixed__in +Target_3a_code {entry} x{m} "
                           "(Wasm_3a_reservation Target_3a_code)))")
+            elif signature["writer"].get("deferred"):
+                runner = (f"(Wasm_3a_beside__writer +Target_3a_code +{slots} +x{m} "
+                          f"+{nat(signature['writer']['position'])})")
         elif signature.get("writer", {}).get("fixed"):
             runner = f"(Wasm_3a_fixed__writer +Target_3a_code +{slots} x{m})"
         elif signature.get("writer", {}).get("deferred"):
@@ -3835,9 +3843,13 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                 raise ValueError("unexpected record beside the bytes of a floating-point value")
             name = "write__values" if signature.get("writer") else "run__values"
             runner = f"(Wasm_3a_{name} +Target_3a_code +{slots} x{m})"
-        expected["Target_3a_execution"] = (bind(inputs)
+        # Only a writer that prints a number of a table may need the condition
+        # to run like the source, see obligations.conditional_run.
+        guarded = conditional_run(signature.get("writer"), contracts)
+        premise = f"∀x{len(inputs)} : {condition} -> " if guarded else ""
+        expected["Target_3a_execution"] = (bind(inputs) + premise
             + f"{{{runner} == {evaluate(m)} : Semantics_3a_Value}}")
-        expected["Target_3a_compiled"] = transfer(inputs, runner, True)
+        expected["Target_3a_compiled"] = transfer(inputs, runner, True, guarded)
     i = len(inputs) + int(conditional)
     expected["certified"] = (domain(inputs) + f"(Exists -{payload} -λ-x{i} => "
                              + f"(Pair -{answers(model, i)} -{answers(observe(runner), i)}))")

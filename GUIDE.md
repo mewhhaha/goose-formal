@@ -1723,6 +1723,16 @@ statement about the whole code. [The proof of
 `cg_normalize`](examples/emission/normalize/BACKEND.bend) covers nine paths
 this way.
 
+A writer that appends several texts and numbers in a row can use
+[TextCalls.bend](src/TextCalls.bend) for the source half and
+[TextRoom.bend](src/TextRoom.bend) for the tests of the free space. [The
+proof of `cc_emit_indirect_wrap`](examples/emission/decimal/indirect-wrap/PROOF.bend)
+is the shortest use of the first and [the one of
+`diag_append_did_you_mean`](examples/emission/did-you-mean/BACKEND.bend) of the
+second. If a number comes from a table, the function needs an entry
+condition that the cell fits in 64 bits. See [writers that print numbers of
+a table](docs/wasm.md#writers-that-print-numbers-of-a-table).
+
 ### Pass several borrowed records
 
 ```sh
