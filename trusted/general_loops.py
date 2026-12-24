@@ -99,6 +99,7 @@ class GeneralLoops:
     def start_loops(self, fn):
         entry = self.functions[fn["id"]]
         self.signed_ranges.add(fn["id"])
+        self.looping.add(fn["id"])
         self.memory = self.arithmetic = True
         entry["traversal"] = next(iter(self.functions.values()))["traversal"] = True
         entry["loops"] = []
