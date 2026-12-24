@@ -541,7 +541,10 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
     for request, index, model, captured in zip(requests, indices, models, checked):
         target = None
         if options:
-            quoted = decode(tables, captured, Path(tables["sources"][index]), bindings, module)
+            try:
+                quoted = decode(tables, captured, Path(tables["sources"][index]), bindings, module)
+            except ValueError as error:
+                raise ValueError(f"{request.function}: {error}") from error
             quoted.metadata.update(optimization=optimization, flags=options)
             target = quoted, wasm
         results.append((model, captured, target, {
