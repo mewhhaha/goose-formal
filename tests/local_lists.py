@@ -77,6 +77,7 @@ def cursors():
         "fresh": steps(*start, rounds, *push(7), *finally_),
         "below a block": steps(*start, *cursor, rounds, *ends, *late, *finish, *finally_),
         "below a guard": steps(*start, *cursor, "True32{}", ("IfVoid", [rounds]), *ends, *late, *finish, *finally_),
+        "opened twice": steps(*start, rounds, *push(7), get(2), "WriteChannels{}", get(1), "WriteFrame{}", *start[1:], rounds, *push(7), *finally_),
         "in a guard": steps(*start, "True32{}", ("IfVoid", [rounds]), *push(7), *finally_),
     }
 
