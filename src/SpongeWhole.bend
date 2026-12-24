@@ -13,6 +13,7 @@ import ./SpongeLast.bend as L
 import ./SpongeMix.bend as H
 import ./SpongePrepare.bend as D
 import ./SpongeRound.bend as N
+import ./SpongeReply.bend as Reply
 import ./SpongeRun.bend as R
 import ./SpongeSeat.bend as E
 import ./SpongeStage.bend as G
@@ -25,53 +26,68 @@ import ./Wasm.bend as W
 # What a flow of the last block means for the whole function.
 def closing() -> W.Code: O.back(149n,O.root())
 
-def seen(f: W.Flow, +m: Nat, +l: Nat, +u: Nat) -> S.Value:
-  W.observe(W.leave(W.limited_in(closing(),W.leave(f),m,l,u)))
+def seen(+q: Reply.Reader, f: W.Flow, +m: Nat, +l: Nat, +u: Nat) -> S.Value:
+  Reply.reply(q,W.limited_in(closing(),W.leave(f),m,l,u),m,l,u)
 
-def shown(+x: W.Flow, +y: W.Flow, ok: {F.path(x) == F.path(y) : W.Flow}) -> {W.observe(W.leave(x)) == W.observe(W.leave(y)) : S.Value}:
-  C.observe(W.leave(x),W.leave(y),G.leaving(x,y,ok))
+def shown(+q: Reply.Reader, +x: W.Flow, +y: W.Flow, +m: Nat, +l: Nat, +u: Nat, +ok: {F.path(x) == F.path(y) : W.Flow}) -> {Reply.reply(q,x,m,l,u) == Reply.reply(q,y,m,l,u) : S.Value}:
+  Reply.shown(q,x,y,m,l,u,ok)
 
-def equal(+f: W.Flow, +g: W.Flow, +m: Nat, +l: Nat, +u: Nat, ok: {F.path(f) == F.path(g) : W.Flow}) -> {seen(f,m,l,u) == seen(g,m,l,u) : S.Value}:
-  shown(W.limited_in(closing(),W.leave(f),m,l,u),W.limited_in(closing(),W.leave(g),m,l,u),G.within(closing(),f,g,m,l,u,ok))
+def equal(+q: Reply.Reader, +f: W.Flow, +g: W.Flow, +m: Nat, +l: Nat, +u: Nat, ok: {F.path(f) == F.path(g) : W.Flow}) -> {seen(q,f,m,l,u) == seen(q,g,m,l,u) : S.Value}:
+  shown(q,W.limited_in(closing(),W.leave(f),m,l,u),W.limited_in(closing(),W.leave(g),m,l,u),m,l,u,G.within(closing(),f,g,m,l,u,ok))
 
 def ended() -> {W.Step{W.Br{0n},W.End{}} == closing() : W.Code}: {==}
 
 # The function returns the five words of the record.
-def out(+ls: W.Locals, +a: Nat, +b: Nat, +c: Nat, +d: Nat, +w: Nat, +m: Nat, +l: Nat, +u: Nat) ->
-  {seen(W.Run{ls,W.EmptyStack{},O.editing(a,b,c,d,w)},m,l,u) == S.Good{T.record(T.Lanes{a,b,c,d,w})} : S.Value}:
-  %ended() : {W.observe(W.leave(W.limited_in(_,W.leave(W.Run{ls,W.EmptyStack{},O.editing(a,b,c,d,w)}),m,l,u))) == S.Good{T.record(T.Lanes{a,b,c,d,w})} : S.Value}
-  {==}
+def out(+q: Reply.Reader, +ls: W.Locals, +a: Nat, +b: Nat, +c: Nat, +d: Nat, +w: Nat, +m: Nat, +l: Nat, +u: Nat) ->
+  {seen(q,W.Run{ls,W.EmptyStack{},O.editing(a,b,c,d,w)},m,l,u) == S.Good{T.record(T.Lanes{a,b,c,d,w})} : S.Value}:
+  match q:
+    case Reply.Alone{}:
+      %ended() : {Reply.reply(Reply.Alone{},W.limited_in(_,W.leave(W.Run{ls,W.EmptyStack{},O.editing(a,b,c,d,w)}),m,l,u),m,l,u) == S.Good{T.record(T.Lanes{a,b,c,d,w})} : S.Value}
+      {==}
+    case Reply.Caller{+after}:
+      %ended() : {Reply.reply(Reply.Caller{after},W.limited_in(_,W.leave(W.Run{ls,W.EmptyStack{},O.editing(a,b,c,d,w)}),m,l,u),m,l,u) == S.Good{T.record(T.Lanes{a,b,c,d,w})} : S.Value}
+      {==}
 
-def exits(+ls: W.Locals, +a: Nat, +b: Nat, +c: Nat, +d: Nat, +w: Nat, +m: Nat, +l: Nat, +u: Nat) ->
-  {seen(W.Jump{0n,ls,O.editing(a,b,c,d,w)},m,l,u) == S.Good{T.record(T.Lanes{a,b,c,d,w})} : S.Value}:
-  %ended() : {W.observe(W.leave(W.limited_in(_,W.leave(W.Jump{0n,ls,O.editing(a,b,c,d,w)}),m,l,u))) == S.Good{T.record(T.Lanes{a,b,c,d,w})} : S.Value}
-  {==}
+def exits(+q: Reply.Reader, +ls: W.Locals, +a: Nat, +b: Nat, +c: Nat, +d: Nat, +w: Nat, +m: Nat, +l: Nat, +u: Nat) ->
+  {seen(q,W.Jump{0n,ls,O.editing(a,b,c,d,w)},m,l,u) == S.Good{T.record(T.Lanes{a,b,c,d,w})} : S.Value}:
+  match q:
+    case Reply.Alone{}:
+      %ended() : {Reply.reply(Reply.Alone{},W.limited_in(_,W.leave(W.Jump{0n,ls,O.editing(a,b,c,d,w)}),m,l,u),m,l,u) == S.Good{T.record(T.Lanes{a,b,c,d,w})} : S.Value}
+      {==}
+    case Reply.Caller{+after}:
+      %ended() : {Reply.reply(Reply.Caller{after},W.limited_in(_,W.leave(W.Jump{0n,ls,O.editing(a,b,c,d,w)}),m,l,u),m,l,u) == S.Good{T.record(T.Lanes{a,b,c,d,w})} : S.Value}
+      {==}
 
-def lost(+m: Nat, +l: Nat, +u: Nat) -> {seen(W.Trap{},m,l,u) == S.Fault{} : S.Value}:
-  %ended() : {W.observe(W.leave(W.limited_in(_,W.leave(W.Trap{}),m,l,u))) == S.Fault{} : S.Value}
-  {==}
+def lost(+q: Reply.Reader, +m: Nat, +l: Nat, +u: Nat) -> {seen(q,W.Trap{},m,l,u) == S.Fault{} : S.Value}:
+  match q:
+    case Reply.Alone{}:
+      %ended() : {Reply.reply(Reply.Alone{},W.limited_in(_,W.leave(W.Trap{}),m,l,u),m,l,u) == S.Fault{} : S.Value}
+      {==}
+    case Reply.Caller{+after}:
+      %ended() : {Reply.reply(Reply.Caller{after},W.limited_in(_,W.leave(W.Trap{}),m,l,u),m,l,u) == S.Fault{} : S.Value}
+      {==}
 
-def spoken(+s: T.Sponge, +ls: W.Locals, +m: Nat, +l: Nat, +u: Nat) -> {seen(L.ending(s,ls),m,l,u) == S.Good{T.record(s)} : S.Value}:
+def spoken(+q: Reply.Reader, +s: T.Sponge, +ls: W.Locals, +m: Nat, +l: Nat, +u: Nat) -> {seen(q,L.ending(s,ls),m,l,u) == S.Good{T.record(s)} : S.Value}:
   match s:
-    case T.Lanes{+a,+b,+c,+d,+w}: out(ls,a,b,c,d,w,m,l,u)
+    case T.Lanes{+a,+b,+c,+d,+w}: out(q,ls,a,b,c,d,w,m,l,u)
 
 def after() -> W.Code: O.back(19n,D.tail())
 
 def finished() -> {W.End{} == O.back(22n,D.tail()) : W.Code}: {==}
 
 # After the tail loop the last word is absorbed.
-def absorbs(+a: Nat, +b: Nat, +c: Nat, +d: Nat, +w: Nat, +xs: List<&2,Nat>, +ptr: Nat, +r: Nat, +h: W.Slot, +acc: Nat, +shift: Nat, +pos: Nat, +ls: W.Locals, +m: Nat, +l: Nat, +u: Nat) ->
-  {seen(W.limited_in(after(),W.leave(X.flow(a,b,c,d,w,xs,ptr,r,h,O.editing(a,b,c,d,w),X.Full{acc,shift,pos,ls})),m,l,u),m,l,u) ==
+def absorbs(+q: Reply.Reader, +a: Nat, +b: Nat, +c: Nat, +d: Nat, +w: Nat, +xs: List<&2,Nat>, +ptr: Nat, +r: Nat, +h: W.Slot, +acc: Nat, +shift: Nat, +pos: Nat, +ls: W.Locals, +m: Nat, +l: Nat, +u: Nat) ->
+  {seen(q,W.limited_in(after(),W.leave(X.flow(a,b,c,d,w,xs,ptr,r,h,O.editing(a,b,c,d,w),X.Full{acc,shift,pos,ls})),m,l,u),m,l,u) ==
     S.Good{T.record(T.feed(T.Lanes{a,b,c,d,w},acc))} : S.Value}:
   +s = L.lanes0(a,b,c,d,w,xs,ptr,r,h,acc,shift,pos,ls)
   +e = L.end0(a,b,c,d,w,xs,ptr,r,h,acc,shift,pos,ls)
   +x = W.limited_in(after(),L.at0(a,b,c,d,w,xs,ptr,r,h,acc,shift,pos,ls),m,l,u)
   +y = W.limited_in(O.back(22n,D.tail()),L.ending(s,e),m,l,u)
-  +one : {seen(x,m,l,u) == seen(y,m,l,u) : S.Value} = equal(x,y,m,l,u,L.chain0(a,b,c,d,w,xs,ptr,r,h,acc,shift,pos,ls,m,l,u))
-  +two : {seen(y,m,l,u) == S.Good{T.record(s)} : S.Value} =
-    %finished() : {seen(W.limited_in(_,L.ending(s,e),m,l,u),m,l,u) == S.Good{T.record(s)} : S.Value} spoken(s,e,m,l,u)
-  %L.absorbed(a,b,c,d,w,xs,ptr,r,h,acc,shift,pos,ls) : {seen(x,m,l,u) == S.Good{T.record(_)} : S.Value}
-  Equal.trans(S.Value,seen(x,m,l,u),seen(y,m,l,u),S.Good{T.record(s)},one,two)
+  +one : {seen(q,x,m,l,u) == seen(q,y,m,l,u) : S.Value} = equal(q,x,y,m,l,u,L.chain0(a,b,c,d,w,xs,ptr,r,h,acc,shift,pos,ls,m,l,u))
+  +two : {seen(q,y,m,l,u) == S.Good{T.record(s)} : S.Value} =
+    %finished() : {seen(q,W.limited_in(_,L.ending(s,e),m,l,u),m,l,u) == S.Good{T.record(s)} : S.Value} spoken(q,s,e,m,l,u)
+  %L.absorbed(a,b,c,d,w,xs,ptr,r,h,acc,shift,pos,ls) : {seen(q,x,m,l,u) == S.Good{T.record(_)} : S.Value}
+  Equal.trans(S.Value,seen(q,x,m,l,u),seen(q,y,m,l,u),S.Good{T.record(s)},one,two)
 
 def stopped(code: W.Code, +m: Nat, +l: Nat, +u: Nat) -> {W.limited_in(code,W.Trap{},m,l,u) == W.Trap{} : W.Flow}:
   match code:
@@ -97,13 +113,13 @@ def skipped(code: W.Code, +d: Nat, +ls: W.Locals, +st: W.State, +m: Nat, +l: Nat
     case W.IfElse{x,c,t}: {==}
     case W.Call{i,n,f,t}: {==}
 
-def closed(x: X.Done, +a: Nat, +b: Nat, +c: Nat, +d: Nat, +w: Nat, +xs: List<&2,Nat>, +ptr: Nat, +r: Nat, +h: W.Slot, +m: Nat, +l: Nat, +u: Nat) ->
-  {seen(W.limited_in(after(),W.leave(X.flow(a,b,c,d,w,xs,ptr,r,h,O.editing(a,b,c,d,w),x)),m,l,u),m,l,u) == X.value(T.Lanes{a,b,c,d,w},x) : S.Value}:
+def closed(+q: Reply.Reader, x: X.Done, +a: Nat, +b: Nat, +c: Nat, +d: Nat, +w: Nat, +xs: List<&2,Nat>, +ptr: Nat, +r: Nat, +h: W.Slot, +m: Nat, +l: Nat, +u: Nat) ->
+  {seen(q,W.limited_in(after(),W.leave(X.flow(a,b,c,d,w,xs,ptr,r,h,O.editing(a,b,c,d,w),x)),m,l,u),m,l,u) == X.value(T.Lanes{a,b,c,d,w},x) : S.Value}:
   match x:
-    case X.Full{+acc,+shift,+pos,+ls}: absorbs(a,b,c,d,w,xs,ptr,r,h,acc,shift,pos,ls,m,l,u)
+    case X.Full{+acc,+shift,+pos,+ls}: absorbs(q,a,b,c,d,w,xs,ptr,r,h,acc,shift,pos,ls,m,l,u)
     case X.Short{}:
-      %Equal.sym(W.Flow,W.limited_in(after(),W.Trap{},m,l,u),W.Trap{},stopped(after(),m,l,u)) : {seen(_,m,l,u) == S.Fault{} : S.Value}
-      lost(m,l,u)
+      %Equal.sym(W.Flow,W.limited_in(after(),W.Trap{},m,l,u),W.Trap{},stopped(after(),m,l,u)) : {seen(q,_,m,l,u) == S.Fault{} : S.Value}
+      lost(q,m,l,u)
 
 def flows(x: X.Done, +a: Nat, +b: Nat, +c: Nat, +d: Nat, +w: Nat, +xs: List<&2,Nat>, +ptr: Nat, +r: Nat, +h: W.Slot, +st: W.State) -> {F.path(X.flow(a,b,c,d,w,xs,ptr,r,h,st,x)) == X.flow(a,b,c,d,w,xs,ptr,r,h,st,x) : W.Flow}:
   match x:
@@ -154,8 +170,8 @@ def tail_length(+a: Nat, +b: Nat, +c: Nat, +d: Nat, +w: Nat, +xs: List<&2,Nat>, 
   {==}
 
 # The tail loop from its first test to the end of the function.
-def packing(+a: Nat, +b: Nat, +c: Nat, +d: Nat, +w: Nat, +xs: List<&2,Nat>, +ptr: Nat, +r: Nat, +h: W.Slot, +acc: Nat, +shift: Nat, +pos: Nat, +ls: W.Locals, +same: {X.reads(ls) == X.values(xs,ptr,r,h,acc,shift,pos) : List<&2,W.Slot>}, +m: Nat, +l: Nat, +u: Nat) ->
-  {seen(W.limited_in(O.back(18n,D.tail()),W.Run{ls,W.EmptyStack{},O.editing(a,b,c,d,w)},m,l,u),m,l,u) ==
+def packing(+q: Reply.Reader, +a: Nat, +b: Nat, +c: Nat, +d: Nat, +w: Nat, +xs: List<&2,Nat>, +ptr: Nat, +r: Nat, +h: W.Slot, +acc: Nat, +shift: Nat, +pos: Nat, +ls: W.Locals, +same: {X.reads(ls) == X.values(xs,ptr,r,h,acc,shift,pos) : List<&2,W.Slot>}, +m: Nat, +l: Nat, +u: Nat) ->
+  {seen(q,W.limited_in(O.back(18n,D.tail()),W.Run{ls,W.EmptyStack{},O.editing(a,b,c,d,w)},m,l,u),m,l,u) ==
     R.tail(l,S.Modulo{m},xs,T.Lanes{a,b,c,d,w},pos,acc,shift) : S.Value}:
   +st = O.editing(a,b,c,d,w)
   +s : T.Sponge = T.Lanes{a,b,c,d,w}
@@ -165,14 +181,14 @@ def packing(+a: Nat, +b: Nat, +c: Nat, +d: Nat, +w: Nat, +xs: List<&2,Nat>, +ptr
   +turns = W.rounds(l,X.ops(),W.Jump{0n,ls,st},m)
   +done = X.trips(l,a,b,c,d,w,xs,ptr,r,h,acc,shift,pos,ls)
   +end = X.flow(a,b,c,d,w,xs,ptr,r,h,st,done)
-  %tail_code() : {seen(W.limited_in(_,run,m,l,u),m,l,u) == goal : S.Value}
+  %tail_code() : {seen(q,W.limited_in(_,run,m,l,u),m,l,u) == goal : S.Value}
   %Equal.sym(W.Flow,W.limited_in(W.Block{W.Loop{X.ops(),W.End{}},after()},run,m,l,u),W.limited_in(after(),W.leave(W.bounded(X.ops(),ls,st,first,m,l)),m,l,u),loops(X.ops(),after(),ls,st,m,l,u)) :
-    {seen(_,m,l,u) == goal : S.Value}
+    {seen(q,_,m,l,u) == goal : S.Value}
   %Equal.sym(W.Flow,W.bounded(X.ops(),ls,st,first,m,l),turns,tail_rounds(ls,st,first,S.count(xs),m,l,tail_length(a,b,c,d,w,xs,ptr,r,h,acc,shift,pos,ls,same))) :
-    {seen(W.limited_in(after(),W.leave(_),m,l,u),m,l,u) == goal : S.Value}
-  %X.follow(l,a,b,c,d,w,xs,ptr,r,h,acc,shift,pos,ls,m) : {seen(W.limited_in(after(),W.leave(turns),m,l,u),m,l,u) == _ : S.Value}
-  %closed(done,a,b,c,d,w,xs,ptr,r,h,m,l,u) : {seen(W.limited_in(after(),W.leave(turns),m,l,u),m,l,u) == _ : S.Value}
-  equal(W.limited_in(after(),W.leave(turns),m,l,u),W.limited_in(after(),W.leave(end),m,l,u),m,l,u,
+    {seen(q,W.limited_in(after(),W.leave(_),m,l,u),m,l,u) == goal : S.Value}
+  %X.follow(l,a,b,c,d,w,xs,ptr,r,h,acc,shift,pos,ls,m) : {seen(q,W.limited_in(after(),W.leave(turns),m,l,u),m,l,u) == _ : S.Value}
+  %closed(q,done,a,b,c,d,w,xs,ptr,r,h,m,l,u) : {seen(q,W.limited_in(after(),W.leave(turns),m,l,u),m,l,u) == _ : S.Value}
+  equal(q,W.limited_in(after(),W.leave(turns),m,l,u),W.limited_in(after(),W.leave(end),m,l,u),m,l,u,
     G.within(after(),turns,end,m,l,u,
       %Equal.sym(W.Flow,F.path(end),end,flows(done,a,b,c,d,w,xs,ptr,r,h,st)) : {F.path(turns) == _ : W.Flow}
       X.looped(l,a,b,c,d,w,xs,ptr,r,h,acc,shift,pos,ls,st,m,same)))

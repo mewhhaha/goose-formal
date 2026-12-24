@@ -7,6 +7,7 @@ import ./SelectedFlow.bend as F
 import ./Semantics.bend as S
 import ./SpongeCode.bend as O
 import ./SpongeEntire.bend as Y
+import ./SpongeReply.bend as Reply
 import ./SpongeRun.bend as R
 import ./SpongeStart.bend as Q
 import ./SpongeText.bend as T
@@ -34,15 +35,15 @@ def opened(+body: W.Code, +ls: W.Locals, +st: W.State, +m: Nat, +l: Nat, +u: Nat
 def machine(+code: W.Code, +a: Nat, +b: Nat, +c: Nat, +d: Nat, +k: Nat, +xs: List<&2,Nat>, +ptr: Nat, +r: Nat, +m: Nat, +u: Nat,
             shape: {W.Block{O.back(0n,O.root()),W.End{}} == code : W.Code}) ->
   {W.observe(W.limited_in(code,Q.at0(a,b,c,d,k,xs,ptr,r),m,1n+S.count(xs),u)) ==
-    R.whole(S.Modulo{m},xs,T.Lanes{a,b,c,d,k}) : S.Value}:
+    R.whole(1n+S.count(xs),S.Modulo{m},xs,T.Lanes{a,b,c,d,k}) : S.Value}:
   +l : Nat = 1n+S.count(xs)
   +start = Q.at0(a,b,c,d,k,xs,ptr,r)
-  +out = R.whole(S.Modulo{m},xs,T.Lanes{a,b,c,d,k})
+  +out = R.whole(1n+S.count(xs),S.Modulo{m},xs,T.Lanes{a,b,c,d,k})
   %shape : {W.observe(W.limited_in(_,start,m,l,u)) == out : S.Value}
   Equal.trans(S.Value,W.observe(W.limited_in(W.Block{O.back(0n,O.root()),W.End{}},start,m,l,u)),
     W.observe(W.leave(W.limited_in(O.back(0n,O.root()),start,m,l,u))),out,
     opened(O.back(0n,O.root()),Q.locals0(a,b,c,d,k,xs,ptr,r),O.editing(a,b,c,d,k),m,l,u),
-    Y.whole(a,b,c,d,k,xs,ptr,r,m,u))
+    Y.whole(Reply.Alone{},a,b,c,d,k,xs,ptr,r,m,1n+S.count(xs),u))
 
 def Target.execution(a,b,c,d,k,xs,ptr,r,m):
   +a = a
@@ -58,7 +59,7 @@ def Target.execution(a,b,c,d,k,xs,ptr,r,m):
   +u = W.allowance(code)
   +spanning = W.span(code,Target.inputs(a,b,c,d,k,xs,ptr,r),m,1n)
   +running = W.observe(W.limited_in(code,Q.at0(a,b,c,d,k,xs,ptr,r),m,1n+S.count(xs),u))
-  +out = R.whole(S.Modulo{m},xs,T.Lanes{a,b,c,d,k})
+  +out = R.whole(1n+S.count(xs),S.Modulo{m},xs,T.Lanes{a,b,c,d,k})
   +source = G.eval(C.tree(),C.inputs(a,b,c,d,k,xs),S.Modulo{m})
   Equal.trans(S.Value,spanning,running,source,spanned(code,a,b,c,d,k,xs,ptr,r,m),
     Equal.trans(S.Value,running,out,source,machine(code,a,b,c,d,k,xs,ptr,r,m,u,shell()),

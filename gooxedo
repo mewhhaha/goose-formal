@@ -79,10 +79,11 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Agreement.bend", "Memo.bend", "MemoRo
                      "NumberTrip.bend", "NumberMachine.bend",
                      "SuffixText.bend", "SuffixScan.bend", "SuffixRun.bend", "SuffixTrip.bend", "SuffixAgreement.bend",
                      "SpongeText.bend", "SpongeRun.bend", "SpongeLoad.bend", "SpongeLaw.bend", "SpongeTail.bend",
-                     "SpongeBlocks.bend", "SpongePath.bend", "SpongeSeat.bend", "SpongeStage.bend", "SpongeCode.bend",
+                     "SpongeBlocks.bend", "SpongePath.bend", "SpongeSeat.bend", "SpongeStage.bend", "SpongeBody.bend", "SpongeCode.bend",
                      "SpongeBytes.bend", "SpongeMix.bend", "SpongeRound.bend", "SpongeTrip.bend", "SpongeFollow.bend",
                      "SpongeStart.bend", "SpongeStore.bend", "SpongePrepare.bend", "SpongeLast.bend", "SpongeFold.bend",
                      "SpongeWhole.bend", "SpongeEntire.bend",
+                     "SpongeReply.bend", "SpongeWindow.bend", "SpongeModel.bend",
                      "SuffixMachine.bend", "SuffixLaw.bend", "ByteWord.bend", "CursorMatch.bend", "CursorMatchMachine.bend", "CheckedCast.bend", "Conversion.bend", "SignMask.bend", "NarrowSum.bend", "WordMachine.bend", "CacheInline.bend",
                      "HashWords.bend",
                      "HashFrame.bend", "PairWrites.bend", "LiveCell.bend", "BitmapChange.bend", "IdleGrowth.bend", "SlotBits.bend", "IslandCount.bend", "DirtyList.bend", "SteadyJoin.bend", "Stages.bend",
@@ -325,7 +326,9 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Agreement.bend", "Memo.bend", "MemoRo
                      "StorageInduction.bend", "TailBody.bend", "WidthEffect.bend", "TailCall.bend", "TailCode.bend", "TailEnds.bend",
                      "TailEnter.bend", "TailExecution.bend", "TailFields.bend", "TailFlow.bend", "TailGrow.bend",
                      "TailLink.bend", "TailProbe.bend", "TailReply.bend", "TailSearch.bend", "TailSteps.bend",
-                     "TailStore.bend", "TailTests.bend", "TailWalk.bend", "TailWasm.bend")
+                     "TailStore.bend", "TailTests.bend", "TailWalk.bend", "TailWasm.bend",
+                     "FieldWords.bend", "FieldReads.bend", "FieldViews.bend", "FieldBytes.bend",
+                     "FieldTree.bend", "FieldCode.bend", "FieldJoin.bend")
 SUPPORT_FILES = ("Memory.bend", "Records.bend", "RecordWrite.bend", "Tables.bend", "Store.bend",
                  "Bounds.bend", "Slices.bend", "Packing.bend", "Scan.bend", "Loop.bend")
 USER_PROOFS = ("LAWS.bend", "PROOF.bend")

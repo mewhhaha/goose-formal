@@ -832,7 +832,7 @@ fn member(c: Context, n: Node, work: Work&, table: bool = false) -> i64, i64 {
         if field.kind != N_FIELD { reject(ir, field, "expected field declaration"); }
         if n.symbol == id {
             let readable = c.cell < 0 || writer(ir, c.function);
-            let supported = if table { row_type(ir, n.ty) >= 0 && (readable || edits(ir, c.function)) }
+            let supported = if table { (n.ty == BYTES || row_type(ir, n.ty) >= 0) && (readable || edits(ir, c.function)) }
                             else { n.ty == BOOL || n.ty == U8 || n.ty == I64 || n.ty == U64 ||
                                    n.ty == I32 || n.ty == U32 };
             if n.ty != field.ty || !supported {
@@ -2408,10 +2408,10 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         }
         work.memory = true;
         out.append("S.apply(~S.subview, ");
-        if base.ty == BYTES {
+        if base.ty == BYTES && base.kind != N_MEMBER {
             expr(c, n.left, work, out);
         } else {
-            if row_type(ir, base.ty) != U8 { reject(ir, base, "expected byte storage"); }
+            if base.ty != BYTES && row_type(ir, base.ty) != U8 { reject(ir, base, "expected byte storage"); }
             let slot, pos = table_member(c, base, work);
             work.byte_reads.push(byte_source(ir, base));
             out.append(str("S.member(v", slot, ", ", pos, "n)"));
@@ -13051,7 +13051,7 @@ recursive fn record_inputs(ir: IR, ty: i64, fields: const i64[:], byte_field: i6
             } else {
                 if i != 0 { out.append(", "); }
                 let row = row_type(ir, field.ty);
-                let view = row == U8 && id != stored_bytes;
+                let view = (row == U8 || field.ty == BYTES) && id != stored_bytes;
                 let kind = if view { "List<&2, Nat>" }
                            else if row >= 0 { "List<&2, List<&2, Nat>>" }
                            else { bend_type(field.ty, memory) };

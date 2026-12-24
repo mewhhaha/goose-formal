@@ -772,6 +772,8 @@ def load_field(value: Slot, wide: Bool, ls: Locals, stack: Stack, state: State) 
   match value wide:
     case Inline{rows} True{}:
       packed_load(rows, ls, stack, state)
+    case Packed{ptr, len, data} True{}:
+      packed_load(Packed{ptr, len, data}, ls, stack, state)
     case Rows{addr, stride, columns, rows} True{}:
       Run{ls, Push{Rows{addr, stride, columns, rows}, stack}, state}
     case Flag{x} False{}:
@@ -3745,8 +3747,22 @@ def writer_call(loop: Bool, ptr: Nat, out: Slot, x: Nat, state: State, base: Loc
     case False{}:
       Ordinary{enter(2n,Push{Wide{x},Push{out,EmptyStack{}}},base,state)}
 
+# A callee that receives a part of an input array beside the record that
+# it updates. The part was checked against the array when it was packed,
+# so the callee sees only those bytes, at the address where they start.
+# The record's address stays the same, and its layout comes with the
+# current fields, as it does when a function is entered from outside.
+def part_call(part: Slot, owner: Nat, initial: Slot, state: State, base: Locals) -> Flow:
+  match state:
+    case Editing{sp,+fields}:
+      Run{SetAt{1n,part,SetAt{0n,Mutable{owner,0n,fields},base}},EmptyStack{},Editing{sp,fields}}
+    case other:
+      Run{SetAt{1n,part,SetAt{0n,Mutable{owner,0n,initial},base}},EmptyStack{},other}
+
 def invoke(body: Code, +arity: Nat, +stack: Stack, state: State, base: Locals) -> Invocation:
   match arity stack:
+    case 2n Push{Region{ptr,+at,+n,data},Push{Mutable{owner,0n,fields},rest}}:
+      Ordinary{part_call(Packed{Nat.add(ptr,at),n,S.take_bytes(n,S.drop_bytes(at,data))},owner,fields,state,base)}
     case 2n Push{Long{x},Push{Output{+ptr,xs,n,image},rest}}:
       writer_call(looping(body),ptr,Output{ptr,xs,n,image},x,state,base)
     case 2n Push{Wide{x},Push{Output{+ptr,xs,n,image},rest}}:

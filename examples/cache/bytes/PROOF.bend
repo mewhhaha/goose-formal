@@ -293,7 +293,7 @@ def stored(+r: T.Sponge, +s: T.Sponge, +xs: List<&2,Nat>, +limit: Nat, +at: Nat)
           S.word(at),S.word(limit),S.word(0n),S.word(0n)),S.Good{T.record(s)})
 
 def rest(+r: T.Sponge, +s: T.Sponge, +xs: List<&2,Nat>, +limit: Nat, +at: Nat) ->
-  {stored(r,s,xs,limit,at) == R.finish(S.Exact{},xs,s,at) : S.Value}:
+  {stored(r,s,xs,limit,at) == R.finish(1n+S.count(xs),S.Exact{},xs,s,at) : S.Value}:
   match s:
     case T.Lanes{+a,+b,+c,+d,+k}:
       +full : T.Sponge = T.Lanes{a,b,c,d,k}
@@ -310,7 +310,7 @@ def turned(+n: Nat, +r: T.Sponge, +xs: List<&2,Nat>, +s: T.Sponge, +limit: Nat, 
     case T.Lanes{+a,+b,+c,+d,+k} T.Lanes{+e,+f,+g,+h,+l}: {==}
 
 def modeled_blocks(+n: Nat, +r: T.Sponge, +xs: List<&2,Nat>, +s: T.Sponge, +limit: Nat, +at: Nat) ->
-  {looped(n,r,xs,s,limit,at) == R.blocks(n,S.Exact{},xs,limit,s,at) : S.Value}:
+  {looped(n,r,xs,s,limit,at) == R.blocks(n,1n+S.count(xs),S.Exact{},xs,limit,s,at) : S.Value}:
   match n s:
     case 0n T.Lanes{a,b,c,d,k}: {==}
     case 1n+ +i +s:
@@ -319,7 +319,7 @@ def modeled_blocks(+n: Nat, +r: T.Sponge, +xs: List<&2,Nat>, +s: T.Sponge, +limi
       +ok = S.safe(S.Plus{},63n,at,8n)
       +next = S.sum(64n,at,8n)
       +v = R.block(xs,at)
-      +end = R.finish(S.Exact{},xs,s,at)
+      +end = R.finish(1n+S.count(xs),S.Exact{},xs,s,at)
       +step = S.checked(ok,next)
       %modeled_blocks(i,r,xs,T.feed(s,v),limit,next) :
         {go == S.choose(S.bit(more),R.every(xs,at,S.choose(S.bit(ok),_,S.Fault{})),end) : S.Value}
@@ -341,7 +341,7 @@ def opened(+n: Nat, +s: T.Sponge, +xs: List<&2,Nat>, +limit: S.Value) -> S.Value
 
 def entered(+s: T.Sponge, +xs: List<&2,Nat>, +ok: Bool, +limit: Nat) ->
   {opened(1n+S.count(xs),s,xs,S.checked(ok,limit)) ==
-    S.choose(S.bit(ok),R.blocks(1n+S.count(xs),S.Exact{},xs,limit,s,0n),S.Fault{}) : S.Value}:
+    S.choose(S.bit(ok),R.blocks(1n+S.count(xs),1n+S.count(xs),S.Exact{},xs,limit,s,0n),S.Fault{}) : S.Value}:
   match s ok:
     case T.Lanes{+a,+b,+c,+d,+k} False{}: {==}
     case T.Lanes{+a,+b,+c,+d,+k} True{}:
@@ -361,7 +361,7 @@ def unpacked(+s: T.Sponge, +xs: List<&2,Nat>) ->
     case T.Lanes{+a,+b,+c,+d,+k}: {==}
 
 def model(+a: Nat, +b: Nat, +c: Nat, +d: Nat, +k: Nat, +xs: List<&2,Nat>) ->
-  {Model.run(a,b,c,d,k,xs) == R.whole(S.Exact{},xs,T.Lanes{a,b,c,d,k}) : S.Value}:
+  {Model.run(a,b,c,d,k,xs) == R.whole(1n+S.count(xs),S.Exact{},xs,T.Lanes{a,b,c,d,k}) : S.Value}:
   +s : T.Sponge = T.Lanes{a,b,c,d,k}
   +n = S.count(xs)
   +t = T.feed(s,n)
@@ -790,7 +790,7 @@ def lane(+env: G.Env, +s: T.Sponge, +held: Holds(env,s), +n: Nat) -> {item(known
 
 def finished(+env: G.Env, +p: S.Policy, +xs: List<&2,Nat>, +s: T.Sponge, +r: T.Sponge, +at: Nat,
              +e0: At(env,0n,S.Good{T.record(r)}), +e1: At(env,1n,S.view(xs)), +e13: At(env,13n,S.word(at)), +held: Holds(env,s)) ->
-  {G.execute(branch(expanded(xs),False{}),env,p) == R.finish(p,xs,s,at) : S.Value}:
+  {G.execute(branch(expanded(xs),False{}),env,p) == R.finish(1n+S.count(xs),p,xs,s,at) : S.Value}:
   match s r:
     case T.Lanes{+a,+b,+c,+d,+k} T.Lanes{+f,+g,+h,+i,+j}:
       +full : T.Sponge = T.Lanes{a,b,c,d,k}
@@ -800,7 +800,7 @@ def finished(+env: G.Env, +p: S.Policy, +xs: List<&2,Nat>, +s: T.Sponge, +r: T.S
       +go = G.execute(stores(rest),env,p)
       +last = rest_env(a,b,c,d,k,f,g,h,i,j,env)
       +record : S.Value = S.Good{T.record(full)}
-      %Equal.sym(G.Expr,branch(expanded(xs),False{}),stores(rest),rest_code(xs)) : {G.execute(_,env,p) == R.finish(p,xs,full,at) : S.Value}
+      %Equal.sym(G.Expr,branch(expanded(xs),False{}),stores(rest),rest_code(xs)) : {G.execute(_,env,p) == R.finish(1n+S.count(xs),p,xs,full,at) : S.Value}
       %tail_walk(1n+S.count(xs),G.Bind{17n,z,G.Bind{16n,z,last}},p,xs,full,at,0n,0n,{==},e1,e13,{==},{==}) :
         {go == S.choose(S.bit(Cmp.is_lt(Z.compare(at,S.count(xs)))),_,record) : S.Value}
       %e13 : {go == partial_form(loop,last,p,S.view(xs),_,record) : S.Value}
@@ -849,7 +849,7 @@ def absent(+t: G.Expr, +env: G.Env, +p: S.Policy, +i: Bool, +j: Bool, +k: Bool, 
 
 def walk(+n: Nat, +env: G.Env, +p: S.Policy, +xs: List<&2,Nat>, +r: T.Sponge, +s: T.Sponge, +limit: Nat, +at: Nat,
          +outer: Outer(env,r,xs,limit), +h: Holds(env,s), +e13: At(env,13n,S.word(at))) ->
-  {G.execute(G.descend(n,0n,expanded(xs)),env,p) == R.blocks(n,p,xs,limit,s,at) : S.Value}:
+  {G.execute(G.descend(n,0n,expanded(xs)),env,p) == R.blocks(n,1n+S.count(xs),p,xs,limit,s,at) : S.Value}:
   match n:
     case 0n: {==}
     case 1n+ +i:
@@ -857,7 +857,7 @@ def walk(+n: Nat, +env: G.Env, +p: S.Policy, +xs: List<&2,Nat>, +r: T.Sponge, +s
       +more = Cmp.is_le(Z.compare(at,limit))
       +v = R.block(xs,at)
       +to = S.sum(64n,at,8n)
-      +end = R.finish(p,xs,s,at)
+      +end = R.finish(1n+S.count(xs),p,xs,s,at)
       +stop = G.execute(branch(expanded(xs),False{}),env,p)
       +data = S.view(xs)
       +e0 = owner(env,r,xs,limit,outer)
@@ -927,7 +927,7 @@ def limited(+code: G.Expr, +p: S.Policy, +xs: List<&2,Nat>, +env: G.Env, +s: T.S
 
 def run_words(+p: S.Policy, +xs: List<&2,Nat>, +env: G.Env, +s: T.Sponge, +limit: Nat, +ok: Bool, +e1: At(env,1n,S.view(xs))) ->
   {started(p,xs,env,s,S.choose(S.bit(ok),S.word(limit),S.Fault{})) ==
-    S.choose(S.bit(ok),R.blocks(1n+S.count(xs),p,xs,limit,s,0n),S.Fault{}) : S.Value}:
+    S.choose(S.bit(ok),R.blocks(1n+S.count(xs),1n+S.count(xs),p,xs,limit,s,0n),S.Fault{}) : S.Value}:
   +loop = G.descend(1n+S.count(xs),0n,expanded(xs))
   %walk(1n+S.count(xs),ready(env,s,S.word(limit)),p,xs,s,s,limit,0n,ready_outer(env,s,xs,limit,e1),ready_holds(env,s,limit),ready_at(env,s,limit)) :
     {started(p,xs,env,s,S.choose(S.bit(ok),S.word(limit),S.Fault{})) == S.choose(S.bit(ok),_,S.Fault{}) : S.Value}
@@ -967,7 +967,7 @@ def text_input(+a: Nat, +b: Nat, +c: Nat, +d: Nat, +k: Nat, +xs: List<&2,Nat>) -
   {==}
 
 def tree(+a: Nat, +b: Nat, +c: Nat, +d: Nat, +k: Nat, +xs: List<&2,Nat>, +p: S.Policy) ->
-  {G.eval(Q.tree(),Q.inputs(a,b,c,d,k,xs),p) == R.whole(p,xs,T.Lanes{a,b,c,d,k}) : S.Value}:
+  {G.eval(Q.tree(),Q.inputs(a,b,c,d,k,xs),p) == R.whole(1n+S.count(xs),p,xs,T.Lanes{a,b,c,d,k}) : S.Value}:
   +s : T.Sponge = T.Lanes{a,b,c,d,k}
   +n = S.count(xs)
   +t = T.feed(s,n)
@@ -975,7 +975,7 @@ def tree(+a: Nat, +b: Nat, +c: Nat, +d: Nat, +k: Nat, +xs: List<&2,Nat>, +p: S.P
   +loop = G.descend(1n+S.count(xs),0n,expanded(xs))
   +code = whole_code(Q.body1(),loop)
   +go = G.execute(code,env,p)
-  evaluated(Q.tree(),env,p,code,R.whole(p,xs,s),whole_named(a,b,c,d,k,xs),
+  evaluated(Q.tree(),env,p,code,R.whole(1n+S.count(xs),p,xs,s),whole_named(a,b,c,d,k,xs),
     %run_words(p,xs,env,t,S.difference(64n,n,8n),R.room(p,n),text_input(a,b,c,d,k,xs)) : {go == _ : S.Value}
     %last_block(p,n) : {go == started(p,xs,env,t,_) : S.Value}
     %begin_words(loop,p,xs,env,t) : {go == _ : S.Value}
@@ -983,14 +983,14 @@ def tree(+a: Nat, +b: Nat, +c: Nat, +d: Nat, +k: Nat, +xs: List<&2,Nat>, +p: S.P
 
 def translation(+a: Nat, +b: Nat, +c: Nat, +d: Nat, +k: Nat, +xs: List<&2,Nat>) ->
   {Model.run(a,b,c,d,k,xs) == G.eval(Q.tree(),Q.inputs(a,b,c,d,k,xs),S.Exact{}) : S.Value}:
-  +out = R.whole(S.Exact{},xs,T.Lanes{a,b,c,d,k})
+  +out = R.whole(1n+S.count(xs),S.Exact{},xs,T.Lanes{a,b,c,d,k})
   +code = G.eval(Q.tree(),Q.inputs(a,b,c,d,k,xs),S.Exact{})
   Equal.trans(S.Value,Model.run(a,b,c,d,k,xs),out,code,model(a,b,c,d,k,xs),Equal.sym(S.Value,code,out,tree(a,b,c,d,k,xs,S.Exact{})))
 
 def Laws.absorb_bytes(a,b,c,d,words,xs,allowed):
   +s : T.Sponge = T.Lanes{a,b,c,d,words}
   +clear = Y.sign(Z.high(63n,S.count(xs)),S.count(xs),allowed)
-  %Equal.sym(S.Value,Model.run(a,b,c,d,words,xs),R.whole(S.Exact{},xs,s),model(a,b,c,d,words,xs)) :
+  %Equal.sym(S.Value,Model.run(a,b,c,d,words,xs),R.whole(1n+S.count(xs),S.Exact{},xs,s),model(a,b,c,d,words,xs)) :
     {_ == S.Good{T.record(T.bytes(xs,s))} : S.Value}
   K.whole(xs,s,clear,K.space(63n,S.count(xs),clear,{==}))
 
