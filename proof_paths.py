@@ -1046,6 +1046,13 @@ def called(book, capture, wasm, target, machine, names, slots):
     # The end of the compiled run decides which tests are left to compare.
     source = f"G.eval(C.tree(),C.inputs({', '.join(names)}),S.Modulo{{m}})"
 
+    value, steps = proof_callees.separate(value)
+    if steps:
+        binders = ", ".join(f"+{n}: {t}" for n, t in types.items())
+        rewrites = "\n".join(f"  %{step.pretty()} :\n    {{{source} == {shape.pretty()} : S.Value}}" for shape, step in reversed(steps))
+        before.append(f"def parts({binders}) ->\n  {{{source} ==\n   {value.pretty()} : S.Value}}:\n{rewrites}\n  {meaning}")
+        meaning = f"parts({', '.join(types)})"
+
     def agreed(result):
         same = machine.obligation("Target.execution", result, value)
         return (f"Equal.trans(S.Value,{result.pretty()},\n    {value.pretty()},\n    {source},\n    {same},\n"
