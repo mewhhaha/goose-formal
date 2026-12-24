@@ -92,9 +92,8 @@ def risen(+c: D.Fixed, +l: D.Life, +x: Nat, +inside: In(x,D.cells(l)), +up: Next
   %A.more_epoch(c,l,up) : {new == S.choose(S.bit(D.visible(c,l,x)),_,state(c,l)) : S.Value}
   A.pick_epoch(c,l,D.visible(c,l,x),D.more(D.epoch(l)))
 
-def entered_is(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +n: Nat) ->
-  {D.with_cells(D.with_clock(D.with_epoch(l,n),D.more(D.clock(D.with_epoch(l,n)))),S.replaced(D.cells(D.with_epoch(l,n)),x,13n,V.byte(on))) ==
-   (+t : D.Life = D.with_clock(D.with_epoch(l,n),D.more(D.clock(D.with_epoch(l,n)))) D.with_cells(t,S.replaced(D.cells(t),x,13n,V.byte(on)))) : D.Life}:
+def entered_is(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool) ->
+  {D.with_cells(D.with_clock(D.with_epoch(l,D.raised(D.visible(c,l,x),D.epoch(l))),D.more(D.clock(D.with_epoch(l,D.raised(D.visible(c,l,x),D.epoch(l)))))),S.replaced(D.cells(D.with_epoch(l,D.raised(D.visible(c,l,x),D.epoch(l)))),x,13n,V.byte(on))) == D.entered(c,l,x,on) : D.Life}:
   match l:
     case D.Life{+roots,+cells,+frames,+clock,+globals,+bits,+words,+holding,+groups,+live,+grown,+epoch,+local,+nearby,+dirty,+marked,+slots,+mutated}: {==}
 
@@ -111,7 +110,7 @@ def seen(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +inside: In(x,D.c
       K.then_by(+v => tick_by(u,S.Exact{},v,S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank()),state(c,t),D.record(c,t),new,
         S.choose(S.binary(S.And{},S.Exact{},S.invert(S.member(state(c,l),143n)),L.at_root(S.Exact{},state(c,l),S.word(x))),L.more(S.Exact{},state(c,l),130n),state(c,l)),
         {==},risen(c,l,x,inside,up),
-        (%entered_is(c,l,x,on,n) : {state(c,D.written(c,_,x,on)) == tick_by(u,S.Exact{},state(c,t),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank()) : S.Value}
+        (%entered_is(c,l,x,on) : {state(c,D.written(c,_,x,on)) == tick_by(u,S.Exact{},state(c,t),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank()) : S.Value}
           ticked(u,c,t,x,on,next,ready)))
 
 # The bit of the symbol's slot, when the cell has a symbol with one.
@@ -226,10 +225,10 @@ def counting_is(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool) ->
   match l:
     case D.Life{+roots,+cells,+frames,+clock,+globals,+bits,+words,+holding,+groups,+live,+grown,+epoch,+local,+nearby,+dirty,+marked,+slots,+mutated}: {==}
 
-def counted(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +b: Bool, +inside: In(x,D.cells(l)), +next: Next(D.globals(l)), +count: Countable(on,b,D.live(l)), ok: Symbol(c,l,x)) ->
-  {state(c,counted_if(b,c,l,x,on)) == S.choose(S.bit(b),L.globals_src(S.Exact{},state(c,l),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank()),state(c,l)) : S.Value}:
-  match l b:
-    case D.Life{+roots,+cells,+frames,+clock,+globals,+bits,+words,+holding,+groups,+live,+grown,+epoch,+local,+nearby,+dirty,+marked,+slots,+mutated} True{}:
+def counted_yes(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +inside: In(x,D.cells(l)), +next: Next(D.globals(l)), +count: Countable(on,True{},D.live(l)), ok: Symbol(c,l,x)) ->
+  {state(c,counted_if(True{},c,l,x,on)) == S.choose(S.bit(True{}),L.globals_src(S.Exact{},state(c,l),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank()),state(c,l)) : S.Value}:
+  match l:
+    case D.Life{+roots,+cells,+frames,+clock,+globals,+bits,+words,+holding,+groups,+live,+grown,+epoch,+local,+nearby,+dirty,+marked,+slots,+mutated}:
       +l : D.Life = D.Life{roots,cells,frames,clock,globals,bits,words,holding,groups,live,grown,epoch,local,nearby,dirty,marked,slots,mutated}
       +t : D.Life = D.with_globals(l,D.more(D.globals(l)))
       %globals_is(state(c,l),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank()) : {state(c,counted_if(True{},c,l,x,on)) == _ : S.Value}
@@ -237,7 +236,21 @@ def counted(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +b: Bool, +inside: In(x
         {==},A.more_globals(c,l,next),
         (%counting_is(c,l,x,on) : {state(c,_) == L.counted_src(S.Exact{},state(c,t),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank()) : S.Value}
           lived(c,t,x,on,inside,count,ok)))
-    case D.Life{+roots,+cells,+frames,+clock,+globals,+bits,+words,+holding,+groups,+live,+grown,+epoch,+local,+nearby,+dirty,+marked,+slots,+mutated} False{}: {==}
+
+def uncounted(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool) -> {l == counted_if(False{},c,l,x,on) : D.Life}:
+  match l:
+    case D.Life{+roots,+cells,+frames,+clock,+globals,+bits,+words,+holding,+groups,+live,+grown,+epoch,+local,+nearby,+dirty,+marked,+slots,+mutated}: {==}
+
+def counted_no(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +y: S.Value) ->
+  {state(c,counted_if(False{},c,l,x,on)) == S.choose(S.bit(False{}),y,state(c,l)) : S.Value}:
+  %uncounted(c,l,x,on) : {state(c,_) == S.choose(S.bit(False{}),y,state(c,l)) : S.Value}
+  {==}
+
+def counted(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +b: Bool, +inside: In(x,D.cells(l)), +next: Next(D.globals(l)), +count: Countable(on,b,D.live(l)), ok: Symbol(c,l,x)) ->
+  {state(c,counted_if(b,c,l,x,on)) == S.choose(S.bit(b),L.globals_src(S.Exact{},state(c,l),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank()),state(c,l)) : S.Value}:
+  match b:
+    case True{}: counted_yes(c,l,x,on,inside,next,count,ok)
+    case False{}: counted_no(c,l,x,on,L.globals_src(S.Exact{},state(c,l),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank()))
 
 # What the update needs, apart from the row of the symbol.
 def Fits(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool) -> Data:
