@@ -963,6 +963,8 @@
    "contracts": "ready/check-narrowed-add.json"},
   {"function": "life_leaf_stamp", "module": "checker_lifetimes.goose", "auto": true,
    "contracts": "ready/life-leaf-stamp.json"},
+  {"function": "life_push_dep_root", "module": "checker_lifetimes.goose", "auto": true,
+   "contracts": "ready/life-push-dep-root.json"},
   {"function": "life_leaf_hash", "module": "checker_lifetimes.goose", "auto": true},
   {"function": "check_root_index", "module": "checker.goose", "proofs": "checker/root-index",
    "contracts": "checker/root-index/conditions.json"},

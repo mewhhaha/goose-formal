@@ -1,6 +1,6 @@
 // Runtime cases of functions whose proofs are generated and that no other
 // file of cases covers: two copies of counters, a key, a hash, a
-// token position, a letter and a stack of variables. The expected answers
+// token position, a letter and two stacks. The expected answers
 // are computed here from the source, not from the captured model.
 import assert from "node:assert/strict";
 
@@ -15,7 +15,7 @@ const copied = {
   opt_mut_finish: {s0: 0, s1: 8, f0: 16, f1: 24, ad: 32, rd: 33, gd: 34, anyd: 35},
 };
 export const readyFunctions = [...Object.keys(copied), "life_leaf_hash", "diag_lower_byte", "check_effect_key",
-  "wchk_decode_tok", "check_narrowed_add"];
+  "wchk_decode_tok", "check_narrowed_add", "life_push_dep_root"];
 
 function store(bytes, type, pos, value) {
   if (type === 1) bytes.writeUInt8(Number(value), pos);
@@ -145,6 +145,43 @@ function narrowed(call, bytes, projected) {
   return calls;
 }
 
+// The same layout. A root is pushed unless it is on top already, and a
+// stack that is not above the floor always gets it.
+function pushed(call, bytes, projected) {
+  const at = 8203, rows = at + projected.bytes + 29;
+  const field = name => projected.observed.find(f => f.name === name).offset;
+  const header = at + field("dep_root_stack"), floor = at + field("dep_root_floor");
+  let calls = 0, full = 0, kept = 0;
+  for (const room of [0, 7, 8, 24]) for (let length = 0; length < 5; length++) for (const above of [-2, -1, 0, 1, 2]) for (const top of words) for (const x of [top, 5n, -1n]) {
+    // With no rows and a floor below 0 the source reads row -1.
+    if (length + above < 0 && length === 0) continue;
+    bytes.fill(0xa7, at - 32, rows + 160);
+    const end = rows + 8 * length, region = end + room;
+    [rows, length, region, 0, 0, 0].forEach((v, i) => bytes.writeUInt32LE(v, header + 4 * i));
+    bytes.writeUInt32LE(end, region);
+    bytes.writeUInt32LE(rows, region + 8);
+    for (let i = 0; i < length; i++) store(bytes, 5, rows + 8 * i, i + 1 === length ? top : x);
+    store(bytes, 5, floor, length + above);
+    const expected = Buffer.from(bytes);
+    const grows = above >= 0 || top !== x;
+    if (grows && room < 8) {
+      assert.throws(() => call(at, x), /unexpected import call abort/);
+      full++;
+      continue;
+    }
+    if (grows) {
+      expected.writeUInt32LE(length + 1, header + 4);
+      expected.writeUInt32LE(end + 8, region);
+      store(expected, 5, end, x);
+    } else kept++;
+    call(at, x);
+    assert(bytes.equals(expected), `${x} on ${length} roots, floor ${length + above}`);
+    calls++;
+  }
+  assert(full > 0 && kept > 0);
+  return calls;
+}
+
 export function readyFunction(name, call, memory, signature) {
   const bytes = memory && Buffer.from(memory.buffer);
   let calls = 0;
@@ -152,6 +189,7 @@ export function readyFunction(name, call, memory, signature) {
   else if (name === "life_leaf_hash") calls = hashed(call, bytes, signature.projected);
   else if (name === "wchk_decode_tok") calls = position(call, bytes, signature.projected);
   else if (name === "check_narrowed_add") calls = narrowed(call, bytes, signature.projected);
+  else if (name === "life_push_dep_root") calls = pushed(call, bytes, signature.projected);
   else if (name === "diag_lower_byte") for (; calls < 256; calls++) {
     assert.equal(call(calls), calls >= 65 && calls <= 90 ? calls + 32 : calls);
   } else for (const node of words) for (const root of words) for (const kind of [...words, 14n, 15n, 16n]) {
