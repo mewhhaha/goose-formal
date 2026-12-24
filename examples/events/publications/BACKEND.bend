@@ -229,7 +229,8 @@ def meant(+regions: Bool, +omitted: Bool, +events: List<&2,List<&2,Nat>>, +on: B
    S.Good{L.result(Bool.and(regions,Bool.not(omitted)),on,events,code,locals,params,wide)} : S.Value}:
   P.either(False{},S.Modulo{m},regions,omitted,events,on,code,locals,params,wide,P.whole(False{},S.Modulo{m},events,on,code,locals,params,wide,
     P.recorded_wrapped(m,events,on,code,locals,params,wide),
-    P.reserved_wrapped(m,L.logged(on,events,code,35n,11n),on,S.concat(code,[35n,11n]),locals,params,wide)))
+    P.reserved_wrapped(m,L.logged(on,events,code,35n,11n),on,S.concat(code,[35n,11n]),locals,params,wide,
+      P.state(L.logged(on,events,code,35n,11n),on,code,locals,params),P.state(events,on,code,locals,params))))
 
 def enough() -> {Nat.is_le(W.stack_need(Target.code()),144n) == True{} : Bool}:
   {==}
