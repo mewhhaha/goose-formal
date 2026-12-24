@@ -860,7 +860,7 @@ class Search:
             )
             value = name + "(" + ", ".join([*args, pivot.pretty(), *(["{==}"] if kept or floor else [])]) + ")"
         self.size += len(self.helpers[-1])
-        if self.size > (2_000_000 if self.remember else 400_000):
+        if self.size > (2_000_000 if self.remember else 800_000):
             raise Unsupported("proof generation limit reached")
         self.active.remove(data)
         self.memo[key] = value
