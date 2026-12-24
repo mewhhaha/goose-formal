@@ -1209,7 +1209,8 @@ import ./Assume.bend as U
     if "edit" in guards:
         script[0] += "import ./RowEdit.bend as E\n"
     backend = execution(book, capture, wasm, target) if target else None
-    return "\n\n".join(script) + "\n", backend
+    # The searches share one file, and more than one of them can need BELOW_ZERO.
+    return "\n\n".join(dict.fromkeys(script)) + "\n", backend
 
 
 def opened(book, capture, names):
