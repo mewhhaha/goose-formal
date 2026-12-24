@@ -1144,6 +1144,11 @@ first call in the program decides which field that is. The evidence keeps
 it as `same`, the receipt says that the theorem covers no other table, and
 the kernel checks that every captured call passes this field of the record
 it lends. Two calls in one graph that pass different fields are refused.
+A caller can pass another field than the one in the callee's own proof, as
+`warn_at` does with `p.warnings`. That proof then says nothing about the call.
+The caller's proof runs the callee's body on the field that it passes, so it
+covers the call. The module check counts such calls as `other_table` and asks for
+no call condition there.
 In the compiled code the parameter and the field are two ways to the
 address of one table header. The theorem takes this address for both.
 When a part opens, the plan can let a local that holds the address of a

@@ -47,8 +47,9 @@ def member(request, evidence):
             rules[rule["index"]] = canonical(rule["requires"])
             if "returns" in rule:
                 summaries[rule["index"]] = canonical(rule["returns"])
-    calls = [dict(index=fn["index"], root=fn["root"], function=fn["function"]) for fn in called_functions(evidence["functions"])]
+    calls = [dict(index=fn["index"], root=fn["root"], function=fn["function"], same=fn.get("same")) for fn in called_functions(evidence["functions"])]
     return dict(function=request.function, contracts=request.contracts, entry=entry, returns=returns,
+                same=evidence["functions"][0].get("same"),
                 rules=rules, summaries=summaries, calls=calls)
 
 
@@ -67,6 +68,8 @@ def problems(members, origins, only=()):
                 unplanned.add(call["function"])
                 continue
             callee = members[key]
+            if modulecheck.another_table(call, callee):
+                continue
             rule, summary = caller["rules"].get(index), caller["summaries"].get(index)
             label = f"{caller['function']} -> {call['function']}"
             where = f"\n    callee: {shown(callee['contracts'])}\n    caller: {shown(caller['contracts'])}"

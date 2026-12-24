@@ -262,3 +262,12 @@ def found(+again: Bool, +a: S.Atom, +slot: Nat, +rest: G.Expr, +env: G.Env, +pol
   match again:
     case True{}: {==}
     case False{}: {==}
+
+# Text that fits twice also fits once.
+def room(+x: Nat, +y: Nat) -> {Cmp.is_le(Nat.cmp(x,Nat.add(x,y))) == True{} : Bool}:
+  match x:
+    case 0n:
+      match y:
+        case 0n: {==}
+        case 1n+n: {==}
+    case 1n+i: room(i,y)

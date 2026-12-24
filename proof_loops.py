@@ -670,6 +670,11 @@ class Loop(Search):
         if term.name == "Nat.cmp" and term.args[0] == term.args[1]:
             # A length that replaced a part's length can meet itself.
             return Term(".EQ"), call("Equal.sym", "Cmp", self.text.show(term), "EQ{}", call("Count.level", self.text.show(term.args[0])))
+        if (term.name == "Cmp.is__le" and term.args[0].name == "Nat.cmp" and term.args[0].args[1].name == "Nat.add"
+                and term.args[0].args[0] == term.args[0].args[1].args[0]):
+            # Two branches that each append a text need room for both.
+            return Term(".True"), call("Equal.sym", "Bool", self.text.show(term), "True{}",
+                                       call("Unfold.room", *map(self.text.show, term.args[0].args[1].args)))
         if term.name == "Signed_3a_high" and term.args[0] == Term("#", (6,)):
             count_ = term.args[1]
             if count_.name == "Bits_3a_masked" and count_.args[0] == Term("#", (64,)) and count_.args[2] == Term("#", (63,)):

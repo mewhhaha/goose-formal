@@ -221,6 +221,9 @@ def summarize(folder, archive, calls, replay):
                     status = "specialization"
                 elif dep is None:
                     status = "outside plan"
+                elif modulecheck.another_table(fn, json.loads(
+                        (modulecheck.member(folder, fn["root"]).parent / "capture.json").read_bytes())["functions"][0]):
+                    status = "another table"
                 elif dep["requires"] is None:
                     status = "unconditional"
                 elif fn["index"] not in conditions:
@@ -244,7 +247,7 @@ def summarize(folder, archive, calls, replay):
     if calls is not None:
         direct = calls["unconditional"] - calls["specialized_pairs"]
         expected = Counter({"matches": calls["conditional"], "unconditional": direct,
-                            "specialization": calls["specialized_pairs"]})
+                            "specialization": calls["specialized_pairs"], "another table": calls["other_table"]})
         if pairs != expected or sum(pairs.values()) != calls["pairs"]:
             raise ValueError("inconsistent compiler call totals")
     for row in rows:
