@@ -385,6 +385,27 @@ two of at least 1024, for `table`, and `rows` needs one row for every type.
 These lengths belong to the program, not to the profile, so `checkReceiver`
 takes the largest ones as `lengths` and checks the ranges before a call.
 
+### Calling a rebuild
+
+A function that returns one i64 may call such a rebuild on its own exclusive
+record, as [`type_find`](../examples/tables/type-find) does. Its receipt
+carries the same `rebuild` roles. The kernel requires exactly one function
+with loops among the captured ones, the same roles in every caller, and no
+other update in a caller. The law speaks about the answer together with the
+record that the rebuild leaves behind.
+
+The interpreter runs the caller with `W.run_rebuilt` and the callee alone,
+with `W.run_index`, on the record that the caller holds. The caller may load
+but not store. After the call only its i64 values and the address of the
+record remain. Every header, row and row address in its locals becomes
+unknown, so a body that uses one of them later has no result, and its operand
+stack has to be empty at the call. This does not cover the locals of an outer
+caller or operands below an enclosing block. Those addresses still give
+the right result, because every load through one reads the length or the row
+that the record has now, as memory does while the arrays stay in place. The
+receipt assumes that they do. In the source, too, a row borrowed before the
+call is the row at that index in the current table.
+
 ### Updating a record at every row of a list
 
 [check_copy_roots](../examples/checker/root-copy/LAWS.bend) follows a list
@@ -620,6 +641,9 @@ row. The caller supplies canonical scalar bit patterns in declaration
 order. These are ABI assumptions. The abstract input is a list of
 field values. Only the declared ordinals are observed.
 
+A record that is only read may be shared. Its address may be the one of
+another parameter or of a table row, and the function must not write.
+
 The [source projection](../trusted/capture.py) checks that the push
 uses the second parameter itself and that its record type matches the
 destination. The Wasm interpreter checks the source pointer, destination
@@ -708,7 +732,7 @@ and i8 or i16 comparisons with a negated literal.
 
 ### Conversions between f32 and f64
 
-`as! f32` on an f64 and `as f64` on an f32 act on bit lists in
+`as f32` or `as! f32` on an f64 and `as f64` on an f32 act on bit lists in
 [the source semantics](../src/Semantics.bend). Narrowing drops 29 or
 more fraction bits and rounds to nearest with ties to even. A carry can
 turn a subnormal into the smallest normal value or the largest normal
