@@ -2156,6 +2156,13 @@ def audit_procedure(capture, root, emission, groups, target):
                 or kind not in ("record", "events", "local", "saved", "whole", "choice", "bytes", "constant")
                 or not set(item.get("fields", ())) <= set(observed)):
             raise ValueError("invalid call in an emission procedure")
+    same = root.get("same")
+    if "same" in root and (
+            "steps" not in emission or not isinstance(same, list) or len(same) != 3 or any(type(i) is not int for i in same[:2])
+            or not 0 <= same[0] < len(root["params"]) or same[0] in record_positions(root) or same[1] not in tables
+            or tables[same[1]]["mode"] != "dynamic" or root["params"][same[0]] != observed[same[1]]["type"]
+            or same[2] != array_name(observed[same[1]]["type"], capture, nodes, tokens)):
+        raise ValueError("invalid table parameter of a record procedure")
     if target is None:
         return
     plan = target.get("procedure")
@@ -2172,6 +2179,13 @@ def audit_procedure(capture, root, emission, groups, target):
             or any(k in target for k in ("reserved_local_bytes", "reserved_row_bytes",
                                          "reserved_rows", "emission_sites"))):
         raise ValueError("invalid reservation for an emission procedure")
+
+
+def array_name(ty, capture, nodes, tokens):
+    """The declared type of a reference to a growing array, from the captured types."""
+    types = {item["id"]: item for item in capture.get("components", [])}
+    item = types[types[types[ty]["element"]]["element"]]
+    return (tokens[nodes[item["declaration"]]["token"]] if item["kind"] == 8 else TYPES[item["id"]][0]) + "[>..]&"
 
 
 def written_record(function):
@@ -2267,7 +2281,7 @@ def audit_report(capture, target):
                 or any(root.get(k) is not None for k in (
                     "reference", "writer", "product", "receiver", "link", "revision", "emission", "guarded_push", "edit_append",
                     "extension", "walk", "walks", "span", "stores", "resized", "rewrites", "rebuild", "keyed", "output", "trace",
-                    "fold", "descent", "descent_query", "deep", "nest", "rounds", "inner_walk", "word_cell", "offset_ref",
+                    "fold", "descent", "descent_query", "deep", "nest", "rounds", "inner_walk", "word_cell", "offset_ref", "same",
                     "row_argument", "append_field", "collected", "row_search", "float_frame"))
                 or target is not None and type(target.get("report")) is not int):
             raise ValueError("invalid error report")
@@ -2288,6 +2302,8 @@ def audit_inputs(kernel, signature, capture, function, target):
             or capture["root"] != root["root"] or root["index"] != 0
             or root["slots"] != list(range(len(root["params"])))):
         raise ValueError("inconsistent captured declaration")
+    if any("same" in fn and "steps" not in (fn.get("emission") or {}) for fn in capture["functions"]):
+        raise ValueError("a table parameter outside a record procedure")
     ref = root.get("reference")
     writer = root.get("writer")
     projected = root.get("projected")
@@ -2967,6 +2983,8 @@ def audit_inputs(kernel, signature, capture, function, target):
                     slot = constructor("Wasm_3a_Rows", f"x{ptr}", nat(table["stride"], 8191), columns, f"x{i}")
                 if table["mode"] == "dynamic":
                     slot = constructor("Wasm_3a_Header", f"x{ptr + 1}", slot)
+                    if "same" in root and position == written_record(root) and field["ordinal"] == root["same"][1]:
+                        header = slot
                 elif table["mode"] == "inline":
                     slot = constructor("Wasm_3a_Inline", slot)
             else:
@@ -3002,6 +3020,8 @@ def audit_inputs(kernel, signature, capture, function, target):
         if stores and mutable:
             address = constructor("Wasm_3a_Owned", nat(stores.index(position)), address)
         bound[positions[position]] = address
+        if "same" in root and position == written_record(root):
+            bound[root["same"][0]] = header
     values = value_positions(root) if projected else []
     for i, t in enumerate(params):
         if i in addresses:

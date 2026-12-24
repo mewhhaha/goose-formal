@@ -48,7 +48,10 @@ root struct Work {
     resumes: Resume[>..],
     // The slot of the record that a procedure writes, and the parts of
     // its expressions that already have a slot of their own.
-    written: i64 = 0, lifted: Lifted[>..]
+    written: i64 = 0, lifted: Lifted[>..],
+    // The field behind a table parameter, and those that this function
+    // passes to its callees.
+    same_field: i64 = -1, given: Same[>..]
 }
 
 // Thread the module flags read by this call graph through every
@@ -270,6 +273,67 @@ fn fills_field(ir: IR, n: Node, receiver: i64) -> bool {
            ir.nodes[base.left].kind == N_NAME && ir.nodes[base.left].symbol == receiver;
 }
 
+// The one argument that is a growing array behind a field of a record that
+// is an argument itself, or -1. The caller passes both `p` and `p.field`.
+fn given_field(ir: IR, call: Node) -> i64 {
+    var found = -1;
+    var arg = call.first;
+    var param = ir.nodes[ir.symbols[call.symbol].declaration].first;
+    var at = 0;
+    while arg >= 0 && param >= 0 {
+        let a = ir.nodes[arg];
+        let ty = ir.types[ir.nodes[param].ty];
+        if ty.kind == 7 && ty.flags == 0 && ir.types[ty.element].kind == 5 && a.kind == N_MEMBER && a.left >= 0 {
+            let base = ir.nodes[a.left];
+            if base.kind == N_UNARY && base.integer == 23 {
+                let name = ir.nodes[base.left];
+                var beside = 0;
+                var other = call.first;
+                while other >= 0 {
+                    let o = ir.nodes[other];
+                    if o.kind == N_NAME && o.symbol == name.symbol && o.ty == name.ty { beside++; }
+                    other = o.next;
+                }
+                if name.kind == N_NAME && beside == 1 {
+                    if found >= 0 { return -1; }
+                    found = at;
+                }
+            }
+        }
+        arg = a.next;
+        param = ir.nodes[param].next;
+        at++;
+    }
+    return if arg >= 0 || param >= 0 { -1 } else { found };
+}
+
+fn argument(ir: IR, call: Node, position: i64) -> Node {
+    var arg = call.first;
+    for i in position { arg = ir.nodes[arg].next; }
+    return ir.nodes[arg];
+}
+
+// Only the first call of each function counts. The checked function has no
+// caller, so this call decides which field its parameter stands for.
+fn find_same(ir: IR, out: Same[>..]&) {
+    var seen: bool[>..] = [];
+    for i in ir.symbols.len { seen.push(false); }
+    for n in ir.nodes {
+        if n.kind != N_CALL || n.symbol < 0 || n.first < 0 || seen[n.symbol] { continue; }
+        let root = ir.symbols[n.symbol].declaration;
+        if root < 0 || ir.nodes[root].kind != N_FUNCTION { continue; }
+        seen[n.symbol] = true;
+        let at = given_field(ir, n);
+        if at >= 0 { out.push(Same { root, at, argument(ir, n, at).symbol }); }
+    }
+}
+
+// The position of such a parameter of f, or -1.
+fn same_position(ir: IR, f: Node) -> i64 {
+    for s in ir.same { if ir.nodes[s.function].symbol == f.symbol { return s.position; } }
+    return -1;
+}
+
 // The position of the one record that a procedure writes, or -1. Other
 // exclusive records may stand beside it if the body only reads them.
 fn written_slot(ir: IR, f: Node) -> i64 {
@@ -278,7 +342,7 @@ fn written_slot(ir: IR, f: Node) -> i64 {
     var slot = 0;
     while id >= 0 {
         let p = ir.nodes[id];
-        if projected(ir, p.ty) && ir.types[p.ty].flags == 0 && writes_parameter(ir, f, p.symbol) {
+        if projected(ir, p.ty) && ir.types[p.ty].flags == 0 && slot != same_position(ir, f) && writes_parameter(ir, f, p.symbol) {
             if found >= 0 { return -1; }
             found = slot;
         }
@@ -710,6 +774,14 @@ fn referenced_member(c: Context, n: Node, work: Work&, table: bool) -> i64, i64 
 
 fn member(c: Context, n: Node, work: Work&, table: bool = false) -> i64, i64 {
     let ir = c.ir;
+    if table && n.kind == N_NAME && work.same_field >= 0 && work.procedure && n.coerced < 0 &&
+       n.symbol == parameter(ir, c.function, same_position(ir, c.function)).symbol {
+        let key = field_ordinal(ir, ir.types[parameter(ir, c.function, work.written).ty].element, work.same_field);
+        if key < 0 || n.ty != ir.nodes[work.same_field].ty { reject(ir, n, "expected a table of the same record"); }
+        work.fields.push(work.same_field);
+        work.memory = true;
+        return work.written, key;
+    }
     if n.kind != N_MEMBER || c.function.first < 0 || n.left < 0 { reject(ir, n, "expected record member"); }
     var base = ir.nodes[n.left];
     // A field of a record stored in the parent. Its key follows the
@@ -810,7 +882,8 @@ fn table_member(c: Context, base: Node, work: Work&) -> i64, i64 {
         let owner = ir.nodes[base.left];
         if owner.ty >= 0 && ir.types[owner.ty].kind == 7 && ir.types[owner.ty].element == base.ty &&
            owner.coerced < 0 {
-            if owner.kind == N_NAME && array_reference(ir, owner.ty) {
+            if owner.kind == N_NAME && array_reference(ir, owner.ty) &&
+               (work.same_field < 0 || owner.symbol != parameter(ir, c.function, same_position(ir, c.function)).symbol) {
                 work.memory = true;
                 return record_local(c, owner), 0;
             }
@@ -8875,8 +8948,11 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
             (cell >= 0 && output_slot == -1)))) {
             reject(ir, p, "expected read-only record references");
         }
-        if bindings.len > 0 { out.append(", "); }
-        out.append(str("+v", bindings.len, ": S.Value"));
+        // The record already holds the table of such a parameter.
+        if bindings.len == 0 || work.same_field < 0 || bindings.len != same_position(ir, f) {
+            if bindings.len > 0 { out.append(", "); }
+            out.append(str("+v", bindings.len, ": S.Value"));
+        }
         bindings.push(Binding { p.symbol, p.ty });
         id = p.next;
     }
@@ -10325,8 +10401,19 @@ fn emit_field_call(c: Context, id: i64, bytes: bool, work: Work&, out: u8[>..]&,
     var arg = if bytes { ir.nodes[n.first].next } else { n.first };
     var param = if bytes { ir.nodes[f.first].next } else { f.first };
     var position = if bytes { 1 } else { 0 };
+    let same = if ir.steps && !bytes && work.procedure { given_field(ir, n) } else { -1 };
+    if same != (if bytes { -1 } else { same_position(ir, f) }) { reject(ir, n, "different table parameters in two calls"); }
     while arg >= 0 && param >= 0 {
         let given = ir.nodes[arg]; let formal = ir.nodes[param];
+        if position == same {
+            let slot, key = member(c, given, work, true);
+            if slot != work.written || given.ty != formal.ty { reject(ir, n, "different table owner"); }
+            work.given.push(Same { root, same, given.symbol });
+            arg = given.next;
+            param = formal.next;
+            position++;
+            continue;
+        }
         if position > 0 { out.append(", "); }
         if projected(ir, formal.ty) {
             // Only the written record of the callee is the one written here.
@@ -10338,7 +10425,7 @@ fn emit_field_call(c: Context, id: i64, bytes: bool, work: Work&, out: u8[>..]&,
             out.append(str("v", slot));
         } else {
             let ty = given.ty;
-            if ty != formal.ty || (ty != I64 && (bytes || (ty != BOOL && !(ir.steps && step_value(ty)))) && !(bytes && ty >= 0 && byte_slice(ir.types[ty]))) {
+            if ty != formal.ty || (ty != I64 && (bytes || (ty != BOOL && !(ir.steps && step_value(ty)))) && !((bytes || ir.steps) && ty >= 0 && byte_slice(ir.types[ty]))) {
                 reject(ir, n, "expected i64 writer operand");
             }
             if bytes && prior >= 0 { field_operand(c, arg, work); }
@@ -11474,7 +11561,9 @@ fn emit_alias(ir: IR, shared: const i64[:], index: i64, position: i64, out: u8[>
     var args: u8[>..] = [];
     var id = ir.nodes[index].first;
     var i = 0;
+    let same = if ir.steps { same_position(ir, ir.nodes[index]) } else { -1 };
     while id >= 0 {
+        if i == same { id = ir.nodes[id].next; i += 1; continue; }
         if i > 0 { out.append(", "); args.append(", "); }
         out.append(str("+v", i, ": S.Value"));
         args.append(str("v", i));
@@ -11582,6 +11671,14 @@ recursive fn record_inputs(ir: IR, ty: i64, fields: const i64[:], byte_field: i6
     return i;
 }
 
+// The position of a parameter given by its node.
+fn position(ir: IR, f: Node, wanted: i64) -> i64 {
+    var id = f.first;
+    var at = 0;
+    while id >= 0 && id != wanted { id = ir.nodes[id].next; at++; }
+    return at;
+}
+
 fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8[>..]&) {
     let f = ir.nodes[root];
     var defs: Definition[>..] = [];
@@ -11602,6 +11699,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
     var procedure = false;
     var trace = -1;
     var imports_rows = false;
+    var given: Same[>..] = [];
     var order: i64[>..] = [];
     var fields: i64[>..] = [];
     out.append("import Base\nimport ./Semantics.bend as S\n\n");
@@ -11614,7 +11712,9 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
         }
         if defs[index].emitted { continue; }
         if defs[index].start >= 0 { reject(ir, ir.nodes[index], "recursive call graph"); }
-        var work = Work { constants: [], scans: [], ordinal: ordinal, stages: stages, indexed: [], pending: [], fields: [], inner: [], flags: [], shared: [], byte_reads: [], resumes: [], lifted: [], .. };
+        var work = Work { constants: [], scans: [], ordinal: ordinal, stages: stages, indexed: [], pending: [], fields: [], inner: [], flags: [], shared: [], byte_reads: [], resumes: [], lifted: [], given: [], .. };
+        for s in ir.same { if s.function == index { work.same_field = if index == root { s.field } else { -1 }; } }
+        for s in given { if s.function == index { work.same_field = s.field; } }
         ordinal++;
         work.shared.append(shared);
         work.sequence = sequence;
@@ -11635,6 +11735,12 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
         fields.append(work.fields);
         for sym in work.flags { collect_flag(flags, sym); }
         stack.push(-1 - index);
+        for s in work.given {
+            for old in given {
+                if old.function == s.function && old.field != s.field { reject(ir, ir.nodes[index], "calls that pass different tables of a record"); }
+            }
+            given.push(s);
+        }
         for callee, i in work.pending {
             stack.push(callee);
             if index == root { emit_alias(ir, shared, callee, i, aliases); }
@@ -11660,6 +11766,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
     var ends: i64[>..] = [];
     while id >= 0 {
         let ty = ir.nodes[id].ty;
+        if ir.steps && position(ir, f, id) == same_position(ir, f) { id = ir.nodes[id].next; continue; }
         if projected(ir, ty) && !growth_loop(ir, f) || read_value(ir, f, ir.nodes[id]) {
             i = record_inputs(ir, if value_record(ir, ty) { ty } else { ir.types[ty].element }, fields, byte_field, stored_bytes, memory, i, out, records, trace,
                               arithmetic && field_writer);
@@ -11672,6 +11779,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, out: u8
     id = f.first;
     while id >= 0 {
         let ty = ir.nodes[id].ty;
+        if ir.steps && position(ir, f, id) == same_position(ir, f) { id = ir.nodes[id].next; continue; }
         if id != f.first { args.append(", "); }
         if projected(ir, ty) && !growth_loop(ir, f) || read_value(ir, f, ir.nodes[id]) {
             args.append(records[copied..ends[taken]]);

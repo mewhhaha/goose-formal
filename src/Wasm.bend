@@ -8457,6 +8457,10 @@ type Plan is Data:
   # Run the next nodes with the part that is open.
   Keep{count: Nat, rest: Plan}
   Switch{part: Section, rest: Plan}
+  # The same, for code that got the address of the header of the table at
+  # `at` in a parameter. The address has to be the one in the record. The
+  # parameter then sees the header as the new part shows it.
+  Rebind{part: Section, param: Nat, at: Nat, rest: Plan}
   Within{inside: Plan, rest: Plan}
   # Run a callee alone, on the fields that it borrows. The room is the
   # number of bytes that it may append.
@@ -8469,6 +8473,9 @@ type Plan is Data:
   # A callee of the same kind. It also gets a number of free rows for
   # each field, and it follows a plan of its own.
   LendWhole{want: List<&2,Nat>, keys: List<&2,Nat>, free: List<&2,Nat>, room: Nat, plan: Plan, rest: Plan}
+  # The callee also appends some of its slice operands, given by position
+  # from the last one. Their lengths are added to its room.
+  LendSlices{slices: List<&2,Nat>, call: Plan}
 
 # The nodes that a plan runs in one go, and what follows them.
 def first_nodes(n: Nat, code: Code) -> Code:
@@ -8899,6 +8906,9 @@ def whole_slot(v: Slot, record: Slot) -> Slot:
     case Record{_,0n,_}: record
     # The same address, left behind by a part that opened single fields.
     case Mutable{_,0n,_}: record
+    case Packed{ptr,n,data}: Packed{ptr,n,data}
+    # Only the address counts. The callee has to bind it to a field.
+    case Header{h,_}: Header{h,Unknown{}}
     case Long{x}: Long{x}
     case Full32{x}: Full32{x}
     case Small{x}: Small{x}
@@ -8936,6 +8946,42 @@ def wanted(n: Nat, fields: List<&2,Nat>) -> Nat:
     case 0n at <> rest: at
     case 1n+n at <> rest: wanted(n,rest)
     case _ Nil{}: 0n
+
+def slice_length(stack: Stack, n: Nat) -> Nat:
+  match stack n:
+    case Push{Packed{ptr,size,data},rest} 0n: size
+    case Push{v,rest} 1n+n: slice_length(rest,n)
+    case _ _: 0n
+
+def slice_lengths(slices: List<&2,Nat>, +stack: Stack) -> Nat:
+  match slices:
+    case Nil{}: 0n
+    case n <> Nil{}: slice_length(stack,n)
+    case n <> rest: Nat.add(slice_length(stack,n),slice_lengths(rest,stack))
+
+def with_room(plan: Plan, more: Nat) -> Plan:
+  match plan:
+    case LendWhole{want,keys,free,0n,inner,rest}: LendWhole{want,keys,free,more,inner,rest}
+    case LendWhole{want,keys,free,k,inner,rest}: LendWhole{want,keys,free,Nat.add(k,more),inner,rest}
+    case _: Arrived{}
+
+# Resolve the lengths of appended slices first.
+def sized(plan: Plan, stack: Stack) -> Plan:
+  match plan:
+    case LendSlices{slices,call}: with_room(call,slice_lengths(slices,stack))
+    case other: other
+
+# The address of a field, in the view that a part opened.
+def table_place(record: Slot, at: Nat) -> Slot:
+  match record:
+    case Record{r,0n,fields}: Record{r,at,fields}
+    case Mutable{r,0n,fields}: Mutable{r,at,fields}
+    case _: Unknown{}
+
+def same_header(v: Slot, field: Slot) -> Bool:
+  match v field:
+    case Header{h,_} Header{k,_}: Nat.is_eq(h,k)
+    case _ _: False{}
 
 def lend_to(plan: Plan, code: Code, more: List<&2,Route>, +s: Stack, +ls: Locals, top: Nat, +room: Nat,
             +r: Nat, +fields: Slot, +m: Nat) -> Walk:
@@ -9022,10 +9068,17 @@ def resting_step(+plan: Plan, +code: Code, +more: List<&2,Route>, +s: Stack, +ls
       record = open_record(part,r,fields,room)
       f : Flow = Run{opened_locals(ls,record,open_output(part,fields,room)),opened_stack(s),open_state(part,fields,top,room)}
       Walk{Active{f,part,top,room},code,rest,more}
+    case Rebind{+part,+i,+at,rest} code more:
+      +record = open_record(part,r,fields,room)
+      +st = open_state(part,fields,top,room)
+      bound : Locals = SetAt{i,load32(0n,table_place(record,at),st),opened_locals(ls,record,open_output(part,fields,room))}
+      f : Flow = Fork{same_header(get(ls,i),field(fields,at)),Run{bound,opened_stack(s),st},Trap{}}
+      Walk{Active{f,part,top,room},code,rest,more}
     case Within{inside,rest} Block{body,tail} more:
       Walk{Resting{EmptyStack{},ls,top,room},body,inside,Route{tail,rest,numbers(s)} <> more}
     case plan code more:
-      Bool.pick(Walk,lend_fits(plan,code,top,room,limit),lend_to(plan,code,more,s,ls,top,room,r,fields,m),broken())
+      +call = sized(plan,s)
+      Bool.pick(Walk,lend_fits(call,code,top,room,limit),lend_to(call,code,more,s,ls,top,room,r,fields,m),broken())
 
 def active_step(plan: Plan, +code: Code, more: List<&2,Route>, +part: Section, +ls: Locals, +s: Stack, +st: State,
                 +top: Nat, +room: Nat, +m: Nat) -> Walk:
@@ -9065,6 +9118,8 @@ def plan_size(plan: Plan) -> Nat:
     case Arrived{}: 4n
     case Keep{n,rest}: 1n+plan_size(rest)
     case Switch{part,rest}: 3n+plan_size(rest)
+    case Rebind{part,i,at,rest}: 4n+plan_size(rest)
+    case LendSlices{slices,call}: plan_size(call)
     case Within{inside,rest}: 1n+Nat.add(plan_size(inside),plan_size(rest))
     case LendEvents{want,k,rest}: 4n+plan_size(rest)
     case LendSaved{want,k,rest}: 4n+plan_size(rest)

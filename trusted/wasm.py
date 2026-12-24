@@ -646,7 +646,8 @@ class Target:
             expect(a < 1 << 20, "global address exceeds three signed LEB groups")
             locals_ = f"W.FlagAt{{{a & 127}n, {a >> 7 & 127}n, {a >> 14}n, p{i}, {locals_}}}"
         first = 0
-        slots = {}
+        slots, shown = {}, {}
+        root = capture.evidence["functions"][0]
         for index, layout in enumerate(capture.records):
             writable = ((not capture.results or capture.receiver is not None or capture.rebuild) and capture.report is None and not capture.emission and not capture.evidence["functions"][0].get("guarded_push")
                         and not capture.writer and not (capture.link and index == 0) and (capture.revision is None or capture.slice_edit)
@@ -698,6 +699,7 @@ class Target:
                     tag = {1: "Flag", 4: "Full32", 8: "Full32", 6: "Small", 5: "Long", 9: "Long"}[field["type"]]
                     value = f"S.bits64(p{i})" if capture.masked_field(field) else f"p{i}"
                     slot = f"W.{tag}{{{value}}}"
+                shown[i] = slot
                 if "reference" in field:
                     stored = field["reference"]["offset"]
                     inner = f"W.Cell{{{field['offset']}n, {slot}, {inner}}}"
@@ -716,6 +718,9 @@ class Target:
             if index in capture.stores:
                 address = f"W.Owned{{{capture.stores.index(index)}n, {address}}}"
             slots[capture.record_positions[index]] = address
+            if index == capture.written and "same" in root:
+                # This parameter holds the address in a field of the record.
+                slots[root["same"][0]], = [shown[i] for i, f in order if f["ordinal"] == root["same"][1]]
             first += len(leaves(layout))
         for i, t in enumerate(parameters[:ordinary]):
             if (capture.reference and i == 1) or i < first:

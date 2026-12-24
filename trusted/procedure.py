@@ -356,19 +356,26 @@ def vector(xs):
     return "[" + ", ".join(natural(x) for x in xs) + "]"
 
 
-def term(steps):
-    """Render steps as nested constructors."""
+def term(steps, same=None):
+    """Render steps as nested constructors.
+
+    `same` is a parameter that holds the header of a table of the record,
+    and the offset of that table. Every new part shows it again.
+    """
     out = "W.Arrived{}"
     for step in reversed(steps):
         kind, value = step
         if kind == "Keep":
             out = f"W.Keep{{{value}n, {out}}}"
         elif kind == "Switch":
-            out = f"W.Switch{{W.{value[0]}{{{', '.join(natural(x) for x in value[1:])}}}, {out}}}"
+            part = f"W.{value[0]}{{{', '.join(natural(x) for x in value[1:])}}}"
+            out = f"W.Rebind{{{part}, {natural(same[0])}, {natural(same[1])}, {out}}}" if same else f"W.Switch{{{part}, {out}}}"
         elif kind == "Within":
-            out = f"W.Within{{{term(value)}, {out}}}"
+            out = f"W.Within{{{term(value, same)}, {out}}}"
         else:
             out = f"W.{value['name']}{{{', '.join([*value['operands'], out])}}}"
+            if value.get("slices"):
+                out = f"W.LendSlices{{{vector(value['slices'])}, {out}}}"
     return out
 
 
@@ -398,9 +405,14 @@ def plan(captured, bodies, located, indices, main, space, frames):
                 callees[index] = "resolve" if name.startswith("$resolve") else "none"
         positions = record_positions(fn)
         planner = Planner(tables, callees, positions[record_output(fn)], "steps" in emission)
+        same = None
+        if "same" in fn:
+            same = fn["same"][0], offsets[fn["same"][1]]
+            planner.trace.locals[same[0]] = ("at", same[1], False)
         items = planner.items(nodes(parse(bodies[compiled].code)))
         planner.place_frame(items, None)
         steps, _ = planner.steps(items, None, code)
+        steps = term(steps, same)
         room = reserved(emission)
         # A callee runs above the frame of its caller.
         return steps, room, planner.opened, depth, max(peaks[compiled], own[compiled] + stack)
@@ -452,9 +464,11 @@ def plan(captured, bodies, located, indices, main, space, frames):
             steps, room, rows, depth, stack = effect(callee, index)
             depth += 1
             name = "LendWhole"
-            operands = [vector(want), vector(item["fields"]), vector(rows.get(k, 0) for k in want), natural(room), term(steps)]
+            operands = [vector(want), vector(item["fields"]), vector(rows.get(k, 0) for k in want), natural(room), steps]
+            slices = [len(callee["params"]) - 1 - i for i in part.get("appends", ())]
+            return {"name": name, "operands": operands, "rows": rows, "results": results, "slices": slices}, depth, stack
         return {"name": name, "operands": operands, "rows": rows, "results": results}, depth, stack
 
     steps, room, rows, depth, stack = effect(functions[0], main)
-    return {"plan": term(steps), "depth": depth, "room": room, "stack": stack,
+    return {"plan": steps, "depth": depth, "room": room, "stack": stack,
             "rows": [[k, n] for k, n in sorted(rows.items()) if n]}

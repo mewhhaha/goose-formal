@@ -144,6 +144,8 @@ def parameter_name(fn, ty):
     for ref in borrows(fn):
         if ref["id"] == ty:
             return ref["name"]
+    if "same" in fn and ty == fn["params"][fn["same"][0]]:
+        return fn["same"][2]
     if fn.get("writer", {}).get("slice_id") == ty or ty in (fn.get("slice_id"), fn.get("frozen_slice_id")):
         return "u8[:]"
     return TYPES[ty][0]
@@ -245,7 +247,7 @@ def record_positions(function):
 
 def value_positions(function):
     """The other declared parameters. Their inputs follow all record fields."""
-    taken = set(record_positions(function))
+    taken = {*record_positions(function), *function.get("same", [])[:1]}
     return [i for i in range(len(function["params"])) if i not in taken]
 
 
@@ -1195,6 +1197,8 @@ class Projection:
     def __init__(self, ir, *, specialization=False, separate_masks=False, steps=False):
         # Read the root and the callees that write its record one statement at a time.
         self.steps = steps
+        # Parameters that stand for a field of the record beside them.
+        self.same, self.given = {}, {}
         self.specialization = specialization
         self.separate_masks = separate_masks
         self.pointer_bytes = ir.get("pointer_bytes")
@@ -1561,6 +1565,8 @@ class Projection:
 
     def member(self, n, scope, indexed=False):
         token = self.record(n)
+        if indexed and n["kind"] == 17 and n["symbol"] in self.same:
+            return self.same_member(n, scope)
         require(n["kind"] == 21 and n["coerced_type"] == -1, "expected field access")
         deref = name = row(self.nodes, n["left"])
         if indexed and deref["kind"] == 21:
@@ -1613,6 +1619,70 @@ class Projection:
                 return f"G.Member{{{slot}n, {ordinal}n}}", (present or info)["table"]
         require(not indexed, "expected a record table")
         return slot, ordinal, "observed" in ref
+
+    def same_member(self, n, scope):
+        """A table parameter that stands for one field of the record beside it."""
+        receiver, field = self.same[n["symbol"]]
+        entry = self.functions[self.bindings[n["symbol"]]["owner"]]
+        require(n["symbol"] in scope and receiver in scope and n["coerced_type"] == n["captures"] == -1
+                and n["type_id"] == field["type_id"] and "emission" in entry, "invalid reference name")
+        ref, slot = entry["projected"], self.bindings[receiver]["slot"]
+        ordinal = ref["fields"].index(field["id"])
+        for user in self.active:
+            self.field_uses[user].add((ref["element"], ordinal))
+        present = next((f for f in ref["observed"] if f["ordinal"] == ordinal), None)
+        if not present:
+            present = {"ordinal": ordinal, "type": field["type_id"], "name": self.record(field)["text"],
+                       "offset": field["integer"], "table": self.table_layout(field["type_id"])}
+            ref["observed"].append(present)
+            ref["observed"].sort(key=lambda f: f["ordinal"])
+        return f"G.Member{{{slot}n, {ordinal}n}}", present["table"]
+
+    def given_field(self, fn, args):
+        """The parameter that receives a table of the record beside it, and that field.
+
+        The call passes `p` and `p.field`. Return None for any other call.
+        """
+        params = list(chain(self.nodes, fn["first"])) if fn["first"] >= 0 else []
+        found = []
+        for at, (param, arg) in enumerate(zip(params, args)):
+            ty = row(self.types, param["type_id"])
+            if ty["kind"] != 7 or ty["flags"] or row(self.types, ty["element"])["kind"] != 5 or arg["kind"] != 21:
+                continue
+            base = row(self.nodes, arg["left"])
+            if base["kind"] == 18 and base["integer"] == 23:
+                name = row(self.nodes, base["left"])
+                beside = [i for i, a in enumerate(args) if a["kind"] == 17 and a["symbol"] == name["symbol"]
+                          and a["type_id"] == name["type_id"]]
+                if name["kind"] == 17 and len(beside) == 1:
+                    found.append((at, beside[0], arg["symbol"]))
+        return found[0] if len(found) == 1 and len(params) == len(args) else None
+
+    def field_node(self, n):
+        """The declaration behind an expression that `member` read as a table."""
+        return self.same[n["symbol"]][1]["id"] if n["kind"] == 17 else n["symbol"]
+
+    def array_label(self, ty):
+        """The declared type of a reference to a growing array."""
+        item = row(self.types, row(self.types, row(self.types, ty)["element"])["element"])
+        name = TYPES[item["id"]][0] if item["id"] in TYPES else self.record(row(self.nodes, item["declaration"]))["text"]
+        return name + "[>..]&"
+
+    def same_table(self, fn):
+        """Bind such a parameter. A caller decides which field it is.
+
+        The checked function has no caller. Take the first call in the
+        program, and state the field in the assumptions of the receipt.
+        """
+        if self.functions:
+            return self.given.get(fn["id"])
+        rows = self.nodes.source
+        for n in rows if isinstance(rows, list) else rows.values():
+            if n["kind"] == 20 and n["symbol"] == fn["symbol"] and n["first"] >= 0:
+                n = row(self.nodes, n["id"])
+                args = list(chain(self.nodes, n["first"]))
+                return self.given_field(fn, args)
+        return None
 
     def referenced_field(self, n, deref, holder, scope, indexed):
         """Read a field of the record behind a reference that a parameter stores.
@@ -2439,11 +2509,21 @@ class Projection:
         leading = projected if projected and writer else ref or writer or projected
         references = [leading] if leading else []
         positions = [0] if leading else []
-        cells = False
+        cells, same = False, None
         if projected:
             positions = [next(i for i, p in enumerate(params) if p["type_id"] == projected["id"])]
+            same = self.same_table(fn) if self.steps else None
+            if same is not None and same[1] == positions[0] < same[0] and params[same[0]]["right"] == -1:
+                field = row(self.nodes, same[2])
+                require(field["type_id"] == params[same[0]]["type_id"] and field["id"] in projected["fields"],
+                        "expected a table of the same record")
+                self.same[params[same[0]]["symbol"]] = params[same[1]]["symbol"], field
+            else:
+                same = None
             for i, param in enumerate(params[positions[0] + 1:], positions[0] + 1):
                 ty = row(self.types, param["type_id"])
+                if same and i == same[0]:
+                    continue
                 # References to other types are only known beside a leading record.
                 value = bool(results) and self.value_parameter(ty["id"]) and not self.pushed(fn, param)
                 if not value and (ty["kind"] != 7 or positions[-1] != i - 1 and not self.record_parameter(ty["id"])):
@@ -2470,6 +2550,8 @@ class Projection:
                 desc = writer
             if cells and i in (1, 2):
                 desc = {"name": "i64&"}
+            if p["symbol"] in self.same:
+                desc = {"name": self.array_label(p["type_id"])}
             if (i == 1 and i not in positions and len(params) == 2 and projected and len(references) == 1
                     and not self.functions and results == [5] and row(self.types, p["type_id"])["kind"] == 8):
                 record = row(self.types, p["type_id"])
@@ -2536,6 +2618,8 @@ class Projection:
             entry["slice_result"] = slice_result
         if projected:
             entry["projected"] = projected
+            if same:
+                entry["same"] = [same[0], projected["fields"].index(same[2]), self.array_label(params[same[0]]["type_id"])]
         if argument:
             entry["row_argument"] = argument
         self.functions[key] = entry
@@ -2545,7 +2629,7 @@ class Projection:
         statements = list(chain(self.nodes, block["first"]))
         prefixes = []
         if self.steps and (not entry["index"] or self.emitting and self.emitting[-1] == key) and not writer:
-            changed = self.written_parameters(fn)
+            changed = {positions[0] if at in entry.get("same", [])[:1] else at for at in self.written_parameters(fn)}
             require(projected and not (offset_ref or word_cell or cells or product or slice_result is not None)
                     and len(changed) == 1 and changed <= set(positions), "expected one written record")
             tree = self.procedure(fn, statements, scope, entry, positions.index(*changed) if len(references) > 1 else None)
@@ -3539,7 +3623,7 @@ class Projection:
                         "expected a push of an i64 number")
                 self.lift(fn, item, scope, entry, steps, spend, whole=True)
                 payload = self.push_item(item, table, scope, entry)
-                ordinal = projected_records(entry)[record_output(entry)]["fields"].index(ref["symbol"])
+                ordinal = projected_records(entry)[record_output(entry)]["fields"].index(self.field_node(ref))
                 table["append"] = True
                 if table["fields"]:
                     for part in chain(self.nodes, item["first"]):
@@ -3623,8 +3707,6 @@ class Projection:
                 and row(self.nodes, self.bindings[text["symbol"]]["node"])["type_id"] == text["type_id"],
                 "expected a byte slice parameter")
         require(effect.setdefault("code", key) == key, "different output fields in emission calls")
-        # The caller has to provide the room, so a callee cannot append yet.
-        require(entry is self.functions[next(iter(self.functions))], "a called procedure appends a slice")
         effect["appends"].append(entry["slots"].index(self.bindings[text["symbol"]]["slot"]))
         return (f"G.Let{{{receiver}n, G.Update{{{receiver}n, {key}n, "
                 f"G.Settle{{G.Append{{{tab}, G.Name{{{self.bindings[text['symbol']]['slot']}n}}}}}}}}, ")
@@ -3702,6 +3784,13 @@ class Projection:
             for key in STEP_EFFECTS:
                 if key in effect:
                     effect[key] += part.get(key, [])
+            # The room for a slice that the callee appends comes from the caller.
+            for at in part.get("appends", ()):
+                given = list(chain(self.nodes, node["first"]))[at]
+                binding = self.bindings.get(given["symbol"])
+                require(given["kind"] == 17 and binding and binding["slot"] in entry["slots"],
+                        "a called procedure appends a slice that is not a parameter")
+                effect["appends"].append(entry["slots"].index(binding["slot"]))
             spend(dict(part["rows"]) if "rows" in part else
                   {part["events"]: sum(c["kind"] == "events" for c in part["calls"])})
         effect["calls"].append({"function": callee["index"], "kind": kind,
@@ -9849,6 +9938,9 @@ class Projection:
                     "expected direct recursion on the original receiver")
             target = self.functions[fn["id"]]
         else:
+            if self.steps and emission == "whole":
+                given = self.given_field(fn, args)
+                require(self.given.setdefault(fn["id"], given) == given, "calls that pass different tables of a record")
             target = self.function(fn, stream=output)
         require(bool(target.get("output") or "report" in target) == output, "unobserved or missing output trace")
         nested = target.get("emission") or {}
@@ -9928,7 +10020,13 @@ class Projection:
         cell = target["word_cell"][0] if "word_cell" in target else None
         borrowed = {} if cell is not None else borrowed_parameters(target)
         require(len(args) > max([*borrowed, -1 if cell is None else cell]), "missing reference argument")
+        same = target.get("same", [None])[0]
         for pos, a in enumerate(args):
+            if pos == same:
+                # The callee reads and writes this table through its record.
+                self.member(a, scope, indexed=True)
+                values.append(None)
+                continue
             if pos not in borrowed:
                 values.append(self.argument(a, pos, args, target, fn, scope, cell, answer, lent))
                 continue
@@ -9999,10 +10097,12 @@ class Projection:
             # A function that a rebuild called first has low slots as well. The
             # parameters are bound in order, so no later argument may read one.
             for i, slot in enumerate(target["slots"]):
-                require(not any(int(k) == slot for v in values[i + 1:] for k in re.findall(r"G\.(?:Name|Member)\{(\d+)n", v)),
+                require(not any(int(k) == slot for v in values[i + 1:] if v is not None for k in re.findall(r"G\.(?:Name|Member)\{(\d+)n", v)),
                         "an argument reads a slot that the call binds")
         frame = f"body{target['index']}()" if recursive is None else "G.Recur{}"
         for slot, value in reversed(list(zip(target["slots"], values))):
+            if value is None:
+                continue
             frame = f"G.Let{{{slot}n, {value}, {frame}}}"
         call = f"G.Call{{{target['index']}n, {frame}}}"
         if revision is not None and target["results"]:

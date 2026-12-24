@@ -28,7 +28,9 @@ fn main() {
         let id = if requests.len == 1 { "" } else { requests[i + 1] };
         let steps = id.len > 0 && id[0] == '+';
         let selected = if steps { id[1..] } else { id };
-        let ir = IR { nodes, tokens, symbols, types, literals, reports, steps };
+        var same: Same[>..] = [];
+        if steps { find_same(IR { nodes, tokens, symbols, types, literals, reports, steps }, same); }
+        let ir = IR { nodes, tokens, symbols, types, literals, reports, steps, same };
         lower(ir, target_index(requests, requests[i]), selected, out);
         i += 2;
     }
