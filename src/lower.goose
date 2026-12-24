@@ -10276,6 +10276,10 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         if !emit_procedure(Context { ir, bindings, f, -1 }, id, work, out) { reject(ir, f, "expected one written record"); }
         return;
     }
+    // The older rules can write several records, but none knows a borrowed number.
+    if work.ordinal == 0 {
+        for at in bindings.len { if scalar_output(ir, bindings[at].ty) { reject(ir, f, "expected one written record"); } }
+    }
     if output_status(Context { ir, bindings, f, cell }, id, work, out) { return; }
     if output_body(ir, f) {
         emit_output(Context { ir, bindings, f, cell }, id, work, out);

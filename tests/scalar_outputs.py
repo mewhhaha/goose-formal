@@ -34,6 +34,17 @@ CHANGES = {
 }
 
 
+# Why the capture refuses each of these. The generated reader has to refuse them too.
+REFUSED = {
+    "both": "expected ordinary record",
+    "beside": "expected ordinary record",
+    "apart": "expected ordinary record",
+    "converts": "expected a store of a number with the same type",
+    "adds": "expected a store of a number with the same type",
+    "unread": "one statement at a time: expected ordinary record",
+}
+
+
 def row(*cells):
     return "[" + ",".join(f"{x}n" for x in cells) + "]"
 
@@ -49,7 +60,11 @@ def models(goosew):
         "find_kind": [(f"{rows},9n,0n", pair("S.bit(True{})", "S.word(4n)")),
                       (f"{rows},9n,1n", pair("S.bit(False{})", "S.word(9n)")),
                       (f"{rows},9n,2n", pair("S.bit(False{})", "S.word(9n)"))],
-        "magnitude": [("6n,9n,5n,1n", pair("S.bit(True{})", "S.word(5n)"))],
+        "magnitude": [("6n,9n,5n,1n", pair("S.bit(True{})", "S.word(5n)")),
+                      # The branch changes both locals, and the other arm returns early.
+                      ("6n,9n,1n,0n", pair("S.bit(True{})", "S.word(7n)")),
+                      ("6n,9n,1n,1n", pair("S.bit(True{})", "S.word(7n)")),
+                      ("0n,9n,1n,1n", pair("S.bit(False{})", "S.word(9n)"))],
         "raise": [("3n,5n", pair("S.word(5n)", "S.word(5n)")), ("5n,3n", pair("S.word(5n)", "S.word(5n)"))],
         "mark": [("True{},4n", pair("S.bit(True{})", "S.bit(False{})")),
                  ("False{},3n", pair("S.bit(False{})", "S.bit(True{})"))],
@@ -62,17 +77,17 @@ def models(goosew):
     print("Evaluated", sum(map(len, goals.values())), "calls with a number as output")
     dump = subprocess.check_output([goosew, "--library", "-O2", "--check", "--dump-ir", SOURCE])
     ir = json.loads(dump)
-    for name in ("both", "beside"):
+    for name, why in REFUSED.items():
         root = capture.select(ir, name)["id"]
         try:
             capture.capture_root(ir, root)
-        except ValueError:
-            pass
+        except ValueError as error:
+            assert why in str(error), f"{name}: {error}"
         else:
             raise AssertionError(f"captured {name}")
         run = subprocess.run([*extractor.command(len(dump)), name, f"={root}"], input=dump, capture_output=True)
         assert run.returncode, f"the generated reader takes {name}"
-    print("Refused 2 functions with another written reference")
+    print("Refused", len(REFUSED), "functions outside the rule")
 
 
 def audited(folder, record):

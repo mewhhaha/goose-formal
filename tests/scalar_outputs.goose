@@ -14,7 +14,7 @@ export fn find_kind(t: Table&, at: i64, out: i64&) -> bool {
 export fn magnitude(t: Table&, value: i64, wide: i64, out: u64&) -> bool {
     var left = value;
     var flipped = false;
-    if value < 0 {
+    if value < 3 {
         if wide == 1 && t.limit == 0 { return false; }
         flipped = true;
         left = t.limit;
@@ -42,7 +42,8 @@ export fn small(t: Table&, at: i64, out: i32&) {
     out = t.rows[at].next;
 }
 
-// Refused: two written references, and a store that converts.
+// Refused: two written references, a store that converts, an update in
+// place and a reference that is only read.
 export fn both(t: Table&, first: i64&, second: i64&) -> bool {
     first = t.limit;
     second = 1;
@@ -54,3 +55,14 @@ export fn beside(t: Table&, other: Other&, out: i64&) -> bool {
     out = 2;
     return true;
 }
+
+export fn converts(t: Table&, at: i64, out: i64&) { out = t.rows[at].next; }
+
+export fn adds(t: Table&, out: i64&) { out += t.limit; }
+
+export fn apart(t: Table&, first: i64&, second: u64&) {
+    first = t.limit;
+    second = 1;
+}
+
+export fn unread(t: Table&, out: const i64&) -> i64 { return t.limit + out; }
