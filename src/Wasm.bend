@@ -9008,6 +9008,7 @@ def emitted_bytes(st: State) -> S.Value:
 
 def live_top(st: State) -> Nat:
   match st:
+    case Copying{Saved{},top,data}: top
     case Writing{Saved{},xs,ys,n,pos,cap,Area{top,mem,image}}: top
     case _: 0n
 
@@ -9242,6 +9243,9 @@ type Section is Data:
   Scalars{}
   # The scalar fields and the existing rows of every table.
   Cells{}
+  # Nothing of the record is written. A copy of a row in the frame is
+  # known until the part is closed.
+  Reading{}
 
 type Plan is Data:
   Arrived{}
@@ -9560,6 +9564,12 @@ def open_record(part: Section, +r: Nat, +fields: Slot, +room: Nat) -> Slot:
     case Clearing{+at}: Record{r,0n,set_part(viewed_fields(fields),at,clearing_field(field(fields,at)))}
     case Scalars{}: Mutable{r,0n,as_entries(fields)}
     case Cells{}: Mutable{r,0n,open_cells(fields)}
+    case Reading{}: Record{r,0n,viewed_fields(fields)}
+
+def reading_state(top: Nat) -> State:
+  match top:
+    case 0n: Plain{Saved{}}
+    case 1n+n: Copying{Saved{},1n+n,Unknown{}}
 
 def open_state(part: Section, +fields: Slot, top: Nat, +room: Nat) -> State:
   match part:
@@ -9569,6 +9579,7 @@ def open_state(part: Section, +fields: Slot, top: Nat, +room: Nat) -> State:
     case Clearing{at}: Linking{Plain{Saved{}},Unknown{},rows_held(field(fields,at)),Flag{False{}}}
     case Scalars{}: Editing{Saved{},as_entries(fields)}
     case Cells{}: Editing{Saved{},open_cells(fields)}
+    case Reading{}: reading_state(top)
 
 def open_output(part: Section, fields: Slot, room: Nat) -> Slot:
   match part:
@@ -9608,6 +9619,7 @@ def opened_stack(s: Stack) -> Stack:
 type Settled is Data:
   Contents{value: S.Value, top: Nat, room: Nat}
   Values{entries: Slot, top: Nat, room: Nat}
+  Unchanged{top: Nat, room: Nat}
   Unsettled{}
 
 def settled_rows(f: State, +room: Nat) -> Settled:
@@ -9632,6 +9644,9 @@ def settle_part(part: Section, +st: State, +top: Nat, +room: Nat) -> Settled:
     case Clearing{at} Linking{Plain{Saved{}},Unknown{},rows,Position{}}: Contents{S.table(rows),top,room}
     case Scalars{} Editing{Saved{},+entries}: Bool.pick(Settled,only_entries(entries),Values{entries,top,room},Unsettled{})
     case Cells{} Editing{Saved{},+entries}: Bool.pick(Settled,only_entries(entries),Values{entries,top,room},Unsettled{})
+    # A store to anything but the frame would have left another state.
+    case Reading{} Plain{Saved{}}: Unchanged{0n,room}
+    case Reading{} Copying{Saved{},now,_}: Unchanged{now,room}
     case _ _: Unsettled{}
 
 # The record after a part is settled. A new row uses up a free one.
@@ -10055,6 +10070,8 @@ def procedure_run(depth: Nat, fuel: Nat, walk: Walk, +r: Nat, +fields: Slot, +ke
       procedure_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,settled_fields(part,fields,a),keys,m,limit)
     case depth 1n+n Walk{Settling{Values{entries,top,room},part,s,ls},code,plan,rest}:
       procedure_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,settled_entries(part,fields,entries),keys,m,limit)
+    case depth 1n+n Walk{Settling{Unchanged{top,room},part,s,ls},code,plan,rest}:
+      procedure_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,fields,keys,m,limit)
     case depth 1n+n Walk{Resting{s,ls,top,room},code,plan,rest}:
       procedure_run(depth,n,resting_step(plan,code,rest,s,ls,top,room,r,fields,m,limit),r,fields,keys,m,limit)
     case depth 1n+n Walk{Back{Landed{new,s},ls,top,room},code,plan,rest}:
@@ -10063,6 +10080,35 @@ def procedure_run(depth: Nat, fuel: Nat, walk: Walk, +r: Nat, +fields: Slot, +ke
       result = procedure_run(depth,Nat.add(code_size(fn),plan_size(plan)),
         Walk{Resting{EmptyStack{},input,0n,k},fn,plan,Nil{}},r,borrowed_fields(fields,want,free),inner,m,Nat.sub(limit,top))
       procedure_run(1n+depth,n,Walk{Back{land_whole(result,fields,want,free,s),ls,top,room},code,after,rest},r,fields,keys,m,limit)
+    case _ _ _: S.Fault{}
+
+# The same for a function with loops. A choice inside a part costs no turn
+# here: a loop can make one in each round, and no number of turns that
+# follows from the code covers them all.
+def looped_run(depth: Nat, fuel: Nat, walk: Walk, +r: Nat, +fields: Slot, +keys: List<&2,Nat>, +m: Nat, +limit: Nat) -> S.Value:
+  match depth fuel walk:
+    case _ _ Walk{Resting{s,ls,0n,room},End{},Arrived{},Nil{}}: procedure_result(s,fields,keys)
+    case +depth +n Walk{Active{Fork{b,yes,no},+part,+top,+room},+code,+plan,+rest}:
+      S.choose(S.bit(b),looped_run(depth,n,Walk{Active{yes,part,top,room},code,plan,rest},r,fields,keys,m,limit),
+        looped_run(depth,n,Walk{Active{no,part,top,room},code,plan,rest},r,fields,keys,m,limit))
+    case depth 1n+n Walk{Active{Run{ls,s,st},part,top,room},code,plan,rest}:
+      looped_run(depth,n,active_step(plan,code,rest,part,ls,s,st,top,room,m),r,fields,keys,m,limit)
+    case depth 1n+n Walk{Active{Jump{d,ls,st},part,top,room},code,plan,rest}:
+      looped_run(depth,n,active_jump(d,rest,part,ls,st,top,room),r,fields,keys,m,limit)
+    case depth 1n+n Walk{Settling{Contents{S.Good{a},top,room},part,s,ls},code,plan,rest}:
+      looped_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,settled_fields(part,fields,a),keys,m,limit)
+    case depth 1n+n Walk{Settling{Values{entries,top,room},part,s,ls},code,plan,rest}:
+      looped_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,settled_entries(part,fields,entries),keys,m,limit)
+    case depth 1n+n Walk{Settling{Unchanged{top,room},part,s,ls},code,plan,rest}:
+      looped_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,fields,keys,m,limit)
+    case depth 1n+n Walk{Resting{s,ls,top,room},code,plan,rest}:
+      looped_run(depth,n,resting_step(plan,code,rest,s,ls,top,room,r,fields,m,limit),r,fields,keys,m,limit)
+    case depth 1n+n Walk{Back{Landed{new,s},ls,top,room},code,plan,rest}:
+      looped_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,new,keys,m,limit)
+    case 1n++depth 1n+n Walk{Starting{LendWhole{+want,inner,+free,k,+plan,_},+fn,input,s,ls,+top,room},code,after,rest}:
+      result = looped_run(depth,Nat.add(code_size(fn),plan_size(plan)),
+        Walk{Resting{EmptyStack{},input,0n,k},fn,plan,Nil{}},r,borrowed_fields(fields,want,free),inner,m,Nat.sub(limit,top))
+      looped_run(1n+depth,n,Walk{Back{land_whole(result,fields,want,free,s),ls,top,room},code,after,rest},r,fields,keys,m,limit)
     case _ _ _: S.Fault{}
 
 # Loops that only read run inside one part, copied as often as their limits
@@ -10075,7 +10121,7 @@ def procedure_looped(+depth: Nat, +code: Code, +ls: Locals, base: Slot, +m: Nat,
     case Record{_,0n,ReadOnly{_}}: S.Fault{}
     case Record{r,0n,fields}:
       S.within(Nat.is_le(stack_need(code),limit),
-        procedure_run(depth,Nat.add(code_size(code),plan_size(plan)),Walk{Resting{EmptyStack{},ls,0n,room},copies,plan,Nil{}},r,fields,keys,m,limit))
+        looped_run(depth,Nat.add(code_size(code),plan_size(plan)),Walk{Resting{EmptyStack{},ls,0n,room},copies,plan,Nil{}},r,fields,keys,m,limit))
     case _: S.Fault{}
 
 def run_looped(+at: Nat, +depth: Nat, +code: Code, +ls: Locals, +m: Nat, +plan: Plan, +keys: List<&2,Nat>, +room: Nat, +limit: Nat,

@@ -969,6 +969,8 @@ def argument_types(fn, params, capture):
             kind = "i64"
         require(param["owner"] == fn["root"] and param["name"] not in args,
                 "invalid parameter binding")
+        if position in fn.get("same", [])[:1]:
+            continue  # This table has no input of its own. Conditions name the field of the record.
         args[param["name"]] = (kind, param["slot"])
         for col in table["columns"] if table else []:
             args[(param["name"], col.get("name", "value"))] = (SCALAR_DOMAINS[col["type"]], col["ordinal"])

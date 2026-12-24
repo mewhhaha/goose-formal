@@ -11832,13 +11832,12 @@ recursive fn assigns_names(ir: IR, id: i64) -> bool {
     return true;
 }
 
-// Whether a statement changes nothing but locals: a loop, an assignment to a
-// name, or an if around them.
-fn only_computes(ir: IR, id: i64, bindings: const Binding[:]) -> bool {
+// Whether a statement with a loop changes nothing but locals.
+fn only_computes(ir: IR, id: i64) -> bool {
     let kind = ir.nodes[id].kind;
     if kind != N_IF && kind != N_FOR && kind != N_WHILE && kind != N_ASSIGN { return false; }
     if !assigns_names(ir, id) || calls_writer(ir, id) { return false; }
-    return contains_kind(ir, id, N_WHILE, N_WHILE) || contains_kind(ir, id, N_FOR, N_FOR) || loop_targets(ir, id, bindings, -1) != 0;
+    return contains_kind(ir, id, N_WHILE, N_WHILE) || contains_kind(ir, id, N_FOR, N_FOR);
 }
 
 // Run such a statement as one value: the locals that it changes. If it can
@@ -11908,7 +11907,7 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
         }
         let n = ir.nodes[at];
         work.lifted.clear();
-        if ir.steps && !returned && only_computes(ir, at, bindings) {
+        if ir.steps && !returned && only_computes(ir, at) {
             close += compute_locals(ir, f, bindings, at, final, work, out);
             id = ir.nodes[id].next;
             continue;

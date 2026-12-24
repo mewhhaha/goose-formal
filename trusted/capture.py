@@ -4289,7 +4289,7 @@ class Projection(GeneralLoops):
                             or self.steps and value["type_id"] in (1, 4) and entry["results"] == [value["type_id"]],
                             "expected a returned number")
                     return done(f"G.Return{{{answer(self.term(value['id'], scope))}}}")
-            if self.steps and value is None and self.only_computes(n, scope):
+            if self.steps and value is None and self.only_computes(n):
                 self.compute_locals(fn, n, scope, entry, steps, answer, final)
                 continue
             if n["kind"] == 27:
@@ -4446,8 +4446,8 @@ class Projection(GeneralLoops):
         require(not final or not entry["results"], "missing final return")
         return done(answer())
 
-    def only_computes(self, n, scope):
-        """Whether a statement changes nothing but locals: a loop, an assignment to a name, or an if around them."""
+    def only_computes(self, n):
+        """Whether a statement with a loop changes nothing but locals."""
         if n["kind"] not in (27, 28, 29, 36):
             return False
         inside = [*self.below(n)]
@@ -4455,7 +4455,7 @@ class Projection(GeneralLoops):
         if any(row(self.nodes, m["left"])["kind"] != 17 for m in changes) or any(
                 m["kind"] == 20 and self.emission_role(m) in EMITTED for m in inside):
             return False
-        return any(m["kind"] in (28, 29) for m in inside) or any(row(self.nodes, m["left"])["symbol"] in scope for m in changes)
+        return any(m["kind"] in (28, 29) for m in inside)
 
     def compute_locals(self, fn, n, scope, entry, steps, answer, final):
         """Run such a statement as one value: the locals that it changes.
