@@ -119,6 +119,7 @@ def arms(+x: W.Slot,+s: W.Stack,+a: W.Code,+b: W.Code,+t: W.Code,+m: Nat,+ls: W.
     case W.Limb{_,_,_}: reject(t,m,limit)
     case W.Growable{_,_}: reject(t,m,limit)
     case W.Enlarge{_}: reject(t,m,limit)
+    case W.Listed{_}: reject(t,m,limit)
     case W.Written{_,_,_}: reject(t,m,limit)
     case W.Owned{_,_}: reject(t,m,limit)
     case W.LowMask{}: reject(t,m,limit)

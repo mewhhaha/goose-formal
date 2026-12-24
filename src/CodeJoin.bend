@@ -207,6 +207,7 @@ def arms_in(+x: W.Slot,+s: W.Stack,+a: W.Code,+b: W.Code,+t: W.Code,+m: Nat,+ls:
     case W.Ceiling{}: reject_in(t,m,limit,budget)
     case W.PageEnd{}: reject_in(t,m,limit,budget)
     case W.PageStart{}: reject_in(t,m,limit,budget)
+    case W.Listed{_}: reject_in(t,m,limit,budget)
     case W.Append{_}: reject_in(t,m,limit,budget)
     case W.OpaqueBit{}: reject_in(t,m,limit,budget)
     case W.PageCount{}: reject_in(t,m,limit,budget)

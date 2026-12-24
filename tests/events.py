@@ -7,7 +7,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from trusted import capture
-from changes import checked_rows, reject_ir, reject_wasm
+from changes import checked_rows, reject_ir, reject_wasm, tell_apart
 from trusted.modulecheck import member
 
 RECORD = [
@@ -64,10 +64,13 @@ def check_source(folder):
         receiver = nodes[code["first"]]
         changes = [(receiver, "symbol", original.projected["fields"][original.emission["events"]]),
                    (code, "captures", 0), (code, "next", code["first"])]
+        # These two are valid programs, which the general rule can read.
+        others = []
         if saved:
-            changes.append((nodes[body[-1]["first"]], "symbol", nodes[nodes[nodes[root]["first"]]["next"]]["symbol"]))
+            others.append((nodes[body[-1]["first"]], "symbol", nodes[nodes[nodes[root]["first"]]["next"]]["symbol"]))
         elif event["kind"] == 27:
-            changes.append((event, "third", event["right"]))
+            others.append((event, "third", event["right"]))
+        tell_apart(ir, root, original, others)
     else:
         parts = [n for n in nodes.values() if n["kind"] == 48]
         start, operand, opcode = sorted(parts, key=lambda n: nodes[n["symbol"]]["integer"])

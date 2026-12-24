@@ -5,10 +5,22 @@ import ./RowBound.bend as H
 import ./RowChoice.bend as Ch
 import ./RowMatch.bend as F
 import ./RowRange.bend as D
-import ./SearchCounter.bend as Q
 import ./Semantics.bend as S
 import ./Signed.bend as Z
 import ./Wasm.bend as W
+
+# A step of the index is strict in the number it gives.
+def strict(ok: Bool,+x: Nat,f: @+v:S.Value -> S.Value) ->
+  {S.bind(S.checked(ok,x),f) == S.seq(S.checked(ok,x),f(S.word(x))) : S.Value}:
+  match ok:
+    case True{}: {==}
+    case False{}: {==}
+
+def advance(+i: Nat,+p: S.Policy,f: @+v:S.Value -> S.Value) ->
+  {S.bind(D.increment(p,i),f) == S.seq(D.increment(p,i),f(S.word(D.next(i)))) : S.Value}:
+  match p:
+    case S.Exact{}: strict(S.safe(S.Plus{},63n,i,1n),D.next(i),f)
+    case S.Modulo{m}: {==}
 
 # A search of a borrowed array decides whether the function returns
 # before its push. Only a hit or a miss matters, not the row.
@@ -250,7 +262,7 @@ def walked(n: Nat, +from: Bool, +p: S.Policy, +xs: List<&2,List<&2,Nat>>, +x: Na
       +out = D.enter(from,i,S.rows(xs),xs,unique(x),S.seq(inc,tail))
       %Equal.sym(S.Value,walk(1n+k,from,e,v,p),turn(from,G.lookup(e,0n),G.lookup(e,wanted(from)),i,S.bind(inc,+a => walk(k,from,env,a,p))),
         turned(k,from,e,i,p)) : {_ == out : S.Value}
-      %Equal.sym(S.Value,S.bind(inc,+a => walk(k,from,env,a,p)),S.seq(inc,more),Q.advance(i,p,+a => walk(k,from,env,a,p))) :
+      %Equal.sym(S.Value,S.bind(inc,+a => walk(k,from,env,a,p)),S.seq(inc,more),advance(i,p,+a => walk(k,from,env,a,p))) :
         {turn(from,G.lookup(e,0n),G.lookup(e,wanted(from)),i,_) == out : S.Value}
       %Equal.sym(S.Value,more,tail,walked(k,from,p,xs,x,j,env,
         Equal.trans(S.Value,G.lookup(env,0n),G.lookup(e,0n),owner(xs),array_kept(from,v,e),array),

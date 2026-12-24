@@ -11,7 +11,7 @@ import re
 
 from . import slots
 from .general_loops import GeneralLoops
-from .loops import loop_limits, write_limits
+from .loops import loop_limits, stores_words, write_limits
 from .numeral import integer
 
 
@@ -236,7 +236,7 @@ def projected_records(function):
 # The evidence of functions that only read. A record passed by value allows
 # nothing else, so a new kind of update is refused beside one by default.
 READS = {"root", "function", "source", "index", "params", "slots", "results", "reference", "projected",
-         "type_args", "traversal", "walk", "walks", "row_slices", "integer_slices", "loops", "built"}
+         "type_args", "traversal", "walk", "walks", "row_slices", "integer_slices", "loops", "built", "work_list"}
 
 
 def only_reads(functions):
@@ -764,6 +764,19 @@ class Capture:
             record = f"S.put({inner['ordinal']}n, {record}, S.blank())"
         return record
 
+    def loop_arguments(self, target):
+        """The width and the limits of a query with a limit for each loop."""
+        limits = query_loops(self.evidence["functions"])
+        if limits is None:
+            return None
+
+        def call(name, *fields):
+            fields = [re.sub(r"^input", "p", f) for f in fields]
+            return f"{name}({', '.join(fields)})" if name.startswith("S.") else f"{name}{{{', '.join(fields)}}}"
+        return write_limits(target["loops"], *limits, call=call,
+                            number=lambda n, term: f"{n}n" + (f"+{term}" if term else ""),
+                            plus=lambda a, b: f"Nat.add({a}, {b})")
+
     def machine(self, prefix, vals, target):
         args = f"{prefix}code(), {prefix}inputs({vals}), m"
         if self.offset_ref:
@@ -782,6 +795,8 @@ class Capture:
 
             items = [f"W.Query{{{prefix}target{index}(), {len(query['params'])}n, {bounded(query)}}}"
                      for index, query in zip(target.get("limited", []), queries, strict=True)]
+            if (limits := self.loop_arguments(target)) is not None:
+                return f"W.looped_calling({args}, {', '.join(limits)}, [{', '.join(items)}], {visits})"
             if not deep:
                 return f"W.calling({args}, [{', '.join(items)}], {visits})"
             code = f"W.attached({prefix}code(), [{', '.join(items)}], {visits})" if items else f"{prefix}code()"
@@ -797,15 +812,9 @@ class Capture:
             index = target["nested"][0]
             return (f"W.nested_entry({args}, {prefix}target{index}(), {prefix}callee{index}(), "
                     f"{len(entry['params'])}n, {entry['nest']['limit']}n, p{bound})")
-        if (limits := query_loops(self.evidence["functions"])) is not None:
-            root, callees = limits
-            def call(name, *fields):
-                fields = [re.sub(r"^input", "p", f) for f in fields]
-                return f"{name}({', '.join(fields)})" if name.startswith("S.") else f"{name}{{{', '.join(fields)}}}"
-            limits = write_limits(target["loops"], root, callees, call=call,
-                                  number=lambda n, term: f"{n}n" + (f"+{term}" if term else ""),
-                                  plus=lambda a, b: f"Nat.add({a}, {b})")
-            return f"W.looped({args}, {', '.join(limits)})"
+        if (limits := self.loop_arguments(target)) is not None:
+            runner = "listing" if any("work_list" in f for f in self.evidence["functions"]) else "looped"
+            return f"W.{runner}({args}, {', '.join(limits)})"
         if (budgets := loop_budgets(self.evidence["functions"])) is not None:
             budgets = ", ".join(b if type(b) is str else f"1n+S.rows(p{b[0]})" for b in budgets)
             ids = ", ".join(f"W.Groups{{{i & 127}n, {i >> 7}n}}" for i in target.get("rounds", []))
@@ -1270,7 +1279,7 @@ class Capture:
             if ty in (5, 9) and (self.arithmetic or self.counter_loop
                                   or self.writer and (self.writer.get("loop_bound") or self.writer.get("growth"))):
                 tag = "word64"
-            if ty in (4, 8) and self.stores == [0]:
+            if ty in (4, 8) and stores_words(self.evidence["functions"][0]):
                 # A stored 32-bit argument has to be the word that reaches memory.
                 tag = "word32"
             if i == self.output_input:
@@ -1362,6 +1371,7 @@ class Projection(GeneralLoops):
         self.symbols = ir["symbols"]
         self.bindings = {}
         self.local_rows = {}
+        self.local_lists = {}
         self.live_rows = {}
         self.borrowed_rows = {}
         # Expressions that an earlier step has already evaluated, and their slots.
@@ -2196,6 +2206,8 @@ class Projection(GeneralLoops):
             base = n
             require(row(self.types, n["type_id"])["kind"] in (5, 6) or n["kind"] == 17 and n["symbol"] in self.views,
                     "expected table storage")
+        if base["kind"] == 17 and base["symbol"] in self.local_lists:
+            return self.local_list(base, scope)
         if base["kind"] == 17 and integer_slice(row(self.types, base["type_id"])):
             return self.term(base["id"], scope), self.table_layout(base["type_id"])
         if base["kind"] == 17 and base["type_id"] in self.row_slices:
@@ -2906,7 +2918,8 @@ class Projection(GeneralLoops):
                 if mutable_bytes(t):
                     require(writer.setdefault("slice_id", t["id"]) == t["id"], "mixed slice representations")
                     desc = {"name": "u8[:]"}
-                elif self.functions and byte_view(t) and t["array_kind"] == 5 and t["flags"] == 4:
+                elif ((self.functions or self.specialization and fn["origin"] >= 0)
+                      and byte_view(t) and t["array_kind"] == 5 and t["flags"] == 4):
                     # A read-only specialization of u8[:], for example
                     # for the bytes of a local.
                     require(frozen_slice_id in (None, t["id"]), "mixed read-only slice representations")
@@ -3735,18 +3748,23 @@ class Projection(GeneralLoops):
         self.written[fn["id"]] = set()
         params = list(chain(self.nodes, fn["first"])) if fn["first"] >= 0 else []
         names = {p["symbol"]: i for i, p in enumerate(params) if p["kind"] == 4 and self.exclusive(p["type_id"])}
-        found, pending = set(), [fn["right"]]
+        found, pending, seen = set(), [fn["right"]], set()
 
         def owner(n):
+            passed = set()
             while n["kind"] in (18, 21, 22, 23) and n["left"] >= 0:
+                require(n["id"] not in passed, "cyclic place")
+                passed.add(n["id"])
                 n = row(self.nodes, n["left"])
             if n["kind"] == 17 and n["symbol"] in names:
                 found.add(names[n["symbol"]])
 
         while pending:
             i = pending.pop()
-            if i < 0:
+            # A changed tree can lead back to a node, and the walk has to end.
+            if i < 0 or i in seen:
                 continue
+            seen.add(i)
             n = row(self.nodes, i)
             if n["kind"] == 36:
                 owner(row(self.nodes, n["left"]))
@@ -11933,6 +11951,8 @@ def project_root(ir, root, *, specialization=False, separate_masks=False, genera
     for key, table in tables.items():
         checked[key] = [table.used[i] for i in sorted(table.used)]
     walk_parameters(evidence["functions"][0])
+    require("walks" not in fn or "deep" in fn or not limited_queries(evidence["functions"]),
+            "a recursive query over another table than its caller needs a limit for each loop")
     return Capture(parameters, fn["results"], project.definitions, evidence, checked)
 
 

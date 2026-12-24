@@ -101,6 +101,35 @@ def kept_field(term):
     return before, lemma, (rows, changed, field, value, row, column)
 
 
+def row_edit(book, term):
+    """An equal form of a store or of a table after it, and the lemma with its arguments.
+
+    A replaced field keeps the length of its table. The bound check of the
+    store comes first, so an absent row still faults.
+    """
+    if term.name == "Semantics_3a_set__row":
+        args, lemma = term.args, "E.checked"
+        value = Term(".Semantics_3a_Good", (Term(".Semantics_3a_Table", (Term("Semantics_3a_replaced", args),)),))
+    elif term.name == "Semantics_3a_set__constant":
+        args, lemma = term.args, "E.constant"
+        value = Term(".Semantics_3a_Good", (Term(".Semantics_3a_Table", (Term("Semantics_3a_replaced__by", args),)),))
+    elif args := stored_field(term):
+        lemma, value = "E.stored", book.quote(book.invoke("RowEdit_3a_written", args))
+    elif term.name == "Semantics_3a_rows" and term.args[0].name in STORES:
+        args = term.args[0].args
+        lemma = "E.length_by" if term.args[0].name.endswith("__by") else "E.length"
+        return Term("Semantics_3a_rows", args[:1]), lemma, args, ()
+    elif (term.name == "Bits_3a_low" and term.args[1].name == "Semantics_3a_sum"
+            and term.args[0] == term.args[1].args[0]):
+        return term.args[1], "E.narrow_sum", term.args[1].args, ()
+    elif kept := kept_field(term):
+        return *kept, ("{==}",)
+    else:
+        return None
+    inside = Term("Nat.cmp", (args[1], Term("Semantics_3a_rows", args[:1])))
+    return Term("Semantics_3a_within", (Term("Cmp.is__lt", (inside,)), value)), lemma, args, ()
+
+
 class Repeated(Exception):
     """A decision is needed again below the branch that made it."""
 
@@ -342,40 +371,12 @@ class Search:
         return None
 
     def row_edit(self, data):
-        # A replaced field keeps the length of its table. The bound check
-        # of the store comes first, so an absent row still faults.
         for expression in data:
             for term in terms(expression):
-                if term.name == "Semantics_3a_set__row":
-                    args = term.args
-                    table = Term(".Semantics_3a_Table", (Term("Semantics_3a_replaced", args),))
-                    lemma, value = "E.checked", Term(".Semantics_3a_Good", (table,))
-                elif term.name == "Semantics_3a_set__constant":
-                    args = term.args
-                    table = Term(".Semantics_3a_Table", (Term("Semantics_3a_replaced__by", args),))
-                    lemma, value = "E.constant", Term(".Semantics_3a_Good", (table,))
-                elif args := stored_field(term):
-                    lemma, value = "E.stored", self.book.quote(self.book.invoke("RowEdit_3a_written", args))
-                elif term.name == "Semantics_3a_rows" and term.args[0].name in STORES:
-                    args = term.args[0].args
-                    lemma = "E.length_by" if term.args[0].name.endswith("__by") else "E.length"
-                    after = Term("Semantics_3a_rows", args[:1])
-                elif (term.name == "Bits_3a_low" and term.args[1].name == "Semantics_3a_sum"
-                        and term.args[0] == term.args[1].args[0]):
-                    after = term.args[1]
+                if edit := row_edit(self.book, term):
+                    after, lemma, args, facts = edit
                     self.used_guards.add("edit")
-                    return term, after, f"E.narrow_sum({', '.join(x.pretty() for x in after.args)})"
-                elif kept := kept_field(term):
-                    after, lemma, args = kept
-                    self.used_guards.add("edit")
-                    return term, after, f"{lemma}({', '.join(x.pretty() for x in args)}, {{==}})"
-                else:
-                    continue
-                if not lemma.startswith("E.length"):
-                    inside = Term("Nat.cmp", (args[1], Term("Semantics_3a_rows", args[:1])))
-                    after = Term("Semantics_3a_within", (Term("Cmp.is__lt", (inside,)), value))
-                self.used_guards.add("edit")
-                return term, after, f"{lemma}({', '.join(x.pretty() for x in args)})"
+                    return term, after, f"{lemma}({', '.join([*(x.pretty() for x in args), *facts])})"
         return None
 
     def covered(self, data, bindings, args, tests, valid):

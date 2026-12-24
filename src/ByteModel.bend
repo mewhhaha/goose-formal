@@ -1,4 +1,5 @@
 import Base
+import ./Backedge.bend as P
 import ./Bits.bend as B
 import ./Bounds.bend as A
 import ./ByteMachine.bend as C
@@ -43,6 +44,8 @@ type V is Data:
 type Env is Data:
   Base{}
   Bind{index: Nat, value: V, prev: Env}
+  # A new round of a loop. The model lists the first locals again.
+  Again{width: Nat, prev: Env}
 
 type Stack is Data:
   Empty{}
@@ -77,6 +80,7 @@ def locals(env: Env) -> W.Locals:
   match env:
     case Base{}: W.BaseLocals{}
     case Bind{i,v,prev}: W.SetAt{i,slot(v),locals(prev)}
+    case Again{n,prev}: W.prefix(n,locals(prev))
 
 def operands(s: Stack) -> W.Stack:
   match s:
@@ -116,6 +120,7 @@ def frame(env: Env, +sp: Nat) -> C.Env:
   match env:
     case Base{}: C.Base{}
     case Bind{i,v,prev}: C.Bind{i,number(v,sp),frame(prev,sp)}
+    case Again{_,prev}: frame(prev,sp)
 
 def values(s: Stack, +sp: Nat) -> C.Stack:
   match s:
@@ -173,6 +178,7 @@ def Framed(env: Env, +memory: List<&2,Nat>) -> Data:
   match env:
     case Base{}: Unit
     case Bind{_,v,prev}: +Sigma<Sound(v,memory), _ => Framed(prev,memory)>
+    case Again{_,prev}: Framed(prev,memory)
 
 def Stacked(s: Stack, +memory: List<&2,Nat>) -> Data:
   match s:
@@ -189,18 +195,32 @@ def Same(f: Flow, +c: C.Flow, +memory: List<&2,Nat>, +sp: Nat) -> Type:
     case Trap{}: Unit
     case Other{_}: Unit
 
-# Limits of the model's loops, which no rule here uses.
+# Limits of the model's loops. Deep means inside a round, where the model
+# has rules only for the call that follows moved arrays.
 type Knobs is Data:
-  Knobs{m: Nat, limit: Nat, inner: Nat, budget: Nat}
+  Knobs{m: Nat, limit: Nat, inner: Nat, budget: Nat, deep: Bool}
 
 def advance(i: W.Instr, s: W.Stack, ls: W.Locals, k: Knobs) -> W.Flow:
   match k:
-    case Knobs{m,_,_,budget}: W.advance_step(i,s,ls,state(),m,budget)
+    case Knobs{m,_,_,budget,_}: W.advance_step(i,s,ls,state(),m,budget)
+
+def engine(deep: Bool, code: W.Code, f: W.Flow, m: Nat, limit: Nat, inner: Nat, budget: Nat) -> W.Flow:
+  match deep:
+    case False{}: W.machine(~W.bounded,code,f,m,limit,inner,budget)
+    case True{}: W.machine(~W.nested,code,f,m,limit,inner,budget)
 
 def go(code: W.Code, f: W.Flow, k: Knobs) -> W.Flow:
   match k:
-    case Knobs{m,limit,inner,budget}:
-      W.machine(~W.bounded,code,f,m,limit,inner,budget)
+    case Knobs{m,limit,inner,budget,deep}: engine(deep,code,f,m,limit,inner,budget)
+
+# What the model does with a loop, given its body.
+def handling(+b: W.Code, +ls: W.Locals, k: Knobs) -> W.Flow:
+  match k:
+    case Knobs{+m,+limit,+inner,+budget,False{}}:
+      W.bounded(b,ls,state(),engine(False{},b,W.Run{ls,W.EmptyStack{},state()},m,limit,inner,budget),m,limit)
+    case Knobs{+m,+limit,+inner,+budget,True{}}:
+      W.nested(b,ls,state(),engine(True{},b,W.Run{ls,W.EmptyStack{},state()},m,limit,inner,budget),m,limit)
+
 
 # The instructions with a rule on bytes. Relation covers the i64
 # instructions that the model computes from two plain numbers.
@@ -355,6 +375,7 @@ def look(env: Env, +i: Nat) -> Maybe<&2,V>:
   match env:
     case Base{}: None{}
     case Bind{k,v,prev}: Bool.pick(Maybe<&2,V>,Nat.is_eq(i,k),Some{v},look(prev,i))
+    case Again{_,prev}: look(prev,i)
 
 def pushed(v: Maybe<&2,V>, env: Env, s: Stack) -> Flow:
   match v:
@@ -517,6 +538,9 @@ def looked(env: Env, +i: Nat) -> {W.get(locals(env),i) == slots(look(env,i)) : W
       %Equal.sym(W.Slot,W.get(locals(prev),i),slots(look(prev,i)),looked(prev,i)) :
         {Bool.pick(W.Slot,Nat.is_eq(i,k),slot(v),_) == slots(Bool.pick(Maybe<&2,V>,Nat.is_eq(i,k),Some{v},look(prev,i))) : W.Slot}
       found(Nat.is_eq(i,k),v,look(prev,i))
+    case Again{+n,+prev}:
+      Equal.trans(W.Slot,W.get(W.prefix(n,locals(prev)),i),W.get(locals(prev),i),slots(look(prev,i)),
+        P.prefix_preserves(n,locals(prev),i),looked(prev,i))
 
 def pushes(v: Maybe<&2,V>, +env: Env, +s: Stack) ->
   {flow(pushed(v,env,s)) == W.push(slots(v),locals(env),operands(s),state()) : W.Flow}:
@@ -574,628 +598,628 @@ def Models(op: Op, s: Stack, +env: Env, +k: Knobs) -> Type:
 
 def models_constant(c: Constant, s: Stack, +env: Env, k: Knobs) -> Models(Literal{c},s,env,k):
   match c s k:
-    case No{} Empty{} Knobs{_,_,_,_}: {==}
-    case No{} Push{Bit{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case No{} Push{Bit{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case No{} Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case No{} Push{Byte{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case No{} Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case No{} Push{Word{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case No{} Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case No{} Push{Big{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case No{} Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case No{} Push{Long{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case No{} Push{Place{_,_,_},_} Knobs{_,_,_,_}: {==}
-    case No{} Push{Pointer{},_} Knobs{_,_,_,_}: {==}
-    case No{} Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case No{} Push{Upper{},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case No{} Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case No{} Push{Table{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case No{} Push{Floor{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case No{} Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case No{} Push{Low{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case No{} Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case No{} Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case No{} Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Yes{} Empty{} Knobs{_,_,_,_}: {==}
-    case Yes{} Push{Bit{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Yes{} Push{Bit{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Yes{} Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Yes{} Push{Byte{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Yes{} Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Yes{} Push{Word{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Yes{} Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Yes{} Push{Big{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Yes{} Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Yes{} Push{Long{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Yes{} Push{Place{_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Yes{} Push{Pointer{},_} Knobs{_,_,_,_}: {==}
-    case Yes{} Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Yes{} Push{Upper{},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Yes{} Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Yes{} Push{Table{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Yes{} Push{Floor{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Yes{} Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Yes{} Push{Low{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Yes{} Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Yes{} Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Yes{} Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Small{_} Empty{} Knobs{_,_,_,_}: {==}
-    case Small{_} Push{Bit{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Small{_} Push{Bit{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Small{_} Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Small{_} Push{Byte{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Small{_} Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Small{_} Push{Word{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Small{_} Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Small{_} Push{Big{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Small{_} Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Small{_} Push{Long{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Small{_} Push{Place{_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Small{_} Push{Pointer{},_} Knobs{_,_,_,_}: {==}
-    case Small{_} Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Small{_} Push{Upper{},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Small{_} Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Small{_} Push{Table{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Small{_} Push{Floor{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Small{_} Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Small{_} Push{Low{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Small{_} Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Small{_} Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Small{_} Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Large{_} Empty{} Knobs{_,_,_,_}: {==}
-    case Large{_} Push{Bit{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Large{_} Push{Bit{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Large{_} Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Large{_} Push{Byte{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Large{_} Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Large{_} Push{Word{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Large{_} Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Large{_} Push{Big{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Large{_} Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Large{_} Push{Long{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Large{_} Push{Place{_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Large{_} Push{Pointer{},_} Knobs{_,_,_,_}: {==}
-    case Large{_} Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Large{_} Push{Upper{},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Large{_} Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Large{_} Push{Table{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Large{_} Push{Floor{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Large{_} Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Large{_} Push{Low{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Large{_} Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Large{_} Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Large{_} Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Wide{_} Empty{} Knobs{_,_,_,_}: {==}
-    case Wide{_} Push{Bit{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Wide{_} Push{Bit{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Wide{_} Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Wide{_} Push{Byte{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Wide{_} Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Wide{_} Push{Word{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Wide{_} Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Wide{_} Push{Big{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Wide{_} Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Wide{_} Push{Long{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Wide{_} Push{Place{_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Wide{_} Push{Pointer{},_} Knobs{_,_,_,_}: {==}
-    case Wide{_} Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Wide{_} Push{Upper{},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Wide{_} Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Wide{_} Push{Table{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Wide{_} Push{Floor{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Wide{_} Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Wide{_} Push{Low{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Wide{_} Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Wide{_} Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Wide{_} Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Count{} Empty{} Knobs{_,_,_,_}: {==}
-    case Count{} Push{Bit{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Count{} Push{Bit{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Count{} Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Count{} Push{Byte{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Count{} Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Count{} Push{Word{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Count{} Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Count{} Push{Big{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Count{} Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Count{} Push{Long{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Count{} Push{Place{_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Count{} Push{Pointer{},_} Knobs{_,_,_,_}: {==}
-    case Count{} Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Count{} Push{Upper{},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Count{} Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Count{} Push{Table{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Count{} Push{Floor{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Count{} Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Count{} Push{Low{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Count{} Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Count{} Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Count{} Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Aliases{} Empty{} Knobs{_,_,_,_}: {==}
-    case Aliases{} Push{Bit{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Aliases{} Push{Bit{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Aliases{} Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Aliases{} Push{Byte{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Aliases{} Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Aliases{} Push{Word{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Aliases{} Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Aliases{} Push{Big{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Aliases{} Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Aliases{} Push{Long{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Aliases{} Push{Place{_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Aliases{} Push{Pointer{},_} Knobs{_,_,_,_}: {==}
-    case Aliases{} Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Aliases{} Push{Upper{},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Aliases{} Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Aliases{} Push{Table{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Aliases{} Push{Floor{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Aliases{} Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Aliases{} Push{Low{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Aliases{} Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Aliases{} Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Aliases{} Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
+    case No{} Empty{} Knobs{_,_,_,_,_}: {==}
+    case No{} Push{Bit{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case No{} Push{Bit{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case No{} Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case No{} Push{Byte{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case No{} Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case No{} Push{Word{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case No{} Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case No{} Push{Big{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case No{} Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case No{} Push{Long{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case No{} Push{Place{_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case No{} Push{Pointer{},_} Knobs{_,_,_,_,_}: {==}
+    case No{} Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case No{} Push{Upper{},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case No{} Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case No{} Push{Table{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case No{} Push{Floor{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case No{} Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case No{} Push{Low{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case No{} Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case No{} Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case No{} Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Yes{} Empty{} Knobs{_,_,_,_,_}: {==}
+    case Yes{} Push{Bit{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Yes{} Push{Bit{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Yes{} Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Yes{} Push{Byte{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Yes{} Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Yes{} Push{Word{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Yes{} Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Yes{} Push{Big{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Yes{} Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Yes{} Push{Long{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Yes{} Push{Place{_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Yes{} Push{Pointer{},_} Knobs{_,_,_,_,_}: {==}
+    case Yes{} Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Yes{} Push{Upper{},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Yes{} Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Yes{} Push{Table{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Yes{} Push{Floor{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Yes{} Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Yes{} Push{Low{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Yes{} Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Yes{} Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Yes{} Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Small{_} Empty{} Knobs{_,_,_,_,_}: {==}
+    case Small{_} Push{Bit{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Small{_} Push{Bit{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Small{_} Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Small{_} Push{Byte{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Small{_} Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Small{_} Push{Word{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Small{_} Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Small{_} Push{Big{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Small{_} Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Small{_} Push{Long{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Small{_} Push{Place{_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Small{_} Push{Pointer{},_} Knobs{_,_,_,_,_}: {==}
+    case Small{_} Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Small{_} Push{Upper{},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Small{_} Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Small{_} Push{Table{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Small{_} Push{Floor{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Small{_} Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Small{_} Push{Low{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Small{_} Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Small{_} Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Small{_} Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Large{_} Empty{} Knobs{_,_,_,_,_}: {==}
+    case Large{_} Push{Bit{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Large{_} Push{Bit{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Large{_} Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Large{_} Push{Byte{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Large{_} Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Large{_} Push{Word{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Large{_} Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Large{_} Push{Big{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Large{_} Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Large{_} Push{Long{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Large{_} Push{Place{_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Large{_} Push{Pointer{},_} Knobs{_,_,_,_,_}: {==}
+    case Large{_} Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Large{_} Push{Upper{},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Large{_} Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Large{_} Push{Table{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Large{_} Push{Floor{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Large{_} Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Large{_} Push{Low{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Large{_} Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Large{_} Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Large{_} Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Wide{_} Empty{} Knobs{_,_,_,_,_}: {==}
+    case Wide{_} Push{Bit{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Wide{_} Push{Bit{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Wide{_} Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Wide{_} Push{Byte{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Wide{_} Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Wide{_} Push{Word{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Wide{_} Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Wide{_} Push{Big{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Wide{_} Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Wide{_} Push{Long{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Wide{_} Push{Place{_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Wide{_} Push{Pointer{},_} Knobs{_,_,_,_,_}: {==}
+    case Wide{_} Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Wide{_} Push{Upper{},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Wide{_} Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Wide{_} Push{Table{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Wide{_} Push{Floor{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Wide{_} Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Wide{_} Push{Low{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Wide{_} Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Wide{_} Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Wide{_} Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Count{} Empty{} Knobs{_,_,_,_,_}: {==}
+    case Count{} Push{Bit{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Count{} Push{Bit{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Count{} Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Count{} Push{Byte{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Count{} Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Count{} Push{Word{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Count{} Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Count{} Push{Big{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Count{} Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Count{} Push{Long{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Count{} Push{Place{_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Count{} Push{Pointer{},_} Knobs{_,_,_,_,_}: {==}
+    case Count{} Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Count{} Push{Upper{},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Count{} Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Count{} Push{Table{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Count{} Push{Floor{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Count{} Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Count{} Push{Low{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Count{} Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Count{} Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Count{} Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Aliases{} Empty{} Knobs{_,_,_,_,_}: {==}
+    case Aliases{} Push{Bit{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Aliases{} Push{Bit{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Aliases{} Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Aliases{} Push{Byte{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Aliases{} Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Aliases{} Push{Word{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Aliases{} Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Aliases{} Push{Big{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Aliases{} Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Aliases{} Push{Long{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Aliases{} Push{Place{_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Aliases{} Push{Pointer{},_} Knobs{_,_,_,_,_}: {==}
+    case Aliases{} Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Aliases{} Push{Upper{},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Aliases{} Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Aliases{} Push{Table{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Aliases{} Push{Floor{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Aliases{} Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Aliases{} Push{Low{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Aliases{} Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Aliases{} Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Aliases{} Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
 
 def models_set(s: Stack, +n: Nat, +env: Env, k: Knobs) -> Models(Set{n},s,env,k):
   match s k:
-    case Empty{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},_} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
+    case Empty{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
 
 def models_tee(s: Stack, +n: Nat, +env: Env, k: Knobs) -> Models(Tee{n},s,env,k):
   match s k:
-    case Empty{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},_} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
+    case Empty{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
 
 def models_drop(s: Stack, +env: Env, k: Knobs) -> Models(Drop{},s,env,k):
   match s k:
-    case Empty{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},_} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
+    case Empty{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
 
 def models_write(s: Stack, +env: Env, k: Knobs) -> Models(WriteSP{},s,env,k):
   match s k:
-    case Empty{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},_} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
+    case Empty{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
 
 def models_zero32(s: Stack, +env: Env, k: Knobs) -> Models(Zero32{},s,env,k):
   match s k:
-    case Empty{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},_} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
+    case Empty{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
 
 def models_zero64(s: Stack, +env: Env, k: Knobs) -> Models(Zero64{},s,env,k):
   match s k:
-    case Empty{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},_} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
+    case Empty{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
 
 def models_branch(s: Stack, +d: Nat, +env: Env, k: Knobs) -> Models(Br{d},s,env,k):
   match s k:
-    case Empty{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},_} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
+    case Empty{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
 
 def models_choice(s: Stack, +d: Nat, +env: Env, k: Knobs) -> Models(BrIf{d},s,env,k):
   match s k:
-    case Empty{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},_} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
+    case Empty{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
 
 def models_add(s: Stack, +env: Env, k: Knobs) -> Models(Add32{},s,env,k):
   match s k:
-    case Empty{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Place{+a,0n,+r},+s}} Knobs{_,_,_,_}: moves(M.get(r,1n),a,1n,r,env,s)
-    case Push{Bit{True{}},Push{Place{_,1n+_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Cell{+a,0n,+st,+cs,+ys},+s}} Knobs{_,_,_,_}: moves_cell(M.get(L.row(cs,ys),1n),a,1n,st,cs,ys,env,s)
-    case Push{Bit{True{}},Push{Cell{_,1n+_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{+n},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{+n},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{+n},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{+n},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{+n},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{+n},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{+n},Push{Place{+a,0n,+r},+s}} Knobs{_,_,_,_}: moves(M.get(r,n),a,n,r,env,s)
-    case Push{Byte{+n},Push{Place{_,1n+_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{+n},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{+n},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{+n},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{+n},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{+n},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{+n},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{+n},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{+n},Push{Cell{+a,0n,+st,+cs,+ys},+s}} Knobs{_,_,_,_}: moves_cell(M.get(L.row(cs,ys),n),a,n,st,cs,ys,env,s)
-    case Push{Byte{+n},Push{Cell{_,1n+_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{+n},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Big{+n},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{+n},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{+n},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{+n},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{+n},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{+n},Push{Place{+a,0n,+r},+s}} Knobs{_,_,_,_}: moves(M.get(r,n),a,n,r,env,s)
-    case Push{Big{+n},Push{Place{_,1n+_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{+n},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{+n},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{+n},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{+n},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{+n},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{+n},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{+n},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{+n},Push{Cell{+a,0n,+st,+cs,+ys},+s}} Knobs{_,_,_,_}: moves_cell(M.get(L.row(cs,ys),n),a,n,st,cs,ys,env,s)
-    case Push{Big{+n},Push{Cell{_,1n+_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Floor{_,_,M.Last{},_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Floor{_,_,M.Column{_,_,_,_},_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
+    case Empty{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Place{+a,0n,+r},+s}} Knobs{_,_,_,_,_}: moves(M.get(r,1n),a,1n,r,env,s)
+    case Push{Bit{True{}},Push{Place{_,1n+_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Cell{+a,0n,+st,+cs,+ys},+s}} Knobs{_,_,_,_,_}: moves_cell(M.get(L.row(cs,ys),1n),a,1n,st,cs,ys,env,s)
+    case Push{Bit{True{}},Push{Cell{_,1n+_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{+n},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{+n},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{+n},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{+n},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{+n},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{+n},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{+n},Push{Place{+a,0n,+r},+s}} Knobs{_,_,_,_,_}: moves(M.get(r,n),a,n,r,env,s)
+    case Push{Byte{+n},Push{Place{_,1n+_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{+n},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{+n},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{+n},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{+n},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{+n},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{+n},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{+n},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{+n},Push{Cell{+a,0n,+st,+cs,+ys},+s}} Knobs{_,_,_,_,_}: moves_cell(M.get(L.row(cs,ys),n),a,n,st,cs,ys,env,s)
+    case Push{Byte{+n},Push{Cell{_,1n+_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{+n},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{+n},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{+n},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{+n},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{+n},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{+n},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{+n},Push{Place{+a,0n,+r},+s}} Knobs{_,_,_,_,_}: moves(M.get(r,n),a,n,r,env,s)
+    case Push{Big{+n},Push{Place{_,1n+_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{+n},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{+n},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{+n},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{+n},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{+n},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{+n},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{+n},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{+n},Push{Cell{+a,0n,+st,+cs,+ys},+s}} Knobs{_,_,_,_,_}: moves_cell(M.get(L.row(cs,ys),n),a,n,st,cs,ys,env,s)
+    case Push{Big{+n},Push{Cell{_,1n+_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Floor{_,_,M.Last{},_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Floor{_,_,M.Column{_,_,_,_},_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
 
 def models_load(s: Stack, +wide: Bool, +o: W.Immediate, +env: Env, k: Knobs) -> Models(Load{wide,o},s,env,k):
   match s k:
-    case Empty{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},_} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},_} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},_} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},_} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},_} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},_} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},_} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},_} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Cell{+a,+at,+st,+cs,+ys},+s} Knobs{_,_,_,_}:
+    case Empty{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{+a,+at,+st,+cs,+ys},+s} Knobs{_,_,_,_,_}:
       Equal.trans(W.Flow,flow(fetched(M.get(L.row(cs,ys),Nat.add(at,W.number(o))),wide,env,s)),
         M.taken(M.get(L.row(cs,ys),Nat.add(at,W.number(o))),wide,locals(env),operands(s),state()),
         W.load_field(W.field(W.project(M.schema(cs),ys),Nat.add(at,W.number(o))),wide,locals(env),operands(s),state()),
@@ -1203,7 +1227,7 @@ def models_load(s: Stack, +wide: Bool, +o: W.Immediate, +env: Env, k: Knobs) -> 
         Equal.sym(W.Flow,W.load_field(W.field(W.project(M.schema(cs),ys),Nat.add(at,W.number(o))),wide,locals(env),operands(s),state()),
           M.taken(M.get(L.row(cs,ys),Nat.add(at,W.number(o))),wide,locals(env),operands(s),state()),
           L.loaded(cs,ys,Nat.add(at,W.number(o)),wide,locals(env),operands(s),state())))
-    case Push{Place{+a,+at,+r},+s} Knobs{_,_,_,_}:
+    case Push{Place{+a,+at,+r},+s} Knobs{_,_,_,_,_}:
       Equal.trans(W.Flow,flow(fetched(M.get(r,Nat.add(at,W.number(o))),wide,env,s)),
         M.taken(M.get(r,Nat.add(at,W.number(o))),wide,locals(env),operands(s),state()),
         W.load_field(W.field(M.readonly(r),Nat.add(at,W.number(o))),wide,locals(env),operands(s),state()),
@@ -1214,53 +1238,53 @@ def models_load(s: Stack, +wide: Bool, +o: W.Immediate, +env: Env, k: Knobs) -> 
 
 def models_here(s: Stack, wide: Bool, +env: Env, k: Knobs) -> Models(Here{wide},s,env,k):
   match s wide k:
-    case Empty{} True{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},_} True{} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},_} True{} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},_} True{} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},_} True{} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},_} True{} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},_} True{} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},_} True{} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},_} True{} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},_} True{} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},_} True{} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},_} True{} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,M.Last{},_},_} True{} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,M.Column{_,_,_,_},_},_} True{} Knobs{_,_,_,_}: {==}
-    case Empty{} False{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},_} False{} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},_} False{} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},_} False{} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},_} False{} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},_} False{} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},_} False{} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},_} False{} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},_} False{} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},_} False{} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},_} False{} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},_} False{} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,M.Last{},_},_} False{} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,M.Column{_,_,_,_},_},_} False{} Knobs{_,_,_,_}: {==}
-    case Push{Cell{+a,+at,+st,+cs,+ys},+s} True{} Knobs{_,_,_,_}:
+    case Empty{} True{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},_} True{} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},_} True{} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},_} True{} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},_} True{} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},_} True{} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},_} True{} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},_} True{} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},_} True{} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},_} True{} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},_} True{} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},_} True{} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,M.Last{},_},_} True{} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,M.Column{_,_,_,_},_},_} True{} Knobs{_,_,_,_,_}: {==}
+    case Empty{} False{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},_} False{} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},_} False{} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},_} False{} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},_} False{} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},_} False{} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},_} False{} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},_} False{} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},_} False{} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},_} False{} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},_} False{} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},_} False{} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,M.Last{},_},_} False{} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,M.Column{_,_,_,_},_},_} False{} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{+a,+at,+st,+cs,+ys},+s} True{} Knobs{_,_,_,_,_}:
       Equal.trans(W.Flow,flow(fetched(M.get(L.row(cs,ys),at),True{},env,s)),M.taken(M.get(L.row(cs,ys),at),True{},locals(env),operands(s),state()),
         W.load_field(W.field(W.project(M.schema(cs),ys),at),True{},locals(env),operands(s),state()),fetches(M.get(L.row(cs,ys),at),True{},env,s),
         Equal.sym(W.Flow,W.load_field(W.field(W.project(M.schema(cs),ys),at),True{},locals(env),operands(s),state()),
           M.taken(M.get(L.row(cs,ys),at),True{},locals(env),operands(s),state()),
           L.loaded(cs,ys,at,True{},locals(env),operands(s),state())))
-    case Push{Cell{+a,+at,+st,+cs,+ys},+s} False{} Knobs{_,_,_,_}:
+    case Push{Cell{+a,+at,+st,+cs,+ys},+s} False{} Knobs{_,_,_,_,_}:
       Equal.trans(W.Flow,flow(fetched(M.get(L.row(cs,ys),at),False{},env,s)),M.taken(M.get(L.row(cs,ys),at),False{},locals(env),operands(s),state()),
         W.load_field(W.field(W.project(M.schema(cs),ys),at),False{},locals(env),operands(s),state()),fetches(M.get(L.row(cs,ys),at),False{},env,s),
         Equal.sym(W.Flow,W.load_field(W.field(W.project(M.schema(cs),ys),at),False{},locals(env),operands(s),state()),
           M.taken(M.get(L.row(cs,ys),at),False{},locals(env),operands(s),state()),
           L.loaded(cs,ys,at,False{},locals(env),operands(s),state())))
-    case Push{Place{+a,+at,+r},+s} True{} Knobs{_,_,_,_}:
+    case Push{Place{+a,+at,+r},+s} True{} Knobs{_,_,_,_,_}:
       Equal.trans(W.Flow,flow(fetched(M.get(r,at),True{},env,s)),M.taken(M.get(r,at),True{},locals(env),operands(s),state()),
         W.load_field(W.field(M.readonly(r),at),True{},locals(env),operands(s),state()),fetches(M.get(r,at),True{},env,s),
         Equal.sym(W.Flow,W.load_field(W.field(M.readonly(r),at),True{},locals(env),operands(s),state()),
           M.taken(M.get(r,at),True{},locals(env),operands(s),state()),
           M.immutable(r,at,True{},locals(env),operands(s),state())))
-    case Push{Place{+a,+at,+r},+s} False{} Knobs{_,_,_,_}:
+    case Push{Place{+a,+at,+r},+s} False{} Knobs{_,_,_,_,_}:
       Equal.trans(W.Flow,flow(fetched(M.get(r,at),False{},env,s)),M.taken(M.get(r,at),False{},locals(env),operands(s),state()),
         W.load_field(W.field(M.readonly(r),at),False{},locals(env),operands(s),state()),fetches(M.get(r,at),False{},env,s),
         Equal.sym(W.Flow,W.load_field(W.field(M.readonly(r),at),False{},locals(env),operands(s),state()),
@@ -1284,33 +1308,33 @@ def follows_pointer(field: Maybe<&2,M.Value>, +env: Env, +s: Stack) ->
 
 def models_word(s: Stack, +env: Env, k: Knobs) -> Models(Word32{},s,env,k):
   match s k:
-    case Empty{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{+a,+at,+r},+s} Knobs{_,_,_,_}:
+    case Empty{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{+a,+at,+r},+s} Knobs{_,_,_,_,_}:
       Equal.trans(W.Flow,flow(followed(M.get(r,at),env,s)),M.got(M.get(r,at),M.Load32{},locals(env),operands(s),state()),
         W.push(W.loaded32(W.field(M.readonly(r),at)),locals(env),operands(s),state()),follows_pointer(M.get(r,at),env,s),
         Equal.sym(W.Flow,W.push(W.loaded32(W.field(M.readonly(r),at)),locals(env),operands(s),state()),
           M.got(M.get(r,at),M.Load32{},locals(env),operands(s),state()),M.immutable_part(r,at,M.Load32{},locals(env),operands(s),state())))
-    case Push{Pointer{},_} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{+a,+at,+st,+cs,+ys},+s} Knobs{_,_,_,_}:
+    case Push{Pointer{},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{+a,+at,+st,+cs,+ys},+s} Knobs{_,_,_,_,_}:
       Equal.trans(W.Flow,flow(followed(M.get(L.row(cs,ys),at),env,s)),M.got(M.get(L.row(cs,ys),at),M.Load32{},locals(env),operands(s),state()),
         W.push(W.loaded32(W.field(W.project(M.schema(cs),ys),at)),locals(env),operands(s),state()),follows_pointer(M.get(L.row(cs,ys),at),env,s),
         Equal.sym(W.Flow,W.push(W.loaded32(W.field(W.project(M.schema(cs),ys),at)),locals(env),operands(s),state()),
@@ -1318,428 +1342,428 @@ def models_word(s: Stack, +env: Env, k: Knobs) -> Models(Word32{},s,env,k):
 
 def models_tag(s: Stack, +env: Env, k: Knobs) -> Models(Tag{},s,env,k):
   match s k:
-    case Empty{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},_} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
+    case Empty{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
 
 def models_wrap(s: Stack, +env: Env, k: Knobs) -> Models(Wrap{},s,env,k):
   match s k:
-    case Empty{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},_} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
+    case Empty{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
 
 def models_widen(s: Stack, +env: Env, k: Knobs) -> Models(Widen{},s,env,k):
   match s k:
-    case Empty{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},_} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
+    case Empty{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
 
 def models_restore(s: Stack, +env: Env, k: Knobs) -> Models(Restore{},s,env,k):
   match s k:
-    case Empty{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},_} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
+    case Empty{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
 
 def models_abort(s: Stack, +t: W.Immediate, +env: Env, k: Knobs) -> Models(Abort{t},s,env,k):
   match s k:
-    case Empty{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},_} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
+    case Empty{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
 
 def models_dead(s: Stack, +t: W.Immediate, +env: Env, k: Knobs) -> Models(Dead{t},s,env,k):
   match s k:
-    case Empty{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
+    case Empty{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
 
 def models_shift64(s: Stack, +env: Env, k: Knobs) -> Models(Shift64{},s,env,k):
   match s k:
-    case Empty{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},_} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Table{_,_,M.Last{},_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Table{_,_,M.Column{_,_,_,_},_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
+    case Empty{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Table{_,_,M.Last{},_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Table{_,_,M.Column{_,_,_,_},_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
 
 def shifts(b: Bool, +n: Nat, +i: Nat, +env: Env, +s: Stack) ->
   {flow(shifted(b,n,i,env,s)) ==
@@ -1750,2590 +1774,2590 @@ def shifts(b: Bool, +n: Nat, +i: Nat, +env: Env, +s: Stack) ->
 
 def models_shift32(s: Stack, +env: Env, k: Knobs) -> Models(Shift32{},s,env,k):
   match s k:
-    case Empty{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{+n},Push{Low{+i},+s}} Knobs{_,_,_,_}: shifts(Nat.is_lt(n,32n),n,i,env,s)
-    case Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},_} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
+    case Empty{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{+n},Push{Low{+i},+s}} Knobs{_,_,_,_,_}: shifts(Nat.is_lt(n,32n),n,i,env,s)
+    case Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
 
 def models_times32(s: Stack, +env: Env, k: Knobs) -> Models(Times32{},s,env,k):
   match s k:
-    case Empty{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Bit{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},_} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
+    case Empty{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Bit{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
 
 def models_eq32(s: Stack, +env: Env, k: Knobs) -> Models(Compare{Eq32{}},s,env,k):
   match s k:
-    case Empty{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
+    case Empty{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
 
 def models_ne32(s: Stack, +env: Env, k: Knobs) -> Models(Compare{Ne32{}},s,env,k):
   match s k:
-    case Empty{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
+    case Empty{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
 
 def models_lts32(s: Stack, +env: Env, k: Knobs) -> Models(Compare{LtS32{}},s,env,k):
   match s k:
-    case Empty{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
+    case Empty{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
 
 def models_gts32(s: Stack, +env: Env, k: Knobs) -> Models(Compare{GtS32{}},s,env,k):
   match s k:
-    case Empty{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
+    case Empty{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
 
 def models_les32(s: Stack, +env: Env, k: Knobs) -> Models(Compare{LeS32{}},s,env,k):
   match s k:
-    case Empty{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
+    case Empty{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
 
 def models_ges32(s: Stack, +env: Env, k: Knobs) -> Models(Compare{GeS32{}},s,env,k):
   match s k:
-    case Empty{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
+    case Empty{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
 
 def models_lt32(s: Stack, +env: Env, k: Knobs) -> Models(Compare{Lt32{}},s,env,k):
   match s k:
-    case Empty{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
+    case Empty{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
 
 def models_gt32(s: Stack, +env: Env, k: Knobs) -> Models(Compare{Gt32{}},s,env,k):
   match s k:
-    case Empty{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
+    case Empty{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
 
 def models_le32(s: Stack, +env: Env, k: Knobs) -> Models(Compare{Le32{}},s,env,k):
   match s k:
-    case Empty{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
+    case Empty{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
 
 def models_ge32(s: Stack, +env: Env, k: Knobs) -> Models(Compare{Ge32{}},s,env,k):
   match s k:
-    case Empty{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{True{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{False{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_}: {==}
+    case Empty{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{True{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{False{}},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Bit{True{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Bit{False{}},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Byte{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Word{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Big{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Long{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Place{_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Pointer{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Upper{},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Head{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Table{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Floor{_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Low{_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Scale{_,_},_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},Push{Cell{_,_,_,_,_},_}} Knobs{_,_,_,_,_}: {==}
 
 def models_compare(o: Order, +s: Stack, +env: Env, +k: Knobs) -> Models(Compare{o},s,env,k):
   match o:
@@ -4351,19 +4375,19 @@ def models_compare(o: Order, +s: Stack, +env: Env, +k: Knobs) -> Models(Compare{
 def models_numbers(r: Relation, +a: Nat, +b: Nat, +s: Stack, +env: Env, k: Knobs) ->
   Models(Pair{r},Push{Long{b},Push{Long{a},s}},env,k):
   match r k:
-    case Eq{} Knobs{_,_,_,_}: {==}
-    case Ne{} Knobs{_,_,_,_}: {==}
-    case LtS{} Knobs{_,_,_,_}: {==}
-    case GtS{} Knobs{_,_,_,_}: {==}
-    case LeS{} Knobs{_,_,_,_}: {==}
-    case GeS{} Knobs{_,_,_,_}: {==}
-    case Lt{} Knobs{_,_,_,_}: {==}
-    case Le{} Knobs{_,_,_,_}: {==}
-    case Ge{} Knobs{_,_,_,_}: {==}
-    case And{} Knobs{_,_,_,_}: {==}
-    case Or{} Knobs{_,_,_,_}: {==}
-    case Xor{} Knobs{_,_,_,_}: {==}
-    case Sub{} Knobs{_,_,_,_}: {==}
+    case Eq{} Knobs{_,_,_,_,_}: {==}
+    case Ne{} Knobs{_,_,_,_,_}: {==}
+    case LtS{} Knobs{_,_,_,_,_}: {==}
+    case GtS{} Knobs{_,_,_,_,_}: {==}
+    case LeS{} Knobs{_,_,_,_,_}: {==}
+    case GeS{} Knobs{_,_,_,_,_}: {==}
+    case Lt{} Knobs{_,_,_,_,_}: {==}
+    case Le{} Knobs{_,_,_,_,_}: {==}
+    case Ge{} Knobs{_,_,_,_,_}: {==}
+    case And{} Knobs{_,_,_,_,_}: {==}
+    case Or{} Knobs{_,_,_,_,_}: {==}
+    case Xor{} Knobs{_,_,_,_,_}: {==}
+    case Sub{} Knobs{_,_,_,_,_}: {==}
 
 def models_pair(s: Stack, +r: Relation, +env: Env, +k: Knobs) -> Models(Pair{r},s,env,k):
   match s:
@@ -4400,29 +4424,29 @@ def models_pair(s: Stack, +r: Relation, +env: Env, +k: Knobs) -> Models(Pair{r},
 def models_got(+n: Nat, s: Stack, +env: Env, k: Knobs) ->
   {model(Get{n},s,env,k) == W.push(W.get(locals(env),n),locals(env),operands(s),state()) : W.Flow}:
   match s k:
-    case Empty{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},_} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
+    case Empty{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
 
 def models_get(+n: Nat, +s: Stack, +env: Env, +k: Knobs) -> Models(Get{n},s,env,k):
   %Equal.sym(W.Flow,model(Get{n},s,env,k),W.push(W.get(locals(env),n),locals(env),operands(s),state()),models_got(n,s,env,k)) :
@@ -4433,29 +4457,29 @@ def models_get(+n: Nat, +s: Stack, +env: Env, +k: Knobs) -> Models(Get{n},s,env,
 
 def models_read(s: Stack, +env: Env, k: Knobs) -> Models(ReadSP{},s,env,k):
   match s k:
-    case Empty{} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Bit{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Place{_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Pointer{},_} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_}: {==}
-    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_}: {==}
-    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_}: {==}
+    case Empty{} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Bit{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Byte{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Word{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Big{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Long{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Place{_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Pointer{},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Upper{},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Head{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Table{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Floor{_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Low{_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Empty{}} Knobs{_,_,_,_,_}: {==}
+    case Push{Scale{_,_},Push{_,_}} Knobs{_,_,_,_,_}: {==}
+    case Push{Cell{_,_,_,_,_},_} Knobs{_,_,_,_,_}: {==}
 
 def models(op: Op, +s: Stack, +env: Env, +k: Knobs) -> Models(op,s,env,k):
   match op:
@@ -4492,6 +4516,9 @@ type Code is Data:
   End{}
   Do{op: Op, next: Code}
   Block{body: Code, next: Code}
+  # Width is the number of locals that the model lists again before each
+  # round. Bound is a local that has to be a plain i64 for its rule.
+  Loop{width: Nat, bound: Maybe<&2,Nat>, body: Code, next: Code}
   If32{yes: Code, no: Code, next: Code}
   If64{yes: Code, no: Code, next: Code}
   IfElse{yes: Code, no: Code, next: Code}
@@ -4504,6 +4531,7 @@ def code(p: Code) -> W.Code:
     case End{}: W.End{}
     case Do{op,p}: W.Step{instruction(op),code(p)}
     case Block{b,p}: W.Block{code(b),code(p)}
+    case Loop{_,_,b,p}: W.Loop{code(b),code(p)}
     case If32{y,n,p}: W.If32{code(y),code(n),code(p)}
     case If64{y,n,p}: W.If64{code(y),code(n),code(p)}
     case IfElse{y,n,p}: W.IfElse{code(y),code(n),code(p)}
@@ -4576,32 +4604,71 @@ def sized(n: Size) -> V:
     case Less{n}: Byte{n}
     case More{n}: Big{n}
 
-def run(p: Code, f: Flow, +k: Knobs) -> Flow:
+# Turn runs the rounds of a loop that starts with an empty stack.
+def run_by(~turn: @+n:Nat -> @+bound:Maybe<&2,Nat> -> @+b:Code -> @+env:Env -> @+k:Knobs -> Flow, p: Code, f: Flow, +k: Knobs) -> Flow:
   match p f:
     case End{} f: f
-    case +p Fork{b,l,r}: Fork{b,run(p,l,k),run(p,r,k)}
+    case +p Fork{b,l,r}: Fork{b,run_by(~turn,p,l,k),run_by(~turn,p,r,k)}
     case _ Jump{d,env}: Jump{d,env}
     case _ Trap{}: Trap{}
     case p Other{f}: Other{go(code(p),f,k)}
-    case Do{op,p} Run{env,s}: run(p,step(op,s,env,k),k)
-    case Block{b,p} Run{env,s}: run(p,restore(leave(run(b,Run{env,Empty{}},k)),s),k)
-    case If32{y,n,p} Run{+env,Push{Bit{b},+s}}: run(p,joined(Fork{b,run(y,Run{env,s},k),run(n,Run{env,s},k)},s),k)
-    case If64{y,n,p} Run{+env,Push{Bit{b},+s}}: run(p,joined(Fork{b,run(y,Run{env,s},k),run(n,Run{env,s},k)},s),k)
+    case Do{op,p} Run{env,s}: run_by(~turn,p,step(op,s,env,k),k)
+    case Block{b,p} Run{env,s}: run_by(~turn,p,restore(leave(run_by(~turn,b,Run{env,Empty{}},k)),s),k)
+    case Loop{+n,+bound,+b,p} Run{+env,Empty{}}: run_by(~turn,p,turn(n,bound,b,env,k),k)
+    case If32{y,n,p} Run{+env,Push{Bit{b},+s}}: run_by(~turn,p,joined(Fork{b,run_by(~turn,y,Run{env,s},k),run_by(~turn,n,Run{env,s},k)},s),k)
+    case If64{y,n,p} Run{+env,Push{Bit{b},+s}}: run_by(~turn,p,joined(Fork{b,run_by(~turn,y,Run{env,s},k),run_by(~turn,n,Run{env,s},k)},s),k)
     case IfElse{y,n,p} Run{+env,Push{Bit{b},s}}:
-      run(p,restore(leave(Fork{b,run(y,Run{env,Empty{}},k),run(n,Run{env,Empty{}},k)}),s),k)
+      run_by(~turn,p,restore(leave(Fork{b,run_by(~turn,y,Run{env,Empty{}},k),run_by(~turn,n,Run{env,Empty{}},k)}),s),k)
     case IfVoid{y,p} Run{+env,Push{Bit{b},s}}:
-      run(p,restore(leave(Fork{b,run(y,Run{env,Empty{}},k),Run{env,Empty{}}}),s),k)
-    case Call{_,+n,b,p} Run{+env,+s}: run(p,restore(resume(run(b,enter(n,s,Base{}),k),env),pending(n,s)),k)
-    case Resolve{_,p} Run{env,Push{Bit{_},Push{Place{a,o,r},s}}}: run(p,Fork{True{},Run{env,Push{Place{a,o,r},s}},Trap{}},k)
-    case Resolve{_,p} Run{env,Push{Byte{_},Push{Place{a,o,r},s}}}: run(p,Fork{True{},Run{env,Push{Place{a,o,r},s}},Trap{}},k)
-    case Resolve{_,p} Run{env,Push{Big{_},Push{Place{a,o,r},s}}}: run(p,Fork{True{},Run{env,Push{Place{a,o,r},s}},Trap{}},k)
-    case Resolve{_,p} Run{env,Push{Bit{_},Push{Head{h,b,st,cs,xs},s}}}: run(p,Fork{True{},Run{env,Push{Head{h,b,st,cs,xs},s}},Trap{}},k)
-    case Resolve{_,p} Run{env,Push{Bit{_},Push{Cell{a,o,st,cs,ys},s}}}: run(p,Fork{True{},Run{env,Push{Cell{a,o,st,cs,ys},s}},Trap{}},k)
-    case Resolve{_,p} Run{env,Push{Byte{_},Push{Head{h,b,st,cs,xs},s}}}: run(p,Fork{True{},Run{env,Push{Head{h,b,st,cs,xs},s}},Trap{}},k)
-    case Resolve{_,p} Run{env,Push{Byte{_},Push{Cell{a,o,st,cs,ys},s}}}: run(p,Fork{True{},Run{env,Push{Cell{a,o,st,cs,ys},s}},Trap{}},k)
-    case Resolve{_,p} Run{env,Push{Big{_},Push{Head{h,b,st,cs,xs},s}}}: run(p,Fork{True{},Run{env,Push{Head{h,b,st,cs,xs},s}},Trap{}},k)
-    case Resolve{_,p} Run{env,Push{Big{_},Push{Cell{a,o,st,cs,ys},s}}}: run(p,Fork{True{},Run{env,Push{Cell{a,o,st,cs,ys},s}},Trap{}},k)
+      run_by(~turn,p,restore(leave(Fork{b,run_by(~turn,y,Run{env,Empty{}},k),Run{env,Empty{}}}),s),k)
+    case Call{_,+n,b,p} Run{+env,+s}: run_by(~turn,p,restore(resume(run_by(~turn,b,enter(n,s,Base{}),k),env),pending(n,s)),k)
+    case Resolve{_,p} Run{env,Push{Bit{_},Push{Place{a,o,r},s}}}: run_by(~turn,p,Fork{True{},Run{env,Push{Place{a,o,r},s}},Trap{}},k)
+    case Resolve{_,p} Run{env,Push{Byte{_},Push{Place{a,o,r},s}}}: run_by(~turn,p,Fork{True{},Run{env,Push{Place{a,o,r},s}},Trap{}},k)
+    case Resolve{_,p} Run{env,Push{Big{_},Push{Place{a,o,r},s}}}: run_by(~turn,p,Fork{True{},Run{env,Push{Place{a,o,r},s}},Trap{}},k)
+    case Resolve{_,p} Run{env,Push{Bit{_},Push{Head{h,b,st,cs,xs},s}}}: run_by(~turn,p,Fork{True{},Run{env,Push{Head{h,b,st,cs,xs},s}},Trap{}},k)
+    case Resolve{_,p} Run{env,Push{Bit{_},Push{Cell{a,o,st,cs,ys},s}}}: run_by(~turn,p,Fork{True{},Run{env,Push{Cell{a,o,st,cs,ys},s}},Trap{}},k)
+    case Resolve{_,p} Run{env,Push{Byte{_},Push{Head{h,b,st,cs,xs},s}}}: run_by(~turn,p,Fork{True{},Run{env,Push{Head{h,b,st,cs,xs},s}},Trap{}},k)
+    case Resolve{_,p} Run{env,Push{Byte{_},Push{Cell{a,o,st,cs,ys},s}}}: run_by(~turn,p,Fork{True{},Run{env,Push{Cell{a,o,st,cs,ys},s}},Trap{}},k)
+    case Resolve{_,p} Run{env,Push{Big{_},Push{Head{h,b,st,cs,xs},s}}}: run_by(~turn,p,Fork{True{},Run{env,Push{Head{h,b,st,cs,xs},s}},Trap{}},k)
+    case Resolve{_,p} Run{env,Push{Big{_},Push{Cell{a,o,st,cs,ys},s}}}: run_by(~turn,p,Fork{True{},Run{env,Push{Cell{a,o,st,cs,ys},s}},Trap{}},k)
     case p Run{env,s}: Other{go(code(p),W.Run{locals(env),operands(s),state()},k)}
+
+# Inside a round there is no loop that these programs describe.
+def never(+n: Nat, +bound: Maybe<&2,Nat>, +b: Code, +env: Env, +k: Knobs) -> Flow:
+  Other{handling(code(b),locals(env),k)}
+
+def round_knobs(m: Nat) -> Knobs:
+  Knobs{m,0n,0n,0n,True{}}
+
+# The rounds after a run f of the body. As in the model, only so many
+# may start.
+def turns(fuel: Nat, f: Flow, +n: Nat, +b: Code, +m: Nat) -> Flow:
+  match fuel f:
+    case +fuel Fork{c,l,r}: Fork{c,turns(fuel,l,n,b,m),turns(fuel,r,n,b,m)}
+    case 0n Jump{0n,_}: Trap{}
+    case 1n+q Jump{0n,env}: turns(q,run_by(~never,b,Run{Again{n,env},Empty{}},round_knobs(m)),n,b,m)
+    case _ Jump{1n+d,env}: Jump{d,env}
+    case _ Run{env,s}: Run{env,s}
+    case _ Trap{}: Trap{}
+    case fuel Other{f}: Other{W.rounds(fuel,code(b),f,m)}
+
+def counted(v: Maybe<&2,V>, +n: Nat, +b: Code, +env: Env, +m: Nat, +limit: Nat, +k: Knobs) -> Flow:
+  match v:
+    case Some{Long{_}}: turns(limit,Jump{0n,env},n,b,m)
+    case _: Other{handling(code(b),locals(env),k)}
+
+def starts(bound: Maybe<&2,Nat>, +n: Nat, +b: Code, +env: Env, +m: Nat, +limit: Nat, +k: Knobs) -> Flow:
+  match bound:
+    case None{}: turns(limit,Jump{0n,env},n,b,m)
+    case Some{j}: counted(look(env,j),n,b,env,m,limit,k)
+
+def looped(+n: Nat, +bound: Maybe<&2,Nat>, +b: Code, +env: Env, +k: Knobs) -> Flow:
+  match k:
+    case Knobs{+m,+limit,+inner,+budget,False{}}: starts(bound,n,b,env,m,limit,Knobs{m,limit,inner,budget,False{}})
+    case Knobs{+m,+limit,+inner,+budget,True{}}: Other{handling(code(b),locals(env),Knobs{m,limit,inner,budget,True{}})}
+
+def run(p: Code, f: Flow, +k: Knobs) -> Flow:
+  run_by(~looped,p,f,k)
 
 # The model's control flow has the same images.
 def leaves(f: Flow) -> {flow(leave(f)) == W.leave(flow(f)) : W.Flow}:
@@ -4719,10 +4786,18 @@ def resumes(f: Flow, +env: Env) -> {flow(resume(f,env)) == W.resume(flow(f),loca
       forked(b,flow(resume(l,env)),flow(resume(r,env)),W.resume(flow(l),locals(env)),W.resume(flow(r),locals(env)),
         resumes(l,env),resumes(r,env))
 
+def shares_prefix(n: Nat, +ls: W.Locals) -> {W.shared(W.prefix(n,ls)) == W.shared(ls) : W.Locals}:
+  match n:
+    case 0n: {==}
+    case 1n+ +j: shares_prefix(j,ls)
+
 def shares(env: Env) -> {W.shared(locals(env)) == W.BaseLocals{} : W.Locals}:
   match env:
     case Base{}: {==}
     case Bind{_,_,prev}: shares(prev)
+    case Again{+n,+prev}:
+      Equal.trans(W.Locals,W.shared(W.prefix(n,locals(prev))),W.shared(locals(prev)),W.BaseLocals{},
+        shares_prefix(n,locals(prev)),shares(prev))
 
 # No operand here is an output buffer, so every call is an ordinary one.
 def invokes(+body: W.Code, n: Nat, s: Stack, +base: W.Locals) ->
@@ -4779,15 +4854,21 @@ def invokes(+body: W.Code, n: Nat, s: Stack, +base: W.Locals) ->
 def goes_step(+i: W.Instr, +c: W.Code, +ls: W.Locals, +s: W.Stack, k: Knobs) ->
   {go(W.Step{i,c},W.Run{ls,s,state()},k) == go(c,advance(i,s,ls,k),k) : W.Flow}:
   match k:
-    case Knobs{_,_,_,_}: {==}
+    case Knobs{_,_,_,_,False{}}: {==}
+    case Knobs{_,_,_,_,True{}}: {==}
 
 def goes_end(f: W.Flow, k: Knobs) -> {go(W.End{},f,k) == f : W.Flow}:
   match f k:
-    case W.Run{_,_,_} Knobs{_,_,_,_}: {==}
-    case W.Jump{_,_,_} Knobs{_,_,_,_}: {==}
-    case W.Fork{_,_,_} Knobs{_,_,_,_}: {==}
-    case W.Trap{} Knobs{_,_,_,_}: {==}
-    case W.Exited{_,_} Knobs{_,_,_,_}: {==}
+    case W.Run{_,_,_} Knobs{_,_,_,_,False{}}: {==}
+    case W.Run{_,_,_} Knobs{_,_,_,_,True{}}: {==}
+    case W.Jump{_,_,_} Knobs{_,_,_,_,False{}}: {==}
+    case W.Jump{_,_,_} Knobs{_,_,_,_,True{}}: {==}
+    case W.Fork{_,_,_} Knobs{_,_,_,_,False{}}: {==}
+    case W.Fork{_,_,_} Knobs{_,_,_,_,True{}}: {==}
+    case W.Trap{} Knobs{_,_,_,_,False{}}: {==}
+    case W.Trap{} Knobs{_,_,_,_,True{}}: {==}
+    case W.Exited{_,_} Knobs{_,_,_,_,False{}}: {==}
+    case W.Exited{_,_} Knobs{_,_,_,_,True{}}: {==}
 
 def goes_fork(c: W.Code, +b: Bool, +l: W.Flow, +r: W.Flow, k: Knobs) ->
   {go(c,W.Fork{b,l,r},k) == W.Fork{b,go(c,l,k),go(c,r,k)} : W.Flow}:
@@ -4796,86 +4877,131 @@ def goes_fork(c: W.Code, +b: Bool, +l: W.Flow, +r: W.Flow, k: Knobs) ->
       %Equal.sym(W.Flow,go(W.End{},l,k),l,goes_end(l,k)) : {go(W.End{},W.Fork{b,l,r},k) == W.Fork{b,_,go(W.End{},r,k)} : W.Flow}
       %Equal.sym(W.Flow,go(W.End{},r,k),r,goes_end(r,k)) : {go(W.End{},W.Fork{b,l,r},k) == W.Fork{b,l,_} : W.Flow}
       goes_end(W.Fork{b,l,r},k)
-    case W.Step{_,_} Knobs{_,_,_,_}: {==}
-    case W.Block{_,_} Knobs{_,_,_,_}: {==}
-    case W.Loop{_,_} Knobs{_,_,_,_}: {==}
-    case W.If32{_,_,_} Knobs{_,_,_,_}: {==}
-    case W.If64{_,_,_} Knobs{_,_,_,_}: {==}
-    case W.IfVoid{_,_} Knobs{_,_,_,_}: {==}
-    case W.IfElse{_,_,_} Knobs{_,_,_,_}: {==}
-    case W.Call{_,_,_,_} Knobs{_,_,_,_}: {==}
+    case W.Step{_,_} Knobs{_,_,_,_,False{}}: {==}
+    case W.Block{_,_} Knobs{_,_,_,_,False{}}: {==}
+    case W.Loop{_,_} Knobs{_,_,_,_,False{}}: {==}
+    case W.If32{_,_,_} Knobs{_,_,_,_,False{}}: {==}
+    case W.If64{_,_,_} Knobs{_,_,_,_,False{}}: {==}
+    case W.IfVoid{_,_} Knobs{_,_,_,_,False{}}: {==}
+    case W.IfElse{_,_,_} Knobs{_,_,_,_,False{}}: {==}
+    case W.Call{_,_,_,_} Knobs{_,_,_,_,False{}}: {==}
+    case W.Step{_,_} Knobs{_,_,_,_,True{}}: {==}
+    case W.Block{_,_} Knobs{_,_,_,_,True{}}: {==}
+    case W.Loop{_,_} Knobs{_,_,_,_,True{}}: {==}
+    case W.If32{_,_,_} Knobs{_,_,_,_,True{}}: {==}
+    case W.If64{_,_,_} Knobs{_,_,_,_,True{}}: {==}
+    case W.IfVoid{_,_} Knobs{_,_,_,_,True{}}: {==}
+    case W.IfElse{_,_,_} Knobs{_,_,_,_,True{}}: {==}
+    case W.Call{_,_,_,_} Knobs{_,_,_,_,True{}}: {==}
 
 def goes_jump(c: W.Code, +d: Nat, +ls: W.Locals, k: Knobs) -> {go(c,W.Jump{d,ls,state()},k) == W.Jump{d,ls,state()} : W.Flow}:
   match c k:
-    case W.End{} Knobs{_,_,_,_}: {==}
-    case W.Step{_,_} Knobs{_,_,_,_}: {==}
-    case W.Block{_,_} Knobs{_,_,_,_}: {==}
-    case W.Loop{_,_} Knobs{_,_,_,_}: {==}
-    case W.If32{_,_,_} Knobs{_,_,_,_}: {==}
-    case W.If64{_,_,_} Knobs{_,_,_,_}: {==}
-    case W.IfVoid{_,_} Knobs{_,_,_,_}: {==}
-    case W.IfElse{_,_,_} Knobs{_,_,_,_}: {==}
-    case W.Call{_,_,_,_} Knobs{_,_,_,_}: {==}
+    case W.End{} Knobs{_,_,_,_,False{}}: {==}
+    case W.Step{_,_} Knobs{_,_,_,_,False{}}: {==}
+    case W.Block{_,_} Knobs{_,_,_,_,False{}}: {==}
+    case W.Loop{_,_} Knobs{_,_,_,_,False{}}: {==}
+    case W.If32{_,_,_} Knobs{_,_,_,_,False{}}: {==}
+    case W.If64{_,_,_} Knobs{_,_,_,_,False{}}: {==}
+    case W.IfVoid{_,_} Knobs{_,_,_,_,False{}}: {==}
+    case W.IfElse{_,_,_} Knobs{_,_,_,_,False{}}: {==}
+    case W.Call{_,_,_,_} Knobs{_,_,_,_,False{}}: {==}
+    case W.End{} Knobs{_,_,_,_,True{}}: {==}
+    case W.Step{_,_} Knobs{_,_,_,_,True{}}: {==}
+    case W.Block{_,_} Knobs{_,_,_,_,True{}}: {==}
+    case W.Loop{_,_} Knobs{_,_,_,_,True{}}: {==}
+    case W.If32{_,_,_} Knobs{_,_,_,_,True{}}: {==}
+    case W.If64{_,_,_} Knobs{_,_,_,_,True{}}: {==}
+    case W.IfVoid{_,_} Knobs{_,_,_,_,True{}}: {==}
+    case W.IfElse{_,_,_} Knobs{_,_,_,_,True{}}: {==}
+    case W.Call{_,_,_,_} Knobs{_,_,_,_,True{}}: {==}
 
 def goes_trap(c: W.Code, k: Knobs) -> {go(c,W.Trap{},k) == W.Trap{} : W.Flow}:
   match c k:
-    case W.End{} Knobs{_,_,_,_}: {==}
-    case W.Step{_,_} Knobs{_,_,_,_}: {==}
-    case W.Block{_,_} Knobs{_,_,_,_}: {==}
-    case W.Loop{_,_} Knobs{_,_,_,_}: {==}
-    case W.If32{_,_,_} Knobs{_,_,_,_}: {==}
-    case W.If64{_,_,_} Knobs{_,_,_,_}: {==}
-    case W.IfVoid{_,_} Knobs{_,_,_,_}: {==}
-    case W.IfElse{_,_,_} Knobs{_,_,_,_}: {==}
-    case W.Call{_,_,_,_} Knobs{_,_,_,_}: {==}
+    case W.End{} Knobs{_,_,_,_,False{}}: {==}
+    case W.Step{_,_} Knobs{_,_,_,_,False{}}: {==}
+    case W.Block{_,_} Knobs{_,_,_,_,False{}}: {==}
+    case W.Loop{_,_} Knobs{_,_,_,_,False{}}: {==}
+    case W.If32{_,_,_} Knobs{_,_,_,_,False{}}: {==}
+    case W.If64{_,_,_} Knobs{_,_,_,_,False{}}: {==}
+    case W.IfVoid{_,_} Knobs{_,_,_,_,False{}}: {==}
+    case W.IfElse{_,_,_} Knobs{_,_,_,_,False{}}: {==}
+    case W.Call{_,_,_,_} Knobs{_,_,_,_,False{}}: {==}
+    case W.End{} Knobs{_,_,_,_,True{}}: {==}
+    case W.Step{_,_} Knobs{_,_,_,_,True{}}: {==}
+    case W.Block{_,_} Knobs{_,_,_,_,True{}}: {==}
+    case W.Loop{_,_} Knobs{_,_,_,_,True{}}: {==}
+    case W.If32{_,_,_} Knobs{_,_,_,_,True{}}: {==}
+    case W.If64{_,_,_} Knobs{_,_,_,_,True{}}: {==}
+    case W.IfVoid{_,_} Knobs{_,_,_,_,True{}}: {==}
+    case W.IfElse{_,_,_} Knobs{_,_,_,_,True{}}: {==}
+    case W.Call{_,_,_,_} Knobs{_,_,_,_,True{}}: {==}
 
 def goes_block(+b: W.Code, +c: W.Code, +ls: W.Locals, +s: W.Stack, k: Knobs) ->
   {go(W.Block{b,c},W.Run{ls,s,state()},k) == go(c,W.restore(s,W.leave(go(b,W.Run{ls,W.EmptyStack{},state()},k))),k) : W.Flow}:
   match k:
-    case Knobs{_,_,_,_}: {==}
+    case Knobs{_,_,_,_,False{}}: {==}
+    case Knobs{_,_,_,_,True{}}: {==}
 
 def goes_if32(+y: W.Code, +n: W.Code, +c: W.Code, +b: Bool, +ls: W.Locals, +s: W.Stack, k: Knobs) ->
   {go(W.If32{y,n,c},W.Run{ls,W.Push{W.Flag{b},s},state()},k) ==
    go(c,W.leave(W.Fork{b,go(y,W.Run{ls,s,state()},k),go(n,W.Run{ls,s,state()},k)}),k) : W.Flow}:
   match k:
-    case Knobs{_,_,_,_}: {==}
+    case Knobs{_,_,_,_,False{}}: {==}
+    case Knobs{_,_,_,_,True{}}: {==}
 
 def goes_if64(+y: W.Code, +n: W.Code, +c: W.Code, +b: Bool, +ls: W.Locals, +s: W.Stack, k: Knobs) ->
   {go(W.If64{y,n,c},W.Run{ls,W.Push{W.Flag{b},s},state()},k) ==
    go(c,W.leave(W.Fork{b,go(y,W.Run{ls,s,state()},k),go(n,W.Run{ls,s,state()},k)}),k) : W.Flow}:
   match k:
-    case Knobs{_,_,_,_}: {==}
+    case Knobs{_,_,_,_,False{}}: {==}
+    case Knobs{_,_,_,_,True{}}: {==}
 
 def goes_else(+y: W.Code, +n: W.Code, +c: W.Code, +b: Bool, +ls: W.Locals, +s: W.Stack, k: Knobs) ->
   {go(W.IfElse{y,n,c},W.Run{ls,W.Push{W.Flag{b},s},state()},k) ==
    go(c,W.restore(s,W.leave(W.Fork{b,go(y,W.Run{ls,W.EmptyStack{},state()},k),go(n,W.Run{ls,W.EmptyStack{},state()},k)})),k) : W.Flow}:
   match k:
-    case Knobs{_,_,_,_}: {==}
+    case Knobs{_,_,_,_,False{}}: {==}
+    case Knobs{_,_,_,_,True{}}: {==}
 
 def goes_if(+y: W.Code, +c: W.Code, +b: Bool, +ls: W.Locals, +s: W.Stack, k: Knobs) ->
   {go(W.IfVoid{y,c},W.Run{ls,W.Push{W.Flag{b},s},state()},k) ==
    go(c,W.restore(s,W.leave(W.Fork{b,go(y,W.Run{ls,W.EmptyStack{},state()},k),W.Run{ls,W.EmptyStack{},state()}})),k) : W.Flow}:
   match k:
-    case Knobs{_,_,_,_}: {==}
+    case Knobs{_,_,_,_,False{}}: {==}
+    case Knobs{_,_,_,_,True{}}: {==}
 
 # A call whose context is an ordinary one.
 def goes_called(+n: Nat, +b: W.Code, +c: W.Code, +ls: W.Locals, +s: W.Stack, +m: Nat, +limit: Nat, +inner: Nat, +budget: Nat,
-                +context: W.Invocation) -> W.Flow:
-  called = W.machine(~W.bounded,b,W.call_entry(context,inner),m,W.call_limit(context,limit,inner),inner,W.unallocated(context,budget))
-  W.machine(~W.bounded,c,W.restore(W.pending(n,s),W.return_to(context,called,ls)),m,limit,inner,budget)
+                +context: W.Invocation, +deep: Bool) -> W.Flow:
+  called = engine(deep,b,W.call_entry(context,inner),m,W.call_limit(context,limit,inner),inner,W.unallocated(context,budget))
+  engine(deep,c,W.restore(W.pending(n,s),W.return_to(context,called,ls)),m,limit,inner,budget)
 
 def goes_call(+i: W.Immediate, +n: Nat, +b: W.Code, +c: W.Code, +env: Env, +s: Stack, k: Knobs) ->
   {go(W.Call{i,n,b,c},W.Run{locals(env),operands(s),state()},k) ==
    go(c,W.restore(W.pending(n,operands(s)),W.resume(go(b,W.enter(n,operands(s),W.BaseLocals{},state()),k),locals(env))),k) : W.Flow}:
   match k:
-    case Knobs{+m,+limit,+inner,+budget}:
+    case Knobs{+m,+limit,+inner,+budget,False{}}:
       %invokes(b,n,s,W.BaseLocals{}) :
-        {goes_called(n,b,c,locals(env),operands(s),m,limit,inner,budget,W.invoke(b,n,operands(s),state(),W.shared(locals(env)))) ==
-         goes_called(n,b,c,locals(env),operands(s),m,limit,inner,budget,_) : W.Flow}
+        {goes_called(n,b,c,locals(env),operands(s),m,limit,inner,budget,W.invoke(b,n,operands(s),state(),W.shared(locals(env))),False{}) ==
+         goes_called(n,b,c,locals(env),operands(s),m,limit,inner,budget,_,False{}) : W.Flow}
       %Equal.sym(W.Locals,W.shared(locals(env)),W.BaseLocals{},shares(env)) :
-        {goes_called(n,b,c,locals(env),operands(s),m,limit,inner,budget,W.invoke(b,n,operands(s),state(),_)) ==
-         goes_called(n,b,c,locals(env),operands(s),m,limit,inner,budget,W.invoke(b,n,operands(s),state(),W.BaseLocals{})) : W.Flow}
+        {goes_called(n,b,c,locals(env),operands(s),m,limit,inner,budget,W.invoke(b,n,operands(s),state(),_),False{}) ==
+         goes_called(n,b,c,locals(env),operands(s),m,limit,inner,budget,W.invoke(b,n,operands(s),state(),W.BaseLocals{}),False{}) : W.Flow}
       {==}
+    case Knobs{+m,+limit,+inner,+budget,True{}}:
+      %invokes(b,n,s,W.BaseLocals{}) :
+        {goes_called(n,b,c,locals(env),operands(s),m,limit,inner,budget,W.invoke(b,n,operands(s),state(),W.shared(locals(env))),True{}) ==
+         goes_called(n,b,c,locals(env),operands(s),m,limit,inner,budget,_,True{}) : W.Flow}
+      %Equal.sym(W.Locals,W.shared(locals(env)),W.BaseLocals{},shares(env)) :
+        {goes_called(n,b,c,locals(env),operands(s),m,limit,inner,budget,W.invoke(b,n,operands(s),state(),_),True{}) ==
+         goes_called(n,b,c,locals(env),operands(s),m,limit,inner,budget,W.invoke(b,n,operands(s),state(),W.BaseLocals{}),True{}) : W.Flow}
+      {==}
+
+def goes_loop(+b: W.Code, +c: W.Code, +ls: W.Locals, k: Knobs) ->
+  {go(W.Loop{b,c},W.Run{ls,W.EmptyStack{},state()},k) == go(c,handling(b,ls,k),k) : W.Flow}:
+  match k:
+    case Knobs{_,_,_,_,False{}}: {==}
+    case Knobs{_,_,_,_,True{}}: {==}
 
 # The call that looks for a moved array returns the pointer it was given.
 # Its test of the empty list leaves a branch that is never taken.
@@ -4883,36 +5009,83 @@ def goes_kept_place(+i: W.Immediate, +c: W.Code, +env: Env, n: Size, +a: Nat, +o
   {go(W.Call{i,2n,R.resolver(),c},W.Run{locals(env),operands(Push{sized(n),Push{Place{a,o,r},s}}),state()},k) ==
    go(c,W.Fork{True{},W.Run{locals(env),operands(Push{Place{a,o,r},s}),state()},W.Trap{}},k) : W.Flow}:
   match n s k:
-    case Tiny{_} Empty{} Knobs{_,_,_,_}: {==}
-    case Tiny{_} Push{_,_} Knobs{_,_,_,_}: {==}
-    case Less{_} Empty{} Knobs{_,_,_,_}: {==}
-    case Less{_} Push{_,_} Knobs{_,_,_,_}: {==}
-    case More{_} Empty{} Knobs{_,_,_,_}: {==}
-    case More{_} Push{_,_} Knobs{_,_,_,_}: {==}
+    case Tiny{_} Empty{} Knobs{_,_,_,_,False{}}: {==}
+    case Tiny{_} Push{_,_} Knobs{_,_,_,_,False{}}: {==}
+    case Less{_} Empty{} Knobs{_,_,_,_,False{}}: {==}
+    case Less{_} Push{_,_} Knobs{_,_,_,_,False{}}: {==}
+    case More{_} Empty{} Knobs{_,_,_,_,False{}}: {==}
+    case More{_} Push{_,_} Knobs{_,_,_,_,False{}}: {==}
+    case Tiny{_} Empty{} Knobs{_,_,_,_,True{}}: {==}
+    case Tiny{_} Push{_,_} Knobs{_,_,_,_,True{}}: {==}
+    case Less{_} Empty{} Knobs{_,_,_,_,True{}}: {==}
+    case Less{_} Push{_,_} Knobs{_,_,_,_,True{}}: {==}
+    case More{_} Empty{} Knobs{_,_,_,_,True{}}: {==}
+    case More{_} Push{_,_} Knobs{_,_,_,_,True{}}: {==}
 
 def goes_kept_head(+i: W.Immediate, +c: W.Code, +env: Env, n: Size, +h: Nat, +b: Nat, +st: Nat, +cs: M.Columns, +xs: List<&2,List<&2,Nat>>, s: Stack, k: Knobs) ->
   {go(W.Call{i,2n,R.resolver(),c},W.Run{locals(env),operands(Push{sized(n),Push{Head{h,b,st,cs,xs},s}}),state()},k) ==
    go(c,W.Fork{True{},W.Run{locals(env),operands(Push{Head{h,b,st,cs,xs},s}),state()},W.Trap{}},k) : W.Flow}:
   match n s k:
-    case Tiny{_} Empty{} Knobs{_,_,_,_}: {==}
-    case Tiny{_} Push{_,_} Knobs{_,_,_,_}: {==}
-    case Less{_} Empty{} Knobs{_,_,_,_}: {==}
-    case Less{_} Push{_,_} Knobs{_,_,_,_}: {==}
-    case More{_} Empty{} Knobs{_,_,_,_}: {==}
-    case More{_} Push{_,_} Knobs{_,_,_,_}: {==}
+    case Tiny{_} Empty{} Knobs{_,_,_,_,False{}}: {==}
+    case Tiny{_} Push{_,_} Knobs{_,_,_,_,False{}}: {==}
+    case Less{_} Empty{} Knobs{_,_,_,_,False{}}: {==}
+    case Less{_} Push{_,_} Knobs{_,_,_,_,False{}}: {==}
+    case More{_} Empty{} Knobs{_,_,_,_,False{}}: {==}
+    case More{_} Push{_,_} Knobs{_,_,_,_,False{}}: {==}
+    case Tiny{_} Empty{} Knobs{_,_,_,_,True{}}: {==}
+    case Tiny{_} Push{_,_} Knobs{_,_,_,_,True{}}: {==}
+    case Less{_} Empty{} Knobs{_,_,_,_,True{}}: {==}
+    case Less{_} Push{_,_} Knobs{_,_,_,_,True{}}: {==}
+    case More{_} Empty{} Knobs{_,_,_,_,True{}}: {==}
+    case More{_} Push{_,_} Knobs{_,_,_,_,True{}}: {==}
 
 def goes_kept_cell(+i: W.Immediate, +c: W.Code, +env: Env, n: Size, +a: Nat, +o: Nat, +st: Nat, +cs: M.Columns, +ys: List<&2,Nat>, s: Stack, k: Knobs) ->
   {go(W.Call{i,2n,R.resolver(),c},W.Run{locals(env),operands(Push{sized(n),Push{Cell{a,o,st,cs,ys},s}}),state()},k) ==
    go(c,W.Fork{True{},W.Run{locals(env),operands(Push{Cell{a,o,st,cs,ys},s}),state()},W.Trap{}},k) : W.Flow}:
   match n s k:
-    case Tiny{_} Empty{} Knobs{_,_,_,_}: {==}
-    case Tiny{_} Push{_,_} Knobs{_,_,_,_}: {==}
-    case Less{_} Empty{} Knobs{_,_,_,_}: {==}
-    case Less{_} Push{_,_} Knobs{_,_,_,_}: {==}
-    case More{_} Empty{} Knobs{_,_,_,_}: {==}
-    case More{_} Push{_,_} Knobs{_,_,_,_}: {==}
+    case Tiny{_} Empty{} Knobs{_,_,_,_,False{}}: {==}
+    case Tiny{_} Push{_,_} Knobs{_,_,_,_,False{}}: {==}
+    case Less{_} Empty{} Knobs{_,_,_,_,False{}}: {==}
+    case Less{_} Push{_,_} Knobs{_,_,_,_,False{}}: {==}
+    case More{_} Empty{} Knobs{_,_,_,_,False{}}: {==}
+    case More{_} Push{_,_} Knobs{_,_,_,_,False{}}: {==}
+    case Tiny{_} Empty{} Knobs{_,_,_,_,True{}}: {==}
+    case Tiny{_} Push{_,_} Knobs{_,_,_,_,True{}}: {==}
+    case Less{_} Empty{} Knobs{_,_,_,_,True{}}: {==}
+    case Less{_} Push{_,_} Knobs{_,_,_,_,True{}}: {==}
+    case More{_} Empty{} Knobs{_,_,_,_,True{}}: {==}
+    case More{_} Push{_,_} Knobs{_,_,_,_,True{}}: {==}
 
 
+
+# What a loop's body does at the start of a round and in the model's
+# choice of a rule, for all locals. The kernel computes both for the body
+# of a receipt.
+def Shaped(+b: W.Code, +n: Nat, bound: Maybe<&2,Nat>) -> Data:
+  match bound:
+    case None{}:
+      +Sigma<{(ls => W.resume_locals(b,ls)) == (ls => W.prefix(n,ls)) : @+ls:W.Locals -> W.Locals}, _ =>
+        {(ls => first => m => limit => W.bounded(b,ls,state(),first,m,limit)) ==
+         (ls => first => m => limit => W.rounds(limit,b,W.Jump{0n,ls,state()},m)) :
+         @+ls:W.Locals -> @+first:W.Flow -> @+m:Nat -> @+limit:Nat -> W.Flow}>
+    case Some{+j}:
+      +Sigma<{(ls => W.resume_locals(b,ls)) == (ls => W.prefix(n,ls)) : @+ls:W.Locals -> W.Locals}, _ =>
+        {(ls => first => m => limit => W.bounded(b,ls,state(),first,m,limit)) ==
+         (ls => first => m => limit => W.signed_rounds(W.get(ls,j),b,ls,state(),first,m,limit)) :
+         @+ls:W.Locals -> @+first:W.Flow -> @+m:Nat -> @+limit:Nat -> W.Flow}>
+
+def Loops(p: Code) -> Data:
+  match p:
+    case End{}: Unit
+    case Do{_,p}: Loops(p)
+    case Block{b,p}: +Sigma<Loops(b), _ => Loops(p)>
+    case Loop{+n,+bound,+b,p}: +Sigma<Shaped(code(b),n,bound), _ => +Sigma<Loops(b), _ => Loops(p)>>
+    case If32{y,n,p}: +Sigma<Loops(y), _ => +Sigma<Loops(n), _ => Loops(p)>>
+    case If64{y,n,p}: +Sigma<Loops(y), _ => +Sigma<Loops(n), _ => Loops(p)>>
+    case IfElse{y,n,p}: +Sigma<Loops(y), _ => +Sigma<Loops(n), _ => Loops(p)>>
+    case IfVoid{y,p}: +Sigma<Loops(y), _ => Loops(p)>
+    case Call{_,_,b,p}: +Sigma<Loops(b), _ => Loops(p)>
+    case Resolve{_,p}: Loops(p)
 
 # Every run has the same result in the model.
 def cong(~f: W.Flow -> W.Flow, +a: W.Flow, +b: W.Flow, same: {a == b : W.Flow}) -> {f(a) == f(b) : W.Flow}:
@@ -4939,18 +5112,23 @@ def called(+n: Nat, +env: Env, +s: Stack, +f: Flow, +x: W.Flow, same: {flow(f) =
 
 # The rest of the program p after one node, whose result on both sides is
 # known to agree.
-def onward(+p: Code, +f: Flow, +x: W.Flow, +whole: W.Flow, +k: Knobs, rest: {flow(run(p,f,k)) == go(code(p),flow(f),k) : W.Flow},
-           same: {flow(f) == x : W.Flow}, first: {whole == go(code(p),x,k) : W.Flow}) -> {flow(run(p,f,k)) == whole : W.Flow}:
-  %Equal.sym(W.Flow,whole,go(code(p),x,k),first) : {flow(run(p,f,k)) == _ : W.Flow}
-  %same : {flow(run(p,f,k)) == go(code(p),_,k) : W.Flow}
+def onward(~turn: @+n:Nat -> @+bound:Maybe<&2,Nat> -> @+b:Code -> @+env:Env -> @+k:Knobs -> Flow,
+           +p: Code, +f: Flow, +x: W.Flow, +whole: W.Flow, +k: Knobs, rest: {flow(run_by(~turn,p,f,k)) == go(code(p),flow(f),k) : W.Flow},
+           same: {flow(f) == x : W.Flow}, first: {whole == go(code(p),x,k) : W.Flow}) -> {flow(run_by(~turn,p,f,k)) == whole : W.Flow}:
+  %Equal.sym(W.Flow,whole,go(code(p),x,k),first) : {flow(run_by(~turn,p,f,k)) == _ : W.Flow}
+  %same : {flow(run_by(~turn,p,f,k)) == go(code(p),_,k) : W.Flow}
   rest
 
-def entered(+b: Code, +n: Nat, +s: Stack, +k: Knobs, same: {flow(run(b,enter(n,s,Base{}),k)) == go(code(b),flow(enter(n,s,Base{})),k) : W.Flow}) ->
-  {flow(run(b,enter(n,s,Base{}),k)) == go(code(b),W.enter(n,operands(s),W.BaseLocals{},state()),k) : W.Flow}:
-  %enters(n,s,Base{}) : {flow(run(b,enter(n,s,Base{}),k)) == go(code(b),_,k) : W.Flow}
+def entered(~turn: @+n:Nat -> @+bound:Maybe<&2,Nat> -> @+b:Code -> @+env:Env -> @+k:Knobs -> Flow,
+            +b: Code, +n: Nat, +s: Stack, +k: Knobs, same: {flow(run_by(~turn,b,enter(n,s,Base{}),k)) == go(code(b),flow(enter(n,s,Base{})),k) : W.Flow}) ->
+  {flow(run_by(~turn,b,enter(n,s,Base{}),k)) == go(code(b),W.enter(n,operands(s),W.BaseLocals{},state()),k) : W.Flow}:
+  %enters(n,s,Base{}) : {flow(run_by(~turn,b,enter(n,s,Base{}),k)) == go(code(b),_,k) : W.Flow}
   same
 
-def follows(p: Code, f: Flow, +k: Knobs) -> {flow(run(p,f,k)) == go(code(p),flow(f),k) : W.Flow}:
+def follows_by(~turn: @+n:Nat -> @+bound:Maybe<&2,Nat> -> @+b:Code -> @+env:Env -> @+k:Knobs -> Flow,
+    ~ok: @+n:Nat -> @+bound:Maybe<&2,Nat> -> @+b:Code -> @+env:Env -> @+k:Knobs -> @+shaped:Shaped(code(b),n,bound) -> @+deep:Loops(b) ->
+        {flow(turn(n,bound,b,env,k)) == handling(code(b),locals(env),k) : W.Flow}, p: Code, f: Flow, +k: Knobs, +shaped: Loops(p)) ->
+  {flow(run_by(~turn,p,f,k)) == go(code(p),flow(f),k) : W.Flow}:
   match p f:
     case End{} Run{+env,+s}: Equal.sym(W.Flow,go(W.End{},flow(Run{env,s}),k),flow(Run{env,s}),goes_end(flow(Run{env,s}),k))
     case End{} Jump{+d,+env}: Equal.sym(W.Flow,go(W.End{},flow(Jump{d,env}),k),flow(Jump{d,env}),goes_end(flow(Jump{d,env}),k))
@@ -4958,22 +5136,26 @@ def follows(p: Code, f: Flow, +k: Knobs) -> {flow(run(p,f,k)) == go(code(p),flow
     case End{} Trap{}: Equal.sym(W.Flow,go(W.End{},flow(Trap{}),k),flow(Trap{}),goes_end(flow(Trap{}),k))
     case End{} Other{+f}: Equal.sym(W.Flow,go(W.End{},flow(Other{f}),k),flow(Other{f}),goes_end(flow(Other{f}),k))
     case Do{+op,+p} Run{+env,+s}:
-      onward(p,step(op,s,env,k),
+      +in_p : Loops(p) = shaped
+      onward(~turn,p,step(op,s,env,k),
         model(op,s,env,k),
-        go(code(Do{op,p}),W.Run{locals(env),operands(s),state()},k),k,follows(p,step(op,s,env,k),k),
+        go(code(Do{op,p}),W.Run{locals(env),operands(s),state()},k),k,follows_by(~turn,~ok,p,step(op,s,env,k),k,in_p),
         models(op,s,env,k),
         goes_step(instruction(op),code(p),locals(env),operands(s),k))
     case Block{+b,+p} Run{+env,+s}:
-      onward(p,restore(leave(run(b,Run{env,Empty{}},k)),s),
+      (+in_b,+in_p) = shaped
+      onward(~turn,p,restore(leave(run_by(~turn,b,Run{env,Empty{}},k)),s),
         W.restore(operands(s),W.leave(go(code(b),W.Run{locals(env),W.EmptyStack{},state()},k))),
-        go(code(Block{b,p}),W.Run{locals(env),operands(s),state()},k),k,follows(p,restore(leave(run(b,Run{env,Empty{}},k)),s),k),
-        within(s,run(b,Run{env,Empty{}},k),go(code(b),W.Run{locals(env),W.EmptyStack{},state()},k),follows(b,Run{env,Empty{}},k)),
+        go(code(Block{b,p}),W.Run{locals(env),operands(s),state()},k),k,follows_by(~turn,~ok,p,restore(leave(run_by(~turn,b,Run{env,Empty{}},k)),s),k,in_p),
+        within(s,run_by(~turn,b,Run{env,Empty{}},k),go(code(b),W.Run{locals(env),W.EmptyStack{},state()},k),follows_by(~turn,~ok,b,Run{env,Empty{}},k,in_b)),
         goes_block(code(b),code(p),locals(env),operands(s),k))
     case If32{+y,+n,+p} Run{+env,Push{Bit{+q},+s}}:
-      onward(p,joined(Fork{q,run(y,Run{env,s},k),run(n,Run{env,s},k)},s),
+      (+in_y,+more) = shaped
+      (+in_n,+in_p) = more
+      onward(~turn,p,joined(Fork{q,run_by(~turn,y,Run{env,s},k),run_by(~turn,n,Run{env,s},k)},s),
         W.leave(W.Fork{q,go(code(y),W.Run{locals(env),operands(s),state()},k),go(code(n),W.Run{locals(env),operands(s),state()},k)}),
-        go(code(If32{y,n,p}),W.Run{locals(env),operands(Push{Bit{q},s}),state()},k),k,follows(p,joined(Fork{q,run(y,Run{env,s},k),run(n,Run{env,s},k)},s),k),
-        beside(s,Fork{q,run(y,Run{env,s},k),run(n,Run{env,s},k)},W.Fork{q,go(code(y),W.Run{locals(env),operands(s),state()},k),go(code(n),W.Run{locals(env),operands(s),state()},k)},forked(q,flow(run(y,Run{env,s},k)),flow(run(n,Run{env,s},k)),go(code(y),W.Run{locals(env),operands(s),state()},k),go(code(n),W.Run{locals(env),operands(s),state()},k),follows(y,Run{env,s},k),follows(n,Run{env,s},k))),
+        go(code(If32{y,n,p}),W.Run{locals(env),operands(Push{Bit{q},s}),state()},k),k,follows_by(~turn,~ok,p,joined(Fork{q,run_by(~turn,y,Run{env,s},k),run_by(~turn,n,Run{env,s},k)},s),k,in_p),
+        beside(s,Fork{q,run_by(~turn,y,Run{env,s},k),run_by(~turn,n,Run{env,s},k)},W.Fork{q,go(code(y),W.Run{locals(env),operands(s),state()},k),go(code(n),W.Run{locals(env),operands(s),state()},k)},forked(q,flow(run_by(~turn,y,Run{env,s},k)),flow(run_by(~turn,n,Run{env,s},k)),go(code(y),W.Run{locals(env),operands(s),state()},k),go(code(n),W.Run{locals(env),operands(s),state()},k),follows_by(~turn,~ok,y,Run{env,s},k,in_y),follows_by(~turn,~ok,n,Run{env,s},k,in_n))),
         goes_if32(code(y),code(n),code(p),q,locals(env),operands(s),k))
     case If32{+y,+n,+p} Run{_,Empty{}}: {==}
     case If32{+y,+n,+p} Run{_,Push{Byte{_},_}}: {==}
@@ -4990,10 +5172,12 @@ def follows(p: Code, f: Flow, +k: Knobs) -> {flow(run(p,f,k)) == go(code(p),flow
     case If32{+y,+n,+p} Run{_,Push{Scale{_,_},_}}: {==}
     case If32{+y,+n,+p} Run{_,Push{Cell{_,_,_,_,_},_}}: {==}
     case If64{+y,+n,+p} Run{+env,Push{Bit{+q},+s}}:
-      onward(p,joined(Fork{q,run(y,Run{env,s},k),run(n,Run{env,s},k)},s),
+      (+in_y,+more) = shaped
+      (+in_n,+in_p) = more
+      onward(~turn,p,joined(Fork{q,run_by(~turn,y,Run{env,s},k),run_by(~turn,n,Run{env,s},k)},s),
         W.leave(W.Fork{q,go(code(y),W.Run{locals(env),operands(s),state()},k),go(code(n),W.Run{locals(env),operands(s),state()},k)}),
-        go(code(If64{y,n,p}),W.Run{locals(env),operands(Push{Bit{q},s}),state()},k),k,follows(p,joined(Fork{q,run(y,Run{env,s},k),run(n,Run{env,s},k)},s),k),
-        beside(s,Fork{q,run(y,Run{env,s},k),run(n,Run{env,s},k)},W.Fork{q,go(code(y),W.Run{locals(env),operands(s),state()},k),go(code(n),W.Run{locals(env),operands(s),state()},k)},forked(q,flow(run(y,Run{env,s},k)),flow(run(n,Run{env,s},k)),go(code(y),W.Run{locals(env),operands(s),state()},k),go(code(n),W.Run{locals(env),operands(s),state()},k),follows(y,Run{env,s},k),follows(n,Run{env,s},k))),
+        go(code(If64{y,n,p}),W.Run{locals(env),operands(Push{Bit{q},s}),state()},k),k,follows_by(~turn,~ok,p,joined(Fork{q,run_by(~turn,y,Run{env,s},k),run_by(~turn,n,Run{env,s},k)},s),k,in_p),
+        beside(s,Fork{q,run_by(~turn,y,Run{env,s},k),run_by(~turn,n,Run{env,s},k)},W.Fork{q,go(code(y),W.Run{locals(env),operands(s),state()},k),go(code(n),W.Run{locals(env),operands(s),state()},k)},forked(q,flow(run_by(~turn,y,Run{env,s},k)),flow(run_by(~turn,n,Run{env,s},k)),go(code(y),W.Run{locals(env),operands(s),state()},k),go(code(n),W.Run{locals(env),operands(s),state()},k),follows_by(~turn,~ok,y,Run{env,s},k,in_y),follows_by(~turn,~ok,n,Run{env,s},k,in_n))),
         goes_if64(code(y),code(n),code(p),q,locals(env),operands(s),k))
     case If64{+y,+n,+p} Run{_,Empty{}}: {==}
     case If64{+y,+n,+p} Run{_,Push{Byte{_},_}}: {==}
@@ -5010,10 +5194,12 @@ def follows(p: Code, f: Flow, +k: Knobs) -> {flow(run(p,f,k)) == go(code(p),flow
     case If64{+y,+n,+p} Run{_,Push{Scale{_,_},_}}: {==}
     case If64{+y,+n,+p} Run{_,Push{Cell{_,_,_,_,_},_}}: {==}
     case IfElse{+y,+n,+p} Run{+env,Push{Bit{+q},+s}}:
-      onward(p,restore(leave(Fork{q,run(y,Run{env,Empty{}},k),run(n,Run{env,Empty{}},k)}),s),
+      (+in_y,+more) = shaped
+      (+in_n,+in_p) = more
+      onward(~turn,p,restore(leave(Fork{q,run_by(~turn,y,Run{env,Empty{}},k),run_by(~turn,n,Run{env,Empty{}},k)}),s),
         W.restore(operands(s),W.leave(W.Fork{q,go(code(y),W.Run{locals(env),W.EmptyStack{},state()},k),go(code(n),W.Run{locals(env),W.EmptyStack{},state()},k)})),
-        go(code(IfElse{y,n,p}),W.Run{locals(env),operands(Push{Bit{q},s}),state()},k),k,follows(p,restore(leave(Fork{q,run(y,Run{env,Empty{}},k),run(n,Run{env,Empty{}},k)}),s),k),
-        within(s,Fork{q,run(y,Run{env,Empty{}},k),run(n,Run{env,Empty{}},k)},W.Fork{q,go(code(y),W.Run{locals(env),W.EmptyStack{},state()},k),go(code(n),W.Run{locals(env),W.EmptyStack{},state()},k)},forked(q,flow(run(y,Run{env,Empty{}},k)),flow(run(n,Run{env,Empty{}},k)),go(code(y),W.Run{locals(env),W.EmptyStack{},state()},k),go(code(n),W.Run{locals(env),W.EmptyStack{},state()},k),follows(y,Run{env,Empty{}},k),follows(n,Run{env,Empty{}},k))),
+        go(code(IfElse{y,n,p}),W.Run{locals(env),operands(Push{Bit{q},s}),state()},k),k,follows_by(~turn,~ok,p,restore(leave(Fork{q,run_by(~turn,y,Run{env,Empty{}},k),run_by(~turn,n,Run{env,Empty{}},k)}),s),k,in_p),
+        within(s,Fork{q,run_by(~turn,y,Run{env,Empty{}},k),run_by(~turn,n,Run{env,Empty{}},k)},W.Fork{q,go(code(y),W.Run{locals(env),W.EmptyStack{},state()},k),go(code(n),W.Run{locals(env),W.EmptyStack{},state()},k)},forked(q,flow(run_by(~turn,y,Run{env,Empty{}},k)),flow(run_by(~turn,n,Run{env,Empty{}},k)),go(code(y),W.Run{locals(env),W.EmptyStack{},state()},k),go(code(n),W.Run{locals(env),W.EmptyStack{},state()},k),follows_by(~turn,~ok,y,Run{env,Empty{}},k,in_y),follows_by(~turn,~ok,n,Run{env,Empty{}},k,in_n))),
         goes_else(code(y),code(n),code(p),q,locals(env),operands(s),k))
     case IfElse{+y,+n,+p} Run{_,Empty{}}: {==}
     case IfElse{+y,+n,+p} Run{_,Push{Byte{_},_}}: {==}
@@ -5030,10 +5216,11 @@ def follows(p: Code, f: Flow, +k: Knobs) -> {flow(run(p,f,k)) == go(code(p),flow
     case IfElse{+y,+n,+p} Run{_,Push{Scale{_,_},_}}: {==}
     case IfElse{+y,+n,+p} Run{_,Push{Cell{_,_,_,_,_},_}}: {==}
     case IfVoid{+y,+p} Run{+env,Push{Bit{+q},+s}}:
-      onward(p,restore(leave(Fork{q,run(y,Run{env,Empty{}},k),Run{env,Empty{}}}),s),
+      (+in_y,+in_p) = shaped
+      onward(~turn,p,restore(leave(Fork{q,run_by(~turn,y,Run{env,Empty{}},k),Run{env,Empty{}}}),s),
         W.restore(operands(s),W.leave(W.Fork{q,go(code(y),W.Run{locals(env),W.EmptyStack{},state()},k),W.Run{locals(env),W.EmptyStack{},state()}})),
-        go(code(IfVoid{y,p}),W.Run{locals(env),operands(Push{Bit{q},s}),state()},k),k,follows(p,restore(leave(Fork{q,run(y,Run{env,Empty{}},k),Run{env,Empty{}}}),s),k),
-        within(s,Fork{q,run(y,Run{env,Empty{}},k),Run{env,Empty{}}},W.Fork{q,go(code(y),W.Run{locals(env),W.EmptyStack{},state()},k),W.Run{locals(env),W.EmptyStack{},state()}},forked(q,flow(run(y,Run{env,Empty{}},k)),W.Run{locals(env),W.EmptyStack{},state()},go(code(y),W.Run{locals(env),W.EmptyStack{},state()},k),W.Run{locals(env),W.EmptyStack{},state()},follows(y,Run{env,Empty{}},k),{==})),
+        go(code(IfVoid{y,p}),W.Run{locals(env),operands(Push{Bit{q},s}),state()},k),k,follows_by(~turn,~ok,p,restore(leave(Fork{q,run_by(~turn,y,Run{env,Empty{}},k),Run{env,Empty{}}}),s),k,in_p),
+        within(s,Fork{q,run_by(~turn,y,Run{env,Empty{}},k),Run{env,Empty{}}},W.Fork{q,go(code(y),W.Run{locals(env),W.EmptyStack{},state()},k),W.Run{locals(env),W.EmptyStack{},state()}},forked(q,flow(run_by(~turn,y,Run{env,Empty{}},k)),W.Run{locals(env),W.EmptyStack{},state()},go(code(y),W.Run{locals(env),W.EmptyStack{},state()},k),W.Run{locals(env),W.EmptyStack{},state()},follows_by(~turn,~ok,y,Run{env,Empty{}},k,in_y),{==})),
         goes_if(code(y),code(p),q,locals(env),operands(s),k))
     case IfVoid{+y,+p} Run{_,Empty{}}: {==}
     case IfVoid{+y,+p} Run{_,Push{Byte{_},_}}: {==}
@@ -5050,27 +5237,31 @@ def follows(p: Code, f: Flow, +k: Knobs) -> {flow(run(p,f,k)) == go(code(p),flow
     case IfVoid{+y,+p} Run{_,Push{Scale{_,_},_}}: {==}
     case IfVoid{+y,+p} Run{_,Push{Cell{_,_,_,_,_},_}}: {==}
     case Call{+i,+n,+b,+p} Run{+env,+s}:
-      onward(p,restore(resume(run(b,enter(n,s,Base{}),k),env),pending(n,s)),
+      (+in_b,+in_p) = shaped
+      onward(~turn,p,restore(resume(run_by(~turn,b,enter(n,s,Base{}),k),env),pending(n,s)),
         W.restore(W.pending(n,operands(s)),W.resume(go(code(b),W.enter(n,operands(s),W.BaseLocals{},state()),k),locals(env))),
-        go(code(Call{i,n,b,p}),W.Run{locals(env),operands(s),state()},k),k,follows(p,restore(resume(run(b,enter(n,s,Base{}),k),env),pending(n,s)),k),
-        called(n,env,s,run(b,enter(n,s,Base{}),k),go(code(b),W.enter(n,operands(s),W.BaseLocals{},state()),k),entered(b,n,s,k,follows(b,enter(n,s,Base{}),k))),
+        go(code(Call{i,n,b,p}),W.Run{locals(env),operands(s),state()},k),k,follows_by(~turn,~ok,p,restore(resume(run_by(~turn,b,enter(n,s,Base{}),k),env),pending(n,s)),k,in_p),
+        called(n,env,s,run_by(~turn,b,enter(n,s,Base{}),k),go(code(b),W.enter(n,operands(s),W.BaseLocals{},state()),k),entered(~turn,b,n,s,k,follows_by(~turn,~ok,b,enter(n,s,Base{}),k,in_b))),
         goes_call(i,n,code(b),code(p),env,s,k))
     case Resolve{+i,+p} Run{+env,Push{Bit{+q},Push{Place{+a,+o,+r},+s}}}:
-      onward(p,Fork{True{},Run{env,Push{Place{a,o,r},s}},Trap{}},
+      +in_p : Loops(p) = shaped
+      onward(~turn,p,Fork{True{},Run{env,Push{Place{a,o,r},s}},Trap{}},
         flow(Fork{True{},Run{env,Push{Place{a,o,r},s}},Trap{}}),
-        go(code(Resolve{i,p}),W.Run{locals(env),operands(Push{Bit{q},Push{Place{a,o,r},s}}),state()},k),k,follows(p,Fork{True{},Run{env,Push{Place{a,o,r},s}},Trap{}},k),
+        go(code(Resolve{i,p}),W.Run{locals(env),operands(Push{Bit{q},Push{Place{a,o,r},s}}),state()},k),k,follows_by(~turn,~ok,p,Fork{True{},Run{env,Push{Place{a,o,r},s}},Trap{}},k,in_p),
         {==},
         goes_kept_place(i,code(p),env,Tiny{q},a,o,r,s,k))
     case Resolve{+i,+p} Run{+env,Push{Bit{+q},Push{Head{+h,+b,+st,+cs,+xs},+s}}}:
-      onward(p,Fork{True{},Run{env,Push{Head{h,b,st,cs,xs},s}},Trap{}},
+      +in_p : Loops(p) = shaped
+      onward(~turn,p,Fork{True{},Run{env,Push{Head{h,b,st,cs,xs},s}},Trap{}},
         flow(Fork{True{},Run{env,Push{Head{h,b,st,cs,xs},s}},Trap{}}),
-        go(code(Resolve{i,p}),W.Run{locals(env),operands(Push{Bit{q},Push{Head{h,b,st,cs,xs},s}}),state()},k),k,follows(p,Fork{True{},Run{env,Push{Head{h,b,st,cs,xs},s}},Trap{}},k),
+        go(code(Resolve{i,p}),W.Run{locals(env),operands(Push{Bit{q},Push{Head{h,b,st,cs,xs},s}}),state()},k),k,follows_by(~turn,~ok,p,Fork{True{},Run{env,Push{Head{h,b,st,cs,xs},s}},Trap{}},k,in_p),
         {==},
         goes_kept_head(i,code(p),env,Tiny{q},h,b,st,cs,xs,s,k))
     case Resolve{+i,+p} Run{+env,Push{Bit{+q},Push{Cell{+a,+o,+st,+cs,+ys},+s}}}:
-      onward(p,Fork{True{},Run{env,Push{Cell{a,o,st,cs,ys},s}},Trap{}},
+      +in_p : Loops(p) = shaped
+      onward(~turn,p,Fork{True{},Run{env,Push{Cell{a,o,st,cs,ys},s}},Trap{}},
         flow(Fork{True{},Run{env,Push{Cell{a,o,st,cs,ys},s}},Trap{}}),
-        go(code(Resolve{i,p}),W.Run{locals(env),operands(Push{Bit{q},Push{Cell{a,o,st,cs,ys},s}}),state()},k),k,follows(p,Fork{True{},Run{env,Push{Cell{a,o,st,cs,ys},s}},Trap{}},k),
+        go(code(Resolve{i,p}),W.Run{locals(env),operands(Push{Bit{q},Push{Cell{a,o,st,cs,ys},s}}),state()},k),k,follows_by(~turn,~ok,p,Fork{True{},Run{env,Push{Cell{a,o,st,cs,ys},s}},Trap{}},k,in_p),
         {==},
         goes_kept_cell(i,code(p),env,Tiny{q},a,o,st,cs,ys,s,k))
     case Resolve{+i,+p} Run{_,Push{Bit{_},Empty{}}}: {==}
@@ -5086,21 +5277,24 @@ def follows(p: Code, f: Flow, +k: Knobs) -> {flow(run(p,f,k)) == go(code(p),flow
     case Resolve{+i,+p} Run{_,Push{Bit{_},Push{Low{_},_}}}: {==}
     case Resolve{+i,+p} Run{_,Push{Bit{_},Push{Scale{_,_},_}}}: {==}
     case Resolve{+i,+p} Run{+env,Push{Byte{+q},Push{Place{+a,+o,+r},+s}}}:
-      onward(p,Fork{True{},Run{env,Push{Place{a,o,r},s}},Trap{}},
+      +in_p : Loops(p) = shaped
+      onward(~turn,p,Fork{True{},Run{env,Push{Place{a,o,r},s}},Trap{}},
         flow(Fork{True{},Run{env,Push{Place{a,o,r},s}},Trap{}}),
-        go(code(Resolve{i,p}),W.Run{locals(env),operands(Push{Byte{q},Push{Place{a,o,r},s}}),state()},k),k,follows(p,Fork{True{},Run{env,Push{Place{a,o,r},s}},Trap{}},k),
+        go(code(Resolve{i,p}),W.Run{locals(env),operands(Push{Byte{q},Push{Place{a,o,r},s}}),state()},k),k,follows_by(~turn,~ok,p,Fork{True{},Run{env,Push{Place{a,o,r},s}},Trap{}},k,in_p),
         {==},
         goes_kept_place(i,code(p),env,Less{q},a,o,r,s,k))
     case Resolve{+i,+p} Run{+env,Push{Byte{+q},Push{Head{+h,+b,+st,+cs,+xs},+s}}}:
-      onward(p,Fork{True{},Run{env,Push{Head{h,b,st,cs,xs},s}},Trap{}},
+      +in_p : Loops(p) = shaped
+      onward(~turn,p,Fork{True{},Run{env,Push{Head{h,b,st,cs,xs},s}},Trap{}},
         flow(Fork{True{},Run{env,Push{Head{h,b,st,cs,xs},s}},Trap{}}),
-        go(code(Resolve{i,p}),W.Run{locals(env),operands(Push{Byte{q},Push{Head{h,b,st,cs,xs},s}}),state()},k),k,follows(p,Fork{True{},Run{env,Push{Head{h,b,st,cs,xs},s}},Trap{}},k),
+        go(code(Resolve{i,p}),W.Run{locals(env),operands(Push{Byte{q},Push{Head{h,b,st,cs,xs},s}}),state()},k),k,follows_by(~turn,~ok,p,Fork{True{},Run{env,Push{Head{h,b,st,cs,xs},s}},Trap{}},k,in_p),
         {==},
         goes_kept_head(i,code(p),env,Less{q},h,b,st,cs,xs,s,k))
     case Resolve{+i,+p} Run{+env,Push{Byte{+q},Push{Cell{+a,+o,+st,+cs,+ys},+s}}}:
-      onward(p,Fork{True{},Run{env,Push{Cell{a,o,st,cs,ys},s}},Trap{}},
+      +in_p : Loops(p) = shaped
+      onward(~turn,p,Fork{True{},Run{env,Push{Cell{a,o,st,cs,ys},s}},Trap{}},
         flow(Fork{True{},Run{env,Push{Cell{a,o,st,cs,ys},s}},Trap{}}),
-        go(code(Resolve{i,p}),W.Run{locals(env),operands(Push{Byte{q},Push{Cell{a,o,st,cs,ys},s}}),state()},k),k,follows(p,Fork{True{},Run{env,Push{Cell{a,o,st,cs,ys},s}},Trap{}},k),
+        go(code(Resolve{i,p}),W.Run{locals(env),operands(Push{Byte{q},Push{Cell{a,o,st,cs,ys},s}}),state()},k),k,follows_by(~turn,~ok,p,Fork{True{},Run{env,Push{Cell{a,o,st,cs,ys},s}},Trap{}},k,in_p),
         {==},
         goes_kept_cell(i,code(p),env,Less{q},a,o,st,cs,ys,s,k))
     case Resolve{+i,+p} Run{_,Push{Byte{_},Empty{}}}: {==}
@@ -5116,21 +5310,24 @@ def follows(p: Code, f: Flow, +k: Knobs) -> {flow(run(p,f,k)) == go(code(p),flow
     case Resolve{+i,+p} Run{_,Push{Byte{_},Push{Low{_},_}}}: {==}
     case Resolve{+i,+p} Run{_,Push{Byte{_},Push{Scale{_,_},_}}}: {==}
     case Resolve{+i,+p} Run{+env,Push{Big{+q},Push{Place{+a,+o,+r},+s}}}:
-      onward(p,Fork{True{},Run{env,Push{Place{a,o,r},s}},Trap{}},
+      +in_p : Loops(p) = shaped
+      onward(~turn,p,Fork{True{},Run{env,Push{Place{a,o,r},s}},Trap{}},
         flow(Fork{True{},Run{env,Push{Place{a,o,r},s}},Trap{}}),
-        go(code(Resolve{i,p}),W.Run{locals(env),operands(Push{Big{q},Push{Place{a,o,r},s}}),state()},k),k,follows(p,Fork{True{},Run{env,Push{Place{a,o,r},s}},Trap{}},k),
+        go(code(Resolve{i,p}),W.Run{locals(env),operands(Push{Big{q},Push{Place{a,o,r},s}}),state()},k),k,follows_by(~turn,~ok,p,Fork{True{},Run{env,Push{Place{a,o,r},s}},Trap{}},k,in_p),
         {==},
         goes_kept_place(i,code(p),env,More{q},a,o,r,s,k))
     case Resolve{+i,+p} Run{+env,Push{Big{+q},Push{Head{+h,+b,+st,+cs,+xs},+s}}}:
-      onward(p,Fork{True{},Run{env,Push{Head{h,b,st,cs,xs},s}},Trap{}},
+      +in_p : Loops(p) = shaped
+      onward(~turn,p,Fork{True{},Run{env,Push{Head{h,b,st,cs,xs},s}},Trap{}},
         flow(Fork{True{},Run{env,Push{Head{h,b,st,cs,xs},s}},Trap{}}),
-        go(code(Resolve{i,p}),W.Run{locals(env),operands(Push{Big{q},Push{Head{h,b,st,cs,xs},s}}),state()},k),k,follows(p,Fork{True{},Run{env,Push{Head{h,b,st,cs,xs},s}},Trap{}},k),
+        go(code(Resolve{i,p}),W.Run{locals(env),operands(Push{Big{q},Push{Head{h,b,st,cs,xs},s}}),state()},k),k,follows_by(~turn,~ok,p,Fork{True{},Run{env,Push{Head{h,b,st,cs,xs},s}},Trap{}},k,in_p),
         {==},
         goes_kept_head(i,code(p),env,More{q},h,b,st,cs,xs,s,k))
     case Resolve{+i,+p} Run{+env,Push{Big{+q},Push{Cell{+a,+o,+st,+cs,+ys},+s}}}:
-      onward(p,Fork{True{},Run{env,Push{Cell{a,o,st,cs,ys},s}},Trap{}},
+      +in_p : Loops(p) = shaped
+      onward(~turn,p,Fork{True{},Run{env,Push{Cell{a,o,st,cs,ys},s}},Trap{}},
         flow(Fork{True{},Run{env,Push{Cell{a,o,st,cs,ys},s}},Trap{}}),
-        go(code(Resolve{i,p}),W.Run{locals(env),operands(Push{Big{q},Push{Cell{a,o,st,cs,ys},s}}),state()},k),k,follows(p,Fork{True{},Run{env,Push{Cell{a,o,st,cs,ys},s}},Trap{}},k),
+        go(code(Resolve{i,p}),W.Run{locals(env),operands(Push{Big{q},Push{Cell{a,o,st,cs,ys},s}}),state()},k),k,follows_by(~turn,~ok,p,Fork{True{},Run{env,Push{Cell{a,o,st,cs,ys},s}},Trap{}},k,in_p),
         {==},
         goes_kept_cell(i,code(p),env,More{q},a,o,st,cs,ys,s,k))
     case Resolve{+i,+p} Run{_,Push{Big{_},Empty{}}}: {==}
@@ -5157,11 +5354,22 @@ def follows(p: Code, f: Flow, +k: Knobs) -> {flow(run(p,f,k)) == go(code(p),flow
     case Resolve{+i,+p} Run{_,Push{Low{_},_}}: {==}
     case Resolve{+i,+p} Run{_,Push{Scale{_,_},_}}: {==}
     case Resolve{+i,+p} Run{_,Push{Cell{_,_,_,_,_},_}}: {==}
+    case Loop{+n,+bound,+b,+p} Fork{+q,+l,+r}:
+      Equal.trans(W.Flow,W.Fork{q,flow(run_by(~turn,Loop{n,bound,b,p},l,k)),flow(run_by(~turn,Loop{n,bound,b,p},r,k))},
+        W.Fork{q,go(code(Loop{n,bound,b,p}),flow(l),k),go(code(Loop{n,bound,b,p}),flow(r),k)},go(code(Loop{n,bound,b,p}),W.Fork{q,flow(l),flow(r)},k),
+        forked(q,flow(run_by(~turn,Loop{n,bound,b,p},l,k)),flow(run_by(~turn,Loop{n,bound,b,p},r,k)),go(code(Loop{n,bound,b,p}),flow(l),k),go(code(Loop{n,bound,b,p}),flow(r),k),
+          follows_by(~turn,~ok,Loop{n,bound,b,p},l,k,shaped),follows_by(~turn,~ok,Loop{n,bound,b,p},r,k,shaped)),
+        Equal.sym(W.Flow,go(code(Loop{n,bound,b,p}),W.Fork{q,flow(l),flow(r)},k),W.Fork{q,go(code(Loop{n,bound,b,p}),flow(l),k),go(code(Loop{n,bound,b,p}),flow(r),k)},
+          goes_fork(code(Loop{n,bound,b,p}),q,flow(l),flow(r),k)))
+    case Loop{+n,+bound,+b,+p} Jump{+d,+env}:
+      Equal.sym(W.Flow,go(code(Loop{n,bound,b,p}),W.Jump{d,locals(env),state()},k),W.Jump{d,locals(env),state()},goes_jump(code(Loop{n,bound,b,p}),d,locals(env),k))
+    case Loop{+n,+bound,+b,+p} Trap{}: Equal.sym(W.Flow,go(code(Loop{n,bound,b,p}),W.Trap{},k),W.Trap{},goes_trap(code(Loop{n,bound,b,p}),k))
+    case Loop{+n,+bound,+b,+p} Other{_}: {==}
     case Do{+op,+p} Fork{+q,+l,+r}:
-      Equal.trans(W.Flow,W.Fork{q,flow(run(Do{op,p},l,k)),flow(run(Do{op,p},r,k))},
+      Equal.trans(W.Flow,W.Fork{q,flow(run_by(~turn,Do{op,p},l,k)),flow(run_by(~turn,Do{op,p},r,k))},
         W.Fork{q,go(code(Do{op,p}),flow(l),k),go(code(Do{op,p}),flow(r),k)},go(code(Do{op,p}),W.Fork{q,flow(l),flow(r)},k),
-        forked(q,flow(run(Do{op,p},l,k)),flow(run(Do{op,p},r,k)),go(code(Do{op,p}),flow(l),k),go(code(Do{op,p}),flow(r),k),
-          follows(Do{op,p},l,k),follows(Do{op,p},r,k)),
+        forked(q,flow(run_by(~turn,Do{op,p},l,k)),flow(run_by(~turn,Do{op,p},r,k)),go(code(Do{op,p}),flow(l),k),go(code(Do{op,p}),flow(r),k),
+          follows_by(~turn,~ok,Do{op,p},l,k,shaped),follows_by(~turn,~ok,Do{op,p},r,k,shaped)),
         Equal.sym(W.Flow,go(code(Do{op,p}),W.Fork{q,flow(l),flow(r)},k),W.Fork{q,go(code(Do{op,p}),flow(l),k),go(code(Do{op,p}),flow(r),k)},
           goes_fork(code(Do{op,p}),q,flow(l),flow(r),k)))
     case Do{+op,+p} Jump{+d,+env}:
@@ -5169,10 +5377,10 @@ def follows(p: Code, f: Flow, +k: Knobs) -> {flow(run(p,f,k)) == go(code(p),flow
     case Do{+op,+p} Trap{}: Equal.sym(W.Flow,go(code(Do{op,p}),W.Trap{},k),W.Trap{},goes_trap(code(Do{op,p}),k))
     case Do{+op,+p} Other{_}: {==}
     case Block{+b,+p} Fork{+q,+l,+r}:
-      Equal.trans(W.Flow,W.Fork{q,flow(run(Block{b,p},l,k)),flow(run(Block{b,p},r,k))},
+      Equal.trans(W.Flow,W.Fork{q,flow(run_by(~turn,Block{b,p},l,k)),flow(run_by(~turn,Block{b,p},r,k))},
         W.Fork{q,go(code(Block{b,p}),flow(l),k),go(code(Block{b,p}),flow(r),k)},go(code(Block{b,p}),W.Fork{q,flow(l),flow(r)},k),
-        forked(q,flow(run(Block{b,p},l,k)),flow(run(Block{b,p},r,k)),go(code(Block{b,p}),flow(l),k),go(code(Block{b,p}),flow(r),k),
-          follows(Block{b,p},l,k),follows(Block{b,p},r,k)),
+        forked(q,flow(run_by(~turn,Block{b,p},l,k)),flow(run_by(~turn,Block{b,p},r,k)),go(code(Block{b,p}),flow(l),k),go(code(Block{b,p}),flow(r),k),
+          follows_by(~turn,~ok,Block{b,p},l,k,shaped),follows_by(~turn,~ok,Block{b,p},r,k,shaped)),
         Equal.sym(W.Flow,go(code(Block{b,p}),W.Fork{q,flow(l),flow(r)},k),W.Fork{q,go(code(Block{b,p}),flow(l),k),go(code(Block{b,p}),flow(r),k)},
           goes_fork(code(Block{b,p}),q,flow(l),flow(r),k)))
     case Block{+b,+p} Jump{+d,+env}:
@@ -5180,10 +5388,10 @@ def follows(p: Code, f: Flow, +k: Knobs) -> {flow(run(p,f,k)) == go(code(p),flow
     case Block{+b,+p} Trap{}: Equal.sym(W.Flow,go(code(Block{b,p}),W.Trap{},k),W.Trap{},goes_trap(code(Block{b,p}),k))
     case Block{+b,+p} Other{_}: {==}
     case If32{+y,+n,+p} Fork{+q,+l,+r}:
-      Equal.trans(W.Flow,W.Fork{q,flow(run(If32{y,n,p},l,k)),flow(run(If32{y,n,p},r,k))},
+      Equal.trans(W.Flow,W.Fork{q,flow(run_by(~turn,If32{y,n,p},l,k)),flow(run_by(~turn,If32{y,n,p},r,k))},
         W.Fork{q,go(code(If32{y,n,p}),flow(l),k),go(code(If32{y,n,p}),flow(r),k)},go(code(If32{y,n,p}),W.Fork{q,flow(l),flow(r)},k),
-        forked(q,flow(run(If32{y,n,p},l,k)),flow(run(If32{y,n,p},r,k)),go(code(If32{y,n,p}),flow(l),k),go(code(If32{y,n,p}),flow(r),k),
-          follows(If32{y,n,p},l,k),follows(If32{y,n,p},r,k)),
+        forked(q,flow(run_by(~turn,If32{y,n,p},l,k)),flow(run_by(~turn,If32{y,n,p},r,k)),go(code(If32{y,n,p}),flow(l),k),go(code(If32{y,n,p}),flow(r),k),
+          follows_by(~turn,~ok,If32{y,n,p},l,k,shaped),follows_by(~turn,~ok,If32{y,n,p},r,k,shaped)),
         Equal.sym(W.Flow,go(code(If32{y,n,p}),W.Fork{q,flow(l),flow(r)},k),W.Fork{q,go(code(If32{y,n,p}),flow(l),k),go(code(If32{y,n,p}),flow(r),k)},
           goes_fork(code(If32{y,n,p}),q,flow(l),flow(r),k)))
     case If32{+y,+n,+p} Jump{+d,+env}:
@@ -5191,10 +5399,10 @@ def follows(p: Code, f: Flow, +k: Knobs) -> {flow(run(p,f,k)) == go(code(p),flow
     case If32{+y,+n,+p} Trap{}: Equal.sym(W.Flow,go(code(If32{y,n,p}),W.Trap{},k),W.Trap{},goes_trap(code(If32{y,n,p}),k))
     case If32{+y,+n,+p} Other{_}: {==}
     case If64{+y,+n,+p} Fork{+q,+l,+r}:
-      Equal.trans(W.Flow,W.Fork{q,flow(run(If64{y,n,p},l,k)),flow(run(If64{y,n,p},r,k))},
+      Equal.trans(W.Flow,W.Fork{q,flow(run_by(~turn,If64{y,n,p},l,k)),flow(run_by(~turn,If64{y,n,p},r,k))},
         W.Fork{q,go(code(If64{y,n,p}),flow(l),k),go(code(If64{y,n,p}),flow(r),k)},go(code(If64{y,n,p}),W.Fork{q,flow(l),flow(r)},k),
-        forked(q,flow(run(If64{y,n,p},l,k)),flow(run(If64{y,n,p},r,k)),go(code(If64{y,n,p}),flow(l),k),go(code(If64{y,n,p}),flow(r),k),
-          follows(If64{y,n,p},l,k),follows(If64{y,n,p},r,k)),
+        forked(q,flow(run_by(~turn,If64{y,n,p},l,k)),flow(run_by(~turn,If64{y,n,p},r,k)),go(code(If64{y,n,p}),flow(l),k),go(code(If64{y,n,p}),flow(r),k),
+          follows_by(~turn,~ok,If64{y,n,p},l,k,shaped),follows_by(~turn,~ok,If64{y,n,p},r,k,shaped)),
         Equal.sym(W.Flow,go(code(If64{y,n,p}),W.Fork{q,flow(l),flow(r)},k),W.Fork{q,go(code(If64{y,n,p}),flow(l),k),go(code(If64{y,n,p}),flow(r),k)},
           goes_fork(code(If64{y,n,p}),q,flow(l),flow(r),k)))
     case If64{+y,+n,+p} Jump{+d,+env}:
@@ -5202,10 +5410,10 @@ def follows(p: Code, f: Flow, +k: Knobs) -> {flow(run(p,f,k)) == go(code(p),flow
     case If64{+y,+n,+p} Trap{}: Equal.sym(W.Flow,go(code(If64{y,n,p}),W.Trap{},k),W.Trap{},goes_trap(code(If64{y,n,p}),k))
     case If64{+y,+n,+p} Other{_}: {==}
     case IfElse{+y,+n,+p} Fork{+q,+l,+r}:
-      Equal.trans(W.Flow,W.Fork{q,flow(run(IfElse{y,n,p},l,k)),flow(run(IfElse{y,n,p},r,k))},
+      Equal.trans(W.Flow,W.Fork{q,flow(run_by(~turn,IfElse{y,n,p},l,k)),flow(run_by(~turn,IfElse{y,n,p},r,k))},
         W.Fork{q,go(code(IfElse{y,n,p}),flow(l),k),go(code(IfElse{y,n,p}),flow(r),k)},go(code(IfElse{y,n,p}),W.Fork{q,flow(l),flow(r)},k),
-        forked(q,flow(run(IfElse{y,n,p},l,k)),flow(run(IfElse{y,n,p},r,k)),go(code(IfElse{y,n,p}),flow(l),k),go(code(IfElse{y,n,p}),flow(r),k),
-          follows(IfElse{y,n,p},l,k),follows(IfElse{y,n,p},r,k)),
+        forked(q,flow(run_by(~turn,IfElse{y,n,p},l,k)),flow(run_by(~turn,IfElse{y,n,p},r,k)),go(code(IfElse{y,n,p}),flow(l),k),go(code(IfElse{y,n,p}),flow(r),k),
+          follows_by(~turn,~ok,IfElse{y,n,p},l,k,shaped),follows_by(~turn,~ok,IfElse{y,n,p},r,k,shaped)),
         Equal.sym(W.Flow,go(code(IfElse{y,n,p}),W.Fork{q,flow(l),flow(r)},k),W.Fork{q,go(code(IfElse{y,n,p}),flow(l),k),go(code(IfElse{y,n,p}),flow(r),k)},
           goes_fork(code(IfElse{y,n,p}),q,flow(l),flow(r),k)))
     case IfElse{+y,+n,+p} Jump{+d,+env}:
@@ -5213,10 +5421,10 @@ def follows(p: Code, f: Flow, +k: Knobs) -> {flow(run(p,f,k)) == go(code(p),flow
     case IfElse{+y,+n,+p} Trap{}: Equal.sym(W.Flow,go(code(IfElse{y,n,p}),W.Trap{},k),W.Trap{},goes_trap(code(IfElse{y,n,p}),k))
     case IfElse{+y,+n,+p} Other{_}: {==}
     case IfVoid{+y,+p} Fork{+q,+l,+r}:
-      Equal.trans(W.Flow,W.Fork{q,flow(run(IfVoid{y,p},l,k)),flow(run(IfVoid{y,p},r,k))},
+      Equal.trans(W.Flow,W.Fork{q,flow(run_by(~turn,IfVoid{y,p},l,k)),flow(run_by(~turn,IfVoid{y,p},r,k))},
         W.Fork{q,go(code(IfVoid{y,p}),flow(l),k),go(code(IfVoid{y,p}),flow(r),k)},go(code(IfVoid{y,p}),W.Fork{q,flow(l),flow(r)},k),
-        forked(q,flow(run(IfVoid{y,p},l,k)),flow(run(IfVoid{y,p},r,k)),go(code(IfVoid{y,p}),flow(l),k),go(code(IfVoid{y,p}),flow(r),k),
-          follows(IfVoid{y,p},l,k),follows(IfVoid{y,p},r,k)),
+        forked(q,flow(run_by(~turn,IfVoid{y,p},l,k)),flow(run_by(~turn,IfVoid{y,p},r,k)),go(code(IfVoid{y,p}),flow(l),k),go(code(IfVoid{y,p}),flow(r),k),
+          follows_by(~turn,~ok,IfVoid{y,p},l,k,shaped),follows_by(~turn,~ok,IfVoid{y,p},r,k,shaped)),
         Equal.sym(W.Flow,go(code(IfVoid{y,p}),W.Fork{q,flow(l),flow(r)},k),W.Fork{q,go(code(IfVoid{y,p}),flow(l),k),go(code(IfVoid{y,p}),flow(r),k)},
           goes_fork(code(IfVoid{y,p}),q,flow(l),flow(r),k)))
     case IfVoid{+y,+p} Jump{+d,+env}:
@@ -5224,10 +5432,10 @@ def follows(p: Code, f: Flow, +k: Knobs) -> {flow(run(p,f,k)) == go(code(p),flow
     case IfVoid{+y,+p} Trap{}: Equal.sym(W.Flow,go(code(IfVoid{y,p}),W.Trap{},k),W.Trap{},goes_trap(code(IfVoid{y,p}),k))
     case IfVoid{+y,+p} Other{_}: {==}
     case Call{+i,+n,+b,+p} Fork{+q,+l,+r}:
-      Equal.trans(W.Flow,W.Fork{q,flow(run(Call{i,n,b,p},l,k)),flow(run(Call{i,n,b,p},r,k))},
+      Equal.trans(W.Flow,W.Fork{q,flow(run_by(~turn,Call{i,n,b,p},l,k)),flow(run_by(~turn,Call{i,n,b,p},r,k))},
         W.Fork{q,go(code(Call{i,n,b,p}),flow(l),k),go(code(Call{i,n,b,p}),flow(r),k)},go(code(Call{i,n,b,p}),W.Fork{q,flow(l),flow(r)},k),
-        forked(q,flow(run(Call{i,n,b,p},l,k)),flow(run(Call{i,n,b,p},r,k)),go(code(Call{i,n,b,p}),flow(l),k),go(code(Call{i,n,b,p}),flow(r),k),
-          follows(Call{i,n,b,p},l,k),follows(Call{i,n,b,p},r,k)),
+        forked(q,flow(run_by(~turn,Call{i,n,b,p},l,k)),flow(run_by(~turn,Call{i,n,b,p},r,k)),go(code(Call{i,n,b,p}),flow(l),k),go(code(Call{i,n,b,p}),flow(r),k),
+          follows_by(~turn,~ok,Call{i,n,b,p},l,k,shaped),follows_by(~turn,~ok,Call{i,n,b,p},r,k,shaped)),
         Equal.sym(W.Flow,go(code(Call{i,n,b,p}),W.Fork{q,flow(l),flow(r)},k),W.Fork{q,go(code(Call{i,n,b,p}),flow(l),k),go(code(Call{i,n,b,p}),flow(r),k)},
           goes_fork(code(Call{i,n,b,p}),q,flow(l),flow(r),k)))
     case Call{+i,+n,+b,+p} Jump{+d,+env}:
@@ -5235,16 +5443,129 @@ def follows(p: Code, f: Flow, +k: Knobs) -> {flow(run(p,f,k)) == go(code(p),flow
     case Call{+i,+n,+b,+p} Trap{}: Equal.sym(W.Flow,go(code(Call{i,n,b,p}),W.Trap{},k),W.Trap{},goes_trap(code(Call{i,n,b,p}),k))
     case Call{+i,+n,+b,+p} Other{_}: {==}
     case Resolve{+i,+p} Fork{+q,+l,+r}:
-      Equal.trans(W.Flow,W.Fork{q,flow(run(Resolve{i,p},l,k)),flow(run(Resolve{i,p},r,k))},
+      Equal.trans(W.Flow,W.Fork{q,flow(run_by(~turn,Resolve{i,p},l,k)),flow(run_by(~turn,Resolve{i,p},r,k))},
         W.Fork{q,go(code(Resolve{i,p}),flow(l),k),go(code(Resolve{i,p}),flow(r),k)},go(code(Resolve{i,p}),W.Fork{q,flow(l),flow(r)},k),
-        forked(q,flow(run(Resolve{i,p},l,k)),flow(run(Resolve{i,p},r,k)),go(code(Resolve{i,p}),flow(l),k),go(code(Resolve{i,p}),flow(r),k),
-          follows(Resolve{i,p},l,k),follows(Resolve{i,p},r,k)),
+        forked(q,flow(run_by(~turn,Resolve{i,p},l,k)),flow(run_by(~turn,Resolve{i,p},r,k)),go(code(Resolve{i,p}),flow(l),k),go(code(Resolve{i,p}),flow(r),k),
+          follows_by(~turn,~ok,Resolve{i,p},l,k,shaped),follows_by(~turn,~ok,Resolve{i,p},r,k,shaped)),
         Equal.sym(W.Flow,go(code(Resolve{i,p}),W.Fork{q,flow(l),flow(r)},k),W.Fork{q,go(code(Resolve{i,p}),flow(l),k),go(code(Resolve{i,p}),flow(r),k)},
           goes_fork(code(Resolve{i,p}),q,flow(l),flow(r),k)))
     case Resolve{+i,+p} Jump{+d,+env}:
       Equal.sym(W.Flow,go(code(Resolve{i,p}),W.Jump{d,locals(env),state()},k),W.Jump{d,locals(env),state()},goes_jump(code(Resolve{i,p}),d,locals(env),k))
     case Resolve{+i,+p} Trap{}: Equal.sym(W.Flow,go(code(Resolve{i,p}),W.Trap{},k),W.Trap{},goes_trap(code(Resolve{i,p}),k))
     case Resolve{+i,+p} Other{_}: {==}
+    case Loop{+n,+bound,+b,+p} Run{+env,Empty{}}:
+      (+shape,+more) = shaped
+      (+in_b,+in_p) = more
+      onward(~turn,p,turn(n,bound,b,env,k),
+        handling(code(b),locals(env),k),
+        go(code(Loop{n,bound,b,p}),W.Run{locals(env),operands(Empty{}),state()},k),k,follows_by(~turn,~ok,p,turn(n,bound,b,env,k),k,in_p),
+        ok(n,bound,b,env,k,shape,in_b),
+        goes_loop(code(b),code(p),locals(env),k))
+    case Loop{+n,+bound,+b,+p} Run{+env,Push{_,_}}: {==}
+
+def never_follows(+n: Nat, +bound: Maybe<&2,Nat>, +b: Code, +env: Env, +k: Knobs, +shaped: Shaped(code(b),n,bound), +deep: Loops(b)) ->
+  {flow(never(n,bound,b,env,k)) == handling(code(b),locals(env),k) : W.Flow}:
+  {==}
+
+def scheduled(q: Nat, +b: W.Code, +ls: W.Locals, +m: Nat) ->
+  {W.scheduled(q,b,ls,state(),m) == go(b,W.Run{ls,W.EmptyStack{},state()},round_knobs(m)) : W.Flow}:
+  match q:
+    case 0n: {==}
+    case 1n+_: {==}
+
+def round_of(+b: W.Code, +n: Nat, +env: Env, +q: Nat, +m: Nat,
+             same: {(ls => W.resume_locals(b,ls)) == (ls => W.prefix(n,ls)) : @+ls:W.Locals -> W.Locals}) ->
+  {go(b,W.Run{locals(Again{n,env}),W.EmptyStack{},state()},round_knobs(m)) == W.scheduled(q,b,W.resume_locals(b,locals(env)),state(),m) : W.Flow}:
+  %Equal.sym(@+ls:W.Locals -> W.Locals,(ls => W.resume_locals(b,ls)),(ls => W.prefix(n,ls)),same) :
+    {go(b,W.Run{locals(Again{n,env}),W.EmptyStack{},state()},round_knobs(m)) == W.scheduled(q,b,_(locals(env)),state(),m) : W.Flow}
+  Equal.sym(W.Flow,W.scheduled(q,b,W.prefix(n,locals(env)),state(),m),go(b,W.Run{locals(Again{n,env}),W.EmptyStack{},state()},round_knobs(m)),
+    scheduled(q,b,W.prefix(n,locals(env)),m))
+
+def turned(q: Nat, f: Flow, +n: Nat, +b: Code, +m: Nat, +deep: Loops(b),
+           +same: {(ls => W.resume_locals(code(b),ls)) == (ls => W.prefix(n,ls)) : @+ls:W.Locals -> W.Locals}) ->
+  {flow(turns(q,f,n,b,m)) == W.rounds(q,code(b),flow(f),m) : W.Flow}:
+  match q f:
+    case 0n Fork{+c,+l,+r}:
+      forked(c,flow(turns(0n,l,n,b,m)),flow(turns(0n,r,n,b,m)),W.rounds(0n,code(b),flow(l),m),W.rounds(0n,code(b),flow(r),m),
+        turned(0n,l,n,b,m,deep,same),turned(0n,r,n,b,m,deep,same))
+    case 1n+ +q Fork{+c,+l,+r}:
+      forked(c,flow(turns(1n+q,l,n,b,m)),flow(turns(1n+q,r,n,b,m)),W.rounds(1n+q,code(b),flow(l),m),W.rounds(1n+q,code(b),flow(r),m),
+        turned(1n+q,l,n,b,m,deep,same),turned(1n+q,r,n,b,m,deep,same))
+    case 0n Jump{0n,_}: {==}
+    case 1n+ +q Jump{0n,+env}:
+      %round_of(code(b),n,env,q,m,same) :
+        {flow(turns(q,run_by(~never,b,Run{Again{n,env},Empty{}},round_knobs(m)),n,b,m)) == W.rounds(q,code(b),_,m) : W.Flow}
+      %follows_by(~never,~never_follows,b,Run{Again{n,env},Empty{}},round_knobs(m),deep) :
+        {flow(turns(q,run_by(~never,b,Run{Again{n,env},Empty{}},round_knobs(m)),n,b,m)) == W.rounds(q,code(b),_,m) : W.Flow}
+      turned(q,run_by(~never,b,Run{Again{n,env},Empty{}},round_knobs(m)),n,b,m,deep,same)
+    case 0n Jump{1n+_,_}: {==}
+    case 1n+_ Jump{1n+_,_}: {==}
+    case 0n Run{_,_}: {==}
+    case 1n+_ Run{_,_}: {==}
+    case 0n Trap{}: {==}
+    case 1n+_ Trap{}: {==}
+    case 0n Other{_}: {==}
+    case 1n+_ Other{_}: {==}
+
+def counts(v: Maybe<&2,V>, +n: Nat, +b: Code, +env: Env, +m: Nat, +limit: Nat, +k: Knobs, +first: W.Flow, +deep: Loops(b),
+           +same: {(ls => W.resume_locals(code(b),ls)) == (ls => W.prefix(n,ls)) : @+ls:W.Locals -> W.Locals},
+           rule: {handling(code(b),locals(env),k) == W.signed_rounds(slots(v),code(b),locals(env),state(),first,m,limit) : W.Flow}) ->
+  {flow(counted(v,n,b,env,m,limit,k)) == handling(code(b),locals(env),k) : W.Flow}:
+  match v:
+    case Some{Long{_}}:
+      %Equal.sym(W.Flow,handling(code(b),locals(env),k),W.rounds(limit,code(b),W.Jump{0n,locals(env),state()},m),rule) :
+        {flow(turns(limit,Jump{0n,env},n,b,m)) == _ : W.Flow}
+      turned(limit,Jump{0n,env},n,b,m,deep,same)
+    case None{}: {==}
+    case Some{Bit{_}}: {==}
+    case Some{Byte{_}}: {==}
+    case Some{Word{_}}: {==}
+    case Some{Big{_}}: {==}
+    case Some{Place{_,_,_}}: {==}
+    case Some{Pointer{}}: {==}
+    case Some{Upper{}}: {==}
+    case Some{Head{_,_,_,_,_}}: {==}
+    case Some{Table{_,_,_,_}}: {==}
+    case Some{Floor{_,_,_,_}}: {==}
+    case Some{Low{_}}: {==}
+    case Some{Scale{_,_}}: {==}
+    case Some{Cell{_,_,_,_,_}}: {==}
+
+def signed(+b: W.Code, +j: Nat, +env: Env, +m: Nat, +limit: Nat, +first: W.Flow,
+           rule: {(ls => first => m => limit => W.bounded(b,ls,state(),first,m,limit)) ==
+                  (ls => first => m => limit => W.signed_rounds(W.get(ls,j),b,ls,state(),first,m,limit)) :
+                  @+ls:W.Locals -> @+first:W.Flow -> @+m:Nat -> @+limit:Nat -> W.Flow}) ->
+  {W.bounded(b,locals(env),state(),first,m,limit) == W.signed_rounds(slots(look(env,j)),b,locals(env),state(),first,m,limit) : W.Flow}:
+  %looked(env,j) : {W.bounded(b,locals(env),state(),first,m,limit) == W.signed_rounds(_,b,locals(env),state(),first,m,limit) : W.Flow}
+  %rule : {W.bounded(b,locals(env),state(),first,m,limit) == _(locals(env),first,m,limit) : W.Flow}
+  {==}
+
+def starts_follow(bound: Maybe<&2,Nat>, +n: Nat, +b: Code, +env: Env, +m: Nat, +limit: Nat, +inner: Nat, +budget: Nat,
+                  +shaped: Shaped(code(b),n,bound), +deep: Loops(b)) ->
+  {flow(starts(bound,n,b,env,m,limit,Knobs{m,limit,inner,budget,False{}})) == handling(code(b),locals(env),Knobs{m,limit,inner,budget,False{}}) : W.Flow}:
+  match bound:
+    case None{}:
+      (+same,rule) = shaped
+      %Equal.sym(@+ls:W.Locals -> @+first:W.Flow -> @+m:Nat -> @+limit:Nat -> W.Flow,
+          (ls => first => m => limit => W.bounded(code(b),ls,state(),first,m,limit)),
+          (ls => first => m => limit => W.rounds(limit,code(b),W.Jump{0n,ls,state()},m)),rule) :
+        {flow(turns(limit,Jump{0n,env},n,b,m)) ==
+         _(locals(env),engine(False{},code(b),W.Run{locals(env),W.EmptyStack{},state()},m,limit,inner,budget),m,limit) : W.Flow}
+      turned(limit,Jump{0n,env},n,b,m,deep,same)
+    case Some{+j}:
+      (+same,rule) = shaped
+      counts(look(env,j),n,b,env,m,limit,Knobs{m,limit,inner,budget,False{}},
+        engine(False{},code(b),W.Run{locals(env),W.EmptyStack{},state()},m,limit,inner,budget),deep,same,
+        signed(code(b),j,env,m,limit,engine(False{},code(b),W.Run{locals(env),W.EmptyStack{},state()},m,limit,inner,budget),rule))
+
+def looped_follows(+n: Nat, +bound: Maybe<&2,Nat>, +b: Code, +env: Env, +k: Knobs, +shaped: Shaped(code(b),n,bound), +deep: Loops(b)) ->
+  {flow(looped(n,bound,b,env,k)) == handling(code(b),locals(env),k) : W.Flow}:
+  match k:
+    case Knobs{+m,+limit,+inner,+budget,False{}}: starts_follow(bound,n,b,env,m,limit,inner,budget,shaped,deep)
+    case Knobs{_,_,_,_,True{}}: {==}
+
+def follows(+p: Code, +f: Flow, +k: Knobs, +shaped: Loops(p)) -> {flow(run(p,f,k)) == go(code(p),flow(f),k) : W.Flow}:
+  follows_by(~looped,~looped_follows,p,f,k,shaped)
 
 # The same steps on bytes. An address inside a 32-bit memory does not wrap.
 def Room(+w: Nat, +memory: List<&2,Nat>) -> Data:
@@ -5431,6 +5752,7 @@ def got(env: Env, +i: Nat, +sp: Nat) -> {C.get(frame(env,sp),i) == value(look(en
       %Equal.sym(Maybe<&2,C.Val>,C.get(frame(prev,sp),i),value(look(prev,i),sp),got(prev,i,sp)) :
         {Bool.pick(Maybe<&2,C.Val>,Nat.is_eq(i,j),Some{number(v,sp)},_) == value(Bool.pick(Maybe<&2,V>,Nat.is_eq(i,j),Some{v},look(prev,i)),sp) : Maybe<&2,C.Val>}
       picked(Nat.is_eq(i,j),v,look(prev,i),sp)
+    case Again{_,+prev}: got(prev,i,sp)
 
 def Kept(v: Maybe<&2,V>, +memory: List<&2,Nat>) -> Type:
   match v:
@@ -5449,6 +5771,7 @@ def kept(env: Env, +i: Nat, +memory: List<&2,Nat>, +framed: Framed(env,memory)) 
     case Bind{+j,+v,+prev}:
       (here,there) = framed
       chosen(Nat.is_eq(i,j),v,look(prev,i),memory,here,kept(prev,i,memory,there))
+    case Again{_,+prev}: kept(prev,i,memory,framed)
 
 def put(v: Maybe<&2,V>, +env: Env, +s: Stack, +memory: List<&2,Nat>, +sp: Nat, here: Kept(v,memory),
         +framed: Framed(env,memory), +stacked: Stacked(s,memory)) ->
@@ -6665,24 +6988,37 @@ def left_stacked(n: Nat, s: Stack, +memory: List<&2,Nat>, stacked: Stacked(s,mem
     case 1n+_ Empty{}: Unit{}
 
 def finishes(f: Flow, +c: C.Flow, +z: Nat, +memory: List<&2,Nat>, +sp: Nat, same: Same(f,c,memory,sp)) ->
-  Same(f,C.run(W.End{},1n+z,c),memory,sp):
+  Same(f,C.run(1n+z,W.End{},c),memory,sp):
   match f:
     case Run{+env,+s}:
       (here,rest) = same
-      %Equal.sym(C.Flow,c,C.Run{frame(env,sp),values(s,sp),memory,sp},here) : Same(Run{env,s},C.run(W.End{},1n+z,_),memory,sp)
+      %Equal.sym(C.Flow,c,C.Run{frame(env,sp),values(s,sp),memory,sp},here) : Same(Run{env,s},C.run(1n+z,W.End{},_),memory,sp)
       ({==},rest)
     case Jump{+d,+env}:
       (here,rest) = same
-      %Equal.sym(C.Flow,c,C.Jump{d,frame(env,sp),memory,sp},here) : Same(Jump{d,env},C.run(W.End{},1n+z,_),memory,sp)
+      %Equal.sym(C.Flow,c,C.Jump{d,frame(env,sp),memory,sp},here) : Same(Jump{d,env},C.run(1n+z,W.End{},_),memory,sp)
       ({==},rest)
     case Fork{b,+l,+r}:
-      either(b,l,r,l,r,c,C.run(W.End{},1n+z,c),memory,sp,same,x => finishes(l,c,z,memory,sp,x),x => finishes(r,c,z,memory,sp,x))
+      either(b,l,r,l,r,c,C.run(1n+z,W.End{},c),memory,sp,same,x => finishes(l,c,z,memory,sp,x),x => finishes(r,c,z,memory,sp,x))
     case Trap{}: Unit{}
     case Other{_}: Unit{}
 
-# Every run has the same result on bytes, with any fuel but none.
-def carries(p: Code, f: Flow, +c: C.Flow, +k: Knobs, +z: Nat, +memory: List<&2,Nat>, +sp: Nat, +room: Room(32n,memory),
-            same: Same(f,c,memory,sp)) -> Same(run(p,f,k),C.run(code(p),1n+z,c),memory,sp):
+# The rounds of a loop on bytes, which starts with an empty stack.
+def round_bytes(+b: W.Code, +z: Nat, +env: C.Env, +memory: List<&2,Nat>, +sp: Nat) -> C.Flow:
+  +first = C.run(1n+z,b,C.Run{env,C.Empty{},memory,sp})
+  C.ended(first,C.run(z,W.Loop{b,W.End{}},C.repeated(first,C.Empty{})),C.leave(first,C.Empty{}))
+
+# The fuel allows as many rounds as the model.
+def Enough(k: Knobs, +z: Nat) -> Data:
+  match k:
+    case Knobs{_,limit,_,_,_}: {Nat.is_le(limit,1n+z) == True{} : Bool}
+
+def carries_by(~turn: @+n:Nat -> @+bound:Maybe<&2,Nat> -> @+b:Code -> @+env:Env -> @+k:Knobs -> Flow,
+    ~ok: @+n:Nat -> @+bound:Maybe<&2,Nat> -> @+b:Code -> @+env:Env -> @+k:Knobs -> @+z:Nat -> @+memory:List<&2,Nat> -> @+sp:Nat ->
+        @+w:Nat -> @+full:{w == 32n : Nat} -> @+room:Room(w,memory) -> @+low:Enough(k,z) -> @+framed:Framed(env,memory) ->
+        Same(turn(n,bound,b,env,k),round_bytes(code(b),z,frame(env,sp),memory,sp),memory,sp),
+    p: Code, f: Flow, +c: C.Flow, +k: Knobs, +z: Nat, +memory: List<&2,Nat>, +sp: Nat, +room: Room(32n,memory),
+    same: Same(f,c,memory,sp), +low: Enough(k,z)) -> Same(run_by(~turn,p,f,k),C.run(1n+z,code(p),c),memory,sp):
   match p f:
     case End{} Run{+env,+s}: finishes(Run{env,s},c,z,memory,sp,same)
     case End{} Jump{+d,+env}: finishes(Jump{d,env},c,z,memory,sp,same)
@@ -6692,31 +7028,31 @@ def carries(p: Code, f: Flow, +c: C.Flow, +k: Knobs, +z: Nat, +memory: List<&2,N
       (+framed,tops) = rest
       +stacked : Stacked(s,memory) = tops
       %Equal.sym(C.Flow,c,C.Run{frame(env,sp),values(s,sp),memory,sp},here) :
-        Same(run(Do{op,p},Run{env,s},k),C.run(code(Do{op,p}),1n+z,_),memory,sp)
-      carries(p,step(op,s,env,k),
+        Same(run_by(~turn,Do{op,p},Run{env,s},k),C.run(1n+z,code(Do{op,p}),_),memory,sp)
+      carries_by(~turn,~ok,p,step(op,s,env,k),
         C.step(instruction(op),values(s,sp),frame(env,sp),memory,sp),k,z,memory,sp,room,
-        steps(op,s,env,k,memory,sp,room,framed,stacked))
+        steps(op,s,env,k,memory,sp,room,framed,stacked),low)
     case Block{+b,+p} Run{+env,+s}:
       (here,rest) = same
       (+framed,tops) = rest
       +stacked : Stacked(s,memory) = tops
       %Equal.sym(C.Flow,c,C.Run{frame(env,sp),values(s,sp),memory,sp},here) :
-        Same(run(Block{b,p},Run{env,s},k),C.run(code(Block{b,p}),1n+z,_),memory,sp)
-      carries(p,restore(leave(run(b,Run{env,Empty{}},k)),s),
-        C.leave(C.run(code(b),1n+z,C.Run{frame(env,sp),C.Empty{},memory,sp}),values(s,sp)),k,z,memory,sp,room,
-        closes(run(b,Run{env,Empty{}},k),C.run(code(b),1n+z,C.Run{frame(env,sp),C.Empty{},memory,sp}),s,memory,sp,carries(b,Run{env,Empty{}},C.Run{frame(env,sp),C.Empty{},memory,sp},k,z,memory,sp,room,({==},(framed,Unit{}))),stacked))
+        Same(run_by(~turn,Block{b,p},Run{env,s},k),C.run(1n+z,code(Block{b,p}),_),memory,sp)
+      carries_by(~turn,~ok,p,restore(leave(run_by(~turn,b,Run{env,Empty{}},k)),s),
+        C.leave(C.run(1n+z,code(b),C.Run{frame(env,sp),C.Empty{},memory,sp}),values(s,sp)),k,z,memory,sp,room,
+        closes(run_by(~turn,b,Run{env,Empty{}},k),C.run(1n+z,code(b),C.Run{frame(env,sp),C.Empty{},memory,sp}),s,memory,sp,carries_by(~turn,~ok,b,Run{env,Empty{}},C.Run{frame(env,sp),C.Empty{},memory,sp},k,z,memory,sp,room,({==},(framed,Unit{})),low),stacked),low)
     case If32{+y,+n,+p} Run{+env,Push{Bit{+q},+s}}:
       (here,rest) = same
       (+framed,tops) = rest
       (_,tail) = tops
       +below : Stacked(s,memory) = tail
       %Equal.sym(C.Flow,c,C.Run{frame(env,sp),values(Push{Bit{q},s},sp),memory,sp},here) :
-        Same(run(If32{y,n,p},Run{env,Push{Bit{q},s}},k),C.run(code(If32{y,n,p}),1n+z,_),memory,sp)
-      carries(p,joined(Fork{q,run(y,Run{env,s},k),run(n,Run{env,s},k)},s),
-        C.joined(C.branch(C.bit(q),C.run(code(y),1n+z,C.Run{frame(env,sp),values(s,sp),memory,sp}),C.run(code(n),1n+z,C.Run{frame(env,sp),values(s,sp),memory,sp})),values(s,sp)),k,z,memory,sp,room,
-        rejoins(Fork{q,run(y,Run{env,s},k),run(n,Run{env,s},k)},s,C.branch(C.bit(q),C.run(code(y),1n+z,C.Run{frame(env,sp),values(s,sp),memory,sp}),C.run(code(n),1n+z,C.Run{frame(env,sp),values(s,sp),memory,sp})),memory,sp,
-          branches(q,run(y,Run{env,s},k),run(n,Run{env,s},k),C.run(code(y),1n+z,C.Run{frame(env,sp),values(s,sp),memory,sp}),C.run(code(n),1n+z,C.Run{frame(env,sp),values(s,sp),memory,sp}),memory,sp,
-            carries(y,Run{env,s},C.Run{frame(env,sp),values(s,sp),memory,sp},k,z,memory,sp,room,({==},(framed,below))),carries(n,Run{env,s},C.Run{frame(env,sp),values(s,sp),memory,sp},k,z,memory,sp,room,({==},(framed,below))))))
+        Same(run_by(~turn,If32{y,n,p},Run{env,Push{Bit{q},s}},k),C.run(1n+z,code(If32{y,n,p}),_),memory,sp)
+      carries_by(~turn,~ok,p,joined(Fork{q,run_by(~turn,y,Run{env,s},k),run_by(~turn,n,Run{env,s},k)},s),
+        C.joined(C.branch(C.bit(q),C.run(1n+z,code(y),C.Run{frame(env,sp),values(s,sp),memory,sp}),C.run(1n+z,code(n),C.Run{frame(env,sp),values(s,sp),memory,sp})),values(s,sp)),k,z,memory,sp,room,
+        rejoins(Fork{q,run_by(~turn,y,Run{env,s},k),run_by(~turn,n,Run{env,s},k)},s,C.branch(C.bit(q),C.run(1n+z,code(y),C.Run{frame(env,sp),values(s,sp),memory,sp}),C.run(1n+z,code(n),C.Run{frame(env,sp),values(s,sp),memory,sp})),memory,sp,
+          branches(q,run_by(~turn,y,Run{env,s},k),run_by(~turn,n,Run{env,s},k),C.run(1n+z,code(y),C.Run{frame(env,sp),values(s,sp),memory,sp}),C.run(1n+z,code(n),C.Run{frame(env,sp),values(s,sp),memory,sp}),memory,sp,
+            carries_by(~turn,~ok,y,Run{env,s},C.Run{frame(env,sp),values(s,sp),memory,sp},k,z,memory,sp,room,({==},(framed,below)),low),carries_by(~turn,~ok,n,Run{env,s},C.Run{frame(env,sp),values(s,sp),memory,sp},k,z,memory,sp,room,({==},(framed,below)),low))),low)
     case If32{+y,+n,+p} Run{_,Empty{}}: Unit{}
     case If32{+y,+n,+p} Run{_,Push{Byte{_},_}}: Unit{}
     case If32{+y,+n,+p} Run{_,Push{Word{_},_}}: Unit{}
@@ -6737,12 +7073,12 @@ def carries(p: Code, f: Flow, +c: C.Flow, +k: Knobs, +z: Nat, +memory: List<&2,N
       (_,tail) = tops
       +below : Stacked(s,memory) = tail
       %Equal.sym(C.Flow,c,C.Run{frame(env,sp),values(Push{Bit{q},s},sp),memory,sp},here) :
-        Same(run(If64{y,n,p},Run{env,Push{Bit{q},s}},k),C.run(code(If64{y,n,p}),1n+z,_),memory,sp)
-      carries(p,joined(Fork{q,run(y,Run{env,s},k),run(n,Run{env,s},k)},s),
-        C.joined(C.branch(C.bit(q),C.run(code(y),1n+z,C.Run{frame(env,sp),values(s,sp),memory,sp}),C.run(code(n),1n+z,C.Run{frame(env,sp),values(s,sp),memory,sp})),values(s,sp)),k,z,memory,sp,room,
-        rejoins(Fork{q,run(y,Run{env,s},k),run(n,Run{env,s},k)},s,C.branch(C.bit(q),C.run(code(y),1n+z,C.Run{frame(env,sp),values(s,sp),memory,sp}),C.run(code(n),1n+z,C.Run{frame(env,sp),values(s,sp),memory,sp})),memory,sp,
-          branches(q,run(y,Run{env,s},k),run(n,Run{env,s},k),C.run(code(y),1n+z,C.Run{frame(env,sp),values(s,sp),memory,sp}),C.run(code(n),1n+z,C.Run{frame(env,sp),values(s,sp),memory,sp}),memory,sp,
-            carries(y,Run{env,s},C.Run{frame(env,sp),values(s,sp),memory,sp},k,z,memory,sp,room,({==},(framed,below))),carries(n,Run{env,s},C.Run{frame(env,sp),values(s,sp),memory,sp},k,z,memory,sp,room,({==},(framed,below))))))
+        Same(run_by(~turn,If64{y,n,p},Run{env,Push{Bit{q},s}},k),C.run(1n+z,code(If64{y,n,p}),_),memory,sp)
+      carries_by(~turn,~ok,p,joined(Fork{q,run_by(~turn,y,Run{env,s},k),run_by(~turn,n,Run{env,s},k)},s),
+        C.joined(C.branch(C.bit(q),C.run(1n+z,code(y),C.Run{frame(env,sp),values(s,sp),memory,sp}),C.run(1n+z,code(n),C.Run{frame(env,sp),values(s,sp),memory,sp})),values(s,sp)),k,z,memory,sp,room,
+        rejoins(Fork{q,run_by(~turn,y,Run{env,s},k),run_by(~turn,n,Run{env,s},k)},s,C.branch(C.bit(q),C.run(1n+z,code(y),C.Run{frame(env,sp),values(s,sp),memory,sp}),C.run(1n+z,code(n),C.Run{frame(env,sp),values(s,sp),memory,sp})),memory,sp,
+          branches(q,run_by(~turn,y,Run{env,s},k),run_by(~turn,n,Run{env,s},k),C.run(1n+z,code(y),C.Run{frame(env,sp),values(s,sp),memory,sp}),C.run(1n+z,code(n),C.Run{frame(env,sp),values(s,sp),memory,sp}),memory,sp,
+            carries_by(~turn,~ok,y,Run{env,s},C.Run{frame(env,sp),values(s,sp),memory,sp},k,z,memory,sp,room,({==},(framed,below)),low),carries_by(~turn,~ok,n,Run{env,s},C.Run{frame(env,sp),values(s,sp),memory,sp},k,z,memory,sp,room,({==},(framed,below)),low))),low)
     case If64{+y,+n,+p} Run{_,Empty{}}: Unit{}
     case If64{+y,+n,+p} Run{_,Push{Byte{_},_}}: Unit{}
     case If64{+y,+n,+p} Run{_,Push{Word{_},_}}: Unit{}
@@ -6763,12 +7099,12 @@ def carries(p: Code, f: Flow, +c: C.Flow, +k: Knobs, +z: Nat, +memory: List<&2,N
       (_,tail) = tops
       +below : Stacked(s,memory) = tail
       %Equal.sym(C.Flow,c,C.Run{frame(env,sp),values(Push{Bit{q},s},sp),memory,sp},here) :
-        Same(run(IfElse{y,n,p},Run{env,Push{Bit{q},s}},k),C.run(code(IfElse{y,n,p}),1n+z,_),memory,sp)
-      carries(p,restore(leave(Fork{q,run(y,Run{env,Empty{}},k),run(n,Run{env,Empty{}},k)}),s),
-        C.leave(C.branch(C.bit(q),C.run(code(y),1n+z,C.Run{frame(env,sp),C.Empty{},memory,sp}),C.run(code(n),1n+z,C.Run{frame(env,sp),C.Empty{},memory,sp})),values(s,sp)),k,z,memory,sp,room,
-        closes(Fork{q,run(y,Run{env,Empty{}},k),run(n,Run{env,Empty{}},k)},C.branch(C.bit(q),C.run(code(y),1n+z,C.Run{frame(env,sp),C.Empty{},memory,sp}),C.run(code(n),1n+z,C.Run{frame(env,sp),C.Empty{},memory,sp})),s,memory,sp,
-          branches(q,run(y,Run{env,Empty{}},k),run(n,Run{env,Empty{}},k),C.run(code(y),1n+z,C.Run{frame(env,sp),C.Empty{},memory,sp}),C.run(code(n),1n+z,C.Run{frame(env,sp),C.Empty{},memory,sp}),memory,sp,
-            carries(y,Run{env,Empty{}},C.Run{frame(env,sp),C.Empty{},memory,sp},k,z,memory,sp,room,({==},(framed,Unit{}))),carries(n,Run{env,Empty{}},C.Run{frame(env,sp),C.Empty{},memory,sp},k,z,memory,sp,room,({==},(framed,Unit{})))),below))
+        Same(run_by(~turn,IfElse{y,n,p},Run{env,Push{Bit{q},s}},k),C.run(1n+z,code(IfElse{y,n,p}),_),memory,sp)
+      carries_by(~turn,~ok,p,restore(leave(Fork{q,run_by(~turn,y,Run{env,Empty{}},k),run_by(~turn,n,Run{env,Empty{}},k)}),s),
+        C.leave(C.branch(C.bit(q),C.run(1n+z,code(y),C.Run{frame(env,sp),C.Empty{},memory,sp}),C.run(1n+z,code(n),C.Run{frame(env,sp),C.Empty{},memory,sp})),values(s,sp)),k,z,memory,sp,room,
+        closes(Fork{q,run_by(~turn,y,Run{env,Empty{}},k),run_by(~turn,n,Run{env,Empty{}},k)},C.branch(C.bit(q),C.run(1n+z,code(y),C.Run{frame(env,sp),C.Empty{},memory,sp}),C.run(1n+z,code(n),C.Run{frame(env,sp),C.Empty{},memory,sp})),s,memory,sp,
+          branches(q,run_by(~turn,y,Run{env,Empty{}},k),run_by(~turn,n,Run{env,Empty{}},k),C.run(1n+z,code(y),C.Run{frame(env,sp),C.Empty{},memory,sp}),C.run(1n+z,code(n),C.Run{frame(env,sp),C.Empty{},memory,sp}),memory,sp,
+            carries_by(~turn,~ok,y,Run{env,Empty{}},C.Run{frame(env,sp),C.Empty{},memory,sp},k,z,memory,sp,room,({==},(framed,Unit{})),low),carries_by(~turn,~ok,n,Run{env,Empty{}},C.Run{frame(env,sp),C.Empty{},memory,sp},k,z,memory,sp,room,({==},(framed,Unit{})),low)),below),low)
     case IfElse{+y,+n,+p} Run{_,Empty{}}: Unit{}
     case IfElse{+y,+n,+p} Run{_,Push{Byte{_},_}}: Unit{}
     case IfElse{+y,+n,+p} Run{_,Push{Word{_},_}}: Unit{}
@@ -6789,12 +7125,12 @@ def carries(p: Code, f: Flow, +c: C.Flow, +k: Knobs, +z: Nat, +memory: List<&2,N
       (_,tail) = tops
       +below : Stacked(s,memory) = tail
       %Equal.sym(C.Flow,c,C.Run{frame(env,sp),values(Push{Bit{q},s},sp),memory,sp},here) :
-        Same(run(IfVoid{y,p},Run{env,Push{Bit{q},s}},k),C.run(code(IfVoid{y,p}),1n+z,_),memory,sp)
-      carries(p,restore(leave(Fork{q,run(y,Run{env,Empty{}},k),Run{env,Empty{}}}),s),
-        C.leave(C.branch(C.bit(q),C.run(code(y),1n+z,C.Run{frame(env,sp),C.Empty{},memory,sp}),C.Run{frame(env,sp),C.Empty{},memory,sp}),values(s,sp)),k,z,memory,sp,room,
-        closes(Fork{q,run(y,Run{env,Empty{}},k),Run{env,Empty{}}},C.branch(C.bit(q),C.run(code(y),1n+z,C.Run{frame(env,sp),C.Empty{},memory,sp}),C.Run{frame(env,sp),C.Empty{},memory,sp}),s,memory,sp,
-          branches(q,run(y,Run{env,Empty{}},k),Run{env,Empty{}},C.run(code(y),1n+z,C.Run{frame(env,sp),C.Empty{},memory,sp}),C.Run{frame(env,sp),C.Empty{},memory,sp},memory,sp,
-            carries(y,Run{env,Empty{}},C.Run{frame(env,sp),C.Empty{},memory,sp},k,z,memory,sp,room,({==},(framed,Unit{}))),({==},(framed,Unit{}))),below))
+        Same(run_by(~turn,IfVoid{y,p},Run{env,Push{Bit{q},s}},k),C.run(1n+z,code(IfVoid{y,p}),_),memory,sp)
+      carries_by(~turn,~ok,p,restore(leave(Fork{q,run_by(~turn,y,Run{env,Empty{}},k),Run{env,Empty{}}}),s),
+        C.leave(C.branch(C.bit(q),C.run(1n+z,code(y),C.Run{frame(env,sp),C.Empty{},memory,sp}),C.Run{frame(env,sp),C.Empty{},memory,sp}),values(s,sp)),k,z,memory,sp,room,
+        closes(Fork{q,run_by(~turn,y,Run{env,Empty{}},k),Run{env,Empty{}}},C.branch(C.bit(q),C.run(1n+z,code(y),C.Run{frame(env,sp),C.Empty{},memory,sp}),C.Run{frame(env,sp),C.Empty{},memory,sp}),s,memory,sp,
+          branches(q,run_by(~turn,y,Run{env,Empty{}},k),Run{env,Empty{}},C.run(1n+z,code(y),C.Run{frame(env,sp),C.Empty{},memory,sp}),C.Run{frame(env,sp),C.Empty{},memory,sp},memory,sp,
+            carries_by(~turn,~ok,y,Run{env,Empty{}},C.Run{frame(env,sp),C.Empty{},memory,sp},k,z,memory,sp,room,({==},(framed,Unit{})),low),({==},(framed,Unit{}))),below),low)
     case IfVoid{+y,+p} Run{_,Empty{}}: Unit{}
     case IfVoid{+y,+p} Run{_,Push{Byte{_},_}}: Unit{}
     case IfVoid{+y,+p} Run{_,Push{Word{_},_}}: Unit{}
@@ -6814,44 +7150,44 @@ def carries(p: Code, f: Flow, +c: C.Flow, +k: Knobs, +z: Nat, +memory: List<&2,N
       (+framed,tops) = rest
       +stacked : Stacked(s,memory) = tops
       %Equal.sym(C.Flow,c,C.Run{frame(env,sp),values(s,sp),memory,sp},here) :
-        Same(run(Call{i,n,b,p},Run{env,s},k),C.run(code(Call{i,n,b,p}),1n+z,_),memory,sp)
+        Same(run_by(~turn,Call{i,n,b,p},Run{env,s},k),C.run(1n+z,code(Call{i,n,b,p}),_),memory,sp)
       %Equal.sym(C.Stack,C.dropped(n,values(s,sp)),values(pending(n,s),sp),drops(n,s,sp)) :
-        Same(run(p,restore(resume(run(b,enter(n,s,Base{}),k),env),pending(n,s)),k),
-          C.run(code(p),1n+z,C.back(C.run(code(b),1n+z,C.enter(n,values(s,sp),C.Base{},memory,sp)),frame(env,sp),_)),memory,sp)
-      carries(p,restore(resume(run(b,enter(n,s,Base{}),k),env),pending(n,s)),
-        C.back(C.run(code(b),1n+z,C.enter(n,values(s,sp),C.Base{},memory,sp)),frame(env,sp),values(pending(n,s),sp)),k,z,memory,sp,room,
-        goes_back(run(b,enter(n,s,Base{}),k),C.run(code(b),1n+z,C.enter(n,values(s,sp),C.Base{},memory,sp)),env,pending(n,s),memory,sp,
-          carries(b,enter(n,s,Base{}),C.enter(n,values(s,sp),C.Base{},memory,sp),k,z,memory,sp,room,enters_bytes(n,s,Base{},memory,sp,Unit{},stacked)),framed,left_stacked(n,s,memory,stacked)))
+        Same(run_by(~turn,p,restore(resume(run_by(~turn,b,enter(n,s,Base{}),k),env),pending(n,s)),k),
+          C.run(1n+z,code(p),C.back(C.run(1n+z,code(b),C.enter(n,values(s,sp),C.Base{},memory,sp)),frame(env,sp),_)),memory,sp)
+      carries_by(~turn,~ok,p,restore(resume(run_by(~turn,b,enter(n,s,Base{}),k),env),pending(n,s)),
+        C.back(C.run(1n+z,code(b),C.enter(n,values(s,sp),C.Base{},memory,sp)),frame(env,sp),values(pending(n,s),sp)),k,z,memory,sp,room,
+        goes_back(run_by(~turn,b,enter(n,s,Base{}),k),C.run(1n+z,code(b),C.enter(n,values(s,sp),C.Base{},memory,sp)),env,pending(n,s),memory,sp,
+          carries_by(~turn,~ok,b,enter(n,s,Base{}),C.enter(n,values(s,sp),C.Base{},memory,sp),k,z,memory,sp,room,enters_bytes(n,s,Base{},memory,sp,Unit{},stacked),low),framed,left_stacked(n,s,memory,stacked)),low)
     case Resolve{+i,+p} Run{+env,Push{Bit{+q},Push{Place{+a,+o,+r},+s}}}:
       (here,rest) = same
       (+framed,tops) = rest
       (_,tail) = tops
       +below : Stacked(Push{Place{a,o,r},s},memory) = tail
       %Equal.sym(C.Flow,c,C.Run{frame(env,sp),values(Push{Bit{q},Push{Place{a,o,r},s}},sp),memory,sp},here) :
-        Same(run(Resolve{i,p},Run{env,Push{Bit{q},Push{Place{a,o,r},s}}},k),C.run(code(Resolve{i,p}),1n+z,_),memory,sp)
-      carries(p,Fork{True{},Run{env,Push{Place{a,o,r},s}},Trap{}},
+        Same(run_by(~turn,Resolve{i,p},Run{env,Push{Bit{q},Push{Place{a,o,r},s}}},k),C.run(1n+z,code(Resolve{i,p}),_),memory,sp)
+      carries_by(~turn,~ok,p,Fork{True{},Run{env,Push{Place{a,o,r},s}},Trap{}},
         C.Run{frame(env,sp),values(Push{Place{a,o,r},s},sp),memory,sp},k,z,memory,sp,room,
-        ({==},(framed,below)))
+        ({==},(framed,below)),low)
     case Resolve{+i,+p} Run{+env,Push{Bit{+q},Push{Head{+h,+b,+st,+cs,+xs},+s}}}:
       (here,rest) = same
       (+framed,tops) = rest
       (_,tail) = tops
       +below : Stacked(Push{Head{h,b,st,cs,xs},s},memory) = tail
       %Equal.sym(C.Flow,c,C.Run{frame(env,sp),values(Push{Bit{q},Push{Head{h,b,st,cs,xs},s}},sp),memory,sp},here) :
-        Same(run(Resolve{i,p},Run{env,Push{Bit{q},Push{Head{h,b,st,cs,xs},s}}},k),C.run(code(Resolve{i,p}),1n+z,_),memory,sp)
-      carries(p,Fork{True{},Run{env,Push{Head{h,b,st,cs,xs},s}},Trap{}},
+        Same(run_by(~turn,Resolve{i,p},Run{env,Push{Bit{q},Push{Head{h,b,st,cs,xs},s}}},k),C.run(1n+z,code(Resolve{i,p}),_),memory,sp)
+      carries_by(~turn,~ok,p,Fork{True{},Run{env,Push{Head{h,b,st,cs,xs},s}},Trap{}},
         C.Run{frame(env,sp),values(Push{Head{h,b,st,cs,xs},s},sp),memory,sp},k,z,memory,sp,room,
-        ({==},(framed,below)))
+        ({==},(framed,below)),low)
     case Resolve{+i,+p} Run{+env,Push{Bit{+q},Push{Cell{+a,+o,+st,+cs,+ys},+s}}}:
       (here,rest) = same
       (+framed,tops) = rest
       (_,tail) = tops
       +below : Stacked(Push{Cell{a,o,st,cs,ys},s},memory) = tail
       %Equal.sym(C.Flow,c,C.Run{frame(env,sp),values(Push{Bit{q},Push{Cell{a,o,st,cs,ys},s}},sp),memory,sp},here) :
-        Same(run(Resolve{i,p},Run{env,Push{Bit{q},Push{Cell{a,o,st,cs,ys},s}}},k),C.run(code(Resolve{i,p}),1n+z,_),memory,sp)
-      carries(p,Fork{True{},Run{env,Push{Cell{a,o,st,cs,ys},s}},Trap{}},
+        Same(run_by(~turn,Resolve{i,p},Run{env,Push{Bit{q},Push{Cell{a,o,st,cs,ys},s}}},k),C.run(1n+z,code(Resolve{i,p}),_),memory,sp)
+      carries_by(~turn,~ok,p,Fork{True{},Run{env,Push{Cell{a,o,st,cs,ys},s}},Trap{}},
         C.Run{frame(env,sp),values(Push{Cell{a,o,st,cs,ys},s},sp),memory,sp},k,z,memory,sp,room,
-        ({==},(framed,below)))
+        ({==},(framed,below)),low)
     case Resolve{+i,+p} Run{_,Push{Bit{_},Empty{}}}: Unit{}
     case Resolve{+i,+p} Run{_,Push{Bit{_},Push{Bit{_},_}}}: Unit{}
     case Resolve{+i,+p} Run{_,Push{Bit{_},Push{Byte{_},_}}}: Unit{}
@@ -6870,30 +7206,30 @@ def carries(p: Code, f: Flow, +c: C.Flow, +k: Knobs, +z: Nat, +memory: List<&2,N
       (_,tail) = tops
       +below : Stacked(Push{Place{a,o,r},s},memory) = tail
       %Equal.sym(C.Flow,c,C.Run{frame(env,sp),values(Push{Byte{q},Push{Place{a,o,r},s}},sp),memory,sp},here) :
-        Same(run(Resolve{i,p},Run{env,Push{Byte{q},Push{Place{a,o,r},s}}},k),C.run(code(Resolve{i,p}),1n+z,_),memory,sp)
-      carries(p,Fork{True{},Run{env,Push{Place{a,o,r},s}},Trap{}},
+        Same(run_by(~turn,Resolve{i,p},Run{env,Push{Byte{q},Push{Place{a,o,r},s}}},k),C.run(1n+z,code(Resolve{i,p}),_),memory,sp)
+      carries_by(~turn,~ok,p,Fork{True{},Run{env,Push{Place{a,o,r},s}},Trap{}},
         C.Run{frame(env,sp),values(Push{Place{a,o,r},s},sp),memory,sp},k,z,memory,sp,room,
-        ({==},(framed,below)))
+        ({==},(framed,below)),low)
     case Resolve{+i,+p} Run{+env,Push{Byte{+q},Push{Head{+h,+b,+st,+cs,+xs},+s}}}:
       (here,rest) = same
       (+framed,tops) = rest
       (_,tail) = tops
       +below : Stacked(Push{Head{h,b,st,cs,xs},s},memory) = tail
       %Equal.sym(C.Flow,c,C.Run{frame(env,sp),values(Push{Byte{q},Push{Head{h,b,st,cs,xs},s}},sp),memory,sp},here) :
-        Same(run(Resolve{i,p},Run{env,Push{Byte{q},Push{Head{h,b,st,cs,xs},s}}},k),C.run(code(Resolve{i,p}),1n+z,_),memory,sp)
-      carries(p,Fork{True{},Run{env,Push{Head{h,b,st,cs,xs},s}},Trap{}},
+        Same(run_by(~turn,Resolve{i,p},Run{env,Push{Byte{q},Push{Head{h,b,st,cs,xs},s}}},k),C.run(1n+z,code(Resolve{i,p}),_),memory,sp)
+      carries_by(~turn,~ok,p,Fork{True{},Run{env,Push{Head{h,b,st,cs,xs},s}},Trap{}},
         C.Run{frame(env,sp),values(Push{Head{h,b,st,cs,xs},s},sp),memory,sp},k,z,memory,sp,room,
-        ({==},(framed,below)))
+        ({==},(framed,below)),low)
     case Resolve{+i,+p} Run{+env,Push{Byte{+q},Push{Cell{+a,+o,+st,+cs,+ys},+s}}}:
       (here,rest) = same
       (+framed,tops) = rest
       (_,tail) = tops
       +below : Stacked(Push{Cell{a,o,st,cs,ys},s},memory) = tail
       %Equal.sym(C.Flow,c,C.Run{frame(env,sp),values(Push{Byte{q},Push{Cell{a,o,st,cs,ys},s}},sp),memory,sp},here) :
-        Same(run(Resolve{i,p},Run{env,Push{Byte{q},Push{Cell{a,o,st,cs,ys},s}}},k),C.run(code(Resolve{i,p}),1n+z,_),memory,sp)
-      carries(p,Fork{True{},Run{env,Push{Cell{a,o,st,cs,ys},s}},Trap{}},
+        Same(run_by(~turn,Resolve{i,p},Run{env,Push{Byte{q},Push{Cell{a,o,st,cs,ys},s}}},k),C.run(1n+z,code(Resolve{i,p}),_),memory,sp)
+      carries_by(~turn,~ok,p,Fork{True{},Run{env,Push{Cell{a,o,st,cs,ys},s}},Trap{}},
         C.Run{frame(env,sp),values(Push{Cell{a,o,st,cs,ys},s},sp),memory,sp},k,z,memory,sp,room,
-        ({==},(framed,below)))
+        ({==},(framed,below)),low)
     case Resolve{+i,+p} Run{_,Push{Byte{_},Empty{}}}: Unit{}
     case Resolve{+i,+p} Run{_,Push{Byte{_},Push{Bit{_},_}}}: Unit{}
     case Resolve{+i,+p} Run{_,Push{Byte{_},Push{Byte{_},_}}}: Unit{}
@@ -6912,30 +7248,30 @@ def carries(p: Code, f: Flow, +c: C.Flow, +k: Knobs, +z: Nat, +memory: List<&2,N
       (_,tail) = tops
       +below : Stacked(Push{Place{a,o,r},s},memory) = tail
       %Equal.sym(C.Flow,c,C.Run{frame(env,sp),values(Push{Big{q},Push{Place{a,o,r},s}},sp),memory,sp},here) :
-        Same(run(Resolve{i,p},Run{env,Push{Big{q},Push{Place{a,o,r},s}}},k),C.run(code(Resolve{i,p}),1n+z,_),memory,sp)
-      carries(p,Fork{True{},Run{env,Push{Place{a,o,r},s}},Trap{}},
+        Same(run_by(~turn,Resolve{i,p},Run{env,Push{Big{q},Push{Place{a,o,r},s}}},k),C.run(1n+z,code(Resolve{i,p}),_),memory,sp)
+      carries_by(~turn,~ok,p,Fork{True{},Run{env,Push{Place{a,o,r},s}},Trap{}},
         C.Run{frame(env,sp),values(Push{Place{a,o,r},s},sp),memory,sp},k,z,memory,sp,room,
-        ({==},(framed,below)))
+        ({==},(framed,below)),low)
     case Resolve{+i,+p} Run{+env,Push{Big{+q},Push{Head{+h,+b,+st,+cs,+xs},+s}}}:
       (here,rest) = same
       (+framed,tops) = rest
       (_,tail) = tops
       +below : Stacked(Push{Head{h,b,st,cs,xs},s},memory) = tail
       %Equal.sym(C.Flow,c,C.Run{frame(env,sp),values(Push{Big{q},Push{Head{h,b,st,cs,xs},s}},sp),memory,sp},here) :
-        Same(run(Resolve{i,p},Run{env,Push{Big{q},Push{Head{h,b,st,cs,xs},s}}},k),C.run(code(Resolve{i,p}),1n+z,_),memory,sp)
-      carries(p,Fork{True{},Run{env,Push{Head{h,b,st,cs,xs},s}},Trap{}},
+        Same(run_by(~turn,Resolve{i,p},Run{env,Push{Big{q},Push{Head{h,b,st,cs,xs},s}}},k),C.run(1n+z,code(Resolve{i,p}),_),memory,sp)
+      carries_by(~turn,~ok,p,Fork{True{},Run{env,Push{Head{h,b,st,cs,xs},s}},Trap{}},
         C.Run{frame(env,sp),values(Push{Head{h,b,st,cs,xs},s},sp),memory,sp},k,z,memory,sp,room,
-        ({==},(framed,below)))
+        ({==},(framed,below)),low)
     case Resolve{+i,+p} Run{+env,Push{Big{+q},Push{Cell{+a,+o,+st,+cs,+ys},+s}}}:
       (here,rest) = same
       (+framed,tops) = rest
       (_,tail) = tops
       +below : Stacked(Push{Cell{a,o,st,cs,ys},s},memory) = tail
       %Equal.sym(C.Flow,c,C.Run{frame(env,sp),values(Push{Big{q},Push{Cell{a,o,st,cs,ys},s}},sp),memory,sp},here) :
-        Same(run(Resolve{i,p},Run{env,Push{Big{q},Push{Cell{a,o,st,cs,ys},s}}},k),C.run(code(Resolve{i,p}),1n+z,_),memory,sp)
-      carries(p,Fork{True{},Run{env,Push{Cell{a,o,st,cs,ys},s}},Trap{}},
+        Same(run_by(~turn,Resolve{i,p},Run{env,Push{Big{q},Push{Cell{a,o,st,cs,ys},s}}},k),C.run(1n+z,code(Resolve{i,p}),_),memory,sp)
+      carries_by(~turn,~ok,p,Fork{True{},Run{env,Push{Cell{a,o,st,cs,ys},s}},Trap{}},
         C.Run{frame(env,sp),values(Push{Cell{a,o,st,cs,ys},s},sp),memory,sp},k,z,memory,sp,room,
-        ({==},(framed,below)))
+        ({==},(framed,below)),low)
     case Resolve{+i,+p} Run{_,Push{Big{_},Empty{}}}: Unit{}
     case Resolve{+i,+p} Run{_,Push{Big{_},Push{Bit{_},_}}}: Unit{}
     case Resolve{+i,+p} Run{_,Push{Big{_},Push{Byte{_},_}}}: Unit{}
@@ -6962,78 +7298,201 @@ def carries(p: Code, f: Flow, +c: C.Flow, +k: Knobs, +z: Nat, +memory: List<&2,N
     case Resolve{+i,+p} Run{_,Push{Cell{_,_,_,_,_},_}}: Unit{}
     case End{} Trap{}: Unit{}
     case End{} Other{_}: Unit{}
+    case Loop{+n,+bound,+b,+p} Jump{+d,+env}:
+      (here,framed) = same
+      %Equal.sym(C.Flow,c,C.Jump{d,frame(env,sp),memory,sp},here) : Same(Jump{d,env},C.run(1n+z,code(Loop{n,bound,b,p}),_),memory,sp)
+      ({==},framed)
+    case Loop{+n,+bound,+b,+p} Fork{+q,+l,+r}:
+      either(q,l,r,run_by(~turn,Loop{n,bound,b,p},l,k),run_by(~turn,Loop{n,bound,b,p},r,k),c,C.run(1n+z,code(Loop{n,bound,b,p}),c),memory,sp,same,
+        x => carries_by(~turn,~ok,Loop{n,bound,b,p},l,c,k,z,memory,sp,room,x,low),x => carries_by(~turn,~ok,Loop{n,bound,b,p},r,c,k,z,memory,sp,room,x,low))
+    case Loop{+n,+bound,+b,+p} Trap{}: Unit{}
+    case Loop{+n,+bound,+b,+p} Other{_}: Unit{}
     case Do{+op,+p} Jump{+d,+env}:
       (here,framed) = same
-      %Equal.sym(C.Flow,c,C.Jump{d,frame(env,sp),memory,sp},here) : Same(Jump{d,env},C.run(code(Do{op,p}),1n+z,_),memory,sp)
+      %Equal.sym(C.Flow,c,C.Jump{d,frame(env,sp),memory,sp},here) : Same(Jump{d,env},C.run(1n+z,code(Do{op,p}),_),memory,sp)
       ({==},framed)
     case Do{+op,+p} Fork{+q,+l,+r}:
-      either(q,l,r,run(Do{op,p},l,k),run(Do{op,p},r,k),c,C.run(code(Do{op,p}),1n+z,c),memory,sp,same,
-        x => carries(Do{op,p},l,c,k,z,memory,sp,room,x),x => carries(Do{op,p},r,c,k,z,memory,sp,room,x))
+      either(q,l,r,run_by(~turn,Do{op,p},l,k),run_by(~turn,Do{op,p},r,k),c,C.run(1n+z,code(Do{op,p}),c),memory,sp,same,
+        x => carries_by(~turn,~ok,Do{op,p},l,c,k,z,memory,sp,room,x,low),x => carries_by(~turn,~ok,Do{op,p},r,c,k,z,memory,sp,room,x,low))
     case Do{+op,+p} Trap{}: Unit{}
     case Do{+op,+p} Other{_}: Unit{}
     case Block{+b,+p} Jump{+d,+env}:
       (here,framed) = same
-      %Equal.sym(C.Flow,c,C.Jump{d,frame(env,sp),memory,sp},here) : Same(Jump{d,env},C.run(code(Block{b,p}),1n+z,_),memory,sp)
+      %Equal.sym(C.Flow,c,C.Jump{d,frame(env,sp),memory,sp},here) : Same(Jump{d,env},C.run(1n+z,code(Block{b,p}),_),memory,sp)
       ({==},framed)
     case Block{+b,+p} Fork{+q,+l,+r}:
-      either(q,l,r,run(Block{b,p},l,k),run(Block{b,p},r,k),c,C.run(code(Block{b,p}),1n+z,c),memory,sp,same,
-        x => carries(Block{b,p},l,c,k,z,memory,sp,room,x),x => carries(Block{b,p},r,c,k,z,memory,sp,room,x))
+      either(q,l,r,run_by(~turn,Block{b,p},l,k),run_by(~turn,Block{b,p},r,k),c,C.run(1n+z,code(Block{b,p}),c),memory,sp,same,
+        x => carries_by(~turn,~ok,Block{b,p},l,c,k,z,memory,sp,room,x,low),x => carries_by(~turn,~ok,Block{b,p},r,c,k,z,memory,sp,room,x,low))
     case Block{+b,+p} Trap{}: Unit{}
     case Block{+b,+p} Other{_}: Unit{}
     case If32{+y,+n,+p} Jump{+d,+env}:
       (here,framed) = same
-      %Equal.sym(C.Flow,c,C.Jump{d,frame(env,sp),memory,sp},here) : Same(Jump{d,env},C.run(code(If32{y,n,p}),1n+z,_),memory,sp)
+      %Equal.sym(C.Flow,c,C.Jump{d,frame(env,sp),memory,sp},here) : Same(Jump{d,env},C.run(1n+z,code(If32{y,n,p}),_),memory,sp)
       ({==},framed)
     case If32{+y,+n,+p} Fork{+q,+l,+r}:
-      either(q,l,r,run(If32{y,n,p},l,k),run(If32{y,n,p},r,k),c,C.run(code(If32{y,n,p}),1n+z,c),memory,sp,same,
-        x => carries(If32{y,n,p},l,c,k,z,memory,sp,room,x),x => carries(If32{y,n,p},r,c,k,z,memory,sp,room,x))
+      either(q,l,r,run_by(~turn,If32{y,n,p},l,k),run_by(~turn,If32{y,n,p},r,k),c,C.run(1n+z,code(If32{y,n,p}),c),memory,sp,same,
+        x => carries_by(~turn,~ok,If32{y,n,p},l,c,k,z,memory,sp,room,x,low),x => carries_by(~turn,~ok,If32{y,n,p},r,c,k,z,memory,sp,room,x,low))
     case If32{+y,+n,+p} Trap{}: Unit{}
     case If32{+y,+n,+p} Other{_}: Unit{}
     case If64{+y,+n,+p} Jump{+d,+env}:
       (here,framed) = same
-      %Equal.sym(C.Flow,c,C.Jump{d,frame(env,sp),memory,sp},here) : Same(Jump{d,env},C.run(code(If64{y,n,p}),1n+z,_),memory,sp)
+      %Equal.sym(C.Flow,c,C.Jump{d,frame(env,sp),memory,sp},here) : Same(Jump{d,env},C.run(1n+z,code(If64{y,n,p}),_),memory,sp)
       ({==},framed)
     case If64{+y,+n,+p} Fork{+q,+l,+r}:
-      either(q,l,r,run(If64{y,n,p},l,k),run(If64{y,n,p},r,k),c,C.run(code(If64{y,n,p}),1n+z,c),memory,sp,same,
-        x => carries(If64{y,n,p},l,c,k,z,memory,sp,room,x),x => carries(If64{y,n,p},r,c,k,z,memory,sp,room,x))
+      either(q,l,r,run_by(~turn,If64{y,n,p},l,k),run_by(~turn,If64{y,n,p},r,k),c,C.run(1n+z,code(If64{y,n,p}),c),memory,sp,same,
+        x => carries_by(~turn,~ok,If64{y,n,p},l,c,k,z,memory,sp,room,x,low),x => carries_by(~turn,~ok,If64{y,n,p},r,c,k,z,memory,sp,room,x,low))
     case If64{+y,+n,+p} Trap{}: Unit{}
     case If64{+y,+n,+p} Other{_}: Unit{}
     case IfElse{+y,+n,+p} Jump{+d,+env}:
       (here,framed) = same
-      %Equal.sym(C.Flow,c,C.Jump{d,frame(env,sp),memory,sp},here) : Same(Jump{d,env},C.run(code(IfElse{y,n,p}),1n+z,_),memory,sp)
+      %Equal.sym(C.Flow,c,C.Jump{d,frame(env,sp),memory,sp},here) : Same(Jump{d,env},C.run(1n+z,code(IfElse{y,n,p}),_),memory,sp)
       ({==},framed)
     case IfElse{+y,+n,+p} Fork{+q,+l,+r}:
-      either(q,l,r,run(IfElse{y,n,p},l,k),run(IfElse{y,n,p},r,k),c,C.run(code(IfElse{y,n,p}),1n+z,c),memory,sp,same,
-        x => carries(IfElse{y,n,p},l,c,k,z,memory,sp,room,x),x => carries(IfElse{y,n,p},r,c,k,z,memory,sp,room,x))
+      either(q,l,r,run_by(~turn,IfElse{y,n,p},l,k),run_by(~turn,IfElse{y,n,p},r,k),c,C.run(1n+z,code(IfElse{y,n,p}),c),memory,sp,same,
+        x => carries_by(~turn,~ok,IfElse{y,n,p},l,c,k,z,memory,sp,room,x,low),x => carries_by(~turn,~ok,IfElse{y,n,p},r,c,k,z,memory,sp,room,x,low))
     case IfElse{+y,+n,+p} Trap{}: Unit{}
     case IfElse{+y,+n,+p} Other{_}: Unit{}
     case IfVoid{+y,+p} Jump{+d,+env}:
       (here,framed) = same
-      %Equal.sym(C.Flow,c,C.Jump{d,frame(env,sp),memory,sp},here) : Same(Jump{d,env},C.run(code(IfVoid{y,p}),1n+z,_),memory,sp)
+      %Equal.sym(C.Flow,c,C.Jump{d,frame(env,sp),memory,sp},here) : Same(Jump{d,env},C.run(1n+z,code(IfVoid{y,p}),_),memory,sp)
       ({==},framed)
     case IfVoid{+y,+p} Fork{+q,+l,+r}:
-      either(q,l,r,run(IfVoid{y,p},l,k),run(IfVoid{y,p},r,k),c,C.run(code(IfVoid{y,p}),1n+z,c),memory,sp,same,
-        x => carries(IfVoid{y,p},l,c,k,z,memory,sp,room,x),x => carries(IfVoid{y,p},r,c,k,z,memory,sp,room,x))
+      either(q,l,r,run_by(~turn,IfVoid{y,p},l,k),run_by(~turn,IfVoid{y,p},r,k),c,C.run(1n+z,code(IfVoid{y,p}),c),memory,sp,same,
+        x => carries_by(~turn,~ok,IfVoid{y,p},l,c,k,z,memory,sp,room,x,low),x => carries_by(~turn,~ok,IfVoid{y,p},r,c,k,z,memory,sp,room,x,low))
     case IfVoid{+y,+p} Trap{}: Unit{}
     case IfVoid{+y,+p} Other{_}: Unit{}
     case Call{+i,+n,+b,+p} Jump{+d,+env}:
       (here,framed) = same
-      %Equal.sym(C.Flow,c,C.Jump{d,frame(env,sp),memory,sp},here) : Same(Jump{d,env},C.run(code(Call{i,n,b,p}),1n+z,_),memory,sp)
+      %Equal.sym(C.Flow,c,C.Jump{d,frame(env,sp),memory,sp},here) : Same(Jump{d,env},C.run(1n+z,code(Call{i,n,b,p}),_),memory,sp)
       ({==},framed)
     case Call{+i,+n,+b,+p} Fork{+q,+l,+r}:
-      either(q,l,r,run(Call{i,n,b,p},l,k),run(Call{i,n,b,p},r,k),c,C.run(code(Call{i,n,b,p}),1n+z,c),memory,sp,same,
-        x => carries(Call{i,n,b,p},l,c,k,z,memory,sp,room,x),x => carries(Call{i,n,b,p},r,c,k,z,memory,sp,room,x))
+      either(q,l,r,run_by(~turn,Call{i,n,b,p},l,k),run_by(~turn,Call{i,n,b,p},r,k),c,C.run(1n+z,code(Call{i,n,b,p}),c),memory,sp,same,
+        x => carries_by(~turn,~ok,Call{i,n,b,p},l,c,k,z,memory,sp,room,x,low),x => carries_by(~turn,~ok,Call{i,n,b,p},r,c,k,z,memory,sp,room,x,low))
     case Call{+i,+n,+b,+p} Trap{}: Unit{}
     case Call{+i,+n,+b,+p} Other{_}: Unit{}
     case Resolve{+i,+p} Jump{+d,+env}:
       (here,framed) = same
-      %Equal.sym(C.Flow,c,C.Jump{d,frame(env,sp),memory,sp},here) : Same(Jump{d,env},C.run(code(Resolve{i,p}),1n+z,_),memory,sp)
+      %Equal.sym(C.Flow,c,C.Jump{d,frame(env,sp),memory,sp},here) : Same(Jump{d,env},C.run(1n+z,code(Resolve{i,p}),_),memory,sp)
       ({==},framed)
     case Resolve{+i,+p} Fork{+q,+l,+r}:
-      either(q,l,r,run(Resolve{i,p},l,k),run(Resolve{i,p},r,k),c,C.run(code(Resolve{i,p}),1n+z,c),memory,sp,same,
-        x => carries(Resolve{i,p},l,c,k,z,memory,sp,room,x),x => carries(Resolve{i,p},r,c,k,z,memory,sp,room,x))
+      either(q,l,r,run_by(~turn,Resolve{i,p},l,k),run_by(~turn,Resolve{i,p},r,k),c,C.run(1n+z,code(Resolve{i,p}),c),memory,sp,same,
+        x => carries_by(~turn,~ok,Resolve{i,p},l,c,k,z,memory,sp,room,x,low),x => carries_by(~turn,~ok,Resolve{i,p},r,c,k,z,memory,sp,room,x,low))
     case Resolve{+i,+p} Trap{}: Unit{}
     case Resolve{+i,+p} Other{_}: Unit{}
+    case Loop{+n,+bound,+b,+p} Run{+env,Empty{}}:
+      (here,rest) = same
+      (+framed,_) = rest
+      %Equal.sym(C.Flow,c,C.Run{frame(env,sp),C.Empty{},memory,sp},here) :
+        Same(run_by(~turn,Loop{n,bound,b,p},Run{env,Empty{}},k),C.run(1n+z,code(Loop{n,bound,b,p}),_),memory,sp)
+      carries_by(~turn,~ok,p,turn(n,bound,b,env,k),round_bytes(code(b),z,frame(env,sp),memory,sp),k,z,memory,sp,room,
+        ok(n,bound,b,env,k,z,memory,sp,32n,{==},room,low,framed),low)
+    case Loop{+n,+bound,+b,+p} Run{+env,Push{_,_}}: Unit{}
+
+def never_carries(+n: Nat, +bound: Maybe<&2,Nat>, +b: Code, +env: Env, +k: Knobs, +z: Nat, +memory: List<&2,Nat>, +sp: Nat,
+                  +w: Nat, +full: {w == 32n : Nat}, +room: Room(w,memory), +low: Enough(k,z), +framed: Framed(env,memory)) ->
+  Same(never(n,bound,b,env,k),round_bytes(code(b),z,frame(env,sp),memory,sp),memory,sp):
+  Unit{}
+
+def wide_room(+w: Nat, +memory: List<&2,Nat>, room: Room(w,memory), full: {w == 32n : Nat}) -> Room(32n,memory):
+  %full : Room(_,memory)
+  room
+
+def bare_bytes(s: C.Stack) -> {C.append(s,C.Empty{}) == s : C.Stack}:
+  match s:
+    case C.Empty{}: {==}
+    case C.Push{+v,+rest}:
+      %bare_bytes(rest) : {C.Push{v,C.append(rest,C.Empty{})} == C.Push{v,_} : C.Stack}
+      {==}
+
+# The rounds after a run f of the body, which is c on bytes.
+def rounds_carry(q: Nat, f: Flow, +c: C.Flow, x: Nat, +n: Nat, +b: Code, +m: Nat, +memory: List<&2,Nat>, +sp: Nat,
+                 +w: Nat, +full: {w == 32n : Nat}, +room: Room(w,memory), same: Same(f,c,memory,sp), low: {Nat.is_le(q,x) == True{} : Bool}) ->
+  Same(turns(q,f,n,b,m),C.ended(c,C.run(x,W.Loop{code(b),W.End{}},C.repeated(c,C.Empty{})),C.leave(c,C.Empty{})),memory,sp):
+  match q f x:
+    case +q Fork{d,+l,+r} +x:
+      +low = low
+      either(d,l,r,turns(q,l,n,b,m),turns(q,r,n,b,m),c,
+        C.ended(c,C.run(x,W.Loop{code(b),W.End{}},C.repeated(c,C.Empty{})),C.leave(c,C.Empty{})),memory,sp,same,
+        y => rounds_carry(q,l,c,x,n,b,m,memory,sp,w,full,room,y,low),y => rounds_carry(q,r,c,x,n,b,m,memory,sp,w,full,room,y,low))
+    case 0n Jump{0n,_} _: Unit{}
+    case 1n+q Jump{0n,+env} 0n:
+      Empty.absurd(Same(turns(1n+q,Jump{0n,env},n,b,m),
+        C.ended(c,C.run(0n,W.Loop{code(b),W.End{}},C.repeated(c,C.Empty{})),C.leave(c,C.Empty{})),memory,sp),F.no(low))
+    case 1n+ +q Jump{0n,+env} 1n+ +x:
+      (here,+framed) = same
+      %Equal.sym(C.Flow,c,C.Jump{0n,frame(env,sp),memory,sp},here) :
+        Same(turns(1n+q,Jump{0n,env},n,b,m),C.ended(_,C.run(1n+x,W.Loop{code(b),W.End{}},C.repeated(_,C.Empty{})),C.leave(_,C.Empty{})),memory,sp)
+      finishes(turns(q,run_by(~never,b,Run{Again{n,env},Empty{}},round_knobs(m)),n,b,m),round_bytes(code(b),x,frame(env,sp),memory,sp),x,memory,sp,
+      rounds_carry(q,run_by(~never,b,Run{Again{n,env},Empty{}},round_knobs(m)),C.run(1n+x,code(b),C.Run{frame(env,sp),C.Empty{},memory,sp}),
+        x,n,b,m,memory,sp,w,full,room,
+        carries_by(~never,~never_carries,b,Run{Again{n,env},Empty{}},C.Run{frame(env,sp),C.Empty{},memory,sp},round_knobs(m),x,memory,sp,wide_room(w,memory,room,full),
+          ({==},(framed,Unit{})),{==}),low))
+    case +q Jump{1n+ +d,+env} +x:
+      (here,framed) = same
+      %Equal.sym(C.Flow,c,C.Jump{1n+d,frame(env,sp),memory,sp},here) :
+        Same(Jump{d,env},C.ended(_,C.run(x,W.Loop{code(b),W.End{}},C.repeated(_,C.Empty{})),C.leave(_,C.Empty{})),memory,sp)
+      ({==},framed)
+    case +q Run{+env,+s} +x:
+      (here,rest) = same
+      %Equal.sym(C.Flow,c,C.Run{frame(env,sp),values(s,sp),memory,sp},here) :
+        Same(Run{env,s},C.ended(_,C.run(x,W.Loop{code(b),W.End{}},C.repeated(_,C.Empty{})),C.leave(_,C.Empty{})),memory,sp)
+      %Equal.sym(C.Stack,C.append(values(s,sp),C.Empty{}),values(s,sp),bare_bytes(values(s,sp))) :
+        Same(Run{env,s},C.Run{frame(env,sp),_,memory,sp},memory,sp)
+      ({==},rest)
+    case _ Trap{} _: Unit{}
+    case _ Other{_} _: Unit{}
+
+# The first round starts with the locals as they are.
+def loop_carries(limit: Nat, +n: Nat, +b: Code, +env: Env, +m: Nat, +z: Nat, +memory: List<&2,Nat>, +sp: Nat,
+                 +w: Nat, +full: {w == 32n : Nat}, +room: Room(w,memory), low: {Nat.is_le(limit,1n+z) == True{} : Bool}, +framed: Framed(env,memory)) ->
+  Same(turns(limit,Jump{0n,env},n,b,m),round_bytes(code(b),z,frame(env,sp),memory,sp),memory,sp):
+  match limit:
+    case 0n: Unit{}
+    case 1n+ +q:
+      rounds_carry(q,run_by(~never,b,Run{Again{n,env},Empty{}},round_knobs(m)),C.run(1n+z,code(b),C.Run{frame(env,sp),C.Empty{},memory,sp}),
+        z,n,b,m,memory,sp,w,full,room,
+        carries_by(~never,~never_carries,b,Run{Again{n,env},Empty{}},C.Run{frame(env,sp),C.Empty{},memory,sp},round_knobs(m),z,memory,sp,wide_room(w,memory,room,full),
+          ({==},(framed,Unit{})),{==}),low)
+
+def counted_carries(v: Maybe<&2,V>, +n: Nat, +b: Code, +env: Env, +m: Nat, +limit: Nat, +k: Knobs, +z: Nat, +memory: List<&2,Nat>, +sp: Nat,
+                    +w: Nat, +full: {w == 32n : Nat}, +room: Room(w,memory), low: {Nat.is_le(limit,1n+z) == True{} : Bool}, +framed: Framed(env,memory)) ->
+  Same(counted(v,n,b,env,m,limit,k),round_bytes(code(b),z,frame(env,sp),memory,sp),memory,sp):
+  match v:
+    case Some{Long{_}}: loop_carries(limit,n,b,env,m,z,memory,sp,w,full,room,low,framed)
+    case None{}: Unit{}
+    case Some{Bit{_}}: Unit{}
+    case Some{Byte{_}}: Unit{}
+    case Some{Word{_}}: Unit{}
+    case Some{Big{_}}: Unit{}
+    case Some{Place{_,_,_}}: Unit{}
+    case Some{Pointer{}}: Unit{}
+    case Some{Upper{}}: Unit{}
+    case Some{Head{_,_,_,_,_}}: Unit{}
+    case Some{Table{_,_,_,_}}: Unit{}
+    case Some{Floor{_,_,_,_}}: Unit{}
+    case Some{Low{_}}: Unit{}
+    case Some{Scale{_,_}}: Unit{}
+    case Some{Cell{_,_,_,_,_}}: Unit{}
+
+def starts_carry(bound: Maybe<&2,Nat>, +n: Nat, +b: Code, +env: Env, +m: Nat, +limit: Nat, +k: Knobs, +z: Nat, +memory: List<&2,Nat>, +sp: Nat,
+                 +w: Nat, +full: {w == 32n : Nat}, +room: Room(w,memory), low: {Nat.is_le(limit,1n+z) == True{} : Bool}, +framed: Framed(env,memory)) ->
+  Same(starts(bound,n,b,env,m,limit,k),round_bytes(code(b),z,frame(env,sp),memory,sp),memory,sp):
+  match bound:
+    case None{}: loop_carries(limit,n,b,env,m,z,memory,sp,w,full,room,low,framed)
+    case Some{+j}: counted_carries(look(env,j),n,b,env,m,limit,k,z,memory,sp,w,full,room,low,framed)
+
+def looped_carries(+n: Nat, +bound: Maybe<&2,Nat>, +b: Code, +env: Env, +k: Knobs, +z: Nat, +memory: List<&2,Nat>, +sp: Nat,
+                   +w: Nat, +full: {w == 32n : Nat}, +room: Room(w,memory), +low: Enough(k,z), +framed: Framed(env,memory)) ->
+  Same(looped(n,bound,b,env,k),round_bytes(code(b),z,frame(env,sp),memory,sp),memory,sp):
+  match k:
+    case Knobs{+m,+limit,+inner,+budget,False{}}:
+      starts_carry(bound,n,b,env,m,limit,Knobs{m,limit,inner,budget,False{}},z,memory,sp,w,full,room,low,framed)
+    case Knobs{_,_,_,_,True{}}: Unit{}
+
+# Every run has the same result on bytes, with enough fuel for its loops.
+def carries(+p: Code, +f: Flow, +c: C.Flow, +k: Knobs, +z: Nat, +memory: List<&2,Nat>, +sp: Nat, +room: Room(32n,memory),
+            same: Same(f,c,memory,sp), +low: Enough(k,z)) -> Same(run(p,f,k),C.run(1n+z,code(p),c),memory,sp):
+  carries_by(~looped,~looped_carries,p,f,c,k,z,memory,sp,room,same,low)
 
 # A result of the source language as the only operand on the stack. Wide
 # says that the function returns an i64.
@@ -7173,31 +7632,42 @@ def concludes(f: Flow, +wide: Bool, +c: C.Flow, +memory: List<&2,Nat>, +sp: Nat,
     case Trap{}: Unit{}
     case Other{+f}: Empty.absurd(Answer(W.observe(f),wide,C.outcome(c),memory,sp),F.no(ok))
 
-# The knobs of the model's ordinary runner.
-def ordinary(p: Code, +m: Nat) -> Knobs:
-  Knobs{m,10n,10n,W.allowance(code(p))}
+# The knobs of the model's ordinary runner. Loops start at most limit rounds.
+def ordinary(p: Code, +m: Nat, +limit: Nat) -> Knobs:
+  Knobs{m,limit,limit,W.allowance(code(p)),False{}}
 
 # The model starts without a writable record or buffer.
 def Plain(+env: Env) -> Type:
   {W.prepare(locals(env),W.initial(W.get(locals(env),0n))) == state() : W.State}
 
-def agrees(+p: Code, +wide: Bool, +env: Env, +k: Knobs, +z: Nat, +memory: List<&2,Nat>, +sp: Nat, +room: Room(32n,memory),
-           framed: Framed(env,memory), +ok: {covered(run(p,Run{env,Empty{}},k),wide) == True{} : Bool}) ->
-  Answer(W.observe(go(code(p),flow(Run{env,Empty{}}),k)),wide,
-    C.outcome(C.run(code(p),1n+z,C.Run{frame(env,sp),C.Empty{},memory,sp})),memory,sp):
-  %follows(p,Run{env,Empty{}},k) :
-    Answer(W.observe(_),wide,C.outcome(C.run(code(p),1n+z,C.Run{frame(env,sp),C.Empty{},memory,sp})),memory,sp)
-  concludes(run(p,Run{env,Empty{}},k),wide,C.run(code(p),1n+z,C.Run{frame(env,sp),C.Empty{},memory,sp}),memory,sp,
-    carries(p,Run{env,Empty{}},C.Run{frame(env,sp),C.Empty{},memory,sp},k,z,memory,sp,room,({==},(framed,Unit{}))),ok)
+def from_zero(n: Nat) -> {Nat.is_le(0n,n) == True{} : Bool}:
+  match n:
+    case 0n: {==}
+    case 1n+ +n: {==}
 
-# What a receipt states about the model holds on bytes.
-def refined(+p: Code, +wide: Bool, +env: Env, +m: Nat, +v: S.Value, +z: Nat, +memory: List<&2,Nat>, +sp: Nat,
-            +room: Room(32n,memory), framed: Framed(env,memory), plain: Plain(env),
-            +ok: {covered(run(p,Run{env,Empty{}},ordinary(p,m)),wide) == True{} : Bool},
-            ran: {W.run(code(p),locals(env),m) == v : S.Value}) ->
-  Answer(v,wide,C.outcome(C.run(code(p),1n+z,C.Run{frame(env,sp),C.Empty{},memory,sp})),memory,sp):
-  %ran : Answer(_,wide,C.outcome(C.run(code(p),1n+z,C.Run{frame(env,sp),C.Empty{},memory,sp})),memory,sp)
+def at_least(n: Nat, +more: Nat) -> {Nat.is_le(n,Nat.add(n,more)) == True{} : Bool}:
+  match n:
+    case 0n: from_zero(more)
+    case 1n+ +n: at_least(n,more)
+
+def agrees(+p: Code, +wide: Bool, +env: Env, +k: Knobs, +z: Nat, +memory: List<&2,Nat>, +sp: Nat, +room: Room(32n,memory), +shaped: Loops(p),
+           +low: Enough(k,z), framed: Framed(env,memory), +ok: {covered(run(p,Run{env,Empty{}},k),wide) == True{} : Bool}) ->
+  Answer(W.observe(go(code(p),flow(Run{env,Empty{}}),k)),wide,
+    C.outcome(C.run(1n+z,code(p),C.Run{frame(env,sp),C.Empty{},memory,sp})),memory,sp):
+  %follows(p,Run{env,Empty{}},k,shaped) :
+    Answer(W.observe(_),wide,C.outcome(C.run(1n+z,code(p),C.Run{frame(env,sp),C.Empty{},memory,sp})),memory,sp)
+  concludes(run(p,Run{env,Empty{}},k),wide,C.run(1n+z,code(p),C.Run{frame(env,sp),C.Empty{},memory,sp}),memory,sp,
+    carries(p,Run{env,Empty{}},C.Run{frame(env,sp),C.Empty{},memory,sp},k,z,memory,sp,room,({==},(framed,Unit{})),low),ok)
+
+# What a receipt states about the model holds on bytes. The machine may
+# start at least as many rounds of a loop as the model.
+def refined(+p: Code, +wide: Bool, +env: Env, +m: Nat, +limit: Nat, +v: S.Value, +z: Nat, +memory: List<&2,Nat>, +sp: Nat,
+            +room: Room(32n,memory), framed: Framed(env,memory), plain: Plain(env), +shaped: Loops(p), +low: {Nat.is_le(limit,1n+z) == True{} : Bool},
+            +ok: {covered(run(p,Run{env,Empty{}},ordinary(p,m,limit)),wide) == True{} : Bool},
+            ran: {W.run_with(code(p),locals(env),m,limit) == v : S.Value}) ->
+  Answer(v,wide,C.outcome(C.run(1n+z,code(p),C.Run{frame(env,sp),C.Empty{},memory,sp})),memory,sp):
+  %ran : Answer(_,wide,C.outcome(C.run(1n+z,code(p),C.Run{frame(env,sp),C.Empty{},memory,sp})),memory,sp)
   %Equal.sym(W.State,W.prepare(locals(env),W.initial(W.get(locals(env),0n))),state(),plain) :
-    Answer(W.observe(W.limited_in(code(p),W.Run{locals(env),W.EmptyStack{},_},m,10n,W.allowance(code(p)))),wide,
-      C.outcome(C.run(code(p),1n+z,C.Run{frame(env,sp),C.Empty{},memory,sp})),memory,sp)
-  agrees(p,wide,env,ordinary(p,m),z,memory,sp,room,framed,ok)
+    Answer(W.observe(W.limited_in(code(p),W.Run{locals(env),W.EmptyStack{},_},m,limit,W.allowance(code(p)))),wide,
+      C.outcome(C.run(1n+z,code(p),C.Run{frame(env,sp),C.Empty{},memory,sp})),memory,sp)
+  agrees(p,wide,env,ordinary(p,m,limit),z,memory,sp,room,shaped,low,framed,ok)

@@ -15,7 +15,7 @@ from .capture import (REPORTERS, SCALAR_ROWS, TYPES, by_value, called_queries, e
                       stored_references, text_turns, value_positions, walk_parameter, walk_parameters)
 from .contracts import read_contracts, render, return_value
 from .layout import Reader, aggregate_loops, audit_layout, describe, layout, skip_body
-from .loops import write_limits
+from .loops import stores_words, write_limits
 
 
 VERDICT = "ALL PROOFS CHECK"
@@ -140,6 +140,18 @@ def payloads(groups):
     return all(n < 128 for n in groups)
 
 
+def list_locals(header, *others):
+    """The rules follow each of these locals separately, so no two may be the same one."""
+    return max(header, *others) < 128 and len({header, *others}) == 1 + len(others)
+
+
+def list_setup(copy, header, block, low, size, none, count, *rest):
+    # The copy of the header's address is not read any more when the size is set.
+    line = rest[:-6]
+    return (list_locals(header, block, low, size, none) and copy < 128 and copy not in (block, low, none)
+            and count < 2 and 0 < len(line) < 5 and payloads(rest))
+
+
 # Encode.bend writes these operands as given. Outside these ranges a byte
 # can set the LEB continuation bit and absorb the next opcode, or carry a
 # sign that the interpreter does not see. The encoding theorem then holds
@@ -163,6 +175,9 @@ OPERANDS = {
     # Raw bytes behind a branch that is never taken. audit_quotes checks that
     # they are whole instructions of their block.
     "Unentered": (LIST, lambda *xs: len(xs) > 0 and all(n < 256 for n in xs)),
+    # The setup of a local array is one instruction for the interpreter.
+    "OpenList": (BYTE * 7 + LIST + PAIR * 3, list_setup),
+    "ListReady": (BYTE * 3, list_locals),
     "Negative32": (LIST + BYTE, lambda *xs: payloads(xs) and len(xs) < 5 and xs[-1] < 64),
 }
 OPERANDS = {tag: (re.compile(", " + shape), check) for tag, (shape, check) in OPERANDS.items()}
@@ -2446,7 +2461,7 @@ def audit_report(capture, target):
                     "reference", "writer", "product", "receiver", "link", "revision", "emission", "guarded_push", "edit_append",
                     "extension", "walk", "walks", "span", "stores", "resized", "rewrites", "rebuild", "keyed", "output", "trace",
                     "fold", "descent", "descent_query", "tail_query", "deep", "nest", "rounds", "inner_walk", "word_cell", "offset_ref", "same",
-                    "row_argument", "append_field", "collected", "row_search", "float_frame", "loops", "built"))
+                    "row_argument", "append_field", "collected", "row_search", "float_frame", "loops", "built", "work_list"))
                 or target is not None and type(target.get("report")) is not int):
             raise ValueError("invalid error report")
     elif any("report" in fn for fn in capture["functions"]) or target is not None and "report" in target:
@@ -2527,6 +2542,10 @@ def audit_inputs(kernel, signature, capture, function, target):
         table = next(f["table"] for f in projected["observed"] if f["ordinal"] == extension["table"])
         if target is not None and (target.get("reserved_row_bytes") != table["stride"] or target.get("reserved_rows")):
             raise ValueError("invalid spare row reservation")
+    listed = [fn for fn in capture["functions"] if "work_list" in fn]
+    if listed and (listed != [root] or not root.get("loops") or not only_reads(capture["functions"])
+                   or root["results"] not in ([1], [4], [5]) or root["work_list"].get("element") != 5):
+        raise ValueError("a local array needs a query that has loops and no other effect")
     if target is not None:
         rounds = {fn["function"]: fn["rounds"] for fn in capture["functions"][1:] if "rounds" in fn}
         named = {item["function_index"]: item["name"] for item in target.get("callees", [])}
@@ -3332,7 +3351,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                                 or writer and (writer.get("loop_bound") or writer.get("growth"))):
                 value = f"(Semantics_3a_word64 {name})"
                 name = f"(Semantics_3a_bits64 {name})"
-            if t in (4, 8) and root.get("stores") == [0]:
+            if t in (4, 8) and stores_words(root):
                 value = f"(Semantics_3a_word32 {name})"
                 name = f"(Semantics_3a_bits32 {name})"
             slot = constructor("Wasm_3a_" + kind, name)
@@ -3399,9 +3418,19 @@ def float_frame(root, source):
     return "float_frame" in root
 
 
+def loop_arguments(wasm, limits):
+    """The width and the limits of a query with a limit for each loop."""
+    def call(name, *args):
+        return (constructor(name.replace("W.", "Wasm_3a_"), *args) if name.startswith("W.") else
+                f"({name.replace('S.', 'Semantics_3a_')} {' '.join(a.replace('input', 'x') for a in args)})")
+    return write_limits(wasm["loops"], *limits, call=call,
+                        number=lambda n, term: nat(n) if term is None else constructor("Succ", term),
+                        plus=lambda a, b: f"(Nat.add {a} {b})")
+
+
 def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=None, walks=None, span=False,
                  breaks=False, nest=None, budgets=None, deep=None, limited=(), values=False, depth=False,
-                 limits=None):
+                 limits=None, listing=False):
     """Match the whole theorem, including quantifiers and all premises.
 
     Reconstruct the expected BendTT terms from the checked signature, without
@@ -3539,7 +3568,10 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             entries = [constructor("Wasm_3a_Query", f"Target_3a_target{i}", nat(arity), bounded(*bound))
                        for i, (arity, *bound) in zip(wasm.get("limited", []), limited)]
             code = "Target_3a_code"
-            if deep is None:
+            if limits is not None:
+                runner = (f"(Wasm_3a_looped__calling {code} {slots} x{m} {' '.join(loop_arguments(wasm, limits))} "
+                          f"{vector(entries)} {visits})")
+            elif deep is None:
                 runner = f"(Wasm_3a_calling {code} +{slots} x{m} {vector(entries)} +{visits})"
             elif not wasm.get("recursive"):
                 raise ValueError("missing recursive binding")
@@ -3561,14 +3593,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             runner = (f"(Wasm_3a_nested__calls Target_3a_code {slots} x{m} Target_3a_recursion "
                       f"+{nat(len(nest['params']))} {nat(nest['limit'])} +x{walk})")
         elif limits is not None:
-            root, callees = limits
-            def call(name, *args):
-                return (constructor(name.replace("W.", "Wasm_3a_"), *args) if name.startswith("W.") else
-                        f"({name.replace('S.', 'Semantics_3a_')} {' '.join(a.replace('input', 'x') for a in args)})")
-            limits = write_limits(wasm["loops"], root, callees, call=call,
-                                  number=lambda n, term: nat(n) if term is None else constructor("Succ", term),
-                                  plus=lambda a, b: f"(Nat.add {a} {b})")
-            runner = f"(Wasm_3a_looped Target_3a_code {slots} x{m} {' '.join(limits)})"
+            name, keep = ("listing", "+") if listing else ("looped", "")
+            runner = f"(Wasm_3a_{name} {keep}Target_3a_code {keep}{slots} {keep}x{m} {' '.join(loop_arguments(wasm, limits))})"
         elif budgets is not None:
             if any(type(b) is not str and b[0] not in tables for b in budgets):
                 raise ValueError("missing loop bound for a nested loop")
@@ -3865,7 +3891,8 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False):
                            *audited_bounds(capture["functions"]),
                            values=float_frame(root, source),
                            depth="depth" in root.get("fold", {}),
-                           limits=query_loops(capture["functions"])) if signature else {})
+                           limits=query_loops(capture["functions"]),
+                           listing=any("work_list" in fn for fn in capture["functions"])) if signature else {})
     if pin:
         checks["interpreters"] = reference.audit(folder, kernel, target is not None, scope is not None)
     if "\nMask_3a_signed__zero :" in kernel:

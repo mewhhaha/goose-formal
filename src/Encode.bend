@@ -122,6 +122,35 @@ def raw(bytes: List<&2,Nat>, tail: List<&2,Nat>) -> List<&2,Nat>:
     case Nil{}: tail
     case b <> rest: b <> raw(rest,tail)
 
+# A call to a failure handler with the source line, which does not return.
+def failure(handler: W.Immediate, line: List<&2,Nat>, tail: List<&2,Nat>) -> List<&2,Nat>:
+  65n <> magnitude(line,16n <> target(handler,0n <> tail))
+
+# Enlarge the memory when an address that was just saved in local x lies
+# behind its end.
+def enlarge(+x: Nat, line: List<&2,Nat>, memory: W.Immediate, tail: List<&2,Nat>) -> List<&2,Nat>:
+  missing : List<&2,Nat> = failure(memory,line,11n <> 11n <> tail)
+  raw([63n,0n,65n,16n,116n,75n,4n,64n,32n,x,65n,16n,118n,32n,x,65n,255n,255n,3n,113n,69n,69n,106n],
+    raw([63n,0n,107n,64n,0n,65n,127n,70n,4n,64n],missing))
+
+# The code that opens a local array: take a channel, load its bounds, clear
+# the header, write the control block and set the length.
+def open_list(+copy: Nat, +header: Nat, +block: Nat, +low: Nat, +size: Nat, +none: Nat, count: Nat,
+              +line: List<&2,Nat>, channels: W.Immediate, +memory: W.Immediate, full: W.Immediate,
+              tail: List<&2,Nat>) -> List<&2,Nat>:
+  sized : List<&2,Nat> = raw([32n,header,65n,0n,54n,2n,16n,32n,header,32n,block,54n,2n,0n,32n,header,32n,size,54n,2n,4n],tail)
+  empty : List<&2,Nat> = raw([32n,low,32n,none,167n,106n,34n,block],enlarge(block,line,memory,sized))
+  room : List<&2,Nat> = raw([32n,header,40n,2n,8n,40n,2n,0n,26n,65n,0n,173n,33n,none,32n,header,40n,2n,8n,34n,block,40n,2n,0n,34n,low],
+    raw([32n,block,40n,2n,8n,73n,32n,low,32n,block,75n,114n,32n,none,32n,block,32n,low,107n,173n,86n,114n,4n,64n],
+      failure(full,line,11n <> empty)))
+  length : List<&2,Nat> = 65n <> count <> 33n <> size <> room
+  cleared : List<&2,Nat> = raw([32n,block,65n,16n,107n,33n,block,32n,copy,65n,0n,65n,24n,252n,11n,0n],
+    raw([32n,copy,32n,low,54n,2n,0n,32n,copy,32n,block,54n,2n,8n,32n,block,65n,0n,54n,2n,4n,32n,block,32n,low,54n,2n,8n],
+      raw([32n,copy,40n,2n,8n,32n,low,54n,2n,0n,32n,copy,40n,2n,8n,40n,2n,0n,26n],length)))
+  bounds : List<&2,Nat> = raw([32n,block,65n,1n,106n,36n,3n,35n,9n,32n,block,65n,4n,108n,106n,34n,block,40n,2n,0n,33n,low],
+    raw([32n,block,40n,2n,4n,34n,block],enlarge(block,line,memory,cleared)))
+  raw([35n,3n,34n,block,35n,8n,79n,4n,64n],failure(channels,line,11n <> bounds))
+
 def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
   match i:
     case W.Get{n}:
@@ -160,6 +189,14 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       36n <> 8n <> tail
     case W.ReturnOne{}:
       15n <> tail
+    case W.ReadChannels{}:
+      35n <> 3n <> tail
+    case W.WriteChannels{}:
+      36n <> 3n <> tail
+    case W.OpenList{copy,header,block,low,size,none,count,line,channels,memory,full}:
+      open_list(copy,header,block,low,size,none,count,line,channels,memory,full,tail)
+    case W.ListReady{+header,size,block}:
+      raw([32n,header,32n,size,54n,2n,12n,32n,header,65n,0n,54n,2n,20n,32n,header,40n,2n,8n,32n,block,54n,2n,0n],tail)
     case W.ReadAliases{}:
       35n <> 11n <> tail
     case W.RestoreAliases{}:
