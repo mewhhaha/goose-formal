@@ -1,6 +1,6 @@
 // Runtime cases of functions whose proofs are generated and that no other
 // file of cases covers: two copies of counters, a key, a hash, a
-// token position, a letter and two stacks. The expected answers
+// token position, a letter, two stacks and the code of a type. The expected answers
 // are computed here from the source, not from the captured model.
 import assert from "node:assert/strict";
 
@@ -15,7 +15,7 @@ const copied = {
   opt_mut_finish: {s0: 0, s1: 8, f0: 16, f1: 24, ad: 32, rd: 33, gd: 34, anyd: 35},
 };
 export const readyFunctions = [...Object.keys(copied), "life_leaf_hash", "diag_lower_byte", "check_effect_key",
-  "wchk_decode_tok", "check_narrowed_add", "life_push_dep_root"];
+  "wchk_decode_tok", "check_narrowed_add", "life_push_dep_root", "wchk_prim_code"];
 
 function store(bytes, type, pos, value) {
   if (type === 1) bytes.writeUInt8(Number(value), pos);
@@ -110,6 +110,55 @@ function position(call, bytes, projected) {
   return calls;
 }
 
+// The code of a constant built-in type, or -1. The rows differ from a type
+// with a code in one field at a time, and every flag bit is tried alone.
+function primitive(call, bytes, projected) {
+  const at = 8203, header = at + projected.bytes + 13, rows = header + 29;
+  const [{offset, table: {stride, columns}}] = projected.observed;
+  const good = {kind: 3n, count: 32n, flags: 4n, storage: 0n, pool: -1n, index_type: -1n};
+  assert.deepEqual(columns.map(c => c.name).sort(), Object.keys(good).sort());
+  const types = [];
+  for (const kind of [...words, 3n, 4n, 5n]) for (const count of [0n, 7n, 8n, 9n, 16n, 32n, 33n, 64n, -1n, 4294967304n]) {
+    for (const flags of [0n, 1n, 4n, 5n]) types.push({...good, kind, count, flags});
+  }
+  for (const kind of [2n, 3n, 4n]) {
+    for (let bit = 0n; bit < 64n; bit++) for (const flags of [4n, 5n]) {
+      types.push({...good, kind, flags: BigInt.asIntN(64, flags ^ 1n << bit)});
+    }
+    for (const field of ["storage", "pool", "index_type"]) for (const x of words) types.push({...good, kind, [field]: x});
+  }
+  const integer = {8: 0n, 16: 1n, 32: 2n};
+  const code = t => {
+    if ((t.flags & 4n) === 0n || (t.flags & ~5n) !== 0n || t.index_type >= 0n || t.storage !== 0n || t.pool >= 0n) return -1;
+    if (t.kind === 2n) return 17;
+    if (t.kind === 4n) return t.count === 32n ? 26 : 27;
+    if (t.kind === 3n) return Number((t.flags & 1n ? 22n : 18n) + (integer[t.count] ?? 3n));
+    return -1;
+  };
+  let calls = 0;
+  const seen = new Set();
+  for (const length of [0, 5, 12, 13, 14]) for (const type of types) {
+    bytes.fill(0xa7, at - 32, rows + 15 * stride);
+    bytes.writeUInt32LE(header, at + offset);
+    [rows, length, length, 0, 0, 0].forEach((x, i) => bytes.writeUInt32LE(x, header + 4 * i));
+    // The other rows hold a type with a different code.
+    for (let i = 0; i < length; i++) for (const c of columns) {
+      store(bytes, c.type, rows + i * stride + c.offset, (i === length - 1 ? type : {...good, kind: 2n})[c.name]);
+    }
+    const before = Buffer.from(bytes);
+    for (const id of [LOW, -1n, 0n, 1n, 4n, 11n, 12n, 13n, 14n, 4294967308n, HIGH]) {
+      const want = id < 0n || id >= BigInt(length) ? -1 : id < 12n ? Number(id)
+        : code(id === BigInt(length - 1) ? type : {...good, kind: 2n});
+      assert.equal(call(at, id), want, `type ${id} of ${length}`);
+      seen.add(want);
+      calls++;
+    }
+    assert(bytes.equals(before));
+  }
+  for (const want of [-1, 0, 11, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]) assert(seen.has(want), `code ${want}`);
+  return calls;
+}
+
 // The rows of a growing array lie in a region. A record behind the region
 // holds the end of the used part and the start of the rows.
 function narrowed(call, bytes, projected) {
@@ -190,6 +239,7 @@ export function readyFunction(name, call, memory, signature) {
   else if (name === "wchk_decode_tok") calls = position(call, bytes, signature.projected);
   else if (name === "check_narrowed_add") calls = narrowed(call, bytes, signature.projected);
   else if (name === "life_push_dep_root") calls = pushed(call, bytes, signature.projected);
+  else if (name === "wchk_prim_code") calls = primitive(call, bytes, signature.projected);
   else if (name === "diag_lower_byte") for (; calls < 256; calls++) {
     assert.equal(call(calls), calls >= 65 && calls <= 90 ? calls + 32 : calls);
   } else for (const node of words) for (const root of words) for (const kind of [...words, 14n, 15n, 16n]) {
