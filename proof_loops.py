@@ -123,8 +123,8 @@ class Rounds(Text):
 
 
 def generalise(types, lemma, new, fresh, taken=frozenset()):
-    """The most specific sides that cover a statement and a new goal, the new variables, and the
-    tables whose number of rows they keep."""
+    """The most specific sides that cover a statement and a new goal, the new variables, the
+    tables whose number of rows they keep, and the variable for each pair of values."""
     pairs, kinds, kept, stays = {}, {}, {}, set()
 
     def opened(a, b, ty):
@@ -169,7 +169,7 @@ def generalise(types, lemma, new, fresh, taken=frozenset()):
     if clash := stays & set(kinds):
         # A variable that stays in one place and changes in another needs two names.
         return generalise(types, lemma, new, fresh, taken | clash)
-    return sides, kinds, kept
+    return sides, kinds, kept, pairs
 
 
 def original(table):
@@ -1076,7 +1076,7 @@ class Loop(Search):
 
     def covers(self, lemma, sides):
         """Whether one statement can hold for both, or what follows the loop differs."""
-        merged, kinds, _ = generalise(self.plan.types, lemma, sides, count(10**6))
+        merged, kinds, *_ = generalise(self.plan.types, lemma, sides, count(10**6))
         follows = set().union(*(variables(ahead(t)) for t in merged))
         # A number that is -1 at first and an index later has two forms.
         return not any(ty == "S.Atom" or ty == "S.Value" and x in follows for x, ty in kinds.items())
@@ -1248,9 +1248,13 @@ def induct(plan, name, params, left, right, kind, source=None):
                 index = next(numbers)
                 lemmas[key] = Lemma(index, f"{name}_loop{index}", sides, known, {}, size)
             else:
-                merged, kinds, same = generalise(plan.types, old, sides, fresh)
+                merged, kinds, same, pairs = generalise(plan.types, old, sides, fresh)
                 kinds = {**{x: old.params[x] for x in old.open if any(x in variables(s) for s in merged)}, **kinds}
-                kept = old.counter if not old.counter or old.counter in kinds else None
+                counter = old.counter
+                if counter and old.way != "falls":
+                    # Two variables that were equal in the first rounds had one name.
+                    counter = pairs.get((var(counter), var(f"y{old.index}")), var(counter)).name[1:]
+                kept = counter if not counter or counter in kinds else None
                 lemmas[key] = Lemma(old.index, old.name, merged, {**old.params, **known}, kinds, old.size, kept, old.way,
                                     old.floor if kept else None, [x for x in old.rooms if x in kinds],
                                     {**{x: t for x, t in old.kept.items() if x in kinds}, **same})
