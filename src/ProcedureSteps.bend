@@ -223,6 +223,8 @@ def step(+fuel: Nat, +plan: W.Plan, +code: W.Code, +rest: List<&2,W.Route>, +s: 
     case W.Keep{_,_} _: match ok:
     case W.Switch{_,_} _: match ok:
     case W.Within{_,_} _: match ok:
+    case W.Rebind{_,_,_,_} _: match ok:
+    case W.LendSlices{_,_} _: match ok:
     case W.LendWhole{_,_,_,_,_,_} _: match ok:
     case _ W.End{}: match call:
     case _ W.Step{_,_}: match call:

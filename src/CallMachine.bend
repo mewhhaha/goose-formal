@@ -59,14 +59,23 @@ def instruction(+rows: List<&2,List<&2,Nat>>, +on: Bool, +params: Nat, +xs: List
     %Equal.sym(S.Value,LM.select(x,a,b,c),c,IM.opcode(xs,tag,x,c,{==})) : {written(_,rows,on,params) == written(c,rows,on,params) : S.Value}
     {==})
 
-# The whole run of a function that also reads another record.
-def beside(+body: W.Code, +plan: W.Plan, +ls: W.Locals, +r: Nat, +value: W.Slot, +rest: W.Slot, +m: Nat, +keys: List<&2,Nat>, +room: Nat, +limit: Nat, +to: S.Value,
-           input: {W.get(ls,1n) == W.Record{r,0n,W.Cell{0n,value,rest}} : W.Slot},
-           enough: {Nat.is_le(W.stack_need(body),limit) == True{} : Bool},
-           run: {W.procedure_run(0n,Nat.add(W.code_size(body),W.plan_size(plan)),W.Walk{W.Resting{W.EmptyStack{},ls,0n,room},body,plan,Nil{}},r,W.Cell{0n,value,rest},keys,m,limit) == to : S.Value}) ->
-  {W.run_beside(1n,0n,body,ls,m,plan,keys,room,limit) == to : S.Value}:
-  %Equal.sym(W.Slot,W.get(ls,1n),W.Record{r,0n,W.Cell{0n,value,rest}},input) :
-    {W.procedure_open(0n,body,ls,_,m,plan,keys,room,limit) == to : S.Value}
-  %Equal.sym(Bool,Nat.is_le(W.stack_need(body),limit),True{},enough) :
-    {S.within(_,W.procedure_run(0n,Nat.add(W.code_size(body),W.plan_size(plan)),W.Walk{W.Resting{W.EmptyStack{},ls,0n,room},body,plan,Nil{}},r,W.Cell{0n,value,rest},keys,m,limit)) == to : S.Value}
+# The whole run of a function that also reads another record. The body,
+# the arguments and the fields stay opaque while the statement is put
+# together, so none of them runs here.
+def beside(+place: Nat, +body: W.Code, +whole: W.Code, +plan: W.Plan, +ls: W.Locals, +here: W.Locals, +cells: W.Slot, +value: W.Slot, +rest: W.Slot,
+           +fuel: Nat, +r: Nat, +m: Nat, +keys: List<&2,Nat>, +room: Nat, +limit: Nat, +to: S.Value,
+           same: {body == whole : W.Code}, size: {fuel == Nat.add(W.code_size(whole),W.plan_size(plan)) : Nat},
+           shape: {cells == W.Cell{0n,value,rest} : W.Slot}, input: {here == ls : W.Locals},
+           record: {W.get(ls,place) == W.Record{r,0n,W.Cell{0n,value,rest}} : W.Slot},
+           enough: {Nat.is_le(W.stack_need(whole),limit) == True{} : Bool},
+           run: {P.running(fuel,W.Walk{W.Resting{W.EmptyStack{},here,0n,room},body,plan,Nil{}},cells,P.Around{0n,r,keys,m,limit}) == to : S.Value}) ->
+  {W.run_beside(place,0n,whole,ls,m,plan,keys,room,limit) == to : S.Value}:
+  %Equal.sym(W.Slot,W.get(ls,place),W.Record{r,0n,W.Cell{0n,value,rest}},record) :
+    {W.procedure_open(0n,whole,ls,_,m,plan,keys,room,limit) == to : S.Value}
+  %Equal.sym(Bool,Nat.is_le(W.stack_need(whole),limit),True{},enough) :
+    {S.within(_,W.procedure_run(0n,Nat.add(W.code_size(whole),W.plan_size(plan)),W.Walk{W.Resting{W.EmptyStack{},ls,0n,room},whole,plan,Nil{}},r,W.Cell{0n,value,rest},keys,m,limit)) == to : S.Value}
+  %size : {W.procedure_run(0n,_,W.Walk{W.Resting{W.EmptyStack{},ls,0n,room},whole,plan,Nil{}},r,W.Cell{0n,value,rest},keys,m,limit) == to : S.Value}
+  %same : {W.procedure_run(0n,fuel,W.Walk{W.Resting{W.EmptyStack{},ls,0n,room},_,plan,Nil{}},r,W.Cell{0n,value,rest},keys,m,limit) == to : S.Value}
+  %input : {W.procedure_run(0n,fuel,W.Walk{W.Resting{W.EmptyStack{},_,0n,room},body,plan,Nil{}},r,W.Cell{0n,value,rest},keys,m,limit) == to : S.Value}
+  %shape : {W.procedure_run(0n,fuel,W.Walk{W.Resting{W.EmptyStack{},here,0n,room},body,plan,Nil{}},r,_,keys,m,limit) == to : S.Value}
   run
