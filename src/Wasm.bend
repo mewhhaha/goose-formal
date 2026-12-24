@@ -9281,12 +9281,20 @@ def within_frame(size: Maybe<&2,Nat>, top: Nat) -> Bool:
     case Some{k}: Nat.is_le(k,top)
     case None{}: False{}
 
+# Four copied bytes need a source field of four bytes. A flag or a byte
+# there has other bytes behind it, unlike the operand of a store.
+def copied_dword(value: Slot) -> Slot:
+  match value:
+    case Full32{x}: Full32{x}
+    case AllOnes32{}: AllOnes32{}
+    case _: Unknown{}
+
 # A copy moves each field at its own offset and width. One missing field
 # or one with another type makes the whole copy unknown.
 def copy_value(layout: Slot, value: Slot, at: Nat, ordinal: Nat, rest: Slot) -> Slot:
   match layout value:
     case _ Unknown{}: Unknown{}
-    case Column{0n,0n,Dword{},Unknown{}} v: fill_field(dword_value(v),at,ordinal,rest)
+    case Column{0n,0n,Dword{},Unknown{}} v: fill_field(copied_dword(v),at,ordinal,rest)
     case Column{0n,0n,Word{},Unknown{}} v: fill_field(first_value(Word{},v,True{}),at,ordinal,rest)
     case Column{0n,0n,width,Unknown{}} v: fill_field(first_value(width,v,False{}),at,ordinal,rest)
     case _ _: Unknown{}
@@ -9384,6 +9392,7 @@ def declared(code: Code, ls: Locals) -> Locals:
   match code:
     case Step{Set{n},tail}: declared(tail,declare_local(ls,n))
     case Step{Tee{n},tail}: declared(tail,declare_local(ls,n))
+    case Step{Ones64{n},tail}: declared(tail,declare_local(ls,n))
     case Step{i,tail}: declared(tail,ls)
     case Block{body,tail}: declared(tail,declared(body,ls))
     case Loop{body,tail}: declared(tail,declared(body,ls))

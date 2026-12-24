@@ -126,6 +126,16 @@ def relearn(folder, receipt, cases, captured):
     print(receipt["function"], "has no new proof for", len(cases), "changes of its code")
 
 
+def copies():
+    """A copy keeps the width of every field, or it is refused."""
+    with tempfile.TemporaryDirectory() as work:
+        for file in [*(ROOT / "src").glob("*.bend"), ROOT / "tests/RecordCopies.bend"]:
+            shutil.copy(file, work)
+        result = subprocess.run(["bend", "RecordCopies.bend"], cwd=work, capture_output=True, text=True)
+    assert result.returncode == 0 and "ALL PROOFS CHECK" in result.stdout + result.stderr, result.stdout + result.stderr
+    print("Checked the copies in tests/RecordCopies.bend")
+
+
 def verify():
     for level in ("-O0", "-O2"):
         output = subprocess.check_output(
@@ -200,6 +210,7 @@ fn moved(p: Pair, by: i32) -> Pair { var r = p; if r.a > 0 { r.a += by; } return
 
 
 if __name__ == "__main__":
+    copies()
     verify()
     with tempfile.TemporaryDirectory() as folder:
         unsupported(Path(folder), sys.argv[1])

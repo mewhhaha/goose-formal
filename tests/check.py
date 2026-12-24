@@ -4259,6 +4259,7 @@ def core_checks(work):
         (record_values.verify,),
         (record_values.unsupported, work, GOOSEW),
         (record_values.conditions, work),
+        (built_records.copies,),
         (built_records.verify,),
         (built_records.unsupported, work, GOOSEW),
         (built_records.wrong_answers, work),

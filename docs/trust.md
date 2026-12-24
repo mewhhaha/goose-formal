@@ -1683,10 +1683,13 @@ at that address are writable and separate from every input record, every
 table and the frame of the function. The model has one state for the
 result and another for the inputs, so it does not see an overlap. A
 function that writes a field before it reads an input would give another
-answer if the caller passed the input's own address, as in `a = f(a)`. The
-proof of a function doesn't check its callers. The frame also needs its
-full reserved size above the incoming stack pointer, and the function
-checks this itself before the first store.
+answer if the caller passed the input's own address, as in `a = f(a)`. A
+record parameter without `&` is an address as well. The proof of a
+function doesn't check its callers.
+
+The proof also assumes that the reserved frame fits above the incoming
+stack pointer. The compiler emits a check for it, but neither the check
+nor its place before the first store is part of the theorem.
 
 The kernel rebuilds the offsets, widths and size of the record from the
 archived declaration. The entry condition can exclude an overflow: under
