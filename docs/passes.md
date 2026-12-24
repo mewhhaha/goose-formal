@@ -330,7 +330,8 @@ A join keeps only facts that hold on both paths, and the weaker of two
 limits. A loop repeats until its entry facts survive the body, including
 every `continue`. If a limit still rises after two turns, it is dropped.
 Assigning an index drops its facts, apart from what is known about the
-new value. Popping from an array, replacing it, or calling a function
+new value. For a whole record that happens before the new value is
+computed, since it is built in place. Popping from an array, replacing it, or calling a function
 that might do either drops the facts about its length. Which functions
 might is computed over the whole call graph, by the kind of array.
 Growing an array keeps `i < a.len` and its smallest size. A number that

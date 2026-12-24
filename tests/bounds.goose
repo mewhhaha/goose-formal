@@ -641,3 +641,41 @@ fn wraps(i: i64) -> i64 {
     if high <= 3 { t += PRIMES[high]; } // no
     return t;
 }
+fn late_count(a: const i64[:], from: i64) -> i64 {
+    var i = from; var t = 0;
+    let half = i >> ({ i = 5; 1 });
+    if half < a.len { t += a[half]; } // no
+    i = from;
+    let rest = i % ({ i = 5; 3 });
+    if rest < a.len { t += a[rest]; } // no
+    return t;
+}
+fn rebuilt(a: const i64[:], c: i64) -> i64 {
+    var r = Rows { count: 1, xs: [1, 2] };
+    if r.count < 0 || r.count >= a.len { return 0; }
+    while true {
+        r = Rows { count: 100, xs: [7, { if c > 0 { break; } 2 }, 3] };
+        return 0;
+    }
+    return a[r.count]; // no
+}
+fn rebuilt_again(a: const i64[:], c: i64) -> i64 {
+    var r = Rows { count: 1, xs: [1, 2] }; var t = 0;
+    if r.count < 0 || r.count >= a.len { return 0; }
+    for i in 0..2 {
+        t += a[r.count]; // no
+        r = Rows { count: 100, xs: [7, { if c > 0 { continue; } 2 }, 3] };
+    }
+    return t;
+}
+fn read_early(a: const i64[:]) -> i64 {
+    var r = Rows { count: 1, xs: [1, 2] };
+    if r.count < 0 || r.count >= a.len { return 0; }
+    r = Rows { count: 100, xs: [7, a[r.count], 3] }; // no
+    return r.xs[0]; // no
+}
+fn whole_view(a: i64[>..]&, i: i64) -> i64 {
+    let v = a[..];
+    if i < 0 || i >= a.len { return 0; }
+    return v[i]; // yes
+}

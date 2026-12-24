@@ -19,6 +19,9 @@ is ("len", root, field), the length of an array or of one field of a
 record, in a local or a global variable. Workers have their own globals.
 y is a local, a limit or a length, and x can be a length too. Growing an
 array keeps its size and what is below its length.
+
+Facts describe the state after a whole expression has run. They say
+something about an operand only if everything that runs after it is pure.
 """
 from functools import lru_cache
 from itertools import count
@@ -128,7 +131,8 @@ def join(states):
     # The weaker form of a fact can hold where the stronger one does not.
     caps = {f[1]: [most(f[1], s) for s in states] for s in states for f in s if f[0] == "most"}
     caps = {("most", x, max(limits)) for x, limits in caps.items() if None not in limits}
-    rest = [{f for f in s if f[0] not in ("size", "most")} | {(*f[:-1], 0) for f in s if f[0] in ("least", "below")} for s in states]
+    rest = [{f for f in s if f[0] not in ("size", "most")} |
+            {(*f[:-1], 0) for f in s if f[0] in ("least", "below")} for s in states]
     return frozenset(set.intersection(*rest)) | {f for f in least if f[2]} | caps
 
 
@@ -386,7 +390,7 @@ class Flow:
             return taken == 1 and self.least(a, 1, facts) or bool(
                 whole and taken is not None and 0 <= taken <= size(whole, facts))
         if n["integer"] in (RIGHT, REMAINDER) and k == 0:
-            return n["type_id"] in (4, 5) and self.least(a, 0, facts)
+            return n["type_id"] in (4, 5) and self.pure(b) and self.least(a, 0, facts)
         if n["integer"] in (PLUS, TIMES) and k == 0 and self.most(n["id"], facts) is not None:
             return True
         return (n["integer"] == PLUS and self.literal(b) == 1 and self.least(a, 0, facts)
@@ -500,7 +504,8 @@ class Flow:
         """Whether 0 <= start <= end <= length holds for a slice."""
         n = row(self.nodes, i)
         start, end = n["right"], n["third"]
-        if n["flags"] & RELATIVE or any(x >= 0 and not (self.pure(x) and self.least(x, 0, facts)) for x in (start, end)):
+        if n["flags"] & RELATIVE or any(
+                x >= 0 and not (self.pure(x) and self.least(x, 0, facts)) for x in (start, end)):
             return False
         goal = self.array(n["left"])
         last = self.count(n["left"]) if goal is None else size(goal, facts)
@@ -533,6 +538,15 @@ class Flow:
         """Drop what mentions a variable that now holds another value."""
         gone = lambda x: x == s or type(x) is tuple and x[0] != "limit" and x[1] == s
         return frozenset(f for f in facts if not any(gone(x) for x in f[1:3 if f[0] in ("below", "same") else 2]))
+
+    def replaced(self, place, facts):
+        """Drop the numbers in a local record that is stored to."""
+        if not place.direct or place.root is None:
+            return facts
+        gone = {("field", place.root, f) for f in place.fields[:1]}
+        return frozenset(f for f in facts if not any(
+            x in gone or not gone and type(x) is tuple and x[:2] == ("field", place.root)
+            for x in f[1:3]))
 
     def write(self, facts, place, lost, grown=frozenset()):
         def stays(key, kinds):
@@ -574,6 +588,8 @@ class Flow:
         """Facts after a slice variable takes the value of an expression."""
         facts = self.forget(s, facts)
         n, store = row(self.nodes, i), self.c.store
+        while n["kind"] == PART and n["right"] == n["third"] == -1 and not n["flags"] & RELATIVE:
+            i, n = n["left"], row(self.nodes, n["left"])
         if store.kind(row(self.symbols, s)["type_id"]) != SLICE_TYPE:
             return facts
         a = self.named(s)
@@ -843,10 +859,13 @@ class Flow:
             return frozenset()
         facts = self.visit(n["left"], facts)
         if facts is not None and n["integer"] in (SET, REBIND):
-            # An array is built in place. If the right side jumps out, a
+            # An array or a record is built in place. If the right side jumps out, a
             # part of the new value is already there.
             written = cells(store, left["type_id"])
-            facts = frozenset() if written is None else self.write(facts, c.pointee(left["id"]), written)
+            place = c.pointee(left["id"])
+            if left["type_id"] not in BITS:
+                facts = self.replaced(place, facts)
+            facts = frozenset() if written is None else self.write(facts, place, written)
         facts = self.visit(n["right"], facts)
         if facts is None:
             return None
@@ -871,11 +890,7 @@ class Flow:
             place, written = c.pointee(left["id"]), cells(store, ty)
         if written is None:
             return frozenset()
-        if place.direct and place.root is not None:
-            # This replaces a whole record or something in one of its fields.
-            facts = frozenset(f for f in facts if not any(
-                type(x) is tuple and x[:2] == ("field", place.root) and x[2] in (place.fields[:1] or x[2:])
-                for x in f[1:3]))
+        facts = self.replaced(place, facts)
         facts = self.write(facts, place, written)
         return self.view(left["symbol"], n["right"], facts) if left["kind"] == NAME and n["integer"] == SET else facts
 
