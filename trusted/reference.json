@@ -846,7 +846,7 @@
       "declarations": 1444,
       "kernel_sha256": "1e240fd7267a2f3a74f28ad5916f124e6eda6467472feb816cfebb649720c117",
       "files": {
-        "Wasm.bend": "0d9238ae85dd3a2b52085708b1d9aa90efd03efdbdd0062227ddc67c93ff99be",
+        "Wasm.bend": "0e8b608e4f1bc074ccecabb71e029525f15aad3287373ccf36c38aaaf0d5ebd8",
         "Encode.bend": "0a82abe0eab100de9bbb60bf8d1e873eab64e6e41c7a531d498bf57c5c1a4443"
       }
     }

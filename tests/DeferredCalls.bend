@@ -25,6 +25,13 @@ def stopped(end: W.Ended) -> Bool:
 def fails(+code: W.Code) -> Bool:
   stopped(W.field_ended(code,locals(),0n,4096n))
 
+def set_aside(end: W.Ended) -> Nat:
+  match end:
+    case W.Ended{calls,_}: W.deferred(calls)
+
+def aside(+code: W.Code) -> Nat:
+  set_aside(W.field_ended(code,locals(),0n,4096n))
+
 def direct() -> {fails(number(number(W.End{}))) == False{} : Bool}:
   {==}
 
@@ -55,6 +62,37 @@ def operand_above_plain_helper() -> {fails(W.Step{W.Get{1n},helped(W.End{},W.Ste
 def helper_arm() -> {fails(helped(W.Step{W.True32{},W.IfVoid{helper(),W.End{}}},W.End{})) == True{} : Bool}:
   {==}
 
+def helper_first_arm() -> {fails(helped(W.Step{W.True32{},W.IfElse{helper(),W.End{},W.End{}}},W.End{})) == True{} : Bool}:
+  {==}
+
+def helper_plain_arms() -> {fails(helped(W.Step{W.True32{},W.IfElse{W.End{},W.End{},W.End{}}},W.End{})) == False{} : Bool}:
+  {==}
+
+# The machine enters a loop with a turn of its own, where a call runs in
+# place. So this one is not refused, but it is not set aside either.
+def helper_loop() -> {aside(helped(W.Loop{helper(),W.End{}},W.End{})) == 0n : Nat}:
+  {==}
+
+def helper_plain_loop() -> {fails(helped(W.Loop{W.End{},W.End{}},W.End{})) == False{} : Bool}:
+  {==}
+
+# Nor may the helper keep an operand below a block with the call, or give
+# a value back.
+def helper_below_block() -> {fails(helped(W.Step{W.Const64{5n},W.Block{helper(),W.Step{W.Set{2n},W.End{}}}},W.End{})) == True{} : Bool}:
+  {==}
+
+def helper_block() -> {fails(helped(W.Block{helper(),W.End{}},W.End{})) == False{} : Bool}:
+  {==}
+
+def valued() -> W.Code:
+  W.Step{W.Get{0n},W.Step{W.Const64{5n},W.Call{index(),2n,W.End{},W.Step{W.Const64{6n},W.End{}}}}}
+
+def helper_with_value() -> {fails(helped(valued(),W.Step{W.Set{2n},W.End{}})) == True{} : Bool}:
+  {==}
+
+def plain_helper_with_value() -> {fails(helped(W.Step{W.Const64{6n},W.End{}},W.Step{W.Set{2n},W.End{}})) == False{} : Bool}:
+  {==}
+
 # The same helper is fine when it makes no call.
 def empty_helper() -> {fails(W.Step{W.Get{0n},W.Step{W.Load32{0n},W.Call{index(),1n,W.End{},W.End{}}}}) == False{} : Bool}:
   {==}
@@ -66,13 +104,6 @@ def operand_block() -> {fails(W.Step{W.Get{1n},W.Step{W.Set{2n},W.Block{number(W
   {==}
 
 # A call above other operands runs in place and is not set aside.
-def set_aside(end: W.Ended) -> Nat:
-  match end:
-    case W.Ended{calls,_}: W.deferred(calls)
-
-def aside(+code: W.Code) -> Nat:
-  set_aside(W.field_ended(code,locals(),0n,4096n))
-
 def both_aside() -> {aside(number(number(W.End{}))) == 2n : Nat}:
   {==}
 
@@ -149,6 +180,12 @@ def stale_in_the_middle() -> W.Code:
 def stale_between_helpers() -> {fails(helped(stale_in_the_middle(),W.End{})) == True{} : Bool}:
   {==}
 
+def fresh_in_the_middle() -> W.Code:
+  W.Step{W.Get{0n},W.Step{W.Load32{4n},W.Step{W.Set{3n},W.Step{W.Get{0n},W.Call{index(),1n,W.End{},use()}}}}}
+
+def fresh_between_helpers() -> {fails(helped(fresh_in_the_middle(),W.End{})) == False{} : Bool}:
+  {==}
+
 def number_after_helper() -> {fails(helped(helper(),W.Step{W.Get{1n},W.Step{W.Set{4n},W.End{}}})) == False{} : Bool}:
   {==}
 
@@ -200,4 +237,66 @@ def own_no_room() -> {stopped(buffer(0n,W.End{})) == False{} : Bool}:
   {==}
 
 def other_argument() -> {stopped(W.buffer_ended(W.End{},W.Long{0n},locals(),0n)) == True{} : Bool}:
+  {==}
+
+# A writer that reads records keeps its output at another position.
+def beside_locals() -> W.Locals:
+  W.SetAt{0n,W.Record{0n,0n,W.Unknown{}},W.BaseLocals{}}
+
+def beside(+out: W.Slot,+code: W.Code) -> W.Ended:
+  W.beside_ended(code,out,beside_locals(),0n,1n)
+
+def lent(+room: Nat) -> W.Slot:
+  W.Output{0n,[7n],room,W.Unknown{}}
+
+def beside_number(+tail: W.Code) -> W.Code:
+  W.Step{W.Get{1n},W.Step{W.Const64{5n},W.Call{index(),2n,W.End{},tail}}}
+
+def beside_exact_room() -> {stopped(beside(lent(128n),beside_number(beside_number(W.End{})))) == False{} : Bool}:
+  {==}
+
+def beside_short_room() -> {stopped(beside(lent(127n),beside_number(beside_number(W.End{})))) == True{} : Bool}:
+  {==}
+
+def beside_length() -> W.Code:
+  W.Step{W.Get{1n},W.Step{W.Load64{},W.Step{W.Set{2n},W.End{}}}}
+
+def beside_hidden_length() -> {stopped(beside(lent(0n),beside_length())) == True{} : Bool}:
+  {==}
+
+def beside_no_room() -> {stopped(beside(lent(0n),W.End{})) == False{} : Bool}:
+  {==}
+
+def beside_other_argument() -> {stopped(beside(W.Long{0n},W.End{})) == True{} : Bool}:
+  {==}
+
+# A table reads the same after written bytes and after a call that is set
+# aside. One that gets new rows does not.
+def written(+image: W.Slot) -> W.State:
+  W.Writing{W.Saved{},[7n],Nil{},1n,1n,64n,W.Area{0n,W.BaseLocals{},image}}
+
+def table(end: W.Flow) -> Bool:
+  match end:
+    case W.Run{ls,W.Push{W.Rows{base,width,same,rows},W.EmptyStack{}},state}: True{}
+    case _: False{}
+
+def after(+columns: W.Slot,+image: W.Slot) -> Bool:
+  table(W.packed_load(W.Rows{0n,8n,columns,Nil{}},W.BaseLocals{},W.EmptyStack{},written(image)))
+
+def called() -> W.Slot:
+  W.DeferredCall{W.End{},5n,0n,Nil{},W.Unknown{}}
+
+def table_after_bytes() -> {after(W.Unknown{},W.Unknown{}) == True{} : Bool}:
+  {==}
+
+def table_after_call() -> {after(W.Unknown{},called()) == True{} : Bool}:
+  {==}
+
+def reserved_after_bytes() -> {after(W.Reserved{W.Unknown{}},W.Unknown{}) == False{} : Bool}:
+  {==}
+
+def reserved_after_call() -> {after(W.Reserved{W.Unknown{}},called()) == False{} : Bool}:
+  {==}
+
+def table_beside_other_image() -> {after(W.Unknown{},W.Static{0n,0n,0n}) == False{} : Bool}:
   {==}
