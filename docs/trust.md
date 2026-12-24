@@ -985,13 +985,34 @@ and the order of calls.
 [`cg_end`](../examples/events/end/LAWS.bend) writes the end of a block and
 drops the innermost label. [`cg_begin`](../examples/events/begin/LAWS.bend)
 opens one, stores a new number for it and returns that number. Such a
-function takes one exclusive record and
+function writes one exclusive record and
 runs its statements in order. A statement may be a call that writes code,
 a push or a pop of an i64 table, an update of a scalar field, an
 immutable i64 name or a branch. The function may return early, and it may
-return one number. Its value is the record that it leaves. Loops, a second
-record, a mutable name and an assignment to a table element are refused.
-Both readers of the checked IR apply the rule on their own.
+return one number. Its value is the record that it leaves. Loops, a mutable name
+and an assignment to a table element are refused. Both readers of the
+checked IR apply the rule on their own.
+
+A call that writes code may also stand inside an expression, on the right
+of `&&` or `||`, or in an argument. It becomes a step of its
+own before the statement. An operand that Goose evaluates before the
+call is read before it, so it keeps its old value. That holds for a whole
+operand, also if it contains such a call itself. A compound assignment
+such as `f.depth += next(f)` is refused, because Goose loads the old
+value first. A call in an index or in a value `if` is refused too, and so
+is a slice before a call.
+
+Records of other types may stand before or after the written one, as in
+[`cg_mark_publications`](../examples/events/publications/LAWS.bend). The body and
+its callees may only read them. The signature names the position of the
+written record. The source reader finds it from the edits, and the kernel
+checks that the record is exclusive and that no table of another record
+grows, shrinks or is stored to. With a wrong position the stores would fault, since
+`run_beside` marks all other records as read only. Every store through
+such a record or one of its rows faults, and so does a callee that gets
+one in the place of the record it writes. The model assumes that the
+written record and its tables overlap none of the others. The receipt
+lists this, and the caller has to establish it.
 
 The compiled body holds several parts of the record at once: the code
 buffer, a table that grows, one that loses a row, or the scalar fields.
@@ -1025,8 +1046,8 @@ evidence and single instructions, and run
 [compiled bodies with wrong plans](../tests/ProcedureCases.bend) beside
 the same bodies with an honest plan. For [random
 procedures](../tests/procedure_sources.py) the captured source must give
-the record that the compiled program prints. That test covers the capture,
-not the second reader.
+the record that the compiled program prints, and so must the model of the
+second reader.
 
 ### Updates of one record in any order
 
@@ -1597,18 +1618,18 @@ theorem checks all four bytes. A frozen cache leaves the row unchanged.
 
 A read-only query may call itself if its entry guard bounds an i64
 depth, or if its first local after any guards reads the row at one of
-its numbers. The source model and the Wasm model each
-replace a nested call with a copy of the body that has one call less,
-and with a fault once none is left. Both take the number of calls from
-the same guard constant, or from the row count of
-that table plus one. A wrong number can fail a proof but cannot make a
-false one pass, because running out faults and the safety theorem
-excludes faults. The kernel audit checks that every recursive call in
-the Wasm body names the proved function and passes all its arguments:
-three if the entry guard gives the bound, or the record and one to four
-numbers if the rows do. It also compares their number with the captured
-source calls. The Wasm model has no limit on the machine stack, as for
-other calls.
+its numbers. The source model and the Wasm model each replace a nested
+call with a copy of the body that has one call less, and with a fault
+once none is left. Both take the number of calls from the same guard
+constant, or from the row count of that table plus one. A query with a
+loop among its statements takes the rows. A wrong number can fail a
+proof but cannot make a false one pass, because running out faults and
+the safety theorem excludes faults. The kernel audit checks that every
+recursive call in the Wasm body names the proved function and passes all
+its arguments: three if the entry guard gives the bound, or the record
+and one to four numbers if the rows do. It also compares their number
+with the captured source calls. The Wasm model has no limit on the
+machine stack, as for other calls.
 
 A read-only predicate on the same record may call these queries, also
 if it is one of them. Its capture lists each one by function index with its own number of calls,

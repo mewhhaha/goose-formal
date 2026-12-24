@@ -14,16 +14,20 @@ def checked(+base: W.Locals, +code: W.Code, +budget: Nat, +ptr: Nat, +m: Nat, +x
   Y.Obligation(Y.Unsigned{x},Y.Procedure{code,budget,base},ptr,m):
   proof
 
-def all_in(+base: W.Locals, fs: List<&2,Y.Field>, +ptr: Nat, +m: Nat) -> Y.Calls(fs,Y.Procedure{Call.code(),Call.space(),base},ptr,m):
+def all_at(+extra: Nat, +base: W.Locals, fs: List<&2,Y.Field>, +ptr: Nat, +m: Nat) -> Y.Calls(fs,Y.Procedure{Call.code(),9n+extra,base},ptr,m):
   match fs:
     case Nil{}:
       Unit{}
     case Y.Byte{x} <> rest:
-      (Unit{},all_in(base,rest,ptr,m))
+      (Unit{},all_at(extra,base,rest,ptr,m))
     case Y.Raw{data} <> rest:
-      (Unit{},all_in(base,rest,ptr,m))
+      (Unit{},all_at(extra,base,rest,ptr,m))
     case Y.Unsigned{+x} <> rest:
-      (checked(base,Call.code(),Call.space(),ptr,m,x,Call.correct_in(base,Nil{},x,ptr,m)),all_in(base,rest,ptr,m))
+      (checked(base,Call.code(),9n+extra,ptr,m,x,Call.correct_at(extra,base,Nil{},x,ptr,m)),all_at(extra,base,rest,ptr,m))
+
+def all_in(+base: W.Locals, fs: List<&2,Y.Field>, +ptr: Nat, +m: Nat) -> Y.Calls(fs,Y.Procedure{Call.code(),Call.space(),base},ptr,m):
+  %Call.enough() : Y.Calls(fs,Y.Procedure{Call.code(),_,base},ptr,m)
+  all_at(Call.extra(),base,fs,ptr,m)
 
 def all(fs: List<&2,Y.Field>, +ptr: Nat, +m: Nat) ->
   Y.Calls(fs,Y.Procedure{Call.code(),Call.space(),W.BaseLocals{}},ptr,m):

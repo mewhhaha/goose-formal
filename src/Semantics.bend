@@ -1214,6 +1214,7 @@ type Gate is Data:
   Always{}
   TagIs{key: Nat, narrow: Bool, tag: Nat}
   BitSet{key: Nat, index: Nat}
+  BitClear{key: Nat, index: Nat}
   Nonnegative{key: Nat, narrow: Bool}
   WhileLink32{key: Nat}
   Different{key: Nat, narrow: Bool}
@@ -1230,6 +1231,8 @@ def follows(g: Gate, +i: Nat, +row: List<&2,Nat>) -> Bool:
       Nat.is_eq(link(narrow,cell(row,key)),tag)
     case BitSet{key,index}:
       Nat.is_ne(B.single(index,cell(row,key)),0n)
+    case BitClear{key,index}:
+      Nat.is_eq(B.single(index,cell(row,key)),0n)
     case Nonnegative{key,narrow}:
       Cmp.is_ge(Z.compare(link(narrow,cell(row,key)),0n))
     case WhileLink32{key}:
@@ -1584,6 +1587,43 @@ def ends(+r: Value, +field: Nat, +routes: List<&2,Route>, start: Value) -> Value
     case Good{Word{i}}:
       +table = member(r,field)
       bit(walked(False{},row_count(table),routes,routes,r,enter(table,i)))
+    case _: Fault{}
+
+# A path can also go through a second table, such as the fields of a type.
+# A hop starts at a row of one of the two tables, and its last step
+# finds a row of either one when its route returns.
+type Hop is Data:
+  Hop{second: Bool, into: Bool, route: Route}
+
+# A path is at a row of the first table in stage one and of the second in
+# stage zero. The first number counts the rows of the first table. The
+# third counts the places in the second table since the last of these
+# rows, also the end of a list, as a loop over the list does.
+def toured(n: Nat, stage: Nat, f: Nat, todo: List<&2,Hop>, +hops: List<&2,Hop>, +full: Nat, +r: Value, at: Place) -> Bool:
+  match n stage f todo at:
+    case _ 0n 0n _ _: False{}
+    case _ _ _ _ Ended{}: True{}
+    case _ _ _ _ Missing{}: False{}
+    case 0n _ _ _ Found{_,_}: False{}
+    case 1n+_ 0n 1n+_ Nil{} Found{_,_}: True{}
+    case 1n+ +m 0n 1n+ +g Hop{second,+into,Route{gate,steps,returns}} <> more Found{+i,+row}:
+      +next = depart(Bool.and(second,follows(gate,i,row)),steps,r,returns,Found{i,row})
+      Bool.and(Bool.pick(Bool,into,toured(1n+m,0n,g,hops,hops,full,r,next),toured(m,1n,0n,hops,hops,full,r,next)),
+        toured(1n+m,0n,1n+g,more,hops,full,r,Found{i,row}))
+    case 1n+_ 1n _ Nil{} Found{_,_}: True{}
+    case 1n+ +m 1n +f Hop{second,+into,Route{gate,steps,returns}} <> more Found{+i,+row}:
+      +next = depart(Bool.and(Bool.not(second),follows(gate,i,row)),steps,r,returns,Found{i,row})
+      Bool.and(Bool.pick(Bool,into,toured(1n+m,0n,full,hops,hops,full,r,next),toured(m,1n,0n,hops,hops,full,r,next)),
+        toured(1n+m,1n,f,more,hops,full,r,Found{i,row}))
+    case 1n+_ 2n+_ _ _ Found{_,_}: False{}
+
+# Every path from a row ends before it has visited more rows of the first
+# table than that holds, and between two of them more of the second one.
+def tours(+r: Value, +field: Nat, +other: Nat, +hops: List<&2,Hop>, start: Value) -> Value:
+  match start:
+    case Good{Word{i}}:
+      +table = member(r,field)
+      bit(toured(row_count(table),1n,0n,hops,hops,visits(member(r,other)),r,enter(table,i)))
     case _: Fault{}
 
 # Update an existing field. Keep the order and all other fields. A
