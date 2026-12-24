@@ -2,38 +2,59 @@ import assert from "node:assert/strict";
 
 // A returned record arrives as the last argument, the address to fill.
 // These layouts are written out here, independently of the captured ones.
-const names = ["make", "either", "merge", "settle"];
+const examples = ["make", "either", "merge", "settle"];
+const names = [...examples, "life_isl_make_alt", "life_merged", "life_isl_shift_val"];
 const i32 = [0, 1, -1, 2, 77, -78, 2147483647, -2147483648];
+const layouts = {
+  Span: {from: [0, 4], size: [4, 4], tag: [8, 8], open: [16, 1], last: [17, 1]},
+  LifeAlt: {root: [0, 4], from: [4, 4], target_type: [8, 4], bound: [12, 4], next: [16, 4], component: [20, 4],
+            exact: [24, 1], slotread: [25, 1], byteview: [26, 1]},
+  LifeIslAlt: {root: [0, 4], from: [4, 4], target_type: [8, 4], bound: [12, 4], component: [16, 4], flags: [20, 1]},
+  LifeIslVal: {type_id: [0, 4], place: [4, 4], refs: [8, 4], contents: [12, 4], self_pools: [16, 4],
+               relative_roots: [20, 4], tuple_first: [24, 4], tuple_count: [28, 4], element_array: [32, 4],
+               reached: [36, 4], readonly: [40, 1]},
+};
+const size = layout => Math.max(...Object.values(layout).map(([at, width]) => at + width));
 
 export function buildsRecord(name, signature) {
   return names.includes(name) && Boolean(signature.built);
 }
 
-export function builtRecords(name, call, memory, stack) {
+export function builtRecords(name, call, memory, stack, scratch = 0) {
   const bytes = Buffer.from(memory.buffer);
-  const a = 9011, b = 9111, dest = 9211;
-  const used = new Set();
-  let calls = 0;
+  const base = bytes.length - 4096;
+  const a = base + 11, b = base + 111, dest = base + 211;
+  const [result, input] = examples.includes(name) ? ["Span", "Span"] : {
+    life_isl_make_alt: ["LifeAlt", "LifeIslAlt"], life_merged: ["LifeAlt", "LifeAlt"],
+    life_isl_shift_val: ["LifeIslVal", "LifeIslVal"]}[name];
+  const local = ["merge", "settle", "life_merged", "life_isl_shift_val"].includes(name);
+  // The receipt names the frame, and the test exports where it starts.
+  assert(!local || stack && scratch >= size(layouts[result]));
+  const top = stack?.value;
+  let calls = 0, framed = false;
   const put = (at, v) => {
-    bytes.writeInt32LE(v.from, at);
-    bytes.writeInt32LE(v.size, at + 4);
-    bytes.writeBigInt64LE(v.tag, at + 8);
-    bytes[at + 16] = v.open;
-    bytes[at + 17] = v.last;
+    for (const [field, [offset, width]] of Object.entries(layouts[input])) {
+      if (width === 8) bytes.writeBigInt64LE(v[field], at + offset);
+      else if (width === 4) bytes.writeInt32LE(v[field], at + offset);
+      else bytes[at + offset] = v[field];
+    }
   };
-  const got = at => ({from: bytes.readInt32LE(at), size: bytes.readInt32LE(at + 4), tag: bytes.readBigInt64LE(at + 8),
-                      open: bytes[at + 16], last: bytes[at + 17]});
-  // Only the 18 bytes of the result and the function's own frame may change.
-  const check = (args, expected, at = dest) => {
-    bytes.fill(0x67, 9000, 9400);
+  const got = at => Object.fromEntries(Object.entries(layouts[result]).map(([field, [offset, width]]) => [field,
+    width === 8 ? bytes.readBigInt64LE(at + offset) : width === 4 ? bytes.readInt32LE(at + offset) : bytes[at + offset]]));
+  // Only the bytes of the result and the function's own frame may change.
+  const check = (args, expected) => {
+    bytes.fill(0x67, base);
     args.records?.forEach(([where, v]) => put(where, v));
-    const before = Buffer.from(bytes), top = stack?.value;
-    assert.equal(call(...args.values, at), at);
-    assert.deepEqual(got(at), expected);
+    const before = Buffer.from(bytes);
+    assert.equal(call(...args.values, dest), dest);
+    assert.deepEqual(got(dest), expected);
     assert.equal(stack?.value, top);
-    before.copy(bytes, at, at, at + 18);
-    assert(bytes.subarray(8192).equals(before.subarray(8192)));
-    for (let i = 0; i < 8192; i++) if (bytes[i] !== before[i]) used.add(i);
+    before.copy(bytes, dest, dest, dest + size(layouts[result]));
+    if (scratch) {
+      framed ||= !bytes.subarray(top, top + scratch).equals(before.subarray(top, top + scratch));
+      before.copy(bytes, top, top, top + scratch);
+    }
+    assert(bytes.equals(before));
     calls++;
   };
   const values = [];
@@ -54,10 +75,44 @@ export function builtRecords(name, call, memory, stack) {
     if (out.last) out.from = limit; else out.open = 1;
     check({records: [[a, x]], values: [a, limit]}, out);
   }
+  if (name === "life_isl_make_alt") for (const flags of [...Array(16).keys(), 128, 255]) for (const x of i32) {
+    const y = i32[(flags * 3 + 1) % 8], tt = i32[(flags + 5) % 8];
+    check({records: [[a, {root: 5, from: 6, target_type: 7, bound: x, component: 8, flags}]],
+           values: [a, BigInt(x), BigInt(y), tt, y]},
+          {root: x, from: y, target_type: tt, bound: x, next: -1, component: y,
+           exact: flags & 1, slotread: flags >> 1 & 1, byteview: flags >> 2 & 1});
+  }
+  if (name === "life_merged") {
+    const alts = [];
+    for (let k = 0; k < 40; k++) {
+      const v = n => i32[(k * n + (k >> 3)) % 8];
+      alts.push({root: v(1), from: v(3), target_type: v(5), bound: v(7), next: v(1), component: v(3),
+                 exact: k & 1, slotread: k >> 1 & 1, byteview: k >> 2 & 1});
+    }
+    const same = (x, y) => x === y ? x : -1;
+    for (const x of alts) for (const y of alts) {
+      check({records: [[a, x], [b, y]], values: [a, b]},
+            {root: x.root, from: same(x.from, y.from), target_type: same(x.target_type, y.target_type),
+             bound: Math.max(x.bound, y.bound), next: x.next, component: same(x.component, y.component),
+             exact: x.exact & y.exact, slotread: x.slotread & y.slotread, byteview: x.byteview | y.byteview});
+    }
+  }
+  if (name === "life_isl_shift_val") {
+    // Every offset keeps each sum in range, as the entry condition asks.
+    const fields = Object.keys(layouts.LifeIslVal);
+    const starts = [0, 1, -1, 2, 77, -78, 2147480000, -2147483648];
+    for (let k = 0; k < 64; k++) for (const [ty, set, tup] of [[0, 0, 0], [5, 9, 3], [3647, 3600, -4], [-7, -1, 3647]]) {
+      const x = Object.fromEntries(fields.map((f, i) => [f, f === "readonly" ? k * 4 + 3 : starts[(k * (2 * i + 1) + i + (k >> 3)) % 8]]));
+      // The first tuple only moves when there is one. Any other value stays.
+      if (x.tuple_count > 0 && x.tuple_first === -2147483648) x.tuple_first = -78;
+      const out = {...x};
+      for (const f of ["type_id", "element_array", "reached"]) if (x[f] >= 0) out[f] = x[f] + ty;
+      for (const f of ["place", "refs", "contents", "self_pools", "relative_roots"]) if (x[f] > 0) out[f] = x[f] + set;
+      if (x.tuple_count > 0) out.tuple_first = x.tuple_first + tup;
+      check({records: [[a, x]], values: [a, ty, set, tup]}, out);
+    }
+  }
   assert(calls);
-  // The frame holds one copy of the record, always at the same place.
-  const frame = [...used];
-  assert.equal(frame.length > 0, ["merge", "settle"].includes(name));
-  assert(frame.length === 0 || Math.max(...frame) - Math.min(...frame) < 18);
+  assert.equal(framed, local);
   console.log(name, "passed", calls, "calls that return a record");
 }

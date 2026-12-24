@@ -890,7 +890,7 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     assert(bytes.equals(before));
   }
 } else if (buildsRecord(name, signature)) {
-  builtRecords(name, call, instance.exports.memory, instance.exports.a);
+  builtRecords(name, call, instance.exports.memory, instance.exports.s, wasm.scratch_bytes);
 } else if (byValue(name, signature)) {
   recordValues(name, call, instance.exports.memory);
 } else if (fallsThrough(name, signature)) {
