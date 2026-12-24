@@ -14,6 +14,8 @@ from .capture import record_output, record_positions
 TOKEN = re.compile(r"\s*(?:([A-Za-z_][\w.]*)|(\d+)n?|(.))")
 ROOM = {"choice": 11}
 NOTHING, BYTES, SCALARS, CELLS = None, ("Buffer",), ("Scalars",), ("Cells",)
+# A part for loops that write nothing but the frame.
+READING = ("Reading",)
 # A use of the stack frame. A new row is built there before it is copied,
 # so the frame opens with the table that grows next.
 FRAME = ("Frame",)
@@ -83,6 +85,8 @@ class Trace:
     def __init__(self, tables, callees, place, rows=False):
         self.tables, self.callees, self.rows = tables, callees, rows
         self.locals, self.stack = {place: ("record", 0)}, []
+        # Whether a followed node stored to the record.
+        self.stored = False
 
     def pop(self):
         return self.stack.pop() if self.stack else NOTHING
@@ -99,6 +103,7 @@ class Trace:
         def store(address, value):
             use(address)
             use(value)
+            self.stored |= not address or address[0] != "frame"
             if address and address[0] == "record":
                 writes.append(CELLS if self.rows else SCALARS)
             elif address and address[0] == "frame":
@@ -118,6 +123,7 @@ class Trace:
             for value in args:
                 use(value)
             callee = self.callees[index]
+            self.stored |= callee not in ("resolve", "value")
             if callee == "resolve":
                 self.stack.append(args[0])
             elif isinstance(callee, dict):
@@ -211,6 +217,12 @@ class Trace:
         return NOTHING
 
 
+def loops(node):
+    """Whether a node contains a loop."""
+    return node[0] == "Loop" or node[0] not in ("Step", "Call") and any(
+        loops(inner) for body in node[1:] for inner in nodes(body))
+
+
 def mentions(node):
     """The locals that a node reads and assigns, in the order of the code."""
     if node[0] == "Step":
@@ -246,11 +258,14 @@ class Planner:
             height = len(self.trace.stack)
             trace = self.trace
             before = dict(trace.locals), list(trace.stack)
+            trace.stored = False
             writes, uses = trace.follow(node)
             parts = list(dict.fromkeys(writes))
             inside = None
             lent = self.lent(node)
-            if lent is None and (len(parts) > 1 or self.calls(node)):
+            if loops(node) and not trace.stored:
+                parts = [READING]
+            elif lent is None and (len(parts) > 1 or self.calls(node)):
                 if node[0] not in ("Block", "IfVoid"):
                     raise Unplanned(f"a {node[0]} writes several parts")
                 trace.locals, trace.stack = before
@@ -264,6 +279,10 @@ class Planner:
             headers = {i: v[1] for i, v in before[0].items() if v and v[0] == "at" and v[2:] == (False,)}
             found.append({"height": height, "parts": parts, "uses": uses, "inside": inside, "lent": lent,
                           "headers": headers, "mentions": list(mentions(node))})
+        if code and code[-1][0] in ("Block", "IfVoid") and loops(code[-1]):
+            # The copies of a loop end in an empty block, see W.behind.
+            found.append({"height": len(self.trace.stack), "parts": [], "uses": set(), "inside": None, "lent": None,
+                          "headers": {}, "mentions": []})
         return found
 
     def place_frame(self, items, following):
@@ -273,7 +292,7 @@ class Planner:
                 following = self.place_frame(item["inside"], following)
                 continue
             item["parts"] = list(dict.fromkeys((following or BYTES) if p == FRAME else p for p in item["parts"]))
-            following = next((p for p in item["parts"] if p[0] == "Growing"), following)
+            following = next((p for p in item["parts"] if p[0] in ("Growing", "Reading")), following)
         return following
 
     @staticmethod

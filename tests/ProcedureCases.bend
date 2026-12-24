@@ -11,6 +11,11 @@ def steps(xs: List<&2,W.Instr>, tail: W.Code) -> W.Code:
     case Nil{}: tail
     case x <> rest: W.Step{x,steps(rest,tail)}
 
+def app(xs: List<&2,W.Instr>, ys: List<&2,W.Instr>) -> List<&2,W.Instr>:
+  match xs:
+    case Nil{}: ys
+    case x <> rest: x <> app(rest,ys)
+
 def alone(xs: List<&2,W.Instr>) -> W.Code:
   steps(xs,W.End{})
 
@@ -507,4 +512,64 @@ def deep_loop_refused() -> {framed(47n) == S.Fault{} : S.Value}:
   {==}
 
 def deep_loop_honest() -> {framed(48n) == S.Good{S.Field{0n,S.Buffer{[],[]},S.EmptyRecord{}}} : S.Value}:
+  {==}
+
+# A part that only reads. It sees every field, and a store to the record
+# in it is no run, also if nothing reads the field again.
+def reading(body: List<&2,W.Instr>, count: Nat) -> S.Value:
+  W.run_procedure(0n,alone(body),receiver(W.Cell{0n,W.Long{7n},W.Cell{8n,numbers(2000n,3000n),
+    W.Cell{12n,W.Header{4000n,W.Packed{5000n,1n,[42n]}},W.Unknown{}}}}),4096n,
+    W.Switch{W.Reading{},W.Keep{count,W.Arrived{}}},[0n,1n,2n],8n,48n)
+
+def unchanged(answer: Nat) -> S.Value:
+  S.Good{S.Pair{S.Word{answer},S.Field{0n,S.Word{7n},S.Field{1n,S.Table{[[42n]]},S.Field{2n,S.Buffer{[42n],Nil{}},S.EmptyRecord{}}}}}}
+
+def reading_field_honest() -> {reading([W.Get{0n},W.Load64{}],2n) == unchanged(7n) : S.Value}:
+  {==}
+
+def reading_row_honest() -> {reading(app(row_at(8n,0n),[W.Load64{}]),12n) == unchanged(42n) : S.Value}:
+  {==}
+
+def reading_byte_honest() ->
+  {reading([W.Get{0n},W.Small32{12n},W.Add32{},W.Load32{0n},W.Load64{},W.Wrap64{},W.Load8{},W.Extend32{}],8n) == unchanged(42n) : S.Value}:
+  {==}
+
+def reading_store_refused() -> {reading([W.Get{0n},W.Const64{9n},W.Store64{},W.Const64{1n}],4n) == S.Fault{} : S.Value}:
+  {==}
+
+def reading_same_store_refused() -> {reading([W.Get{0n},W.Const64{7n},W.Store64{},W.Const64{1n}],4n) == S.Fault{} : S.Value}:
+  {==}
+
+def reading_row_store_refused() -> {reading(app(row_at(8n,0n),[W.Const64{9n},W.Store64{},W.Const64{1n}]),14n) == S.Fault{} : S.Value}:
+  {==}
+
+def reading_byte_store_refused() ->
+  {reading([W.Get{0n},W.Small32{12n},W.Add32{},W.Load32{0n},W.Load64{},W.Wrap64{},W.Small32{9n},W.StoreByte{},W.Const64{1n}],9n) == S.Fault{} : S.Value}:
+  {==}
+
+# A row that is copied to the frame is known in the same part only.
+def framing() -> List<&2,W.Instr>:
+  app([W.ReadFrame{},W.Tee{1n},W.Small32{16n},W.Add32{},W.WriteFrame{},W.Get{1n}],app(row_at(8n,0n),[W.Small32{8n},W.Copy{}]))
+
+def framed_row(plan: W.Plan) -> S.Value:
+  W.run_procedure(0n,alone(app(framing(),[W.Get{1n},W.Load64{},W.Get{1n},W.WriteFrame{}])),
+    with_table(W.Unknown{}),0n,W.Switch{W.Reading{},plan},[0n,1n],8n,48n)
+
+def framed_row_honest() ->
+  {framed_row(W.Keep{23n,W.Arrived{}}) == S.Good{S.Pair{S.Word{42n},S.Field{0n,S.Word{7n},S.Field{1n,S.Table{[[42n]]},S.EmptyRecord{}}}}} : S.Value}:
+  {==}
+
+def framed_row_reopened_refused() ->
+  {framed_row(W.Keep{19n,W.Switch{W.Reading{},W.Keep{4n,W.Arrived{}}}}) == S.Fault{} : S.Value}:
+  {==}
+
+# The frame has to be given back before the end.
+def frame_kept_refused() ->
+  {W.run_procedure(0n,alone([W.ReadFrame{},W.Tee{1n},W.Small32{16n},W.Add32{},W.WriteFrame{}]),with_table(W.Unknown{}),0n,
+    W.Switch{W.Reading{},W.Keep{5n,W.Arrived{}}},[0n,1n],8n,48n) == S.Fault{} : S.Value}:
+  {==}
+
+# A view of the byte field from a part that only reads ends with it.
+def read_view_ends_refused() ->
+  {one_byte(W.Switch{W.Reading{},W.Keep{4n,W.Switch{W.Buffer{},W.Keep{15n,W.Arrived{}}}}},load_view(overwrite(read_view()))) == S.Fault{} : S.Value}:
   {==}

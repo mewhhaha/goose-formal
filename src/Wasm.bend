@@ -8780,6 +8780,7 @@ def emitted_bytes(st: State) -> S.Value:
 
 def live_top(st: State) -> Nat:
   match st:
+    case Copying{Saved{},top,data}: top
     case Writing{Saved{},xs,ys,n,pos,cap,Area{top,mem,image}}: top
     case _: 0n
 
@@ -9012,6 +9013,9 @@ type Section is Data:
   Scalars{}
   # The scalar fields and the existing rows of every table.
   Cells{}
+  # Nothing of the record is written. A copy of a row in the frame is
+  # known until the part is closed.
+  Reading{}
 
 type Plan is Data:
   Arrived{}
@@ -9248,6 +9252,12 @@ def open_record(part: Section, +r: Nat, +fields: Slot, +room: Nat) -> Slot:
     case Dropping{+at}: Record{r,0n,set_part(viewed_fields(fields),at,dropping_field(field(fields,at)))}
     case Scalars{}: Mutable{r,0n,as_entries(fields)}
     case Cells{}: Mutable{r,0n,open_cells(fields)}
+    case Reading{}: Record{r,0n,viewed_fields(fields)}
+
+def reading_state(top: Nat) -> State:
+  match top:
+    case 0n: Plain{Saved{}}
+    case 1n+n: Copying{Saved{},1n+n,Unknown{}}
 
 def open_state(part: Section, +fields: Slot, top: Nat, +room: Nat) -> State:
   match part:
@@ -9256,6 +9266,7 @@ def open_state(part: Section, +fields: Slot, top: Nat, +room: Nat) -> State:
     case Dropping{at}: Linking{Plain{Saved{}},Unknown{},rows_held(field(fields,at)),Flag{False{}}}
     case Scalars{}: Editing{Saved{},as_entries(fields)}
     case Cells{}: Editing{Saved{},open_cells(fields)}
+    case Reading{}: reading_state(top)
 
 def open_output(part: Section, fields: Slot, room: Nat) -> Slot:
   match part:
@@ -9293,6 +9304,7 @@ def opened_stack(s: Stack) -> Stack:
 type Settled is Data:
   Contents{value: S.Value, top: Nat, room: Nat}
   Values{entries: Slot, top: Nat, room: Nat}
+  Unchanged{top: Nat, room: Nat}
   Unsettled{}
 
 def settled_rows(f: State, +room: Nat) -> Settled:
@@ -9316,6 +9328,9 @@ def settle_part(part: Section, +st: State, +top: Nat, +room: Nat) -> Settled:
     case Dropping{at} Linking{Plain{Saved{}},Unknown{},rows,Position{}}: Contents{S.table(rows),top,room}
     case Scalars{} Editing{Saved{},+entries}: Bool.pick(Settled,only_entries(entries),Values{entries,top,room},Unsettled{})
     case Cells{} Editing{Saved{},+entries}: Bool.pick(Settled,only_entries(entries),Values{entries,top,room},Unsettled{})
+    # A store to anything but the frame would have left another state.
+    case Reading{} Plain{Saved{}}: Unchanged{0n,room}
+    case Reading{} Copying{Saved{},now,_}: Unchanged{now,room}
     case _ _: Unsettled{}
 
 # The record after a part is settled. A new row uses up a free one.
@@ -9724,6 +9739,8 @@ def procedure_run(depth: Nat, fuel: Nat, walk: Walk, +r: Nat, +fields: Slot, +ke
       procedure_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,settled_fields(part,fields,a),keys,m,limit)
     case depth 1n+n Walk{Settling{Values{entries,top,room},part,s,ls},code,plan,rest}:
       procedure_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,settled_entries(part,fields,entries),keys,m,limit)
+    case depth 1n+n Walk{Settling{Unchanged{top,room},part,s,ls},code,plan,rest}:
+      procedure_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,fields,keys,m,limit)
     case depth 1n+n Walk{Resting{s,ls,top,room},code,plan,rest}:
       procedure_run(depth,n,resting_step(plan,code,rest,s,ls,top,room,r,fields,m,limit),r,fields,keys,m,limit)
     case depth 1n+n Walk{Back{Landed{new,s},ls,top,room},code,plan,rest}:
