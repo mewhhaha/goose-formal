@@ -9040,6 +9040,7 @@ fn emit_loop_function(ir: IR, f: Node, inputs: const Binding[:], first: i64, sta
     put_text(entry, work, out);
     work.helpers.resize(0, 0);
     work.text.resize(0, 0);
+}
 
 // The call that reports an error lists its token and message. Whatever
 // the reporter stores is unknown, so the path ends there or returns a
