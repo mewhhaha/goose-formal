@@ -1,0 +1,8 @@
+[
+  {"function": "cg_fail", "module": "codegen.goose", "auto": true, "assumes": "diagnose"},
+  {"function": "cc_fail", "module": "codegen_c.goose", "auto": true, "assumes": "diagnose"},
+  {"function": "region_diagnose", "module": "region_plan.goose", "auto": true, "assumes": "diagnose"},
+  {"function": "region_sum", "module": "region_plan.goose", "proofs": "reports/region_sum", "assumes": "diagnose"},
+  {"function": "validation_value_type", "module": "checker_validation.goose", "auto": true, "contracts": "reports/value-type.json", "assumes": "diagnose"},
+  {"function": "validation_thread_call_target", "module": "checker_validation.goose", "auto": true, "contracts": "reports/thread-call-target.json", "assumes": "diagnose"}
+]

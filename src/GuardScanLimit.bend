@@ -210,6 +210,7 @@ def conditions(+a: W.Code,+b: W.Code,+t: W.Code,+ls: W.Locals,+st: W.State,+m: N
     case W.Push{W.Address{_,_,_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.Ref{_,_,_,_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.Position{},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
+    case W.Push{W.Ending{_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.Output{_,_,_,_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.OutputView{_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
     case W.Push{W.GrowthHeader{_},_}: (_=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==}, _=>_=>_=>{==})
@@ -331,6 +332,7 @@ def fetched(+x: W.Slot,+a: W.Code,+ls: W.Locals,+st: W.State,+m: Nat,+n: Nat,+k:
     case W.Address{_,_,_}: ok
     case W.Ref{_,_,_,_}: ok
     case W.Position{}: ok
+    case W.Ending{_}: ok
     case W.Output{_,_,_,_}: ok
     case W.OutputView{_}: ok
     case W.GrowthHeader{_}: ok

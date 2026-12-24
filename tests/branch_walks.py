@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 from trusted import contracts, kernel
@@ -45,6 +46,8 @@ def check_examples(folder, cases, model=False, fuel=None, evaluate=False, predic
                 terms.append(f"\ndef {name}{i}() -> S.Value:\n  {expr.format(args=args)}")
         (case / "Cases.bend").write_text("\n".join(terms) + "\n")
         subprocess.run(["bend", "Cases.bend", "-o", "Cases.bendtt"], check=True, cwd=case)
+        # The nested calls of a checked term go one level deeper per depth.
+        sys.setrecursionlimit(max(sys.getrecursionlimit(), 20000))
         book = ClosedBook((case / "Cases.bendtt").read_text())
         limit, nodes = fuel or book.fuel, book.nodes
         for i, (args, allowed, answer) in enumerate(cases):

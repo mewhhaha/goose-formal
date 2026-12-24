@@ -473,7 +473,7 @@ class Checked:
                     require(self.copied_default(default, actual, ty), "wrong omitted argument")
             args = tuple(self.shape(v["id"]) for v in items)
             if target is None:
-                require(token[1] in ("len", "push", "append", "format", "resize", "clear", "bytes_of")
+                require(token[1] in ("len", "push", "append", "format", "resize", "clear", "pop", "bytes_of")
                         and token[1] == self.builtins.get(n["symbol"]),
                         "unexpected builtin name")
                 pos = self.positions[n["token"]]
@@ -617,7 +617,7 @@ def check_syntax(evidence, rows, data, target=None):
     checked = Checked(evidence, rows, sources)
     functions = evidence["functions"]
     exports = [checked.check_function(f, target is not None) for f in functions]
-    if "extension" in functions[0]:
+    if "helper" in functions[0].get("extension", {}):
         checked.check_slot_helper(functions[0]["extension"]["helper"])
     # An inlined array helper has no function of its own in the capture.
     for f in evidence.get("inlined", []):

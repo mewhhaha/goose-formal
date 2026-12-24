@@ -67,14 +67,14 @@ struct Node {
     integer: i64 = 0, flags: i64 = 0, coerced: i64 = -1, captures: i64 = -1,
 }
 struct Token {
-    source: i64 = -1, line: i64 = -1, target: i64 = -1, len_name: bool = false, bytes_name: bool = false, push_name: bool = false, resize_name: bool = false,
+    source: i64 = -1, line: i64 = -1, target: i64 = -1, len_name: bool = false, bytes_name: bool = false, push_name: bool = false, pop_name: bool = false, resize_name: bool = false,
     clear_name: bool = false,
     append_name: bool = false, format_name: bool = false, literal_len: i64 = -1, literal_at: i64 = 0, stream: i64 = -1,
-    from_bits: i64 = -1, to_bits: i64 = -1, ctz: bool = false, discard: bool = false,
+    from_bits: i64 = -1, to_bits: i64 = -1, ctz: bool = false, discard: bool = false, reporter: bool = false,
 }
 struct Symbol { flags: i64 = 0, declaration: i64 = -1, name: i64 = -1 }
 struct Ty { size: i64 = -1, count: i64 = -1, declaration: i64 = -1, array_kind: i64 = -1, storage: i64 = -1, kind: i64 = -1, element: i64 = -1, first: i64 = -1, flags: i64 = 0 }
-struct IR { nodes: const Node[:], tokens: const Token[:], symbols: const Symbol[:], types: const Ty[:], literals: const u16[:] }
+struct IR { nodes: const Node[:], tokens: const Token[:], symbols: const Symbol[:], types: const Ty[:], literals: const u16[:], reports: const bool[:] }
 
 fn fail(message: const u8[:]) {
     write_stderr("gooxedo: "); write_stderr(message); write_stderr("\n");
@@ -148,11 +148,14 @@ fn read_token(r: json::Reader&, requests: u8[:][:], literals: u16[>..]&) -> Toke
             t.len_name = s == "len";
             t.bytes_name = s == "bytes_of";
             t.push_name = s == "push";
+            t.pop_name = s == "pop";
             t.resize_name = s == "resize";
             t.clear_name = s == "clear";
             t.append_name = s == "append";
             t.format_name = s == "format";
             t.discard = s == "_";
+            // Functions that store an error message and have no proof yet.
+            t.reporter = s == "diagnose";
             if s.len >= 2 && s[0] == 34 && s[s.len - 1] == 34 {
                 t.literal_at = literals.len;
                 t.literal_len = save_literal(s, literals);
@@ -195,6 +198,49 @@ fn read_type(r: json::Reader&) -> Ty {
         else { json::skip(r); }
     };
     return t;
+}
+
+// The function that a call names directly, or -1.
+fn direct_callee(nodes: const Node[:], symbols: const Symbol[:], call: Node) -> i64 {
+    if call.kind != N_CALL || call.symbol < 0 || (symbols[call.symbol].flags & S_FUNCTION) == 0 { return -1; }
+    let decl = symbols[call.symbol].declaration;
+    return if decl >= 0 && nodes[decl].kind == N_FUNCTION && (nodes[decl].flags & 8) == 0 { decl } else { -1 };
+}
+
+// Mark every function that can reach a reporter through direct calls.
+fn mark_reports(nodes: const Node[:], tokens: const Token[:], symbols: const Symbol[:], reports: bool[>..]&) {
+    var callers: i64[>..] = [];
+    var callees: i64[>..] = [];
+    var todo: i64[>..] = [];
+    for f in nodes { reports.push(false); }
+    for f, root in nodes {
+        if f.kind != N_FUNCTION || f.right < 0 { continue; }
+        todo.push(f.right);
+        while todo.len > 0 {
+            var id = todo.pop();
+            while id >= 0 {
+                let n = nodes[id];
+                // A body that the compiler has not parsed keeps a token there.
+                if n.left >= 0 && n.kind != N_BLOCK { todo.push(n.left); }
+                if n.right >= 0 { todo.push(n.right); }
+                if n.third >= 0 { todo.push(n.third); }
+                if n.first >= 0 { todo.push(n.first); }
+                let callee = direct_callee(nodes, symbols, n);
+                if callee >= 0 {
+                    if tokens[nodes[callee].token].reporter { reports[root] = true; }
+                    else { callers.push(root); callees.push(callee); }
+                }
+                id = n.next;
+            }
+        }
+    }
+    var changed = true;
+    while changed {
+        changed = false;
+        for caller, i in callers {
+            if !reports[caller] && reports[callees[i]] { reports[caller] = true; changed = true; }
+        }
+    }
 }
 
 fn read_ir(text: const u8[:], requests: u8[:][:], nodes: Node[>..]&, tokens: Token[>..]&,

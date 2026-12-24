@@ -2,6 +2,7 @@ import Base
 import ./Bits.bend as B
 import ./ByteClass.bend as D
 import ./ByteTests.bend as T
+import ./ConstantRow.bend as C
 import ./FieldMemo.bend as F
 import ./ListLinks.bend as L
 import ./MemoRows.bend as R
@@ -137,7 +138,9 @@ def assigned(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+n: Nat,+i: N
     case S.Good{S.Int{_,_}}: fault(xs,n)
     case S.Good{S.Float{_,_}}: fault(xs,n)
     case S.Good{S.View{_,_,_}}: fault(xs,n)
-    case S.Good{S.Pair{_,_}}: fault(xs,n)
+    case S.Good{S.Pair{p,q}}:
+      C.pair(w => Proper(xs,n,P.pair(b,S.update(w,S.Good{D.record(xs,ys)},5n))),ys,i,23n,p,q,fault(xs,n),
+        x => set(xs,ys,n,i,b,x,length))
     case S.Good{S.Buffer{_,_}}: fault(xs,n)
     case S.Good{S.Table{_}}: fault(xs,n)
     case S.Good{S.Row{_}}: fault(xs,n)

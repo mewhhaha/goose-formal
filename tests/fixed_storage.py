@@ -68,6 +68,9 @@ def selections(folder):
     direct, target, loop, stop = (nodes[fold[k]] for k in ("direct", "target", "loop", "stop"))
     advance = block(loop)[-1]
     count, = (n for n in nodes.values() if n["kind"] == 21 and ir["tokens"][n["token"]]["text"] == "count")
+    # A node has one place in a tree, so an added break needs its own row.
+    again = max(nodes) + 1
+    nodes[again] = {**stop, "id": again}
     # Without a reason, the change projects and has to fail the later checks.
     changes = [
         (items(nodes, probe["first"])[2], "integer", 14, None),
@@ -80,7 +83,7 @@ def selections(folder):
         (nodes[nodes[loop["left"]]["right"]], "integer", 1, "signed integer differs from its token"),
         (stop, "symbol", root, "expected a break from the current field loop"),
         (stop, "kind", 35, "expected an assignment and a break on a hit"),
-        (advance, "next", stop["id"], "expected one recursive field search"),
+        (advance, "next", again, "expected one recursive field search"),
         (result, "type_id", 5, "implicit let cast"),
     ]
     book = (folder / "Proof.bendtt").read_text()

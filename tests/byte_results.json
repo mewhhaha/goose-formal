@@ -1,0 +1,5 @@
+[
+  {"function": "is_open", "auto": true},
+  {"function": "before", "auto": true},
+  {"function": "half", "auto": true}
+]

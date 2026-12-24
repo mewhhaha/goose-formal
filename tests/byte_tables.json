@@ -1,0 +1,4 @@
+[
+  {"function": "cg_type_kind", "module": "codegen.goose", "proofs": "../examples/tables/kind"},
+  {"function": "life_fn_owned_by", "module": "checker_lifetimes.goose", "proofs": "../examples/integer_slices/owner"}
+]

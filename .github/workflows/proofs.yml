@@ -123,6 +123,7 @@ jobs:
           python3 tests/ci_proven.py
           python3 tests/ci_memo.py
           python3 tests/check_calls.py
+          python3 tests/check_readers.py
           python3 tests/direct_runs.py
           python3 tests/slot_cases.py
           python3 tests/local_gate.py
@@ -154,9 +155,12 @@ jobs:
       - name: Build the extractor and check a real Wasm proof
         run: |
           python3 tools/ci_timing.py extractor make build/extract-wtime
+          python3 tools/ci_timing.py readers python3 tools/check_readers.py
           python3 tools/ci_timing.py smoke make wasm
       - name: Check the memory model's laws and compare it with an engine
         run: python3 tools/ci_timing.py flat-memory python3 tests/flat_memory.py
+      - name: Compare the byte machine with an engine and prove receipts on bytes
+        run: python3 tools/ci_timing.py byte-machine python3 tests/byte_machine.py
       - name: Record the tested tree
         id: tree
         run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
@@ -302,6 +306,11 @@ jobs:
       regression_examples_3: ${{ steps.shard.outputs.regression_examples_3 }}
       regression_examples_4: ${{ steps.shard.outputs.regression_examples_4 }}
       regression_examples_5: ${{ steps.shard.outputs.regression_examples_5 }}
+      regression_examples_6: ${{ steps.shard.outputs.regression_examples_6 }}
+      regression_examples_7: ${{ steps.shard.outputs.regression_examples_7 }}
+      regression_examples_8: ${{ steps.shard.outputs.regression_examples_8 }}
+      regression_examples_9: ${{ steps.shard.outputs.regression_examples_9 }}
+      regression_examples_10: ${{ steps.shard.outputs.regression_examples_10 }}
       regression_interfaces: ${{ steps.shard.outputs.regression_interfaces }}
     steps:
       - *checkout
@@ -310,7 +319,7 @@ jobs:
         id: shard
         env:
           CI_ROW_JOBS: '3'
-          CI_ARITHMETIC_JOBS: '4'
+          CI_CHECK_JOBS: '4'
           SHARD: ${{ matrix.shard }}
         run: python3 tools/ci_timing.py "$SHARD" python3 tools/ci_gate.py run regression "$SHARD"
       - *verdicts

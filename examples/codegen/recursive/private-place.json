@@ -1,0 +1,8 @@
+[
+  {
+    "function": "cg_private_place",
+    "requires": ["ends", ["field", "p", "nodes"], "node", [
+      [["==", "kind", 21], ["left", ["field", "p", "nodes"]]],
+      [["==", "kind", 22], ["left", ["field", "p", "nodes"]]]]]
+  }
+]
