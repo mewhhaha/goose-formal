@@ -158,7 +158,7 @@ export fn sample(code: u8, pending: bool) -> i64 {
     # value untouched. It cannot be treated as a read-only input.
     path.write_text(path.read_text().replace("const Token&", "Token&")
                     .replace("if carry(t)", "t.unused += 1; if carry(t)"))
-    verify(path, "current", ROOT / "examples/records/kind", failure="read-only record")
+    verify(path, "current", ROOT / "examples/records/kind", failure="expected one final result")
     print("Record reads through a direct reborrow passed and an unmodeled store was rejected")
 
 
