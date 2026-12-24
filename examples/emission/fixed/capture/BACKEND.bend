@@ -191,6 +191,14 @@ def told(+code: W.Code,+args: W.Locals,+m: Nat,+xs: List<&2,Nat>,+answer: S.Valu
   %start : {W.field_result_of(W.buffer_ended(code,W.get(args,0n),args,m),_,m) == answer : S.Value}
   done
 
+# The source under any limit gives the proved answer.
+def sourced(+xs: List<&2,Nat>,+t: Nat,+prefix: List<&2,Nat>,+x: Nat,+zero: Bool,+m: Nat) ->
+  {G.eval(C.tree(),C.inputs(xs,t,prefix,x,zero),S.Modulo{m}) ==
+   S.Good{S.Buffer{xs,L.fixed(prefix,B.low(64n,t),B.low(64n,x),zero)}} : S.Value}:
+  R.returned(C.tree(),C.inputs(xs,t,prefix,x,zero),m,S.Buffer{xs,L.fixed(prefix,B.low(64n,t),B.low(64n,x),zero)},
+    %User.translation(xs,t,prefix,x,zero) : {_ == S.Good{S.Buffer{xs,L.fixed(prefix,B.low(64n,t),B.low(64n,x),zero)}} : S.Value}
+    L.emit(xs,t,prefix,x,zero))
+
 def Target.execution(xs,t,prefix,x,zero,h,q,i0,i1,i2,i3,i4,i5,i6,i7,i8,i9,i10,m):
   +xs = xs
   +t = t
@@ -211,10 +219,9 @@ def Target.execution(xs,t,prefix,x,zero,h,q,i0,i1,i2,i3,i4,i5,i6,i7,i8,i9,i10,m)
   +i9 = i9
   +i10 = i10
   +m = m
-  +args = Target.inputs(xs,t,prefix,x,zero,h,q,i0,i1,i2,i3,i4,i5,i6,i7,i8,i9,i10)
   +answer : S.Atom = S.Buffer{xs,L.fixed(prefix,B.low(64n,t),B.low(64n,x),zero)}
   +source = G.eval(C.tree(),C.inputs(xs,t,prefix,x,zero),S.Modulo{m})
-  %Equal.sym(S.Value,source,S.Good{answer},R.returned(C.tree(),C.inputs(xs,t,prefix,x,zero),m,answer,L.emit(xs,t,prefix,x,zero))) :
-    {W.buffer_writer(Target.code(),args,m) == _ : S.Value}
-  told(Target.code(),args,m,xs,S.Good{answer},{==},
-    finish(W.buffer_ended(Target.code(),W.get(args,0n),args,m),xs,prefix,t,x,zero,h,m,ran(xs,t,prefix,x,zero,h,q,i0,i1,i2,i3,i4,i5,i6,i7,i8,i9,i10,m)))
+  %Equal.sym(S.Value,source,S.Good{answer},sourced(xs,t,prefix,x,zero,m)) :
+    {W.buffer_writer(Target.code(),Target.inputs(xs,t,prefix,x,zero,h,q,i0,i1,i2,i3,i4,i5,i6,i7,i8,i9,i10),m) == _ : S.Value}
+  told(Target.code(),Target.inputs(xs,t,prefix,x,zero,h,q,i0,i1,i2,i3,i4,i5,i6,i7,i8,i9,i10),m,xs,S.Good{answer},{==},
+    finish(W.buffer_ended(Target.code(),W.get(Target.inputs(xs,t,prefix,x,zero,h,q,i0,i1,i2,i3,i4,i5,i6,i7,i8,i9,i10),0n),Target.inputs(xs,t,prefix,x,zero,h,q,i0,i1,i2,i3,i4,i5,i6,i7,i8,i9,i10),m),xs,prefix,t,x,zero,h,m,ran(xs,t,prefix,x,zero,h,q,i0,i1,i2,i3,i4,i5,i6,i7,i8,i9,i10,m)))
