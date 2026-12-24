@@ -2163,6 +2163,8 @@ def with_flags(op: Op, a: Nat, xs: List<&2,Bool>) -> Value:
       bit(Bool.not(B.signed_below(B.digits(32n,a),B.truncate(32n,xs),True{})))
     case SignedGe32{}:
       bit(Bool.not(B.signed_below(B.digits(32n,a),B.truncate(32n,xs),False{})))
+    case Lt{}:
+      bit(B.unsigned_below(B.digits(64n,a),B.truncate(64n,xs),False{}))
     case Multiply{32n}:
       Good{Flags{B.digits(32n,by_literal(32n,a,xs))}}
     case Multiply{64n}:

@@ -2611,6 +2611,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Flag{B.matches(xs,v)}, s}, state}
     case Ne64{} Push{Pattern{xs}, Push{Long{v}, s}}:
       Run{ls, Push{Flag{Bool.not(B.matches(xs,v))}, s}, state}
+    case Lt64{} Push{Pattern{xs}, Push{Long{v}, s}}:
+      Run{ls, Push{Flag{B.unsigned_below(B.digits(64n,v),B.truncate(64n,xs),False{})}, s}, state}
+    case Ge64{} Push{Pattern{xs}, Push{Long{v}, s}}:
+      Run{ls, Push{Flag{Bool.not(B.unsigned_below(B.digits(64n,v),B.truncate(64n,xs),False{}))}, s}, state}
     # A signed threshold can occur on the right of gt_s and on the
     # left of sub. Pattern also carries i32 literals, so check its
     # width before applying the ordinary two-word instruction.

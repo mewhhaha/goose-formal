@@ -11669,7 +11669,10 @@ class Projection(GeneralLoops):
                 return f"G.Binary{{S.WrapAdd{{{TYPES[ty][3]}n}}, {left}, {right}}}"
             # A count is reduced modulo the word width immediately below.
             # Keep the no-borrow obligation for ordinary u64 differences.
-            op = "S.Sub{}" if ty == 9 and not shift_count else f"S.WrapSub{{{TYPES[ty][3]}n}}"
+            # `0 - x` is the negated word. It borrows for every other x.
+            zero = row(nodes, n["left"])
+            wraps = ty == 8 or shift_count or zero["kind"] == 12 and zero["integer"] == 0
+            op = f"S.WrapSub{{{TYPES[ty][3]}n}}" if wraps else "S.Sub{}"
             return f"G.Binary{{{op}, {term(n['left'])}, {term(n['right'])}}}"
         if k == 18 and t["text"] == "~":
             require(t["kind"] == n["integer"] == 48 and sym == -1 and ty in (5, 8, 9)

@@ -1431,6 +1431,11 @@ fn flag_bit(ir: IR, n: Node) -> i64 {
     return bit.integer;
 }
 
+fn zero_word(ir: IR, at: i64) -> bool {
+    let n = ir.nodes[at];
+    return n.kind == N_INTEGER && n.integer == 0;
+}
+
 fn binary_op(ir: IR, n: Node, shift_count: bool = false) -> const u8[:] {
     let left = ir.nodes[n.left].ty;
     let right = ir.nodes[n.right].ty;
@@ -1464,7 +1469,8 @@ fn binary_op(ir: IR, n: Node, shift_count: bool = false) -> const u8[:] {
             if a == U32 { return "S.WrapSub{32n}"; }
             // Only a masked shift count can discard a borrow here.
             // Ordinary u64 subtraction must be defined under Exact.
-            if a == U64 { return if shift_count { "S.WrapSub{64n}" } else { "S.Sub{}" }; }
+            // `0 - x` is the negated word. It borrows for every other x.
+            if a == U64 { return if shift_count || zero_word(ir, n.left) { "S.WrapSub{64n}" } else { "S.Sub{}" }; }
         }
         if n.ty == BOOL {
             if n.integer == 37 { return "S.Eq{}"; }

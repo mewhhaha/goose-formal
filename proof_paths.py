@@ -19,7 +19,7 @@ from threading import Lock
 import proof_callees
 import proof_search
 from proof_stages import Stages
-from proof_terms import FUNCTION, Book, Neutral, Term, Unsupported, natural, variables, wrap
+from proof_terms import FUNCTION, Book, Neutral, Term, Unsupported, expanded_mask, natural, variables, wrap
 from trusted.capture import spare_room
 
 
@@ -265,6 +265,7 @@ class Search:
                 if t.name in (
                     "Bits_3a_test",
                     "Bits_3a_matches",
+                    "Bits_3a_unsigned__below",
                     "Signed_3a_high",
                     "Semantics_3a_safe",
                     "Semantics_3a_product__fits",
@@ -389,6 +390,18 @@ class Search:
                     after, lemma, args, facts = edit
                     self.used_guards.add("edit")
                     return term, after, f"{lemma}({', '.join([*(x.pretty() for x in args), *facts])})"
+        return None
+
+    def sign_flip(self, data):
+        """The source flips a sign with the literal 2^63 and the machine with -2^63."""
+        seen = dict.fromkeys(t for x in data for t in terms(x)) if self.remember else ()
+        for t in seen:
+            if t.name != "Bits_3a_xor__negative" or t.args[1] != Term("#", (63,)):
+                continue
+            literal = Term("Semantics_3a_seeded", (Term("#", (64,)), expanded_mask(1 << 63), t.args[0]))
+            if literal in seen:
+                self.used_guards.add("literal")
+                return literal, t, f"Literal.signed_flip({t.args[0].pretty()})"
         return None
 
     def covered(self, data, bindings, args, tests, valid):
@@ -681,11 +694,19 @@ class Search:
         index, size = pivot.args
         lower = Term("Signed_3a_compare", (index, Term("#", (0,))))
         upper = Term("Signed_3a_compare", (index, size))
-        if self.decided.get(lower) not in ("EQ", "GT") or self.decided.get(upper) != "LT":
+        # An i32 index can have passed the lower check before it was widened.
+        narrow = None
+        if lower not in self.decided and index.name == "Bits_3a_extend" and index.args[:2] == (Term("#", (31,)), Term("#", (32,))):
+            narrow = Term("Signed_3a_compare32", (index.args[2], Term("#", (0,))))
+        if self.decided.get(narrow or lower) not in ("EQ", "GT") or self.decided.get(upper) != "LT":
             return None
-        self.keep(lower, upper)
+        self.keep(narrow or lower, upper)
         self.used_guards.add("edit")
-        first, ctor, _ = self.facts[lower]
+        first, ctor, _ = self.facts[narrow or lower]
+        if narrow:
+            self.used_guards.add("D.zero")
+            first = (f"Equal.trans(Cmp, {ctor}{{}}, {narrow.pretty()}, {lower.pretty()}, {first}, "
+                     f"D.zero({index.args[2].pretty()}))")
         return pivot, Term(".LT"), (f"E.ranked_from({ctor}{{}}, {index.pretty()}, {size.pretty()}, {{==}}, "
                                     f"{first}, {self.facts[upper][0]})")
 
@@ -720,7 +741,7 @@ class Search:
             binders += ", "
         coverage = None
         flags = self.compared_flags(data)
-        aligned = self.byte_read(data) or self.row_edit(data) or self.read_back(data)
+        aligned = self.byte_read(data) or self.row_edit(data) or self.read_back(data) or self.sign_flip(data)
         if not flags and not aligned:
             # Finish what the path already settles on either side first, so
             # that later splits don't repeat those steps in every branch.
@@ -921,6 +942,8 @@ def execution(book, capture, wasm, target):
         start += "import ./LinkedGuard.bend as D\n"
     if "byte" in machine.used_guards:
         start += "import ./QueryByte.bend as Y\n"
+    if "literal" in machine.used_guards:
+        start += "import ./Literal.bend as Literal\n"
     if "edit" in machine.used_guards:
         start += "import ./RowEdit.bend as E\n"
     return (
