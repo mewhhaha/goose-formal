@@ -277,7 +277,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "Literal.bend", "Grid.bend", "Rounding.bend", "FloatFold.bend", "DivideBound.bend", "MulLimit.bend",
                      "Sleb.bend", "SignedGroups.bend", "SignedWrite.bend", "SignedMachine.bend",
                      "Width.bend", "WidthMachine.bend", "Rows.bend", "RowPush.bend", "Event.bend", "EventInstruction.bend", "EventMachine.bend",
-                     "Allocation.bend", "EventAllocation.bend", "EventReturn.bend", "Emission.bend", "EmissionRoom.bend", "EmissionMachine.bend", "ProcedureCalls.bend", "NodeWrites.bend", "NodeLinks.bend",
+                     "Allocation.bend", "EventAllocation.bend", "EventReturn.bend", "Emission.bend", "EmissionRoom.bend", "EmissionMachine.bend", "ProcedureCalls.bend", "ProcedureSteps.bend", "NodeWrites.bend", "NodeLinks.bend",
                      "OperandRows.bend", "OperandDecision.bend", "OperandSource.bend",
                      "OperandSafety.bend", "OperandMachine.bend",
                      "NodeProjection.bend", "ListLinks.bend", "OrderedLink.bend", "TypeLink.bend",

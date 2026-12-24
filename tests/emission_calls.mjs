@@ -20,6 +20,9 @@ const api = new WebAssembly.Instance(module, imports).exports;
 const base = api.memory.grow(1) * 65536;
 const whole = Buffer.from(api.memory.buffer), memory = whole.subarray(base, base + 65536);
 const WIDE = 23118, owner = 31, frame = 60000;
+// A receipt of the procedure rule states its reservations per table.
+const rowBytes = wasm.procedure ? 9 * wasm.procedure.rows.find(([field]) => field === 0)[1] : wasm.reserved_row_bytes;
+const stack = wasm.procedure ? wasm.procedure.stack : wasm.scratch_bytes;
 api.l.value = base + 65536;
 
 function unsigned(value) {
@@ -49,7 +52,12 @@ const programs = {
   cg_wire_advance: ([cursor, amount], wide) => [read(cursor),
     [wide ? 66 : 65, ...signed(wide ? amount : BigInt.asIntN(32, amount))], [wide ? 124 : 106], write(cursor)],
   cg_sp_node_ptr: ([start, node], wide) => [read(start), read(node), [66, 9, 134], ...(wide ? [[124]] : [[167], [106]])],
+  // The slot comes from the record, and an offset of zero adds nothing.
+  cg_frame_address: ([offset], wide, slot) => [read(slot), ...(offset === 0n ? [] :
+    [[wide ? 66 : 65, ...signed(wide ? offset : BigInt.asIntN(32, offset))], [wide ? 124 : 106]])],
 };
+// This function also reads its slot from the record and notes that it did.
+const FRAME = 172, USED = 188, framed = name === "cg_frame_address";
 
 function array(field, header, data, length, stride, capacity) {
   const end = data + length * stride, pool = end + capacity;
@@ -70,19 +78,23 @@ function array(field, header, data, length, stride, capacity) {
 }
 
 let count = 0;
-function check(args, {enabled, wide, offset, prior, params}) {
+function check(args, {enabled, wide, offset, prior, params, slot = 0n, used = 0}) {
   memory.fill(0xb7);
   whole[WIDE] = Number(wide);
   api.s.value = base + frame;
   api.a.value = 0;
   memory[owner + 4] = Number(enabled);
   memory.writeBigInt64LE(params, owner + 115);
+  if (framed) {
+    memory.writeBigInt64LE(slot, owner + FRAME);
+    memory[owner + USED] = used;
+  }
   // Reserve exactly what the receipt asks for.
-  const event = array(0, 1024, 4097, prior, 9, wasm.reserved_row_bytes);
+  const event = array(0, 1024, 4097, prior, 9, rowBytes);
   const emit = array(5, 1072, 8195, offset, 1, wasm.spare_bytes);
   array(9, 1120, 16389, 3, 8, 32);
   const expected = Buffer.from(memory), rows = [], code = [];
-  for (const part of programs[name](args, wide)) {
+  for (const part of programs[name](args, wide, slot)) {
     if (Array.isArray(part)) { code.push(...part); continue; }
     if (enabled && part.slot >= params) {
       const row = Buffer.alloc(9);
@@ -93,24 +105,26 @@ function check(args, {enabled, wide, offset, prior, params}) {
     }
     code.push(part.event, ...unsigned(part.slot));
   }
+  if (framed) expected[owner + USED] = 1;
   event(expected, rows);
   emit(expected, code);
   assert.equal(api.x(base + owner, ...args), undefined);
   assert.equal(api.s.value, base + frame);
   assert.equal(api.a.value, 0);
-  expected.set(memory.subarray(frame, frame + wasm.scratch_bytes), frame);
+  expected.set(memory.subarray(frame, frame + stack), frame);
   const at = memory.findIndex((byte, i) => byte !== expected[i]);
   assert.equal(at, -1, `${name}(${args}) wide=${wide} recording=${enabled} offset=${offset}: page byte ${at}`);
   count++;
 }
 
 const slots = [0n, 6n, 7n, 127n, 128n, 16384n, 2147483647n, -1n, -2147483648n];
-const values = name === "cg_wire_advance"
+const values = name !== "cg_sp_node_ptr"
   ? [0n, 63n, 64n, -64n, -65n, 8191n, 8192n, -8193n, 2147483648n, -(1n << 63n), (1n << 63n) - 1n] : slots;
 for (const enabled of [false, true]) for (const wide of [false, true]) {
   for (const [offset, prior, params] of [[0, 0, 7n], [3, 5, 0n], [257, 2, 128n]]) {
     for (const first of slots) for (const second of values) {
-      check([first, second], {enabled, wide, offset, prior, params});
+      if (framed) check([second], {enabled, wide, offset, prior, params, slot: first, used: count % 2});
+      else check([first, second], {enabled, wide, offset, prior, params});
     }
   }
 }
