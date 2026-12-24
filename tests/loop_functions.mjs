@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 const BLOCK = 11, NAME = 17, UNARY = 18, MEMBER = 21, INDEX = 22, SLICE = 23, IF = 27, LOOP = 30, MATCH = 31;
 const TIMES = 23, TYPE_ARRAY = 5, TYPE_SLICE = 6, REF = 7, STRUCT = 8, TUPLE = 13;
-const PAD = 524288, CONTEXT = 34359738368;
+const PAD = 524288, CONTEXT = 34359738368, HIDDEN = 2 ** 55, TYPE_U16 = 7;
 
 class Cycle extends Error {}
 
@@ -174,6 +174,42 @@ export const loopFunctions = {
     },
   },
   cc_place_type: {columns: placeColumns, answer: place},
+  check_global_value: {
+    columns: {flags: [0, 0, 1, 1, 2, 5, 1 + 2 ** 40]},
+    answer({symbols}, symbol) {
+      const step = limited();
+      let found = -1;
+      for (let i = symbol; i >= 0; i = symbols[i].next) {
+        step();
+        const flags = BigInt(at(symbols, i).flags);
+        if (flags & 2n) return i;
+        if (found < 0 && flags & 1n) found = i;
+      }
+      return found >= 0 ? found : symbol;
+    },
+  },
+  cg_yield_span: {
+    answer({coro_inst, coro_spans}, node) {
+      const span = coro_inst < 0 || node < 0 ? undefined : coro_spans.find(x => x.node === node);
+      return span ? [span.lo, span.hi] : [1, 0];
+    },
+  },
+  cg_coro_tag_info: {
+    columns: {flags: [0, 0, 1, HIDDEN, HIDDEN + 1024], type_id: [TYPE_U16, TYPE_U16, 8]},
+    answer({"coro.insts": insts, nodes, types}, id) {
+      const step = limited();
+      let field = at(types, at(insts, id).frame_type).first, offset = 0;
+      for (; field >= 0; field = nodes[field].next) {
+        step();
+        if (at(nodes, field).flags >= HIDDEN) {
+          offset = nodes[field].integer;
+          break;
+        }
+      }
+      const tag = at(types, insts[id].state_type).first;
+      return [offset, tag >= 0 && at(nodes, tag).type_id === TYPE_U16 ? 2 : 1];
+    },
+  },
   life_build_find_small: {
     answer({build_alts}, {base, size}, root) {
       for (let i = base; i < base + size; i++) if (at(build_alts, i).root === root) return i;
@@ -206,7 +242,7 @@ export function loopFunction(name, call, programTables, {memory, a, s: sp}, fold
   function compare(tables, args, record) {
     let expected;
     try {
-      expected = Number(answer(tables, ...args));
+      expected = [answer(tables, ...args)].flat().map(Number).join();
     } catch (error) {
       if (error instanceof Cycle) { cycles++; return; } // the compiled loop goes around too
       assert(error instanceof RangeError, error);
@@ -216,7 +252,7 @@ export function loopFunction(name, call, programTables, {memory, a, s: sp}, fold
       faults++;
       return;
     }
-    assert.equal(Number(call(...record)), expected, `${args} ${JSON.stringify(tables)}`);
+    assert.equal([call(...record)].flat().map(Number).join(), expected, `${args} ${JSON.stringify(tables)}`);
     seen.set(expected, 1 + (seen.get(expected) ?? 0));
   }
 
@@ -246,6 +282,11 @@ export function loopFunction(name, call, programTables, {memory, a, s: sp}, fold
     }));
     const tables = {};
     for (const {name: field, offset, reference, table} of projected.observed) {
+      if (!table) { // a single number
+        tables[field] = below(9) - 1;
+        bytes.writeBigInt64LE(BigInt(tables[field]), p + offset);
+        continue;
+      }
       const values = Array.from({length: below(12) ? 6 : below(3)}, () => Object.fromEntries(table.columns.map(({name: column}) => {
         const choice = columns[`${field}.${column}`] ?? columns[column];
         return [column, choice ? choice[below(choice.length)] : link()];
@@ -266,6 +307,6 @@ export function loopFunction(name, call, programTables, {memory, a, s: sp}, fold
   // The random tables have to reach different answers and, except for a
   // search that is always in range, a read outside a table.
   assert(seen.size > 1 && [...seen.values()].reduce((x, y) => x + y) > 500, `${name}: ${[...seen]}`);
-  assert(faults > 20 || name.startsWith("coro_") || slices.length, `${name}: ${faults} faults`);
+  assert(faults > 20 || name.startsWith("coro_") || name === "cg_yield_span" || slices.length, `${name}: ${faults} faults`);
   console.log(name, [...seen.values()].reduce((x, y) => x + y), "answers of", seen.size, "kinds,", faults, "traps and", cycles, "cycles left out");
 }

@@ -312,8 +312,8 @@ def lowers(term, x):
 
 def small(term):
     """The value of a calculation with numbers far below every limit, if it is one."""
-    if term.name == "Bits_3a_low" and term.args[0] == Term("#", (64,)):
-        return term.args[1] if term.args[1].name == "#" else None
+    if term.name == "Bits_3a_low" and term.args[0] in (Term("#", (32,)), Term("#", (64,))):
+        return term.args[1] if term.args[1].name == "#" and term.args[1].args[0] < 1 << term.args[0].args[0] else None
     if term.name not in ("Bits_3a_extend", "Semantics_3a_multiply", "Semantics_3a_sum", "Semantics_3a_difference",
                          "Semantics_3a_safe", "Signed_3a_compare"):
         return None
@@ -459,6 +459,11 @@ class Loop(Search):
                     t.name in ("Nat.cmp", "Signed_3a_compare") and t.args[0] == value and t.args[1] != constant
                     for side in (left, right) for t in terms(side)):
                 return self.replaced(left, right, test, value, constant)
+        if kind == "Bool" and test.name in ("Cmp.is__lt", "Cmp.is__ge") and test.args[0].name == "Signed_3a_compare":
+            order = test.args[0]
+            # What is not evaluated yet can ask for this sign again.
+            if order.args[1] == Term("#", (0,)) and order.args[0].name in ("Semantics_3a_cell", "Bits_3a_extend"):
+                return self.signed(left, right, order)
         return super().split(left, right, test, kind, cases)
 
     def replaced(self, left, right, test, value, constant):
