@@ -52,6 +52,7 @@ const programs = {
   cg_wire_advance: ([cursor, amount], wide) => [read(cursor),
     [wide ? 66 : 65, ...signed(wide ? amount : BigInt.asIntN(32, amount))], [wide ? 124 : 106], write(cursor)],
   cg_sp_node_ptr: ([start, node], wide) => [read(start), read(node), [66, 9, 134], ...(wide ? [[124]] : [[167], [106]])],
+  cg_restore_publications: ([mark]) => mark < 0n ? [] : [read(mark), [36, 11]],
   // The slot comes from the record, and an offset of zero adds nothing.
   cg_frame_address: ([offset], wide, slot) => [read(slot), ...(offset === 0n ? [] :
     [[wide ? 66 : 65, ...signed(wide ? offset : BigInt.asIntN(32, offset))], [wide ? 124 : 106]])],
@@ -124,6 +125,7 @@ for (const enabled of [false, true]) for (const wide of [false, true]) {
   for (const [offset, prior, params] of [[0, 0, 7n], [3, 5, 0n], [257, 2, 128n]]) {
     for (const first of slots) for (const second of values) {
       if (framed) check([second], {enabled, wide, offset, prior, params, slot: first, used: count % 2});
+      else if (name === "cg_restore_publications") { if (second === 0n) check([first], {enabled, wide, offset, prior, params}); }
       else check([first, second], {enabled, wide, offset, prior, params});
     }
   }

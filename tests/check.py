@@ -1571,6 +1571,9 @@ def compiler_runtime(name, folder):
     elif name == "cg_frame_address":
         import frame_address
         frame_address.check(folder)
+    elif name == "cg_restore_publications":
+        import written_calls
+        written_calls.check(folder)
     elif name in ("cg_begin", "cg_end"):
         import procedures
         procedures.check(folder)
