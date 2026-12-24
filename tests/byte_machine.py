@@ -1,5 +1,6 @@
 """Check the byte machine against its laws, an engine and small receipts."""
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -53,7 +54,7 @@ MUTANTS = [
     ("ByteMachine", "case W.GeS32{}: Some{truth(Cmp.is_ge(Z.compare32(a,b)))}",
      "case W.GeS32{}: Some{truth(Nat.is_ge(a,b))}", "orders"),
     ("ByteMachine", "load(False{},T.Four{},Nat.add(a,o)", "load(False{},T.Four{},a", "steps_word"),
-    ("ByteMachine", "Z.weight(B.low(5n,b))", "Z.weight(B.low(4n,b))", "scales"),
+    ("ByteMachine", "Z.weight(B.low(5n,b))", "Z.weight(B.low(4n,b))", "steps_shift32"),
     # The premises about memory: records, headers and rows.
     ("ByteModel", "+Sigma<M.Placed(r,a,memory), _ => Behind(r,memory)>", "+Sigma<Unit, _ => Behind(r,memory)>", "stored"),
     ("ByteModel", "+Sigma<M.Placed(r,a,memory), _ => Behind(r,memory)>", "+Sigma<M.Placed(r,a,memory), _ => Unit>", "steps_word"),
@@ -193,10 +194,10 @@ with tempfile.TemporaryDirectory() as work:
     folder = copy(Path(work) / "good")
     result = bend(folder, "ByteModel.bend", "--verdict")
     assert not result.returncode and result.stdout.strip() == "ALL PROOFS CHECK", result
-    engine(folder)
-    with ThreadPoolExecutor(3) as pool:
-        list(pool.map(lambda job: reject(Path(work), job[0], *job[1]), enumerate(MUTANTS)))
-    print(f"Checked the byte machine and rejected {len(MUTANTS)} broken variants.")
-receipts()
-table()
+    # The slowest checks first. None of them depends on another one.
+    jobs = [table, receipts, lambda: engine(folder),
+            *(partial(reject, Path(work), number, *mutant) for number, mutant in enumerate(MUTANTS))]
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda job: job(), jobs))
+print(f"Checked the byte machine and rejected {len(MUTANTS)} broken variants.")
 print("Proved two small functions and two that read a table on bytes from their receipts.")

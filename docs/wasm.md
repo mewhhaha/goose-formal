@@ -1544,8 +1544,10 @@ Not covered yet are loops, recursion, functions without a result, stores and
 records that the function writes, slices of bytes, arrays inside a record,
 16-bit fields, tables whose rows are one byte wide, and several
 instructions, such as 64-bit addition, 64-bit shifts to the left and
-division. At -O2, 63 of the planned compiler functions pass so
-far, 46 of them read tables or use the instructions added with tables.
+division. At -O2, 61 of the planned compiler functions pass so
+far, 44 of them read tables or use the instructions added with tables. For
+two more, `cg_unforwarded_type` and `cg_inline_array_receiver`, the kernel
+runs out of fuel, and the command reports them as not covered.
 
 [The test](../tests/byte_machine.py) runs random programs on the byte
 machine and in Node's engine and compares results, traps and the stack
