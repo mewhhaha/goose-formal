@@ -81,7 +81,7 @@ def wrapped(v: S.Value, +e: G.Expr, +env: G.Env, +m: Nat, +exact: {G.eval(e,env,
     case S.Fault{}: Empty.absurd({G.eval(e,env,S.Modulo{m}) == S.Fault{} : S.Value},E.conflict(good))
     case S.Good{x}: F.returned(e,env,m,x,exact)
 
-def law(+nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2,Nat>>, +direct: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +count: Nat, +id: Nat, +p: N.Place, +m: Nat, +e: G.Expr, +env: G.Env, +ok: {A.allowed(nodes,slots,direct,extras,count,id) == S.bit(True{}) : S.Value},
+def executes(+nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2,Nat>>, +direct: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +count: Nat, +id: Nat, +p: N.Place, +m: Nat, +e: G.Expr, +env: G.Env, +ok: {A.allowed(nodes,slots,direct,extras,count,id) == S.bit(True{}) : S.Value},
         +exact: {G.eval(e,env,S.Exact{}) == X.result(X.Hash{64n,K.first()},nodes,slots,direct,extras,count,id) : S.Value}) ->
   {R.ran(nodes,slots,direct,extras,count,id,p,m) == G.eval(e,env,S.Modulo{m}) : S.Value}:
   +h : X.Hash = X.Hash{64n,K.first()}
