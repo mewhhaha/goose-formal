@@ -30,6 +30,9 @@ fn walk(s: const Sets&, first: i64) -> i64 {
 }
 fn note(roots: Root[>..]&, frame: i64) { roots.push(Root { frame: frame }); }
 fn grow(s: Sets&) { for r in s.roots { if r.frame > 0 { note(s.roots, 0); } } }
+fn keep(s: Sets&) { for r in s.roots { if r.frame > 0 { print(r.frame); } } }
+fn empty(s: Sets&) { for r in s.roots { if r.frame > 0 { s.roots.clear(); } } }
+fn shorten(s: Sets&) { for r in s.roots { if r.frame > 0 { s.roots.pop(); } } }
 fn main() { }
 """
 
@@ -44,6 +47,24 @@ def refused(label, reason, *args):
     assert code and reason in out, f"{label}: expected a refusal with {reason!r}\n{out[-1500:]}"
 
 
+def below(nodes, starts):
+    """The nodes of the given declarations, without what follows them."""
+    found, pending = {}, list(starts)
+    while pending:
+        i = pending.pop()
+        if i in nodes and i not in found:
+            found[i] = nodes[i]
+            pending += [nodes[i][k] for k in ("left", "right", "first", "third")]
+            if i not in starts:
+                pending.append(nodes[i]["next"])
+    return found
+
+
+def loop_of(nodes, function):
+    loop, = (n for n in below(nodes, [function["id"]]).values() if n["kind"] == 29)
+    return loop
+
+
 def walks(work):
     """A walk along links is limited by the table of the links, and a visited table keeps its length."""
     source = work / "walk.goose"
@@ -54,13 +75,30 @@ def walks(work):
     found = capture.capture_root(ir, roots["walk"]["id"], general=True).evidence["functions"][0]["loops"]
     assert found == [{"limit": ["rows", 0, 1], "loops": []}], found
     nodes = {n["id"]: n for n in ir["nodes"]}
-    loop, = (n for n in ir["nodes"] if n["kind"] == 29)
+    loop = loop_of(nodes, roots["grow"])
     field = nodes[loop["left"]]["symbol"]
     # The array goes to the helper under another name.
     given = nodes[roots["note"]["first"]]
     views = {given["symbol"]: (field, given["type_id"])}
     assert kernel.grows_inside(loop, field, nodes, tokens, views)
     assert not kernel.grows_inside(loop, -1, nodes, tokens, views)
+
+    # The replay check also refuses a visit that only makes its table shorter.
+    types = {t["id"]: t for t in ir["types"]}
+    records = [types[t["id"]]["declaration"] for t in ir["types"] if t["kind"] == 8 and t["declaration"] >= 0]
+
+    def layout(name):
+        shown = below(nodes, [roots[name]["id"], *records])
+        return kernel.table_layout(field, shown, tokens, types, outer=types[nodes[loop_of(nodes, roots[name])["left"]]["type_id"]])
+
+    layout("keep")
+    for name in ("empty", "shorten"):
+        try:
+            layout(name)
+        except ValueError as error:
+            assert "a visited table changes" in str(error), error
+        else:
+            raise AssertionError(f"accepted {name}, which changes the table it visits")
 
 
 def check(work):
