@@ -95,6 +95,10 @@ CHANGES = {"cg_end": {
     "silent": [("written byte", "20022104", "20012104"), ("next serial", "42017c2104", "42027c2104"),
                ("another table", "41156a410410fd17", "41096a410410fd17"),
                ("another result", "41fb006a410810fd17410810fd1729030021030c00", "41f3006a410810fd17410810fd1729030021030c00")],
+}, "cg_mark_publications": {
+    "reached": [("event opcode", "4123210c2008", "4124210c2008"), ("event operand", "410b210c2008410410", "410c210c2008410410"),
+                ("written byte", "41006a210c4123210d", "41006a210c4124210d"), ("local type", "0042fe0021", "0042fd0021")],
+    "returned": [("another result", "427f2102", "427e2102"), ("another flag", "41eb026a", "41ea026a")],
 }}
 # The statement that changes the labels.
 LABELS = {"cg_end": 1, "cg_begin": 3}
@@ -151,8 +155,8 @@ def audited(folder, receipt):
 
     def audit(evidence, target):
         root = evidence["functions"][0]
-        fields = root["projected"]["observed"]
-        kernel.audit_procedure(evidence, root, root["emission"], [(0, fields)], fields, target)
+        groups = [(0, record["observed"]) for record in capture.projected_records(root)]
+        kernel.audit_procedure(evidence, root, root["emission"], groups, target)
 
     def refused(why, evidence, target):
         try:
@@ -174,6 +178,11 @@ def audited(folder, receipt):
         changed = copy.deepcopy(evidence)
         changed["functions"][0]["emission"][key] = value
         refused("invalid emission procedure", changed, target)
+    # A record beside the written one is only read.
+    for value in [0, 2, -1, None, True] if "written" in effect else []:
+        changed = copy.deepcopy(evidence)
+        changed["functions"][0]["emission"]["written"] = value
+        refused("invalid written record", changed, target)
     for key, value in [("function", 0), ("function", len(evidence["functions"])), ("kind", "other"), ("fields", [4000])]:
         changed = copy.deepcopy(evidence)
         changed["functions"][0]["emission"]["calls"][0][key] = value
@@ -185,6 +194,26 @@ def audited(folder, receipt):
     for key, value in [("spare_bytes", 0), ("spare_lengths", []), ("reserved_rows", 1), ("emission_sites", []), ("procedure", None)]:
         refused("invalid reservation", evidence, {**target, key: value})
     print("Rejected changed effects, calls and reservations")
+
+
+def beside(folder):
+    """A procedure that reads one record and writes another."""
+    receipt = json.loads((folder / "receipt.json").read_bytes())
+    assert {"translation", "total", "satisfiable", "calls", "execution", "compiled"} <= receipt["checks"].keys()
+    apart, = (line for line in receipt["assumptions"] if "the only one that is written" in line)
+    assert "disjoint from every other record parameter" in apart
+    ir, root, body = checked_rows(folder)
+    nodes = ir["nodes"]
+    choice, record, *_ = capture.chain(capture.ReadTable(nodes), nodes[nodes[root]["right"]]["first"])
+    given = nodes[record["first"]]
+    params = list(capture.chain(capture.ReadTable(nodes), nodes[root]["first"]))
+    # The other record, a statement that never ends, two records of one type.
+    reject_ir(ir, root, [(given, "symbol", params[0]["symbol"]), (choice, "next", choice["id"]),
+                         (params[0], "type_id", params[1]["type_id"])])
+    audited(folder, receipt)
+    subprocess.run(["node", Path(__file__).with_name("publications.mjs"), folder], check=True)
+    for goal, cases in CHANGES[receipt["function"]].items():
+        reject_wasm(folder, receipt, cases, goal, isolated=True)
 
 
 def check(folder):
