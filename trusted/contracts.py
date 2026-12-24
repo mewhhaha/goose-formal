@@ -363,24 +363,37 @@ def condition(expr, args):
         walk = ("G.Walk", *bound[1:], args[name][1], test, ("G.Not", predicate),
                 ("G.Boolean", ("False",)), step, ("G.Boolean", ("True",)))
         return "bit", ("G.Let", slot, first, walk) if start else walk
-    if op == "each":
-        # Every index of a half-open range meets a condition. The rows of
-        # the table bound the indices, plus one final test, and a longer
-        # range is a fault. Each index binds all names again, as a loop in
-        # a body does, so that a proof can follow both.
-        require(len(expr) == 6 and type(expr[1]) is str, "each expects a name, table, start, end and condition")
-        _, name, table, start, end, predicate = expr
+    if op in ("each", "while"):
+        # Every value of a new name meets a condition, from a start for as
+        # long as a test holds. For "each", these are the indices of a
+        # half-open range. The rows of the table bound the values, plus one
+        # final test, and a longer run is a fault. Each value binds all names
+        # again, as a loop in a body does, so that a proof can follow both.
+        if op == "each":
+            require(len(expr) == 6 and type(expr[1]) is str, "each expects a name, table, start, end and condition")
+            _, name, table, start, end, predicate = expr
+        else:
+            require(len(expr) == 7 and type(expr[1]) is str,
+                    "while expects a name, table, start, test, step and condition")
+            _, name, table, start, going, step, predicate = expr
         kind, bound = condition(table, args)
-        require(kind == "table" and bound[0] == "G.Member", "each expects an observed table")
+        require(kind == "table" and bound[0] == "G.Member", f"{op} expects an observed table")
         require(name.isidentifier() and name not in ("true", "false") and name not in args,
-                "each expects a new name for its index")
-        limits = [condition(e, args) for e in (start, end)]
-        require(all(k == "i64" or type(e) is int and 0 <= e <= 8191 for (k, _), e in zip(limits, (start, end))),
-                "each expects i64 bounds")
+                f"{op} expects a new name for its value")
+        limits = [condition(e, args) for e in ((start, end) if op == "each" else (start,))]
+        require(all(k == "i64" or type(e) is int and 0 <= e <= 8191 for (k, _), e in zip(limits, expr[3:])),
+                f"{op} expects i64 bounds")
         live = sorted({args[key][1] for key in args if isinstance(key, str)})
         slot = 1 + live[-1]
-        kind, test = condition(predicate, {**args, name: ("i64", slot)})
-        require(kind == "bit", "each expects a Boolean condition")
+        inner = {**args, name: ("i64", slot)}
+        if op == "each":
+            going = "bit", ("G.Binary", ("S.SignedLt",), ("G.Name", slot), limits[1][1])
+            step = "i64", ("G.Compute", ("S.Plus",), ("False",), ("G.Name", slot), ("G.Integer", 1))
+        else:
+            going, step = condition(going, inner), condition(step, inner)
+        test = condition(predicate, inner)
+        require(going[0] == test[0] == "bit", f"{op} expects Boolean conditions")
+        require(step[0] == "i64", f"{op} expects an i64 step")
 
         def rebind(value, tree):
             tree = ("G.Let", slot, value, tree)
@@ -388,11 +401,9 @@ def condition(expr, args):
                 tree = ("G.Let", old, ("G.Name", old), tree)
             return tree
 
-        (_, first), (_, last) = limits
-        step = ("G.Compute", ("S.Plus",), ("False",), ("G.Name", slot), ("G.Integer", 1))
-        more = ("G.If", test, rebind(step, ("G.Recur",)), ("G.Boolean", ("False",)))
-        return "bit", rebind(first, ("G.LimitedRows", *bound[1:], (
-            "G.If", ("G.Binary", ("S.SignedLt",), ("G.Name", slot), last), more, ("G.Boolean", ("True",)))))
+        more = ("G.If", test[1], rebind(step[1], ("G.Recur",)), ("G.Boolean", ("False",)))
+        return "bit", rebind(limits[0][1], ("G.LimitedRows", *bound[1:], (
+            "G.If", going[1], more, ("G.Boolean", ("True",)))))
     if op == "after-i32-store":
         require(len(expr) == 6, "after-i32-store expects table, index, column, value and condition")
         domain, table = condition(expr[1], args)
@@ -717,6 +728,9 @@ def describe(expr):
     if op == "each":
         key, tab, start, end, check = operands
         return f"each({key} in {start}..{end}, at most {tab}: {check})"
+    if op == "while":
+        key, tab, start, test, step, check = operands
+        return f"while({key} from {start}, then {step}, while {test}, at most {tab}: {check})"
     if op == "after-i32-store":
         tab, index, field, value, check = operands
         return f"after({tab}[{index}].{field} = i32({value}), {check})"
