@@ -2514,6 +2514,10 @@ class Projection:
         self.record(block)
         require(block["kind"] == 11, "expected function body")
         statements = list(chain(self.nodes, block["first"]))
+        # In a signed range, computing an end position is not a
+        # byte read. A guard may reject it before any load is due.
+        if self.ranged(statements):
+            self.signed_ranges.add(fn["id"])
         prefixes = []
         if offset_ref:
             entry["offset_ref"] = offset_ref
@@ -7048,7 +7052,7 @@ class Projection:
         for n in statements:
             if n["kind"] == 29 and row(self.nodes, n["left"])["kind"] == 46:
                 return True
-            if n["kind"] == 11 and self.ranged(chain(self.nodes, n["first"])):
+            if n["kind"] in (11, 33) and self.ranged(chain(self.nodes, n["first"])):
                 return True
             if n["kind"] == 27 and self.ranged(
                     [row(self.nodes, side) for side in (n["right"], n["third"]) if side != -1]):
@@ -7058,10 +7062,6 @@ class Projection:
     def statements(self, fn, statements, results, scope, prefixes, *, nested=False, after=None):
         """Capture a body that ends in a return. A block that can fall off its
         end continues with `after`, the tree of the statements behind it."""
-        # In a signed range, computing an end position is not a
-        # byte read. A guard may reject it before any load is due.
-        if not nested and self.ranged(statements):
-            self.signed_ranges.add(fn["id"])
         falls = after is not None and (not statements or statements[-1]["kind"] != 33)
         pending = iter(statements if falls else statements[:-1])
         early_appends = 0

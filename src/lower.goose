@@ -1302,7 +1302,7 @@ fn signed_range(ir: IR, f: Node) -> bool {
         todo.push(n.next);
         if n.kind == N_FOR && n.left >= 0 && ir.nodes[n.left].kind == N_RANGE { return true; }
         if n.kind == N_IF { todo.push(n.right); todo.push(n.third); }
-        else if n.kind == N_BLOCK { todo.push(n.first); }
+        else if n.kind == N_BLOCK || n.kind == N_RETURN { todo.push(n.first); }
     }
     return false;
 }
