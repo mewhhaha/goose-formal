@@ -1363,7 +1363,18 @@ fact beside it. The index of the table is always below the rounds that are
 left, so its last value is never read, and any other counter may pass zero,
 because it cannot reach the least signed word in the rounds that are left.
 [`Falling.bend`](../src/Falling.bend) proves both. The entry condition must
-say that the counters start at zero or above. The
+say that the counters start at zero or above.
+
+A loop may also store into fields of existing table rows. The changed table
+is then a new value in every round. The generator keeps the fact that its
+number of rows stays the same, because later bounds checks depend on it.
+[`RowEdit.bend`](../src/RowEdit.bend) proves this for each store.
+The 32-bit arguments of such a function are words of 32 bits, as in other
+functions that [store rows](trust.md#updates-of-one-record-in-any-order).
+A loop that never uses its counter as the index of a table, a push in a
+loop, and a returned value are not supported.
+`life_body_or_globals` in the [compiler plan](../examples/compiler.json) sets
+bits of a table in this way. The
 [examples](../tests/loop_writers.py) run each function on concrete records,
 and its compiled code with one changed instruction.
 
