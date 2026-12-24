@@ -9426,9 +9426,10 @@ def whole_slot(v: Slot, record: Slot) -> Slot:
     case Flag{b}: Flag{b}
     case _: Unknown{}
 
-def whole_input(n: Nat, args: Stack, +record: Slot) -> Locals:
+def whole_input(n: Nat, args: Stack, +record: Slot, base: Locals) -> Locals:
   match n args:
-    case 1n++n Push{v,rest}: SetAt{n,whole_slot(v,record),whole_input(n,rest,record)}
+    case 1n++n Push{v,rest}: SetAt{n,whole_slot(v,record),whole_input(n,rest,record,base)}
+    case 0n EmptyStack{}: base
     case _ _: BaseLocals{}
 
 # A frame address of the caller means nothing in the callee.
@@ -9516,7 +9517,7 @@ def lend_to(plan: Plan, code: Code, more: List<&2,Route>, +s: Stack, +ls: Locals
       result = field_const(fn,choice_input(operands(n,s),buffer_only(r,fields)),m)
       Walk{Back{land_bytes(result,fields,opened_stack(below(n,s))),ls,top,Nat.sub(room,11n)},tail,rest,more}
     case LendWhole{+want,keys,+free,+k,plan,+rest} Call{i,+n,fn,tail}:
-      input = whole_input(n,operands(n,s),Record{r,0n,borrowed_fields(fields,want,free)})
+      input = whole_input(n,operands(n,s),Record{r,0n,borrowed_fields(fields,want,free)},shared_inputs(ls))
       call : Plan = LendWhole{want,keys,free,k,plan,rest}
       Walk{Starting{call,fn,input,opened_stack(below(n,s)),ls,top,Nat.sub(room,k)},tail,rest,more}
     case _ _: broken()
