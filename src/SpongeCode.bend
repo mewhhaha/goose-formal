@@ -3,7 +3,7 @@ import ./Backedge.bend as Edge
 import ./CacheFrame.bend as A
 import ./CacheInline.bend as I
 import ./Semantics.bend as S
-import ./Target.bend as T
+import ./SpongeBody.bend as T
 import ./Wasm.bend as W
 
 # Parts of the linked body of the byte absorber. Every instruction comes

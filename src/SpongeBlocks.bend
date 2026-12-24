@@ -21,7 +21,7 @@ def rest(+ys: List<&2,Nat>, +s: T.Sponge) -> T.Sponge:
 
 def finish(+ys: List<&2,Nat>, +xs: List<&2,Nat>, +s: T.Sponge, +at: Nat, +o: L.From(at,xs,ys),
            +clear: L.Clear(63n,S.count(xs)), +room: E.Room(0n,ys)) ->
-  {R.finish(S.Exact{},xs,s,at) == S.Good{T.record(rest(ys,s))} : S.Value}:
+  {R.finish(1n+S.count(xs),S.Exact{},xs,s,at) == S.Good{T.record(rest(ys,s))} : S.Value}:
   match ys:
     case Nil{}:
       %Equal.sym(Cmp,Z.compare(at,S.count(xs)),Nat.cmp(at,Nat.add(at,0n)),E.order(at,xs,Nil{},o,clear)) :
@@ -39,18 +39,18 @@ def finish(+ys: List<&2,Nat>, +xs: List<&2,Nat>, +s: T.Sponge, +at: Nat, +o: L.F
       E.tail(x <> more,0n,0n,{==},at,xs,s,at,0n,o,clear,room)
 
 def Blocks(+ys: List<&2,Nat>, +extra: Nat, +xs: List<&2,Nat>, +s: T.Sponge, +at: Nat, +end: Nat) -> Type:
-  {R.blocks(1n+Nat.add(S.count(ys),extra),S.Exact{},xs,end,s,at) == S.Good{T.record(T.blocks(ys,s))} : S.Value}
+  {R.blocks(1n+Nat.add(S.count(ys),extra),1n+S.count(xs),S.Exact{},xs,end,s,at) == S.Good{T.record(T.blocks(ys,s))} : S.Value}
 
 def trip(+n: Nat, +xs: List<&2,Nat>, +s: T.Sponge, +at: Nat, +end: Nat, +more: Bool, +fits: Bool, +word: Nat, +to: Nat, +stop: S.Value) -> S.Value:
-  S.choose(S.bit(more),R.every(xs,at,S.choose(S.bit(fits),R.blocks(n,S.Exact{},xs,end,T.feed(s,word),to),S.Fault{})),stop)
+  S.choose(S.bit(more),R.every(xs,at,S.choose(S.bit(fits),R.blocks(n,1n+S.count(xs),S.Exact{},xs,end,T.feed(s,word),to),S.Fault{})),stop)
 
 # Fewer than eight bytes are left.
 def final(+ys: List<&2,Nat>, +c: Nat, +extra: Nat, +xs: List<&2,Nat>, +s: T.Sponge, +at: Nat, +o: L.From(at,xs,ys),
           +clear: L.Clear(63n,S.count(xs)), +sum: {Nat.add(S.count(ys),1n+c) == 8n : Nat}, +few: {Nat.is_lt(c,8n) == True{} : Bool},
           +room: E.Room(0n,ys), +n: Nat, +end: Nat, +same: {limit(xs) == end : Nat}) ->
-  {R.blocks(1n+n,S.Exact{},xs,end,s,at) == S.Good{T.record(rest(ys,s))} : S.Value}:
+  {R.blocks(1n+n,1n+S.count(xs),S.Exact{},xs,end,s,at) == S.Good{T.record(rest(ys,s))} : S.Value}:
   +out : S.Value = S.Good{T.record(rest(ys,s))}
-  +stop = R.finish(S.Exact{},xs,s,at)
+  +stop = R.finish(1n+S.count(xs),S.Exact{},xs,s,at)
   +to = S.sum(64n,at,8n)
   +fits = S.safe(S.Plus{},63n,at,8n)
   %Equal.sym(Bool,Cmp.is_le(Z.compare(at,end)),False{},
@@ -179,7 +179,7 @@ def step(+a: Nat, +b: Nat, +c: Nat, +d: Nat, +e: Nat, +f: Nat, +g: Nat, +h: Nat,
   +q = S.count(ys)
   +word = T.little([a,b,c,d,e,f,g,h])
   +n : Nat = 8n+Nat.add(q,extra)
-  +stop = R.finish(S.Exact{},xs,s,at)
+  +stop = R.finish(1n+S.count(xs),S.Exact{},xs,s,at)
   +fits = S.safe(S.Plus{},63n,at,8n)
   +to = S.sum(64n,at,8n)
   +out : S.Value = S.Good{T.record(T.blocks(ys,T.feed(s,word)))}
@@ -187,17 +187,17 @@ def step(+a: Nat, +b: Nat, +c: Nat, +d: Nat, +e: Nat, +f: Nat, +g: Nat, +h: Nat,
   +long : L.Clear(63n,Nat.add(at,8n+q)) = %all : L.Clear(63n,_) clear
   +near : L.Clear(63n,Nat.add(at,8n)) = L.part(63n,Nat.add(at,8n),q,
     %Equal.sym(Nat,Nat.add(Nat.add(at,8n),q),Nat.add(at,8n+q),reach(at,q)) : L.Clear(63n,_) long)
-  +inner = S.choose(S.bit(fits),R.blocks(n,S.Exact{},xs,end,T.feed(s,R.block(xs,at)),to),S.Fault{})
+  +inner = S.choose(S.bit(fits),R.blocks(n,1n+S.count(xs),S.Exact{},xs,end,T.feed(s,R.block(xs,at)),to),S.Fault{})
   %Equal.sym(Bool,Cmp.is_le(Z.compare(at,end)),True{},enough(at,q,xs,end,all,long,same)) :
     {trip(n,xs,s,at,end,_,fits,R.block(xs,at),to,stop) == out : S.Value}
   %Equal.sym(S.Value,R.every(xs,at,inner),inner,every(at,xs,a,b,c,d,e,f,g,h,ys,inner,o)) : {_ == out : S.Value}
   %Equal.sym(Bool,fits,True{},E.safe(at,8n,near)) :
-    {S.choose(S.bit(_),R.blocks(n,S.Exact{},xs,end,T.feed(s,R.block(xs,at)),to),S.Fault{}) == out : S.Value}
+    {S.choose(S.bit(_),R.blocks(n,1n+S.count(xs),S.Exact{},xs,end,T.feed(s,R.block(xs,at)),to),S.Fault{}) == out : S.Value}
   %Equal.sym(Nat,R.block(xs,at),R.eight(a,b,c,d,e,f,g,h),loaded(at,xs,a,b,c,d,e,f,g,h,ys,o)) :
-    {R.blocks(n,S.Exact{},xs,end,T.feed(s,_),to) == out : S.Value}
-  %ordered(a,b,c,d,e,f,g,h) : {R.blocks(n,S.Exact{},xs,end,T.feed(s,_),to) == out : S.Value}
-  %Equal.sym(Nat,to,Nat.add(at,8n),E.sum(at,8n,near)) : {R.blocks(n,S.Exact{},xs,end,T.feed(s,word),_) == out : S.Value}
-  %seventh(q,extra) : {R.blocks(1n+_,S.Exact{},xs,end,T.feed(s,word),Nat.add(at,8n)) == out : S.Value}
+    {R.blocks(n,1n+S.count(xs),S.Exact{},xs,end,T.feed(s,_),to) == out : S.Value}
+  %ordered(a,b,c,d,e,f,g,h) : {R.blocks(n,1n+S.count(xs),S.Exact{},xs,end,T.feed(s,_),to) == out : S.Value}
+  %Equal.sym(Nat,to,Nat.add(at,8n),E.sum(at,8n,near)) : {R.blocks(n,1n+S.count(xs),S.Exact{},xs,end,T.feed(s,word),_) == out : S.Value}
+  %seventh(q,extra) : {R.blocks(1n+_,1n+S.count(xs),S.Exact{},xs,end,T.feed(s,word),Nat.add(at,8n)) == out : S.Value}
   next
 
 def walk(+ys: List<&2,Nat>, +extra: Nat, +xs: List<&2,Nat>, +s: T.Sponge, +at: Nat, +end: Nat, +o: L.From(at,xs,ys),
@@ -217,14 +217,14 @@ def walk(+ys: List<&2,Nat>, +extra: Nat, +xs: List<&2,Nat>, +s: T.Sponge, +at: N
 
 # The loops from the start of the text.
 def whole(+xs: List<&2,Nat>, +s: T.Sponge, +clear: L.Clear(63n,S.count(xs)), +room: {R.room(S.Exact{},S.count(xs)) == True{} : Bool}) ->
-  {R.whole(S.Exact{},xs,s) == S.Good{T.record(T.bytes(xs,s))} : S.Value}:
+  {R.whole(1n+S.count(xs),S.Exact{},xs,s) == S.Good{T.record(T.bytes(xs,s))} : S.Value}:
   +n = S.count(xs)
   +t = T.feed(s,n)
   +end = S.difference(64n,n,8n)
   +out : S.Value = S.Good{T.record(T.bytes(xs,s))}
   %Equal.sym(Bool,R.room(S.Exact{},n),True{},room) :
-    {S.choose(S.bit(_),R.blocks(1n+n,S.Exact{},xs,end,t,0n),S.Fault{}) == out : S.Value}
-  %Equal.sym(Nat,n,Nat.add(n,0n),nil(n)) : {R.blocks(1n+_,S.Exact{},xs,end,t,0n) == out : S.Value}
+    {S.choose(S.bit(_),R.blocks(1n+n,1n+S.count(xs),S.Exact{},xs,end,t,0n),S.Fault{}) == out : S.Value}
+  %Equal.sym(Nat,n,Nat.add(n,0n),nil(n)) : {R.blocks(1n+_,1n+S.count(xs),S.Exact{},xs,end,t,0n) == out : S.Value}
   walk(xs,0n,xs,t,0n,end,{==},clear,{==})
 
 # A text whose length has no sign bit leaves room to subtract a block.
