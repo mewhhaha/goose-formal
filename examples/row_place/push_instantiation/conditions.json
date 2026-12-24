@@ -1,0 +1,6 @@
+[
+  {"function": "push_instantiation", "requires":
+    ["if", ["signed<", ["field", "p", "instantiation_depth"], 0], false,
+      ["if", ["signed<=", ["field", "p", "instantiation_depth"], ["len", ["field", "p", "instantiation_stack"]]],
+        ["add-safe", ["field", "p", "instantiation_depth"], 1], false]]}
+]

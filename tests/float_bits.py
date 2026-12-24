@@ -7,7 +7,7 @@ import sys
 from branch_walks import check_examples
 from changes import checked_rows, reject_ir, reject_wasm
 from tools import extractor
-from trusted import capture
+from trusted import capture, wasm
 
 
 SOURCE = """fn bits(value: f64) -> i64 {
@@ -123,8 +123,64 @@ def setter_checks(folder):
     ])
 
 
+def writer_checks(folder, single):
+    ir, root, original = checked_rows(folder)
+    nodes = ir["nodes"]
+    opcode = nodes[nodes[nodes[root]["right"]]["first"]]
+    values = nodes[opcode["next"]]
+    view = nodes[values["next"]]
+    raw = nodes[view["next"]]
+    item = nodes[nodes[values["right"]]["first"]]
+    call, last = nodes[view["right"]], nodes[nodes[raw["first"]]["next"]]
+    reject_ir(ir, root, [
+        (values, "flags", values["flags"] | 1), (item, "type_id", 11 if single else 10),
+        (nodes[call["first"]], "symbol", view["symbol"]), (last, "symbol", values["symbol"]), (last, "type_id", 11),
+        (opcode, "symbol", raw["symbol"]), (ir["types"][values["type_id"]], "count", 2),
+    ])
+    # The bytes to reserve come from the only array that the view can name.
+    functions = json.loads((folder / "capture.json").read_bytes())["functions"]
+    tables = {**ir, **{k: capture.ReadTable(ir[k]) for k in capture.TABLES}}
+    assert wasm.writer_space(tables, functions) == (5 if single else 9, [])
+    view["flags"] |= 1
+    try:
+        wasm.writer_space(tables, functions)
+    except ValueError as exc:
+        assert "never changes" in str(exc), exc
+    else:
+        raise AssertionError("reserved the bytes of a view that can change")
+
+
+def writer(folder, record):
+    single = record["function"] == "wb_f32"
+    subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
+    writer_checks(folder, single)
+    sys.setrecursionlimit(max(sys.getrecursionlimit(), 20000))
+    code, size = (67, 4) if single else (68, 8)
+
+    def answer(*last):
+        written = "Nil{}"
+        for byte in reversed((code, *last, *[0] * (size - len(last)))):
+            written = f"Con{{{byte}n, {written}}}"
+        return f"S.Good{{S.Buffer{{Con{{7n, Nil{{}}}}, {written}}}}}"
+
+    # Small numbers of units round to zero in f32.
+    check_examples(folder, [("[7n],0n", True, answer()), ("[7n],258n", True, answer() if single else answer(2, 1))], model=True)
+    offset, load = ("04", "28") if single else ("08", "29")
+    reject_wasm(folder, record, [
+        ("write the other opcode", f"41{code | 128:02x}002105", f"41{(code ^ 7) | 128:02x}002105"),
+        ("read the array before it is written", f"200541{offset}10fd17" + load, f"200441{offset}10fd17" + load),
+        ("leave the old cursor", "200620083602", "200620073602"),
+        ("copy to the start of the output", "2007200aa72004fc0a0000", "2006200aa72004fc0a0000"),
+        ("keep the frame", "200224000b", "200324000b"),
+        ("copy the length of the output", "2007200aa72004fc0a0000", "2007200aa72005fc0a0000"),
+        ("store behind the array", "200541006a2106", "200541016a2106"),
+    ], goal="machine" if single else "Target.execution", isolated=True)
+
+
 def check(folder):
     record = json.loads((folder / "receipt.json").read_bytes())
+    if record["function"] in ("wb_f32", "wb_f64"):
+        return writer(folder, record)
     subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
     # The checked terms nest one level for each converted bit.
     sys.setrecursionlimit(max(sys.getrecursionlimit(), 20000))

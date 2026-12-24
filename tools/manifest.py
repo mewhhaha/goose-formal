@@ -108,6 +108,8 @@ def diagnose(ir, root, sources):
                             {i: sources[i] for i in syntax.indices(cap.checked_rows)})
     except ValueError as exc:
         return str(exc), root
+    if cap.report is not None:
+        return f"ends at an unproved call of {cap.reporter}", cap.report
     return None, None
 
 
@@ -172,6 +174,8 @@ def summarize(folder, archive, calls, replay):
     tree = archive.get("tree")
     declared = modulecheck.declarations(ir, tree)
     members = {item["root"]: item for item in archive["functions"]}
+    if partial := [item["function"] for item in archive["functions"] if "assumes" in item]:
+        raise ValueError("proofs that end at an unproved call: " + ", ".join(partial))
     roots = list(members) + [item["root"] for item in archive.get("unproved", [])]
     if set(roots) != declared.keys() or len(roots) != len(declared) or len(members) != len(archive["functions"]):
         raise ValueError("inconsistent declaration inventory")

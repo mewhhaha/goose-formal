@@ -385,6 +385,27 @@ two of at least 1024, for `table`, and `rows` needs one row for every type.
 These lengths belong to the program, not to the profile, so `checkReceiver`
 takes the largest ones as `lengths` and checks the ranges before a call.
 
+### Calling a rebuild
+
+A function that returns one i64 may call such a rebuild on its own exclusive
+record, as [`type_find`](../examples/tables/type-find) does. Its receipt
+carries the same `rebuild` roles. The kernel requires exactly one function
+with loops among the captured ones, the same roles in every caller, and no
+other update in a caller. The law speaks about the answer together with the
+record that the rebuild leaves behind.
+
+The interpreter runs the caller with `W.run_rebuilt` and the callee alone,
+with `W.run_index`, on the record that the caller holds. The caller may load
+but not store. After the call only its i64 values and the address of the
+record remain. Every header, row and row address in its locals becomes
+unknown, so a body that uses one of them later has no result, and its operand
+stack has to be empty at the call. This does not cover the locals of an outer
+caller or operands below an enclosing block. Those addresses still give
+the right result, because every load through one reads the length or the row
+that the record has now, as memory does while the arrays stay in place. The
+receipt assumes that they do. In the source, too, a row borrowed before the
+call is the row at that index in the current table.
+
 ### Updating a record at every row of a list
 
 [check_copy_roots](../examples/checker/root-copy/LAWS.bend) follows a list
@@ -620,6 +641,9 @@ row. The caller supplies canonical scalar bit patterns in declaration
 order. These are ABI assumptions. The abstract input is a list of
 field values. Only the declared ordinals are observed.
 
+A record that is only read may be shared. Its address may be the one of
+another parameter or of a table row, and the function must not write.
+
 The [source projection](../trusted/capture.py) checks that the push
 uses the second parameter itself and that its record type matches the
 destination. The Wasm interpreter checks the source pointer, destination
@@ -708,7 +732,7 @@ and i8 or i16 comparisons with a negated literal.
 
 ### Conversions between f32 and f64
 
-`as! f32` on an f64 and `as f64` on an f32 act on bit lists in
+`as f32` or `as! f32` on an f64 and `as f64` on an f32 act on bit lists in
 [the source semantics](../src/Semantics.bend). Narrowing drops 29 or
 more fraction bits and rounds to nearest with ties to even. A carry can
 turn a subnormal into the smallest normal value or the largest normal
@@ -790,6 +814,33 @@ addition of 256 fits and feeds the same word operation. The three
 field-update proofs concern the behavior of these compiler routines.
 They make no claim about the strength of the hash.
 
+### Updating several slices of one record
+
+[`opt_collect_fact`](../examples/optimizer/collect-fact/LAWS.bend) finds
+a row through a table of hash slots, and then updates the row or stores a
+new one. The signature lists `stores` as `[0]`: the first parameter is
+the only record and the only thing written. This form is for a function
+with a loop, a constructed row or stores into two slices. It calls no
+query. Any other update of one record keeps its older model.
+
+- The function can have one loop, a probe. An `i64` cursor selects a row
+  in the loop's test, and only the last statement of the body moves it.
+  The body can write only before it returns. The model allows one visit
+  for each row and one more, in the source and in the Wasm run. A probe
+  that needs more visits is a fault.
+- A constructed row replaces an existing row one column at a time. The
+  compiled code builds the row in its own stack frame and copies it. The
+  Wasm model accepts the copy only if the stored cells fill the row
+  without a gap.
+- `+=` on an `i32` column is checked for overflow in the source. Every
+  compound assignment reads the row again after the stores before it.
+- An `i32` or `u32` argument enters both models as its low 32 bits,
+  because that is what a store keeps.
+- Two slices with the same row type could share rows, so the auditor
+  rejects them. The callers must keep the record, its slice headers and
+  the contents of its slices disjoint. `checkStores` in
+  [receiver.mjs](../tools/receiver.mjs) checks those ranges before a call.
+
 ### Updating several records
 
 A procedure can also write more than one of its record parameters, as in
@@ -819,7 +870,8 @@ The kernel rebuilds the list's roles from the archive. Each assignment
 must reach its field or row through a parameter of the record it
 changes. All record parameters must refer to different structs. A callee
 that itself writes several records, a loop in the function's own body and
-an append are outside this model.
+an append are outside this model. A single written record has
+[its own form](#updating-several-slices-of-one-record) with one loop.
 
 In the Wasm model each written record has a separate state, and every
 pointer carries the number of its record. A load, store or address
@@ -934,6 +986,14 @@ and any helper without a result that is not itself a writer. A literal's
 bytes are bound to the module's data section, and its length counts toward
 the reserved space.
 
+[`cg_normalize`](../examples/emission/normalize/LAWS.bend) also formats a
+number in a scratch array of its helper before appending it. The kernel
+finds this in the archived rows and then expects the runner that tracks the
+stack frame, with its exact reservation. The helper that fills the scratch
+array may write only to the array and the offset it is passed, and each call
+must pass a local array and a local number. A read of a table row is allowed
+again after the first write, since the rows and the buffer are disjoint.
+
 The model assumes that the buffer header, bytes, reservation and allocator
 data overlap none of the records, their tables or the static data. The
 receipt lists this. Growing the buffer past its reservation remains open.
@@ -1000,6 +1060,33 @@ a parameter or a literal. The runner copies all columns to a spare row
 one by one, as the source assignment does. The
 [guard proof](../examples/optimizer/add-guard/LAWS.bend) shows that a
 matching guard is in the active prefix afterwards.
+
+The last three statements can also build a new row and put it at a count:
+
+```goose
+let entry = Row { ... };
+if p.used < p.rows.len { p.rows[p.used] = entry; } else { p.rows.push(entry); }
+p.used += 1;
+```
+
+The test may be `p.used == p.rows.len` with the two arms exchanged. Guards
+before it may only return. [slots.py](../trusted/slots.py) matches these
+statements node by node, and `kernel.audit_row_slot` matches them again on
+the archived rows. Both require one table and one count of the same
+record, a complete row that is not changed after it is built, and no other
+assignment or push. The function may not read a second table, because the
+model does not record which table a store changes. [Two laws](../examples/row_place) state the result:
+the row at the count is the new one, every other row stays, and the count
+goes up by one. Their entry conditions admit a count between zero and the
+table length.
+
+In the Wasm model the row is first written to the frame and then copied.
+`W.replace_row` accepts only a copy of exactly one row, with every column
+written, and changes the old row one column at a time. The copy ends the
+use of the frame row, and the length of the table stays. The
+[tests](../tests/row_slot.py) compare the real functions with an
+independent page model, and change the source, the evidence and the
+compiled code.
 
 The external caller must supply live, correctly typed records with
 disjoint storage. After replay, `checkRecordOutput` in
@@ -1390,8 +1477,8 @@ theorem checks all four bytes. A frozen cache leaves the row unchanged.
 ### Recursion with a depth limit
 
 A read-only query may call itself if its entry guard bounds an i64
-depth, or if it first tests for a negative row index and then reads the
-row at that index. The source model and the Wasm model each
+depth, or if its first local after any guards reads the row at its
+index. The source model and the Wasm model each
 replace a nested call with a copy of the body that has one call less,
 and with a fault once none is left. Both take the number of calls from
 the same guard constant, or from the row count of
@@ -1417,6 +1504,15 @@ statements after the outer `if`. The capture then holds a copy of them
 on that path. The query is read-only, so a copy cannot repeat an effect.
 Each copy binds its immutable locals in the same slots. No statement can
 read such a local before its declaration in the same copy.
+
+Such a query may also walk the children of its row and call itself in
+the guards of that loop. `Goose.plug` puts the copy of the body into the
+tests of an `if` as well as its branches, because a guard is a test. The
+source model gives each walk the row count of its table plus one as its
+number of visits, and the extracted model counts them in a parameter of
+its own. In the Wasm model a loop gets the same number each time that a
+call starts it. Both fault when none is left, so too small a number
+cannot make a false proof pass.
 
 ### Updating an existing list tail
 
@@ -1476,6 +1572,41 @@ functions without a loop (`wrappers`). The kernel compares these lists
 with laws about each callee's code. A missing or misplaced index is an
 error. The linker replaces the leaves first and the recursions after
 them, each with a budget taken from the current tables.
+
+### Read-only functions with any loops
+
+A function that only reads can have `while` loops, `for` loops over an
+i64 range, a slice or a table, and any nesting of these with `break`,
+`continue`, `return`, assignments and branches. Selection first tries
+the shapes described above. Only when none of them fits does it capture
+the whole call graph [one statement at a time](../trusted/general_loops.py),
+which the evidence records as `general`.
+
+Every loop runs a limited number of rounds, taken from the inputs: one
+for each element of the slice or row of the table that it moves through,
+and one for the last test. The capture picks the slice or table that the
+loop runs over, or else the first one read at an index the loop changes. Running
+out is a fault in the source model and a trap in the
+[Wasm model](wasm.md#a-limit-for-each-loop). A limit that doesn't fit the loop
+can therefore lose a proof, but not make a wrong one pass. `loops` in the
+capture lists these limits in source order, and the kernel compares them
+with the limits of the compiled code.
+
+A round starts by binding every live name again, in one fixed order. This
+changes no value. It gives the state the same form before each round, so
+the [generator](../proof_loops.py) can find the induction statements by
+running one round and generalizing the result. It proves by induction
+that the model agrees with the source, that every admitted input returns
+and that the compiled code gives the same answer.
+
+Not covered are writes, table growth, records built by the
+function, and loops that move through nothing the inputs bound.
+
+[Generated programs](../tests/loop_sources.py) compare the captured
+meaning with native runs, including programs that have to fault.
+[Runtime tests](../tests/loop_functions.mjs) compare the compiled
+[compiler functions](../examples/loops) with their source on random
+tables, including indices outside a table.
 
 ## Versions and provenance
 

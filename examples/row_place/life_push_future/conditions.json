@@ -1,0 +1,7 @@
+[
+  {"function": "life_push_future", "requires":
+    ["if", ["||", ["field", "l", "discovery"], ["signed<", "node", 0]], true,
+      ["if", ["signed<", ["field", "l", "future_count"], 0], false,
+        ["if", ["signed<=", ["field", "l", "future_count"], ["len", ["field", "l", "futures"]]],
+          ["add-safe", ["field", "l", "future_count"], 1], false]]]}
+]

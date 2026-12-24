@@ -229,6 +229,10 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       41n <> 0n <> 0n <> tail
     case W.StoreBytes64{}:
       55n <> 0n <> 0n <> tail
+    case W.LoadBytes32{}:
+      40n <> 0n <> 0n <> tail
+    case W.StoreBytes32{}:
+      54n <> 0n <> 0n <> tail
     case W.StoreF32{}:
       56n <> 2n <> 0n <> tail
     case W.StoreF64{}:
@@ -577,4 +581,4 @@ def limits(+code: W.Code) -> Nat:
 
 def scratch(code: W.Code) -> Nat:
   +code = code
-  Bool.pick(Nat,uses(code,FramePointer{}),W.reservation(code),0n)
+  Bool.pick(Nat,uses(code,FramePointer{}),W.larger(W.reservation(code),W.frame_total(code)),0n)
