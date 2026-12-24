@@ -438,12 +438,11 @@ model of the function.
 [cg_result_types](../examples/codegen/result-types/LAWS.bend) reads a
 `Program&` and pushes to an `i64[>..]&` in a later parameter. The array is
 the only field of its own exclusive reference, and every other record, if
-there is one, is read-only and of a different type. The source projection accepts a push of
-an i64, an i32 or a record, at any point of an update. An i32 can be
-sign-extended to an i64 element. It
-also accepts a `while` over a nonnegative i64 cursor whose body pushes one
-number and then moves the cursor to an i32 link of a table in another
-record. The [meaning](../src/Goose.bend) evaluates the number before the
+there is one, is read-only and of a different type. The source projection
+accepts a push of an i64, an i32 or a record, at any point of an update. An
+i32 can be sign-extended to an i64 element. It also accepts a `while` over a
+nonnegative i64 cursor whose body pushes one number and then moves the
+cursor to an i32 link of a table in another record. The [meaning](../src/Goose.bend) evaluates the number before the
 cursor moves. A visit to an index outside the table faults, and so does one
 visit more than the table has rows.
 
@@ -453,10 +452,9 @@ stores that element at the old end, and then moves the cursor
 of the pool and the length by one. A store anywhere else, a second store, a
 store of another width and a missing length all have no result. A walk
 cannot begin, and a visit or the function cannot end, while a push is open.
-A loop that pushes has to start by leaving on
-a negative cursor and each visit has to end by continuing or leaving it.
-After the loop, the cursor and every other local that the loop assigned are
-unknown.
+A loop that pushes has to start by leaving on a negative cursor and each
+visit has to end by continuing or leaving it. After the loop, the cursor and
+every other local that the loop assigned are unknown.
 
 A record is first built in the stack frame, one column after the other in
 declaration order, and then copied to the array. The copy needs every
@@ -471,12 +469,19 @@ The source projection accepts one such loop, over the elements or over
 `start..array.len`, whose only action is to return at an element that
 passes a test. The interpreter runs the compiled loop only if its body has
 no store, frame, or memory growth. Each visit has to leave the loop, leave
-the function or continue with another cursor. A visit reads only elements
-of the array, and one visit more than the array has elements is a fault.
+the function or continue with another cursor. A visit may read the array
+and the read-only records. The visits that go on are at most as many as the
+array has elements, then one more visit may leave the loop. Anything longer
+is a fault. A search that starts at a negative index has no result unless
+it returns early, even if its test reads no element.
 
 The array owns its pool. Its header, elements and pool are pairwise
 disjoint and disjoint from the program record, its table headers and its
-rows. The pool cursor starts at the end of the last element. The remaining
+rows. Goose does not enforce this: it accepts `f(p, p.ids)`, where the
+array is a field of the record that `f` only reads. A read of `p.ids` after
+a push then sees the new element, but the proved result does not. The
+statement says nothing about such a call, and a caller has to exclude it.
+The pool cursor starts at the end of the last element. The remaining
 reservation holds every pushed element, one for each row of the list, and is
 within current memory of fewer than 65536 pages. The header alias tag is
 zero. The rejection tests for [walks](../tests/number_list.py) and for

@@ -1694,6 +1694,10 @@ condition names the array by its parameter, as in `["len", "arr"]`.
 loop of a search for one number to the same run. See [what the proof
 assumes](docs/trust.md#pushing-numbers-to-an-array-beside-a-record).
 
+Two shapes are read from the source but have no result in the compiled
+model yet: a search over the records of an array, because `-O2` copies each
+of them to the stack frame, and a push of a record of exactly eight bytes.
+
 ### Append bytes while reading a record
 
 A void function may read any number of records and append to one

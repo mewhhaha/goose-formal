@@ -39,6 +39,15 @@ def arguments(*args):
 # or None if the interpreter must refuse it. A change that keeps to the
 # rules has its own result.
 OLD = [1, 2, 1, 0]
+# The whole push of ws_push_unique_i32, from the address of the header to the
+# store of the length, so that a body can push twice.
+PUSH = (
+    "2000411810fd17210220012103200228021445047f200228020405200241e90510ff17422088a70b41016a210442"
+    "042108200228020822052802002206200528020849200620054b722008200520066bad5672044041e90510821800"
+    "0b20062008a76a22073f004110744b04402007411076200741ffff037145456a3f006b4000417f46044041e90510"
+    "8318000b0b2006410410fd1720033602002005200736020020022004360204"
+)
+CURSOR, LENGTH = "20052007360200", "20022004360204"
 BODIES = {
     "expansion_hide": [
         ("no change", [], ([OLD], 7, True), [OLD, [7, ONES, 0, 1]]),
@@ -53,6 +62,7 @@ BODIES = {
         ("a missing last column", [("2007410110fd1720043a0000", "")], ([OLD], 7, True), None),
         ("a column written twice", [("2007410110fd1720083a0000", "2007410110fd1720083a0000" * 2)], ([OLD], 7, True), None),
         ("a flag of four bytes", [("20083a0000", "2008360200")], ([OLD], 7, True), None),
+        ("a frame that is too small for the row", [("41186a", "41106a")], ([OLD], 7, True), None),
         ("a column at the wrong place", [("200641106a", "200641116a")], ([OLD], 7, True), None),
         ("half of a number", [("200a370300200641086a", "200aa7360200200641086a")], ([OLD], 7, True), None),
         ("a column written after the copy", [("fc0a0000", "fc0a00002007410110fd1720083a0000")], ([OLD], 7, True), None),
@@ -85,6 +95,8 @@ BODIES = {
         ("a store during the search", [("28020021030240", "2802002103200041003602000240")], (array(5), 9), None),
         ("a store of the length during the search", [("28020021030240", "28020021032000200aa73602040240")],
          (array(5), 9), None),
+        ("a store to an element during the search",
+         [("28020021030240", "280200210320022009a741046c6a410410fd1720013602000240")], (array(5), 9), None),
         ("a load of one byte", [("280200210302", "2d0000210302")], (array(5), 9), None),
         ("the last element as the value", [("20012103", "")], (array(5), 9), None),
         ("the cursor as the value", [("20012103", "2009a72103")], (array(5), 9), None),
@@ -93,6 +105,10 @@ BODIES = {
         ("a store of two bytes", [("2003360200", "20033b0100")], (array(5), 9), None),
         ("no store of the element", [("2006410410fd172003360200", "")], (array(5), 9), None),
         ("a push of a longer element", [("42042108", "42082108")], (array(5), 9), None),
+        ("two pushes", [(PUSH, PUSH * 2)], (array(5), 9), array(5, 9, 9)),
+        ("a second push at the old length", [(PUSH, PUSH.replace(LENGTH, "") + PUSH)], (array(5), 9), None),
+        ("a second push at the old cursor", [(PUSH, PUSH.replace(CURSOR, "") + PUSH)], (array(5), 9), None),
+        ("a second push that leaves the length", [(PUSH, PUSH + PUSH.replace(LENGTH, ""))], (array(5), 9), None),
     ],
     "cg_ws_push_unique_res": [
         ("a new value", [], (array(5, 6), 0, 9), array(5, 6, 9)),
