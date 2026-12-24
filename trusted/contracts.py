@@ -405,9 +405,10 @@ def condition(expr, args):
     if op == "while":
         # New names get their starts, and as long as a test holds, a condition
         # holds too and each name gets its step. A step sees the new values of
-        # the names before it. The last values can have a condition of their own. The rows of the table bound the rounds, plus one
-        # final test, and a longer run is a fault. Each round binds all names
-        # again, as a loop in a body does, so that a proof can follow both.
+        # the names before it. The last values can have a condition of their
+        # own. The rows of the table bound the rounds, plus one final test, and
+        # a longer run is a fault. Each round binds all names again, as a loop
+        # in a body does, so that a proof can follow both.
         require(len(expr) in (7, 8), "while expects names, a table, starts, a test, steps and a condition")
         _, names, table, starts, going, steps, predicate, *last = expr
         if type(names) is str:

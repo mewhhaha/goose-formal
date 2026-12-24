@@ -726,6 +726,7 @@ class Plan:
     def __init__(self, book, types):
         self.book = book
         self.types = types
+        self.shown = {}  # Terms with a name of their own in the text. The search expects this table.
         book.fuel, book.nodes = 30_000_000, 60_000_000
 
     def normal(self, term):
