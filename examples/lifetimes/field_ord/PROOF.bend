@@ -10,6 +10,7 @@ import ./Capture.bend as Q
 import ./Contracts.bend as Contracts
 import ./Goose.bend as G
 import ./LAWS.bend as L
+import ./LoopSize.bend as Size
 import ./HashWords.bend as H
 import ./Model.bend as Model
 import ./Requires.bend as Requires
@@ -683,12 +684,6 @@ def slice(+text: List<&2,Nat>,+v: S.Value) -> S.Value:
 def entry(+nodes: List<&2,List<&2,Nat>>,+i: Nat) -> S.Value:
   S.widen32(S.apply(~S.column,S.table(nodes),S.apply(~S.pair,S.word(i),S.word(3n))))
 
-def sized_tree(+nodes: List<&2,List<&2,Nat>>,+tokens: List<&2,List<&2,Nat>>,+text: List<&2,Nat>,+canon: List<&2,List<&2,Nat>>,
-    +a: Nat,+b: Nat,+c: Nat,+d: Nat,+k: Nat,+n: Nat) ->
-  {shell(Q.body1(),text_code(Q.body1(),loops(slice(text,token(tokens,entry(nodes,S.bits64(n))))))) ==
-    G.prepare(Q.tree(),Q.inputs(nodes,tokens,text,canon,a,b,c,d,k,n)) : G.Expr}:
-  {==}
-
 # One call that absorbs a part of the text, in the captured source.
 def inside_env(+env: G.Env,+s: T.Sponge,+xs: List<&2,Nat>,+lo: Nat,+text: List<&2,Nat>) -> G.Env:
   G.Bind{13n,V.part(lo,xs,text),G.Bind{12n,S.Good{T.record(s)},env}}
@@ -1078,6 +1073,217 @@ def sourced(+nodes: List<&2,List<&2,Nat>>,+tokens: List<&2,List<&2,Nat>>,+text: 
     Z.compare(i,0n),Z.compare(i,S.rows(canon)),Nat.is_lt(i,S.rows(canon)),w,Nat.is_lt(i,S.rows(nodes)),x,
     u => source_reads(tokens,text,env,q,H.absorb(h,H.Cell{L.wide(w)}),L.wide(w),L.wide(x),node,inside_node(Nat.is_lt(i,S.rows(nodes)),x,u)))
 
+# The loops of the byte hash depend on the environment only through the
+# text that slot 13 holds, so they are sized one binding at a time.
+def word_loop() -> G.Expr: branch(block_loop(),True{})
+def held_at(+env: G.Env,+v: S.Value) -> Data: {G.lookup(env,13n) == v : S.Value}
+
+def tail_plain(+env: G.Env) -> {Size.size(tail_loop(),env) == tail_loop() : G.Expr}: {==}
+def word_plain(+env: G.Env) -> {Size.size(word_loop(),env) == word_loop() : G.Expr}: {==}
+
+def few2() -> G.Expr: G.Across{13n,tail_loop()}
+def few2_sized(+v: S.Value) -> G.Expr: G.Expanded{G.descend(S.visits(v),0n,tail_loop())}
+def few1() -> G.Expr: G.Let{23n,G.Integer{0n},few2()}
+def few1_sized(+v: S.Value) -> G.Expr: G.Let{23n,G.Integer{0n},few2_sized(v)}
+def few0() -> G.Expr: G.Let{22n,G.Integer{0n},few1()}
+def few0_sized(+v: S.Value) -> G.Expr: G.Let{22n,G.Integer{0n},few1_sized(v)}
+def few2_ok(+env: G.Env,+v: S.Value,+held: held_at(env,v)) -> {Size.size(few2(),env) == few2_sized(v) : G.Expr}:
+  Size.across(13n,tail_loop(),env,v,tail_loop(),held,tail_plain(env))
+def few1_ok(+env: G.Env,+v: S.Value,+held: held_at(env,v)) -> {Size.size(few1(),env) == few1_sized(v) : G.Expr}:
+  Size.bound(23n,G.Integer{0n},few2(),env,few2_sized(v),{==},{==},few2_ok(G.extend_scope(23n,G.Integer{0n},env),v,held))
+def few0_ok(+env: G.Env,+v: S.Value,+held: held_at(env,v)) -> {Size.size(few0(),env) == few0_sized(v) : G.Expr}:
+  Size.bound(22n,G.Integer{0n},few1(),env,few1_sized(v),{==},{==},few1_ok(G.extend_scope(22n,G.Integer{0n},env),v,held))
+def after5() -> G.Expr: G.If{G.Binary{S.SignedLt{},G.Name{19n},G.Length{G.Name{13n}}},few0(),G.Name{12n}}
+def after5_sized(+v: S.Value) -> G.Expr: G.If{G.Binary{S.SignedLt{},G.Name{19n},G.Length{G.Name{13n}}},few0_sized(v),G.Name{12n}}
+def after4() -> G.Expr: G.Let{12n,G.Update{12n,4n,G.Name{18n}},after5()}
+def after4_sized(+v: S.Value) -> G.Expr: G.Let{12n,G.Update{12n,4n,G.Name{18n}},after5_sized(v)}
+def after3() -> G.Expr: G.Let{12n,G.Update{12n,3n,G.Name{17n}},after4()}
+def after3_sized(+v: S.Value) -> G.Expr: G.Let{12n,G.Update{12n,3n,G.Name{17n}},after4_sized(v)}
+def after2() -> G.Expr: G.Let{12n,G.Update{12n,2n,G.Name{16n}},after3()}
+def after2_sized(+v: S.Value) -> G.Expr: G.Let{12n,G.Update{12n,2n,G.Name{16n}},after3_sized(v)}
+def after1() -> G.Expr: G.Let{12n,G.Update{12n,1n,G.Name{15n}},after2()}
+def after1_sized(+v: S.Value) -> G.Expr: G.Let{12n,G.Update{12n,1n,G.Name{15n}},after2_sized(v)}
+def after0() -> G.Expr: G.Let{12n,G.Update{12n,0n,G.Name{14n}},after1()}
+def after0_sized(+v: S.Value) -> G.Expr: G.Let{12n,G.Update{12n,0n,G.Name{14n}},after1_sized(v)}
+def after5_ok(+env: G.Env,+v: S.Value,+held: held_at(env,v)) -> {Size.size(after5(),env) == after5_sized(v) : G.Expr}:
+  Size.tested(G.Binary{S.SignedLt{},G.Name{19n},G.Length{G.Name{13n}}},few0(),G.Name{12n},env,few0_sized(v),G.Name{12n},{==},few0_ok(env,v,held),{==})
+def after4_ok(+env: G.Env,+v: S.Value,+held: held_at(env,v)) -> {Size.size(after4(),env) == after4_sized(v) : G.Expr}:
+  Size.bound(12n,G.Update{12n,4n,G.Name{18n}},after5(),env,after5_sized(v),{==},{==},after5_ok(G.extend_scope(12n,G.Update{12n,4n,G.Name{18n}},env),v,held))
+def after3_ok(+env: G.Env,+v: S.Value,+held: held_at(env,v)) -> {Size.size(after3(),env) == after3_sized(v) : G.Expr}:
+  Size.bound(12n,G.Update{12n,3n,G.Name{17n}},after4(),env,after4_sized(v),{==},{==},after4_ok(G.extend_scope(12n,G.Update{12n,3n,G.Name{17n}},env),v,held))
+def after2_ok(+env: G.Env,+v: S.Value,+held: held_at(env,v)) -> {Size.size(after2(),env) == after2_sized(v) : G.Expr}:
+  Size.bound(12n,G.Update{12n,2n,G.Name{16n}},after3(),env,after3_sized(v),{==},{==},after3_ok(G.extend_scope(12n,G.Update{12n,2n,G.Name{16n}},env),v,held))
+def after1_ok(+env: G.Env,+v: S.Value,+held: held_at(env,v)) -> {Size.size(after1(),env) == after1_sized(v) : G.Expr}:
+  Size.bound(12n,G.Update{12n,1n,G.Name{15n}},after2(),env,after2_sized(v),{==},{==},after2_ok(G.extend_scope(12n,G.Update{12n,1n,G.Name{15n}},env),v,held))
+def after0_ok(+env: G.Env,+v: S.Value,+held: held_at(env,v)) -> {Size.size(after0(),env) == after0_sized(v) : G.Expr}:
+  Size.bound(12n,G.Update{12n,0n,G.Name{14n}},after1(),env,after1_sized(v),{==},{==},after1_ok(G.extend_scope(12n,G.Update{12n,0n,G.Name{14n}},env),v,held))
+
+def round() -> G.Expr: G.If{G.Binary{S.SignedLe{},G.Name{19n},G.Name{20n}},word_loop(),after0()}
+def round_sized(+v: S.Value) -> G.Expr: G.If{G.Binary{S.SignedLe{},G.Name{19n},G.Name{20n}},word_loop(),after0_sized(v)}
+def round_ok(+env: G.Env,+v: S.Value,+held: held_at(env,v)) -> {Size.size(round(),env) == round_sized(v) : G.Expr}:
+  Size.tested(G.Binary{S.SignedLe{},G.Name{19n},G.Name{20n}},word_loop(),after0(),env,word_loop(),after0_sized(v),{==},word_plain(env),after0_ok(env,v,held))
+
+def start8() -> G.Expr: G.Across{13n,round()}
+def start8_sized(+v: S.Value) -> G.Expr: G.Expanded{G.descend(S.visits(v),0n,round_sized(v))}
+def start7() -> G.Expr: G.Let{20n,G.Compute{S.Minus{},False{},G.Length{G.Name{13n}},G.Integer{8n}},start8()}
+def start7_sized(+v: S.Value) -> G.Expr: G.Let{20n,G.Compute{S.Minus{},False{},G.Length{G.Name{13n}},G.Integer{8n}},start8_sized(v)}
+def start6() -> G.Expr: G.Let{19n,G.Integer{0n},start7()}
+def start6_sized(+v: S.Value) -> G.Expr: G.Let{19n,G.Integer{0n},start7_sized(v)}
+def start5() -> G.Expr: G.Let{18n,G.Member{12n,4n},start6()}
+def start5_sized(+v: S.Value) -> G.Expr: G.Let{18n,G.Member{12n,4n},start6_sized(v)}
+def start4() -> G.Expr: G.Let{17n,G.Member{12n,3n},start5()}
+def start4_sized(+v: S.Value) -> G.Expr: G.Let{17n,G.Member{12n,3n},start5_sized(v)}
+def start3() -> G.Expr: G.Let{16n,G.Member{12n,2n},start4()}
+def start3_sized(+v: S.Value) -> G.Expr: G.Let{16n,G.Member{12n,2n},start4_sized(v)}
+def start2() -> G.Expr: G.Let{15n,G.Member{12n,1n},start3()}
+def start2_sized(+v: S.Value) -> G.Expr: G.Let{15n,G.Member{12n,1n},start3_sized(v)}
+def start1() -> G.Expr: G.Let{14n,G.Member{12n,0n},start2()}
+def start1_sized(+v: S.Value) -> G.Expr: G.Let{14n,G.Member{12n,0n},start2_sized(v)}
+def start0() -> G.Expr: G.Let{12n,G.Call{1n,G.Let{3n,G.Name{12n},G.Let{4n,G.Length{G.Name{13n}},Q.body1()}}},start1()}
+def start0_sized(+v: S.Value) -> G.Expr: G.Let{12n,G.Call{1n,G.Let{3n,G.Name{12n},G.Let{4n,G.Length{G.Name{13n}},Q.body1()}}},start1_sized(v)}
+def start8_ok(+env: G.Env,+v: S.Value,+held: held_at(env,v)) -> {Size.size(start8(),env) == start8_sized(v) : G.Expr}:
+  Size.across(13n,round(),env,v,round_sized(v),held,round_ok(env,v,held))
+def start7_ok(+env: G.Env,+v: S.Value,+held: held_at(env,v)) -> {Size.size(start7(),env) == start7_sized(v) : G.Expr}:
+  Size.bound(20n,G.Compute{S.Minus{},False{},G.Length{G.Name{13n}},G.Integer{8n}},start8(),env,start8_sized(v),{==},{==},start8_ok(G.extend_scope(20n,G.Compute{S.Minus{},False{},G.Length{G.Name{13n}},G.Integer{8n}},env),v,held))
+def start6_ok(+env: G.Env,+v: S.Value,+held: held_at(env,v)) -> {Size.size(start6(),env) == start6_sized(v) : G.Expr}:
+  Size.bound(19n,G.Integer{0n},start7(),env,start7_sized(v),{==},{==},start7_ok(G.extend_scope(19n,G.Integer{0n},env),v,held))
+def start5_ok(+env: G.Env,+v: S.Value,+held: held_at(env,v)) -> {Size.size(start5(),env) == start5_sized(v) : G.Expr}:
+  Size.bound(18n,G.Member{12n,4n},start6(),env,start6_sized(v),{==},{==},start6_ok(G.extend_scope(18n,G.Member{12n,4n},env),v,held))
+def start4_ok(+env: G.Env,+v: S.Value,+held: held_at(env,v)) -> {Size.size(start4(),env) == start4_sized(v) : G.Expr}:
+  Size.bound(17n,G.Member{12n,3n},start5(),env,start5_sized(v),{==},{==},start5_ok(G.extend_scope(17n,G.Member{12n,3n},env),v,held))
+def start3_ok(+env: G.Env,+v: S.Value,+held: held_at(env,v)) -> {Size.size(start3(),env) == start3_sized(v) : G.Expr}:
+  Size.bound(16n,G.Member{12n,2n},start4(),env,start4_sized(v),{==},{==},start4_ok(G.extend_scope(16n,G.Member{12n,2n},env),v,held))
+def start2_ok(+env: G.Env,+v: S.Value,+held: held_at(env,v)) -> {Size.size(start2(),env) == start2_sized(v) : G.Expr}:
+  Size.bound(15n,G.Member{12n,1n},start3(),env,start3_sized(v),{==},{==},start3_ok(G.extend_scope(15n,G.Member{12n,1n},env),v,held))
+def start1_ok(+env: G.Env,+v: S.Value,+held: held_at(env,v)) -> {Size.size(start1(),env) == start1_sized(v) : G.Expr}:
+  Size.bound(14n,G.Member{12n,0n},start2(),env,start2_sized(v),{==},{==},start2_ok(G.extend_scope(14n,G.Member{12n,0n},env),v,held))
+def start0_ok(+env: G.Env,+v: S.Value,+held: held_at(env,v)) -> {Size.size(start0(),env) == start0_sized(v) : G.Expr}:
+  Size.bound(12n,G.Call{1n,G.Let{3n,G.Name{12n},G.Let{4n,G.Length{G.Name{13n}},Q.body1()}}},start1(),env,start1_sized(v),{==},{==},start1_ok(G.extend_scope(12n,G.Call{1n,G.Let{3n,G.Name{12n},G.Let{4n,G.Length{G.Name{13n}},Q.body1()}}},env),v,held))
+
+def captured() -> {G.Block{start0()} == Q.body4() : G.Expr}: {==}
+def captured_round() -> {round() == block_loop() : G.Expr}: {==}
+
+def loops_are(+v: S.Value) -> {loops(v) == G.descend(S.visits(v),0n,round_sized(v)) : G.Expr}:
+  %round_ok(G.Bind{13n,v,G.EmptyEnv{}},v,{==}) : {loops(v) == G.descend(S.visits(v),0n,_) : G.Expr}
+  %Equal.sym(G.Expr,round(),block_loop(),captured_round()) : {loops(v) == G.descend(S.visits(v),0n,Size.size(_,G.Bind{13n,v,G.EmptyEnv{}})) : G.Expr}
+  {==}
+
+def text_sized(+env: G.Env,+v: S.Value,+held: held_at(env,v)) -> {Size.size(Q.body4(),env) == text_code(Q.body1(),loops(v)) : G.Expr}:
+  %Equal.sym(G.Expr,loops(v),G.descend(S.visits(v),0n,round_sized(v)),loops_are(v)) : {Size.size(Q.body4(),env) == text_code(Q.body1(),_) : G.Expr}
+  %captured() : {Size.size(_,env) == text_code(Q.body1(),G.descend(S.visits(v),0n,round_sized(v))) : G.Expr}
+  Size.blocked(start0(),env,start0_sized(v),start0_ok(env,v,held))
+
+# The callee as captured, and with its own condition in front.
+def called(q: Rule) -> G.Expr:
+  match q:
+    case Plain{p}: Q.body4()
+    case Checked{}: G.If{ge(G.Length{G.Name{13n}},G.Integer{0n}),Q.body4(),G.Abort{}}
+
+def called_loops(q: Rule) -> {G.needs_expansion(called(q),False{}) == True{} : Bool}:
+  match q:
+    case Plain{p}: {==}
+    case Checked{}: {==}
+
+def called_sized(q: Rule,+env: G.Env,+v: S.Value,+held: held_at(env,v)) -> {Size.size(called(q),env) == text_body(q,Q.body1(),v) : G.Expr}:
+  match q:
+    case Plain{p}: text_sized(env,v,held)
+    case Checked{}:
+      Size.tested(ge(G.Length{G.Name{13n}},G.Integer{0n}),Q.body4(),G.Abort{},env,text_code(Q.body1(),loops(v)),G.Abort{},
+        {==},text_sized(env,v,held),{==})
+
+# The rest of the caller, around any callee. Every scope is written out,
+# so that the kernel compares terms without opening them.
+def part_value(+env: G.Env) -> S.Value: G.sizing(G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},G.extend_scope(12n,G.Member{1n,0n},G.extend_scope(11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.extend_scope(10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.extend_scope(1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.extend_scope(9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},env))))))
+
+def also(+x: Bool,ok: {x == True{} : Bool}) -> {Bool.or(x,False{}) == True{} : Bool}:
+  %Equal.sym(Bool,x,True{},ok) : {Bool.or(_,False{}) == True{} : Bool}
+  {==}
+
+def at_part(+env: G.Env,+body: G.Expr,+out: G.Expr,+need: {G.needs_expansion(body,False{}) == True{} : Bool},
+    same: {Size.size(body,G.extend_scope(13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},G.extend_scope(12n,G.Member{1n,0n},G.extend_scope(11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.extend_scope(10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.extend_scope(1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.extend_scope(9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},env))))))) == out : G.Expr}) ->
+  {Size.size(G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},body},G.extend_scope(12n,G.Member{1n,0n},G.extend_scope(11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.extend_scope(10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.extend_scope(1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.extend_scope(9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},env)))))) == G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},out} : G.Expr}:
+  Size.bound(13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},body,G.extend_scope(12n,G.Member{1n,0n},G.extend_scope(11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.extend_scope(10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.extend_scope(1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.extend_scope(9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},env))))),out,{==},need,same)
+
+def at_owner(+env: G.Env,+body: G.Expr,+out: G.Expr,+need: {G.needs_expansion(body,False{}) == True{} : Bool},
+    same: {Size.size(body,G.extend_scope(13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},G.extend_scope(12n,G.Member{1n,0n},G.extend_scope(11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.extend_scope(10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.extend_scope(1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.extend_scope(9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},env))))))) == out : G.Expr}) ->
+  {Size.size(G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},body}},G.extend_scope(11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.extend_scope(10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.extend_scope(1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.extend_scope(9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},env))))) == G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},out}} : G.Expr}:
+  Size.bound(12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},body},G.extend_scope(11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.extend_scope(10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.extend_scope(1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.extend_scope(9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},env)))),G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},out},{==},need,at_part(env,body,out,need,same))
+
+def at_update(+env: G.Env,+body: G.Expr,+out: G.Expr,+need: {G.needs_expansion(body,False{}) == True{} : Bool},
+    same: {Size.size(body,G.extend_scope(13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},G.extend_scope(12n,G.Member{1n,0n},G.extend_scope(11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.extend_scope(10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.extend_scope(1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.extend_scope(9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},env))))))) == out : G.Expr}) ->
+  {Size.size(G.Update{1n,0n,G.Call{4n,G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},body}}}},G.extend_scope(11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.extend_scope(10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.extend_scope(1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.extend_scope(9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},env))))) == G.Update{1n,0n,G.Call{4n,G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},out}}}} : G.Expr}:
+  Size.updated(1n,0n,4n,G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},body}},G.extend_scope(11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.extend_scope(10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.extend_scope(1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.extend_scope(9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},env)))),G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},out}},at_owner(env,body,out,need,same))
+
+def at_token(+env: G.Env,+body: G.Expr,+out: G.Expr,+need: {G.needs_expansion(body,False{}) == True{} : Bool},
+    same: {Size.size(body,G.extend_scope(13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},G.extend_scope(12n,G.Member{1n,0n},G.extend_scope(11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.extend_scope(10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.extend_scope(1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.extend_scope(9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},env))))))) == out : G.Expr}) ->
+  {Size.size(G.Let{11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.Update{1n,0n,G.Call{4n,G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},body}}}}},G.extend_scope(10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.extend_scope(1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.extend_scope(9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},env)))) == G.Let{11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.Update{1n,0n,G.Call{4n,G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},out}}}}} : G.Expr}:
+  Size.bound(11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.Update{1n,0n,G.Call{4n,G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},body}}}},G.extend_scope(10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.extend_scope(1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.extend_scope(9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},env))),G.Update{1n,0n,G.Call{4n,G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},out}}}},{==},need,at_update(env,body,out,need,same))
+
+def at_range(+env: G.Env,+body: G.Expr,+out: G.Expr,+need: {G.needs_expansion(body,False{}) == True{} : Bool},
+    same: {Size.size(body,G.extend_scope(13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},G.extend_scope(12n,G.Member{1n,0n},G.extend_scope(11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.extend_scope(10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.extend_scope(1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.extend_scope(9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},env))))))) == out : G.Expr}) ->
+  {Size.size(G.If{G.Binary{S.And{},ge(G.Name{10n},G.Integer{0n}),lt(G.Name{10n},G.Length{G.Member{0n,5n}})},G.Let{11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.Update{1n,0n,G.Call{4n,G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},body}}}}},G.Name{1n}},G.extend_scope(10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.extend_scope(1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.extend_scope(9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},env)))) == G.If{G.Binary{S.And{},ge(G.Name{10n},G.Integer{0n}),lt(G.Name{10n},G.Length{G.Member{0n,5n}})},G.Let{11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.Update{1n,0n,G.Call{4n,G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},out}}}}},G.Name{1n}} : G.Expr}:
+  Size.tested(G.Binary{S.And{},ge(G.Name{10n},G.Integer{0n}),lt(G.Name{10n},G.Length{G.Member{0n,5n}})},G.Let{11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.Update{1n,0n,G.Call{4n,G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},body}}}}},G.Name{1n},G.extend_scope(10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.extend_scope(1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.extend_scope(9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},env))),G.Let{11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.Update{1n,0n,G.Call{4n,G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},out}}}}},G.Name{1n},{==},at_token(env,body,out,need,same),{==})
+
+def at_name(+env: G.Env,+body: G.Expr,+out: G.Expr,+need: {G.needs_expansion(body,False{}) == True{} : Bool},
+    same: {Size.size(body,G.extend_scope(13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},G.extend_scope(12n,G.Member{1n,0n},G.extend_scope(11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.extend_scope(10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.extend_scope(1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.extend_scope(9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},env))))))) == out : G.Expr}) ->
+  {Size.size(G.Let{10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.If{G.Binary{S.And{},ge(G.Name{10n},G.Integer{0n}),lt(G.Name{10n},G.Length{G.Member{0n,5n}})},G.Let{11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.Update{1n,0n,G.Call{4n,G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},body}}}}},G.Name{1n}}},G.extend_scope(1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.extend_scope(9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},env))) == G.Let{10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.If{G.Binary{S.And{},ge(G.Name{10n},G.Integer{0n}),lt(G.Name{10n},G.Length{G.Member{0n,5n}})},G.Let{11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.Update{1n,0n,G.Call{4n,G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},out}}}}},G.Name{1n}}} : G.Expr}:
+  Size.bound(10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.If{G.Binary{S.And{},ge(G.Name{10n},G.Integer{0n}),lt(G.Name{10n},G.Length{G.Member{0n,5n}})},G.Let{11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.Update{1n,0n,G.Call{4n,G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},body}}}}},G.Name{1n}},G.extend_scope(1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.extend_scope(9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},env)),G.If{G.Binary{S.And{},ge(G.Name{10n},G.Integer{0n}),lt(G.Name{10n},G.Length{G.Member{0n,5n}})},G.Let{11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.Update{1n,0n,G.Call{4n,G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},out}}}}},G.Name{1n}},{==},also(G.needs_expansion(body,False{}),need),at_range(env,body,out,need,same))
+
+def at_sign(+env: G.Env,+body: G.Expr,+out: G.Expr,+need: {G.needs_expansion(body,False{}) == True{} : Bool},
+    same: {Size.size(body,G.extend_scope(13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},G.extend_scope(12n,G.Member{1n,0n},G.extend_scope(11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.extend_scope(10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.extend_scope(1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.extend_scope(9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},env))))))) == out : G.Expr}) ->
+  {Size.size(G.If{lt(G.Name{9n},G.Integer{0n}),G.Let{10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.If{G.Binary{S.And{},ge(G.Name{10n},G.Integer{0n}),lt(G.Name{10n},G.Length{G.Member{0n,5n}})},G.Let{11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.Update{1n,0n,G.Call{4n,G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},body}}}}},G.Name{1n}}},G.Name{1n}},G.extend_scope(1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.extend_scope(9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},env))) == G.If{lt(G.Name{9n},G.Integer{0n}),G.Let{10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.If{G.Binary{S.And{},ge(G.Name{10n},G.Integer{0n}),lt(G.Name{10n},G.Length{G.Member{0n,5n}})},G.Let{11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.Update{1n,0n,G.Call{4n,G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},out}}}}},G.Name{1n}}},G.Name{1n}} : G.Expr}:
+  Size.tested(lt(G.Name{9n},G.Integer{0n}),G.Let{10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.If{G.Binary{S.And{},ge(G.Name{10n},G.Integer{0n}),lt(G.Name{10n},G.Length{G.Member{0n,5n}})},G.Let{11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.Update{1n,0n,G.Call{4n,G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},body}}}}},G.Name{1n}}},G.Name{1n},G.extend_scope(1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.extend_scope(9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},env)),G.Let{10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.If{G.Binary{S.And{},ge(G.Name{10n},G.Integer{0n}),lt(G.Name{10n},G.Length{G.Member{0n,5n}})},G.Let{11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.Update{1n,0n,G.Call{4n,G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},out}}}}},G.Name{1n}}},G.Name{1n},{==},at_name(env,body,out,need,same),{==})
+
+def at_word(+env: G.Env,+body: G.Expr,+out: G.Expr,+need: {G.needs_expansion(body,False{}) == True{} : Bool},
+    same: {Size.size(body,G.extend_scope(13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},G.extend_scope(12n,G.Member{1n,0n},G.extend_scope(11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.extend_scope(10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.extend_scope(1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.extend_scope(9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},env))))))) == out : G.Expr}) ->
+  {Size.size(G.Let{1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.If{lt(G.Name{9n},G.Integer{0n}),G.Let{10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.If{G.Binary{S.And{},ge(G.Name{10n},G.Integer{0n}),lt(G.Name{10n},G.Length{G.Member{0n,5n}})},G.Let{11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.Update{1n,0n,G.Call{4n,G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},body}}}}},G.Name{1n}}},G.Name{1n}}},G.extend_scope(9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},env)) == G.Let{1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.If{lt(G.Name{9n},G.Integer{0n}),G.Let{10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.If{G.Binary{S.And{},ge(G.Name{10n},G.Integer{0n}),lt(G.Name{10n},G.Length{G.Member{0n,5n}})},G.Let{11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.Update{1n,0n,G.Call{4n,G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},out}}}}},G.Name{1n}}},G.Name{1n}}} : G.Expr}:
+  Size.bound(1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.If{lt(G.Name{9n},G.Integer{0n}),G.Let{10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.If{G.Binary{S.And{},ge(G.Name{10n},G.Integer{0n}),lt(G.Name{10n},G.Length{G.Member{0n,5n}})},G.Let{11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.Update{1n,0n,G.Call{4n,G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},body}}}}},G.Name{1n}}},G.Name{1n}},G.extend_scope(9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},env),G.If{lt(G.Name{9n},G.Integer{0n}),G.Let{10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.If{G.Binary{S.And{},ge(G.Name{10n},G.Integer{0n}),lt(G.Name{10n},G.Length{G.Member{0n,5n}})},G.Let{11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.Update{1n,0n,G.Call{4n,G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},out}}}}},G.Name{1n}}},G.Name{1n}},{==},also(Bool.or(G.needs_expansion(body,False{}),False{}),also(G.needs_expansion(body,False{}),need)),at_sign(env,body,out,need,same))
+
+def at_number(+env: G.Env,+body: G.Expr,+out: G.Expr,+need: {G.needs_expansion(body,False{}) == True{} : Bool},
+    same: {Size.size(body,G.extend_scope(13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},G.extend_scope(12n,G.Member{1n,0n},G.extend_scope(11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.extend_scope(10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.extend_scope(1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.extend_scope(9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},env))))))) == out : G.Expr}) ->
+  {Size.size(G.Let{9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},G.Let{1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.If{lt(G.Name{9n},G.Integer{0n}),G.Let{10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.If{G.Binary{S.And{},ge(G.Name{10n},G.Integer{0n}),lt(G.Name{10n},G.Length{G.Member{0n,5n}})},G.Let{11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.Update{1n,0n,G.Call{4n,G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},body}}}}},G.Name{1n}}},G.Name{1n}}}},env) == G.Let{9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},G.Let{1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.If{lt(G.Name{9n},G.Integer{0n}),G.Let{10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.If{G.Binary{S.And{},ge(G.Name{10n},G.Integer{0n}),lt(G.Name{10n},G.Length{G.Member{0n,5n}})},G.Let{11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.Update{1n,0n,G.Call{4n,G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},out}}}}},G.Name{1n}}},G.Name{1n}}}} : G.Expr}:
+  Size.bound(9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},G.Let{1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.If{lt(G.Name{9n},G.Integer{0n}),G.Let{10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.If{G.Binary{S.And{},ge(G.Name{10n},G.Integer{0n}),lt(G.Name{10n},G.Length{G.Member{0n,5n}})},G.Let{11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.Update{1n,0n,G.Call{4n,G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},body}}}}},G.Name{1n}}},G.Name{1n}}},env,G.Let{1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.If{lt(G.Name{9n},G.Integer{0n}),G.Let{10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.If{G.Binary{S.And{},ge(G.Name{10n},G.Integer{0n}),lt(G.Name{10n},G.Length{G.Member{0n,5n}})},G.Let{11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.Update{1n,0n,G.Call{4n,G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},out}}}}},G.Name{1n}}},G.Name{1n}}},{==},also(Bool.or(G.needs_expansion(body,False{}),False{}),also(G.needs_expansion(body,False{}),need)),at_word(env,body,out,need,same))
+
+def at_field(+env: G.Env,+body: G.Expr,+out: G.Expr,+need: {G.needs_expansion(body,False{}) == True{} : Bool},
+    same: {Size.size(body,G.extend_scope(13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},G.extend_scope(12n,G.Member{1n,0n},G.extend_scope(11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.extend_scope(10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.extend_scope(1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.extend_scope(9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},env))))))) == out : G.Expr}) ->
+  {Size.size(G.If{G.Binary{S.Or{},lt(G.Name{2n},G.Integer{0n}),ge(G.Name{2n},G.Length{G.Member{0n,15n}})},G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Boundary{True{},0n},Q.body1()}}}},G.Let{9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},G.Let{1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.If{lt(G.Name{9n},G.Integer{0n}),G.Let{10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.If{G.Binary{S.And{},ge(G.Name{10n},G.Integer{0n}),lt(G.Name{10n},G.Length{G.Member{0n,5n}})},G.Let{11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.Update{1n,0n,G.Call{4n,G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},body}}}}},G.Name{1n}}},G.Name{1n}}}}},env) == G.If{G.Binary{S.Or{},lt(G.Name{2n},G.Integer{0n}),ge(G.Name{2n},G.Length{G.Member{0n,15n}})},G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Boundary{True{},0n},Q.body1()}}}},G.Let{9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},G.Let{1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.If{lt(G.Name{9n},G.Integer{0n}),G.Let{10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.If{G.Binary{S.And{},ge(G.Name{10n},G.Integer{0n}),lt(G.Name{10n},G.Length{G.Member{0n,5n}})},G.Let{11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.Update{1n,0n,G.Call{4n,G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},out}}}}},G.Name{1n}}},G.Name{1n}}}}} : G.Expr}:
+  Size.tested(G.Binary{S.Or{},lt(G.Name{2n},G.Integer{0n}),ge(G.Name{2n},G.Length{G.Member{0n,15n}})},G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Boundary{True{},0n},Q.body1()}}}},G.Let{9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},G.Let{1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.If{lt(G.Name{9n},G.Integer{0n}),G.Let{10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.If{G.Binary{S.And{},ge(G.Name{10n},G.Integer{0n}),lt(G.Name{10n},G.Length{G.Member{0n,5n}})},G.Let{11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.Update{1n,0n,G.Call{4n,G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},body}}}}},G.Name{1n}}},G.Name{1n}}}},env,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Boundary{True{},0n},Q.body1()}}}},G.Let{9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},G.Let{1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.If{lt(G.Name{9n},G.Integer{0n}),G.Let{10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.If{G.Binary{S.And{},ge(G.Name{10n},G.Integer{0n}),lt(G.Name{10n},G.Length{G.Member{0n,5n}})},G.Let{11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.Update{1n,0n,G.Call{4n,G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},out}}}}},G.Name{1n}}},G.Name{1n}}}},{==},{==},at_number(env,body,out,need,same))
+
+def around(+env: G.Env,+body: G.Expr,+out: G.Expr,+need: {G.needs_expansion(body,False{}) == True{} : Bool},
+    same: {Size.size(body,G.extend_scope(13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},G.extend_scope(12n,G.Member{1n,0n},G.extend_scope(11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.extend_scope(10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.extend_scope(1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.extend_scope(9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},env))))))) == out : G.Expr}) -> {Size.size(shell(Q.body1(),body),env) == shell(Q.body1(),out) : G.Expr}:
+  Size.blocked(G.If{G.Binary{S.Or{},lt(G.Name{2n},G.Integer{0n}),ge(G.Name{2n},G.Length{G.Member{0n,15n}})},G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Boundary{True{},0n},Q.body1()}}}},G.Let{9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},G.Let{1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.If{lt(G.Name{9n},G.Integer{0n}),G.Let{10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.If{G.Binary{S.And{},ge(G.Name{10n},G.Integer{0n}),lt(G.Name{10n},G.Length{G.Member{0n,5n}})},G.Let{11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.Update{1n,0n,G.Call{4n,G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},body}}}}},G.Name{1n}}},G.Name{1n}}}}},env,G.If{G.Binary{S.Or{},lt(G.Name{2n},G.Integer{0n}),ge(G.Name{2n},G.Length{G.Member{0n,15n}})},G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Boundary{True{},0n},Q.body1()}}}},G.Let{9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},G.Let{1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.If{lt(G.Name{9n},G.Integer{0n}),G.Let{10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.If{G.Binary{S.And{},ge(G.Name{10n},G.Integer{0n}),lt(G.Name{10n},G.Length{G.Member{0n,5n}})},G.Let{11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.Update{1n,0n,G.Call{4n,G.Let{12n,G.Member{1n,0n},G.Let{13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},out}}}}},G.Name{1n}}},G.Name{1n}}}}},at_field(env,body,out,need,same))
+
+def part_known(+nodes: List<&2,List<&2,Nat>>,+tokens: List<&2,List<&2,Nat>>,+text: List<&2,Nat>,+canon: List<&2,List<&2,Nat>>,
+    +a: Nat,+b: Nat,+c: Nat,+d: Nat,+k: Nat,+n: Nat) ->
+  {part_value(Q.inputs(nodes,tokens,text,canon,a,b,c,d,k,n)) == slice(text,token(tokens,entry(nodes,S.bits64(n)))) : S.Value}:
+  {==}
+
+def ruled(q: Rule) -> {G.needs_expansion(shell(Q.body1(),called(q)),True{}) == True{} : Bool}:
+  match q:
+    case Plain{p}: {==}
+    case Checked{}: {==}
+
+def sized(+q: Rule,+nodes: List<&2,List<&2,Nat>>,+tokens: List<&2,List<&2,Nat>>,+text: List<&2,Nat>,+canon: List<&2,List<&2,Nat>>,
+    +a: Nat,+b: Nat,+c: Nat,+d: Nat,+k: Nat,+n: Nat) ->
+  {shell(Q.body1(),text_body(q,Q.body1(),slice(text,token(tokens,entry(nodes,S.bits64(n)))))) ==
+    G.prepare(shell(Q.body1(),called(q)),Q.inputs(nodes,tokens,text,canon,a,b,c,d,k,n)) : G.Expr}:
+  +env = Q.inputs(nodes,tokens,text,canon,a,b,c,d,k,n)
+  +tree = shell(Q.body1(),called(q))
+  %part_known(nodes,tokens,text,canon,a,b,c,d,k,n) : {shell(Q.body1(),text_body(q,Q.body1(),_)) == G.prepare(tree,env) : G.Expr}
+  +out = shell(Q.body1(),text_body(q,Q.body1(),part_value(env)))
+  Equal.sym(G.Expr,G.prepare(tree,env),out,Size.prepared(tree,env,out,ruled(q),
+    around(env,called(q),text_body(q,Q.body1(),part_value(env)),called_loops(q),called_sized(q,G.extend_scope(13n,G.Slice{G.Member{0n,6n},G.Pair{G.Widen32{G.Member{11n,1n}},G.Widen32{G.Member{11n,2n}}}},G.extend_scope(12n,G.Member{1n,0n},G.extend_scope(11n,G.Index{G.Member{0n,5n},G.Name{10n}},G.extend_scope(10n,G.Widen32{G.Column{G.Member{0n,1n},G.Pair{G.Name{2n},G.Integer{3n}}}},G.extend_scope(1n,G.Update{1n,0n,G.Call{1n,G.Let{3n,G.Member{1n,0n},G.Let{4n,G.Name{9n},Q.body1()}}}},G.extend_scope(9n,G.Widen32{G.Column{G.Member{0n,15n},G.Pair{G.Name{2n},G.Integer{0n}}}},env)))))),part_value(env),{==}))))
+
+def plain_tree() -> {shell(Q.body1(),Q.body4()) == Q.tree() : G.Expr}: {==}
+
+def sized_tree(+nodes: List<&2,List<&2,Nat>>,+tokens: List<&2,List<&2,Nat>>,+text: List<&2,Nat>,+canon: List<&2,List<&2,Nat>>,
+    +a: Nat,+b: Nat,+c: Nat,+d: Nat,+k: Nat,+n: Nat) ->
+  {shell(Q.body1(),text_code(Q.body1(),loops(slice(text,token(tokens,entry(nodes,S.bits64(n))))))) ==
+    G.prepare(Q.tree(),Q.inputs(nodes,tokens,text,canon,a,b,c,d,k,n)) : G.Expr}:
+  +ready = shell(Q.body1(),text_code(Q.body1(),loops(slice(text,token(tokens,entry(nodes,S.bits64(n)))))))
+  %plain_tree() : {ready == G.prepare(_,Q.inputs(nodes,tokens,text,canon,a,b,c,d,k,n)) : G.Expr}
+  sized(Plain{S.Exact{}},nodes,tokens,text,canon,a,b,c,d,k,n)
+
 def evaluated(+code: G.Expr,+env: G.Env,+p: S.Policy,+ready: G.Expr,+v: S.Value,
     name: {ready == G.prepare(code,env) : G.Expr},ok: {G.execute(ready,env,p) == v : S.Value}) -> {G.eval(code,env,p) == v : S.Value}:
   %name : {G.execute(_,env,p) == v : S.Value}
@@ -1106,11 +1312,15 @@ def translation(+nodes: List<&2,List<&2,Nat>>,+tokens: List<&2,List<&2,Nat>>,+te
     Equal.sym(S.Value,code,out,tree(nodes,tokens,text,canon,a,b,c,d,k,n,S.Exact{})))
 
 # The same source with the callee's condition checked before its call.
+def enforced() -> {shell(Q.body1(),called(Checked{})) == Contracts.enforce(Q.tree(),Requires.rules()) : G.Expr}: {==}
+
 def sized_checked(+nodes: List<&2,List<&2,Nat>>,+tokens: List<&2,List<&2,Nat>>,+text: List<&2,Nat>,+canon: List<&2,List<&2,Nat>>,
     +a: Nat,+b: Nat,+c: Nat,+d: Nat,+k: Nat,+n: Nat) ->
   {shell(Q.body1(),text_body(Checked{},Q.body1(),slice(text,token(tokens,entry(nodes,S.bits64(n)))))) ==
     G.prepare(Contracts.enforce(Q.tree(),Requires.rules()),Q.inputs(nodes,tokens,text,canon,a,b,c,d,k,n)) : G.Expr}:
-  {==}
+  +ready = shell(Q.body1(),text_body(Checked{},Q.body1(),slice(text,token(tokens,entry(nodes,S.bits64(n))))))
+  %enforced() : {ready == G.prepare(_,Q.inputs(nodes,tokens,text,canon,a,b,c,d,k,n)) : G.Expr}
+  sized(Checked{},nodes,tokens,text,canon,a,b,c,d,k,n)
 
 def checked_tree(+nodes: List<&2,List<&2,Nat>>,+tokens: List<&2,List<&2,Nat>>,+text: List<&2,Nat>,+canon: List<&2,List<&2,Nat>>,
     +a: Nat,+b: Nat,+c: Nat,+d: Nat,+k: Nat,+n: Nat) ->
