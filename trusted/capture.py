@@ -6600,11 +6600,12 @@ class Projection(GeneralLoops):
         base, table = self.row_index(index, scope)
         owner = row(self.nodes, index["left"])
         receiver, key, _ = self.table_field(owner, scope)
-        require(slot in self.editable and "stores" in entry and "row_constructor" not in entry
+        require(slot in self.editable and (self.steps or "stores" in entry and "row_constructor" not in entry)
                 and token["text"] == "=" and action["integer"] == 36 and action["symbol"] == -1
                 and item["kind"] == 26 and self.record(item)["text"] == "{"
                 and item["captures"] == item["coerced_type"] == -1 and receiver == slot and base == f"G.Member{{{slot}n, {key}n}}"
-                and table["mode"] == "mutable" and row(self.types, owner["type_id"])["flags"] == 0,
+                and table["mode"] in (("dynamic", "inline") if self.steps else ("mutable",))
+                and row(self.types, owner["type_id"])["flags"] == 0,
                 "expected a constructed row for an exclusive slice")
         self.edits.setdefault(slot, set()).add(key)
         table["revise"] = True
@@ -6612,8 +6613,12 @@ class Projection(GeneralLoops):
         self.row_constructor(item, table, entry)
         for ordinal, (part, field) in enumerate(self.row_parts(item, table)):
             require(self.observe_column(part, table) == ordinal, "wrong column order")
-            cell = self.push_cell(part, field, scope, unsigned=True)
+            cell = self.push_cell(part, field, scope, unsigned=not self.steps)
             base = f"G.Revise{{{base}, G.Pair{{{at}, G.Pair{{G.Integer{{{ordinal}n}}, {cell}}}}}}}"
+        if self.steps:
+            constructor = entry.pop("row_constructor")
+            if constructor not in entry.setdefault("packed_constructors", []):
+                entry["packed_constructors"].append(constructor)
         return f"G.Update{{{slot}n, {key}n, {base}}}"
 
     def table_field(self, owner, scope):

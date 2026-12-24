@@ -1009,6 +1009,28 @@ def stores_column(action, field, nodes):
     return header is not index and header["kind"] == 21 and header["symbol"] == field
 
 
+def placed_rows(field, outer, record, nodes, tokens, owner, owners):
+    """List the assignments that replace a whole row of one exclusive table with a constructed one."""
+    found = []
+    for action in nodes.values():
+        if action["kind"] != 36:
+            continue
+        index = nodes[action["left"]]
+        if index["kind"] != 22 or index["type_id"] != record["id"]:
+            continue
+        ref, item = nodes[index["left"]], nodes[action["right"]]
+        header = nodes[ref["left"]] if ref["kind"] == 18 else ref
+        if header["kind"] != 21 or header["symbol"] != field:
+            continue
+        if (action["symbol"] != -1 or (action["integer"], tokens[action["token"]]) != (36, "=") or index["third"] != -1
+                or header["type_id"] != outer["id"] or not receiver_member(header, nodes, owner, owners)
+                or (item["kind"], item["type_id"], item["coerced_type"], item["captures"]) != (26, record["id"], -1, -1)
+                or nodes[item["left"]]["type_id"] != record["id"]):
+            raise ValueError("invalid assignment of a whole row")
+        found.append(action["id"])
+    return found
+
+
 def stepped_revisions(capture, record):
     """List the tables of a record whose existing elements a record procedure replaces."""
     root = capture["functions"][0]
@@ -1623,7 +1645,8 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             if index["type_id"] != record["id"] or base["kind"] == 21 and base["type_id"] != outer["id"]:
                 raise ValueError("inconsistent table element")
             used.add(node["symbol"])
-    offset, fields, columns = row_columns(record, used, append, nodes, tokens, types)
+    placed = placed_rows(field, outer, record, nodes, tokens, record_owner, owners) if stepped and revision else []
+    offset, fields, columns = row_columns(record, used, append or bool(placed), nodes, tokens, types)
     layout = {"mode": mode, "row": record["id"], "stride": offset, "fields": fields, "columns": columns}
     if append and enlarged:
         # The caller searches a list in this table, appends one row and
@@ -1640,7 +1663,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
     if revision:
         # The regular revision runner returns the table alone. A mutable
         # slice runs in the record frame and may also update scalar fields.
-        if append and not rebuild or outer["flags"] or mode not in ("dynamic", "inline", "mutable"):
+        if append and not rebuild and not stepped or outer["flags"] or mode not in ("dynamic", "inline", "mutable"):
             raise ValueError("expected an exclusive fixed-length table")
         # A local accumulator can precede the call. Exclude only a
         # checked local name, never a field or indexed assignment.
@@ -1650,11 +1673,11 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
         if keyed:
             # Other tables and scalars of the record change too. Each table
             # checks the stores that go through its own field.
-            stores = [n for n in stores if stores_column(n, field, nodes)]
+            stores = [n for n in stores if stores_column(n, field, nodes) and n["id"] not in placed]
         if queried:
             beside = writer_stores(queried, nodes)
             stores = [n for n in stores if n["id"] not in beside]
-        changed = False
+        changed = bool(placed)
         for action in stores:
             member = nodes[action["left"]]
             index = nodes[member["left"]]

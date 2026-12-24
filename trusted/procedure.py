@@ -204,7 +204,17 @@ class Trace:
             store(self.pop(), value)
         elif kind == "CopyEight":
             source = self.pop()
+            target = self.stack[-1] if self.stack else NOTHING
+            if self.rows and source and source[0] == "frame" and target and target[0] == "at" and target[3:] == ("rows",):
+                self.stack += [source, NOTHING]
+                return self.follow(["Step", ["Copy"]])
             store(self.pop(), source)
+        elif kind == "Copy" and self.rows and self.replaces():
+            _, source, target = self.pop(), self.pop(), self.pop()
+            writes.append(("Placing", target[1]))
+            use(target)
+            use(source)
+            self.stored, self.published = True, target[1]
         elif kind in ("Copy", "Fill"):
             _, source, target = self.pop(), self.pop(), self.pop()
             store(target, source if kind == "Copy" else NOTHING)
@@ -223,6 +233,11 @@ class Trace:
             use(right)
             self.stack.append(self.combine(kind, left, right))
         return writes, uses
+
+    def replaces(self):
+        """Test whether a copy moves a whole row to the place of an existing one."""
+        target = self.stack[-3] if len(self.stack) > 2 else NOTHING
+        return bool(target) and target[0] == "at" and target[3:] == ("rows",)
 
     @staticmethod
     def combine(kind, left, right):
@@ -322,7 +337,7 @@ class Planner:
                 following = self.place_frame(item["inside"], following)
                 continue
             item["parts"] = list(dict.fromkeys((following or self.idle) if p == FRAME else p for p in item["parts"]))
-            following = next((p for p in item["parts"] if p[0] in ("Growing", "Reading")), following)
+            following = next((p for p in item["parts"] if p[0] in ("Growing", "Placing", "Reading")), following)
         return following
 
     @staticmethod
@@ -367,7 +382,7 @@ class Planner:
             # The part of a finished push can't read another table.
             if done and (item["loaded"] or item["uses"] - {part[1]}):
                 return n, CELLS
-            done |= self.trace.rows and part is not None and part[0] == "Growing" and item["published"] == part[1]
+            done |= self.trace.rows and part is not None and part[0] in ("Growing", "Placing") and item["published"] == part[1]
         return None, None
 
     def steps(self, items, part, code, after=()):

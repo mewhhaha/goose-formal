@@ -3508,7 +3508,7 @@ fn open_step(sum: bool, ty: i64, work: Work&, out: u8[>..]&) {
 
 // A constructed row replaces an existing row of a slice. Change one
 // column at a time.
-fn edit_row(c: Context, n: Node, work: Work&, out: u8[>..]&) {
+fn edit_row(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = -1) {
     let ir = c.ir;
     let row = ir.nodes[n.left];
     check_row(ir, row);
@@ -3516,8 +3516,10 @@ fn edit_row(c: Context, n: Node, work: Work&, out: u8[>..]&) {
     let base = ir.nodes[row.left];
     let slot, key = table_member(c, base, work);
     let header = if base.kind == N_UNARY { ir.nodes[base.left] } else { base };
-    if !mixed_record(ir, c.function) || work.ordinal != 0 || n.integer != 36 || n.symbol >= 0 || slot != c.cell || ir.types[header.ty].flags != 0 ||
-       ir.types[header.ty].kind != 6 || item.ty != row.ty || item.left < 0 || ir.nodes[item.left].ty != row.ty {
+    let plain = if receiver >= 0 { slot == receiver } else {
+        mixed_record(ir, c.function) && work.ordinal == 0 && slot == c.cell && ir.types[header.ty].kind == 6
+    };
+    if !plain || n.integer != 36 || n.symbol >= 0 || ir.types[header.ty].flags != 0 || item.ty != row.ty || item.left < 0 || ir.nodes[item.left].ty != row.ty {
         reject(ir, n, "expected a constructed row for an exclusive slice");
     }
     out.append("S.update(");
@@ -3539,7 +3541,8 @@ fn edit_row(c: Context, n: Node, work: Work&, out: u8[>..]&) {
         if ir.nodes[row.right].ty == I32 { out.push(')'); }
         out.append(str(", S.apply(~S.pair, S.word(", i, "n), "));
         let value = ir.nodes[b.right];
-        if b.ty == BOOL { flag_cell(c, b.right, work, out); }
+        if receiver >= 0 { initial_cell(c, b, work, out); }
+        else if b.ty == BOOL { flag_cell(c, b.right, work, out); }
         else {
             if value.ty != b.ty || value.coerced >= 0 ||
                !(value.kind == N_NAME && b.ty == I32 || value.kind == N_NAME && b.ty == I64 || value.kind == N_NAME && b.ty == U32 ||
@@ -11972,11 +11975,12 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
             out.append(str(", +v", latest(bindings, name.symbol), " => "));
             close++;
         } else if n.kind == N_ASSIGN {
-            if ir.steps && column_assignment(ir, n) {
+            if ir.steps && (column_assignment(ir, n) || row_store(ir, n)) {
                 // The address of the row is taken before the right side runs.
                 if n.right >= 0 && emits_inside(ir, n.right, 32, false) { reject(ir, n, "effect in an assignment to a row"); }
                 out.append("S.chain(");
                 if embedded_element(ir, n) { edit_cell(ctx, n, work, out, work.edited); }
+                else if row_store(ir, n) { edit_row(ctx, n, work, out, work.edited); }
                 else { edit_column(ctx, n, work, out, work.edited); }
                 out.append(str(", +v", work.edited, " => "));
                 close++;
@@ -12719,6 +12723,36 @@ fn flag_cell(c: Context, id: i64, work: Work&, out: u8[>..]&) {
     out.append(", S.word(1n), S.word(0n))");
 }
 
+// The value of one column of a new row.
+fn initial_cell(c: Context, part: Node, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let value = ir.nodes[part.right];
+    if (part.ty == I32 || part.ty == I64) && value.kind == N_UNARY && value.integer == 22 && value.ty == I64 &&
+       value.left >= 0 && value.coerced < 0 && ir.nodes[value.left].kind == N_INTEGER &&
+       ir.nodes[value.left].integer == 1 && ir.nodes[value.left].ty == I64 &&
+       ir.nodes[value.left].coerced < 0 {
+        out.append(if part.ty == I32 { "R.minus_one32()" } else { "S.boundary(False{}, 64n)" });
+    } else if part.ty == BOOL {
+        flag_cell(c, part.right, work, out);
+    } else if part.ty == U8 && value.ty == U8 && value.kind == N_CAST &&
+              (value.flags & F_WRAPPING_CAST) == 0 && value.left >= 0 &&
+              ir.nodes[value.left].kind == N_NAME && ir.nodes[value.left].ty == I64 {
+        out.append("S.apply(~S.narrow, S.word(8n), S.checked_signed(S.Exact{}, 8n, ");
+        expr(c, value.left, work, out);
+        out.append("))");
+    } else if (part.ty == I64 || part.ty == I32 || part.ty == U8) && value.ty == part.ty &&
+              ((value.kind == N_INTEGER && value.integer == 0) ||
+               ((value.kind == N_NAME || value.kind == N_MEMBER ||
+                 (value.kind == N_CALL && (work.origin >= 0 || ir.steps && length_builtin(ir, value)))) && part.ty == I64) ||
+                (value.kind == N_NAME && part.ty == I32) ||
+               (value.kind == N_CAST && part.ty == I32 &&
+                (value.flags & F_WRAPPING_CAST) == 0 && value.left >= 0 &&
+                (ir.nodes[value.left].kind == N_NAME || ir.nodes[value.left].kind == N_CALL) &&
+                ir.nodes[value.left].ty == I64)) {
+        expr(c, part.right, work, out);
+    } else { reject(ir, value, "unsupported table initializer"); }
+}
+
 fn push_item(c: Context, item_id: i64, element: i64, work: Work&, out: u8[>..]&) {
     let ir = c.ir;
     let item = ir.nodes[item_id];
@@ -12754,32 +12788,8 @@ fn push_item(c: Context, item_id: i64, element: i64, work: Work&, out: u8[>..]&)
            part.coerced >= 0 || ir.nodes[field].kind != N_FIELD || ir.nodes[field].ty != part.ty {
             reject(ir, part, "expected one initializer per table column");
         }
-        let value = ir.nodes[part.right];
         out.append("R.cons(");
-        if (part.ty == I32 || part.ty == I64) && value.kind == N_UNARY && value.integer == 22 && value.ty == I64 &&
-           value.left >= 0 && value.coerced < 0 && ir.nodes[value.left].kind == N_INTEGER &&
-           ir.nodes[value.left].integer == 1 && ir.nodes[value.left].ty == I64 &&
-           ir.nodes[value.left].coerced < 0 {
-            out.append(if part.ty == I32 { "R.minus_one32()" } else { "S.boundary(False{}, 64n)" });
-        } else if part.ty == BOOL {
-            flag_cell(c, part.right, work, out);
-        } else if part.ty == U8 && value.ty == U8 && value.kind == N_CAST &&
-                  (value.flags & F_WRAPPING_CAST) == 0 && value.left >= 0 &&
-                  ir.nodes[value.left].kind == N_NAME && ir.nodes[value.left].ty == I64 {
-            out.append("S.apply(~S.narrow, S.word(8n), S.checked_signed(S.Exact{}, 8n, ");
-            expr(c, value.left, work, out);
-            out.append("))");
-        } else if (part.ty == I64 || part.ty == I32 || part.ty == U8) && value.ty == part.ty &&
-                  ((value.kind == N_INTEGER && value.integer == 0) ||
-                   ((value.kind == N_NAME || value.kind == N_MEMBER ||
-                     (value.kind == N_CALL && (work.origin >= 0 || ir.steps && length_builtin(ir, value)))) && part.ty == I64) ||
-                    (value.kind == N_NAME && part.ty == I32) ||
-                   (value.kind == N_CAST && part.ty == I32 &&
-                    (value.flags & F_WRAPPING_CAST) == 0 && value.left >= 0 &&
-                    (ir.nodes[value.left].kind == N_NAME || ir.nodes[value.left].kind == N_CALL) &&
-                    ir.nodes[value.left].ty == I64)) {
-            expr(c, part.right, work, out);
-        } else { reject(ir, value, "unsupported table initializer"); }
+        initial_cell(c, part, work, out);
         out.append(", ");
         count++;
         field = ir.nodes[field].next;
