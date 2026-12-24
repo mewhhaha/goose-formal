@@ -128,8 +128,7 @@ def quoting(folder, record, target, callee=None):
         images = None
         if views or flags or record["signature"].get("writer") or "streams" in record["wasm"] or "report" in record["wasm"]:
             images = wasm.Static(flags, set(), views, set() if record["wasm"].get("static_views") else None,
-                                 record["wasm"].get("streams"), "report" in record["wasm"]
-                                 or "position" in (record["signature"].get("writer") or {}))
+                                 record["wasm"].get("streams"))
         code = wasm.Body.read(Reader(raw), arities.get, [], images, byte_result, loops, pushes).declaration(index)
         # A called recursion quotes its own call by the index alone.
         return code if index is None else code.replace(f"n, callee{index}(),", f"n, return{index}(),")

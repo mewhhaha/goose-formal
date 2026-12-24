@@ -11,7 +11,7 @@ import re
 
 from . import procedure
 from .capture import (by_value, called_queries, chain, leaves, limited_queries, nested_entry, nested_queries,
-                      output_bytes, packed_bytes, projected_records, read_only, record_positions, row,
+                      TEXT_LIMIT, output_bytes, packed_bytes, projected_records, read_only, record_positions, row,
                       self_calls, value_positions)
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
                      initialized_output, output_imports, saves_page_mark, scan_binding, skip_body)
@@ -91,8 +91,6 @@ class Static:
     empty_views: bool = False
     views: set | None = None
     streams: list | None = None
-    # Error messages and the literals of a writer are as long as stream payloads.
-    messages: bool = False
 
 
 def short_negative(*groups):
@@ -214,7 +212,7 @@ def instruction(r, op, images=None, byte_result=False, runtime=False):
         mask = n & (n - 1) == 0 and r.data[r.i:r.i+1] == b"\x83"
         if images and images.empty_views and 8192 <= n < 1 << 20 and not mask:
             return f"EmptyView{{{n & 127}n, {n >> 7 & 127}n, {n >> 14}n}}"
-        if images and images.views is not None and 1 <= n >> 32 <= (4095 if images.streams or images.messages else 48):
+        if images and images.views is not None and 1 <= n >> 32 <= TEXT_LIMIT:
             address, width = n & 0xFFFFFFFF, n >> 32
             if address < 1 << 20:
                 images.views.add((address, width))
@@ -1492,7 +1490,7 @@ def decode(ir, captured, source, indices, module):
     elif captured.report is not None:
         expect(captured.report in indices, "error reporter has no Wasm binding")
         reporter = meta["report"] = indices[captured.report]
-        images = Static(set(), set(), empty_views, set(), messages=True)
+        images = Static(set(), set(), empty_views, set())
     elif empty_views:
         strings = {n["token"] for n in captured.evidence["nodes"] if n["kind"] == 14}
         if any(t["id"] in strings and t["text"] != '""' for t in captured.evidence["tokens"]):
@@ -1503,7 +1501,6 @@ def decode(ir, captured, source, indices, module):
                    and not captured.reference and captured.revision is None,
                    "static views require a read-only predicate, i64 tag or byte view")
             images.views = set()
-            images.messages = bool(captured.writer)
 
     marks = set()
 
@@ -1574,7 +1571,7 @@ def decode(ir, captured, source, indices, module):
         expect(buffers == 1 or (buffers == 0 and returned_slice and images and images.views),
                "returned view needs one input buffer or static literals")
     if images and images.views:
-        meta["static_views"] = [module.image(a, n, output="streams" in meta or images.messages) for a, n in sorted(images.views)]
+        meta["static_views"] = [module.image(a, n) for a, n in sorted(images.views)]
     emission = captured.emission
     if emission and "sequence" in emission:
         # The flat proof inputs place the record's fields first.
