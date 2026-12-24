@@ -43,7 +43,9 @@ COLUMNS = [("start", "i32"), ("operand", "i32"), ("opcode", "u8")]
 FIXED = ["f.depth = (bump(f, 1) + f.depth) + bump(f, 1);",
          "if bump(f, 1) + f.depth < bump(f, 2) { control(f, 3); }",
          "if (bump(f, 1) > 0 && f.depth < 3) == small(f, 1) { control(f, 3); }",
-         "f.labels.push(bump(f, kind) + (f.depth + bump(f, 1)) + f.depth);"]
+         "f.labels.push(bump(f, kind) + (f.depth + bump(f, 1)) + f.depth);",
+         "let c = f.events[1]; f.events[1] = Event { start: kind as i32, operand: 9 }; f.events[0].opcode = 8;"
+         " f.depth = c.start as i64 * 100 + c.operand as i64 * 10 + c.opcode as i64; f.labels.push(f.events[1].start as i64 + f.depth);"]
 INPUTS = [(rec, kind) for rec in (False, True) for kind in (0, 1, 3, 4)]
 
 
@@ -57,7 +59,7 @@ class Gen:
         self.rng, self.beside, self.fresh, self.worded = rng, beside, 0, worded
         self.callees = [c for c in callees if (beside or not c[2]) and (worded or not c[3])]
         # Half of the functions also build, change and read whole rows.
-        self.rows = rng.choice([(0, 0, 0), (3, 3, 2)])
+        self.rows = rng.choice([(0, 0, 0, 0), (3, 3, 2, 2)])
 
     def call(self, callee, names):
         name, _, beside, worded = callee
@@ -91,7 +93,7 @@ class Gen:
         """Statements. A final list may return early."""
         r, out, names = self.rng, [], list(names)
         for _ in range(r.randrange(1, 5)):
-            kind = r.choices(["control", "byte", "push", "pop", "depth", "flag", "let", "if", "early", "local", "whole", "row", "cell", "view", "word"],
+            kind = r.choices(["control", "byte", "push", "pop", "depth", "flag", "let", "if", "early", "local", "whole", "row", "cell", "view", "copy", "word"],
                              [5, 3, 3, 2, 3, 1, 3, 4 if depth else 0, 2 if final and depth else 0, 2, 2, *self.rows, 6 * self.worded])[0]
             if kind == "control":
                 out.append(f"control(f, {self.value(names, True)});")
@@ -130,6 +132,13 @@ class Gen:
                 self.fresh += 1
                 out.append(f"let v{self.fresh}: const Event& = f.events[{r.randrange(2)}];")
                 out.append(f"let n{self.fresh} = v{self.fresh}.{r.choice(COLUMNS)[0]} as i64 + {self.value(names)};")
+                names.append(f"n{self.fresh}")
+            elif kind == "copy":
+                # The row changes after the copy, which keeps the old values.
+                self.fresh += 1
+                at, (field, width) = r.randrange(2), r.choice(COLUMNS)
+                out.append(f"let c{self.fresh} = f.events[{at}]; f.events[{at}].{field} = ({self.value(names, True)}) as {width};")
+                out.append(f"let n{self.fresh} = c{self.fresh}.{r.choice([field, r.choice(COLUMNS)[0]])} as i64 + {self.value(names)};")
                 names.append(f"n{self.fresh}")
             elif kind == "whole" and self.callees:
                 callee = r.choice(self.callees)

@@ -52,6 +52,19 @@ const UPDATES = {
     b.rows[Number(i)] = {key, small: 0n, on: 1n};
     b.flags[Number(i)] = 1n;
   },
+  hand_over([b], i) {
+    const old = {...at(b.rows, i)};
+    Object.assign(b.rows[Number(i)], {key: b.last, on: 0n});
+    b.count = old.key;
+    if (old.on) b.last = old.key;
+  },
+  opt_snap_discard([bs], id) {
+    if (id < 0n) return;
+    const {sg0, sn0, sa0, sm0, se0} = at(bs.snaps, id);
+    bs.snap_depth = word64(bs.snap_depth - 1n);
+    Object.assign(bs, {sglen: sg0, snlen: sn0, salen: sa0, smlen: sm0, selen: se0});
+    if (bs.snap_depth === 0n) Object.assign(bs, {mut_slen: 0n, mut_flen: 0n});
+  },
   coro_reset([c]) { reset(c); },
   cc_scratch_reset([s]) { reset(s); },
   life_isl_clear_dec_tables([module]) { reset(module); },
@@ -300,7 +313,7 @@ export function stepWriter(name, call, instance, {signature, wasm}) {
     if (stack) {
       // The scratch area ends exactly where the receipt lets it end.
       instance.exports.s.value = frame;
-      if (name !== "restart") instance.exports.l.value = frame + stack;
+      if (!["restart", "hand_over"].includes(name)) instance.exports.l.value = frame + stack;
     }
     const write = bytes => {
       for (const table of tables) table(bytes);

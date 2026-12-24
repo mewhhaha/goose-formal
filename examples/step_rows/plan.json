@@ -1,4 +1,5 @@
 [
   {"function": "exchange", "contracts": "exchange.json", "auto": true},
-  {"function": "restart", "contracts": "restart.json", "auto": true}
+  {"function": "restart", "contracts": "restart.json", "auto": true},
+  {"function": "hand_over", "contracts": "hand_over.json", "auto": true}
 ]

@@ -971,6 +971,12 @@ fn row_value(ir: IR, value: Node) -> i64 {
     return -1;
 }
 
+// Whether a local starts as a copy of a row. It stays as it is when the
+// table changes.
+fn copies_row(ir: IR, local: Node) -> bool {
+    return local.right >= 0 && ir.nodes[local.right].kind == N_INDEX && local.ty >= 0 && ir.types[local.ty].kind == 8;
+}
+
 fn local_row(c: Context, field: Node) -> i64 {
     let ir = c.ir;
     if field.left < 0 { return -1; }
@@ -12092,7 +12098,7 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
             close++;
         } else {
             var call = at;
-            if ir.steps && n.kind == N_VARIABLE && n.right >= 0 && row_value(ir, ir.nodes[n.right]) >= 0 {
+            if ir.steps && n.kind == N_VARIABLE && n.right >= 0 && (row_value(ir, ir.nodes[n.right]) >= 0 || copies_row(ir, n)) {
                 if (n.flags & (F_VAR | F_MULTI)) != 0 || n.ty != ir.nodes[n.right].ty { reject(ir, n, "expected a const row borrow"); }
                 out.append("S.chain(");
                 expr(ctx, n.right, work, out);
@@ -12737,12 +12743,15 @@ fn emit_field_call(c: Context, id: i64, bytes: bool, work: Work&, out: u8[>..]&,
             out.append(str("v", slot));
         } else {
             let ty = given.ty;
-            if ty != formal.ty || (ty != I64 && ty != BOOL && !(ir.steps && !bytes && step_value(ty)) && !((bytes || work.procedure) && ty >= 0 && byte_slice(ir.types[ty]))) {
+            // An i32 can stand for the i64 with the same value.
+            let widens = ir.steps && !bytes && ty == I32 && formal.ty == I64 && given.coerced < 0;
+            if ty != formal.ty && !widens || (ty != I64 && ty != BOOL && !(ir.steps && !bytes && step_value(ty)) && !((bytes || work.procedure) && ty >= 0 && byte_slice(ir.types[ty]))) {
                 reject(ir, n, "expected i64 writer operand");
             }
             if bytes && prior >= 0 { field_operand(c, arg, work); }
             let compact = given.kind == N_INTEGER && wrapped_input(ir, f, formal);
-            expr(c, arg, work, out, false, false, -1, compact);
+            if widens { widened(c, arg, work, out); }
+            else { expr(c, arg, work, out, false, false, -1, compact); }
         }
         arg = given.next;
         param = formal.next;

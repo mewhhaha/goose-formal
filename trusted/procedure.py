@@ -16,6 +16,8 @@ ROOM = {"choice": 11}
 NOTHING, BYTES, SCALARS, CELLS = None, ("Buffer",), ("Scalars",), ("Cells",)
 # A part for loops that write nothing but the frame.
 READING = ("Reading",)
+# A copy of a row to the frame. It is held from the end of this part on.
+HOLDING = ("Holding",)
 # A use of the stack frame. A new row is built there before it is copied,
 # so the frame opens with the table that grows next.
 FRAME = ("Frame",)
@@ -215,6 +217,11 @@ class Trace:
             use(target)
             use(source)
             self.stored, self.published = True, target[1]
+        elif kind == "Copy" and self.rows and self.copies():
+            _, source, target = self.pop(), self.pop(), self.pop()
+            writes.append(HOLDING)
+            use(source)
+            self.published = HOLDING
         elif kind in ("Copy", "Fill"):
             _, source, target = self.pop(), self.pop(), self.pop()
             store(target, source if kind == "Copy" else NOTHING)
@@ -238,6 +245,11 @@ class Trace:
         """Test whether a copy moves a whole row to the place of an existing one."""
         target = self.stack[-3] if len(self.stack) > 2 else NOTHING
         return bool(target) and target[0] == "at" and target[3:] == ("rows",)
+
+    def copies(self):
+        """Test whether a copy moves a row of a table to the frame."""
+        target, source, _ = self.stack[-3:] if len(self.stack) > 2 else (NOTHING,) * 3
+        return bool(source and target) and target[0] == "frame" and source[0] == "at" and source[3:] == ("rows",)
 
     @staticmethod
     def combine(kind, left, right):
@@ -304,6 +316,9 @@ class Planner:
             trace.stored, trace.published, trace.loaded = False, None, False
             writes, uses = trace.follow(node)
             parts = list(dict.fromkeys(writes))
+            if HOLDING in parts:
+                # The frame is closed in a part of its own.
+                self.idle = READING
             published, loaded, inside = trace.published, trace.loaded, None
             lent = self.lent(node)
             if loops(node) and not trace.stored:
@@ -337,7 +352,7 @@ class Planner:
                 following = self.place_frame(item["inside"], following)
                 continue
             item["parts"] = list(dict.fromkeys((following or self.idle) if p == FRAME else p for p in item["parts"]))
-            following = next((p for p in item["parts"] if p[0] in ("Growing", "Placing", "Reading")), following)
+            following = next((p for p in item["parts"] if p[0] in ("Growing", "Placing", "Reading", "Holding")), following)
         return following
 
     @staticmethod
@@ -380,9 +395,10 @@ class Planner:
             if item["parts"] and (item["parts"][0] != part or done):
                 return n, item["parts"][0]
             # The part of a finished push can't read another table.
-            if done and (item["loaded"] or item["uses"] - {part[1]}):
+            if done and (part == HOLDING or item["loaded"] or item["uses"] - {part[1]}):
                 return n, CELLS
-            done |= self.trace.rows and part is not None and part[0] in ("Growing", "Placing") and item["published"] == part[1]
+            done |= self.trace.rows and part is not None and (
+                part[0] in ("Growing", "Placing") and item["published"] == part[1] or part == HOLDING == item["published"])
         return None, None
 
     def steps(self, items, part, code, after=()):

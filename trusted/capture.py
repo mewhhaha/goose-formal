@@ -2518,7 +2518,7 @@ class Projection(GeneralLoops):
         value = row(self.nodes, n["right"])
         borrowed = typ["kind"] == 7
         update = fn["left"] < 0
-        require((not update or borrowed or {"lists", "writer"} & self.functions[fn["id"]].keys()) and value["type_id"] == typ["id"]
+        require((not update or borrowed or self.steps or {"lists", "writer"} & self.functions[fn["id"]].keys()) and value["type_id"] == typ["id"]
                 and value["captures"] == value["coerced_type"] == -1, "invalid row binding")
         if borrowed:
             self.record(value)
@@ -4447,6 +4447,11 @@ class Projection(GeneralLoops):
                 steps.append(f"G.Let{{{receiver}n, G.Update{{{receiver}n, {ordinal}n, G.Clear{{{tab}}}}}, ")
                 continue
             call, bound = n, None
+            if n["kind"] == 10 and self.steps and self.copies_row(n):
+                # The copy stays as it is when its table changes.
+                slot, line = self.bind_row(fn, n, scope)
+                steps.append(f"G.Let{{{slot}n, G.Share{{{line}}}, ")
+                continue
             if n["kind"] == 10 and self.steps and row(self.types, n["type_id"])["kind"] == 7:
                 slot, line = self.bind_row(fn, n, scope)
                 table = self.local_rows[n["symbol"]][0]
@@ -4478,6 +4483,11 @@ class Projection(GeneralLoops):
                 return done(f"G.Return{{{answer(number)}}}")
         require(not final or not entry["results"], "missing final return")
         return done(answer())
+
+    def copies_row(self, n):
+        """Whether an immutable local starts as a copy of a row."""
+        return (row(self.types, n["type_id"])["kind"] == 8 and n["right"] >= 0 and row(self.nodes, n["right"])["kind"] == 22
+                and not n["flags"] & (1 | 1 << 23))
 
     def only_computes(self, n):
         """Whether a statement with a loop changes nothing but locals."""

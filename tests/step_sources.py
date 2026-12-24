@@ -392,7 +392,6 @@ REFUSED = [
     ("b: Book&", "let z = getglob(); addr(b); b.m = z;"),
     ("b: Book&", "let z = noisy(4); addr(b); b.m = z;"),
     ("b: Book&", "defer { b.n = 7; } addr(b); b.m = b.n;"),
-    ("b: Book&", "let r = b.rows[0]; b.rows[0].key = 3; b.m = r.key;"),
     ("b: Book&", "b.rows[0] = b.rows[1]; addr(b);"),
     ("b: Book&", "b.rows.pop(); b.n = 1;"),
     ("b: Book&", "b.rows.push(b.rows[0]); b.n = 1;"),
@@ -425,6 +424,7 @@ ACCEPTED = [
     ("b: Book&", "var z = 0; for i in 0..b.rows.len { if b.rows[i].on { z += 1; } } addr(b); b.m = z;"),
     ("b: Book&", "for i in 0..b.rows.len { if b.rows[i].on { return; } } addr(b);"),
     ("b: Book&", "b.rows[0].byte = b.n as u8; b.rows[0].small = b.m as i32; addr(b);"),
+    ("b: Book&", "let r = b.rows[0]; b.rows[0].key = 3; b.m = r.key;"),
 ]
 
 

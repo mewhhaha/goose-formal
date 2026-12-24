@@ -70,6 +70,7 @@ def flagged(+w: Site, +b: Bool, +y: W.Locals, +m: Nat, +limit: Nat, state: W.Sta
     case Call{} W.Editing{W.Parcel{_},fields}: match ok:
     case Call{} W.Editing{W.SliceBase{_},fields}: match ok:
     case Call{} W.Editing{W.FrameView{_,_},fields}: match ok:
+    case Call{} W.Editing{W.Held{_},fields}: match ok:
     case Call{} W.Editing{W.Used64{_,_},fields}: match ok:
     case Call{} W.Editing{W.Used{_,_},fields}: match ok:
     case Call{} W.Editing{W.Pool{},fields}: match ok:
@@ -178,6 +179,7 @@ def flagged(+w: Site, +b: Bool, +y: W.Locals, +m: Nat, +limit: Nat, state: W.Sta
     case Member{} W.Editing{W.Parcel{_},fields}: match ok:
     case Member{} W.Editing{W.SliceBase{_},fields}: match ok:
     case Member{} W.Editing{W.FrameView{_,_},fields}: match ok:
+    case Member{} W.Editing{W.Held{_},fields}: match ok:
     case Member{} W.Editing{W.Used64{_,_},fields}: match ok:
     case Member{} W.Editing{W.Used{_,_},fields}: match ok:
     case Member{} W.Editing{W.Pool{},fields}: match ok:
@@ -285,6 +287,7 @@ def single(+w: Site, v: W.Slot, +y: W.Locals, +m: Nat, +limit: Nat, state: W.Sta
     case W.Parcel{_}: match ok:
     case W.SliceBase{_}: match ok:
     case W.FrameView{_,_}: match ok:
+    case W.Held{_}: match ok:
     case W.Used64{_,_}: match ok:
     case W.Used{_,_}: match ok:
     case W.Pool{}: match ok:

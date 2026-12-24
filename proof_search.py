@@ -204,6 +204,16 @@ def samples(capture, requires):
     yield from product(*choices)
 
 
+def beside_rows(capture, requires):
+    """One row in each table beside each small number, for a condition that wants both."""
+    rows = ["[Nil{}]" if i in capture.tables else {"Bool": "False{}", "Nat": "0n"}.get(capture.param_type(i), "Nil{}")
+            for i in range(len(capture.parameters))]
+    for i in range(len(rows)):
+        if capture.param_type(i) == "Nat":
+            for n in (1, 2):
+                yield tuple(rows[:i] + [f"{n}n"] + rows[i+1:])
+
+
 def witness(capture, names, requires):
     """Let Bend evaluate the original precondition on closed inputs."""
     choices = []
@@ -212,6 +222,10 @@ def witness(capture, names, requires):
             choices.append(sample)
         if len(choices) >= 48:
             break
+
+    for sample in beside_rows(capture, requires):
+        if sample not in choices:
+            choices.append(sample)
 
     fields = [f"{n}: {capture.param_type(i)}" for i, n in enumerate(names)]
     args = ", ".join(names)

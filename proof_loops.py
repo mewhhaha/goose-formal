@@ -1158,7 +1158,7 @@ class Loop(Search):
             shown = [*(self.text.show(given[x]) for x in lemma.open), *facts]
             return call(f"h{lemma.index}", *shown) if shown else f"h{lemma.index}"
         if not self.path and rounds == Term(".Succ", (lemma.size,)):
-            self.direct = lemma, args
+            self.direct = lemma, args, right
         clear = [self.sign(size) for size in sizes(self.by_index)]
         if None in clear:
             self.uncounted(sizes(self.by_index)[clear.index(None)])
@@ -1475,7 +1475,8 @@ def induct(plan, name, params, left, right, kind, source=None):
         raise Unsupported(f"{name}: no statement covers every round")
     formal = ", ".join([*(f"+{p}: {t}" for p, t in params.items()), *(f"{n}: {t}" for n, t in granted(plan.given).items())])
     goal, before = search.goal(left, right), []
-    first = search.direct
+    # A test that a fact decided before the loop is still open in the program itself.
+    first = search.direct[:2] if search.direct and search.direct[2] == right else None
     if query:
         first = None
         before, goal, proof = entered(plan, name, {**params}, outer, given, whole, ends, query, kind, source, search, proof)
