@@ -19,17 +19,17 @@ CASES = {
     "cg_sp_call_newnode": [
         ("write instead of a read", "2001420010e50e", "2001420010e60e"), ("another operand", "2001420110e50e", "2001420210e50e"),
         ("the unchecked function", "41cc046a", "41f4036a"), ("another limit for short numbers", "20114280015a0d002009210b", "20114281015a0d002009210b"),
-        ("bytes into the events", "41056a410410fd17", "41006a410410fd17"),
+        ("bytes into the events", "41056a410410fd17410410fd172802002109", "41006a410410fd17410410fd172802002109"),
     ],
     "cg_sp_call_2": [
         ("write instead of a read", "2001420010e50e", "2001420010e60e"), ("another operand", "2001420110e50e", "2001420210e50e"),
         ("the right operand twice", "2001200210e50e", "2001200310e50e"), ("the unchecked function", "42101a20052115", "42101a20042115"),
-        ("bytes into the events", "41056a410410fd17", "41006a410410fd17"),
+        ("bytes into the events", "41056a410410fd17410410fd17280200210d", "41006a410410fd17410410fd17280200210d"),
     ],
     "cg_sp_call_delete": [
         ("write instead of a read", "2001420010e50e", "2001420010e60e"), ("another operand", "2001200310e50e", "2001200410e50e"),
         ("the unchecked function", "41dc046a", "4184046a"), ("another limit for short numbers", "20144280015a0d00200c210e", "20144281015a0d00200c210e"),
-        ("bytes into the events", "41056a410410fd17", "41006a410410fd17"),
+        ("bytes into the events", "41056a410410fd17410410fd17280200210c", "41006a410410fd17410410fd17280200210c"),
     ],
 }
 
