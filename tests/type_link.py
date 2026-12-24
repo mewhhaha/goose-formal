@@ -110,38 +110,60 @@ fn both(s: State&, x: i64) { s.rows[x].next = x; s.own[x].next = x; }
 FIND = """s.rows[x].next = -1; var last = -1; var at = s.own[x].next;
 while at >= 0 && at < x { last = at; at = s.rows[at].next; }
 """
+# What one round of the search does, in the order of its assignments.
+NEXT = "S.apply(~S.column, S.member(v0, 0n), S.apply(~S.pair, v3, S.word(0n)))"
+AGAIN = "loop0_0(n, v0, v1, v2, v3)"
+WITHIN = "S.binary(S.And{}, S.Exact{}, S.binary(S.SignedGe{}, S.Exact{}, v3, S.word(0n)), S.binary(S.SignedLt{}, S.Exact{}, v3, v1))"
+
+
+def stored(table, value):
+    return (f"S.update(S.apply(~S.revise, S.member(v0, {table}n), S.apply(~S.pair, v1, S.apply(~S.pair, S.word(0n), {value}))), "
+            f"v0, {table}n)")
+
+
+BOTH = f"S.chain({stored(0, 'v1')}, +v0 => S.chain({stored(1, 'v1')}, +v0 => "
 SHAPES = [
-    ("s.rows[x].next = x; s.own[x].next = x;", "", True),
-    (FIND + "s.rows[x].next = at; if last < 0 { s.own[x].next = x; } else { s.rows[last].next = x; }", "", True),
-    # The rule for writers of one record reads a scalar field beside the tables.
-    ("s.rows[x].next = x; s.own[x].next = x; s.n = x;", "", True),
-    # A growing table, a result or a call beside the tables.
-    ("s.rows[x].next = x; s.own[x].next = x; s.small.push(x);", "", False),
-    ("s.rows[x].next = x; s.own[x].next = x; return x;", " -> i64", False),
-    ("s.n = x; both(s, x);", "", False),
-    ("s.rows[x].next = twice(x); s.own[x].next = x;", "", False),
-    # The kernel has no profile for a search beside one written table.
-    (FIND.replace("s.own[x].next", "0") + "s.rows[x].next = at;", "", False),
-    # Other loops over a chain do not have the meaning of this search.
+    ("s.rows[x].next = x; s.own[x].next = x;", "", ""),
+    (FIND + "s.rows[x].next = at; if last < 0 { s.own[x].next = x; } else { s.rows[last].next = x; }", "", ""),
+    # The general rule for writers of one record reads the statements in
+    # their order. A scalar field, a growing table, a result or a call may
+    # stand beside the tables.
+    ("s.rows[x].next = x; s.own[x].next = x; s.n = x;", "", ""),
+    ("s.rows[x].next = x; s.own[x].next = x; s.small.push(x);", "",
+     BOTH + "S.chain(S.update(S.apply(~S.push_row, S.member(v0, 2n), R.cons(v1, R.empty())), v0, 2n), +v0 => v0)))"),
+    ("s.rows[x].next = x; s.own[x].next = x; return x;", " -> i64", BOTH + "S.apply(~S.pair, v1, v0)))"),
+    ("s.n = x; both(s, x);", "", "S.chain(S.update(v1, v0, 3n), +v0 => S.chain(fn34(v0, v1), +v0 => v0))"),
+    ("s.rows[x].next = twice(x); s.own[x].next = x;", "",
+     f"S.chain({stored(0, 'fn24(v1)')}, +v0 => S.chain({stored(1, 'v1')}, +v0 => v0))"),
+    # Other loops over a chain do not have the meaning of the search. Each
+    # keeps its own test, its own assignments and its own final store.
+    (FIND.replace("s.own[x].next", "0") + "s.rows[x].next = at;", "",
+     f"S.choose({WITHIN}, S.bind(v3, +v2 => S.bind({NEXT}, +v3 => {AGAIN})), S.chain({stored(0, 'v3')}, +v0 => v0))"),
     (FIND.replace("last = at; at = s.rows[at].next;", "at = s.rows[at].next; last = at;")
-     + "s.own[x].next = last;", "", False),
-    (FIND.replace("last = at;", "last = x;") + "s.own[x].next = last;", "", False),
-    (FIND.replace("at >= 0 && ", "") + "s.own[x].next = last;", "", False),
-    (FIND.replace("at < x", "at <= x") + "s.own[x].next = last;", "", False),
+     + "s.own[x].next = last;", "",
+     f"S.choose({WITHIN}, S.bind({NEXT}, +v3 => S.bind(v3, +v2 => {AGAIN})), S.chain({stored(1, 'v2')}, +v0 => v0))"),
+    (FIND.replace("last = at;", "last = x;") + "s.own[x].next = last;", "",
+     f"S.choose({WITHIN}, S.bind(v1, +v2 => S.bind({NEXT}, +v3 => {AGAIN})), S.chain({stored(1, 'v2')}, +v0 => v0))"),
+    (FIND.replace("at >= 0 && ", "") + "s.own[x].next = last;", "",
+     f"S.choose(S.binary(S.SignedLt{{}}, S.Exact{{}}, v3, v1), S.bind(v3, +v2 => S.bind({NEXT}, +v3 => {AGAIN})), "
+     f"S.chain({stored(1, 'v2')}, +v0 => v0))"),
+    (FIND.replace("at < x", "at <= x") + "s.own[x].next = last;", "",
+     f"S.choose({WITHIN.replace('SignedLt', 'SignedLe')}, S.bind(v3, +v2 => S.bind({NEXT}, +v3 => {AGAIN})), "
+     f"S.chain({stored(1, 'v2')}, +v0 => v0))"),
 ]
 
 
 def shapes():
-    """Capture only the combinations of effects that the kernel can audit."""
+    """Changed updates and searches keep their own meaning."""
     with tempfile.TemporaryDirectory() as work:
         path = Path(work) / "shapes.goose"
-        for body, result, legal in SHAPES:
+        for body, result, model in SHAPES:
             path.write_text(f"{SMALL}fn edit(s: State&, x: i64){result} {{ {body} }}\n")
             run = subprocess.run([TESTS.parent / "gooxedo", "model", "--library", path, "edit"],
                                  capture_output=True, text=True)
-            if (run.returncode == 0) != legal or "Traceback" in run.stderr:
-                raise AssertionError(f"{body}: {run.stdout[-300:]}{run.stderr[-600:]}")
-    print("Rejected", sum(not legal for *_, legal in SHAPES), "unsupported table updates")
+            if run.returncode or model not in run.stdout:
+                raise AssertionError(f"{body}: {run.stdout}{run.stderr[-600:]}")
+    print("Read", sum(bool(model) for *_, model in SHAPES), "changed table updates in their own order")
 
 
 def check(folder):
