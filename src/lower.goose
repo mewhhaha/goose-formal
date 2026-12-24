@@ -8971,7 +8971,7 @@ recursive fn lift(ir: IR, f: Node, bindings: Binding[>..]&, id: i64, whole: bool
         part = next_operand(ir, n, part);
     }
     part = if n.kind == N_CALL { n.first } else { n.left };
-    var before = true;
+    var before = last >= 0;
     while part >= 0 {
         let p = ir.nodes[part];
         if part == last { before = false; }

@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT))
 from trusted import capture
 from tools import extractor
 
-HEADER = """struct Event { start: i32 = -1, operand: i32 = 0, opcode: u8 = 7 }
+HEADER = """struct Event { start: i32 = 0, operand: i32 = 0, opcode: u8 = 0 }
 struct Body { events: Event[>..]&, record_events: bool, code: u8[>..]&, spare: u8[>..]&, labels: i64[>..]&, depth: i64 }
 struct Prog { limit: i64, unused: i64, sizes: i64[>..]&, wide: bool }
 inline fn byte(out: u8[>..]&, value: i64) { out.push((value & 255) as u8); }
@@ -48,7 +48,7 @@ class Gen:
 
     def call(self, callee, names):
         name, _, beside = callee
-        return f"{name}({arguments(beside)}, {self.value(names, True)})"
+        return f"{name}({arguments(beside)}, {self.value(names, not self.rows[0])})"
 
     def value(self, names, simple=False):
         r = self.rng

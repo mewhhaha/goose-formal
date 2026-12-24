@@ -888,7 +888,7 @@ class Capture:
     @property
     def predicate(self):
         return (not self.reference and not self.word_cell and self.revision is None and self.receiver is None
-                and self.results == [1])
+                and self.results == [1] and not (self.emission and self.emission.get("procedure")))
 
     @property
     def records(self):

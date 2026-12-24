@@ -2979,7 +2979,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
         raise ValueError("inconsistent memory profile")
     predicate = (not signature.get("reference") and not signature.get("word_cell")
                  and signature.get("revision") is None and signature.get("receiver") is None
-                 and signature["results"] == [1])
+                 and signature["results"] == [1]
+                 and not (signature.get("emission") or {}).get("procedure"))
     result = "(Maybe -.Q2 -Bool)" if predicate else "Semantics_3a_Value"
     payload = "Bool" if predicate else "Semantics_3a_Atom"
     answer_tag = ".Some" if predicate else ".Semantics_3a_Good"
