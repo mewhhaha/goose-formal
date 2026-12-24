@@ -218,6 +218,7 @@
   {"function": "life_only_static", "module": "checker_lifetimes.goose", "contracts": "loops/life_only_static.json", "auto": true},
   {"function": "life_pop_holds", "module": "checker_lifetimes.goose", "contracts": "loops/life_pop_holds.json", "auto": true},
   {"function": "life_body_or_globals", "module": "checker_lifetimes.goose", "contracts": "loops/life_body_or_globals.json", "auto": true},
+  {"function": "opt_mark_guard_pos", "module": "optimizer.goose", "contracts": "loops/opt_mark_guard_pos.json", "auto": true},
   {"function": "ws_callees_subset", "module": "watch_session.goose", "contracts": "loops/ws_callees_subset.json", "auto": true},
   {"function": "life_build_find_small", "module": "checker_lifetimes.goose", "contracts": "loops/life_build_find_small.json", "auto": true},
   {"function": "check_find_binding", "module": "checker.goose", "contracts": "loops/check_find_binding.json", "auto": true},

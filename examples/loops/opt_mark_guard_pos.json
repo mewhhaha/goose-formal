@@ -1,0 +1,6 @@
+[
+  {"function": "opt_mark_guard_pos", "requires":
+    ["&&", ["signed>=", ["len", ["field", "bs", "guards"]], 0],
+      ["each", "i", ["field", "bs", "guards"], 0, ["field", "bs", "glen"],
+        ["&&", ["signed>=", "i", 0], ["signed<", "i", ["len", ["field", "bs", "guards"]]]]]]}
+]
