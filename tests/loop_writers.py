@@ -53,6 +53,24 @@ CASES = {
             ("go on behind the return", "0c010b", "0c000b", (ROWS, 0, 5, False))]),
         (((), 0, 9, True, 3), ((), 0, 5, True), []),
     ],
+    # rows; kind
+    "mark": [
+        ((ROWS, 3), (((3, 0, 1), (4, 0, 1), (3, 2, 1), (5, 0, 1)),), []),
+        (((), 3), ((),), []),
+    ],
+    # rows, seen; kind
+    "shift": [
+        (((((3, 7, 1), (4, 8, 0))), False, 9), (((9, 7, 1), (4, 0, 1)), True), []),
+        ((((4, 8, 0),), False, 9), (((4, 0, 1),), False), []),
+    ],
+    # rows, last; kind
+    "take": [
+        ((((4, 1, 0), (3, 2, 0), (3, 5, 0)), 9, 3), (((4, 1, 0), (3, 2, 1), (3, 5, 0)), 1), []),
+    ],
+    # rows, bits; at
+    "cover": [
+        ((((4, 1, 1), (3, 2, 0), (3, 5, 1)), ((6,), (8,)), 1), (((4, 1, 1), (3, 2, 0), (3, 5, 1)), ((6,), (13,))), []),
+    ],
 }
 
 
@@ -156,7 +174,7 @@ def verify():
 
 
 def refused(work, compiler):
-    """A loop beside a growing table, and loops without a table that bounds them."""
+    """A loop beside a growing table, loops without a table that bounds them, and stores to a row in use."""
     bad = work / "loops.goose"
     bad.write_text("""struct Row { kind: i32, next: i64 }
 root struct Stack { rows: Row[>..], used: i64, last: i64 }
@@ -173,18 +191,32 @@ fn calls(s: Stack&, n: i64) {
 fn open(s: Stack&, n: i64) {
     while s.last > n { s.last -= 1; }
 }
+fn items(s: Stack&, n: i64) {
+    for row in s.rows { if row.next == n { s.rows[0].next = 7; } s.last = row.next; }
+}
+fn counted(s: Stack&, n: i64) {
+    for row, i in s.rows { s.rows[i].next = n; s.last = row.next; }
+}
+fn named(s: Stack&, n: i64) {
+    for i in 0..s.rows.len { let row = s.rows[i]; s.rows[i].next = n; s.last = row.next; }
+}
+fn set(s: Stack&, i: i64, n: i64) { s.rows[i].next = n; }
+fn through(s: Stack&, n: i64) {
+    for row, i in s.rows { set(s, i, n); s.last = row.next; }
+}
 """)
     ir = json.loads(subprocess.check_output([compiler, "--library", "-O2", "--check", "--dump-ir", bad]))
     lookup = capture.Selector(ir)
     for name, why in (("grows", "a table that grows"), ("cuts", "moves through a table"),
-                      ("calls", "moves through a table"), ("open", "moves through a table")):
+                      ("calls", "moves through a table"), ("open", "moves through a table"),
+                      ("items", "borrowed"), ("counted", "borrowed"), ("named", "borrowed"), ("through", "")):
         try:
             lookup.capture(name, general=True)
         except ValueError as error:
             assert why in str(error), error
         else:
             raise AssertionError(f"accepted {name}")
-    print("Refused four loops without a limit")
+    print("Refused four loops without a limit, and four stores to a table whose row has a name")
 
 
 if __name__ == "__main__":

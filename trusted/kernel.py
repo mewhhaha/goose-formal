@@ -15,7 +15,7 @@ from .capture import (REPORTERS, SCALAR_ROWS, TYPES, by_value, called_queries, e
                       value_positions, walk_parameter, walk_parameters)
 from .contracts import read_contracts, render, return_value
 from .layout import Reader, aggregate_loops, audit_layout, describe, layout, skip_body
-from .loops import write_limits
+from .loops import stores_words, write_limits
 
 
 VERDICT = "ALL PROOFS CHECK"
@@ -3073,7 +3073,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                                 or writer and (writer.get("loop_bound") or writer.get("growth"))):
                 value = f"(Semantics_3a_word64 {name})"
                 name = f"(Semantics_3a_bits64 {name})"
-            if t in (4, 8) and root.get("stores") == [0]:
+            if t in (4, 8) and stores_words(root):
                 value = f"(Semantics_3a_word32 {name})"
                 name = f"(Semantics_3a_bits32 {name})"
             slot = constructor("Wasm_3a_" + kind, name)

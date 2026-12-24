@@ -17,6 +17,7 @@ from pathlib import Path
 import proof_search
 from proof_paths import _reduction_lock, replace, terms
 from proof_terms import FUNCTION, Book, Neutral, Term, Unsupported
+from proof_terms import variables as all_variables
 
 ALIASES = {
     "Semantics": "S", "Goose": "G", "Wasm": "W", "Bits": "B", "Signed": "Z", "Model": "M", "Capture": "C",
@@ -60,7 +61,8 @@ def var(name):
 
 
 def variables(term):
-    return {t.name[1:] for t in terms(term) if t.name.startswith("$")}
+    """Every variable in a term, also in a continuation that waits for a value."""
+    return {name[1:] for name in all_variables(term)}
 
 
 def head(term):

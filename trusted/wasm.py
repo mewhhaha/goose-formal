@@ -14,7 +14,7 @@ from .capture import (by_value, called_queries, chain, leaves, limited_queries, 
                       output_bytes, packed_bytes, projected_records, read_only, row, self_calls, value_positions)
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
                      initialized_output, output_imports, saves_page_mark, scan_binding, skip_body)
-from .loops import compiled_shape, local_width, source_shape
+from .loops import compiled_shape, local_width, source_shape, stores_words
 from .obligations import offset_cases
 
 
@@ -753,7 +753,7 @@ class Target:
                         tag == "Wide" and (capture.counter_loop or capture.writer.get("loop_bound")
                                            or capture.writer.get("growth"))):
                     value = f"S.bits64({value})"
-                if t in (4, 8) and capture.stores == [0]:
+                if t in (4, 8) and stores_words(capture.evidence["functions"][0]):
                     value = f"S.bits32({value})"
                 slot = f"W.{tag}{{{value}}}"
             if capture.writer and i == 0 and capture.writer.get("record"):

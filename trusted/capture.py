@@ -11,7 +11,7 @@ import re
 
 from . import slots
 from .general_loops import GeneralLoops
-from .loops import loop_limits, write_limits
+from .loops import loop_limits, stores_words, write_limits
 from .numeral import integer
 
 
@@ -1190,7 +1190,7 @@ class Capture:
             if ty in (5, 9) and (self.arithmetic or self.counter_loop
                                   or self.writer and (self.writer.get("loop_bound") or self.writer.get("growth"))):
                 tag = "word64"
-            if ty in (4, 8) and self.stores == [0]:
+            if ty in (4, 8) and stores_words(self.evidence["functions"][0]):
                 # A stored 32-bit argument has to be the word that reaches memory.
                 tag = "word32"
             if i == self.output_input:

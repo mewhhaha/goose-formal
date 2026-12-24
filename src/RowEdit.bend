@@ -154,6 +154,10 @@ def narrow_sum(+n: Nat, +a: Nat, +b: Nat) -> {S.sum(n,a,b) == B.low(n,S.sum(n,a,
   %Equal.sym(Nat,n,Nat.add(n,0n),padding(n)) : {S.sum(n,a,b) == B.low(n,S.sum(_,a,b)) : Nat}
   Equal.sym(Nat,B.low(n,S.sum(Nat.add(n,0n),a,b)),S.sum(n,a,b),N.reduced(n,0n,a,b))
 
+# A narrow store of an argument that already has its width.
+def low_again(+n: Nat, +x: Nat) -> {B.low(n,x) == B.low(n,B.low(n,x)) : Nat}:
+  Equal.sym(Nat,B.low(n,B.low(n,x)),B.low(n,x),B.recover(n,B.low(n,x),B.low_fits(n,x)))
+
 def impossible(-T: Type, wrong: {True{} == False{} : Bool}) -> T:
   Empty.absurd(T,%wrong : Bool.pick(Type,_,Unit,Empty) Unit{})
 

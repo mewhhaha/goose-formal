@@ -12150,7 +12150,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, general
             if memory { "view" } else { "extent" }
         } else if (cell || ty == I64 || ty == U64) && (has_loop(ir, f) || arithmetic || growth_loop(ir, f)) {
             "word64"
-        } else if (ty == I32 || ty == U32) && mixed_record(ir, f) {
+        } else if (ty == I32 || ty == U32) && (mixed_record(ir, f) || general && f.left < 0 && contains_loop(ir, f.right)) {
             // A stored 32-bit argument has to be the word that reaches memory.
             "word32"
         } else { "word" };

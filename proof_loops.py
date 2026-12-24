@@ -51,6 +51,9 @@ class LoopBook(Book):
             rounds = self.quote(args[0])
             if rounds != Term("#", (0,)) and not (self.known and rounds.name == "#") and not (rounds.name == ".Succ" and rounds.args[0].name.startswith("$")):
                 return self.wrap_call(fn, args)
+        if fn == "Bits_3a_disjoin" and self.quote(args[0]) == Term("#", (64,)):
+            # Its definition for 64 bits, which the emitted code uses directly.
+            return super().invoke("Bits_3a_word__or", args)
         return super().invoke(fn, args)
 
 
@@ -321,11 +324,13 @@ def small(term):
     if term.name == "Bits_3a_low" and term.args[0] == Term("#", (64,)):
         return term.args[1] if term.args[1].name == "#" else None
     if term.name not in ("Bits_3a_extend", "Semantics_3a_multiply", "Semantics_3a_sum", "Semantics_3a_difference",
-                         "Semantics_3a_safe", "Signed_3a_compare"):
+                         "Semantics_3a_safe", "Signed_3a_compare", "Signed_3a_high"):
         return None
     if not all(a.name == "#" and a.args[0] < 8192 for a in term.args if a not in (Term(".Semantics_3a_Plus"), Term(".Semantics_3a_Minus"))):
         return None
     numbers = [a.args[0] for a in term.args if a.name == "#"]
+    if term.name == "Signed_3a_high":
+        return Term(".False") if len(numbers) == 2 and numbers[1] < 2 ** numbers[0] else None
     if term.name == "Bits_3a_extend":
         return term.args[2] if numbers[:2] == [31, 32] else None
     if term.name == "Signed_3a_compare":
@@ -366,6 +371,8 @@ class Loop(Search):
         self.settled = {}
         # Negative numbers, with the name of the fact.
         self.negative = {}
+        # The passed test of the index, for later reads and stores in the round.
+        self.there = {}
 
     def sign(self, term):
         """The proof that a number has a clear sign bit, or None."""
@@ -434,6 +441,8 @@ class Loop(Search):
                         return self.rewrite(left, right, asked, Term(".False"), f"Equal.sym(Bool,Cmp.is_lt({order}),False{{}},{fact})")
                     if asked.name == "Cmp.is__ge":
                         return self.rewrite(left, right, asked, Term(".True"), f"not_less({order},{fact})")
+            if fact := self.there.get(test):
+                return self.rewrite(left, right, test, Term(".LT"), call("Equal.sym", "Cmp", self.text.show(test), "LT{}", fact))
             if tests := self.interval(left, right, test):
                 return self.bounded(left, right, *tests)
             if self.kind == "Bool" and (found := self.nonnegative(side)):
@@ -462,6 +471,12 @@ class Loop(Search):
                 if same := self.by_index[i].kept.get(table.name[1:]):
                     return Term(term.name, (same,)), f"k{i}{table.name[1:]}"
             return None
+        if term.name == "Signed_3a_high" and term.args[0] == Term("#", (6,)):
+            count_ = term.args[1]
+            if count_.name == "Bits_3a_masked" and count_.args[0] == Term("#", (64,)) and count_.args[2] == Term("#", (63,)):
+                return Term(".False"), call("Trailing.count", self.text.show(count_.args[1]))
+        if term.name == "Bits_3a_low" and term.args[1].name == term.name and term.args[0] == term.args[1].args[0]:
+            return term.args[1], call("E.low_again", *map(self.text.show, term.args[1].args))
         if edit := row_edit(self.book, term):
             after, lemma, args, facts = edit
             return after, call(lemma, *map(self.text.show, args), *facts)
@@ -637,8 +652,13 @@ class Loop(Search):
                 shown = f"Empty.absurd({self.goal(*sides)},b{index})"
             else:
                 self.path.append(f"{test.pretty()} = {case[0][1:]};")
+                if case == go and lemma.way == "up":
+                    self.there[test] = f"at{index}"
                 shown = self.prove(*map(self.simplify, sides))
                 self.path.pop()
+                if self.there.pop(test, None):
+                    self.memo = {key: text for key, text in self.memo.items()
+                                 if not text or not re.search(rf"\bat{index}\b", text)}
                 if case == go and lemma.way == "down":
                     shown = f"\n      (b{index},+in{index}) = b{index}\n      {shown}"
             body += f"    case {' '.join(c[1:] + '{}' if c else '_' for c in case)}: {shown}\n"
@@ -648,9 +668,11 @@ class Loop(Search):
         show = self.text.show
         turn = f"Count.{relation}({','.join(parts)},{following},r{index},{show(size)})"
         kinds = [f"+{n}: {'Bool' if n == 'exact' else 'Cmp'}" for n in parts]
-        name = self.helper([*self.binders(values, facts), *kinds, f"+{following}: Nat", f"b{index}: {turn}"], goal, body)
+        again = re.search(rf"\bat{index}\b", body)
+        same = [f"+at{index}: {{{show(test)} == inside : Cmp}}"] if again else []
+        name = self.helper([*self.binders(values, facts), *kinds, f"+{following}: Nat", f"b{index}: {turn}", *same], goal, body)
         proof = f"Count.{proof}(r{index},{show(at)},{show(size)},{self.sign(size)},b{index})"
-        return call(name, *values, *(n for n, _ in facts), *map(show, (*parts.values(), step)), proof)
+        return call(name, *values, *(n for n, _ in facts), *map(show, (*parts.values(), step)), proof, *["{==}"] * len(same))
 
     def falls(self, left, right, test):
         """Whether a test compares an index that counts down with the end of its loop."""
@@ -963,6 +985,7 @@ class Loop(Search):
                     facts[f"t{i}{x}"] = tally(lemma, f"r{i}" if done else f"1n+r{i}", f"z{i}{x}" if done else x)
             facts.update(same_lengths(lemma))
             facts[f"h{i}"] = hypothesis(self.by_index, lemma, f"r{i}")
+        facts.update({f"+{n}": f"{{{show(test)} == LT{{}} : Cmp}}" for test, n in self.there.items()})
         for test, (name, case, kind) in self.seen.items():
             facts[f"+{name}"] = f"{{{case}{{}} == {show(test)} : {kind}}}"
         facts = [(n, t) for n, t in facts.items() if re.search(rf"\b{n.strip('+')}\b", body)]
@@ -971,7 +994,7 @@ class Loop(Search):
         return [p for p in self.params if p in self.base or p in free], [(n.strip("+"), t) for n, t in facts]
 
     def binders(self, values, facts):
-        many = {*self.clear.values(), *self.settled.values(), *self.negative.values(), *self.limits.values(),
+        many = {*self.there.values(), *self.clear.values(), *self.settled.values(), *self.negative.values(), *self.limits.values(),
                 *copied(self.by_index), *(n for n, _, _ in self.seen.values())}
         return ([f"+{v}: {self.params[v]}" for v in values]
                 + [f"{'+' if n in many or n.startswith('in') else ''}{n}: {t}" for n, t in facts])
@@ -1402,6 +1425,7 @@ import ./Guard.bend as H
 import ./Countdown.bend as Count
 import ./Falling.bend as Falling
 import ./RowEdit.bend as E
+import ./Trailing.bend as Trailing
 import ./Model.bend as M
 import ./Capture.bend as C
 import ./Safety.bend as Safety
@@ -1431,6 +1455,7 @@ import ./Countdown.bend as Count
 import ./Falling.bend as Falling
 import ./LoopFrames.bend as Frames
 import ./RowEdit.bend as E
+import ./Trailing.bend as Trailing
 {SIGNS}
 {runs}
 
