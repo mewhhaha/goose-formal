@@ -227,7 +227,7 @@ class Planner:
         self.trace = Trace(tables, callees, place, rows)
         self.quiet = CELLS if rows else BYTES
         self.callees = callees
-        self.opened = {}
+        self.opened, self.stored = {}, set()
 
     def lent(self, node):
         if node[0] != "Call":
@@ -261,7 +261,10 @@ class Planner:
                 inside = self.items(body)
                 trace.stack = kept
             # The locals that hold the address of a table's header before the node.
-            headers = {i: v[1] for i, v in before[0].items() if v and v[0] == "at" and v[2:] == (False,)}
+            # A local that the code stored itself needs no new binding.
+            headers = {i: v[1] for i, v in before[0].items() if v and v[0] == "at" and v[2:] == (False,) and i not in self.stored}
+            if node[0] == "Step" and node[1][0] in ("Set", "Tee"):
+                self.stored.add(node[1][1])
             found.append({"height": height, "parts": parts, "uses": uses, "inside": inside, "lent": lent,
                           "headers": headers, "mentions": list(mentions(node))})
         return found
