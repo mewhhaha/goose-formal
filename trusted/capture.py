@@ -4281,8 +4281,8 @@ class Projection(GeneralLoops):
                             "expected a returned number")
                     return done(f"G.Return{{{answer(self.term(value['id'], scope))}}}")
             if n["kind"] == 27:
-                require(n["type_id"] == 0 and n["coerced_type"] == n["captures"] == -1
-                        and row(self.nodes, n["left"])["type_id"] == 1, "expected a boolean guard")
+                require(n["type_id"] == 0 and n["coerced_type"] == n["captures"] == -1 and n["right"] >= 0
+                        and row(self.nodes, n["left"])["type_id"] == 1, "expected a boolean guard and a body")
                 self.lift(fn, row(self.nodes, n["left"]), scope, entry, steps, spend, whole=True)
                 guard = self.term(n["left"], scope)
                 arms = []
