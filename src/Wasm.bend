@@ -476,6 +476,10 @@ def prepare(ls: Locals, base: State) -> State:
       Editing{Saved{}, fields}
     # Bindings are pushed in parameter order. Below parameter zero
     # a nested call may retain its caller's environment.
+    case SetAt{0n, value, VariablesAt{places, Mutable{ptr, 0n, fields}, rest}}:
+      Editing{Saved{}, fields}
+    case VariablesAt{places, Mutable{ptr, 0n, fields}, rest}:
+      Editing{Saved{}, fields}
     case SetAt{0n, value, rest}:
       base
     case SetAt{i, value, rest}:
@@ -574,20 +578,23 @@ def read_flag(ls: Locals, +a: Nat, +b: Nat, +c: Nat) -> Slot:
 
 # The address of a module variable. Any other address has no value here, so
 # a number that only looks like one ends the run.
-def place(places: Places, +a: Nat, +b: Nat, +c: Nat, +ptr: Nat, +fields: Slot) -> Slot:
+def place(places: Places, +a: Nat, +b: Nat, +c: Nat, +written: Bool, +ptr: Nat, +fields: Slot) -> Slot:
   match places:
     case NoPlace{}:
       Unknown{}
-    case Place{x, y, z, at, rest}:
+    case Place{x, y, z, +at, rest}:
       same = Bool.and(Nat.is_eq(a,x), Bool.and(Nat.is_eq(b,y), Nat.is_eq(c,z)))
-      Bool.pick(Slot, same, Record{ptr, at, fields}, place(rest, a, b, c, ptr, fields))
+      found = Bool.pick(Slot, written, Mutable{ptr, at, fields}, Record{ptr, at, fields})
+      Bool.pick(Slot, same, found, place(rest, a, b, c, written, ptr, fields))
 
 def variable(ls: Locals, +a: Nat, +b: Nat, +c: Nat) -> Slot:
   match ls:
     case SetAt{i, v, prev}:
       variable(prev, a, b, c)
     case VariablesAt{places, Record{ptr,0n,fields}, prev}:
-      place(places, a, b, c, ptr, fields)
+      place(places, a, b, c, False{}, ptr, fields)
+    case VariablesAt{places, Mutable{ptr,0n,fields}, prev}:
+      place(places, a, b, c, True{}, ptr, fields)
     case _:
       Unknown{}
 
@@ -6751,7 +6758,7 @@ def observe_enlarged(f: Flow) -> S.Value:
     case _: S.Fault{}
 
 def run_resizes(+code: Code, +ls: Locals, m: Nat) -> S.Value:
-  start : Flow = Run{ls,EmptyStack{},initial(get(ls,0n))}
+  start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
   observe_enlarged(drive(~enlarge_advance,~enlarge_loop,code,start,m,10n,10n,allowance(code)))
 
 # A function can also search a list threaded through one of the arrays,

@@ -684,7 +684,9 @@ class Target:
             if capture.evidence["functions"][0].get("guarded_push"):
                 # The machine starts from the reserved table of the first cell.
                 order.sort(key=lambda item: not item[1].get("table", {}).get("append"))
+            moved = dict(places(layout)) if layout.get("variables") else {}
             for i, field in reversed(order):
+                offset = moved[1024 + field["offset"]] if moved else field["offset"]
                 if table := field.get("table"):
                     columns = column_slots(table["columns"])
                     if "procedure" in self.metadata and index != capture.written:
@@ -697,18 +699,18 @@ class Target:
                             columns = f"W.Reserved{{{columns}}}"
                     elif capture.rebuild:
                         if field["ordinal"] != capture.rebuild["extent"]:
-                            columns = f"W.Growable{{{field['offset']}n, {columns}}}"
+                            columns = f"W.Growable{{{offset}n, {columns}}}"
                     elif table.get("append"):
                         if count := self.metadata.get("reserved_rows"):
                             columns = f"W.Batch{{{count}n, {columns}}}"
                         columns = f"W.Reserved{{{columns}}}"
                     elif table.get("grow"):
-                        columns = f"W.Growable{{{field['offset']}n, {columns}}}"
+                        columns = f"W.Growable{{{offset}n, {columns}}}"
                     elif capture.slice_edit or capture.rewrites or index in capture.stores or field["ordinal"] in (capture.keyed or ()):
                         if table.get("push"):
                             arena = "True" if self.metadata["push_arena"] else "False"
                             columns = columns.replace("W.Unknown{}", f"W.Append{{W.Spare{{{arena}{{}}}}}}")
-                        columns = f"W.SliceAt{{{field['offset']}n, {columns}}}"
+                        columns = f"W.SliceAt{{{offset}n, {columns}}}"
                     elif capture.revision is not None and field["ordinal"] != capture.revision:
                         columns = f"W.ReadOnly{{{columns}}}"
                     if packed_bytes(table):
@@ -728,9 +730,6 @@ class Target:
                     value = f"S.bits64(p{i})" if capture.masked_field(field) else f"p{i}"
                     slot = f"W.{tag}{{{value}}}"
                 shown[i] = slot
-                offset = field["offset"]
-                if layout.get("variables"):
-                    offset = dict(places(layout))[1024 + offset]
                 if "reference" in field:
                     stored = field["reference"]["offset"]
                     inner = f"W.Cell{{{field['offset']}n, {slot}, {inner}}}"
@@ -831,7 +830,8 @@ class Target:
             names.append(f"image{i}")
             params.append(f"image{i}: Nat")
         if self.metadata.get("result_abi") == "indirect":
-            index = len(capture.evidence["functions"][0]["params"])
+            entry = capture.evidence["functions"][0]
+            index = len(entry["params"]) - holds_variables(entry)
             names.append("dest")
             params.append("dest: Nat")
             locals_ = f"W.SetAt{{{index}n, W.Dest{{dest, 0n}}, {locals_}}}"

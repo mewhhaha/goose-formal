@@ -62,7 +62,7 @@ def number(op):
     return {"True32": 1, "False32": 0, "Count64": 32}.get(op[0])
 
 
-PUSH = {"Small32", "Large32", "Static32", "Literal32", "Negative32", "True32", "False32", "Const64", "Count64",
+PUSH = {"Small32", "Large32", "Static32", "Variable32", "Literal32", "Negative32", "True32", "False32", "Const64", "Count64",
         "Extended64", "Boundary64", "Power64", "Magnitude64", "MinusOne", "Mask16", "Mask32", "Product64",
         "ReadLimit", "Pages", "ReadAliases", "Ones64"}
 SAME = {"Eqz32", "Eqz64", "Wrap64", "Extend32", "ExtendS32", "Extend8", "Extend16", "Ctz64", "Grow"}

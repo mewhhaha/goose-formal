@@ -11681,6 +11681,8 @@ def project_root(ir, root, *, specialization=False, separate_masks=False, genera
         evidence["globals"] = flags
         parameters = [*parameters, *([1] * len(flags))]
     checked = {"root": root, "pointer_bytes": project.pointer_bytes}
+    if holds_variables(evidence["functions"][0]):
+        checked["module_record"] = project.module_record
     for key, table in tables.items():
         checked[key] = [table.used[i] for i in sorted(table.used)]
     walk_parameters(evidence["functions"][0])
@@ -11695,7 +11697,7 @@ def replay_rows(folder):
     """
     raw = (folder / "CheckedRows.json").read_text()
     checked = json.loads(raw)
-    ir = {"pointer_bytes": checked["pointer_bytes"]}
+    ir = {"pointer_bytes": checked["pointer_bytes"], "module_record": checked.get("module_record")}
     for key in TABLES:
         table = {}
         for item in checked[key]:
