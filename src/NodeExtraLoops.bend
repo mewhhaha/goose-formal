@@ -43,3 +43,67 @@ def scope(+size: Nat, +id: Nat, +p: N.Place, +fs: W.Slot) -> W.Locals:
 
 def state(+fs: W.Slot) -> W.State:
   W.Linking{W.Copying{W.Saved{},8288n,W.Unknown{}},fs,Nil{},W.FrameView{0n,4096n}}
+
+# The code behind the index of a block, loop or test in every level. The
+# list starts at the outer one.
+def pick(code: W.Code, n: Nat) -> W.Code:
+  match code n:
+    case W.End{} n: W.End{}
+    case W.Step{i,tail} n: pick(tail,n)
+    case W.Call{i,arity,callee,tail} n: pick(tail,n)
+    case W.Block{inner,tail} 0n: inner
+    case W.Loop{inner,tail} 0n: inner
+    case W.IfElse{yes,no,tail} 0n: yes
+    case W.If32{yes,no,tail} 0n: yes
+    case W.If64{yes,no,tail} 0n: yes
+    case W.IfVoid{yes,tail} 0n: yes
+    case W.Block{inner,tail} 1n+k: pick(tail,k)
+    case W.Loop{inner,tail} 1n+k: pick(tail,k)
+    case W.IfElse{yes,no,tail} 1n+k: pick(tail,k)
+    case W.If32{yes,no,tail} 1n+k: pick(tail,k)
+    case W.If64{yes,no,tail} 1n+k: pick(tail,k)
+    case W.IfVoid{yes,tail} 1n+k: pick(tail,k)
+
+def part(at: List<&2,Nat>, code: W.Code) -> W.Code:
+  match at:
+    case Nil{}: code
+    case n <> rest: part(rest,pick(code,n))
+
+# The part that looks an id up in the direct index and enlarges the index.
+def direct() -> W.Code:
+  part([2n,0n,0n],N.code())
+
+# The state behind the loop that enlarges the direct index.
+def behind(+size: Nat, +id: Nat, +p: N.Place, +fs: W.Slot, +direct: List<&2,List<&2,Nat>>) -> W.Locals:
+  W.SetAt{18n,W.Header{N.head(p,2n),W.Rows{N.data(p,2n),4n,W.Growable{28n,N.number_columns()},direct}},scope(size,id,p,fs)}
+
+# The state at the first block. The program has made room for its frame.
+def opened(+id: Nat, +p: N.Place, +fs: W.Slot) -> W.Flow:
+  W.Run{W.SetAt{17n,W.Frame{4096n},W.SetAt{16n,W.Frame{0n},W.SetAt{16n,W.Frame{8288n},W.SetAt{15n,W.Frame{0n},N.entry(id,p,fs)}}}},W.EmptyStack{},
+    W.Linking{W.Copying{W.Saved{},8288n,W.Unknown{}},fs,Nil{},W.Unknown{}}}
+
+# The same code with another block at that place. A proof about the code
+# around a block does not depend on the block.
+def put(code: W.Code, n: Nat, change: W.Code -> W.Code) -> W.Code:
+  match code n:
+    case W.End{} n: W.End{}
+    case W.Step{i,tail} n: W.Step{i,put(tail,n,change)}
+    case W.Call{i,arity,callee,tail} n: W.Call{i,arity,callee,put(tail,n,change)}
+    case W.Block{inner,tail} 0n: W.Block{change(inner),tail}
+    case W.Block{inner,tail} 1n+k: W.Block{inner,put(tail,k,change)}
+    case W.Loop{inner,tail} 0n: W.Loop{change(inner),tail}
+    case W.Loop{inner,tail} 1n+k: W.Loop{inner,put(tail,k,change)}
+    case W.IfElse{yes,no,tail} 0n: W.IfElse{change(yes),no,tail}
+    case W.IfElse{yes,no,tail} 1n+k: W.IfElse{yes,no,put(tail,k,change)}
+    case W.If32{yes,no,tail} 0n: W.If32{change(yes),no,tail}
+    case W.If32{yes,no,tail} 1n+k: W.If32{yes,no,put(tail,k,change)}
+    case W.If64{yes,no,tail} 0n: W.If64{change(yes),no,tail}
+    case W.If64{yes,no,tail} 1n+k: W.If64{yes,no,put(tail,k,change)}
+    case W.IfVoid{yes,tail} 0n: W.IfVoid{change(yes),tail}
+    case W.IfVoid{yes,tail} 1n+k: W.IfVoid{yes,put(tail,k,change)}
+
+def swap(inner: W.Code) -> W.Code:
+  put(N.code(),2n,a => put(a,0n,b => put(b,0n,c => inner)))
+
+def swapped() -> {swap(direct()) == N.code() : W.Code}:
+  {==}

@@ -69,14 +69,14 @@ def Path(~handle: W.Code -> W.Locals -> W.State -> W.Flow -> Nat -> Nat -> W.Flo
     case W.Step{i,tail} _ r _ W.Run{ls,s,st}:
       pick(r,W.note_advance(i,s,ls,st,m,budget),+g => q => Path(~handle,tail,T.held(g),q,T.bit(g),g,m,limit,inner,budget,k))
     case W.Block{+body,+tail} _ r _ W.Run{+ls,+s,+st}:
-      Across(r,W.restore(s,W.leave(run(~handle,body,W.Run{ls,W.EmptyStack{},st},m,limit,inner,budget))),+g => q => k => Path(~handle,tail,T.held(g),q,T.bit(g),g,m,limit,inner,budget,k),
-        r => k => Path(~handle,body,T.Bare{},r,False{},W.Run{ls,W.EmptyStack{},st},m,limit,inner,budget,+g => q => Path(~handle,tail,T.held(W.restore(s,W.leave(g))),q,T.bit(W.restore(s,W.leave(g))),W.restore(s,W.leave(g)),m,limit,inner,budget,k)),k)
+      Across(r,W.restore(s,W.leave(run(~handle,body,W.Run{ls,W.EmptyStack{},st},m,limit,inner,budget))),+g => q => k => Path(~handle,tail,T.held(g),q,T.bit(g),g,m,limit,inner,budget,+x => y => k(x,y)),
+        r => k => Path(~handle,body,T.Bare{},r,False{},W.Run{ls,W.EmptyStack{},st},m,limit,inner,budget,+g => q => Path(~handle,tail,T.held(W.restore(s,W.leave(g))),q,T.bit(W.restore(s,W.leave(g))),W.restore(s,W.leave(g)),m,limit,inner,budget,+x => y => k(x,y))),k)
     case W.Loop{+body,+tail} _ r _ W.Run{+ls,W.EmptyStack{},+st}:
-      Across(r,handle(body,ls,st,run(~handle,body,W.Run{ls,W.EmptyStack{},st},m,limit,inner,budget),m,limit),+g => q => k => Path(~handle,tail,T.held(g),q,T.bit(g),g,m,limit,inner,budget,k),
-        r => k => pick(r,handle(body,ls,st,run(~handle,body,W.Run{ls,W.EmptyStack{},st},m,limit,inner,budget),m,limit), +g => q => Path(~handle,tail,T.held(g),q,T.bit(g),g,m,limit,inner,budget,k)),k)
+      Across(r,handle(body,ls,st,run(~handle,body,W.Run{ls,W.EmptyStack{},st},m,limit,inner,budget),m,limit),+g => q => k => Path(~handle,tail,T.held(g),q,T.bit(g),g,m,limit,inner,budget,+x => y => k(x,y)),
+        r => k => pick(r,handle(body,ls,st,run(~handle,body,W.Run{ls,W.EmptyStack{},st},m,limit,inner,budget),m,limit), +g => q => Path(~handle,tail,T.held(g),q,T.bit(g),g,m,limit,inner,budget,+x => y => k(x,y))),k)
     case W.Call{index,+arity,+body,+tail} _ r _ W.Run{+ls,+s,+st}:
-      Across(r,answered(~handle,body,arity,ls,s,st,m,limit,inner,budget),+g => q => k => Path(~handle,tail,T.held(g),q,T.bit(g),g,m,limit,inner,budget,k),
-        r => k => T.base(W.shared(ls),b => T.called(W.invoke(body,arity,s,st,b),+c => Path(~handle,body,T.held(W.call_entry(c,inner)),r,T.bit(W.call_entry(c,inner)),W.call_entry(c,inner),m,W.call_limit(c,limit,inner),inner,W.unallocated(c,budget), +g => q => pick(q,W.note_call(body,arity,s,st,ls,m,W.restore(W.pending(arity,s),W.return_to(c,g,ls))),+h => p => Path(~handle,tail,T.held(h),p,T.bit(h),h,m,limit,inner,budget,k))))),k)
+      Across(r,answered(~handle,body,arity,ls,s,st,m,limit,inner,budget),+g => q => k => Path(~handle,tail,T.held(g),q,T.bit(g),g,m,limit,inner,budget,+x => y => k(x,y)),
+        r => k => T.base(W.shared(ls),b => T.called(W.invoke(body,arity,s,st,b),+c => Path(~handle,body,T.held(W.call_entry(c,inner)),r,T.bit(W.call_entry(c,inner)),W.call_entry(c,inner),m,W.call_limit(c,limit,inner),inner,W.unallocated(c,budget), +g => q => pick(q,W.note_call(body,arity,s,st,ls,m,W.restore(W.pending(arity,s),W.return_to(c,g,ls))),+h => p => Path(~handle,tail,T.held(h),p,T.bit(h),h,m,limit,inner,budget,+x => y => k(x,y)))))),k)
     case W.IfVoid{yes,tail} T.Over{+s} Turn{0n,True{},rest} b W.Run{+ls,u,+st}:
       {b == True{} : Bool} & Path(~handle,yes,T.Bare{},rest,False{},W.Run{ls,W.EmptyStack{},st},m,limit,inner,budget,+g => p => Path(~handle,tail,T.held(W.restore(s,W.leave(g))),p,T.bit(W.restore(s,W.leave(g))),W.restore(s,W.leave(g)),m,limit,inner,budget,k))
     case W.IfVoid{yes,tail} T.Over{+s} Turn{0n,False{},rest} b W.Run{+ls,u,+st}:
@@ -442,8 +442,8 @@ def along(~handle: W.Code -> W.Locals -> W.State -> W.Flow -> Nat -> Nat -> W.Fl
     case W.Loop{+body,+tail} _ r _ W.Run{+ls,W.EmptyStack{},+st}:
       +f = handle(body,ls,st,run(~handle,body,W.Run{ls,W.EmptyStack{},st},m,limit,inner,budget),m,limit)
       +found = handle(body,ls,st,run(~handle,body,W.Run{ls,W.EmptyStack{},st},m,limit,inner,budget),m,limit)
-      across(r,found,+g => q => k => Path(~handle,tail,T.held(g),q,T.bit(g),g,m,limit,inner,budget,k),
-        r => k => pick(r,handle(body,ls,st,run(~handle,body,W.Run{ls,W.EmptyStack{},st},m,limit,inner,budget),m,limit), +g => q => Path(~handle,tail,T.held(g),q,T.bit(g),g,m,limit,inner,budget,k)),k,goal,
+      across(r,found,+g => q => k => Path(~handle,tail,T.held(g),q,T.bit(g),g,m,limit,inner,budget,+x => y => k(x,y)),
+        r => k => pick(r,handle(body,ls,st,run(~handle,body,W.Run{ls,W.EmptyStack{},st},m,limit,inner,budget),m,limit), +g => q => Path(~handle,tail,T.held(g),q,T.bit(g),g,m,limit,inner,budget,+x => y => k(x,y))),k,goal,
         (@t: Route -> k(F.path(run(~handle,W.Loop{body,tail},W.Run{ls,W.EmptyStack{},st},m,limit,inner,budget)),t) -> goal),done,
         +g => rest => e => more => done => along(~handle,tail,T.held(g),rest,T.bit(g),g,m,limit,inner,budget,k,goal,t => out => done(t,carry(~handle,tail,found,g,t,m,limit,inner,budget,k,named(found,g,e),out)),{==},{==},more),
         r => ok => done => picked(r,f,+g => q => Path(~handle,tail,T.held(g),q,T.bit(g),g,m,limit,inner,budget,k),goal,q => then => along(~handle,tail,T.held(F.path(f)),q,T.bit(F.path(f)),F.path(f),m,limit,inner,budget,k,goal,
@@ -451,8 +451,8 @@ def along(~handle: W.Code -> W.Locals -> W.State -> W.Flow -> Nat -> Nat -> W.Fl
     case W.Block{+body,+tail} _ r _ W.Run{+ls,+s,+st}:
       +f = run(~handle,body,W.Run{ls,W.EmptyStack{},st},m,limit,inner,budget)
       +found = W.restore(s,W.leave(run(~handle,body,W.Run{ls,W.EmptyStack{},st},m,limit,inner,budget)))
-      across(r,found,+g => q => k => Path(~handle,tail,T.held(g),q,T.bit(g),g,m,limit,inner,budget,k),
-        r => k => Path(~handle,body,T.Bare{},r,False{},W.Run{ls,W.EmptyStack{},st},m,limit,inner,budget,+g => q => Path(~handle,tail,T.held(W.restore(s,W.leave(g))),q,T.bit(W.restore(s,W.leave(g))),W.restore(s,W.leave(g)),m,limit,inner,budget,k)),k,goal,
+      across(r,found,+g => q => k => Path(~handle,tail,T.held(g),q,T.bit(g),g,m,limit,inner,budget,+x => y => k(x,y)),
+        r => k => Path(~handle,body,T.Bare{},r,False{},W.Run{ls,W.EmptyStack{},st},m,limit,inner,budget,+g => q => Path(~handle,tail,T.held(W.restore(s,W.leave(g))),q,T.bit(W.restore(s,W.leave(g))),W.restore(s,W.leave(g)),m,limit,inner,budget,+x => y => k(x,y))),k,goal,
         (@t: Route -> k(F.path(run(~handle,W.Block{body,tail},W.Run{ls,s,st},m,limit,inner,budget)),t) -> goal),done,
         +g => rest => e => more => done => along(~handle,tail,T.held(g),rest,T.bit(g),g,m,limit,inner,budget,k,goal,t => out => done(t,carry(~handle,tail,found,g,t,m,limit,inner,budget,k,named(found,g,e),out)),{==},{==},more),
         r => ok => done => along(~handle,body,T.Bare{},r,False{},W.Run{ls,W.EmptyStack{},st},m,limit,inner,budget,+g => q => Path(~handle,tail,T.held(W.restore(s,W.leave(g))),q,T.bit(W.restore(s,W.leave(g))),W.restore(s,W.leave(g)),m,limit,inner,budget,k),goal,
@@ -467,8 +467,8 @@ def along(~handle: W.Code -> W.Locals -> W.State -> W.Flow -> Nat -> Nat -> W.Fl
       +p = W.pending(arity,s)
       +g = W.note_call(body,arity,s,st,ls,m,W.restore(p,W.return_to(c,F.path(f),ls)))
       +found = answered(~handle,body,arity,ls,s,st,m,limit,inner,budget)
-      across(r,found,+g => q => k => Path(~handle,tail,T.held(g),q,T.bit(g),g,m,limit,inner,budget,k),
-        r => k => T.base(W.shared(ls),b => T.called(W.invoke(body,arity,s,st,b),+c => Path(~handle,body,T.held(W.call_entry(c,inner)),r,T.bit(W.call_entry(c,inner)),W.call_entry(c,inner),m,W.call_limit(c,limit,inner),inner,W.unallocated(c,budget), +g => q => pick(q,W.note_call(body,arity,s,st,ls,m,W.restore(W.pending(arity,s),W.return_to(c,g,ls))),+h => p => Path(~handle,tail,T.held(h),p,T.bit(h),h,m,limit,inner,budget,k))))),k,goal,
+      across(r,found,+g => q => k => Path(~handle,tail,T.held(g),q,T.bit(g),g,m,limit,inner,budget,+x => y => k(x,y)),
+        r => k => T.base(W.shared(ls),b => T.called(W.invoke(body,arity,s,st,b),+c => Path(~handle,body,T.held(W.call_entry(c,inner)),r,T.bit(W.call_entry(c,inner)),W.call_entry(c,inner),m,W.call_limit(c,limit,inner),inner,W.unallocated(c,budget), +g => q => pick(q,W.note_call(body,arity,s,st,ls,m,W.restore(W.pending(arity,s),W.return_to(c,g,ls))),+h => p => Path(~handle,tail,T.held(h),p,T.bit(h),h,m,limit,inner,budget,+x => y => k(x,y)))))),k,goal,
         (@t: Route -> k(F.path(run(~handle,W.Call{index,arity,body,tail},W.Run{ls,s,st},m,limit,inner,budget)),t) -> goal),done,
         +g => rest => e => more => done => along(~handle,tail,T.held(g),rest,T.bit(g),g,m,limit,inner,budget,k,goal,t => out => done(t,carry(~handle,tail,found,g,t,m,limit,inner,budget,k,named(found,g,e),out)),{==},{==},more),
         r => ok => done => along(~handle,body,T.held(entry),r,T.bit(entry),entry,m,most,inner,room,
