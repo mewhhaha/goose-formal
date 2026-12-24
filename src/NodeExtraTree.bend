@@ -370,9 +370,33 @@ def hashed(+k: Nat, +checked: Bool, +env: G.Env) ->
 def indexed(+k: Nat, +env: G.Env) -> {value(k,False{},index(),env) == M.indexed(G.lookup(env,0n),G.lookup(env,1n)) : S.Value}:
   {==}
 
+# Both sides stay names in this step, or the kernel unfolds them again.
+def sides(+k: Nat, +yes: G.Expr, +no: G.Expr, +r: S.Value, +id: S.Value) ->
+  {value(k,False{},G.Block{G.If{G.Binary{S.SignedGe{},G.Name{1n},G.Integer{0n}},yes,no}},G.Bind{1n,id,G.Bind{0n,r,G.EmptyEnv{}}}) ==
+    S.choose(S.binary(S.SignedGe{},S.Exact{},id,S.word(0n)),value(k,False{},yes,G.Bind{1n,id,G.Bind{0n,r,G.EmptyEnv{}}}),value(k,False{},no,G.Bind{1n,id,G.Bind{0n,r,G.EmptyEnv{}}})) : S.Value}:
+  {==}
+
+def direct(+k: Nat, +env: G.Env, +r: S.Value, +id: S.Value, first: {G.lookup(env,0n) == r : S.Value}, second: {G.lookup(env,1n) == id : S.Value}) ->
+  {value(k,False{},index(),env) == M.indexed(r,id) : S.Value}:
+  %first : {value(k,False{},index(),env) == M.indexed(_,id) : S.Value}
+  %second : {value(k,False{},index(),env) == M.indexed(G.lookup(env,0n),_) : S.Value}
+  indexed(k,env)
+
+def other(+k: Nat, +checked: Bool, +env: G.Env, +r: S.Value, +id: S.Value, first: {G.lookup(env,0n) == r : S.Value}, second: {G.lookup(env,1n) == id : S.Value}) ->
+  {value(1n+k,False{},hash(checked),env) == M.hashed(checked,r,id,id) : S.Value}:
+  %first : {value(1n+k,False{},hash(checked),env) == M.hashed(checked,_,id,id) : S.Value}
+  %second : {value(1n+k,False{},hash(checked),env) == M.hashed(checked,G.lookup(env,0n),_,_) : S.Value}
+  hashed(k,checked,env)
+
+def shape(+checked: Bool) -> {G.Block{G.If{G.Binary{S.SignedGe{},G.Name{1n},G.Integer{0n}},index(),hash(checked)}} == tree(checked) : G.Expr}:
+  {==}
+
 # The captured program computes what the shared program computes.
 def evaluated(+k: Nat, +checked: Bool, +r: S.Value, +id: S.Value) ->
   {value(1n+k,False{},tree(checked),G.Bind{1n,id,G.Bind{0n,r,G.EmptyEnv{}}}) == S.choose(S.binary(S.SignedGe{},S.Exact{},id,S.word(0n)),M.indexed(r,id),M.hashed(checked,r,id,id)) : S.Value}:
-  +env : G.Env = G.Bind{1n,id,G.Bind{0n,r,G.EmptyEnv{}}}
-  %hashed(k,checked,env) : {value(1n+k,False{},tree(checked),env) == S.choose(S.binary(S.SignedGe{},S.Exact{},id,S.word(0n)),M.indexed(r,id),_) : S.Value}
-  {==}
+  %shape(checked) : {value(1n+k,False{},_,G.Bind{1n,id,G.Bind{0n,r,G.EmptyEnv{}}}) == S.choose(S.binary(S.SignedGe{},S.Exact{},id,S.word(0n)),M.indexed(r,id),M.hashed(checked,r,id,id)) : S.Value}
+  %direct(1n+k,G.Bind{1n,id,G.Bind{0n,r,G.EmptyEnv{}}},r,id,{==},{==}) :
+    {value(1n+k,False{},G.Block{G.If{G.Binary{S.SignedGe{},G.Name{1n},G.Integer{0n}},index(),hash(checked)}},G.Bind{1n,id,G.Bind{0n,r,G.EmptyEnv{}}}) == S.choose(S.binary(S.SignedGe{},S.Exact{},id,S.word(0n)),_,M.hashed(checked,r,id,id)) : S.Value}
+  %other(k,checked,G.Bind{1n,id,G.Bind{0n,r,G.EmptyEnv{}}},r,id,{==},{==}) :
+    {value(1n+k,False{},G.Block{G.If{G.Binary{S.SignedGe{},G.Name{1n},G.Integer{0n}},index(),hash(checked)}},G.Bind{1n,id,G.Bind{0n,r,G.EmptyEnv{}}}) == S.choose(S.binary(S.SignedGe{},S.Exact{},id,S.word(0n)),value(1n+k,False{},index(),G.Bind{1n,id,G.Bind{0n,r,G.EmptyEnv{}}}),_) : S.Value}
+  sides(1n+k,index(),hash(checked),r,id)

@@ -131,6 +131,8 @@ def Safety.total({total_args}):
 {automatic(capture, names[:len(capture.parameters)])}
 """
     params = ", ".join(names + ["m"] + (extra if target and capture.placed else []))
+    # The totality and the transport both need the entry condition then.
+    twice = "  +allowed = allowed\n" if target and capture.placed else ""
     modules["Verify.bend"] = check + f"""
 law certified:
 {context}  for +m: Nat
@@ -139,7 +141,7 @@ law certified:
     {{{machine} == {success} : {result}}})
 
 def certified({", ".join(names + ["m"] + extra)}):
-  R.together({payload}, {result}, answer => {success}, Model.run({args}),
+{twice}  R.together({payload}, {result}, answer => {success}, Model.run({args}),
     {machine}, Safety.total({total_args}),
     answer => ok => {transport}({params}, answer, ok))
 """
