@@ -869,6 +869,8 @@ def execution(book, capture, wasm, target):
 def proof(book, capture, contracts, expected, target, supplied_laws=False, wasm=None):
     params = {f"p{i}": capture.param_type(i) for i in range(len(capture.parameters))}
     names = list(params)
+    if target and proof_callees.applies(capture, wasm) and contracts and contracts.entry and expected is None:
+        return writer(book, capture, contracts, target, params, supplied_laws, wasm)
     args = ", ".join(names)
     entry = contracts and contracts.entry
     imports = (
@@ -1013,6 +1015,22 @@ def started(book, capture, wasm, names):
         natural(wasm["spare_bytes"]), natural(how["stack"]), book.unquote(record), book.unquote(fields)))
     split = how["depth"] or "steps" not in capture.emission
     return begun, (keys, place, record, fields, parts if split else None)
+
+
+def writer(book, capture, contracts, target, params, supplied_laws, wasm):
+    """The proofs of a caller whose callees have known results."""
+    book.sequential, names = True, list(params)
+    book.fuel, book.nodes = 100 * book.fuel, 100 * book.nodes
+    callees = proof_callees.Callees(book, capture, wasm, target)
+    helpers, witness, calls = proof_callees.total(book, capture, callees, names, params, bool(contracts.calls))
+    binders = ", ".join([*names, "allowed"])
+    repeat = "".join(f"  +{n} = {n}\n" for n in [*names, "allowed"])
+    script = [IMPORTS + "import ./Safety.bend as Safety\nimport ./LAWS.bend as L\n" + proof_callees.IMPORTS + proof_callees.TOTAL,
+              *helpers, proof_search.totality(binders, f"{repeat}  {witness}", supplied_laws),
+              proof_search.witness(capture, names, contracts.scope["entry"]["requires"])]
+    if calls:
+        script.append(f"def Safety.calls({binders}):\n{repeat}  {calls}")
+    return "\n\n".join(script) + "\n", execution(book, capture, wasm, target)
 
 
 def called(book, capture, wasm, target, machine, names, slots):

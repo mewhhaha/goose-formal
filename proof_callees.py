@@ -361,8 +361,9 @@ class Lending(Stages):
 class Body:
     """The captured body of a caller, with a variable for every callee that has a known result."""
 
-    def __init__(self, book, callees, names):
+    def __init__(self, book, callees, names, conditions=None, checked=False):
         self.book, self.callees = book, callees
+        self.conditions, self.checked = conditions, checked
         evidence = callees.capture.evidence
         words = {t["id"]: t["text"] for t in evidence["tokens"]}
         nodes = {n["id"]: n for n in evidence["nodes"]}
@@ -396,9 +397,23 @@ class Body:
         self.real = {}
         for index, body in list(self.bodies.items()):
             ready = self.book.quote(self.book.invoke("Goose_3a_prepare", (self.book.unquote(body), environment)))
-            name = Term(f"C.body{index}")
-            self.real[index] = (name if ready == body else Term("G.expand", (name, Term(".Goose_3a_EmptyEnv"))), ready)
+            self.real[index] = (self.spelled(index, body, ready), ready)
         return shape
+
+    def spelled(self, index, body, ready):
+        """The prepared body of a callee, by its name in the capture. A checked call tests its condition first."""
+        name, test = Term(f"C.body{index}"), None
+        if self.checked:
+            name = Term("K.enforce", (name, Term("Requires.rules")))
+            inner = self.book.quote(self.book.invoke("Contracts_3a_enforce", (
+                self.book.invoke(f"Capture_3a_body{index}", ()), self.book.invoke("Requires_3a_rules", ()))))
+            if body != inner:
+                if body.name != ".Goose_3a_If" or body.args[1] != inner:
+                    raise Unsupported("expected the condition of a call in front of its body")
+                test, body, ready = body, inner, ready.args[1]
+        if ready != body:
+            name = Term("G.expand", (name, Term(".Goose_3a_EmptyEnv")))
+        return name if test is None else Term(test.name, (test.args[0], name, test.args[2]))
 
     def run(self, shape, environment, policy):
         """The states of the source run in front of each call, and the result."""
@@ -434,7 +449,11 @@ class Body:
             events, enabled, code, params = (member(record, i) for i in (0, 1, 2, 25))
             values = [x.args[0] for x in (events, enabled, code, params, slot)]
             result = access(*values[:4], ACCESSES[name], values[4])
+            told = Term("N.accessed", (events.args[0], enabled.args[0], params.args[0], code.args[0], number(ACCESSES[name]), slot.args[0]))
             proof = f"N.registered({','.join(x.pretty() for x in values)},{ACCESSES[name]}n)"
+            if self.conditions:
+                proof = self.conditions.access(values, ACCESSES[name], here, told, self.checked)
+                return result, self.callees.lemma({**self.types, **self.conditions.given}, f"{{{here.pretty()} ==\n   {result.pretty()} : S.Value}}", [], proof)
             return result, self.callees.lemma(self.types, f"{{{here.pretty()} ==\n   {result.pretty()} : S.Value}}", [], proof)
         result, flags = self.callees.direct(replaced(call, hole, ready))
         if result is None:
@@ -479,24 +498,227 @@ def parameters(tree, functions, found):
     return found
 
 
-def source(book, callees, names, types, policy):
+def source(book, callees, names, types, policy, conditions=None, checked=False, name="source"):
     """A proof that the captured body has the returned value."""
     environment = book.invoke("Capture_3a_inputs", tuple(Term("$" + n) for n in names))
-    tree = book.quote(book.invoke("Capture_3a_tree", ()))
-    body = Body(book, callees, names)
+    tree, spelled = book.invoke("Capture_3a_tree", ()), Term("C.tree")
+    if checked:
+        tree = book.invoke("Contracts_3a_enforce", (tree, book.invoke("Requires_3a_rules", ())))
+        spelled = Term("K.enforce", (spelled, Term("Requires.rules")))
+    tree = book.quote(tree)
+    body = Body(book, callees, names, conditions, checked)
     body.types = types
     body.parameters = parameters(tree, body.functions, {})
     shape = body.prepared(tree, environment)
     states, value = body.run(shape, environment, book.unquote(policy))
-    helpers, proof = body.lemmas(states, value, "source")
+    helpers, proof = body.lemmas(states, value, name)
+    types = {**types, **(conditions.given if conditions else {})}
     binds, args = ", ".join(f"+{n}: {t}" for n, t in types.items()), ", ".join(types)
     given = f"C.inputs({', '.join(names)})"
     real = shape
-    for index, (spelled, _) in body.real.items():
-        real = replaced(real, Term(f"$b{index}"), spelled)
+    for index, (body_name, _) in body.real.items():
+        real = replaced(real, Term(f"$b{index}"), body_name)
     helpers += [
-        f"def prepared(+env: G.Env) ->\n  {{G.prepare(C.tree(),env) == {real.pretty()} : G.Expr}}:\n  {{==}}",
-        f"def meaning({binds}) ->\n  {{G.eval(C.tree(),{given},{policy.pretty()}) ==\n   {value.pretty()} : S.Value}}:\n"
-        f"  %Equal.sym(G.Expr,G.prepare(C.tree(),{given}),{real.pretty()},prepared({given})) :\n"
+        f"def {name}_prepared(+env: G.Env) ->\n  {{G.prepare({spelled.pretty()},env) == {real.pretty()} : G.Expr}}:\n  {{==}}",
+        f"def {name}_result({binds}) ->\n  {{G.eval({spelled.pretty()},{given},{policy.pretty()}) ==\n   {value.pretty()} : S.Value}}:\n"
+        f"  %Equal.sym(G.Expr,G.prepare({spelled.pretty()},{given}),{real.pretty()},{name}_prepared({given})) :\n"
         f"    {{G.execute(_,{given},{policy.pretty()}) ==\n     {value.pretty()} : S.Value}}\n  {proof}"]
-    return helpers, f"meaning({args})", value
+    return helpers, f"{name}_result({args})", value
+
+
+LIMIT = "Z.weight(31n)"
+
+
+class Conditions:
+    """The entry condition of a function, split into the facts that its callees need."""
+
+    def __init__(self, book, names, types, writer):
+        self.book, self.types, self.helpers = book, types, []
+        environment = book.invoke("Capture_3a_inputs", tuple(Term("$" + n) for n in names))
+        value = book.quote(book.invoke("Goose_3a_eval", (
+            book.invoke("Requires_3a_entry", ()), environment, wrap("Semantics_3a_Exact"))))
+        self.tests, self.value = self.split(value), value
+        inputs = f"C.inputs({', '.join(names)})"
+        self.given = {"allowed": f"{{G.eval(Requires.entry(),{inputs},S.Exact{{}}) == S.bit(True{{}}) : S.Value}}"}
+        self.binds = ", ".join(f"+{n}: {t}" for n, t in {**types, **self.given}.items())
+        self.args = ", ".join([*types, *self.given])
+        self.project()
+        self.buffer = writer
+        self.sizes = 0
+
+    def split(self, value):
+        """The tests that all have to hold, in order."""
+        no = good(Term(".Semantics_3a_Bit", (Term(".False"),)))
+        if value.name == "Semantics_3a_choose" and value.args[2] == no:
+            return self.split(value.args[0]) + self.split(value.args[1])
+        if value.name == ".Semantics_3a_Good" and value.args[0].name == ".Semantics_3a_Bit":
+            return [value.args[0].args[0]]
+        raise Unsupported("the entry condition is not a list of tests")
+
+    def project(self):
+        """A lemma for each test."""
+        tests = self.tests
+        if len(tests) == 1:
+            self.helpers.append(f"def test0({self.binds}) ->\n  {{{tests[0].pretty()} == True{{}} : Bool}}:\n  Room.holds({tests[0].pretty()},allowed)")
+            return
+        letters = [f"t{i}" for i in range(len(tests))]
+        shape = self.value
+        for name, test in zip(letters, tests):
+            shape = replaced(shape, test, Term("$" + name))
+        cases = [f"    case {' '.join(['True{}'] * len(tests))}: {{==}}"]
+        for i in reversed(range(len(tests))):
+            cases.append(f"    case {' '.join(['True{}'] * i + ['False{}'] + ['_'] * (len(tests) - i - 1))}: match ok:")
+        for i, test in enumerate(tests):
+            self.helpers += [
+                f"def held{i}({', '.join('+' + x + ': Bool' for x in letters)}, ok: Token.Active({shape.pretty()})) ->\n"
+                f"  {{t{i} == True{{}} : Bool}}:\n  match {' '.join(letters)}:\n" + "\n".join(cases),
+                f"def test{i}({self.binds}) ->\n  {{{test.pretty()} == True{{}} : Bool}}:\n"
+                f"  held{i}({', '.join(x.pretty() for x in tests)},Token.yes({self.value.pretty()},allowed))"]
+
+    def fitting(self, value):
+        """The position of the test that a number fits in 32 bits."""
+        bits = Term("Bits_3a_low", (number(32), value))
+        wanted = Term("Cmp.is__eq", (Term("Nat.cmp", (Term("Bits_3a_extend", (number(31), number(32), bits)), value)),))
+        return self.tests.index(wanted) if wanted in self.tests else None
+
+    def fits(self, value):
+        """A proof that a slot or the length of a buffer fits."""
+        at = self.fitting(value)
+        if at is not None:
+            return f"test{at}({self.args})"
+        if value.name == "#" and value.args[0] < 256:
+            return "{==}"
+        if value.name != "Semantics_3a_count":
+            raise Unsupported(f"no condition says that {value.pretty()} fits in 32 bits")
+        spare, proof = self.room(value.args[0])
+        return f"Room.fits({value.pretty()},Room.start({spare}n,{value.pretty()},{LIMIT},{proof}))"
+
+    def room(self, code):
+        """The bytes that may still follow, and a proof that they fit."""
+        if code.name == "Semantics_3a_concat":
+            before, added = code.args
+            spare, proof = self.room(before)
+            size, short = self.size(added)
+            if size > spare:
+                raise Unsupported("the entry condition leaves too few bytes for the code")
+            left = spare - size
+            return left, f"Room.grown({before.pretty()},{added.pretty()},{size}n,{left}n,{LIMIT},{short},{proof})"
+        length = Term("Semantics_3a_count", (code,))
+        for i, test in enumerate(self.tests):
+            if test.name == "Bool.not" and test.args[0].name == "Signed_3a_high" and test.args[0].args[0] == number(31):
+                total, spare = test.args[0].args[1], 0
+                while total.name == ".Succ":
+                    total, spare = total.args[0], spare + 1
+                if total.name == "Nat.add" and total.args[0].name == "#":
+                    spare, total = spare + total.args[0].args[0], total.args[1]
+                if total == length:
+                    whole = f"Nat.add({spare}n,{length.pretty()})"
+                    return spare, (f"Room.inside({whole},{LIMIT},Equal.trans(Bool,Nat.is_lt({whole},{LIMIT}),{test.pretty()},True{{}},"
+                                   f"Equal.sym(Bool,{test.pretty()},Nat.is_lt({whole},{LIMIT}),Z.within(31n,{whole})),test{i}({self.args})))")
+        raise Unsupported("no condition bounds the length of the code: " + "; ".join(t.pretty() for t in self.tests))
+
+    def size(self, added):
+        """The most bytes that a call adds, and a proof of it."""
+        items = elements(added)
+        if items is not None:
+            return len(items), "Unit{}"
+        if added.name == ".Con" and added.args[1].name == UNSIGNED:
+            return 11, f"Room.access_size({added.args[0].pretty()},{added.args[1].args[0].pretty()})"
+        if added.name == "Bool.pick":
+            _, flag, yes, no = added.args
+            most = max(self.size(yes)[0], self.size(no)[0])
+            if elements(yes) is not None and elements(no) is not None and flag.name.startswith("$"):
+                name, self.sizes = f"size{self.sizes}", self.sizes + 1
+                self.helpers.append(f"def {name}({flag.name[1:]}: Bool) -> Z.Below(S.count({added.pretty()}),{most + 1}n):\n"
+                                    f"  match {flag.name[1:]}:\n    case True{{}}: Unit{{}}\n    case False{{}}: Unit{{}}")
+                return most, f"{name}({flag.name[1:]})"
+        raise Unsupported("the size of an added part is not known: " + added.pretty()[:200])
+
+    def access(self, values, tag, here, told, checked):
+        """A proof of the result of an access under the exact policy."""
+        events, enabled, code, params, slot = values
+        length = Term("Semantics_3a_count", (code,))
+        texts = [x.pretty() for x in values]
+        a, b = f"Event.fits({length.pretty()})", f"Event.fits({slot.pretty()})"
+        ok = f"fitting({length.pretty()},{slot.pretty()},{self.fits(length)},{self.fits(slot)})"
+        read = f"I.read({','.join(texts)},{tag}n,{ok},{{==}})"
+        if not checked:
+            return read
+        active = f"I.access({params.pretty()},{slot.pretty()})"
+        return (f"Equal.trans(S.Value,{here.pretty()},I.source({events.pretty()},{active},{enabled.pretty()},{code.pretty()},{tag}n,{slot.pretty()}),{told.pretty()},\n"
+                f"    N.guarded({a},{b},{active},{enabled.pretty()},{events.pretty()},I.row({events.pretty()},{code.pretty()},{tag}n,{slot.pretty()}),"
+                f"S.bind(Parts.cast({tag}n),+v => IM.op({code.pretty()},v,{slot.pretty()})),Token.yes(Event.both({a},{b}),{ok})),\n    {read})")
+
+
+TOTAL = """import ./Contracts.bend as K
+import ./Event.bend as Event
+import ./EventInstruction.bend as I
+import ./EmissionRoom.bend as Room
+import ./Immediate.bend as IM
+import ./Model.bend as Model
+import ./Query.bend as Q
+import ./Requires.bend as Requires
+import ./Token.bend as Token
+"""
+FITTING = """def fitting(+n: Nat, +slot: Nat, small: {Event.fits(n) == True{} : Bool}, fits: {Event.fits(slot) == True{} : Bool}) ->
+  {Event.both(Event.fits(n),Event.fits(slot)) == S.bit(True{}) : S.Value}:
+  %Equal.sym(Bool,Event.fits(slot),True{},fits) : {Event.both(Event.fits(n),_) == S.bit(True{}) : S.Value}
+  %Equal.sym(Bool,Event.fits(n),True{},small) : {Event.both(_,True{}) == S.bit(True{}) : S.Value}
+  {==}"""
+CHOICES = """def choice(test: Bool, +x: S.Atom, +y: S.Atom) ->
+  {S.choose(S.bit(test),S.Good{x},S.Good{y}) == S.Good{Bool.pick(S.Atom,test,x,y)} : S.Value}:
+  match test:
+    case True{}: {==}
+    case False{}: {==}
+
+def branches(+test: Bool, +a: S.Value, +c: S.Value, +x: S.Atom, +y: S.Atom, yes: {a == S.Good{x} : S.Value}, no: {c == S.Good{y} : S.Value}) ->
+  {S.choose(S.bit(test),a,c) == S.Good{Bool.pick(S.Atom,test,x,y)} : S.Value}:
+  %Equal.sym(S.Value,a,S.Good{x},yes) : {S.choose(S.bit(test),_,c) == S.Good{Bool.pick(S.Atom,test,x,y)} : S.Value}
+  %Equal.sym(S.Value,c,S.Good{y},no) : {S.choose(S.bit(test),S.Good{x},_) == S.Good{Bool.pick(S.Atom,test,x,y)} : S.Value}
+  choice(test,x,y)"""
+
+
+def settled(value):
+    """The answer behind the tests that are left, and a proof that the value is this answer."""
+    if value.name == ".Semantics_3a_Good":
+        return value.args[0].pretty(), "{==}"
+    if value.name == "Semantics_3a_choose" and value.args[0].name == ".Semantics_3a_Good" and value.args[0].args[0].name == ".Semantics_3a_Bit":
+        test = value.args[0].args[0].args[0].pretty()
+        (x, yes), (y, no) = settled(value.args[1]), settled(value.args[2])
+        return (f"Bool.pick(S.Atom,{test},{x},{y})",
+                f"branches({test},{value.args[1].pretty()},{value.args[2].pretty()},{x},{y},{yes},{no})")
+    raise Unsupported("the conditions do not rule out every fault: " + value.pretty()[:300])
+
+
+def total(book, capture, callees, names, types, checks):
+    """The definitions that every allowed input has an answer, also with the callees' conditions checked."""
+    exact = Term(".Semantics_3a_Exact")
+    conditions = Conditions(book, names, types, None)
+    given = f"C.inputs({', '.join(names)})"
+    args, binds = conditions.args, conditions.binds
+    plain, result, value = source(book, callees, names, types, exact, conditions, False, "plain")
+    parts = [FITTING, CHOICES]
+    answer, proof = settled(value)
+    flags = [n for n in names if types[n] == "Bool"][len([n for n in names if types[n] == "Bool"]) - len(capture.globals):]
+    simple = ", ".join(f"+{n}: {t}" for n, t in types.items())
+    cases = "\n".join(f"    case {' '.join(x + '{}' for x in case)}: {{==}}" for case in product(("True", "False"), repeat=len(flags)))
+    same = f"  match {' '.join(flags)}:\n{cases}" if flags else "  {==}"
+    before = f"G.eval(C.tree(),{given},S.Exact{{}})"
+    model = f"Model.run({', '.join(names)})"
+    after = [
+        f"def modelled({simple}) ->\n  {{{model} == {before} : S.Value}}:\n{same}",
+        f"def answer({simple}) -> S.Atom:\n  {answer}",
+        f"def answered({binds}) ->\n  {{{model} == S.Good{{answer({', '.join(names)})}} : S.Value}}:\n"
+        f"  Equal.trans(S.Value,{model},{before},S.Good{{answer({', '.join(names)})}},modelled({', '.join(names)}),\n"
+        f"    Equal.trans(S.Value,{before},{value.pretty()},S.Good{{answer({', '.join(names)})}},\n      {result},\n      {proof}))"]
+    calls = None
+    if checks:
+        checked, second, other = source(book, callees, names, types, exact, conditions, True, "checked")
+        if other != value:
+            raise Unsupported("a callee's condition can fail")
+        tree = f"G.eval(K.enforce(C.tree(),Requires.rules()),{given},S.Exact{{}})"
+        plain += checked
+        calls = (f"Equal.trans(S.Value,{tree},{value.pretty()},{before},\n    {second},\n"
+                 f"    Equal.sym(S.Value,{before},{value.pretty()},{result}))")
+    return ([*parts, *conditions.helpers, *callees.helpers, *plain, *after],
+            f"(answer({', '.join(names)}),answered({args}))", calls)
