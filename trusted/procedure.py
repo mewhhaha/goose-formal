@@ -440,6 +440,9 @@ def plan(captured, bodies, located, indices, main, space, frames, moved=None):
     holds it at another offset, which `moved` gives.
     """
     own, peaks = frames
+    hidden = moved is not None
+    if not captured.records[captured.written].get("variables"):
+        moved = None  # They are only read. Another record is written.
     functions = captured.evidence["functions"]
     offsets = {f["ordinal"]: moved[1024 + f["offset"]] if moved else f["offset"] for f in captured.written_fields}
     back = {offsets[f["ordinal"]]: f["offset"] for f in captured.written_fields}
@@ -464,7 +467,7 @@ def plan(captured, bodies, located, indices, main, space, frames, moved=None):
                 name = names[index]
                 callees[index] = "resolve" if name.startswith("$resolve") else inlined(index) or "none"
         positions = record_positions(fn)
-        planner = Planner(tables, callees, positions[record_output(fn)], "steps" in emission, (moved or {}).items(),
+        planner = Planner(tables, callees, positions[record_output(fn)] - hidden, "steps" in emission, (moved or {}).items(),
                           {offsets[f["ordinal"]] for f in captured.written_fields if f.get("table", {}).get("mode") == "inline"})
         if "same" in fn:
             planner.trace.locals[fn["same"][0]] = ("at", offsets[fn["same"][1]], False)

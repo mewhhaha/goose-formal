@@ -21,6 +21,19 @@ CHANGES = {"cg_close_constructor": [
     ("count up", "42017d", "42017c"), ("another row", "2001a74103", "2003a74103"),
     ("wrong stride", "a74103746a", "a74102746a"),
     ("another field", "1741a9026a", "1741a1026a"), ("another value", "20032107", "20042107"),
+], "watch_chk_clear_syn_cache": [
+    ("one table twice", "4188a001", "41f09f01"),
+    ("one row left", "4188a001411810fd1721004100", "4188a001411810fd1721004101"),
+    ("cursor at the header", "20002802082001360200" "0b0b", "20002802082000360200" "0b0b"),
+], "watch_chk_note_call": [
+    ("another table", "4194a301", "41fca201"), ("another value", "2001a72106", "2000a72106"),
+    ("the free row to itself", "2004410810fd17290000", "2007410810fd17290000"),
+    ("cursor not moved", "20062008360200", "20062007360200"),
+    ("another length", "20032005360204", "20032002360204"),
+], "check_defer_pointee": [
+    ("another value", "2003210b", "2002210b"), ("half a row", "174118fc0a", "174110fc0a"),
+    ("cursor not moved", "2008200a360200", "20082009360200"),
+    ("another length", "20052007360204", "20052004360204"),
 ]}
 
 
@@ -119,7 +132,9 @@ def widths():
 
 def compiled(folder, name):
     subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
-    reject_wasm(folder, json.loads((folder / "receipt.json").read_bytes()), CHANGES[name], isolated=True)
+    # The generated proof of a longer function follows the run in a lemma of its own.
+    goal = "Target.execution" if name == "cg_close_constructor" else "ran"
+    reject_wasm(folder, json.loads((folder / "receipt.json").read_bytes()), CHANGES[name], goal, isolated=True)
 
 
 def check():

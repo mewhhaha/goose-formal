@@ -1752,7 +1752,7 @@ def decode(ir, captured, source, indices, module):
                 moved = dict(places(captured.records[0], meta["variable_step"]))
             meta["procedure"] = procedure.plan(captured, bodies, located, indices, main,
                                                lambda index: writer_space(ir, functions, index), frame_peaks(bodies, main, 48),
-                                               moved if variables else {})
+                                               moved if variables else None)
             meta["spare_bytes"] = meta["procedure"]["room"]
             if appends := emission.get("appends"):
                 positions = value_positions(functions[0])
