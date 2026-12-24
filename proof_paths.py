@@ -38,6 +38,17 @@ def replace(t, pivot, value):
     return Term(t.name, tuple(replace(a, pivot, value) for a in t.args))
 
 
+def closed_bits(t):
+    """The bits of a literal as a number and a width, or None."""
+    if t.name == "Bits_3a_truncate" and t.args[0].name == "#":
+        n = t.args[0].args[0]
+        bits = closed_bits(t.args[1])
+        return bits and (bits[0] & (1 << n) - 1, n)
+    if t.name == "Bits_3a_endpoint" and t.args[0].name == ".True" and t.args[1].name == "#" and t.args[1].args[0] <= 64:
+        return (1 << 64) - (1 << t.args[1].args[0]), 64
+    return None
+
+
 def full_width(t):
     """Drop a truncation to a width that a literal already has.
 
@@ -49,6 +60,18 @@ def full_width(t):
     t = Term(t.name, tuple(map(full_width, t.args)))
     if t.name == "Bits_3a_truncate" and t.args[1].name == "Bits_3a_expand" and t.args[0] == t.args[1].args[1]:
         return t.args[1]
+    # The machine joins two words with the same function under another name.
+    if t.name == "Bits_3a_disjoin" and t.args[0] == Term("#", (64,)):
+        return Term("Bits_3a_word__or", t.args)
+    if t.name == "Bits_3a_truncate" and (bits := closed_bits(t)):
+        value, width = bits
+        groups = Term(".Nil")
+        for shift in reversed(range(0, width, 7)):
+            groups = Term(".Con", (Term("#", (value >> shift & 127,)), groups))
+        return Term("Bits_3a_expand", (groups, Term("#", (width,))))
+    if (t.name == "Signed_3a_high" and t.args[0].name == t.args[1].name == "#"
+            and t.args[1].args[0] < 1 << min(t.args[0].args[0], 8)):
+        return Term(".False")
     if (t.name == "Bits_3a_low" and t.args[0].name == t.args[1].name == "#"
             and t.args[1].args[0] < 1 << min(t.args[0].args[0], 8)):
         return t.args[1]
@@ -506,6 +529,7 @@ class Search:
 
     def obligation(self, goal, *data):
         try:
+            data = tuple(map(full_width, data))
             if lemma := self.decimal(data):
                 return lemma
             if goal == "L.returns" and (lemma := self.product_limit(*data)):
@@ -719,6 +743,13 @@ def eligible(capture, contracts):
     if capture.built:
         return not (contracts and contracts.calls)
     if writes_record(capture):
+        return True
+    root = capture.evidence["functions"][0]
+    if capture.projected and capture.keyed is not None and not capture.results and root.get("pushes") and not (
+            root.get("idle_loops") or capture.emission):
+        return True
+    # Two fields packed into one word, as in a hash.
+    if capture.projected and not capture.tables and any("S.Join{" in d for d in capture.definitions):
         return True
     if (
         not (capture.tables or capture.arithmetic

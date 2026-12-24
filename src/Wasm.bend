@@ -1698,6 +1698,9 @@ def extend_count(+n: Nat, ls: Locals, s: Stack, +state: State) -> Flow:
     case Writing{sp, prefix, suffix, length, cursor, +spare, area}:
       next : State = Writing{sp, prefix, suffix, length, cursor, spare, area}
       Fork{Nat.is_le(n,spare), Run{ls, Push{Long{n}, s}, next}, Trap{}}
+    # Nothing bounds the count here, so only its low word is left.
+    case Plain{sp}:
+      Run{ls, Push{Extended{B.low(32n,n)}, s}, Plain{sp}}
     case _:
       Trap{}
 
@@ -1851,6 +1854,7 @@ def shl64(value: Slot, count: Nat) -> Slot:
     case Long{x} n: Shifted64{x,n}
     case Limit{True{},0n} n: Long{B.boundary(True{},B.low(6n,n))}
     case Extended{x} 32n: Raised{32n,x}
+    case Extended{x} n: Shifted64{x,n}
     case _ _: Unknown{}
 
 # Retain a possible packed pointer until a numeric consumer needs the

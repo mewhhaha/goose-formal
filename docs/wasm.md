@@ -1349,7 +1349,9 @@ A longer chain such as `a | b << 8 | c << 16 | d << 24` is a sequence of
 disjoint joins when every operand is widened from a narrower unsigned
 type and every shift equals the number of bits already gathered. The
 source capture checks those widths and counts. The Wasm evaluator tracks
-the same bounds on the partly assembled word. Any other shift stays an
+the same bounds on the partly assembled word. Two `u32` halves of a `u64`
+may also be written with the upper one first, as in
+`(high as u64) << 32 | (low as u64)`. Any other shift stays an
 ordinary OR in the source, or has no rule in the evaluator.
 
 ## Floating-point payloads

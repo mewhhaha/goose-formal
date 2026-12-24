@@ -10187,6 +10187,26 @@ class Projection:
         self.record(count)
         return low + high
 
+    def upper_first(self, n):
+        """Tell whether an OR puts one widened u32 above another, with the
+        upper one written first."""
+        if not (n["kind"] == 19 and n["integer"] == 50 and n["type_id"] == n["aux"] == 9
+                and n["symbol"] == n["coerced_type"] == n["captures"] == -1):
+            return False
+        shifted, low = (row(self.nodes, n[k]) for k in ("left", "right"))
+        if not (shifted["kind"] == 19 and shifted["integer"] == 43 and shifted["type_id"] == shifted["aux"] == 9
+                and shifted["symbol"] == shifted["coerced_type"] == shifted["captures"] == -1):
+            return False
+        high, count = (row(self.nodes, shifted[k]) for k in ("left", "right"))
+        if not (all(cast["kind"] == 45 and self.gathered(cast) == 32 for cast in (high, low))
+                and count["kind"] == 12 and count["type_id"] == 5
+                and count["coerced_type"] == -1 and count["integer"] == 32):
+            return False
+        for item, text in ((n, "|"), (shifted, "<<"), (high, "as"), (low, "as")):
+            require(self.record(item)["text"] == text, "expected two halves joined with a shift and OR")
+        self.record(count)
+        return True
+
     def join(self, n, scope):
         """Check the precise widening, shift and disjoint OR on two limbs."""
         ty = n["type_id"]
@@ -10673,6 +10693,9 @@ class Projection:
                 shifted = row(nodes, n["right"])
                 bits = row(nodes, shifted["right"])["integer"]
                 return f"G.Binary{{S.Join{{{bits}n, True{{}}}}, {term(n['left'])}, {term(shifted['left'])}}}"
+            if not self.separate and self.upper_first(n):
+                high = row(nodes, n["left"])["left"]
+                return f"G.Binary{{S.Join{{32n, False{{}}}}, {term(high)}, {term(n['right'])}}}"
             if n["aux"] == ty == row(nodes, n["left"])["type_id"] == row(nodes, n["right"])["type_id"]:
                 return f"G.Binary{{S.BitOr{{{TYPES[ty][3]}n}}, {term(n['left'])}, {term(n['right'])}}}"
             return self.join(n, scope)

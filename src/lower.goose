@@ -910,6 +910,22 @@ recursive fn gathered(ir: IR, n: Node) -> i64 {
     return low + high;
 }
 
+// Two u32 values in one u64, with the upper one written first:
+// `(high as u64) << 32 | (low as u64)`.
+fn upper_first(ir: IR, n: Node) -> bool {
+    if n.kind != N_BINARY || n.integer != 50 || n.ty != U64 || n.aux != U64 || n.symbol >= 0 || n.coerced >= 0 {
+        return false;
+    }
+    let shift = ir.nodes[n.left];
+    if shift.kind != N_BINARY || shift.integer != 43 || shift.ty != U64 || shift.aux != U64 ||
+       shift.symbol >= 0 || shift.coerced >= 0 { return false; }
+    let high = ir.nodes[shift.left];
+    let count = ir.nodes[shift.right];
+    let low = ir.nodes[n.right];
+    return high.kind == N_CAST && low.kind == N_CAST && gathered(ir, high) == 32 && gathered(ir, low) == 32 &&
+           count.kind == N_INTEGER && count.ty == I64 && count.coerced < 0 && count.integer == 32;
+}
+
 // Two fresh names for the results of one direct call.
 fn pair_bindings(ir: IR, n: Node) -> Node, Node {
     if n.first < 0 || ir.nodes[n.first].next < 0 || ir.nodes[n.right].kind != N_CALL {
@@ -2091,6 +2107,10 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         out.append(str("S.binary(S.Join{", ir.nodes[high.right].integer, "n, True{}}, S.Exact{}, "));
         expr(c, n.left, work, out); out.append(", ");
         expr(c, high.left, work, out); out.push(')');
+    } else if !edits(ir, c.function) && upper_first(ir, n) {
+        out.append("S.binary(S.Join{32n, False{}}, S.Exact{}, ");
+        expr(c, ir.nodes[n.left].left, work, out); out.append(", ");
+        expr(c, n.right, work, out); out.push(')');
     } else if n.kind == N_BINARY && (n.integer == 49 || n.integer == 50) && n.symbol < 0 &&
               n.ty == U32 && n.aux == U32 && ir.nodes[n.left].ty == U32 && ir.nodes[n.right].ty == I64 {
         let bit = flag_bit(ir, ir.nodes[n.right]);
