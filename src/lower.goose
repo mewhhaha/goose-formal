@@ -3658,7 +3658,11 @@ fn edit_action(c: Context, id: i64, work: Work&, out: u8[>..]&) {
         } else if (target.ty == I64 || target.ty == U64) &&
                   ((n.integer == 27 && n.right >= 0 && ir.nodes[n.right].ty == target.ty) ||
                    (n.integer == 35 && n.right < 0)) {
-            out.append(if target.ty == I64 { "S.binary(S.SignedSub{}, " } else { "S.binary(S.Sub{}, " });
+            if target.ty == I64 && work.general {
+                // The rounds of a loop bound the difference, which can be negative.
+                work.arithmetic = true;
+                out.append("S.calculate(S.Minus{}, False{}, ");
+            } else { out.append(if target.ty == I64 { "S.binary(S.SignedSub{}, " } else { "S.binary(S.Sub{}, " }); }
             out.append(str("S.Exact{}, S.member(v", c.cell, ", ", key, "n), "));
             if n.right < 0 { out.append("S.word(1n)"); }
             else { expr(c, n.right, work, out); }

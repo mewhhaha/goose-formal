@@ -4400,8 +4400,13 @@ class Projection(GeneralLoops):
             value = f"G.Compute{{S.Plus{{}}, False{{}}, G.Member{{{slot}n, {key}n}}, {value}}}"
         elif op != "=":
             require(ty in (5, 9) and op in ("-=", "--"), "unsupported record assignment")
-            tag = "SignedSub" if ty == 5 else "Sub"
-            value = f"G.Binary{{S.{tag}{{}}, G.Member{{{slot}n, {key}n}}, {value}}}"
+            if ty == 5 and self.general:
+                # The rounds of a loop bound the difference, which can be negative.
+                self.arithmetic = True
+                value = f"G.Compute{{S.Minus{{}}, False{{}}, G.Member{{{slot}n, {key}n}}, {value}}}"
+            else:
+                tag = "SignedSub" if ty == 5 else "Sub"
+                value = f"G.Binary{{S.{tag}{{}}, G.Member{{{slot}n, {key}n}}, {value}}}"
         return f"G.Update{{{slot}n, {key}n, {value}}}"
 
     def generic_helper(self, call):
