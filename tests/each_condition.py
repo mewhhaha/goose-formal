@@ -44,13 +44,13 @@ def meaning(expr, names, rows):
             at += 1
         raise Fault
     if op == "while":
-        these, _, starts, going, steps, test = args
+        these, _, starts, going, steps, test, *last = args
         if type(these) is str:
             these, starts, steps = [these], [starts], [steps]
         now = {x: value(e) for x, e in zip(these, starts)}
         for _ in range(len(rows) + 1):
             if not value(going, now.items()):
-                return True
+                return value(last[0], now.items()) if last else True
             if not value(test, now.items()):
                 return False
             # A step sees the new values of the names before it.
@@ -94,6 +94,7 @@ def conditions():
     yield WHILE(["n", "at"], [0, "from"], ["signed<", "n", "to"], [["i64.add", "n", 1], CELL("at")], inside)
     yield WHILE(["at", "n"], ["from", 0], ["signed<", "n", "to"], [CELL("at"), ["i64.add", "n", "at"]], ["signed<", "at", 7])
     yield WHILE("i", "to", ["signed>=", "i", 1], ["i64.sub", "i", 1], small(["i64.sub", "i", 1]))
+    yield [*WHILE(["n", "at"], [0, "from"], ["signed<", "n", "to"], [["i64.add", "n", 1], CELL("at")], inside), small("at")]
     yield EACH("i", 0, "to", WHILE("at", "i", inside, CELL("at"), ["signed<", "at", 4]))
 
 
@@ -105,7 +106,8 @@ def refused():
                   WHILE("i", 0, "i", "i", True), WHILE("to", 0, True, "to", True), WHILE("i", "i", True, "i", True),
                   WHILE("i", 0, True, True, True), WHILE(["i", "i"], [0, 0], True, ["i", "i"], True),
                   WHILE(["i", "j"], [0], True, ["i", "j"], True), WHILE(["i", "j"], [0, "i"], True, ["i", "j"], True),
-                  WHILE([], [], True, [], True), WHILE(["i"], 0, True, ["i"], True), WHILE("i", 0, True, "i", "i")):
+                  WHILE([], [], True, [], True), WHILE(["i"], 0, True, ["i"], True), WHILE("i", 0, True, "i", "i"),
+                  [*WHILE("i", 0, True, "i", True), "i"], [*WHILE("i", 0, True, "i", True), True, True]):
         try:
             contracts.condition(wrong, ARGS)
         except (ValueError, KeyError):

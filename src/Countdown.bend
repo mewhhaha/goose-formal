@@ -7,6 +7,7 @@ import ./ConstantWrap.bend as X
 import ./Edges.bend as E
 import ./LinkedGuard.bend as K
 import ./Positive.bend as P
+import ./RootPath.bend as R
 import ./Semantics.bend as S
 import ./Signed.bend as Z
 import ./SignedOrder.bend as O
@@ -304,3 +305,16 @@ def least() -> {Z.compare(Z.weight(63n),0n) == LT{} : Cmp}:
 
 def least32() -> {Z.compare(L.extend(31n,32n,Z.weight(31n)),0n) == LT{} : Cmp}:
   narrow(Z.weight(31n),E.min_sign(31n))
+
+def unmoved(n: Nat) -> {Nat.sub(n,0n) == n : Nat}:
+  match n:
+    case 0n: {==}
+    case 1n+k: {==}
+
+# A loop that counts down from a small number ends with 0 - 1.
+def below_zero(+k: Nat) -> {Z.high(k,S.difference(1n+k,0n,1n)) == True{} : Bool}:
+  %Equal.sym(Nat,Nat.sub(Z.mask(1n+k),0n),Z.mask(1n+k),unmoved(Z.mask(1n+k))) : {Z.high(k,_) == True{} : Bool}
+  R.signed(k)
+
+def minus_one() -> {Z.compare(S.difference(64n,0n,1n),0n) == LT{} : Cmp}:
+  negative(S.difference(64n,0n,1n),below_zero(63n))

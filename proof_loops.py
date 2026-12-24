@@ -272,9 +272,10 @@ def small(term):
     """The value of a calculation with numbers far below every limit, if it is one."""
     if term.name == "Bits_3a_low" and term.args[0] == Term("#", (64,)):
         return term.args[1] if term.args[1].name == "#" else None
-    if term.name not in ("Bits_3a_extend", "Semantics_3a_multiply", "Semantics_3a_sum", "Semantics_3a_safe", "Signed_3a_compare"):
+    if term.name not in ("Bits_3a_extend", "Semantics_3a_multiply", "Semantics_3a_sum", "Semantics_3a_difference",
+                         "Semantics_3a_safe", "Signed_3a_compare"):
         return None
-    if not all(a.name == "#" and a.args[0] < 8192 for a in term.args if a != Term(".Semantics_3a_Plus")):
+    if not all(a.name == "#" and a.args[0] < 8192 for a in term.args if a not in (Term(".Semantics_3a_Plus"), Term(".Semantics_3a_Minus"))):
         return None
     numbers = [a.args[0] for a in term.args if a.name == "#"]
     if term.name == "Bits_3a_extend":
@@ -285,6 +286,8 @@ def small(term):
     if term.name == "Semantics_3a_safe":
         return Term(".True") if len(numbers) == 3 and numbers[0] == 63 else None
     width, *factors = numbers
+    if term.name == "Semantics_3a_difference":
+        return Term("#", (factors[0] - factors[1],)) if width == 64 and factors[0] >= factors[1] else None
     value = math.prod(factors) if term.name == "Semantics_3a_multiply" else sum(factors)
     return Term("#", (value,)) if width == 64 and value < 8192 else None
 
@@ -788,15 +791,15 @@ def induct(plan, name, params, left, right, kind, source=None):
     formal = ", ".join(f"+{p}: {t}" for p, t in params.items())
     goal, before = search.goal(left, right), []
     first = search.direct
-    if source and first:
-        goal, before, proof = opened(plan, name, params, whole, right, kind, source, proof, *first)
+    if source:
+        goal, before, proof = opened(plan, name, params, whole, right, kind, source, proof, first)
     goals = [statement(plan, lemma, kind, bool(source and first) and lemma is first[0])
              for lemma in sorted((lemmas[k] for k in order), key=lambda x: x.index)]
     return "\n\n".join([*goals, *(texts[key][0] for key in order), *search.text.definitions, *search.helpers, *before,
                         f"def {name}({formal}) ->\n  {goal}:\n  {proof}\n"])
 
 
-def opened(plan, name, params, whole, right, kind, source, proof, lemma, args):
+def opened(plan, name, params, whole, right, kind, source, proof, first):
     """Reach the first loop of the source tree without running it.
 
     To compare two evaluations of a tree, the kernel runs a round of each loop
@@ -823,9 +826,16 @@ def opened(plan, name, params, whole, right, kind, source, proof, lemma, args):
     formal = ", ".join(f"+{p}: {t}" for p, t in params.items())
     names = ", ".join(params)
     variables_ = "".join(f"+{v.name[1:]}: G.Expr, " for v in loops.values())
-    reached = call(f"{lemma.name}_right", "1n+" + show(lemma.size), *map(show, args))
     goal = lambda value: f"{{{show(whole[0])} == {value} : {kind}}}"
-    before = [
+    before = []
+    if first:
+        lemma, args = first
+        reached = call(f"{lemma.name}_right", "1n+" + show(lemma.size), *map(show, args))
+    else:
+        # Tests come before the loop.
+        reached = f"{name}_value({names})"
+        before.append(f"def {name}_value({formal}) -> {kind}:\n  {show(right)}")
+    before += [
         f"def {name}_expanded({formal}) ->\n  {{{show(prepared)} == {show(expanded)} : G.Expr}}:\n  {{==}}",
         f"def {name}_reached({variables_}{formal}) ->\n  {{{show(around(start))} == {show(end)} : {kind}}}:\n  {{==}}",
         f"def {name}_source({formal}) ->\n  {{{show(whole[1])} == {reached} : {kind}}}:\n"
@@ -1033,7 +1043,8 @@ def machine_limits(capture, target):
 def witness(plan, capture, condition):
     """Give an input that meets the condition. Links in it can be negative, and then a chain ends."""
     lines = {"narrow": "+narrow: {Z.compare(B.extend(31n,32n,low),0n) == LT{} : Cmp}",
-             "wide": "+wide: {Z.compare(least,0n) == LT{} : Cmp}"}
+             "wide": "+wide: {Z.compare(least,0n) == LT{} : Cmp}",
+             "one": "+one: {Z.compare(S.difference(64n,0n,1n),0n) == LT{} : Cmp}"}
     limits = [n for n in dict.fromkeys(proof_search.literals(condition)) if n < 64]
     width = 1 + max([0, *(t.args[0] for t in terms(plan.book.quote(plan.book.unquote(Term("Requires_3a_entry"))))
                           if t.name == "#" and t.args[0] < 256)])
@@ -1060,7 +1071,8 @@ def witness(plan, capture, condition):
         term = Term("Goose_3a_eval", (Term("Requires_3a_entry"), Term("Capture_3a_inputs", sample), Term(".Semantics_3a_Exact")))
         search = Loop(plan, {"low": "Nat", "least": "Nat"}, "meets", "S.Value", {})
         search.negative = {Term("Bits_3a_extend", (Term("#", (31,)), Term("#", (32,)), var("low"))): "narrow",
-                          var("least"): "wide"}
+                           var("least"): "wide",
+                           Term("Semantics_3a_difference", tuple(Term("#", (n,)) for n in (64, 0, 1))): "one"}
         try:
             plan.book.known = True
             left = search.simplify(term)
@@ -1079,7 +1091,7 @@ def witness(plan, capture, condition):
   {proof}
 
 def Safety.satisfiable():
-  {"".join(f"({x}," for x in actual)}met(Z.weight(31n),Z.weight(63n),Count.least32(),Count.least()){")" * len(actual)}
+  {"".join(f"({x}," for x in actual)}met(Z.weight(31n),Z.weight(63n),Count.least32(),Count.least(),Count.minus_one()){")" * len(actual)}
 """])
     raise Unsupported("no simple input meets the condition")
 
