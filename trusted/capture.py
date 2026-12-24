@@ -3855,6 +3855,8 @@ class Projection(GeneralLoops):
             require(item["kind"] == 17 or root.get("emission", {}).get("procedure"),
                     "expected i64 name for scalar push")
             return "G.RowCell{" + self.term(item["id"], scope) + ", G.EmptyRow{}}"
+        if table["row"] == 4 and self.steps and item["kind"] == 17:
+            return "G.RowCell{" + self.term(item["id"], scope) + ", G.EmptyRow{}}"
         if table["row"] == 4:
             source = row(self.nodes, item["left"]) if item["kind"] == 45 else item
             require(item["kind"] == 45 and self.record(item)["text"] == "as" and not item["flags"] & 512
@@ -4218,6 +4220,8 @@ class Projection(GeneralLoops):
         tables = {f["ordinal"]: f["table"] for f in projected_records(entry)[record_output(entry)]["observed"] if f.get("table")}
         if self.steps:
             changed = {*effect["pushes"], *effect["pops"], *effect["revises"], *effect["clears"]}
+            for k in effect["revises"]:
+                tables[k]["revise"] = True
             # A name for a row stands for the values it had at its declaration.
             require(not changed & set(effect.pop("held")), "a row is borrowed from a table that changes")
             require(changed | set(effect["stores"]) or effect["calls"] or effect["appends"], "expected a change of the record")
@@ -4285,6 +4289,9 @@ class Projection(GeneralLoops):
                     require([value["type_id"]] == entry["results"], "wrong return types")
                 else:
                     self.lift(fn, value, scope, entry, steps, spend)
+                    if self.steps and value["type_id"] == 4 and entry["results"] == [5] and value["kind"] == 17:
+                        # Goose widens an i32 answer without a node of its own.
+                        return done(f"G.Return{{{answer(f'G.Widen32{{{self.term(value['id'], scope)}}}')}}}")
                     require(value["type_id"] == 5 and entry["results"] == [5]
                             or self.steps and value["type_id"] in (1, 4) and entry["results"] == [value["type_id"]],
                             "expected a returned number")
@@ -7583,7 +7590,7 @@ class Projection(GeneralLoops):
         ty = index["type_id"]
         op = {("=", 36): "=", ("|=", 32): "BitOr", ("&=", 31): "BitAnd"}.get((token["text"], action["integer"]))
         require(slot in self.editable and action["symbol"] == -1 and op is not None
-                and value["type_id"] == ty in ((5, 9) if op != "=" else (4, 5, 8, 9))
+                and value["type_id"] == ty in ((5, 9) if op != "=" else (1, 4, 5, 8, 9))
                 and index["coerced_type"] == index["captures"] == index["third"] == -1,
                 "expected an existing scalar element assignment")
         base, table = self.row_index(index, scope, scalar=True)
@@ -7606,6 +7613,10 @@ class Projection(GeneralLoops):
                 rhs = f"G.Binary{{S.AndNot64{{}}, {old}, {self.term(value['left'], scope)}}}"
             else:
                 rhs = f"G.Binary{{S.{op}{{64n}}, {old}, {rhs}}}"
+        if ty == 1:
+            # Rows hold integers. A bool is stored as the byte 1 or 0.
+            self.flag_columns.add(slot)
+            rhs = f"G.If{{{rhs}, G.Integer{{1n}}, G.Integer{{0n}}}}"
         change = f"G.Pair{{{i}, G.Pair{{G.Integer{{0n}}, {rhs}}}}}"
         return f"G.Update{{{slot}n, {key}n, G.Revise{{{base}, {change}}}}}"
 

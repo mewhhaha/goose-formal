@@ -1009,6 +1009,17 @@ def stores_column(action, field, nodes):
     return header is not index and header["kind"] == 21 and header["symbol"] == field
 
 
+def stepped_revisions(capture, record):
+    """List the tables of a record whose existing elements a record procedure replaces."""
+    root = capture["functions"][0]
+    emission = root.get("emission") or {}
+    if "revises" not in emission:
+        return []
+    projected = root["projected"]
+    written = [projected, *projected.get("others", [])][emission.get("written", 0)]
+    return emission["revises"] if written["id"] == record["id"] else []
+
+
 def record_owners(capture, record, nodes):
     """Collect the parameters that name the exclusive record in any function."""
     owners = set()
@@ -2142,13 +2153,17 @@ def projected_fields(capture, record, stored=None):
             elif ty not in TYPES or ty == 12:
                 writable = capture["functions"][0].get("link") == "chain"
                 entry = capture["functions"][0]
-                keyed = i in entry.get("keyed", [])
+                stepped = i in stepped_revisions(capture, record)
+                keyed = stepped or i in entry.get("keyed", [])
                 rebuild = entry.get("rebuild")
                 rewrites = [rebuild["table"], rebuild["rows"]] if rebuild else entry.get("rewrites") or []
                 revision = entry.get("revision") == i or keyed or i in rewrites
                 owners = {nodes[nodes[fn["root"]]["first"]]["symbol"] for fn in capture["functions"]
                           if rebuild and fn.get("projected", {}).get("id") == record["id"]}
-                if keyed or revision and components[ty]["kind"] == 6:
+                if stepped:
+                    owners |= {n["symbol"] for n in siblings(nodes[entry["root"]]["first"], nodes)
+                               if n["kind"] == 4 and n["type_id"] == record["id"]}
+                elif keyed or revision and components[ty]["kind"] == 6:
                     for fn in capture["functions"]:
                         if (fn.get("revision") != i and i not in fn.get("keyed", [])
                                 or fn.get("projected", {}).get("id") != record["id"]):

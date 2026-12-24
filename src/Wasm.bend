@@ -1516,6 +1516,15 @@ def growth_store(width: Nat, offset: Nat, stack: Stack, ls: Locals, n: Nat,
       Fork{Nat.is_eq(pos,size),Run{ls,s,out},Trap{}}
     case _ _ _ _ _ _ _: Trap{}
 
+# A four-byte element goes directly to the reserved arena slot. The
+# length store publishes it, as for one i64 element or a copied record.
+def store_element(x: Nat, ls: Locals, s: Stack, state: State) -> Flow:
+  match state:
+    case Writing{sp,Nil{},Nil{},0n,0n,4n,Area{top,mem,Building{4n,1n,layout,Column{0n,0n,Dword{},Unknown{}},xs,Nil{},False{},Nil{}}}}:
+      area : Workspace = Area{top,mem,Building{4n,1n,layout,Unknown{},xs,[S.Scalar{x}],True{},Nil{}}}
+      Run{ls,s,Writing{sp,Nil{},Nil{},0n,0n,4n,area}}
+    case _: Trap{}
+
 def store32(offset: Nat, stack: Stack, ls: Locals, state: State) -> Flow:
   match offset stack state:
     case off Push{SavedOffset{x,i},Push{NewCell{at,cols,index},s}} st:
@@ -1536,6 +1545,9 @@ def store32(offset: Nat, stack: Stack, ls: Locals, state: State) -> Flow:
       stage(Nat.add(at,off),4n,S.Scalar{0n},ls,s,st)
     case off Push{AllOnes32{},Push{Frame{at},s}} st:
       stage(Nat.add(at,off),4n,S.Ones{32n},ls,s,st)
+    case 0n Push{Offset{x},Push{Frontier{0n,4n},s}} st: store_element(B.low(32n,x),ls,s,st)
+    case 0n Push{Full32{x},Push{Frontier{0n,4n},s}} st: store_element(x,ls,s,st)
+    case 0n Push{Small{x},Push{Frontier{0n,4n},s}} st: store_element(B.low(32n,x),ls,s,st)
     case 0n Push{Frontier{next, n}, Push{Pool{}, s}} Writing{sp, prefix, suffix, length, cursor, spare, area}:
       Run{ls, s, Writing{sp, prefix, suffix, length, next, spare, area}}
     case 4n Push{Used{next,n},Push{addr,s}} Writing{sp,prefix,suffix,length,cursor,spare,area}:
@@ -8316,19 +8328,10 @@ def append_route(mine: Bool, i: Instr, s: Stack, ls: Locals, +st: State, +fields
     case True{}: rejoin(step_with(i,s,ls,Editing{Saved{},fields},m,budget),st)
     case False{}: retain(step_with(i,s,ls,st,m,budget),fields,Nil{},Unknown{})
 
-# A four-byte element goes directly to the reserved arena slot. The
-# length store publishes it, as for one i64 element or a copied record.
-def store_element(x: Nat, ls: Locals, s: Stack, state: State) -> Flow:
-  match state:
-    case Writing{sp,Nil{},Nil{},0n,0n,4n,Area{0n,mem,Building{4n,1n,layout,Column{0n,0n,Dword{},Unknown{}},xs,Nil{},False{},Nil{}}}}:
-      area : Workspace = Area{0n,mem,Building{4n,1n,layout,Unknown{},xs,[S.Scalar{B.low(32n,x)}],True{},Nil{}}}
-      Run{ls,s,Writing{sp,Nil{},Nil{},0n,0n,4n,area}}
-    case _: Trap{}
-
 def append_step(+i: Instr, +s: Stack, +ls: Locals, +st: State, +fields: Slot, m: Nat, budget: Nat) -> Flow:
   match i s:
     case Store32{0n} Push{Offset{x},Push{Frontier{0n,4n},t}}:
-      retain(store_element(x,ls,t,st),fields,Nil{},Unknown{})
+      retain(store_element(B.low(32n,x),ls,t,st),fields,Nil{},Unknown{})
     case Store64{} Push{Limit{True{},0n},Push{Frame{at},t}}:
       retain(stage(at,8n,S.Ones{64n},ls,t,st),fields,Nil{},Unknown{})
     case op t: append_route(record_operand(op,t),op,t,ls,st,fields,m,budget)

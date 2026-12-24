@@ -3305,7 +3305,7 @@ fn emit_scan(c: Context, decl: Node, scan: Node, work: Work&, out: u8[>..]&) {
 // An integer or byte table has no columns. Its element is the entire row.
 fn element_assignment(ir: IR, n: Node) -> bool {
     return n.kind == N_ASSIGN && n.left >= 0 && ir.nodes[n.left].kind == N_INDEX &&
-           (ir.nodes[n.left].ty == U8 || scalar_element(ir.nodes[n.left].ty));
+           (ir.nodes[n.left].ty == U8 || ir.nodes[n.left].ty == BOOL || scalar_element(ir.nodes[n.left].ty));
 }
 
 fn column_assignment(ir: IR, n: Node) -> bool {
@@ -3315,9 +3315,17 @@ fn column_assignment(ir: IR, n: Node) -> bool {
     return target.kind == N_MEMBER && target.left >= 0 && ir.nodes[target.left].kind == N_INDEX;
 }
 
+// Rows hold integers. A Boolean is stored as the byte 1 or 0.
+fn stored_value(c: Context, id: i64, work: Work&, out: u8[>..]&) {
+    if c.ir.nodes[id].ty != BOOL { expr(c, id, work, out); return; }
+    out.append("S.choose(");
+    expr(c, id, work, out);
+    out.append(", S.word(1n), S.word(0n))");
+}
+
 // An element of an embedded integer table. Compound assignments read
 // the current element at the same index before replacing it.
-fn edit_cell(c: Context, n: Node, work: Work&, out: u8[>..]&) {
+fn edit_cell(c: Context, n: Node, work: Work&, out: u8[>..]&, receiver: i64 = -1) {
     let ir = c.ir;
     let row = ir.nodes[n.left];
     let base = ir.nodes[row.left];
@@ -3328,7 +3336,8 @@ fn edit_cell(c: Context, n: Node, work: Work&, out: u8[>..]&) {
         reject(ir, n, "expected an existing scalar element assignment");
     }
     let slot, key = table_member(c, base, work);
-    if slot != c.cell || ir.types[base.ty].flags != 0 { reject(ir, base, "write outside exclusive table"); }
+    let owner = if receiver >= 0 { receiver } else { c.cell };
+    if slot != owner || ir.types[base.ty].flags != 0 { reject(ir, base, "write outside exclusive table"); }
     out.append(str("S.update(S.apply(~S.revise, S.member(v", slot, ", ", key, "n), S.apply(~S.pair, "));
     if ir.nodes[row.right].ty == I32 { out.append("S.widen32("); }
     expr(c, row.right, work, out);
@@ -3344,7 +3353,7 @@ fn edit_cell(c: Context, n: Node, work: Work&, out: u8[>..]&) {
         out.append(", ");
         expr(c, if clear { value.left } else { n.right }, work, out);
         out.push(')');
-    } else { expr(c, n.right, work, out); }
+    } else { stored_value(c, n.right, work, out); }
     out.append(str("))), v", slot, ", ", key, "n)"));
 }
 
@@ -11963,11 +11972,12 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
             out.append(str(", +v", latest(bindings, name.symbol), " => "));
             close++;
         } else if n.kind == N_ASSIGN {
-            if ir.steps && column_assignment(ir, n) && !embedded_element(ir, n) {
+            if ir.steps && column_assignment(ir, n) {
                 // The address of the row is taken before the right side runs.
                 if n.right >= 0 && emits_inside(ir, n.right, 32, false) { reject(ir, n, "effect in an assignment to a row"); }
                 out.append("S.chain(");
-                edit_column(ctx, n, work, out, work.edited);
+                if embedded_element(ir, n) { edit_cell(ctx, n, work, out, work.edited); }
+                else { edit_column(ctx, n, work, out, work.edited); }
                 out.append(str(", +v", work.edited, " => "));
                 close++;
                 id = ir.nodes[id].next;
@@ -12048,7 +12058,8 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
             let kind = emission_kind(ir, call, 32);
             let number = n.kind == N_VARIABLE || (returned && f.left >= 0);
             // Goose widens an i32 answer without a node of its own.
-            if returned && f.left >= 0 && n.ty != ir.nodes[f.left].ty { reject(ir, n, "expected a returned number"); }
+            let widened = ir.steps && kind == NOT_EMISSION && n.kind == N_NAME && n.ty == I32 && returned && f.left >= 0 && ir.nodes[f.left].ty == I64;
+            if returned && f.left >= 0 && !widened && n.ty != ir.nodes[f.left].ty { reject(ir, n, "expected a returned number"); }
             if kind == NOT_EMISSION {
                 if !number { reject(ir, n, "expected a direct emission call"); }
                 if n.kind == N_VARIABLE {
@@ -12058,8 +12069,9 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
                     bindings.push(Binding { n.symbol, n.ty });
                     close++;
                 } else {
-                    out.append("S.apply(~S.pair, ");
+                    out.append(if widened { "S.apply(~S.pair, S.widen32(" } else { "S.apply(~S.pair, " });
                     expr(ctx, at, work, out);
+                    if widened { out.push(')'); }
                     out.append(str(", v", work.edited, ")"));
                     ended = true;
                     break;
@@ -12713,7 +12725,7 @@ fn push_item(c: Context, item_id: i64, element: i64, work: Work&, out: u8[>..]&)
     if item.ty != element || item.coerced >= 0 || item.next >= 0 {
         reject(ir, item, "expected one unconverted table element");
     }
-    if (element == I64 && (item.kind == N_NAME || work.procedure)) || (element == I32 && narrowed_name(ir, item)) {
+    if (element == I64 && (item.kind == N_NAME || work.procedure)) || (element == I32 && (narrowed_name(ir, item) || ir.steps && item.kind == N_NAME)) {
         out.append("R.cons(");
         expr(c, item_id, work, out);
         out.append(", R.empty())");

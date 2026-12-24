@@ -440,7 +440,18 @@ class Loop(Search):
         test = Term("Cmp.is__ge", (Term("Signed_3a_compare", (term, Term("#", (0,)))),))
         if term not in self.clear and test in self.given:
             return f"Count.sign({self.text.show(term)},Equal.sym(Bool,True{{}},{self.text.show(test)},{self.given[test]}))"
+        if term not in self.clear and term in self.settled:
+            order = self.text.show(test.args[0])
+            return (f"Count.sign({self.text.show(term)},Equal.sym(Bool,True{{}},{self.text.show(test)},"
+                    f"not_less({order},{self.settled[term]})))")
         return self.clear.get(term)
+
+    def limit(self, value, size):
+        """The proof that a number is at most a length, or None."""
+        test = Term("Cmp.is__le", (Term("Signed_3a_compare", (value, size)),))
+        if (value, size) not in self.limits and self.seen.get(test, (None, None))[1] == "True":
+            return f"Equal.sym(Bool,True{{}},{self.text.show(test)},{self.seen[test][0]})"
+        return self.limits.get((value, size))
 
     def capped(self, end, size):
         """The fact that a loop ends at or before the length of its table, or None."""
@@ -563,6 +574,9 @@ class Loop(Search):
                 if same := self.by_index[i].kept.get(table.name[1:]):
                     return Term(term.name, (same,)), f"k{i}{table.name[1:]}"
             return None
+        if term.name == "Nat.cmp" and term.args[0] == term.args[1]:
+            # A length that replaced a part's length can meet itself.
+            return Term(".EQ"), call("Equal.sym", "Cmp", self.text.show(term), "EQ{}", call("Count.level", self.text.show(term.args[0])))
         if term.name == "Signed_3a_high" and term.args[0] == Term("#", (6,)):
             count_ = term.args[1]
             if count_.name == "Bits_3a_masked" and count_.args[0] == Term("#", (64,)) and count_.args[2] == Term("#", (63,)):
@@ -1125,6 +1139,8 @@ class Loop(Search):
         if args is None:
             raise Widen(key, sides, self.params, rounds.args[0] if rounds.name == ".Succ" else None)
         self.used[key] = lemma
+        # A name that is bound later can hold the loop itself.
+        args = tuple(substitute(a, {FUEL.name[1:]: rounds}) for a in args)
         given = dict(zip(lemma.params, args))
         for a in args:
             self.text.count(a)
@@ -1156,7 +1172,8 @@ class Loop(Search):
                 raise Counted(lemma, False, None, None)
             for x in lemma.tallies:
                 if longer(most(lemma, x)) == size:
-                    raise Tallied(lemma, x, None)
+                    above = longer(Term(".Succ", (lemma.size,))) in self.clear
+                    raise Tallied(lemma, x, 1 if above and not lemma.tallies[x] else None)
 
     def relation(self, lemma, rounds, given, again):
         """The facts about the remaining rounds and the variables that count them."""
@@ -1281,17 +1298,17 @@ class Loop(Search):
         i, show = lemma.index, self.text.show
         at, start = given[lemma.counter], rounds == Term(".Succ", (lemma.size,))
         if lemma.way == "midway" and not again:
-            if start and self.sign(at) and (lemma.floor, lemma.size) in self.limits:
+            if start and self.sign(at) and self.limit(lemma.floor, lemma.size):
                 return [call("Midway.start", show(lemma.size), show(at), show(lemma.floor), self.sign(at),
-                             self.limits[lemma.floor, lemma.size])]
+                             self.limit(lemma.floor, lemma.size))]
             raise Unsupported(f"the condition must include that a loop starts at zero or above and ends inside its table: "
                               f"{at.pretty()[:200]}")
         if lemma.way == "falls":
             if again and self.passed and lowers(at, lemma.counter):
                 return [f"Falling.again(r{i},{lemma.counter},{show(lemma.size)},b{i})"]
-            if start and (at, lemma.size) in self.limits and self.sign(at):
+            if start and self.limit(at, lemma.size) and self.sign(at):
                 return [call("Falling.start", show(lemma.size), show(at), self.sign(lemma.size), self.sign(at),
-                             self.limits[at, lemma.size])]
+                             self.limit(at, lemma.size))]
             raise Unsupported(f"no relation between the index and the rounds of a loop: {at.pretty()[:200]}")
         if again and at == var(f"y{i}"):
             return [f"b{i}"]

@@ -460,3 +460,7 @@ def not_below(+c: Cmp, +b: Bool, known: {b == Cmp.is_ge(c) : Bool}) -> {Bool.not
 def not_from(+c: Cmp, +b: Bool, known: {b == Cmp.is_lt(c) : Bool}) -> {Bool.not(b) == Cmp.is_ge(c) : Bool}:
   %Equal.sym(Bool,b,Cmp.is_lt(c),known) : {Bool.not(_) == Cmp.is_ge(c) : Bool}
   straight(c)
+
+# A number compared with itself.
+def level(n: Nat) -> {Nat.cmp(n,n) == EQ{} : Cmp}:
+  E.same(n)
