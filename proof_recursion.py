@@ -84,9 +84,10 @@ def call(fn, *args):
 class Text:
     """Print terms, with a definition for each large part that recurs."""
 
-    def __init__(self, params, prefix, local="", book=None):
-        self.types = book.types
-        self.framed = book.framed
+    def __init__(self, params, prefix, local="", types=(), framed=None):
+        self.types = types
+        # What a run with a stack frame for each call reduces to.
+        self.framed = framed
         self.params = params
         self.prefix = prefix
         self.local = local
@@ -167,6 +168,10 @@ def owned(term):
     return Term(name, tuple(map(owned, term.args)))
 
 
+def text_of(book, params=None, prefix="", local=""):
+    return Text({} if params is None else params, prefix, local, book.types, book.framed)
+
+
 class Restart(Exception):
     """A loop needs a wider description of its state."""
 
@@ -211,7 +216,7 @@ class Search:
         self.base = list(params)
         self.prefix = prefix
         self.kind = kind
-        self.text = Text(self.params, prefix, local, plan.book)
+        self.text = text_of(plan.book, self.params, prefix, local)
         self.text.names.update(plan.shown)
         self.helpers = []
         self.memo = {}
@@ -485,22 +490,20 @@ class Search:
         return above and f"Rec.inside({show(i)},{show(n)},{above},{below})"
 
     def alike(self, test):
-        """A field that equals a number or an earlier field passes the same tests."""
+        """A field that equals an earlier field or a number passes the same tests."""
         if test.name != "Cmp.is__eq" or test.args[0].name != "Nat.cmp" or test.args[0].args[1].name != "#":
             return None
         field, value = test.args[0].args
-        for other, (name, case, _) in self.seen.items():
-            if case != "True" or other.name != "Cmp.is__eq" or other.args[0].name != "Nat.cmp":
-                continue
-            if other.args[0].args[0] == field and other.args[0].args[1].name == "#":
-                number = other.args[0].args[1]
+        known = [(*other.args[0].args, name) for other, (name, case, _) in self.seen.items()
+                 if case == "True" and other.name == "Cmp.is__eq" and other.args[0].name == "Nat.cmp"]
+        lemma = lambda first, second, name: f"Rec.equal_test({', '.join(map(self.text.show, (first, second, value)))},{name})"
+        for first, second, name in known if self.total else ():
+            if second == field:
+                return test, Term(test.name, (Term("Nat.cmp", (first, value)),)), lemma(first, field, name)
+        for first, number, name in known:
+            if first == field and number.name == "#":
                 same = Term(test.name, (Term("Nat.cmp", (number, value)),))
-                lemma = f"Rec.equal_test({', '.join(map(self.text.show, (field, number, value)))},{name})"
-                return test, same, f"Equal.sym(Bool,{self.text.show(test)},{self.text.show(same)},{lemma})"
-            if self.total and other.args[0].args[1] == field:
-                first = other.args[0].args[0]
-                lemma = f"Rec.equal_test({', '.join(map(self.text.show, (first, field, value)))},{name})"
-                return test, Term(test.name, (Term("Nat.cmp", (first, value)),)), lemma
+                return test, same, f"Equal.sym(Bool,{self.text.show(test)},{self.text.show(same)},{lemma(field, number, name)})"
         return None
 
     def signs(self, left, right, test):
@@ -1130,7 +1133,7 @@ class Plan:
         site = self.sites.setdefault(stage, {"rest": middle, "body": body, "state": state, "seen": []})
         if state != site["state"] or self.frame and args[:len(self.names)] != tuple(map(var, self.names)):
             raise Unsupported("a loop that starts with another frame")
-        text = Text({}, "", "User.", self.book)
+        text = text_of(self.book, local="User.")
         if (rests(middle, text.show), body) != (rests(site["rest"], text.show), site["body"]):
             raise Unsupported("a loop that leaves other code to its caller each time")
         found, rest = {}, locals_
@@ -1306,7 +1309,7 @@ def source(plan, policy_checks, tree="C.tree()"):
     """
     # The search for these finds the typed values of the loops.
     checked = [kinds(plan, *check) for check in policy_checks]
-    show = Text({}, "", book=plan.book).show
+    show = text_of(plan.book).show
     loops, more = plan.loops, list(plan.more)
     vs, ls = plan.values_, plan.locals_
     formal = [f"+{x}: S.Value" for x in [*ls, *vs]]
@@ -1546,7 +1549,7 @@ def kinds(plan, name, policy, extra):
     keys = [*more, *extra, *plan.names]
     header = binders({**more, **extra, **plan.types})
     whole = binders({**more, **extra, **plan.types, **{c: "Nat" for c in cursors}})
-    plain = Text({}, "", book=plan.book).show
+    plain = text_of(plan.book).show
 
     def ih(key, show):
         stage, visits, args = key
@@ -1635,7 +1638,7 @@ def execution(plan):
     here = list(plan.types)
     inputs = ", ".join(plan.passed)
     formal = binders({**plan.types, **pointers})
-    plain = Text({}, "", "User.", plan.book).show
+    plain = text_of(plan.book, local="User.").show
     rounds = plain(plan.rounds)
     started = f"{'entry_inputs' if plan.reduced else 'T.inputs'}({inputs})"
     grow = [f"+{n}: {t}" for n, t in more.items()]
@@ -1893,7 +1896,7 @@ def T.execution({inputs}, m):
 
 def decided(plan, name, params, end, goal, facts, extra=(), local=""):
     """The goal about a level holds when these facts do."""
-    plain = Text({}, "", local, book=plan.book)
+    plain = text_of(plan.book, local=local)
     plain.names = dict(plan.shown)
     out, show, more = [], plain.show, list(plan.more)
     search = Search(plan, params, f"{name}_", "Bool", local)
@@ -1941,7 +1944,7 @@ def marked(plan):
 
 def marked_totality(plan, entry, supplied_laws, limit, seen):
     """Each nested call marks a row that was free, see src/Marks.bend."""
-    show = Text({}, "", book=plan.book).show
+    show = text_of(plan.book).show
     names = plan.names
     cursor = plan.cursors_of(0)[0]
     place = [names.index(t.name[1:]) for t in (limit, seen)]
@@ -2084,7 +2087,7 @@ def totality(plan, entry, supplied_laws=False, own=None):
             raise Unsupported("a query that marks its rows and has call conditions needs a manual proof")
         return marked_totality(plan, entry, supplied_laws, *marked(plan))
     local = "User." if own else ""
-    plain = Text({}, "", local, book=plan.book)
+    plain = text_of(plan.book, local=local)
     show = plain.show
     parts = conjuncts(entry)
     conditions = [c for c in parts if c.name in PATHS]
@@ -2651,7 +2654,7 @@ def example(plan):
     condition = plan.normal(replace(plan.normal(substitute(plan.conditions[0], values)), wide(zero), zero))
     if plan.normal(replace(condition, test, Term(".LT"))) != Term(".True"):
         return None
-    show = Text({}, "", book=plan.book).show
+    show = text_of(plan.book).show
     result = f"{{G.eval(Requires.entry(),C.inputs({', '.join(plan.names)}),S.Exact{{}}) == S.bit(True{{}}) : S.Value}}"
     shown_ = f"S.bit({show(replace(condition, test, var('_')))})"
     if plan.extra:
