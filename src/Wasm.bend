@@ -10225,6 +10225,12 @@ def note_count(value: Slot) -> Nat:
     case Offset{x}: B.low(32n,x)
     case _: 0n
 
+# A bound that is not a known number says nothing about the turns.
+def note_counted(value: Slot) -> Bool:
+  match value:
+    case Offset{x}: True{}
+    case _: False{}
+
 def note_zero_loop(counter: Slot, base: Slot, +count: Nat, +body: Code, +i: Nat, c: Nat, +ls: Locals, state: State, +m: Nat, +budget: Nat) -> Flow:
   match counter base state:
     case Flag{False{}} Frame{+at} Linking{Copying{Saved{},+top,Unknown{}},+fields,Nil{},FrameView{+from,+size}}:
@@ -10250,7 +10256,7 @@ def note_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: 
     case Step{Get{+i},Step{Get{+c},Step{Ge32{},Step{BrIf{1n},Step{Get{+b},tail}}}}}:
       +ls = ls
       visit : Code = Step{Get{i},Step{Get{c},Step{Ge32{},Step{BrIf{1n},Step{Get{b},tail}}}}}
-      Fork{Bool.and(outside(c,i),outside(b,i)),note_zero_loop(get(ls,i),get(ls,b),note_count(get(ls,c)),visit,i,c,ls,state,m,limit),Trap{}}
+      Fork{Bool.and(note_counted(get(ls,c)),Bool.and(outside(c,i),outside(b,i))),note_zero_loop(get(ls,i),get(ls,b),note_count(get(ls,c)),visit,i,c,ls,state,m,limit),Trap{}}
     case Step{ReadAliases{},tail}: loop_result(Step{ReadAliases{},tail},ls,state,first)
     case Loop{inner,tail}: loop_result(Loop{inner,tail},ls,state,first)
     case Step{Get{2n},Step{Eqz32{},tail}}: loop_result(Step{Get{2n},Step{Eqz32{},tail}},ls,state,first)

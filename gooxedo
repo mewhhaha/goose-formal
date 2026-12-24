@@ -1065,8 +1065,9 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "the pool floor. The remaining reservation of each one holds every row that the function gives it at any time, "
                 "counted from its base when the array is cleared first. "
                 "All reservations lie below the pool control block, within current memory of fewer than 65536 pages. "
-                "No table moves. Every other table is preserved. Earlier stores are visible to later loads. "
-                "The Wasm theorem holds under the entry condition.")
+                "No table moves. Every other table is preserved. Earlier stores are visible to later loads.")
+            receipt["assumptions"].append(
+                "The Wasm theorem itself, not only the certified statement, holds under the entry condition.")
         elif captured.rewrites:
             receipt["assumptions"].append(
                 "The exclusive receiver, the dynamic headers, their live payloads and scratch are pairwise disjoint. "

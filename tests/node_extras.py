@@ -280,12 +280,21 @@ HASHED = SLOTS, [0, 2], ROWS, 1, -9
 DOUBLED = FULL, [0, 2], ROWS, 1, -9
 FIRST = [], [], [], 0, -9
 STATES = KNOWN, FREE, LONGER, FOUND, HASHED, DOUBLED, FIRST
+# An entry without a row, no empty slot and a slot without a row.
+REFUSED = (SLOTS, [0, 4], ROWS, 1, 1), ([1, 1], [0, 2], ROWS, 0, -9), ([0, 0, 0, 9], [0, 2], ROWS, 1, -9)
 
 
 def interpreted(folder, target, cases, fuel=30_000_000):
-    """Evaluate every changed body on its state, and yield the answer of the interpreter."""
+    """Evaluate every changed body on its state, and yield the answer of the interpreter.
+
+    The entry condition of every state comes first.
+    """
     terms = ["import Base", "import ./Wasm.bend as W", "import ./Semantics.bend as S", "import ./Signed.bend as Z",
-             "import ./Target.bend as Target", *quoted(folder, target, [edits for _, edits, _ in cases])]
+             "import ./Target.bend as Target", "import ./Requires.bend as R", "import ./Capture.bend as C",
+             "import ./Goose.bend as G", *quoted(folder, target, [edits for _, edits, _ in cases])]
+    for i, state in enumerate((*STATES, *REFUSED)):
+        terms.append(f"def allowed{i}() -> S.Value:\n"
+                     f"  G.eval(R.entry(),C.inputs({arguments(*state)}),S.Exact{{}})\n")
     for i, (_, _, state) in enumerate(cases):
         terms.append(f"def answer{i}() -> S.Value:\n"
                      f"  W.run_placed(body{i}(),Target.inputs({arguments(*state)},{','.join(['0n'] * 9)}),64n)\n")
@@ -299,11 +308,12 @@ def interpreted(folder, target, cases, fuel=30_000_000):
         subprocess.run([*bend.command("bend", case, env), "Cases.bend", "-o", "Cases.bendtt"], check=True, cwd=case, env=env)
         text = (case / "Cases.bendtt").read_text()
     sys.setrecursionlimit(100000)
-    for i in range(len(cases)):
+    names = [f"allowed{i}" for i in range(len(STATES) + len(REFUSED))] + [f"answer{i}" for i in range(len(cases))]
+    for name in names:
         # The reduction limit applies to each case.
         book = ClosedBook(text)
         book.fuel = book.nodes = fuel
-        yield book.quote(book.invoke(f"answer{i}", ())).pretty()
+        yield book.quote(book.invoke(name, ())).pretty()
 
 
 def replaced(rows, row, cells):
@@ -341,6 +351,9 @@ def expected():
     # The chunk holds 62 zeros here. The copy would read what the fill left out.
     yield "a partial fill", [("4100418020fc0b00", "4100418001fc0b00")], LONGER, None
     yield "no fill", [("4100418020fc0b00", "1a")], LONGER, None
+    # The loop that clears the rest of the chunk is judged without running it.
+    for name, local in (("a pointer", "12"), ("another number", "02"), ("the bound of the first loop", "0c")):
+        yield f"a clearing loop up to {name}", [("201620144f", f"2016{'20' + local}4f")], LONGER, None
     yield "a copy of half a chunk", [("2007a72013410274fc0a0000", "2007a72013410174fc0a0000")], LONGER, None
     yield "a partial row", [("4120fc0a000020132015360200", "411cfc0a000020132015360200")], HASHED, None
 
@@ -351,7 +364,12 @@ def check_bodies(folder, target):
     for name, edits, state, answer in expected():
         cases.append((name, edits, state))
         answers.append(result(*answer) if answer else None)
-    for (name, edits, state), answer, got in zip(cases, answers, interpreted(folder, target, cases)):
+    results = interpreted(folder, target, cases)
+    for allowed in [True] * len(STATES) + [False] * len(REFUSED):
+        got = next(results)
+        assert got == f"S.Good{{S.Bit{{{allowed}{{}}}}}}", got
+    print("The entry condition admits", len(STATES), "states and refuses", len(REFUSED))
+    for (name, edits, state), answer, got in zip(cases, answers, results):
         if edits:
             assert got != result(*index(*state)), f"{name}: the change makes no difference"
         assert got == answer if answer else got.startswith("S.Fault"), (name, got, answer)

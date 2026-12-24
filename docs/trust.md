@@ -406,6 +406,11 @@ frame are pairwise disjoint. The function keeps 1024 zeros in that frame and
 appends them in chunks. The interpreter treats the frame as unknown before
 the fill, so a chunk longer than the filled part is a fault.
 
+One loop is not run turn by turn. The loop that clears the frame word by
+word is judged from one symbolic visit and one exit: the visit stores zero
+at the current word and goes on, the exit leaves. Its bound must be a known
+number whose words fit into the frame, and anything else is a fault.
+
 ### Calling a rebuild
 
 A function that returns one i64 may call such a rebuild on its own exclusive
