@@ -119,7 +119,7 @@ class Gen:
             head, first = f"for {n} in 0..xs.len", f"let {self.name()} = xs[{n}];"
         elif kind == "while":
             inner["at"].append(n)
-            step = f"{n} += 1;"
+            step = r.choice([f"{n} += 1;", f"{n}++;"])
             body = self.block(inner, depth, False).replace("continue;", "break;")
             test = f"{n} < t.nums.len" + (f" && ({self.cond(s)})" if r.random() < 0.3 else "")
             return f"var {n} = {r.choice(['0', '1'])}; while {test} {{ let {self.name()} = t.nums[{n}]; {body} {step} }}"
@@ -226,7 +226,8 @@ FAULTS = [
 
 # Loops over a text, which is a parameter before or after the record. The position
 # of a loop over the first parameter is an exact sum in the model.
-BYTES = """fn find(s: const u8[:], x: i64) -> i64 { for c, i in s { if (c as i64) == x { return i; } } return -1; }
+BYTES = """let NOTHING: i64 = -1;
+fn find(s: const u8[:], x: i64) -> i64 { for c, i in s { if (c as i64) == x { return i; } } return NOTHING; }
 fn sum(s: const u8[:], x: i64) -> i64 { var n = x; for c in s { n += c as i64; } return n; }
 fn runs(s: const u8[:], x: i64) -> i64 { var n = 0; for c, i in s { for d, j in s { if j >= i { break; } if c == d { n += 1; } } } return n + x; }
 fn both(s: const u8[:], u: const u8[:], x: i64) -> i64 { var n = 0; for c, i in s { for d, j in u { if c == d { n += i + j; } } } return n + x; }

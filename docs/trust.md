@@ -1827,6 +1827,12 @@ For every other element loop the position is an ordinary `i64` sum.
 A function may return two `i64` values. The compiled code then returns both on
 the stack.
 
+`x++` and `x--` on a mutable `i64` local are checked sums with 1. An `i64`
+module constant may also be -1. Other negative `i64` constants are refused.
+The model compares an `i64` with a written `-2^k` in `S.against`, the same
+order as elsewhere, which waits for the other operand so that a checker never
+writes out the constant.
+
 Not covered are writes, table growth, records built by the
 function, and loops that move through nothing the inputs bound.
 

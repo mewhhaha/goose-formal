@@ -8309,12 +8309,13 @@ class Projection(GeneralLoops):
                 "expected assignment to a local name")
         binding = self.bindings[sym]
         decl = row(self.nodes, binding["node"])
-        if query is None and (token["text"], n["integer"]) == ("--", 35):
+        if query is None and (token["text"], n["integer"]) in (("--", 35), ("++", 34)):
             require(decl["kind"] == 10 and decl["flags"] & 1 and lhs["type_id"] == decl["type_id"] == 5
-                    and n["right"] == n["first"] == n["third"] == -1, "expected decrement of a mutable i64 local")
+                    and n["right"] == n["first"] == n["third"] == -1, "expected a step of a mutable i64 local")
             self.arithmetic = True
             slot = binding["slot"]
-            return slot, f"G.Compute{{S.Minus{{}}, False{{}}, G.Name{{{slot}n}}, G.Integer{{1n}}}}"
+            step = "Minus" if token["text"] == "--" else "Plus"
+            return slot, f"G.Compute{{S.{step}{{}}, False{{}}, G.Name{{{slot}n}}, G.Integer{{1n}}}}"
         rhs = row(self.nodes, n["right"])
         widen = n["integer"] == 36 and lhs["type_id"] == 5 and rhs["type_id"] == 4
         require(decl["kind"] == 10 and decl["flags"] & 1 and lhs["type_id"] in TYPES
@@ -11464,6 +11465,18 @@ class Projection(GeneralLoops):
                 self.constants.setdefault(sym, {"slot": len(self.constants), "name": name["text"],
                                                 "declaration": decl["id"], "literal": value["id"]})
                 return f"G.Literal32{{{payloads((1 << 32) - magnitude['integer'])}}}"
+            if ty == 5 and value["kind"] == 18:
+                # Among negative i64 constants only -1 has a form of its own.
+                one = row(nodes, value["left"])
+                self.record(one)
+                require(sign["text"] == "-" and value["integer"] == sign["kind"] == 22
+                        and one["kind"] == 12 and one["integer"] == 1
+                        and all(e["type_id"] == 5 and e["coerced_type"] == e["captures"] == e["symbol"]
+                                == e["first"] == e["right"] == e["third"] == e["aux"] == -1 for e in (value, one)),
+                        "expected -1 or a nonnegative literal for a global")
+                self.constants.setdefault(sym, {"slot": len(self.constants), "name": name["text"],
+                                                "declaration": decl["id"], "literal": value["id"]})
+                return "G.Boundary{True{}, 0n}"
             require(value["kind"] == 12 and value["type_id"] == ty
                     and value["coerced_type"] == value["captures"] == -1
                     and 0 <= value["integer"] < 1 << (63 if ty == 5 else TYPES[ty][3]),

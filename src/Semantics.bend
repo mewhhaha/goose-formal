@@ -2101,6 +2101,22 @@ def threshold(op: Op, inclusive: Bool, bits: Nat, x: Nat) -> Value:
 def lower_bound(+k: Nat, +x: Nat) -> Bool:
   Bool.or(Bool.not(Z.high(63n,x)),Z.high(Nat.sub(64n,k),1n+B.high(k,x)))
 
+# The order of x and the constant -2^k. For k above zero this waits for
+# x, so that comparing two programs does not write out the constant.
+def beside(+k: Nat, x: Nat) -> Cmp:
+  match x:
+    case 0n:
+      Z.compare(0n,B.boundary(True{},k))
+    case 1n+y:
+      Z.compare(1n+y,B.boundary(True{},k))
+
+def against(k: Nat, x: Nat) -> Cmp:
+  match k:
+    case 0n:
+      Z.compare(x,B.boundary(True{},0n))
+    case 1n+j:
+      beside(1n+j,x)
+
 # Compare the actual 64-bit pattern of a compact negative constant.
 # Equality works on bits, while ordered comparisons must inspect signs.
 def negative(op: Op, bits: Nat, x: Nat) -> Value:
@@ -2116,9 +2132,9 @@ def negative(op: Op, bits: Nat, x: Nat) -> Value:
     case SignedGe{}:
       bit(lower_bound(bits,x))
     case SignedGt{}:
-      bit(Cmp.is_gt(Z.compare(x,B.boundary(True{},bits))))
+      bit(Cmp.is_gt(against(bits,x)))
     case SignedLe{}:
-      bit(Cmp.is_le(Z.compare(x,B.boundary(True{},bits))))
+      bit(Cmp.is_le(against(bits,x)))
     case _:
       Fault{}
 

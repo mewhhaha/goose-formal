@@ -2028,6 +2028,14 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                         return;
                     }
                 }
+                if n.ty == I64 && value.kind == N_UNARY && value.integer == 22 && value.ty == I64 &&
+                   value.coerced < 0 && value.symbol < 0 && value.left >= 0 {
+                    let one = ir.nodes[value.left];
+                    if one.kind == N_INTEGER && one.ty == I64 && one.coerced < 0 && one.integer == 1 {
+                        out.append("S.boundary(True{}, 0n)");
+                        return;
+                    }
+                }
             }
         }
         reject(ir, n, "unbound name or unsupported global");
@@ -7042,18 +7050,19 @@ fn emit_cursor_loop(c: Context, n: Node, start: i64, close: i64, work: Work&, ou
 fn local_assignment(c: Context, n: Node, condition: i64, work: Work&, out: u8[>..]&,
                     paired: bool = false, test: i64 = -1) -> Binding {
     let ir = c.ir;
-    let decrement = n.kind == N_ASSIGN && n.integer == 35 && n.right < 0 && !paired && condition < 0;
-    if n.kind != N_ASSIGN || n.left < 0 || (n.right < 0 && !decrement) || n.ty != 0 { reject(ir, n, "expected assignment"); }
+    let unit = n.kind == N_ASSIGN && (n.integer == 34 || n.integer == 35) && n.right < 0 && !paired && condition < 0;
+    if n.kind != N_ASSIGN || n.left < 0 || (n.right < 0 && !unit) || n.ty != 0 { reject(ir, n, "expected assignment"); }
     let lhs = ir.nodes[n.left];
     let prev = latest(c.bindings, lhs.symbol);
-    if decrement {
-        if prev < 0 || !counter(lhs, lhs.symbol) || c.bindings[prev].ty != I64 { reject(ir, n, "expected local decrement"); }
+    if unit {
+        if prev < 0 || !counter(lhs, lhs.symbol) || c.bindings[prev].ty != I64 { reject(ir, n, "expected a step of a local"); }
         let local = ir.symbols[lhs.symbol].declaration;
         if local < 0 || ir.nodes[local].kind != N_VARIABLE || (ir.nodes[local].flags & F_VAR) == 0 {
             reject(ir, n, "expected mutable local");
         }
         work.arithmetic = true;
-        out.append(str("S.calculate(S.Minus{}, False{}, S.Exact{}, v", prev, ", S.word(1n))"));
+        out.append(if n.integer == 34 { "S.calculate(S.Plus{}, " } else { "S.calculate(S.Minus{}, " });
+        out.append(str("False{}, S.Exact{}, v", prev, ", S.word(1n))"));
         return Binding { lhs.symbol, lhs.ty };
     }
     let widen = n.integer == 36 && lhs.ty == I64 && ir.nodes[n.right].ty == I32;

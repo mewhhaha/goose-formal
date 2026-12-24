@@ -25,6 +25,13 @@ function limited() {
 }
 
 const kind = (types, i) => i < 0 || i >= types.length ? 0 : types[i].kind;
+function* parts(nodes, types, id) {
+  const step = limited();
+  for (let part = id < -1 ? -2 - id : types[id].first; part >= 0; part = at(nodes, part).next) {
+    step();
+    yield part;
+  }
+}
 const downward = (table, column) => (t, x) => {
   for (let i = t[table].length - 1; i >= 0; i--) if (t[table][i][column] === x) return i;
   return -1;
@@ -312,6 +319,23 @@ export const loopFunctions = {
       return -1;
     },
   },
+  // An id below -1 names a list of nodes, and another one a type.
+  cg_result_count: {
+    signed: true, columns: {kind: [0, VOID, TUPLE, TUPLE]},
+    answer({nodes, types}, id) {
+      const type = kind(types, id);
+      return id < -1 || type === TUPLE ? [...parts(nodes, types, id)].length : type === VOID ? 0 : 1;
+    },
+  },
+  cg_result_at: {
+    signed: true, columns: {kind: [0, VOID, TUPLE, TUPLE]},
+    answer({nodes, types}, id, index) {
+      if (id >= -1 && kind(types, id) !== TUPLE) return id;
+      let ordinal = 0;
+      for (const part of parts(nodes, types, id)) if (ordinal++ === index) return at(nodes, part).type_id;
+      return -1;
+    },
+  },
   ws_callees_subset: {answer: (_, a, b) => a.every(x => b.includes(x))},
 };
 
@@ -336,7 +360,7 @@ function channelOnly({memory, a, s, n: channels, e: edges}, scratch) {
 
 export function loopFunction(name, call, programTables, exports, folder, scratch) {
   const {memory, a} = exports;
-  const {answer, columns = {}, text, wide, total, list} = loopFunctions[name];
+  const {answer, columns = {}, text, wide, total, list, signed} = loopFunctions[name];
   const {projected, params, integer_slices: slices = []} =
     JSON.parse(readFileSync(join(folder, "capture.json"), "utf8")).functions[0];
   let seed = 11, faults = 0, cycles = 0;
@@ -425,7 +449,7 @@ export function loopFunction(name, call, programTables, exports, folder, scratch
     const tables = fill(p, projected.observed);
     (alone || readOnly)(() => {
       for (let i = 0; i < 6; i++) {
-        const args = params.slice(1).map(type => lent.get(type)?.record ?? (type === 1 ? below(2) : below(9) - 1));
+        const args = params.slice(1).map(type => lent.get(type)?.record ?? (type === 1 ? below(2) : signed ? below(15) - 7 : below(9) - 1));
         const words = args.map((x, k) => lent.get(params[k + 1])?.at ?? (params[k + 1] === 1 ? x : BigInt(x)));
         compare(tables, args, [p, ...words]);
       }

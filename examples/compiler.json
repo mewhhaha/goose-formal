@@ -224,6 +224,8 @@
   {"function": "check_find_binding", "module": "checker.goose", "contracts": "loops/check_find_binding.json", "auto": true},
   {"function": "check_global_value", "module": "checker.goose", "contracts": "loops/check_global_value.json", "auto": true},
   {"function": "cg_yield_span", "module": "codegen.goose", "contracts": "loops/cg_yield_span.json", "auto": true},
+  {"function": "cg_result_count", "module": "codegen.goose", "contracts": "loops/cg_result_count.json", "auto": true},
+  {"function": "cg_result_at", "module": "codegen.goose", "contracts": "loops/cg_result_at.json", "auto": true},
   {"function": "cache_is_hex64", "module": "cache.goose", "contracts": "loops/cache_is_hex64.json", "auto": true},
   {"function": "life_canon", "module": "checker_lifetimes.goose", "auto": true},
   {"function": "life_in_scope", "module": "checker_lifetimes.goose", "contracts": "inner_tables/life_in_scope.json", "auto": true},
