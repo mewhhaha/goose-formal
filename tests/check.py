@@ -4240,6 +4240,7 @@ def core_checks(work):
     import record_positions
     import record_values
     import built_records
+    import packed_words
     import record_transfer
     import scan_flags
     import hash_type
@@ -4304,6 +4305,7 @@ def core_checks(work):
         (built_records.verify,),
         (built_records.unsupported, work, GOOSEW),
         (built_records.wrong_answers, work),
+        (packed_words.check, GOOSEW),
         (hash_type.embedded,),
         (pair_writes.verify,),
         (record_answers.verify, work, GOOSEW),

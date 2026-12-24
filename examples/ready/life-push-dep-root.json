@@ -1,0 +1,1 @@
+[{"function": "life_push_dep_root", "requires": ["||", ["signed<=", ["len", ["field", "l", "dep_root_stack"]], ["field", "l", "dep_root_floor"]], ["&&", ["sub-safe", ["len", ["field", "l", "dep_root_stack"]], 1], ["<", ["i64.sub", ["len", ["field", "l", "dep_root_stack"]], 1], ["len", ["field", "l", "dep_root_stack"]]]]]}]
