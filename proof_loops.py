@@ -1697,6 +1697,24 @@ def machine_limits(capture, target):
     return write_limits(target, root, callees, call=build, number=number, plus=lambda a, b: Term("Nat.add", (a, b)))
 
 
+def edged(term, edges):
+    """Put 1 + a variable for the numbers of bits k of the constants -2^k, other than -1."""
+    if term.name == ".Goose_3a_Boundary" and term.args[0] == Term(".True") and term.args[1].args[0]:
+        return Term(term.name, (term.args[0], Term(".Succ", (edges.setdefault(term.args[1].args[0], var(f"edge{len(edges)}")),))))
+    if not term.args or term.name == "#":
+        return term
+    return Term(term.name, tuple(edged(t, edges) for t in term.args))
+
+
+def beyond(test, edges):
+    """Whether a term compares a small number with a constant -2^k."""
+    if test.name != "Signed_3a_compare" or test.args[0].name != "#" or test.args[1].name != "Bits_3a_boundary":
+        return False
+    sign, bits = test.args[1].args
+    return (sign == Term(".True") and bits.name == ".Succ" and bits.args[0] in edges.values()
+            and test.args[0].args[0] < 64)
+
+
 def witness(plan, capture, condition):
     """Give an input that meets the condition. Links in it can be negative, and then a chain ends."""
     lines = {"narrow": "+narrow: {Z.compare(B.extend(31n,32n,low),0n) == LT{} : Cmp}",
@@ -1705,6 +1723,9 @@ def witness(plan, capture, condition):
     limits = [n for n in dict.fromkeys(proof_search.literals(condition)) if n < 64]
     width = 1 + max([0, *(t.args[0] for t in terms(plan.book.quote(plan.book.unquote(Term("Requires_3a_entry"))))
                           if t.name == "#" and t.args[0] < 256)])
+    # The kernel would write out a constant such as -2, so the condition is met for any such constant.
+    edges = {}
+    tree = edged(plan.book.quote(plan.book.unquote(Term("Requires_3a_entry"))), edges)
     zero, nil = Term("#", (0,)), Term(".Nil")
     pack = lambda items: nil if not items else Term(".Con", (items[0], pack(items[1:])))
     rows = [nil, pack([nil]), *(pack([pack([cell] * width)]) for cell in (var("low"), var("least")))]
@@ -1725,7 +1746,7 @@ def witness(plan, capture, condition):
         if sample in tried:
             continue
         tried.add(sample)
-        term = Term("Goose_3a_eval", (Term("Requires_3a_entry"), Term("Capture_3a_inputs", sample), Term(".Semantics_3a_Exact")))
+        term = Term("Goose_3a_eval", (tree if edges else Term("Requires_3a_entry"), Term("Capture_3a_inputs", sample), Term(".Semantics_3a_Exact")))
         search = Loop(plan, {"low": "Nat", "least": "Nat", "below": "Nat"}, "meets", "S.Value", {})
         search.negative = {Term("Bits_3a_extend", (Term("#", (31,)), Term("#", (32,)), var("low"))): "narrow",
                            var("least"): "wide",
@@ -1736,7 +1757,14 @@ def witness(plan, capture, condition):
             # The value 0 - 1 after a loop that counts down is open too.
             minus = Term("Semantics_3a_difference", tuple(Term("#", (n,)) for n in (64, 0, 1)))
             left = search.simplify(replace(left, minus, var("below")))
-            proof = re.sub(r"\bbelow\b", "S.difference(64n,0n,1n)", search.prove(
+            # A small number is above a constant such as -2.
+            steps, clear = "", {}
+            while test := next((t for t in terms(left) if beyond(t, edges)), None):
+                fact = clear.setdefault(test, f"clear{len(clear)}")
+                steps += (f"%Equal.sym(Cmp,{search.text.show(test)},GT{{}},{fact}) : "
+                          f"{{{search.text.show(replace(left, test, var('_')))} == S.bit(True{{}}) : S.Value}}\n  ")
+                left = search.simplify(replace(left, test, Term(".GT")))
+            proof = re.sub(r"\bbelow\b", "S.difference(64n,0n,1n)", steps + search.prove(
                 left, Term(".Semantics_3a_Good", (Term(".Semantics_3a_Bit", (Term(".True"),)),))))
         except (Unsupported, Widen):
             continue
@@ -1747,11 +1775,29 @@ def witness(plan, capture, condition):
         show = search.text.show
         shown = [show(x) for x in sample]
         actual = [re.sub(r"\bleast\b", "Z.weight(63n)", re.sub(r"\blow\b", "Z.weight(31n)", x)) for x in shown]
-        return "\n\n".join([*search.text.definitions, *search.helpers, f"""def met(+low: Nat, +least: Nat, {", ".join(lines.values())}) ->
+        met = [f"""def met(+low: Nat, +least: Nat, {", ".join(lines.values())}) ->
   {{G.eval(Requires.entry(),C.inputs({", ".join(shown)}),S.Exact{{}}) == S.bit(True{{}}) : S.Value}}:
-  {proof}
-
-def Safety.satisfiable():
+  {proof}"""]
+        if edges:
+            # Then the constants of this condition, which are only compared as trees.
+            actual_tree = show(tree)
+            for bits, edge in edges.items():
+                actual_tree = re.sub(rf"\b{edge.name[1:]}\b", f"{bits - 1}n", actual_tree)
+            facts = [f"+{n}: {{{show(t)} == GT{{}} : Cmp}}" for t, n in clear.items()]
+            bits_of = {edge: bits for bits, edge in edges.items()}
+            known = []
+            for t in clear:
+                x, k = t.args[0].args[0], bits_of[t.args[1].args[1].args[0]]
+                known.append(f"Count.beyond({k - 1}n,{63 - k}n,{x}n,{{==}},{{==}},{{==}})")
+            formal = ", ".join(["+low: Nat", "+least: Nat", *lines.values()])
+            met = [f"""def met_with({", ".join([*(f"+{e.name[1:]}: Nat" for e in edges.values()), formal, *facts])}) ->
+  {{G.eval({show(tree)},C.inputs({", ".join(shown)}),S.Exact{{}}) == S.bit(True{{}}) : S.Value}}:
+  {proof}""", f"""def met_tree() -> {{{actual_tree} == Requires.entry() : G.Expr}}:
+  {{==}}""", f"""def met({formal}) ->
+  {{G.eval(Requires.entry(),C.inputs({", ".join(shown)}),S.Exact{{}}) == S.bit(True{{}}) : S.Value}}:
+  %met_tree() : {{G.eval(_,C.inputs({", ".join(shown)}),S.Exact{{}}) == S.bit(True{{}}) : S.Value}}
+  {call("met_with", *(f"{k - 1}n" for k in edges), "low", "least", *lines, *known)}"""]
+        return "\n\n".join([*search.text.definitions, *search.helpers, *met, f"""def Safety.satisfiable():
   {"".join(f"({x}," for x in actual)}met(Z.weight(31n),Z.weight(63n),Count.least32(),Count.least(),Count.minus_one()){")" * len(actual)}
 """])
     raise Unsupported("no simple input meets the condition")

@@ -13,6 +13,7 @@ import ./Semantics.bend as S
 import ./Signed.bend as Z
 import ./Visits.bend as V
 import ./SignedOrder.bend as O
+import ./SignedGroups.bend as G
 
 # A loop over the elements of a table starts with one round more than the
 # table has elements. Its index and its remaining rounds always add up to
@@ -340,6 +341,20 @@ def below_zero(+k: Nat) -> {Z.high(k,S.difference(1n+k,0n,1n)) == True{} : Bool}
 
 def minus_one() -> {Z.compare(S.difference(64n,0n,1n),0n) == LT{} : Cmp}:
   negative(S.difference(64n,0n,1n),below_zero(63n))
+
+# A constant such as -2 lies below every small number.
+def beneath(+x: Nat, +n: Nat, low: {Z.high(63n,x) == False{} : Bool}, high: {Z.high(63n,n) == True{} : Bool}) ->
+  {Z.compare(x,n) == GT{} : Cmp}:
+  %Equal.sym(Bool,Z.high(63n,x),False{},low) : {Z.order(_,Z.high(63n,n),x,n) == GT{} : Cmp}
+  %Equal.sym(Bool,Z.high(63n,n),True{},high) : {Z.order(False{},_,x,n) == GT{} : Cmp}
+  {==}
+
+def beyond(+k: Nat, +n: Nat, +x: Nat, a: {Nat.add(1n+k,n) == 63n : Nat}, b: {1n+n == Nat.sub(63n,k) : Nat},
+          low: {Z.high(63n,x) == False{} : Bool}) -> {Z.compare(x,L.boundary(True{},1n+k)) == GT{} : Cmp}:
+  beneath(x,L.boundary(True{},1n+k),low,
+    %b : {Z.high(63n,L.shift(1n+k,Z.mask(_))) == True{} : Bool}
+    %a : {Z.high(_,L.shift(1n+k,Z.mask(1n+n))) == True{} : Bool}
+    G.negative(1n+k,n))
 
 # A read of a list, with the element apart from the test of its index.
 def element(data: List<&2,Nat>, i: Nat) -> Nat:

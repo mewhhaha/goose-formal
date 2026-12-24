@@ -839,14 +839,24 @@
         "Semantics.bend": "26e71e3fae46332d98a1e30dbb2ad9f35d7b7ea8de8f6f689f1ad64fafd3f0ac",
         "Goose.bend": "3e17d73812b67e03cfaf9f4629ebf5b4b114fb5188d95c22939c4c64f462a643"
       }
+    },
+    {
+      "declarations": 570,
+      "kernel_sha256": "fb8c194fbfab127129dc26259b1fdb812c149c6141c9d7aa39d200e20caed4c1",
+      "files": {
+        "Signed.bend": "4b1d9643dee650025e2bbccee2deee82d706e9dcd22198d7c714f3b9ae0c5c2b",
+        "Bits.bend": "04f1f5fb13c6626c3a555a0ef137763abceacc335a13035ec1fedfd89b6db312",
+        "Semantics.bend": "8a933dd0293bde7b9deaf236b0f324bb62a10aede40c1de5c8332912406e1882",
+        "Goose.bend": "3e17d73812b67e03cfaf9f4629ebf5b4b114fb5188d95c22939c4c64f462a643"
+      }
     }
   ],
   "wasm": [
     {
-      "declarations": 1461,
-      "kernel_sha256": "20c218bac2caada2469e0d0ee297c11feafb47d9e0a9836ba8c6b1097a80640d",
+      "declarations": 1463,
+      "kernel_sha256": "afff479c77322c5f10b7e7fd3c72ec202028597ada096113b07940392541f2df",
       "files": {
-        "Wasm.bend": "123713708473847e1003d0f321c919ebe8f261596ea09523660e473816d291c8",
+        "Wasm.bend": "6912fb9a050e6af9b258115d4f1ddfa21204e0a5df0cfc6009e61efc41100e95",
         "Encode.bend": "0a82abe0eab100de9bbb60bf8d1e873eab64e6e41c7a531d498bf57c5c1a4443"
       }
     }
@@ -2321,6 +2331,16 @@
     {
       "declarations": 389,
       "kernel_sha256": "364f5cedb525f1ecebb43ae5619e745abe451535228133d24517c814b494df3b",
+      "files": {
+        "Store.bend": "15aa02526b6d6e4697b22c6bda50f71ba53573c4669d94e31f0c8ca77dcf5506",
+        "Memory.bend": "5f8d6a16d4975a812a018c1b8a8b45c9e2016426f7aa9ee0e3abf16778a0b40d",
+        "Bounds.bend": "ae5b5726f285bd2270f878c2183df78345b2096ba3adf197f9f987364d265326",
+        "Refine.bend": "e28e546e707c4ca5b8f852df30dbaca30b6e02739b883401b2948c7ab0c60189"
+      }
+    },
+    {
+      "declarations": 391,
+      "kernel_sha256": "0d633d48ad9e1267e783eb031cedeb87ee420eb02755b344f9f2e7e88c9bdf90",
       "files": {
         "Store.bend": "15aa02526b6d6e4697b22c6bda50f71ba53573c4669d94e31f0c8ca77dcf5506",
         "Memory.bend": "5f8d6a16d4975a812a018c1b8a8b45c9e2016426f7aa9ee0e3abf16778a0b40d",
