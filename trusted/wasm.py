@@ -876,6 +876,10 @@ def direct():
             recursion = recursion.replace("E.self_call(code(),recursion(),False{})", "E.depth_edge(code(),recursion())")
         if wide or "last" in capture.evidence["functions"][0].get("deep", {}):
             recursion = recursion.replace("E.direct_child(", "E.depth_child(")
+        if deep and len(capture.evidence["functions"][0]["params"]) > 3:
+            # A query that marks its rows calls itself from the loop over them.
+            recursion = recursion.replace("E.direct_child(code(),recursion())", "E.site_as(code(),recursion(),"
+                                          f"{len(capture.evidence['functions'][0]['params'])}n,False{{}},True{{}})")
         if nest:
             count = len(capture.evidence["functions"][0]["params"])
             for law, inside, loops in (("E.self_call(code(),recursion(),False{})", "False", "True"),
@@ -960,8 +964,10 @@ def backedge{i}():
 
 """
                 if counts[i] == 2 or below is not None:
+                    child = (f"E.site_as(callee{i}(),target{i}(),{arities[i]}n,False{{}},True{{}})" if arities[i] > 3 else
+                             f"E.direct_child(callee{i}(),target{i}())")
                     recursion += f"""law direct{i}:
-  {{E.direct_child(callee{i}(),target{i}()) == True{{}} : Bool}}
+  {{{child} == True{{}} : Bool}}
 
 def direct{i}():
   {{==}}
@@ -1279,8 +1285,9 @@ def decode(ir, captured, source, indices, module):
     found = "stop" in functions[0].get("fold", {})
     if deep:
         fn = functions[0]
-        shape = [fn["params"], fn["slots"]]
-        expect(shape == ([[fn["projected"]["id"], 5, 5], [0, 1, 2]] if "last" in deep else [[fn["projected"]["id"], 5], [0, 1]])
+        count = len(fn["params"])
+        expect((count == 3 if "last" in deep else count > 1) and fn["params"] == [fn["projected"]["id"], *[5] * (count - 1)]
+               and fn["slots"] == list(range(count))
                and fn["results"] == [1]
                and "fold" not in fn and not search and fn.get("revision") is None and "result_abi" not in meta,
                "invalid depth-limited query ABI")
