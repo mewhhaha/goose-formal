@@ -1,4 +1,5 @@
 import Base
+import ./ConstantRow.bend as C
 import ./Semantics.bend as S
 import ./TypeLink.bend as T
 import ./TypeIndexLink.bend as K
@@ -81,7 +82,7 @@ def by_word(+xs: List<&2,List<&2,Nat>>, +i: Nat, +c: Nat, v: S.Value) -> {tabled
     case S.Good{S.Int{w,b}}: {==}
     case S.Good{S.Float{w,b}}: {==}
     case S.Good{S.View{o,s,b}}: {==}
-    case S.Good{S.Pair{a,b}}: {==}
+    case S.Good{S.Pair{a,b}}: C.pair(w => {tabled(w) == w : S.Value},xs,i,c,a,b,{==},x => by_number(xs,i,c,x))
     case S.Good{S.Buffer{p,a}}: {==}
     case S.Good{S.Table{r}}: {==}
     case S.Good{S.Row{c}}: {==}

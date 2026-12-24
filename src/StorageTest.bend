@@ -38,7 +38,7 @@ def returned(+ls: W.Locals,+r: X.Reply,+m: Nat,saved: {W.get(ls,3n) == W.Flag{Fa
       {==}
 
 def call(child: W.Code) -> W.Code:
-  W.Call{T.recursion(),2n,child,W.End{}}
+  W.Call{T.cc_fixed_storage_index(),2n,child,W.End{}}
 
 def invoke(child: W.Code,p: W.Slot,key: Nat,+ls: W.Locals,ys: List<&2,List<&2,Nat>>,m: Nat) -> W.Flow:
   W.exec(call(child),W.Run{ls,W.Push{W.Long{key},W.Push{p,W.EmptyStack{}}},R.state(ys)},m)
@@ -75,7 +75,7 @@ def skip(+child: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&
 
 def ask(+child: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+j: Nat,+ls: W.Locals,+m: Nat) ->
   {push(child,H.ready(R.owner(a,xs),ls,j),ys,R.owner(a,xs),m) ==
-   F.path(W.exec(J.first(J.DirectCall{T.recursion(),2n,child},decide()),
+   F.path(W.exec(J.first(J.DirectCall{T.cc_fixed_storage_index(),2n,child},decide()),
      W.Run{H.ready(R.owner(a,xs),ls,j),W.Push{W.Long{key(xs,j)},W.Push{R.owner(a,xs),W.EmptyStack{}}},R.state(ys)},m)) : W.Flow}:
   {==}
 
@@ -107,7 +107,7 @@ def execute(+s: S.Schedule,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,Lis
   +b = hit(xs,j)
   +back : W.Flow = W.Jump{0n,v,R.state(ys)}
   +want = response(v,change(s,xs,ys,j,m))
-  +item : J.Item = J.DirectCall{T.recursion(),2n,c}
+  +item : J.Item = J.DirectCall{T.cc_fixed_storage_index(),2n,c}
   +f : W.Flow = W.Run{v,W.Push{W.Long{key(xs,j)},W.Push{p,W.EmptyStack{}}},R.state(ys)}
   +x = W.exec(J.first(item,decide()),f,m)
   +g = W.exec(J.first(item,W.End{}),f,m)

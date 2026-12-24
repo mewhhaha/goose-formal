@@ -11,6 +11,9 @@ import { floatValue } from "./float_value.mjs";
 import { floatBits, floatSetter, floatWriter } from "./float_bits.mjs";
 import { literalTree } from "./literal_tree.mjs";
 import { bottomCheck } from "./bottom.mjs";
+import { loopFunctions, loopFunction } from "./loop_functions.mjs";
+import { lengthQuery } from "./length_le.mjs";
+import { recordWriters, recordWriter } from "./record_writers.mjs";
 import { recursiveQueries, recursiveQuery } from "./recursive.mjs";
 import { floatLiteralTree } from "./float_literal_tree.mjs";
 import { floatTree } from "./float_tree.mjs";
@@ -1103,6 +1106,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   floatWriter(name, call, instance.exports, wasm.scratch_bytes);
 } else if (name === "check_literal_tree") {
   literalTree(call, programTables);
+} else if (name in loopFunctions) {
+  loopFunction(name, call, programTables, instance.exports, dir);
 } else if (name in recursiveQueries) {
   recursiveQuery(name, call, programTables);
 } else if (name === "check_bottom") {
@@ -1622,6 +1627,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
       assert.equal(call(x), Number(expected));
     }
   }
+} else if (recordWriters.includes(name)) {
+  recordWriter(name, call, instance, signature, wasm);
 } else if (name === "cg_value_array_receiver") {
   const {name: flag, address} = signature.globals[0];
   assert.equal(flag, "cg_dynamic_heap");
@@ -3374,6 +3381,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   indexKey(call, instance.exports.memory, programTables, signature, wasm);
 } else if (name === "opt_sym_const_ub") {
   constantBound(call, programTables, instance.exports);
+} else if (name === "opt_length_le") {
+  lengthQuery(call, programTables, instance.exports);
 } else if (name === "opt_array_path_into") {
   arrayPath(call, instance.exports.memory, programTables, signature, wasm);
 } else if (name === "opt_len_target_into") {

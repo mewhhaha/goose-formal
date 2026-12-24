@@ -8,7 +8,7 @@ import ./Target.bend as T
 import ./ImageFrame.bend as H
 
 def restore(+ys: List<&2,List<&2,Nat>>,+ls: W.Locals,x: W.Slot,m: Nat) -> W.Flow:
-  W.exec(A.after(4n,T.image_body()),W.push(x,ls,W.EmptyStack{},H.state(ys)),m)
+  W.exec(A.after(4n,T.cc_image_fields_body()),W.push(x,ls,W.EmptyStack{},H.state(ys)),m)
 
 def unlock(+ys: List<&2,List<&2,Nat>>,+ls: W.Locals,+m: Nat,+b: Bool,
            saved: {W.get(ls,3n) == W.Saved{} : W.Slot}) ->
@@ -38,13 +38,13 @@ def transfer(+f: W.Flow,+g: W.Flow,+r: W.Flow,+m: Nat,
   +post = A.after(39n,C.main())
   +x = W.exec(post,W.leave(W.leave(f)),m)
   +y = W.exec(post,W.leave(W.leave(g)),m)
-  H.use(H.leave(f,m),H.leave(g,m),r,P.block(A.after(3n,T.image_body()),x,y,m,
+  H.use(H.leave(f,m),H.leave(g,m),r,P.block(A.after(3n,T.cc_image_fields_body()),x,y,m,
     P.block(post,W.leave(f),W.leave(g),m,drop(f,g,same))),ok)
 
 def cross(+f: W.Flow,+g: W.Flow,+r: W.Flow,+m: Nat,
           same: {F.path(f) == F.path(g) : W.Flow}, ok: {H.finish(H.exit(g,m)) == r : W.Flow}) ->
   {H.finish(H.exit(f,m)) == r : W.Flow}:
-  H.use(H.exit(f,m),H.exit(g,m),r,P.block(A.after(3n,T.image_body()),f,g,m,same),ok)
+  H.use(H.exit(f,m),H.exit(g,m),r,P.block(A.after(3n,T.cc_image_fields_body()),f,g,m,same),ok)
 
 def branch(+b: Bool,+f: W.Flow,+g: W.Flow,+m: Nat,+yes: W.Flow,+no: W.Flow,
            left: {H.done(f,m) == yes : W.Flow},right: {H.done(g,m) == no : W.Flow}) ->

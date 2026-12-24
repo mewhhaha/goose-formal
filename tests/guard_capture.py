@@ -73,12 +73,19 @@ def check(path):
     quoted = (folder / "Capture.bend").read_text()
     proof = (folder / "Proof.bendtt").read_text()
     kernel.audit_tree(proof, quoted, functions)
+    def literal(node):
+        """A literal of its own, because a node has one place in a tree."""
+        assert all(node[k] == -1 for k in ("left", "right", "third", "first", "next"))
+        extra = max(nodes) + 1
+        nodes[extra] = {**node, "id": extra}
+        return extra
+
     variants = {
-        "unconditional padding skip": [(pad, "left", ok["right"])],
+        "unconditional padding skip": [(pad, "left", literal(nodes[ok["right"]]))],
         "swapped break and continue": [(nodes[pad["right"]], "first", stop["id"]),
                                         (clear, "next", skip["id"])],
-        "stale success flag": [(clear, "right", ok["right"])],
-        "stale final result": [(final, "right", clear["right"])],
+        "stale success flag": [(clear, "right", literal(nodes[ok["right"]]))],
+        "stale final result": [(final, "right", literal(nodes[clear["right"]]))],
         "dropped false setter": [(store, "third", -1)],
     }
     for name, edits in variants.items():
