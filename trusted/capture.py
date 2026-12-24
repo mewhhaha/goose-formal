@@ -349,7 +349,9 @@ def record_output(function):
                   if not read_only(record)]
     if len(candidates) == 1:
         return candidates[0]
-    selected = function.get("receiver", (function.get("emission") or {}).get("written"))
+    # A query on the first record can select a writer of the second one.
+    emission = function.get("emission") or {}
+    selected = function.get("receiver", emission.get("written", emission.get("record")))
     require(type(selected) is int and selected in candidates, "expected one writable record")
     return selected
 
@@ -517,9 +519,13 @@ def nested_queries(functions):
     if not nested and not aggregate:
         return []
     layout = root.get("projected")
-    require(("fold" not in root or aggregate or found) and "descent" not in root and layout and not layout.get("others")
+    # A counting writer asks the query first and then only uses its other record.
+    counter = "record" in (root.get("emission") or {})
+    others = [r["id"] for r in layout.get("others", [])] if layout else []
+    require(("fold" not in root or aggregate or found) and "descent" not in root and layout
+            and len(others) == int(counter) and not (counter and "fold" in root)
             and len(layout["observed"]) == 2 and "revision" in root and root["results"] in ([1], [5])
-            and root["params"] == [layout["id"], 5] + ([5] if depth else [])
+            and root["params"] == [layout["id"], *others, 5] + ([5] if depth or counter else [])
             and root.get("walk") and root["walk"][0] == root["slots"][0],
             "expected one caller with a revised record and recursive queries")
     keys, links = root["revision"], root["walk"][1]
@@ -814,6 +820,15 @@ class Capture:
             return f"W.run_traced({args}, {self.trace}n, {out}n, {err}n)"
         if self.report is not None:
             return f"W.run_reported({args}, {target['report']}n)"
+        if self.emission and "record" in self.emission:
+            # The query runs on the first record, the writes on the second.
+            own = len(self.projected["observed"])
+            i, = [i for i, f in enumerate(self.fields[:own]) if f["ordinal"] == self.revision]
+            table, = [i for i, f in enumerate(self.fields) if i >= own and f["ordinal"] == self.emission["search"]]
+            return (f"W.queried_counter({prefix}code(), {prefix}queries(), {prefix}inputs({vals}), m, {spare_room(target)}, "
+                    f"p{i}, p{bound}, {self.revision}n, {self.record_input(self.projected, 0)}, p{table}, "
+                    f"{self.emission['counted']}n, {self.emission['code']}n, "
+                    f"{self.record_input(self.projected['others'][0], own)})")
         if self.revision is not None and not self.slice_edit:
             if len(self.fields) > 1:
                 i, = [i for i, f in enumerate(self.fields) if f["ordinal"] == self.revision]
@@ -1054,8 +1069,9 @@ class Capture:
 
     @property
     def written(self):
-        """The record that an emission procedure writes, among all its records."""
-        return (self.emission or {}).get("written", 0)
+        """The record that an emission function writes, among all its records."""
+        emission = self.emission or {}
+        return emission.get("written", emission.get("record", 0))
 
     @property
     def written_fields(self):
@@ -1397,6 +1413,7 @@ class Projection(GeneralLoops):
         # Projected fields and callees used below each function. The
         # observations of a record are shared by all of its borrowers.
         self.field_uses = {}
+        self.appending = set()
         self.emitting = []
         self.reached = {}
         self.reporters = {}
@@ -3013,12 +3030,16 @@ class Projection(GeneralLoops):
             tree = self.record_writer(fn, statements, scope, entry)
         elif (projected and not results and not entry["index"] and len(references) == 1
               and row(self.types, projected["id"])["flags"] == 0
-              and not self.is_record_writer(statements) and self.is_field_writer(statements) and self.only_bytes(statements)):
+              and not self.is_record_writer(statements) and self.is_field_writer(statements) and self.only_bytes(statements)
+              or projected and key in self.appending):
             tree = self.field_writer(fn, statements, scope, entry)
         elif (projected and results == [5] and len(references) == 1
               and row(self.types, projected["id"])["flags"] == 0 and self.counted(fn, statements) is not None
               and not (self.emitting and self.emitting[-1] == key)):
             tree = self.field_counter(fn, statements, scope, entry)
+        elif (projected and results == [5] and not entry["index"] and len(references) == 2 and positions == [0, 1]
+              and all(row(self.types, r["id"])["flags"] == 0 for r in references) and self.counter_choice(fn, statements)):
+            tree = self.queried_counter(fn, statements, scope, entry)
         elif (projected and (not entry["index"] or self.emitting and self.emitting[-1] == key)
                 and (len(references) == 1 and row(self.types, projected["id"])["flags"] == 0
                      or len(references) > 1 and len(changed := self.written_parameters(fn)) == 1
@@ -4245,6 +4266,14 @@ class Projection(GeneralLoops):
             return array["kind"] == 5 and array["element"] == 6
         return False
 
+    def passes_record(self, n, receiver):
+        if n["first"] < 0 or row(self.symbols, n["symbol"])["flags"] & 64:
+            return False
+        target = row(self.nodes, row(self.symbols, n["symbol"])["node"])
+        return (row(self.nodes, n["first"]).items() >= {"kind": 17, "symbol": receiver}.items()
+                and target["kind"] == 3 and target["left"] == -1 and target["right"] >= 0
+                and self.is_field_writer(list(chain(self.nodes, row(self.nodes, target["right"])["first"]))))
+
     def only_bytes(self, statements):
         """Whether every action passes a byte buffer. Any other one needs the procedure rule."""
         for n in statements:
@@ -4259,7 +4288,7 @@ class Projection(GeneralLoops):
                 return False
         return True
 
-    def counted(self, fn, statements, depth=4):
+    def counted(self, fn, statements, depth=4, receiver=None):
         """Position of the statement that takes the next number, or None.
 
         A field is saved and counted up, or another such function returns
@@ -4284,8 +4313,75 @@ class Projection(GeneralLoops):
                 target = row(self.nodes, row(self.symbols, saved["symbol"])["node"])
                 body = list(chain(self.nodes, row(self.nodes, target["right"])["first"])) if target["right"] >= 0 else []
                 if target["first"] >= 0 and self.counted(target, body, depth - 1) is not None:
-                    return i if self.is_field_writer(statements[i + 1:]) and self.only_bytes(statements[i + 1:-1]) else None
+                    rest = statements[i + 1:]
+                    return i if (self.is_field_writer(rest) and self.only_bytes(rest[:-1])
+                                 or self.passes_record(follows, receiver)) else None
         return None
+
+    def counter_choice(self, fn, statements):
+        """A cached query on the first record selects one of two counting writers of the second."""
+        params = list(chain(self.nodes, fn["first"]))
+        if len(params) < 2 or [n["kind"] for n in statements] != [27, 33] or statements[0]["third"] != -1:
+            return False
+        guard, ret = row(self.nodes, statements[0]["left"]), statements[1]
+        body = list(chain(self.nodes, row(self.nodes, statements[0]["right"])["first"]))
+        last = row(self.nodes, ret["first"]) if ret["first"] >= 0 else ret
+
+        def first_argument(call, param):
+            return (call["kind"] == 20 and call["first"] >= 0 and not row(self.symbols, call["symbol"])["flags"] & 64
+                    and row(self.nodes, call["first"]).items() >= {"kind": 17, "symbol": param["symbol"]}.items())
+
+        if not first_argument(guard, params[0]) or not first_argument(last, params[1]) or last["next"] != -1:
+            return False
+        target = row(self.nodes, row(self.symbols, last["symbol"])["node"])
+        inner = list(chain(self.nodes, row(self.nodes, target["right"])["first"])) if target["right"] >= 0 else []
+        return self.counted(fn, body, receiver=params[1]["symbol"]) is not None and self.counted(target, inner) is not None
+
+    def queried_counter(self, fn, statements, scope, entry):
+        """Run the query once, then count in the selected arm.
+
+        The query returns the first record with its new cache. Neither arm
+        gets that record, so both hand it on as the query left it.
+        """
+        choice, ret = statements
+        records = record_slots(entry)
+        self.record(choice)
+        guard = row(self.nodes, choice["left"])
+        body = row(self.nodes, choice["right"])
+        self.record(guard)
+        self.record(body)
+        require(guard["coerced_type"] == guard["captures"] == -1 and choice["type_id"] == 0 and choice["coerced_type"] == choice["captures"] == -1
+                and guard["type_id"] == 1 and body["kind"] == 11, "expected a condition on a cached query")
+        self.revising.add(fn["id"])
+        entry["emission"] = {"allocates": False, "record": 1}
+        query = self.call(guard, scope, forward=(fn, None), paired=True)
+        self.revising.remove(fn["id"])
+        slot = self.temporary(fn, guard)
+        query = f"G.Let{{{slot}n, {query},\n    G.Let{{{records[0]}n, G.Second{{G.Name{{{slot}n}}}},\n    "
+        yes = self.field_counter(fn, list(chain(self.nodes, body["first"])), scope, entry)
+        self.record(ret)
+        source = row(self.nodes, ret["first"])
+        self.record(source)
+        require(ret["symbol"] == fn["symbol"] and source["type_id"] == 5
+                and source["coerced_type"] == source["captures"] == -1, "expected return of a counting writer")
+        call = self.call(source, scope, counting=True)
+        target = self.functions[row(self.symbols, source["symbol"])["node"]]
+        effect, nested = entry["emission"], target["emission"]
+        require(all(effect[k] == nested[k] for k in ("code", "counted")), "different output fields in writer branches")
+        if "search" in nested:
+            effect["search"] = nested["search"]
+        taken = self.temporary(fn, source)
+        no = (f"G.Let{{{taken}n, {call},\n    G.Return{{G.Pair{{G.First{{G.Name{{{taken}n}}}}, "
+              f"G.Pair{{G.Name{{{records[0]}n}}, G.Second{{G.Name{{{taken}n}}}}}}}}}}}}")
+        self.output_field(entry, reads=True)
+        # The inputs name a field by its number alone.
+        require({f["ordinal"] for f in entry["projected"]["observed"]}.isdisjoint(
+            {effect[k] for k in ("code", "counted", "search") if k in effect}), "expected different fields in the two records")
+        # The links bound the query. The search has the bound of its own table.
+        searched = [records[1], effect["search"]] if "search" in effect else None
+        require(entry.pop("walks", None) == (searched and [entry.get("walk"), searched])
+                and entry.get("walk", [records[0]])[0] == records[0], "expected one table walk in the query and one in the writer")
+        return f"{query}G.If{{G.First{{G.Name{{{slot}n}}}}, G.Block{{{yes}}},\n    {no}}}}}}}"
 
     def field_counter(self, fn, statements, scope, entry):
         """Take the next number of an i64 field, append text and return the number.
@@ -4294,9 +4390,14 @@ class Projection(GeneralLoops):
         it, so a later read of the counter sees the new value. A number from
         another writer comes with that writer's final record.
         """
-        at = self.counted(fn, statements)
+        position = entry.get("emission", {}).get("record", 0)
+        receiver = list(chain(self.nodes, fn["first"]))[position]["symbol"]
+        at = self.counted(fn, statements, receiver=receiver if position else None)
         before, saved, ret = statements[:at], statements[at], statements[-1]
-        record = entry["slots"][0]
+        # A query on the first record can stand before the writes to the second.
+        effect = entry.get("emission", {"allocates": False})
+        record = record_slots(entry)[position]
+        final = f"G.Pair{{G.Name{{{record_slots(entry)[0]}n}}, %s}}" if position else "%s"
         opening = []
 
         def number(n):
@@ -4319,16 +4420,15 @@ class Projection(GeneralLoops):
             require(row(self.nodes, n["left"])["type_id"] == 1 and block["kind"] == 11
                     and leave["kind"] == 33 and leave["symbol"] == fn["symbol"] and value["next"] == -1
                     and value["type_id"] == 5, "expected an early return of a number")
-            opening.append(f"G.If{{{guard}, G.Block{{G.Return{{G.Pair{{{self.term(value['id'], scope)}, G.Name{{{record}n}}}}}}}}")
+            opening.append(f"G.If{{{guard}, G.Block{{G.Return{{G.Pair{{{self.term(value['id'], scope)}, {final % f'G.Name{{{record}n}}'}}}}}}}")
         number(saved)
         source = row(self.nodes, saved["right"])
-        effect = {"allocates": False}
         if source["kind"] == 20:
             self.record(source)
             args = list(chain(self.nodes, source["first"]))
             require(source["type_id"] == 5 and source["coerced_type"] == source["captures"] == -1
                     and len(args) == 1 and args[0]["kind"] == 17
-                    and args[0]["symbol"] == row(self.nodes, fn["first"])["symbol"], "expected a counting writer of the same record")
+                    and args[0]["symbol"] == receiver, "expected a counting writer of the same record")
             initial = self.call(source, scope, counting=True)
             target = self.functions[row(self.symbols, source["symbol"])["node"]]
             counted, code = target["emission"]["counted"], target["emission"]["code"]
@@ -4359,11 +4459,12 @@ class Projection(GeneralLoops):
         effect.update(sequence=text, counted=counted)
         reads = []
         tree = self.field_actions(fn, writes, scope, text, reads, tail=False, after=lambda: (
-            f"G.Return{{G.Pair{{{answer}, G.Update{{{record}n, {effect['code']}n, G.Name{{{text}n}}}}}}}}"))
+            "G.Return{G.Pair{" + answer + ", " + final % f"G.Update{{{record}n, {effect['code']}n, G.Name{{{text}n}}}}" + "}}"))
         self.output_field(entry, reads=bool(before) or bool(entry["index"]))
         self.stable_reads(fn, reads, entry)
         if before:
-            others = [f["ordinal"] for f in entry["projected"]["observed"] if "table" in f and f["ordinal"] != effect["code"]]
+            others = [f["ordinal"] for f in projected_records(entry)[position]["observed"]
+                      if "table" in f and f["ordinal"] != effect["code"]]
             require(len(others) == 1, "expected a search of one table before the count")
             effect["search"], = others
         opening.append(f"G.Let{{{text}n, G.Member{{{record}n, {effect['code']}n}}")
@@ -4371,9 +4472,10 @@ class Projection(GeneralLoops):
 
     def stable_reads(self, fn, reads, entry):
         """No condition or argument between two appends can read the output."""
-        receiver = row(self.nodes, fn["first"])["symbol"]
+        position = entry["emission"].get("record", 0)
+        receiver = list(chain(self.nodes, fn["first"]))[position]["symbol"]
         for n in reads:
-            self.unchanged_read(n, receiver, entry["projected"]["fields"][entry["emission"]["code"]])
+            self.unchanged_read(n, receiver, projected_records(entry)[position]["fields"][entry["emission"]["code"]])
 
     def output_field(self, entry, reads=False):
         """The appended byte array has to be the only observed table.
@@ -4381,7 +4483,7 @@ class Projection(GeneralLoops):
         With `reads`, saved values can also read other tables of the record.
         """
         code = entry["emission"].get("code")
-        tables = [f for f in entry["projected"]["observed"] if "table" in f]
+        tables = [f for f in projected_records(entry)[entry["emission"].get("record", 0)]["observed"] if "table" in f]
         output = [f for f in tables if f["ordinal"] == code]
         require(len(output) == 1 and output[0]["table"]["mode"] == "dynamic" and output[0]["table"]["row"] == 6
                 and (reads or tables == output)
@@ -4409,8 +4511,12 @@ class Projection(GeneralLoops):
             return f"G.Return{{{self.field_actions(fn, [last], scope, out, reads)}}}"
         if n["kind"] == 20:
             # The callee gets the field with every byte written so far.
-            reads += list(chain(self.nodes, n["first"]))[1:]
-            call = self.call(n, scope, results=[], effect=True, emission="code", prior=out,
+            args = list(chain(self.nodes, n["first"]))
+            reads += args[1:]
+            passed = bool(args) and args[0]["kind"] == 17
+            if passed:
+                self.appending.add(row(self.symbols, n["symbol"])["node"])
+            call = self.call(n, scope, results=[], effect=True, emission="text" if passed else "code", prior=out,
                              owner=self.functions[fn["id"]])
             return f"G.Let{{{out}n, {call},\n    {self.field_actions(fn, rest, scope, out, reads, tail, after)}}}" if rest or after else call
         require(n["kind"] == 27 and row(self.nodes, n["left"])["type_id"] == 1, "expected a field writer call")
@@ -10725,7 +10831,8 @@ class Projection(GeneralLoops):
             target = self.function(fn, stream=output)
         require(bool(target.get("output") or "report" in target) == output, "unobserved or missing output trace")
         nested = target.get("emission") or {}
-        require("counted" in nested if counting else bool(nested) == (emission in ("record", "whole")), "nested record emission")
+        require("counted" in nested if counting else bool(nested) == (emission in ("record", "whole", "text")),
+                "nested record emission")
         require(bool(target["reference"] or "word_cell" in target or not target["results"] or publishes(target)) == effect,
                 "call effect mismatch")
         revision = target.get("revision") if recursive is None else None
@@ -10736,10 +10843,11 @@ class Projection(GeneralLoops):
             caller, prefixes = forward
             owner = self.functions[caller["id"]]
             several = "stores" in owner
+            queried = "record" in owner.get("emission", {})
             if several:
                 self.edits.setdefault(owner["slots"][0], set()).add(revision)
             require(caller["id"] in self.revising and len(borrows(target)) == 1
-                    and (several or len(borrows(owner)) == 1)
+                    and (several or queried or len(borrows(owner)) == 1)
                     and args and args[0]["kind"] == 17
                     and args[0]["symbol"] == row(self.nodes, caller["first"])["symbol"]
                     and (not tail or target["results"] == owner["results"])
@@ -10767,6 +10875,12 @@ class Projection(GeneralLoops):
                 require("writer" in target and not target["writer"].get("growth")
                         and (root["emission"].get("procedure") or not target["writer"].get("loop_bound")),
                         "expected a byte writer")
+            elif emission == "text":
+                # The callee gets the record with every byte written so far.
+                receiver = list(chain(self.nodes, row(self.nodes, root["root"])["first"]))[root["emission"].get("record", 0)]
+                require(prior is not None and args[0]["symbol"] == receiver["symbol"]
+                        and set(nested) == {"allocates", "code", "sequence"}
+                        and nested["code"] == root["emission"].get("code"), "expected a field writer of the same record")
             elif emission == "record":
                 require(self.record_argument(n)["symbol"] == self.receives(root)
                         and {"code", "events", "writer"} <= nested.keys()
@@ -10843,7 +10957,8 @@ class Projection(GeneralLoops):
                     owner = self.functions[self.bindings[a["symbol"]]["owner"]]
                     self.bound_walk(owner, [slot, column])
                     owner["traversal"] = True
-            values.append(f"G.Name{{{slot}n}}")
+            values.append(f"G.Name{{{slot}n}}" if emission != "text" else
+                          f"G.Update{{{slot}n, {nested['code']}n, G.Name{{{prior}n}}}}")
         require(len(args) == len(target["params"]) and
                 all(a["type_id"] == ty or (a["type_id"], ty) == (4, 5) or
                     (ty == target.get("frozen_slice_id") and byte_view(row(self.types, a["type_id"])))
@@ -11250,7 +11365,7 @@ class Projection(GeneralLoops):
             # and can spell a line break.
             limit = 4095 if self.printing else 48
             root = self.functions[next(iter(self.functions))]
-            fragment = "sequence" in root.get("emission", {}) or bool(root.get("writer"))
+            fragment = bool({"sequence", "record"} & root.get("emission", {}).keys()) or bool(root.get("writer"))
             contents = output_bytes(spelling) if fragment else spelling[1:-1].encode()
             require((len(contents) <= limit if fragment else byte_literal(spelling, limit))
                     and byte_view(row(self.types, ty)) and n["integer"] == 0

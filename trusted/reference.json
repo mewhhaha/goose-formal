@@ -863,10 +863,10 @@
   ],
   "wasm": [
     {
-      "declarations": 1382,
-      "kernel_sha256": "a530874c187c0215adffaa7f496a07eec723bde915a63e1a335ce22fdd684f3c",
+      "declarations": 1406,
+      "kernel_sha256": "bac99dbf1811ebf6e63d1311d7b98962e5e63b95fca14d20a8e6ba0e6c5ee795",
       "files": {
-        "Wasm.bend": "15bc699bd65b7314f2d56704a2dec46d93dacee632178496b00e91d3a727ea0f",
+        "Wasm.bend": "1cbdeba3848f4ad3e5b2d60851756139ef56440e0c6149c2e4988200933be548",
         "Encode.bend": "703f85402c73b2b9b0df56865cbc40a71524aee17c54edf80a4b8d0c94baf3ca"
       }
     }

@@ -154,3 +154,93 @@ def lost_receiver() -> {nested(store(6n,load(W.End{})),W.Step{W.Const64{1n},W.St
 
 def moved_receiver() -> {nested(store(6n,load(field(W.Step{W.Set{0n},W.End{}}))),W.End{},6n) == S.Fault{} : S.Value}:
   {==}
+
+# A query on the first record selects between two writers of the second
+# one. The first writer keeps its record in local one and has to leave
+# through its own branch.
+def record() -> S.Value:
+  S.put(0n,S.buffer(Nil{}),S.put(9n,S.word(5n),S.blank()))
+
+def accepted(v: S.Value) -> Bool:
+  match v:
+    case S.Good{a}: True{}
+    case S.Fault{}: False{}
+
+def chosen(+yes: W.Code) -> Bool:
+  accepted(W.first_counter(W.first_writer(yes,4n),W.SetAt{1n,W.Record{0n,0n,counter(5n)},W.SetAt{0n,W.Record{0n,0n,counter(7n)},W.BaseLocals{}}},0n,64n,9n,0n,record()))
+
+def reads(+from: Nat,+tail: W.Code) -> W.Code:
+  W.Step{W.Get{from},W.Step{W.Small32{25n},W.Step{W.Add32{},W.Step{W.Load64{},tail}}}}
+
+def leaves(+depth: Nat) -> W.Code:
+  W.Step{W.Set{4n},W.Step{W.Br{depth},W.End{}}}
+
+def own_branch() -> {chosen(reads(1n,leaves(1n))) == True{} : Bool}:
+  {==}
+
+def falls_through() -> {chosen(reads(1n,W.Step{W.Set{4n},W.End{}})) == False{} : Bool}:
+  {==}
+
+def joins_other() -> {chosen(reads(1n,leaves(0n))) == False{} : Bool}:
+  {==}
+
+def takes_queried() -> {chosen(reads(0n,leaves(1n))) == False{} : Bool}:
+  {==}
+
+def replaces_record() -> {chosen(W.Step{W.Get{1n},W.Step{W.Set{1n},reads(1n,leaves(1n))}}) == False{} : Bool}:
+  {==}
+
+def replaces_queried() -> {chosen(W.Step{W.Get{1n},W.Step{W.Set{0n},reads(1n,leaves(1n))}}) == False{} : Bool}:
+  {==}
+
+# The cuts around the query and the second writer.
+def asks(parts: W.Asked) -> Bool:
+  match parts:
+    case W.Asked{query,yes}: True{}
+    case W.Unasked{}: False{}
+
+def query(+first: W.Instr,+rest: W.Code) -> W.Code:
+  W.Step{first,W.Step{W.Get{3n},W.Call{index(),2n,W.End{},rest}}}
+
+def tested() -> W.Code:
+  W.Step{W.Eqz32{},W.Step{W.BrIf{0n},leaves(1n)}}
+
+def plain_query() -> {asks(W.query_parts(query(W.Get{0n},tested()))) == True{} : Bool}:
+  {==}
+
+# The writers start from the locals at entry, so nothing may change them.
+def stores_before() -> {asks(W.query_parts(W.Step{W.Const64{4n},W.Step{W.Set{2n},query(W.Get{0n},tested())}})) == False{} : Bool}:
+  {==}
+
+def keeps_reply() -> {asks(W.query_parts(query(W.Get{0n},W.Step{W.Set{2n},tested()}))) == False{} : Bool}:
+  {==}
+
+def skips_more() -> {asks(W.query_parts(query(W.Get{0n},W.Step{W.Eqz32{},W.Step{W.BrIf{1n},leaves(1n)}}))) == False{} : Bool}:
+  {==}
+
+def sends(parts: W.Second) -> Bool:
+  match parts:
+    case W.Second{value,body}: True{}
+    case W.Unsent{}: False{}
+
+def passes(+receiver: Nat,+value: Nat,+result: Nat,+rest: W.Code) -> Bool:
+  sends(W.second_writer(W.Step{W.Get{receiver},W.Step{W.Get{value},W.Call{index(),2n,W.End{},W.Step{W.Set{result},W.Step{W.Br{0n},rest}}}}},4n))
+
+def second(+receiver: Nat,+result: Nat,+rest: W.Code) -> Bool:
+  passes(receiver,2n,result,rest)
+
+def plain_second() -> {second(1n,4n,W.End{}) == True{} : Bool}:
+  {==}
+
+def writes_queried() -> {second(0n,4n,W.End{}) == False{} : Bool}:
+  {==}
+
+# The queried record can't reach the second writer as its value either.
+def passes_queried() -> {passes(1n,0n,4n,W.End{}) == False{} : Bool}:
+  {==}
+
+def passes_twice() -> {passes(1n,1n,4n,W.End{}) == False{} : Bool}:
+  {==}
+
+def other_result() -> {second(1n,5n,W.End{}) == False{} : Bool}:
+  {==}

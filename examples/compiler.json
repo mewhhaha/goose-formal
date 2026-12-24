@@ -292,6 +292,7 @@
   {"function": "cc_ref_temp", "module": "codegen_c.goose", "proofs": "emission/field/ref-temp", "contracts": "emission/field/ref-temp/conditions.json"},
   {"function": "cc_ref_start", "module": "codegen_c.goose", "proofs": "emission/field/ref-start", "contracts": "emission/field/ref-start/conditions.json"},
   {"function": "cc_temporary_ref", "module": "codegen_c.goose", "proofs": "emission/field/temporary-ref", "contracts": "emission/field/temporary-ref/conditions.json"},
+  {"function": "cc_array_value_ref", "module": "codegen_c.goose", "proofs": "emission/field/array-ref", "contracts": "emission/field/array-ref/conditions.json"},
   {"function": "cc_restore", "module": "codegen_c.goose", "proofs": "emission/field/restore", "contracts": "emission/field/restore/conditions.json"},
   {"function": "cc_region_call", "module": "codegen_c.goose", "proofs": "row_push/region_call"},
   {"function": "cache_rotr32", "module": "cache.goose", "proofs": "cache/rotr32"},

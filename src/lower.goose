@@ -24,7 +24,7 @@ root struct Work {
     finding: bool = false, querying: bool = false, tailing: bool = false, outer: Binding = Binding { -1, -1 },
     lending: i64 = -1,
     ordinal: i64 = 0, row_push: bool = false, memory: bool = false, arithmetic: bool = false,
-    field_writer: bool = false, counted: i64 = -1, field_ordinal: i64 = -1,
+    field_writer: bool = false, counted: i64 = -1, field_ordinal: i64 = -1, counter: i64 = 0,
     revising: bool = false, stages: i64 = 0, counted_link: bool = false, guard_literal: i64 = -1,
     guarded_scan: bool = false, fold: i64 = -1, cursor: i64 = -1, acc: i64 = -1,
     indexed: IndexedFold[>..], keys: i64 = -1, links: i64 = -1,
@@ -49,6 +49,8 @@ root struct Work {
     flags: i64[>..], shared: i64[>..], views: ArrayView[>..],
     // The fields of the byte arrays read as one view.
     byte_reads: i64[>..], walks: i64 = 0,
+    // Field writers that get the whole record from this one.
+    passes: i64[>..], passed: bool = false,
     // Where a block that falls off its end continues.
     resumes: Resume[>..],
     // The slot of the record that a procedure writes, and the parts of
@@ -10234,8 +10236,13 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     if (work.ordinal == 0 || work.procedure || work.sequence && event_writer(ir, index) >= 0) &&
        id >= 0 && f.first >= 0 && projected(ir, ir.nodes[f.first].ty) &&
        emit_record_writer(Context { ir, bindings, f, -1 }, id, work, out) { return; }
-    // Another counting writer can call this one and keep its number.
-    if work.ordinal != 0 && !work.procedure && counter_start(ir, f, COUNTER_DEPTH) >= 0 &&
+    if work.ordinal == 0 && counter_choice(ir, f) {
+        emit_queried_counter(Context { ir, bindings, f, -1 }, id, work, out);
+        return;
+    }
+    // Another counting writer can call this one and keep its number, or
+    // pass its record on between two writes.
+    if work.ordinal != 0 && !work.procedure && (counter_start(ir, f, COUNTER_DEPTH) >= 0 || work.passed) &&
        emit_field_writer(Context { ir, bindings, f, -1 }, id, work, out) { return; }
     if (work.ordinal == 0 || work.procedure) && emit_procedure(Context { ir, bindings, f, -1 }, id, work, out) { return; }
     if output_slot == SEVERAL {
@@ -11401,7 +11408,9 @@ recursive fn unchanged_read(ir: IR, id: i64, receiver: i64, output: i64) -> bool
 }
 
 fn field_operand(c: Context, id: i64, work: Work&) {
-    if !unchanged_read(c.ir, id, c.ir.nodes[c.function.first].symbol, work.byte_field) {
+    // Behind a query, the written record is not the first parameter.
+    let receiver = if work.counter == 0 { c.ir.nodes[c.function.first].symbol } else { c.bindings[work.counter].symbol };
+    if !unchanged_read(c.ir, id, receiver, work.byte_field) {
         reject(c.ir, c.ir.nodes[id], "read of the output field between appends");
     }
 }
@@ -11419,7 +11428,10 @@ recursive fn field_actions(c: Context, id: i64, cell: i64, tail: bool, work: Wor
            ir.nodes[n.first].next >= 0 || ir.nodes[n.first].coerced >= 0 {
             reject(ir, n, "expected a return of the saved number");
         }
-        out.append(str("S.apply(~S.pair, v", work.counted, ", S.update(v", cell, ", v0, ", work.field_ordinal, "n))"));
+        out.append(str("S.apply(~S.pair, v", work.counted, ", "));
+        if work.counter != 0 { out.append("S.apply(~S.pair, v0, "); }
+        out.append(str("S.update(v", cell, ", v", work.counter, ", ", work.field_ordinal, "n))"));
+        if work.counter != 0 { out.push(')'); }
         return;
     }
     if n.ty != 0 || n.coerced >= 0 { reject(ir, n, "unexpected field writer result"); }
@@ -11477,6 +11489,45 @@ recursive fn field_actions(c: Context, id: i64, cell: i64, tail: bool, work: Wor
 
 const COUNTER_DEPTH = 4;
 
+fn local_name(ir: IR, id: i64, symbol: i64) -> bool {
+    return id >= 0 && ir.nodes[id].kind == N_NAME && ir.nodes[id].symbol == symbol;
+}
+
+fn callee_of(ir: IR, call: Node) -> i64 {
+    return if call.kind == N_CALL && call.symbol >= 0 && (ir.symbols[call.symbol].flags & S_BUILTIN) == 0 {
+        ir.symbols[call.symbol].declaration
+    } else { -1 };
+}
+
+// A call can pass the whole record on to another field writer.
+fn passes_record(ir: IR, id: i64, receiver: i64) -> bool {
+    if id < 0 || receiver < 0 { return false; }
+    let root = callee_of(ir, ir.nodes[id]);
+    return root >= 0 && local_name(ir, ir.nodes[id].first, receiver) && ir.nodes[root].left < 0 &&
+           ir.nodes[root].right >= 0 && ir.nodes[ir.nodes[root].right].kind == N_BLOCK &&
+           field_sequence(ir, ir.nodes[ir.nodes[root].right].first);
+}
+
+// A cached query on the first record selects one of two counting writers
+// of the second.
+fn counter_choice(ir: IR, f: Node) -> bool {
+    if f.first < 0 || f.right < 0 || ir.nodes[f.right].kind != N_BLOCK { return false; }
+    let first = ir.nodes[f.first];
+    if first.next < 0 || ir.nodes[f.right].first < 0 { return false; }
+    let second = ir.nodes[first.next];
+    let choice = ir.nodes[ir.nodes[f.right].first];
+    if !projected(ir, first.ty) || !projected(ir, second.ty) || ir.types[first.ty].flags != 0 || ir.types[second.ty].flags != 0 ||
+       choice.kind != N_IF || choice.third >= 0 || choice.left < 0 || choice.right < 0 || choice.next < 0 ||
+       f.left < 0 || ir.nodes[f.left].ty != I64 || ir.nodes[f.left].next >= 0 { return false; }
+    let leave = ir.nodes[choice.next];
+    if leave.kind != N_RETURN || leave.next >= 0 || leave.first < 0 { return false; }
+    let other = callee_of(ir, ir.nodes[leave.first]);
+    return callee_of(ir, ir.nodes[choice.left]) >= 0 && local_name(ir, ir.nodes[choice.left].first, first.symbol) &&
+           other >= 0 && local_name(ir, ir.nodes[leave.first].first, second.symbol) &&
+           counter_start(ir, ir.nodes[other], COUNTER_DEPTH) >= 0 &&
+           counter_from(ir, ir.nodes[choice.right].first, second.symbol, COUNTER_DEPTH) >= 0;
+}
+
 // A function can first save an i64 field and count it up by one. It
 // then returns the saved number after its last write.
 fn counts_field(ir: IR, saved: Node) -> bool {
@@ -11494,7 +11545,11 @@ recursive fn counter_start(ir: IR, f: Node, depth: i64) -> i64 {
     if depth == 0 || f.first < 0 || !projected(ir, ir.nodes[f.first].ty) || ir.types[ir.nodes[f.first].ty].flags != 0 ||
        f.left < 0 || ir.nodes[f.left].ty != I64 || ir.nodes[f.left].next >= 0 ||
        f.right < 0 || ir.nodes[f.right].kind != N_BLOCK { return -1; }
-    var id = ir.nodes[f.right].first;
+    return counter_from(ir, ir.nodes[f.right].first, -1, depth);
+}
+
+recursive fn counter_from(ir: IR, start: i64, receiver: i64, depth: i64) -> i64 {
+    var id = start;
     while id >= 0 {
         let n = ir.nodes[id];
         if counts_field(ir, n) { return id; }
@@ -11503,7 +11558,7 @@ recursive fn counter_start(ir: IR, f: Node, depth: i64) -> i64 {
             if call.kind == N_CALL && call.symbol >= 0 && (ir.symbols[call.symbol].flags & S_BUILTIN) == 0 &&
                ir.symbols[call.symbol].declaration >= 0 && n.next >= 0 && ir.nodes[n.next].kind == N_CALL &&
                counter_start(ir, ir.nodes[ir.symbols[call.symbol].declaration], depth - 1) >= 0 {
-                return if field_sequence(ir, n.next) && writes_bytes(ir, n.next, true) { id } else { -1 };
+                return if field_sequence(ir, n.next) && writes_bytes(ir, n.next, true) || passes_record(ir, n.next, receiver) { id } else { -1 };
             }
         } else if n.kind != N_IF || n.third >= 0 || n.right < 0 || ir.nodes[n.right].first < 0 ||
                   ir.nodes[ir.nodes[n.right].first].kind != N_RETURN { return -1; }
@@ -11524,7 +11579,6 @@ fn emit_field_counter(c: Context, start: i64, saved: i64, work: Work&, out: u8[>
     let ir = c.ir;
     var bindings: Binding[>..] = []; bindings.append(c.bindings);
     var closing = 0;
-    out.append("  ");
     var id = start;
     while id != saved {
         let n = ir.nodes[id];
@@ -11545,7 +11599,7 @@ fn emit_field_counter(c: Context, start: i64, saved: i64, work: Work&, out: u8[>
             expr(at, n.left, work, out);
             out.append(", S.apply(~S.pair, ");
             expr(at, leave.first, work, out);
-            out.append(", v0), ");
+            out.append(if work.counter == 0 { ", v0), " } else { ", S.apply(~S.pair, v0, v1)), " });
         }
         closing++;
         id = n.next;
@@ -11559,34 +11613,69 @@ fn emit_field_counter(c: Context, start: i64, saved: i64, work: Work&, out: u8[>
         let call = ir.nodes[number.right];
         let target = ir.nodes[ir.symbols[call.symbol].declaration];
         if call.first < 0 || ir.nodes[call.first].next >= 0 || ir.nodes[call.first].kind != N_NAME ||
-           ir.nodes[call.first].symbol != bindings[0].symbol || ir.nodes[target.first].next >= 0 ||
+           ir.nodes[call.first].symbol != bindings[work.counter].symbol || ir.nodes[target.first].next >= 0 ||
            ir.nodes[target.first].ty != ir.nodes[call.first].ty {
             reject(ir, call, "expected a counting writer of the same record");
         }
         out.append("S.bind(");
         expr(Context { ir, bindings, c.function, -1 }, number.right, work, out);
         bindings.push(Binding { number.symbol, number.ty });
-        out.append(str(", +v", slot, " => S.bind(S.second(v", slot, "), +v0 => S.bind(S.first(v", slot, "), +v", slot, " => "));
+        out.append(str(", +v", slot, " => S.bind(S.second(v", slot, "), +v", work.counter, " => S.bind(S.first(v", slot, "), +v", slot, " => "));
         closing = closing + 3;
     } else {
         out.append("S.bind(");
         expr(Context { ir, bindings, c.function, -1 }, number.right, work, out);
         out.append(str(", +v", slot, " => S.bind("));
         bindings.push(Binding { number.symbol, number.ty });
-        edit_action(Context { ir, bindings, c.function, 0 }, number.next, work, out);
-        out.append(", +v0 => ");
+        edit_action(Context { ir, bindings, c.function, work.counter }, number.next, work, out);
+        out.append(str(", +v", work.counter, " => "));
         first = ir.nodes[number.next].next;
         closing = closing + 2;
     }
     let cell = slot + 1;
-    let base, ordinal = member(c, ir.nodes[ir.nodes[first].first], work, true);
-    if base != 0 { reject(ir, ir.nodes[first], "wrong receiver for a field writer"); }
+    // A call that passes the record on does not name the output field.
+    let receiver = if work.counter == 0 { -1 } else { bindings[work.counter].symbol };
+    var named = first;
+    while passes_record(ir, named, receiver) { named = ir.nodes[named].next; }
+    if named < 0 || ir.nodes[named].kind != N_CALL { reject(ir, ir.nodes[first], "expected a write to the output field"); }
+    let base, ordinal = member(c, ir.nodes[ir.nodes[named].first], work, true);
+    if base != work.counter { reject(ir, ir.nodes[named], "wrong receiver for a field writer"); }
+    // A test between the writes can come before the first direct one.
+    work.byte_field = ir.nodes[ir.nodes[named].first].symbol;
     work.counted = slot;
     work.field_ordinal = ordinal;
-    out.append(str("S.bind(S.member(v0, ", ordinal, "n), +v", cell, " => "));
+    out.append(str("S.bind(S.member(v", work.counter, ", ", ordinal, "n), +v", cell, " => "));
     field_actions(Context { ir, bindings, c.function, -1 }, first, cell, true, work, out);
     for i in closing + 1 { out.push(')'); }
-    out.append("\n\n");
+}
+
+// Run the query once, then count in the selected arm. Neither arm gets
+// the first record, so both hand it on as the query left it.
+fn emit_queried_counter(c: Context, start: i64, work: Work&, out: u8[>..]&) {
+    let ir = c.ir;
+    let choice = ir.nodes[start];
+    let query = ir.nodes[choice.left];
+    let leave = ir.nodes[choice.next];
+    let source = ir.nodes[leave.first];
+    if choice.ty != 0 || choice.coerced >= 0 || query.ty != BOOL || query.coerced >= 0 || leave.symbol != c.function.symbol ||
+       source.ty != I64 || source.coerced >= 0 || source.next >= 0 || !updating_query(ir, c.function, choice.left) {
+        reject(ir, choice, "expected a cached query before two counting writers");
+    }
+    work.memory = true;
+    work.field_writer = true;
+    work.counter = 1;
+    var bindings: Binding[>..] = []; bindings.append(c.bindings);
+    let answer = bindings.len;
+    out.append("  S.bind(");
+    emit_query(Context { ir, bindings, c.function, 0 }, choice.left, work, out);
+    bindings.push(Binding { -1, -1 });
+    out.append(str(", +v", answer, " => S.bind(S.second(v", answer, "), +v0 => S.choose(S.first(v", answer, "),\n    "));
+    let begin = ir.nodes[choice.right].first;
+    emit_field_counter(Context { ir, bindings, c.function, -1 }, begin,
+                       counter_from(ir, begin, bindings[1].symbol, COUNTER_DEPTH), work, out);
+    out.append(",\n    S.bind(");
+    expr(Context { ir, bindings, c.function, -1 }, leave.first, work, out);
+    out.append(str(", +v", answer, " => S.apply(~S.pair, S.first(v", answer, "), S.apply(~S.pair, v0, S.second(v", answer, ")))))))\n\n"));
 }
 
 fn emit_field_writer(c: Context, start: i64, work: Work&, out: u8[>..]&) -> bool {
@@ -11594,7 +11683,9 @@ fn emit_field_writer(c: Context, start: i64, work: Work&, out: u8[>..]&) -> bool
     let saved = counter_start(ir, c.function, COUNTER_DEPTH);
     if saved >= 0 {
         work.field_writer = true;
+        out.append("  ");
         emit_field_counter(c, start, saved, work, out);
+        out.append("\n\n");
         return true;
     }
     if c.function.left >= 0 || ir.types[ir.nodes[c.function.first].ty].flags != 0 ||
@@ -11636,9 +11727,14 @@ fn emit_field_call(c: Context, id: i64, bytes: bool, work: Work&, out: u8[>..]&,
     for callee in work.pending { if callee == root { seen = true; } }
     if !seen { work.pending.push(root); }
     out.append(str("fn", root, "("));
-    if bytes {
+    if bytes && prior >= 0 && work.counter != 0 && passes_record(ir, id, c.bindings[work.counter].symbol) {
+        // The callee gets the record with every byte written so far.
+        out.append(str("S.update(v", prior, ", v", work.counter, ", ", work.field_ordinal, "n)"));
+        work.passes.push(root);
+    } else if bytes {
         let base, ordinal = member(c, ir.nodes[n.first], work, true);
-        if base != work.edited || !buffer_type(ir, ir.nodes[n.first].ty) { reject(ir, n, "expected byte field"); }
+        let writes = if work.counter != 0 { work.counter } else { work.edited };
+        if base != writes || !buffer_type(ir, ir.nodes[n.first].ty) { reject(ir, n, "expected byte field"); }
         let symbol = ir.nodes[n.first].symbol;
         if work.byte_field >= 0 && work.byte_field != symbol { reject(ir, n, "different output field"); }
         work.byte_field = symbol;
@@ -12951,6 +13047,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, general
     var given: Same[>..] = [];
     var order: i64[>..] = [];
     var fields: i64[>..] = [];
+    var passes: i64[>..] = [];
     out.append("import Base\nimport ./Semantics.bend as S\n\n");
     while stack.len > 0 {
         let index = stack.pop();
@@ -12961,7 +13058,8 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, general
         }
         if defs[index].emitted { continue; }
         if defs[index].start >= 0 { reject(ir, ir.nodes[index], "recursive call graph"); }
-        var work = Work { constants: [], scans: [], ordinal: ordinal, stages: stages, indexed: [], inner: [], general: general, text: [], pending: [], fields: [], flags: [], shared: [], byte_reads: [], resumes: [], lifted: [], given: [], .. };
+        var work = Work { constants: [], scans: [], ordinal: ordinal, stages: stages, indexed: [], inner: [], general: general, text: [], pending: [], fields: [], flags: [], shared: [], byte_reads: [], passes: [], resumes: [], lifted: [], given: [], .. };
+        for callee in passes { if callee == index { work.passed = true; } }
         for s in ir.same { if s.function == index { work.same_field = if index == root { s.field } else { -1 }; } }
         for s in given { if s.function == index { work.same_field = s.field; } }
         ordinal++;
@@ -12982,6 +13080,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, general
             stored_bytes = work.stored_bytes;
         }
         byte_reads.append(work.byte_reads);
+        passes.append(work.passes);
         if work.row_push { imports_rows = true; }
         defs[index].end = bodies.len;
         if work.memory { memory = true; }

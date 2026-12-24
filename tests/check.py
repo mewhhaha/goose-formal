@@ -1595,7 +1595,7 @@ def compiler_runtime(name, folder):
         field_writers.check(folder)
     elif name in region_call.CASES:
         region_call.check(folder)
-    elif name in ("cc_ref_temp", "cc_ref_start", "cc_temporary_ref"):
+    elif name in ("cc_ref_temp", "cc_ref_start", "cc_temporary_ref", "cc_array_value_ref"):
         import field_counters
         field_counters.check(folder)
     elif name in list_links.CASES:
@@ -4237,6 +4237,7 @@ def core_checks(work):
     import linkage
     import private_loops
     import field_order
+    import query_order
     import fixed_writers
     import conditional_pair
     import loop_writers
@@ -4247,6 +4248,7 @@ def core_checks(work):
         (forged_operands.check, work),
         (linkage.check, work, GOOSEW),
         (field_order.check,),
+        (query_order.check, SELFHOST),
         (binary.check, work, GOOSEW),
         (private_loops.verify,),
         (changed_selection, work),

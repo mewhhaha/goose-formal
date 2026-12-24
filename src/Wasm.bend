@@ -6101,6 +6101,116 @@ def search_counter(+code: Code,+ls: Locals,+m: Nat,+room: Nat,+table: List<&2,Li
                    record: S.Value) -> S.Value:
   searched_counter(search_parts(code),ls,m,room,1n+S.rows(table),key,out,record)
 
+# A query on the record in local zero can select between two counting
+# writers of the record in local one. The query never gets the second
+# record and the writers never get the first. Cut the body after the query. A false reply goes to the second
+# writer, which is a plain call whose number is the answer.
+type Asked is Data:
+  Asked{query: Code, yes: Code}
+  Unasked{}
+
+# Only arguments may stand before the query, because the writers start
+# from the locals at entry.
+def before_query(i: Instr,cut: Asked) -> Asked:
+  match i cut:
+    case Get{j} Asked{query,yes}: Asked{Step{Get{j},query},yes}
+    case _ _: Unasked{}
+
+def query_test(call: Code,rest: Code) -> Asked:
+  match rest:
+    case Step{Eqz32{},Step{BrIf{0n},yes}}: Asked{call,yes}
+    case _: Unasked{}
+
+def query_parts(code: Code) -> Asked:
+  match code:
+    case Step{i,tail}: before_query(i,query_parts(tail))
+    case Call{i,n,body,rest}: query_test(Call{i,n,body,End{}},rest)
+    case _: Unasked{}
+
+type Second is Data:
+  Second{value: Nat, body: Code}
+  Unsent{}
+
+def second_result(b: Nat,body: Code,rest: Code,+result: Nat) -> Second:
+  match rest:
+    case Step{Set{r},Step{Br{0n},End{}}}: Bool.pick(Second,Nat.is_eq(r,result),Second{b,body},Unsent{})
+    case _: Unsent{}
+
+# The value is a number of the caller, never one of its two records.
+def second_value(code: Code,+result: Nat) -> Second:
+  match code:
+    case Step{Get{+b},Call{i,2n,body,rest}}: Bool.pick(Second,Nat.is_le(2n,b),second_result(b,body,rest,result),Unsent{})
+    case _: Unsent{}
+
+def second_writer(code: Code,+result: Nat) -> Second:
+  match code:
+    case Step{Get{1n},tail}: second_value(tail,result)
+    case _: Unsent{}
+
+# The first writer keeps its record in local one. Give it local zero, as
+# in every other counting writer, and take the queried record away.
+def renamed_get(i: Nat) -> Instr:
+  match i:
+    case 0n: Unreachable{}
+    case 1n: Get{0n}
+    case 2n+j: Get{2n+j}
+
+def renamed(code: Code) -> Code:
+  match code:
+    case Step{Get{i},tail}: Step{renamed_get(i),renamed(tail)}
+    case Step{op,tail}: Step{op,renamed(tail)}
+    case Call{f,n,body,tail}: Call{f,n,body,renamed(tail)}
+    case Block{body,tail}: Block{renamed(body),renamed(tail)}
+    case Loop{body,tail}: Loop{renamed(body),renamed(tail)}
+    case IfVoid{yes,tail}: IfVoid{renamed(yes),renamed(tail)}
+    case IfElse{yes,no,tail}: IfElse{renamed(yes),renamed(no),renamed(tail)}
+    case If32{yes,no,tail}: If32{renamed(yes),renamed(no),renamed(tail)}
+    case If64{yes,no,tail}: If64{renamed(yes),renamed(no),renamed(tail)}
+    case End{}: End{}
+
+# The first writer has to leave through its own branch. If it fell into
+# the second one, that would be a fault here.
+def first_writer(yes: Code,+result: Nat) -> Code:
+  Block{Block{yes,Step{Unreachable{},End{}}},Step{Get{result},End{}}}
+
+def lending_counted(+code: Code,+ls: Locals,+m: Nat,+room: Nat) -> Counted:
+  state : State = Writing{Saved{},Nil{},Nil{},0n,0n,room,Area{0n,BaseLocals{},Unknown{}}}
+  start : Flow = Run{SetAt{0n,field_receiver(get(ls,0n),1n+room),ls},EmptyStack{},state}
+  Bool.pick(Counted,counting(code),
+    counter_end(dispatch_by(~field_block,~counter_step,~bounded,~counter_call,code,start,m,10n,10n,reservation(code))),uncounted())
+
+def lending_counter(+code: Code,+ls: Locals,+m: Nat,+room: Nat,key: Nat,out: Nat,record: S.Value) -> S.Value:
+  counted_result(lending_counted(code,ls,m,room),field_prefix(get(ls,0n)),m,key,out,record)
+
+def first_counter(+yes: Code,+ls: Locals,+m: Nat,+room: Nat,key: Nat,out: Nat,record: S.Value) -> S.Value:
+  S.within(Bool.not(Bool.or(assigns(yes,0n),assigns(yes,1n))),
+    lending_counter(renamed(yes),SetAt{0n,get(ls,1n),ls},m,room,key,out,record))
+
+# Both writers leave the queried record alone. It joins their answer.
+def beside_query(+program: S.Value,answer: S.Value) -> S.Value:
+  S.bind(answer,+y => S.apply(~S.pair,S.first(y),S.apply(~S.pair,program,S.second(y))))
+
+def queried_result(query: S.Value,+yes: S.Value,+no: S.Value) -> S.Value:
+  S.bind(query,+r => S.bind(S.second(r),+p => S.choose(S.first(r),beside_query(p,yes),beside_query(p,no))))
+
+def queried_run(cut: Asked,second: Second,+result: Nat,ids: List<&2,Immediate>,+ls: Locals,+m: Nat,+room: Nat,
+                +rows: List<&2,List<&2,Nat>>,+links: List<&2,List<&2,Nat>>,cache: Nat,program: S.Value,
+                +table: List<&2,List<&2,Nat>>,+key: Nat,+out: Nat,+record: S.Value) -> S.Value:
+  match cut second:
+    case Asked{query,yes} Second{b,body}:
+      queried_result(nested_queries(query,SetAt{1n,Unknown{},ls},m,ids,rows,cache,program,links),
+        first_counter(first_writer(yes,result),ls,m,room,key,out,record),
+        search_counter(body,SetAt{1n,get(ls,b),SetAt{0n,get(ls,1n),shared(ls)}},m,room,table,key,out,record))
+    case _ _: S.Fault{}
+
+def queried_counter(code: Code,ids: List<&2,Immediate>,+ls: Locals,+m: Nat,+room: Nat,
+                    +rows: List<&2,List<&2,Nat>>,+links: List<&2,List<&2,Nat>>,cache: Nat,program: S.Value,
+                    +table: List<&2,List<&2,Nat>>,+key: Nat,+out: Nat,+record: S.Value) -> S.Value:
+  match code:
+    case Block{Block{first,second},Step{Get{+r},End{}}}:
+      queried_run(query_parts(first),second_writer(second,r),r,ids,ls,m,room,rows,links,cache,program,table,key,out,record)
+    case _: S.Fault{}
+
 def signed_const(+code: Code,ls: Locals,m: Nat) -> S.Value:
   Bool.pick(S.Value,Nat.is_le(56n,reservation(code)),constant_result(code,ls,m),S.Fault{})
 
