@@ -720,7 +720,11 @@ class Target:
             slots[capture.record_positions[index]] = address
             if index == capture.written and "same" in root:
                 # This parameter holds the address in a field of the record.
-                slots[root["same"][0]], = [shown[i] for i, f in order if f["ordinal"] == root["same"][1]]
+                table, = [shown[i] for i, f in order if f["ordinal"] == root["same"][1]]
+                slots[root["same"][0]] = table
+                # Its inputs now occur twice.
+                twice = set(re.findall(r"\w+", table))
+                params = ["+" + p if p.partition(":")[0] in twice else p for p in params]
             first += len(leaves(layout))
         for i, t in enumerate(parameters[:ordinary]):
             if (capture.reference and i == 1) or i < first:
