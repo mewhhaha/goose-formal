@@ -18,7 +18,7 @@ HERE = "called"
 # The reply of a call with the number of calls and rounds of its caller.
 ANSWER = f"{REPLY}__of__{HERE}"
 # The modules that the proofs about the callee need.
-SOURCE = "import ./Marks.bend as Marks\nimport ./Cursor32.bend as D\n"
+SOURCE = "import ./Requires.bend as Req\nimport ./Contracts.bend as K\nimport ./Marks.bend as Marks\nimport ./Cursor32.bend as D\n"
 MACHINE = "import ./Marks.bend as Marks\nimport ./LoopedCall.bend as Nested\nimport ./PROOF.bend as User\n"
 TRUE, FALSE = Term(".True"), Term(".False")
 
@@ -164,9 +164,19 @@ def by_model_{HERE}({formal}) -> {{{reply("S.Exact{}")} == M.fn{self.function["r
                 ("by_tree", "", "S.Exact{}", f"answers_{HERE}(1n+n, all, {names})"),
                 ("by_residue", "+m: Nat, ", "S.Modulo{m}", f"replied_{HERE}(1n+n, all, m, {names})")):
             source = f"source_{HERE}(1n+n, all, {policy}, {values}, e)"
-            out.append(f"""def {name}_{HERE}({extra}{formal}, +e: G.Env) -> {{{reply(policy)} == source_{HERE}(1n+{rows}, 1n+{rows}, {policy}, {values}, e) : S.Value}}:
+            out.append(f"""def {name}_plain_{HERE}({extra}{formal}, +e: G.Env) -> {{{reply(policy)} == source_{HERE}(1n+{rows}, 1n+{rows}, {policy}, {values}, e) : S.Value}}:
 {setup}  Equal.trans(S.Value,{reply(policy)},{walk(policy)},{source},{fact},
     Equal.sym(S.Value,{source},{walk(policy)},captured_{HERE}(1n+n, 0n, 0n, all, {policy}, S.Fault{{}}, {values}, e)))
+""")
+            arguments = ("m, " if extra else "") + names
+            env = "e"
+            for slot, value in zip(plan.slots, plan.inputs):
+                env = f"G.Bind{{{slot.args[0]}n, {show(value)}, {env}}}"
+            run = lambda tree: f"{{{reply(policy)} == G.execute({tree}, {env}, {policy}) : S.Value}}"
+            out.append(f"""def {name}_{HERE}({extra}{formal}, +e: G.Env, +query: G.Expr, +whole: {self.whole()}) ->
+  {run("query")}:
+  %Equal.sym(G.Expr,query,tree_{HERE}(1n+{rows}, 1n+{rows}),whole) : {run("_")}
+  {name}_plain_{HERE}({arguments}, e)
 """)
         out.append(f"""def shown_{HERE}(+r: Maybe<&2,Bool>, ok: (&b: Bool -> {{r == Some{{b}} : Maybe<&2,Bool>}})) -> Rec.Yes(present(r)):
   (+b,e) = ok
@@ -178,6 +188,20 @@ def sure_{HERE}({formal}, +ok: Rec.Yes(Marks.granted({show(self.condition)}))) -
     Rec.given_bit({walk("S.Exact{}")},answers_has_{HERE}(1n+n, 1n, 0n, all, {names}, {zeros}),allowed_{HERE}({names}, ok)))
 """)
         return "\n".join(out)
+
+    def whole(self, local=""):
+        """The type of the fact that a caller's variable is the tree of the query with its nested calls."""
+        rows = Text({}, "", types=self.plan.book.types).show(self.plan.budget)
+        return f"{{query == {local}tree_{HERE}(1n+{rows}, 1n+{rows}) : G.Expr}}"
+
+    def tree(self, sides):
+        """The tree of the query inside a caller's program, if it is there."""
+        loops = {t for side in sides for t in terms(side) if t.name == "Goose_3a_descend"}
+        found = [t for t in loops if any(x.name == ".Goose_3a_Call" for x in terms(t))
+                 and not any(x is not t and x != t and x.name == "Goose_3a_descend" for x in terms(t))]
+        if len(found) > 1:
+            raise Unsupported("the query has two trees")
+        return found[0] if found else None
 
     def ran(self):
         """What the emitted code of the callee gives for a call."""
@@ -237,12 +261,12 @@ def ran_{HERE}({formal}, +m: Nat) ->
                 return search.rewrite(left, right, chain[-1], self.reply(self.plan.exact, args),
                                       self.fact(search, "by_model", args))
             for tree in chain:
-                if tree.name == "Goose_3a_execute" and tree.args[0] == chain[-1] and (found := self.entered(tree.args[1])):
+                if tree.name == "Goose_3a_execute" and tree.args[0] == chain[-1] == var("query") and (found := self.entered(tree.args[1])):
                     args, env = found
                     exact = tree.args[2] == self.plan.exact
                     name, policy = ("by_tree", ()) if exact else ("by_residue", tree.args[2].args)
-                    return search.rewrite(left, right, tree, self.reply(tree.args[2], args),
-                                          self.fact(search, name, (*policy, *args, env)))
+                    fact = call(f"{search.text.local}{name}_{HERE}", *map(search.text.show, (*policy, *args, env)), "query", "whole")
+                    return search.rewrite(left, right, tree, self.reply(tree.args[2], args), fact)
         ends = [chain[-1] for chain in chains]
         if ends[0].name == ANSWER != ends[1].name:
             # The source first repeats the tests that led to the call.

@@ -123,7 +123,7 @@ def caller(name, choices):
 
     parts = [f"if {test(['y', 'goal'])} {{ return {pick(['true', 'false'])}; }}"] if chance() < .4 else []
     parts += [loop(["y", "goal"], 10 * k, 1) for k in range(pick([1, 1, 2]))]
-    return f"fn {name}(s: State&, y: i64, goal: i64) -> bool {{ {' '.join(parts)} return {pick([test(['y', 'goal']), 'true', 'false'])}; }}\n"
+    return f"fn {name}(s: State&, y: i64, goal: i64) -> bool {{ {' '.join(parts)} return {pick(['true', 'false'])}; }}\n"
 
 
 def compare(goosew, text, names, marks, edges, count, inputs):

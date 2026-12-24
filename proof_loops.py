@@ -224,7 +224,7 @@ class Lemma:
         free |= {p for p in params if re.fullmatch(r"y\d+", p) and f"r{p[1:]}" in free}
         if size:
             free |= variables(size)
-        self.params = {**{p: t for p, t in params.items() if p in free}, **{x: t for x, t in kinds.items() if x in free}}
+        self.params = {**{p: t for p, t in params.items() if p in free or p == "query"}, **{x: t for x, t in kinds.items() if x in free}}
         self.open = [x for x in self.params if x in kinds]
         # The enclosing loops whose rounds go on behind this one.
         self.outer = [int(p[1:]) for p in self.params if re.fullmatch(r"r\d+", p)]
@@ -284,7 +284,7 @@ def longer(size):
 def granted(given):
     """The types of the facts that hold in every round."""
     show = Rounds({}, "", "").show
-    return {f"+{n}": f"{{True{{}} == {show(test)} : Bool}}" for test, n in given.items()}
+    return {f"+{n}": test.args[0] if test.name == "fact" else f"{{True{{}} == {show(test)} : Bool}}" for test, n in given.items()}
 
 
 def hypothesis(lemmas, lemma, rounds):
@@ -615,7 +615,7 @@ class Loop(Search):
             body += f"    case {' '.join(c[1:] + '{}' if c else '_' for c in case)}: {shown}\n"
         values, facts = self.scope((left, right), body)
         values = [v for v in values if v != following]
-        facts = [(n, t) for n, t in facts if n != f"b{index}"]
+        facts = [(n, t) for n, t in facts if n not in (f"b{index}", f"in{index}")]
         show = self.text.show
         module, place = ("Capped", f"{show(at)},") if cap else ("Count", "")
         turn = f"{module}.{relation}({','.join(parts)},{place}{following},r{index},{show(size)})"
@@ -970,7 +970,14 @@ def induct(plan, name, params, left, right, kind, source=None):
     `source` is the evaluation of the source tree inside the right side.
     """
     whole = left, right
-    left, right = map(plan.normal, whole)
+    left, right = ends = tuple(map(plan.normal, whole))
+    outer, given = params, plan.given
+    query = plan.callee and plan.callee.tree(ends)
+    if query:
+        # The kernel would run the rounds of the query at every comparison.
+        left, right = (plan.normal(replace(x, query, var("query"))) for x in ends)
+        params = {**params, "query": "G.Expr"}
+        plan.given = {**given, Term("fact", (plan.callee.whole(plan.local),)): "whole"}
     lemmas, texts, fresh, numbers = {}, {}, count(), count()
     for _ in range(200):
         try:
@@ -1029,7 +1036,12 @@ def induct(plan, name, params, left, right, kind, source=None):
     formal = ", ".join([*(f"+{p}: {t}" for p, t in params.items()), *(f"{n}: {t}" for n, t in granted(plan.given).items())])
     goal, before = search.goal(left, right), []
     first = search.direct
-    if source:
+    if query:
+        first = None
+        before, goal, proof = entered(plan, name, {**params}, outer, given, whole, ends, query, kind, source, search, proof)
+        plan.given, params = given, outer
+        formal = ", ".join([*(f"+{p}: {t}" for p, t in params.items()), *(f"{n}: {t}" for n, t in granted(given).items())])
+    elif source:
         goal, before, proof = opened(plan, name, params, whole, right, kind, source, proof, first)
     goals = [statement(plan, lemma, kind, bool(source and first) and lemma is first[0])
              for lemma in sorted((lemmas[k] for k in order), key=lambda x: x.index)]
@@ -1037,7 +1049,34 @@ def induct(plan, name, params, left, right, kind, source=None):
                         f"def {name}({formal}) ->\n  {goal}:\n  {proof}\n"])
 
 
-def opened(plan, name, params, whole, right, kind, source, proof, first):
+def entered(plan, name, params, outer, given, whole, ends, query, kind, source, search, proof):
+    """Prove the statement for any tree that equals the query's, and put the query in at the end.
+
+    The kernel would run the rounds of the query whenever it compares two
+    programs that contain it. So the sides get a name, which has the tree of
+    the query as an argument, and each is reached with its loops as variables.
+    """
+    show = Rounds({}, "", "").show
+    sources = source if type(source) is tuple else (None, source)
+    hidden = [replace(x, query, var("query")) for x in ends]
+    sides = [f"{name}_{word}" for word in ("left", "right")]
+    formal = ", ".join(f"+{p}: {t}" for p, t in params.items())
+    before = [f"def {side}({formal}) -> {kind}:\n  {show(x)}" for side, x, tree in zip(sides, hidden, sources) if tree]
+    text = lambda k, tree: call(sides[k], *outer, tree) if sources[k] else show(hidden[k] if tree == "query" else whole[k])
+    facts = "".join(f", {n}: {t}" for n, t in granted(plan.given).items())
+    before.append(f"def {name}_open({formal}{facts}) ->\n  {{{text(0, 'query')} == {text(1, 'query')} : {kind}}}:\n  {proof}")
+    facing, tree = text(0, show(query)), show(query)
+    proof = call(name + "_open", *outer, tree, *given.values(), "{==}")
+    for k in (1, 0):
+        if sources[k]:
+            goal, more, proof = opened(plan, sides[k], outer, whole, ends[k], kind, sources[k], proof, None,
+                                       k, text(k, tree), facing)
+            before += more
+        facing = show(whole[1])
+    return before, f"{{{show(whole[0])} == {show(whole[1])} : {kind}}}", proof
+
+
+def opened(plan, name, params, whole, right, kind, source, proof, first, side=1, reached=None, facing=None):
     """Reach the first loop of the source tree without running it.
 
     To compare two evaluations of a tree, the kernel runs a round of each loop
@@ -1060,13 +1099,16 @@ def opened(plan, name, params, whole, right, kind, source, proof, first):
     start = close(expanded)
     if len(loops) != count_:
         raise Unsupported(f"{name}: a loop of the tree is not in its value")
-    around = lambda t: replace(whole[1], source, Term("Goose_3a_execute", (t, inputs, policy)))
+    around = lambda t: replace(whole[side], source, Term("Goose_3a_execute", (t, inputs, policy)))
     formal = ", ".join(f"+{p}: {t}" for p, t in params.items())
     names = ", ".join(params)
     variables_ = "".join(f"+{v.name[1:]}: G.Expr, " for v in loops.values())
-    goal = lambda value: f"{{{show(whole[0])} == {value} : {kind}}}"
+    facing = facing or show(whole[0])
+    goal = lambda value: f"{{{facing} == {value} : {kind}}}" if side else f"{{{value} == {facing} : {kind}}}"
     before = []
-    if first:
+    if reached:
+        pass
+    elif first:
         lemma, args = first
         reached = call(f"{lemma.name}_right", "1n+" + show(lemma.size), *map(show, args))
     else:
@@ -1076,13 +1118,13 @@ def opened(plan, name, params, whole, right, kind, source, proof, first):
     before += [
         f"def {name}_expanded({formal}) ->\n  {{{show(prepared)} == {show(expanded)} : G.Expr}}:\n  {{==}}",
         f"def {name}_reached({variables_}{formal}) ->\n  {{{show(around(start))} == {show(end)} : {kind}}}:\n  {{==}}",
-        f"def {name}_source({formal}) ->\n  {{{show(whole[1])} == {reached} : {kind}}}:\n"
+        f"def {name}_source({formal}) ->\n  {{{show(whole[side])} == {reached} : {kind}}}:\n"
         f"  %Equal.sym(G.Expr,{show(prepared)},{show(expanded)},{name}_expanded({names})) :\n"
         f"    {{{show(around(var('_')))} == {reached} : {kind}}}\n"
         f"  {call(name + '_reached', *map(show, loops), names)}"]
-    proof = (f"%Equal.sym({kind},{show(whole[1])},{reached},{name}_source({names})) :\n"
+    proof = (f"%Equal.sym({kind},{show(whole[side])},{reached},{name}_source({names})) :\n"
              f"    {goal('_')}\n  {proof}")
-    return goal(show(whole[1])), before, proof
+    return goal(show(whole[side])), before, proof
 
 
 def forget(lemmas, index):
@@ -1369,7 +1411,7 @@ def proof(book, types, capture, contracts, supplied_laws, target, target_inputs=
         entry = plan.normal(Term("Goose_3a_eval", (Term("Requires_3a_entry"), inputs, exact))) if condition else None
         plan.given, held = callee.granted(entry)
         guarded = Term("Goose_3a_eval", (Term("Contracts_3a_enforce", (Term("Capture_3a_tree"), Term("Requires_3a_rules"))), inputs, exact))
-        checked = [induct(plan, "calls", params, guarded, source(exact), "S.Value")]
+        checked = [induct(plan, "calls", params, guarded, source(exact), "S.Value", (guarded, source(exact)))]
     answers = induct(plan, "answers", params, total, Term(".True"), "Bool")
     plan.given = {}
     value = f"G.eval(C.tree(),C.inputs({names}),S.Exact{{}})"

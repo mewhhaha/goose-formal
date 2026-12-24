@@ -94,7 +94,7 @@ class Text:
     def name(self, fn):
         if "_3a_" in fn:
             module, fn = fn.split("_3a_", 1)
-            return ALIASES[module] + "." + fn.replace("__", "_")
+            return {**ALIASES, "Contracts": "K"}[module] + "." + fn.replace("__", "_")
         return (self.local + fn if fn.startswith((WALK, REPLY)) else fn).replace("__", "_")
 
     def plain(self, term):
