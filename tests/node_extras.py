@@ -128,6 +128,43 @@ def signature(folder, receipt):
     visit = next(n for n in nodes.values() if n["kind"] == 29 and nodes[n["left"]]["symbol"] == names["node_extras"])
     row_push = call("push", "node_extras")
 
+    def grow(*parts):
+        """Add nodes to the archive: copies of others, where an integer names an earlier part."""
+        def change(f, s, c):
+            first = max(nodes) + 1
+            for i, (old, fields) in enumerate(parts):
+                links = {k: first + v[0] if isinstance(v, tuple) else v for k, v in fields.items()}
+                c["nodes"].append({**old, "id": first + i, "next": -1, **links})
+        return change
+
+    index = nodes[store["left"]]
+    ref = nodes[index["left"]]
+    header = nodes[ref["left"]] if ref["kind"] == 18 else ref
+    types = {t["id"]: t for t in capture["components"]}
+
+    def header_of(array):
+        return header, {"symbol": names[array], "type_id": nodes[names[array]]["type_id"]}
+
+    def row_store(array):
+        """Assign a column of an existing row."""
+        array_type = types[nodes[names[array]]["type_id"]]["element"]
+        kind = types[types[array_type]["element"]]
+        return grow(header_of(array), (ref, {"kind": 18, "integer": 23, "left": (0,), "type_id": array_type}),
+                    (index, {"left": (1,), "type_id": kind["id"]}),
+                    (header, {"left": (2,), "symbol": kind["first"], "type_id": nodes[kind["first"]]["type_id"]}),
+                    (store, {"left": (3,)}))
+
+    def method(name, array):
+        def change(f, s, c):
+            grow(header_of(array), (row_push, {"first": (0,)}))(f, s, c)
+            rename({"id": max(n["id"] for n in c["nodes"]), "token": row_push["token"]}, name)(f, s, c)
+        return change
+
+    def query_push(f, s, c):
+        """A callee of the visit appends a row."""
+        body = nodes[nodes[c["functions"][1]["root"]]["right"]]
+        edit(body, first=row_push["id"])(f, s, c)
+
     audit()
     # Each change leaves the evidence as it is. Only the archived rows tell.
     rows = [
@@ -139,6 +176,14 @@ def signature(folder, receipt):
         ("a compound store", rename(store, "+=")), ("a store of a wide number", edit(nodes[store["right"]], type_id=5)),
         ("a row number of another type", edit(nodes[nodes[visit["first"]]["next"]], type_id=4)),
         ("a push during the visit", edit(nodes[visit["right"]], first=row_push["id"])),
+        ("a store to a row of nodes", row_store("nodes")), ("a store to an existing new row", row_store("node_extras")),
+        *((f"{m} of {a}", method(m, a)) for a in ("nodes", "node_extras") for m in ("pop", "clear", "resize", "append", "push")),
+        *((f"another {a}", grow(header_of(a), (store, {"left": (0,)})))
+          for a in ("nodes", "node_extras", "node_extra_slots", "node_extra_direct")),
+        ("an address of an element", grow((ref, {"kind": 18, "integer": 49, "left": index["id"]}))),
+        ("a store through a pointer", grow((ref, {"kind": 18, "integer": 23, "left": zeros["id"]}), (store, {"left": (0,)}))),
+        ("a slice of the slots", grow(header_of("node_extra_slots"), (view, {"left": (0,)}))),
+        ("a query that adds a row", query_push),
     ]
     changes = rows + [
         ("no roles", lambda f, s, c: (f.pop("placed"), s.pop("placed"))),
@@ -191,7 +236,18 @@ def copies(proof):
         except ValueError:
             continue
         raise AssertionError(f"{name} may name a copy that nothing pins")
-    print("Rejected 7 changes to the pinned interpreter")
+    # The same through a helper of the law.
+    law, helper = "LAWS_3a_node__extra__reuse", "NodeExtras_3a_record"
+    changed = {**book, "Extra_3a_helper": f"Extra_3a_helper : Nat =\n  {extra[0]}",
+               law: book[law].replace(helper, "Extra_3a_helper", 1)}
+    assert changed[law] != book[law]
+    try:
+        reference.separate(changed, "wasm")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a helper hides a copy that nothing pins")
+    print("Rejected 8 changes to the pinned interpreter")
 
 
 SMALL = """struct Extra { node: i32 = -1, spare: i32 = -1 }

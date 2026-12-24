@@ -1306,6 +1306,80 @@ def entry_array(field, outer, mode, ty, nodes, tokens, types, record, owners, vi
     return True
 
 
+def audit_placed(capture, root, record, nodes, tokens, types):
+    """Allow only the writes that the evidence states, whatever else the archive holds.
+
+    entry_array and table_layout check the form of the listed writes. Every
+    other one is an error here, and so is a way to reach a table under
+    another name.
+    """
+    placed = root["placed"]
+    fields = record["fields"]
+    arrays = {fields[i] for i in placed["arrays"]}
+    rows = fields[placed["rows"]]
+    owners = {nodes[nodes[root["root"]]["first"]]["symbol"]}
+    declared = {n["symbol"]: n["id"] for n in nodes.values() if n["kind"] == 3}
+    callees = [fn["root"] for fn in capture["functions"][1:]]
+    numbers = {n["symbol"] for n in nodes.values() if n["kind"] == 10 and n["flags"] & 1 and n["type_id"] in TYPES}
+    slices, writes, pushed = set(), set(), []
+
+    def owned(header, symbols):
+        header = nodes[header["left"]] if header["kind"] == 18 else header
+        return receiver_member(header, nodes, record, owners) and header["symbol"] in symbols
+
+    for n in nodes.values():
+        if n["kind"] == 36:
+            target = nodes[n["left"]]
+            if target["kind"] == 17 and target["symbol"] in numbers:
+                continue
+            writes.add(n["id"])
+            if target["kind"] == 21:
+                valid = owned(target, {fields[i] for i in placed["scalars"]}) and target["type_id"] in TYPES
+            else:
+                valid = target["kind"] == 22 and owned(nodes[target["left"]], arrays)
+        elif n["kind"] == 20 and n["symbol"] in declared:
+            valid = declared[n["symbol"]] in callees
+        elif n["kind"] == 20:
+            name = tokens[n["token"]]
+            valid = name == "len"
+            if name in ("push", "append"):
+                writes.add(n["id"])
+                valid = owned(nodes[n["first"]], arrays | {rows} if name == "push" else arrays)
+                slices.add(nodes[n["first"]]["next"])
+                if valid and owned(nodes[n["first"]], {rows}):
+                    pushed.append(nodes[n["first"]]["next"])
+        elif n["kind"] == 18:
+            # Only a negation and the implicit dereference, no address.
+            valid = n["integer"] in (22, 23)
+        elif n["kind"] == 10:
+            # A local holds a number, or the zeros that are appended.
+            kind = types.get(n["type_id"], {})
+            valid = n["type_id"] in TYPES or kind.get("kind") == 5 and kind["array_kind"] == 0 and kind["element"] == 4
+        else:
+            continue
+        if not valid:
+            raise ValueError("unlisted write beside index arrays")
+    # Each new row is a listed constructor of the row type.
+    row = types[types[types[nodes[rows]["type_id"]]["element"]]["element"]]
+    if (sorted(pushed) != sorted(m["item"] for m in placed["literals"])
+            or any(set(m) != {"item", "declaration"} or m["declaration"] != row["declaration"]
+                   or nodes[m["item"]]["kind"] != 26 or nodes[m["item"]]["type_id"] != row["id"]
+                   for m in placed["literals"])):
+        raise ValueError("unlisted row beside index arrays")
+    if any(n["kind"] == 23 and n["id"] not in slices for n in nodes.values()):
+        raise ValueError("unlisted slice beside index arrays")
+    body, pending = set(), list(callees)
+    while pending:
+        i = pending.pop()
+        if i in nodes and i not in body:
+            body.add(i)
+            pending += [nodes[i][k] for k in ("left", "right", "first", "third")]
+            if i not in callees:
+                pending.append(nodes[i]["next"])
+    if body & writes or any(fn.get("projected") and not read_only(fn["projected"]) for fn in capture["functions"][1:]):
+        raise ValueError("a query beside index arrays writes")
+
+
 def row_columns(record, used, every, nodes, tokens, types):
     """Lay out a packed record. Keep the columns that are read, or all of them."""
     used = set(used)
@@ -3007,6 +3081,8 @@ def audit_inputs(kernel, signature, capture, function, target):
                 or [f["ordinal"] for f in projected["observed"] if "table" not in f] != placed["scalars"]
                 or {placed["rows"], *placed["arrays"]} - {f["ordinal"] for f in projected["observed"] if "table" in f}):
             raise ValueError("invalid index arrays beside a table")
+        audit_placed(capture, root, projected, {n["id"]: n for n in capture["nodes"]},
+                     {t["id"]: t["text"] for t in capture["tokens"]}, {t["id"]: t for t in capture["components"]})
         placed = {k: placed[k] for k in ("rows", "arrays", "scalars")}
     rebuild = root.get("rebuild")
     if "rebuild" in root:

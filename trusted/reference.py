@@ -31,7 +31,8 @@ TOKEN = re.compile(r"[.a-zA-Z0-9_]+")
 SPECIALIZATION = re.compile(r"Semantics_3a_apply\.qv(?:_[0-9]+)?")
 # Bend writes one copy of a template for each function that it is given.
 INSTANCE = re.compile(r"\.q[qv]*(?:_[0-9]+)?$")
-STATEMENTS = ("Target_3a_", "Capture_3a_", "Model_3a_", "LAWS_3a_", "Safety_3a_", "Requires_3a_", "Ensures_3a_")
+STATEMENTS = ("Target_3a_", "Capture_3a_", "Model_3a_", "LAWS_3a_", "Safety_3a_", "Requires_3a_", "Ensures_3a_",
+              "Records_3a_", "Tables_3a_", "Memory_3a_", "Bounds_3a_", "RecordWrite_3a_", "Mask_3a_", "Store_3a_")
 ASSIGNMENT = re.compile(r"![+-]?x[0-9]+ = |=>|==|=")
 
 
@@ -90,7 +91,7 @@ def separate(definitions, group):
 
     A proof can apply a template of the interpreter to its own handler.
     The interpreter never reaches such a copy, so it says nothing about the
-    pinned semantics. No statement may mention one.
+    pinned semantics. No statement may depend on one.
     """
     copies = {name for name in definitions
               if name.startswith(ROOTS[group]) and INSTANCE.search(name) and not SPECIALIZATION.fullmatch(name)}
@@ -102,11 +103,17 @@ def separate(definitions, group):
                 pending.append(word)
                 seen.add(word)
     extra = copies - seen
-    for name, text in definitions.items():
-        if "_3a_" not in name or name.startswith(STATEMENTS):
-            statement = text.partition("\n")[0]
-            if extra & set(TOKEN.findall(statement)):
-                raise ValueError(f"{name} mentions a copy of the {group} interpreter outside the pinned one")
+    # Follow the helpers behind each statement as well.
+    stated = [word for name, text in definitions.items() if "_3a_" not in name or name.startswith(STATEMENTS)
+              for word in TOKEN.findall(text.partition("\n")[0]) if word in definitions and word != name]
+    reached = set()
+    while stated:
+        name = stated.pop()
+        if name in extra:
+            raise ValueError(f"a statement depends on {name}, a copy of the {group} interpreter that nothing pins")
+        if name not in reached:
+            reached.add(name)
+            stated += [word for word in TOKEN.findall(definitions[name]) if word in definitions]
     return {name: text for name, text in definitions.items() if name not in extra}
 
 
