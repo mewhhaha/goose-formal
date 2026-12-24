@@ -314,6 +314,8 @@
    "contracts": "cache/parse/conditions.json"},
   {"function": "driver_number", "module": "driver.goose", "proofs": "driver/number",
    "contracts": "driver/number/conditions.json"},
+  {"function": "format_token_location", "module": "model.goose", "proofs": "driver/location",
+   "contracts": "driver/location/conditions.json"},
   {"function": "driver_size", "module": "driver.goose", "proofs": "driver/size",
    "contracts": "driver/size/conditions.json"},
   {"function": "cache_put_u8", "module": "cache.goose", "proofs": "emission/byte"},
@@ -2265,5 +2267,12 @@
   {"function": "wb_f32", "module": "wasm.goose", "proofs": "floats/single", "contracts": "floats/single/conditions.json"},
   {"function": "life_place_holds", "module": "checker_lifetimes.goose", "contracts": "record_values/place_holds.json", "returns": {"define": [["rootField", ["field"], ["cell", ["field", "l", "roots"], ["field", "x", "root"], ["arg", "field"]]], ["classField", ["field"], ["cell", ["field", "l", "class_roots"], ["use", "rootField", "class_root"], ["arg", "field"]]], ["kind", ["id"], ["cell", ["field", "p", "types"], ["arg", "id"], "kind"]]], "result": ["if", ["||", ["field", "x", "byteview"], ["==", ["field", "x", "root"], 0]], -1, ["if", ["signed>=", ["field", "x", "target_type"], 0], ["widen", ["field", "x", "target_type"]], ["if", ["!", ["field", "x", "exact"]], -1, ["if", ["negative", ["use", "rootField", "class_frame"]], ["if", ["&&", ["signed>=", ["use", "rootField", "type_id"], 0], ["||", ["==", ["use", "kind", ["use", "rootField", "type_id"]], 7], ["==", ["use", "kind", ["use", "rootField", "type_id"]], 6]]], -1, ["widen", ["use", "rootField", "type_id"]]], ["if", ["signed>=", ["use", "classField", "class_parent"], 0], ["widen", ["use", "classField", "class_type"]], ["if", ["signed<", ["widen", ["use", "classField", "class_index"]], ["cell", ["field", "l", "frames"], ["use", "rootField", "class_frame"], "class_base"]], ["widen", ["use", "classField", "class_pointee"]], -1]]]]]]}},
   {"function": "life_is_global_bound", "module": "checker_lifetimes.goose", "contracts": "record_values/global_bound.json", "returns": ["if", ["==", ["widen", ["field", "a", "root"]], ["field", "l", "globals_root"]], true, ["if", ["||", ["field", "a", "exact"], ["==", ["field", "a", "root"], 0]], false, ["&&", ["&&", ["==", ["cell", ["field", "l", "roots"], ["field", "a", "root"], "frame"], 0], ["==", ["widen", ["cell", ["field", "l", "roots"], ["field", "a", "root"], "depth"]], 0]], ["negative", ["cell", ["field", "l", "roots"], ["field", "a", "root"], "class_frame"]]]]]},
-  {"function": "check_constant_fits", "module": "checker.goose", "proofs": "record_values/constant_fits"}
+  {"function": "check_constant_fits", "module": "checker.goose", "proofs": "record_values/constant_fits"},
+  {"function": "expansion_hide", "module": "expansion_bind.goose", "proofs": "expansion/hide"},
+  {"function": "life_named_result_push", "module": "checker_lifetimes.goose", "proofs": "lifetimes/named-push",
+   "contracts": "lifetimes/named-push/conditions.json"},
+  {"function": "ws_push_unique_i32", "module": "watch_session.goose", "proofs": "lists/push-unique",
+   "contracts": "lists/push-unique/conditions.json"},
+  {"function": "cg_ws_push_unique_res", "module": "codegen.goose", "proofs": "lists/push-unique-from",
+   "contracts": "lists/push-unique-from/conditions.json"}
 ]

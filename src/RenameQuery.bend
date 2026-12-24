@@ -146,6 +146,7 @@ def plugged(+e: G.Expr,+m: R.Moves,+links: Nat,+child: G.Expr) ->
     case G.ScratchByte{+a,+b}: {==}
     case G.CursorPrefix{+a}: {==}
     case G.ZeroBytes{+a}: {==}
+    case G.Part{+a}: {==}
     case G.CursorSuffix{+a,+b}: {==}
     case G.SignedText{+a}: {==}
     case G.SliceGroups{+a,+b,+c,+d}: {==}
@@ -360,6 +361,7 @@ def kept(+e: G.Expr,+m: R.Names,+links: Nat,+child: G.Expr,+ok: Holds(R.good(e,m
     case G.ScratchByte{+a,+b}: U.impossible(Holds(R.good(G.plug(G.ScratchByte{a,b},links,child),m)),ok)
     case G.CursorPrefix{+a}: U.impossible(Holds(R.good(G.plug(G.CursorPrefix{a},links,child),m)),ok)
     case G.ZeroBytes{+a}: U.impossible(Holds(R.good(G.plug(G.ZeroBytes{a},links,child),m)),ok)
+    case G.Part{+a}: U.impossible(Holds(R.good(G.plug(G.Part{a},links,child),m)),ok)
     case G.CursorSuffix{+a,+b}: U.impossible(Holds(R.good(G.plug(G.CursorSuffix{a,b},links,child),m)),ok)
     case G.SignedText{+a}: U.impossible(Holds(R.good(G.plug(G.SignedText{a},links,child),m)),ok)
     case G.SliceGroups{+a,+b,+c,+d}: U.impossible(Holds(R.good(G.plug(G.SliceGroups{a,b,c,d},links,child),m)),ok)

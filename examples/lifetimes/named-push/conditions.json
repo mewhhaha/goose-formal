@@ -1,0 +1,1 @@
+[{"function": "life_named_result_push", "requires": ["<", "id", ["len", ["field", "p", "nodes"]]]}]
