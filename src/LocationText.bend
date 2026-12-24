@@ -23,3 +23,10 @@ def part(+text: List<&2,Nat>,+start: Nat,+size: Nat) -> List<&2,Nat>: S.take_byt
 # the bytes that lead to the place, and both start at one.
 def place(+path: List<&2,Nat>,+before: List<&2,Nat>) -> List<&2,Nat>:
   S.concat(S.concat(S.concat(S.concat(path,[58n]),S.signed_digits(line(before,1n))),[58n]),S.signed_digits(column(before,1n)))
+
+# The place of a token of a file. A file's row starts with the place of its
+# path in the text, the length of the path and the place of its first
+# byte. A token's row has the token's place, a signed 32-bit number.
+def written(+text: List<&2,Nat>,+file: List<&2,Nat>,+token: List<&2,Nat>) -> List<&2,Nat>:
+  +start = S.cell(file,2n)
+  place(part(text,S.cell(file,0n),S.cell(file,1n)),part(text,start,Nat.sub(B.extend(31n,32n,S.cell(token,1n)),start)))
