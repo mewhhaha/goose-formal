@@ -147,6 +147,7 @@ def verify():
     for row in found:
         folder = module.parent / f"function-{row['root']}"
         receipt = json.loads((folder / "receipt.json").read_bytes())
+        subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
         if receipt["function"] in CASES:
             run(folder, receipt)
             links(folder)

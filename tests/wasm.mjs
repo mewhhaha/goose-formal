@@ -11,6 +11,7 @@ import { floatValue } from "./float_value.mjs";
 import { floatBits, floatSetter, floatWriter } from "./float_bits.mjs";
 import { literalTree } from "./literal_tree.mjs";
 import { bottomCheck } from "./bottom.mjs";
+import { recordWriters, recordWriter } from "./record_writers.mjs";
 import { recursiveQueries, recursiveQuery } from "./recursive.mjs";
 import { floatLiteralTree } from "./float_literal_tree.mjs";
 import { floatTree } from "./float_tree.mjs";
@@ -1622,6 +1623,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
       assert.equal(call(x), Number(expected));
     }
   }
+} else if (recordWriters.includes(name)) {
+  recordWriter(name, call, instance, signature);
 } else if (name === "cg_value_array_receiver") {
   const {name: flag, address} = signature.globals[0];
   assert.equal(flag, "cg_dynamic_heap");
