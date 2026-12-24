@@ -1102,6 +1102,10 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 f"{stride} * max(0, signed(request) - length) writable bytes before the control block. "
                 "Length and addresses fit u32. The header, payload and allocator metadata are "
                 "disjoint and within fewer than 65536 pages.")
+        elif "steps" in (captured.emission or {}) and "code" not in captured.emission:
+            receipt["assumptions"].append(
+                "The scalar fields, table headers, rows and allocator metadata of the written record are "
+                "pairwise disjoint and disjoint from scratch and every other input.")
         elif captured.writer or captured.emission:
             capacity = str(receipt["wasm"]["spare_bytes"])
             if lengths := receipt["wasm"].get("spare_lengths"):
