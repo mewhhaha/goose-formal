@@ -188,6 +188,12 @@ export const loopFunctions = {
     text: {lengths: [64, 64, 64, 63, 65, 0], usual: "0123456789abcdef09af", other: "/:`gAF\0\x80\xff"},
     answer: (_, text) => text.length === 64 && /^[0-9a-f]*$/.test(String.fromCharCode(...text)),
   },
+  coro_fn_inst_get: {
+    answer({"coro.fn_inst_nodes": nodes, "coro.fn_inst_ids": ids}, node) {
+      for (let i = nodes.length - 1; i >= 0; i--) if (nodes[i].value === node) return at(ids, i).value;
+      return -1;
+    },
+  },
   life_isl_key_hash_i32: {answer: keyHash, wide: false},
   life_isl_key_hash_i64: {answer: keyHash, wide: true},
   check_global_value: {

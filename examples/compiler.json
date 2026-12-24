@@ -220,6 +220,7 @@
   {"function": "check_global_value", "module": "checker.goose", "contracts": "loops/check_global_value.json", "auto": true},
   {"function": "cg_yield_span", "module": "codegen.goose", "contracts": "loops/cg_yield_span.json", "auto": true},
   {"function": "cache_is_hex64", "module": "cache.goose", "contracts": "loops/cache_is_hex64.json", "auto": true},
+  {"function": "coro_fn_inst_get", "module": "model.goose", "contracts": "loops/coro_fn_inst_get.json", "auto": true},
   {"function": "life_isl_key_hash_i32", "module": "checker_lifetimes.goose", "contracts": "loops/life_isl_key_hash_i32.json", "auto": true},
   {"function": "life_isl_key_hash_i64", "module": "checker_lifetimes.goose", "contracts": "loops/life_isl_key_hash_i64.json", "auto": true},
   {"function": "cg_coro_tag_info", "module": "codegen.goose", "contracts": "loops/cg_coro_tag_info.json", "auto": true},

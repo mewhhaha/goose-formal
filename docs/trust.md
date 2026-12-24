@@ -1705,11 +1705,20 @@ running one round and generalizing the result. It proves by induction
 that the model agrees with the source, that every admitted input returns
 and that the compiled code gives the same answer.
 
+The position in a loop over the bytes of the first parameter is an exact
+sum. It is always less than the length, so the sum can't wrap. The Wasm rules
+need this form because they bound such a sum by the memory of that parameter.
+For every other element loop the position is an ordinary `i64` sum.
+
+A function may return two `i32` values. The compiled code then returns both on
+the stack.
+
 Not covered are writes, table growth, records built by the
 function, and loops that move through nothing the inputs bound.
 
 [Generated programs](../tests/loop_sources.py) compare the captured
-meaning with native runs, including programs that have to fault.
+meaning with native runs, including programs that have to fault and loops
+over texts.
 [Runtime tests](../tests/loop_functions.mjs) compare the compiled
 [compiler functions](../examples/loops) with their source on random
 tables, including indices outside a table.

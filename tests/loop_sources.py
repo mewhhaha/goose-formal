@@ -224,7 +224,61 @@ FAULTS = [
 ]
 
 
+# Loops over a text, which is a parameter before or after the record. The position
+# of a loop over the first parameter is an exact sum in the model.
+BYTES = """fn find(s: const u8[:], x: i64) -> i64 { for c, i in s { if (c as i64) == x { return i; } } return -1; }
+fn sum(s: const u8[:], x: i64) -> i64 { var n = x; for c in s { n += c as i64; } return n; }
+fn runs(s: const u8[:], x: i64) -> i64 { var n = 0; for c, i in s { for d, j in s { if j >= i { break; } if c == d { n += 1; } } } return n + x; }
+fn both(s: const u8[:], u: const u8[:], x: i64) -> i64 { var n = 0; for c, i in s { for d, j in u { if c == d { n += i + j; } } } return n + x; }
+fn after(s: const u8[:], x: i64) -> i64 { var n = 0; for c, i in s { if i < x { continue; } n += c as i64; } return n; }
+fn main() {
+"""
+TEXTS = ["", "a", "abca", "zz a"]
+
+
+def verify_bytes(goosew):
+    """The model of a loop over the bytes of a text gives the native answer."""
+    names = {"find": 1, "sum": 1, "runs": 1, "both": 2, "after": 1}
+    calls = [(n, texts, x) for n, count in names.items() for texts in ([(t,) for t in TEXTS] if count == 1 else
+             [(t, u) for t in TEXTS for u in TEXTS]) for x in (0, 2, 97)]
+    main = "".join(f" print({n}({', '.join(json.dumps(t) for t in texts)}, {x}));\n" for n, texts, x in calls) + "}\n"
+    library = BYTES[:BYTES.index("fn main")]
+    with tempfile.TemporaryDirectory() as folder:
+        work = Path(folder)
+        (work / "p.goose").write_text(BYTES + main)
+        answers = native(goosew, work / "p.goose", work)
+        (work / "l.goose").write_text(library)
+        ir = json.loads(subprocess.check_output([goosew, "--library", "--check", "--dump-ir", work / "l.goose"]))
+        words = {t["id"]: t["text"] for t in ir["tokens"]}
+        roots = {words[n["token"]]: n["id"] for n in ir["nodes"] if n["kind"] == 3}
+        parts, terms = [], []
+        for name in names:
+            body = "\n".join(capture.capture_root(ir, roots[name], general=True).definitions)
+            assert "G.Endpoint{" in body, f"{name} has no exact position"
+            parts.append(re.sub(r"\b(body\d+|tree|region\d+)\(", rf"{name}_\1(", body))
+        for name, texts, x in calls:
+            values = [*(f"S.Good{{S.View{{0n, {len(t)}n, [" + ", ".join(f"{b}n" for b in t.encode()) + "]}}" for t in texts), f"S.word({x}n)"]
+            env = "G.EmptyEnv{}"
+            for slot, value in enumerate(values):
+                env = f"G.Bind{{{slot}n, {value}, {env}}}"
+            terms.append(f"verdict(G.eval({name}_tree(), {env}, S.Exact{{}}))")
+        for path in (ROOT / "src").glob("*.bend"):
+            (work / path.name).write_bytes(path.read_bytes())
+        (work / "Bytes.bend").write_text(
+            "import Base\nimport ./Semantics.bend as S\nimport ./Goose.bend as G\n"
+            "def verdict(v: S.Value) -> Nat:\n  match v:\n    case S.Good{S.Word{n}}: 2n+n\n    case S.Fault{}: 0n\n    case _: 1n\n"
+            + "\n".join(parts) + "\ndef main() -> List<&2,Nat>:\n  [" + ", ".join(terms) + "]\n")
+        out = subprocess.run(["bend", "Bytes.bend"], cwd=work, capture_output=True, text=True, timeout=500)
+    got = [int(x) for x in re.findall(r"(\d+)n", out.stdout)]
+    assert len(got) == len(answers), (out.stdout + out.stderr)[:1500]
+    # The word -1 has a form of its own, which `verdict` reports as 1.
+    wrong = [(c, a, g - 2) for c, a, g in zip(calls, answers, got) if g != (1 if a == -1 else a + 2)]
+    assert not wrong, f"(call, native, model) {wrong[:3]}"
+    print(f"Compared {len(got)} runs of loops over texts with their native runs")
+
+
 def verify(goosew, seeds=(1,), count=40):
+    verify_bytes(goosew)
     names = [f"t{i}" for i in range(len(FAULTS))]
     text = HEADER + "".join(f"fn {n}(t: const Tab&, xs: const i64[:], x: i64) -> i64 {{ {b} }}\n" for n, b in zip(names, FAULTS))
     read, why, faults, _ = run(goosew, text, "", names, [5])
