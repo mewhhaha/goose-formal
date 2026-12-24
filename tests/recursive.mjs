@@ -86,6 +86,8 @@ export const recursiveQueries = {
   },
   // Its rows are types, and it reads the type of a declaration as well.
   type_holds_linear: {
+    // It tests every index before it reads, so it never leaves a table.
+    total: true,
     kinds: [TYPE_ARRAY, TYPE_ARRAY, TYPE_ARRAY, TYPE_STRUCT, REF], table: "types",
     flags: [0, 0, 0, 0, LINEAR],
     path: [{kind: TYPE_STRUCT, linear: 1}, {kind: TYPE_ARRAY}, "element"],
@@ -514,7 +516,7 @@ function typeQuery(name, call, programTables, frame) {
     types.push(type({kind: TYPE_STRUCT, ...list, tail: tails ? list.first : -1}));
   }
   check(nodes, types);
-  assert(yes && no && faults, `one-sided inputs for ${name}`);
+  assert(yes && no && Boolean(faults) !== Boolean(recursiveQueries[name].total), `one-sided inputs for ${name}`);
   console.log(name, yes, "accepted and", no, "other types,", faults, "out-of-range traps");
 }
 
@@ -597,6 +599,6 @@ export function recursiveQuery(name, call, programTables, frame = {size: 0, most
     check(chain);
     check(chain.map((_, i) => i === longest - 1 ? last : {...step, [link]: i + 1}));
   }
-  assert(yes && no && faults, `one-sided inputs for ${name}`);
+  assert(yes && no && Boolean(faults) !== Boolean(recursiveQueries[name].total), `one-sided inputs for ${name}`);
   console.log(name, yes, "accepted and", no, "other rows,", faults, "out-of-range traps");
 }
