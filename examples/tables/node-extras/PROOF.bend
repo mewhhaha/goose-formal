@@ -3,6 +3,7 @@ import ./Bits.bend as B
 import ./Bucket.bend as K
 import ./Capture.bend as C
 import ./Contracts.bend as Q
+import ./Enlarge.bend as N
 import ./Goose.bend as G
 import ./LAWS.bend as L
 import ./Model.bend as Model
@@ -35,9 +36,34 @@ def run(+checked: Bool, +r: S.Value, +id: S.Value) ->
     {_ == S.choose(S.binary(S.SignedGe{},S.Exact{},id,S.word(0n)),M.indexed(r,id),M.hashed(checked,r,id,id)) : S.Value}
   T.evaluated(14n,checked,r,id)
 
+# A value that is no fault does not stop what follows it.
+def sound(v: S.Value) -> Bool:
+  match v:
+    case S.Fault{}: False{}
+    case S.Good{x}: True{}
+
+def passed(v: S.Value, +x: S.Value, ok: {sound(v) == True{} : Bool}) -> {S.seq(v,x) == x : S.Value}:
+  match v:
+    case S.Fault{}: Empty.absurd({S.Fault{} == x : S.Value},N.conflict(ok))
+    case S.Good{y}: {==}
+
+def joined(+checked: Bool, +r: S.Value, +id: S.Value, first: {sound(r) == True{} : Bool}, second: {sound(id) == True{} : Bool}) ->
+  {S.choose(S.binary(S.SignedGe{},S.Exact{},id,S.word(0n)),M.indexed(r,id),M.hashed(checked,r,id,id)) == M.whole(checked,r,id,id) : S.Value}:
+  +rest = S.choose(S.binary(S.SignedGe{},S.Exact{},id,S.word(0n)),M.indexed(r,id),M.hashed(checked,r,id,id))
+  %Equal.sym(S.Value,S.seq(r,S.seq(id,rest)),S.seq(id,rest),passed(r,S.seq(id,rest),first)) : {rest == _ : S.Value}
+  %Equal.sym(S.Value,S.seq(id,rest),rest,passed(id,rest,second)) : {rest == _ : S.Value}
+  {==}
+
+# The inputs become names one at a time, or the kernel runs the tree on them.
+def within(+env: G.Env, +checked: Bool, +r: S.Value, +id: S.Value, first: {sound(r) == True{} : Bool}, second: {sound(id) == True{} : Bool}, same: {G.Bind{1n,id,G.Bind{0n,r,G.EmptyEnv{}}} == env : G.Env}) ->
+  {G.eval(T.tree(checked),env,S.Exact{}) == M.whole(checked,r,id,id) : S.Value}:
+  %same : {G.eval(T.tree(checked),_,S.Exact{}) == M.whole(checked,r,id,id) : S.Value}
+  %joined(checked,r,id,first,second) : {G.eval(T.tree(checked),G.Bind{1n,id,G.Bind{0n,r,G.EmptyEnv{}}},S.Exact{}) == _ : S.Value}
+  run(checked,r,id)
+
 def evaluated(+checked: Bool, +nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2,Nat>>, +direct: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +count: Nat, +id: Nat) ->
   {G.eval(T.tree(checked),C.inputs(nodes,slots,direct,extras,count,id),S.Exact{}) == M.whole(checked,X.record(nodes,slots,direct,extras,count),S.word64(id),S.word64(id)) : S.Value}:
-  run(checked,X.record(nodes,slots,direct,extras,count),S.word64(id))
+  within(C.inputs(nodes,slots,direct,extras,count,id),checked,X.record(nodes,slots,direct,extras,count),S.word64(id),{==},{==},{==})
 
 # The same for a tree that the program reduces to.
 def sourced(+checked: Bool, +tree: G.Expr, same: {tree == T.tree(checked) : G.Expr}, +nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2,Nat>>, +direct: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +count: Nat, +id: Nat) ->
