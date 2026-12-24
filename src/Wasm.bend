@@ -345,7 +345,7 @@ type Slot is Data:
   OutputIndex{index: Nat}
   OutputCell{index: Nat}
   # A call that still has to append its text, after these earlier bytes.
-  # Only W.field_writer and W.buffer_writer create and resolve one.
+  # Only the writers that end with field_result_of create and resolve one.
   DeferredCall{body: Code, value: Nat, header: Nat, before: List<&2,Nat>, earlier: Slot}
   # Three positive signed LEB groups identify initialized module data.
   Image{lo: Nat, mid: Nat, hi: Nat, bytes: List<&2, Nat>}
@@ -765,6 +765,10 @@ def packed_load(value: Slot, ls: Locals, stack: Stack, state: State) -> Flow:
     # table with rows under construction keeps another image in its area.
     case Rows{base,width,columns,rows} Writing{sp,buf,ys,1n+n,pos,cap,Area{top,mem,Unknown{}}}:
       Run{ls,Push{Rows{base,width,columns,rows},stack},Writing{sp,buf,ys,1n+n,pos,cap,Area{top,mem,Unknown{}}}}
+    # Nor does a call that is set aside. It only gets the same buffer.
+    case Rows{base,width,columns,rows} Writing{sp,buf,ys,1n+n,pos,cap,Area{top,mem,DeferredCall{body,x,ptr,before,earlier}}}:
+      Run{ls,Push{Rows{base,width,columns,rows},stack},
+        Writing{sp,buf,ys,1n+n,pos,cap,Area{top,mem,DeferredCall{body,x,ptr,before,earlier}}}}
     case _ Writing{sp,buf,ys,1n+n,pos,cap,area}: Trap{}
     case x st: push(x,ls,stack,st)
 
@@ -1752,6 +1756,9 @@ def extend_count(+n: Nat, ls: Locals, s: Stack, +state: State) -> Flow:
     case Writing{sp, prefix, suffix, length, cursor, +spare, area}:
       next : State = Writing{sp, prefix, suffix, length, cursor, spare, area}
       Fork{Nat.is_le(n,spare), Run{ls, Push{Long{n}, s}, next}, Trap{}}
+    # Nothing bounds the count here, so only its low word is left.
+    case Plain{sp}:
+      Run{ls, Push{Extended{B.low(32n,n)}, s}, Plain{sp}}
     case _:
       Trap{}
 
@@ -1905,6 +1912,7 @@ def shl64(value: Slot, count: Nat) -> Slot:
     case Long{x} n: Shifted64{x,n}
     case Limit{True{},0n} n: Long{B.boundary(True{},B.low(6n,n))}
     case Extended{x} 32n: Raised{32n,x}
+    case Extended{x} n: Shifted64{x,n}
     case _ _: Unknown{}
 
 # Retain a possible packed pointer until a numeric consumer needs the
@@ -4614,6 +4622,79 @@ def limited_calls(code: Code, +ls: Locals, m: Nat, target: Immediate, arity: Nat
   start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
   observe(limited(descend_as(calls,visits,target,arity,code),start,m,visits))
 
+# A query that copies a row keeps the copy in a stack frame while it calls
+# itself. The nested call starts with a frame of its own, whose addresses
+# count from zero again. Give it nothing that names the frame of its
+# caller, and give the caller its frame back only when the call has
+# restored both stack pointers and returned a flag or a number. A loop that
+# holds only an empty block marks the nested body. A compiled body may not
+# have such a loop itself, see unmarked.
+def apart_marker() -> Code:
+  Block{End{},End{}}
+
+def passable(value: Slot) -> Bool:
+  match value:
+    case Record{_,0n,_}: True{}
+    case Long{_}: True{}
+    case _: False{}
+
+def passed(ls: Locals) -> Bool:
+  match ls:
+    case SetAt{_,value,rest}: Bool.and(passable(value),passed(rest))
+    case _: True{}
+
+def alone(first: Flow) -> Flow:
+  match first:
+    case Run{+ls,EmptyStack{},Copying{Saved{},_,_}}:
+      Bool.pick(Flow,passed(ls),Run{ls,EmptyStack{},Plain{Saved{}}},Trap{})
+    case _: Trap{}
+
+def apart(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
+  match body:
+    case Block{End{},End{}}: alone(first)
+    case other: bounded(other,ls,state,first,m,limit)
+
+def give_back(+caller: State, f: Flow) -> Flow:
+  match f:
+    case Fork{b,yes,no}: Fork{b,give_back(caller,yes),give_back(caller,no)}
+    case Run{ls,Push{Flag{b},rest},Plain{Saved{}}}: Run{ls,Push{Flag{b},rest},caller}
+    case Run{ls,Push{Long{n},rest},Plain{Saved{}}}: Run{ls,Push{Long{n},rest},caller}
+    case Run{ls,Push{Limit{b,k},rest},Plain{Saved{}}}: Run{ls,Push{Limit{b,k},rest},caller}
+    case _: Trap{}
+
+def rejoined(body: Code, arity: Nat, stack: Stack, state: State, ls: Locals, m: Nat, normal: Flow) -> Flow:
+  match body:
+    case Loop{Block{End{},End{}},_}: give_back(state,normal)
+    case _: normal
+
+# The budget is the frame of one call. Every call has as much of its own.
+def apart_run(code: Code, f: Flow, m: Nat, +limit: Nat, budget: Nat) -> Flow:
+  dispatch(~advance_step,~apart,~rejoined,code,f,m,limit,limit,budget)
+
+def descend_apart(depth: Nat, +visits: Nat, +target: Immediate, +arity: Nat, +body: Code) -> Code:
+  match depth:
+    case 0n: exhausted()
+    case 1n+n: relink_as(body,target,arity,Loop{apart_marker(),descend_apart(n,visits,target,arity,body)},visits)
+
+# No loop of the query or of a callee may pass for the marker.
+def unmarked(c: Code) -> Bool:
+  match c:
+    case End{}: True{}
+    case Step{op,tail}: unmarked(tail)
+    case Block{body,tail}: Bool.and(unmarked(body),unmarked(tail))
+    case Loop{Block{End{},End{}},tail}: False{}
+    case Loop{body,tail}: Bool.and(unmarked(body),unmarked(tail))
+    case Call{i,n,body,tail}: Bool.and(unmarked(body),unmarked(tail))
+    case IfVoid{yes,tail}: Bool.and(unmarked(yes),unmarked(tail))
+    case IfElse{yes,no,tail}: Bool.and(unmarked(yes),Bool.and(unmarked(no),unmarked(tail)))
+    case If32{yes,no,tail}: Bool.and(unmarked(yes),Bool.and(unmarked(no),unmarked(tail)))
+    case If64{yes,no,tail}: Bool.and(unmarked(yes),Bool.and(unmarked(no),unmarked(tail)))
+
+def limited_frames(+code: Code, +ls: Locals, m: Nat, target: Immediate, arity: Nat, calls: Nat, +visits: Nat) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
+  Bool.pick(S.Value,unmarked(code),
+    observe(apart_run(descend_apart(calls,visits,target,arity,code),start,m,visits,frame_size(code))),S.Fault{})
+
 # A callee that calls itself, with its number of arguments and of calls.
 type Query is Data:
   Query{index: Immediate, arity: Nat, calls: Nat}
@@ -5034,6 +5115,42 @@ def tail_query(code: Code,ls: Locals,m: Nat,+target: Immediate,+ids: List<&2,Imm
   +visits : Nat = 1n+S.rows(xs)
   start : Flow = Run{ls,EmptyStack{},Revising{Saved{},ys,0n,Unknown{}}}
   linked = descend(depth,visits,target,layered(code,[target],ids,depth,visits))
+  revision_result(limited(linked,start,m,visits),key,record)
+
+# Two functions can call each other. The query calls itself and a helper,
+# and the helper calls the query back. Every cycle passes through the
+# query, so its calls alone spend the budget. A call to the helper runs
+# the helper's own code, linked to the same child as the query around it.
+def assisted(c: Code,+helper: Immediate,+body: Code) -> Code:
+  match c:
+    case End{}: End{}
+    case Step{op,t}: Step{op,assisted(t,helper,body)}
+    case Block{b,t}: Block{assisted(b,helper,body),assisted(t,helper,body)}
+    case Loop{b,t}: Loop{assisted(b,helper,body),assisted(t,helper,body)}
+    case Call{+i,+n,b,t}:
+      Call{i,n,Bool.pick(Code,same_index(i,helper),Bool.pick(Code,Nat.is_eq(n,2n),body,exhausted()),b),assisted(t,helper,body)}
+    case IfVoid{b,t}: IfVoid{assisted(b,helper,body),assisted(t,helper,body)}
+    case IfElse{x,y,t}: IfElse{assisted(x,helper,body),assisted(y,helper,body),assisted(t,helper,body)}
+    case If32{x,y,t}: If32{assisted(x,helper,body),assisted(y,helper,body),assisted(t,helper,body)}
+    case If64{x,y,t}: If64{assisted(x,helper,body),assisted(y,helper,body),assisted(t,helper,body)}
+
+def paired(+body: Code,+target: Immediate,+helper: Immediate,+other: Code,+child: Code,+visits: Nat) -> Code:
+  relink(assisted(body,helper,relink(other,target,child,visits)),target,child,visits)
+
+def descend_pair(depth: Nat,+visits: Nat,+target: Immediate,+helper: Immediate,+other: Code,+body: Code) -> Code:
+  match depth:
+    case 0n: exhausted()
+    case 1n+n: paired(body,target,helper,other,descend_pair(n,visits,target,helper,other,body),visits)
+
+# Both bodies can contain further queries, linked as in a tail query.
+def pair_query(code: Code,ls: Locals,m: Nat,+target: Immediate,+helper: Immediate,other: Code,+ids: List<&2,Immediate>,
+               table: List<&2,List<&2,Nat>>,key: Nat,record: S.Value,links: List<&2,List<&2,Nat>>) -> S.Value:
+  +ys = table
+  +xs = links
+  +depth : Nat = 1n+S.rows(ys)
+  +visits : Nat = 1n+S.rows(xs)
+  start : Flow = Run{ls,EmptyStack{},Revising{Saved{},ys,0n,Unknown{}}}
+  linked = descend_pair(depth,visits,target,helper,layered(other,[target],ids,depth,visits),layered(code,[target],ids,depth,visits))
   revision_result(limited(linked,start,m,visits),key,record)
 
 def run_framed(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>, key: Nat, record: S.Value) -> S.Value:
@@ -5737,8 +5854,8 @@ def field_prefix(record: Slot) -> List<&2,Nat>:
 
 # Lengths and addresses read before a call are stale after it. Keep only
 # values that no append can change. This clears the locals of the body
-# that makes the call. undeferred, field_block and calls_apart exclude
-# every other place that could keep one.
+# that makes the call. undeferred does the same for each caller above it,
+# and field_block and calls_apart exclude every other place.
 def lasting(value: Slot) -> Slot:
   match value:
     case Record{a,at,cells}: Record{a,at,cells}
@@ -5783,31 +5900,6 @@ def deferred_calls(state: State) -> Nat:
     case Writing{sp,xs,ys,i,j,cap,Area{top,mem,calls}}: deferred(calls)
     case _: 0n
 
-# A call that is set aside restarts the relative lengths and addresses.
-# Only its own caller drops the old ones, so any other call has to
-# return without a new one.
-def undeferred(+count: Nat,f: Flow) -> Flow:
-  match f:
-    case Fork{b,yes,no}: Fork{b,undeferred(count,yes),undeferred(count,no)}
-    case Run{+ls,+stack,+state}: Fork{Nat.is_eq(deferred_calls(state),count),Run{ls,stack,state},Trap{}}
-    case other: other
-
-def field_step(body: Code,arity: Nat,stack: Stack,state: State,ls: Locals,other: Flow) -> Flow:
-  match arity stack:
-    case 2n Push{Long{x},Push{Output{ptr,_,_,_},EmptyStack{}}}: field_loop(body,ptr,x,state,ls,other)
-    case 2n Push{Wide{x},Push{Output{ptr,_,_,_},EmptyStack{}}}: field_loop(body,ptr,x,state,ls,other)
-    case _ _: other
-
-def field_call(body: Code,arity: Nat,stack: Stack,state: State,ls: Locals,m: Nat,normal: Flow) -> Flow:
-  +state = state
-  field_step(body,arity,stack,state,ls,undeferred(deferred_calls(state),normal))
-
-# Operands below a block would also keep an old length or address.
-def field_block(body: Code,tail: Code,ls: Locals,saved: Stack,state: State,normal: Flow) -> Flow:
-  match saved:
-    case EmptyStack{}: normal
-    case _: Trap{}
-
 # The arms of a condition can have operands below them as well, and a
 # loop repeats its first locals. Neither may contain a call.
 def calls_apart(code: Code,+inside: Bool) -> Bool:
@@ -5821,6 +5913,41 @@ def calls_apart(code: Code,+inside: Bool) -> Bool:
     case IfElse{yes,no,tail}: Bool.and(calls_apart(yes,True{}),Bool.and(calls_apart(no,True{}),calls_apart(tail,inside)))
     case If64{yes,no,tail}: Bool.and(calls_apart(yes,True{}),Bool.and(calls_apart(no,True{}),calls_apart(tail,inside)))
     case If32{yes,no,tail}: Bool.and(calls_apart(yes,True{}),Bool.and(calls_apart(no,True{}),calls_apart(tail,inside)))
+
+# A call that is set aside restarts the relative lengths and addresses, and
+# its own caller drops the old ones. A function that makes such a call
+# returns to a caller that can hold old ones as well. That caller drops them
+# too. It cannot keep operands, and the body it called obeys the same rule
+# about calls in arms and loops as the outer body.
+# The count never goes down: nothing takes a recorded call out of the image.
+def returned_late(+body: Code,+ls: Locals,stack: Stack,+state: State) -> Flow:
+  match stack:
+    case EmptyStack{}: Fork{calls_apart(body,False{}),Run{lasting_locals(ls),EmptyStack{},state},Trap{}}
+    case _: Trap{}
+
+def undeferred(+body: Code,+count: Nat,f: Flow) -> Flow:
+  match f:
+    case Fork{b,yes,no}: Fork{b,undeferred(body,count,yes),undeferred(body,count,no)}
+    case Run{+ls,+stack,+state}:
+      Fork{Nat.is_eq(deferred_calls(state),count),Run{ls,stack,state},returned_late(body,ls,stack,state)}
+    case other: other
+
+def field_step(body: Code,arity: Nat,stack: Stack,state: State,ls: Locals,other: Flow) -> Flow:
+  match arity stack:
+    case 2n Push{Long{x},Push{Output{ptr,_,_,_},EmptyStack{}}}: field_loop(body,ptr,x,state,ls,other)
+    case 2n Push{Wide{x},Push{Output{ptr,_,_,_},EmptyStack{}}}: field_loop(body,ptr,x,state,ls,other)
+    case _ _: other
+
+def field_call(body: Code,arity: Nat,stack: Stack,state: State,ls: Locals,m: Nat,normal: Flow) -> Flow:
+  +body = body
+  +state = state
+  field_step(body,arity,stack,state,ls,undeferred(body,deferred_calls(state),normal))
+
+# Operands below a block would also keep an old length or address.
+def field_block(body: Code,tail: Code,ls: Locals,saved: Stack,state: State,normal: Flow) -> Flow:
+  match saved:
+    case EmptyStack{}: normal
+    case _: Trap{}
 
 def called_text(earlier: S.Value,before: List<&2,Nat>,result: S.Value) -> S.Value:
   match earlier result:
@@ -5890,6 +6017,22 @@ def buffer_prefix(out: Slot) -> List<&2,Nat>:
 
 def buffer_writer(+code: Code,+ls: Locals,+m: Nat) -> S.Value:
   field_result_of(buffer_ended(code,get(ls,0n),ls,m),buffer_prefix(get(ls,0n)),m)
+
+# The same calls in a body that also reads records. The array stands at any
+# position, and no store can reach a record.
+def beside_ended(+code: Code,out: Slot,ls: Locals,+m: Nat,+position: Nat) -> Ended:
+  match out:
+    case Output{h,xs,+room,Unknown{}}:
+      state : State = Writing{Saved{},Nil{},Nil{},0n,0n,room,Area{0n,BaseLocals{},Unknown{}}}
+      start : Flow = Run{SetAt{position,Output{h,Nil{},1n+room,Unknown{}},ls},EmptyStack{},state}
+      Bool.pick(Ended,calls_apart(code,False{}),
+        ended(dispatch_by(~field_block,~advance_step,~bounded,~field_call,code,start,m,10n,10n,reservation(code))),
+        Ended{Unknown{},S.Fault{}})
+    case _: Ended{Unknown{},S.Fault{}}
+
+def beside_writer(+code: Code,+ls: Locals,+m: Nat,+position: Nat) -> S.Value:
+  +out = get(ls,position)
+  field_result_of(beside_ended(code,out,ls,m,position),buffer_prefix(out),m)
 
 # A field writer can also count up one i64 field of its record. The new
 # number replaces the old one in the parameter. Every other copy of the
@@ -9235,7 +9378,9 @@ def drop_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: N
 def part_exec(part: Section, +code: Code, f: Flow, m: Nat, top: Nat) -> Flow:
   match part:
     case Dropping{at}: drive(~drop_advance,~link_loop,code,f,m,10n,10n,scratch())
-    case _: limited_in(code,f,m,10n,larger(allowance(code),top))
+    # Outside a function with limits no loop has the form of a round mark:
+    # its body would leave a value behind, which no valid module does.
+    case _: machine(~round_start,code,f,m,10n,10n,larger(allowance(code),top))
 
 # Scalars and the caller's frame survive a change of the open part. The
 # record gets the view of the new part, and other addresses are dropped.
@@ -9732,6 +9877,23 @@ def procedure_run(depth: Nat, fuel: Nat, walk: Walk, +r: Nat, +fields: Slot, +ke
         Walk{Resting{EmptyStack{},input,0n,k},fn,plan,Nil{}},r,borrowed_fields(fields,want,free),inner,m,Nat.sub(limit,top))
       procedure_run(1n+depth,n,Walk{Back{land_whole(result,fields,want,free,s),ls,top,room},code,after,rest},r,fields,keys,m,limit)
     case _ _ _: S.Fault{}
+
+# Loops that only read run inside one part, copied as often as their limits
+# say. The stack and the number of turns are those of the original code,
+# since a turn never enters a loop.
+def procedure_looped(+depth: Nat, +code: Code, +ls: Locals, base: Slot, +m: Nat, +plan: Plan, +keys: List<&2,Nat>,
+                     room: Nat, +limit: Nat, copies: Code) -> S.Value:
+  match base:
+    case Record{_,0n,RowData{_,_}}: S.Fault{}
+    case Record{_,0n,ReadOnly{_}}: S.Fault{}
+    case Record{r,0n,fields}:
+      S.within(Nat.is_le(stack_need(code),limit),
+        procedure_run(depth,Nat.add(code_size(code),plan_size(plan)),Walk{Resting{EmptyStack{},ls,0n,room},copies,plan,Nil{}},r,fields,keys,m,limit))
+    case _: S.Fault{}
+
+def run_looped(+at: Nat, +depth: Nat, +code: Code, +ls: Locals, +m: Nat, +plan: Plan, +keys: List<&2,Nat>, +room: Nat, +limit: Nat,
+               +width: Nat, +trips: Trips, +callees: Callees) -> S.Value:
+  procedure_looped(depth,code,ls,get(ls,at),m,plan,keys,room,limit,with_trips(code,width,trips,callees))
 
 def procedure_open(+depth: Nat, +code: Code, +ls: Locals, base: Slot, +m: Nat, +plan: Plan, +keys: List<&2,Nat>,
                    room: Nat, +limit: Nat) -> S.Value:

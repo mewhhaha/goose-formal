@@ -1,4 +1,5 @@
 import Base
+import ./BINDINGS.bend as N
 import ./Goose.bend as G
 import ./ImageTypeRule.bend as X
 import ./RegionCacheSource.bend as Y
@@ -59,12 +60,51 @@ def pass(+p: S.Policy,child: G.Expr,rest: G.Expr,+env: G.Env,+r: S.Value,o: S.Va
 def turn(+p: S.Policy,child: G.Expr,rest: G.Expr,+env: G.Env,+r: S.Value,o: S.Value,v: S.Value,+j: S.Value,+a: S.Value) -> S.Value:
   S.choose(F.ge(j),pass(p,child,rest,env,r,o,v,j,F.borrow(r,4n,j)),S.apply(~S.pair,a,r))
 
+# What a visit does with the triple that its step returned.
+def turned(+p: S.Policy,+rest: G.Expr,+env: G.Env,+t: S.Value) -> S.Value:
+  +a = S.first(S.first(t))
+  +r = S.second(S.first(t))
+  S.seq(S.second(t),S.seq(a,S.seq(r,S.choose(a,S.apply(~S.pair,a,r),G.execute(rest,advance(t,env),p)))))
+
+# One visit around a gate and a step that both stay opaque.
+def shell(+p: S.Policy,+gate: G.Expr,+step: G.Expr,+rest: G.Expr,+env: G.Env,+t: S.Value,
+          plain: {G.replaces(16n,step) == False{} : Bool},same: {G.execute(step,env,p) == t : S.Value}) ->
+  {G.execute(G.If{gate,G.Let{16n,step,G.Let{10n,G.Second{G.Name{16n}},G.Let{15n,G.First{G.First{G.Name{16n}}},
+      G.Let{0n,G.Second{G.First{G.Name{16n}}},G.If{G.Name{15n},G.Pair{G.Name{15n},G.Name{0n}},rest}}}}},
+      G.Pair{G.Name{15n},G.Name{0n}}},env,p) ==
+   S.choose(G.execute(gate,env,p),back(p,rest,env,t),
+     S.apply(~S.pair,G.lookup(env,15n),G.lookup(env,0n))) : S.Value}:
+  +g = G.execute(gate,env,p)
+  +out = S.apply(~S.pair,G.lookup(env,15n),G.lookup(env,0n))
+  %Equal.sym(Bool,G.replaces(16n,step),False{},plain) :
+    {S.choose(g,S.stage(_,G.execute(step,env,p),+v => turned(p,rest,env,v)),out) == S.choose(g,back(p,rest,env,t),out) : S.Value}
+  %Equal.sym(S.Value,G.execute(step,env,p),t,same) :
+    {S.choose(g,S.seq(_,turned(p,rest,env,_)),out) == S.choose(g,back(p,rest,env,t),out) : S.Value}
+  {==}
+
+def test(+p: S.Policy,+env: G.Env) -> {G.execute(N.relative_gate(),env,p) == F.ge(G.lookup(env,10n)) : S.Value}:
+  match p:
+    case S.Exact{}: {==}
+    case S.Modulo{_}: {==}
+
+def stepped(+p: S.Policy,child: G.Expr,+env: G.Env,+r: S.Value,o: S.Value,v: S.Value,+j: S.Value) -> S.Value:
+  +i = F.borrow(r,4n,j)
+  S.seq(i,push(j,i,change(r,v,i,answer(p,child,env,r,o,i))))
+
+def step(+p: S.Policy,+child: G.Expr,+env: G.Env) ->
+  {G.execute(G.plug(N.relative_step(),0n,child),env,p) ==
+   stepped(p,child,env,G.lookup(env,0n),G.lookup(env,2n),G.lookup(env,8n),G.lookup(env,10n)) : S.Value}:
+  match p:
+    case S.Exact{}: {==}
+    case S.Modulo{_}: {==}
+
 def split(+p: S.Policy,+child: G.Expr,+rest: G.Expr,+env: G.Env) ->
   {G.execute(F.visit(child,rest),env,p) ==
     turn(p,child,rest,env,G.lookup(env,0n),G.lookup(env,2n),G.lookup(env,8n),G.lookup(env,10n),G.lookup(env,15n)) : S.Value}:
-  match p:
-    case S.Exact{}: {==}
-    case S.Modulo{m}: {==}
+  +t = stepped(p,child,env,G.lookup(env,0n),G.lookup(env,2n),G.lookup(env,8n),G.lookup(env,10n))
+  %test(p,env) : {G.execute(F.visit(child,rest),env,p) ==
+    S.choose(_,back(p,rest,env,t),S.apply(~S.pair,G.lookup(env,15n),G.lookup(env,0n))) : S.Value}
+  shell(p,N.relative_gate(),G.plug(N.relative_step(),0n,child),rest,env,t,{==},step(p,child,env))
 
 def body(+p: S.Policy,child: G.Expr,rest: G.Expr,+env: G.Env,+own: Bool,+xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,
          +i: Nat,+j: Nat,ok: Bool) -> S.Value:

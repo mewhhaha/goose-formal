@@ -145,10 +145,94 @@ standard. The compiled interpreter is rewritten to use unbounded
 integers, with shortcuts for three functions that count down by one or
 two. The test does not cover:
 
-- memory, locals, globals, control flow, calls and constants
 - `select`, and the rules that join a literal with the next instruction
 - the symbolic forms for addresses, and any form of an operand that the
   test does not list
+
+The next test covers memory, locals, control flow, calls and constants.
+
+## Comparing whole functions with an engine
+
+[Another test](../tests/wasm_functions.py) runs whole functions in the
+interpreter and in Node. It takes all functions of the
+[compiler plan](../examples/compiler.json), over 200 small functions of
+the [examples](../examples), and the loops that once [deceived](../tests/private_loops.py)
+the interpreter. Each is decoded as for a proof, with its own runner. The test
+
+1. draws random inputs,
+2. lays them out in linear memory, with random bytes around them,
+3. runs the interpreter, whose answer says how memory must look afterwards,
+4. runs the engine, and compares the results, the memory that holds the
+   inputs, the constant data, the stack pointers and the writes to the
+   host.
+
+In half of the runs the inputs lie at or just below the address 2^31,
+where an i32 becomes negative, so that many of them cross it. The inputs
+of many writers promise room: a number of free bytes in a buffer or of
+free rows in a table. In half of the runs there is exactly that much, and
+an answer that needs more fails the test. Writers without such a promise
+check the room themselves.
+
+Proofs only need the interpreter to be right about code that the compiler
+emits, but a wrong rule can hide there until some function reaches it. So
+the test also changes the functions at random: it moves, copies and
+deletes statements and expressions, and replaces instructions and their
+operands. The interpreter may refuse a changed function. It must not give
+an answer that differs from the engine's. A change that the interpreter
+accepts is a start for further changes.
+
+Changes of a long function seldom reach a wrong rule. Five wrong
+shortcuts for loops and array updates that earlier reviews found all fail
+this test on the small loops, but not on the compiler functions alone. A
+new kind of runner or input should come with a small example.
+
+One run takes about two minutes on four cores. After a change of
+`src/Wasm.bend`, search longer and with other random numbers. The three
+rounds are visits of each unchanged function, changes of each compiler
+function and changes of each small one:
+
+```sh
+python3 tests/wasm_functions.py path/to/selfhost --rounds 6 100 2500 --seed 2
+```
+
+The test lists functions with a kind of input that it does not know yet
+as `NOT COMPARED`. It fails when these are more than two in a hundred, and
+for any unknown kind of answer.
+Teach [its layout](../tests/wasm_functions.mjs) the new kind.
+
+The compiled interpreter is rewritten as in the test above. For the long
+compiler functions it also takes only the side of a fork whose condition
+holds. The small functions and the loops keep all rules for forks.
+
+The test is a random search, so passing it is no proof that a rule is
+right. We planted wrong rules to see what it finds:
+
+- The normal run found exchanged sides of a fork, a wrong number of
+  results, missing room in a lent array, too many new rows in a table and
+  a wrong value of a new row.
+- Only a much longer search of the few functions that reach these rules
+  found a skipped length update after a push and ignored offsets of stores
+  to a row.
+- Even such a search did not find `>` for `>=` between a number and a
+  length, or a recursive call without its body. The normal run also misses
+  a sign extension of a pointer above 2^31, an emission procedure that may
+  use nine bytes more than promised, and an update by a called function
+  that no longer refuses a record without tables. Some of these
+  may only make the interpreter refuse more, which this test cannot see.
+
+It does not cover:
+
+- inputs that break the memory layout which the contracts require, such as
+  overlapping records or an array without its control block
+- the contents of the frames and of free room in arrays, which may hold
+  anything after the call
+- closed channels of the data stack, the other global variables of the
+  runtime, and memory far from the inputs
+- changed operands of the instructions that open a local array
+- growth of memory, since enough pages exist from the start
+- limits that a runner takes as an argument, such as the bytes of stack of an
+  emission procedure
+- the bit patterns of NaN results, and calls into the host other than writes
 
 ## Integer bounds
 
@@ -628,8 +712,9 @@ in order. An append that is not finished before a call is a fault.
 
 Lengths and addresses are relative to the last call, so none may survive
 one. The caller drops them from its locals. A call below a condition or
-a loop is a fault, and so are operands below a block and a helper whose
-own body calls a number writer. The same holds for the source: the
+a loop is a fault, and so are operands below a block. A helper may call a
+number writer itself. Its callers then drop their lengths and addresses
+too, and may hold no operand. The same holds for the source: the
 captured record keeps the bytes it had on entry, so both extractors
 reject a condition or an argument that reads the output field. See
 [field_order.py](../tests/field_order.py).
@@ -675,6 +760,39 @@ static views here, for the fixed text. `DecimalName.bend` holds the
 shared proof of the tests, the call and the last byte.
 [buffer_writers.py](../tests/buffer_writers.py) compares all of memory in
 Node and rejects changed instructions.
+
+#### Writers that print numbers of a table
+
+[`cc_relative_origin`](../examples/emission/pool-origin/LAWS.bend) and
+[`cc_alias_symbol`](../examples/emission/alias-symbol/LAWS.bend) also read
+the compiler's record. `W.beside_writer` runs them. The byte array may
+stand at any position, and records are read-only as in
+[the other writers beside a record](trust.md#appending-bytes-while-reading-a-record).
+
+The model holds a table cell as an unbounded number. The source prints
+that number and the machine prints its 64 bits, so the two agree only for
+a cell that fits. The function's entry condition says so, with
+`["==", ["i64.add", cell, 0], cell]`. `Target.execution` and
+`Target.compiled` therefore take that condition as a premise. The kernel
+derives the premise from the archived condition, and only for these
+writers. All others are still compared with the source for every input.
+[StoredNumber](../src/StoredNumber.bend) gets the two facts out of the
+condition.
+
+`cc_alias_symbol` calls `cc_undef`, which calls `cc_number`. A call that is
+set aside restarts the relative lengths, so `W.undeferred` makes each
+caller on the way back forget the lengths and addresses that it read
+before. A caller that still holds an operand makes the result a fault.
+[DeferredCalls](../tests/DeferredCalls.bend) has a refused body for each
+rule.
+
+[TextCalls](../src/TextCalls.bend) compares a chain of calls with the
+model by induction, one callee at a time. [TextRoom](../src/TextRoom.bend)
+settles all tests of the free space at once. In both, give a text the same
+name on each side. The kernel evaluates two terms in full as soon as they
+are spelled differently. [text_writers.py](../tests/text_writers.py) runs
+the bodies in Node and rejects changed instructions, statements and
+evidence.
 
 ### The text of a source location
 
@@ -1489,7 +1607,8 @@ functions that [store rows](trust.md#updates-of-one-record-in-any-order).
 A loop that never uses its counter as the index of a table, a push in a
 loop, and a returned value are not supported.
 `life_body_or_globals` in the [compiler plan](../examples/compiler.json) sets
-bits of a table in this way. The
+bits of a table in this way, and `opt_mark_guard_pos` marks the rows of a
+symbol. The
 [examples](../tests/loop_writers.py) run each function on concrete records,
 and its compiled code with one changed instruction.
 
@@ -1513,7 +1632,9 @@ A longer chain such as `a | b << 8 | c << 16 | d << 24` is a sequence of
 disjoint joins when every operand is widened from a narrower unsigned
 type and every shift equals the number of bits already gathered. The
 source capture checks those widths and counts. The Wasm evaluator tracks
-the same bounds on the partly assembled word. Any other shift stays an
+the same bounds on the partly assembled word. Two `u32` halves of a `u64`
+may also be written with the upper one first, as in
+`(high as u64) << 32 | (low as u64)`. Any other shift stays an
 ordinary OR in the source, or has no rule in the evaluator.
 
 ## Floating-point payloads

@@ -26,7 +26,7 @@ def encode(i: W.Instr) -> List<&2,Nat>:
   E.instr(i,Nil{})
 """
 RUNTIME = f"""let left = 0
-export const reset = () => {{ left = {STEPS} }}
+export const reset = (steps = {STEPS}) => {{ left = steps }}
 const tick = name => {{ if (left-- < 0) throw new Error("too many steps in " + name) }}
 const nat_min = (a, b) => a < b ? a : b
 """
@@ -45,7 +45,7 @@ def replace(text, pattern, new):
     return text
 
 
-def unbounded(text):
+def unbounded(text, shortcuts=SHORTCUTS):
     """Turn the numbers of a compiled module into BigInts."""
     start, end = text.index("// Program\n"), text.index("export default")
     runtime, program = text[:start], text[start:end]
@@ -55,7 +55,7 @@ def unbounded(text):
                      lambda m: m[0] if m[1] is None else m[1] + "n", program)
     program = program.replace("Math.min(", "nat_min(")
     program = re.sub(r"^function (\S+?)\((?:.*)\) \{\n  for \(;;\) \{", r'\g<0> tick("\1");', program, flags=re.M)
-    for pattern, new in SHORTCUTS:
+    for pattern, new in shortcuts:
         program = replace(program, pattern, new)
     runtime = replace(runtime, r"b && Math\.trunc\(a / b\), b \? a % b : a", "b ? a / b : 0n, b ? a % b : a")
     runtime = replace(runtime, r"if \(n > 281474976710655\)", "if (false)")

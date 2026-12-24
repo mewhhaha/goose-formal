@@ -13,11 +13,12 @@ ROOT = Path(__file__).resolve().parents[1]
 NONE = "Z.weight(31n)"
 
 
-def node(kind, left=None, right=None, integer=0, flags=0, first=None, last=None, next=None, third=None, type=None, symbol=None):
+def node(kind, left=None, right=None, integer=0, flags=0, first=None, last=None, next=None, third=None, type=None, symbol=None,
+         token=0, aux=None):
     """A row with the columns that these queries read."""
     links = (NONE if i is None else f"{i}n" for i in (first, last, next, left, right, third, type, symbol))
     flags = flags if isinstance(flags, str) else f"{flags}n"
-    return f"[{integer}n,{flags},{kind}n,0n,{','.join(links)}]"
+    return f"[{integer}n,{flags},{kind}n,{token}n,{','.join(links)}{f',0n,{aux}n' if aux is not None else ''}]"
 
 
 def rows(*items):
@@ -202,11 +203,11 @@ CASES |= {
 }
 
 
-def described(kind, element=None, count=1, declaration=None, first=None, array=0, storage=0, size=8, length=None, tail=None):
+def described(kind, element=None, count=1, declaration=None, first=None, array=0, storage=0, size=8, length=None, tail=None, flags=0):
     """A type with the columns that the queries over its fields read."""
     element, declaration, first, size, length, tail = (
         "Z.weight(63n)" if i is None else f"{i}n" for i in (element, declaration, first, size, length, tail))
-    return (f"[{kind}n,{element},{count}n,{declaration},{first},0n,0n,{size},0n,{array}n,{storage}n,{length},0n,0n,0n,0n,{tail}]")
+    return (f"[{kind}n,{element},{count}n,{declaration},{first},{flags}n,0n,{size},0n,{array}n,{storage}n,{length},0n,0n,0n,0n,{tail}]")
 
 
 PAD, KEPT = "Z.weight(19n)", "Z.weight(43n)"
@@ -251,6 +252,73 @@ CASES |= {
     "type_has_field_defaults": typed({
         0: False, 3: False, 4: True, 5: False, 6: True, 7: False, 8: True, 9: (False, FAULT), 11: True, 12: False,
         15: (False, FAULT), 18: False, 99: (False, FAULT)}) + BROKEN,
+}
+# Each call of these keeps its row in a stack frame.
+WHILE, CONST_IF, RANGE, MINUS = 28, 60, 46, 22
+TAILS = [
+    node(NAME), node(NAME), node(BLOCK, last=0, flags=TAIL), node(BLOCK, last=0), node(IF, right=0, third=1),
+    node(MATCH, first=6), node(ARM, right=1, next=7), node(ARM, right=0), node(MATCH, first=9), node(NAME, right=0),
+    node(MATCH, first=11), node(ARM, right=1, next=99), node(MATCH, first=99), node(BLOCK, last=5, flags=TAIL)]
+SIGNS = rows(node(10, type=0, next=1), node(10, type=1), node(10, flags=PAD, type=1, next=3), node(10, type=0), node(10, type=99))
+SIGNED = rows(
+    described(3), described(3, flags=1), described(5, element=1), described(8, first=0), described(8, first=2), described(8, first=4),
+    described(5), described(7, element=1), described(5, element=3))
+CASES |= {
+    "check_pattern_literal": loops([
+        node(INTEGER), node(NAME), node(UNARY, 0, integer=MINUS), node(UNARY, 1, integer=MINUS), node(UNARY, 0, integer=23),
+        node(RANGE, 0, 2), node(RANGE, 1, 0), node(RANGE, 0, 99), node(UNARY, 99, integer=MINUS), node(UNARY, 99), node(RANGE),
+        node(RANGE, 5, 5),
+    ], {0: True, 1: False, 2: True, 3: False, 4: False, 5: True, 6: False, 7: (False, FAULT), 8: (False, FAULT),
+        9: (False, False), 10: (False, FAULT), 11: True, 99: (False, FAULT)}),
+    "check_tail_contains": [(f"{rows(*TAILS)},{i},{target}n", allowed, answer) for i, target, allowed, answer in [
+        ("2n", 0, True, True), ("2n", 1, True, False), ("3n", 0, True, False), ("3n", 3, True, True), ("4n", 1, True, True),
+        ("4n", 0, True, True), ("4n", 2, True, False), ("5n", 0, True, True), ("5n", 2, True, False), ("8n", 0, True, False),
+        ("10n", 1, False, True), ("10n", 0, False, FAULT), ("12n", 0, False, FAULT), ("13n", 0, True, True),
+        ("Z.weight(63n)", 0, True, False)]],
+    "check_obvious_void_body": loops([
+        node(NAME), node(EMPTY), node(BLOCK, last=1, flags=TAIL), node(BLOCK, last=0), node(BLOCK, last=0, flags=TAIL),
+        node(BLOCK, flags=TAIL), node(IF, right=1), node(IF, right=1, third=0), node(IF, right=0), node(MATCH, first=10),
+        node(ARM, right=1, next=11), node(ARM, right=2), node(MATCH, first=13), node(ARM, right=0, next=10), node(MATCH),
+        node(RETURN), node(RETURN, first=0), node(MATCH, first=99),
+    ], {0: False, 1: True, 2: True, 3: True, 4: False, 5: True, 6: True, 7: False, 8: False, 9: True, 12: False, 14: True,
+        15: True, 16: False, 17: (False, FAULT)}),
+    "check_valueless_tail": loops([
+        node(NAME), node(WHILE), node(IF, right=0), node(IF, right=0, third=0), node(IF, right=1, third=0), node(BLOCK),
+        node(BLOCK, last=0, flags=TAIL), node(MATCH, first=8), node(ARM, right=0, next=9), node(ARM, right=1),
+        node(MATCH, first=11), node(CONST_IF, right=1), node(MATCH, first=13), node(NAME, right=1), node(CONST_IF, right=0, third=1),
+        node(CONST_IF, right=0), node(MATCH, first=99),
+    ], {0: False, 1: True, 2: True, 3: False, 4: True, 5: True, 6: False, 7: True, 10: True, 12: False, 14: True, 15: False,
+        16: (False, FAULT)}),
+    "operation_unsigned_leaf": [(f"{SIGNS},{SIGNED},{i}n", *(a if isinstance(a, tuple) else (True, a))) for i, a in {
+        0: False, 1: True, 2: True, 3: True, 4: False, 5: (False, FAULT), 6: (False, FAULT), 7: False, 8: True,
+        99: (False, FAULT)}.items()],
+}
+
+
+def number(n):
+    return f"S.Good{{S.Word{{{n}n}}}}"
+
+
+# These answer a number: a column of a row, the row itself or -1.
+MINUS_ONE = "S.Good{S.Limit{True{}, 0n}}"
+ENDS = [node(INTEGER, token=5), node(NAME, integer=40, token=6, aux=2), node(NAME, integer=41, token=7, aux=1), node(RANGE, 0, 1, token=8),
+        node(RANGE, 1, 3), node(UNARY, 0, token=9), node(RANGE, 5, 5), node(RANGE, 99, 0), node(RANGE), node(UNARY, 99, token=11)]
+TAIL_NODES = rows(*(node(10, type=i) for i in (1, 4, 99, None, 0, 11)))
+RESIZABLE = rows(
+    described(8, tail=0), described(5, array=3), described(5, array=4), described(5), described(8), described(8, tail=1),
+    described(8, tail=2), described(8, tail=3), described(8, tail=99), described(8, tail=4), described(3), described(8, tail=5))
+CASES |= {
+    "check_pattern_first": loops(ENDS, {
+        **{i: number(n) for i, n in enumerate((5, 40, 7, 5, 40, 9, 9))}, 7: (False, FAULT), 8: (False, FAULT), 9: number(11), 99: (False, FAULT)})
+    + [(f"{rows(*ENDS)},Z.weight(63n)", False, FAULT)],
+    "check_pattern_last": loops(ENDS, {
+        **{i: number(n) for i, n in enumerate((5, 6, 7, 6, 6, 5, 5, 5))}, 8: (False, FAULT), 9: (False, FAULT), 99: (False, FAULT)}),
+    "model_resizable_array_in": [(f"{TAIL_NODES},{RESIZABLE},{i},{depth}", allowed, answer) for i, depth, allowed, answer in [
+        ("0n", "0n", True, number(1)), ("1n", "0n", True, number(1)), ("2n", "0n", True, number(2)), ("3n", "0n", True, MINUS_ONE),
+        ("4n", "0n", True, MINUS_ONE), ("5n", "0n", True, MINUS_ONE), ("6n", "0n", False, FAULT), ("7n", "0n", True, MINUS_ONE),
+        ("8n", "0n", False, FAULT), ("9n", "0n", True, number(1)), ("10n", "0n", True, MINUS_ONE), ("11n", "0n", False, MINUS_ONE),
+        ("Z.weight(63n)", "0n", True, MINUS_ONE), ("0n", "63n", True, number(1)), ("0n", "64n", True, MINUS_ONE),
+        ("1n", "64n", True, number(1)), ("1n", "65n", True, MINUS_ONE), ("0n", "Z.weight(63n)", False, number(1))]],
 }
 CHANGES = {
     "model_top_const_eq": [("array kind", "420552", "420c52"), ("reference kind", "420752", "420c52"), ("flag kind", "420251", "420351")],
@@ -334,6 +402,30 @@ CHANGES = {
         ("next field", "1741206a4104", "1741246a4104"), ("padding", "42808020", "42808040"),
         ("answer after the fields", "0b0b410021020c00", "0b0b410121020c00"),
     ],
+    "check_pattern_literal": [
+        ("range kind", "422e52", "422f52"), ("second end", "1741286a", "1741246a"), ("a frame that stays", "20032400", "20042400"),
+    ],
+    "check_pattern_first": [
+        ("range kind", "422e52", "422f52"), ("answer at a name", "17413c6a", "1741386a"), ("a frame that stays", "20042400", "20052400"),
+    ],
+    "check_pattern_last": [
+        ("range kind", "422e52", "422f52"), ("second end", "1741286a", "1741246a"), ("a frame that stays", "20042400", "20052400"),
+    ],
+    "model_resizable_array_in": [
+        ("array kind", "420552", "420c52"), ("next depth", "42017c", "42027c"), ("last answer", "427f21030c000b", "427e21030c000b"),
+    ],
+    "check_tail_contains": [
+        ("next arm", "1741206a4104", "1741246a4104"), ("arm kind", "422051", "422151"), ("a frame that stays", "20042400", "20052400"),
+    ],
+    "check_obvious_void_body": [
+        ("next arm", "1741206a4104", "1741246a4104"), ("empty kind", "422f51", "422e51"), ("a frame that stays", "20032400", "20042400"),
+    ],
+    "check_valueless_tail": [
+        ("next arm", "1741206a4104", "1741246a4104"), ("arm kind", "422051", "422151"), ("a frame that stays", "20032400", "20042400"),
+    ],
+    "operation_unsigned_leaf": [
+        ("next field", "1741206a4104", "1741246a4104"), ("array kind", "420552", "420652"), ("a frame that stays", "20032400", "20042400"),
+    ],
 }
 
 
@@ -382,19 +474,30 @@ def arity_checks(folder, record):
     print("Rejected 4 other argument counts")
 
 
-def missing_route(record, name, second=False, at=-1):
-    """A condition that leaves out a link the query follows gets no proof."""
+def missing_route(record, name, second=False, at=-1, start=False):
+    """A condition that leaves out a link the query follows, or its tests on the start, gets no proof."""
     conditions = json.loads((ROOT / f"examples/{name}.json").read_text())
     requires = conditions[0]["requires"]
     ends = requires[1] if requires[0] == "&&" else requires
-    (ends[4][1] if second else ends[3]).pop(at)
+    routes = ends[4][1] if second else ends[3]
+    if start:
+        conditions[0]["requires"] = ends
+    elif len(routes) > 1:
+        routes.pop(at)
+    else:
+        # The only route keeps its links, but starts at rows of no kind.
+        assert routes[0][0][:2] == ["==", "kind"]
+        routes[0][0][2] = 99
     with tempfile.TemporaryDirectory() as work:
         path = Path(work) / "conditions.json"
         path.write_text(json.dumps(conditions))
         result = subprocess.run([ROOT / "gooxedo", "verify", record["source"], record["function"], "--module", record["module"],
                                  "--auto", "--wasm", "-O2", "--contracts", path], capture_output=True, text=True)
-    assert result.returncode and "Safety.total: found no proof that the condition excludes a fault" in result.stderr, result.stderr
-    print("Refused a condition without one of the links")
+    # Without the test on the depth, the generator does not start.
+    refusal = "and `signed>= 0` for the depth" if start and conditions[0]["params"].count("i64") == 2 else (
+        "Safety.total: found no proof that the condition excludes a fault")
+    assert result.returncode and refusal in result.stderr, result.stderr
+    print("Refused a condition without", "a test on the start" if start else "one of the links")
 
 
 def check(folder):
@@ -408,8 +511,18 @@ def check(folder):
                   # The next field, the first row of an enum and the declaration of a type.
                   "cg_field_defaults": ["codegen/recursive/field-defaults", True, 0],
                   "type_has_field_defaults": ["codegen/recursive/declared-defaults"],
-                  "cg_snapshot_field": ["codegen/recursive/snapshot-field", False, 0]}
+                  "cg_snapshot_field": ["codegen/recursive/snapshot-field", False, 0],
+                  "check_pattern_literal": ["checker/recursive/pattern-literal"],
+                  "check_pattern_first": ["checker/recursive/pattern-first"],
+                  "check_pattern_last": ["checker/recursive/pattern-last"],
+                  "model_resizable_array_in": ["checker/recursive/resizable-array"],
+                  "check_valueless_tail": ["checker/recursive/valueless-tail"],
+                  "check_tail_contains": ["checker/recursive/tail-contains"],
+                  "check_obvious_void_body": ["checker/recursive/obvious-void-body"],
+                  "operation_unsigned_leaf": ["checker/recursive/unsigned-leaf", True]}
     if name in conditions:
         missing_route(record, *conditions[name])
+    if name in ("check_pattern_first", "model_resizable_array_in"):
+        missing_route(record, *conditions[name], start=True)
     check_examples(folder, CASES[name])
     reject_wasm(folder, record, CHANGES[name], goal="inner_level")

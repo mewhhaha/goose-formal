@@ -1185,6 +1185,12 @@ array may write only to the array and the offset it is passed, and each call
 must pass a local array and a local number. A read of a table row is allowed
 again after the first write, since the rows and the buffer are disjoint.
 
+A function that prints a table cell through the shared number writer agrees
+with its machine code only for a cell that fits in 64 bits. Its compiled
+theorem therefore has the entry condition as a premise. The kernel requires
+that premise exactly for writers with a deferred number call beside a record
+and with an archived condition, and it refuses the statement without it.
+
 The model assumes that the buffer header, bytes, reservation and allocator
 data overlap none of the records, their tables or the static data. The
 receipt lists this. Growing the buffer past its reservation remains open.
@@ -1450,6 +1456,14 @@ array that the function writes, and each caller has to establish it.
 `checkReceiver` checks it for the arguments of a call.
 Conditions name the field as `["field", "h", "fixed.slots"]`.
 
+A function that writes nothing, and whose callees write nothing, may read
+such tables from any parent that it borrows, `const` or not.
+[`life_in_scope`](../examples/inner_tables/life_in_scope.json) reads
+`l.ro.scope_ranges` this way. It doesn't matter there whether the arrays
+overlap, so these receipts need no assumption about that. The capture and
+the audit both check that no function in the graph has a store. A
+function that writes can't call such a query yet.
+
 #### Fields behind a stored reference
 
 [`life_isl_can_decode_root`](../examples/stored_records/can_decode/conditions.json)
@@ -1682,7 +1696,32 @@ and one to four numbers if the rows do. It also compares their number
 with the captured source calls. The Wasm model has no limit on the
 machine stack, as for other calls.
 
-A read-only predicate on the same record may call these queries, also
+A query that copies its row keeps the copy in a stack frame while it
+calls itself, as [`check_tail_contains`](../examples/checker/recursive/tail-contains.json)
+does. `W.limited_frames` then starts each nested call without a frame, so
+the addresses in it count from zero again. This describes the real stack,
+because the call allocates its frame above that of its caller. The model
+faults unless the arguments are the record and plain numbers, since an
+address in the frame of the caller would mean another place in the call.
+It also faults unless the call gives back both stack pointers as they
+were and answers with a flag, a 64-bit number or a constant such as -1.
+None of these can hold an address. Only then does the caller get its copied
+row back. A loop that holds only an empty block marks the nested body for
+the model, so a query faults if its code or a callee has such a loop.
+
+The receipt states the bytes of one frame. The region that must be free
+at global 0 is that size times the number of calls that are active at the
+same time, which the proof only bounds by one more than the rows of the
+table. A program with a small stack and a deep tree can need more than it
+has. A query with a depth limit counts its calls from the limit instead.
+The theorem says nothing about such a run. Its prologue traps if it
+compares the frame with global 10, as the compiler's stack check does.
+Only the query itself may have a frame, not its callees, and it may not
+call other recursive queries.
+[Small bodies](../tests/frame_calls.py) check each of these rules.
+
+A read-only predicate on the same record may call these queries if they
+answer with a flag, also
 if it is one of them. Its capture lists each one by function index with its own number of calls,
 taken from the guard or from the row count, and the Wasm model attaches a
 bounded copy of the body at every call to that index. A caller that
@@ -1772,6 +1811,26 @@ trap. `Wasm.tail_query` then links the function itself with the same
 budgets. The [linkage proof](../src/TailLink.bend) shows that no part of
 the program is left out.
 
+### Two functions that call each other
+
+`cc_frame_size` calls itself and `cc_root_component_size`, which calls it
+back. The capture accepts such a helper only if its last statement returns
+that call, on the same record. The key may differ and the helper may do more
+before it: its whole body stands at the call in the captured tree, so the
+source proof covers what it does. For Wasm the decoder also requires that the
+helper has no loop and calls back once. The evidence
+lists the helper, the field loops and the callee of each nested frame under
+`frame`, and the receipt names the helper's Wasm index.
+
+`Wasm.pair_query` links the other queries first, as a tail query does. Each
+level then replaces the call of the helper by the helper's own body, whose
+call back takes the same child as a direct call. So the two functions share
+one budget of depth and fields, and neither can recurse without using it.
+The kernel requires that the main function calls the helper once, that only
+it does so, that both take the caller's record and an i64 key and return
+an i64, and that a theorem states the helper's index. An own call of either
+function that is left after linking becomes a trap.
+
 ### Callers of a recursive query
 
 A caller lists the loops inside its callees (`leaves`), the recursions it
@@ -1811,11 +1870,25 @@ running one round and generalizing the result. It proves by induction
 that the model agrees with the source, that every admitted input returns
 and that the compiled code gives the same answer.
 
+The limits of a callee's loops are taken before the caller's first round. If
+the callee loops over a part of a text, that part can be longer in a later
+round. So when the first call also passes a text parameter of the checked
+function, as in `same_bytes(part, name)`, the length of that parameter is the
+limit. After a test that both have the same length, it fits every round.
+
+The position in an element loop is an ordinary `i64` sum. In a function with
+such loops the Wasm rules don't take a sum for a position in the text of the
+first parameter, which they do in functions that only cut that text.
+
+A function may return two `i64` values. The compiled code then returns both on
+the stack.
+
 Not covered are writes, table growth, records built by the
 function, and loops that move through nothing the inputs bound.
 
 [Generated programs](../tests/loop_sources.py) compare the captured
-meaning with native runs, including programs that have to fault.
+meaning with native runs, including programs that have to fault and loops
+over texts.
 [Runtime tests](../tests/loop_functions.mjs) compare the compiled
 [compiler functions](../examples/loops) with their source on random
 tables, including indices outside a table.

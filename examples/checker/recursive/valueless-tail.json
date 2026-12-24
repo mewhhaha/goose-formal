@@ -1,0 +1,13 @@
+[
+  {
+    "function": "check_valueless_tail",
+    "params": "Program&,i64",
+    "requires": ["ends", ["field", "p", "nodes"], "node", [
+     [["==", "kind", 11], ["last", ["field", "p", "nodes"]]],
+     [["||", ["==", "kind", 27], ["==", "kind", 60]], ["third", ["field", "p", "nodes"]]],
+     [["==", "kind", 31], ["first", ["field", "p", "nodes"]]],
+     [true, ["right", ["field", "p", "nodes"]]],
+     [true, ["next", ["field", "p", "nodes"]]]
+    ]]
+  }
+]

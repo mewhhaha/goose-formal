@@ -1,0 +1,1 @@
+[{"function": "life_in_scope", "requires": ["||", ["negative", "parent"], ["||", ["signed<", "scope", "parent"], ["||", ["==", "scope", "parent"], ["&&", ["<", "scope", ["len", ["field", "l", "ro.scope_ranges"]]], ["<", "parent", ["len", ["field", "l", "ro.scope_ranges"]]]]]]]}]

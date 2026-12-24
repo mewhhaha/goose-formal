@@ -160,6 +160,8 @@ jobs:
           python3 tools/ci_timing.py smoke make wasm
       - name: Check the memory model's laws and compare it with an engine
         run: python3 tools/ci_timing.py flat-memory python3 tests/flat_memory.py
+      - name: Compare the rule for bounds checks with labelled accesses
+        run: python3 tools/ci_timing.py bounds python3 tests/bounds.py
       - name: Compare the byte machine with an engine and prove receipts on bytes
         run: python3 tools/ci_timing.py byte-machine python3 tests/byte_machine.py
       - name: Record the tested tree

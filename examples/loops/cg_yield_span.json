@@ -1,0 +1,1 @@
+[{"function": "cg_yield_span", "requires": ["&&", ["signed>=", ["len", ["field", "f", "coro_spans"]], 0], ["||", ["signed<", "node", 0], ["fits-i32", "node"]]]}]

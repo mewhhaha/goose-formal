@@ -372,7 +372,7 @@ def collect(ir):
             visit(n["right"], {})
     arithmetic = quotient.collect(ir, marked, length, path, visited)
     loops = counted()
-    flow = bounds.collect(ir).intersection(marked) if 22 in marked.values() else set()
+    flow = bounds.collect(ir).intersection(marked) if {22, 23} & set(marked.values()) else set()
     # A match across stores assumes that they keep the guard. The flow rule
     # checks this, so prefer its evidence.
     stores = {i: match for i, match in stores.items() if i not in flow}

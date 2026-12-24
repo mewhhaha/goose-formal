@@ -1,0 +1,6 @@
+[
+  {"function": "cc_relative_origin", "requires": ["&&",
+    ["<", "type_id", ["len", ["field", "p", "types"]]],
+    ["==", ["i64.add", ["cell", ["field", "p", "types"], "type_id", "pool"], 0],
+      ["cell", ["field", "p", "types"], "type_id", "pool"]]]}
+]

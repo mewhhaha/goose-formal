@@ -1218,6 +1218,7 @@ def compiler_runtime(name, folder):
     import record_slices
     import record_writers
     import stored_records
+    import text_writers
     import row_search
     import row_slices
     import span
@@ -1322,7 +1323,9 @@ def compiler_runtime(name, folder):
                   "opt_diverges", "type_holds_linear", "cg_index_effects", "cc_has_yield", "opt_has_defer",
                   "model_top_const_eq", "model_may_same_type", "cg_private_place",
                   "cg_heap_expr_mentions_global", "cg_heap_expr_has_call_or_mut", "cg_snapshot_field",
-                  "cg_heap_type_has_ref_or_slice", "cg_may_contain_owner", "cg_field_defaults", "type_has_field_defaults"):
+                  "cg_heap_type_has_ref_or_slice", "cg_may_contain_owner", "cg_field_defaults", "type_has_field_defaults",
+                  "check_pattern_literal", "check_tail_contains", "check_obvious_void_body", "check_valueless_tail",
+                  "operation_unsigned_leaf"):
         import recursive_queries
         recursive_queries.check(folder)
     elif name == "check_literal_tree":
@@ -1423,6 +1426,9 @@ def compiler_runtime(name, folder):
     elif name == "cc_relative_tail_struct":
         import relative_tail_struct
         relative_tail_struct.check(folder)
+    elif name == "cc_frame_size":
+        import frame_size
+        frame_size.check(folder)
     elif name == "cc_stage_kind":
         import stage_kind
         stage_kind.check_member(folder)
@@ -1600,6 +1606,8 @@ def compiler_runtime(name, folder):
         decimal_compiled.check(folder)
     elif name in buffer_writers.CASES:
         buffer_writers.check(folder)
+    elif name in text_writers.CASES:
+        text_writers.check(folder)
     elif name in field_writers.CASES:
         field_writers.check(folder)
     elif name in region_call.CASES:
@@ -3506,6 +3514,8 @@ def frontend_checks(work):
     default_calls.check(work, GOOSEW)
     import depth_queries
     depth_queries.check(work, GOOSEW)
+    import frame_calls
+    frame_calls.check()
     import float_bits
     float_bits.shapes(work, GOOSEW)
     sys.path.insert(0, str(ROOT))
@@ -4233,6 +4243,7 @@ def core_checks(work):
     import record_positions
     import record_values
     import built_records
+    import packed_words
     import record_transfer
     import scan_flags
     import hash_type
@@ -4297,6 +4308,7 @@ def core_checks(work):
         (built_records.verify,),
         (built_records.unsupported, work, GOOSEW),
         (built_records.wrong_answers, work),
+        (packed_words.check, GOOSEW),
         (hash_type.embedded,),
         (pair_writes.verify,),
         (record_answers.verify, work, GOOSEW),
@@ -4420,6 +4432,8 @@ def writer_checks(work):
     loop_sources.verify(GOOSEW)
     import loop_limits
     loop_limits.fixture(GOOSEW)
+    import loop_attacks
+    loop_attacks.verify()
     import loop_calls
     loop_calls.verify(GOOSEW)
     import local_lists
@@ -4444,6 +4458,11 @@ def row_push(work):
     subprocess.run([sys.executable, ROOT / "tests/row_push.py", GOOSEW, SELFHOST], check=True)
 
 
+def wasm_functions(work):
+    import wasm_functions as functions
+    functions.check(work, SELFHOST)
+
+
 def final_checks(work):
     space = verify(LIBRARY.with_name("std.goose"), "is_space", ROOT / "examples/space", "--wasm", "-O2")
     run("node", ROOT / "tests/wasm.mjs", space)
@@ -4453,7 +4472,7 @@ def final_checks(work):
 
 
 STANDARD_CHECKS = (core_checks, arithmetic_checks, frontend_suite, library_checks, writer_checks)
-SELFHOST_CHECKS = (compiler_reads, row_push, growth, interner, moved_loads)
+SELFHOST_CHECKS = (compiler_reads, row_push, growth, interner, moved_loads, wasm_functions)
 
 
 if __name__ == "__main__":

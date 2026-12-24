@@ -82,6 +82,12 @@ def same(+e: G.Expr,+m: R.Moves,+new: G.Env,+old: G.Env,+p: S.Policy,+ok: {R.goo
       %Q.read(R.slots(m),k,new,old,U.right(R.known(R.slots(m),r),R.known(R.slots(m),k),ok),rel) :
         {S.ranked_tail(s,a,u,f,w,c,l,S.member(G.lookup(new,R.name(R.slots(m),r)),n),S.member(G.lookup(new,R.name(R.slots(m),r)),t),G.lookup(new,R.name(R.slots(m),k))) == S.ranked_tail(s,a,u,f,w,c,l,S.member(G.lookup(new,R.name(R.slots(m),r)),n),S.member(G.lookup(new,R.name(R.slots(m),r)),t),_) : S.Value}
       {==}
+    case G.RankedFrame{+r,+t,+n,+k,+s,+a,+u,+f,+w,+c,+l,+z}:
+      %Q.read(R.slots(m),r,new,old,U.left(R.known(R.slots(m),r),R.known(R.slots(m),k),ok),rel) :
+        {S.ranked_frame(s,a,u,f,w,c,l,z,S.member(G.lookup(new,R.name(R.slots(m),r)),n),S.member(G.lookup(new,R.name(R.slots(m),r)),t),G.lookup(new,R.name(R.slots(m),k))) == S.ranked_frame(s,a,u,f,w,c,l,z,S.member(_,n),S.member(_,t),G.lookup(old,k)) : S.Value}
+      %Q.read(R.slots(m),k,new,old,U.right(R.known(R.slots(m),r),R.known(R.slots(m),k),ok),rel) :
+        {S.ranked_frame(s,a,u,f,w,c,l,z,S.member(G.lookup(new,R.name(R.slots(m),r)),n),S.member(G.lookup(new,R.name(R.slots(m),r)),t),G.lookup(new,R.name(R.slots(m),k))) == S.ranked_frame(s,a,u,f,w,c,l,z,S.member(G.lookup(new,R.name(R.slots(m),r)),n),S.member(G.lookup(new,R.name(R.slots(m),r)),t),_) : S.Value}
+      {==}
     case G.RankedStorage{+r,+t,+n,+k,+s,+a,+u,+f,+w}:
       %Q.read(R.slots(m),r,new,old,U.left(R.known(R.slots(m),r),R.known(R.slots(m),k),ok),rel) :
         {S.ranked_storage(s,a,u,f,w,S.member(G.lookup(new,R.name(R.slots(m),r)),n),S.member(G.lookup(new,R.name(R.slots(m),r)),t),G.lookup(new,R.name(R.slots(m),k))) == S.ranked_storage(s,a,u,f,w,S.member(_,n),S.member(_,t),G.lookup(old,k)) : S.Value}

@@ -20,26 +20,59 @@ import proof_callees
 import proof_search
 from proof_stages import Stages
 from proof_terms import FUNCTION, Book, Neutral, Term, Unsupported, natural, variables, wrap
-from trusted.capture import spare_room
+from trusted.capture import projected_records, spare_room
 
 
 _reduction_lock = Lock()
 
 
 def terms(t):
-    """The subterms that do not mention the variable of a waiting continuation."""
-    yield t
-    if t.name not in ("#", FUNCTION):
-        for a in t.args:
-            yield from terms(a)
+    """The different subterms that do not mention the variable of a waiting continuation.
+
+    Terms share their arguments, so this visits each one once.
+    """
+    seen, waiting = set(), [t]
+    while waiting:
+        t = waiting.pop()
+        if t in seen:
+            continue
+        seen.add(t)
+        yield t
+        if t.name not in ("#", FUNCTION):
+            waiting.extend(reversed(t.args))
 
 
 def replace(t, pivot, value):
-    if t == pivot:
-        return value
-    if not t.args or t.name == "#":
-        return t
-    return Term(t.name, tuple(replace(a, pivot, value) for a in t.args))
+    done = {pivot: value}
+
+    def visit(t):
+        if not t.args or t.name == "#":
+            return done.get(t, t)
+        if t not in done:
+            args = tuple(map(visit, t.args))
+            done[t] = t if all(a is b for a, b in zip(args, t.args)) else Term(t.name, args)
+        return done[t]
+
+    return visit(t)
+
+
+def closed_bits(t):
+    """The bits of a literal as a number and a width, or None."""
+    if t.name == "Bits_3a_truncate" and t.args[0].name == "#":
+        n = t.args[0].args[0]
+        bits = closed_bits(t.args[1])
+        return bits and (bits[0] & (1 << n) - 1, n)
+    if t.name == "Bits_3a_endpoint" and t.args[0].name == ".True" and t.args[1].name == "#" and t.args[1].args[0] <= 64:
+        return (1 << 64) - (1 << t.args[1].args[0]), 64
+    return None
+
+
+def constant_bits(value, width):
+    """A closed bit list in the compact spelling that compiled constants use."""
+    groups = Term(".Nil")
+    for shift in reversed(range(0, width, 7)):
+        groups = Term(".Con", (Term("#", (value >> shift & 127,)), groups))
+    return Term("Bits_3a_expand", (groups, Term("#", (width,))))
 
 
 def full_width(t):
@@ -53,6 +86,15 @@ def full_width(t):
     t = Term(t.name, tuple(map(full_width, t.args)))
     if t.name == "Bits_3a_truncate" and t.args[1].name == "Bits_3a_expand" and t.args[0] == t.args[1].args[1]:
         return t.args[1]
+    # The machine joins two words with the same function under another name.
+    if t.name == "Bits_3a_disjoin" and t.args[0] == Term("#", (64,)):
+        return Term("Bits_3a_word__or", t.args)
+    if t.name == "Bits_3a_truncate" and (bits := closed_bits(t)):
+        value, width = bits
+        return constant_bits(value, width)
+    if (t.name == "Signed_3a_high" and t.args[0].name == t.args[1].name == "#"
+            and t.args[1].args[0] < 1 << min(t.args[0].args[0], 8)):
+        return Term(".False")
     if (t.name == "Bits_3a_low" and t.args[0].name == t.args[1].name == "#"
             and t.args[1].args[0] < 1 << min(t.args[0].args[0], 8)):
         return t.args[1]
@@ -528,6 +570,7 @@ class Search:
 
     def obligation(self, goal, *data):
         try:
+            data = tuple(map(full_width, data))
             if lemma := self.decimal(data):
                 return lemma
             if goal == "L.returns" and (lemma := self.product_limit(*data)):
@@ -612,6 +655,22 @@ class Search:
             return t, value, f"E.read_back({', '.join(x.pretty() for x in table.args)}, {inside})"
         return None
 
+    def cleared_bits(self, data):
+        """Clearing constant bits in the source is a mask in the compiled code."""
+        present = {t for x in data for t in terms(x)}
+        for t in (t for x in data for t in terms(x)):
+            if t.name != "Bits_3a_and__not" or t.args[0] != Term("#", (64,)) or t.args[2].name != "#":
+                continue
+            word, mask = t.args[1], t.args[2].args[0]
+            keep = constant_bits(~mask & (1 << 64) - 1, 64)
+            after = Term("Bits_3a_value", (Term("Bits_3a_intersect", (
+                Term("Bits_3a_digits", (t.args[0], word)), keep)),))
+            if after not in present:
+                continue
+            return t, after, (f"Equal.sym(Nat,{t.pretty()},{after.pretty()},"
+                              f"B.and_not_bits(64n,{word.pretty()},{mask}n))")
+        return None
+
     def ranked(self, pivot):
         """An index that passed a signed check of both ends is a row number."""
         if pivot.name != "Nat.cmp":
@@ -658,7 +717,7 @@ class Search:
             binders += ", "
         coverage = None
         flags = self.compared_flags(data)
-        aligned = self.byte_read(data) or self.row_edit(data) or self.read_back(data)
+        aligned = self.byte_read(data) or self.row_edit(data) or self.read_back(data) or self.cleared_bits(data)
         if not flags and not aligned:
             # Finish what the path already settles on either side first, so
             # that later splits don't repeat those steps in every branch.
@@ -689,6 +748,14 @@ class Search:
             body = []
             kept = pivot in self.repeated
             fact = f"f{len(self.facts)}"
+            # No number is below zero, so this case needs no search.
+            floor = pivot.name == "Nat.cmp" and pivot.args[1] == Term("#", (0,))
+            if floor:
+                if BELOW_ZERO not in self.definitions:
+                    self.definitions.append(BELOW_ZERO)
+                below = [self.render(replace(x, pivot, Term(".LT"))) for x in data]
+                body.append(f"    case LT{{}}:\n      belowZero({self.statement(below)}, {pivot.args[0].pretty()}, {fact})")
+                cases = [c for c in cases if c != "LT"]
             for ctor in cases:
                 specialized = tuple(
                     self.simplify(replace(x, pivot, Term("." + ctor))) for x in data
@@ -703,18 +770,33 @@ class Search:
                 self.path.pop()
                 body.append(f"    case {ctor}{{}}:\n      {proof}")
             name = self.prefix + str(len(self.helpers))
-            evidence = f", +{fact}: {{decision == {pivot.pretty()} : {kind}}}" if kept else ""
+            evidence = f", +{fact}: {{decision == {pivot.pretty()} : {kind}}}" if kept or floor else ""
             self.helpers.append(
                 f"def {name}({binders}decision: {kind}{evidence}) ->\n  {self.statement(goal)}:\n  match decision:\n"
                 + "\n".join(body)
             )
-            value = name + "(" + ", ".join([*args, pivot.pretty(), *(["{==}"] if kept else [])]) + ")"
+            value = name + "(" + ", ".join([*args, pivot.pretty(), *(["{==}"] if kept or floor else [])]) + ")"
         self.size += len(self.helpers[-1])
         if self.size > (2_000_000 if self.remember else 400_000):
             raise Unsupported("proof generation limit reached")
         self.active.remove(data)
         self.memo[key] = value
         return value
+
+
+BELOW_ZERO = """def Above(order: Cmp) -> Type:
+  match order:
+    case LT{}: Empty
+    case EQ{}: Unit
+    case GT{}: Unit
+
+def above(x: Nat) -> Above(Nat.cmp(x,0n)):
+  match x:
+    case 0n: Unit{}
+    case 1n+n: Unit{}
+
+def belowZero(-T: Type, +x: Nat, +order: {LT{} == Nat.cmp(x,0n) : Cmp}) -> T:
+  Empty.absurd(T,%Equal.sym(Cmp,LT{},Nat.cmp(x,0n),order) : Above(_) above(x))"""
 
 
 IMPORTS = """import Base
@@ -747,6 +829,13 @@ def eligible(capture, contracts):
         return not (contracts and contracts.calls)
     if writes_record(capture):
         return True
+    root = capture.evidence["functions"][0]
+    if capture.projected and capture.keyed is not None and not capture.results and root.get("pushes") and not (
+            root.get("idle_loops") or capture.emission):
+        return True
+    # Two fields packed into one word, as in a hash.
+    if capture.projected and not capture.tables and any("S.Join{" in d for d in capture.definitions):
+        return True
     if (
         not (capture.tables or capture.arithmetic
              or any("G.CheckedSigned{6n," in d or "G.Ctz64{" in d for d in capture.definitions))
@@ -757,6 +846,13 @@ def eligible(capture, contracts):
         or (contracts and contracts.calls and not contracts.entry)
     ):
         return False
+    # Cleared bits need the two spellings that cleared_bits() joins.
+    if any("S.AndNot64{" in d for d in capture.definitions):
+        return True
+    # The simple rules expect the words of a table that the record holds itself.
+    if any("through" in field and "reference" not in field
+           for record in projected_records(capture.evidence["functions"][0]) for field in record["observed"]):
+        return True
     # A signed widening after a table lookup must stay inside the
     # successful branch. The simple row lemma assumes an unchanged word.
     types = {n["id"]: n["type_id"] for n in capture.evidence["nodes"]}

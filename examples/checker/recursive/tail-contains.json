@@ -1,0 +1,13 @@
+[
+  {
+    "function": "check_tail_contains",
+    "params": "Program&,i64,i64",
+    "requires": ["ends", ["field", "p", "nodes"], "node", [
+     [["==", "kind", 11], ["last", ["field", "p", "nodes"]]],
+     [["==", "kind", 27], ["third", ["field", "p", "nodes"]]],
+     [["==", "kind", 31], ["first", ["field", "p", "nodes"]]],
+     [true, ["right", ["field", "p", "nodes"]]],
+     [true, ["next", ["field", "p", "nodes"]]]
+    ]]
+  }
+]
