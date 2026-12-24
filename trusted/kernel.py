@@ -1658,7 +1658,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             if ((number["kind"], number["type_id"], number["right"], number["next"]) != (48, 5, -1, -1)
                     or grows_inside(loop, field, nodes, tokens, views)):
                 raise ValueError("a visited table changes")
-        elif append and grows_inside(loop, field, nodes, tokens, views):
+        elif grows_inside(loop, field, nodes, tokens, views):
             raise ValueError("a visited table changes")
         elif item["next"] != -1:
             raise ValueError("invalid table iteration binding")

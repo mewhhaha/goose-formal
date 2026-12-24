@@ -950,8 +950,8 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
     if "partial" in receipt:
         receipt["assumptions"].append(
             "The theorem does not say for which inputs the source has an answer. "
-            "For the others both the source and the modeled code stop without one. "
-            "A loop that is still running at its limit counts as such a stop.")
+            "For the others it says nothing about the code. An input counts as having none "
+            "also if a sum overflows or a loop is still running at its limit.")
     if captured.writer and captured.writer.get("growth"):
         stride = captured.writer["growth"]
         if captured.writer.get("record"):

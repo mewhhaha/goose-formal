@@ -4482,7 +4482,7 @@ def row_push(work):
 
 def agreed(work):
     """Prove the compiler functions of examples/agreed.json, whose code gives every answer
-    of the source, but for which nothing says when there is an answer."""
+    that the source reaches within its loop limits. Nothing says when there is one."""
     plan = ROOT / "examples/agreed.json"
     names = [request["function"] for request in json.loads(plan.read_text())]
     planned = {request["function"] for request in json.loads(COMPILER_PLAN.read_text())}
@@ -4493,7 +4493,7 @@ def agreed(work):
         if json.loads((folder / "receipt.json").read_text()).get("partial") is not True:
             raise AssertionError(f"{name}: not marked as a partial proof")
         run("node", ROOT / "tests/wasm.mjs", folder)
-    print(len(names), "more compiler functions give every answer of their source")
+    print(len(names), "more compiler functions give every answer that their source reaches within its loop limits")
 
 
 def wasm_functions(work):

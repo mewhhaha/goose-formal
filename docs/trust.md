@@ -2042,9 +2042,11 @@ may grow after the loop, as in `check_note_literal_use`.
 Many functions fault for some inputs that no caller passes, and writing the
 condition that rules those inputs out can take longer than the rest of the
 proof. A plan entry with `"partial": true`, or the option `--partial`, leaves
-it out. Then the theorem says for every input that the compiled code gives
-the same result as the source, faults included. It does not say for which
-inputs the source has a result.
+it out. Then the theorem says that the compiled code gives each result that
+the source has. It does not say for which inputs the source has a result,
+and nothing about the code for the others. The source has none, for example,
+where a signed sum overflows, while the optimized code goes on with the
+wrapped number.
 
 Each loop has a [limit](#read-only-functions-with-any-loops) that depends only
 on the inputs, and a loop that is still running at its limit counts as
@@ -2087,10 +2089,12 @@ also fits a shape that has only handwritten proofs.
 Every loop runs a limited number of rounds, taken from the inputs: one
 for each element of the slice or row of the table that it moves through,
 and one for the last test. The capture picks the slice or table that the
-loop runs over, or else the first one read at an index the loop changes. Running
-out is a fault in the source model and a trap in the
-[Wasm model](wasm.md#a-limit-for-each-loop). A limit that doesn't fit the loop
-can therefore lose a proof, but not make a wrong one pass. `loops` in the
+loop runs over, or else the first one read at an index the loop changes, such
+as `alts` in `roots[alts[i].root]`. Running out is a fault in the source model
+and a trap in the [Wasm model](wasm.md#a-limit-for-each-loop). A limit that
+doesn't fit the loop can therefore lose a proof, but not make a wrong one
+pass. Only a proof [without the total statement](#proofs-without-the-total-statement)
+says less with such a limit. `loops` in the
 capture lists these limits in source order, and the kernel compares them
 with the limits of the compiled code.
 
