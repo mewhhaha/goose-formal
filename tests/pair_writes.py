@@ -386,7 +386,7 @@ def check_push(folder, receipt):
 
 
 def check_live(folder):
-    """life_set_live writes twelve arrays and seven numbers, also through a helper with loops."""
+    """life_set_live writes twelve arrays and six numbers, also through a helper with loops."""
     receipt = json.loads((folder / "receipt.json").read_bytes())
     ir, root, body = checked_rows(folder)
     nodes, tokens = ir["nodes"], ir["tokens"]

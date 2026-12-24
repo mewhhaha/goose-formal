@@ -153,16 +153,18 @@ def symbolled(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +inside: In(x,D.cells
     S.bind(S.widen32(_),+w => L.placed_src(S.Exact{},state(c,l),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},w,S.blank(),S.blank(),S.blank())) : S.Value}
   placed(c,l,x,on,D.symbol(l,x),ok)
 
-# The three counters of cells that other files can see.
-def Countable(on: Bool, n: Nat) -> Data:
-  match on:
-    case True{}: Next(n)
-    case False{}: Fewer(n)
+# The number of live cells that other files can see. It must have room to
+# go up, or be at least one when it goes down. b tells if x is such a cell.
+def Countable(on: Bool, b: Bool, n: Nat) -> Data:
+  match on b:
+    case True{} b: Next(n)
+    case False{} True{}: Fewer(n)
+    case False{} False{}: Unit
 
 def slot_of(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool) -> D.Life:
   D.with_slots(l,D.stored(D.chosen(c,l,x),D.turned(on,D.slots(l),D.place(c,l,x)),D.slots(l)))
 
-def lived(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +inside: In(x,D.cells(l)), +count: Countable(on,D.live(l)), ok: Symbol(c,l,x)) ->
+def lived(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +inside: In(x,D.cells(l)), +count: Countable(on,True{},D.live(l)), ok: Symbol(c,l,x)) ->
   {state(c,slot_of(c,D.with_live(l,Bool.pick(Nat,on,D.more(D.live(l)),D.fewer(D.live(l)))),x,on)) == L.counted_src(S.Exact{},state(c,l),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank()) : S.Value}:
   match l on:
     case D.Life{+roots,+cells,+frames,+clock,+globals,+bits,+words,+holding,+groups,+live,+grown,+epoch,+local,+nearby,+dirty,+marked,+slots,+mutated} True{}:
@@ -186,7 +188,7 @@ def counted_if(+b: Bool, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool) -> D.Life:
   +l : D.Life = D.with_live(l,D.counting(b,on,D.live(l)))
   D.with_slots(l,D.stored(Bool.and(b,D.chosen(c,l,x)),D.turned(on,D.slots(l),D.place(c,l,x)),D.slots(l)))
 
-def counted(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +b: Bool, +inside: In(x,D.cells(l)), +next: Next(D.globals(l)), +count: Countable(on,D.live(l)), ok: Symbol(c,l,x)) ->
+def counted(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +b: Bool, +inside: In(x,D.cells(l)), +next: Next(D.globals(l)), +count: Countable(on,b,D.live(l)), ok: Symbol(c,l,x)) ->
   {state(c,counted_if(b,c,l,x,on)) == S.choose(S.bit(b),L.globals_src(S.Exact{},state(c,l),S.word(x),S.bit(on),S.Good{S.Row{S.row_at(D.keys(c),x)}},S.blank(),S.blank(),S.blank(),S.blank()),state(c,l)) : S.Value}:
   match l b:
     case D.Life{+roots,+cells,+frames,+clock,+globals,+bits,+words,+holding,+groups,+live,+grown,+epoch,+local,+nearby,+dirty,+marked,+slots,+mutated} True{}:
@@ -198,7 +200,7 @@ def counted(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +b: Bool, +inside: In(x
 
 # What the update needs, apart from the row of the symbol.
 def Fits(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool) -> Data:
-  Both(In(x,D.cells(l)),Both(In(x,D.keys(c)),Both(Next(D.globals(l)),Both(Countable(on,D.live(l)),
+  Both(In(x,D.cells(l)),Both(In(x,D.keys(c)),Both(Next(D.globals(l)),Both(Countable(on,D.shared(c,x),D.live(l)),
     Both(Next(D.epoch(l)),Both(Next(D.clock(l)),Ready(u,c,D.with_epoch(l,D.raised(D.visible(c,l,x),D.epoch(l))),x)))))))
 
 def after_count(+c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool) -> D.Life:
@@ -247,15 +249,24 @@ def worked(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +work: Next(D.m
       %A.pick_mutated(c,l,b,D.more(mutated)) : {state(c,D.changed(c,l,x,on)) == S.bind(_,+v => keyed_by(u,S.Exact{},v,S.word(x),S.bit(on),S.blank(),S.blank(),S.blank(),S.blank(),S.blank())) : S.Value}
       keyed(u,c,t,x,on,fits,ok)
 
+# An unchanged cell ends the call, so only a change needs the rest.
+def turned_to(+a: Bool, +on: Bool, +new: S.Value, +src: S.Value, +old: S.Value, same: @yes:On(V.differs(a,on)) -> {new == src : S.Value}) ->
+  {S.choose(S.bit(V.differs(a,on)),new,old) == S.choose(S.binary(S.Eq{},S.Exact{},S.bit(a),S.bit(on)),old,src) : S.Value}:
+  match a on:
+    case True{} True{}: {==}
+    case True{} False{}: same({==})
+    case False{} True{}: same({==})
+    case False{} False{}: {==}
+
 # The whole source reaches the final state.
-def reached(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +work: Next(D.mutated(l)), +fits: Fits(u,c,l,x,on), ok: Symbol(c,l,x)) ->
+def reached(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +inside: In(x,D.cells(l)), +work: Next(D.mutated(l)),
+            fits: @yes:On(D.changes(l,x,on)) -> Fits(u,c,l,x,on), ok: Symbol(c,l,x)) ->
   {state(c,D.final(c,l,x,on)) == guard_by(u,S.Exact{},state(c,l),S.word(x),S.bit(on),S.blank(),S.blank(),S.blank(),S.blank(),S.blank()) : S.Value}:
-  (inside,rest) = fits
   +a = Bool.not(Nat.is_eq(D.at(D.cells(l),x,13n),0n))
+  +src = worked_by(u,S.Exact{},state(c,l),S.word(x),S.bit(on),S.blank(),S.blank(),S.blank(),S.blank(),S.blank())
   %A.read_cells(c,l,x,13n,inside) : {state(c,D.final(c,l,x,on)) ==
-    S.choose(S.binary(S.Eq{},S.Exact{},S.binary(S.Ne{},S.Exact{},_,S.word(0n)),S.bit(on)),state(c,l),worked_by(u,S.Exact{},state(c,l),S.word(x),S.bit(on),S.blank(),S.blank(),S.blank(),S.blank(),S.blank())) : S.Value}
-  %worked(u,c,l,x,on,work,fits,ok) : {state(c,D.final(c,l,x,on)) == S.choose(S.binary(S.Eq{},S.Exact{},S.bit(a),S.bit(on)),state(c,l),_) : S.Value}
-  %V.turn(a,on,state(c,D.changed(c,l,x,on)),state(c,l)) : {state(c,D.final(c,l,x,on)) == _ : S.Value}
+    S.choose(S.binary(S.Eq{},S.Exact{},S.binary(S.Ne{},S.Exact{},_,S.word(0n)),S.bit(on)),state(c,l),src) : S.Value}
+  %turned_to(a,on,state(c,D.changed(c,l,x,on)),src,state(c,l),yes => worked(u,c,l,x,on,work,fits(yes),ok)) : {state(c,D.final(c,l,x,on)) == _ : S.Value}
   A.settle(c,D.changes(l,x,on),D.changed(c,l,x,on),l)
 
 def words_of_64(+p: S.Policy, +v: S.Value, +x: S.Value, +y: S.Value, +r: S.Value, +w: S.Value, +b: S.Value, +q: S.Value, +h: S.Value) ->

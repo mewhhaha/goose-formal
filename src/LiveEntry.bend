@@ -37,6 +37,11 @@ def frame_held(+frames: S.Value, +i: S.Value) -> S.Value:
   S.binary(S.Or{},S.Exact{},S.invert(S.binary(S.SignedGt{},S.Exact{},i,S.word(0n))),S.binary(S.And{},S.Exact{},S.binary(S.Lt{},S.Exact{},i,S.length(frames)),
     S.calculate(S.Plus{},True{},S.Exact{},S.apply(~S.column,frames,S.apply(~S.pair,i,S.word(95n))),S.word(1n))))
 
+# Only a visible cell that is live makes the count go down.
+def count_held(+k: S.Value, +a: S.Value, +n: Nat) -> S.Value:
+  S.binary(S.Or{},S.Exact{},S.invert(S.binary(S.Ne{},S.Exact{},k,S.word(0n))),
+    S.binary(S.Or{},S.Exact{},S.invert(S.binary(S.Ne{},S.Exact{},a,S.word(0n))),S.binary(S.SignedGe{},S.Exact{},S.word(n),S.word(1n))))
+
 def low_half(+i: S.Value) -> S.Value:
   S.binary(S.Eq{},S.Exact{},S.widen32(S.apply(~S.narrow,S.word(32n),i)),i)
 
@@ -63,7 +68,7 @@ def c_grown(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool) -> S.Value: S.
 def c_epoch(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool) -> S.Value: S.bit(S.safe(S.Plus{},63n,D.epoch(l),1n))
 def c_again(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool) -> S.Value: S.calculate(S.Plus{},True{},S.Exact{},S.calculate(S.Plus{},False{},S.Exact{},S.word(D.epoch(l)),S.word(1n)),S.word(1n))
 def c_up(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool) -> S.Value: S.binary(S.Or{},S.Exact{},S.bit(Bool.not(on)),S.bit(S.safe(S.Plus{},63n,D.live(l),1n)))
-def c_down(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool) -> S.Value: S.binary(S.Or{},S.Exact{},S.bit(on),S.binary(S.SignedGe{},S.Exact{},S.word(D.live(l)),S.word(1n)))
+def c_down(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool) -> S.Value: S.binary(S.Or{},S.Exact{},S.bit(on),count_held(S.apply(~S.column,S.table(D.keys(c)),S.apply(~S.pair,S.word(x),S.word(5n))),field(l,x,13n),D.live(l)))
 
 def from_up(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool) -> S.Value: S.binary(S.And{},S.Exact{},c_up(u,c,l,x,on),c_down(u,c,l,x,on))
 def from_again(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool) -> S.Value: S.binary(S.And{},S.Exact{},c_again(u,c,l,x,on),from_up(u,c,l,x,on))
@@ -602,11 +607,24 @@ def fewer_when(+high: Bool, +n: Nat, +ok: On(Cmp.is_ge(Z.order(high,False{},n,1n
     case False{} 1n+0n: {==}
     case False{} 1n+1n+n: {==}
 
-def count_ok(+on: Bool, +n: Nat, +up: Holds(S.binary(S.Or{},S.Exact{},S.bit(Bool.not(on)),S.bit(S.safe(S.Plus{},63n,n,1n)))),
-             +down: Holds(S.binary(S.Or{},S.Exact{},S.bit(on),S.binary(S.SignedGe{},S.Exact{},S.word(n),S.word(1n))))) -> Y.Countable(on,n):
+def key_there(+c: D.Fixed, +x: Nat, +inside: On(Nat.is_lt(x,S.rows(D.keys(c))))) ->
+  {S.apply(~S.column,S.table(D.keys(c)),S.apply(~S.pair,S.word(x),S.word(5n))) == S.word(D.at(D.keys(c),x,5n)) : S.Value}:
+  %Equal.sym(Bool,Nat.is_lt(x,S.rows(D.keys(c))),True{},inside) : {S.within(_,S.word(D.at(D.keys(c),x,5n))) == S.word(D.at(D.keys(c),x,5n)) : S.Value}
+  {==}
+
+def down_ok(+b: Bool, +a: Bool, +n: Nat, +was: On(V.differs(a,False{})),
+            +down: Holds(S.binary(S.Or{},S.Exact{},S.invert(S.bit(b)),S.binary(S.Or{},S.Exact{},S.invert(S.bit(a)),S.binary(S.SignedGe{},S.Exact{},S.word(n),S.word(1n)))))) -> Y.Countable(False{},b,n):
+  match b a:
+    case True{} True{}: fewer_when(Z.high(63n,n),n,truth(Cmp.is_ge(Z.order(Z.high(63n,n),False{},n,1n)),down))
+    case True{} False{}: Empty.absurd(Y.Countable(False{},True{},n),T.yes(S.bit(False{}),%was : {S.bit(False{}) == S.bit(_) : S.Value} {==}))
+    case False{} a: Unit{}
+
+def count_ok(+on: Bool, +b: Bool, +a: Bool, +n: Nat, +yes: On(V.differs(a,on)), +up: Holds(S.binary(S.Or{},S.Exact{},S.bit(Bool.not(on)),S.bit(S.safe(S.Plus{},63n,n,1n)))),
+             +down: Holds(S.binary(S.Or{},S.Exact{},S.bit(on),S.binary(S.Or{},S.Exact{},S.invert(S.bit(b)),S.binary(S.Or{},S.Exact{},S.invert(S.bit(a)),S.binary(S.SignedGe{},S.Exact{},S.word(n),S.word(1n))))))) -> Y.Countable(on,b,n):
   match on:
     case True{}: truth(S.safe(S.Plus{},63n,n,1n),up)
-    case False{}: fewer_when(Z.high(63n,n),n,truth(Cmp.is_ge(Z.order(Z.high(63n,n),False{},n,1n)),down))
+    case False{}: down_ok(b,a,n,yes,down)
+
 def rest_0(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +ok: Holds(from_cells(u,c,l,x,on))) -> Holds(from_cells(u,c,l,x,on)): ok
 def rest_1(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +ok: Holds(from_cells(u,c,l,x,on))) -> Holds(from_keys(u,c,l,x,on)): right(c_cells(u,c,l,x,on),from_keys(u,c,l,x,on),split(c_cells(u,c,l,x,on),from_keys(u,c,l,x,on),rest_0(u,c,l,x,on,ok)))
 def rest_2(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +ok: Holds(from_cells(u,c,l,x,on))) -> Holds(from_long(u,c,l,x,on)): right(c_keys(u,c,l,x,on),from_long(u,c,l,x,on),split(c_keys(u,c,l,x,on),from_long(u,c,l,x,on),rest_1(u,c,l,x,on,ok)))
@@ -686,8 +704,14 @@ def ready(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +ok: Holds(from_
     denied(S.binary(S.SignedLe{},S.Exact{},S.length(S.table(D.bits(l))),S.word(g)),h_long(u,c,l,x,on,ok)),
     denied(S.binary(S.SignedLt{},S.Exact{},S.binary(S.SignedMul{False{}},S.Exact{},S.word(u),S.length(S.table(D.words(l)))),S.length(S.table(D.bits(l)))),h_wide(u,c,l,x,on,ok)))
 
-def fits(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +ok: Holds(from_cells(u,c,l,x,on))) -> Y.Fits(u,c,l,x,on):
-  (in_cells(u,c,l,x,on,ok),(truth(Nat.is_lt(x,S.rows(D.keys(c))),h_keys(u,c,l,x,on,ok)),(truth(S.safe(S.Plus{},63n,D.globals(l),1n),h_globals(u,c,l,x,on,ok)),(count_ok(on,D.live(l),h_up(u,c,l,x,on,ok),h_down(u,c,l,x,on,ok)),
+def down_there(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +ok: Holds(from_cells(u,c,l,x,on))) ->
+  Holds(S.binary(S.Or{},S.Exact{},S.bit(on),count_held(S.word(D.at(D.keys(c),x,5n)),S.word(D.at(D.cells(l),x,13n)),D.live(l)))):
+  %key_there(c,x,truth(Nat.is_lt(x,S.rows(D.keys(c))),h_keys(u,c,l,x,on,ok))) : Holds(S.binary(S.Or{},S.Exact{},S.bit(on),count_held(_,S.word(D.at(D.cells(l),x,13n)),D.live(l))))
+  %word_there(l,x,13n,in_cells(u,c,l,x,on,ok)) : Holds(S.binary(S.Or{},S.Exact{},S.bit(on),count_held(S.apply(~S.column,S.table(D.keys(c)),S.apply(~S.pair,S.word(x),S.word(5n))),_,D.live(l))))
+  h_down(u,c,l,x,on,ok)
+
+def fits(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +ok: Holds(from_cells(u,c,l,x,on)), +yes: On(D.changes(l,x,on))) -> Y.Fits(u,c,l,x,on):
+  (in_cells(u,c,l,x,on,ok),(truth(Nat.is_lt(x,S.rows(D.keys(c))),h_keys(u,c,l,x,on,ok)),(truth(S.safe(S.Plus{},63n,D.globals(l),1n),h_globals(u,c,l,x,on,ok)),(count_ok(on,D.shared(c,x),Bool.not(Nat.is_eq(D.at(D.cells(l),x,13n),0n)),D.live(l),yes,h_up(u,c,l,x,on,ok),down_there(u,c,l,x,on,ok)),
     (next_epoch(u,c,l,x,on,ok),(truth(S.safe(S.Plus{},63n,D.clock(l),1n),h_clock(u,c,l,x,on,ok)),ready(u,c,l,x,on,ok)))))))
 
 def next_change(+u: Nat, +c: D.Fixed, +l: D.Life, +x: Nat, +on: Bool, +ok: Holds(from_cells(u,c,l,x,on))) -> On(S.safe(S.Plus{},63n,D.mutated(l),1n)): truth(S.safe(S.Plus{},63n,D.mutated(l),1n),h_mutated(u,c,l,x,on,ok))

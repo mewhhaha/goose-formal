@@ -558,8 +558,9 @@ export function setLive(name, call, memory, signature, wasm) {
       body.writeUInt8([0, 1, 2, 0xff][random(4)], i32("roots", i, "flags"));
     }
     for (const set of Object.values(state)) set.clear();
+    const plain = random(3) === 0;
     for (const cell of picked) {
-      const global = random(2), on = random(2);
+      const global = plain ? 0 : random(2), on = random(2);
       body.writeUInt8(global, i32("cell_keys", cell, "global"));
       body.writeInt32LE([-1, 0, 1, 2, 3, 4, 5][random(7)], i32("cells", cell, "symbol"));
       body.writeInt32LE(random(2), i32("cells", cell, "frame"));
@@ -574,7 +575,9 @@ export function setLive(name, call, memory, signature, wasm) {
       if (state.holders.has(cell)) { state.held.add(cell); if (!global) state.local.add(cell); }
     }
     for (let i = 0; i < 129; i += 1 + random(40)) state.slots.add(i);
-    body.writeBigInt64LE(BigInt(random(50) + 1), field("global_live_count"));
+    // Often zero, as in a module without live globals.
+    const shown = [...state.live].filter(cell => body.readUInt8(i32("cell_keys", cell, "global"))).length;
+    body.writeBigInt64LE(BigInt(shown), field("global_live_count"));
     draw(body);
   }
   function draw(target) {
