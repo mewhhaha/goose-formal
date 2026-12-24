@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 
 from tools import workers
 from trusted import modulecheck, syntax
-from trusted.capture import TABLES, Projection, ReadTable, called_functions, chain, read_root
+from trusted.capture import TABLES, Projection, ReadTable, behind_rows, called_functions, chain, read_root
 from trusted.contracts import unique_keys
 from trusted.kernel import digest
 
@@ -217,9 +217,12 @@ def summarize(folder, archive, calls, replay):
                 raise ValueError(f"capture mismatch for {root}")
             conditions = {r["index"]: r["requires"] for r in receipt.get("contracts", {}).get("calls", [])}
             row["captured_calls"] = []
+            covered = behind_rows(json.loads(captured))
             for fn in called_functions(json.loads(captured)["functions"]):
                 dep = members.get(fn["root"])
-                if fn["root"] in origins:
+                if fn["root"] in covered:
+                    status = "row query"
+                elif fn["root"] in origins:
                     status = "specialization"
                 elif dep is None:
                     status = "outside plan"
@@ -249,7 +252,8 @@ def summarize(folder, archive, calls, replay):
     if calls is not None:
         direct = calls["unconditional"] - calls["specialized_pairs"]
         expected = Counter({"matches": calls["conditional"], "unconditional": direct,
-                            "specialization": calls["specialized_pairs"], "another table": calls["other_table"]})
+                            "specialization": calls["specialized_pairs"], "another table": calls["other_table"],
+                            "row query": calls["row_query"]})
         if pairs != expected or sum(pairs.values()) != calls["pairs"]:
             raise ValueError("inconsistent compiler call totals")
     for row in rows:

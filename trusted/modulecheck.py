@@ -9,7 +9,7 @@ from collections import Counter
 import json
 from pathlib import Path
 
-from .capture import Selector, called_functions, chain, row
+from .capture import Selector, behind_rows, called_functions, chain, row
 from .contracts import parse_contracts
 from .kernel import digest
 from .layout import checked_indices, layout
@@ -266,6 +266,8 @@ def group_obligations(folder, functions, *, transfer=None):
             *([f"Matched {specialized} generated calls to identical unconditional functions over bytes."] if specialized else []),
             *([f"{summary['other_table']} calls pass another table than the callee's own proof covers. "
                "Only the proofs of the callers cover them."] if summary["other_table"] else []),
+            *([f"{summary['row_query']} calls are of queries that return a row, or inside them. "
+               "Only the proofs of the callers cover them."] if summary["row_query"] else []),
             f"Matched {summary['returns']} scalar return summaries against independent member proofs.",
             f"Matched {summary['effects']} cursor effect summaries against independent member proofs.",
             "Entry requirements for calls from outside the checked trees", *(remaining or ["None"])]
@@ -322,6 +324,7 @@ def _match_calls(folder, functions, compiler=None, *, build=False, transfer_only
     entries = {}
     returns = {}
     callers = {}
+    within = {}
     declared = {}
     exported = set()
     errors = []
@@ -367,6 +370,7 @@ def _match_calls(folder, functions, compiler=None, *, build=False, transfer_only
                 raise ValueError("missing Safety.summaries proof")
             if rules and "calls" not in receipt["checks"]:
                 raise ValueError("missing Safety.calls proof")
+        within[root] = behind_rows(capture)
         callers[root] = (item["function"], called_functions(capture["functions"]), rules, summaries)
         if "report" in capture["functions"][0]:
             errors.append(f"{item['function']} (root {root}) ends at an unproved call of {', '.join(receipt['assumes'])}")
@@ -377,7 +381,8 @@ def _match_calls(folder, functions, compiler=None, *, build=False, transfer_only
 
     variants = {}
     if compiler is not None:
-        missing = {fn["root"] for _, callees, _, _ in callers.values() for fn in callees} - entries.keys()
+        missing = {fn["root"] for root, (_, callees, _, _) in callers.items() for fn in callees
+                   if fn["root"] not in within[root]} - entries.keys()
         if missing:
             variants = _specializations(folder, compiler, {f["root"]: f for f in functions}, missing,
                                         build=build, transfer_only=transfer_only)
@@ -386,7 +391,7 @@ def _match_calls(folder, functions, compiler=None, *, build=False, transfer_only
                     entries[root] = None  # The concrete leaf was proved for all arguments.
     checked = unconditional = specialized = 0
     remaining = []
-    reused = effects = apart = 0
+    reused = effects = apart = inside = 0
     for root, (caller, functions, rules, summaries) in callers.items():
         if entries[root] is not None:
             role = "export" if root in exported else "internal"
@@ -394,6 +399,11 @@ def _match_calls(folder, functions, compiler=None, *, build=False, transfer_only
         for fn in functions:
             key = fn["root"]
             label = f"{caller} (root {root}) -> {fn['function']} (root {key})"
+            if key in within[root]:
+                inside += 1
+                if fn["index"] in rules or fn["index"] in summaries:
+                    errors.append(f"{label} has a rule, but only the caller's proof covers it")
+                continue
             if key in variants:
                 specialized += 1
                 if "proof_sha256" not in variants[key]:
@@ -428,6 +438,7 @@ def _match_calls(folder, functions, compiler=None, *, build=False, transfer_only
                         reused += 1
     if errors:
         raise ValueError("unresolved call obligations\n" + "\n".join(errors))
-    return {"pairs": checked + unconditional + apart, "other_table": apart, "conditional": checked, "unconditional": unconditional,
+    return {"pairs": checked + unconditional + apart + inside, "other_table": apart, "row_query": inside,
+            "conditional": checked, "unconditional": unconditional,
             "returns": reused, "effects": effects, "specialized_pairs": specialized,
             "specializations": list(variants.values())}, remaining

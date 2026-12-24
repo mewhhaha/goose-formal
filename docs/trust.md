@@ -2022,6 +2022,12 @@ following those returns itself, and compares the columns that the callers
 read. A checked function can't be such a query, because its result has no
 form in the Wasm model. A recursive query can't return a row.
 
+So such a query has no proof of its own either. The proof of its caller runs
+its body and everything that it calls, in the source and in the compiled
+code. The module check counts these calls as `row_query` and asks for no
+member and no call condition there, unless the caller also reaches the
+function without the query.
+
 ### Loops over a table that a row or record refers to
 
 `for t, id in p.types` also works when `types` is a reference to an array.

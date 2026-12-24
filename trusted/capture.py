@@ -613,6 +613,36 @@ def called_functions(functions):
     return [f for f in functions[1:] if f["index"] not in own]
 
 
+def behind_rows(capture):
+    """The queries that return a row, and the functions that only they reach.
+
+    A query that returns a row has no proof of its own, because its result has
+    no form in the Wasm model. The proof of its caller runs its body and all
+    that it calls.
+    """
+    nodes = {n["id"]: n for n in capture["nodes"]}
+    rows = {f["root"] for f in capture["functions"][1:] if "row_result" in f}
+    if not rows:
+        return rows
+    declared = {nodes[f["root"]]["symbol"]: f["root"] for f in capture["functions"]}
+
+    def reached(roots, closed):
+        found, seen, pending = set(roots), set(), [nodes[root]["right"] for root in roots]
+        while pending:
+            i = pending.pop()
+            if i not in nodes or i in seen:
+                continue
+            seen.add(i)
+            pending += [nodes[i][k] for k in ("left", "right", "first", "third", "next")]
+            called = declared.get(nodes[i]["symbol"]) if nodes[i]["kind"] == 20 else None
+            if called is not None and called not in found | closed:
+                found.add(called)
+                pending.append(nodes[called]["right"])
+        return found
+
+    return reached(rows, set()) - reached([capture["functions"][0]["root"]], rows)
+
+
 def nested_queries(functions):
     """The caller and recursive queries must share one fixed pair of tables."""
     root = functions[0]
