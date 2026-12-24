@@ -107,9 +107,11 @@ class Callee:
             raise Unsupported("the call of a recursive query needs its condition, checked on entry")
         self.view = View(capture, self.function)
         parts = self.view.modules(modules, self.index, condition)
-        self.book = proof_recursion.inspect(bend, run, source_folder, parts, True)
+        self.book = proof_recursion.inspect(bend, run, source_folder, parts, model, True)
         self.plan = proof_recursion.Plan(self.book, self.view, f"deep{self.index}", within=48)
         self.plan.marks = True
+        listed = re.search(rf"^def deep{self.index}\((.*)\) -> S\.Value:$", model, re.M)[1]
+        self.plan.match_model(listed.count("S.Value"))
         self.model = f"Model_3a_fn{self.function['root']}"
         self.opaque = {self.model, ANSWER, "Wasm_3a_descend__as"}
         self.condition = self.plan.normal(Term("Goose_3a_eval", (

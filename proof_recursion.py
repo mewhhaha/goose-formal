@@ -101,7 +101,7 @@ class Text:
     def name(self, fn):
         if "_3a_" in fn:
             module, fn = fn.split("_3a_", 1)
-            return {**ALIASES, "Contracts": "K"}[module] + "." + fn.replace("__", "_")
+            return ALIASES[module] + "." + fn.replace("__", "_")
         if fn.startswith(OWN):
             return fn[len(OWN):]
         return (self.local + fn if fn.startswith((WALK, REPLY)) else fn).replace("__", "_")
