@@ -1,6 +1,5 @@
 """Prove that a caller with loops meets the conditions of the functions it calls.
 
-
 The checked program is the source program with `choose(P, call, Fault{})` in
 place of each call, for the condition P of the called function. Two proofs
 give the equality of both programs. In the first one the loops run in step
