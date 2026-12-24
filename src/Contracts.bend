@@ -97,6 +97,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Reaches{record,field,routes,last,start,depth}
     case G.Ends{record, field, routes, start}:
       G.Ends{record,field,routes,start}
+    case G.Tours{record, field, other, hops, start}:
+      G.Tours{record,field,other,hops,start}
     case G.ValidRuns{record, field, first, count, target}:
       G.ValidRuns{record,field,first,count,target}
     case G.RankedLayout{record, types, nodes, key, shape}:
@@ -202,6 +204,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Constant{slot, n}
     case G.Length{x}:
       G.Length{enforce(x, rules)}
+    case G.Part{x}:
+      G.Part{enforce(x, rules)}
     case G.Index{x, y}:
       G.Index{enforce(x, rules), enforce(y, rules)}
     case G.Column{x, y}:

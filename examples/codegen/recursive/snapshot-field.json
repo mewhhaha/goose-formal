@@ -1,0 +1,29 @@
+[
+  {
+    "function": "cg_snapshot_field",
+    "params": "Program&,i64",
+    "requires": ["ends", ["field", "p", "types"], "id", [
+     [["==", "kind", 8], ["declaration", ["field", "p", "nodes"]], "stop"],
+     [["==", "kind", 8], ["first", ["field", "p", "nodes"]]],
+     [["&&", ["==", "kind", 5], ["==", "array_kind", 0]], ["element", ["field", "p", "types"]]]
+    ], [["field", "p", "nodes"], [
+     [true, ["next", ["field", "p", "nodes"]]],
+     [true, ["type_id", ["field", "p", "types"]]]
+    ]]]
+  },
+  {
+    "function": "root_struct_type",
+    "requires": ["||",
+      ["negative", "ty"],
+      ["&&",
+        ["<", "ty", ["len", ["field", "p", "types"]]],
+        ["||",
+          ["!",
+            ["&&",
+              ["==", ["cell", ["field", "p", "types"], "ty", "kind"], 8],
+              ["signed>=", ["cell", ["field", "p", "types"], "ty", "declaration"], 0]]],
+          ["<",
+            ["cell", ["field", "p", "types"], "ty", "declaration"],
+            ["len", ["field", "p", "nodes"]]]]]]
+  }
+]

@@ -65,12 +65,14 @@ def refused():
     dump = subprocess.check_output([os.environ.get("GOOSEW", "goosew"), "--library", "-O2", "--check", "--dump-ir", SOURCE])
     ir = json.loads(dump)
     roots = {ir["tokens"][n["token"]]["text"]: n["id"] for n in ir["nodes"] if n["kind"] == 3}
-    names = ("two_books", "looped", "held", "answered")
+    names = ("two_books", "held", "answered")
     for name in names:
         refuse(name, lambda: capture.capture_root(ir, roots[name]), "IR capture: ")
         run = subprocess.run([ROOT / "gooxedo", "goals", SOURCE, name], capture_output=True, text=True)
         assert run.returncode == 1 and "Traceback" not in run.stderr, run.stderr
-    print("Rejected", len(names), "functions outside the rule")
+    # The general rule for loops reads this one. See loop_writers.py.
+    refuse("looped", lambda: capture.capture_root(ir, roots["looped"]), "IR capture: ")
+    print("Rejected", len(names) + 1, "functions outside the rule")
 
 
 def in_range(table, index):

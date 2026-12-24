@@ -25,8 +25,8 @@ fn early(b: Book&, i: i64) {
 }
 fn two_tables(b: Book&, i: i64) { b.rows[i].small = -1; b.others[i].key = b.rows[i].key; }
 
-// Not accepted: another writable record, a loop, a stored row pointer,
-// or a result beside a row store.
+// Not accepted: another writable record, a loop without the general rule
+// for loops, a stored row pointer, or a result beside a row store.
 fn two_books(a: Book&, b: Book&) { a.n = 1; b.n = 2; }
 fn looped(b: Book&, n: i64) { for i in 0..n { b.rows[i].key = b.n; b.n += 1; } }
 fn held(b: Book&, i: i64) { let row = &b.rows[i]; b.n = 1; row.key = b.n; }

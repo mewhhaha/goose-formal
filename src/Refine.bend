@@ -732,6 +732,8 @@ def execute_simulation(e, env, m):
       refl(S.reaches(G.lookup(env,record),field,routes,last,G.lookup(env,start),G.level(env,depth)))
     case G.Ends{record, field, routes, start}:
       refl(S.ends(G.lookup(env,record),field,routes,G.lookup(env,start)))
+    case G.Tours{record, field, other, hops, start}:
+      refl(S.tours(G.lookup(env,record),field,other,hops,G.lookup(env,start)))
     case G.ValidRuns{record, field, first, count, target}:
       +x = G.lookup(env,record)
       refl(S.valid_runs(S.member(x,field),first,count,S.member(x,target)))
@@ -893,6 +895,8 @@ def execute_simulation(e, env, m):
       execute_simulation(x, env, m)
     case G.Length{x}:
       unary(~S.length, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
+    case G.Part{x}:
+      unary(~S.part, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.Call{id, frame}:
       execute_simulation(frame, env, m)
     case G.Index{x, y}:

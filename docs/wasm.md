@@ -676,6 +676,46 @@ shared proof of the tests, the call and the last byte.
 [buffer_writers.py](../tests/buffer_writers.py) compares all of memory in
 Node and rejects changed instructions.
 
+### The text of a source location
+
+[`format_token_location`](../examples/driver/location/LAWS.bend) appends
+the place of a token to a byte buffer: `<unknown>` for a token number
+outside the table, `<source>` for a file number outside the table, and
+otherwise the path, the line and the column. It counts the last two in a
+loop over the program's text. The [law](../src/LocationText.bend) states
+these numbers directly from the bytes before the token.
+
+Its [conditions file](../examples/driver/location/conditions.json)
+requires nothing for an unknown token or file. A known file must have its
+path inside the text, and its first byte must be neither negative nor
+behind the token, which lies in the text. A token in front of its file
+would print line 1 and column 1, but the theorem leaves it out. The compiled proof does not
+need this. It covers every record, token and buffer, also when an
+unchecked sum wraps or an access traps.
+
+Both extractors read the loop as a pass over a pair of counters. The
+entry `turns` in the evidence names the field whose length
+bounds the visits, and the runner allows that length plus eleven. The
+function reads the text after it has written bytes. `W.Apart` marks an
+output that is disjoint from all tables of the record, which is an
+assumption about the caller. No other output allows a read of byte
+texts after a write.
+
+The end of the slice `text[a..a + n]` is an unchecked sum. In a function
+whose slices have signed bounds, both extractors turn it into a sum of 64
+bits, exact in the source model and wrapping in the comparison with
+Wasm. A mathematical sum would make the comparison false for sums from
+2^64 on. The bounds count as signed if the function has a loop over a
+signed range, which may stand inside a branch or a block.
+
+The proof runs the loop for a variable number of visits.
+[LocationLoop](../src/LocationLoop.bend) covers one visit,
+[LocationFuel](../src/LocationFuel.bend) shows that more visits than bytes
+change nothing, and [LocationCases](../src/LocationCases.bend) joins all
+paths. [LocationExact](../src/LocationExact.bend) shows that no counter
+overflows. [location_text.py](../tests/location_text.py) compares all of
+memory in Node and rejects changed instructions and declarations.
+
 ### Writers that count up a serial number
 
 `cc_ref_temp` and `cc_ref_start` save `CcBody.serial`, add one to it,
@@ -2058,6 +2098,56 @@ operand and the frame. [Node](../tests/fixed_writers.mjs) runs the
 compiled bodies and compares them with separately assembled Wasm. It
 also validates the emitted text as Wasm. What the emitted instructions
 compute remains [open](https://github.com/mewhhaha/goose-formal/issues/13).
+
+### A long record update
+
+[`life_set_live`](../examples/lifetimes/set-live) changes six numbers,
+four tables, three bitmaps with their summaries and two lists in 6.8 KB of
+code. One run of the whole body is out of reach of the kernel. For an
+update of more than four arrays the receipt states `W.run_steady`. It
+differs from `W.run` in one step. Before a local or an inlined call is read
+on an empty stack, it writes the current value of the first 18 locals
+again. Two paths that meet then hold their values in the same order.
+No lookup changes its result, by `prefix_preserves` in
+[Backedge](../src/Backedge.bend).
+
+[Stages](../src/Stages.bend) joins the proof of the body from 39 pieces,
+one for each statement or pair of statements. Each lemma runs its piece
+from any state that can reach it. It shows what every leaf holds, and that
+the same step of the source model gives this value. The continuation is a
+variable in these lemmas, so the kernel never opens the rest of the body.
+[SteadyJoin](../src/SteadyJoin.bend) joins two pieces for this machine.
+The files of the example were written by scripts that ran the pieces in
+Bend. The scripts are not part of the proof. A wrong state or a wrong
+leaf fails in one of the lemmas.
+
+[The laws](../examples/lifetimes/set-live/LAWS.bend) make two claims. The
+first gives the whole final record. It follows the statements of the
+source, so it restates the function rather than explaining it. The second
+is independent of the code: the check of the three scans on the bitmaps
+still passes after the call if it passed before. No law says that a
+bitmap agrees with the flags of the cells. Only the test checks that. The
+scan proofs keep their own statements.
+
+The function calls `life_mark_dirty_gcell` and `life_mark_dirty_groot`, which
+have entry conditions of their own. A third law shows that each call meets
+them. [LiveCalls](../src/LiveCalls.bend) follows the same paths with these
+two checks added.
+
+The theorem covers the body at `-O2` for every modulus of the word policy.
+The [entry condition](../examples/lifetimes/set-live/conditions.json)
+asks for more than each path reads, also for a call that changes nothing:
+
+- a row for the cell in every table, and rows for its root, its symbol and the current island,
+- counters that can still go up, `global_live_epoch` twice,
+- a cell index and a root index that fit in 32 bits, and
+- tables that are already long enough, so [no growth loop runs](trust.md#growth-loops-that-must-not-run).
+
+The count of visible live cells has to be at least one only when the call
+clears such a cell. The receipt also assumes a free row in both dirty
+lists, as for [any list with a free row](trust.md#appending-to-a-list-with-a-free-row).
+[The test](../tests/pair_writes.mjs) compares all of memory with a model
+that keeps sets of cells. It has to notice each store that is left out.
 
 ### Signed opcode and immediate
 

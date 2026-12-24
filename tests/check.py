@@ -544,6 +544,11 @@ def changed_list(work, folder):
     pair_writes.check_push(folder, json.loads((folder / "receipt.json").read_bytes()))
 
 
+def changed_live(work, folder):
+    import pair_writes
+    pair_writes.check_live(folder)
+
+
 def changed_mark_limit(work, folder):
     case = work / "mark_past_end"
     shutil.copytree(folder, case)
@@ -1314,7 +1319,9 @@ def compiler_runtime(name, folder):
         bottom.check(folder)
     elif name in ("cc_loop_path", "cg_replayable", "check_empty_tree", "check_branch_array_literal", "check_proven_nonnull",
                   "opt_diverges", "type_holds_linear", "cg_index_effects", "cc_has_yield", "opt_has_defer",
-                  "model_top_const_eq", "model_may_same_type", "cg_private_place"):
+                  "model_top_const_eq", "model_may_same_type", "cg_private_place",
+                  "cg_heap_expr_mentions_global", "cg_heap_expr_has_call_or_mut", "cg_snapshot_field",
+                  "cg_heap_type_has_ref_or_slice", "cg_may_contain_owner", "cg_field_defaults", "type_has_field_defaults"):
         import recursive_queries
         recursive_queries.check(folder)
     elif name == "check_literal_tree":
@@ -1351,6 +1358,9 @@ def compiler_runtime(name, folder):
     elif name == "cg_result_types":
         import number_list
         number_list.check(folder)
+    elif name in ("expansion_hide", "life_named_result_push", "ws_push_unique_i32", "cg_ws_push_unique_res"):
+        import array_push
+        array_push.check(folder)
     elif name in ("life_par_sr_set", "life_par_ss_set"):
         import paged_writer
         paged_writer.check(folder)
@@ -1454,6 +1464,9 @@ def compiler_runtime(name, folder):
     elif name == "cache_expect":
         import byte_cursor
         byte_cursor.match(folder)
+    elif name == "format_token_location":
+        import location_text
+        location_text.check(folder)
     elif name in ("cache_parse_uint", "driver_number", "driver_size"):
         import decimal_text
         decimal_text.check(folder)
@@ -1648,6 +1661,7 @@ COMPILER_CASES = (
     ("life_mark_set", changed_mark_limit),
     ("life_mark_dirty_gcell", changed_list),
     ("life_mark_dirty_groot", changed_list),
+    ("life_set_live", changed_live),
     ("life_reset_validation", changed_epoch),
     ("cg_static_prefix", changed_threshold),
     ("parse_at_fatal_eof", changed_cursor_guard),
@@ -4355,6 +4369,8 @@ def writer_checks(work):
     after_walk.fixture(GOOSEW)
     import number_list
     number_list.fixture(GOOSEW)
+    import array_push
+    array_push.fixture(GOOSEW)
     import cached_search
     cached_search.check(GOOSEW)
     import procedures

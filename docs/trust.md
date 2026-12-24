@@ -437,33 +437,67 @@ model of the function.
 
 [cg_result_types](../examples/codegen/result-types/LAWS.bend) reads a
 `Program&` and pushes to an `i64[>..]&` in a later parameter. The array is
-the only field of its own exclusive reference, and every other record is
-read-only and of a different type. The source projection accepts a push of
-an i64, or of an i32 that is sign-extended, at any point of an update. It
-also accepts a `while` over a nonnegative i64 cursor whose body pushes one
-number and then moves the cursor to an i32 link of a table in another
-record. The [meaning](../src/Goose.bend) evaluates the number before the
+the only field of its own exclusive reference, and every other record, if
+there is one, is read-only and of a different type. The source projection
+accepts a push of an i64, an i32 or a record, at any point of an update. An
+i32 can be sign-extended to an i64 element. It also accepts a `while` over a
+nonnegative i64 cursor whose body pushes one number and then moves the
+cursor to an i32 link of a table in another record. The [meaning](../src/Goose.bend) evaluates the number before the
 cursor moves. A visit to an index outside the table faults, and so does one
 visit more than the table has rows.
 
 The interpreter mode `run_collect` in [Wasm.bend](../src/Wasm.bend) follows
-one push at a time. It checks the free space for exactly one element of
-eight bytes, stores that element at the old end, and then moves the cursor
+one push at a time. It checks the free space for exactly one element,
+stores that element at the old end, and then moves the cursor
 of the pool and the length by one. A store anywhere else, a second store, a
 store of another width and a missing length all have no result. A walk
 cannot begin, and a visit or the function cannot end, while a push is open.
-No stack frame can be opened in this mode. A loop has to start by leaving on
-a negative cursor and each visit has to end by continuing or leaving it.
-After the loop, the cursor and every other local that the loop assigned are
-unknown.
+A loop that pushes has to start by leaving on a negative cursor and each
+visit has to end by continuing or leaving it. After the loop, the cursor and
+every other local that the loop assigned are unknown.
+
+A record is first built in the stack frame, one column after the other in
+declaration order, and then copied to the array. The copy needs every
+column at its own offset and width, with no gap, and the exact size of a
+row. [expansion_hide](../examples/expansion/hide/LAWS.bend) pushes such a
+row. The frame has to be closed before the function returns.
+
+A function may also search the array before it pushes, as
+[ws_push_unique_i32](../examples/lists/push-unique/LAWS.bend) and
+[cg_ws_push_unique_res](../examples/lists/push-unique-from/LAWS.bend) do.
+The source projection accepts one such loop, over the elements or over
+`start..array.len`, whose only action is to return at an element that
+passes a test. The interpreter runs the compiled loop only if its body has
+no store, frame, or memory growth. Each visit has to leave the loop, leave
+the function or continue with another cursor. A visit may read the array
+and the read-only records. The visits that go on are at most as many as the
+array has elements, then one more visit may leave the loop. Anything longer
+is a fault. A search that starts at a negative index has no result unless
+it returns early, even if its test reads no element.
 
 The array owns its pool. Its header, elements and pool are pairwise
 disjoint and disjoint from the program record, its table headers and its
-rows. The pool cursor starts at the end of the last element. The remaining
+rows. Goose does not enforce this: it accepts `f(p, p.ids)`, where the
+array is a field of the record that `f` only reads. A read of `p.ids` after
+a push then sees the new element, but the proved result does not. The
+statement says nothing about such a call, and a caller has to exclude it.
+The pool cursor starts at the end of the last element. The remaining
 reservation holds every pushed element, one for each row of the list, and is
 within current memory of fewer than 65536 pages. The header alias tag is
-zero. The [rejection test](../tests/number_list.py) runs changed bodies
-through the interpreter and compares each result.
+zero. The rejection tests for [walks](../tests/number_list.py) and for
+[rows and searches](../tests/array_push.py) run changed bodies
+through the interpreter and compare each result.
+
+### Reads beside an output buffer
+
+A loop may read a record's text after the function has written to its
+byte buffer. The model of `format_token_location` therefore assumes that the
+buffer's header, bytes and allocator metadata are disjoint from the
+record, its table headers and its tables. `W.Apart` marks such an output,
+and the capture requests it only for a loop that counts over one text.
+The length of that text bounds the visits. The receipt states the
+separation, as for every writer beside records, and the free space: 130
+bytes and the length of the whole text, not only of the path.
 
 ### Compiler event recording
 
@@ -960,20 +994,21 @@ return one number. Its value is the record that it leaves. Loops, a mutable name
 and an assignment to a table element are refused. Both readers of the
 checked IR apply the rule on their own.
 
-A call that changes the record may also stand inside an expression, on
-the right of `&&` or `||`, or in an argument. It becomes a step of its
+A call that writes code may also stand inside an expression, on the right
+of `&&` or `||`, or in an argument. It becomes a step of its
 own before the statement. An operand that Goose evaluates before the
 call is read before it, so it keeps its old value. That holds for a whole
 operand, also if it contains such a call itself. A compound assignment
 such as `f.depth += next(f)` is refused, because Goose loads the old
-value first.
+value first. A call in an index or in a value `if` is refused too, and so
+is a slice before a call.
 
 Records of other types may stand before or after the written one, as in
 [`cg_mark_publications`](../examples/events/publications/LAWS.bend). The body and
 its callees may only read them. The signature names the position of the
 written record. The source reader finds it from the edits, and the kernel
-checks that the record is exclusive and that nothing else grows, shrinks or
-is stored to. With a wrong position the stores would fault, since
+checks that the record is exclusive and that no table of another record
+grows, shrinks or is stored to. With a wrong position the stores would fault, since
 `run_beside` marks all other records as read only. Every store through
 such a record or one of its rows faults, and so does a callee that gets
 one in the place of the record it writes. The model assumes that the
@@ -1634,18 +1669,18 @@ theorem checks all four bytes. A frozen cache leaves the row unchanged.
 
 A read-only query may call itself if its entry guard bounds an i64
 depth, or if its first local after any guards reads the row at one of
-its numbers. The source model and the Wasm model each
-replace a nested call with a copy of the body that has one call less,
-and with a fault once none is left. Both take the number of calls from
-the same guard constant, or from the row count of
-that table plus one. A wrong number can fail a proof but cannot make a
-false one pass, because running out faults and the safety theorem
-excludes faults. The kernel audit checks that every recursive call in
-the Wasm body names the proved function and passes all its arguments:
-three if the entry guard gives the bound, or the record and one to four
-numbers if the rows do. It also compares their number with the captured
-source calls. The Wasm model has no limit on the machine stack, as for
-other calls.
+its numbers. The source model and the Wasm model each replace a nested
+call with a copy of the body that has one call less, and with a fault
+once none is left. Both take the number of calls from the same guard
+constant, or from the row count of that table plus one. A query with a
+loop among its statements takes the rows. A wrong number can fail a
+proof but cannot make a false one pass, because running out faults and
+the safety theorem excludes faults. The kernel audit checks that every
+recursive call in the Wasm body names the proved function and passes all
+its arguments: three if the entry guard gives the bound, or the record
+and one to four numbers if the rows do. It also compares their number
+with the captured source calls. The Wasm model has no limit on the
+machine stack, as for other calls.
 
 A read-only predicate on the same record may call these queries, also
 if it is one of them. Its capture lists each one by function index with its own number of calls,
