@@ -1,10 +1,14 @@
 """Redirect calls and exchange bodies in valid modules. Each must be rejected."""
 
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+import copy
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
@@ -51,7 +55,11 @@ def call_sites(body):
     for _ in range(r.u32()):
         r.u32()
         r.byte()
-    return linkage.direct_calls(body, r.i, len(body), sites=True)
+    starts = []
+    targets = iter(linkage.direct_calls(body, r.i, len(body), starts))
+    for start, stop in zip(starts, [*starts[1:], len(body)]):
+        if body[start] == 0x10:
+            yield start + 1, stop, next(targets)
 
 
 def retarget(body, change):
@@ -112,8 +120,98 @@ def check_receipts(work, prove):
     print("Rejected exchanged functions that no proof covers in a coverage receipt")
 
 
+def check_swap(work):
+    """Prove a function against the body of another one with the same type.
+
+    The call check misses many such exchanges at -O2. The proof itself has
+    to fail then, because it quotes the body at the function's own index.
+    """
+    loader = SourceFileLoader("gooxedo", str(HERE.parent / "gooxedo"))
+    cli = module_from_spec(spec_from_loader("gooxedo", loader))
+    loader.exec_module(cli)
+    source = Path(tempfile.mkdtemp(dir=work)) / "swap.goose"
+    source.write_text((HERE.parent / "examples/select/select.goose").read_text().replace("export ", "")
+                      + "fn reject(condition: bool, yes: bool, no: bool) -> bool { if condition { no } else { yes } }\n")
+    names = []
+
+    def exchanged(ir, binary, stats):
+        roots = {ir["tokens"][ir["nodes"][root]["token"]]["text"]: root for root in checked_indices(ir, binary, stats)}
+        result = checked_indices(ir, binary, stats)
+        first, second = (roots[name] for name in ("select", "reject"))
+        names.append((result[first], result[second]))
+        return {**result, first: result[second], second: result[first]}
+
+    plain = ["gooxedo", "verify", str(source), "select", str(HERE.parent / "examples/select"), "--wasm", "-O2"]
+    for bindings, accepted in ((checked_indices, True), (exchanged, False)):
+        with patch.object(cli, "checked_indices", bindings), patch.object(sys, "argv", plain):
+            try:
+                cli.main()
+            except ValueError as error:
+                assert not accepted and "bend failed" in str(error), error
+            else:
+                assert accepted, "proved a function against the body of another one"
+    assert len(names) == 1
+    print("Rejected the proof of a function whose private body was exchanged")
+
+
+DEAD = """
+var off: bool = false;
+var on = true;
+var none = 0;
+var set: bool = false;
+fn work(x: i64) -> i64 { return x + 1; }
+fn test(x: i64) -> bool { return x > 3; }
+fn change(flag: bool&) { flag = true; }
+export fn turn() { change(set); }
+export fn go(x: i64) -> i64 {
+    var y = x;
+    if off { y = work(y); }
+    if !on || off && test(y) { y = work(y); } else { y += 2; }
+    if set && test(y) { y = work(y); }
+    if test(y) && off { y += 3; }
+    return if on { y } else { work(y) };
+}
+export fn stop(x: i64) -> i64 {
+    while off { work(x); }
+    let copied = off;
+    if copied || none > 0 { return work(x); }
+    if !off || test(x) { return x; }
+    return work(x);
+}
+"""
+
+
+def dead_branches(work, compiler):
+    """The compiler drops the branches of a module variable that nothing assigns."""
+    folder = Path(tempfile.mkdtemp(dir=work))
+    source = folder / "dead.goose"
+    source.write_text(DEAD)
+    flags = ["--library", "-O0"]
+    subprocess.run([compiler, *flags, source, "--wasm-stats", folder / "stats.json", "-o", folder / "Module.wasm"],
+                   check=True, stdout=subprocess.DEVNULL)
+    ir = json.loads(subprocess.run([compiler, *flags, "--check", "--dump-ir", source], check=True,
+                                   capture_output=True).stdout)
+    binary = layout((folder / "Module.wasm").read_bytes())
+    indices = checked_indices(ir, binary, json.loads((folder / "stats.json").read_bytes()))
+    linkage.check(ir, binary, indices, 0)
+    # With other starting values the same code leaves out calls that count.
+    for name in ("off", "on"):
+        changed = copy.deepcopy(ir)
+        decl, = (n for n in changed["nodes"] if n["kind"] == linkage.VARIABLE and changed["tokens"][n["token"]]["text"] == name)
+        value = changed["nodes"][decl["right"]]
+        value["integer"] = 1 - value["integer"]
+        try:
+            linkage.check(changed, binary, indices, 0)
+        except ValueError as error:
+            assert "in source order it is" in str(error), error
+        else:
+            assert False, f"accepted missing calls under {name}"
+    print("Left out the calls behind module variables that nothing assigns, and no others")
+
+
 def check(work, compiler):
     source = HERE / "linkage.goose"
+    dead_branches(work, compiler)
     for level in (0, 1, 2):
         folder = Path(tempfile.mkdtemp(dir=work))
         flags = ["--library", f"-O{level}"]
@@ -198,6 +296,55 @@ def check(work, compiler):
         # No function body calls a source function through a helper.
         start = next(i for i, names in original.exports.items() if "_start" in names) - original.imported
         rejected("a call in a runtime helper", inserted(start + 1, call), "runtime helper")
+        # Each helper is known by its code. Two failures may differ only in
+        # their messages.
+        helpers = [i for i in range(len(code)) if i != start and i + original.imported not in indices.values()]
+        assert len(helpers) == len(result["helpers"])
+        for i in helpers:
+            rejected("a changed runtime helper", inserted(i, b"\x01"), "unknown runtime helper")
+        failures = [i for i in helpers if original.body(i + original.imported)[1] == (b"\x7f", b"")]
+        code = bodies(original)
+        assert len(failures) > 1 and len({code[i] for i in failures}) == len(failures)
+        code[failures[0]] = code[failures[1]]
+        rejected("the same failure twice", code, "two copies of one runtime helper")
+        code[failures[0]] = b"\x00\x0b"
+        rejected("a failure that returns", code, "unknown runtime helper")
+        # The host reads each message from memory, at an address it takes as unsigned.
+        text = bodies(original)[failures[0]]
+        r = Reader(text[2:])
+        address, length = r.u32(), text[2 + r.i + 1]
+        assert text[:2] == b"\x00\x41" and address >= 64 and text[2 + r.i] == 0x41 and 8 < length < 64
+
+        def segment(at, content):
+            base = leb(at)
+            if base[-1] & 0x40:  # The constant is signed.
+                base = base[:-1] + bytes([base[-1] | 0x80, 0])
+            return lambda old: leb(old[0] + 1) + old[1:] + b"\x00\x41" + base + b"\x0b" + leb(len(content)) + content
+
+        rejected("a message overwritten in part", bodies(original), "not in one data segment",
+                 {11: segment(address + 2, b"EVIL")})
+        message = next(data[address - base:address - base + length] for base, data in original.active_segments()
+                       if base <= address < base + len(data))
+        code = bodies(original)
+        code[failures[0]] = b"\x00\x41\x40" + text[2 + r.i:]
+        rejected("a negative address", code, "negative address", {11: segment(64, message)})
+        # Without operands this import still validates before unreachable.
+        found = {field: signature for module, field, signature in original.function_imports if module == b"goose"}
+        assert found[b"newline"] == (b"", b"")
+
+        def retyped(old):
+            typed = old[old.index(b"\x05goose\x07newline\x00") + 15:][:1]
+            at = old.index(b"\x05goose\x05abort\x00") + 13
+            return old[:at] + typed + old[at + 1:]
+
+        rejected("an abort without a message", bodies(original), "unknown runtime helper", {2: retyped})
+        if "$forward" in result["helpers"] or "$resolve" in result["helpers"]:
+            # The last global is the list of moved regions.
+            rejected("an initial list of moved regions", bodies(original), "must start at zero",
+                     {6: lambda old: old[:-2] + b"\x08\x0b"})
+        for names in (b"\x0cgoose.worker", b"\x0dgoose.reserve"):
+            rejected("a second name of the start wrapper", bodies(original), "unknown export of runtime helper",
+                     {7: lambda old: leb(old[0] + 1) + old[1:] + names + b"\x00" + leb(start + original.imported)})
         code = bodies(original)
         code[start] = retarget(code[start], {roots["main"][0]: roots["other"][0]})
         rejected("another function started as main", code, "start wrapper")

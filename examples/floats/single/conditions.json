@@ -1,0 +1,3 @@
+[
+  {"function": "wb_f32", "requires": ["ordered", "value"]}
+]

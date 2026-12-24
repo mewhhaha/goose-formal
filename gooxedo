@@ -21,9 +21,9 @@ import proof_paths
 import proof_recursion
 import proof_search
 import proof_writers
-from tools import ci_timing, extractor
+from tools import ci_timing, extractor, workers
 from trusted import bend as elaborator, modulecheck, syntax
-from trusted.capture import Selector, capture_root, described, replay_rows
+from trusted.capture import Selector, by_value, capture_root, described, replay_rows
 from trusted.contracts import describe, read_contracts, render, return_value, unique_keys
 from trusted.kernel import VERDICT, audit, digest, kernel_check, kernel_path
 from trusted.layout import checked_indices, layout
@@ -208,6 +208,10 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "ConstantBound.bend", "ConstantBoundSource.bend", "ConstantBoundMachine.bend", "ConstantBoundSafety.bend",
                      "ArrayPath.bend", "ArrayPathChoice.bend", "ArrayPathMachine.bend",
                      "ArrayPathModel.bend", "ArrayPathTranslation.bend", "ArrayPathSafety.bend", "ArrayPathCalls.bend",
+                     "ArrayPathValue.bend", "ArrayPathEntry.bend", "ArrayPathShape.bend", "AnswerCall.bend",
+                     "LenTarget.bend", "LenTargetWorld.bend", "LenTargetMachine.bend", "LenTargetMember.bend", "LenTargetToken.bend",
+                     "LenTargetWasm.bend", "LenTargetResult.bend", "LenTargetPath.bend", "LenTargetName.bend", "LenTargetSource.bend",
+                     "LenTargetSafety.bend", "LenTargetCalls.bend",
                      "FunctionCutoffSource.bend", "FunctionCutoffMachine.bend",
                      "NSName.bend", "TokenRanges.bend", "NSAliasSource.bend",
                      "NameExecution.bend",
@@ -221,6 +225,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "RootLists.bend", "RootStore.bend", "RootRules.bend", "RootAdd.bend", "RootCopy.bend",
                      "RootWalk.bend", "RootTree.bend", "RootEnter.bend", "RootPath.bend", "RootShare.bend",
                      "RootRound.bend", "RootPlain.bend", "RootGuard.bend", "RootOuter.bend",
+                     "NumberList.bend", "NumberWalk.bend", "NumberSource.bend", "NumberSafety.bend",
                      "SourceMap.bend", "PagedMap.bend", "PagedMachine.bend",
                      "PagedLaws.bend", "PagedEntry.bend",
                      "KeyHash.bend", "KeyTranslation.bend", "KeySource.bend", "KeyValue.bend",
@@ -235,10 +240,12 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "SpanWindow.bend", "SpanWords.bend", "SpanState.bend", "SpanFlow.bend",
                      "SpanMachine.bend", "SpanRun.bend", "SpanAgreement.bend",
                      "DownSweep.bend", "DownBound.bend", "DownSearch.bend", "DownMachine.bend",
-                     "SlotAppend.bend", "SlotSource.bend", "SlotRows.bend", "SlotSafety.bend", "SlotCalls.bend", "SlotLaws.bend", "SlotMachine.bend",
+                     "SlotAppend.bend", "SlotSource.bend", "SlotRows.bend", "SlotSafety.bend", "SlotCalls.bend", "SlotLaws.bend", "SlotMachine.bend", "RowPlace.bend",
+                     "PrefixSearch.bend", "RowSlot.bend", "GuardRow.bend", "GuardRowSource.bend", "GuardRowSearch.bend", "GuardRowMachine.bend", "GuardRowLaws.bend",
+                     "LengthRow.bend", "LengthRowSource.bend", "LengthRowSearch.bend", "LengthRowMachine.bend", "LengthRowLaws.bend",
                      "LastMark.bend", "MarkSearch.bend", "MarkMachine.bend",
                      "NumericRange.bend", "NumericWalk.bend", "NumericForm.bend", "NumericModel.bend", "NumericChoice.bend",
-                     "LiteralTree.bend", "LiteralResult.bend", "LiteralCall.bend", "LiteralScalar.bend", "FloatTreeCall.bend", "FloatLiteralTree.bend", "FloatLiteralResult.bend", "FloatLiteralCall.bend", "FloatLiteralWalk.bend",
+                     "FloatBytes.bend", "LiteralTree.bend", "LiteralResult.bend", "LiteralCall.bend", "LiteralScalar.bend", "FloatTreeCall.bend", "FloatLiteralTree.bend", "FloatLiteralResult.bend", "FloatLiteralCall.bend", "FloatLiteralWalk.bend",
                      "Visits.bend", "BottomTree.bend", "BottomResult.bend", "DepthCall.bend", "Recursion.bend", "FloatTree.bend", "FloatTreeResult.bend", "NumericWord.bend",
                      "CallResult.bend", "NumericBound.bend", "NumericState.bend", "NumericLoop.bend", "NumericMachine.bend",
                      "NumericBranches.bend", "NumericResult.bend", "FloatCast.bend", "FloatSource.bend",
@@ -250,13 +257,14 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "Owner.bend", "Scalar.bend", "Lifetime.bend", "Lookup.bend", "Auto.bend", "Guard.bend",
                      "PathSearch.bend", "LinkedGuard.bend", "QueryByte.bend", "Assume.bend", "Mask.bend", "MaskPacking.bend", "MaskMachine.bend", "MaskWrite.bend", "Leb.bend",
                      "Groups.bend", "LebWrite.bend", "LebMachine.bend", "Complement.bend",
-                     "CompactGroups.bend", "FixedWriter.bend", "FixedMachine.bend", "CursorGroups.bend", "CursorMachine.bend", "SignedOp.bend", "SignedOpMachine.bend",
+                     "CompactGroups.bend", "FixedWriter.bend", "FixedMachine.bend", "CountedMachine.bend", "CursorGroups.bend", "CursorMachine.bend", "SignedOp.bend", "SignedOpMachine.bend",
                      "SignedConst.bend", "SignedConstMachine.bend",
                      "SignedAddress.bend", "SignedAddressMachine.bend", "Scale.bend", "Product.bend", "LeafStamp.bend",
                      "BitmapMask.bend", "BitmapSummary.bend", "BitmapMath.bend", "BitmapSource.bend",
                      "IntervalSpec.bend", "IntervalModel.bend", "IntervalSource.bend", "IntervalTotal.bend", "IntervalAnswer.bend", "IntervalGuard.bend", "IntervalCode.bend", "IntervalFrame.bend", "IntervalWasm.bend", "DeferSpec.bend", "DeferModel.bend", "DeferSource.bend", "DeferTotal.bend", "DeferCode.bend", "DeferFrame.bend", "DeferInner.bend", "DeferOuter.bend", "DeferWasm.bend", "EffectSpec.bend", "EffectModel.bend", "EffectSource.bend", "EffectAnswer.bend", "EffectTotal.bend", "EffectGuard.bend", "EffectCode.bend", "EffectFrame.bend", "EffectInner.bend", "EffectOuter.bend", "EffectWasm.bend", "NestSpec.bend", "NestModel.bend", "NestSource.bend", "NestAnswer.bend", "NestTotal.bend", "NestCode.bend", "NestFrame.bend", "NestFlow.bend",
+                     "HeapSpec.bend", "HeapModel.bend", "HeapSource.bend", "HeapAnswer.bend", "HeapTotal.bend", "HeapCode.bend", "HeapFrame.bend", "HeapStep.bend", "HeapKids.bend", "HeapWasm.bend",
                      "FreshModel.bend", "FreshSource.bend", "FreshMachine.bend",
-                     "NestStep.bend", "NestTail.bend", "NestEnter.bend", "NestWasm.bend", "NestGuard.bend",
+                     "NestReply.bend", "NestStep.bend", "NestTail.bend", "NestEnter.bend", "NestWasm.bend", "NestGuard.bend",
                      "BitmapSpec.bend", "BitmapSafety.bend", "BitmapWasm.bend", "BitmapPrefix.bend", "BitmapAgreement.bend", "BitmapWrap.bend", "BitmapModulo.bend",
                      "Trailing.bend",
                      "Quotient.bend", "Shift.bend", "Division.bend", "Divide.bend", "Remainder.bend", "Unsigned.bend",
@@ -272,9 +280,11 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "TypeIndex.bend", "TypeIndexMachine.bend", "TypeIndexLink.bend", "TypeIndexShape.bend",
                      "TypeIndexResize.bend", "TypeIndexStep.bend", "TypeIndexAfter.bend",
                      "TypeSync.bend", "TypeSyncResult.bend", "TypeSyncSize.bend", "TypeSyncLoops.bend", "TypeSyncTotal.bend",
-                     "TypeChains.bend", "TypeSyncChains.bend", "ArraySymbol.bend", "Parts.bend",
+                     "TypeChains.bend", "TypeSyncChains.bend", "TypeSyncSource.bend", "TypeSyncShape.bend", "TypeFind.bend",
+                     "TypeSyncCode.bend", "TypeSyncMachine.bend", "ArraySymbol.bend", "Parts.bend",
                      "LebCall.bend", "DecimalSite.bend", "DecimalCall.bend", "DecimalUnsigned.bend", "DecimalMinus.bend", "DecimalNumber.bend",
                      "DecimalField.bend", "DecimalName.bend", "DecimalCaller.bend",
+                     "SearchCounter.bend", "SearchCounterRun.bend", "SearchCounterSource.bend", "SearchCounterCall.bend", "DecimalCounter.bend", "CounterCall.bend",
                      "Fields.bend", "FieldCalls.bend", "Octet.bend", "Immediate.bend",
                      "ImmediateMachine.bend", "Memarg.bend", "MemargMachine.bend", "Arithmetic.bend",
                      "Residue.bend", "SignedOrder.bend", "SignedMath.bend",
@@ -301,7 +311,7 @@ FORMAT = 8
 KERNEL_INIT = Lock()
 
 
-def independent(fn, items):
+def independent(fn, items, *, shared=False):
     """Run isolated proof jobs, preserving request order and propagating failures."""
     jobs = int(os.environ.get("GOOXEDO_JOBS", "1"))
     if jobs < 1:
@@ -309,11 +319,8 @@ def independent(fn, items):
     if jobs == 1:
         yield from map(fn, items)
         return
-    pool = ThreadPoolExecutor(max_workers=jobs)
-    try:
-        yield from pool.map(fn, items)
-    finally:
-        pool.shutdown(wait=True, cancel_futures=True)
+    # Only threads share KERNEL_INIT, which guards Bend's first kernel build.
+    yield from workers.ordered(fn, items, jobs, shared=shared or not os.environ.get("BENDTT"))
 
 
 def run(*args, data=None, cwd=None, env=None):
@@ -344,6 +351,8 @@ class Request:
     proofs: Path | None = None
     contracts: Path | None = None
     returns: object | None = None
+    # The unproved function whose call ends the proof. None if there is none.
+    assumes: str | None = None
 
 
 def read_plan(plan, source):
@@ -356,7 +365,7 @@ def read_plan(plan, source):
                 or ("proofs" in item) == ("auto" in item or "returns" in item)
                 or ("auto" in item and item["auto"] is not True)
                 or ("returns" in item and item["returns"] is None)
-                or item.keys() - {"function", "proofs", "auto", "module", "params", "contracts", "returns"}
+                or item.keys() - {"function", "proofs", "auto", "module", "params", "contracts", "returns", "assumes"}
                 or any(not isinstance(v, str) or (k != "params" and not v.strip())
                        for k, v in item.items() if k not in ("auto", "returns"))):
             raise ValueError(f"invalid proof request at index {i}")
@@ -364,12 +373,19 @@ def read_plan(plan, source):
         contracts = plan.parent / item["contracts"] if "contracts" in item else None
         proofs = plan.parent / item["proofs"] if "proofs" in item else None
         post = proof_search.expand_result(item.get("returns"))
-        requests.append(Request(item["function"], item.get("params"), module, proofs, contracts, post))
+        requests.append(Request(item["function"], item.get("params"), module, proofs, contracts, post, item.get("assumes")))
+    return keep_apart(requests)
+
+
+def keep_apart(requests):
+    if len({r.assumes is None for r in requests}) > 1:
+        raise ValueError("a plan of complete proofs cannot list one that assumes an unproved call")
     return requests
 
 
-def extract(source, function, optimization=None, params=None, module=None, returns=None, library=False, hosted_pages=None):
-    request = Request(function, params, Path(module) if module else None, returns=returns)
+def extract(source, function, optimization=None, params=None, module=None, returns=None, library=False, hosted_pages=None,
+            assumes=None):
+    request = Request(function, params, Path(module) if module else None, returns=returns, assumes=assumes)
     return extract_many(source, [request], optimization, library=library, hosted_pages=hosted_pages)[0]
 
 
@@ -405,6 +421,8 @@ def survey(source, tree, level, machine, library=False):
             captured = capture_root(tables, root)
             files = syntax.collect(captured.checked_rows, tables["sources"])
             syntax.check_syntax(captured.evidence, captured.checked_rows, files)
+            if captured.report is not None:
+                raise ValueError(f"ends at an unproved call of {captured.reporter}")
         except ValueError as exc:
             reason = str(exc).removeprefix("IR capture: ")
             item["rejection"] = reason
@@ -468,6 +486,11 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
         raise ValueError("input changed during extraction")
     inputs = {name: by_path[p] for name, p in zip(tables["sources"], paths)}
     checked = [lookup.capture(r.function, r.params, index) for r, index in zip(requests, indices)]
+    for request, captured in zip(requests, checked):
+        reporter = captured.reporter if captured.report is not None else None
+        if request.assumes != reporter:
+            raise ValueError(f"{request.function} is proved only up to its call of {reporter}, so its plan entry has to say so"
+                             if reporter else f"{request.function} does not call {request.assumes}")
     if options:
         with tempfile.TemporaryDirectory(dir=BUILD) as directory:
             summary = Path(directory) / "stats.json"
@@ -514,8 +537,12 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                           **({"stores": captured.stores} if captured.stores else {}),
                           **({"resized": captured.resized} if captured.resized else {}),
                           **({"lists": captured.lists} if captured.lists is not None else {}),
+                          **({"collected": {"parameter": captured.record_positions[captured.receiver],
+                                            "list": captured.collected}}
+                             if captured.collected is not None else {}),
                           **({"edit_append": captured.edit_append} if captured.edit_append is not None else {}),
                           **({"trace": captured.trace} if captured.trace is not None else {}),
+                          **({"report": captured.report} if captured.report is not None else {}),
                           **({"rewrites": captured.rewrites} if captured.rewrites else {}),
                           **({"rebuild": captured.rebuild} if captured.rebuild else {}),
                           **({"receiver": captured.receiver} if captured.receiver is not None else {}),
@@ -697,7 +724,8 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
                                                          contracts, expected, supplied_laws)
             else:
                 proof, backend = proof_paths.propose(bend, run, ROOT / "src", modules, captured,
-                                                     contracts, expected, supplied_laws)
+                                                     contracts, expected, supplied_laws,
+                                                     target and target[0].metadata)
         except proof_paths.Unsupported as error:
             if not draft:
                 raise
@@ -822,6 +850,12 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         description = described(layout)
         place = captured.record_positions[i]
         position = "leading" if not place else f"parameter {place + 1}"
+        if by_value(layout):
+            receipt["assumptions"].append(
+                f"The {position} {layout['name']} value arrives as the address of a complete record that stays "
+                "constant during the call. It may be shared with other parameters or a table row. "
+                f"Its projected inputs in declaration order are {description or 'empty'}.")
+            continue
         receipt["assumptions"].append(
             f"The {position} {layout['name']} reference is live, stable and correctly typed "
             f"throughout the call. Its projected inputs in declaration order are {description or 'empty'}.")
@@ -917,6 +951,14 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "The exclusive receiver, the dynamic headers, their live payloads and scratch are pairwise disjoint. "
                 "The result is the receiver projected onto every updated table. "
                 "No table changes its length or moves. Earlier stores are visible to later loads.")
+        elif captured.collected is not None:
+            place = captured.record_positions[captured.receiver] + 1
+            receipt["assumptions"].append(
+                f"Parameter {place} is an exclusive growing array that owns its pool. Its header, elements and pool are "
+                "pairwise disjoint and disjoint from every other input. The pool cursor is the end of the last element, "
+                "at or above the pool floor. The remaining reservation holds every appended element and is within "
+                "current memory of fewer than 65536 pages. The header alias tag is zero. "
+                "The result is the complete updated array.")
         elif captured.link == "chain":
             receipt["assumptions"].append(
                 "The exclusive receiver, table header, payload and scratch are disjoint. "
@@ -963,6 +1005,12 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             receipt["assumptions"].append(
                 "The record is exclusive. Its fields, the table header and rows, allocator metadata and "
                 "scratch are pairwise disjoint. The result is the final table and scalar fields.")
+        elif captured.report is not None:
+            name = captured.reporter
+            receipt["assumes"] = [name]
+            receipt["assumptions"].append(
+                f"This proof is incomplete. It ends at the call of {name}, which has no proof here. The result lists "
+                "the token and the message of that call, if there is one. Nothing is claimed about its effect.")
         elif not captured.results:
             receipt["assumptions"].append(
                 "The referenced record is exclusive and disjoint from all other inputs. "
@@ -985,7 +1033,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "The referenced global view descriptors and their bytes retain the values "
                 "computed by the checked startup path up to main.")
         fragments = "sequence" in (captured.emission or {}) or bool((captured.writer or {}).get("deferred"))
-        if ((captured.returns_view or captured.output or captured.trace is not None or fragments
+        if ((captured.returns_view or captured.output or captured.trace is not None or captured.report is not None or fragments
              or captured.records and captured.writer) and receipt["wasm"].get("static_views")):
             receipt["assumptions"].append(
                 "The referenced static bytes retain their module initialization values. "
@@ -1129,6 +1177,8 @@ def automatic_claims(claims, checks, post):
 
 
 def report_scope(record):
+    if "assumes" in record:
+        print("Incomplete, holds only up to the call of " + ", ".join(record["assumes"]))
     if "returns" in record:
         print("Returns " + describe(record["returns"]))
     elif "proofs" in record and record["proofs"] is None:
@@ -1244,6 +1294,10 @@ def audit_archive(path, kernel_only, current):
         automatic_claims(claims, checks, receipt.get("returns"))
     compare(receipt["claims"], claims, "stated laws")
     compare(receipt["checks"], checks, "translation statements")
+    if version >= 4:
+        # The mark of an incomplete proof follows from the audited source.
+        compare(receipt.get("assumes"), modulecheck.unproved_calls(json.loads((folder / "capture.json").read_bytes())),
+                "unproved call")
     return receipt
 
 
@@ -1264,7 +1318,8 @@ def original_request(receipt):
     for filename, sha in receipt["sources_sha256"].items():
         compare(sha, digest(Path(filename).read_bytes()), filename)
     module = Path(receipt["module"]) if "module" in receipt else None
-    return Request(receipt["function"], receipt.get("params"), module, proofs, conditions, receipt.get("returns"))
+    return Request(receipt["function"], receipt.get("params"), module, proofs, conditions, receipt.get("returns"),
+                   *receipt.get("assumes", []))
 
 
 def reproduce(receipt, request, extraction):
@@ -1274,6 +1329,7 @@ def reproduce(receipt, request, extraction):
         # hashed the saved book independently. Require the exact same
         # proof bytes and all other artifacts before accepting either.
         compare(receipt, fresh, "recompiled receipt")
+        return fresh
 
 
 def report_reference(receipts):
@@ -1311,8 +1367,9 @@ def replay_module(path, archive, kernel_only, current, check_calls, plan=None, *
                                  library="--library" in archive["flags"],
                                  hosted_pages=modulecheck.hosted_pages(archive["flags"]))
         jobs = zip(records, requests, extracted, strict=True)
-        for _ in independent(lambda job: reproduce(*job), jobs):
-            pass
+        replayed = independent(lambda job: reproduce(*job), jobs)
+        # A forked worker completes its own copy of the receipt. Return that one.
+        extracted = [(*job[:3], fresh) for job, fresh in zip(extracted, replayed, strict=True)]
     if check_calls or check_group:
         print(*modulecheck.call_obligations(path.parent, rebuilt, group=check_group), sep="\n")
     report_reference(records)
@@ -1415,7 +1472,10 @@ def verify_batch(requests, extractions, archive, progress, wasm, tree, complete,
         request, extraction = job
         return verify(*extraction, request.proofs, request.contracts, archive, progress)
 
-    for result in independent(verify_one, zip(requests, extractions, strict=True)):
+    # Finish the other proofs after a rejection, so one run names every bad proof.
+    outcomes = independent(workers.attempt(verify_one, ValueError), zip(requests, extractions, strict=True),
+                           shared=progress is not None)
+    for result in workers.settled(outcomes, ValueError):
         report(*result)
     if archive:
         return index_batch(archive, wasm, tree, complete, check_calls, check_group)
@@ -1733,7 +1793,7 @@ def replay(path, kernel_only, current, check_calls=False, checkout=None, *, chec
     extraction = extract(Path(receipt["source"]).resolve(), request.function,
                          receipt.get("wasm", {}).get("optimization"), request.params, request.module, request.returns,
                          library="--library" in receipt["flags"],
-                         hosted_pages=modulecheck.hosted_pages(receipt["flags"]))
+                         hosted_pages=modulecheck.hosted_pages(receipt["flags"]), assumes=request.assumes)
     reproduce(receipt, request, extraction)
     report_reference([receipt])
     report_scope(receipt)
@@ -1788,6 +1848,8 @@ def main():
             cmd.add_argument("function")
             cmd.add_argument("--module", type=Path, help="select the function in this imported source file")
             cmd.add_argument("--params", help="select an overload by comma-separated parameter types")
+            cmd.add_argument("--assumes", metavar="NAME",
+                             help="end an incomplete proof at the call of this unproved function")
         if name == "verify":
             cmd.add_argument("proofs", nargs="?", type=Path, help="Bend law file or directory containing laws and proofs")
             cmd.add_argument("--auto", action="store_true", help="prove totality without a proof directory")
@@ -2157,7 +2219,7 @@ def main():
         return
     if args.command == "model":
         sys.stdout.buffer.write(extract(args.source.resolve(), args.function, params=args.params,
-                                        module=args.module, library=args.library)[0])
+                                        module=args.module, library=args.library, assumes=args.assumes)[0])
     else:
         if args.O is not None and not args.wasm:
             parser.error("-O requires --wasm")
@@ -2166,7 +2228,7 @@ def main():
         archive = tree = progress = None
         complete = False
         if args.command == "batch":
-            requests = [r for p in args.plans for r in read_plan(p.resolve(), source)]
+            requests = keep_apart([r for p in args.plans for r in read_plan(p.resolve(), source)])
             if args.only:
                 names = set(args.only)
                 missing = names - {r.function for r in requests}
@@ -2194,7 +2256,7 @@ def main():
                 post = proof_search.expand_result(json.loads(args.returns, object_pairs_hook=unique_keys))
                 if post is None:
                     parser.error("--returns requires a JSON expression")
-            requests = [Request(args.function, args.params, args.module, args.proofs, args.contracts, post)]
+            requests = [Request(args.function, args.params, args.module, args.proofs, args.contracts, post, args.assumes)]
         extractions = extract_many(source, requests, level, archive, tree, complete, args.library)
 
         if args.command == "goals":

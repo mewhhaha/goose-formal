@@ -6,7 +6,7 @@ original laws unproved. Unsupported terms and resource limits stop search.
 """
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 class Unsupported(ValueError):
@@ -102,6 +102,15 @@ class Reader:
 class Term:
     name: str
     args: tuple = ()
+    # Terms share their arguments. Hashing each occurrence again would
+    # take time exponential in the depth.
+    digest: int = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self):
+        object.__setattr__(self, "digest", hash((self.name, self.args)))
+
+    def __hash__(self):
+        return self.digest
 
     def pretty(self):
         if self.name.startswith("$"):

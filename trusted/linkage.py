@@ -10,19 +10,31 @@ calls must stay within the functions that its source can reach.
 A runtime helper may call no source function and no extern. Only the
 start wrapper does. It runs the global initializers and then main.
 
+The compiler drops a branch whose condition is a literal or a module
+variable that nothing assigns, even without optimization. It also follows
+such a value through an immutable local and a comparison. The calls in such
+a branch are left out here as well.
+
 This walks each body with its own opcode table and does not use the
 instruction reader in wasm.py. It rejects every encoding outside the
 table, since a skipped byte could hide a call. Calls to runtime helpers
-and to the compiler's own imports are counted but not matched.
+and to the compiler's own imports are counted but not matched. The code
+of each helper must be one that helpers.py knows.
 """
 
 from collections import Counter
+from operator import eq, ge, gt, le, lt, ne
 
 from .capture import TYPES, chain, mutable_bytes, row
 from .layout import Reader, expect
 
 
-MODULE, FUNCTION, VARIABLE, CALL = 0, 3, 10, 20
+MODULE, FUNCTION, VARIABLE, INTEGER, BOOL, NAME, UNARY, BINARY, CALL = 0, 3, 10, 12, 15, 17, 18, 19, 20
+BODY, MEMBER, ELEMENT, IF, WHILE, ASSIGN = 11, 21, 22, 27, 28, 36
+JUMPS = 33, 34, 35  # return, break and continue
+MUTABLE = 1
+COMPARISONS = {"==": eq, "!=": ne, "<": lt, "<=": le, ">": gt, ">=": ge}
+REFERENCE = 7
 EXPORT, EXTERN, DISPATCH = 4, 8, 8589934592
 LINKS = ("left", "first", "right", "third")
 
@@ -65,10 +77,10 @@ VALUES = {0x7f, 0x7e, 0x7d, 0x7c}
 BULK_OPERANDS = {**dict.fromkeys(range(8), 0), 10: 2, 11: 1}
 
 
-def direct_calls(code, start, end, sites=False):
+def direct_calls(code, start, end, starts=None):
     """List the targets of all call instructions between two offsets.
 
-    With sites, list each target with the offsets of its operand.
+    Also append the offset of every instruction to starts, if given.
     """
     calls = []
     i = start
@@ -87,6 +99,8 @@ def direct_calls(code, start, end, sites=False):
         return sum((x & 127) << 7 * n for n, x in enumerate(code[first:i]))
 
     while i < end:
+        if starts is not None:
+            starts.append(i)
         op = code[i]
         operands = OPERANDS[op]
         i += 1
@@ -104,9 +118,7 @@ def direct_calls(code, start, end, sites=False):
             skip()
             expect(single in VALUES or single == 0x40 or code[i - 1] < 0x40, "block type is outside the call check")
         elif operands == DIRECT:
-            at = i
-            target = u32()
-            calls.append((at, i, target) if sites else target)
+            calls.append(u32())
         elif operands == BYTES4:
             i += 4
         elif operands == BYTES8:
@@ -151,7 +163,34 @@ def import_indices(binary):
     return found
 
 
-def source_calls(ir, indices, imports):
+def fixed_flags(ir):
+    """Find the module-wide booleans and integers that keep the literal they start with."""
+    nodes, types = ir["nodes"], ir["types"]
+    flags = {}
+    for module in (n for n in nodes if n["kind"] == MODULE):
+        for decl in chain(nodes, module["first"]):
+            if decl["kind"] == VARIABLE and decl["right"] >= 0:
+                value = row(nodes, decl["right"])
+                if value["kind"] in (BOOL, INTEGER) and value["type_id"] == decl["type_id"] in (1, 5):
+                    flags[decl["symbol"]] = value["integer"]
+    # An assignment or a mutable reference, as an argument or in a
+    # binding, may change a variable.
+    for node in nodes:
+        target = -1
+        if node["kind"] == ASSIGN:
+            target = node["left"]
+        elif node["kind"] == UNARY and node["type_id"] >= 0:
+            kind = row(types, node["type_id"])
+            if kind["kind"] == REFERENCE:
+                target = node["left"]
+        while target >= 0 and nodes[target]["kind"] in (MEMBER, ELEMENT, UNARY):
+            target = nodes[target]["left"]
+        if target >= 0 and nodes[target]["kind"] == NAME:
+            flags.pop(nodes[target]["symbol"], None)
+    return flags
+
+
+def source_calls(ir, indices, imports, optimization=0):
     """List the calls of each function in the order of their evaluation."""
     nodes, symbols, tokens = ir["nodes"], ir["symbols"], ir["tokens"]
 
@@ -186,6 +225,53 @@ def source_calls(ir, indices, imports):
         expect(len(found) == 1, f"expected one import of the extern function {name}")
         return found[0]
 
+    flags = fixed_flags(ir)
+
+    def known(i):
+        """The value of a condition that the compiler decides, or None."""
+        node = row(nodes, i)
+        if node["coerced_type"] != -1:
+            return None
+        if node["kind"] == BOOL or node["kind"] == INTEGER and node["type_id"] == 5:
+            return node["integer"]
+        if node["kind"] == NAME:
+            decl = symbols[node["symbol"]]["node"] if 0 <= node["symbol"] < len(symbols) else -1
+            if decl >= 0 and nodes[decl]["kind"] == VARIABLE and not nodes[decl]["flags"] & MUTABLE and node["symbol"] not in flags:
+                # A local that never changes. Its value comes before its use.
+                value = nodes[decl]["right"]
+                return known(value) if value >= 0 and nodes[value]["type_id"] == nodes[decl]["type_id"] else None
+            return flags.get(node["symbol"])
+        text = row(tokens, node["token"])["text"]
+        if node["kind"] == UNARY and text == "!":
+            value = known(node["left"])
+            return None if value is None else int(not value)
+        if node["kind"] == BINARY and text in COMPARISONS:
+            sides = known(node["left"]), known(node["right"])
+            return None if None in sides else int(COMPARISONS[text](*sides))
+        if node["kind"] == BINARY and text in ("&&", "||"):
+            left = known(node["left"])
+            # The right side only counts if the left side doesn't decide.
+            return left if left is None or left == (text == "||") else known(node["right"])
+        return None
+
+    def skipped(node):
+        """The part of an expression or statement that has no code."""
+        if node["kind"] in (IF, WHILE):
+            value = known(node["left"])
+            return None if value is None else "third" if value else "right"
+        if node["kind"] == BINARY and (text := row(tokens, node["token"])["text"]) in ("&&", "||"):
+            return "right" if known(node["left"]) == (text == "||") else None
+        return None
+
+    def leaves(node):
+        """Whether the statements behind this one never run, because it always takes an arm that jumps away."""
+        if node["kind"] != IF or (value := known(node["left"])) is None:
+            return False
+        arm = node["right" if value else "third"]
+        if arm < 0 or nodes[arm]["kind"] != BODY:
+            return False
+        return any(n["kind"] in JUMPS for n in chain(nodes, nodes[arm]["first"]))
+
     def collect(first):
         calls = []
         seen = set()
@@ -202,12 +288,14 @@ def source_calls(ir, indices, imports):
             if i in seen:
                 continue
             seen.add(i)
-            stack.append((node["next"], False))
+            if optimization != 0 or not leaves(node):
+                stack.append((node["next"], False))
             if i in indices:  # A nested function has its own body.
                 continue
             if node["kind"] == CALL:
                 stack.append((i, True))
-            stack.extend((node[key], False) for key in reversed(LINKS))
+            dead = skipped(node) if optimization == 0 else None
+            stack.extend((node[key], False) for key in reversed(LINKS) if key != dead)
             stack.append((node["captures"], False))
         return [i for i in calls if i is not None]
 
@@ -267,7 +355,7 @@ def check(ir, binary, indices, optimization):
     expect(not binary.has_start, "a start section is outside the call check")
     imports = import_indices(binary)
     explained = {*indices.values(), *(i for found in imports.values() for i in found)}
-    expected, initial, main = source_calls(ir, indices, imports)
+    expected, initial, main = source_calls(ir, indices, imports, optimization)
     actual = module_calls(binary)
     limit = None if optimization == 0 else reachable(expected)
     names = {index: root for root, index in indices.items()}
@@ -297,7 +385,8 @@ def check(ir, binary, indices, optimization):
             own = {row(ir["tokens"], decl["token"])["text"]} if decl["flags"] & EXPORT else set()
             expect(exported == own, f"{label(index)} is exported as {sorted(exported) or 'nothing'}")
         else:
-            expect(exported <= {"_start", "goose.reserve", "goose.worker"}, f"unknown export of runtime helper {index}")
+            allowed = {"_start"} if index == wrappers[0] else {"goose.reserve", "goose.worker"}
+            expect(exported <= allowed, f"unknown export of runtime helper {index}")
     total = runtime = 0
     for index, body in actual.items():
         calls = [i for i in body if i in explained]
@@ -321,4 +410,7 @@ def check(ir, binary, indices, optimization):
                 expect(Counter(calls) == Counter(initial), "the start wrapper differs from the global initializers")
             else:
                 bounded("the start wrapper", calls, set(initial).union(*(limit.get(i, ()) for i in initial)))
-    return {"functions": len(indices), "calls": total, "runtime_calls": runtime}
+    # helpers.py reads instructions with direct_calls above.
+    from . import helpers
+    known = helpers.check(binary, [i for i in actual if i not in names and i != wrappers[0]])
+    return {"functions": len(indices), "calls": total, "runtime_calls": runtime, "helpers": sorted(known.values())}

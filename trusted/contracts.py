@@ -850,7 +850,8 @@ def read_contracts(path, capture):
 def parse_contracts(raw, capture):
     requests = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_keys)
     require(isinstance(requests, list) and requests, "expected a nonempty list")
-    slots = {s["slot"]: s for s in capture["symbols"].values()}
+    # A callee with a frame of its own can repeat the slots of its caller.
+    slots = {(s["owner"], s["slot"]): s for s in capture["symbols"].values()}
     selected = {}
     conditions = {}
     results = {}
@@ -863,7 +864,7 @@ def parse_contracts(raw, capture):
         for fn in capture["functions"]:
             if rule["function"] != fn["function"]:
                 continue
-            params = [slots[i] for i in fn["slots"]]
+            params = [slots[fn["root"], i] for i in fn["slots"]]
             if "params" in rule:
                 labels = [p.strip() for p in rule["params"].split(",")] if rule["params"].strip() else []
                 if labels != [p["type"] for p in params]:

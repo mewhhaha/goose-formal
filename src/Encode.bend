@@ -192,6 +192,14 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       41n <> 0n <> 0n <> tail
     case W.StoreBytes64{}:
       55n <> 0n <> 0n <> tail
+    case W.LoadBytes32{}:
+      40n <> 0n <> 0n <> tail
+    case W.StoreBytes32{}:
+      54n <> 0n <> 0n <> tail
+    case W.StoreF32{}:
+      56n <> 2n <> 0n <> tail
+    case W.StoreF64{}:
+      57n <> 3n <> 0n <> tail
     case W.StorePair{}:
       59n <> 0n <> 0n <> tail
     case W.Static32{a, b, 0n}:
