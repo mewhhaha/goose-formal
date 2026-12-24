@@ -470,6 +470,14 @@ class Lending(Stages):
         return f"from{at}({self.args})", answer
 
 
+class Split(Unsupported):
+    """The calls after a test depend on its outcome."""
+
+    def __init__(self, name):
+        super().__init__(f"the calls after a test of {name} depend on its outcome")
+        self.name = name
+
+
 class Body:
     """The captured body of a caller, with a variable for every callee that has a known result."""
 
@@ -538,6 +546,9 @@ class Body:
             states.append((value, call, result, fact))
             value = self.book.quote(self.book.unquote(replaced(value, call, result)))
         if any(v.startswith("$b") for v in variables(value)):
+            test = next((x for t in subterms(value) if t.name == CHOOSE and (x := test_of(t)) and x.name[1:] in self.types), None)
+            if test:
+                raise Split(test.name[1:])
             raise Unsupported("a call depends on another call without a known result")
         return states, value
 
@@ -684,9 +695,10 @@ def test_of(choice):
     return None
 
 
-def source(book, callees, names, types, policy, conditions=None, checked=False, name="source"):
+def source(book, callees, names, types, policy, conditions=None, checked=False, name="source", known=None):
     """A proof that the captured body has the returned value."""
-    environment = book.invoke("Capture_3a_inputs", tuple(Term("$" + n) for n in names))
+    known = known or {}
+    environment = book.invoke("Capture_3a_inputs", tuple(known.get(n, Term("$" + n)) for n in names))
     tree, spelled = book.invoke("Capture_3a_tree", ()), Term("C.tree")
     if checked:
         tree = book.invoke("Contracts_3a_enforce", (tree, book.invoke("Requires_3a_rules", ())))
@@ -696,29 +708,56 @@ def source(book, callees, names, types, policy, conditions=None, checked=False, 
     body.types = types
     body.parameters = parameters(tree, body.functions, {})
     shape = body.prepared(tree, environment)
-    states, value = body.run(shape, environment, book.unquote(policy))
+    whole = {**types, **(conditions.given if conditions else {})}
+    binds, args = ", ".join(f"+{n}: {t}" for n, t in whole.items()), ", ".join(whole)
+
+    def evaluated(known):
+        return f"G.eval({spelled.pretty()},C.inputs({', '.join(known[n].pretty() if n in known else n for n in names)}),{policy.pretty()})"
+
+    try:
+        states, value = body.run(shape, environment, book.unquote(policy))
+    except Split as split:
+        # Follow each outcome of the test on its own.
+        helpers, values = [], []
+        for part, flag in (("yes", ".True"), ("no", ".False")):
+            more, _, end = source(book, callees, names, types, policy, conditions, checked, f"{name}_{part}", {**known, split.name: Term(flag)})
+            helpers += more
+            values.append(end)
+        value = Term(CHOOSE, (good(Term(".Semantics_3a_Bit", (Term("$" + split.name),))), *values))
+        yes, no = (x.pretty() for x in values)
+        helpers += [
+            f"def {name}_sides(test: Bool, -run: @-b:Bool -> S.Value, +a: S.Value, +c: S.Value, yes: {{run(True{{}}) == a : S.Value}}, no: {{run(False{{}}) == c : S.Value}}) ->\n"
+            f"  {{run(test) == S.choose(S.bit(test),a,c) : S.Value}}:\n  match test:\n    case True{{}}: yes\n    case False{{}}: no",
+            f"def {name}_run({binds}) ->\n  {{{evaluated(known)} ==\n   {value.pretty()} : S.Value}}:\n"
+            f"  {name}_sides({split.name},b => {evaluated({**known, split.name: Term('$b')})},\n    {yes},\n    {no},\n"
+            f"    {name}_yes_run({args}),{name}_no_run({args}))"]
+        return finished(book, helpers, value, types, name, args, binds, evaluated(known))
     helpers, proof = body.lemmas(states, value, name)
-    types = {**types, **(conditions.given if conditions else {})}
-    binds, args = ", ".join(f"+{n}: {t}" for n, t in types.items()), ", ".join(types)
-    given = f"C.inputs({', '.join(names)})"
+    given = f"C.inputs({', '.join(known[n].pretty() if n in known else n for n in names)})"
     real = shape
     for index, (body_name, _) in body.real.items():
         real = replaced(real, Term(f"$b{index}"), body_name)
     helpers += [
         f"def {name}_prepared(+env: G.Env) ->\n  {{G.prepare({spelled.pretty()},env) == {real.pretty()} : G.Expr}}:\n  {{==}}",
-        f"def {name}_run({binds}) ->\n  {{G.eval({spelled.pretty()},{given},{policy.pretty()}) ==\n   {value.pretty()} : S.Value}}:\n"
+        f"def {name}_run({binds}) ->\n  {{{evaluated(known)} ==\n   {value.pretty()} : S.Value}}:\n"
         f"  %Equal.sym(G.Expr,G.prepare({spelled.pretty()},{given}),{real.pretty()},{name}_prepared({given})) :\n"
         f"    {{G.execute(_,{given},{policy.pretty()}) ==\n     {value.pretty()} : S.Value}}\n  {proof}"]
+    if known:
+        return helpers, f"{name}_run({args})", value
+    return finished(book, helpers, value, types, name, args, binds, evaluated(known))
+
+
+def finished(book, helpers, value, types, name, args, binds, evaluated):
+    """The run with its open tests in front."""
     simple = {n: t for n, t in types.items() if n != "allowed"}
     end, same = branched(book, value, simple, name, helpers)
     if same is None:
         return helpers, f"{name}_run({args})", value
     helpers.append(
-        f"def {name}_result({binds}) ->\n  {{G.eval({spelled.pretty()},{given},{policy.pretty()}) ==\n   {end.pretty()} : S.Value}}:\n"
-        f"  Equal.trans(S.Value,G.eval({spelled.pretty()},{given},{policy.pretty()}),\n    {value.pretty()},\n    {end.pretty()},\n"
+        f"def {name}_result({binds}) ->\n  {{{evaluated} ==\n   {end.pretty()} : S.Value}}:\n"
+        f"  Equal.trans(S.Value,{evaluated},\n    {value.pretty()},\n    {end.pretty()},\n"
         f"    {name}_run({args}),\n    {same})")
-    value = end
-    return helpers, f"{name}_result({args})", value
+    return helpers, f"{name}_result({args})", end
 
 
 LIMIT = "Z.weight(31n)"

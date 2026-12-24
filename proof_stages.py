@@ -16,7 +16,7 @@ from proof_terms import Term, Unsupported, wrap
 RUN = "Wasm_3a_procedure__run"
 LIMIT = 400
 # The most turns of one lemma. More of them make the kernel repeat work.
-STRIDE = 6
+STRIDE = 24
 STARTING = ".Wasm_3a_Starting"
 CODES = {f".Wasm_3a_{x}" for x in ("Step", "Block", "Loop", "If32", "If64", "IfVoid", "IfElse", "Call")}
 
