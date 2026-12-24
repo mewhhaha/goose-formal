@@ -53,7 +53,7 @@ root struct Work {
     resumes: Resume[>..],
     // The slot of the record that a procedure writes, and the parts of
     // its expressions that already have a slot of their own.
-    written: i64 = 0, lifted: Lifted[>..]
+    edited: i64 = 0, lifted: Lifted[>..]
 }
 
 // Thread the module flags read by this call graph through every
@@ -10426,14 +10426,14 @@ recursive fn lift(ir: IR, f: Node, bindings: Binding[>..]&, id: i64, whole: bool
                 let inner = lift(ir, f, bindings, n.right, true, work, out);
                 out.append("S.apply(~S.pair, ");
                 expr(Context { ir, bindings, f, -1 }, n.right, work, out);
-                out.append(str(", v", work.written, ")"));
+                out.append(str(", v", work.edited, ")"));
                 for i in inner { out.push(')'); }
                 bindings.resize(saved, Binding { -1, -1 });
             } else {
-                out.append(str("S.apply(~S.pair, S.bit(", if n.integer == 52 { "False" } else { "True" }, "{}), v", work.written, ")"));
+                out.append(str("S.apply(~S.pair, S.bit(", if n.integer == 52 { "False" } else { "True" }, "{}), v", work.edited, ")"));
             }
         }
-        out.append(str("), +v", saved, " => S.chain(S.second(v", saved, "), +v", work.written, " => S.chain(S.first(v", saved,
+        out.append(str("), +v", saved, " => S.chain(S.second(v", saved, "), +v", work.edited, " => S.chain(S.first(v", saved,
                        "), +v", saved + 1, " => "));
         bindings.push(Binding { -1, -1 });
         bindings.push(Binding { -1, -1 });
@@ -10498,7 +10498,7 @@ fn emit_procedure(c: Context, start: i64, work: Work&, out: u8[>..]&) -> bool {
         if ty != I64 && ty != BOOL && !projected(ir, ty) { return false; }
         param = ir.nodes[param].next;
     }
-    work.written = slot;
+    work.edited = slot;
     if c.function.left >= 0 && (ir.nodes[c.function.left].ty != I64 || ir.nodes[c.function.left].next >= 0) { return false; }
     work.sequence = true;
     work.procedure = true;
@@ -10585,12 +10585,12 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
             }
             out.push(')');
             if leaves { ended = true; break; }
-            out.append(str(", +v", work.written, " => "));
+            out.append(str(", +v", work.edited, " => "));
         } else if n.kind == N_ASSIGN {
             if embedded_element(ir, n) || column_assignment(ir, n) { reject(ir, n, "expected a scalar field update"); }
             out.append("S.chain(");
-            edit_action(Context { ir, bindings, f, work.written }, at, work, out);
-            out.append(str(", +v", work.written, " => "));
+            edit_action(Context { ir, bindings, f, work.edited }, at, work, out);
+            out.append(str(", +v", work.edited, " => "));
             close++;
         } else if push_builtin(ir, n) || pop_builtin(ir, n) {
             let pushes = push_builtin(ir, n);
@@ -10598,9 +10598,9 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
                 reject(ir, n, "expected a growing list of numbers");
             }
             let slot, key = member(ctx, ir.nodes[n.first], work, true);
-            if slot != work.written { reject(ir, n, "expected a list of the record"); }
+            if slot != work.edited { reject(ir, n, "expected a list of the record"); }
             out.append(if pushes { "S.chain(S.update(S.apply(~S.push_row, " } else { "S.chain(S.update(S.drop_row(" });
-            out.append(str("S.member(v", work.written, ", ", key, "n)"));
+            out.append(str("S.member(v", work.edited, ", ", key, "n)"));
             if pushes {
                 if push_element(ir, n) != I64 { reject(ir, n, "expected a push of a number"); }
                 work.row_push = true;
@@ -10609,7 +10609,7 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
             } else if ir.nodes[n.first].next >= 0 || n.ty != I64 || n.coerced >= 0 {
                 reject(ir, n, "expected a pop of one number");
             }
-            out.append(str("), v", work.written, ", ", key, "n), +v", work.written, " => "));
+            out.append(str("), v", work.edited, ", ", key, "n), +v", work.edited, " => "));
             close++;
         } else {
             var call = at;
@@ -10633,7 +10633,7 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
                     if n.ty != I64 { reject(ir, n, "expected a returned number"); }
                     out.append("S.apply(~S.pair, ");
                     expr(ctx, at, work, out);
-                    out.append(str(", v", work.written, ")"));
+                    out.append(str(", v", work.edited, ")"));
                     ended = true;
                     break;
                 }
@@ -10650,7 +10650,7 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
                         bindings.push(Binding { n.symbol, I64 });
                         close++;
                     } else {
-                        out.append(str("S.apply(~S.pair, ", value, ", v", work.written, ")"));
+                        out.append(str("S.apply(~S.pair, ", value, ", v", work.edited, ")"));
                         ended = true;
                         break;
                     }
@@ -10662,7 +10662,7 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
     }
     if !ended {
         if final && f.left >= 0 { reject(ir, f, "missing final return"); }
-        out.append(str("v", work.written));
+        out.append(str("v", work.edited));
     }
     for i in close { out.push(')'); }
     bindings.resize(saved, Binding { -1, -1 });
@@ -10673,8 +10673,8 @@ fn emit_step(c: Context, id: i64, kind: i64, number: bool, work: Work&, out: u8[
     let ir = c.ir;
     let n = ir.nodes[id];
     let callee = ir.nodes[ir.symbols[n.symbol].declaration];
-    let record = ir.types[parameter(ir, c.function, work.written).ty].element;
-    let owner = str("v", work.written);
+    let record = ir.types[parameter(ir, c.function, work.edited).ty].element;
+    let owner = str("v", work.edited);
     if number && callee.left < 0 { reject(ir, n, "expected a call with a number"); }
     let first = ir.nodes[callee.right].first;
     out.append("S.chain(");
@@ -11111,7 +11111,7 @@ fn emit_field_call(c: Context, id: i64, bytes: bool, work: Work&, out: u8[>..]&,
     let root = ir.symbols[n.symbol].declaration;
     let f = ir.nodes[root];
     // Outside a procedure the record is the first parameter.
-    let owner = str("v", work.written);
+    let owner = str("v", work.edited);
     let place = if bytes || written_slot(ir, f) < 0 { 0 } else { written_slot(ir, f) };
     if f.first < 0 || (bytes && ir.nodes[f.first].ty != ir.nodes[n.first].ty) ||
        (n.ty == 0) != (f.left < 0) { reject(ir, n, "wrong call signature"); }
@@ -11121,7 +11121,7 @@ fn emit_field_call(c: Context, id: i64, bytes: bool, work: Work&, out: u8[>..]&,
     out.append(str("fn", root, "("));
     if bytes {
         let base, ordinal = member(c, ir.nodes[n.first], work, true);
-        if base != work.written || !buffer_type(ir, ir.nodes[n.first].ty) { reject(ir, n, "expected byte field"); }
+        if base != work.edited || !buffer_type(ir, ir.nodes[n.first].ty) { reject(ir, n, "expected byte field"); }
         let symbol = ir.nodes[n.first].symbol;
         if work.byte_field >= 0 && work.byte_field != symbol { reject(ir, n, "different output field"); }
         work.byte_field = symbol;
@@ -11140,7 +11140,7 @@ fn emit_field_call(c: Context, id: i64, bytes: bool, work: Work&, out: u8[>..]&,
             if given.ty != formal.ty && (ir.types[formal.ty].flags != 4 || ir.types[formal.ty].element != ir.types[given.ty].element) {
                 reject(ir, n, "wrong call signature");
             }
-            if (slot == work.written) != (position == place) { reject(ir, n, "different table owner"); }
+            if (slot == work.edited) != (position == place) { reject(ir, n, "different table owner"); }
             out.append(str("v", slot));
         } else {
             if given.ty != formal.ty || (given.ty != I64 && given.ty != BOOL &&
