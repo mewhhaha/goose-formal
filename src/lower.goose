@@ -1029,7 +1029,7 @@ fn plain_update(ir: IR, first: i64) -> bool {
             // A callee that takes one of the record's arrays appends to it.
             var arg = n.first;
             while arg >= 0 {
-                let kind = ir.types[ir.nodes[arg].ty].kind;
+                let kind = if ir.nodes[arg].ty >= 0 { ir.types[ir.nodes[arg].ty].kind } else { 0 };
                 if ir.nodes[arg].kind == N_MEMBER && (kind == 6 || kind == 7) { return false; }
                 arg = ir.nodes[arg].next;
             }
