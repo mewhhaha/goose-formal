@@ -483,7 +483,7 @@ def audit_limited(kernel, target, callees, queries, deep=None):
     for i, query in zip(limited, queries):
         callee = callees.get(i)
         arity = len(query["params"])
-        if (not callee or callee.get("runtime") or callee.get("result_abi") or not 2 <= arity <= 5 or "last" in query["deep"] and arity != 3
+        if (not callee or callee.get("runtime") or callee.get("result_abi") or not 2 <= arity <= (6 if "marks" in query["deep"] else 5) or "last" in query["deep"] and arity != 3
                 or len(callee["parameters"]) != arity or callee["parameters"][1:] != ["i64"] * (arity - 1)
                 or callee["results"] != ["bool"]):
             raise ValueError("invalid recursive query signature")
@@ -491,15 +491,20 @@ def audit_limited(kernel, target, callees, queries, deep=None):
         if (f"\nTarget_3a_target{i} : Wasm_3a_Immediate =\n  {index}\n" not in kernel or
                 f"\nTarget_3a_return{i} : Wasm_3a_Code =\n  (.Wasm_3a_End, ())\n" not in kernel):
             raise ValueError("recursive query leaf differs from the original function")
-        child = recursive_edge(f"Target_3a_callee{i}", f"Target_3a_target{i}", arity)
+        child = recursive_edge(f"Target_3a_callee{i}", f"Target_3a_target{i}", arity, "marks" in query["deep"])
         if f"Target_3a_direct{i} : {{{child} == (.True, ()) : Bool}} =" not in lines:
             raise ValueError("missing direct recursive call")
         counts[i] = len(query["deep"]["targets"])
     return counts
 
 
-def recursive_edge(code, index, arity):
-    """The test for a call of a function to itself, outside its loops."""
+def recursive_edge(code, index, arity, marks=False):
+    """The test for a call of a function to itself.
+
+    It is outside the loops, except in a query that marks its rows.
+    """
+    if marks:
+        return f"(Encode_3a_site__as {code} +{index} +{nat(arity)} +(.False, ()) +(.True, ()))"
     if arity > 3:
         return f"(Encode_3a_site__as {code} +{index} +{nat(arity)} +(.True, ()) +(.False, ()))"
     return f"(Encode_3a_{'depth' if arity == 3 else 'direct'}__child {code} +{index})"
@@ -576,7 +581,7 @@ def audit_links(kernel, module, target, functions=None, deep=None, limited=()):
         if not descent and not deep and not layered and theorem not in kernel.splitlines():
             raise ValueError("missing direct field-loop self call")
         leaf = (f"{site}+{nat(arity)} +(.True, ()) +(.False, ()))" if nest else
-                recursive_edge("Target_3a_code", "Target_3a_recursion", arity))
+                recursive_edge("Target_3a_code", "Target_3a_recursion", arity, bool(deep) and "marks" in deep))
         if search and not lone and f"Target_3a_direct : {{{leaf} == (.True, ()) : Bool}} =" not in kernel.splitlines():
             raise ValueError("missing direct non-loop self call")
         if (f"\nTarget_3a_recursion : Wasm_3a_Immediate =\n  {index}\n" not in kernel or
@@ -2408,10 +2413,11 @@ def audit_inputs(kernel, signature, capture, function, target):
                 raise ValueError("recursive aggregate differs from the source traversal")
         if deep is not None and (target["recursive"] is not True or not projected or revision is not None
                 or fold is not None or search is not None or queries or root["results"] != [1] or target["results"] != ["bool"]
-                or not 2 <= len(root["params"]) <= 5 or root["slots"] != list(range(len(root["params"])))
+                or not 2 <= len(root["params"]) <= (6 if "marks" in deep else 5) or root["slots"] != list(range(len(root["params"])))
                 or root["params"] != [projected["id"], *[5] * (len(root["params"]) - 1)]
-                or set(deep) != {"last" if "last" in deep else "table", "targets"} or "last" in deep and len(root["params"]) != 3
-                or any(type(deep[k]) is not int or not 0 <= deep[k] < 254 for k in deep if k != "targets")
+                or set(deep) - {"marks"} != {"last" if "last" in deep else "table", "targets"}
+                or "marks" in deep and (deep["marks"] is not True or "last" in deep) or "last" in deep and len(root["params"]) != 3
+                or any(type(deep[k]) is not int or not 0 <= deep[k] < 254 for k in deep if k not in ("targets", "marks"))
                 or not deep["targets"] or len(set(deep["targets"])) != len(deep["targets"])):
             raise ValueError("wrong depth-limited receiver, parameters or calls")
         if nest is not None and (target["recursive"] is not True or not projected or revision is not None

@@ -1530,6 +1530,9 @@ def compiler_runtime(name, folder):
     elif name == "opt_len_target_into":
         import record_answers
         record_answers.len_target(folder)
+    elif name == "opt_length_le":
+        import length_le
+        length_le.check(folder, GOOSEW)
     elif name == "opt_sym_const_ub":
         import constant_bound
         constant_bound.check(folder, GOOSEW)

@@ -956,7 +956,7 @@ def direct():
             recursion = recursion.replace("E.direct_child(", "E.depth_child(")
         if deep:
             recursion = recursion.replace("E.direct_child(code(),recursion())", self_call(
-                "code()", "recursion()", len(capture.evidence["functions"][0]["params"])))
+                "code()", "recursion()", capture.evidence["functions"][0]))
         if nest:
             count = len(capture.evidence["functions"][0]["params"])
             for law, inside, loops in (("E.self_call(code(),recursion(),False{})", "False", "True"),
@@ -973,11 +973,11 @@ def scan_loop():
   {{==}}
 
 """
-        for i in limited:
+        for i, query in zip(limited, limited_queries(capture.evidence["functions"])):
             definitions = (f"def target{i}() -> W.Immediate:\n  {groups(i)}\n\n"
                            f"def return{i}() -> W.Code:\n  W.End{{}}\n\n" + definitions)
             recursion += f"""law direct{i}:
-  {{{self_call(f"callee{i}()", f"target{i}()", arities[i])} == True{{}} : Bool}}
+  {{{self_call(f"callee{i}()", f"target{i}()", query)} == True{{}} : Bool}}
 
 def direct{i}():
   {{==}}
@@ -1042,8 +1042,10 @@ def backedge{i}():
 
 """
                 if counts[i] == 2 or below is not None:
+                    child = (f"E.site_as(callee{i}(),target{i}(),{arities[i]}n,False{{}},True{{}})" if arities[i] > 3 else
+                             f"E.direct_child(callee{i}(),target{i}())")
                     recursion += f"""law direct{i}:
-  {{E.direct_child(callee{i}(),target{i}()) == True{{}} : Bool}}
+  {{{child} == True{{}} : Bool}}
 
 def direct{i}():
   {{==}}
@@ -1328,8 +1330,15 @@ def writer_space(ir, functions, index=0):
     return reservation(functions[index]["root"])
 
 
-def self_call(code, index, arity):
-    """The test for a call of a function to itself, outside its loops."""
+def self_call(code, index, query):
+    """The test for a call of a bounded query to itself.
+
+    A query that marks its rows makes its calls in the loop over them, and
+    any other query makes at least one outside its loops.
+    """
+    arity = len(query["params"])
+    if "marks" in query["deep"]:
+        return f"E.site_as({code},{index},{arity}n,False{{}},True{{}})"
     if arity > 3:
         return f"E.site_as({code},{index},{arity}n,True{{}},False{{}})"
     return f"E.{'depth' if arity == 3 else 'direct'}_child({code},{index})"
@@ -1406,7 +1415,7 @@ def decode(ir, captured, source, indices, module):
         fn = functions[0]
         numbers = len(fn["params"]) - 1
         expect(fn["params"] == [fn["projected"]["id"], *[5] * numbers] and fn["slots"] == list(range(1 + numbers))
-               and (numbers == 2 if "last" in deep else 1 <= numbers <= 4)
+               and (numbers == 2 if "last" in deep else 1 <= numbers <= (5 if "marks" in deep else 4))
                and fn["results"] == [1]
                and "fold" not in fn and not search and fn.get("revision") is None and "result_abi" not in meta,
                "invalid depth-limited query ABI")
