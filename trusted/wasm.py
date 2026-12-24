@@ -626,7 +626,7 @@ class Target:
     metadata: dict
     bodies: dict
 
-    def modules(self, capture, manual=False):
+    def modules(self, capture, manual=False, conditional=False):
         parameters = capture.parameters
         memory_import = "import ./Memory.bend as Memory\n" if capture.memory else ""
         names = [f"p{i}" for i in range(len(parameters))]
@@ -981,6 +981,11 @@ def direct{i}():
             root = ("nest" if nest else "clone" if depth else "search" if found else "descent" if "descent" in self.metadata
                     else "region" if nested else "image" if capture.predicate else "fold")
             roles[root] = ("code", "recursion")
+        if capture.placed:
+            queries = [i for i, b in ((b["function_index"], b["parameters"]) for b in self.metadata["callees"])
+                       if self.bodies[main].calls.count([i, len(b)]) and len(b) == 2 and b[1] == "i64"]
+            if len(queries) == 1:
+                definitions += f"\n\ndef search_body() -> W.Code:\n  callee{queries[0]}()"
         if nested:
             classifiers = [b["function_index"] for b in (self.metadata, *self.metadata["callees"])
                            if b["name"] == "cc_image_type"]
@@ -1023,6 +1028,15 @@ def limits():
 
 """
         hole = "S.predicate(_)" if capture.predicate else "_"
+        # The machine for index arrays counts its loops by the lengths of the
+        # arrays, so its theorem speaks about inputs that satisfy the entry
+        # condition. The certified statement has the same premise.
+        premise, granted = "", []
+        if capture.placed:
+            expect(manual and conditional, "a function that places rows in index arrays needs an entry condition and a proof")
+            premise = f"  for allowed: {{G.eval(Requires.entry(), C.inputs({args}), S.Exact{{}}) == S.bit(True{{}}) : S.Value}}\n"
+            granted = ["allowed"]
+            memory_import += "import ./Requires.bend as Requires\n"
         reusable = binder.replace("for ", "for +")
         arguments = ", ".join(names + ["m"])
         implementation = "" if manual else f"def execution({arguments}):\n{body}\n"
@@ -1032,8 +1046,9 @@ def limits():
         # already transports Model.run through the source translation proof.
         transfer = (f"preservation({args}, m, answer, ok)" if manual
                     else f"R.{lemma}(C.tree(), C.inputs({args}), m, answer, ok)")
-        finish = f"""def {prefix}compiled({arguments}, answer, ok):
-  %Equal.sym(S.Value, {invocation}, {goose}, {prefix}execution({arguments})) : {{{hole} == {success} : {result}}}
+        given = ", ".join([arguments] + granted)
+        finish = f"""def {prefix}compiled({given}, answer, ok):
+  %Equal.sym(S.Value, {invocation}, {goose}, {prefix}execution({given})) : {{{hole} == {success} : {result}}}
   {transfer}
 """
         # An existing-row proof can execute on arbitrary words first, then
@@ -1078,12 +1093,12 @@ def scratch():
 
 {limits}{recursion}law execution:
 {binder}  for m: Nat
-  {{{wasm} == {goose} : S.Value}}
+{premise}  {{{wasm} == {goose} : S.Value}}
 
 {implementation}
 law compiled:
 {reusable}  for +m: Nat
-  for answer: {payload}
+{premise}  for answer: {payload}
   for ok: {{Model.run({args}) == {success} : {result}}}
   {{{observed} == {success} : {result}}}
 

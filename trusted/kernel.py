@@ -2332,6 +2332,33 @@ def audit_inputs(kernel, signature, capture, function, target):
                                or any(k in root for k in ("link", "guarded_push", "emission", "row_argument", "edit_append",
                                                        "keyed", "pushes"))):
         raise ValueError("invalid update of several tables")
+    placed = root.get("placed")
+    if any("placed" in f for f in capture["functions"][1:]):
+        raise ValueError("nested stores of row numbers")
+    if "placed" in root:
+        # Every other function of the capture is a query of the same record.
+        if (not isinstance(placed, dict) or set(placed) != {"literals", "rows", "arrays", "scalars"}
+                or type(placed["rows"]) is not int or any(
+                    type(placed[k]) is not list or any(type(i) is not int for i in placed[k]) or placed[k] != sorted(set(placed[k]))
+                    for k in ("arrays", "scalars"))
+                or not placed["arrays"] or placed["rows"] in placed["arrays"] or len(placed["scalars"]) > 1
+                or type(placed["literals"]) is not list or not placed["literals"]
+                or not projected or "others" in projected or projected["name"].startswith("const ")
+                or root["results"] != [5] or root["params"][0] != projected["id"]
+                or any(t not in TYPES or t == 12 for t in root["params"][1:]) or capture.get("globals")
+                or set(root) - {"root", "function", "source", "index", "params", "slots", "results", "reference",
+                                "projected", "traversal", "walk", "row_constructor", "placed"}
+                or any(f["results"] != [5] or set(f) - {"root", "function", "source", "index", "params", "slots", "results",
+                                                       "reference", "projected", "traversal", "walk"}
+                       for f in capture["functions"][1:])
+                or {f["ordinal"]: (f["table"]["mode"], bool(f["table"].get("grow")), bool(f["table"].get("append")))
+                    if "table" in f else None for f in projected["observed"]} != {
+                    f["ordinal"]: ("dynamic", f["ordinal"] in placed["arrays"], f["ordinal"] == placed["rows"])
+                    if "table" in f else None for f in projected["observed"]}
+                or [f["ordinal"] for f in projected["observed"] if "table" not in f] != placed["scalars"]
+                or {placed["rows"], *placed["arrays"]} - {f["ordinal"] for f in projected["observed"] if "table" in f}):
+            raise ValueError("invalid index arrays beside a table")
+        placed = {k: placed[k] for k in ("rows", "arrays", "scalars")}
     rebuild = root.get("rebuild")
     if "rebuild" in root:
         # The root is the rebuild itself or calls it through functions that
@@ -2470,7 +2497,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                 raise ValueError("invalid array of collected numbers")
         elif signature.get("collected") is not None:
             raise ValueError("invalid array of collected numbers")
-        grown = [f["ordinal"] for f in fields if f.get("table", {}).get("grow") and collected is None]
+        grown = [f["ordinal"] for f in fields if f.get("table", {}).get("grow") and collected is None and placed is None]
         if grown != (resized or []) or (resized is not None and (
                 len(records) != 1 or read_only(records[0]) or len(grown) != len(fields)
                 or any(t not in TYPES or t == 12 for t in params[len(fields):]))):
@@ -2594,7 +2621,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             or signature.get("trace") != trace or type(signature.get("trace")) is not type(trace)
             or signature.get("report") != report or type(signature.get("report")) is not type(report)
             or signature.get("rewrites") != rewrites
-            or signature.get("rebuild") != rebuild
+            or signature.get("rebuild") != rebuild or signature.get("placed") != placed
             or signature.get("extension") != extension
             or signature.get("receiver") != receiver or type(signature.get("receiver")) is not type(receiver)
             or signature.get("reference") != ref or signature["memory"] != memory
@@ -3266,6 +3293,8 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             runner = f"(Wasm_3a_run__resizes +Target_3a_code +{slots} x{m})"
             if signature.get("lists") is not None:
                 runner = f"(Wasm_3a_run__lists +Target_3a_code +{slots} x{m} +{nat(signature['lists'], 8191)})"
+        elif signature.get("placed"):
+            runner = f"(Wasm_3a_run__placed +Target_3a_code +{slots} x{m})"
         elif signature.get("collected") is not None:
             position = nat(signature["collected"]["parameter"])
             visits = nat(0)
@@ -3344,6 +3373,15 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
         expected["Target_3a_execution"] = (bind(inputs)
             + f"{{{runner} == {evaluate(m)} : Semantics_3a_Value}}")
         expected["Target_3a_compiled"] = transfer(inputs, runner, True)
+        if signature.get("placed"):
+            # Both theorems have the premise of the certified statement.
+            if not conditional:
+                raise ValueError("rows in index arrays need an entry condition")
+            i = len(inputs)
+            expected["Target_3a_execution"] = (bind(inputs) + f"∀x{i} : {condition} -> "
+                + f"{{{runner} == {evaluate(m)} : Semantics_3a_Value}}")
+            expected["Target_3a_compiled"] = (bind(inputs, True) + f"∀x{i} : {condition} -> ∀x{i+1} : {payload} -> "
+                + f"∀x{i+2} : {answers(model, i+1)} -> " + answers(observe(runner), i+1))
     i = len(inputs) + int(conditional)
     expected["certified"] = (domain(inputs) + f"(Exists -{payload} -λ-x{i} => "
                              + f"(Pair -{answers(model, i)} -{answers(observe(runner), i)}))")

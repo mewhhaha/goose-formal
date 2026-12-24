@@ -130,7 +130,7 @@ law {law}:
 def Safety.total({total_args}):
 {automatic(capture, names[:len(capture.parameters)])}
 """
-    params = ", ".join(names + ["m"])
+    params = ", ".join(names + ["m"] + (extra if target and capture.placed else []))
     modules["Verify.bend"] = check + f"""
 law certified:
 {context}  for +m: Nat

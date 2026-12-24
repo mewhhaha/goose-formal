@@ -548,6 +548,8 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                           **({"report": captured.report} if captured.report is not None else {}),
                           **({"rewrites": captured.rewrites} if captured.rewrites else {}),
                           **({"rebuild": captured.rebuild} if captured.rebuild else {}),
+                          **({"placed": {k: captured.placed[k] for k in ("rows", "arrays", "scalars")}}
+                             if captured.placed else {}),
                           **({"receiver": captured.receiver} if captured.receiver is not None else {}),
                           **({"extension": captured.extension} if captured.extension else {}),
                           **({"projected": captured.projected} if captured.projected else {}),
@@ -701,7 +703,7 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
         # The path search relates an error report to the source on its own.
         derived = not generate and captured.report is not None and not (proofs / "BACKEND.bend").is_file()
         external = split or derived or backend is not None or (not generate and (proofs / "BACKEND.bend").is_file())
-        modules["Target.bend"], finish = quoted.modules(captured, external)
+        modules["Target.bend"], finish = quoted.modules(captured, external, bool(contracts and contracts.entry))
         imports = "import ./Target.bend as Target\n"
         if external:
             if backend is not None:
@@ -953,6 +955,19 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "Both reservations lie below the pool control block, "
                 "within current memory of fewer than 65536 pages, and no length exceeds u32. Neither table moves. "
                 "Earlier stores are visible to later loads.")
+        elif captured.placed:
+            keys = [f["ordinal"] for f in captured.fields]
+            rows = f"p{keys.index(captured.placed['rows'])}"
+            arrays = " and ".join(f"p{keys.index(k)}" for k in captured.placed["arrays"])
+            receipt["assumptions"].append(
+                "The exclusive receiver, the dynamic headers, every payload, pool and scratch are pairwise disjoint. "
+                "The result is the answer with the complete projected receiver. "
+                f"Tables {arrays} and {rows} each own their pool, whose cursor is the end of their last row and at or above "
+                "the pool floor. The remaining reservation of each one holds every row that the function gives it at any time, "
+                "counted from its base when the array is cleared first. "
+                "All reservations lie below the pool control block, within current memory of fewer than 65536 pages. "
+                "No table moves. Every other table is preserved. Earlier stores are visible to later loads. "
+                "The Wasm theorem holds under the entry condition.")
         elif captured.rewrites:
             receipt["assumptions"].append(
                 "The exclusive receiver, the dynamic headers, their live payloads and scratch are pairwise disjoint. "

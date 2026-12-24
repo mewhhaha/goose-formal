@@ -29,6 +29,10 @@ def head(p: Place, i: Nat) -> Nat:
 def code() -> W.Code:
   Target.code()
 
+# The search that the body calls three times.
+def search() -> W.Code:
+  Target.search_body()
+
 def number_columns() -> W.Slot:
   W.Column{0n,0n,W.Dword{},W.Unknown{}}
 
