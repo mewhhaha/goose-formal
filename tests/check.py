@@ -4315,6 +4315,8 @@ def writer_checks(work):
     loop_sources.verify(GOOSEW)
     import loop_limits
     loop_limits.fixture(GOOSEW)
+    import local_lists
+    local_lists.fixture(GOOSEW)
     checked_casts(work)
     import list_links
     list_links.fixture(work)
