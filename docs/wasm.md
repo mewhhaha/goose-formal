@@ -1724,6 +1724,11 @@ function with an `i64` result returns it beside that trace. The result has to
 be a constant or a local when an error is reported. The caller itself only
 reads its record.
 
+The path search proves the agreement of source and target on its own, also
+beside a manual proof of the source laws. [`region_sum`](../examples/reports/region_sum)
+needs such a proof: its guard `left > MAX - right` excludes the overflow of
+`left + right`.
+
 Such a theorem says when an error is reported, for which token and with which
 message. It says nothing about the effect of `diagnose`, so it is incomplete.
 Its receipt names the open call under `assumes`, and so must its plan entry.
@@ -1790,6 +1795,19 @@ The proof checks restoration of global 0 and leaves scratch contents
 unspecified. Runtime checks prefill the output with nonzero bytes,
 read the actual global before and after each call, and compare all
 linear memory outside the reserved area.
+
+## Updating several slices of one record
+
+`run_mixed` runs a function that writes scalar fields and rows of several
+slices of one record, such as
+[`opt_collect_fact`](../examples/optimizer/collect-fact). The record, its
+slices and a scratch frame under the stack pointer are separate places.
+The function can build a row in that frame and copy it over an existing
+row. The copy is accepted only if the cells written before it fill the
+row without a gap. One loop at the top level can search a table of slots,
+with at most one visit for each row and one more. A run that needs
+more visits is a fault. A normal return requires the restored stack
+pointer and an empty operand stack.
 
 ## Updating an existing byte
 

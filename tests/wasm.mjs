@@ -40,7 +40,7 @@ import { fallsThrough, runBranches } from "./fall_through.mjs";
 import { placed, recordPositions } from "./record_positions.mjs";
 import { byValue, recordValues } from "./record_values.mjs";
 import { scanRegion } from "./scan_region.mjs";
-import { byteCursor, cursorMatch } from "./byte_cursor.mjs";
+import { boundedLength, byteCursor, cursorMatch } from "./byte_cursor.mjs";
 import { cacheRound, typeHash } from "./cache_round.mjs";
 import { cellMasks, dirtyList, idleGrowth, innerRead, islandCount, liveCell, pairWrites } from "./pair_writes.mjs";
 import { decimal } from "./decimal_text.mjs";
@@ -286,7 +286,7 @@ function programTables(nodes, types, symbols, destinations) {
                             ["next", 32, 32], ["left", 36, 32], ["right", 40, 32], ["third", 44, 32],
                             ["type", 48, 32], ["symbol", 52, 32], ["scope", 56, 32], ["aux", 60, 32]]);
   rows(20, 1093, 180, types, [["kind", 0], ["element", 8], ["count", 16], ["declaration", 24], ["first", 32],
-                               ["flags", 40], ["size", 56], ["array", 72], ["storage", 80],
+                               ["flags", 40], ["size", 56], ["array", 72], ["storage", 80], ["linear", 145, 8],
                                ["length", 88], ["pool", 104], ["indexType", 112], ["tail", 128], ["memo", 152],
                                ["memoId", 160, 32], ["memoFlags", 164, 32]]);
   rows(48, 1133, 112, symbols, [["token", 0], ["type", 8], ["node", 16], ["flags", 40], ["next", 48], ["owner", 56], ["index", 72],
@@ -3940,6 +3940,107 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   byteCursor(name, call, instance.exports.memory);
 } else if (name === "cache_expect") {
   cursorMatch(name, call, instance.exports.memory);
+} else if (name === "life_isl_get_len") {
+  boundedLength(name, call, instance.exports.memory);
+} else if (name === "parse_rebase_index") {
+  // Only an index into this file moves. The negative ones mean "none".
+  const edges = [-(2 ** 31), -(2 ** 31) + 1, -65537, -2, -1, 0, 1, 2, 65536, 2 ** 30, 2 ** 31 - 2, 2 ** 31 - 1];
+  let moved = 0, kept = 0;
+  for (const index of edges) for (const base of edges) {
+    const sum = index < 0 ? index : index + base;
+    // The entry condition excludes sums past i32, which -O2 doesn't check.
+    if (sum > 2 ** 31 - 1) continue;
+    assert.equal(call(index, base), sum, `${index} from ${base}`);
+    index < 0 ? kept++ : moved++;
+  }
+  assert(moved > 0 && kept > 0);
+  console.log(name, {moved, kept});
+} else if (name === "cg_numeric_opcode") {
+  // Opcodes from the Wasm specification, signed and unsigned. Floats have no
+  // integer-only operators, and any other operator has no opcode.
+  const operators = {eq: [37, 19], ne: [38, 20], lt: [39], gt: [40], le: [41], ge: [42], add: [21], sub: [22],
+                     mul: [23], div: [24], rem: [25], and: [49], or: [50], xor: [51], shl: [43], shr: [44]};
+  const i32 = {eq: [0x46], ne: [0x47], lt: [0x48, 0x49], gt: [0x4a, 0x4b], le: [0x4c, 0x4d], ge: [0x4e, 0x4f],
+               add: [0x6a], sub: [0x6b], mul: [0x6c], div: [0x6d, 0x6e], rem: [0x6f, 0x70], and: [0x71], or: [0x72],
+               xor: [0x73], shl: [0x74], shr: [0x75, 0x76]};
+  const i64 = {eq: [0x51], ne: [0x52], lt: [0x53, 0x54], gt: [0x55, 0x56], le: [0x57, 0x58], ge: [0x59, 0x5a],
+               add: [0x7c], sub: [0x7d], mul: [0x7e], div: [0x7f, 0x80], rem: [0x81, 0x82], and: [0x83], or: [0x84],
+               xor: [0x85], shl: [0x86], shr: [0x87, 0x88]};
+  const f32 = {eq: [0x5b], ne: [0x5c], lt: [0x5d], gt: [0x5e], le: [0x5f], ge: [0x60],
+               add: [0x92], sub: [0x93], mul: [0x94], div: [0x95]};
+  const f64 = {eq: [0x61], ne: [0x62], lt: [0x63], gt: [0x64], le: [0x65], ge: [0x66],
+               add: [0xa0], sub: [0xa1], mul: [0xa2], div: [0xa3]};
+  const tokens = new Map(Object.entries(operators).flatMap(([key, ids]) => ids.map(id => [BigInt(id), key])));
+  const others = [-(1n << 63n), -1n, 1n << 32n, (1n << 32n) + 21n, (1n << 63n) - 1n];
+  let opcodes = 0, none = 0;
+  for (const op of [...Array(80).keys()].map(BigInt).concat(others)) {
+    for (const [width, table] of [[0x7fn, i32], [0x7en, i64], [0x7dn, f32], [0x7cn, f64], [0n, i32], [-1n, i32]]) {
+      for (const unsigned of [0, 1]) {
+        // The compiler spells .== and .!= only for integers.
+        const key = table === f32 || table === f64 ? op !== 19n && op !== 20n && tokens.get(op) : tokens.get(op);
+        const codes = table[key];
+        assert.equal(call(op, width, unsigned), BigInt(codes ? codes.at(unsigned * (codes.length - 1)) : 0),
+                     `${key ?? op} at ${width}, unsigned ${unsigned}`);
+        codes ? opcodes++ : none++;
+      }
+    }
+  }
+  assert(opcodes > 0 && none > 0);
+  console.log(name, {opcodes, none});
+} else if (["wchk_decode_node", "wchk_decode_scope"].includes(name)) {
+  // -1 means "none", other codes count up from one base or down from another.
+  const node = name === "wchk_decode_node";
+  const edges = [-(2 ** 31), -(2 ** 31) + 1, -65537, -4, -3, -2, -1, 0, 1, 2, 65536, 2 ** 31 - 1];
+  const bases = [-(1n << 40n), -(1n << 31n), -1n, 0n, 1n, 77n, 1n << 30n, (1n << 31n) - 1n, 1n << 40n];
+  let answers = 0;
+  for (const code of edges) for (const one of bases) for (const two of bases) {
+    const n = BigInt(code);
+    const expected = code === -1 ? -1n
+      : node ? (code >= 0 ? one + n : two - n - 2n)
+      : code === -2 ? one : code >= 0 ? n : two - n - 3n;
+    // The entry condition excludes answers outside i32, which -O2 doesn't check.
+    if (BigInt.asIntN(32, expected) !== expected) continue;
+    assert.equal(call(code, one, two), Number(expected), `${code} from ${one} or ${two}`);
+    answers++;
+  }
+  assert(answers > 300);
+  console.log(name, answers, "decoded references passed");
+} else if (name === "cg_inline_array_receiver") {
+  // Type IDs below 13 are builtins, whatever their row holds.
+  const [variable, limited, grow, growShrink] = [1n, 2n, 3n, 4n];
+  const shapes = [];
+  for (const kind of [5n, 6n, 0n]) for (const array of [0n, variable, limited, grow, growShrink, 5n, -1n]) {
+    for (const count of [-1n, 0n, 9n]) shapes.push({kind, array, count});
+  }
+  const types = [...Array(13).fill({kind: 5n, array: variable, count: -1n}), ...shapes];
+  const {p, bytes, readOnly} = programTables([], types, []);
+  const destination = 1501;
+  assert(bytes.length - 180 * types.length > destination + 100);
+  const probes = [-(1n << 63n), -1n, 0n, 12n, ...shapes.map((_, i) => BigInt(13 + i)),
+                  BigInt(types.length), 1n << 32n, (1n << 63n) - 1n];
+  const owner = id => {
+    if (id < 13n || id >= BigInt(types.length)) return null;
+    const type = types[Number(id)];
+    const owned = [variable, grow, growShrink].includes(type.array) || (type.array === limited && type.count < 0n);
+    return type.kind === 5n && owned ? type.array : null;
+  };
+  let yes = 0, no = 0;
+  for (const target of probes) for (const elements of [0, 1]) {
+    bytes.fill(0x5b, destination, destination + 67);
+    bytes.writeBigInt64LE(target, destination);
+    bytes.writeUInt8(elements, destination + 24);
+    const receiving = owner(target);
+    readOnly(() => {
+      for (const natural of probes) {
+        const expected = owner(natural) === variable && receiving !== null
+          && (elements === 1 || receiving !== variable);
+        assert.equal(call(p, natural, destination), Number(expected), `${natural} into ${target}`);
+        expected ? yes++ : no++;
+      }
+    });
+  }
+  assert(yes > 0 && no > 0);
+  console.log(name, {yes, no});
 } else if (["cache_parse_uint", "driver_number", "driver_size"].includes(name)) {
   decimal(name, call, instance.exports.memory);
 } else if (["cache_sip_round", "cache_sp_i64", "cache_sp_u8", "cache_sp_bytes"].includes(name)) {
