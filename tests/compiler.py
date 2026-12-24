@@ -170,6 +170,8 @@ def check(path):
         line_count.check(module.parent)
         import record_diagnostic
         record_diagnostic.check(module.parent)
+        import open_calls
+        open_calls.check(checkout / "selfhost/main.goose")
     altered_reports(report, checkout)
     assert entry["max_pages"] == modulecheck.SELFHOST_PAGES
     if report["self_compile"] is not None:

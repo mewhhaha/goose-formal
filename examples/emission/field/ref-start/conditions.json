@@ -1,0 +1,3 @@
+[
+  {"function": "cc_ref_start", "requires": ["add-safe", ["field", "f", "serial"], 1]}
+]

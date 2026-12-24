@@ -398,6 +398,15 @@ proved for both of its calls, and that of `type_hash_of` for its one call.
 Stored hashes of old types are kept. A
 change to an indexed type has to go through `type_reindex`.
 
+### Look up a hash bucket
+
+[`type_find`](../examples/tables/type-find) synchronizes the index and
+returns the first row in the bucket of a hash. Its
+[condition](../examples/tables/type-find/conditions.json) is the one of
+`type_index_sync` and at least one bucket: the index has buckets already or
+there is a type that it does not cover yet. The [law](../examples/tables/type-find/LAWS.bend)
+gives the answer and the record after the call.
+
 ### Beside a record update
 
 A void body that edits its record can also make one call to a stream
@@ -718,12 +727,13 @@ arithmetic, because it reads their types as soon as it knows the operator.
 ### Recursion bounded by the rows
 
 A query on a record and a row has no depth. It may still call itself
-when its first statement tests `node < 0` and its second one binds
-the row at `node` to an immutable local, as in the
+when its first statement after any guards binds the row at `node` to an
+immutable local, or a column of that row, as in the
 [check for closed control flow](../examples/checker/bottom). The capture
 then allows one call more than the table has rows. A path that visits no
-row twice never needs more, and the last call is the one that returns at
-a negative index. A call beyond that number faults.
+row twice never needs more, and only the last call can have an index
+without a row. A guard has to answer that call, because the read of the
+row would fault. A call beyond that number faults too.
 
 ```json
 ["ends", ["field", "p", "nodes"], "node", [
@@ -741,9 +751,32 @@ reaches may hold anything. A route can be followed more often than the
 query does. Here the first one also covers a block that a jump can leave
 early, for which the query answers without a call.
 
+Such a query can also loop over the children of its row, as
+[`cg_index_effects`](../examples/codegen/recursive/index-effects.json) does:
+
+```goose
+var child = n.first;
+while child >= 0 {
+    if cg_index_effects(p, child) { return true; }
+    child = p.nodes[child].next;
+}
+```
+
+The body may start with immutable locals. Then it needs at least one
+guard, and all of them have to return the same answer. The last statement
+moves the cursor along a link. Only the tests of the guards can hold
+nested calls. Each start of a loop gets one visit more than its table has
+rows, apart from the bound on the calls, and a visit beyond that number
+faults. The condition has to name the first child and the `next` link as
+routes. It then covers the later children too, although the query may
+stop at an earlier one. A function body that the parser has not read yet
+keeps a token number in `left`, so a condition that follows `left` from
+every row does not cover such a tree.
+
 A query of this kind needs no handwritten proof when its condition is a
 single `ends`, it calls only itself and the plan gives no expected
-result. With `"auto": true` in the plan
+result. It may hold one loop, and the first child must come from its own
+row. With `"auto": true` in the plan
 or `--auto`, the [recursive proof generator](../proof_recursion.py)
 writes the laws for all levels of calls by induction on their number:
 
@@ -1301,6 +1334,25 @@ width of its own, so it cannot be the start.
 [`check_in_defer_body`](../examples/tables/defer_body/conditions.json)
 uses one such walk for the entries of an inline table, from the count in
 a record field minus one, and another for the enclosing functions.
+
+### A search of hash slots
+
+`["probe", slots, rows, column, key, start, free, found]` follows open
+addressing with linear steps. `slots` is an observed `i32[:]` field, and
+each nonnegative slot holds a row number of `rows`. A negative slot is
+free. The search begins at the i64 expression `start` and moves from
+slot `i` to `(i + 1) & (len(slots) - 1)`. It ends at a free slot, where
+`free` must hold, or at a slot whose row has `key` in the i64 `column`,
+where `found` must hold. Both conditions can use `$slot` for the slot
+number, and `found` can use `$entry` for the row number.
+
+The number of slots bounds the search. A table without a free slot and
+without the key makes the condition a fault, and so does a slot or a row
+number outside its table. Unlike `linear-table`, the condition asks
+nothing of the slots that the search doesn't visit.
+[`opt_collect_fact`](../examples/optimizer/collect-fact/conditions.json)
+uses it to ask for a spare row at a free slot and for a sum that fits at
+a known symbol. Its [tests](../tests/collect_fact.py) alter each argument.
 
 ### A cursor that waits for a cache write
 
@@ -2011,12 +2063,14 @@ a parameter or a JSON array with the operation first.
 | `["i64.shl", x, n]` | Left shift of an i64 by a constant from 0 to 63, retaining the low 64 bits |
 | `["i64.shr", x, n]` | Arithmetic right shift of an i64 by a constant from 0 to 63 |
 | `["i64.or", x, y]` | Bitwise OR with an i64 result |
+| `["i64.xor", x, y]` | Bitwise exclusive OR with an i64 result |
 | `["i64.and", x, y]` | Bitwise AND with an i64 result, usable in signed arithmetic |
 | `["mask", width, a, b]` | Bitwise AND of the two words truncated to 8, 16, 32 or 64 bits |
 | `["<=", a, b]` and `<`, `>`, `>=`, `==`, `!=` | Compare natural magnitudes. Equality and inequality also accept two Booleans. |
 | `["negative", x]`, `["positive", x]` | Strict signed comparison of an i32 or i64 with zero |
 | `["with-key", key, cell, predicate]` | Read an observed i64 column indexed by the i64 parameter `key`, then [rebind that parameter](#guarded-field-scans) only inside the Boolean predicate |
 | `["linear-table", slots, rows]` | The [slot array](../examples/tables/probe) has a power-of-two length below 2^63, contains a zero, and every entry is a nonnegative i32 no larger than the row count |
+| `["probe", slots, rows, column, key, start, free, found]` | [A search of hash slots](#a-search-of-hash-slots) from i64 slot `start` that ends at a free slot or at the row with this key |
 | `["bitmap", data, summary, after]` | [Consistent bitmap arrays and a valid signed cursor](#bitmap-scans) |
 | `["visits", table, start, depth, last, routes]` | [Every row on the routes](#recursion-with-a-depth-limit) from a start row exists, down to the last depth. The depth is a parameter or `0` |
 | `["ends", table, start, routes]` | [Every path on the routes](#recursion-bounded-by-the-rows) from a start row finds its rows and comes to an end |

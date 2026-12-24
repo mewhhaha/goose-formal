@@ -33,17 +33,34 @@ def append(+code: W.Code) -> W.Code:
 def pair() -> W.Slot:
   W.Column{0n,0n,W.Word{},W.Column{8n,1n,W.Word{},W.Unknown{}}}
 
-def identity() -> W.Slot:
-  W.Column{0n,0n,W.Word{},W.Column{8n,1n,W.Word{},W.Column{16n,2n,W.Word{},W.Column{24n,3n,W.Word{},W.Column{40n,5n,W.Word{},W.Unknown{}}}}}}
+# Where the types start, and which columns behind their kind the function
+# reads. The hash needs the first layout. A caller can read more.
+type Layout is Data:
+  Hashed{}
 
-def types(d: Nat, h: Nat, t: List<&2,List<&2,Nat>>) -> W.Slot:
-  W.Header{h,W.Rows{d,180n,identity(),t}}
+type Place is Data:
+  Place{data: Nat, layout: Layout}
+
+def data(d: Place) -> Nat:
+  match d:
+    case Place{at,k}: at
+
+def columns(d: Place) -> W.Slot:
+  match d:
+    case Place{at,Hashed{}}:
+      W.Column{8n,1n,W.Word{},W.Column{16n,2n,W.Word{},W.Column{24n,3n,W.Word{},W.Column{40n,5n,W.Word{},W.Unknown{}}}}}
+
+def identity(d: Place) -> W.Slot:
+  W.Column{0n,0n,W.Word{},columns(d)}
+
+def types(+d: Place, h: Nat, t: List<&2,List<&2,Nat>>) -> W.Slot:
+  W.Header{h,W.Rows{data(d),180n,identity(d),t}}
 
 def grown(+at: Nat, d: Nat, h: Nat, rows: List<&2,List<&2,Nat>>) -> W.Slot:
   W.Header{h,W.Rows{d,16n,W.Growable{at,pair()},rows}}
 
 def fields(+t: List<&2,List<&2,Nat>>, +a: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +n: Nat,
-           d0: Nat, h0: Nat, d1: Nat, h1: Nat, d2: Nat, h2: Nat) -> W.Slot:
+           d0: Place, h0: Nat, d1: Nat, h1: Nat, d2: Nat, h2: Nat) -> W.Slot:
   W.Entry{20n,5n,types(d0,h0,t),W.Entry{68n,16n,grown(68n,d1,h1,a),W.Entry{72n,17n,grown(72n,d2,h2,b),
     W.Entry{76n,18n,W.Long{n},W.Unknown{}}}}}
 
@@ -93,7 +110,7 @@ def mixing(+code: W.Code) -> W.Code:
   C.block(83n,hashing(code))
 
 # The locals before the hash of a new row.
-def opened(+t: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +n: Nat, d0: Nat, h0: Nat, d2: Nat, h2: Nat, frame: W.Locals) -> W.Locals:
+def opened(+t: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +n: Nat, d0: Place, h0: Nat, d2: Nat, h2: Nat, frame: W.Locals) -> W.Locals:
   W.SetAt{13n,W.Frame{24n},W.SetAt{4n,W.Limit{True{},0n},W.SetAt{13n,W.Frame{16n},W.SetAt{12n,W.Frame{16n},
     W.SetAt{11n,grown(72n,d2,h2,b),W.SetAt{3n,W.Long{n},W.SetAt{11n,types(d0,h0,t),frame}}}}}}}
 
@@ -103,16 +120,15 @@ def called(+n: Nat, +r: Nat, +old: W.Slot, tail: W.Locals) -> W.Locals:
 def part(+t: List<&2,List<&2,Nat>>, +i: Nat, k: Nat) -> Nat:
   S.cell(S.row_at(t,i),k)
 
-def loaded(+t: List<&2,List<&2,Nat>>, +i: Nat) -> W.Slot:
-  W.RowData{180n,W.Cell{0n,W.Long{part(t,i,0n)},W.Cell{8n,W.Long{part(t,i,1n)},W.Cell{16n,W.Long{part(t,i,2n)},
-    W.Cell{24n,W.Long{part(t,i,3n)},W.Cell{40n,W.Long{part(t,i,5n)},W.Unknown{}}}}}}}
+def loaded(+d: Place, +t: List<&2,List<&2,Nat>>, +i: Nat) -> W.Slot:
+  W.RowData{180n,W.project(identity(d),S.row_at(t,i))}
 
 def keys(+k: Nat, +e: Nat, +c: Nat, +f: Nat, +d: Nat, tail: W.Locals) -> W.Locals:
   W.SetAt{8n,W.Long{d},W.SetAt{7n,W.Long{f},W.SetAt{6n,W.Long{c},W.SetAt{5n,W.Long{e},W.SetAt{4n,W.Long{k},tail}}}}}
 
-def row(+t: List<&2,List<&2,Nat>>, +i: Nat, +d: Nat, +h: Nat, tail: W.Locals) -> W.Locals:
+def row(+t: List<&2,List<&2,Nat>>, +i: Nat, +d: Place, +h: Nat, tail: W.Locals) -> W.Locals:
   keys(part(t,i,0n),part(t,i,1n),part(t,i,2n),part(t,i,5n),part(t,i,3n),
-    W.SetAt{14n,W.Record{Nat.add(d,Nat.mul(i,180n)),0n,loaded(t,i)},W.SetAt{5n,W.Rows{d,180n,identity(),t},W.SetAt{14n,types(d,h,t),tail}}})
+    W.SetAt{14n,W.Record{Nat.add(data(d),Nat.mul(i,180n)),0n,loaded(d,t,i)},W.SetAt{5n,W.Rows{data(d),180n,identity(d),t},W.SetAt{14n,types(d,h,t),tail}}})
 
 def tee(u: W.Slot, v: W.Slot, tail: W.Locals) -> W.Locals:
   W.SetAt{9n,u,W.SetAt{9n,v,tail}}
@@ -196,7 +212,7 @@ def publishing(+b: List<&2,List<&2,Nat>>, +h: Nat, f: W.Flow) -> W.Flow:
 def frame() -> W.State:
   W.Copying{W.Saved{},32n,W.Unknown{}}
 
-def begun(+t: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +n: Nat, +x: W.Slot, +y: W.Slot, +r: Nat, d0: Nat, h0: Nat, d2: Nat, h2: Nat, +old: W.Slot) -> W.Locals:
+def begun(+t: List<&2,List<&2,Nat>>, +b: List<&2,List<&2,Nat>>, +n: Nat, +x: W.Slot, +y: W.Slot, +r: Nat, d0: Place, h0: Nat, d2: Nat, h2: Nat, +old: W.Slot) -> W.Locals:
   called(n,r,old,opened(t,b,n,d0,h0,d2,h2,W.index_locals(W.Mutable{r,0n,old},x,y)))
 
 def published(+n: Nat, +b: List<&2,List<&2,Nat>>, +h: Nat, ls: W.Locals) -> W.Locals:
@@ -204,7 +220,7 @@ def published(+n: Nat, +b: List<&2,List<&2,Nat>>, +h: Nat, ls: W.Locals) -> W.Lo
     W.SetAt{4n,W.Long{16n},W.SetAt{13n,W.Enlarge{W.Longer{S.rows(b)}},W.SetAt{4n,W.Long{h},ls}}}}}}
 
 # The state after the nested update linked row n and the count moved on.
-def counted(+result: S.Value, +t: List<&2,List<&2,Nat>>, +n: Nat, d0: Nat, h0: Nat, d1: Nat, h1: Nat, d2: Nat, h2: Nat) -> W.IndexTurn:
+def counted(+result: S.Value, +t: List<&2,List<&2,Nat>>, +n: Nat, d0: Place, h0: Nat, d1: Nat, h1: Nat, d2: Nat, h2: Nat) -> W.IndexTurn:
   +k = S.sum(64n,n,1n)
   again(both(result),fields(t,buckets(result),links(result),k,d0,h0,d1,h1,d2,h2),W.Long{k},W.Long{16n})
 
