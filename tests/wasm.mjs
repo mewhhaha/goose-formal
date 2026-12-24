@@ -12,6 +12,7 @@ import { floatBits, floatSetter, floatWriter } from "./float_bits.mjs";
 import { literalTree } from "./literal_tree.mjs";
 import { bottomCheck } from "./bottom.mjs";
 import { recordWriters, recordWriter } from "./record_writers.mjs";
+import { stepWriters, stepWriter } from "./step_writers.mjs";
 import { recursiveQueries, recursiveQuery } from "./recursive.mjs";
 import { floatLiteralTree } from "./float_literal_tree.mjs";
 import { floatTree } from "./float_tree.mjs";
@@ -178,7 +179,7 @@ const globals = sizeHelper || spans.includes(name) ? expose(body, 1, 3, "p")
 const profiled = wasm.empty_pages ? expose(expose(globals, 6, 3, "u"), 8, 3, "a")
   : wasm.spare_bytes || wasm.spare_lengths || wasm.empty_channels || wasm.growth_stride
     ? expose(globals, 11, 3, "a") : globals;
-const module = new WebAssembly.Module(wasm.growth_stride && wasm.scratch_bytes
+const module = new WebAssembly.Module((wasm.growth_stride || wasm.procedure) && wasm.scratch_bytes
   ? expose(profiled, 10, 3, "l") : profiled);
 const imports = {};
 for (const dependency of WebAssembly.Module.imports(module)) {
@@ -1625,6 +1626,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   }
 } else if (recordWriters.includes(name)) {
   recordWriter(name, call, instance, signature, wasm);
+} else if (stepWriters.includes(name)) {
+  stepWriter(name, call, instance, {signature, wasm});
 } else if (name === "cg_value_array_receiver") {
   const {name: flag, address} = signature.globals[0];
   assert.equal(flag, "cg_dynamic_heap");
