@@ -2,14 +2,14 @@
 import json
 from pathlib import Path
 import subprocess
-import sys
 
 from branch_walks import check_examples
 from changes import checked_rows, reject_ir, reject_wasm
+from trusted import capture
 
 
 def capture_checks(folder, count=4):
-    ir, root, _ = checked_rows(folder)
+    ir, root, original = checked_rows(folder)
     nodes = ir["nodes"]
     fn = nodes[root]
     first = nodes[nodes[fn["right"]]["first"]]
@@ -25,17 +25,27 @@ def capture_checks(folder, count=4):
     assert len(steps) == count
     reject_ir(ir, root, [change for step in steps for change in [
         (nodes[step["left"]], "symbol", node["symbol"]), (step, "right", step["left"])]])
-    # Nothing else bounds the calls, so the capture needs this exact guard.
-    reject_ir(ir, root, [
+    # Only this exact guard gives the limit of 64 calls. Without it, the rows
+    # of the table that the first local reads can still bound the calls.
+    refused, limits = 0, original.modules()["Capture.bend"].count("G.Limited{")
+    for item, key, wrong in [
         (guard, "integer", 52), (over, "integer", 41), (depth, "symbol", node["symbol"]),
         (last, "integer", 63), (last, "integer", 254), (last, "kind", 17),
-    ])
+    ]:
+        prior, item[key] = item[key], wrong
+        try:
+            tree = capture.capture_root(ir, root).modules()["Capture.bend"]
+        except ValueError:
+            refused += 1
+        else:
+            assert tree.count("G.Limited{") == limits - 1, (item["id"], key, wrong)
+            assert "G.Block{G.LimitedRows{0n, 4n, " in tree, (item["id"], key, wrong)
+        finally:
+            item[key] = prior
+    print("Refused", refused, "changed guards and bounded the others by the table")
 
 
 def examples(folder):
-    # The nested calls of a checked term go one level deeper per depth.
-    sys.setrecursionlimit(max(sys.getrecursionlimit(), 20000))
-
     def row(kind, op=0, left=0, right=0, symbol=0):
         return f"[{op}n,0n,{kind}n,0n,0n,0n,0n,{left}n,{right}n,0n,0n,{symbol}n]"
 
