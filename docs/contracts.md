@@ -1147,6 +1147,49 @@ writes. The array element and the first field share one descent, so the
 optimized body has a single [link theorem](../src/StorageCode.bend) for both
 recursive calls.
 
+### Ranked tail records
+
+The [tail contract](../examples/memo/relative_tail_struct/conditions.json)
+follows `cc_relative_tail_struct`. It asks whether a record ends in a
+growing array, at any depth of last fields, and holds a link relative to
+itself.
+
+```json
+["ranked-tail", ["field", "p", "types"], ["field", "p", "nodes"], "id",
+  ["containers", "kind", 8, 9, "declaration"], ["links", "first", "next", "type_id"],
+  ["bit-set", "flags", 19], ["arrays", 5, "array_kind", 1, 2, "count", "element"],
+  ["tuple", 13, "first"], ["fixed", 0],
+  ["width-cache", "cc_memo_id", "cc_memo_flags", 20, "cc_region_width_cache"], ["tail", "tail", 3, 4]]
+```
+
+The columns are those of the ranked storage and width contracts. The last
+entry names the tail column and the modes of a growing and a grow-shrink
+array. A key outside the table is allowed and answers false. Every other
+key must fit a nonnegative signed i32. A declared struct with a tail needs
+a finite path through its tails, and at each struct on that path:
+
+- its declaration and its tail node are rows of the field table, and the
+  tail's type is negative or a row of the type table,
+- the struct has a ranked layout and ranked storage,
+- each field before the tail that is not padding has ranked storage and a
+  ranked width, and
+- the element of a growing tail array has ranked storage, and the
+  condition of `cc_self_run` if the array can only grow.
+
+The condition ignores cached answers and early exits, so it can reject a
+table on which the search would succeed.
+
+| Step | Proof |
+| --- | --- |
+| Rule | [TailRule](../src/TailRule.bend) states the answer and the revised rows, with the rules of the five queries it calls |
+| Source and calls | [TailRun](../src/TailRun.bend) follows the source and [TailRoot](../src/TailRoot.bend) joins it to the captured tree, plain and with checked calls |
+| Totality | [TailSafety](../src/TailSafety.bend) and [TailTotal](../src/TailTotal.bend) show that an admitted query answers |
+| Linked body | [TailLink](../src/TailLink.bend) rebuilds the code around its calls and [TailFlow](../src/TailFlow.bend) composes the steps between them |
+| Wasm | [TailBody](../src/TailBody.bend) follows one level, [TailWasm](../src/TailWasm.bend) the descent and [TailExecution](../src/TailExecution.bend) equates it with the source |
+
+The [receipt test](../tests/relative_tail_struct.py) compares all memory
+after each call with a separate model of the function and its callees.
+
 ### Relative field layout
 
 [`cc_relative_fields`](../examples/memo/relative_fields/conditions.json)
@@ -2089,6 +2132,7 @@ a parameter or a JSON array with the operation first.
 | `["ranked-storage", types, nodes, key, containers, links, padding, arrays, tuple, fixed]` | [Fixed-storage search](#ranked-fixed-storage) through array elements and fields, stopping at open arrays. |
 | `["ranked-region", types, nodes, key, containers, links, padding, arrays, tuple, memo]` | [Recursive widths](#ranked-region-widths) with the layout and image ranks and an i32 cache bound. |
 | `["ranked-storage", types, nodes, key, containers, links, padding, arrays, tuple, fixed]` | Bounded [paths through closed arrays, records and tuples](#relative-field-layout) with i32 keys. An open array ends its path. |
+| `["ranked-tail", types, nodes, key, containers, links, padding, arrays, tuple, fixed, memo, tail]` | [Records that end in a growing array](#ranked-tail-records), with the storage and width ranks of the fields before it. |
 | `["signed<", x, y]` and `signed<=`, `signed>`, `signed>=` | Signed comparisons of two i32 or two i64 expressions. One operand may be a small literal. |
 | `["field", "p", "name"]` | Observed scalar or table member of a record parameter |
 | `["cell", table, index, "column"]` | Read an observed column (`value` for scalar elements) of a table field or a [slice parameter](trust.md#read-only-slices-of-records) at an i32 or i64 index. An i32 index is sign-extended. |
@@ -2121,6 +2165,13 @@ does not establish that it includes all the inputs you intended.
   nested calls and follows the original short-circuit control flow.
   Supply this proof in `CALLS.bend` or `PROOF.bend` if reduction alone
   cannot establish it.
+- A rule for a recursive callee can say `"checked": "entry"`. The guard then
+  stands only where another function calls it, not at the calls inside its
+  body. No receipt proves the condition at those inner calls. The callee's
+  own receipt proves that its whole recursion succeeds from the condition,
+  so use this only for a planned function. `--check-calls` and
+  `--check-group` require that receipt. The [tail query](#ranked-tail-records) uses it for three of its
+  callees. It can't be combined with `"returns"`.
 - A scalar callee rule can also specify `"returns"` in the same expression
   language as a batch plan. For example, the caller of `relay` uses
   `{"function":"relay","requires":"enabled","returns":"enabled"}`.

@@ -7,7 +7,7 @@ import ./Safety.bend as Safety
 import ./Semantics.bend as S
 import ./StorageEntry.bend as E
 import ./StorageRule.bend as R
-import ./StorageSource.bend as P
+import ./StorageRoot.bend as P
 
 def Safety.calls(xs,ys,id,allowed):
   +xs = xs

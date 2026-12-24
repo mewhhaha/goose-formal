@@ -1613,6 +1613,22 @@ arity of three at both call sites, the `i64` and `bool` parameter types,
 and the absence of nested queries. `Wasm.mode_query` uses the bounds of an
 ordinary recursive table query, because the mode does not limit the path.
 
+### Tail queries with nested searches
+
+`cc_relative_tail_struct` calls itself once a level, outside its field
+loop, and asks four other recursive queries. Some of those ask others in
+turn, so five are linked. The capture allows this only when every query
+uses the caller's two tables. `layered` in the receipt lists how many calls
+each query makes to itself. The check compares those counts with the
+captured source, and a law about each query's code finds its field loop.
+
+`Wasm.layered` links the innermost queries first. Each query gets a depth
+and field budget from the row counts of the caller's tables. An own call
+stays open only inside its function, and any other open call becomes a
+trap. `Wasm.tail_query` then links the function itself with the same
+budgets. The [linkage proof](../src/TailLink.bend) shows that no part of
+the program is left out.
+
 ### Callers of a recursive query
 
 A caller lists the loops inside its callees (`leaves`), the recursions it

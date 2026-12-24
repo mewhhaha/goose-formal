@@ -95,7 +95,7 @@ def Query(+s: S.Schedule,+a: Y.ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<
    end(ys,D.run(s,xs,ys,R.At{i})) : W.Flow}
 
 def exit(f: W.Flow,m: Nat) -> W.Flow:
-  W.exec(A.after(3n,T.image_body()),W.leave(f),m)
+  W.exec(A.after(3n,T.cc_image_fields_body()),W.leave(f),m)
 
 def leave(f: W.Flow,+m: Nat) -> W.Flow:
   exit(W.exec(A.after(39n,C.main()),W.leave(W.leave(f)),m),m)

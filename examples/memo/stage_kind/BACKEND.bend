@@ -1,4 +1,6 @@
 import Base
+import ./CallCode.bend as K
+import ./CallExecution.bend as Calls
 import ./Capture.bend as Capture
 import ./Goose.bend as G
 import ./GuardIteration.bend as Loop
@@ -32,8 +34,8 @@ def grow(+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+m: Nat,+both: Bool,+image
   Run.grow(V.linked(1n+S.rows(R.initial(a)),1n+S.rows(xs)),image,
     M.child(M.whole(scan),R.owner(a,xs),i,R.initial(a),m,1n+S.rows(xs)),
     a,xs,i,S.cell(S.row_at(R.initial(a),i),0n),both,m,
-    Self.nested(scan,a,xs,i,m,Scan.execute(a,xs,j,m,False{},W.BaseLocals{},Loop.loop(a,xs,j,m))),
-    +zs => +k => length => Run.size(a,xs,zs,k,m,False{},W.BaseLocals{},length))
+    Self.nested(scan,a,xs,R.initial(a),i,m,{==},Scan.execute(a,xs,R.initial(a),j,m,False{},W.BaseLocals{},{==},Loop.loop(a,xs,j,m))),
+    +zs => +k => length => Calls.size(a,xs,zs,k,m,False{},W.BaseLocals{},length))
 
 # The two array modes differ in their locals. The image query uses the
 # same schedule as both of them.
@@ -47,14 +49,14 @@ def project(+raw: W.Code,+ls: W.Locals,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: 
   +n : Nat = 1n+S.rows(xs)
   +r = Rule.run(S.Modulo{m},xs,ys,i)
   +scan = C.whole(C.size(d,n))
-  +image = B.image(d,n)
+  +image = K.image(d,n)
   %Equal.sym(W.Code,raw,Target.code(),same) :
     {W.walk_framed(W.embedded(_,Target.queries(),d,n),ls,m,ys,5n,
       S.put(4n,S.table(xs),S.put(5n,S.table(ys),S.blank())),xs) == Rule.result(S.Modulo{m},xs,ys,i) : S.Value}
   Output.active(W.embedded(Target.code(),Target.queries(),d,n),B.whole(M.whole(scan),V.linked(d,n),image),ls,
     M.params(R.owner(a,xs),i),m,xs,ys,r,B.linked(d,n),args,B.budget(d,n),
     Run.execute(M.whole(scan),V.linked(d,n),image,a,xs,i,m,
-      grow(a,xs,i,m,False{},image),grow(a,xs,i,m,True{},image),Run.image(a,xs,i,m,False{},W.BaseLocals{})))
+      grow(a,xs,i,m,False{},image),grow(a,xs,i,m,True{},image),Calls.image(a,xs,i,m,False{},W.BaseLocals{})))
 
 # Compare the input frame before unfolding the linked code and schedule.
 def at(+raw: W.Code,+ls: W.Locals,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+m: Nat,

@@ -1405,6 +1405,9 @@ def compiler_runtime(name, folder):
     elif name == "cc_fixed_storage":
         import fixed_storage
         fixed_storage.check(folder)
+    elif name == "cc_relative_tail_struct":
+        import relative_tail_struct
+        relative_tail_struct.check(folder)
     elif name == "cc_stage_kind":
         import stage_kind
         stage_kind.check_member(folder)

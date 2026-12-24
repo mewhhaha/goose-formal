@@ -2,7 +2,7 @@ import Base
 import ./Bits.bend as B
 import ./LayoutSchedule.bend as L
 import ./LinkedGuard.bend as J
-import ./Model.bend as M
+import ./BINDINGS.bend as N
 import ./RegionCache.bend as C
 import ./RegionRule.bend as R
 import ./Semantics.bend as S
@@ -36,7 +36,7 @@ def receiver(xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>) -> S.Value:
   S.Good{D.record(xs,ys)}
 
 def call(s: S.Schedule,xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,i: S.Value) -> S.Value:
-  M.query0(s,0n,receiver(xs,ys),i,S.Fault{})
+  N.region_query(s,0n,receiver(xs,ys),i,S.Fault{})
 
 def answer(s: S.Schedule,xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,i: Nat) -> C.Reply:
   R.run(s,S.Exact{},1n,xs,ys,D.At{i},0n)
@@ -46,7 +46,7 @@ def Call(+s: S.Schedule,+xs: List<&2,List<&2,Nat>>) -> Type:
   {call(s,xs,ys,S.word(i)) == C.value(xs,answer(s,xs,ys,i)) : S.Value}
 
 def walk(s: S.Schedule,g: Group,xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,j: Nat,a: Nat) -> S.Value:
-  M.query0(s,tag(g),receiver(xs,ys),S.word(j),S.word(a))
+  N.region_query(s,tag(g),receiver(xs,ys),S.word(j),S.word(a))
 
 def reply(s: S.Schedule,+g: Group,xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,j: Nat,a: Nat) -> C.Reply:
   R.run(s,S.Exact{},tag(g),xs,ys,D.At{index(g,j)},a)
@@ -70,7 +70,7 @@ def invalid(+s: S.Schedule,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>
     case S.Visit{a,b}: L.absurd({call(S.Visit{a,b},xs,ys,S.Fault{}) == S.Fault{} : S.Value},L.impossible(ok))
 
 def gate(+g: Group,r: S.Value,+j: Nat,a: Nat) ->
-  {M.test0(tag(g),r,S.word(j),S.word(a)) == S.bit(D.nonnegative(index(g,j))) : S.Value}:
+  {N.region_test(tag(g),r,S.word(j),S.word(a)) == S.bit(D.nonnegative(index(g,j))) : S.Value}:
   match g:
     case Structs{}:
       %J.zero(j) : {S.bit(Cmp.is_ge(Z.compare32(j,0n))) == S.bit(Cmp.is_ge(_)) : S.Value}
@@ -143,7 +143,7 @@ def next(g: Group,r: S.Value,i: Nat) -> S.Value:
 def push(t: S.Schedule,+g: Group,i: Nat,v: S.Value) -> S.Value:
   result = S.bind(v,+step => S.bind(S.second(step),+owner => S.apply(~S.pair,step,next(g,owner,i))))
   S.bind(result,+state => S.bind(S.second(state),+j => S.bind(S.first(S.first(state)),+a =>
-    S.bind(S.second(S.first(state)),+owner => M.query0(t,tag(g),owner,j,a)))))
+    S.bind(S.second(S.first(state)),+owner => N.region_query(t,tag(g),owner,j,a)))))
 
 def onward(t: S.Schedule,g: Group,xs: List<&2,List<&2,Nat>>,row: List<&2,Nat>,r: C.Reply) -> C.Reply:
   R.onward(r,row,+ys => +j => +a => R.run(t,S.Exact{},tag(g),xs,ys,j,a))
@@ -173,7 +173,7 @@ def resume(+t: S.Schedule,+g: Group,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List
 
 def back(+t: S.Schedule,+g: Group,+xs: List<&2,List<&2,Nat>>,+r: S.Value,v: S.Value) -> S.Value:
   S.bind(S.apply(~S.pair,r,v),+state => S.bind(S.second(state),+j => S.bind(S.first(S.first(state)),+a =>
-    S.bind(S.second(S.first(state)),+owner => M.query0(t,tag(g),owner,j,a)))))
+    S.bind(S.second(S.first(state)),+owner => N.region_query(t,tag(g),owner,j,a)))))
 
 def forward(+t: S.Schedule,+g: Group,+xs: List<&2,List<&2,Nat>>,+i: Nat,+r: C.Reply,
             inside: {Nat.is_lt(i,S.rows(xs)) == True{} : Bool},ih: Walk(t,xs)) ->
@@ -244,7 +244,7 @@ def checked(+s: S.Schedule,+t: S.Schedule,+g: Group,+xs: List<&2,List<&2,Nat>>,+
 def aligned(+s: S.Schedule,+t: S.Schedule,+g: Group,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,
             +j: Nat,+a: Nat) ->
   {walk(S.Visit{s,t},g,xs,ys,j,a) ==
-   S.choose(M.test0(tag(g),receiver(xs,ys),S.word(j),S.word(a)),
+   S.choose(N.region_test(tag(g),receiver(xs,ys),S.word(j),S.word(a)),
      turn(s,t,g,xs,ys,index(g,j),a,Nat.is_lt(index(g,j),S.rows(xs))),C.value(xs,C.Width{a,ys})) : S.Value}:
   match g:
     case Structs{}: {==}
@@ -257,7 +257,7 @@ def simulate(+s: S.Schedule,+t: S.Schedule,+xs: List<&2,List<&2,Nat>>,
   +g => +ys => +j => +a =>
     +i = index(g,j)
     +ok = Nat.is_lt(i,S.rows(xs))
-    +test = M.test0(tag(g),receiver(xs,ys),S.word(j),S.word(a))
+    +test = N.region_test(tag(g),receiver(xs,ys),S.word(j),S.word(a))
     +old : C.Reply = C.Width{a,ys}
     +new = Bool.pick(C.Reply,ok,change(s,t,g,xs,ys,i,a),C.Failed{})
     +v = turn(s,t,g,xs,ys,i,a,ok)
