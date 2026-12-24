@@ -1450,6 +1450,14 @@ array that the function writes, and each caller has to establish it.
 `checkReceiver` checks it for the arguments of a call.
 Conditions name the field as `["field", "h", "fixed.slots"]`.
 
+A function that writes nothing, and whose callees write nothing, may read
+such tables from any parent that it borrows, `const` or not.
+[`life_in_scope`](../examples/inner_tables/life_in_scope.json) reads
+`l.ro.scope_ranges` this way. It doesn't matter there whether the arrays
+overlap, so these receipts need no assumption about that. The capture and
+the audit both check that no function in the graph has a store. A
+function that writes can't call such a query yet.
+
 #### Fields behind a stored reference
 
 [`life_isl_can_decode_root`](../examples/stored_records/can_decode/conditions.json)
@@ -1811,11 +1819,20 @@ running one round and generalizing the result. It proves by induction
 that the model agrees with the source, that every admitted input returns
 and that the compiled code gives the same answer.
 
+The position in a loop over the bytes of the first parameter is an exact
+sum. It is always less than the length, so the sum can't wrap. The Wasm rules
+need this form because they bound such a sum by the memory of that parameter.
+For every other element loop the position is an ordinary `i64` sum.
+
+A function may return two `i64` values. The compiled code then returns both on
+the stack.
+
 Not covered are writes, table growth, records built by the
 function, and loops that move through nothing the inputs bound.
 
 [Generated programs](../tests/loop_sources.py) compare the captured
-meaning with native runs, including programs that have to fault.
+meaning with native runs, including programs that have to fault and loops
+over texts.
 [Runtime tests](../tests/loop_functions.mjs) compare the compiled
 [compiler functions](../examples/loops) with their source on random
 tables, including indices outside a table.

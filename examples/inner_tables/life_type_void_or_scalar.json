@@ -1,0 +1,1 @@
+[{"function": "life_type_void_or_scalar", "requires": ["||", ["negative", "ty"], ["<", "ty", ["len", ["field", "p", "types"]]]]}]

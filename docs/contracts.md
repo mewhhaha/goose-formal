@@ -880,6 +880,23 @@ fits both the table and the 64 bits of the marks:
 The compiler keeps at most 8 relations. The arguments may be any numbers,
 and marks that are set at the start only make the search smaller.
 
+[`opt_has_len_min_raw`](../examples/optimizer/has-length-min/conditions.json)
+calls this query in a loop over a second table. The generator proves the
+query under the limits of its caller, with the lemmas of
+[LoopedCall.bend](../src/LoopedCall.bend), and uses that result in the
+statement about the remaining rounds. The caller's condition has to
+include what the query needs. The query itself is checked on entry only:
+
+```json
+{"function": "opt_length_le", "checked": "entry", "requires": …}
+```
+
+Its loop ends at a count in the record, not at the length of the table.
+The condition says that this count is at most the length, and
+[Capped.bend](../src/Capped.bend) shows from it that every index that
+passes the loop's test is a row. This works for one recursive query that
+returns a Boolean.
+
 ### Descending links
 
 The [scope lookup](../examples/tables/ancestors/lin.json) uses
@@ -1481,8 +1498,8 @@ body do. An eighth argument is a condition on the values that end the
 loop. [`cc_dispatch_parameter`](../examples/loops/cc_dispatch_parameter.json)
 follows a list of fields and counts them at the same time.
 
-The number of rows in `table` bounds the rounds, with one more for the
-final test. A longer run makes the condition a fault, so neither a cycle
+`table` is an observed table or the name of a slice parameter. Its number
+of rows bounds the rounds, with one more for the final test. A longer run makes the condition a fault, so neither a cycle
 nor a table that is too short for the loop is ever accepted. `each` is a
 short form of `while`. Unlike [`along`](#a-condition-on-every-step-of-a-walk),
 both repeat their rounds in the way a

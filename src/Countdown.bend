@@ -11,6 +11,7 @@ import ./Positive.bend as P
 import ./RootPath.bend as R
 import ./Semantics.bend as S
 import ./Signed.bend as Z
+import ./Visits.bend as V
 import ./SignedOrder.bend as O
 
 # A loop over the elements of a table starts with one round more than the
@@ -122,6 +123,16 @@ def next(+rest: Nat, +at: Nat, +size: Nat, +small: {Z.high(63n,size) == False{} 
   turn(at,rest,
     %Equal.sym(Nat,Nat.add(at,rest),size,left) : {Z.high(63n,_) == False{} : Bool}
     small)
+
+# An index below the size, in the form of the comparison itself.
+def less(c: Cmp, below: {Cmp.is_lt(c) == True{} : Bool}) -> {c == LT{} : Cmp}:
+  match c:
+    case LT{}:
+      {==}
+    case EQ{}:
+      Empty.absurd({EQ{} == LT{} : Cmp},V.never(below))
+    case GT{}:
+      Empty.absurd({GT{} == LT{} : Cmp},V.never(below))
 
 # A value that passed a test for equality with a constant can be replaced.
 def equal(a: Nat, b: Nat, ok: {Nat.is_eq(a,b) == True{} : Bool}) -> {b == a : Nat}:
@@ -329,3 +340,84 @@ def below_zero(+k: Nat) -> {Z.high(k,S.difference(1n+k,0n,1n)) == True{} : Bool}
 
 def minus_one() -> {Z.compare(S.difference(64n,0n,1n),0n) == LT{} : Cmp}:
   negative(S.difference(64n,0n,1n),below_zero(63n))
+
+# A read of a list, with the element apart from the test of its index.
+def element(data: List<&2,Nat>, i: Nat) -> Nat:
+  match data i:
+    case Nil{} _:
+      0n
+    case h <> t 0n:
+      h
+    case h <> t 1n+j:
+      element(t,j)
+
+def fetched(data: List<&2,Nat>, i: Nat) -> {S.within(Cmp.is_lt(Nat.cmp(i,S.count(data))),S.word(element(data,i))) == S.fetch(data,i) : S.Value}:
+  match data i:
+    case Nil{} 0n:
+      {==}
+    case Nil{} 1n+j:
+      {==}
+    case h <> t 0n:
+      {==}
+    case h <> t 1n+j:
+      fetched(t,j)
+
+# The same round if the next index is an unbounded sum.
+def Onward(inside: Cmp, +next: Nat, +rest: Nat, +size: Nat) -> Data:
+  match inside:
+    case LT{}:
+      Left(rest,next,size)
+    case _:
+      Unit
+
+def forward_from(inside: Cmp, +next: Nat, +rest: Nat, +size: Nat, left: Left(rest,next,size)) -> Onward(inside,next,rest,size):
+  match inside:
+    case LT{}: left
+    case EQ{}: Unit{}
+    case GT{}: Unit{}
+
+def zero_low(m: Nat) -> {Cmp.is_le(Nat.cmp(0n,m)) == True{} : Bool}:
+  match m:
+    case 0n: {==}
+    case 1n+k: {==}
+
+def forward_at(+at: Nat, rest: Nat) -> Onward(Nat.cmp(at,Nat.add(at,rest)),Nat.add(at,1n),rest,Nat.add(at,rest)):
+  match rest:
+    case 0n:
+      %Equal.sym(Cmp,Nat.cmp(at,Nat.add(at,0n)),EQ{},finished(at)) : Onward(_,Nat.add(at,1n),0n,Nat.add(at,0n))
+      Unit{}
+    case 1n+ +i:
+      forward_from(Nat.cmp(at,Nat.add(at,1n+i)),Nat.add(at,1n),1n+i,Nat.add(at,1n+i),shift(at,i))
+
+def forward(+rest: Nat, +at: Nat, +size: Nat, left: {Nat.add(at,rest) == size : Nat}) ->
+  Onward(Nat.cmp(at,size),Nat.add(at,1n),rest,size):
+  %left : Onward(Nat.cmp(at,_),Nat.add(at,1n),rest,_)
+  forward_at(at,rest)
+
+# An index below a length is at most the length after one more step.
+def upto(at: Nat, size: Nat, +low: {True{} == Cmp.is_lt(Nat.cmp(at,size)) : Bool}) ->
+  {True{} == Cmp.is_le(Nat.cmp(Nat.add(at,1n),size)) : Bool}:
+  match at size:
+    case 0n 0n: low
+    case 0n 1n+ +m: Equal.sym(Bool,Cmp.is_le(Nat.cmp(0n,m)),True{},zero_low(m))
+    case 1n+n 0n: low
+    case 1n+n 1n+m: upto(n,m,low)
+
+def upto_order(+at: Nat, +size: Nat, low: {LT{} == Nat.cmp(at,size) : Cmp}) ->
+  {True{} == Cmp.is_le(Nat.cmp(Nat.add(at,1n),size)) : Bool}:
+  upto(at,size,%low : {True{} == Cmp.is_lt(_) : Bool} {==})
+
+# One of two opposite tests decides the other.
+def straight(c: Cmp) -> {Bool.not(Cmp.is_lt(c)) == Cmp.is_ge(c) : Bool}:
+  match c:
+    case LT{}: {==}
+    case EQ{}: {==}
+    case GT{}: {==}
+
+def not_below(+c: Cmp, +b: Bool, known: {b == Cmp.is_ge(c) : Bool}) -> {Bool.not(b) == Cmp.is_lt(c) : Bool}:
+  %Equal.sym(Bool,b,Cmp.is_ge(c),known) : {Bool.not(_) == Cmp.is_lt(c) : Bool}
+  Z.reverse(c)
+
+def not_from(+c: Cmp, +b: Bool, known: {b == Cmp.is_lt(c) : Bool}) -> {Bool.not(b) == Cmp.is_ge(c) : Bool}:
+  %Equal.sym(Bool,b,Cmp.is_lt(c),known) : {Bool.not(_) == Cmp.is_ge(c) : Bool}
+  straight(c)

@@ -1,12 +1,12 @@
-// Functions with loops, compared with their source on random tables. The
+// Functions with loops and other reads, compared with their source on random tables. The
 // capture lists where each field and column is.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const BLOCK = 11, NAME = 17, UNARY = 18, MEMBER = 21, INDEX = 22, SLICE = 23, IF = 27, LOOP = 30, MATCH = 31;
-const TIMES = 23, TYPE_ARRAY = 5, TYPE_SLICE = 6, REF = 7, STRUCT = 8, TUPLE = 13;
-const PAD = 524288, CONTEXT = 34359738368;
+const VOID = 1, TIMES = 23, TYPE_ARRAY = 5, TYPE_SLICE = 6, REF = 7, STRUCT = 8, ENUM = 9, TUPLE = 13;
+const PAD = 524288, CONTEXT = 34359738368, HIDDEN = 2 ** 55, TYPE_U16 = 7;
 
 class Cycle extends Error {}
 
@@ -15,6 +15,9 @@ function at(rows, i) {
   if (i < 0 || i >= rows.length) throw new RangeError(`row ${i}`);
   return rows[i];
 }
+
+// A result as an unsigned 64-bit number.
+const text64 = x => String(BigInt.asUintN(64, BigInt(x)));
 
 function limited() {
   let left = 5000;
@@ -74,9 +77,36 @@ const placeColumns = {
 const nodeKinds = [IF, MATCH, BLOCK, LOOP, MEMBER, MEMBER, INDEX, SLICE, UNARY, UNARY, 17];
 const typeKinds = [TYPE_SLICE, REF, STRUCT, STRUCT, STRUCT, TUPLE, TUPLE];
 
+function keyHash(_, th0, th1, keys, first, count) {
+  const word = x => BigInt.asUintN(64, x), mix = h => h ^ h >> 29n;
+  let h = mix(word(th0 * 11400714819323198485n) ^ word(th1 * 14029467366897019727n) ^ word(BigInt(count) * 1609587929392839161n));
+  for (let i = 0; i < count; i++) h = mix(word((h ^ word(BigInt(at(keys, first + i)))) * 1099511628211n));
+  return h || 1n;
+}
+
 // What each function answers, written from its source, and the values that
 // it tells apart in a column. Other columns get small numbers.
 export const loopFunctions = {
+  life_holds_scan: {
+    list: true,
+    columns: {"types.kind": [TYPE_ARRAY, TYPE_ARRAY, STRUCT, STRUCT, ENUM, TUPLE, 1, 4, REF, TYPE_SLICE], length_storage: [0, 3, 3, -1]},
+    answer({types, nodes}, type) {
+      const step = limited(), work = [type];
+      const add = x => { if (!work.includes(x)) work.push(x); };
+      for (const type of work) {
+        const t = at(types, type);
+        if (t.kind === TYPE_SLICE || t.kind === REF && t.length_storage < 0) return true;
+        if (t.kind === TYPE_ARRAY && t.element >= 0) add(t.element);
+        if ([STRUCT, ENUM, TUPLE].includes(t.kind)) {
+          for (let f = t.first; f >= 0; f = at(nodes, f).next) {
+            step();
+            if (at(nodes, f).type_id >= 0) add(nodes[f].type_id);
+          }
+        }
+      }
+      return false;
+    },
+  },
   life_only_static: {
     columns: {first: [0, 1, 2, 3, 9], count: [0, 1, 2, 3], root: [0, 0, 0, 0, 0, 1]},
     answer({sets, alts}, set) {
@@ -174,35 +204,188 @@ export const loopFunctions = {
     },
   },
   cc_place_type: {columns: placeColumns, answer: place},
+  cache_is_hex64: {
+    text: {lengths: [64, 64, 64, 63, 65, 0], usual: "0123456789abcdef09af", other: "/:`gAF\0\x80\xff"},
+    answer: (_, text) => text.length === 64 && /^[0-9a-f]*$/.test(String.fromCharCode(...text)),
+  },
+  life_canon: {
+    answer: ({"ro.type_canon": canon}, type) => type < 0 || type >= canon.length ? type : canon[type].value,
+    total: true,
+  },
+  life_in_scope: {
+    answer({"ro.scope_ranges": ranges}, scope, parent) {
+      if (parent < 0 || scope < parent) return 0;
+      if (scope === parent) return 1;
+      const point = at(ranges, scope).first, range = at(ranges, parent);
+      return +(point >= range.first && point < range.end);
+    },
+  },
+  life_type_is_scalar: {
+    answer: ({"ro.type_flags": flags}, type) => +(type >= 0 && type < flags.length && (flags[type].value & 64) !== 0),
+    columns: {value: [0, 64, 191, 255]},
+    total: true,
+  },
+  life_type_void_or_scalar: {
+    answer: ({types}, {"ro.type_flags": flags}, type) =>
+      +(type < 0 || at(types, type).kind === VOID || type < flags.length && (flags[type].value & 64) !== 0),
+    columns: {value: [0, 64, 191, 255], kind: [VOID, 5]},
+  },
+  life_tf_is_ref: {
+    answer({types}, {nodes_prepared: ready, "ro.type_flags": flags}, type) {
+      if (type < 0) return 0;
+      if (ready && type < flags.length) return flags[type].value & 1;
+      return +[REF, TYPE_SLICE].includes(at(types, type).kind);
+    },
+    columns: {value: [0, 1, 254, 255], kind: [REF, TYPE_SLICE, STRUCT]},
+  },
+  life_depth: {
+    answer({frame, frames, "ro.depths": depths, "ro.functions": functions, "ro.parents": parents}, scope) {
+      const inside = scope >= 0 && scope < depths.length;
+      if (frame === 0) return inside ? 2 * depths[scope].value : 0;
+      const {function_node: node, base} = at(frames, frame);
+      const step = limited();
+      let declaration = 0;
+      for (let i = scope; node >= 0 && i > 0 && at(functions, i).value === node; i = at(parents, i).value) {
+        step();
+        declaration = at(depths, i).value;
+      }
+      return inside ? base + 2 * (depths[scope].value - declaration) : base;
+    },
+  },
+  coro_fn_inst_get: {
+    answer({"coro.fn_inst_nodes": nodes, "coro.fn_inst_ids": ids}, node) {
+      for (let i = nodes.length - 1; i >= 0; i--) if (nodes[i].value === node) return at(ids, i).value;
+      return -1;
+    },
+  },
+  life_isl_key_hash_i32: {answer: keyHash, wide: false},
+  life_isl_key_hash_i64: {answer: keyHash, wide: true},
+  check_global_value: {
+    columns: {flags: [0, 0, 1, 1, 2, 5, 1 + 2 ** 40]},
+    answer({symbols}, symbol) {
+      const step = limited();
+      let found = -1;
+      for (let i = symbol; i >= 0; i = symbols[i].next) {
+        step();
+        const flags = BigInt(at(symbols, i).flags);
+        if (flags & 2n) return i;
+        if (found < 0 && flags & 1n) found = i;
+      }
+      return found >= 0 ? found : symbol;
+    },
+  },
+  cg_yield_span: {
+    answer({coro_inst, coro_spans}, node) {
+      const span = coro_inst < 0 || node < 0 ? undefined : coro_spans.find(x => x.node === node);
+      return span ? [span.lo, span.hi] : [1, 0];
+    },
+  },
+  cg_coro_tag_info: {
+    columns: {flags: [0, 0, 1, HIDDEN, HIDDEN + 1024], type_id: [TYPE_U16, TYPE_U16, 8]},
+    answer({"coro.insts": insts, nodes, types}, id) {
+      const step = limited();
+      let field = at(types, at(insts, id).frame_type).first, offset = 0;
+      for (; field >= 0; field = nodes[field].next) {
+        step();
+        if (at(nodes, field).flags >= HIDDEN) {
+          offset = nodes[field].integer;
+          break;
+        }
+      }
+      const tag = at(types, insts[id].state_type).first;
+      return [offset, tag >= 0 && at(nodes, tag).type_id === TYPE_U16 ? 2 : 1];
+    },
+  },
+  life_build_find_small: {
+    answer({build_alts}, {base, size}, root) {
+      for (let i = base; i < base + size; i++) if (at(build_alts, i).root === root) return i;
+      return -1;
+    },
+  },
+  check_find_binding: {
+    answer({binding_work}, {first, count}, parameter) {
+      for (let item = first, i = 0; i < count; i++) {
+        const binding = at(binding_work, item);
+        if (binding.parameter === parameter) return item;
+        item = binding.next;
+      }
+      return -1;
+    },
+  },
   ws_callees_subset: {answer: (_, a, b) => a.every(x => b.includes(x))},
 };
 
-export function loopFunction(name, call, programTables, {memory, a}, folder) {
-  const {answer, columns = {}} = loopFunctions[name];
+// A function with a growing local array takes a free channel of the data stack.
+// Put the inputs behind that channel. A call may write only to the channel and
+// to its own frame, and it has to give the channel back.
+function channelOnly({memory, a, s, n: channels, e: edges}, scratch) {
+  const edge = i => new DataView(memory.buffer).getUint32(edges.value + 4 * i, true);
+  const free = channels.value, [low, high] = [edge(free), edge(free + 1)], frame = s.value;
+  memory.grow(Math.max(0, Math.ceil(high / 65536) - memory.buffer.byteLength / 65536) + 2);
+  return run => {
+    const {buffer} = memory, before = Buffer.from(Buffer.from(buffer));
+    run();
+    const after = Buffer.from(buffer);
+    assert.equal(memory.buffer, buffer);
+    for (const [start, end] of [[0, frame], [frame + scratch, low], [high, after.length]]) {
+      assert(before.subarray(start, end).equals(after.subarray(start, end)));
+    }
+    assert.deepEqual([a.value, s.value, channels.value], [0, frame, free]);
+  };
+}
+
+export function loopFunction(name, call, programTables, exports, folder, scratch) {
+  const {memory, a} = exports;
+  const {answer, columns = {}, text, wide, total, list} = loopFunctions[name];
   const {projected, params, integer_slices: slices = []} =
     JSON.parse(readFileSync(join(folder, "capture.json"), "utf8")).functions[0];
   let seed = 11, faults = 0, cycles = 0;
   const seen = new Map();
+  const alone = list && channelOnly(exports, scratch);
+  const globals = [a, exports.s, exports.n].filter(x => x).map(x => [x, x.value]);
   const below = n => (seed = seed * 48271 % 2147483647) % n;
   const link = () => below(4) === 0 ? -1 : below(50) === 0 ? [6, -7, 2 ** 31 - 1][below(3)] : below(6);
 
   function compare(tables, args, record) {
     let expected;
     try {
-      expected = Number(answer(tables, ...args));
+      expected = [answer(tables, ...args)].flat().map(text64).join();
     } catch (error) {
       if (error instanceof Cycle) { cycles++; return; } // the compiled loop goes around too
       assert(error instanceof RangeError, error);
       assert.throws(() => call(...record), /unreachable|unexpected import call/, `${args}`);
-      a.value = 0;
+      for (const [global, value] of globals) global.value = value;
       faults++;
       return;
     }
-    assert.equal(Number(call(...record)), expected, `${args} ${JSON.stringify(tables)}`);
+    assert.equal([call(...record)].flat().map(text64).join(), expected, `${args} ${JSON.stringify(tables)}`);
     seen.set(expected, 1 + (seen.get(expected) ?? 0));
   }
 
   for (let round = 0; round < 1500; round++) {
+    if (text) {
+      const bytes = Buffer.from(memory.buffer), start = bytes.length - text.lengths[below(text.lengths.length)];
+      for (let i = start; i < bytes.length; i++) {
+        const from = below(100) ? text.usual : text.other;
+        bytes[i] = from.charCodeAt(below(from.length));
+      }
+      const before = Buffer.from(bytes), view = bytes.subarray(start);
+      compare({}, [view], [BigInt(view.length) << 32n | BigInt(start)]);
+      assert(bytes.equals(before));
+      continue;
+    }
+    if (wide !== undefined) { // a hash over a part of a slice, from two words
+      const bytes = Buffer.from(memory.buffer), size = wide ? 8 : 4;
+      const keys = Array.from({length: below(6)}, () => below(3) ? below(2 ** 31 - 1) - 2 ** 30 : below(9) - 4);
+      const start = bytes.length - size * keys.length;
+      keys.forEach((x, i) => wide ? bytes.writeBigInt64LE(BigInt(x), start + 8 * i) : bytes.writeInt32LE(x, start + 4 * i));
+      const words = [0, 1].map(() => below(9) ? BigInt(below(2 ** 31 - 1)) ** 2n + BigInt(below(9)) : 0n);
+      const before = Buffer.from(bytes), range = [below(5) - 1, below(6) - 1];
+      compare({}, [...words, keys, ...range],
+              [...words, BigInt(keys.length) << 32n | BigInt(start), ...range.map(BigInt)]);
+      assert(bytes.equals(before));
+      continue;
+    }
     if (slices.length) {
       const bytes = Buffer.from(memory.buffer);
       const lists = params.map(() => Array.from({length: below(5)}, () => below(4) - 1));
@@ -217,27 +400,40 @@ export function loopFunction(name, call, programTables, {memory, a}, folder) {
     }
     const {p, bytes, rows, readOnly} = programTables([], [], []);
     const inner = 6001; // the record behind a stored reference
-    const tables = {};
-    for (const {name: field, offset, reference, table} of projected.observed) {
-      const values = Array.from({length: below(12) ? 6 : below(3)}, () => Object.fromEntries(table.columns.map(({name: column}) => {
+    let headers = 0;
+    // Write a random record and give its fields by name.
+    const fill = (at, observed) => Object.fromEntries(observed.map(({name: field, offset, reference, table, type}) => {
+      if (!table) { // a single number
+        const value = type === 1 ? below(2) : below(9) - 1;
+        type === 1 ? bytes.writeUInt8(value, at + offset) : bytes.writeBigInt64LE(BigInt(value), at + offset);
+        return [field, value];
+      }
+      const shape = table.row === 6 ? [{name: "value", offset: 0, type: 6}] : table.columns;
+      const values = Array.from({length: below(12) ? 6 : below(3)}, () => Object.fromEntries(shape.map(({name: column}) => {
         const choice = columns[`${field}.${column}`] ?? columns[column];
         return [column, choice ? choice[below(choice.length)] : link()];
       })));
-      if (reference) bytes.writeUInt32LE(inner, p + reference.offset);
-      tables[field] = values;
-      rows(offset, table.mode === "dynamic" ? 1053 + 40 * Object.keys(tables).length : null, table.stride, values,
-           table.columns.map(({name: column, offset: place, type}) => [column, place, {1: 8, 4: 32, 5: 64}[type]]), reference ? inner : p);
-    }
-    readOnly(() => {
+      if (reference) bytes.writeUInt32LE(inner, at + reference.offset);
+      rows(offset, table.mode === "dynamic" ? 1053 + 40 * ++headers : null, table.stride, values,
+           shape.map(({name: column, offset: place, type}) => [column, place, {1: 8, 4: 32, 5: 64, 6: 8}[type]]), reference ? inner : at);
+      return [field, values];
+    }));
+    const lent = new Map((projected.others ?? []).map(({id, observed}, k) => {
+      const at = 7001 + 1000 * k;
+      return [id, {at, record: fill(at, observed)}];
+    }));
+    const tables = fill(p, projected.observed);
+    (alone || readOnly)(() => {
       for (let i = 0; i < 6; i++) {
-        const args = params.slice(1).map(type => type === 1 ? below(2) : below(9) - 1);
-        compare(tables, args, [p, ...args.map((x, k) => params[k + 1] === 1 ? x : BigInt(x))]);
+        const args = params.slice(1).map(type => lent.get(type)?.record ?? (type === 1 ? below(2) : below(9) - 1));
+        const words = args.map((x, k) => lent.get(params[k + 1])?.at ?? (params[k + 1] === 1 ? x : BigInt(x)));
+        compare(tables, args, [p, ...words]);
       }
     });
   }
   // The random tables have to reach different answers and, except for a
   // search that is always in range, a read outside a table.
   assert(seen.size > 1 && [...seen.values()].reduce((x, y) => x + y) > 500, `${name}: ${[...seen]}`);
-  assert(faults > 20 || name.startsWith("coro_") || slices.length, `${name}: ${faults} faults`);
+  assert(faults > 20 || total || name.startsWith("coro_") || name === "cg_yield_span" || text || slices.length, `${name}: ${faults} faults`);
   console.log(name, [...seen.values()].reduce((x, y) => x + y), "answers of", seen.size, "kinds,", faults, "traps and", cycles, "cycles left out");
 }

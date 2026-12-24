@@ -95,9 +95,6 @@ REJECTED = {
     "ended": ("if cell < 0 { m.last = 1; let last = m.last; return; } " + WRITES, "expected a void action"),
     "local": ("if cell < 0 { let last = m.last; return; } " + WRITES, "expected a void action"),
     "row": ("if cell < 0 { " + HELD + "return; } " + WRITES, "expected a void action"),
-    # Only an i64 column can be advanced in place.
-    "narrow": ("m.keys[cell].root += 1; m.last = 2;", "expected an integer or Boolean column assignment"),
-    "lowered": ("m.keys[cell].root -= 1; m.last = 2;", "expected an integer or Boolean column assignment"),
     # A growth loop must be nothing but zero pushes to the same record.
     "filled": ("while m.words.len <= cell { m.words.push(1); } " + WRITES, "expected a zero push"),
     "counted": ("while m.last < cell { m.last += 1; } " + WRITES, "expected two list search steps"),
@@ -105,7 +102,6 @@ REJECTED = {
     "twofold": ("while cell < 9 && m.words.len <= cell { m.words.push(0); } " + WRITES, "expected one comparison in a growth guard"),
     "straight": ("m.words.push(0); m.words.push(1); m.last = 2;", "expected one push to each array"),
     "hidden": ("grow(m, cell); " + WRITES, "a growth loop needs the entry condition of the checked function"),
-    "unwritten": (HELD + "if key.global { m.last = cell; }", "expected one exclusive fixed-length table"),
 }
 # A list search and a push leave existing rows alone. A store does not.
 SEARCH = """var at: i64 = m.heads[h] as i64;
@@ -140,6 +136,20 @@ def verify():
     unsupported(ROOT / "examples/bitmap/pair/pair.goose")
 
 
+# Updates that the rule for statements in any order reads, with a part of
+# their tree. An i32 column checks the overflow of its own width, and a
+# borrowed row is safe while its table keeps its rows.
+ADVANCED = ("G.Revise{{G.Member{{0n, 2n}}, G.Pair{{G.Name{{1n}}, G.Pair{{G.Integer{{0n}}, G.Compute32{{S.{}{{}}, "
+            "G.Column{{G.Member{{0n, 2n}}, G.Pair{{G.Name{{1n}}, G.Integer{{0n}}}}}}, G.Integer{{1n}}}}}}}}}}")
+READ = {
+    "narrow": ("m.keys[cell].root += 1; m.last = 2;", ADVANCED.format("Plus")),
+    "lowered": ("m.keys[cell].root -= 1; m.last = 2;", ADVANCED.format("Minus")),
+    "unwritten": (HELD + "if key.global { m.last = cell; }",
+                  "G.Let{2n, G.Index{G.Member{0n, 2n}, G.Name{1n}},\n    G.If{G.Binary{S.Ne{}, G.Member{2n, 2n}, G.Integer{0n}}, "
+                  "G.Update{0n, 3n, G.Name{1n}}, G.Name{0n}}}"),
+}
+
+
 def prove(source):
     output = subprocess.check_output(
         [ROOT / "gooxedo", "batch", source, source.parent / "plan.json", "--wasm", "-O2",
@@ -154,7 +164,7 @@ def unsupported(source):
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "unsupported.goose"
         path.write_text(source.read_text() + HELPERS + "".join(
-            f"fn {name}(m: Marks&, cell: i64) {{ {body} }}\n" for name, (body, _) in REJECTED.items()) + "".join(
+            f"fn {name}(m: Marks&, cell: i64) {{ {body} }}\n" for name, (body, _) in (REJECTED | READ).items()) + "".join(
             f"fn {name}(m: Lists&, h: i64, a: i32, b: i32) {{ {body} }}\n" for name, (body, _) in LISTS.items())
             + f"fn held(m: Lists&, h: i64, a: i32, b: i32) {{ {SEARCH + LINK + GROWN}k.a; }}\n")
         raw = json.loads(subprocess.check_output(
@@ -162,6 +172,9 @@ def unsupported(source):
     ir = {k: {n["id"]: n for n in raw[k]} for k in capture.TABLES}
     ir["pointer_bytes"], ir["sources"] = raw["pointer_bytes"], raw["sources"]
     capture.capture_root(ir, capture.select(raw, "held")["id"])
+    for name, (_, part) in READ.items():
+        tree = capture.capture_root(ir, capture.select(raw, name)["id"]).modules()["Capture.bend"]
+        assert part in tree, (name, tree)
     for name, (_, expected) in (REJECTED | LISTS).items():
         root = capture.select(raw, name)
         try:
@@ -213,18 +226,32 @@ INNER_REJECTED = {
 }
 # Without a write to a table this is an ordinary update of one field.
 INNER_READ = "fn read_only(h: Holders&, key: i64) { h.last = h.fixed.depths[key]; }\n"
+# A function that writes nothing reads the tables of any borrowed parent.
+INNER_QUERIES = """
+fn depth(h: const Holders&, key: i64) -> i64 { return h.fixed.depths[key]; }
+fn deeper(h: Holders&, key: i64) -> i64 { return depth(h, key) + h.fixed.depths.len; }
+"""
+# These read an array that the caller may lend a second time, or two records.
+INNER_QUERIES_REJECTED = {
+    "taken": ("-> i64 { return h.fixed.own[key]; }", "expected a borrowed const table"),
+    "pair": ("-> i64 { return h.fixed.depths[key] + (h.other.slots[key] as i64); }", "tables of two embedded records"),
+    "noted": ("{ h.last = depth(h, key); }", "beside a table of an embedded record|expected fixed-length embedded tables"),
+    "marked": ("{ if depth(h, key) == 0 { h.bits[key] = 0; } }", "beside a table of an embedded record|expected fixed-length embedded tables"),
+}
 
 
 def inner_unsupported():
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "inner.goose"
         path.write_text(INNER + "".join(
-            f"fn {name}(h: Holders&, key: i64) {{ {body} }}\n" for name, (body, _) in INNER_REJECTED.items()) + INNER_READ)
+            f"fn {name}(h: Holders&, key: i64) {{ {body} }}\n" for name, (body, _) in INNER_REJECTED.items()) + INNER_READ
+                        + INNER_QUERIES + "".join(
+            f"fn {name}(h: Holders&, key: i64) {body}\n" for name, (body, _) in INNER_QUERIES_REJECTED.items()))
         raw = json.loads(subprocess.check_output(
             [os.environ["GOOSEW"], "--library", "-O2", "--check", "--dump-ir", path]))
     ir = {k: {n["id"]: n for n in raw[k]} for k in capture.TABLES}
     ir["pointer_bytes"], ir["sources"] = raw["pointer_bytes"], raw["sources"]
-    for name, (_, expected) in INNER_REJECTED.items():
+    for name, (_, expected) in (INNER_REJECTED | INNER_QUERIES_REJECTED).items():
         try:
             capture.capture_root(ir, capture.select(raw, name)["id"])
         except ValueError as error:
@@ -233,7 +260,10 @@ def inner_unsupported():
             raise AssertionError(f"accepted {name}")
     update = capture.capture_root(ir, capture.select(raw, "read_only")["id"])
     assert not update.keyed and not update.stores, (update.keyed, update.stores)
-    print("Rejected", len(INNER_REJECTED), "uses of embedded records")
+    for name in ("depth", "deeper"):
+        query = capture.capture_root(ir, capture.select(raw, name)["id"])
+        assert [f["name"] for f in query.records[0]["observed"]] == ["fixed.depths"], name
+    print("Rejected", len(INNER_REJECTED) + len(INNER_QUERIES_REJECTED), "uses of embedded records")
 
 
 def check_inner(folder, receipt):

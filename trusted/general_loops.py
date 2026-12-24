@@ -87,7 +87,11 @@ class GeneralLoops:
             yield from self.below(child)
 
     def has_general_loop(self, fn):
-        return self.general and any(n["kind"] in (28, 29, 30) for n in self.below(self.node(fn["right"])))
+        # A recursive query keeps the loop rule of its own shape.
+        # A record procedure reads the loops of its queries this way too.
+        chosen = self.general or self.steps and self.functions and fn["id"] != next(iter(self.functions))
+        return (chosen and not fn["flags"] & 16
+                and any(n["kind"] in (28, 29, 30) for n in self.below(self.node(fn["right"]))))
 
     def loop_function(self, fn, statements, results, scope):
         entry = self.functions[fn["id"]]
@@ -158,7 +162,9 @@ class GeneralLoops:
             value = self.node(n["right"])
             require(n["captures"] == -1 and not n["flags"] & (1 << 23), "expected one local")
             mutable = bool(n["flags"] & 1)
-            if self.is_scalar(n["type_id"]):
+            if value["kind"] == 24:
+                slot, init = self.open_list(fn, n, value, scope)
+            elif self.is_scalar(n["type_id"]):
                 init = self.term(value["id"], scope)
                 if (value["type_id"], n["type_id"]) == (4, 5):
                     label = self.node(n["left"])
@@ -172,6 +178,9 @@ class GeneralLoops:
                 require(not mutable, "expected an immutable row")
                 slot, init = self.bind_row(fn, n, scope)
             return f"G.Let{{{slot}n, {init}, {self.loop_statements(fn, tail, scope, place)}}}"
+        if self.is_push(n):
+            slot, value = self.push_list(n, scope)
+            return f"G.Let{{{slot}n, {value}, {self.loop_statements(fn, tail, scope, place)}}}"
         if n["kind"] in (20, 36):
             local = n["kind"] == 36 and self.node(n["left"])["kind"] == 17
             slot, value = self.local_assign(n, scope) if local else self.loop_edit(fn, n, scope, place.written)
@@ -216,6 +225,65 @@ class GeneralLoops:
         self.jump(n, place.loop)
         return place.leave if n["kind"] == 34 else place.again
 
+    def open_list(self, fn, n, value, scope):
+        """A growing local array of integers, with at most one element to begin with."""
+        ty = self.types[n["type_id"]]
+        self.record(value)
+        items = self.siblings(value["first"])
+        require(n["flags"] & 1 and value["type_id"] == n["type_id"] and value["coerced_type"] == value["captures"] == -1
+                and all(value[k] == -1 for k in ("left", "right", "third")) and len(items) <= 1
+                and ty["kind"] == 5 and ty["array_kind"] == 3 and ty["element"] == 5,
+                "expected a growing local array of i64")
+        label = self.node(n["left"])
+        self.record(label)
+        element = self.node(label["left"])
+        self.record(element)
+        require(label["kind"] == 39 and label["type_id"] == n["type_id"] and label["right"] == label["first"] == -1
+                and element["kind"] == 38 and element["type_id"] == ty["element"], "expected the type of a growing array")
+        layout = self.table_layout(n["type_id"])
+        layout["columns"] = [{"name": "value", "type": ty["element"], "offset": 0, "ordinal": 0}]
+        cells = [self.list_cell(item, layout, scope) for item in items]
+        slot = self.bind(fn, n, 10, scope, {"name": "list"}, mutable=True)
+        require(not self.local_lists, "expected one local list")
+        self.local_lists[n["symbol"]] = layout
+        self.functions[fn["id"]]["work_list"] = {"node": n["id"], "slot": slot, "element": ty["element"]}
+        tree = "G.NoRows{}"
+        for cell in cells:
+            tree = f"G.PushRow{{{tree}, {cell}}}"
+        return slot, tree
+
+    def list_cell(self, item, layout, scope):
+        require(item["captures"] == item["coerced_type"] == -1
+                and (item["type_id"] == layout["row"] or (item["type_id"], layout["row"]) == (4, 5)),
+                "expected an element of the list")
+        value = self.term(item["id"], scope)
+        if item["type_id"] != layout["row"]:
+            value = f"G.Widen32{{{value}}}"
+        return f"G.RowCell{{{value}, G.EmptyRow{{}}}}"
+
+    def local_list(self, base, scope):
+        self.record(base)
+        slot = self.bindings[base["symbol"]]["slot"]
+        decl = self.node(self.bindings[base["symbol"]]["node"])
+        require(base["symbol"] in scope and base["type_id"] == decl["type_id"]
+                and base["coerced_type"] == base["captures"] == -1, "wrong local list")
+        return name(slot), self.local_lists[base["symbol"]]
+
+    def is_push(self, n):
+        return (n["kind"] == 20 and n["first"] != -1 and self.node(n["first"])["symbol"] in self.local_lists
+                and self.record(n)["text"] == "push")
+
+    def push_list(self, n, scope):
+        symbol, ref, args = self.symbols[n["symbol"]], self.node(n["left"]), self.siblings(n["first"])
+        self.record(ref)
+        require(symbol["flags"] & 64 and symbol["node"] == -1 and self.tokens[symbol["name_token"]]["text"] == "push"
+                and ref["kind"] == 17 and ref["symbol"] == n["symbol"] and n["right"] == n["third"] == n["captures"] == -1
+                and len(args) == 2 and args[0]["kind"] == 17 and args[0]["symbol"] in self.local_lists,
+                "expected a push to a local list")
+        data, layout = self.local_list(args[0], scope)
+        slot = self.bindings[args[0]["symbol"]]["slot"]
+        return slot, f"G.PushRow{{{data}, {self.list_cell(args[1], layout, scope)}}}"
+
     def hidden_slot(self, fn, key, node):
         slot = len(self.bindings)
         require(key not in self.bindings, "repeated loop")
@@ -231,6 +299,7 @@ class GeneralLoops:
         inside = [*self.below(body)]
         # The names of the enclosing scope that a round can change.
         targets = {self.node(m["left"])["symbol"] for m in inside if m["kind"] == 36}
+        targets |= {self.node(m["first"])["symbol"] for m in inside if self.is_push(m)}
         changed = {self.bindings[s]["slot"] for s in targets if s in scope}
         moving = targets & scope
         if place.written is not None:
@@ -258,9 +327,16 @@ class GeneralLoops:
             inside = [*self.below(self.node(n["left"])), *inside]
         if table is None:
             index = next((m for m in inside if m["kind"] == 22
+                          and self.node(m["left"])["symbol"] not in self.local_lists
                           and any(k["kind"] in (17, 21) and k["symbol"] in moving for k in self.below(self.node(m["right"])))), None)
             require(index is not None, "expected a loop that moves through a table")
             table = self.loop_table(self.node(index["left"]), scope)
+            # The rows of this table also bound the lists that the loop goes through.
+            for m in self.below(self.node(n["left"])):
+                if m["kind"] == 17 and m["symbol"] in self.local_lists:
+                    self.local_lists[m["symbol"]]["limit"] = table
+        elif table[1] is not None and "limit" in table[1]:
+            table = table[1]["limit"]
         limit, wrapper = self.loop_limit(entry, table)
         found = {"limit": limit, "loops": []}
         place.loops.append(found)
@@ -333,7 +409,11 @@ class GeneralLoops:
             value = f"G.Index{{{data}, {name(at)}}}"
             slot = self.bind(fn, item, 48, scope, {"name": label})
             self.local_rows[item["symbol"]] = (layout, False)
-        step = f"G.Compute{{S.Plus{{}}, False{{}}, {name(at)}, G.Integer{{1n}}}}"
+        # The position is less than the length, so the next one is an exact sum.
+        # The Wasm rules also bound a sum by the bytes of the first parameter.
+        exact = layout is None and table[2] == self.functions[fn["id"]]["slots"][0]
+        step = (f"G.Endpoint{{{name(at)}, G.Integer{{1n}}}}" if exact else
+                f"G.Compute{{S.Plus{{}}, False{{}}, {name(at)}, G.Integer{{1n}}}}")
         test = f"G.Binary{{S.Lt{{}}, {name(at)}, G.Length{{{data}}}}}"
         return [at], ["G.Integer{0n}"], test, [(at, step)], [(slot, value)], table
 
@@ -346,6 +426,32 @@ class GeneralLoops:
             return self.term(base["id"], scope), None, slot
         data, layout = self.table(base, scope)
         return data, layout, slot
+
+    def bound_from_call(self, target, args, caller, scope):
+        """Take the limit of a loop over a slice from the call, in terms of the caller's inputs.
+
+        The first call decides for all. A limit that is too small only loses
+        the proof, so nothing depends on this choice being right.
+        """
+        waiting = [item for item in target.get("loops", ()) if "callee" not in item
+                   and item["limit"][0] == "length" and "bound" not in item]
+        if not waiting or caller["index"]:
+            return
+        texts, tables = [], []
+        for arg in args:
+            if not self.is_bytes(arg["type_id"]):
+                continue
+            slot = self.bindings[arg["symbol"]]["slot"] if arg["kind"] == 17 and arg["symbol"] in self.bindings else None
+            if slot in caller["slots"]:
+                texts.append(["length", caller["slots"].index(slot)])
+            elif arg["kind"] == 22:
+                _, layout = self.table(self.node(arg["left"]), scope)
+                record, field = self.table_source(caller, layout)
+                tables.append(["rows", record, field])
+        # Slices that are compared have one length, and that of a parameter is an input.
+        for item in waiting:
+            if texts or tables:
+                item["bound"] = (texts or tables)[0]
 
     def loop_limit(self, entry, table):
         """The input that bounds the rounds, and the term that expands them."""

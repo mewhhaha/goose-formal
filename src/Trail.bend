@@ -302,6 +302,7 @@ def known(+u: W.Stack, +s: W.Stack, +b: Bool, -k: W.Stack -> Type, h1: {Over{s} 
       %h2 : k(W.Push{W.Flag{_},s})
       ok
     case W.Push{W.Small{a},t}: Empty.absurd(k(W.Push{W.Small{a},t}),bare(s,h1))
+    case W.Push{W.Listed{a},t}: Empty.absurd(k(W.Push{W.Listed{a},t}),bare(s,h1))
     case W.Push{W.Large{a},t}: Empty.absurd(k(W.Push{W.Large{a},t}),bare(s,h1))
     case W.Push{W.Signed8{a},t}: Empty.absurd(k(W.Push{W.Signed8{a},t}),bare(s,h1))
     case W.Push{W.Signed16{a},t}: Empty.absurd(k(W.Push{W.Signed16{a},t}),bare(s,h1))

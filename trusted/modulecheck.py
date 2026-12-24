@@ -257,7 +257,7 @@ def group_obligations(folder, functions, *, transfer=None):
     summary, remaining = _match_calls(folder, functions, transfer, transfer_only=True)
     specialized = summary["specialized_pairs"]
     return [f"Matched {summary['conditional']} conditional caller-callee pairs including nested calls.",
-            *([f"Matched {specialized} generated calls to identical unconditional byte predicates."] if specialized else []),
+            *([f"Matched {specialized} generated calls to identical unconditional functions over bytes."] if specialized else []),
             f"Matched {summary['returns']} scalar return summaries against independent member proofs.",
             f"Matched {summary['effects']} cursor effect summaries against independent member proofs.",
             "Entry requirements for calls from outside the checked trees", *(remaining or ["None"])]

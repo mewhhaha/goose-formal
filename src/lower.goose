@@ -41,8 +41,9 @@ root struct Work {
     // Loops over integers, and one walk inside another with its return.
     rounds: i64 = 0, inner_walk: i64 = -1, inner_return: i64 = -1, inner: Binding[>..],
     // Read any nesting of loops one statement at a time, in the whole graph.
-    // Such a loop can change one record, at this position.
-    general: bool = false, text: u8[>..], written: i64 = -1,
+    // Such a loop can change one record, at this position, and go through a
+    // local array, with a limit of its own.
+    general: bool = false, text: u8[>..], list_limit: Text = Text { .. }, written: i64 = -1,
     pending: i64[>..], fields: i64[>..], later: Later[>..],
     // Recursive functions used by the definition being written.
     helpers: u8[>..],
@@ -798,7 +799,7 @@ fn member(c: Context, n: Node, work: Work&, table: bool = false) -> i64, i64 {
     var base = ir.nodes[n.left];
     // A field of a record stored in the parent. Its key follows the
     // parent's own fields, so both kinds share one flat record.
-    let inner = table && base.kind == N_MEMBER && base.coerced < 0 && base.left >= 0 && edits(ir, c.function);
+    let inner = table && base.kind == N_MEMBER && base.coerced < 0 && base.left >= 0;
     let holder = base.ty;
     let outer = base.symbol;
     if inner { base = ir.nodes[base.left]; }
@@ -876,8 +877,21 @@ fn table_name(slot: i64, pos: i64, out: u8[>..]&) {
     else { out.append(str("S.member(v", slot, ", ", pos, "n)")); }
 }
 
+// A growing local array of integers is a table with one column.
+fn growing_local(ir: IR, n: Node) -> bool {
+    if n.kind != N_NAME || n.ty < 0 || n.coerced >= 0 { return false; }
+    let t = ir.types[n.ty];
+    return t.kind == 5 && t.array_kind == 3 && t.element == I64 && t.storage == 0 && t.flags == 0 && t.count == -1;
+}
+
 fn table_member(c: Context, base: Node, work: Work&) -> i64, i64 {
     let ir = c.ir;
+    if work.general && growing_local(ir, base) {
+        let slot = latest(c.bindings, base.symbol);
+        if slot < 0 || c.bindings[slot].ty != base.ty { reject(ir, base, "local array out of scope"); }
+        work.memory = true;
+        return slot, SLICE;
+    }
     let name = if base.kind == N_UNARY && base.integer == 23 && base.left >= 0 { ir.nodes[base.left] } else { base };
     if work.absent >= 0 && base.kind == N_NAME && base.symbol == parameter(ir, c.function, work.absent).symbol {
         return member(c, base, work, true);
@@ -1921,7 +1935,9 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             out.append(", S.apply(~S.pair, ");
         } else {
             let slot, pos = table_member(c, base, work);
-            out.append(str("S.apply(~S.column, S.member(v", slot, ", ", pos, "n), S.apply(~S.pair, "));
+            out.append("S.apply(~S.column, ");
+            table_name(slot, pos, out);
+            out.append(", S.apply(~S.pair, ");
         }
         if ir.nodes[n.right].ty == I32 { out.append("S.widen32("); }
         expr(c, n.right, work, out);
@@ -2373,7 +2389,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
         let at = ir.nodes[n.right];
         if at.kind == N_BINARY && at.integer == 21 && at.aux == I64 && at.coerced < 0 &&
            ir.nodes[at.left].ty == I64 && ir.nodes[at.right].ty == I64 &&
-           !signed_range(ir, c.function) && !(work.general && contains_loop(ir, c.function.right)) {
+           !signed_range(ir, c.function) && !(work.general && general_loop(ir, c.function)) {
             emit_sum(c, at, work, out);
         } else { expr(c, n.right, work, out); }
         out.push(')');
@@ -9574,6 +9590,11 @@ fn contains_loop(ir: IR, id: i64) -> bool {
     return contains_kind(ir, id, N_WHILE, N_WHILE) || contains_kind(ir, id, N_FOR, N_FOR) || contains_kind(ir, id, N_LOOP, N_LOOP);
 }
 
+// A recursive query keeps the loop rule of its own shape.
+fn general_loop(ir: IR, f: Node) -> bool {
+    return (f.flags & 16) == 0 && contains_loop(ir, f.right);
+}
+
 // The parameter or local that holds the target of a longer assignment.
 fn stored_base(ir: IR, target: i64) -> i64 {
     var id = target;
@@ -9593,6 +9614,10 @@ recursive fn loop_targets(ir: IR, id: i64, bindings: const Binding[:], written: 
             let slot = latest(bindings, ir.nodes[base].symbol);
             if slot >= 0 && (base == n.left || slot == written) { targets |= 1 << slot; }
         }
+    }
+    if n.kind == N_CALL && n.first >= 0 && growing_local(ir, ir.nodes[n.first]) && push_builtin(ir, n) {
+        let slot = latest(bindings, ir.nodes[n.first].symbol);
+        if slot >= 0 { targets |= 1 << slot; }
     }
     if n.kind == N_CALL && n.ty == 0 && written >= 0 { targets |= 1 << written; }
     for part in [n.left, n.right, n.third] { if part >= 0 { targets |= loop_targets(ir, part, bindings, written); } }
@@ -9632,7 +9657,7 @@ recursive fn moving_index(ir: IR, id: i64, bindings: const Binding[:], moving: M
         if slot >= 0 && (moving.targets >> slot) & 1 == 1 { return id; }
     }
     if inside && n.kind == N_MEMBER && moving.owner >= 0 && assigns_field(ir, moving.body, n.symbol, moving.owner) { return id; }
-    if !inside && n.kind == N_INDEX && n.right >= 0 && moving_index(ir, n.right, bindings, moving, true) >= 0 { return id; }
+    if !inside && n.kind == N_INDEX && n.right >= 0 && !growing_local(ir, ir.nodes[n.left]) && moving_index(ir, n.right, bindings, moving, true) >= 0 { return id; }
     for part in [n.left, n.right, n.third] {
         if part >= 0 {
             let found = moving_index(ir, part, bindings, moving, inside);
@@ -9646,6 +9671,29 @@ recursive fn moving_index(ir: IR, id: i64, bindings: const Binding[:], moving: M
         child = ir.nodes[child].next;
     }
     return -1;
+}
+
+recursive fn reads_local_array(ir: IR, id: i64) -> bool {
+    let n = ir.nodes[id];
+    if growing_local(ir, n) { return true; }
+    for part in [n.left, n.right, n.third] { if part >= 0 && reads_local_array(ir, part) { return true; } }
+    var child = n.first;
+    while child >= 0 {
+        if reads_local_array(ir, child) { return true; }
+        child = ir.nodes[child].next;
+    }
+    return false;
+}
+
+// Append one integer to a local array, or to an empty one.
+fn append_element(c: Context, id: i64, list: i64, work: Work&, out: u8[>..]&) {
+    let n = c.ir.nodes[id];
+    if n.ty != I64 && n.ty != I32 { reject(c.ir, n, "expected an element of the local array"); }
+    out.append(if list < 0 { "S.apply(~S.push_row, S.table(Nil{}), S.apply(~S.row_cell, " } else { str("S.apply(~S.push_row, v", list, ", S.apply(~S.row_cell, ") });
+    if n.ty == I32 { out.append("S.widen32("); }
+    expr(c, id, work, out);
+    if n.ty == I32 { out.push(')'); }
+    out.append(", S.Good{S.PendingRow{Nil{}}}))");
 }
 
 // The table or slice that a loop moves through.
@@ -9752,15 +9800,27 @@ fn loop_head(ir: IR, f: Node, bs: Binding[>..]&, id: i64, targets: i64, work: Wo
             out.push(')');
             limit = save_text(start, work, out);
             let table = Text { limit.start + 9, limit.end - 1 };
+            // The rows that bound the loop that fills a local array also bound the array.
+            if growing_local(ir, source) {
+                if work.list_limit.end == 0 { reject(ir, n, "a local array without a limit"); }
+                limit = work.list_limit;
+            }
             out.append(", S.word(0n)");
             seeds = save_text(start, work, out);
             out.append(str("S.binary(S.Lt{}, S.Exact{}, v", count, ", S.length("));
             put_text(table, work, out);
             out.append("))");
             test = save_text(start, work, out);
-            out.append(str(", S.calculate(S.Plus{}, False{}, S.Exact{}, v", count, ", S.word(1n))"));
-            steps = save_text(start, work, out);
             let bytes = source.kind == N_NAME && byte_slice(ir.types[source.ty]);
+            // The position is less than the length, so the next one is an
+            // exact sum. The Wasm rules also bound a sum by the bytes of the
+            // first parameter.
+            if bytes && work.text[table.start..table.end] == "v0" {
+                out.append(str(", S.apply(~S.endpoint, v", count, ", S.word(1n))"));
+            } else {
+                out.append(str(", S.calculate(S.Plus{}, False{}, S.Exact{}, v", count, ", S.word(1n))"));
+            }
+            steps = save_text(start, work, out);
             if if bytes { item.ty != U8 } else { row_type(ir, source.ty) != item.ty } {
                 reject(ir, item, "expected an element of the table");
             }
@@ -9790,6 +9850,7 @@ fn loop_head(ir: IR, f: Node, bs: Binding[>..]&, id: i64, targets: i64, work: Wo
         loop_table(Context { ir, bs, f, work.written }, ir.nodes[ir.nodes[found].left], work, out);
         out.push(')');
         limit = save_text(start, work, out);
+        if n.kind == N_WHILE && reads_local_array(ir, n.left) { work.list_limit = limit; }
     }
     return LoopHead { seeds, steps, test, load, limit, names };
 }
@@ -9879,6 +9940,25 @@ recursive fn emit_loop_statements(ir: IR, f: Node, bs: Binding[>..]&, id: i64, p
     } else if n.kind == N_VARIABLE {
         if n.symbol < 0 || n.right < 0 || (n.flags & F_MULTI) != 0 { reject(ir, n, "expected one local"); }
         let widen = ir.nodes[n.right].ty == I32 && n.ty == I64;
+        if ir.nodes[n.right].kind == N_ARRAY {
+            let value = ir.nodes[n.right];
+            if !growing_local(ir, Node { kind: N_NAME, ty: n.ty, .. }) || value.ty != n.ty || value.coerced >= 0 {
+                reject(ir, n, "expected a growing local array of i64");
+            }
+            for b in bs { if growing_local(ir, Node { kind: N_NAME, ty: b.ty, .. }) { reject(ir, n, "expected one local array"); } }
+            out.append("S.bind(");
+            if value.first < 0 { out.append("S.table(Nil{})"); }
+            else {
+                if ir.nodes[value.first].next >= 0 { reject(ir, n, "expected at most one element"); }
+                append_element(Context { ir, bs, f, -1 }, value.first, -1, work, out);
+            }
+            out.append(str(", +v", bs.len, " => "));
+            bs.push(Binding { n.symbol, n.ty });
+            emit_loop_statements(ir, f, bs, n.next, place, work, out);
+            bs.pop();
+            out.push(')');
+            return;
+        }
         if n.ty != ir.nodes[n.right].ty && !widen { reject(ir, n, "converted local"); }
         out.append("S.bind(");
         if widen { out.append("S.widen32("); }
@@ -9888,6 +9968,16 @@ recursive fn emit_loop_statements(ir: IR, f: Node, bs: Binding[>..]&, id: i64, p
         bs.push(Binding { n.symbol, n.ty });
         emit_loop_statements(ir, f, bs, behind(ir, id, place), place, work, out);
         bs.pop();
+        out.push(')');
+    } else if n.kind == N_CALL && n.first >= 0 && growing_local(ir, ir.nodes[n.first]) && push_builtin(ir, n) {
+        let list = ir.nodes[n.first];
+        if list.next < 0 || ir.nodes[list.next].next >= 0 { reject(ir, n, "expected one pushed element"); }
+        let slot = latest(bs, list.symbol);
+        if slot < 0 { reject(ir, n, "local array out of scope"); }
+        out.append("S.bind(");
+        append_element(Context { ir, bs, f, -1 }, list.next, slot, work, out);
+        out.append(str(", +v", slot, " => "));
+        emit_loop_statements(ir, f, bs, n.next, place, work, out);
         out.push(')');
     } else if n.kind == N_CALL || n.kind == N_ASSIGN && (n.left < 0 || ir.nodes[n.left].kind != N_NAME) {
         if work.written < 0 { reject(ir, n, "expected a function that writes a record"); }
@@ -9973,6 +10063,7 @@ fn emit_loop_function(ir: IR, f: Node, inputs: const Binding[:], first: i64, sta
     put_text(entry, work, out);
     work.helpers.resize(0, 0);
     work.text.resize(0, 0);
+    work.list_limit = Text { .. };
 }
 
 // The call that reports an error lists its token and message. Whatever
@@ -10157,7 +10248,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
     let body_start = out.len;
     if ir.nodes[f.right].kind != N_BLOCK { reject(ir, f, "expected a function block"); }
     id = ir.nodes[f.right].first;
-    if work.general && contains_loop(ir, f.right) {
+    if work.general && general_loop(ir, f) {
         if f.left < 0 && output_slot >= 0 && output_slot == cell && work.ordinal == 0 && link_mode(ir, f) == 0 { work.written = cell; }
         else if cell >= 0 || work.revising || f.left < 0 { reject(ir, f, "expected loops in a read-only function with a result"); }
         emit_loop_function(ir, f, bindings, id, start, work, out);
@@ -13158,7 +13249,9 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, general
         }
         if defs[index].emitted { continue; }
         if defs[index].start >= 0 { reject(ir, ir.nodes[index], "recursive call graph"); }
-        var work = Work { constants: [], scans: [], ordinal: ordinal, stages: stages, indexed: [], inner: [], general: general, text: [], pending: [], fields: [], flags: [], shared: [], byte_reads: [], passes: [], resumes: [], lifted: [], given: [], .. };
+        // A record procedure reads the loops of its queries like any general loop.
+        let queried = ir.steps && index != root && ir.nodes[index].left >= 0 && general_loop(ir, ir.nodes[index]) && written_slot(ir, ir.nodes[index]) < 0;
+        var work = Work { constants: [], scans: [], ordinal: ordinal, stages: stages, indexed: [], inner: [], general: general || queried, text: [], pending: [], fields: [], flags: [], shared: [], byte_reads: [], passes: [], resumes: [], lifted: [], given: [], .. };
         for callee in passes { if callee == index { work.passed = true; } }
         for s in ir.same { if s.function == index { work.same_field = if index == root { s.field } else { -1 }; } }
         for s in given { if s.function == index { work.same_field = s.field; } }
@@ -13307,7 +13400,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, general
             if memory { "view" } else { "extent" }
         } else if (cell || ty == I64 || ty == U64) && (has_loop(ir, f) || arithmetic || growth_loop(ir, f)) {
             "word64"
-        } else if (ty == I32 || ty == U32) && mixed_record(ir, f) {
+        } else if (ty == I32 || ty == U32) && (mixed_record(ir, f) || general && f.left < 0 && contains_loop(ir, f.right)) {
             // A stored 32-bit argument has to be the word that reaches memory.
             "word32"
         } else { "word" };

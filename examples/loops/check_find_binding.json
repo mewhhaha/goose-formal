@@ -1,0 +1,1 @@
+[{"function": "check_find_binding", "requires": ["while", ["item", "index"], ["field", "c", "binding_work"], [["field", "bindings", "first"], 0], ["signed<", "index", ["field", "bindings", "count"]], [["cell", ["field", "c", "binding_work"], "item", "next"], ["i64.add", "index", 1]], ["&&", ["signed>=", "item", 0], ["signed<", "item", ["len", ["field", "c", "binding_work"]]]]]}]

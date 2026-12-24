@@ -1422,6 +1422,55 @@ way as it would be in the callee.
 The [examples](../tests/loop_limits.py) run compiled nested, sequential
 and called loops and check that a limit with one round too few faults.
 
+`looped_calling` also allows calls of queries that call themselves up to
+a limit. Such a query keeps the rules it has under `limited`: each entry
+has its number of calls, and each call its number of rounds. The capture lists no limit for its loop. The
+caller names one table for the rounds. A wrong choice can again only lose
+an answer. The [examples](../tests/loop_calls.py) compare the source and
+the compiled code of three such callers with native runs.
+
+### Growing local arrays
+
+A query with loops can keep one local array of `i64` that grows, such as
+the list of types that a search still has to visit. The capture treats it
+as a value: a table with one column, which every `push` binds again to the
+table with one more row. `len`, an index and `for` over the array are the
+ordinary reads of a table.
+
+The compiled code takes a channel of the data stack and puts a header in
+the frame of the function. The runner `listing` in
+[Wasm.bend](../src/Wasm.bend) keeps the array beside the state of all
+other instructions. [`wasm.py`](../trusted/wasm.py) quotes the long opening
+sequence as `OpenList` and its end as `ListReady`.
+[Encode.bend](../src/Encode.bend) writes out all their bytes, and the
+theorem `encoding` compares these with the emitted function. The audit
+requires different locals for the values that the rules follow separately.
+
+* A push stores the element, then the length and the cursor. Between these
+  steps the array cannot be read.
+* The cursor and the length that the code loaded before a push do not count
+  as current after it. A round of a loop forgets both, so neither may wait
+  on the operand stack below a block that contains a loop. A loop in an arm
+  of a guard, or in a callee with limits, has no rule.
+* No other instruction may write memory. After the channel is returned, the
+  code may not read memory either.
+* The run must return the channel that it took, or return before it takes
+  one, and the answer must be a number or a flag.
+* A second array, a removal, or an array that leaves the function has no rule.
+
+The rules assume that a channel is free, that it does not overlap the
+frame or the inputs, and that a push finds room. Otherwise the program
+stops with an error, it does not return another answer. The receipt lists
+this assumption. The model never runs the branches that grow the memory or
+stop because it is full, so it does not notice a mistake there.
+
+[WorkList.bend](../src/WorkList.bend) has the invariant for loops that stop
+at the end of such an array: its elements are different rows of a table, so
+it never has more rows than that table. [WorkSearch.bend](../src/WorkSearch.bend)
+describes a loop that looks for a number in the array.
+
+### Loops that write a record
+
 A record that a loop writes is one more value that changes from round to
 round. The [generator](../proof_loops.py) finds the statement about the
 remaining rounds, as for a query. A field that a loop counts down needs a
@@ -1429,7 +1478,18 @@ fact beside it. The index of the table is always below the rounds that are
 left, so its last value is never read, and any other counter may pass zero,
 because it cannot reach the least signed word in the rounds that are left.
 [`Falling.bend`](../src/Falling.bend) proves both. The entry condition must
-say that the counters start at zero or above. The
+say that the counters start at zero or above.
+
+A loop may also store into fields of existing table rows. The changed table
+is then a new value in every round. The generator keeps the fact that its
+number of rows stays the same, because later bounds checks depend on it.
+[`RowEdit.bend`](../src/RowEdit.bend) proves this for each store.
+The 32-bit arguments of such a function are words of 32 bits, as in other
+functions that [store rows](trust.md#updates-of-one-record-in-any-order).
+A loop that never uses its counter as the index of a table, a push in a
+loop, and a returned value are not supported.
+`life_body_or_globals` in the [compiler plan](../examples/compiler.json) sets
+bits of a table in this way. The
 [examples](../tests/loop_writers.py) run each function on concrete records,
 and its compiled code with one changed instruction.
 
@@ -1609,7 +1669,8 @@ It takes Wasm receipts, or a module receipt for all of its functions. For
 each one it checks the archive, proves the theorem `on_bytes` beside the
 archived proof and rechecks everything with the kernel. It writes no new
 receipt. Functions that it doesn't cover are listed with the first reason,
-which is `a proof` if the body can be written down but some path leaves it.
+which is `a proof` if the body can be written down but its proof fails.
+That is normally because the checker below refuses the body.
 
 [ByteMachine](../src/ByteMachine.bend) is a second interpreter of the same
 instruction terms, whose encoding the receipt compares with the compiled
@@ -1621,13 +1682,20 @@ without a rule makes the result `Unknown`, never a value or a trap.
 instructions, that both machines agree. `follows` says that its own
 interpreter gives the model's result, and `carries` that the byte machine
 stays in the matching state. `refined` combines them with a receipt's
-execution theorem. For a function it states:
+execution theorem, for a body whose paths all have a meaning on bytes.
+[ByteCheck](../src/ByteCheck.bend) decides that. It goes through a body
+with a kind for each local and operand, and `accepted` proves that it never
+accepts a body with another path. For a loop it looks for kinds that hold
+at the start of every round, and gives up after four attempts. `proved` uses both, so a new receipt
+needs no proof of its own. For a function it states:
 
 - if every record, array and slice argument is in memory, with the headers
   and rows behind the record's array pointers, and memory has at most 2^32
   bytes, and the source gives a value at the receipt's modulus, then the
   byte machine returns that value and leaves memory and the stack pointer
   unchanged;
+- the byte machine may start each loop as often as the model may, which is
+  ten times or once more than the receipt's table has rows, or more often;
 - if the source faults, nothing. The receipt separately proves that the
   source function doesn't, under its preconditions if it has any.
 
@@ -1635,7 +1703,9 @@ It assumes, as the receipts do, that the list of moved arrays (global 11)
 is empty. [byte_machine.py](../trusted/byte_machine.py) writes the body and
 its arguments in the terms of ByteModel. The kernel compares them with the
 receipt's own `Target.bend`, and the command compares the whole statement
-in the kernel's input with one built from the receipt's execution law.
+in the kernel's input with one built from the receipt's execution law. A
+second statement, `same_arguments`, says that the arguments in the premise
+about memory are the ones in the receipt.
 
 A header holds the address of the rows, their number and a zero in its last
 word. For the rows, only the columns that the receipt names are described,
@@ -1644,23 +1714,24 @@ Boolean has to be 0 or 1.
 The proof shows that a row's address doesn't wrap, because the row is in
 memory. That needs at least one described column.
 
-Not covered yet are loops, recursion, functions without a result, stores and
+Not covered yet are loops inside loops, loops whose limit isn't one of the
+two above, recursion, functions without a result, stores and
 records that the function writes, slices of bytes, arrays inside a record,
 16-bit fields, tables whose rows are one byte wide, and several
 instructions, such as 64-bit addition, 64-bit shifts to the left and
-division. At -O2, 61 of the planned compiler functions pass so
-far, 44 of them read tables or use the instructions added with tables. For
-two more, `cg_unforwarded_type` and `cg_inline_array_receiver`, the kernel
-runs out of fuel, and the command reports them as not covered.
+division. At -O2, 73 of the planned compiler functions pass so far, and
+10 of them have loops.
 
 [The test](../tests/byte_machine.py) runs random programs on the byte
 machine and in Node's engine and compares results, traps and the stack
 pointer, including loops and calls. Programs with numbers from 2^48 are
-skipped, so wrapping subtraction and negative i64 numbers are not compared
+skipped, which is more than half of them, so wrapping subtraction and negative i64 numbers are not compared
 there. Sign extension is compared at smaller widths instead. For speed the test replaces four compiled helpers by JavaScript:
 halving, the lowest bit, subtraction and the length of memory. It also
-breaks definitions and proves four receipts on bytes, two of which read a
-table of the compiler (`SELFHOST` must be set).
+breaks definitions and proves seven receipts on bytes. Five are functions
+of the compiler (`SELFHOST` must be set), and three of those have loops.
+For one receipt it also gives a concrete memory that meets all premises and
+derives the returned number.
 
 ```sh
 python3 tests/byte_machine.py

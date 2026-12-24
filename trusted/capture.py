@@ -12,7 +12,7 @@ import re
 from . import slots
 from . import general_loops
 from .general_loops import GeneralLoops
-from .loops import loop_limits, write_limits
+from .loops import loop_limits, stores_words, write_limits
 from .numeral import integer
 
 
@@ -237,7 +237,7 @@ def projected_records(function):
 # The evidence of functions that only read. A record passed by value allows
 # nothing else, so a new kind of update is refused beside one by default.
 READS = {"root", "function", "source", "index", "params", "slots", "results", "reference", "projected",
-         "type_args", "traversal", "walk", "walks", "row_slices", "integer_slices", "loops", "built"}
+         "type_args", "traversal", "walk", "walks", "row_slices", "integer_slices", "loops", "built", "work_list"}
 
 
 def only_reads(functions):
@@ -625,21 +625,23 @@ def loop_budgets(functions):
 def query_loops(functions):
     """The limit of every loop, in terms of the query's parameters, or None without such limits."""
     root = functions[0]
-    observed, index = {}, 0
+    observed, texts, index = {}, set(), 0
     for record, slot in zip(projected_records(root), record_slots(root)):
         for field in leaves(record):
             if "table" in field:
                 observed[slot, field["ordinal"]] = index
+                if packed_bytes(field["table"]):
+                    texts.add(index)
             index += 1
     # The fields of the records come before the other arguments.
     slices, records, lengths = slice_tables(root), record_positions(root), {}
     for i, ty in enumerate(root["params"]):
-        if i in records:
+        if i in records or i in root.get("same", [])[:1]:
             continue
         if ty == 12 or ty in slices:
             lengths[i] = "bytes" if ty == 12 else "rows", index
         index += 1
-    return loop_limits(functions, observed, lengths)
+    return loop_limits(functions, observed, lengths, texts)
 
 
 def search_parameter(function):
@@ -774,6 +776,19 @@ class Capture:
         return (f"W.{run}{how['depth']}n, {args}, {prefix}plan(), {keys}, "
                 f"{', '.join([spare_room(target), str(how['stack']) + 'n', *limits])})")
 
+    def loop_arguments(self, target):
+        """The width and the limits of a query with a limit for each loop."""
+        limits = query_loops(self.evidence["functions"])
+        if limits is None:
+            return None
+
+        def call(name, *fields):
+            fields = [re.sub(r"^input", "p", f) for f in fields]
+            return f"{name}({', '.join(fields)})" if name.startswith("S.") else f"{name}{{{', '.join(fields)}}}"
+        return write_limits(target["loops"], *limits, call=call,
+                            number=lambda n, term: f"{n}n" + (f"+{term}" if term else ""),
+                            plus=lambda a, b: f"Nat.add({a}, {b})")
+
     def machine(self, prefix, vals, target):
         args = f"{prefix}code(), {prefix}inputs({vals}), m"
         if self.offset_ref:
@@ -792,6 +807,8 @@ class Capture:
 
             items = [f"W.Query{{{prefix}target{index}(), {len(query['params'])}n, {bounded(query)}}}"
                      for index, query in zip(target.get("limited", []), queries, strict=True)]
+            if (limits := self.loop_arguments(target)) is not None:
+                return f"W.looped_calling({args}, {', '.join(limits)}, [{', '.join(items)}], {visits})"
             if not deep:
                 return f"W.calling({args}, [{', '.join(items)}], {visits})"
             code = f"W.attached({prefix}code(), [{', '.join(items)}], {visits})" if items else f"{prefix}code()"
@@ -807,17 +824,11 @@ class Capture:
             index = target["nested"][0]
             return (f"W.nested_entry({args}, {prefix}target{index}(), {prefix}callee{index}(), "
                     f"{len(entry['params'])}n, {entry['nest']['limit']}n, p{bound})")
-        if (limits := query_loops(self.evidence["functions"])) is not None:
-            root, callees = limits
-            def call(name, *fields):
-                fields = [re.sub(r"^input", "p", f) for f in fields]
-                return f"{name}({', '.join(fields)})" if name.startswith("S.") else f"{name}{{{', '.join(fields)}}}"
-            limits = write_limits(target["loops"], root, callees, call=call,
-                                  number=lambda n, term: f"{n}n" + (f"+{term}" if term else ""),
-                                  plus=lambda a, b: f"Nat.add({a}, {b})")
+        if (limits := self.loop_arguments(target)) is not None:
             if self.emission:
                 return self.procedure_run(target, prefix, args, limits)
-            return f"W.looped({args}, {', '.join(limits)})"
+            runner = "listing" if any("work_list" in f for f in self.evidence["functions"]) else "looped"
+            return f"W.{runner}({args}, {', '.join(limits)})"
         if (budgets := loop_budgets(self.evidence["functions"])) is not None:
             budgets = ", ".join(b if type(b) is str else f"1n+S.rows(p{b[0]})" for b in budgets)
             ids = ", ".join(f"W.Groups{{{i & 127}n, {i >> 7}n}}" for i in target.get("rounds", []))
@@ -1278,7 +1289,7 @@ class Capture:
             if ty in (5, 9) and (self.arithmetic or self.counter_loop
                                   or self.writer and (self.writer.get("loop_bound") or self.writer.get("growth"))):
                 tag = "word64"
-            if ty in (4, 8) and self.stores == [0]:
+            if ty in (4, 8) and stores_words(self.evidence["functions"][0]):
                 # A stored 32-bit argument has to be the word that reaches memory.
                 tag = "word32"
             if i == self.output_input:
@@ -1370,6 +1381,7 @@ class Projection(GeneralLoops):
         self.symbols = ir["symbols"]
         self.bindings = {}
         self.local_rows = {}
+        self.local_lists = {}
         self.live_rows = {}
         self.borrowed_rows = {}
         # Expressions that an earlier step has already evaluated, and their slots.
@@ -1398,7 +1410,7 @@ class Projection(GeneralLoops):
         self.edits = {}
         self.idle_loops = 0
         self.free_rows = []
-        self.inner_tables = False
+        self.inner_tables = self.inner_reads = False
         self.pushes = {}
         # A Boolean callee read a table of the record this root writes.
         self.guard_reads = False
@@ -2082,7 +2094,10 @@ class Projection(GeneralLoops):
         return slot, info["ordinal"], True
 
     def inner_table(self, n, holder, scope):
-        """Read a borrowed table through a record stored in the updated one.
+        """Read a borrowed table through a record stored in the parent.
+
+        Such a table may be the caller's own, so it can only be read beside
+        a write if the parent is the updated record.
 
         The parent stays flat. The key of an inner field follows all of the
         parent's own keys and its address is relative to the parent.
@@ -2094,8 +2109,9 @@ class Projection(GeneralLoops):
                 and holder["coerced_type"] == holder["captures"] == -1, "expected implicit dereference")
         slot, parent = self.ref_name(row(self.nodes, deref["left"]), scope)
         field = row(self.nodes, holder["symbol"])
-        require("observed" in parent and slot in self.editable and row(self.types, parent["id"])["flags"] == 0,
-                "expected an embedded record of an updated one")
+        updated = slot in self.editable
+        require("observed" in parent and row(self.types, parent["id"])["flags"] in ((0,) if updated else (0, 4))
+                and (updated or not by_value(parent)), "expected an embedded record of a borrowed one")
         require(deref["type_id"] == parent["element"] and field["id"] in parent["fields"]
                 and self.record(field)["text"] == name["text"]
                 and field["type_id"] == holder["type_id"], "field does not belong to reference")
@@ -2126,6 +2142,7 @@ class Projection(GeneralLoops):
             parent["observed"].append(present)
             parent["observed"].sort(key=lambda f: f["ordinal"])
         self.inner_tables = True
+        self.inner_reads |= not updated
         return f"G.Member{{{slot}n, {info['ordinal']}n}}", present["table"]
 
     def table_layout(self, ty):
@@ -2204,6 +2221,8 @@ class Projection(GeneralLoops):
             base = n
             require(row(self.types, n["type_id"])["kind"] in (5, 6) or n["kind"] == 17 and (n["symbol"] in self.views or n["symbol"] in self.same),
                     "expected table storage")
+        if base["kind"] == 17 and base["symbol"] in self.local_lists:
+            return self.local_list(base, scope)
         if base["kind"] == 17 and integer_slice(row(self.types, base["type_id"])):
             return self.term(base["id"], scope), self.table_layout(base["type_id"])
         if base["kind"] == 17 and base["type_id"] in self.row_slices:
@@ -2914,7 +2933,8 @@ class Projection(GeneralLoops):
                 if mutable_bytes(t):
                     require(writer.setdefault("slice_id", t["id"]) == t["id"], "mixed slice representations")
                     desc = {"name": "u8[:]"}
-                elif self.functions and byte_view(t) and t["array_kind"] == 5 and t["flags"] == 4:
+                elif ((self.functions or self.specialization and fn["origin"] >= 0)
+                      and byte_view(t) and t["array_kind"] == 5 and t["flags"] == 4):
                     # A read-only specialization of u8[:], for example
                     # for the bytes of a local.
                     require(frozen_slice_id in (None, t["id"]), "mixed read-only slice representations")
@@ -3286,6 +3306,7 @@ class Projection(GeneralLoops):
         require(self.idle_loops == before[0] or key == next(iter(self.functions)) and "idle_loops" in entry,
                 "a growth loop needs the entry condition of the checked function")
         stepped = "steps" in entry.get("emission", {})
+        found = found and not (self.inner_reads and results)
         require(not (self.flag_columns & set(slots) or found) or "keyed" in entry or stepped,
                 "expected fixed-length embedded tables")
         require(key not in self.borrowed_rows or "keyed" in entry or "resized" in entry or stepped,
@@ -10961,6 +10982,7 @@ class Projection(GeneralLoops):
             self.append_counts[root] = self.append_counts.get(root, 0) + target.get("append_count", 1)
         require(lent is None or "word_cell" in target, "expected a callee that updates the local")
         self.forward_span(target, args, scope)
+        self.bound_from_call(target, args, self.functions[self.active[-1]], scope)
         values = []
         cell = target["word_cell"][0] if "word_cell" in target else None
         borrowed = {} if cell is not None else borrowed_parameters(target)
@@ -11971,6 +11993,8 @@ def project_root(ir, root, *, specialization=False, separate_masks=False, genera
     for key in ("slice_id", "frozen_slice_id"):
         if key in fn:
             parameters = parameters[:count] + [12 if t == fn[key] else t for t in parameters[count:]]
+    require(not project.inner_reads or only_reads(project.functions.values()),
+            "expected no writes beside a table of an embedded record")
     require(slices_unchanged(fn, "\n".join(project.definitions)), "unsupported slice or stored reference beside a write")
     if "word_cell" in fn:
         parameters = [5 if i == fn["word_cell"][0] else t for i, t in enumerate(parameters)]
@@ -11983,6 +12007,8 @@ def project_root(ir, root, *, specialization=False, separate_masks=False, genera
     for key, table in tables.items():
         checked[key] = [table.used[i] for i in sorted(table.used)]
     walk_parameters(evidence["functions"][0])
+    require("walks" not in fn or "deep" in fn or not limited_queries(evidence["functions"]),
+            "a recursive query over another table than its caller needs a limit for each loop")
     return Capture(parameters, fn["results"], project.definitions, evidence, checked)
 
 

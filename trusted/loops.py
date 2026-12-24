@@ -35,13 +35,18 @@ def natural(x):
     return type(x) is int and x >= 0
 
 
-def loop_limits(functions, observed, lengths):
+def stores_words(root):
+    """Whether the 32-bit arguments of a writer have to be the words that reach memory."""
+    return root.get("stores") == [0] or "loops" in root and not root["results"]
+
+
+def loop_limits(functions, observed, lengths, texts=()):
     """Return the limits of the root and of each callee with loops, or None without such loops.
 
     `observed` maps [slot, field] of a table in the root's records to its
     parameter, and `lengths` maps the position of a slice to its kind,
     "rows" or "bytes", and its parameter. Each limit is given in terms of
-    these parameters.
+    these parameters. The tables in `texts` hold bytes.
     A callee may only use tables of the record it shares with the root.
     """
     if not any("loops" in f for f in functions):
@@ -50,9 +55,17 @@ def loop_limits(functions, observed, lengths):
     # Loops that only read can also stand in the checked function of a record
     # procedure. Its runner copies them by the same limits.
     if (root.get("emission") or {}).get("steps") is True:
-        require(not any("loops" in f for f in functions[1:]), "expected loops in the checked function of a record procedure")
         root = {k: v for k, v in root.items() if k != "emission"}
         functions = [root, *({k: v for k, v in f.items() if k != "emission"} for f in functions[1:])]
+    # A query that calls itself up to a limit has a limit for its loop too.
+    # It needs a caller, whose "walk" names the table of that limit.
+    recursive = [f for f in functions[1:] if "deep" in f]
+    other = {"loops", *OTHER_RUNNERS} - {"deep", "walk", "reference"}
+    require(not any(f.get(k) is not None and f.get(k) is not False for f in recursive for k in other),
+            "expected a read-only recursive query without other limits")
+    functions = [f for f in functions if f not in recursive]
+    if recursive:
+        functions[0] = {k: v for k, v in root.items() if k != "walk"}
     # The number of a field or table can be zero, which equals False.
     require(not any(f.get(k) is not None and f.get(k) is not False for f in functions for k in OTHER_RUNNERS),
             "expected a read-only query without another kind of loop")
@@ -71,7 +84,7 @@ def loop_limits(functions, observed, lengths):
             require(own is None or own == args[0], "a callee needs a table of the record it shares with its caller")
             at = (args[0] if own is None else root["slots"][0], args[1])
             require(at in observed, "the table is not an input")
-            return "rows", observed[at]
+            return "bytes" if observed[at] in texts else "rows", observed[at]
         require(kind == "length" and len(args) == 1 and natural(args[0]), "unknown limit")
         require(own is None and args[0] in lengths, "the slice is not an input of the query")
         return lengths[args[0]]
@@ -84,8 +97,11 @@ def loop_limits(functions, observed, lengths):
                 require(item["callee"] in roots, "unknown callee")
                 out.append(("callee", item["callee"]))
                 continue
-            require(isinstance(item, dict) and set(item) == {"limit", "loops"}, "invalid loop")
-            out.append((limit(item["limit"], own), tree(item["loops"], own, depth + 1)))
+            require(isinstance(item, dict) and {"limit", "loops"} <= set(item) <= {"limit", "loops", "bound"}, "invalid loop")
+            # The bound restates the limit of a callee's loop over a slice for the checked function.
+            require("bound" not in item or own is not None, "a bound outside a callee")
+            count = limit(item["bound"], None) if "bound" in item else limit(item["limit"], own)
+            out.append((count, tree(item["loops"], own, depth + 1)))
         return out
 
     callees, roots = {}, [f["root"] for f in functions[1:]]
