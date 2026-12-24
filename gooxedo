@@ -938,6 +938,12 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         receipt["assumptions"].append(
             f"The {position} {layout['name']} reference is live, stable and correctly typed "
             f"throughout the call. Its projected inputs in declaration order are {description or 'empty'}.")
+    written = [r for r in captured.records if r.get("variables") and captured.written_fields or
+               not r.get("variables") and not r["name"].startswith("const ")]
+    if hidden and len(captured.records) > 1 and written:
+        receipt["assumptions"].append(
+            "The listed module variables, with their table headers, table contents and free space, are disjoint from every "
+            "record parameter and everything behind it. So no record parameter may be a variable, a part of one or a row of one.")
     if same := captured.evidence["functions"][0].get("same"):
         field, = (f["name"] for f in captured.written_fields if f["ordinal"] == same[1])
         receipt["assumptions"].append(
@@ -974,19 +980,13 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 f"Each observed scalar has its declared bit width. Missing trailing values denote zero. "
                 f"Observed columns are {columns or 'none'}.")
         if procedure and len(captured.records) > 1:
-            others = "every other record parameter and everything behind it"
             if captured.records[captured.written].get("variables"):
-                receipt["assumptions"].append(
-                    "Only the module variables are written. Their storage, table headers and table contents, with their free "
-                    f"space, are disjoint from {others}. So no record parameter may be a variable or a row of a variable.")
+                receipt["assumptions"].append("Only the module variables are written, and no record parameter.")
             else:
-                if hidden:
-                    others += (", and from every module variable listed above with its table header and table contents. "
-                               "So it may not be a variable or a row of a variable")
                 receipt["assumptions"].append(
                     f"Record parameter {declared(captured.record_positions[captured.written])} is exclusive and the only one that "
                     "is written. Its fields, table headers and table contents, with their free space, are disjoint from "
-                    f"{others}.")
+                    "every other record parameter and everything behind it.")
         if procedure:
             receipt["assumptions"].append(
                 ("The result pairs the returned number with the " if captured.results else "The result is the ")

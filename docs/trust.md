@@ -1329,7 +1329,13 @@ distance. The layout audit computes the step again from the module's bytes.
 
 A function that writes a variable must not reach it in a second way. The readers refuse a call that passes the
 variable by reference beside the record. A caller from outside has to keep its records apart from the module's
-memory, as for several records.
+memory, as for several records. The receipt names each variable with its address and lists this assumption when
+the function writes anything and also takes a record.
+
+`clear()` empties a growing array of the written record, also one whose header lies inside the record. The code
+stores the length zero and then moves the cursor of the arena back to the start of the array. The plan part
+`Clearing` covers both stores. It ends only after the second one, so a body that forgets it faults. The source
+side replaces the rows by none, and `tests/ClearCases.bend` lists wrong bodies that have to fault.
 
 ### Updating a record inside another record
 
