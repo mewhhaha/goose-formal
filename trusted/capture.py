@@ -2762,7 +2762,8 @@ class Projection:
                     and entry["params"] == [projected["id"], 5, 5] and (last := self.last_depth(params, statements)) is not None):
                 entry["deep"] = {"last": last, "targets": []}
             elif (projected and fn["flags"] & 16 and key not in self.revising and results == [1]
-                    and entry["params"] == [projected["id"], 5] and "descent" not in entry
+                    and 1 < len(entry["params"]) < 6 and set(entry["params"][1:]) == {5} and "descent" not in entry
+                    and (len(params) == 2 or self.depth_limit(statements[0], params[-1]) is None)
                     and (index := self.row_bound(params, statements)) is not None):
                 tab, _ = self.row_index(index, scope)
                 entry["deep"] = {"table": next(f["ordinal"] for f in projected["observed"]
@@ -2770,7 +2771,9 @@ class Projection:
                                  "targets": []}
             elif (projected and fn["flags"] & 16 and key not in self.revising and len(references) == 1
                     and results == [1] and len(entry["params"]) > 2 and set(entry["params"][1:]) == {5}):
-                entry["nest"] = {"limit": self.depth_limit(statements[0], params[-1]), "calls": []}
+                limit = self.depth_limit(statements[0], params[-1])
+                require(limit is not None, "expected a recursion depth cutoff")
+                entry["nest"] = {"limit": limit, "calls": []}
             tree = self.statements(fn, statements, results, scope, prefixes)
         # The array ends with the function, so its bytes cannot be the answer.
         require("G.FloatBytes{" not in tree or all(ty in range(1, 12) for ty in results),
@@ -2919,7 +2922,7 @@ class Projection:
         if index["kind"] != 22 or index["type_id"] in (4, 5, 8, 9):
             return None
         at = row(self.nodes, index["right"])
-        return index if at["kind"] == 17 and at["symbol"] == params[1]["symbol"] else None
+        return index if at["kind"] == 17 and at["symbol"] in {p["symbol"] for p in params[1:]} else None
 
     def last_depth(self, params, statements):
         """Read the last depth that a query visits from an entry guard `... || depth > K`."""
@@ -7679,9 +7682,11 @@ class Projection:
         sizes the expansion. A call below it faults in the tree and traps in
         the linked Wasm. A wrong size can hide an answer, but not change it.
         The totality proof under an entry condition rules out such faults.
+        Any other first statement gives no limit.
         """
         get = lambda i: row(self.nodes, i)
-        require(guard["kind"] == 27 and guard["third"] == -1, "expected a recursion depth cutoff")
+        if guard["kind"] != 27 or guard["third"] != -1:
+            return None
         tests = [get(guard["left"])]
         while tests[-1]["kind"] == 19 and self.record(tests[-1])["text"] == "||":
             n = tests.pop()
@@ -7692,7 +7697,7 @@ class Projection:
                 if (x["kind"] == 17 and x["symbol"] == param["symbol"] and k["kind"] == 12
                         and k["type_id"] == 5 and 0 <= k["integer"] <= 1024):
                     return k["integer"] + 2
-        raise ValueError("IR capture: expected a recursion depth cutoff")
+        return None
 
     def child_walk(self, fn, decl, loop, rest, results, scope):
         """A walk over linked rows whose tests can call the query itself.
@@ -9341,12 +9346,13 @@ class Projection:
                     values[1] = (f"G.Endpoint{{{self.term(at['left'], scope)}, "
                                  f"{self.term(at['right'], scope)}}}")
                     check = f"G.Binary{{S.Le{{}}, {values[1]}, G.Length{{{values[0]}}}}}"
-        if recursive is None:
-            # A function that a rebuild called first has low slots as well. The
-            # parameters are bound in order, so no later argument may read one.
+        if recursive is None or deep is not None:
+            # A function that a rebuild called first has low slots as well, and
+            # a recursive call binds its own. The parameters are bound in order,
+            # so no later argument may read one. The record stays the same.
             for i, slot in enumerate(target["slots"]):
-                require(not any(int(k) == slot for v in values[i + 1:] for k in re.findall(r"G\.(?:Name|Member)\{(\d+)n", v)),
-                        "an argument reads a slot that the call binds")
+                read = {int(k) for v in values[i + 1:] for k in re.findall(r"G\.(?:Name|Member)\{(\d+)n", v)}
+                require(slot not in read or recursive is not None and i == 0, "an argument reads a slot that the call binds")
         frame = f"body{target['index']}()" if recursive is None else "G.Recur{}"
         for slot, value in reversed(list(zip(target["slots"], values))):
             frame = f"G.Let{{{slot}n, {value}, {frame}}}"

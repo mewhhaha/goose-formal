@@ -773,10 +773,22 @@ stop at an earlier one. A function body that the parser has not read yet
 keeps a token number in `left`, so a condition that follows `left` from
 every row does not cover such a tree.
 
-A query of this kind needs no handwritten proof when its condition is a
-single `ends`, it calls only itself and the plan gives no expected
-result. It may hold one loop, and the first child must come from its own
-row. With `"auto": true` in the plan
+The record may be followed by up to four numbers, such as the two rows
+that [`model_top_const_eq`](../examples/codegen/recursive/top-const-eq.json)
+compares and its depth. The row that bounds the calls can come from any
+of them, and a call may pass each one on, replace it by a link or add to
+it. A condition on two rows joins one `ends` for each with `&&`. A call
+binds its arguments one after another, so an argument may not read a
+number whose place an earlier argument has taken. A test like
+`depth > 64` that is not part of the first statement does not change the
+bound on the calls.
+
+A query of this kind needs no handwritten proof when its condition is one
+`ends` or several joined by `&&`, it calls only itself and the plan gives
+no expected result. It may hold one loop, for which the condition has to
+be a single `ends`, and the first child must come from its own row. A
+number that a call adds one to must have passed a test like `depth > 64`
+with a limit below 127, which keeps the sum in range. With `"auto": true` in the plan
 or `--auto`, the [recursive proof generator](../proof_recursion.py)
 writes the laws for all levels of calls by induction on their number:
 

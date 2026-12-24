@@ -5324,7 +5324,7 @@ fn emit_search(c: Context, loop_node: Node, start: i64, close: i64, work: Work&,
 
 // The first statement returns once the last parameter passes a literal.
 // That literal fixes how many calls can nest, whatever the table holds.
-fn depth_limit(ir: IR, f: Node, id: i64, param: i64) -> i64 {
+fn depth_limit(ir: IR, id: i64, param: i64) -> i64 {
     if id >= 0 && ir.nodes[id].kind == N_IF && ir.nodes[id].third < 0 {
         var tests: i64[>..] = [ir.nodes[id].left];
         while tests.len > 0 {
@@ -5340,8 +5340,7 @@ fn depth_limit(ir: IR, f: Node, id: i64, param: i64) -> i64 {
             }
         }
     }
-    reject(ir, f, "expected a recursion depth cutoff");
-    return 0;
+    return -1;
 }
 
 // Name every binding in [from, to), with types or as plain arguments.
@@ -8558,14 +8557,23 @@ fn plain_statements(ir: IR, first: i64) -> bool {
 }
 
 // Without a depth, the rows of a table bound the calls. After any guards
-// the query binds the row at `node`, or reads its first local from it.
+// the query binds the row at one of its numbers, or reads its first local from it.
 // Return the expression that reads the row.
 fn row_bound(ir: IR, f: Node) -> i64 {
     var id = ir.nodes[f.right].first;
     if (f.flags & 16) == 0 || id < 0 || f.first < 0 || f.left < 0 || ir.nodes[f.left].ty != BOOL ||
        ir.nodes[f.left].next >= 0 || !projected(ir, ir.nodes[f.first].ty) { return -1; }
-    let node = ir.nodes[f.first].next;
-    if node < 0 || ir.nodes[node].next >= 0 || ir.nodes[node].ty != I64 || !plain_statements(ir, id) { return -1; }
+    var numbers = 0;
+    var last: i64 = -1;
+    var param = ir.nodes[f.first].next;
+    while param >= 0 {
+        if ir.nodes[param].ty != I64 { return -1; }
+        numbers += 1;
+        last = param;
+        param = ir.nodes[param].next;
+    }
+    // A guard on the depth in the first statement leaves the bound to it.
+    if numbers < 1 || numbers > 4 || !plain_statements(ir, id) || numbers > 1 && depth_limit(ir, id, ir.nodes[last].symbol) >= 0 { return -1; }
     while id >= 0 && ir.nodes[id].kind == N_IF { id = ir.nodes[id].next; }
     if id < 0 { return -1; }
     let first = ir.nodes[id];
@@ -8573,8 +8581,13 @@ fn row_bound(ir: IR, f: Node) -> i64 {
     let value = ir.nodes[first.right];
     let index = if value.kind == N_INDEX { first.right } else if value.kind == N_MEMBER { value.left } else { row_value(ir, value) };
     if index < 0 || ir.nodes[index].kind != N_INDEX || scalar_element(ir.nodes[index].ty) ||
-       !counter(ir.nodes[ir.nodes[index].right], ir.nodes[node].symbol) { return -1; }
-    return index;
+       ir.nodes[index].right < 0 { return -1; }
+    param = ir.nodes[f.first].next;
+    while param >= 0 {
+        if counter(ir.nodes[ir.nodes[index].right], ir.nodes[param].symbol) { return index; }
+        param = ir.nodes[param].next;
+    }
+    return -1;
 }
 
 // An entry guard `node < 0 || depth > K` bounds the calls of a read-only
@@ -8825,7 +8838,8 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         var scalars = true;
         for b, i in bindings { if i > 0 && b.ty != I64 { scalars = false; } }
         if scalars {
-            work.limit = depth_limit(ir, f, id, bindings[bindings.len - 1].symbol);
+            work.limit = depth_limit(ir, id, bindings[bindings.len - 1].symbol);
+            if work.limit < 0 { reject(ir, f, "expected a recursion depth cutoff"); }
             work.nest = body_start;
             work.locals = walk_locals(ir, id);
         }
@@ -9026,15 +9040,21 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         heading.append(out[start..body_start]);
         out.resize(start, 0);
         let staged = work.child_walks > 0;
+        var params: i64 = 0;
+        var param = f.first;
+        while param >= 0 { params += 1; param = ir.nodes[param].next; }
         out.append(str("def deep", work.ordinal, "(n: Nat, "));
         if staged {
             out.append("stage: Nat, visits: Nat, ");
-            for i in work.walk_locals { out.append(str("+v", (if limit >= 0 { 3 } else { 2 }) + i, ": S.Value, ")); }
+            for i in work.walk_locals { out.append(str("+v", params + i, ": S.Value, ")); }
         }
-        out.append("+v0: S.Value, +v1: S.Value");
-        if limit >= 0 { out.append(", +v2: S.Value"); }
+        out.append("+v0: S.Value");
+        nested_values(1, params, true, out);
         out.append(if staged { ") -> S.Value:\n  match n stage visits:\n    case 0n _ _: " } else { ") -> S.Value:\n  match n:\n    case 0n: " });
-        out.append(str("S.seq(v0,S.seq(v1,", if limit >= 0 { "S.seq(v2,S.Fault{})" } else { "S.Fault{}" }, "))\n"));
+        for i in params { out.append(str("S.seq(v", i, ",")); }
+        out.append("S.Fault{}");
+        for i in params { out.push(')'); }
+        out.push('\n');
         for walk in work.child_walks {
             var section: u8[>..] = [];
             walk_section(code, walk, section);
@@ -9059,7 +9079,8 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         var entry: u8[>..] = [];
         entry.push(DEEP_ENTRY);
         fill_walks(work, entry, out);
-        out.append(if limit >= 0 { "v0,v1,v2)" } else { "v0,v1)" });
+        for i in params { out.append(str(if i > 0 { "," } else { "" }, "v", i)); }
+        out.push(')');
     }
     if work.fold >= 0 { emit_ranked(ir, index, start, body_start, work, out); }
     if work.nested_child >= 0 { emit_descent(ir, index, start, body_start, work, out); }

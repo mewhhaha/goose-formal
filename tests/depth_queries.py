@@ -33,6 +33,17 @@ recursive fn query(t: Tree&, node: i64) -> bool {
 }
 """
 
+PAIR = """struct Node { left: i64, kind: i32 }
+struct Tree { nodes: Node[>..] }
+
+recursive fn query(t: Tree&, a: i64, node: i64, b: i64) -> bool {
+    if node < 0 { return b > 8; }
+    let n = t.nodes[node];
+    if n.kind == 1 { return query(t, a, n.left, b + 1); }
+    return n.left == a;
+}
+"""
+
 LOOP = """struct Node { left: i64, first: i64, next: i64, kind: i32 }
 struct Tree { nodes: Node[>..] }
 
@@ -141,8 +152,6 @@ def check(work, compiler):
         "two levels": (inner, "query(t, m.left, depth + 2)"),
         "same level": (inner, "query(t, m.left, depth)"),
         "swapped sum": (inner, "query(t, m.left, 1 + depth)"),
-        "another limit": ("depth > 8", "depth >= 8"),
-        "no limit": ("node < 0 || depth > 8", "node < 0"),
         "a mutable local": ("    let n =", "    var d = depth;\n    let n ="),
         "a mutable local after the nested test": (last, "    var k = n.kind;\n    if k == 3 {"),
     }
@@ -181,6 +190,33 @@ def check(work, compiler):
     assert "deep0(S.visits(S.member(v0, 1n)),v0,v1)" in extract(tables)
     assert "deep0(S.allowed(8n,v1),v0,v1,v2)" in extract(SOURCE)
     assert all(extract(ROWS.replace(old, new)) is None for old, new in wrong.values())
+    # Up to four numbers can stand beside the record, in any order. A call
+    # binds them one after another, so none may read an earlier one.
+    several = PAIR.replace("query(t, a, n.left, b + 1)", "query(t, a, n.left, b + 1, c)").replace("b: i64)", "b: i64, c: i64)")
+    for text, bound in [(PAIR, "v0,v1,v2,v3)"), (several, "v0,v1,v2,v3,v4)"), (SOURCE.replace("depth > 8", "depth >= 8"), "v0,v1,v2)"),
+                        (SOURCE.replace(" || depth > 8", ""), "v0,v1,v2)")]:
+        deep = project(text).evidence["functions"][0]["deep"]
+        assert deep["table"] == 0 and "last" not in deep and f"deep0(S.visits(S.member(v0, 0n)),{bound}" in extract(text), text
+    wrong = {
+        "five numbers": ("b: i64)", "b: i64, c: i64, d: i64)", "b + 1)", "b + 1, c, d)"),
+        "a flag beside the numbers": ("b: i64)", "b: bool)", "b > 8", "b", "b + 1)", "b)"),
+        "numbers that change places": ("(t, a, n.left, b + 1)", "(t, node, n.left, a)"),
+        "a row at no parameter": ("t.nodes[node]", "t.nodes[node + a]"),
+    }
+    for name, changes in wrong.items():
+        text = PAIR
+        for old, new in zip(changes[::2], changes[1::2]):
+            assert old in text, name
+            text = text.replace(old, new)
+        try:
+            project(text)
+        except ValueError as exc:
+            print("reject", name, exc)
+        else:
+            raise AssertionError(f"accepted {name}")
+        # The model passes all arguments at once, so any order is right there.
+        assert name == "numbers that change places" or extract(text) is None, name
+    print("Captured queries with up to four numbers and rejected", len(wrong), "other shapes")
     # Without a call to itself, a function marked recursive needs no bound.
     call = "    if n.kind == 1 { return query(t, n.left) && query(t, n.right); }\n"
     plain = ROWS.replace(call, "")

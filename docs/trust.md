@@ -1485,8 +1485,9 @@ the same guard constant, or from the row count of
 that table plus one. A wrong number can fail a proof but cannot make a
 false one pass, because running out faults and the safety theorem
 excludes faults. The kernel audit checks that every recursive call in
-the Wasm body names the proved function and passes three arguments, or
-two without a depth. It also compares their number with the captured
+the Wasm body names the proved function and passes all its arguments:
+three with a depth guard, or the record and one to four numbers without
+one. It also compares their number with the captured
 source calls. The Wasm model has no limit on the machine stack, as for
 other calls.
 
