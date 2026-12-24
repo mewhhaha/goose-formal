@@ -85,7 +85,7 @@ class Gen:
             elif kind == "pop":
                 out.append("f.labels.pop();")
             elif kind == "depth":
-                out.append(f"f.depth = {self.value(names)};")
+                out.append(f"f.depth {r.choice(['=', '=', '+='])} {self.value(names)};")
             elif kind == "flag":
                 out.append(f"f.record_events = {r.choice(['true', 'false', self.cond(names)])};")
             elif kind in ("let", "local"):

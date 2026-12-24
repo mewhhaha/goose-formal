@@ -8617,7 +8617,11 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
         // Effects inside the operands come first. A call that is a step of
         // its own keeps its place, and only its arguments are searched.
         if n.kind == N_IF { close += lift(ir, f, bindings, n.left, true, work, out); }
-        else if n.kind == N_ASSIGN { close += lift(ir, f, bindings, n.right, true, work, out); }
+        else if n.kind == N_ASSIGN {
+            // Goose loads the old value of `+=` before the right side runs.
+            if n.integer != 36 && emits_inside(ir, n.right, 32) { reject(ir, n, "effect in a compound assignment"); }
+            close += lift(ir, f, bindings, n.right, true, work, out);
+        }
         else if push_builtin(ir, n) && n.first >= 0 { close += lift(ir, f, bindings, ir.nodes[n.first].next, true, work, out); }
         else if n.kind == N_VARIABLE { close += lift(ir, f, bindings, n.right, false, work, out); }
         else { close += lift(ir, f, bindings, at, false, work, out); }

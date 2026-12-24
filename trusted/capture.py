@@ -3196,8 +3196,9 @@ class Projection:
                 steps.append(f"G.Let{{{receiver}n, G.Share{{G.If{{{guard}, G.Block{{{trees[0][0]}}}, G.Block{{{trees[1][0]}}}}}}}, ")
                 continue
             if n["kind"] == 36:
-                before = len(self.edits.get(receiver, set()))
                 if n["right"] >= 0:
+                    # Goose loads the old value of `+=` before the right side runs.
+                    require(token["text"] == "=" or not self.emits(row(self.nodes, n["right"])), "effect in a compound assignment")
                     self.lift(fn, row(self.nodes, n["right"]), scope, entry, steps, spend, whole=True)
                 action = self.edit_action(n, scope, receiver)
                 require(row(self.nodes, n["left"])["symbol"] in projected_records(entry)[record_output(entry)]["fields"], "expected a scalar field update")
