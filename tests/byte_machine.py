@@ -1,13 +1,20 @@
 """Check the byte machine against its laws, an engine and small receipts."""
 from concurrent.futures import ThreadPoolExecutor
+import json
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+
+from trusted import byte_machine  # noqa: E402
+from trusted.kernel import kernel_path  # noqa: E402
+
 SOURCES = HERE.parent / "src"
 
 ENTRY = """import ./ByteMachine.bend as C
@@ -38,6 +45,12 @@ MUTANTS = [
     ("ByteMachine", "enter(k,rest,Bind{k,v,env},memory,sp)", "enter(k,rest,Bind{0n,v,env},memory,sp)", "enters_bytes"),
     ("ByteModel", "case Place{+a,_,r}: M.Placed(r,a,memory)", "case Place{+a,_,r}: Unit", "displaced"),
     ("Wasm", "Run{ls,Push{Flag{Nat.is_eq(x,0n)},s},state}", "Run{ls,Push{Flag{Nat.is_eq(x,1n)},s},state}", "models_zero64"),
+]
+
+# Changes to a statement that Bend rejects (the first) and accepts.
+STATEMENTS = [
+    [("D.Long{p1}", "D.Long{1n+p1}")],
+    [("  for +sp: Nat\n", "  for +sp: Nat\n  for no: Empty\n"), ("memory, sp, room, placed):", "memory, sp, no, room, placed):")],
 ]
 
 
@@ -95,7 +108,35 @@ def receipts():
                             capture_output=True, text=True)
     assert not result.returncode and result.stdout.splitlines() == [
         "is_open: proved on bytes", "before: proved on bytes", "half: not covered, instruction DivS64",
-        "Proved 2 of 3 functions on bytes of memory", "  1 without instruction DivS64"], result
+        "Proved 2 of 3 functions on bytes of memory", "  1 not covered, instruction DivS64"], result
+    # Statements that differ from the receipt's law, although a proof may exist.
+    before = next(Path(path).parent for path in paths if json.loads(Path(path).read_text())["function"] == "before")
+    record = json.loads((before / "receipt.json").read_text())
+    with tempfile.TemporaryDirectory() as directory:
+        folder = Path(directory)
+        byte_machine.assemble(SOURCES, before, folder, record)
+        written = (folder / "Bytes.bend").read_text()
+        for number, changes in enumerate(STATEMENTS):
+            changed = written
+            for old, new in changes:
+                assert changed.count(old) == 1, old
+                changed = changed.replace(old, new)
+            (folder / "Bytes.bend").write_text(changed)
+            output = Path(directory) / f"{number}.bendtt"
+            env = dict(os.environ, BENDTT=str(HERE.parent / "trusted/record.py"), GOOXEDO_KERNEL=str(kernel_path()),
+                       GOOXEDO_PROOF=str(output))
+            result = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=folder, env=env, stdin=subprocess.DEVNULL,
+                                    capture_output=True, text=True)
+            if number:
+                assert not result.returncode, result
+                try:
+                    byte_machine.check_statement(output.read_text(), "False{}")
+                except ValueError as error:
+                    assert "unexpected statement about bytes" in str(error), error
+                else:
+                    raise AssertionError(changes)
+            else:
+                assert result.returncode, changes
     # A changed archive is rejected before anything is proved from it.
     with tempfile.TemporaryDirectory() as directory:
         copied = Path(directory) / "receipt"

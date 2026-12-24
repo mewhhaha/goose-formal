@@ -8,6 +8,8 @@ pass, because the kernel compares both with the receipt's own Target.bend.
 import re
 import shutil
 
+from trusted.kernel import nat
+
 # Instructions with the same meaning in both files.
 CONSTANTS = {"False32": "No{}", "True32": "Yes{}"}
 SIMPLE = {"Drop": "Drop{}", "ReadSP": "ReadSP{}", "WriteSP": "WriteSP{}", "Eqz32": "Zero32{}", "Eqz64": "Zero64{}",
@@ -18,6 +20,8 @@ INDEXED = {"Get", "Set", "Tee", "Br", "BrIf"}
 NODES = {"Block", "If32", "If64", "IfElse", "IfVoid"}
 VALUES = {"Long": "Long", "Flag": "Bit", "Small": "Byte", "Full32": "Word"}
 NUMBERS = {"Long", "Flag", "Small"}
+# Names of the statement's own variables.
+BINDERS = {"m", "fuel", "memory", "sp", "room", "placed"}
 
 
 class Unsupported(ValueError):
@@ -114,6 +118,9 @@ class Program:
         if name != "Call":
             raise Unsupported(f"instruction {name}")
         index, arity, body, _ = args
+        # A call without a body stands for a recursive one.
+        if body[0] not in self.bodies or self.bodies[body[0]][0] == "W.End":
+            raise Unsupported("recursion")
         # The kernel rejects any other body in place of the lookup.
         if "W.ReadAliases" in render(self.bodies[body[0]]):
             return f"D.Resolve{{{render(index)}, {rest}}}"
@@ -170,10 +177,15 @@ def statement(target, wide):
     names, result = law[2], law[3]
     if [name for name, _ in binders] != [*(n for n in names.split(", ") if n), "m"]:
         raise Unsupported("parameters")
+    if any(name in BINDERS for name, _ in binders[:-1]):
+        raise Unsupported("parameter name")
     params = ", ".join(f"+{name}: {kind}" for name, kind in binders[:-1])
     every = ", ".join(name for name, _ in binders)
     imports = dict(re.findall(r"^import \./(\w+)\.bend as (\w+)$", target, re.M))
-    imports |= {"Target": "Target", "ByteMachine": "Y", "ByteModel": "D", "RecordMemory": "M"}
+    added = {"Target": "Target", "ByteMachine": "Y", "ByteModel": "D", "RecordMemory": "M"}
+    if set(imports.values()) & set(added.values()) or set(imports) & set(added):
+        raise Unsupported("import")
+    imports |= added
     lines = ["import Base", *(f"import ./{path}.bend as {name}" for path, name in imports.items()), ""]
     for name, body in program.callees.items():
         lines += [f"def {name}() -> D.Code:", "  " + body, ""]
@@ -189,7 +201,7 @@ def statement(target, wide):
     return "\n".join(lines)
 
 
-def result(record):
+def wide(record):
     """Whether the function returns an i64. A Boolean is an i32."""
     results = record["wasm"]["results"]
     if len(results) != 1:
@@ -200,7 +212,7 @@ def result(record):
 def assemble(src, archive, destination, record):
     """Write a proof folder that also states the archived result on bytes."""
     saved = {name for name in record["artifacts_sha256"] if name.endswith(".bend")}
-    extra = statement((archive / "Target.bend").read_text(), result(record))
+    extra = statement((archive / "Target.bend").read_text(), wide(record))
     pending = {"ByteMachine.bend", "ByteModel.bend", "RecordMemory.bend"}
     added = set()
     while pending - added:
@@ -219,3 +231,31 @@ def assemble(src, archive, destination, record):
     text = re.sub(r"\A(?:import [^\n]*\n)+", lambda m: m[0] + "import ./Bytes.bend as OnBytes\n", verify.read_text())
     verify.write_text(text)
     (destination / "Bytes.bend").write_text(extra)
+
+
+def check_statement(proof, wide):
+    """Compare the kernel's whole statement with one built from the receipt's own execution law."""
+    lines = proof.splitlines()
+    laws = [line for line in lines if line.startswith("Target_3a_execution : ")]
+    stated = [line for line in lines if line.startswith("Bytes_3a_on__bytes : ")]
+    found = len(laws) == 1 and re.fullmatch(
+        r"Target_3a_execution : (.*)\{\(Wasm_3a_run Target_3a_code (?:\(Target_3a_inputs([ x\d]*)\)|Target_3a_inputs) x(\d+)\) == "
+        r"(.*) : Semantics_3a_Value\} =", laws[0])
+    if not found:
+        raise ValueError("unexpected execution law")
+    binders, values, last, answer = found[1], (found[2] or "").split(), int(found[3]), found[4]
+    kinds = re.findall(r"∀\+?x(\d+) : (.*?) -> (?=∀|$)", binders)
+    if [int(i) for i, _ in kinds] != list(range(last + 1)) or values != [f"x{i}" for i in range(last)]:
+        raise ValueError("unexpected variables of the execution law")
+    fuel, memory, sp, room, placed = (f"x{last + i}" for i in range(1, 6))
+    arguments = "(" + " +".join(["Bytes_3a_arguments", *values]) + ")" if values else "Bytes_3a_arguments"
+    start = (f"(.ByteMachine_3a_Run, ((ByteModel_3a_frame {arguments} +{sp}), ((.ByteMachine_3a_Empty, ()), "
+             f"({memory}, ({sp}, ())))))")
+    expected = ("Bytes_3a_on__bytes : " + "".join(f"∀+x{i} : {kind} -> " for i, kind in kinds)
+                + f"∀+{fuel} : Nat -> ∀+{memory} : (List -.Q2 -Nat) -> ∀+{sp} : Nat -> "
+                f"∀+{room} : (ByteModel_3a_Room +{nat(32)} +{memory}) -> "
+                f"∀{placed} : (ByteModel_3a_Framed {arguments} +{memory}) -> "
+                f"(ByteModel_3a_Answer {answer} +(.{wide[:-2]}, ()) +(ByteMachine_3a_outcome "
+                f"(ByteMachine_3a_run Target_3a_code (.Succ, ({fuel}, ())) {start})) +{memory} +{sp}) =")
+    if stated != [expected]:
+        raise ValueError("unexpected statement about bytes")

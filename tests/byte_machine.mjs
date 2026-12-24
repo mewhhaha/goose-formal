@@ -37,7 +37,7 @@ function expression(type, depth, context) {
     const kind = depth ? random(14) : random(4);
     if (kind === 0) return [local(I32)];
     if (kind === 1) return [instr(pick(["False32", "True32", "ReadSP", "ReadAliases"]))];
-    if (kind === 2) return [instr("Small32", { value: random(64) })];
+    if (kind === 2) return [instr("Small32", { value: random(256) })];
     if (kind === 3) return [instr("Large32", { value: groups(128 + random(16256)) })];
     if (kind === 4) return [...e(I32), instr("Eqz32")];
     if (kind === 5) return [...e(I64), instr("Eqz64")];
@@ -51,7 +51,7 @@ function expression(type, depth, context) {
   }
   const kind = depth ? random(8) : random(2);
   if (kind === 0) return [local(I64)];
-  if (kind === 1) return [instr("Const64", { value: random(64) })];
+  if (kind === 1) return [instr("Const64", { value: random(128) })];
   if (kind < 4) return [...e(I64), ...e(I64), instr(pick(["And64", "Or64", "Xor64", "Sub64", "Mul64"]))];
   if (kind === 4) return [...e(I32), instr("Load64")];
   if (kind === 5) return [...e(I32), instr("LoadField", { wide: true, offset: groups(random(300)) })];

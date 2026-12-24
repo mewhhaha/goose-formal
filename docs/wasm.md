@@ -1333,7 +1333,8 @@ adds that the same body gives that result on a memory of bytes.
 It takes Wasm receipts, or a module receipt for all of its functions. For
 each one it checks the archive, proves the theorem `on_bytes` beside the
 archived proof and rechecks everything with the kernel. It writes no new
-receipt. Functions that it doesn't cover are listed with the first reason.
+receipt. Functions that it doesn't cover are listed with the first reason,
+which is `a proof` if the body can be written down but some path leaves it.
 
 [ByteMachine](../src/ByteMachine.bend) is a second interpreter of the same
 instruction terms, whose encoding the receipt compares with the compiled
@@ -1352,24 +1353,25 @@ execution theorem. For a function it states:
   the byte machine returns that value and leaves memory and the stack
   pointer unchanged;
 - if the source faults, nothing. The receipt separately proves that the
-  source function doesn't.
+  source function doesn't, under its preconditions if it has any.
 
 It assumes, as the receipts do, that the list of moved arrays (global 11)
 is empty. [byte_machine.py](../trusted/byte_machine.py) writes the body and
-its arguments in the terms of ByteModel. A mistake there can't prove
-anything wrong, because the kernel compares its output with the receipt's
-own `Target.bend`.
+its arguments in the terms of ByteModel. The kernel compares them with the
+receipt's own `Target.bend`, and the command compares the whole statement
+in the kernel's input with one built from the receipt's execution law.
 
-Not covered yet are loops, functions without a result, stores and records
+Not covered yet are loops, recursion, functions without a result, stores and records
 that the function writes, tables, slices, arrays inside a record, and
 several instructions, such as shifts, division and most 32-bit operations.
-At -O2, 17 of the 488 planned compiler functions pass.
+At -O2, 17 of the planned compiler functions pass so far.
 
 [The test](../tests/byte_machine.py) runs random programs on the byte
 machine and in Node's engine and compares results, traps and the stack
 pointer, including loops and calls. Programs with numbers from 2^48 are
 skipped, so wrapping subtraction and negative i64 numbers are not compared
-there. It also breaks definitions and proves two small receipts on bytes.
+there. For speed the test replaces four compiled helpers by JavaScript:
+halving, the lowest bit, subtraction and the length of memory. It also breaks definitions and proves two small receipts on bytes.
 
 ```sh
 python3 tests/byte_machine.py
