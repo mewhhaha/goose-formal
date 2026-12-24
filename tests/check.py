@@ -4386,6 +4386,8 @@ def writer_checks(work):
     writers(work)
     import after_walk
     after_walk.fixture(GOOSEW)
+    import text_literals
+    text_literals.fixture(GOOSEW)
     import number_list
     number_list.fixture(GOOSEW)
     import array_push

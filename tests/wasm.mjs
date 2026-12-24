@@ -370,7 +370,7 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
     console.log(name, "passed both checker flags");
   } else {
     const inputs = [-(1n << 63n), -1n, ...Array.from({length: 19}, (_, i) => BigInt(i)),
-      (1n << 32n) + 2n, (1n << 63n) - 1n];
+      (1n << 32n) + 1n, (1n << 32n) + 2n, (1n << 63n) - 1n];
     for (const arg of inputs) {
       checkText(arg, wanted(arg));
     }

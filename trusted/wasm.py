@@ -204,6 +204,8 @@ def instruction(r, op, images=None, byte_result=False, runtime=False):
         # static view is allowed to supply an address to a memory copy.
         expect(0 < third < 64, "unsupported i32.const")
         if images is not None and r.data[r.i:r.i+1] == b"\x41" and r.i + 2 <= len(r.data):
+            # One byte holds the length of a copied text. The next group of a
+            # longer number would be missed.
             images.ranges.add((address, r.data[r.i+1]))
             return f"Static32{{{n & 127}n, {second & 127}n, {third}n}}"
         return f"Literal32{{[{n & 127}n, {second & 127}n, {third}n]}}"
@@ -1756,6 +1758,7 @@ def decode(ir, captured, source, indices, module):
     if captured.writer and captured.writer.get("growth"):
         meta["growth_stride"] = captured.writer["growth"]
         if captured.writer.get("record") and images.ranges:
+            expect(all(n <= 48 for _, n in images.ranges), "unsupported length of a copied text")
             meta["growth_images"] = [module.image(a, n) for a, n in sorted(images.ranges)]
     elif captured.writer:
         # Count the projected source writes, independent of how many
@@ -1770,6 +1773,7 @@ def decode(ir, captured, source, indices, module):
             meta["spare_lengths"] = lengths
         if images.ranges:
             expect(len(images.ranges) == 1, "expected one static byte range")
+            expect(all(n <= 48 for _, n in images.ranges), "unsupported length of a copied text")
             meta["static_data"] = module.image(*next(iter(images.ranges)))
         # A fixed reservation is a size in W.Output, separate from the
         # individual bytes. Quote it in the same range as record sizes.
