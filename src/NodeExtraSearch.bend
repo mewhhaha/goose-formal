@@ -2,6 +2,7 @@ import Base
 import ./Bounds.bend as A
 import ./Complement.bend as C
 import ./Bits.bend as B
+import ./Bucket.bend as K
 import ./Links.bend as L
 import ./NodeExtraModel.bend as M
 import ./NodeExtras.bend as X
@@ -38,21 +39,29 @@ def Inside(+x: Nat, +n: Nat) -> Data:
   {Nat.is_lt(x,n) == True{} : Bool}
 
 # One slot answers the search, and it is a row of the table.
-def Slot(+slots: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +key: Nat) -> Type:
-  {D.start(1n+S.rows(slots),slots,extras,key,S.Exact{}) == S.word(X.position(slots,extras,key)) : S.Value} &
-  Inside(X.position(slots,extras,key),S.rows(slots))
+def Slot(+h: X.Hash, +slots: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +key: Nat) -> Data:
+  +Sigma<{D.start(1n+S.rows(slots),slots,extras,key,S.Exact{}) == S.word(X.position(h,slots,extras,key)) : S.Value}, _ =>
+    Inside(X.position(h,slots,extras,key),S.rows(slots))>
 
-def Read(+slots: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +key: Nat, +d: Nat, +j: Nat) -> Type:
+def Read(+slots: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +key: Nat, +d: Nat, +j: Nat) -> Data:
   {D.start(1n+S.rows(slots),slots,extras,key,S.Exact{}) == D.quota(1n+S.rows(slots),d,j) : S.Value}
 
-def place(+slots: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +key: Nat, +m: Nat, +size: {S.rows(slots) == 1n+m : Nat}, +d: Nat, +j: Nat,
-          path: J.First(d,J.Index{slots,extras,key},m,J.home(key,m),j), room: Z.Below(d,1n+m)) -> {X.position(slots,extras,key) == j : Nat}:
-  %Equal.sym(Nat,S.rows(slots),1n+m,size) : {X.seat(_,J.Index{slots,extras,key},key) == j : Nat}
-  N.scanned(1n+m,d,J.Index{slots,extras,key},m,J.home(key,m),j,room,path)
+def masks(+n: Nat, +m: Nat, same: {n == 1n+m : Nat}) -> {X.pred(n) == m : Nat}:
+  %Equal.sym(Nat,n,1n+m,same) : {X.pred(_) == m : Nat} {==}
 
-def settle(+slots: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +key: Nat, +m: Nat, +size: {S.rows(slots) == 1n+m : Nat}, +d: Nat, +j: Nat,
-           +at: {X.position(slots,extras,key) == j : Nat}, room: Z.Below(d,1n+m), small: Z.Below(j,1n+m), read: Read(slots,extras,key,d,j)) -> Slot(slots,extras,key):
-  %Equal.sym(Nat,X.position(slots,extras,key),j,at) : {D.start(1n+S.rows(slots),slots,extras,key,S.Exact{}) == S.word(_) : S.Value} & Inside(_,S.rows(slots))
+def moved(+w: Nat, +f: List<&2,Bool>, +n: Nat, +t: J.Table, +key: Nat, +m: Nat, +p: Nat, +d: Nat, +j: Nat, one: {p == m : Nat},
+          path: J.First(d,t,m,K.select(w,K.single(w,32n,f,key),m),j), room: Z.Below(d,n)) -> {X.scan(n,t,p,X.home(X.Hash{w,f},key,p)) == j : Nat}:
+  %Equal.sym(Nat,p,m,one) : {X.scan(n,t,_,X.home(X.Hash{w,f},key,_)) == j : Nat}
+  N.scanned(n,d,t,m,X.home(X.Hash{w,f},key,m),j,room,path)
+
+def place(+w: Nat, +f: List<&2,Bool>, +slots: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +key: Nat, +m: Nat, +size: {S.rows(slots) == 1n+m : Nat}, +d: Nat, +j: Nat,
+          path: J.First(d,J.Index{slots,extras,key},m,K.select(w,K.single(w,32n,f,key),m),j), room: Z.Below(d,1n+m)) -> {X.position(X.Hash{w,f},slots,extras,key) == j : Nat}:
+  moved(w,f,S.rows(slots),J.Index{slots,extras,key},key,m,X.pred(S.rows(slots)),d,j,masks(S.rows(slots),m,size),path,
+    %Equal.sym(Nat,S.rows(slots),1n+m,size) : Z.Below(d,_) room)
+
+def settle(+h: X.Hash, +slots: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +key: Nat, +m: Nat, +size: {S.rows(slots) == 1n+m : Nat}, +d: Nat, +j: Nat,
+           +at: {X.position(h,slots,extras,key) == j : Nat}, room: Z.Below(d,1n+m), small: Z.Below(j,1n+m), read: Read(slots,extras,key,d,j)) -> Slot(h,slots,extras,key):
+  %Equal.sym(Nat,X.position(h,slots,extras,key),j,at) : +Sigma<{D.start(1n+S.rows(slots),slots,extras,key,S.Exact{}) == S.word(_) : S.Value}, _ => Inside(_,S.rows(slots))>
   (Equal.trans(S.Value,D.start(1n+S.rows(slots),slots,extras,key,S.Exact{}),D.quota(1n+S.rows(slots),d,j),S.word(j),read,
      D.enough(1n+S.rows(slots),d,j,
        %Equal.sym(Nat,S.rows(slots),1n+m,size) : Z.Below(d,1n+_)
@@ -60,18 +69,24 @@ def settle(+slots: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +key: 
    %Equal.sym(Nat,S.rows(slots),1n+m,size) : Inside(j,_)
    L.smaller(j,1n+m,small))
 
-def both_ways(+slots: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +key: Nat, +m: Nat, +size: {S.rows(slots) == 1n+m : Nat}, +d: Nat, +j: Nat,
-              rooms: Z.Below(d,1n+m) & Z.Below(d,1n+m), small: Z.Below(j,1n+m), path: J.First(d,J.Index{slots,extras,key},m,J.home(key,m),j), read: Read(slots,extras,key,d,j)) -> Slot(slots,extras,key):
+def paired(+w: Nat, +f: List<&2,Bool>, +slots: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +key: Nat, +m: Nat, +size: {S.rows(slots) == 1n+m : Nat}, +d: Nat, +j: Nat,
+           rooms: Z.Below(d,1n+m) & Z.Below(d,1n+m), small: Z.Below(j,1n+m), path: J.First(d,J.Index{slots,extras,key},m,K.select(w,K.single(w,32n,f,key),m),j),
+           read: Read(slots,extras,key,d,j)) -> Slot(X.Hash{w,f},slots,extras,key):
   (a,b) = rooms
-  settle(slots,extras,key,m,size,d,j,place(slots,extras,key,m,size,d,j,path,a),b,small,read)
+  settle(X.Hash{w,f},slots,extras,key,m,size,d,j,place(w,f,slots,extras,key,m,size,d,j,path,a),b,small,read)
 
-def slot(+slots: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +key: Nat, answer: D.Answer(slots,extras,key)) -> Slot(slots,extras,key):
+def slot(+slots: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +key: Nat, answer: D.Answer(slots,extras,key)) -> Slot(X.Hash{64n,K.first()},slots,extras,key):
   (+m,+size,+d,+j,room,small,path,read,again) = answer
-  both_ways(slots,extras,key,m,size,d,j,C.twice(d,1n+m,room),small,path,read(1n+S.rows(slots),S.Exact{}))
+  paired(64n,K.first(),slots,extras,key,m,size,d,j,C.twice(d,1n+m,room),small,path,read(1n+S.rows(slots),S.Exact{}))
 
 def Ready(+slots: List<&2,List<&2,Nat>>, +count: Nat) -> Data:
   {S.ready(slots,count) == True{} : Bool}
 
-def answered(+slots: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +key: Nat, ready: Ready(slots,S.rows(extras))) -> Slot(slots,extras,key):
+# The hash that the compiler uses.
+def Hashed(+h: X.Hash) -> Data:
+  {h == X.Hash{64n,K.first()} : X.Hash}
+
+def answered(+h: X.Hash, same: Hashed(h), +slots: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +key: Nat, ready: Ready(slots,S.rows(extras))) -> Slot(h,slots,extras,key):
+  %Equal.sym(X.Hash,h,X.Hash{64n,K.first()},same) : Slot(_,slots,extras,key)
   slot(slots,extras,key,D.answer(slots,extras,key,T.shape(slots,S.rows(extras),
     %Equal.sym(Bool,S.ready(slots,S.rows(extras)),True{},ready) : {S.bit(_) == S.bit(True{}) : S.Value} {==})))
