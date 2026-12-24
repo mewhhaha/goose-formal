@@ -345,7 +345,7 @@ type Slot is Data:
   OutputIndex{index: Nat}
   OutputCell{index: Nat}
   # A call that still has to append its text, after these earlier bytes.
-  # Only W.field_writer and W.buffer_writer create and resolve one.
+  # Only the writers that end with field_result_of create and resolve one.
   DeferredCall{body: Code, value: Nat, header: Nat, before: List<&2,Nat>, earlier: Slot}
   # Three positive signed LEB groups identify initialized module data.
   Image{lo: Nat, mid: Nat, hi: Nat, bytes: List<&2, Nat>}
@@ -5810,6 +5810,7 @@ def calls_apart(code: Code,+inside: Bool) -> Bool:
 # returns to a caller that can hold old ones as well. That caller drops them
 # too. It cannot keep operands, and the body it called obeys the same rule
 # about calls in arms and loops as the outer body.
+# The count never goes down: nothing takes a recorded call out of the image.
 def returned_late(+body: Code,+ls: Locals,stack: Stack,+state: State) -> Flow:
   match stack:
     case EmptyStack{}: Fork{calls_apart(body,False{}),Run{lasting_locals(ls),EmptyStack{},state},Trap{}}

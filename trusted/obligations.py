@@ -51,7 +51,8 @@ def conditional_run(writer, contracts):
     source prints the stored number and the machine its 64 bits, which are
     the same only if the condition says that the number fits.
     """
-    return bool(writer and writer.get("deferred") and contracts and contracts.entry)
+    return bool(writer and writer.get("deferred") and "position" in writer
+                and contracts and contracts.entry)
 
 
 def require_total(modules, capture, target, proof, contracts=None, manual_calls=False):

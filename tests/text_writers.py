@@ -17,6 +17,7 @@ import buffer_writers
 from changes import reject_wasm
 from trusted import kernel, layout
 from trusted.contracts import read_contracts
+from trusted.obligations import conditional_run
 
 # Label, original bytes and changed bytes.
 CHANGES = {
@@ -102,9 +103,12 @@ def audited(folder, record):
         trials["an ordinary source"] = {"change": lambda d, r: d["functions"][0]["writer"].pop("deferred")}
         trials["the record as the buffer"] = {"change": both(position=0)}
         trials["frames beside calls"] = {"change": both(frames=True)}
-        # The statement about the compiled run has the condition as a premise.
-        # It is refused for a function without one, and so is one that lacks it.
-        trials["a premise without a condition"] = {"given": None}
+        # The statement about the compiled run has the condition as a premise,
+        # but only beside a record and with an archived condition.
+        writer = record["signature"]["writer"]
+        first = {key: value for key, value in writer.items() if key != "position"}
+        assert conditional_run(writer, contracts)
+        assert not conditional_run(first, contracts) and not conditional_run(writer, None)
         premise = "{(Goose_3a_eval Requires_3a_entry "
         for name in ("execution", "compiled"):
             line = f"\nTarget_3a_{name} : {statements[name]} ="
