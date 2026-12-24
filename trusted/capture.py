@@ -1003,6 +1003,8 @@ class Capture:
             code = f"{prefix}code()"
             state = f"W.initial(W.get({slots},{output_position(self.evidence['functions'][0])}n))"
             start = f"W.Run{{{slots},W.EmptyStack{{}},{state}}}"
+            if self.writer.get("deferred"):
+                return f"W.beside_writer({args}, {output_position(self.evidence['functions'][0])}n)"
             if self.writer.get("frames"):
                 return f"W.observe(W.fixed_in({code},{start},m,W.reservation({code})))"
             turns = text_turns(self.evidence["functions"][0])
@@ -3510,7 +3512,7 @@ class Projection(GeneralLoops):
             writer["scratch_call"] = True
         # A caller that hands its own buffer to a decimal writer sets those
         # calls aside, like a caller that owns the buffer in a record.
-        if (writer and not projected and len(self.active) == 1 and "scratch_loops" not in writer and "loop_bound" not in writer
+        if (writer and len(self.active) == 1 and "scratch_loops" not in writer and "loop_bound" not in writer
                 and any(f is not entry and f.get("writer", {}).get("scratch_loops") for f in self.functions.values())):
             writer["deferred"] = True
         # A long body with no value argument passes literals to outlined
