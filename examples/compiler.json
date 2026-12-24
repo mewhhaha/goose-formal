@@ -961,6 +961,7 @@
   {"function": "opt_unwrap_wide_cast", "module": "optimizer.goose", "proofs": "tables/wide-cast", "contracts": "tables/wide-cast/conditions.json"},
   {"function": "opt_add_nonneg", "module": "optimizer.goose", "proofs": "optimizer/add-nonneg", "contracts": "optimizer/add-nonneg/conditions.json"},
   {"function": "opt_add_guard_raw", "module": "optimizer.goose", "proofs": "optimizer/add-guard", "contracts": "optimizer/add-guard/conditions.json"},
+  {"function": "opt_collect_fact", "module": "optimizer.goose", "proofs": "optimizer/collect-fact", "contracts": "optimizer/collect-fact/conditions.json"},
   {"function": "opt_add_len_eq_raw", "module": "optimizer.goose", "proofs": "optimizer/add-length", "contracts": "optimizer/add-length/conditions.json"},
   {"function": "opt_array_path_into", "module": "optimizer.goose", "proofs": "optimizer/array-path", "contracts": "optimizer/array-path/conditions.json"},
   {"function": "opt_len_target_into", "module": "optimizer.goose", "proofs": "optimizer/len-target", "contracts": "optimizer/len-target/conditions.json"},

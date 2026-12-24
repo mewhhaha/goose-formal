@@ -733,6 +733,8 @@ class Target:
                         tag == "Wide" and (capture.counter_loop or capture.writer.get("loop_bound")
                                            or capture.writer.get("growth"))):
                     value = f"S.bits64({value})"
+                if t in (4, 8) and capture.stores == [0]:
+                    value = f"S.bits32({value})"
                 slot = f"W.{tag}{{{value}}}"
             if capture.writer and i == 0 and capture.writer.get("record"):
                 images = packed_images(self.metadata.get("growth_images", []))
@@ -1034,7 +1036,7 @@ def limits():
         # every conversion. A helper mismatch fails the final execution proof.
         words = ""
         if manual and (capture.revision is not None or capture.stores) and "S.bits64(" in locals_:
-            raw = re.sub(r"S\.bits64\((p\d+)\)", r"\1", locals_)
+            raw = re.sub(r"S\.bits(?:64|32)\((p\d+)\)", r"\1", locals_)
             words = f"\ndef word_inputs({', '.join(params)}) -> W.Locals:\n  {raw}\n"
         if roles:
             common = list(params)
