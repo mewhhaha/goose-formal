@@ -5036,6 +5036,42 @@ def tail_query(code: Code,ls: Locals,m: Nat,+target: Immediate,+ids: List<&2,Imm
   linked = descend(depth,visits,target,layered(code,[target],ids,depth,visits))
   revision_result(limited(linked,start,m,visits),key,record)
 
+# Two functions can call each other. The query calls itself and a helper,
+# and the helper calls the query back. Every cycle passes through the
+# query, so its calls alone spend the budget. A call to the helper runs
+# the helper's own code, linked to the same child as the query around it.
+def assisted(c: Code,+helper: Immediate,+body: Code) -> Code:
+  match c:
+    case End{}: End{}
+    case Step{op,t}: Step{op,assisted(t,helper,body)}
+    case Block{b,t}: Block{assisted(b,helper,body),assisted(t,helper,body)}
+    case Loop{b,t}: Loop{assisted(b,helper,body),assisted(t,helper,body)}
+    case Call{+i,+n,b,t}:
+      Call{i,n,Bool.pick(Code,same_index(i,helper),Bool.pick(Code,Nat.is_eq(n,2n),body,exhausted()),b),assisted(t,helper,body)}
+    case IfVoid{b,t}: IfVoid{assisted(b,helper,body),assisted(t,helper,body)}
+    case IfElse{x,y,t}: IfElse{assisted(x,helper,body),assisted(y,helper,body),assisted(t,helper,body)}
+    case If32{x,y,t}: If32{assisted(x,helper,body),assisted(y,helper,body),assisted(t,helper,body)}
+    case If64{x,y,t}: If64{assisted(x,helper,body),assisted(y,helper,body),assisted(t,helper,body)}
+
+def paired(+body: Code,+target: Immediate,+helper: Immediate,+other: Code,+child: Code,+visits: Nat) -> Code:
+  relink(assisted(body,helper,relink(other,target,child,visits)),target,child,visits)
+
+def descend_pair(depth: Nat,+visits: Nat,+target: Immediate,+helper: Immediate,+other: Code,+body: Code) -> Code:
+  match depth:
+    case 0n: exhausted()
+    case 1n+n: paired(body,target,helper,other,descend_pair(n,visits,target,helper,other,body),visits)
+
+# Both bodies can contain further queries, linked as in a tail query.
+def pair_query(code: Code,ls: Locals,m: Nat,+target: Immediate,+helper: Immediate,other: Code,+ids: List<&2,Immediate>,
+               table: List<&2,List<&2,Nat>>,key: Nat,record: S.Value,links: List<&2,List<&2,Nat>>) -> S.Value:
+  +ys = table
+  +xs = links
+  +depth : Nat = 1n+S.rows(ys)
+  +visits : Nat = 1n+S.rows(xs)
+  start : Flow = Run{ls,EmptyStack{},Revising{Saved{},ys,0n,Unknown{}}}
+  linked = descend_pair(depth,visits,target,helper,layered(other,[target],ids,depth,visits),layered(code,[target],ids,depth,visits))
+  revision_result(limited(linked,start,m,visits),key,record)
+
 def run_framed(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>, key: Nat, record: S.Value) -> S.Value:
   +xs = table
   walk_framed(code,ls,m,xs,key,record,xs)

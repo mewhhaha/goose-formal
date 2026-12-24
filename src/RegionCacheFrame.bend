@@ -34,15 +34,25 @@ def other(+ys: List<&2,List<&2,Nat>>,+i: Nat,+j: Nat,+w: Nat,+apart: {Nat.is_eq(
 def unaltered(+q: H.Probe) -> Bool:
   match q:
     case H.Count{}: True{}
-    case H.Cell{n,k}: Nat.is_ne(k,27n)
+    case H.Cell{n,+k}: Bool.and(Nat.is_ne(k,27n),Nat.is_ne(k,26n))
     case H.Width{_}: False{}
+    case H.Frame{_}: False{}
+    case H.Tail{_}: False{}
+
+def near(+a: Bool,+b: Bool,ok: A.Truth(Bool.and(a,b))) -> A.Truth(a):
+  match a:
+    case True{}: Unit{}
+    case False{}: match ok:
 
 def width(+q: H.Probe,+ys: List<&2,List<&2,Nat>>,+i: Nat,+w: Nat,ok: A.Truth(unaltered(q))) ->
   {H.read(q,S.replaced(ys,i,27n,w)) == H.read(q,ys) : Nat}:
   match q:
     case H.Count{}: M.length(ys,i,27n,w)
-    case H.Cell{n,k}: H.field(ys,i,n,k,27n,w,ok)
+    case H.Cell{n,+k}:
+      H.field(ys,i,n,k,27n,w,near(Nat.is_ne(k,27n),Nat.is_ne(k,26n),ok))
     case H.Width{_}: match ok:
+    case H.Frame{_}: match ok:
+    case H.Tail{_}: match ok:
 
 def stable(+q: H.Probe) -> Bool:
   Bool.and(H.stable(q),unaltered(q))

@@ -536,6 +536,8 @@ def {label}_together(+whole: W.Code, +last: W.Code, same: {{{label}_first(last) 
 # Keep the budget for the quote helpers separate from the mandatory
 # whole-body byte equality. A control expression stays in one fragment.
 ENCODING_PART = 1280
+# The second half of a two-part proof lists its bytes and those behind it.
+ENCODING_HALF = 2304
 
 
 @dataclass
@@ -654,8 +656,13 @@ class Body:
         reader.done()
         # A two-part proof repeats the trailing byte list in both halves.
         # Large nested blocks can exceed kernel fuel before 4 KiB.
-        kind = EncodingChain if len(instructions) > 3 * ENCODING_PART else EncodingSplit
-        split = kind.choose(cuts, offset, len(instructions), code) if cuts else None
+        chain = len(instructions) > 3 * ENCODING_PART
+        split = None
+        if cuts and not chain:
+            split = EncodingSplit.choose(cuts, offset, len(instructions), code)
+            chain = len(instructions) - split.start > ENCODING_HALF
+        if cuts and chain:
+            split = EncodingChain.choose(cuts, offset, len(instructions), code)
         return cls(instructions, code, calls, split)
 
     def rename(self, old, new):
@@ -915,6 +922,8 @@ class Target:
             # W.descend substitutes the child body only at this index.
             definitions = (f"def recursion() -> W.Immediate:\n  {groups(main)}\n\n"
                            f"def callee{main}() -> W.Code:\n  W.End{{}}\n\n" + definitions)
+        if "helper" in self.metadata:
+            definitions = f"def helper() -> W.Immediate:\n  {groups(self.metadata['helper'])}\n\n" + definitions
         # Suggest stable aliases for proofs that reason about a repeated
         # writer call. The name only picks a candidate. The call's index,
         # arity, linked instructions and execution are checked separately.
@@ -1473,7 +1482,9 @@ def decode(ir, captured, source, indices, module):
     nest = functions[0].get("nest")
     descent = functions[0].get("descent_query")
     deep, tail = functions[0].get("deep"), functions[0].get("tail_query")
-    recursive = functions[0].get("fold") or search or descent or nest or deep or tail
+    # A frame query also calls itself through one helper.
+    frame = functions[0].get("frame")
+    recursive = functions[0].get("fold") or search or descent or nest or deep or tail or frame
     aggregate = "branches" in functions[0].get("fold", {})
     depth = "depth" in functions[0].get("fold", {})
     found = "stop" in functions[0].get("fold", {})
@@ -1527,6 +1538,13 @@ def decode(ir, captured, source, indices, module):
                and fn["slots"] == [0, 1] and fn.get("walk") == [0, tail["links"]]
                and fn.get("revision") == tail["keys"] != tail["links"]
                and "result_abi" not in meta, "invalid tail query ABI")
+    elif frame:
+        fn = functions[0]
+        expect(fn["params"] == [fn["projected"]["id"], 5] and fn["results"] == [5]
+               and fn["slots"] == [0, 1] and fn.get("walk") == [0, frame["links"]]
+               and fn.get("revision") == frame["keys"] != frame["links"]
+               and "result_abi" not in meta, "invalid frame query ABI")
+        expect(functions[frame["helper"]]["root"] in indices, "helper of a frame query has no Wasm binding")
     elif found:
         fn = functions[0]
         expect(fn["params"][:2] == [fn["projected"]["id"], 5] and fn["params"][2:] in ([], [1])
@@ -1558,6 +1576,8 @@ def decode(ir, captured, source, indices, module):
     if entry:
         expect(entry["root"] in indices, "recursive callee has no Wasm binding")
         nested = {indices[entry["root"]]: len(entry["nest"]["calls"])}
+    helper = indices[functions[frame["helper"]]["root"]] if frame else None
+    expect(helper != main and helper not in nested, "the helper of a frame query must be a function of its own")
     limited = []
     for fn in limited_queries(functions):
         expect(fn["root"] in indices and indices[fn["root"]] not in nested, "recursive callee has no Wasm binding")
@@ -1619,7 +1639,7 @@ def decode(ir, captured, source, indices, module):
                 if j == reporter:
                     # The one call without a quoted body. The proof ends there.
                     return None
-                if i == j and ((recursive and i == main) or i in nested):
+                if i == j and ((recursive and i == main) or i in nested) or i == helper and j == main:
                     arity = len(functions[0]["params"]) if i == main else arities[i]
                     calls.append([j, arity])
                     return arity
@@ -1653,7 +1673,7 @@ def decode(ir, captured, source, indices, module):
                 # outer caller or to a different recursive query.
                 # Only the queries of a tail search can contain others.
                 expect(calls.count([i, arities[i]]) == nested[i] and "result_abi" not in entry
-                       and (tail or not any(k in nested and k != i for k, _ in calls)),
+                       and (tail or frame or not any(k in nested and k != i for k, _ in calls)),
                        "invalid nested recursive calls")
                 bodies[i].rename(f"callee{i}()", f"return{i}()")
             active.remove(i)
@@ -1786,15 +1806,20 @@ def decode(ir, captured, source, indices, module):
         meta["recursive"] = True
     elif recursive:
         direct = search or "direct" in recursive
-        expected = (len(deep["targets"]) if deep else 4 if depth else 3 if aggregate else
+        expected = (len(deep["targets"]) if deep else len(frame["targets"]) if frame else 4 if depth else 3 if aggregate else
                     2 if direct else 1)
         if descent:
             # A call in a loop would need the link table's budget as well.
             expect("W.Loop{" not in bodies[main].code, "unexpected loop in a recursive receiver query")
             meta["descent"] = True
-        if tail:
-            expect(bodies[main].code.count("W.Loop{") == 1, "expected one field loop in a tail query")
+        if tail or frame:
+            loops = len(frame["loops"]) if frame else 1
+            expect(bodies[main].code.count("W.Loop{") == loops, "expected every field loop of the source in a tail query")
             meta["layered"] = list(nested.values())
+        if frame:
+            expect(helper in bodies and bodies[helper].calls.count([main, 2]) == 1
+                   and "W.Loop{" not in bodies[helper].code, "expected one call back from the helper of a frame query")
+            meta["helper"] = helper
         expect(meta["calls"].count([main, len(functions[0]["params"])]) == expected and "scratch_bytes" not in meta,
                "expected one Wasm call per recursive call without scratch allocation" if deep else
                "expected four direct recursive calls without scratch allocation" if depth else
@@ -1809,7 +1834,7 @@ def decode(ir, captured, source, indices, module):
     elif nested:
         # Only the writers behind a query can use a frame.
         counter = "record" in (captured.emission or {})
-        expect(nested.keys() <= bodies.keys() and ("scratch_bytes" not in meta or counter) and (not recursive or aggregate or found or descent or tail)
+        expect(nested.keys() <= bodies.keys() and ("scratch_bytes" not in meta or counter) and (not recursive or aggregate or found or descent or tail or frame)
                and not meta.get("result_abi"), "unbound nested recursive query")
         if aggregate:
             expect(all(meta["calls"].count([i, 2]) == count + 1 for i, count in nested.items()),

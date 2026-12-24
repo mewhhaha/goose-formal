@@ -71,13 +71,13 @@ def only(+xs: U.Rows(),+ys: U.Rows(),+b: Bool,+x: X.Reply,ok: {b == True{} : Boo
   good
 
 def asked(+xs: U.Rows(),+ys: U.Rows(),+zs: U.Rows(),+log: T.Trace,+op: Q.Query,+r: X.Reply,
-          same: {Q.apply(op,xs,zs) == Q.table(zs,r) : U.Rows()},good: M.Success(r),
+          same: {Q.apply(op,xs,zs) == Q.table(zs,r) : U.Rows()},+free: {T.allows(op,xs,ys) == True{} : Bool},good: M.Success(r),
           done: T.Done(xs,ys,zs,log),safe: T.Safe(xs,ys,log)) -> Good(xs,ys,r):
   match r:
     case X.Failed{}: good
     case X.Flagged{_,+ts}:
       (T.Query{log,op},Equal.trans(U.Rows(),T.apply(xs,ys,T.Query{log,op}),Q.apply(op,xs,zs),ts,
-        T.queried(xs,ys,zs,log,op,done),same),safe)
+        T.queried(xs,ys,zs,log,op,done),same),(%Equal.sym(Bool,T.allows(op,xs,ys),True{},free) : {Bool.and(_,T.safe(xs,ys,log)) == True{} : Bool} safe))
 
 def moved(+a: Bool,+b: Bool,same: {a == b : Bool},ok: {b == True{} : Bool}) -> {a == True{} : Bool}:
   Equal.trans(Bool,a,b,True{},same,ok)
@@ -87,14 +87,14 @@ def fixed(+xs: U.Rows(),+ys: U.Rows(),+zs: U.Rows(),+log: T.Trace,+k: Nat,
   Good(xs,ys,U.fixed(U.Checked{},xs,zs,k)):
   +r = F.run(F.plan(xs,zs),S.Exact{},xs,zs,D.At{k})
   +now = moved(H.allowed(xs,zs,k),H.allowed(xs,ys,k),P.storage(xs,ys,zs,log,k,done,safe),ok)
-  only(xs,ys,H.allowed(xs,zs,k),r,now,asked(xs,ys,zs,log,Q.Fixed{k},r,{==},ST.total(xs,zs,k,now),done,safe))
+  only(xs,ys,H.allowed(xs,zs,k),r,now,asked(xs,ys,zs,log,Q.Fixed{k},r,{==},{==},ST.total(xs,zs,k,now),done,safe))
 
 def relative(+xs: U.Rows(),+ys: U.Rows(),+zs: U.Rows(),+log: T.Trace,+k: Nat,
              +done: T.Done(xs,ys,zs,log),+safe: T.Safe(xs,ys,log),ok: {H.allowed(xs,ys,k) == True{} : Bool}) ->
   Good(xs,ys,U.relative(U.Checked{},xs,zs,k)):
   +r = RL.run(F.plan(xs,zs),True{},S.Exact{},False{},xs,zs,D.At{k})
   +now = moved(H.allowed(xs,zs,k),H.allowed(xs,ys,k),P.storage(xs,ys,zs,log,k,done,safe),ok)
-  only(xs,ys,H.allowed(xs,zs,k),r,now,asked(xs,ys,zs,log,Q.Relative{k},r,{==},RT.total(True{},xs,zs,k,now),done,safe))
+  only(xs,ys,H.allowed(xs,zs,k),r,now,asked(xs,ys,zs,log,Q.Relative{k},r,{==},{==},RT.total(True{},xs,zs,k,now),done,safe))
 
 def weighed(+xs: U.Rows(),+ys: U.Rows(),+zs: U.Rows(),+log: T.Trace,+k: Nat,+r: D.Reply,
             same: {X.classify(xs,zs,k,S.Exact{}) == r : D.Reply},good: K.Good(r),

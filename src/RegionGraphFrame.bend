@@ -1,5 +1,8 @@
 import Base
+import ./FrameGraph.bend as H
+import ./FrameProbe.bend as P
 import ./ImageTypeRule.bend as X
+import ./MemoStable.bend as K
 import ./LayoutSchedule.bend as J
 import ./WidthEffect.bend as Q
 import ./RegionCache.bend as C
@@ -40,11 +43,23 @@ def limit(+s: S.Schedule,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+
   +cost = G.weight(S.Query{s},1n,xs,ys,D.At{i})
   Bool.and(J.valid(s,False{}),Bool.and(valid,Nat.is_le(S.region_charge(B.low(32n,w)),cost)))
 
+# What an operation has to respect for later queries. A stored answer that
+# a type ends in a growing tail comes from a record with such a tail. A
+# stored frame fits the bound that the starting table gives it.
+def allows(op: Q.Query,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>) -> Bool:
+  match op:
+    case Q.Size{_}: True{}
+    case Q.Fixed{_}: True{}
+    case Q.Relative{_}: True{}
+    case Q.Run{_}: True{}
+    case Q.Answer{i,b}: Bool.or(Bool.not(b),H.ends(xs,S.row_at(ys,i)))
+    case Q.Frame{+i,n,+s}: Bool.and(J.valid(s,True{}),Bool.and(H.query(s,xs,ys,i),Nat.is_le(S.frame_size(n),H.score(s,xs,ys,i))))
+
 def safe(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,log: Trace) -> Bool:
   match log:
     case Start{}: True{}
     case Image{prev,_}: safe(xs,ys,prev)
-    case Query{prev,_}: safe(xs,ys,prev)
+    case Query{prev,op}: Bool.and(allows(op,xs,ys),safe(xs,ys,prev))
     case Write{prev,i,w,s}: Bool.and(safe(xs,ys,prev),limit(s,xs,ys,i,w))
 
 def Done(xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,zs: List<&2,List<&2,Nat>>,log: Trace) -> Data:
@@ -82,6 +97,31 @@ def image(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+q: F.Pr
       %done : M.ImageHeld(q,F.read(q,ys),_)
       M.image(q,S.Exact{},xs,ys,i,E.first(F.stable(q),E.unaltered(q),stable))
 
+def calm_answer(+q: F.Probe,+ok: {E.stable(q) == True{} : Bool}) -> {K.apart(q) == True{} : Bool}:
+  match q:
+    case F.Count{}: {==}
+    case F.Cell{+j,+k}: E.first(F.stable(F.Cell{j,k}),E.unaltered(F.Cell{j,k}),ok)
+    case F.Width{_}: {==}
+    case F.Frame{_}: {==}
+    case F.Tail{_}: ok
+
+def calm_frame(+q: F.Probe,ok: {E.stable(q) == True{} : Bool}) -> {P.deep(q) == True{} : Bool}:
+  match q:
+    case F.Count{}: {==}
+    case F.Cell{_,_}: ok
+    case F.Width{_}: {==}
+    case F.Frame{_}: ok
+    case F.Tail{_}: {==}
+
+def calm(+op: Q.Query,+q: F.Probe,+stable: {E.stable(q) == True{} : Bool}) -> {Q.spares(op,q) == True{} : Bool}:
+  match op:
+    case Q.Size{_}: F.accepted(q,E.first(F.stable(q),E.unaltered(q),stable))
+    case Q.Fixed{_}: F.accepted(q,E.first(F.stable(q),E.unaltered(q),stable))
+    case Q.Relative{_}: F.accepted(q,E.first(F.stable(q),E.unaltered(q),stable))
+    case Q.Run{_}: F.accepted(q,E.first(F.stable(q),E.unaltered(q),stable))
+    case Q.Answer{_,_}: calm_answer(q,stable)
+    case Q.Frame{_,_,_}: calm_frame(q,stable)
+
 def holds(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+log: Trace,+q: F.Probe,
           +stable: {E.stable(q) == True{} : Bool}) ->
   {F.read(q,apply(xs,ys,log)) == F.read(q,ys) : Nat}:
@@ -95,7 +135,7 @@ def holds(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+log: Trace,+q: 
     case Query{+prev,+op}:
       +zs = apply(xs,ys,prev)
       Equal.trans(Nat,F.read(q,Q.apply(op,xs,zs)),F.read(q,zs),F.read(q,ys),
-        Q.kept(op,q,xs,zs,F.accepted(q,E.first(F.stable(q),E.unaltered(q),stable))),holds(xs,ys,prev,q,stable))
+        Q.kept(op,q,xs,zs,calm(op,q,stable)),holds(xs,ys,prev,q,stable))
     case Write{+prev,+i,+w,_}:
       +zs = apply(xs,ys,prev)
       Equal.trans(Nat,F.read(q,C.changed(zs,i,w)),F.read(q,zs),F.read(q,ys),

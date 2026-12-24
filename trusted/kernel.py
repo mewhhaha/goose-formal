@@ -250,6 +250,8 @@ def audit_profile(module, target, functions, signature):
     main = target["function_index"]
     entries = {main: target, **{entry["function_index"]: entry for entry in target["callees"]}}
     nested = target.get("nested", []) + target.get("limited", [])
+    # The helper of a pair query is the one other function that enters it.
+    helper = target.get("helper")
     for i, (plain, calls) in functions.items():
         # A function without results returns nothing in a Wasm engine.
         if "ReturnOne" in plain and (i == main or entries[i].get("runtime") is not True
@@ -259,8 +261,10 @@ def audit_profile(module, target, functions, signature):
         # expands it only inside the function that it belongs to.
         for kind, j in calls:
             if not (i == j and j in nested if kind == "return" else
-                    i == main and target.get("recursive") is True if j == main else i != j and j in entries):
+                    i in (main, helper) and target.get("recursive") is True if j == main else i != j and j in entries):
                 raise ValueError("unbound recursive Wasm call")
+            if j == helper and i != main:
+                raise ValueError("helper of a pair query called by another function")
     for i in nested:
         reached, pending = set(), [i]
         while pending:
@@ -363,9 +367,22 @@ def audit_queries(kernel, target, callees, writer=False):
     layered = target.get("layered")
     if layered is not None and (type(layered) is not list or not nested or len(layered) != len(nested)
                                 or any(type(n) is not int or not 1 <= n <= 3 for n in layered)
-                                or target.get("recursive") is not True or target["results"] != ["bool"]
+                                or target.get("recursive") is not True
+                                or target["results"] != (["i64"] if "helper" in target else ["bool"])
                                 or len(target["parameters"]) != 2 or target.keys() & {"descent", "cursor"}):
         raise ValueError("invalid tail query binding")
+    if "helper" in target:
+        # W.pair_query puts the original body of the helper behind each of
+        # its calls. The index and the body must belong to one function.
+        helper = target["helper"]
+        entry = callees.get(helper) if type(helper) is int else None
+        if (layered is None or not entry or not 0 <= helper < 16384 or helper in nested or entry.get("runtime")
+                or entry.get("result_abi") or any(entry[k] != target[k] for k in ("parameters", "results"))
+                or target["calls"].count([helper, 2]) != 1):
+            raise ValueError("invalid helper of a pair query")
+        index = constructor("Wasm_3a_Groups", nat(helper & 127), nat(helper >> 7))
+        if f"\nTarget_3a_helper : Wasm_3a_Immediate =\n  {index}\n" not in kernel:
+            raise ValueError("helper index differs from the execution binding")
     if not nested:
         if "nested" in target:
             raise ValueError("empty nested query binding")
@@ -557,7 +574,8 @@ def audit_links(kernel, module, target, functions=None, deep=None, limited=(), w
         arity = 2 + len(rest)
         # The source traversal fixes the number of nested calls. It is
         # compared with the capture separately, before this check.
-        expected = (len(deep["targets"]) if deep else max(2, target["calls"].count([main, arity])) if nest else
+        expected = (len(deep["targets"]) if deep else max(2, target["calls"].count([main, arity])) if "helper" in target else
+                    max(2, target["calls"].count([main, arity])) if nest else
                     1 if lone or descent or layered else 4 if depth else 3 if nested else 2 if search else 1)
         if (recursive is not True or target.get("index_encoding") != "uleb2"
                 or type(main) is not int or not 0 <= main < 16384
@@ -589,7 +607,7 @@ def audit_links(kernel, module, target, functions=None, deep=None, limited=(), w
             raise ValueError("missing direct field-loop self call")
         leaf = (f"{site}+{nat(arity)} +(.True, ()) +(.False, ()))" if nest else
                 recursive_edge("Target_3a_code", "Target_3a_recursion", arity, bool(deep) and "marks" in deep))
-        if search and not lone and f"Target_3a_direct : {{{leaf} == (.True, ()) : Bool}} =" not in kernel.splitlines():
+        if (search or layered) and not lone and f"Target_3a_direct : {{{leaf} == (.True, ()) : Bool}} =" not in kernel.splitlines():
             raise ValueError("missing direct non-loop self call")
         if (f"\nTarget_3a_recursion : Wasm_3a_Immediate =\n  {index}\n" not in kernel or
                 f"\nTarget_3a_callee{main} : Wasm_3a_Code =\n  (.Wasm_3a_End, ())\n" not in kernel):
@@ -722,14 +740,19 @@ def audit_tree(kernel, source, functions):
     expected = {"tree", *(f"body{i}" for i in range(1, len(functions)))}
     helpers, regions = {}, {}
     for i, fn in enumerate(functions):
-        if "fold" not in fn and "tail_query" not in fn:
+        if not {"fold", "tail_query", "frame"} & fn.keys():
             continue
         # Permit only the owning function's exact tuple of traversals.
         # The three branches must use distinct arguments in source order.
         region = f"region{i}"
         suffixes, names = [str(i)], ["fields"]
         fold = fn.get("fold", {})
-        if "branches" in fold:
+        if "frame" in fn:
+            if i != 0 or len(fn["frame"]["loops"]) != 4:
+                raise ValueError("invalid aggregate field traversals")
+            suffixes = [f"0{part}" for part in "abcd"]
+            names = [f"fields{part}" for part in "abcd"]
+        elif "branches" in fold:
             if len(fold["branches"]) != 3 or i and "depth" in fold:
                 raise ValueError("invalid aggregate field traversals")
             suffixes = [f"{i}{branch}" for branch in "abc"]
@@ -750,7 +773,7 @@ def audit_tree(kernel, source, functions):
         raise ValueError("unexpected capture module")
     compiled = dict(re.findall(r"^Capture_3a_(\w+) : Goose_3a_Expr =\n  (.+)$", kernel, re.M))
     opened = {}
-    for arity in (1, 3):
+    for arity in (1, 3, 4):
         types = "".join(f"∀x{i} : Goose_3a_Expr -> " for i in range(arity))
         binders = "".join(f"λx{i} => " for i in range(arity))
         for name, term in re.findall(rf"^Capture_3a_(\w+) : {types}Goose_3a_Expr =\n  {binders}(.+)$", kernel, re.M):
@@ -2460,7 +2483,7 @@ def audit_report(capture, target):
                 or any(root.get(k) is not None for k in (
                     "reference", "writer", "product", "receiver", "link", "revision", "emission", "guarded_push", "edit_append",
                     "extension", "walk", "walks", "span", "stores", "resized", "rewrites", "rebuild", "keyed", "output", "trace",
-                    "fold", "descent", "descent_query", "tail_query", "deep", "nest", "rounds", "inner_walk", "word_cell", "offset_ref", "same",
+                    "fold", "descent", "descent_query", "tail_query", "frame", "deep", "nest", "rounds", "inner_walk", "word_cell", "offset_ref", "same",
                     "row_argument", "append_field", "collected", "row_search", "float_frame", "loops", "built", "work_list"))
                 or target is not None and type(target.get("report")) is not int):
             raise ValueError("invalid error report")
@@ -2590,9 +2613,10 @@ def audit_inputs(kernel, signature, capture, function, target):
         search = root.get("descent")
         nest = root.get("nest")
         descent = root.get("descent_query")
-        deep, tail = root.get("deep"), root.get("tail_query")
-        if (("recursive" in target) != any(v is not None for v in (fold, search, descent, nest, deep, tail))
-                or ("layered" in target) != (tail is not None)
+        deep, tail, frame = root.get("deep"), root.get("tail_query"), root.get("frame")
+        if (("recursive" in target) != any(v is not None for v in (fold, search, descent, nest, deep, tail, frame))
+                or ("layered" in target) != (tail is not None or frame is not None)
+                or ("helper" in target) != (frame is not None)
                 or ("descent" in target) != (descent is not None)):
             raise ValueError("recursive binding does not match the source traversal")
         if descent is not None and (target["recursive"] is not True or target["descent"] is not True
@@ -2610,6 +2634,22 @@ def audit_inputs(kernel, signature, capture, function, target):
                 or root["slots"] != [0, 1] or root["results"] != [1] or target["results"] != ["bool"]
                 or target["calls"].count([target["function_index"], 2]) != 1):
             raise ValueError("wrong tail query receiver, key or traversal")
+        if frame is not None:
+            helper = next((fn for fn in capture["functions"][1:] if fn["index"] == frame["helper"]), None)
+            entry = next((item for item in target["callees"] if item["function_index"] == target["helper"]), None)
+            if (target["recursive"] is not True or target["layered"] != [self_calls(fn) for fn in queries]
+                    or any(v is not None for v in (fold, search, descent, nest, deep, tail))
+                    or not projected or revision != frame["keys"]
+                    or root.get("walk") != [0, frame["links"]] or frame["keys"] == frame["links"]
+                    or any(len(set(frame[k])) != len(frame[k]) or any(type(i) is not int for i in frame[k])
+                           for k in ("targets", "loops"))
+                    or root["params"] != [projected["id"], 5] or root["slots"] != [0, 1] or root["results"] != [5]
+                    or target["results"] != ["i64"]
+                    or helper is None or helper in queries or helper["params"] != root["params"] or helper["results"] != [5]
+                    or helper.get("revision") != revision
+                    or entry is None or any(entry[k] != v for k, v in describe(helper).items())
+                    or target["calls"].count([target["function_index"], 2]) != len(frame["targets"])):
+                raise ValueError("wrong frame query receiver, key, helper or traversal")
         depth = fold is not None and "depth" in fold
         found = fold is not None and "stop" in fold
         if fold is not None and queries and not found:
@@ -2802,7 +2842,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             raise ValueError("slices of one row type can share rows")
         if positions != list(range(len(records))) and any(
                 k in ("revision", "resized", "extension", "guarded_push", "append_field", "descent",
-                                    "descent_query", "tail_query", "fold", "nest", "link", "row_argument")
+                                    "descent_query", "tail_query", "frame", "fold", "nest", "link", "row_argument")
                 or k == "emission" and not (root[k].get("procedure") is True and "written" in root[k]) for k in root):
             raise ValueError("expected a leading record for a table update")
         if stores and any("append" in table or "grow" in table or "revise" in table and i not in stores
@@ -3678,8 +3718,11 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                         raise ValueError("missing independent field traversal bound")
                     # Inner queries are linked first. Every recursion starts
                     # with the original lengths of both tables.
-                    runner = (f"(Wasm_3a_tail__query Target_3a_code {slots} x{m} +Target_3a_recursion "
-                              f"+Target_3a_queries x{index} {key} {entry} x{walk})")
+                    query, helper = "tail", ""
+                    if "helper" in wasm:
+                        query, helper = "pair", f"+Target_3a_helper Target_3a_callee{wasm['helper']} "
+                    runner = (f"(Wasm_3a_{query}__query Target_3a_code {slots} x{m} +Target_3a_recursion "
+                              f"{helper}+Target_3a_queries x{index} {key} {entry} x{walk})")
                 elif wasm.get("recursive"):
                     if walk is None or walk == index:
                         raise ValueError("missing independent field traversal bound")

@@ -199,7 +199,7 @@ def commit(+n: Nat,+i: Nat,+r: X.Reply,size: Count(n,r)) -> Count(n,U.commit(i,r
     case X.Failed{}: {==}
     case X.Flagged{+b,+zs}:
       only(n,Nat.is_lt(i,S.rows(zs)),X.Flagged{b,U.changed(zs,i,b)},
-        Equal.trans(Nat,S.rows(U.changed(zs,i,b)),S.rows(zs),n,M.update(F.Count{},zs,i,24n,b,{==},M.tail()),size))
+        Equal.trans(Nat,S.rows(U.changed(zs,i,b)),S.rows(zs),n,M.tail(F.Count{},zs,i,b,{==}),size))
 
 def select(+n: Nat,+zs: U.Rows(),+h: Maybe<&2,D.Class>,-r: X.Reply,size: {S.rows(zs) == n : Nat},go: Count(n,r)) ->
   Count(n,X.select(zs,h,r)):

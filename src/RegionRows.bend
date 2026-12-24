@@ -35,6 +35,14 @@ def small(+b: Bool) -> {B.half(B.half(X.code(b))) == 0n : Nat}:
     case True{}: {==}
     case False{}: {==}
 
+def answered(+q: H.Probe,+old: Nat,+b: Bool) -> H.Needs(q,B.value(U.patch(32n,2n,old,X.code(b))),old):
+  match q:
+    case H.Count{}: Unit{}
+    case H.Cell{_,_}: Unit{}
+    case H.Width{_}: H.outer_bit(2n,16n,11n,old,X.code(b),small(b))
+    case H.Frame{_}: H.outer_bit(2n,17n,10n,old,X.code(b),small(b))
+    case H.Tail{_}: H.outer_bit(2n,21n,6n,old,X.code(b),small(b))
+
 def publish(+q: H.Probe,+ys: List<&2,List<&2,Nat>>,+i: Nat,+r: Maybe<&2,Bool>,
             +safe: {H.observable(q) == True{} : Bool}) ->
   ImageHeld(q,H.read(q,ys),X.write(ys,i,r)):
@@ -45,7 +53,7 @@ def publish(+q: H.Probe,+ys: List<&2,List<&2,Nat>>,+i: Nat,+r: Maybe<&2,Bool>,
       +old = M.bits(M.clean(ys,i,key),i)
       +value = B.value(U.patch(32n,2n,old,X.code(b)))
       pick(q,H.read(q,ys),Nat.is_lt(i,S.rows(ys)),X.Flagged{b,X.changed(ys,i,b)},X.Failed{},
-        H.update(q,ys,i,value,safe,H.high_bit(2n,16n,old,X.code(b),small(b))),Unit{})
+        H.update(q,ys,i,value,safe,answered(q,old,b)),Unit{})
 
 def classified(+q: H.Probe,+old: Nat,+xs: List<&2,List<&2,Nat>>,+i: Nat,+en: Bool,+r: D.Reply,
                safe: {H.observable(q) == True{} : Bool},held: H.Held(q,old,r)) ->

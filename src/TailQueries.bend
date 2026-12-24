@@ -59,12 +59,31 @@ def fixed_env(+xs: U.Rows(),+zs: U.Rows(),+k: Nat,+outer: G.Env) -> G.Env:
 def relative_env(+xs: U.Rows(),+zs: U.Rows(),+k: Nat,+outer: G.Env) -> G.Env:
   G.Bind{N.tail113(),S.bit(True{}),G.Bind{N.tail112(),S.word(k),G.Bind{N.tail111(),Y.input(xs,zs),outer}}}
 
+# The query's theorem states the same run in other words. Each renaming is
+# proved for variables, so that the called body stays closed.
+def respelled(+a: G.Expr,+b: G.Expr,+same: {a == b : G.Expr},+p: S.Policy,+q: S.Policy,+mode: {p == q : S.Policy},+env: G.Env,
+              +xs: U.Rows(),+zs: U.Rows(),+k: Nat,+s: S.Schedule,
+              known: {G.execute(a,env,p) == X.value(xs,F.run(s,p,xs,zs,D.At{k})) : S.Value}) ->
+  {G.execute(b,env,q) == X.value(xs,F.run(s,q,xs,zs,D.At{k})) : S.Value}:
+  %same : {G.execute(_,env,q) == X.value(xs,F.run(s,q,xs,zs,D.At{k})) : S.Value}
+  %mode : {G.execute(a,env,_) == X.value(xs,F.run(s,_,xs,zs,D.At{k})) : S.Value}
+  known
+
+def spelled(+check: U.Mode) -> {FC.policy(U.strict(check),U.policy(check)) == U.policy(check) : S.Policy}:
+  match check:
+    case U.Checked{}: {==}
+    case U.Plain{+p}: {==}
+
+def storage_tree(+check: Bool,+links: Nat,+n: Nat) -> {FS.tree(check,links,n) == G.descend(n,links,FS.frame(check)) : G.Expr}:
+  {==}
+
 def storage_done(+check: U.Mode,+xs: U.Rows(),+zs: U.Rows(),+k: Nat,+past: G.Env,+ok: H.Need(U.strict(check),F.plan(xs,zs),xs,zs,D.At{k})) ->
   {G.execute(G.descend(1n+S.rows(zs),1n+S.rows(xs),FS.frame(U.strict(check))),FF.input(Y.input(xs,zs),S.word(k),past),U.policy(check)) ==
    X.value(xs,F.run(F.plan(xs,zs),U.policy(check),xs,zs,D.At{k})) : S.Value}:
-  match check:
-    case U.Checked{}: FS.execute(True{},U.policy(check),xs,zs,k,1n+S.rows(zs),F.plan(xs,zs),{==},past,ok)
-    case U.Plain{+p}: FS.execute(False{},U.policy(check),xs,zs,k,1n+S.rows(zs),F.plan(xs,zs),{==},past,ok)
+  respelled(FS.tree(U.strict(check),1n+S.rows(xs),1n+S.rows(zs)),G.descend(1n+S.rows(zs),1n+S.rows(xs),FS.frame(U.strict(check))),
+    storage_tree(U.strict(check),1n+S.rows(xs),1n+S.rows(zs)),FC.policy(U.strict(check),U.policy(check)),U.policy(check),spelled(check),
+    FF.input(Y.input(xs,zs),S.word(k),past),xs,zs,k,F.plan(xs,zs),
+    FS.execute(U.strict(check),U.policy(check),xs,zs,k,1n+S.rows(zs),F.plan(xs,zs),{==},past,ok))
 
 def storage_ready(+check: U.Mode,+xs: U.Rows(),+zs: U.Rows(),+k: Nat,+outer: G.Env,+ok: H.Need(U.strict(check),F.plan(xs,zs),xs,zs,D.At{k})) ->
   {G.execute(G.descend(1n+S.rows(zs),1n+S.rows(xs),B.body(U.strict(check),N.tail_storage())),fixed_env(xs,zs,k,outer),U.policy(check)) ==

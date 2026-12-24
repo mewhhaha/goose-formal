@@ -23,6 +23,15 @@ def image(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+k: Nat,+i: Nat,
     case X.Failed{}: {==}
     case X.Flagged{b,zs}: I.cached(xs,ys,k,b,zs,i,done)
 
+def unseen(+op: Q.Query,+i: Nat) -> {Q.spares(op,F.Width{i}) == True{} : Bool}:
+  match op:
+    case Q.Size{_}: {==}
+    case Q.Fixed{_}: {==}
+    case Q.Relative{_}: {==}
+    case Q.Run{_}: {==}
+    case Q.Answer{_,_}: {==}
+    case Q.Frame{_,_,_}: {==}
+
 # Bound a later hit by the initial charge or by the certified write
 # that replaced it. W.repeat compares schedules for a shared child.
 def history(+s: S.Schedule,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+log: T.Trace,+i: Nat,
@@ -43,9 +52,9 @@ def history(+s: S.Schedule,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>
       history(s,xs,ys,prev,i,safe,shape,valid,out)
     case T.Query{+prev,+op}:
       +zs = T.apply(xs,ys,prev)
-      %Equal.sym(Nat,G.cached(Q.apply(op,xs,zs),i),G.cached(zs,i),Q.kept(op,F.Width{i},xs,zs,{==})) :
+      %Equal.sym(Nat,G.cached(Q.apply(op,xs,zs),i),G.cached(zs,i),Q.kept(op,F.Width{i},xs,zs,unseen(op,i))) :
         L.Le(_,W.score(s,xs,ys,i))
-      history(s,xs,ys,prev,i,safe,shape,valid,out)
+      history(s,xs,ys,prev,i,U.right(T.allows(op,xs,ys),T.safe(xs,ys,prev),safe),shape,valid,out)
     case T.Write{+prev,+k,+w,+t}:
       +zs = T.apply(xs,ys,prev)
       +ok = U.left(T.safe(xs,ys,prev),T.limit(t,xs,ys,k,w),safe)

@@ -438,6 +438,14 @@ def recursion():
                   {0: [leaf(1)], 1: []}, {0: [call(7)]}):
         reject(unbound, profile, calls)
     reject(unbound, lambda: profile({0: [call(1)], 1: [call(0)]}, recursive=True))
+    # Two functions may call each other only as a query and its one helper.
+    pair = dict(nested=[2], recursive=True, layered=[1], helper=1)
+    profile({0: [call(0), *entry], 1: [call(0)], 2: [leaf(2)]}, **pair)
+    for calls in ({0: [call(0), *entry], 1: [call(0)], 2: [leaf(2), call(0)]}, {0: entry, 1: [call(1)], 2: []},
+                  {0: entry, 1: [leaf(1)], 2: []}):
+        reject("", lambda: profile(calls, **pair))
+    reject("helper of a pair query called by another function",
+           lambda: profile({0: entry, 1: [call(0)], 2: [call(1)]}, **pair))
     crossed = "nested query calls another recursive query"
     for calls in ({0: entry, 1: [leaf(1), call(2)], 2: [leaf(2)]},
                   {0: entry, 1: [leaf(1), call(3)], 2: [leaf(2)], 3: [call(2)]}):
