@@ -55,6 +55,7 @@ function writer(bytes) {
 
 const expect = {
   cc_region_argument: ({ args: [slot] }) => `g_base+${slot}`,
+  cc_set: ({ args: [id] }) => `g_v${id}=`,
   cc_restore: ({ live, args: [mark] }) => live <= mark ? "" :
     `g_restore_regions(g_base+${mark},${live - mark},g_watermarks+${mark});\n`,
   cc_emit_local_field_store: ({ text, args: [, object, packed, field, offset, value] }) => packed ?
@@ -65,6 +66,7 @@ const expect = {
 const words = [min, -101n, -1n, 0n, 1n, 9n, 10n, 99n, 100n, 12345n, max];
 const cases = {
   cc_region_argument: words.map((slot) => ({ args: [slot] })),
+  cc_set: words.map((id) => ({ args: [id] })),
   // Exactly the pairs whose difference is an i64, or that write nothing.
   cc_restore: words.flatMap((live) => words.filter((mark) => live <= mark || live - mark <= max)
     .map((mark) => ({ live, args: [mark] }))),

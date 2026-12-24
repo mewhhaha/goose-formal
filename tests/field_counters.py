@@ -52,11 +52,12 @@ def sources(folder):
     ret = nodes[second["next"]]
     out = nodes[first["first"]]
     reject_ir(ir, root, [
-        (saved, "type_id", 1), (saved, "next", first["id"]),
+        (saved, "type_id", 1),
         (nodes[step["left"]], "symbol", out["symbol"]), (nodes[saved["right"]], "symbol", out["symbol"]),
         (nodes[ret["first"]], "symbol", nodes[out["left"]]["symbol"]), (ret, "first", -1),
         (second, "next", -1), (nodes[second["first"]], "symbol", nodes[step["left"]]["symbol"]),
     ])
+    refuse_shorter(folder, ir, root, original, saved, first, "a counter without its step")
     # Without its appends this is an ordinary writer of one record, which the
     # capture knows too. It has to fit neither the text nor the proved tree.
     step["next"], prior = ret["id"], step["next"]
@@ -70,6 +71,18 @@ def fresh(nodes, node, **changes):
     new = max(nodes) + 1
     nodes[new] = {**node, "id": new, **changes}
     return new
+
+
+def refuse_shorter(folder, ir, root, original, node, after, label):
+    """Leave out the statements between two others. The rest can be a valid writer of another shape."""
+    prior, node["next"] = node["next"], after["id"]
+    try:
+        capture.capture_root(ir, root)
+    except ValueError as error:
+        print(f"The capture refuses {label}: {error}")
+    else:
+        refuse_variant(folder, ir, root, original, label)
+    node["next"] = prior
 
 
 def refuse_variant(folder, ir, root, original, label):
@@ -113,9 +126,10 @@ def searched_sources(folder):
         (nodes[leave["first"]], "symbol", ref["symbol"]), (leave, "first", -1),
         (search, "symbol", start["symbol"]), (start, "symbol", search["symbol"]), (start, "type_id", 1),
         (start, "coerced_type", 4), (start, "first", fresh(nodes, nodes[nodes[search["first"]]["next"]])),
-        (ref, "next", ret["id"]), (third, "next", -1), (out, "integer", 24),
+        (third, "next", -1), (out, "integer", 24),
         (nodes[ret["first"]], "symbol", nodes[nodes[search["first"]]["next"]]["symbol"]), (ret, "first", -1),
     ])
+    refuse_shorter(folder, ir, root, original, ref, ret, "a new number without its text")
 
 
 def queried_sources(folder):
@@ -166,10 +180,8 @@ def queried_sources(folder):
     rows[local["right"]] = {**rows[local["right"]], "kind": 23}
     assert kernel.writer_stores(evidence, rows) == beside - {digits} and len(beside) == 3
     # An arm with fewer updates is another caller that the capture can read.
-    for node, after, label in ((ref, first, "an arm without its assignment"), (fixed, ret, "an arm without its appends")):
-        node["next"], prior = after["id"], node["next"]
-        refuse_variant(folder, ir, root, original, label)
-        node["next"] = prior
+    refuse_shorter(folder, ir, root, original, ref, first, "an arm without its assignment")
+    refuse_shorter(folder, ir, root, original, fixed, ret, "an arm without its appends")
 
 
 def signature(folder, receipt):
