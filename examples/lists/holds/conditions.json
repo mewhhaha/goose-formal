@@ -1,0 +1,12 @@
+[{"function": "life_holds", "requires":
+ ["&&", ["&&", ["signed>=", "ty", 0], ["signed<", "ty", ["len", ["field", "p", "types"]]]],
+  ["each", "i", ["field", "p", "types"], 0, ["len", ["field", "p", "types"]],
+   ["&&", ["||", ["!=", ["cell", ["field", "p", "types"], "i", "kind"], 5],
+                 ["signed<", ["cell", ["field", "p", "types"], "i", "element"], ["len", ["field", "p", "types"]]]],
+    ["if", ["||", ["||", ["==", ["cell", ["field", "p", "types"], "i", "kind"], 8], ["==", ["cell", ["field", "p", "types"], "i", "kind"], 9]],
+            ["==", ["cell", ["field", "p", "types"], "i", "kind"], 13]],
+     ["along", "j", ["field", "p", "nodes"], ["signed>=", "j", 0],
+      ["signed<", ["widen", ["cell", ["field", "p", "nodes"], "j", "type_id"]], ["len", ["field", "p", "types"]]],
+      ["widen", ["cell", ["field", "p", "nodes"], "j", "next"]],
+      ["cell", ["field", "p", "types"], "i", "first"]],
+     true]]]]}]

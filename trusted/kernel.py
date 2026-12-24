@@ -2543,9 +2543,12 @@ def audit_inputs(kernel, signature, capture, function, target):
         if target is not None and (target.get("reserved_row_bytes") != table["stride"] or target.get("reserved_rows")):
             raise ValueError("invalid spare row reservation")
     listed = [fn for fn in capture["functions"] if "work_list" in fn]
-    if listed and (listed != [root] or not root.get("loops") or not only_reads(capture["functions"])
-                   or root["results"] not in ([1], [4], [5]) or root["work_list"].get("element") != 5):
+    if listed and (len(listed) != 1 or not root.get("loops") or not listed[0].get("loops") or not only_reads(capture["functions"])
+                   or root["results"] not in ([1], [4], [5]) or listed[0]["work_list"].get("element") != 5):
         raise ValueError("a local array needs a query that has loops and no other effect")
+    # The interpreter follows one array, in the body of the root.
+    if listed and target is not None and listed != [root] and listed[0]["root"] not in dict(target["loops"]["copied"]):
+        raise ValueError("a local array needs a compiled body that contains it")
     if target is not None:
         rounds = {fn["function"]: fn["rounds"] for fn in capture["functions"][1:] if "rounds" in fn}
         named = {item["function_index"]: item["name"] for item in target.get("callees", [])}

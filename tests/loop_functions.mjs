@@ -74,27 +74,48 @@ const placeColumns = {
 const nodeKinds = [IF, MATCH, BLOCK, LOOP, MEMBER, MEMBER, INDEX, SLICE, UNARY, UNARY, 17];
 const typeKinds = [TYPE_SLICE, REF, STRUCT, STRUCT, STRUCT, TUPLE, TUPLE];
 
+// Whether a value of the type can hold a view: the walk over the types
+// that it contains, the known answers before it, and the kinds that need none.
+function holdsScan({types, nodes}, type) {
+  const step = limited(), work = [type];
+  const add = x => { if (!work.includes(x)) work.push(x); };
+  for (const type of work) {
+    const t = at(types, type);
+    if (t.kind === TYPE_SLICE || t.kind === REF && t.length_storage < 0) return true;
+    if (t.kind === TYPE_ARRAY && t.element >= 0) add(t.element);
+    if ([STRUCT, ENUM, TUPLE].includes(t.kind)) {
+      for (let f = t.first; f >= 0; f = at(nodes, f).next) {
+        step();
+        if (at(nodes, f).type_id >= 0) add(nodes[f].type_id);
+      }
+    }
+  }
+  return false;
+}
+
+function holdsWalk(l, type) {
+  if (type < 0) return false;
+  const known = type < l.type_holds.length ? l.type_holds[type].value & 3 : 0;
+  return known !== 0 ? known === 2 : holdsScan(l, type);
+}
+
+const heldKinds = {"types.kind": [TYPE_ARRAY, TYPE_ARRAY, STRUCT, STRUCT, ENUM, TUPLE, 1, 4, REF, TYPE_SLICE], length_storage: [0, 3, 3, -1]};
+const heldAnswers = {...heldKinds, "type_holds.value": [0, 0, 4, 1, 2, 7]};
+
 // What each function answers, written from its source, and the values that
 // it tells apart in a column. Other columns get small numbers.
 export const loopFunctions = {
-  life_holds_scan: {
+  life_holds_scan: {list: true, columns: heldKinds, answer: holdsScan},
+  life_holds_walk: {list: true, columns: heldAnswers, answer: holdsWalk},
+  life_holds: {
     list: true,
-    columns: {"types.kind": [TYPE_ARRAY, TYPE_ARRAY, STRUCT, STRUCT, ENUM, TUPLE, 1, 4, REF, TYPE_SLICE], length_storage: [0, 3, 3, -1]},
-    answer({types, nodes}, type) {
-      const step = limited(), work = [type];
-      const add = x => { if (!work.includes(x)) work.push(x); };
-      for (const type of work) {
-        const t = at(types, type);
-        if (t.kind === TYPE_SLICE || t.kind === REF && t.length_storage < 0) return true;
-        if (t.kind === TYPE_ARRAY && t.element >= 0) add(t.element);
-        if ([STRUCT, ENUM, TUPLE].includes(t.kind)) {
-          for (let f = t.first; f >= 0; f = at(nodes, f).next) {
-            step();
-            if (at(nodes, f).type_id >= 0) add(nodes[f].type_id);
-          }
-        }
-      }
-      return false;
+    columns: heldAnswers,
+    answer(l, type) {
+      if (type < 0) return false;
+      const t = at(l.types, type);
+      if (t.kind === TYPE_SLICE) return true;
+      if (t.kind === REF) return t.length_storage < 0;
+      return [TYPE_ARRAY, STRUCT, ENUM, TUPLE].includes(t.kind) && holdsWalk(l, type);
     },
   },
   life_only_static: {

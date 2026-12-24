@@ -1418,6 +1418,10 @@ class Projection(GeneralLoops):
         # Slots of a function with its own numbering count from here.
         self.frame = 0
         self.callees = {}
+        # The functions that the general rule for loops reads.
+        self.looping = set()
+        # Calls of queries with loops, by caller and call.
+        self.placed = set()
         self.definitions = []
         self.append_counts = {}
         # Projected fields and callees used below each function. The
@@ -3425,6 +3429,17 @@ class Projection(GeneralLoops):
             writer["fixed"] = True
         self.active.pop()
         return entry
+
+    def place_loops(self, call, entry):
+        """Note a call of a query with loops in a caller that has none of its own.
+
+        The compiler can copy such a query into the caller. A call that ends
+        several paths is read once for each, but counts once.
+        """
+        caller = self.active[-1]
+        if entry.get("loops") and caller not in self.looping and (caller, call["id"]) not in self.placed:
+            self.placed.add((caller, call["id"]))
+            self.functions[caller].setdefault("loops", []).append({"callee": entry["root"]})
 
     @staticmethod
     def plain_statements(statements):
@@ -10847,6 +10862,7 @@ class Projection(GeneralLoops):
                 given = self.given_field(fn, args)
                 require(self.given.setdefault(fn["id"], given) == given, "calls that pass different tables of a record")
             target = self.function(fn, stream=output)
+            self.place_loops(n, target)
         require(bool(target.get("output") or "report" in target) == output, "unobserved or missing output trace")
         nested = target.get("emission") or {}
         require("counted" in nested if counting else bool(nested) == (emission in ("record", "whole", "text")),
