@@ -730,7 +730,7 @@ def writes_record(capture):
 
 def stepwise(capture):
     """A function that was read one statement at a time, with the callees that write its record."""
-    return bool(capture.emission and capture.emission.get("steps"))
+    return bool(capture.emission and capture.emission.get("procedure"))
 
 
 def eligible(capture, contracts):
@@ -1001,7 +1001,7 @@ def started(book, capture, wasm, names):
     begun = book.invoke("ProcedureRun_3a_begun", (
         natural(how["depth"]), program[0], locals_, abstract("m"), program[1], order,
         natural(wasm["spare_bytes"]), natural(how["stack"]), book.unquote(record), book.unquote(fields)))
-    if how["depth"]:
+    if how["depth"] or "steps" not in capture.emission:
         return begun, (keys, place, record, fields, (program, locals_, order))
     return begun, (keys, place, record, fields, None)
 
