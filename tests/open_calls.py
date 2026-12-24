@@ -146,7 +146,7 @@ def signature(folder, receipt):
 # Evidence of any effect other than the report.
 EFFECTS = """reference writer product receiver link revision emission guarded_push edit_append extension walk walks span
 stores resized rewrites rebuild keyed output trace fold descent descent_query deep nest rounds inner_walk word_cell
-offset_ref row_argument append_field collected row_search float_frame""".split()
+offset_ref row_argument append_field collected row_search float_frame same""".split()
 
 
 def alone(raw, wasm):

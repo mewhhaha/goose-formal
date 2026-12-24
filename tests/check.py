@@ -4382,6 +4382,10 @@ def writer_checks(work):
     record_writers.check()
     import procedure_sources
     procedure_sources.check(GOOSEW)
+    import step_sources
+    step_sources.check(GOOSEW)
+    import entry_conditions
+    entry_conditions.check(GOOSEW)
     import emission_stack
     emission_stack.verify()
     import record_output
