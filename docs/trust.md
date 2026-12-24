@@ -488,6 +488,17 @@ zero. The rejection tests for [walks](../tests/number_list.py) and for
 [rows and searches](../tests/array_push.py) run changed bodies
 through the interpreter and compare each result.
 
+### Reads beside an output buffer
+
+A loop may read a record's text after the function has written to its
+byte buffer. The model of `format_token_location` therefore assumes that the
+buffer's header, bytes and allocator metadata are disjoint from the
+record, its table headers and its tables. `W.Apart` marks such an output,
+and the capture requests it only for a loop that counts over one text.
+The length of that text bounds the visits. The receipt states the
+separation, as for every writer beside records, and the free space: 130
+bytes and the length of the whole text, not only of the path.
+
 ### Compiler event recording
 
 The [event proofs](../examples/events.json) use a live, exclusive
@@ -974,13 +985,35 @@ and the order of calls.
 [`cg_end`](../examples/events/end/LAWS.bend) writes the end of a block and
 drops the innermost label. [`cg_begin`](../examples/events/begin/LAWS.bend)
 opens one, stores a new number for it and returns that number. Such a
-function takes one exclusive record and
+function writes one exclusive record and
 runs its statements in order. A statement may be a call that writes code,
 a push or a pop of an i64 table, an update of a scalar field, an
-immutable i64 name or a branch. The function may return early, and it may
-return one number. Its value is the record that it leaves. Loops, a second
-record, a mutable name and an assignment to a table element are refused.
-Both readers of the checked IR apply the rule on their own.
+immutable i64 name or a branch. The function may return early, also from a
+branch inside a branch, and it may
+return one number. Its value is the record that it leaves. Loops, a mutable name
+and an assignment to a table element are refused. Both readers of the
+checked IR apply the rule on their own.
+
+A call that writes code may also stand inside an expression, on the right
+of `&&` or `||`, or in an argument. It becomes a step of its
+own before the statement. An operand that Goose evaluates before the
+call is read before it, so it keeps its old value. That holds for a whole
+operand, also if it contains such a call itself. A compound assignment
+such as `f.depth += next(f)` is refused, because Goose loads the old
+value first. A call in an index or in a value `if` is refused too, and so
+is a slice before a call.
+
+Records of other types may stand before or after the written one, as in
+[`cg_mark_publications`](../examples/events/publications/LAWS.bend). The body and
+its callees may only read them. The signature names the position of the
+written record. The source reader finds it from the edits, and the kernel
+checks that the record is exclusive and that no table of another record
+grows, shrinks or is stored to. With a wrong position the stores would fault, since
+`run_beside` marks all other records as read only. Every store through
+such a record or one of its rows faults, and so does a callee that gets
+one in the place of the record it writes. The model assumes that the
+written record and its tables overlap none of the others. The receipt
+lists this, and the caller has to establish it.
 
 The compiled body holds several parts of the record at once: the code
 buffer, a table that grows, one that loses a row, or the scalar fields.
@@ -1014,8 +1047,58 @@ evidence and single instructions, and run
 [compiled bodies with wrong plans](../tests/ProcedureCases.bend) beside
 the same bodies with an honest plan. For [random
 procedures](../tests/procedure_sources.py) the captured source must give
-the record that the compiled program prints. That test covers the capture,
-not the second reader.
+the record that the compiled program prints, and so must the model of the
+second reader.
+
+#### Functions that write no code
+
+A function that the older shapes refuse is read by the same rule, one
+statement at a time. Then the record needs neither a code buffer nor a list
+of events. A statement may also
+
+- push a row with several columns, or a scalar row of another width;
+- assign a column of an existing row, also with `+=` and `|=`;
+- name a row of a table through a `const` borrow;
+- return or name a Boolean, i32, u32 or byte.
+
+A name for a row stands for the values that the row had at its declaration.
+Both readers refuse the function when any statement changes a table that has
+such a name. They refuse a call with an effect inside a pushed row or in an
+assignment to a row, because Goose takes the address of the row first.
+The captured evidence marks such a function with `steps`. The kernel derives
+the pushed, popped and revised tables and the written fields from the
+captured statements again, and compares them.
+
+The compiled run may hold the scalar fields and the existing rows of all
+tables at once, as the part `Cells`. A store has to hit one column of one
+existing row, with the width of that column. The length of a table and the
+address of its rows cannot change while this part is open. The model
+assumes that scalar fields, headers, rows and allocator metadata are
+pairwise disjoint, and the receipt lists this.
+
+A byte field can get a whole slice at once, as in `p.messages.append(message)`.
+The slice has to be a parameter of the function, or one that a caller hands
+on unchanged. The buffer then needs as many free bytes as the slice is
+long. The kernel derives that sum from `appends` in the evidence, and the
+receipt states it and that the slice lies apart from everything written.
+
+A parameter after the record can be one of the record's own growing
+tables, as `dest` in `record_diagnostic(p, p.warnings, ...)`. Then `p` and
+`dest` lead to the same rows. Both readers treat `dest` as another name for
+the field, so the model never holds two versions of the table. The
+first call in the program decides which field that is. The evidence keeps
+it as `same`, the receipt says that the theorem covers no other table, and
+the kernel checks that every captured call passes this field of the record
+it lends. Two calls in one graph that pass different fields are refused.
+In the compiled code the parameter and the field are two ways to the
+address of one table header. The theorem takes this address for both.
+When a part opens, the plan can let a local that holds the address of a
+header read the field again (`Rebind`). The runner compares the two
+addresses first and faults if they differ. A local keeps only the address
+between two parts, never the rows. [Tests](../tests/table_parameters.py)
+run a compiled function with wrong plans, addresses and instructions.
+
+[Adding a statement kind](statement-kinds.md) lists what a new statement needs.
 
 ### Updates of one record in any order
 
@@ -1586,18 +1669,18 @@ theorem checks all four bytes. A frozen cache leaves the row unchanged.
 
 A read-only query may call itself if its entry guard bounds an i64
 depth, or if its first local after any guards reads the row at one of
-its numbers. The source model and the Wasm model each
-replace a nested call with a copy of the body that has one call less,
-and with a fault once none is left. Both take the number of calls from
-the same guard constant, or from the row count of
-that table plus one. A wrong number can fail a proof but cannot make a
-false one pass, because running out faults and the safety theorem
-excludes faults. The kernel audit checks that every recursive call in
-the Wasm body names the proved function and passes all its arguments:
-three if the entry guard gives the bound, or the record and one to four
-numbers if the rows do. It also compares their number with the captured
-source calls. The Wasm model has no limit on the machine stack, as for
-other calls.
+its numbers. The source model and the Wasm model each replace a nested
+call with a copy of the body that has one call less, and with a fault
+once none is left. Both take the number of calls from the same guard
+constant, or from the row count of that table plus one. A query with a
+loop among its statements takes the rows. A wrong number can fail a
+proof but cannot make a false one pass, because running out faults and
+the safety theorem excludes faults. The kernel audit checks that every
+recursive call in the Wasm body names the proved function and passes all
+its arguments: three if the entry guard gives the bound, or the record
+and one to four numbers if the rows do. It also compares their number
+with the captured source calls. The Wasm model has no limit on the
+machine stack, as for other calls.
 
 A read-only predicate on the same record may call these queries, also
 if it is one of them. Its capture lists each one by function index with its own number of calls,
@@ -1736,6 +1819,27 @@ meaning with native runs, including programs that have to fault.
 [Runtime tests](../tests/loop_functions.mjs) compare the compiled
 [compiler functions](../examples/loops) with their source on random
 tables, including indices outside a table.
+
+### The address of a returned record
+
+The caller of a function that [returns a record](wasm.md#returning-a-record)
+passes the address for it. The proofs assume that all bytes of the record
+at that address are writable and separate from every input record, every
+table and the frame of the function. The model has one state for the
+result and another for the inputs, so it does not see an overlap. A
+function that writes a field before it reads an input would give another
+answer if the caller passed the input's own address, as in `a = f(a)`. A
+record parameter without `&` is an address as well. The proof of a
+function doesn't check its callers.
+
+The proof also assumes that the reserved frame fits above the incoming
+stack pointer. The compiler emits a check for it, but neither the check
+nor its place before the first store is part of the theorem.
+
+The kernel rebuilds the offsets, widths and size of the record from the
+archived declaration. The entry condition can exclude an overflow: under
+the exact policy `["defined", ["i32.add", x, y]]` says that a sum fits.
+Without it the source has no answer for such an input and the proof fails.
 
 ## Versions and provenance
 

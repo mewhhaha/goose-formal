@@ -302,6 +302,7 @@ def known(+u: W.Stack, +s: W.Stack, +b: Bool, -k: W.Stack -> Type, h1: {Over{s} 
       %h2 : k(W.Push{W.Flag{_},s})
       ok
     case W.Push{W.Small{a},t}: Empty.absurd(k(W.Push{W.Small{a},t}),bare(s,h1))
+    case W.Push{W.Listed{a},t}: Empty.absurd(k(W.Push{W.Listed{a},t}),bare(s,h1))
     case W.Push{W.Large{a},t}: Empty.absurd(k(W.Push{W.Large{a},t}),bare(s,h1))
     case W.Push{W.Signed8{a},t}: Empty.absurd(k(W.Push{W.Signed8{a},t}),bare(s,h1))
     case W.Push{W.Signed16{a},t}: Empty.absurd(k(W.Push{W.Signed16{a},t}),bare(s,h1))
@@ -362,6 +363,7 @@ def known(+u: W.Stack, +s: W.Stack, +b: Bool, -k: W.Stack -> Type, h1: {Over{s} 
     case W.Push{W.Rows{a,b,c,d},t}: Empty.absurd(k(W.Push{W.Rows{a,b,c,d},t}),bare(s,h1))
     case W.Push{W.Reserved{a},t}: Empty.absurd(k(W.Push{W.Reserved{a},t}),bare(s,h1))
     case W.Push{W.ReadOnly{a},t}: Empty.absurd(k(W.Push{W.ReadOnly{a},t}),bare(s,h1))
+    case W.Push{W.Apart{},t}: Empty.absurd(k(W.Push{W.Apart{},t}),bare(s,h1))
     case W.Push{W.SliceAt{a,b},t}: Empty.absurd(k(W.Push{W.SliceAt{a,b},t}),bare(s,h1))
     case W.Push{W.Growable{a,b},t}: Empty.absurd(k(W.Push{W.Growable{a,b},t}),bare(s,h1))
     case W.Push{W.Enlarge{a},t}: Empty.absurd(k(W.Push{W.Enlarge{a},t}),bare(s,h1))

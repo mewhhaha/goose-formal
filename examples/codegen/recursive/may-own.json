@@ -1,0 +1,13 @@
+[
+  {
+    "function": "cg_may_contain_owner",
+    "params": "Program&,i64,i64",
+    "requires": ["ends", ["field", "p", "types"], "id", [
+     [["==", "kind", 5], ["element", ["field", "p", "types"]]],
+     [["||", ["==", "kind", 8], ["||", ["==", "kind", 9], ["==", "kind", 13]]], ["first", ["field", "p", "nodes"]]]
+    ], [["field", "p", "nodes"], [
+     [true, ["next", ["field", "p", "nodes"]]],
+     [true, ["type_id", ["field", "p", "types"]]]
+    ]]]
+  }
+]

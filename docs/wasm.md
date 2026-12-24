@@ -710,6 +710,46 @@ are spelled differently. [text_writers.py](../tests/text_writers.py) runs
 the bodies in Node and rejects changed instructions, statements and
 evidence.
 
+### The text of a source location
+
+[`format_token_location`](../examples/driver/location/LAWS.bend) appends
+the place of a token to a byte buffer: `<unknown>` for a token number
+outside the table, `<source>` for a file number outside the table, and
+otherwise the path, the line and the column. It counts the last two in a
+loop over the program's text. The [law](../src/LocationText.bend) states
+these numbers directly from the bytes before the token.
+
+Its [conditions file](../examples/driver/location/conditions.json)
+requires nothing for an unknown token or file. A known file must have its
+path inside the text, and its first byte must be neither negative nor
+behind the token, which lies in the text. A token in front of its file
+would print line 1 and column 1, but the theorem leaves it out. The compiled proof does not
+need this. It covers every record, token and buffer, also when an
+unchecked sum wraps or an access traps.
+
+Both extractors read the loop as a pass over a pair of counters. The
+entry `turns` in the evidence names the field whose length
+bounds the visits, and the runner allows that length plus eleven. The
+function reads the text after it has written bytes. `W.Apart` marks an
+output that is disjoint from all tables of the record, which is an
+assumption about the caller. No other output allows a read of byte
+texts after a write.
+
+The end of the slice `text[a..a + n]` is an unchecked sum. In a function
+whose slices have signed bounds, both extractors turn it into a sum of 64
+bits, exact in the source model and wrapping in the comparison with
+Wasm. A mathematical sum would make the comparison false for sums from
+2^64 on. The bounds count as signed if the function has a loop over a
+signed range, which may stand inside a branch or a block.
+
+The proof runs the loop for a variable number of visits.
+[LocationLoop](../src/LocationLoop.bend) covers one visit,
+[LocationFuel](../src/LocationFuel.bend) shows that more visits than bytes
+change nothing, and [LocationCases](../src/LocationCases.bend) joins all
+paths. [LocationExact](../src/LocationExact.bend) shows that no counter
+overflows. [location_text.py](../tests/location_text.py) compares all of
+memory in Node and rejects changed instructions and declarations.
+
 ### Writers that count up a serial number
 
 `cc_ref_temp` and `cc_ref_start` save `CcBody.serial`, add one to it,
@@ -766,13 +806,39 @@ run in stages, and [SearchCounterRun](../src/SearchCounterRun.bend)
 states the machine after each append. Each stage takes the kernel about
 a second. In one piece the same run does not finish.
 
+#### A query that selects the writer
+
+`cc_array_value_ref` first asks `cc_image_type` about the type, which can
+change the cache in the program record. An array that is kept as an image
+gets a new reference, its declaration and an assignment. Any other value
+goes to `cc_temporary_ref`. `queried_counter` cuts the body after the
+query. The query runs on the first record under the rules for recursive
+queries, and one of the two writers then runs on the second record under
+the rules above. The answer holds both final records.
+
+- Only reads of arguments may stand before the query, because both
+  writers start from the locals at entry.
+- The query never gets the second record. A writer never gets the first
+  one, not even to read it.
+- The first writer keeps its record in local one. The model renames that
+  to local zero, and the writer may not assign either of the two.
+- The first writer has to leave through its own branch. Falling into the
+  second one makes the result a fault.
+- The second writer has to be one call whose number is the answer.
+
+[ArrayRefQuery](../src/ArrayRefQuery.bend) proves the query,
+[ArrayRefRun](../src/ArrayRefRun.bend) the stages of the first writer and
+[ArrayRefMachine](../src/ArrayRefMachine.bend) joins them. The proof of
+the second writer is the one of `cc_temporary_ref`, with the slots, texts
+and room of the caller in `BINDINGS.bend`.
+
 [The test](../tests/field_counters.py) runs the bodies in Node and
 compares the answer, the text and the other fields. It then changes the
 checked IR, the audited declaration and single instructions. Each change
 of an instruction must break a named lemma.
 
 ```sh
-./gooxedo batch "$SELFHOST/main.goose" examples/compiler.json --only cc_ref_temp --only cc_ref_start --only cc_temporary_ref --wasm -O2
+./gooxedo batch "$SELFHOST/main.goose" examples/compiler.json --only cc_ref_temp --only cc_ref_start --only cc_temporary_ref --only cc_array_value_ref --wasm -O2
 python3 tests/field_counters.py path/to/each-proof-folder
 ```
 
@@ -1390,6 +1456,55 @@ way as it would be in the callee.
 The [examples](../tests/loop_limits.py) run compiled nested, sequential
 and called loops and check that a limit with one round too few faults.
 
+`looped_calling` also allows calls of queries that call themselves up to
+a limit. Such a query keeps the rules it has under `limited`: each entry
+has its number of calls, and each call its number of rounds. The capture lists no limit for its loop. The
+caller names one table for the rounds. A wrong choice can again only lose
+an answer. The [examples](../tests/loop_calls.py) compare the source and
+the compiled code of three such callers with native runs.
+
+### Growing local arrays
+
+A query with loops can keep one local array of `i64` that grows, such as
+the list of types that a search still has to visit. The capture treats it
+as a value: a table with one column, which every `push` binds again to the
+table with one more row. `len`, an index and `for` over the array are the
+ordinary reads of a table.
+
+The compiled code takes a channel of the data stack and puts a header in
+the frame of the function. The runner `listing` in
+[Wasm.bend](../src/Wasm.bend) keeps the array beside the state of all
+other instructions. [`wasm.py`](../trusted/wasm.py) quotes the long opening
+sequence as `OpenList` and its end as `ListReady`.
+[Encode.bend](../src/Encode.bend) writes out all their bytes, and the
+theorem `encoding` compares these with the emitted function. The audit
+requires different locals for the values that the rules follow separately.
+
+* A push stores the element, then the length and the cursor. Between these
+  steps the array cannot be read.
+* The cursor and the length that the code loaded before a push do not count
+  as current after it. A round of a loop forgets both, so neither may wait
+  on the operand stack below a block that contains a loop. A loop in an arm
+  of a guard, or in a callee with limits, has no rule.
+* No other instruction may write memory. After the channel is returned, the
+  code may not read memory either.
+* The run must return the channel that it took, or return before it takes
+  one, and the answer must be a number or a flag.
+* A second array, a removal, or an array that leaves the function has no rule.
+
+The rules assume that a channel is free, that it does not overlap the
+frame or the inputs, and that a push finds room. Otherwise the program
+stops with an error, it does not return another answer. The receipt lists
+this assumption. The model never runs the branches that grow the memory or
+stop because it is full, so it does not notice a mistake there.
+
+[WorkList.bend](../src/WorkList.bend) has the invariant for loops that stop
+at the end of such an array: its elements are different rows of a table, so
+it never has more rows than that table. [WorkSearch.bend](../src/WorkSearch.bend)
+describes a loop that looks for a number in the array.
+
+### Loops that write a record
+
 A record that a loop writes is one more value that changes from round to
 round. The [generator](../proof_loops.py) finds the statement about the
 remaining rounds, as for a query. A field that a loop counts down needs a
@@ -1397,7 +1512,18 @@ fact beside it. The index of the table is always below the rounds that are
 left, so its last value is never read, and any other counter may pass zero,
 because it cannot reach the least signed word in the rounds that are left.
 [`Falling.bend`](../src/Falling.bend) proves both. The entry condition must
-say that the counters start at zero or above. The
+say that the counters start at zero or above.
+
+A loop may also store into fields of existing table rows. The changed table
+is then a new value in every round. The generator keeps the fact that its
+number of rows stays the same, because later bounds checks depend on it.
+[`RowEdit.bend`](../src/RowEdit.bend) proves this for each store.
+The 32-bit arguments of such a function are words of 32 bits, as in other
+functions that [store rows](trust.md#updates-of-one-record-in-any-order).
+A loop that never uses its counter as the index of a table, a push in a
+loop, and a returned value are not supported.
+`life_body_or_globals` in the [compiler plan](../examples/compiler.json) sets
+bits of a table in this way. The
 [examples](../tests/loop_writers.py) run each function on concrete records,
 and its compiled code with one changed instruction.
 
@@ -1577,7 +1703,8 @@ It takes Wasm receipts, or a module receipt for all of its functions. For
 each one it checks the archive, proves the theorem `on_bytes` beside the
 archived proof and rechecks everything with the kernel. It writes no new
 receipt. Functions that it doesn't cover are listed with the first reason,
-which is `a proof` if the body can be written down but some path leaves it.
+which is `a proof` if the body can be written down but its proof fails.
+That is normally because the checker below refuses the body.
 
 [ByteMachine](../src/ByteMachine.bend) is a second interpreter of the same
 instruction terms, whose encoding the receipt compares with the compiled
@@ -1589,13 +1716,20 @@ without a rule makes the result `Unknown`, never a value or a trap.
 instructions, that both machines agree. `follows` says that its own
 interpreter gives the model's result, and `carries` that the byte machine
 stays in the matching state. `refined` combines them with a receipt's
-execution theorem. For a function it states:
+execution theorem, for a body whose paths all have a meaning on bytes.
+[ByteCheck](../src/ByteCheck.bend) decides that. It goes through a body
+with a kind for each local and operand, and `accepted` proves that it never
+accepts a body with another path. For a loop it looks for kinds that hold
+at the start of every round, and gives up after four attempts. `proved` uses both, so a new receipt
+needs no proof of its own. For a function it states:
 
 - if every record, array and slice argument is in memory, with the headers
   and rows behind the record's array pointers, and memory has at most 2^32
   bytes, and the source gives a value at the receipt's modulus, then the
   byte machine returns that value and leaves memory and the stack pointer
   unchanged;
+- the byte machine may start each loop as often as the model may, which is
+  ten times or once more than the receipt's table has rows, or more often;
 - if the source faults, nothing. The receipt separately proves that the
   source function doesn't, under its preconditions if it has any.
 
@@ -1603,7 +1737,9 @@ It assumes, as the receipts do, that the list of moved arrays (global 11)
 is empty. [byte_machine.py](../trusted/byte_machine.py) writes the body and
 its arguments in the terms of ByteModel. The kernel compares them with the
 receipt's own `Target.bend`, and the command compares the whole statement
-in the kernel's input with one built from the receipt's execution law.
+in the kernel's input with one built from the receipt's execution law. A
+second statement, `same_arguments`, says that the arguments in the premise
+about memory are the ones in the receipt.
 
 A header holds the address of the rows, their number and a zero in its last
 word. For the rows, only the columns that the receipt names are described,
@@ -1612,23 +1748,24 @@ Boolean has to be 0 or 1.
 The proof shows that a row's address doesn't wrap, because the row is in
 memory. That needs at least one described column.
 
-Not covered yet are loops, recursion, functions without a result, stores and
+Not covered yet are loops inside loops, loops whose limit isn't one of the
+two above, recursion, functions without a result, stores and
 records that the function writes, slices of bytes, arrays inside a record,
 16-bit fields, tables whose rows are one byte wide, and several
 instructions, such as 64-bit addition, 64-bit shifts to the left and
-division. At -O2, 61 of the planned compiler functions pass so
-far, 44 of them read tables or use the instructions added with tables. For
-two more, `cg_unforwarded_type` and `cg_inline_array_receiver`, the kernel
-runs out of fuel, and the command reports them as not covered.
+division. At -O2, 73 of the planned compiler functions pass so far, and
+10 of them have loops.
 
 [The test](../tests/byte_machine.py) runs random programs on the byte
 machine and in Node's engine and compares results, traps and the stack
 pointer, including loops and calls. Programs with numbers from 2^48 are
-skipped, so wrapping subtraction and negative i64 numbers are not compared
+skipped, which is more than half of them, so wrapping subtraction and negative i64 numbers are not compared
 there. Sign extension is compared at smaller widths instead. For speed the test replaces four compiled helpers by JavaScript:
 halving, the lowest bit, subtraction and the length of memory. It also
-breaks definitions and proves four receipts on bytes, two of which read a
-table of the compiler (`SELFHOST` must be set).
+breaks definitions and proves seven receipts on bytes. Five are functions
+of the compiler (`SELFHOST` must be set), and three of those have loops.
+For one receipt it also gives a concrete memory that meets all premises and
+derives the returned number.
 
 ```sh
 python3 tests/byte_machine.py
@@ -1852,6 +1989,35 @@ The checked Wasm signature determines which convention applies.
 An indirect result needs 16 writable bytes disjoint from all inputs.
 Both words start uninitialized in the model. Observation requires the
 original result address and both fields.
+
+Other functions return a [record with any number of scalar fields](../examples/built_records/records.goose).
+The caller supplies its address as the last argument. `run_built` starts
+with every field unset. A field keeps its declared offset and width until
+its first store, and a store with another width, into the middle of a
+field or outside the record fails. The result must be the same address,
+and a field that was never stored makes the answer a fault.
+
+A function can also copy a record into its frame, change the copy and
+return it. The frame then starts with that record. `run_drafted` gives
+the frame the same unset layout, checks that the record fits, and moves
+whole records only by a `memory.copy` of exactly the record's size. A
+load or store in the frame must meet a field at its offset and width. The
+frame must be released before the function returns. All locals of the body
+exist from the start with an unknown value, so a branch that skips an
+assignment leaves the same list of locals as one that makes it.
+
+The capture accepts one such local. Every statement of the function
+changes it, or is an `if` that does, and the last one returns it. Loops,
+calls, a second local record, nested records and 16-bit fields are
+refused, and so is every write to anything else. The proof has one short
+lemma for each statement, with the code and the program behind it left
+open, so its size grows with the number of statements and not with the
+number of paths. [`proof_drafts.py`](../proof_drafts.py) writes these
+lemmas, and [Drafts.bend](../src/Drafts.bend) joins them. The compiler's
+`life_isl_make_alt`, `life_merged` and `life_isl_shift_val` are proved this
+way. The [tests](../tests/built_records.py) forge layouts, change the
+compiled code and call every function in a real engine. See the
+[assumptions about the result address](trust.md#the-address-of-a-returned-record).
 
 [`subreader`](../examples/subreader/BACKEND.bend) also returns a success
 flag and updates a parent cursor. In the tested builds the compiler
@@ -2092,6 +2258,56 @@ operand and the frame. [Node](../tests/fixed_writers.mjs) runs the
 compiled bodies and compares them with separately assembled Wasm. It
 also validates the emitted text as Wasm. What the emitted instructions
 compute remains [open](https://github.com/mewhhaha/goose-formal/issues/13).
+
+### A long record update
+
+[`life_set_live`](../examples/lifetimes/set-live) changes six numbers,
+four tables, three bitmaps with their summaries and two lists in 6.8 KB of
+code. One run of the whole body is out of reach of the kernel. For an
+update of more than four arrays the receipt states `W.run_steady`. It
+differs from `W.run` in one step. Before a local or an inlined call is read
+on an empty stack, it writes the current value of the first 18 locals
+again. Two paths that meet then hold their values in the same order.
+No lookup changes its result, by `prefix_preserves` in
+[Backedge](../src/Backedge.bend).
+
+[Stages](../src/Stages.bend) joins the proof of the body from 39 pieces,
+one for each statement or pair of statements. Each lemma runs its piece
+from any state that can reach it. It shows what every leaf holds, and that
+the same step of the source model gives this value. The continuation is a
+variable in these lemmas, so the kernel never opens the rest of the body.
+[SteadyJoin](../src/SteadyJoin.bend) joins two pieces for this machine.
+The files of the example were written by scripts that ran the pieces in
+Bend. The scripts are not part of the proof. A wrong state or a wrong
+leaf fails in one of the lemmas.
+
+[The laws](../examples/lifetimes/set-live/LAWS.bend) make two claims. The
+first gives the whole final record. It follows the statements of the
+source, so it restates the function rather than explaining it. The second
+is independent of the code: the check of the three scans on the bitmaps
+still passes after the call if it passed before. No law says that a
+bitmap agrees with the flags of the cells. Only the test checks that. The
+scan proofs keep their own statements.
+
+The function calls `life_mark_dirty_gcell` and `life_mark_dirty_groot`, which
+have entry conditions of their own. A third law shows that each call meets
+them. [LiveCalls](../src/LiveCalls.bend) follows the same paths with these
+two checks added.
+
+The theorem covers the body at `-O2` for every modulus of the word policy.
+The [entry condition](../examples/lifetimes/set-live/conditions.json)
+asks for more than each path reads, also for a call that changes nothing:
+
+- a row for the cell in every table, and rows for its root, its symbol and the current island,
+- counters that can still go up, `global_live_epoch` twice,
+- a cell index and a root index that fit in 32 bits, and
+- tables that are already long enough, so [no growth loop runs](trust.md#growth-loops-that-must-not-run).
+
+The count of visible live cells has to be at least one only when the call
+clears such a cell. The receipt also assumes a free row in both dirty
+lists, as for [any list with a free row](trust.md#appending-to-a-list-with-a-free-row).
+[The test](../tests/pair_writes.mjs) compares all of memory with a model
+that keeps sets of cells. It has to notice each store that is left out.
 
 ### Signed opcode and immediate
 

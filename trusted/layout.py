@@ -278,6 +278,8 @@ def checked_indices(ir, binary, stats):
 
 def checked_signature(function, actual):
     references = {r["id"]: r["name"] for r in borrows(function)}
+    if "same" in function:
+        references[function["params"][function["same"][0]]] = function["same"][2]
     if arg := function.get("row_argument"):
         expect(function["params"][1:] == [arg["id"]] and function["results"] == [5],
                "invalid by-value row ABI")
@@ -297,12 +299,16 @@ def checked_signature(function, actual):
         expect(actual == (params + b"\x7f", b"\x7f" + abi(results[1:])),
                "missing or invalid Wasm return pointer")
         return {**describe(function), "result_abi": "indirect"}
+    if built := function.get("built"):
+        expect(results == [built["id"]] and actual == (params + b"\x7f", b"\x7f"),
+               "missing or invalid Wasm return pointer")
+        return {**describe(function), "result_abi": "indirect"}
     expect(actual == (params, abi(results)), "Wasm signature differs from Goose ABI")
     return describe(function)
 
 
 def describe(function):
-    product = function.get("product")
+    product = function.get("product") or function.get("built")
     results = ["u8[:]" if function.get("slice_result") == i else
                product["name"] if product and i == product["id"] else TYPES[i][0]
                for i in function["results"]]
@@ -500,7 +506,7 @@ def audit_layout(module, target, functions):
         expect((output or traced or reported or tag or beside or fragment
                 or fn["results"] in ([1], [12], [fn.get("slice_result", -1)]))
                and (not fn.get("writer") or beside or deferred or plain)
-               and not fn.get("reference") and fn.get("revision") is None
+               and not fn.get("reference") and (fn.get("revision") is None or "record" in fn.get("emission", {}))
                and image == parsed.image(image["address"], len(image["bytes"]), output=output or traced or reported or beside or plain),
                "saved byte view differs from the module data section")
     for image in target.get("growth_images", []):

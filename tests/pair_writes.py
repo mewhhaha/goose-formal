@@ -95,9 +95,6 @@ REJECTED = {
     "ended": ("if cell < 0 { m.last = 1; let last = m.last; return; } " + WRITES, "expected a void action"),
     "local": ("if cell < 0 { let last = m.last; return; } " + WRITES, "expected a void action"),
     "row": ("if cell < 0 { " + HELD + "return; } " + WRITES, "expected a void action"),
-    # Only an i64 column can be advanced in place.
-    "narrow": ("m.keys[cell].root += 1; m.last = 2;", "expected an integer or Boolean column assignment"),
-    "lowered": ("m.keys[cell].root -= 1; m.last = 2;", "expected an integer or Boolean column assignment"),
     # A growth loop must be nothing but zero pushes to the same record.
     "filled": ("while m.words.len <= cell { m.words.push(1); } " + WRITES, "expected a zero push"),
     "counted": ("while m.last < cell { m.last += 1; } " + WRITES, "expected two list search steps"),
@@ -105,7 +102,6 @@ REJECTED = {
     "twofold": ("while cell < 9 && m.words.len <= cell { m.words.push(0); } " + WRITES, "expected one comparison in a growth guard"),
     "straight": ("m.words.push(0); m.words.push(1); m.last = 2;", "expected one push to each array"),
     "hidden": ("grow(m, cell); " + WRITES, "a growth loop needs the entry condition of the checked function"),
-    "unwritten": (HELD + "if key.global { m.last = cell; }", "expected one exclusive fixed-length table"),
 }
 # A list search and a push leave existing rows alone. A store does not.
 SEARCH = """var at: i64 = m.heads[h] as i64;
@@ -140,6 +136,20 @@ def verify():
     unsupported(ROOT / "examples/bitmap/pair/pair.goose")
 
 
+# Updates that the rule for statements in any order reads, with a part of
+# their tree. An i32 column checks the overflow of its own width, and a
+# borrowed row is safe while its table keeps its rows.
+ADVANCED = ("G.Revise{{G.Member{{0n, 2n}}, G.Pair{{G.Name{{1n}}, G.Pair{{G.Integer{{0n}}, G.Compute32{{S.{}{{}}, "
+            "G.Column{{G.Member{{0n, 2n}}, G.Pair{{G.Name{{1n}}, G.Integer{{0n}}}}}}, G.Integer{{1n}}}}}}}}}}")
+READ = {
+    "narrow": ("m.keys[cell].root += 1; m.last = 2;", ADVANCED.format("Plus")),
+    "lowered": ("m.keys[cell].root -= 1; m.last = 2;", ADVANCED.format("Minus")),
+    "unwritten": (HELD + "if key.global { m.last = cell; }",
+                  "G.Let{2n, G.Index{G.Member{0n, 2n}, G.Name{1n}},\n    G.If{G.Binary{S.Ne{}, G.Member{2n, 2n}, G.Integer{0n}}, "
+                  "G.Update{0n, 3n, G.Name{1n}}, G.Name{0n}}}"),
+}
+
+
 def prove(source):
     output = subprocess.check_output(
         [ROOT / "gooxedo", "batch", source, source.parent / "plan.json", "--wasm", "-O2",
@@ -154,7 +164,7 @@ def unsupported(source):
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "unsupported.goose"
         path.write_text(source.read_text() + HELPERS + "".join(
-            f"fn {name}(m: Marks&, cell: i64) {{ {body} }}\n" for name, (body, _) in REJECTED.items()) + "".join(
+            f"fn {name}(m: Marks&, cell: i64) {{ {body} }}\n" for name, (body, _) in (REJECTED | READ).items()) + "".join(
             f"fn {name}(m: Lists&, h: i64, a: i32, b: i32) {{ {body} }}\n" for name, (body, _) in LISTS.items())
             + f"fn held(m: Lists&, h: i64, a: i32, b: i32) {{ {SEARCH + LINK + GROWN}k.a; }}\n")
         raw = json.loads(subprocess.check_output(
@@ -162,6 +172,9 @@ def unsupported(source):
     ir = {k: {n["id"]: n for n in raw[k]} for k in capture.TABLES}
     ir["pointer_bytes"], ir["sources"] = raw["pointer_bytes"], raw["sources"]
     capture.capture_root(ir, capture.select(raw, "held")["id"])
+    for name, (_, part) in READ.items():
+        tree = capture.capture_root(ir, capture.select(raw, name)["id"]).modules()["Capture.bend"]
+        assert part in tree, (name, tree)
     for name, (_, expected) in (REJECTED | LISTS).items():
         root = capture.select(raw, name)
         try:
@@ -387,6 +400,53 @@ def check_push(folder, receipt):
         book.write_text(original)
     reject_wasm(folder, receipt, CHANGES[name], "Target.execution", isolated=True)
 
+
+def check_live(folder):
+    """life_set_live writes twelve arrays and six numbers, also through a helper with loops."""
+    receipt = json.loads((folder / "receipt.json").read_bytes())
+    ir, root, body = checked_rows(folder)
+    nodes, tokens = ir["nodes"], ir["tokens"]
+    fields = body.records[0]["fields"]
+    functions = body.evidence["functions"]
+    declared = [n["id"] for n in body.evidence["nodes"]]
+    changes = []
+    for store in [nodes[i] for i in declared if nodes[i]["kind"] == 36]:
+        changes.extend([(store, "integer", 38), (store, "symbol", root), (tokens[store["token"]], "text", "?")])
+        place = nodes[store["left"]]
+        if place["kind"] == 22 and place["symbol"] in fields:
+            # A bit joins the word that it was read from, and no other field.
+            changes.append((place, "symbol", fields[0]))
+    for push in [nodes[i] for i in declared if nodes[i]["kind"] == 20 and tokens[nodes[i]["token"]]["text"] == "push"]:
+        changes.extend([(tokens[push["token"]], "text", "pop"), (push, "symbol", root), (nodes[push["first"]], "next", -1)])
+    assert len(functions) == 3 and len(changes) > 40
+    reject_ir(ir, root, changes)
+
+    # Leave out one store at a time. The body keeps its length and its
+    # types, and the comparison with the model has to notice every store.
+    data, target = (folder / "Module.wasm").read_bytes(), receipt["wasm"]
+    start, end = target["instruction_offset"], target["end_offset"]
+    stores = [m.start() for m in re.finditer(rb"(?:\x37\x03|\x36\x02|\x3a\x00)[\x00\x04]", data[start:end])]
+    # A loop that lengthens a table has three stores in a row. No state of
+    # the theorem or of the test enters it.
+    grown = {at + k for at in stores if data[start + at + 7:start + at + 9] == b"\x36\x02" for k in (0, 7, 14)
+             if data[start + at] == 0x37}
+    kept = [at for at in stores if at not in grown]
+    assert len(grown) == 18 and len(kept) == 32, (len(grown), len(kept))
+
+    def unnoticed(at):
+        with tempfile.TemporaryDirectory() as work:
+            case = Path(work) / "proof"
+            shutil.copytree(folder, case)
+            altered = bytearray(data)
+            altered[start + at:start + at + 3] = b"\x1a\x1a\x01"
+            (case / "Module.wasm").write_bytes(altered)
+            run = subprocess.run(["node", ROOT / "tests/wasm.mjs", case], capture_output=True, text=True)
+            return run.returncode == 0 or " set to " not in run.stderr
+
+    with ThreadPoolExecutor(int(os.environ.get("GOOXEDO_JOBS", "1"))) as pool:
+        missed = [at for at, bad in zip(kept, pool.map(unnoticed, kept)) if bad]
+    assert not missed, f"stores that no call notices: {missed}"
+    print("Rejected", len(kept), "bodies that leave out one store, among them six that keep an old summary")
 
 def check(folder):
     receipt = json.loads((folder / "receipt.json").read_bytes())

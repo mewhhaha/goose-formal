@@ -544,6 +544,11 @@ def changed_list(work, folder):
     pair_writes.check_push(folder, json.loads((folder / "receipt.json").read_bytes()))
 
 
+def changed_live(work, folder):
+    import pair_writes
+    pair_writes.check_live(folder)
+
+
 def changed_mark_limit(work, folder):
     case = work / "mark_past_end"
     shutil.copytree(folder, case)
@@ -1315,7 +1320,9 @@ def compiler_runtime(name, folder):
         bottom.check(folder)
     elif name in ("cc_loop_path", "cg_replayable", "check_empty_tree", "check_branch_array_literal", "check_proven_nonnull",
                   "opt_diverges", "type_holds_linear", "cg_index_effects", "cc_has_yield", "opt_has_defer",
-                  "model_top_const_eq", "model_may_same_type", "cg_private_place"):
+                  "model_top_const_eq", "model_may_same_type", "cg_private_place",
+                  "cg_heap_expr_mentions_global", "cg_heap_expr_has_call_or_mut", "cg_snapshot_field",
+                  "cg_heap_type_has_ref_or_slice", "cg_may_contain_owner", "cg_field_defaults", "type_has_field_defaults"):
         import recursive_queries
         recursive_queries.check(folder)
     elif name == "check_literal_tree":
@@ -1458,6 +1465,9 @@ def compiler_runtime(name, folder):
     elif name == "cache_expect":
         import byte_cursor
         byte_cursor.match(folder)
+    elif name == "format_token_location":
+        import location_text
+        location_text.check(folder)
     elif name in ("cache_parse_uint", "driver_number", "driver_size"):
         import decimal_text
         decimal_text.check(folder)
@@ -1537,6 +1547,9 @@ def compiler_runtime(name, folder):
     elif name == "opt_length_le":
         import length_le
         length_le.check(folder, GOOSEW)
+    elif name == "opt_has_len_min_raw":
+        import length_minimum
+        length_minimum.check(folder)
     elif name == "opt_sym_const_ub":
         import constant_bound
         constant_bound.check(folder, GOOSEW)
@@ -1572,9 +1585,18 @@ def compiler_runtime(name, folder):
     elif name in ("cg_wire_advance", "cg_sp_node_ptr"):
         import emission_calls
         emission_calls.check(folder)
+    elif name == "cg_frame_address":
+        import frame_address
+        frame_address.check(folder)
+    elif name == "cg_restore_publications":
+        import written_calls
+        written_calls.check(folder)
     elif name in ("cg_begin", "cg_end"):
         import procedures
         procedures.check(folder)
+    elif name == "cg_mark_publications":
+        import procedures
+        procedures.beside(folder)
     elif name in decimal_compiled.CASES:
         decimal_compiled.check(folder)
     elif name in buffer_writers.CASES:
@@ -1585,7 +1607,7 @@ def compiler_runtime(name, folder):
         field_writers.check(folder)
     elif name in region_call.CASES:
         region_call.check(folder)
-    elif name in ("cc_ref_temp", "cc_ref_start", "cc_temporary_ref"):
+    elif name in ("cc_ref_temp", "cc_ref_start", "cc_temporary_ref", "cc_array_value_ref"):
         import field_counters
         field_counters.check(folder)
     elif name in list_links.CASES:
@@ -1651,6 +1673,7 @@ COMPILER_CASES = (
     ("life_mark_set", changed_mark_limit),
     ("life_mark_dirty_gcell", changed_list),
     ("life_mark_dirty_groot", changed_list),
+    ("life_set_live", changed_live),
     ("life_reset_validation", changed_epoch),
     ("cg_static_prefix", changed_threshold),
     ("parse_at_fatal_eof", changed_cursor_guard),
@@ -4212,6 +4235,7 @@ def core_checks(work):
     import fall_through
     import record_positions
     import record_values
+    import built_records
     import record_transfer
     import scan_flags
     import hash_type
@@ -4225,6 +4249,7 @@ def core_checks(work):
     import linkage
     import private_loops
     import field_order
+    import query_order
     import fixed_writers
     import conditional_pair
     import loop_writers
@@ -4235,6 +4260,7 @@ def core_checks(work):
         (forged_operands.check, work),
         (linkage.check, work, GOOSEW),
         (field_order.check,),
+        (query_order.check, SELFHOST),
         (binary.check, work, GOOSEW),
         (private_loops.verify,),
         (changed_selection, work),
@@ -4270,6 +4296,10 @@ def core_checks(work):
         (record_values.verify,),
         (record_values.unsupported, work, GOOSEW),
         (record_values.conditions, work),
+        (built_records.copies,),
+        (built_records.verify,),
+        (built_records.unsupported, work, GOOSEW),
+        (built_records.wrong_answers, work),
         (hash_type.embedded,),
         (pair_writes.verify,),
         (record_answers.verify, work, GOOSEW),
@@ -4371,6 +4401,10 @@ def writer_checks(work):
     record_writers.check()
     import procedure_sources
     procedure_sources.check(GOOSEW)
+    import step_sources
+    step_sources.check(GOOSEW)
+    import entry_conditions
+    entry_conditions.check(GOOSEW)
     import emission_stack
     emission_stack.verify()
     import record_output
@@ -4389,6 +4423,10 @@ def writer_checks(work):
     loop_sources.verify(GOOSEW)
     import loop_limits
     loop_limits.fixture(GOOSEW)
+    import loop_calls
+    loop_calls.verify(GOOSEW)
+    import local_lists
+    local_lists.fixture(GOOSEW)
     checked_casts(work)
     import list_links
     list_links.fixture(work)

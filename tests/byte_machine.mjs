@@ -23,6 +23,7 @@ const groups = n => ({ $: "Groups", low: n % 128, high: Math.floor(n / 128) });
 const TYPES = [I32, I32, I64, I64, I64, I64];
 const COMPARE = ["Eq64", "Ne64", "LtS64", "GtS64", "LeS64", "GeS64", "Lt64", "Le64", "Ge64"];
 const COMPARE32 = ["Eq32", "Ne32", "LtS32", "GtS32", "LeS32", "GeS32", "Lt32", "Gt32", "Le32", "Ge32"];
+const counts = { returned: 0, traps: 0, skipped: 0, below: 0 };
 const used = new Map();
 const note = name => used.set(name, (used.get(name) ?? 0) + 1);
 
@@ -75,6 +76,9 @@ function statements(count, depth, context) {
   const open = context.labels.some((t, i) => t === NONE && !context.loops.has(context.labels.length - i));
   for (let i = 0; i < count; i++) {
     const kind = random(depth ? 14 : 5);
+    // An operand below a block, a loop or a call must still be there after it.
+    const below = kind > 6 && random(2) ? random(4) : null;
+    if (below !== null) out.push(...expression(TYPES[below], 1, context));
     if (kind < 3) { const at = random(4); out.push(...expression(TYPES[at], 2, context), instr("Set", { index: at })); }
     else if (kind === 3) out.push(...expression(pick([I32, I64]), 2, context), instr("Drop"));
     else if (kind === 4) out.push(...(random(4) ? [...expression(I32, 1, context), instr("WriteSP")] : [instr("ReadAliases"), instr("RestoreAliases")]));
@@ -97,6 +101,7 @@ function statements(count, depth, context) {
       out.push(node(next => ({ $: "Call", index: groups(1), arity: TYPES.length, body, next })));
       if (result !== NONE) out.push(instr("Drop"));
     }
+    if (below !== null) { out.push(instr("Set", { index: below })); counts.below++; }
   }
   return code(out);
 }
@@ -128,7 +133,6 @@ function compile(routines) {
 }
 
 const PAGE = 65536;
-const counts = { returned: 0, traps: 0, skipped: 0 };
 for (let round = 0; round < 60; round++) {
   const bytes = new Uint8Array(PAGE);
   // Every eighth byte or so, so that most i64 loads are below 2^48.
@@ -171,9 +175,15 @@ for (const [top, extra] of [[0, 1], [3, 4], [7, 24], [15, 32]]) {
 }
 const empty = { $: "Run", env: { $: "Base" }, stack: { $: "Empty" }, memory: list([]), pointer: 0 };
 assert.equal(model.main({ $: "Loop", body: code([instr("Br", { depth: 0 })]), next: { $: "End" } }, 5, empty).$, "Unknown");
+// Three rounds need fuel for three starts.
+const count = instr("Get", { index: 0 }), one = instr("Const64", { value: 1 });
+const three = code([instr("Const64", { value: 3 }), instr("Set", { index: 0 }), node(next => ({ $: "Loop", next, body:
+  code([count, one, instr("Sub64"), instr("Tee", { index: 0 }), instr("Eqz64"), instr("Eqz32"), instr("BrIf", { depth: 0 })]) }))]);
+assert.equal(model.main(three, 2, empty).$, "Unknown");
+assert.equal(model.main(three, 3, empty).$, "Returned");
 const expected = ["Get", "Set", "Tee", "Drop", "ReadSP", "WriteSP", "ReadAliases", "False32", "True32", "Small32", "Large32", "Const64",
   "Eqz32", "Eqz64", "Load64", "Load8", "Load32", "LoadField", "Br", "BrIf", ...COMPARE, "And64", "Or64", "Xor64", "Sub64", "Mul64",
   ...COMPARE32, "Add32", "And32", "Mul32", "Shl32", "Wrap64", "ExtendS32", "Shr64", "Count64", "RestoreAliases", "Block", "Loop", "IfVoid", "IfElse", "If32", "If64", "Call"];
 assert.deepEqual(expected.filter(name => !(used.get(name) > 20)), []);
-assert(counts.returned > 300 && counts.traps > 100, JSON.stringify(counts));
+assert(counts.below > 100 && counts.returned > 300 && counts.traps > 100, JSON.stringify(counts));
 console.log(`Compared ${counts.returned + counts.traps} programs with the engine, ${counts.traps} of them traps, and skipped ${counts.skipped} with large numbers.`);

@@ -1,4 +1,5 @@
 import Base
+import ./BINDINGS.bend as N
 import ./Bits.bend as B
 import ./DecimalParts.bend as P
 import ./Goose.bend as G
@@ -31,34 +32,34 @@ def search(+p: S.Policy,+t: List<&2,List<&2,Nat>>,+x: Nat) -> S.Value:
 # The search in the source, for any environment that names the record
 # and the wanted value.
 def test() -> G.Expr:
-  G.Binary{S.Lt{},G.Name{4n},G.Length{G.Member{2n,23n}}}
+  G.Binary{S.Lt{},G.Name{N.ref_at()},G.Length{G.Member{N.ref_owner(),23n}}}
 
 def row() -> G.Expr:
-  G.Index{G.Member{2n,23n},G.Name{4n}}
+  G.Index{G.Member{N.ref_owner(),23n},G.Name{N.ref_at()}}
 
 def stop() -> G.Expr:
-  G.Let{5n,row(),G.Binary{S.Eq{},G.Member{5n,0n},G.Name{3n}}}
+  G.Let{N.ref_row(),row(),G.Binary{S.Eq{},G.Member{N.ref_row(),0n},G.Name{N.ref_key()}}}
 
 def hit() -> G.Expr:
-  G.Let{5n,row(),G.Block{G.Return{G.Member{5n,1n}}}}
+  G.Let{N.ref_row(),row(),G.Block{G.Return{G.Member{N.ref_row(),1n}}}}
 
 def next() -> G.Expr:
-  G.Compute{S.Plus{},False{},G.Name{4n},G.Integer{1n}}
+  G.Compute{S.Plus{},False{},G.Name{N.ref_at()},G.Integer{1n}}
 
 def last() -> G.Expr:
   G.Return{G.Boundary{True{},0n}}
 
 def walk(n: Nat,e: G.Env,v: S.Value,p: S.Policy) -> S.Value:
-  G.execute(G.walk(n,4n,test(),stop(),hit(),next(),last()),G.Bind{4n,v,e},p)
+  G.execute(G.walk(n,N.ref_at(),test(),stop(),hit(),next(),last()),G.Bind{N.ref_at(),v,e},p)
 
 def turn(r: S.Value,x: S.Value,v: S.Value,tail: S.Value) -> S.Value:
-  +e : G.Env = G.Bind{4n,v,G.Bind{3n,x,G.Bind{2n,r,G.EmptyEnv{}}}}
+  +e : G.Env = G.Bind{N.ref_at(),v,G.Bind{N.ref_key(),x,G.Bind{N.ref_owner(),r,G.EmptyEnv{}}}}
   S.choose(G.execute(test(),e,S.Exact{}),S.choose(G.execute(stop(),e,S.Exact{}),G.execute(hit(),e,S.Exact{}),tail),
     G.execute(last(),e,S.Exact{}))
 
 def turned(+n: Nat,+e: G.Env,+v: S.Value,+p: S.Policy) ->
-  {walk(1n+n,e,v,p) == turn(G.lookup(e,2n),G.lookup(e,3n),v,
-   S.bind(S.calculate(S.Plus{},False{},p,v,S.word(1n)),+a => walk(n,G.Bind{4n,v,e},a,p))) : S.Value}:
+  {walk(1n+n,e,v,p) == turn(G.lookup(e,N.ref_owner()),G.lookup(e,N.ref_key()),v,
+   S.bind(S.calculate(S.Plus{},False{},p,v,S.word(1n)),+a => walk(n,G.Bind{N.ref_at(),v,e},a,p))) : S.Value}:
   match p:
     case S.Exact{}: {==}
     case S.Modulo{m}: {==}
@@ -84,15 +85,15 @@ def visit(+xs: List<&2,Nat>,+n: Nat,+t: List<&2,List<&2,Nat>>,+x: Nat,+i: Nat,+r
   {==}
 
 def walked(n: Nat,+p: S.Policy,+xs: List<&2,Nat>,+n1: Nat,+t: List<&2,List<&2,Nat>>,+x: Nat,+i: Nat,+e: G.Env,
-           +owner: {G.lookup(e,2n) == entry(xs,n1,t) : S.Value},+key: {G.lookup(e,3n) == S.word(x) : S.Value}) ->
+           +owner: {G.lookup(e,N.ref_owner()) == entry(xs,n1,t) : S.Value},+key: {G.lookup(e,N.ref_key()) == S.word(x) : S.Value}) ->
   {walk(n,e,S.word(i),p) == D.run(n,p,False{},i,S.rows(t),t,query(x)) : S.Value}:
   match n:
     case 0n: {==}
     case 1n+ +k:
       +v = S.word(i)
-      +r = G.lookup(e,2n)
-      +w = G.lookup(e,3n)
-      +env : G.Env = G.Bind{4n,v,e}
+      +r = G.lookup(e,N.ref_owner())
+      +w = G.lookup(e,N.ref_key())
+      +env : G.Env = G.Bind{N.ref_at(),v,e}
       +j = D.next(i)
       +inc = D.increment(p,i)
       +more = walk(k,env,S.word(j),p)

@@ -1,6 +1,6 @@
 import Base
 import ./Capture.bend as C
-import ./EventAllocation.bend as A
+import ./Allocation.bend as A
 import ./EventMachine.bend as E
 import ./EventReturn.bend as D
 import ./FieldCalls.bend as F

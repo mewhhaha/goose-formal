@@ -74,9 +74,9 @@ def main(args):
             captured = lookup.read(request.function, request.params, module, request.general)
         except ValueError:
             captured = None  # tools/check_calls.py reports it.
-        # As in gooxedo, a plus sign selects the general reading of loops.
-        general = "+" if captured is not None and captured.evidence.get("general") else ""
-        functions.append((request.function, general + root))
+        # As in gooxedo, a mark selects one of the two general readings.
+        mark = "" if captured is None else captured.reading
+        functions.append((request.function, mark + root))
 
     def read(group):
         result = subprocess.run([*command, *(word for pair in group for word in pair)], input=ir, capture_output=True)

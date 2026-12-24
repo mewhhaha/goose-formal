@@ -1,7 +1,7 @@
 import Base
 import ./Signed.bend as Signed
 import ./Bits.bend as B
-import ./EventAllocation.bend as A
+import ./Allocation.bend as A
 import ./EventMachine.bend as E
 import ./Fields.bend as Y
 import ./Immediate.bend as U
