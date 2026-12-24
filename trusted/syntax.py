@@ -418,7 +418,9 @@ class Checked:
                 labels = ((labels[0], self.borrow_types[index]),)
             if value and value[0] == "array":
                 require(len(labels) == 1, "expected a single fixed array binding")
-                if left != -1 and self.nodes[left]["kind"] == 39 and self.nodes[left]["integer"] == 3:
+                # The capture of a growing array records its type, other captures may leave it out.
+                label = self.nodes.get(left)
+                if label and label["kind"] == 39 and label["integer"] == 3:
                     spelling = "i64[>..]"
                 else:
                     element = self.nodes[self.nodes[right]["first"]]["type_id"]
