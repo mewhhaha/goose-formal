@@ -4184,6 +4184,9 @@ def core_checks(work):
     scan_flags.unsupported(work, GOOSEW)
     fall_through.verify()
     fall_through.refused(work, GOOSEW)
+    import loop_writers
+    loop_writers.verify()
+    loop_writers.refused(work, GOOSEW)
     record_positions.verify()
     record_positions.positions(work, GOOSEW)
     hash_type.embedded()

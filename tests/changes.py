@@ -14,9 +14,9 @@ def checked_rows(folder):
     rows = json.loads((folder / "CheckedRows.json").read_bytes())
     ir = {k: {n["id"]: n for n in rows[k]} for k in capture.TABLES}
     ir["pointer_bytes"] = rows["pointer_bytes"]
-    root = json.loads((folder / "capture.json").read_bytes())["root"]
-    nodes = ir["nodes"]
-    original = capture.capture_root(ir, root)
+    evidence = json.loads((folder / "capture.json").read_bytes())
+    root = evidence["root"]
+    original = capture.capture_root(ir, root, general=evidence.get("general", False))
     return ir, root, original
 
 
@@ -102,14 +102,12 @@ def execution_probe(folder, case, goal):
     return check
 
 
-def reject_wasm(folder, record, cases, goal="Target.execution", callee=None, *, isolated=False):
-    target = record["wasm"]
+def quoting(folder, record, target, callee=None):
+    """Return the bytes of one function of a receipt, and how to quote other bytes in their place."""
     data = (folder / "Module.wasm").read_bytes()
-    selected = target if callee is None else next(c for c in target["callees"] if c["name"] == callee)
-    index = selected["function_index"] if callee is not None else None
-    start, end = selected["instruction_offset"], selected["end_offset"]
-    body = data[start:end]
-    arities = dict(target["calls"])
+    index = target["function_index"] if callee is not None else None
+    body = data[target["instruction_offset"]:target["end_offset"]]
+    arities = dict(record["wasm"]["calls"])
     flags = {g["address"] for g in record["signature"].get("globals", [])}
     # An empty alias list says nothing about string constants. Use the
     # original source evidence to distinguish packed views from powers of two.
@@ -122,12 +120,22 @@ def reject_wasm(folder, record, cases, goal="Target.execution", callee=None, *, 
     def quote(raw):
         byte_result = record["signature"]["results"] in ([6], [7], [8])
         images = None
-        if views or flags or record["signature"].get("writer") or "streams" in target:
-            images = wasm.Static(flags, set(), views, set() if target.get("static_views") else None,
-                                 target.get("streams"))
+        if views or flags or record["signature"].get("writer") or "streams" in record["wasm"]:
+            images = wasm.Static(flags, set(), views, set() if record["wasm"].get("static_views") else None,
+                                 record["wasm"].get("streams"))
         code = wasm.Body.read(Reader(raw), arities.get, [], images, byte_result, loops, pushes).declaration(index)
         # A called recursion quotes its own call by the index alone.
         return code if index is None else code.replace(f"n, callee{index}(),", f"n, return{index}(),")
+
+    return body, quote
+
+
+def reject_wasm(folder, record, cases, goal="Target.execution", callee=None, *, isolated=False):
+    target = record["wasm"]
+    data = (folder / "Module.wasm").read_bytes()
+    selected = target if callee is None else next(c for c in target["callees"] if c["name"] == callee)
+    start, end = selected["instruction_offset"], selected["end_offset"]
+    body, quote = quoting(folder, record, selected, callee)
 
     with tempfile.TemporaryDirectory() as work:
         case = Path(work) / "proof"
