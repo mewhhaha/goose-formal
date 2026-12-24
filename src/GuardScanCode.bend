@@ -6,43 +6,9 @@ import ./Wasm.bend as W
 import ./Target.bend as T
 import ./CodeSplit.bend as A
 
-# In cc_run_reference the fourth short-circuit arm ends with the
-# two-argument call to cc_self_run. Its own call to the scan is still
-# selected below. Neither selection substitutes for proving linkage.
-def arm(site: W.Code) -> W.Code:
-  match site:
-    case W.If32{yes,W.Step{W.False32{},W.End{}},W.Step{W.Set{2n},W.Step{W.Br{0n},W.End{}}}}: yes
-    case _: W.exhausted()
-
-# In cc_stage_kind the array arm continues with an If32. Select only
-# the wrapper candidate. StageKind checks both call indices and bodies.
-def stage(site: W.Code) -> W.Code:
-  match site:
-    case W.Step{W.Get{0n},W.Step{W.Get{1n},W.Call{W.Groups{113n,21n},2n,child,W.If32{W.Step{W.True32{},W.End{}},_,_}}}}:
-      child
-    case _: T.code()
-
-def caller(site: W.Code) -> W.Code:
-  match site:
-    case W.Call{_,2n,child,W.End{}}: child
-    case _: stage(A.block(6n,A.block(8n,A.body(T.code()))))
-
-def runner() -> W.Code:
-  caller(A.after(40n,arm(A.after(6n,A.body(T.code())))))
-
-# A standalone scan saves the receiver before probing the memo. The
-# array wrapper loads it twice and invokes the scan at its final call.
-# This selects only a candidate. The linkage proofs reconstruct the
-# entire entry, including the callee and the original call index.
-def select(root: W.Code,op: W.Code,site: W.Code) -> W.Code:
-  match op site:
-    case W.Step{W.Set{4n},_} W.End{}: root
-    case W.Step{W.Get{0n},_} W.Call{_,2n,child,W.Step{W.Set{2n},W.Step{W.Br{0n},W.End{}}}}: child
-    case _ _: W.exhausted()
-
+# The scan, as the entry itself or linked below any number of callers.
 def raw() -> W.Code:
-  +entry = A.body(runner())
-  select(runner(),A.after(2n,entry),A.after(41n,entry))
+  T.cc_self_relative_image_body()
 
 def main() -> W.Code:
   A.body(raw())
@@ -57,10 +23,10 @@ def ops() -> W.Code:
   A.body(A.block(135n,decision()))
 
 def size(depth: Nat, visits: Nat) -> W.Code:
-  W.descend(depth,visits,T.fold_index(),T.fold_body())
+  W.descend(depth,visits,T.cc_size_class_index(),T.cc_size_class_body())
 
 def check(child: W.Code) -> W.Code:
-  W.Step{W.Get{0n},W.Step{W.Get{1n},W.Call{T.fold_index(),2n,child,
+  W.Step{W.Get{0n},W.Step{W.Get{1n},W.Call{T.cc_size_class_index(),2n,child,
     W.Step{W.Const64{1n},W.Step{W.Eq64{},W.End{}}}}}}
 
 # Keep the scan's own loop and all its labels intact. Only the recursive

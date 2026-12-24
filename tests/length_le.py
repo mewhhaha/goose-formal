@@ -14,11 +14,27 @@ ROOT = Path(__file__).resolve().parents[1]
 SAME, TRY = "if a == b { return true; }", "if e.a == a && q(s, e.b, b, seen | bit) { return true; }"
 MARK, SKIP, ROW = "let bit = 1 << i;", "if (seen & bit) != 0 { continue; }", "let e: const Edge& = s.edges[i];"
 QUERY = f"{SAME} for i in 0..s.count {{ {MARK} {SKIP} {ROW} {TRY} }} return false;"
+# Other queries that both readers accept, with their parameters. The marks
+# can stand alone or follow up to four numbers.
+QUERIES = {
+    "one": ("seen: i64", "for i in 0..s.count { let bit = 1 << i; if (seen & bit) != 0 { continue; } let e = s.edges[i]; "
+                         "if e.a == 7 || e.b == 8 && one(s, seen | bit) { return true; } } return false;"),
+    "two": ("a: i64, seen: i64", "if a == 9 { return true; } for i in 0..s.count { let bit = 1 << i; if (seen & bit) != 0 { continue; } "
+                                 "let e = s.edges[i]; if e.a == a && two(s, e.b, seen | bit) { return true; } } return false;"),
+    # A skipped row after the marks, and a call that reads the record again.
+    "four": ("a: i64, b: i64, c: i64, seen: i64",
+             "if a == b { return true; } for i in 0..s.count { let bit = 1 << i; if (seen & bit) != 0 { continue; } let e = s.edges[i]; "
+             "if e.a != a { continue; } if four(s, e.b, b, s.count, seen | bit) { return true; } } return c == 3;"),
+    "five": ("a: i64, b: i64, c: i64, d: i64, seen: i64",
+             "if a == b { return true; } for i in 0..s.count { let bit = 1 << i; if (seen & bit) != 0 { continue; } let e = s.edges[i]; "
+             "if e.a == a && five(s, e.b, b, c, d, seen | bit) { return true; } } return c == d;"),
+}
+CALLER = "fn {0}_caller(s: const State&, a: i64) -> bool {{ return {0}(s, {1}0); }}\n"
 # A change of the query, and why the auditor and the extractor refuse it.
 UNSUPPORTED = {
     "later": (("0..s.count", "1..s.count"), "expected rows from zero to a count", "expected rows from zero to a count"),
-    "swapped": (("e.b, b, seen", "b, a, seen"), "an argument reads a parameter that the call has changed",
-                "an argument reads a parameter that the call has changed"),
+    "swapped": (("e.b, b, seen", "b, a, seen"), "an argument reads a slot that the call binds",
+                "an argument reads a slot that the call binds"),
     "answers": ((TRY, TRY + " if e.b == 9 { return false; }"), "expected the same answer from every guard",
                 "expected the same answer from every guard"),
     "local": ((SKIP, "if (seen & bit) != 0 { return true; }"), "expected a recursion depth cutoff", "expected a recursion depth cutoff"),
@@ -30,6 +46,28 @@ UNSUPPORTED = {
     "otherwise": ((TRY, TRY + " else { return false; }"), "expected a guard for a row", "expected a returning guard for a row"),
     "unmarked": (("(seen & bit)", "(b & bit)"), "expected a recursion depth cutoff", "expected a recursion depth cutoff"),
 }
+
+
+def small_queries(compiler):
+    """Each number of parameters, called by itself and by another function."""
+    with tempfile.TemporaryDirectory() as work:
+        source = Path(work) / "edges.goose"
+        source.write_text("struct Edge { a: i64, b: i64 }\nroot struct State { edges: Edge[>..], count: i64 }\n" + "".join(
+            f"recursive fn {name}(s: const State&, {params}) -> bool {{ {body} }}\n"
+            + CALLER.format(name, "a, " * params.count(",")) for name, (params, body) in QUERIES.items()))
+        ir = json.loads(subprocess.check_output([compiler, "--library", "-O2", "--check", "--dump-ir", source]))
+        roots = {ir["tokens"][n["token"]]["text"]: n["id"] for n in ir["nodes"] if n["kind"] == 3}
+
+        def one(name):
+            functions = capture.capture_root(ir, roots[name]).evidence["functions"]
+            deep, = (f["deep"] for f in functions if "deep" in f)
+            assert deep["marks"] is True and len(deep["targets"]) == 1
+            run = subprocess.run([ROOT / "gooxedo", "model", source, name, "--library"], capture_output=True, text=True)
+            assert run.returncode == 0, (name, run.stderr)
+
+        with ThreadPoolExecutor(3) as pool:
+            list(pool.map(one, [name + end for name in QUERIES for end in ("", "_caller")]))
+    print("Both projections accepted", len(QUERIES), "small queries and their callers")
 
 
 def unsupported(compiler):
@@ -96,6 +134,7 @@ def check(folder, compiler):
     record = json.loads((folder / "receipt.json").read_bytes())
     subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
     source_changes(folder)
+    small_queries(compiler)
     unsupported(compiler)
     with ThreadPoolExecutor(2) as pool:
         list(pool.map(lambda part: missing_part(record, part), (1, 2)))

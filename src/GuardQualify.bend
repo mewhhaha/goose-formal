@@ -57,29 +57,28 @@ def outcome(+ls: W.Locals,+r: D.Reply,+f: W.Flow,same: {F.path(f) == grade(ls,r)
     case D.Failed{}: F.leave(f,W.Trap{},same)
     case D.Sized{c,ys}: F.leave(f,bit(ls,ys,Nat.is_eq(D.size(c),1n)),same)
 
-def check(+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+ls: W.Locals,+m: Nat,+child: W.Code,+r: D.Reply,+kind: Bool,
+def check(+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+ls: W.Locals,+m: Nat,+child: W.Code,+r: D.Reply,+kind: Bool,
           owner: {W.get(ls,0n) == R.owner(a,xs) : W.Slot},key: {W.get(ls,1n) == W.Long{i} : W.Slot},
           inside: {Nat.is_lt(i,S.rows(R.initial(a))) == True{} : Bool},
-          ok: {F.path(W.exec(C.check(child),R.start(ls,R.initial(a)),m)) == grade(ls,r) : W.Flow}) ->
-  {F.path(W.exec(branch(child),bit(ls,R.initial(a),kind),m)) ==
-   route(R.owner(a,xs),xs,R.initial(a),i,ls,r,kind) : W.Flow}:
+          ok: {F.path(W.exec(C.check(child),R.start(ls,ys),m)) == grade(ls,r) : W.Flow}) ->
+  {F.path(W.exec(branch(child),bit(ls,ys,kind),m)) ==
+   route(R.owner(a,xs),xs,ys,i,ls,r,kind) : W.Flow}:
   match kind:
     case False{}: {==}
     case True{}:
-      +f = W.exec(C.check(child),R.start(ls,R.initial(a)),m)
+      +f = W.exec(C.check(child),R.start(ls,ys),m)
       Equal.trans(W.Flow,F.path(W.exec(test(),W.leave(f),m)),F.path(W.exec(test(),grade(ls,r),m)),
         next(R.owner(a,xs),xs,i,ls,r),F.exec(test(),W.leave(f),m,grade(ls,r),outcome(ls,r,f,ok)),
         follow(a,xs,i,ls,m,r,owner,key,inside))
 
-def execute(+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+ls: W.Locals,+m: Nat,+child: W.Code,+r: D.Reply,
+def execute(+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+ls: W.Locals,+m: Nat,+child: W.Code,+r: D.Reply,
             +owner: {W.get(ls,0n) == R.owner(a,xs) : W.Slot},+key: {W.get(ls,1n) == W.Long{i} : W.Slot},
             +inside: {Nat.is_lt(i,S.rows(R.initial(a))) == True{} : Bool},
-            ok: {F.path(W.exec(C.check(child),R.start(K.ready(R.owner(a,xs),ls),R.initial(a)),m)) ==
+            ok: {F.path(W.exec(C.check(child),R.start(K.ready(R.owner(a,xs),ls),ys),m)) ==
                 grade(K.ready(R.owner(a,xs),ls),r) : W.Flow}) ->
-  {F.path(W.exec(prefix(child),R.start(ls,R.initial(a)),m)) ==
-   route(R.owner(a,xs),xs,R.initial(a),i,K.ready(R.owner(a,xs),ls),r,K.kind(R.initial(a),i)) : W.Flow}:
+  {F.path(W.exec(prefix(child),R.start(ls,ys),m)) ==
+   route(R.owner(a,xs),xs,ys,i,K.ready(R.owner(a,xs),ls),r,K.kind(ys,i)) : W.Flow}:
   +p = R.owner(a,xs)
-  +ys = R.initial(a)
   +t = K.ready(p,ls)
   +k = K.kind(ys,i)
   +f = R.start(ls,ys)
@@ -89,5 +88,5 @@ def execute(+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+ls: W.Locals,+m: Nat,+
   %Equal.sym(W.Flow,W.exec(prefix(child),f,m),W.exec(b,h,m),J.compose(J.prefix(K.code()),b,f,m)) :
     {F.path(_) == out : W.Flow}
   Equal.trans(W.Flow,F.path(W.exec(b,h,m)),F.path(W.exec(b,K.tested(ys,t,i),m)),out,
-    F.exec(b,h,m,K.tested(ys,t,i),K.simulate(a,xs,i,ls,m,owner,key,inside)),
-    check(a,xs,i,t,m,child,r,k,owner,key,inside,ok))
+    F.exec(b,h,m,K.tested(ys,t,i),K.simulate(a,xs,ys,i,ls,m,owner,key,inside)),
+    check(a,xs,ys,i,t,m,child,r,k,owner,key,inside,ok))

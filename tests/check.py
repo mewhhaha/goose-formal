@@ -1210,6 +1210,7 @@ def compiler_runtime(name, folder):
     import lookahead
     import branch_walks
     import record_slices
+    import record_writers
     import stored_records
     import row_search
     import row_slices
@@ -1241,8 +1242,6 @@ def compiler_runtime(name, folder):
         import array_argument
         array_argument.check(folder)
     elif name == "cc_zero_initializer":
-        import emission_stack
-        emission_stack.verify()
         import record_output
         record_output.check(folder)
     elif name == "cg_normalize":
@@ -1260,6 +1259,8 @@ def compiler_runtime(name, folder):
         record_slices.check(folder)
     elif name in stored_records.NAMES:
         stored_records.check(folder)
+    elif name in record_writers.CHANGES:
+        record_writers.compiled(folder, name)
     elif name in row_search.CHANGES:
         row_search.check(folder)
     elif name in branch_walks.NAMES:
@@ -1312,7 +1313,8 @@ def compiler_runtime(name, folder):
         import bottom
         bottom.check(folder)
     elif name in ("cc_loop_path", "cg_replayable", "check_empty_tree", "check_branch_array_literal", "check_proven_nonnull",
-                  "cg_index_effects", "cc_has_yield", "opt_has_defer"):
+                  "opt_diverges", "type_holds_linear", "cg_index_effects", "cc_has_yield", "opt_has_defer",
+                  "model_top_const_eq", "model_may_same_type", "cg_private_place"):
         import recursive_queries
         recursive_queries.check(folder)
     elif name == "check_literal_tree":
@@ -1407,6 +1409,9 @@ def compiler_runtime(name, folder):
     elif name == "cc_fixed_storage":
         import fixed_storage
         fixed_storage.check(folder)
+    elif name == "cc_relative_tail_struct":
+        import relative_tail_struct
+        relative_tail_struct.check(folder)
     elif name == "cc_stage_kind":
         import stage_kind
         stage_kind.check_member(folder)
@@ -1563,6 +1568,9 @@ def compiler_runtime(name, folder):
     elif name in ("cg_wire_advance", "cg_sp_node_ptr"):
         import emission_calls
         emission_calls.check(folder)
+    elif name in ("cg_begin", "cg_end"):
+        import procedures
+        procedures.check(folder)
     elif name in decimal_compiled.CASES:
         decimal_compiled.check(folder)
     elif name in buffer_writers.CASES:
@@ -4302,6 +4310,17 @@ def writer_checks(work):
     number_list.fixture(GOOSEW)
     import cached_search
     cached_search.check(GOOSEW)
+    import procedures
+    procedures.sources(GOOSEW)
+    procedures.bodies()
+    import procedure_attacks
+    procedure_attacks.verify()
+    import record_writers
+    record_writers.check()
+    import procedure_sources
+    procedure_sources.check(GOOSEW)
+    import emission_stack
+    emission_stack.verify()
     import record_output
     record_output.shapes(GOOSEW)
     import resolve_component

@@ -28,10 +28,16 @@ def call(site: W.Code,body: W.Code) -> W.Code:
     case W.Call{i,2n,_,W.End{}}: W.Call{i,2n,body,W.End{}}
     case _: W.exhausted()
 
+# The fourth short-circuit arm ends with the call to cc_self_run.
+def arm(site: W.Code) -> W.Code:
+  match site:
+    case W.If32{yes,W.Step{W.False32{},W.End{}},W.Step{W.Set{2n},W.Step{W.Br{0n},W.End{}}}}: yes
+    case _: W.exhausted()
+
 def whole(body: W.Code) -> W.Code:
   +main = A.body(Target.code())
-  +arm = C.arm(A.after(6n,main))
-  yes = A.take(40n,arm,call(A.after(40n,arm),body))
+  +last = arm(A.after(6n,main))
+  yes = A.take(40n,last,call(A.after(40n,last),body))
   W.Block{A.take(6n,main,W.If32{yes,W.Step{W.False32{},W.End{}},M.tail()}),M.last()}
 
 def linked(+d: Nat,+n: Nat) ->
@@ -140,8 +146,8 @@ def project(+raw: W.Code,+ls: W.Locals,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: 
       S.put(4n,S.table(xs),S.put(5n,S.table(ys),S.blank())),xs) == N.result(S.Modulo{m},xs,ys,i) : S.Value}
   Output.active(W.embedded(Target.code(),Target.queries(),d,n),whole(M.whole(body)),ls,
     M.params(R.owner(a,xs),i),m,xs,ys,r,linked(d,n),args,budget(d,n),
-    execute(M.whole(body),a,xs,i,m,Run.nested(body,a,xs,j,m,
-      Scan.execute(a,xs,k,m,False{},W.BaseLocals{},Loop.loop(a,xs,k,m)))))
+    execute(M.whole(body),a,xs,i,m,Run.nested(body,a,xs,ys,j,m,{==},
+      Scan.execute(a,xs,ys,k,m,False{},W.BaseLocals{},{==},Loop.loop(a,xs,k,m)))))
 
 # Compare the input frame before unfolding the linked code and schedule.
 def at(+raw: W.Code,+ls: W.Locals,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+m: Nat,

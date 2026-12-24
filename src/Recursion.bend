@@ -5,6 +5,13 @@ import ./ScalarCall.bend as A
 import ./SelectedFlow.bend as P
 import ./CallPath.bend as Path
 import ./CallResult.bend as Out
+import ./Signed.bend as Z
+import ./Bits.bend as B
+import ./Residue.bend as R
+import ./Arithmetic.bend as AR
+import ./Positive.bend as Pos
+import ./CloneDepth.bend as Depth
+import ./LinkedGuard.bend as Link
 
 # Lemmas for generated proofs about functions that call themselves. A
 # nested call is one opaque reply, in the source and in the Wasm code.
@@ -216,6 +223,18 @@ def holds(+b: Bool,ok: {S.bit(b) == S.bit(True{}) : S.Value}) -> Yes(b):
   match b:
     case True{}: {==}
     case False{}: Empty.absurd(Yes(False{}),%Equal.sym(S.Value,S.bit(False{}),S.bit(True{}),ok) : Shown(S.predicate(_)) Unit{})
+
+# The two parts of an entry condition `a && rest`.
+def first_part(+a: Bool,+rest: S.Value,ok: {S.choose(S.bit(a),rest,S.bit(False{})) == S.bit(True{}) : S.Value}) -> Yes(a):
+  match a:
+    case True{}: {==}
+    case False{}: holds(False{},ok)
+
+def last_part(+a: Bool,+rest: S.Value,ok: {S.choose(S.bit(a),rest,S.bit(False{})) == S.bit(True{}) : S.Value}) ->
+  {rest == S.bit(True{}) : S.Value}:
+  match a:
+    case True{}: ok
+    case False{}: Empty.absurd({rest == S.bit(True{}) : S.Value},never(holds(False{},ok)))
 
 def present_bit(r: Maybe<&2,Bool>,ok: Yes(answered(of(bit(r))))) -> (&b: Bool -> {r == Some{b} : Maybe<&2,Bool>}):
   match r:
@@ -504,3 +523,100 @@ def picked(keep: List<&2,Bool>,xs: List<&2,Bool>,ok: Yes(some(chosen(keep,xs))))
 
 def truth(+b: Bool,ok: {True{} == b : Bool}) -> Yes(b):
   Equal.sym(Bool,True{},b,ok)
+
+# A signed index that passed `0 <= i && i < n` is below n as a number too.
+def upward(c: Cmp,ok: {True{} == Bool.not(Cmp.is_lt(c)) : Bool}) -> {True{} == Cmp.is_ge(c) : Bool}:
+  match c:
+    case LT{}: ok
+    case EQ{}: {==}
+    case GT{}: {==}
+
+def short(c: Cmp,ok: {True{} == Bool.not(Cmp.is_ge(c)) : Bool}) -> {True{} == Cmp.is_lt(c) : Bool}:
+  match c:
+    case LT{}: {==}
+    case EQ{}: ok
+    case GT{}: ok
+
+# A link that was tested before it was widened.
+def widened(+x: Nat,ok: {True{} == Bool.not(Cmp.is_lt(Z.compare32(x,0n))) : Bool}) ->
+  {True{} == Bool.not(Cmp.is_lt(Z.compare(B.extend(31n,32n,x),0n))) : Bool}:
+  %Link.zero(x) : {True{} == Bool.not(Cmp.is_lt(_)) : Bool}
+  ok
+
+def inside_signs(a: Bool,b: Bool,+i: Nat,+n: Nat,up: {True{} == Cmp.is_ge(Z.order(a,False{},i,0n)) : Bool},
+                 below: {True{} == Cmp.is_lt(Z.order(a,b,i,n)) : Bool}) -> {True{} == Cmp.is_lt(Nat.cmp(i,n)) : Bool}:
+  match a b:
+    case False{} False{}: below
+    case False{} True{}: Empty.absurd({True{} == Cmp.is_lt(Nat.cmp(i,n)) : Bool},never(Equal.sym(Bool,True{},False{},below)))
+    case True{} _: Empty.absurd({True{} == Cmp.is_lt(Nat.cmp(i,n)) : Bool},never(Equal.sym(Bool,True{},False{},up)))
+
+def inside(+i: Nat,+n: Nat,up: {True{} == Cmp.is_ge(Z.compare(i,0n)) : Bool},below: {True{} == Cmp.is_lt(Z.compare(i,n)) : Bool}) ->
+  {True{} == Cmp.is_lt(Nat.cmp(i,n)) : Bool}:
+  inside_signs(Z.high(63n,i),Z.high(63n,n),i,n,up,below)
+
+# A number that a nested call adds one to. It has to be a word, and
+# below the limit of its test the sum is one again without an overflow.
+def word_at(k: Nat,d: Nat) -> Bool:
+  Nat.is_lt(d,Z.weight(k))
+
+def shown_below(a: Nat,b: Nat,ok: Z.Below(a,b)) -> Yes(Nat.is_lt(a,b)):
+  match a b:
+    case _ 0n: Empty.absurd(Yes(Nat.is_lt(a,0n)),ok)
+    case 0n 1n+_: {==}
+    case 1n+i 1n+j: shown_below(i,j,ok)
+
+def is_below(a: Nat,b: Nat,ok: Yes(Nat.is_lt(a,b))) -> Z.Below(a,b):
+  match a b:
+    case 0n 0n: never(ok)
+    case 1n+_ 0n: never(ok)
+    case 0n 1n+_: Unit{}
+    case 1n+i 1n+j: is_below(i,j,ok)
+
+def low_below(+k: Nat,+x: Nat) -> Z.Below(B.low(k,x),Z.weight(k)):
+  %B.size(k,x) : Z.Below(B.value(B.digits(k,x)),Z.weight(_))
+  B.bounded(B.digits(k,x))
+
+def lowered_at(+k: Nat,+x: Nat) -> Yes(word_at(k,B.low(k,x))):
+  shown_below(B.low(k,x),Z.weight(k),low_below(k,x))
+
+def lowered(+x: Nat) -> Yes(word_at(64n,B.low(64n,x))):
+  lowered_at(64n,x)
+
+def summed_at(+k: Nat,+x: Nat,+y: Nat) -> Yes(word_at(k,S.sum(k,x,y))):
+  %Equal.sym(Nat,S.sum(k,x,y),Nat.mod(Nat.add(x,y),Z.weight(k)),AR.addition(k,x,y)) : Yes(word_at(k,_))
+  shown_below(Nat.mod(Nat.add(x,y),Z.weight(k)),Z.weight(k),R.fits(Z.mask(k),Nat.add(x,y)))
+
+def summed(+x: Nat,+y: Nat) -> Yes(word_at(64n,S.sum(64n,x,y))):
+  summed_at(64n,x,y)
+
+def room_at(+c: Cmp,+safe: Bool,ok: {Cmp.is_gt(c) == False{} : Bool} -> {safe == True{} : Bool}) -> Yes(implies(Cmp.is_le(c),safe)):
+  match c:
+    case LT{}: ok({==})
+    case EQ{}: ok({==})
+    case GT{}: {==}
+
+def word_below(+k: Nat,+d: Nat,ok: Yes(word_at(k,d))) -> Z.Below(d,Z.weight(k)):
+  is_below(d,Z.weight(k),ok)
+
+def small(+limit: Nat,fit: Z.Below(limit,Z.weight(7n))) -> Z.Below(limit,Z.weight(Nat.add(56n,7n))):
+  Pos.widen(56n,7n,limit,fit)
+
+# The bounds of a concrete limit are `small(limit,Unit{})`.
+def room(+d: Nat,+limit: Nat,fit: Z.Below(limit,Z.weight(63n)) & Z.Below(limit,Z.weight(63n)),
+         next: Z.Below(1n+limit,Z.weight(63n)),ok: Yes(word_at(64n,d))) ->
+  Yes(implies(Cmp.is_le(Z.compare(d,limit)),S.safe(S.Plus{},63n,d,1n))):
+  room_at(Z.compare(d,limit),S.safe(S.Plus{},63n,d,1n),
+    open => Depth.valid_at(63n,d,limit,word_below(64n,d,ok),open,fit,small(1n,Unit{}),next))
+
+# Two fields with equal values pass the same tests.
+def equal_values(x: Nat,y: Nat,ok: {True{} == Cmp.is_eq(Nat.cmp(x,y)) : Bool}) -> {x == y : Nat}:
+  match x y:
+    case 0n 0n: {==}
+    case 0n 1n+j: Empty.absurd({0n == 1n+j : Nat},%ok : Shown(Some{_}) Unit{})
+    case 1n+i 0n: Empty.absurd({1n+i == 0n : Nat},%ok : Shown(Some{_}) Unit{})
+    case 1n+ +i 1n+ +j: %equal_values(i,j,ok) : {1n+i == 1n+_ : Nat} {==}
+
+def equal_test(+x: Nat,+y: Nat,+c: Nat,ok: {True{} == Cmp.is_eq(Nat.cmp(x,y)) : Bool}) ->
+  {Cmp.is_eq(Nat.cmp(x,c)) == Cmp.is_eq(Nat.cmp(y,c)) : Bool}:
+  %equal_values(x,y,ok) : {Cmp.is_eq(Nat.cmp(x,c)) == Cmp.is_eq(Nat.cmp(_,c)) : Bool}
+  {==}

@@ -243,6 +243,17 @@ type Part is Data:
   Draft{size: Nat, cells: List<&2,S.Cell>}
   Count{length: Nat}
 
+# Addresses in an array of eight-byte elements: its start, the start of
+# its second element, its end and its last element. The last two are its
+# length before and after that element is removed.
+type Mark is Data:
+  Origin{}
+  SecondPlace{}
+  Finished{}
+  Element{}
+  Intact{}
+  Shorter{}
+
 type Slot is Data:
   Flag{bit: Bool}
   Small{byte: Nat}
@@ -281,6 +292,8 @@ type Slot is Data:
   Address{base: Nat, offset: Nat, data: List<&2, Nat>}
   Ref{location: Nat, address: Nat, data: List<&2, Nat>, position: Nat}
   Position{}
+  # The end of a growing array that loses its last element.
+  Ending{mark: Mark}
   # Distinguish the existing byte prefix from the append frontier.
   # Length and address increments are relative to the incoming values.
   Output{header: Nat, prefix: List<&2, Nat>, spare: Nat, image: Slot}
@@ -838,9 +851,13 @@ def replace_field(old: Slot, new: Slot, wide: Bool, at: Nat, ordinal: Nat, rest:
   match old new wide:
     case Long{x} Long{n} True{}:
       Entry{at, ordinal, Long{n}, rest}
-    # Preserve i64.const -1 in compact form when resetting a word.
-    case Long{x} Limit{True{}, 0n} True{}:
-      Entry{at, ordinal, Limit{True{}, 0n}, rest}
+    # Preserve i64.const -1 and -2 in compact form when resetting a word.
+    case Long{x} Limit{True{}, k} True{}:
+      Entry{at, ordinal, Limit{True{}, k}, rest}
+    case Limit{True{}, j} Long{n} True{}:
+      Entry{at, ordinal, Long{n}, rest}
+    case Limit{True{}, j} Limit{True{}, k} True{}:
+      Entry{at, ordinal, Limit{True{}, k}, rest}
     case Small{x} Small{n} False{}:
       Entry{at, ordinal, Small{n}, rest}
     case Flag{x} Flag{b} False{}:
@@ -914,12 +931,16 @@ def scalar(v: Slot) -> S.Value:
     # A borrowed table in the record has no store. Neither has its address.
     case Header{h,Rows{ptr,stride,cols,xs}}:
       S.table(xs)
-    case Limit{True{}, 0n}:
-      S.boundary(True{}, 0n)
+    case Limit{True{}, k}:
+      S.boundary(True{}, k)
     case Long{n}:
       S.word(n)
     case Small{n}:
       S.word(n)
+    case Full32{n}:
+      S.word(n)
+    case AllOnes32{}:
+      S.Good{S.Flags{B.expand([127n,127n,127n,127n,15n],32n)}}
     case Flag{b}:
       S.bit(b)
     case _:
@@ -1171,8 +1192,8 @@ def store64(stack: Stack, ls: Locals, state: State) -> Flow:
       stage(at,8n,S.Scalar{x},ls,s,Writing{sp,buf,ys,n,pos,cap,area})
     case Push{Limit{True{},0n},Push{Frame{at},s}} Writing{sp,buf,ys,n,pos,cap,area}:
       stage(at,8n,S.Ones{64n},ls,s,Writing{sp,buf,ys,n,pos,cap,area})
-    case Push{Long{x},Push{Frontier{0n,8n},s}} Writing{sp,Nil{},Nil{},0n,0n,8n,Area{0n,mem,Building{8n,1n,layout,Column{0n,0n,Word{},Unknown{}},xs,Nil{},False{},Nil{}}}}:
-      area : Workspace = Area{0n,mem,Building{8n,1n,layout,Unknown{},xs,[S.Scalar{x}],True{},Nil{}}}
+    case Push{Long{x},Push{Frontier{0n,8n},s}} Writing{sp,Nil{},Nil{},0n,0n,8n,Area{top,mem,Building{8n,1n,layout,Column{0n,0n,Word{},Unknown{}},xs,Nil{},False{},Nil{}}}}:
+      area : Workspace = Area{top,mem,Building{8n,1n,layout,Unknown{},xs,[S.Scalar{x}],True{},Nil{}}}
       Run{ls,s,Writing{sp,Nil{},Nil{},0n,0n,8n,area}}
     case Push{v, Push{Dest{addr, 0n}, s}} Returning{base, out, scratch, top}:
       Run{ls, s, Returning{base, SetAt{0n, v, out}, scratch, top}}
@@ -1845,12 +1866,31 @@ def edit32(value: Slot, cols: Slot, at: Nat, i: Nat) -> Slot:
     case Pattern{bits}: select_column(cols,at,4n,B.value(B.truncate(32n,bits)),i)
     case _: Unknown{}
 
+# A constant such as -1 keeps its compact form in the change. The entry
+# holds the row, the field and the constant.
+def compact_change(change: Slot, value: Slot) -> Slot:
+  match change:
+    case Changed{i,k,_}: Entry{i,k,value,Unknown{}}
+    case _: Unknown{}
+
+def compact_atom(value: Slot) -> S.Atom:
+  match value:
+    case Limit{negative,k}: S.Limit{negative,k}
+    case AllOnes32{}: S.Flags{B.expand([127n,127n,127n,127n,15n],32n)}
+    case _: S.EmptyRecord{}
+
 def replace_slice(change: Slot, offset: Nat, ordinal: Nat, value: Slot, rest: Slot) -> Slot:
   match change value:
     case Changed{i,k,x} Rows{ptr,stride,SliceAt{pos,columns},xs}:
       Entry{offset,ordinal,Rows{ptr,stride,SliceAt{pos,columns},S.replaced(xs,i,k,x)},rest}
     case Changed{i,k,x} Inline{Rows{ptr,stride,SliceAt{pos,columns},xs}}:
       Entry{offset,ordinal,Inline{Rows{ptr,stride,SliceAt{pos,columns},S.replaced(xs,i,k,x)}},rest}
+    case Entry{i,k,v,Unknown{}} Rows{ptr,stride,SliceAt{pos,columns},xs}:
+      Entry{offset,ordinal,Rows{ptr,stride,SliceAt{pos,columns},S.replaced_by(xs,i,k,compact_atom(v))},rest}
+    case Entry{i,k,v,Unknown{}} Inline{Rows{ptr,stride,SliceAt{pos,columns},xs}}:
+      Entry{offset,ordinal,Inline{Rows{ptr,stride,SliceAt{pos,columns},S.replaced_by(xs,i,k,compact_atom(v))}},rest}
+    case Entry{i,k,v,Unknown{}} Header{h,Rows{ptr,stride,SliceAt{pos,columns},xs}}:
+      Entry{offset,ordinal,Header{h,Rows{ptr,stride,SliceAt{pos,columns},S.replaced_by(xs,i,k,compact_atom(v))}},rest}
     case Append{Filling{x}} Inline{Rows{ptr,stride,SliceAt{pos,Column{0n,0n,width,Append{Spare{arena}}}},xs}}:
       Entry{offset,ordinal,Inline{Rows{ptr,stride,SliceAt{pos,Column{0n,0n,width,Append{Placed{arena,x}}}},xs}},rest}
     case Append{Moved{}} Inline{Rows{ptr,stride,SliceAt{pos,Column{0n,0n,width,Append{Placed{True{},x}}}},xs}}:
@@ -1887,6 +1927,8 @@ def byte_change(columns: Slot, +at: Nat, +value: Nat, +i: Nat) -> Slot:
 def slice_change(v: Slot, width: Nat, at: Nat, i: Nat, layout: Slot) -> Slot:
   match v width:
     case Long{x} 8n: select_column(layout,at,8n,x,i)
+    case Limit{negative,k} 8n: compact_change(select_column(layout,at,8n,0n,i),Limit{negative,k})
+    case AllOnes32{} 4n: compact_change(select_column(layout,at,4n,0n,i),AllOnes32{})
     case value 4n: edit32(value,layout,at,i)
     case Flag{b} 1n: select_column(layout,at,1n,Bool.pick(Nat,b,1n,0n),i)
     case Small{x} 1n: byte_change(layout,at,x,i)
@@ -1905,6 +1947,7 @@ def changed_slice(+changed: Slot, fields: Slot, +key: Nat) -> Slot:
 def slice_word(v: Slot, descriptor: Slot) -> Slot:
   match v descriptor:
     case Limit{True{},0n} Rows{ptr,stride,cols,xs}: Long{S.all_ones(xs)}
+    case Limit{True{},0n} Inline{Rows{ptr,stride,cols,xs}}: Long{S.all_ones(xs)}
     case Limit{True{},0n} Header{h,Rows{ptr,stride,cols,xs}}: Long{S.all_ones(xs)}
     case other _: other
 
@@ -2102,6 +2145,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls,Push{Existing{i,cols,1n},s},state}
     case Add32{} Push{Small{at},Push{Existing{i,cols,0n},s}}:
       Run{ls,Push{Existing{i,cols,at},s},state}
+    case Add32{} Push{Large{at},Push{Existing{i,cols,0n},s}}:
+      Run{ls,Push{Existing{i,cols,at},s},state}
     case Load64{} Push{Existing{i,RowData{stride,cols},at},s}:
       match state:
         case Revising{sp,+xs,top,data}:
@@ -2121,10 +2166,9 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
         case Editing{sp,fields}:
           slice_store(cols,at,8n,Long{v},i,sp,fields,ls,s)
         case _: Trap{}
-    case Store64{} Push{Limit{True{},0n},Push{Existing{i,RowData{stride,cols},at},s}}:
+    case Store64{} Push{Limit{negative,k},Push{Existing{i,RowData{stride,cols},at},s}}:
       match state:
-        case Editing{sp,fields}:
-          slice_store(cols,at,8n,Limit{True{},0n},i,sp,fields,ls,s)
+        case Editing{sp,fields}: slice_store(cols,at,8n,Limit{negative,k},i,sp,fields,ls,s)
         case _: Trap{}
     case Store32{off} Push{v,Push{Existing{i,RowData{stride,cols},at},s}}:
       match state:
@@ -2500,6 +2544,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Full32{S.sum(32n,a,b)}, s}, state}
     case Add32{} Push{Small{b}, Push{Full32{a}, s}}:
       Run{ls, Push{Full32{S.sum(32n,a,b)}, s}, state}
+    case Add32{} Push{Flag{True{}}, Push{Full32{a}, s}}:
+      Run{ls, Push{Full32{S.sum(32n,a,1n)}, s}, state}
     case Shl32{} Push{Full32{n}, Push{Full32{x}, s}}:
       Run{ls, Push{Full32{B.low(32n,B.shift(B.low(5n,n),x))}, s}, state}
     case Shl32{} Push{Full32{n}, Push{Small{x}, s}}:
@@ -4255,13 +4301,17 @@ def revision_result(f: Flow, +key: Nat, +record: S.Value) -> S.Value:
       S.choose(S.bit(b),revision_result(yes,key,record),revision_result(no,key,record))
     case _: S.Fault{}
 
-# A Boolean query can publish into scalar fields of one exclusive
-# record. Pair its answer with the whole record at the same exit.
+# A function can update scalar fields of one exclusive record and
+# return one number or Boolean. Pair its answer with the whole record at the same exit.
 # The original global must have been restored, as in observe.
 def claim(stack: Stack, state: State) -> S.Value:
   match stack state:
     case Push{Flag{b},EmptyStack{}} Editing{Saved{},fields}:
       S.apply(~S.pair,S.bit(b),snapshot(fields))
+    case Push{Long{x},EmptyStack{}} Editing{Saved{},fields}:
+      S.apply(~S.pair,S.word(x),snapshot(fields))
+    case Push{Full32{x},EmptyStack{}} Editing{Saved{},fields}:
+      S.apply(~S.pair,S.word(x),snapshot(fields))
     case _ _: S.Fault{}
 
 def observe_answer(f: Flow) -> S.Value:
@@ -4595,6 +4645,30 @@ def embedded(c: Code,+ids: List<&2,Immediate>,+depth: Nat,+visits: Nat) -> Code:
     case If64{x,y,t}:
       If64{embedded(x,ids,depth,visits),embedded(y,ids,depth,visits),embedded(t,ids,depth,visits)}
 
+# A query of a tail search can contain further queries. Expand the
+# innermost ones first, each with the budgets of the original tables.
+# A back-reference stays only where relink replaces it: in the body of
+# its own recursive function. Any other one is a trap, so no recursive
+# call can be left out of the execution.
+def layered(c: Code,+own: List<&2,Immediate>,+ids: List<&2,Immediate>,+depth: Nat,+visits: Nat) -> Code:
+  match c:
+    case End{}: End{}
+    case Step{op,t}: Step{op,layered(t,own,ids,depth,visits)}
+    case Block{b,t}: Block{layered(b,own,ids,depth,visits),layered(t,own,ids,depth,visits)}
+    case Loop{b,t}: Loop{layered(b,own,ids,depth,visits),layered(t,own,ids,depth,visits)}
+    case Call{+i,n,End{},t}:
+      Call{i,n,Bool.pick(Code,tracked(own,i),End{},exhausted()),layered(t,own,ids,depth,visits)}
+    case Call{+i,+n,+b,t}:
+      Call{i,n,Bool.pick(Code,tracked(ids,i),descend_as(depth,visits,i,n,layered(b,[i],ids,depth,visits)),
+        layered(b,[],ids,depth,visits)),layered(t,own,ids,depth,visits)}
+    case IfVoid{b,t}: IfVoid{layered(b,own,ids,depth,visits),layered(t,own,ids,depth,visits)}
+    case IfElse{x,y,t}:
+      IfElse{layered(x,own,ids,depth,visits),layered(y,own,ids,depth,visits),layered(t,own,ids,depth,visits)}
+    case If32{x,y,t}:
+      If32{layered(x,own,ids,depth,visits),layered(y,own,ids,depth,visits),layered(t,own,ids,depth,visits)}
+    case If64{x,y,t}:
+      If64{layered(x,own,ids,depth,visits),layered(y,own,ids,depth,visits),layered(t,own,ids,depth,visits)}
+
 def nested_queries(code: Code,ls: Locals,m: Nat,ids: List<&2,Immediate>,+ys: List<&2,List<&2,Nat>>,
                    key: Nat,record: S.Value,+xs: List<&2,List<&2,Nat>>) -> S.Value:
   start : Flow = Run{ls,EmptyStack{},Revising{Saved{},ys,0n,Unknown{}}}
@@ -4655,6 +4729,16 @@ def search_framed(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>, 
   +limit : Nat = 1n+S.rows(links)
   start : Flow = Run{ls,EmptyStack{},Revising{Saved{},table,0n,Unknown{}}}
   revision_result(machine(~framed_loop,ops,start,m,limit,limit,allowance(ops)),key,record)
+
+def tail_query(code: Code,ls: Locals,m: Nat,+target: Immediate,+ids: List<&2,Immediate>,table: List<&2,List<&2,Nat>>,
+               key: Nat,record: S.Value,links: List<&2,List<&2,Nat>>) -> S.Value:
+  +ys = table
+  +xs = links
+  +depth : Nat = 1n+S.rows(ys)
+  +visits : Nat = 1n+S.rows(xs)
+  start : Flow = Run{ls,EmptyStack{},Revising{Saved{},ys,0n,Unknown{}}}
+  linked = descend(depth,visits,target,layered(code,[target],ids,depth,visits))
+  revision_result(limited(linked,start,m,visits),key,record)
 
 def run_framed(code: Code, ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>, key: Nat, record: S.Value) -> S.Value:
   +xs = table
@@ -8076,16 +8160,35 @@ def used_row(layout: Slot) -> Slot:
     case Reserved{columns}: Reserved{Batch{0n,columns}}
     case _: Unknown{}
 
+def plain_layout(layout: Slot) -> Slot:
+  match layout:
+    case Reserved{Batch{n,columns}}: columns
+    case Reserved{columns}: columns
+    case other: other
+
+# A part that is not open can only be read. Without a reservation no
+# instruction accepts the header as the target of an append.
+def shut_field(value: Slot) -> Slot:
+  match value:
+    case Header{h,Rows{p,w,layout,xs}}: Header{h,Rows{p,w,plain_layout(layout),xs}}
+    case other: other
+
 def lent_field(value: Slot) -> Slot:
   match value:
     case Header{h,Rows{p,w,layout,xs}}: Header{h,Rows{p,w,one_row(layout),xs}}
     case other: other
 
-def lent_fields(fields: Slot, want: List<&2,Nat>) -> Slot:
-  match fields want:
-    case Cell{+off,+value,+rest} +at <> +more:
-      Bool.pick(Slot,Nat.is_eq(off,at),Cell{off,lent_field(value),lent_fields(rest,more)},lent_fields(rest,at <> more))
-    case _ _: Unknown{}
+# Only a table that the caller expects to grow keeps a free row. A push
+# on another table then faults, even if its rows have the same shape.
+def lent_fields(fields: Slot, want: List<&2,Nat>, grows: List<&2,Bool>) -> Slot:
+  match fields want grows:
+    case Cell{+off,+value,+rest} +at <> +more +grow <> +others:
+      Bool.pick(Slot,Nat.is_eq(off,at),
+        Cell{off,Bool.pick(Slot,grow,lent_field(value),shut_field(value)),lent_fields(rest,more,others)},
+        lent_fields(rest,at <> more,grow <> others))
+    case Cell{+off,+value,+rest} +at <> +more Nil{}:
+      Bool.pick(Slot,Nat.is_eq(off,at),Cell{off,shut_field(value),lent_fields(rest,more,Nil{})},lent_fields(rest,at <> more,Nil{}))
+    case _ _ _: Unknown{}
 
 def new_rows(fields: Slot, +rows: List<&2,List<&2,Nat>>) -> Slot:
   match fields:
@@ -8115,6 +8218,8 @@ def buffer_bytes(fields: Slot) -> List<&2,Nat>:
 # pointers get their new contents, and every other address is dropped.
 def renewed(v: Slot, record: Slot, out: Slot) -> Slot:
   match v:
+    # The address of a table row is not the record.
+    case Record{_,0n,RowData{_,_}}: Unknown{}
     case Record{r,0n,fields}: record
     case Output{h,xs,room,image}: out
     case Long{x}: Long{x}
@@ -8184,8 +8289,9 @@ def lend(site: Site, +arity: Nat, fn: Code, stack: Stack, ls: Locals, r: Nat, +f
   match site:
     case Events{i,want,+room}:
       match arity stack:
+        case 2n Push{Long{x},Push{Record{_,0n,RowData{_,_}},EmptyStack{}}}: S.Fault{}
         case 2n Push{Long{x},Push{Record{at,0n,_},EmptyStack{}}}:
-          emit(fn,SetAt{1n,Long{x},SetAt{0n,Record{at,0n,lent_fields(fields,want)},BaseLocals{}}},m,room)
+          emit(fn,SetAt{1n,Long{x},SetAt{0n,Record{at,0n,lent_fields(fields,want,[True{}])},BaseLocals{}}},m,room)
         case _ _: S.Fault{}
     case Bytes{i,room}: run(fn,lent_buffer(emission_frame(arity,stack,shared_inputs(ls)),buffer_bytes(fields),room),m)
     case Constant{i,room}: signed_const(fn,lent_buffer(emission_frame(arity,stack,shared_inputs(ls)),buffer_bytes(fields),room),m)
@@ -8361,6 +8467,635 @@ def frame_total(+code: Code) -> Nat:
 
 def run_emission(+code: Code, +ls: Locals, +m: Nat, +sites: List<&2,Site>, +keys: List<&2,Nat>, +room: Nat) -> S.Value:
   emission_open(ls,get(ls,0n),room,code,sites,keys,m)
+
+# A procedure edits several parts of one exclusive record: it appends
+# rows and bytes, drops a last row and writes scalar fields, between
+# calls that do the same. The parts occupy disjoint storage. A plan
+# walks beside the code and opens one part at a time. Only the open part
+# can be written, and opening another one first settles the contents of
+# this one. The plan is not trusted: a wrong one ends in a fault.
+type Section is Data:
+  Buffer{}
+  Growing{field: Nat}
+  Dropping{field: Nat}
+  Scalars{}
+
+type Plan is Data:
+  Arrived{}
+  # Run the next nodes with the part that is open.
+  Keep{count: Nat, rest: Plan}
+  Switch{part: Section, rest: Plan}
+  Within{inside: Plan, rest: Plan}
+  # Run a callee alone, on the fields that it borrows. The room is the
+  # number of bytes that it may append.
+  LendEvents{want: List<&2,Nat>, room: Nat, rest: Plan}
+  LendSaved{want: List<&2,Nat>, room: Nat, rest: Plan}
+  LendLocal{locals: Nat, rest: Plan}
+  LendBytes{room: Nat, rest: Plan}
+  LendConstant{room: Nat, rest: Plan}
+  LendChoice{rest: Plan}
+  # A callee of the same kind. It also gets a number of free rows for
+  # each field, and it follows a plan of its own.
+  LendWhole{want: List<&2,Nat>, keys: List<&2,Nat>, free: List<&2,Nat>, room: Nat, plan: Plan, rest: Plan}
+
+# The nodes that a plan runs in one go, and what follows them.
+def first_nodes(n: Nat, code: Code) -> Code:
+  match n code:
+    case 1n+n Step{i,tail}: Step{i,first_nodes(n,tail)}
+    case 1n+n Block{body,tail}: Block{body,first_nodes(n,tail)}
+    case 1n+n Loop{body,tail}: Loop{body,first_nodes(n,tail)}
+    case 1n+n IfVoid{yes,tail}: IfVoid{yes,first_nodes(n,tail)}
+    case 1n+n IfElse{yes,no,tail}: IfElse{yes,no,first_nodes(n,tail)}
+    case 1n+n If32{yes,no,tail}: If32{yes,no,first_nodes(n,tail)}
+    case 1n+n If64{yes,no,tail}: If64{yes,no,first_nodes(n,tail)}
+    case 1n+n Call{i,arity,fn,tail}: Call{i,arity,fn,first_nodes(n,tail)}
+    case _ _: End{}
+
+def next_nodes(n: Nat, code: Code) -> Code:
+  match n code:
+    case 0n code: code
+    case 1n+n Step{i,tail}: next_nodes(n,tail)
+    case 1n+n Block{body,tail}: next_nodes(n,tail)
+    case 1n+n Loop{body,tail}: next_nodes(n,tail)
+    case 1n+n IfVoid{yes,tail}: next_nodes(n,tail)
+    case 1n+n IfElse{yes,no,tail}: next_nodes(n,tail)
+    case 1n+n If32{yes,no,tail}: next_nodes(n,tail)
+    case 1n+n If64{yes,no,tail}: next_nodes(n,tail)
+    case 1n+n Call{i,arity,fn,tail}: next_nodes(n,tail)
+    case _ End{}: End{}
+
+# Free rows of a table, and a table with a given number of them.
+def free_rows(layout: Slot) -> Nat:
+  match layout:
+    case Reserved{Batch{n,columns}}: n
+    case Reserved{columns}: 1n
+    case _: 0n
+
+def with_free(n: Nat, columns: Slot) -> Slot:
+  match n:
+    case 0n: columns
+    case 1n: Reserved{columns}
+    case 2n+k: Reserved{Batch{2n+k,columns}}
+
+def shut_fields(fields: Slot) -> Slot:
+  match fields:
+    case Cell{off,value,rest}: Cell{off,shut_field(value),shut_fields(rest)}
+    case _: Unknown{}
+
+def growing_field(value: Slot) -> Slot:
+  match value:
+    case Header{h,Rows{p,w,Reserved{Batch{1n+n,columns}},xs}}: Header{h,Rows{p,w,Reserved{columns},xs}}
+    case Header{h,Rows{p,w,Reserved{Batch{0n,columns}},xs}}: Unknown{}
+    case Header{h,Rows{p,w,Reserved{columns},xs}}: Header{h,Rows{p,w,Reserved{columns},xs}}
+    case _: Unknown{}
+
+# The header of the table that loses its last row. The rows themselves
+# are kept in the state, so an old copy of the header cannot supply them.
+def dropping_field(value: Slot) -> Slot:
+  match value:
+    case Header{h,Rows{p,8n,layout,xs}}: Header{h,Pool{}}
+    case _: Unknown{}
+
+def set_part(fields: Slot, +at: Nat, +new: Slot) -> Slot:
+  match fields:
+    case Cell{+off,value,rest}: Cell{off,Bool.pick(Slot,Nat.is_eq(off,at),new,value),set_part(rest,at,new)}
+    case _: Unknown{}
+
+def as_entries(fields: Slot) -> Slot:
+  match fields:
+    case Cell{+off,value,rest}: Entry{off,off,shut_field(value),as_entries(rest)}
+    case _: Unknown{}
+
+# Only scalar fields can change while they are open. No table survives
+# a store to the place of its header.
+def scalar_field(old: Slot, new: Slot) -> Slot:
+  match old new:
+    case Header{h,value} Header{_,_}: Header{h,value}
+    case Header{h,value} _: Unknown{}
+    case Inline{value} Inline{_}: Inline{value}
+    case Inline{value} _: Unknown{}
+    case _ value: value
+
+def from_entries(fields: Slot, entries: Slot) -> Slot:
+  match fields entries:
+    case Cell{off,old,rest} Entry{at,key,new,more}: Cell{off,scalar_field(old,new),from_entries(rest,more)}
+    case _ _: Unknown{}
+
+def rows_after(value: Slot, rows: List<&2,List<&2,Nat>>) -> Slot:
+  match value:
+    case Header{h,Rows{p,w,layout,xs}}: Header{h,Rows{p,w,used_row(layout),rows}}
+    case _: Unknown{}
+
+def rows_dropped(value: Slot, rows: List<&2,List<&2,Nat>>) -> Slot:
+  match value:
+    case Header{h,Rows{p,w,layout,xs}}: Header{h,Rows{p,w,layout,rows}}
+    case _: Unknown{}
+
+def rows_held(value: Slot) -> List<&2,List<&2,Nat>>:
+  match value:
+    case Header{h,Rows{p,w,layout,xs}}: xs
+    case _: Nil{}
+
+def row_state(value: Slot, top: Nat) -> State:
+  match value:
+    case Header{h,Rows{p,+w,Reserved{+columns},xs}}:
+      Writing{Saved{},Nil{},Nil{},0n,0n,w,Area{top,BaseLocals{},Building{w,1n,columns,columns,xs,Nil{},False{},Nil{}}}}
+    case _: Plain{Unknown{}}
+
+# Taking the last element of a growing array of eight-byte numbers. The
+# cursor of its arena is the end of the array. Code moves the cursor back
+# by one element, stores the shorter length and may load the element. The
+# marks refer to the array before that, so every use of them ends there.
+def drop_step(i: Instr, stack: Stack, +ls: Locals, +sp: Slot, rows: List<&2,List<&2,Nat>>, stage: Slot, m: Nat, budget: Nat) -> Flow:
+  match i stack rows stage:
+    case Load32{4n} Push{Header{h,Pool{}},s} xs Flag{f}:
+      Run{ls,Push{Ending{Intact{}},s},Linking{Plain{sp},Unknown{},xs,Flag{f}}}
+    case Load32{8n} Push{Header{h,Pool{}},s} xs Flag{f}:
+      Run{ls,Push{Pool{},s},Linking{Plain{sp},Unknown{},xs,Flag{f}}}
+    case Load32{0n} Push{Header{h,Pool{}},s} xs Flag{f}:
+      Run{ls,Push{Ending{Origin{}},s},Linking{Plain{sp},Unknown{},xs,Flag{f}}}
+    # The array ends at the cursor of its arena until that cursor moves.
+    case Load32{0n} Push{Pool{},s} xs Flag{False{}}:
+      Run{ls,Push{Ending{Finished{}},s},Linking{Plain{sp},Unknown{},xs,Flag{False{}}}}
+    case Eqz32{} Push{Ending{Intact{}},s} Nil{} Flag{f}:
+      Run{ls,Push{Flag{True{}},s},Linking{Plain{sp},Unknown{},Nil{},Flag{f}}}
+    case Eqz32{} Push{Ending{Intact{}},s} x <> xs Flag{f}:
+      Run{ls,Push{Flag{False{}},s},Linking{Plain{sp},Unknown{},x <> xs,Flag{f}}}
+    case Extend32{} Push{Ending{mark},s} xs Flag{f}:
+      Run{ls,Push{Ending{mark},s},Linking{Plain{sp},Unknown{},xs,Flag{f}}}
+    case Add64{} Push{Long{8n},Push{Ending{Origin{}},s}} xs Flag{f}:
+      Run{ls,Push{Ending{SecondPlace{}},s},Linking{Plain{sp},Unknown{},xs,Flag{f}}}
+    # There is an element, so the array ends at or after its second one.
+    case Lt64{} Push{Ending{SecondPlace{}},Push{Ending{Finished{}},s}} x <> xs Flag{f}:
+      Run{ls,Push{Flag{False{}},s},Linking{Plain{sp},Unknown{},x <> xs,Flag{f}}}
+    case Sub32{} Push{Offset{8n},Push{Ending{Finished{}},s}} x <> xs Flag{f}:
+      Run{ls,Push{Ending{Element{}},s},Linking{Plain{sp},Unknown{},x <> xs,Flag{f}}}
+    case Sub32{} Push{Flag{True{}},Push{Ending{Intact{}},s}} x <> xs Flag{f}:
+      Run{ls,Push{Ending{Shorter{}},s},Linking{Plain{sp},Unknown{},x <> xs,Flag{f}}}
+    case Store32{0n} Push{Ending{Element{}},Push{Pool{},s}} xs Flag{False{}}:
+      Run{ls,s,Linking{Plain{sp},Unknown{},xs,Flag{True{}}}}
+    case Store32{4n} Push{Ending{Shorter{}},Push{Header{h,Pool{}},s}} x <> xs Flag{True{}}:
+      Run{ls,s,Linking{Plain{sp},Unknown{},S.front(xs,x),Position{}}}
+    # The removed element is free memory now. Its value is not known.
+    case Load64{} Push{Ending{Element{}},s} xs Position{}:
+      Run{ls,Push{Unknown{},s},Linking{Plain{sp},Unknown{},xs,Position{}}}
+    # The state of this part does not know how much of the frame is live.
+    case ReadFrame{} s xs stage: Trap{}
+    case WriteFrame{} s xs stage: Trap{}
+    case ReadSP{} s xs stage: Trap{}
+    case WriteSP{} s xs stage: Trap{}
+    # Any other access to the header or the cursor is not modeled.
+    case Load32{20n} Push{Header{h,Pool{}},s} xs stage:
+      Run{ls,Push{Flag{False{}},s},Linking{Plain{sp},Unknown{},xs,stage}}
+    case Load32{_} Push{Header{h,Pool{}},s} xs stage: Trap{}
+    case Load32{_} Push{Pool{},s} xs stage: Trap{}
+    case Load64{} Push{Header{h,Pool{}},s} xs stage: Trap{}
+    case op s xs stage: retain(shared_result(step_with(op,s,ls,Plain{sp},m,budget)),Unknown{},xs,stage)
+
+def drop_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
+  match state:
+    case Linking{Plain{sp},Unknown{},rows,stage}: drop_step(i,s,ls,sp,rows,stage,m,budget)
+    case _: Trap{}
+
+def dropping_exec(part: Section, +code: Code, f: Flow, m: Nat) -> Flow:
+  match part:
+    case Dropping{at}: drive(~drop_advance,~link_loop,code,f,m,10n,10n,scratch())
+    case _: exec(code,f,m)
+
+# Scalars and the caller's frame survive a change of the open part. The
+# record gets the view of the new part, and other addresses are dropped.
+def open_record(part: Section, +r: Nat, +fields: Slot, +room: Nat) -> Slot:
+  match part:
+    case Buffer{}: Record{r,0n,open_fields(shut_fields(fields),room)}
+    case Growing{+at}: Record{r,0n,set_part(shut_fields(fields),at,growing_field(field(fields,at)))}
+    case Dropping{+at}: Record{r,0n,set_part(shut_fields(fields),at,dropping_field(field(fields,at)))}
+    case Scalars{}: Mutable{r,0n,as_entries(fields)}
+
+def open_state(part: Section, +fields: Slot, top: Nat, +room: Nat) -> State:
+  match part:
+    case Buffer{}: Writing{Saved{},buffer_bytes(fields),Nil{},0n,0n,room,Area{top,BaseLocals{},Unknown{}}}
+    case Growing{at}: row_state(growing_field(field(fields,at)),top)
+    case Dropping{at}: Linking{Plain{Saved{}},Unknown{},rows_held(field(fields,at)),Flag{False{}}}
+    case Scalars{}: Editing{Saved{},as_entries(fields)}
+
+def open_output(part: Section, fields: Slot, room: Nat) -> Slot:
+  match part:
+    case Buffer{}: open_buffer(fields,room)
+    case _: Unknown{}
+
+def opened_slot(v: Slot, +record: Slot, +out: Slot) -> Slot:
+  match v:
+    case Mutable{r,0n,fields}: record
+    case Limit{sign,n}: Limit{sign,n}
+    case Offset{n}: Offset{n}
+    case Large{n}: Large{n}
+    case Full32{n}: Full32{n}
+    case other: renewed(other,record,out)
+
+def opened_locals(ls: Locals, +record: Slot, +out: Slot) -> Locals:
+  match ls:
+    case SetAt{i,v,old}: SetAt{i,opened_slot(v,record,out),opened_locals(old,record,out)}
+    case other: other
+
+def opened_stack(s: Stack) -> Stack:
+  match s:
+    case Push{v,rest}: Push{opened_slot(v,Unknown{},Unknown{}),opened_stack(rest)}
+    case EmptyStack{}: EmptyStack{}
+
+# What the open part holds once every write is complete.
+type Settled is Data:
+  Contents{value: S.Value, top: Nat, room: Nat}
+  Values{entries: Slot, top: Nat, room: Nat}
+  Unsettled{}
+
+def settled_rows(f: State, +room: Nat) -> Settled:
+  match f:
+    case Writing{Saved{},Nil{},Nil{},n,pos,cap,Area{top,mem,image}}:
+      Contents{observe(Run{BaseLocals{},EmptyStack{},Writing{Saved{},Nil{},Nil{},n,pos,cap,Area{0n,mem,image}}}),top,room}
+    case _: Unsettled{}
+
+# A write that the entries do not describe is kept after the last one.
+def only_entries(entries: Slot) -> Bool:
+  match entries:
+    case Entry{at,key,value,rest}: only_entries(rest)
+    case Unknown{}: True{}
+    case _: False{}
+
+def settle_part(part: Section, +st: State, +top: Nat, +room: Nat) -> Settled:
+  match part st:
+    case Buffer{} Writing{sp,xs,ys,n,+pos,+cap,area}:
+      Contents{S.within(Nat.is_le(pos,cap),emitted_bytes(st)),live_top(st),Nat.sub(cap,pos)}
+    case Growing{at} _: settled_rows(st,room)
+    case Dropping{at} Linking{Plain{Saved{}},Unknown{},rows,Position{}}: Contents{S.table(rows),top,room}
+    case Scalars{} Editing{Saved{},+entries}: Bool.pick(Settled,only_entries(entries),Values{entries,top,room},Unsettled{})
+    case _ _: Unsettled{}
+
+# The record after a part is settled. A new row uses up a free one.
+def settled_fields(part: Section, +fields: Slot, value: S.Atom) -> Slot:
+  match part value:
+    case Buffer{} S.Buffer{xs,ys}: new_bytes(fields,S.joined(xs,ys))
+    case Growing{+at} S.Table{rows}: set_part(fields,at,rows_after(field(fields,at),rows))
+    case Dropping{+at} S.Table{rows}: set_part(fields,at,rows_dropped(field(fields,at),rows))
+    case _ _: Unknown{}
+
+# A nested procedure borrows the wanted fields. The free rows it may use
+# are taken from those of its caller.
+def lent_rows(value: Slot, +n: Nat) -> Slot:
+  match value:
+    case Header{h,Rows{p,w,+layout,xs}}:
+      Bool.pick(Slot,Nat.is_le(n,free_rows(layout)),Header{h,Rows{p,w,with_free(n,plain_layout(layout)),xs}},Unknown{})
+    case other: other
+
+def borrowed_fields(fields: Slot, want: List<&2,Nat>, free: List<&2,Nat>) -> Slot:
+  match fields want free:
+    case Cell{+off,+value,+rest} +at <> +more +n <> +frees:
+      Bool.pick(Slot,Nat.is_eq(off,at),Cell{off,lent_rows(value,n),borrowed_fields(rest,more,frees)},borrowed_fields(rest,at <> more,n <> frees))
+    case _ _ _: Unknown{}
+
+def taken(old: Slot, n: Nat, new: S.Atom) -> Slot:
+  match old new:
+    case Header{h,Packed{p,k,ys}} S.Buffer{+xs,Nil{}}: Header{h,Packed{p,S.count(xs),xs}}
+    case Header{h,Rows{p,w,+layout,xs}} S.Table{rows}:
+      Header{h,Rows{p,w,with_free(Nat.sub(free_rows(layout),n),plain_layout(layout)),rows}}
+    case Long{x} S.Word{y}: Long{y}
+    case Flag{a} S.Bit{b}: Flag{b}
+    case _ _: Unknown{}
+
+# The record after a nested procedure, read back field by field.
+def first_field(record: S.Atom) -> S.Atom:
+  match record:
+    case S.Field{key,value,rest}: value
+    case _: S.EmptyRecord{}
+
+def later_fields(record: S.Atom) -> S.Atom:
+  match record:
+    case S.Field{key,value,rest}: rest
+    case _: S.EmptyRecord{}
+
+def absorbed(fields: Slot, want: List<&2,Nat>, free: List<&2,Nat>, result: S.Atom) -> Slot:
+  match fields want free:
+    case Cell{+off,+value,+rest} +at <> +more +n <> +frees:
+      +result = result
+      Bool.pick(Slot,Nat.is_eq(off,at),Cell{off,taken(value,n,first_field(result)),absorbed(rest,more,frees,later_fields(result))},
+        Cell{off,value,absorbed(rest,at <> more,n <> frees,result)})
+    case rest Nil{} Nil{}: rest
+    case _ _ _: Unknown{}
+
+def procedure_fields(fields: Slot, keys: List<&2,Nat>) -> S.Value:
+  match fields keys:
+    case Cell{off,Header{h,Packed{p,n,xs}},rest} key <> more: S.put(key,S.buffer(xs),procedure_fields(rest,more))
+    case Cell{off,Header{h,Rows{p,w,layout,xs}},rest} key <> more: S.put(key,S.table(xs),procedure_fields(rest,more))
+    case Cell{off,value,rest} key <> more: S.put(key,scalar(value),procedure_fields(rest,more))
+    case Unknown{} Nil{}: S.blank()
+    case _ _: S.Fault{}
+
+def procedure_result(stack: Stack, fields: Slot, keys: List<&2,Nat>) -> S.Value:
+  match stack:
+    case EmptyStack{}: procedure_fields(fields,keys)
+    case Push{v,EmptyStack{}}: S.apply(~S.pair,scalar(v),procedure_fields(fields,keys))
+    case _: S.Fault{}
+
+# The operands of a call, and the operands below them.
+def operands(n: Nat, stack: Stack) -> Stack:
+  match n stack:
+    case 1n+n Push{v,rest}: Push{v,operands(n,rest)}
+    case _ _: EmptyStack{}
+
+def below(n: Nat, stack: Stack) -> Stack:
+  match n stack:
+    case 0n s: s
+    case 1n+n Push{v,rest}: below(n,rest)
+    case _ EmptyStack{}: EmptyStack{}
+
+type Landing is Data:
+  Landed{fields: Slot, stack: Stack}
+  NoLanding{}
+
+type Phase is Data:
+  Active{flow: Flow, part: Section, top: Nat, room: Nat}
+  Settling{result: Settled, part: Section, stack: Stack, locals: Locals}
+  # No part is open.
+  Resting{stack: Stack, locals: Locals, top: Nat, room: Nat}
+  Starting{call: Plan, body: Code, input: Locals, stack: Stack, locals: Locals, top: Nat, room: Nat}
+  Back{landing: Landing, locals: Locals, top: Nat, room: Nat}
+  Broken{}
+
+type Route is Data:
+  # The operands below a block come back when it is left.
+  Route{code: Code, plan: Plan, below: Stack}
+
+type Walk is Data:
+  Walk{phase: Phase, code: Code, plan: Plan, rest: List<&2,Route>}
+
+def broken() -> Walk:
+  Walk{Broken{},End{},Arrived{},Nil{}}
+
+# Read the effect of a callee back into the fields of its caller.
+def land_events(result: S.Value, +fields: Slot, +events: Nat, stack: Stack) -> Landing:
+  match result:
+    case S.Good{S.Pair{S.Table{rows},S.Buffer{xs,ys}}}:
+      Landed{new_bytes(set_part(fields,events,rows_after(field(fields,events),rows)),S.joined(xs,ys)),stack}
+    case _: NoLanding{}
+
+def land_saved(result: S.Value, +fields: Slot, +events: Nat, +locals: Nat, stack: Stack) -> Landing:
+  match result:
+    case S.Good{S.Pair{S.Pair{S.Word{i},S.Table{+slots}},+rest}}:
+      +added = set_part(fields,locals,rows_after(field(fields,locals),slots))
+      land_events(S.Good{rest},added,events,Push{Long{i},stack})
+    case _: NoLanding{}
+
+def land_local(result: S.Value, +fields: Slot, +locals: Nat, stack: Stack) -> Landing:
+  match result:
+    case S.Good{S.Pair{S.Word{i},S.Table{slots}}}:
+      Landed{set_part(fields,locals,rows_after(field(fields,locals),slots)),Push{Long{i},stack}}
+    case _: NoLanding{}
+
+def land_bytes(result: S.Value, +fields: Slot, stack: Stack) -> Landing:
+  match result:
+    case S.Good{S.Buffer{xs,ys}}: Landed{new_bytes(fields,S.joined(xs,ys)),stack}
+    case _: NoLanding{}
+
+def land_whole(result: S.Value, fields: Slot, want: List<&2,Nat>, free: List<&2,Nat>, stack: Stack) -> Landing:
+  match result:
+    case S.Good{S.Pair{S.Word{i},out}}: Landed{absorbed(fields,want,free,out),Push{Long{i},stack}}
+    case S.Good{S.Pair{_,_}}: NoLanding{}
+    case S.Good{out}: Landed{absorbed(fields,want,free,out),stack}
+    case S.Fault{}: NoLanding{}
+
+# Only the code buffer of the record is passed on, as in the callee's own proof.
+def buffer_only(r: Nat, fields: Slot) -> Slot:
+  match fields:
+    case Cell{off,Header{h,Packed{p,n,xs}},rest}: Record{r,0n,Cell{off,Header{h,Packed{p,n,xs}},Unknown{}}}
+    case Cell{off,value,rest}: buffer_only(r,rest)
+    case _: Unknown{}
+
+def event_input(args: Stack, r: Nat, fields: Slot) -> Locals:
+  match args:
+    case Push{Long{x},Push{Record{_,0n,RowData{_,_}},EmptyStack{}}}: BaseLocals{}
+    case Push{Long{x},Push{Record{_,0n,_},EmptyStack{}}}: SetAt{1n,Long{x},SetAt{0n,Record{r,0n,fields},BaseLocals{}}}
+    case _: BaseLocals{}
+
+def choice_input(args: Stack, record: Slot) -> Locals:
+  match args:
+    case Push{Long{x},Push{Long{w},Push{Record{_,0n,RowData{_,_}},EmptyStack{}}}}: BaseLocals{}
+    case Push{Long{x},Push{Long{w},Push{Record{_,0n,_},EmptyStack{}}}}:
+      SetAt{2n,Long{x},SetAt{1n,Long{w},SetAt{0n,record,BaseLocals{}}}}
+    case _: BaseLocals{}
+
+def whole_slot(v: Slot, record: Slot) -> Slot:
+  match v:
+    case Record{_,0n,RowData{_,_}}: Unknown{}
+    case Record{_,0n,_}: record
+    case Long{x}: Long{x}
+    case Flag{b}: Flag{b}
+    case _: Unknown{}
+
+def whole_input(n: Nat, args: Stack, +record: Slot) -> Locals:
+  match n args:
+    case 1n++n Push{v,rest}: SetAt{n,whole_slot(v,record),whole_input(n,rest,record)}
+    case _ _: BaseLocals{}
+
+# A frame address of the caller means nothing in the callee.
+def buffer_slot(v: Slot, out: Slot) -> Slot:
+  match v:
+    case Output{h,xs,room,image}: out
+    case Long{x}: Wide{x}
+    case Wide{x}: Wide{x}
+    case Small{x}: Small{x}
+    case Flag{b}: Flag{b}
+    case Limit{sign,n}: Limit{sign,n}
+    case Power{n}: Power{n}
+    case Pattern{bits}: Pattern{bits}
+    case _: Unknown{}
+
+def buffer_input(n: Nat, args: Stack, +out: Slot, base: Locals) -> Locals:
+  match n args:
+    case 1n++n Push{v,rest}: SetAt{n,buffer_slot(v,out),buffer_input(n,rest,out,base)}
+    case 0n EmptyStack{}: base
+    case _ _: BaseLocals{}
+
+# The event table comes first in every callee that records an event. A
+# table of locals follows the event table, its flag and the code.
+def wanted(n: Nat, fields: List<&2,Nat>) -> Nat:
+  match n fields:
+    case 0n at <> rest: at
+    case 1n+n at <> rest: wanted(n,rest)
+    case _ Nil{}: 0n
+
+def lend_to(plan: Plan, code: Code, more: List<&2,Route>, +s: Stack, +ls: Locals, top: Nat, +room: Nat,
+            +r: Nat, +fields: Slot, +m: Nat) -> Walk:
+  match plan code:
+    case LendEvents{+want,+k,rest} Call{i,+n,fn,tail}:
+      result = emit(fn,event_input(operands(n,s),r,lent_fields(fields,want,[True{}])),m,k)
+      Walk{Back{land_events(result,fields,wanted(0n,want),opened_stack(below(n,s))),ls,top,Nat.sub(room,k)},tail,rest,more}
+    case LendSaved{+want,+k,rest} Call{i,+n,fn,tail}:
+      result = emit(fn,event_input(operands(n,s),r,lent_fields(fields,want,[True{},False{},False{},True{}])),m,k)
+      Walk{Back{land_saved(result,fields,wanted(0n,want),wanted(3n,want),opened_stack(below(n,s))),ls,top,Nat.sub(room,k)},tail,rest,more}
+    case LendLocal{+locals,rest} Call{i,+n,fn,tail}:
+      result = run(fn,event_input(operands(n,s),r,lent_fields(fields,[locals],[True{}])),m)
+      Walk{Back{land_local(result,fields,locals,opened_stack(below(n,s))),ls,top,room},tail,rest,more}
+    case LendBytes{+k,rest} Call{i,+n,fn,tail}:
+      result = run(fn,buffer_input(n,operands(n,s),open_buffer(fields,k),shared_inputs(ls)),m)
+      Walk{Back{land_bytes(result,fields,opened_stack(below(n,s))),ls,top,Nat.sub(room,k)},tail,rest,more}
+    case LendConstant{+k,rest} Call{i,+n,fn,tail}:
+      result = signed_const(fn,buffer_input(n,operands(n,s),open_buffer(fields,k),shared_inputs(ls)),m)
+      Walk{Back{land_bytes(result,fields,opened_stack(below(n,s))),ls,top,Nat.sub(room,k)},tail,rest,more}
+    case LendChoice{rest} Call{i,+n,fn,tail}:
+      result = field_const(fn,choice_input(operands(n,s),buffer_only(r,fields)),m)
+      Walk{Back{land_bytes(result,fields,opened_stack(below(n,s))),ls,top,Nat.sub(room,11n)},tail,rest,more}
+    case LendWhole{+want,keys,+free,+k,plan,+rest} Call{i,+n,fn,tail}:
+      input = whole_input(n,operands(n,s),Record{r,0n,borrowed_fields(fields,want,free)})
+      call : Plan = LendWhole{want,keys,free,k,plan,rest}
+      Walk{Starting{call,fn,input,opened_stack(below(n,s)),ls,top,Nat.sub(room,k)},tail,rest,more}
+    case _ _: broken()
+
+# Inside a block other parts may open, so the operands below it keep
+# only their numbers. A block leaves nothing of its own on the stack.
+def numbers(s: Stack) -> Stack:
+  opened_stack(s)
+
+def left_empty(s: Stack, walk: Walk) -> Walk:
+  match s:
+    case EmptyStack{}: walk
+    case Push{v,rest}: broken()
+
+# The bytes of stack that a function may use on its own or through its
+# callees. The runner lets any body with a frame move the pointer by the
+# scratch size, whether or not it starts with a known prologue.
+def stack_use(code: Code) -> Frames:
+  match code:
+    case End{}: Depth{0n,0n}
+    case Step{ReadFrame{},Step{Tee{i},Step{FrameAdd{size},tail}}}:
+      join_frames(Depth{larger(scratch(),frame_amount(size)),0n},stack_use(tail))
+    case Step{ReadFrame{},Step{Tee{i},Step{Small32{n},Step{Add32{},tail}}}}:
+      join_frames(Depth{larger(scratch(),n),0n},stack_use(tail))
+    case Step{ReadFrame{},tail}: join_frames(Depth{scratch(),0n},stack_use(tail))
+    case Step{WriteFrame{},tail}: join_frames(Depth{scratch(),0n},stack_use(tail))
+    case Step{inst,tail}: stack_use(tail)
+    case Block{body,tail}: join_frames(stack_use(body),stack_use(tail))
+    case Loop{body,tail}: join_frames(stack_use(body),stack_use(tail))
+    case Call{i,n,body,tail}: join_frames(Depth{0n,peak(stack_use(body))},stack_use(tail))
+    case IfVoid{yes,tail}: join_frames(stack_use(yes),stack_use(tail))
+    case IfElse{yes,no,tail}: join_frames(stack_use(yes),join_frames(stack_use(no),stack_use(tail)))
+    case If32{yes,no,tail}: join_frames(stack_use(yes),join_frames(stack_use(no),stack_use(tail)))
+    case If64{yes,no,tail}: join_frames(stack_use(yes),join_frames(stack_use(no),stack_use(tail)))
+
+def stack_need(code: Code) -> Nat:
+  peak(stack_use(code))
+
+def lent_room(plan: Plan) -> Nat:
+  match plan:
+    case LendEvents{want,k,rest}: k
+    case LendSaved{want,k,rest}: k
+    case LendBytes{k,rest}: k
+    case LendConstant{k,rest}: k
+    case LendChoice{rest}: 11n
+    case LendWhole{want,keys,free,k,plan,rest}: k
+    case _: 0n
+
+def lend_fits(plan: Plan, code: Code, top: Nat, room: Nat, limit: Nat) -> Bool:
+  match code:
+    case Call{i,n,fn,tail}: Bool.and(Nat.is_le(lent_room(plan),room),Nat.is_le(Nat.add(top,stack_need(fn)),limit))
+    case _: False{}
+
+# Nothing is open, and every write so far is part of the fields.
+def resting_step(+plan: Plan, +code: Code, +more: List<&2,Route>, +s: Stack, +ls: Locals, +top: Nat, +room: Nat,
+                 +r: Nat, +fields: Slot, +m: Nat, limit: Nat) -> Walk:
+  match plan code more:
+    case Arrived{} End{} Route{next,then,under} <> others: left_empty(s,Walk{Resting{under,ls,top,room},next,then,others})
+    case Switch{+part,rest} code more:
+      record = open_record(part,r,fields,room)
+      f : Flow = Run{opened_locals(ls,record,open_output(part,fields,room)),opened_stack(s),open_state(part,fields,top,room)}
+      Walk{Active{f,part,top,room},code,rest,more}
+    case Within{inside,rest} Block{body,tail} more:
+      Walk{Resting{EmptyStack{},ls,top,room},body,inside,Route{tail,rest,numbers(s)} <> more}
+    case plan code more:
+      Bool.pick(Walk,lend_fits(plan,code,top,room,limit),lend_to(plan,code,more,s,ls,top,room,r,fields,m),broken())
+
+def active_step(plan: Plan, +code: Code, more: List<&2,Route>, +part: Section, +ls: Locals, +s: Stack, +st: State,
+                +top: Nat, +room: Nat, +m: Nat) -> Walk:
+  match plan code more:
+    case Keep{+n,rest} code more:
+      Walk{Active{dropping_exec(part,first_nodes(n,code),Run{ls,s,st},m),part,top,room},next_nodes(n,code),rest,more}
+    case Arrived{} End{} Route{next,then,under} <> others:
+      left_empty(s,Walk{Active{Run{ls,under,st},part,top,room},next,then,others})
+    case Within{inside,rest} Block{body,tail} more:
+      Walk{Active{Run{ls,EmptyStack{},st},part,top,room},body,inside,Route{tail,rest,numbers(s)} <> more}
+    case Within{inside,rest} IfVoid{yes,tail} more:
+      Walk{Active{Run{ls,operands(1n,s),st},part,top,room},Step{Eqz32{},Step{BrIf{0n},yes}},inside,
+        Route{tail,rest,numbers(below(1n,s))} <> more}
+    case plan code more: Walk{Settling{settle_part(part,st,top,room),part,s,ls},code,plan,more}
+
+def active_jump(depth: Nat, more: List<&2,Route>, part: Section, ls: Locals, st: State, top: Nat, room: Nat) -> Walk:
+  match depth more:
+    case 0n Route{next,then,under} <> others: Walk{Active{Run{ls,under,st},part,top,room},next,then,others}
+    case 1n+d Route{next,then,under} <> others: Walk{Active{Jump{d,ls,st},part,top,room},End{},Arrived{},others}
+    case _ Nil{}: broken()
+
+# An upper bound of the visits. Every instruction can fork at most once.
+def code_size(code: Code) -> Nat:
+  match code:
+    case End{}: 1n
+    case Step{i,tail}: 1n+code_size(tail)
+    case Block{body,tail}: 4n+Nat.add(code_size(body),code_size(tail))
+    case Loop{body,tail}: 1n+code_size(tail)
+    case IfVoid{yes,tail}: 4n+Nat.add(code_size(yes),code_size(tail))
+    case IfElse{yes,no,tail}: 1n+Nat.add(code_size(yes),Nat.add(code_size(no),code_size(tail)))
+    case If32{yes,no,tail}: 1n+Nat.add(code_size(yes),Nat.add(code_size(no),code_size(tail)))
+    case If64{yes,no,tail}: 1n+Nat.add(code_size(yes),Nat.add(code_size(no),code_size(tail)))
+    case Call{i,n,fn,tail}: 4n+code_size(tail)
+
+def plan_size(plan: Plan) -> Nat:
+  match plan:
+    case Arrived{}: 4n
+    case Keep{n,rest}: 1n+plan_size(rest)
+    case Switch{part,rest}: 3n+plan_size(rest)
+    case Within{inside,rest}: 1n+Nat.add(plan_size(inside),plan_size(rest))
+    case LendEvents{want,k,rest}: 4n+plan_size(rest)
+    case LendSaved{want,k,rest}: 4n+plan_size(rest)
+    case LendLocal{locals,rest}: 4n+plan_size(rest)
+    case LendBytes{k,rest}: 4n+plan_size(rest)
+    case LendConstant{k,rest}: 4n+plan_size(rest)
+    case LendChoice{rest}: 4n+plan_size(rest)
+    case LendWhole{want,keys,free,k,plan,rest}: 4n+plan_size(rest)
+
+def procedure_run(depth: Nat, fuel: Nat, walk: Walk, +r: Nat, +fields: Slot, +keys: List<&2,Nat>, +m: Nat, +limit: Nat) -> S.Value:
+  match depth fuel walk:
+    case _ _ Walk{Resting{s,ls,0n,room},End{},Arrived{},Nil{}}: procedure_result(s,fields,keys)
+    case +depth 1n++n Walk{Active{Fork{b,yes,no},+part,+top,+room},+code,+plan,+rest}:
+      S.choose(S.bit(b),procedure_run(depth,n,Walk{Active{yes,part,top,room},code,plan,rest},r,fields,keys,m,limit),
+        procedure_run(depth,n,Walk{Active{no,part,top,room},code,plan,rest},r,fields,keys,m,limit))
+    case depth 1n+n Walk{Active{Run{ls,s,st},part,top,room},code,plan,rest}:
+      procedure_run(depth,n,active_step(plan,code,rest,part,ls,s,st,top,room,m),r,fields,keys,m,limit)
+    case depth 1n+n Walk{Active{Jump{d,ls,st},part,top,room},code,plan,rest}:
+      procedure_run(depth,n,active_jump(d,rest,part,ls,st,top,room),r,fields,keys,m,limit)
+    case depth 1n+n Walk{Settling{Contents{S.Good{a},top,room},part,s,ls},code,plan,rest}:
+      procedure_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,settled_fields(part,fields,a),keys,m,limit)
+    case depth 1n+n Walk{Settling{Values{entries,top,room},part,s,ls},code,plan,rest}:
+      procedure_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,from_entries(fields,entries),keys,m,limit)
+    case depth 1n+n Walk{Resting{s,ls,top,room},code,plan,rest}:
+      procedure_run(depth,n,resting_step(plan,code,rest,s,ls,top,room,r,fields,m,limit),r,fields,keys,m,limit)
+    case depth 1n+n Walk{Back{Landed{new,s},ls,top,room},code,plan,rest}:
+      procedure_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,new,keys,m,limit)
+    case 1n++depth 1n+n Walk{Starting{LendWhole{+want,inner,+free,k,+plan,_},+fn,input,s,ls,+top,room},code,after,rest}:
+      result = procedure_run(depth,Nat.add(code_size(fn),plan_size(plan)),
+        Walk{Resting{EmptyStack{},input,0n,k},fn,plan,Nil{}},r,borrowed_fields(fields,want,free),inner,m,Nat.sub(limit,top))
+      procedure_run(1n+depth,n,Walk{Back{land_whole(result,fields,want,free,s),ls,top,room},code,after,rest},r,fields,keys,m,limit)
+    case _ _ _: S.Fault{}
+
+def procedure_open(+depth: Nat, +code: Code, +ls: Locals, base: Slot, +m: Nat, +plan: Plan, +keys: List<&2,Nat>,
+                   room: Nat, +limit: Nat) -> S.Value:
+  match base:
+    case Record{_,0n,RowData{_,_}}: S.Fault{}
+    case Record{r,0n,fields}:
+      S.within(Nat.is_le(stack_need(code),limit),
+        procedure_run(depth,Nat.add(code_size(code),plan_size(plan)),Walk{Resting{EmptyStack{},ls,0n,room},code,plan,Nil{}},r,fields,keys,m,limit))
+    case _: S.Fault{}
+
+# The room and the limit are assumptions of the statement: free bytes in
+# the buffer, and bytes of stack for the function and all its callees.
+def run_procedure(+depth: Nat, +code: Code, +ls: Locals, +m: Nat, +plan: Plan, +keys: List<&2,Nat>, +room: Nat, +limit: Nat) -> S.Value:
+  procedure_open(depth,code,ls,get(ls,0n),m,plan,keys,room,limit)
 
 # A function can store a floating-point value in its own stack frame and
 # read the bytes back. The frame starts empty and lies above every record,

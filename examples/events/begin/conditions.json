@@ -1,0 +1,5 @@
+[
+  {"function":"cg_begin","requires":["&&",["add-safe",["field","f","serial"],1],["&&",["fits-i32",["len",["field","f","code"]]],["<","opcode",256]]]},
+  {"function":"cg_control","requires":["&&",["fits-i32",["len",["field","f","code"]]],["<","opcode",256]]},
+  {"function":"cg_record","requires":["&&",["fits-i32",["len",["field","f","code"]]],["&&",["fits-i32","operand"],["<","opcode",256]]]}
+]

@@ -12,6 +12,7 @@ import { floatBits, floatSetter, floatWriter } from "./float_bits.mjs";
 import { literalTree } from "./literal_tree.mjs";
 import { bottomCheck } from "./bottom.mjs";
 import { lengthQuery } from "./length_le.mjs";
+import { recordWriters, recordWriter } from "./record_writers.mjs";
 import { recursiveQueries, recursiveQuery } from "./recursive.mjs";
 import { floatLiteralTree } from "./float_literal_tree.mjs";
 import { floatTree } from "./float_tree.mjs";
@@ -287,7 +288,7 @@ function programTables(nodes, types, symbols, destinations) {
                             ["next", 32, 32], ["left", 36, 32], ["right", 40, 32], ["third", 44, 32],
                             ["type", 48, 32], ["symbol", 52, 32], ["scope", 56, 32], ["aux", 60, 32]]);
   rows(20, 1093, 180, types, [["kind", 0], ["element", 8], ["count", 16], ["declaration", 24], ["first", 32],
-                               ["flags", 40], ["size", 56], ["array", 72], ["storage", 80],
+                               ["flags", 40], ["size", 56], ["array", 72], ["storage", 80], ["linear", 145, 8],
                                ["length", 88], ["pool", 104], ["indexType", 112], ["tail", 128], ["memo", 152],
                                ["memoId", 160, 32], ["memoFlags", 164, 32]]);
   rows(48, 1133, 112, symbols, [["token", 0], ["type", 8], ["node", 16], ["flags", 40], ["next", 48], ["owner", 56], ["index", 72],
@@ -1623,6 +1624,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
       assert.equal(call(x), Number(expected));
     }
   }
+} else if (recordWriters.includes(name)) {
+  recordWriter(name, call, instance, signature, wasm);
 } else if (name === "cg_value_array_receiver") {
   const {name: flag, address} = signature.globals[0];
   assert.equal(flag, "cg_dynamic_heap");

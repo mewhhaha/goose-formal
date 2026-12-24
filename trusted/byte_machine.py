@@ -11,12 +11,19 @@ import shutil
 from trusted.kernel import nat
 
 # Instructions with the same meaning in both files.
-CONSTANTS = {"False32": "No{}", "True32": "Yes{}"}
+CONSTANTS = {"False32": "No{}", "True32": "Yes{}", "Count64": "Count{}", "ReadAliases": "Aliases{}"}
 SIMPLE = {"Drop": "Drop{}", "ReadSP": "ReadSP{}", "WriteSP": "WriteSP{}", "Eqz32": "Zero32{}", "Eqz64": "Zero64{}",
           "Add32": "Add32{}", "Load64": "Here{True{}}", "Load8": "Here{False{}}",
+          "Wrap64": "Wrap{}", "ExtendS32": "Widen{}", "Shr64": "Shift64{}", "Shl32": "Shift32{}",
+          "Mul32": "Times32{}", "RestoreAliases": "Restore{}",
+          **{f"{name}32": f"Compare{{D.{name}32{{}}}}" for name in
+             ("Eq", "Ne", "LtS", "GtS", "LeS", "GeS", "Lt", "Gt", "Le", "Ge")},
           **{f"{name}64": f"Pair{{D.{name}{{}}}}" for name in
              ("Eq", "Ne", "LtS", "GtS", "LeS", "GeS", "Lt", "Le", "Ge", "And", "Or", "Xor", "Sub")}}
 INDEXED = {"Get", "Set", "Tee", "Br", "BrIf"}
+# Loads of an i32 without an offset, and of the last word of a header.
+WORDS = {"0n": "Word32{}", "20n": "Tag{}"}
+TRAPS = {"Abort": "Abort", "DeadCall": "Dead"}
 NODES = {"Block", "If32", "If64", "IfElse", "IfVoid"}
 VALUES = {"Long": "Long", "Flag": "Bit", "Small": "Byte", "Full32": "Word"}
 NUMBERS = {"Long", "Flag", "Small"}
@@ -86,6 +93,10 @@ def instruction(term):
         return f"D.{name}{{{render(args[0])}}}"
     if name == "LoadField":
         return f"D.Load{{{render(args[0])}, {render(args[1])}}}"
+    if name == "Load32" and args[0] in WORDS:
+        return "D." + WORDS[args[0]]
+    if name in TRAPS:
+        return f"D.{TRAPS[name]}{{{render(args[0])}}}"
     literal = {"Small32": "Small", "Large32": "Large", "Const64": "Wide"}.get(name)
     if literal is None:
         raise Unsupported(f"instruction {name}")
@@ -122,9 +133,27 @@ class Program:
         if body[0] not in self.bodies or self.bodies[body[0]][0] == "W.End":
             raise Unsupported("recursion")
         # The kernel rejects any other body in place of the lookup.
-        if "W.ReadAliases" in render(self.bodies[body[0]]):
+        if render(self.bodies[body[0]]).startswith("W.Block{W.Loop{W.Step{W.ReadAliases{}, "):
             return f"D.Resolve{{{render(index)}, {rest}}}"
         return f"D.Call{{{render(index)}, {arity}, {self.callee(body)}, {rest}}}"
+
+
+def columns(term):
+    name, args = constructor(term)
+    if name == "Unknown":
+        return "M.Last{}"
+    if name != "Column":
+        raise Unsupported(f"column {name}")
+    return f"M.Column{{{', '.join(map(render, args[:-1]))}, {columns(args[-1])}}}"
+
+
+def table(term):
+    """The address, stride, columns and rows of a table."""
+    name, args = constructor(term)
+    if name != "Rows":
+        raise Unsupported(f"array {name}")
+    base, stride, schema, rows = args
+    return f"{render(base)}, {render(stride)}, {columns(schema)}, {render(rows)}"
 
 
 def fields(term):
@@ -138,6 +167,8 @@ def fields(term):
         field = f"M.Number{{M.{kind}{{{render(value[0])}}}}}"
     elif kind == "Full32":
         field = f"M.Part{{M.Word{{{render(value[0])}}}}}"
+    elif kind == "Header":
+        field = f"M.Part{{M.Array{{{render(value[0])}, {table(value[1])}}}}}"
     else:
         raise Unsupported(f"field {kind}")
     return f"M.Field{{{render(args[0])}, 0n, {field}, {fields(args[2])}}}"
@@ -152,6 +183,10 @@ def arguments(term):
     kind, value = constructor(args[1])
     if kind in VALUES:
         result = f"D.{VALUES[kind]}{{{render(value[0])}}}"
+    elif kind == "Header":
+        result = f"D.Head{{{render(value[0])}, {table(value[1])}}}"
+    elif kind == "Rows":
+        result = f"D.Table{{{table(args[1])}}}"
     elif kind == "Record":
         result = f"D.Place{{{render(value[0])}, {render(value[1])}, {fields(value[2])}}}"
     else:
