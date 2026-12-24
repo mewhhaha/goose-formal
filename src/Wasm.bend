@@ -8664,6 +8664,12 @@ def note_step(+i: Instr, +s: Stack, +ls: Locals, +st: State, +fields: Slot, +edi
     # A count that is known to be small.
     case Gt32{} Push{Large{n},Push{Offset{x},t}}:
       Run{ls,Push{Flag{Nat.is_gt(B.low(32n,x),n)},t},index_state(st,fields,edit)}
+    # Take a slice of the zero area apart and put it together again. The
+    # area ends within the frame, so its length fits the upper word.
+    case Extend32{} Push{Offset{n},t}: Run{ls,Push{Long{B.low(32n,n)},t},index_state(st,fields,edit)}
+    case Extend32{} Push{Full32{n},t}: Run{ls,Push{Long{n},t},index_state(st,fields,edit)}
+    case Or64{} Push{Shifted64{+n,32n},Push{SliceBase{at},t}}:
+      Fork{Nat.is_le(n,frame_top(st)),Run{ls,Push{FrameView{at,n},t},index_state(st,fields,edit)},Trap{}}
     # An element of the zero area.
     case Mul32{} Push{Small{n},Push{Enlarge{Here{left}},t}}: Run{ls,Push{Enlarge{HereOffset{n}},t},index_state(st,fields,edit)}
     case Add32{} Push{Enlarge{HereOffset{w}},Push{Frame{at},t}}: Run{ls,Push{Enlarge{HereCell{at,w}},t},index_state(st,fields,edit)}
@@ -8682,6 +8688,15 @@ def note_view(fields: Slot) -> Slot:
     case Entry{at,ordinal,value,rest}: Cell{at,value,note_view(rest)}
     case _: Unknown{}
 
+# The first field that the query reads bounds its visits.
+def first_field(code: Code) -> Nat:
+  match code:
+    case Step{Small32{k},Step{Add32{},_}}: k
+    case Step{_,tail}: first_field(tail)
+    case Call{_,_,_,tail}: first_field(tail)
+    case Block{body,_}: first_field(body)
+    case _: 0n
+
 def note_query(+value: S.Value, ls: Locals, s: Stack, state: State) -> Flow:
   Fork{is_word(value),Run{ls,Push{Long{number_of(value)},s},state},Trap{}}
 
@@ -8690,7 +8705,7 @@ def note_called(+body: Code, arity: Nat, stack: Stack, state: State, ls: Locals,
     case 2n Push{Long{x},Push{Mutable{r,0n,old},s}} Linking{st,Entry{+at,+ordinal,+value,+rest},Nil{},edit}:
       +fields : Slot = Entry{at,ordinal,value,rest}
       +record : Slot = Record{r,0n,note_view(fields)}
-      visits = record_visits(record,field_offset(body))
+      visits = record_visits(record,first_field(body))
       note_query(run_with(body,SetAt{1n,Long{x},SetAt{0n,record,BaseLocals{}}},m,visits),ls,s,index_state(st,fields,edit))
     case _ _ _: normal
 
