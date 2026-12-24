@@ -1,0 +1,1 @@
+[{"function": "wchk_prim_code", "requires": ["||", ["negative", "tid"], ["||", ["signed>=", "tid", ["len", ["field", "p", "types"]]], ["||", ["signed>=", "tid", 12], ["fits-i32", "tid"]]]]}]

@@ -330,8 +330,14 @@ fn caller(t: Tree&, node: i64) -> bool { let a = query(t, node, 0); return keep(
 """
     second = "fn caller(t: Tree&, u: Tree&, node: i64) -> bool { return query(t, node, 0) || query(u, node, 0); }\n"
     number = "fn caller(t: Tree&, node: i64) -> i64 { if query(t, node, 0) { return 1; } return 0; }\n"
-    for name, text in {"a caller that writes": writes, "a second record": second, "a numeric answer": number}.items():
-        captured = project(SOURCE + text, "caller")
+    callers = {name: SOURCE + text for name, text in {
+        "a caller that writes": writes, "a second record": second, "a numeric answer": number}.items()}
+    # A query may answer a number, but no other function can use it yet.
+    count = SOURCE.replace("-> bool", "-> i64").replace("return false", "return -1").replace("return n.kind == 4", "return n.left")
+    assert "deep" in project(count).evidence["functions"][0]
+    callers["a query with a numeric answer"] = count + "fn caller(t: Tree&, node: i64) -> bool { return query(t, node, 0) >= 0; }\n"
+    for name, text in callers.items():
+        captured = project(text, "caller")
         try:
             limited_queries(captured.evidence["functions"])
         except ValueError as exc:

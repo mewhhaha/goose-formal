@@ -846,7 +846,7 @@ condition of a function that it calls, the generator proves that each such
 call meets it, at every level. It may hold two loops, for which the condition has to
 be a single `ends`, and the first child must come from its own row. A
 number that a call adds one to must have passed a test like `depth > 64`
-with a limit below 127, which keeps the sum in range. The query can also
+with a limit below 254, which keeps the sum in range. The query can also
 mark its rows as described [below](#marked-rows). With `"auto": true` in
 the plan or `--auto`, the [recursive proof generator](../proof_recursion.py)
 writes the laws for all levels of calls by induction on their number:
@@ -859,7 +859,22 @@ writes the laws for all levels of calls by induction on their number:
 
 It proves definedness and compilation, as for other automatic proofs.
 [Recursion.bend](../src/Recursion.bend) holds the lemmas on replies and
-routes that every such proof uses. The generator runs outside the trusted
+routes that every such proof uses. A query may copy its row, as
+`let n = p.nodes[node]` does. Each call then needs a stack frame, and
+[FrameRecursion.bend](../src/FrameRecursion.bend) has the lemmas that
+restore the frame of the caller. The receipt names the stack space.
+
+The answer can be a flag or an `i64`, as in
+[`check_pattern_first`](../examples/checker/recursive/pattern-first.json).
+The generator also covers a query with a [depth limit](#recursion-with-a-depth-limit)
+that has no loop and calls itself with `depth + 1`, such as
+[`model_resizable_array_in`](../examples/checker/recursive/resizable-array.json).
+Its condition is an `ends` for the start row and, joined by `&&`,
+`["signed>=", "depth", 0]`. The proof counts the calls from the depth and
+the rows on the path from the `ends`. [DepthLimit.bend](../src/DepthLimit.bend)
+has these lemmas.
+
+The generator runs outside the trusted
 part. When it finds no proof, for example because the condition leaves
 out a link that the query follows, it names the tests on the way to the
 fault it could not exclude.
@@ -1316,6 +1331,53 @@ table on which the search would succeed.
 The [receipt test](../tests/relative_tail_struct.py) compares all memory
 after each call with a separate model of the function and its callees.
 
+### Ranked frames
+
+The [frame contract](../examples/memo/frame_size/conditions.json) follows
+`cc_frame_size`, which adds up the frames of nested types. It has the
+parts of `ranked-tail` and one more:
+
+```json
+["frame", "size", "length_storage", "cc_frame_size_cache", 21, 25,
+  "kind", 5, ["bit-set", "flags", 43]]
+```
+
+These are the i64 columns for the size, the tag size and the cached frame,
+the memo bit of a cached frame, the bit of a true tail answer, and the
+kind and the flag that mark the declaration of a root struct. A key outside
+the table is allowed and answers 0. Every other key must fit a nonnegative
+signed i32, and each type on its path needs:
+
+- the ranked layout and image of `cc_image_type`, and the condition of
+  `cc_self_run`,
+- a declaration that is a row of the field table, if it is a struct,
+- the tail condition, unless it is a root struct. A tail answer that is
+  already cached as true must belong to a struct that has a tail and is no
+  root struct,
+- a ranked width, if it is an enum, and
+- the same for each of its fields, variants and tail. The type of a field
+  of a root struct and of a variant can be negative. Every other one is a
+  row of the type table.
+
+The sizes are signed 64-bit sums. The condition computes a weight for the
+key. The weight of a type is the absolute value of its cached frame or, if
+larger, the sum of its absolute size and tag, the weights of its fields and
+tail, and what the function itself can add. It counts every branch. The weight
+must stay below 2^63, so no partial sum overflows. Unlike the other ranked
+conditions this one reads cached frames, because a stale frame can hold
+any number.
+
+| Step | Proof |
+| --- | --- |
+| Rule | [FrameRule](../src/FrameRule.bend) states the answer and the revised rows |
+| Source and calls | [FrameSource](../src/FrameSource.bend) follows the source with `cc_root_component_size` inside it, [FrameNested](../src/FrameNested.bend) its other queries, and [FrameRoot](../src/FrameRoot.bend) joins them to the captured tree |
+| Totality | [FrameTotal](../src/FrameTotal.bend) and [FrameCases](../src/FrameCases.bend) show that an admitted query answers within its weight |
+| Linked body | [FrameLinked](../src/FrameLinked.bend) and [FrameHelper](../src/FrameHelper.bend) rebuild both functions around their calls |
+| Wasm | [FrameArms](../src/FrameArms.bend) joins the four loops, [FrameSearch](../src/FrameSearch.bend) follows one level, [FrameInduction](../src/FrameInduction.bend) the descent and [FrameExecution](../src/FrameExecution.bend) equates it with the source |
+
+The [receipt test](../tests/frame_size.py) compares all memory after each
+call of both functions with the same separate model as for the tails.
+
 ### Relative field layout
 
 [`cc_relative_fields`](../examples/memo/relative_fields/conditions.json)
@@ -1520,8 +1582,8 @@ body do. An eighth argument is a condition on the values that end the
 loop. [`cc_dispatch_parameter`](../examples/loops/cc_dispatch_parameter.json)
 follows a list of fields and counts them at the same time.
 
-The number of rows in `table` bounds the rounds, with one more for the
-final test. A longer run makes the condition a fault, so neither a cycle
+`table` is an observed table or the name of a slice parameter. Its number
+of rows bounds the rounds, with one more for the final test. A longer run makes the condition a fault, so neither a cycle
 nor a table that is too short for the loop is ever accepted. `each` is a
 short form of `while`. Unlike [`along`](#a-condition-on-every-step-of-a-walk),
 both repeat their rounds in the way a
@@ -2323,6 +2385,7 @@ a parameter or a JSON array with the operation first.
 | `["ranked-region", types, nodes, key, containers, links, padding, arrays, tuple, memo]` | [Recursive widths](#ranked-region-widths) with the layout and image ranks and an i32 cache bound. |
 | `["ranked-storage", types, nodes, key, containers, links, padding, arrays, tuple, fixed]` | Bounded [paths through closed arrays, records and tuples](#relative-field-layout) with i32 keys. An open array ends its path. |
 | `["ranked-tail", types, nodes, key, containers, links, padding, arrays, tuple, fixed, memo, tail]` | [Records that end in a growing array](#ranked-tail-records), with the storage and width ranks of the fields before it. |
+| `["ranked-frame", types, nodes, key, containers, links, padding, arrays, tuple, fixed, memo, tail, frame]` | [Frames of nested types](#ranked-frames), with the ranks of the tail query and a bound on every signed sum. |
 | `["signed<", x, y]` and `signed<=`, `signed>`, `signed>=` | Signed comparisons of two i32 or two i64 expressions. One operand may be a small literal. |
 | `["field", "p", "name"]` | Observed scalar or table member of a record parameter |
 | `["cell", table, index, "column"]` | Read an observed column (`value` for scalar elements) of a table field or a [slice parameter](trust.md#read-only-slices-of-records) at an i32 or i64 index. An i32 index is sign-extended. |

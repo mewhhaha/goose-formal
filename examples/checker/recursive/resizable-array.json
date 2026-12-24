@@ -1,0 +1,9 @@
+[
+  {
+    "function": "model_resizable_array_in",
+    "params": "const Program&,i64,i64",
+    "requires": ["&&", ["ends", ["field", "p", "types"], "ty", [
+     [["==", "kind", 8], ["tail", ["field", "p", "nodes"]], ["type_id", ["field", "p", "types"]]]
+    ]], ["signed>=", "depth", 0]]
+  }
+]

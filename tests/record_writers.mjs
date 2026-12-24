@@ -52,6 +52,13 @@ const UPDATES = {
       word.value = BigInt.asIntN(64, word.value | 1n << (holder & 63n));
     }
   },
+  opt_mark_guard_pos(bs, sym) {
+    if (sym < 0n) return;
+    for (let i = 0n; i < bs.glen; i++) {
+      const guard = at(bs.guards, i);
+      if (guard.index_sym === sym && guard.index_field < 0n) guard.pos = 1n;
+    }
+  },
   // The functions of examples/loop_writers.
   drain(s, end) {
     while (s.used > end) {
@@ -111,6 +118,11 @@ const UPDATES = {
     const offset = f.frame_bytes;
     f.frame_bytes = add(f.frame_bytes, bytes);
     return offset;
+  },
+  life_leaf_stamp(l, leaf) {
+    const high = at(l.frames, l.frame).activation * (1n << 32n);
+    if (high < LOW || high > HIGH) throw new Outside();
+    at(l.leaf_stamps, leaf).value = add(high, l.recursion_epoch);
   },
   life_note_class_storage_read(l, owner, root) {
     if (!(l.discovery && l.cls_act > 0n && owner === l.island)) return;

@@ -4,6 +4,7 @@ Each function reads one record, a slice and a number. The captured model is
 evaluated in Bend and has to give the answer of the plain Wasm build, or a
 fault. A fault only loses an answer.
 """
+import copy
 import json
 import os
 from pathlib import Path
@@ -15,7 +16,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from trusted import capture  # noqa: E402
+from trusted import capture, kernel  # noqa: E402
 
 HEADER = """struct Row { a: i64, b: i32 }
 root struct Tab { depth: i64, rows: Row[>..], nums: i64[>..] }
@@ -119,7 +120,7 @@ class Gen:
             head, first = f"for {n} in 0..xs.len", f"let {self.name()} = xs[{n}];"
         elif kind == "while":
             inner["at"].append(n)
-            step = f"{n} += 1;"
+            step = f"{n}++;" if self.fresh % 2 else f"{n} += 1;"
             body = self.block(inner, depth, False).replace("continue;", "break;")
             test = f"{n} < t.nums.len" + (f" && ({self.cond(s)})" if r.random() < 0.3 else "")
             return f"var {n} = {r.choice(['0', '1'])}; while {test} {{ let {self.name()} = t.nums[{n}]; {body} {step} }}"
@@ -224,7 +225,110 @@ FAULTS = [
 ]
 
 
+# Loops over a text, which is a parameter before or after the record. In `prefix`
+# the callee loops over a part of the text that is longer in every round.
+BYTES = """fn find(s: const u8[:], x: i64) -> i64 { for c, i in s { if (c as i64) == x { return i; } } return -1; }
+fn sum(s: const u8[:], x: i64) -> i64 { var n = x; for c in s { n += c as i64; } return n; }
+fn runs(s: const u8[:], x: i64) -> i64 { var n = 0; for c, i in s { for d, j in s { if j >= i { break; } if c == d { n += 1; } } } return n + x; }
+fn both(s: const u8[:], u: const u8[:], x: i64) -> i64 { var n = 0; for c, i in s { for d, j in u { if c == d { n += i + j; } } } return n + x; }
+fn after(s: const u8[:], x: i64) -> i64 { var n = 0; for c, i in s { if i < x { continue; } n += c as i64; } return n; }
+fn at(s: const u8[:], x: i64) -> i64 { for c, i in s { if (c as i64) == x { return i; } } return s.len; }
+fn part(s: const u8[:], x: i64) -> i64 { var n = 0; for c, i in s { if (c as i64) == x { continue; } n += at(s[i..s.len], 97) + i; } return n + x; }
+fn last(s: const u8[:], x: i64) -> i64 { var n = 0; for c, i in s { n = i; if n > x { break; } } return n + x; }
+fn three(s: const u8[:], x: i64) -> i64 {
+    var n = 0;
+    for c, i in s { for d, j in s { if j == i { continue; } for e, k in s { if k > j { break; } if e == d { continue; } n += k + i; } } }
+    return n + x;
+}
+fn early(s: const u8[:], x: i64) -> i64 { for c, i in s { for d, j in s { if j > i && c == d { return i + j; } } } return x; }
+fn again(s: const u8[:], x: i64) -> i64 { var n = 0; for c, i in s { n += i; } for d, j in s { if j < x { continue; } n += j + 1; } return n; }
+fn back(s: const u8[:], x: i64) -> i64 { var n = 0; for c, i in s { n += s[s.len - i - 1] as i64; if i == x { break; } } return n + x; }
+fn same(a: const u8[:], b: const u8[:]) -> bool { if a.len != b.len { return false; } for c, i in a { if c != b[i] { return false; } } return true; }
+fn prefix(s: const u8[:], u: const u8[:], x: i64) -> i64 { for c, i in s { if same(s[0..i], u) { return i; } } return x; }
+fn main() {
+"""
+TEXTS = ["", "a", "abca", "zz a"]
+
+
+def verify_bytes(goosew):
+    """The model of a loop over the bytes of a text gives the native answer."""
+    names = {"find": 1, "sum": 1, "runs": 1, "both": 2, "after": 1,
+             "part": 1, "last": 1, "three": 1, "early": 1, "again": 1, "back": 1, "prefix": 2}
+    calls = [(n, texts, x) for n, count in names.items() for texts in ([(t,) for t in TEXTS] if count == 1 else
+             [(t, u) for t in TEXTS for u in TEXTS]) for x in (0, 2, 97)]
+    main = "".join(f" print({n}({', '.join(json.dumps(t) for t in texts)}, {x}));\n" for n, texts, x in calls) + "}\n"
+    library = BYTES[:BYTES.index("fn main")]
+    with tempfile.TemporaryDirectory() as folder:
+        work = Path(folder)
+        (work / "p.goose").write_text(BYTES + main)
+        answers = native(goosew, work / "p.goose", work)
+        (work / "l.goose").write_text(library)
+        ir = json.loads(subprocess.check_output([goosew, "--library", "--check", "--dump-ir", work / "l.goose"]))
+        words = {t["id"]: t["text"] for t in ir["tokens"]}
+        roots = {words[n["token"]]: n["id"] for n in ir["nodes"] if n["kind"] == 3}
+        parts, terms = [], []
+        for name in names:
+            body = "\n".join(capture.capture_root(ir, roots[name], general=True).definitions)
+            parts.append(re.sub(r"\b(body\d+|tree|region\d+)\(", rf"{name}_\1(", body))
+        for name, texts, x in calls:
+            values = [*(f"S.Good{{S.View{{0n, {len(t)}n, [" + ", ".join(f"{b}n" for b in t.encode()) + "]}}" for t in texts), f"S.word({x}n)"]
+            env = "G.EmptyEnv{}"
+            for slot, value in enumerate(values):
+                env = f"G.Bind{{{slot}n, {value}, {env}}}"
+            terms.append(f"verdict(G.eval({name}_tree(), {env}, S.Exact{{}}))")
+        for path in (ROOT / "src").glob("*.bend"):
+            (work / path.name).write_bytes(path.read_bytes())
+        (work / "Bytes.bend").write_text(
+            "import Base\nimport ./Semantics.bend as S\nimport ./Goose.bend as G\n"
+            "def verdict(v: S.Value) -> Nat:\n  match v:\n    case S.Good{S.Word{n}}: 2n+n\n    case S.Fault{}: 0n\n    case _: 1n\n"
+            + "\n".join(parts) + "\ndef main() -> List<&2,Nat>:\n  [" + ", ".join(terms) + "]\n")
+        out = subprocess.run(["bend", "Bytes.bend"], cwd=work, capture_output=True, text=True, timeout=500)
+    got = [int(x) for x in re.findall(r"(\d+)n", out.stdout)]
+    assert len(got) == len(answers), (out.stdout + out.stderr)[:1500]
+    # The word -1 has a form of its own, which `verdict` reports as 1.
+    wrong = [(c, a, g - 2) for c, a, g in zip(calls, answers, got) if g != (1 if a == -1 else a + 2)]
+    assert not wrong, f"(call, native, model) {wrong[:3]}"
+    print(f"Compared {len(got)} runs of loops over texts with their native runs")
+
+
+def verify_items(goosew):
+    """The audit reads the columns of a slice through the rows that a loop binds."""
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "l.goose"
+        path.write_text("struct Row { a: i64, b: i32, c: i64 }\nfn seek(rows: const Row[:], x: i64) -> i64 "
+                        "{ for r, i in rows { if r.c == x { return i; } } return -1; }\n")
+        ir = json.loads(subprocess.check_output([goosew, "--library", "--check", "--dump-ir", path]))
+    root, = (n["id"] for n in ir["nodes"] if n["kind"] == 3)
+    original = capture.capture_root(ir, root, general=True).evidence
+    listed, = original["functions"][0]["row_slices"]
+    assert [c["name"] for c in listed["table"]["columns"]] == ["c"] and kernel.row_slice(original, listed["id"]) == listed
+
+    def refuse(label, change):
+        archive = copy.deepcopy(original)
+        nodes = {n["id"]: n for n in archive["nodes"]}
+        item = nodes[next(n for n in nodes.values() if n["kind"] == 29)["first"]]
+        use = next(nodes[n["left"]] for n in nodes.values() if n["kind"] == 21 and nodes[n["left"]].get("symbol") == item["symbol"])
+        change(item, nodes[item["next"]], use)
+        try:
+            same = kernel.row_slice(archive, listed["id"]) == listed
+        except ValueError as error:
+            assert "slice iteration" in str(error), (label, error)
+        else:
+            assert not same, f"accepted {label}"
+
+    refuse("an item of another type", lambda item, at, use: item.update(type_id=5))
+    refuse("an item that is no loop variable", lambda item, at, use: item.update(kind=10))
+    refuse("an item with a flag", lambda item, at, use: item.update(flags=1))
+    refuse("a narrow position", lambda item, at, use: at.update(type_id=4))
+    refuse("a third name", lambda item, at, use: at.update(next=item["id"]))
+    refuse("one name for both", lambda item, at, use: at.update(symbol=item["symbol"]))
+    refuse("a use with another type", lambda item, at, use: use.update(type_id=5))
+    refuse("a use of another name", lambda item, at, use: use.update(symbol=at["symbol"]))
+
+
 def verify(goosew, seeds=(1,), count=40):
+    verify_items(goosew)
+    verify_bytes(goosew)
     names = [f"t{i}" for i in range(len(FAULTS))]
     text = HEADER + "".join(f"fn {n}(t: const Tab&, xs: const i64[:], x: i64) -> i64 {{ {b} }}\n" for n, b in zip(names, FAULTS))
     read, why, faults, _ = run(goosew, text, "", names, [5])

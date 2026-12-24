@@ -44,6 +44,20 @@ def automatic(capture, names):
     return "\n".join(lines)
 
 
+def conditional_run(writer, contracts, placed=None):
+    """Whether the compiled run is only claimed under the entry condition.
+
+    A writer beside records prints a number of a table through a call. The
+    source prints the stored number and the machine its 64 bits, which are
+    the same only if the condition says that the number fits.
+
+    The machine for index arrays counts its loops by the lengths of the
+    arrays, which is enough for the inputs that the condition admits.
+    """
+    return bool((placed or writer and writer.get("deferred") and "position" in writer)
+                and contracts and contracts.entry)
+
+
 def require_total(modules, capture, target, proof, contracts=None, manual_calls=False):
     names = [f"p{i}" for i in range(len(capture.parameters))]
     context = "".join(f"  for +{n}: {capture.param_type(i)}\n"
@@ -113,9 +127,10 @@ law {law}:
             context += "  for +dest: Nat\n"
         machine = capture.machine("Target.", ", ".join(names), target[0].metadata)
         transport = "Target.compiled"
+        guard = ", allowed" if conditional_run(capture.writer, contracts, capture.placed) else ""
     else:
         machine = f"G.eval(C.tree(), C.inputs({args}), S.Modulo{{m}})"
-        transport = "preservation"
+        transport, guard = "preservation", ""
     if capture.predicate:
         machine = f"S.predicate({machine})"
     check = imports + modules["Verify.bend"]
@@ -130,9 +145,7 @@ law {law}:
 def Safety.total({total_args}):
 {automatic(capture, names[:len(capture.parameters)])}
 """
-    params = ", ".join(names + ["m"] + (extra if target and capture.placed else []))
-    # The totality and the transport both need the entry condition then.
-    twice = "  +allowed = allowed\n" if target and capture.placed else ""
+    params = ", ".join(names + ["m"])
     modules["Verify.bend"] = check + f"""
 law certified:
 {context}  for +m: Nat
@@ -141,7 +154,7 @@ law certified:
     {{{machine} == {success} : {result}}})
 
 def certified({", ".join(names + ["m"] + extra)}):
-{twice}  R.together({payload}, {result}, answer => {success}, Model.run({args}),
+{"  +allowed = allowed" + chr(10) if guard else ""}  R.together({payload}, {result}, answer => {success}, Model.run({args}),
     {machine}, Safety.total({total_args}),
-    answer => ok => {transport}({params}, answer, ok))
+    answer => ok => {transport}({params}{guard}, answer, ok))
 """

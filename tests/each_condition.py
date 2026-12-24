@@ -13,7 +13,7 @@ from trusted import contracts  # noqa: E402
 
 # One record p with a table of i64 rows, and two i64 parameters.
 ARGS = {"p": ("record", 0), ("p", "xs"): ("table", 0, 3), ("p", "xs", None): 5,
-        ("p", "xs", "value"): ("i64", 0), ("p", "xs", "value", None): 5, "from": ("i64", 1), "to": ("i64", 2)}
+        ("p", "xs", "value"): ("i64", 0), ("p", "xs", "value", None): 5, "from": ("i64", 1), "to": ("i64", 2), "ys": ("table", 3)}
 TABLE = ["field", "p", "xs"]
 CELL = lambda i: ["cell", TABLE, i, "value"]
 EACH = lambda name, start, end, test: ["each", name, TABLE, start, end, test]
@@ -25,7 +25,7 @@ class Fault(Exception):
 
 
 def meaning(expr, names, rows):
-    """True or False, or a fault as soon as one is reached."""
+    """True or False, or a fault as soon as one is reached. A slice is a name for its rows."""
     if type(expr) in (bool, int):
         return expr
     if type(expr) is str:
@@ -44,11 +44,12 @@ def meaning(expr, names, rows):
             at += 1
         raise Fault
     if op == "while":
-        these, _, starts, going, steps, test, *last = args
+        these, bound, starts, going, steps, test, *last = args
+        bound = names[bound] if type(bound) is str else rows
         if type(these) is str:
             these, starts, steps = [these], [starts], [steps]
         now = {x: value(e) for x, e in zip(these, starts)}
-        for _ in range(len(rows) + 1):
+        for _ in range(len(bound) + 1):
             if not value(going, now.items()):
                 return value(last[0], now.items()) if last else True
             if not value(test, now.items()):
@@ -96,6 +97,10 @@ def conditions():
     yield WHILE("i", "to", ["signed>=", "i", 1], ["i64.sub", "i", 1], small(["i64.sub", "i", 1]))
     yield [*WHILE(["n", "at"], [0, "from"], ["signed<", "n", "to"], [["i64.add", "n", 1], CELL("at")], inside), small("at")]
     yield EACH("i", 0, "to", WHILE("at", "i", inside, CELL("at"), ["signed<", "at", 4]))
+    # The rows of a slice parameter give the number of rounds.
+    count = lambda table: ["while", "i", table, 0, ["signed<", "i", "to"], ["i64.add", "i", 1], True]
+    yield count("ys")
+    yield ["&&", count("ys"), count(TABLE)]
 
 
 def random_conditions(seed, count):
@@ -160,6 +165,7 @@ def refused():
                   WHILE(["i", "i"], [0, 0], True, ["i", "i"], True),
                   WHILE(["i", "j"], [0], True, ["i", "j"], True), WHILE(["i", "j"], [0, "i"], True, ["i", "j"], True),
                   WHILE([], [], True, [], True), WHILE(["i"], 0, True, ["i"], True), WHILE("i", 0, True, "i", "i"),
+                  ["while", "i", "to", 0, True, "i", True], ["while", "ys", "ys", 0, True, "ys", True],
                   [*WHILE("i", 0, True, "i", True), "i"], [*WHILE("i", 0, True, "i", True), True, True]):
         try:
             contracts.condition(wrong, ARGS)
@@ -185,12 +191,14 @@ def verify(library=ROOT / "src", seed=1, count=60):
             # -1, so a nested range from there only gives a fault.
             start = -1 if rng.random() < 0.1 and samples == 60 and str(expr).count("'each'") == 1 else rng.randrange(4)
             end = rng.randrange(6)
+            slice_rows = [[0]] * (rng.randrange(5) if "'ys'" in str(expr) else 0)
             try:
-                want = 2 if meaning(expr, {"from": start, "to": end}, rows) else 1
+                want = 2 if meaning(expr, {"from": start, "to": end, "ys": slice_rows}, rows) else 1
             except Fault:
                 want = 0
             table = "[" + ", ".join(f"[{x}n]" for x in rows) + "]"
-            env = f"G.Bind{{2n, {word(end)}, G.Bind{{1n, {word(start)}, G.Bind{{0n, S.put(3n, S.table({table}), S.blank()), G.EmptyEnv{{}}}}}}}}"
+            ys = f"S.table([{', '.join(['[0n]'] * len(slice_rows))}])"
+            env = f"G.Bind{{3n, {ys}, G.Bind{{2n, {word(end)}, G.Bind{{1n, {word(start)}, G.Bind{{0n, S.put(3n, S.table({table}), S.blank()), G.EmptyEnv{{}}}}}}}}}}"
             terms.append(f"verdict(G.eval({text}, {env}, S.Exact{{}}))")
             expected.append(want)
     chunks = [terms[at:at + 60] for at in range(0, len(terms), 60)]

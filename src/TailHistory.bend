@@ -1,6 +1,7 @@
 import Base
 import ./ImageGraph.bend as I
 import ./ImageTypeRule.bend as X
+import ./RegionCacheFrame.bend as E
 import ./RegionGraphFrame.bend as T
 import ./RegionGraphPreserve.bend as P
 import ./Semantics.bend as S
@@ -19,10 +20,10 @@ import ./TailRule.bend as U
 # condition below reads only columns that no query in the history revises.
 def cell(+xs: U.Rows(),+ys: U.Rows(),+zs: U.Rows(),+log: T.Trace,+i: Nat,+k: Nat,
          done: T.Done(xs,ys,zs,log),ok: T.Safe(xs,ys,log),
-         stable: {F.stable(F.Cell{i,k}) == True{} : Bool},apart: {Nat.is_ne(k,27n) == True{} : Bool}) ->
+         stable: {F.stable(F.Cell{i,k}) == True{} : Bool},apart: {E.unaltered(F.Cell{i,k}) == True{} : Bool}) ->
   {S.cell(S.row_at(zs,i),k) == S.cell(S.row_at(ys,i),k) : Nat}:
   T.read(xs,ys,zs,log,F.Cell{i,k},done,ok,
-    %Equal.sym(Bool,F.stable(F.Cell{i,k}),True{},stable) : {Bool.and(_,Nat.is_ne(k,27n)) == True{} : Bool} apart)
+    %Equal.sym(Bool,F.stable(F.Cell{i,k}),True{},stable) : {Bool.and(_,E.unaltered(F.Cell{i,k})) == True{} : Bool} apart)
 
 def count(+xs: U.Rows(),+ys: U.Rows(),+zs: U.Rows(),+log: T.Trace,
           done: T.Done(xs,ys,zs,log),ok: T.Safe(xs,ys,log)) -> {S.rows(zs) == S.rows(ys) : Nat}:

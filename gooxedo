@@ -25,11 +25,11 @@ import proof_search
 import proof_writers
 from tools import ci_timing, extractor, workers
 from trusted import bend as elaborator, byte_machine, modulecheck, syntax
-from trusted.capture import Selector, by_value, capture_root, described, replay_rows
+from trusted.capture import Selector, by_value, capture_root, described, query_bound, replay_rows
 from trusted.contracts import describe, read_contracts, render, return_value, unique_keys
 from trusted.kernel import VERDICT, audit, digest, kernel_check, kernel_path
 from trusted.layout import checked_indices, layout
-from trusted.obligations import require_total
+from trusted.obligations import conditional_run, require_total
 from trusted.wasm import decode
 
 
@@ -231,7 +231,7 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Precedence.bend", "Agreement.bend", "
                      "NameExecution.bend",
                      "NSAliasMachine.bend",
                      "ResolveSource.bend", "ResolveMachine.bend", "ResolveSteps.bend",
-                     "Trail.bend", "TrailRow.bend", "Append.bend", "ArraySearch.bend",
+                     "Trail.bend", "TrailRow.bend", "Append.bend", "ArraySearch.bend", "TextRoom.bend", "TextCalls.bend", "StoredNumber.bend",
                      "SizeFresh.bend", "FreshSchedule.bend", "FreshStore.bend", "ClassWrite.bend",
                      "ClassInvariant.bend",
                      "ClassQuery.bend", "ClassFields.bend", "ClassSound.bend", "ClassWarm.bend",
@@ -245,7 +245,7 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Precedence.bend", "Agreement.bend", "
                      "PagedLaws.bend", "PagedEntry.bend",
                      "KeyHash.bend", "KeyTranslation.bend", "KeySource.bend", "KeyValue.bend",
                      "KeyLoop.bend", "KeyWindow.bend", "KeyMachine.bend",
-                     "RowMatch.bend", "RowRange.bend", "RowBound.bend", "Countdown.bend", "Falling.bend", "Capped.bend", "LoopFrames.bend", "WorkList.bend", "WorkSearch.bend", "RowChoice.bend",
+                     "RowMatch.bend", "RowRange.bend", "RowBound.bend", "Countdown.bend", "Falling.bend", "Capped.bend", "TextPart.bend", "TextPartCode.bend", "LoopFrames.bend", "WorkList.bend", "WorkSearch.bend", "RowChoice.bend",
                      "RowWalk.bend", "RowProjection.bend", "RowRead.bend", "RowStep.bend",
                      "RowSearch.bend", "RowBranch.bend", "RowState.bend", "RowLoop.bend",
                      "RowBackend.bend",
@@ -263,7 +263,7 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Precedence.bend", "Agreement.bend", "
                      "LastMark.bend", "MarkSearch.bend", "MarkMachine.bend",
                      "NumericRange.bend", "NumericWalk.bend", "NumericForm.bend", "NumericModel.bend", "NumericChoice.bend",
                      "FloatBytes.bend", "LiteralTree.bend", "LiteralResult.bend", "LiteralCall.bend", "LiteralScalar.bend", "FloatTreeCall.bend", "FloatLiteralTree.bend", "FloatLiteralResult.bend", "FloatLiteralCall.bend", "FloatLiteralWalk.bend",
-                     "Visits.bend", "BottomTree.bend", "BottomResult.bend", "DepthCall.bend", "Recursion.bend", "LoopedCall.bend", "Marks.bend", "FloatTree.bend", "FloatTreeResult.bend", "NumericWord.bend",
+                     "Visits.bend", "BottomTree.bend", "BottomResult.bend", "DepthCall.bend", "Recursion.bend", "FrameRecursion.bend", "DepthLimit.bend", "LoopedCall.bend", "Marks.bend", "FloatTree.bend", "FloatTreeResult.bend", "NumericWord.bend",
                      "CallResult.bend", "NumericBound.bend", "NumericState.bend", "NumericLoop.bend", "NumericMachine.bend",
                      "NumericBranches.bend", "NumericResult.bend", "FloatCast.bend", "FloatSource.bend",
                      "ArrayCalls.bend", "ArrayCompare.bend", "ArrayFrame.bend", "ArrayGuard.bend",
@@ -335,7 +335,19 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Precedence.bend", "Agreement.bend", "
                      "StorageInduction.bend", "TailBody.bend", "WidthEffect.bend", "TailCall.bend", "TailCode.bend", "TailEnds.bend",
                      "TailEnter.bend", "TailExecution.bend", "TailFields.bend", "TailFlow.bend", "TailGrow.bend",
                      "TailLink.bend", "TailProbe.bend", "TailReply.bend", "TailSearch.bend", "TailSteps.bend",
-                     "TailStore.bend", "TailTests.bend", "TailWalk.bend", "TailWasm.bend")
+                     "TailStore.bend", "TailTests.bend", "TailWalk.bend", "TailInduction.bend", "TailWasm.bend",
+                     "FrameArms.bend", "FrameEnum.bend", "FrameExecution.bend", "FrameHelper.bend",
+                     "FrameHit.bend", "FrameInduction.bend", "FrameItems.bend", "FrameLinked.bend",
+                     "FrameMachine.bend", "FrameMeets.bend", "FrameOwn.bend", "FramePublish.bend",
+                     "FrameSearch.bend", "FrameSteps.bend", "FrameText.bend", "FrameTrade.bend",
+                     "FrameTurns.bend", "FrameWasm.bend",
+                     "FrameAgree.bend", "FrameBody.bend", "FrameCache.bend", "FrameCacheSource.bend",
+                     "FrameCalls.bend", "FrameCases.bend", "FrameCode.bend", "FrameFields.bend",
+                     "FrameForMachine.bend", "FrameForSource.bend", "FrameGraph.bend", "FrameHistory.bend",
+                     "FrameMagnitude.bend", "FrameNested.bend", "FrameOutcome.bend", "FramePlain.bend",
+                     "FrameProbe.bend", "FrameQueries.bend", "FrameRoot.bend", "FrameRows.bend", "FrameRule.bend",
+                     "FrameShape.bend", "FrameSource.bend", "FrameTotal.bend", "FrameVisit.bend", "FrameWalk.bend",
+                     "FrameWrite.bend", "TailAnswer.bend", "TailLater.bend")
 SUPPORT_FILES = ("Memory.bend", "Records.bend", "RecordWrite.bend", "Tables.bend", "Store.bend",
                  "Bounds.bend", "Slices.bend", "Packing.bend", "Scan.bend", "Loop.bend")
 USER_PROOFS = ("LAWS.bend", "PROOF.bend")
@@ -757,7 +769,7 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
         # The path search relates an error report to the source on its own.
         derived = not generate and captured.report is not None and not (proofs / "BACKEND.bend").is_file()
         external = split or derived or backend is not None or (not generate and (proofs / "BACKEND.bend").is_file())
-        modules["Target.bend"], finish = quoted.modules(captured, external, bool(contracts and contracts.entry))
+        modules["Target.bend"], finish = quoted.modules(captured, external, conditional_run(captured.writer, contracts, captured.placed))
         imports = "import ./Target.bend as Target\n"
         if external:
             if backend is not None:
@@ -1157,7 +1169,8 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             receipt["assumptions"].append(
                 "The referenced global view descriptors and their bytes retain the values "
                 "computed by the checked startup path up to main.")
-        fragments = "sequence" in (captured.emission or {}) or bool((captured.writer or {}).get("deferred"))
+        fragments = ("sequence" in (captured.emission or {}) or bool((captured.writer or {}).get("deferred"))
+                     or set(captured.writer or {}) == {"name", "id", "element"})
         if ((captured.returns_view or captured.output or captured.trace is not None or captured.report is not None or fragments
              or captured.records and captured.writer) and receipt["wasm"].get("static_views")):
             receipt["assumptions"].append(
@@ -1294,8 +1307,16 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             ceiling = ("at or below global 10 and " if limits & 1 else "")
             if limits & 2:
                 ceiling += "at or below 8 MiB and "
+            size = f"{scratch}-byte writable scratch area"
+            if receipt["wasm"].get("recursive"):
+                # Nested calls stack their frames, and each one needs its own.
+                root = captured.evidence["functions"][0]
+                calls, table = query_bound(root, root)
+                limit = f"one more than the rows of p{table}" if calls is None else str(calls)
+                size = (f"writable scratch area with {scratch} bytes for each call of {root['function']} that is active "
+                        f"at the same time (counting the first call, there can be at most {limit}),")
             receipt["assumptions"].append(
-                f"Global 0 starts a disjoint {scratch}-byte writable scratch area ending {ceiling}"
+                f"Global 0 starts a disjoint {size} ending {ceiling}"
                 "within the current memory of fewer than 65536 pages. Scratch contents may change.")
         if captured.returns_view:
             receipt["assumptions"].append(

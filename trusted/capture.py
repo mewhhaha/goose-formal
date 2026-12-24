@@ -10,6 +10,7 @@ import json
 import re
 
 from . import slots
+from . import general_loops
 from .general_loops import GeneralLoops
 from .loops import loop_limits, stores_words, write_limits
 from .numeral import integer
@@ -463,8 +464,9 @@ def tail_queries(functions):
     root = functions[0]
     layout, plan = root.get("projected"), root["tail_query"]
     require(layout and not layout.get("others") and len(layout["observed"]) == 2
-            and root["params"] == [layout["id"], 5] and root["slots"] == [0, 1] and root["results"] == [1]
-            and root.get("walk") == [0, plan["links"]] and root.get("revision") == plan["keys"] != plan["links"]
+            and root["params"] == [layout["id"], 5] and len(root["slots"]) == 2 and root["results"] == [1]
+            and root.get("walk") == [root["slots"][0], plan["links"]]
+            and root.get("revision") == plan["keys"] != plan["links"]
             and {plan["keys"], plan["links"]} == {f["ordinal"] for f in layout["observed"] if "table" in f}
             and not any(k in root for k in ("fold", "descent", "descent_query", "receiver_walk", "guarded_scan"))
             and len({plan["target"], plan["loop"], plan["stop"]}) == 3,
@@ -494,15 +496,66 @@ def tail_queries(functions):
 
 def self_calls(function):
     """Call sites of a nested query that refer to the query itself."""
+    if "tail_query" in function:
+        return 1
     fold = function.get("fold", {})
     if "descent" in function or "direct" in fold:
         return 2
     return 3 if "branches" in fold else int(bool(fold))
 
 
+def frame_queries(functions):
+    """Every query that a frame query reaches, on its own pair of tables.
+
+    The frame query calls itself from field loops and from one helper,
+    whose body is inlined at its call. Each other query starts with fresh
+    budgets, taken from the lengths of the caller's tables.
+    """
+    root = functions[0]
+    layout, plan = root.get("projected"), root["frame"]
+    require(layout and not layout.get("others") and len(layout["observed"]) == 2
+            and root["params"] == [layout["id"], 5] and root["slots"] == [0, 1] and root["results"] == [5]
+            and root.get("walk") == [0, plan["links"]] and root.get("revision") == plan["keys"] != plan["links"]
+            and {plan["keys"], plan["links"]} == {f["ordinal"] for f in layout["observed"] if "table" in f}
+            and not any(k in root for k in ("fold", "descent", "descent_query", "tail_query", "receiver_walk", "guarded_scan"))
+            and plan["targets"] and len(set(plan["targets"])) == len(plan["targets"])
+            and plan["loops"] and len(set(plan["loops"])) == len(plan["loops"]),
+            "expected one frame query over a pair of tables")
+    helper = functions[plan["helper"]] if 0 < plan.get("helper", 0) < len(functions) else {}
+    require(helper and helper["index"] == plan["helper"]
+            and all(helper.get(k) == root.get(k) for k in ("params", "results", "revision", "projected"))
+            and helper.get("walk") == [helper["slots"][0], plan["links"]]
+            and not any(k in helper for k in ("fold", "descent", "descent_query", "tail_query", "receiver_walk", "guarded_scan", "frame")),
+            "expected a helper that passes the caller's tables back")
+    recursive = ("fold", "descent", "guarded_scan", "tail_query")
+    nested = [f for f in functions[1:] if any(k in f for k in recursive)]
+    for f in nested:
+        fold = f.get("fold", {})
+        mode = [1] if "stop" in fold and len(f["params"]) == 3 else []
+        kinds = [k for k in recursive if k in f]
+        require(f["projected"]["id"] == layout["id"] and f["params"] == [layout["id"], 5, *mode]
+                and f.get("walk") == [f["slots"][0], plan["links"]] and "depth" not in fold and len(kinds) == 1
+                and not any(k in f for k in ("frame", "descent_query", "receiver_walk")),
+                "nested query receiver or traversal mismatch")
+        inner = f[kinds[0]] if kinds != ["guarded_scan"] else {}
+        require(inner.get("links", plan["links"]) == plan["links"] and inner.get("keys", plan["keys"]) == plan["keys"],
+                "nested recursive query must use the caller's tables")
+        if "descent" in f:
+            require(f["results"] == [1] and "revision" not in f and len(set(inner["targets"])) == 2,
+                    "expected a nested recursive search")
+        else:
+            require(f.get("revision") == plan["keys"] and f["results"] == ([5] if fold and "stop" not in fold else [1])
+                    and ("branches" not in fold or len(fold["branches"]) == 3),
+                    "nested recursive query must return the caller's table")
+    # A guarded scan does not enter itself. It keeps its own field loop.
+    return [f for f in nested if "guarded_scan" not in f]
+
+
 def nested_queries(functions):
     """The caller and recursive queries must share one fixed pair of tables."""
     root = functions[0]
+    if "frame" in root:
+        return frame_queries(functions)
     if "tail_query" in root:
         return tail_queries(functions)
     recursions, _ = called_queries(functions)
@@ -624,21 +677,24 @@ def loop_budgets(functions):
 def query_loops(functions):
     """The limit of every loop, in terms of the query's parameters, or None without such limits."""
     root = functions[0]
-    observed, index = {}, 0
+    observed, texts, index = {}, set(), 0
     for record, slot in zip(projected_records(root), record_slots(root)):
         for field in leaves(record):
             if "table" in field:
                 observed[slot, field["ordinal"]] = index
+                if packed_bytes(field["table"]):
+                    texts.add(index)
             index += 1
     # The fields of the records come before the other arguments.
     slices, records, lengths = slice_tables(root), record_positions(root), {}
     for i, ty in enumerate(root["params"]):
-        if i in records:
+        if i in records or i in root.get("same", [])[:1]:
             continue
-        if ty == 12 or ty in slices:
-            lengths[i] = "bytes" if ty == 12 else "rows", index
+        text = ty == 12 or ty in (root.get("slice_id"), root.get("frozen_slice_id"))
+        if text or ty in slices:
+            lengths[i] = "bytes" if text else "rows", index
         index += 1
-    return loop_limits(functions, observed, lengths)
+    return loop_limits(functions, observed, lengths, texts)
 
 
 def search_parameter(function):
@@ -660,8 +716,8 @@ def limited_queries(functions):
     require(layout and not layout.get("others") and root["results"] == [1]
             and all(root.get(k) is None or root.get(k) is False for k in kinds)
             and not any(k in f for f in functions[1:] for k in ("nest", "fold", "descent", "descent_query", "tail_query", "receiver_walk"))
-            and all(f.get("projected", {}).get("id") == layout["id"] for f in queries),
-            "expected a read-only predicate as the caller of recursive queries")
+            and all(f.get("projected", {}).get("id") == layout["id"] and f["results"] == [1] for f in queries),
+            "expected read-only predicates as the recursive queries and their caller")
     return queries
 
 
@@ -764,6 +820,15 @@ class Capture:
             record = f"S.put({inner['ordinal']}n, {record}, S.blank())"
         return record
 
+    def procedure_run(self, target, prefix, args, limits=()):
+        """The run of a procedure along its plan, with the limits of its loops if it has any."""
+        how = target["procedure"]
+        keys = "[" + ", ".join(f"{f['ordinal']}n" for f in self.written_fields) + "]"
+        place = f"{self.record_positions[self.written]}n, "
+        run = f"run_looped({place}" if limits else "run_procedure(" if len(self.records) == 1 else f"run_beside({place}"
+        return (f"W.{run}{how['depth']}n, {args}, {prefix}plan(), {keys}, "
+                f"{', '.join([spare_room(target), str(how['stack']) + 'n', *limits])})")
+
     def loop_arguments(self, target):
         """The width and the limits of a query with a limit for each loop."""
         limits = query_loops(self.evidence["functions"])
@@ -801,7 +866,10 @@ class Capture:
                 return f"W.calling({args}, [{', '.join(items)}], {visits})"
             code = f"W.attached({prefix}code(), [{', '.join(items)}], {visits})" if items else f"{prefix}code()"
             root = self.evidence["functions"][0]
-            return (f"W.limited_calls({code}, {prefix}inputs({vals}), m, {prefix}recursion(), {len(root['params'])}n, "
+            if "scratch_bytes" in target:
+                require(not items, "a stack frame beside a query with other recursive queries")
+            runner = "W.limited_frames" if "scratch_bytes" in target else "W.limited_calls"
+            return (f"{runner}({code}, {prefix}inputs({vals}), m, {prefix}recursion(), {len(root['params'])}n, "
                     f"{bounded(root)}, {visits})")
         keys = search_parameter(self.evidence["functions"][0])
         if nest := self.evidence["functions"][0].get("nest"):
@@ -813,6 +881,8 @@ class Capture:
             return (f"W.nested_entry({args}, {prefix}target{index}(), {prefix}callee{index}(), "
                     f"{len(entry['params'])}n, {entry['nest']['limit']}n, p{bound})")
         if (limits := self.loop_arguments(target)) is not None:
+            if self.emission:
+                return self.procedure_run(target, prefix, args, limits)
             runner = "listing" if any("work_list" in f for f in self.evidence["functions"]) else "looped"
             return f"W.{runner}({args}, {', '.join(limits)})"
         if (budgets := loop_budgets(self.evidence["functions"])) is not None:
@@ -844,6 +914,10 @@ class Capture:
                 entry = self.record_input(self.projected, 0)
                 if self.results:
                     if bound is not None:
+                        if "frame" in self.evidence["functions"][0]:
+                            return (f"W.pair_query({args}, {prefix}recursion(), {prefix}helper(), "
+                                    f"{prefix}callee{target['helper']}(), {prefix}queries(), "
+                                    f"p{i}, {self.revision}n, {entry}, p{bound})")
                         if "tail_query" in self.evidence["functions"][0]:
                             return (f"W.tail_query({args}, {prefix}recursion(), {prefix}queries(), "
                                     f"p{i}, {self.revision}n, {entry}, p{bound})")
@@ -906,11 +980,7 @@ class Capture:
         if self.link:
             return f"W.run_links({args})"
         if self.emission and self.emission.get("procedure"):
-            how = target["procedure"]
-            keys = "[" + ", ".join(f"{f['ordinal']}n" for f in self.written_fields) + "]"
-            run = "run_procedure(" if len(self.records) == 1 else f"run_beside({self.record_positions[self.written]}n, "
-            return (f"W.{run}{how['depth']}n, {args}, {prefix}plan(), {keys}, "
-                    f"{spare_room(target)}, {how['stack']}n)")
+            return self.procedure_run(target, prefix, args)
         if self.emission and "calls" in self.emission:
             return f"W.run_emission({args}, {emission_sites(target)}, {self.field_keys}, {target['spare_bytes']}n)"
         if self.emission and "sequence" in self.emission:
@@ -935,6 +1005,8 @@ class Capture:
             code = f"{prefix}code()"
             state = f"W.initial(W.get({slots},{output_position(self.evidence['functions'][0])}n))"
             start = f"W.Run{{{slots},W.EmptyStack{{}},{state}}}"
+            if self.writer.get("deferred"):
+                return f"W.beside_writer({args}, {output_position(self.evidence['functions'][0])}n)"
             if self.writer.get("frames"):
                 return f"W.observe(W.fixed_in({code},{start},m,W.reservation({code})))"
             turns = text_turns(self.evidence["functions"][0])
@@ -1405,9 +1477,11 @@ class Projection(GeneralLoops):
         self.element_store = False
         self.read_tables = set()
         self.edits = {}
+        # The list for the loops of the statement that is read, by function.
+        self.open_loops = {}
         self.idle_loops = 0
         self.free_rows = []
-        self.inner_tables = False
+        self.inner_tables = self.inner_reads = False
         self.pushes = {}
         # A Boolean callee read a table of the record this root writes.
         self.guard_reads = False
@@ -2091,7 +2165,10 @@ class Projection(GeneralLoops):
         return slot, info["ordinal"], True
 
     def inner_table(self, n, holder, scope):
-        """Read a borrowed table through a record stored in the updated one.
+        """Read a borrowed table through a record stored in the parent.
+
+        Such a table may be the caller's own, so it can only be read beside
+        a write if the parent is the updated record.
 
         The parent stays flat. The key of an inner field follows all of the
         parent's own keys and its address is relative to the parent.
@@ -2103,8 +2180,9 @@ class Projection(GeneralLoops):
                 and holder["coerced_type"] == holder["captures"] == -1, "expected implicit dereference")
         slot, parent = self.ref_name(row(self.nodes, deref["left"]), scope)
         field = row(self.nodes, holder["symbol"])
-        require("observed" in parent and slot in self.editable and row(self.types, parent["id"])["flags"] == 0,
-                "expected an embedded record of an updated one")
+        updated = slot in self.editable
+        require("observed" in parent and row(self.types, parent["id"])["flags"] in ((0,) if updated else (0, 4))
+                and (updated or not by_value(parent)), "expected an embedded record of a borrowed one")
         require(deref["type_id"] == parent["element"] and field["id"] in parent["fields"]
                 and self.record(field)["text"] == name["text"]
                 and field["type_id"] == holder["type_id"], "field does not belong to reference")
@@ -2135,6 +2213,7 @@ class Projection(GeneralLoops):
             parent["observed"].append(present)
             parent["observed"].sort(key=lambda f: f["ordinal"])
         self.inner_tables = True
+        self.inner_reads |= not updated
         return f"G.Member{{{slot}n, {info['ordinal']}n}}", present["table"]
 
     def table_layout(self, ty):
@@ -2211,7 +2290,7 @@ class Projection(GeneralLoops):
                     "expected implicit array dereference")
         else:
             base = n
-            require(row(self.types, n["type_id"])["kind"] in (5, 6) or n["kind"] == 17 and n["symbol"] in self.views,
+            require(row(self.types, n["type_id"])["kind"] in (5, 6) or n["kind"] == 17 and (n["symbol"] in self.views or n["symbol"] in self.same),
                     "expected table storage")
         if base["kind"] == 17 and base["symbol"] in self.local_lists:
             return self.local_list(base, scope)
@@ -3273,6 +3352,9 @@ class Projection(GeneralLoops):
                 # Early hits precede the first write, but must return the
                 # original receiver through the same ABI as a cache miss.
                 self.revising.add(key)
+                if fn["flags"] & 16 and entry["params"] == [projected["id"], 5] and results == [5]:
+                    if len(self.active) == 1 and self.indirect(fn, statements):
+                        entry["frame"] = {"loops": [], "targets": []}
                 if fn["flags"] & 16 and entry["params"] == [projected["id"], 5] and results == [1]:
                     if plan := self.descent_query(fn, statements):
                         entry["descent_query"] = plan
@@ -3282,10 +3364,10 @@ class Projection(GeneralLoops):
                     and statements[-2]["kind"] == 28 and statements[-3]["kind"] == 27):
                 entry["descent"] = {"loop": statements[-2]["id"], "targets": [],
                                     "row": statements[0]["symbol"]}
-            elif (projected and fn["flags"] & 16 and key not in self.revising and results == [1]
+            elif (projected and fn["flags"] & 16 and key not in self.revising and results in ([1], [5])
                     and entry["params"] == [projected["id"], 5, 5] and (last := self.last_depth(params, statements)) is not None):
                 entry["deep"] = {"last": last, "targets": []}
-            elif (projected and fn["flags"] & 16 and key not in self.revising and results == [1]
+            elif (projected and fn["flags"] & 16 and key not in self.revising and results in ([1], [5])
                     and 1 < len(entry["params"]) < 6 and set(entry["params"][1:]) == {5} and "descent" not in entry
                     and (len(params) < 4 or self.depth_limit(statements[0], params[-1]) is None)
                     and (index := self.row_bound(params, statements)) is not None):
@@ -3312,6 +3394,7 @@ class Projection(GeneralLoops):
         require(self.idle_loops == before[0] or key == next(iter(self.functions)) and "idle_loops" in entry,
                 "a growth loop needs the entry condition of the checked function")
         stepped = "steps" in entry.get("emission", {})
+        found = found and not (self.inner_reads and results)
         require(not (self.flag_columns & set(slots) or found) or "keyed" in entry or stepped,
                 "expected fixed-length embedded tables")
         require(key not in self.borrowed_rows or "keyed" in entry or "resized" in entry or stepped,
@@ -3395,7 +3478,7 @@ class Projection(GeneralLoops):
             # query and the field search keep the link table's own budget.
             plan = entry["tail_query"]
             plan.update(keys=entry["revision"])
-            tail_queries(list(self.functions.values()))
+            tail_queries([entry, *(f for k, f in self.functions.items() if k in self.callees[key])])
             fold = f"fold{entry['index']}()"
             require(tree.count("G.Recur{}") == 1 and tree.count(fold) == 1 and plan["links"] != plan["keys"],
                     "expected one recursive query and one field search")
@@ -3403,6 +3486,19 @@ class Projection(GeneralLoops):
                                     + tree.replace(fold, "fields"))
             tree = (f"G.RankedTree{{{entry['slots'][0]}n, {plan['keys']}n, "
                     f"{plan['links']}n, region{entry['index']}({fold})}}")
+        if "frame" in entry:
+            plan = entry["frame"]
+            plan.update(keys=entry["revision"])
+            frame_queries(list(self.functions.values()))
+            folds = {f"fold{entry['index']}{x}()": f"fields{x}" for x in "abcd"[:len(plan["loops"])]}
+            region = tree
+            for call, param in folds.items():
+                require(tree.count(call) == 1, "expected exactly one occurrence of each field traversal")
+                region = region.replace(call, param)
+            params_ = ", ".join(f"{param}: G.Expr" for param in folds.values())
+            self.definitions.append(f"def region{entry['index']}({params_}) -> G.Expr:\n  {region}")
+            tree = (f"G.RankedTree{{{entry['slots'][0]}n, {plan['keys']}n, "
+                    f"{plan['links']}n, region{entry['index']}({', '.join(folds)})}}")
         if "fold" in entry:
             require("links" in entry["fold"], "expected a recursive field loop")
             require(entry["fold"]["links"] != entry["revision"], "recursive fold cannot mutate its links")
@@ -3437,7 +3533,7 @@ class Projection(GeneralLoops):
             writer["scratch_call"] = True
         # A caller that hands its own buffer to a decimal writer sets those
         # calls aside, like a caller that owns the buffer in a record.
-        if (writer and not projected and len(self.active) == 1 and "scratch_loops" not in writer and "loop_bound" not in writer
+        if (writer and len(self.active) == 1 and "scratch_loops" not in writer and "loop_bound" not in writer
                 and any(f is not entry and f.get("writer", {}).get("scratch_loops") for f in self.functions.values())):
             writer["deferred"] = True
         # A long body with no value argument passes literals to outlined
@@ -4032,6 +4128,9 @@ class Projection(GeneralLoops):
                             or self.steps and value["type_id"] in (1, 4) and entry["results"] == [value["type_id"]],
                             "expected a returned number")
                     return done(f"G.Return{{{answer(self.term(value['id'], scope))}}}")
+            if self.steps and value is None and self.only_computes(n, scope):
+                self.compute_locals(fn, n, scope, entry, steps, answer, final)
+                continue
             if n["kind"] == 27:
                 require(n["type_id"] == 0 and n["coerced_type"] == n["captures"] == -1
                         and row(self.nodes, n["left"])["type_id"] == 1, "expected a boolean guard")
@@ -4134,7 +4233,7 @@ class Projection(GeneralLoops):
             if n["kind"] == 10:
                 require(n["right"] >= 0 and (n["type_id"] == 5 or self.steps and n["type_id"] in (1, 4, 6, 8))
                         and row(self.nodes, n["right"])["type_id"] == n["type_id"]
-                        and not n["flags"] & (1 | (1 << 23)), "expected an immutable i64 name")
+                        and not n["flags"] & ((1 << 23) | (not self.steps)), "expected an immutable i64 name")
                 call = row(self.nodes, n["right"])
                 bound = n
             if value is not None and entry["results"]:
@@ -4143,18 +4242,58 @@ class Projection(GeneralLoops):
             self.lift(fn, call, scope, entry, steps, spend)
             if bound is not None and role is None:
                 term = self.term(call["id"], scope)
-                slot = self.bind(fn, bound, 10, scope)
+                slot = self.bind(fn, bound, 10, scope, mutable=bool(bound["flags"] & 1))
                 steps.append(f"G.Let{{{slot}n, G.Share{{{term}}}, ")
                 continue
             require(role is not None, "expected a direct emission call")
             number = self.instruct(fn, call, role, scope, entry, steps, spend, bound is not None or bool(value and entry["results"]))
             if bound is not None:
-                slot = self.bind(fn, bound, 10, scope)
+                slot = self.bind(fn, bound, 10, scope, mutable=bool(bound["flags"] & 1))
                 steps.append(f"G.Let{{{slot}n, G.Share{{{number}}}, ")
             elif value is not None and entry["results"]:
                 return done(f"G.Return{{{answer(number)}}}")
         require(not final or not entry["results"], "missing final return")
         return done(answer())
+
+    def only_computes(self, n, scope):
+        """Whether a statement changes nothing but locals: a loop, an assignment to a name, or an if around them."""
+        if n["kind"] not in (27, 28, 29, 36):
+            return False
+        inside = [*self.below(n)]
+        changes = [m for m in inside if m["kind"] == 36]
+        if any(row(self.nodes, m["left"])["kind"] != 17 for m in changes) or any(
+                m["kind"] == 20 and self.emission_role(m) in EMITTED for m in inside):
+            return False
+        return any(m["kind"] in (28, 29) for m in inside) or any(row(self.nodes, m["left"])["symbol"] in scope for m in changes)
+
+    def compute_locals(self, fn, n, scope, entry, steps, answer, final):
+        """Run such a statement as one value: the locals that it changes.
+
+        If it can return, the value is a pair of a flag and either the answer
+        or those locals. The record stays as it is, and the statements behind
+        it are read once.
+        """
+        inside = [*self.below(n)]
+        changed = sorted({self.bindings[row(self.nodes, m["left"])["symbol"]]["slot"] for m in inside
+                          if m["kind"] == 36 and row(self.nodes, m["left"])["symbol"] in scope})
+        returns = any(m["kind"] == 33 for m in inside)
+        require(final or not returns, "return inside a nested branch")
+        if "loops" not in entry:
+            require(not entry["index"], "expected loops in the checked function")
+            self.start_loops(fn)
+        done = f"G.Pair{{G.Boolean{{False{{}}}}, {general_loops.state(changed)}}}" if returns else general_loops.state(changed)
+        # The sentinel in place of an enclosing loop gives a loop found here a value.
+        tree = self.loop_statements(fn, [n], scope.copy(), general_loops.Place(
+            entry["results"], entry["loops"], end=done, loop=n, valued=returns))
+        self.open_loops[fn["id"]] = entry["loops"]
+        slot = self.hidden_slot(fn, -1 - n["left"], n)
+        steps.append(f"G.Let{{{slot}n, {tree}, ")
+        value = f"G.Name{{{slot}n}}"
+        if returns:
+            value = f"G.Second{{{value}}}"
+            result = answer(value if entry["results"] else None)
+            steps.append(f"G.If{{G.First{{G.Name{{{slot}n}}}}, G.Return{{{result}}}, ")
+        steps.extend(f"G.Let{{{k}n, {part}, " for k, part in general_loops.parts(changed, value))
 
     def append_slice(self, call, scope, entry):
         """Append a whole byte slice parameter to a byte field of the record."""
@@ -7551,6 +7690,8 @@ class Projection(GeneralLoops):
             if plan and n["symbol"] == fn["symbol"]:
                 require(plan["target"] == n["id"], "recursive call graph")
                 return self.call(n, scope, recursive=fn)
+            if self.framed(n) is not None:
+                return self.frame_call(fn, n, scope)
             if n["symbol"] == fn["symbol"] and "tail_query" in self.functions[fn["id"]]:
                 plan = self.functions[fn["id"]]["tail_query"]
                 args = list(chain(self.nodes, n["first"]))
@@ -7565,6 +7706,19 @@ class Projection(GeneralLoops):
             prefixes = []
             answer = self.query_value(fn, arg, scope, prefixes)
             result = self.call(n, scope, forward=(fn, None), paired=True, answer=answer)
+            for step in reversed(prefixes):
+                result = f"{step} {result}}}"
+            return result
+        sign = {("+", 21): "Plus", ("-", 22): "Minus"}.get((t["text"], n["integer"]))
+        if n["kind"] == 19 and sign and "frame" in self.functions[fn["id"]]:
+            # Both operands of an i64 sum, strictly from left to right.
+            sides = [row(self.nodes, n[k]) for k in ("left", "right")]
+            require(t["kind"] == n["integer"] and n["type_id"] == 5 and all(x["type_id"] == 5 for x in sides),
+                    "expected signed query arithmetic")
+            prefixes = []
+            x, y = (self.query_value(fn, side, scope, prefixes) for side in sides)
+            self.arithmetic = True
+            result = pair(f"G.Compute{{S.{sign}{{}}, False{{}}, {x}, {y}}}")
             for step in reversed(prefixes):
                 result = f"{step} {result}}}"
             return result
@@ -7644,7 +7798,8 @@ class Projection(GeneralLoops):
         A search that calls its own function for each field is not one."""
         entry = self.functions[fn["id"]]
         if (n["kind"] != 27 or n["third"] >= 0 or not fn["flags"] & 16 or fn["id"] not in self.revising
-                or entry["index"] or entry["results"] != [1] or entry["params"] != [entry["projected"]["id"], 5]
+                or (entry["index"] and "frame" not in next(iter(self.functions.values())))
+                or entry["results"] != [1] or entry["params"] != [entry["projected"]["id"], 5]
                 or "tail_query" in entry or "descent_query" in entry):
             return False
         items = list(chain(self.nodes, row(self.nodes, n["right"])["first"]))
@@ -7661,6 +7816,56 @@ class Projection(GeneralLoops):
                     return True
                 pending.extend(n[k] for k in ("left", "right", "third", "first", "next"))
         return False
+
+    def indirect(self, fn, statements):
+        """Find a call to a helper that calls this function back."""
+        pending, seen = [*statements], set()
+        while pending:
+            n = pending.pop()
+            if n["id"] in seen:
+                continue
+            seen.add(n["id"])
+            if n["kind"] == 20 and n["symbol"] >= 0 and n["symbol"] != fn["symbol"]:
+                target = row(self.symbols, n["symbol"])["node"]
+                callee = row(self.nodes, target) if target >= 0 else None
+                if callee and callee["kind"] == 3 and callee["right"] >= 0:
+                    last = [s for s in chain(self.nodes, row(self.nodes, callee["right"])["first"])][-1:]
+                    if last and last[0]["kind"] == 33 and last[0]["first"] >= 0:
+                        call = row(self.nodes, last[0]["first"])
+                        if call["kind"] == 20 and call["symbol"] == fn["symbol"]:
+                            return True
+            pending.extend(row(self.nodes, n[k]) for k in ("left", "right", "third", "first", "next") if n[k] >= 0)
+        return False
+
+    def framed(self, call):
+        """The entry of the frame query that this call reaches, if it is running."""
+        target = row(self.symbols, call["symbol"])["node"] if call["symbol"] >= 0 else -1
+        entry = self.functions.get(target)
+        return entry if entry and target in self.active and "frame" in entry else None
+
+    def frame_call(self, fn, call, scope):
+        """A recursive call from the frame query, or from its inlined helper.
+
+        The key can be any i64. The budgets bound the depth, and a call
+        beyond them faults, so the key needs no syntactic measure.
+        """
+        entry = self.framed(call)
+        plan = entry["frame"]
+        require(call["id"] not in plan["targets"] and (fn["id"] == entry["root"] or self.active_last(fn)),
+                "expected a frame query from its own body or helper")
+        require("revision" in entry, "expected a cached query before the frame queries")
+        plan["targets"].append(call["id"])
+        if fn["id"] != entry["root"]:
+            helper = self.functions[fn["id"]]
+            require(helper.setdefault("revision", entry["revision"]) == entry["revision"],
+                    "expected an update to the same receiver")
+            require(plan.setdefault("helper", helper["index"]) == helper["index"], "expected one helper of a frame query")
+        return self.call(call, scope, recursive=row(self.nodes, entry["root"]), caller=fn)
+
+    def active_last(self, fn):
+        """Only one helper can stand between the query and its own call."""
+        chain_ = list(self.active)
+        return len(chain_) == 2 and set(chain_) == {fn["id"], next(iter(self.functions))}
 
     def query_value(self, fn, item, scope, prefixes):
         value = self.query(fn, item, scope)
@@ -7890,6 +8095,74 @@ class Projection(GeneralLoops):
         return accumulator, (f"G.Let{{{flag}n, G.Boolean{{False{{}}}}, G.Let{{{step}n, G.Share{{fold{index}()}}, "
                              f"G.Pair{{G.If{{G.First{{G.Name{{{step}n}}}}, {answer}, G.Name{{{accumulator}n}}}}, "
                              f"G.Second{{G.Name{{{step}n}}}}}}}}}}")
+
+    def frame_fold(self, fn, loop, scope):
+        """One field loop of a frame query, with a single i64 accumulator.
+
+        The body can borrow the link row, then updates the accumulator and
+        reads the next link through the receiver that the update returned.
+        """
+        get = lambda i: row(self.nodes, i)
+        entry = self.functions[fn["id"]]
+        plan, owner = entry["frame"], entry["slots"][0]
+        require(self.record(loop)["text"] == "while" and loop["type_id"] == 0 and len(plan["loops"]) < 4
+                and loop["third"] == loop["coerced_type"] == loop["captures"] == -1,
+                "expected an unconverted field loop")
+        gate, block = get(loop["left"]), get(loop["right"])
+        test = self.term(gate["id"], scope)
+        self.record(block)
+        items = list(chain(self.nodes, block["first"]))
+        require(block["kind"] == 11 and block["coerced_type"] == block["captures"] == -1
+                and gate["kind"] == 19 and gate["type_id"] == 1 and len(items) >= 2 and items[-1]["kind"] == 36,
+                "expected a Boolean loop test and a link assignment")
+        advance = items[-1]
+        inner, prefix = scope.copy(), ""
+        body = items[:-1]
+        borrowed = None
+        if body[0]["kind"] == 10 and body[0]["type_id"] not in TYPES:
+            local, init = self.bind_row(fn, body[0], inner)
+            table, borrow = self.local_rows[body[0]["symbol"]]
+            require(borrow and body[0]["symbol"] in self.live_rows and not table.get("revise"),
+                    "expected a live borrow of an immutable link row")
+            prefix, borrowed = f"G.Let{{{local}n, {init}, ", body[0]["symbol"]
+            body = body[1:]
+        outer = {self.bindings[s]["slot"] for s in scope if self.bindings[s]["type"] == "i64"
+                 and get(self.bindings[s]["node"])["flags"] & 1}
+        require(body, "expected an accumulator update")
+        accumulator, selected = self.choice_block(fn, body, inner, True)
+        cursor, nxt = self.local_assign(advance, inner)
+        current, link = get(advance["left"]), get(advance["right"])
+        require(advance["integer"] == 36 and get(gate["left"])["symbol"] == current["symbol"]
+                and link["kind"] == 21 and accumulator in outer and cursor != accumulator,
+                "expected a signed cursor and one mutable accumulator")
+        self.loop_cursor(loop, current["symbol"])
+        # The link comes from the row at the cursor, either borrowed at the
+        # start of this visit or indexed again after the update.
+        base = get(link["left"])
+        if borrowed is not None:
+            require(base["kind"] == 18 and get(base["left"])["symbol"] == borrowed, "expected the borrowed row's link")
+            source = get(get(row(self.nodes, self.bindings[borrowed]["node"])["right"])["left"])
+        else:
+            source, table = base, self.row_index(base, inner)[1]
+        key = get(source["right"])
+        slot, links = self.walk_table(entry, table)
+        require(source["kind"] == 22 and key["kind"] == 17 and key["symbol"] == current["symbol"]
+                and slot == owner and not table.get("revise") and plan.setdefault("links", links) == links,
+                "expected a link indexed by the current cursor")
+        temp = len(self.bindings)
+        require(-1 - block["id"] not in self.bindings, "reused loop state")
+        self.bindings[-1 - block["id"]] = {"slot": temp, "type": "effect", "owner": fn["id"],
+                                           "name": None, "node": block["id"]}
+        step = (f"{prefix}G.Let{{{temp}n, {selected}, G.Let{{{owner}n, G.Second{{G.Name{{{temp}n}}}}, "
+                f"G.Pair{{G.Name{{{temp}n}}, {nxt}}}}}}}{'}' if prefix else ''}")
+        suffix = f"{entry['index']}{'abcd'[len(plan['loops'])]}"
+        plan["loops"].append(loop["id"])
+        self.definitions.extend([f"def gate{suffix}() -> G.Expr:\n  {test}",
+                                 f"def step{suffix}() -> G.Expr:\n  {step}",
+                                 f"def fold{suffix}() -> G.Expr:\n  "
+                                 f"G.Fold{{{owner}n, {cursor}n, {accumulator}n, {temp}n, "
+                                 f"gate{suffix}(), step{suffix}()}}"])
+        return accumulator, f"fold{suffix}()"
 
     def aggregate_root(self, fn, statements, entry):
         """The query, preparation and both publications use the same key."""
@@ -8242,66 +8515,7 @@ class Projection(GeneralLoops):
             actions = list(chain(self.nodes, n["first"]))
             if len(actions) == 1:
                 return self.local_choice(actions[0], scope, fn, carry=carry)
-            require(fn is not None, "expected one local writer update")
-            inner = scope.copy()
-            outer = {self.bindings[s]["slot"] for s in scope}
-            result = None
-            prefixes = []
-            for item in actions:
-                tail = carry and "tail_query" in self.functions[fn["id"]]
-                if tail and (item["kind"] == 28 or item["kind"] in (27, 36) and self.changes_receiver(fn, item)):
-                    # The search flag is local to this block. Only the
-                    # conditional after it can assign the outer result.
-                    slot, value = (self.query_search(fn, item, inner) if item["kind"] == 28 else
-                                   self.local_choice(item, inner, fn, linked=True, carry=True))
-                    if slot in outer:
-                        require(result in (None, slot), "expected one outer branch result")
-                        result = slot
-                    self.save_result(fn, item, slot, f"G.Share{{{value}}}", prefixes)
-                    continue
-                if tail and item["kind"] == 10 and self.changes_receiver(fn, row(self.nodes, item["right"])):
-                    init = row(self.nodes, item["right"])
-                    require(item["type_id"] == init["type_id"] == 1 and not item["flags"] & (1 | 1 << 23),
-                            "expected an immutable query answer")
-                    value = self.query_value(fn, init, inner, prefixes)
-                    slot = self.bind(fn, item, 10, inner)
-                    prefixes.append(f"G.Let{{{slot}n, {value},")
-                    continue
-                if item["kind"] == 28 and carry:
-                    slot, value = self.field_fold(fn, item, inner)
-                    require(slot in outer and result in (None, slot), "expected the carried branch result")
-                    result = slot
-                    self.save_result(fn, item, slot, f"G.Share{{{value}}}", prefixes)
-                    continue
-                if item["kind"] == 10:
-                    require(not item["flags"] & (1 << 23) and
-                            row(self.nodes, item["right"])["type_id"] == item["type_id"],
-                            "expected one branch binding without conversion")
-                    if item["type_id"] not in TYPES:
-                        slot, value = self.bind_row(fn, item, inner)
-                    else:
-                        value = self.term(item["right"], inner)
-                        slot = self.bind(fn, item, 10, inner, mutable=bool(item["flags"] & 1))
-                else:
-                    require(item["kind"] in (27, 36), f"unsupported branch statement {item['id']}")
-                    nested = carry and self.choice_loop(item)
-                    slot, value = self.local_choice(item, inner, fn, linked=True, carry=nested)
-                    if slot in outer:
-                        require(result in (None, slot), "expected one outer branch result")
-                        result = slot
-                    if nested:
-                        require({"branches", "stop"} & self.functions[fn["id"]].get("fold", {}).keys(),
-                                "expected a nested aggregate choice or field search")
-                        self.save_result(fn, item, slot, f"G.Share{{{value}}}", prefixes)
-                        continue
-                prefixes.append(f"G.Let{{{slot}n, {value},")
-            require(result is not None, "missing local branch result")
-            tree = f"G.Name{{{result}n}}"
-            if carry:
-                tree = f"G.Pair{{{tree}, G.Name{{{receiver}n}}}}"
-            for prefix in reversed(prefixes):
-                tree = f"{prefix}\n    {tree}}}"
-            return result, f"G.Block{{{tree}}}"
+            return self.choice_block(fn, actions, scope, carry)
         require(n["kind"] == 27 and row(self.nodes, n["left"])["type_id"] == 1
                 and row(self.nodes, n["right"])["kind"] == 11, "expected a local update branch")
         prefixes = []
@@ -8321,6 +8535,72 @@ class Projection(GeneralLoops):
         for step in reversed(prefixes):
             value = f"{step} {value}}}"
         return slot, value
+
+    def choice_block(self, fn, actions, scope, carry):
+        """Locals of one block, then the single outer scalar that it updates."""
+        require(fn is not None, "expected one local writer update")
+        receiver = self.functions[fn["id"]]["slots"][0] if carry else None
+        inner = scope.copy()
+        outer = {self.bindings[s]["slot"] for s in scope}
+        result = None
+        prefixes = []
+        for item in actions:
+            frame = carry and "frame" in self.functions[fn["id"]]
+            tail = carry and "tail_query" in self.functions[fn["id"]] or frame
+            if tail and (item["kind"] == 28 or item["kind"] in (27, 36) and self.changes_receiver(fn, item)):
+                # The search flag is local to this block. Only the
+                # conditional after it can assign the outer result.
+                slot, value = ((self.frame_fold if frame else self.query_search)(fn, item, inner)
+                               if item["kind"] == 28 else
+                               self.local_choice(item, inner, fn, linked=True, carry=True))
+                if slot in outer:
+                    require(result in (None, slot), "expected one outer branch result")
+                    result = slot
+                self.save_result(fn, item, slot, f"G.Share{{{value}}}", prefixes)
+                continue
+            if tail and item["kind"] == 10 and self.changes_receiver(fn, row(self.nodes, item["right"])):
+                init = row(self.nodes, item["right"])
+                require(item["type_id"] == init["type_id"] == (5 if frame else 1) and not item["flags"] & (1 | 1 << 23),
+                        "expected an immutable query answer")
+                value = self.query_value(fn, init, inner, prefixes)
+                slot = self.bind(fn, item, 10, inner)
+                prefixes.append(f"G.Let{{{slot}n, {value},")
+                continue
+            if item["kind"] == 28 and carry:
+                slot, value = self.field_fold(fn, item, inner)
+                require(slot in outer and result in (None, slot), "expected the carried branch result")
+                result = slot
+                self.save_result(fn, item, slot, f"G.Share{{{value}}}", prefixes)
+                continue
+            if item["kind"] == 10:
+                require(not item["flags"] & (1 << 23) and
+                        row(self.nodes, item["right"])["type_id"] == item["type_id"],
+                        "expected one branch binding without conversion")
+                if item["type_id"] not in TYPES:
+                    slot, value = self.bind_row(fn, item, inner)
+                else:
+                    value = self.term(item["right"], inner)
+                    slot = self.bind(fn, item, 10, inner, mutable=bool(item["flags"] & 1))
+            else:
+                require(item["kind"] in (27, 36), f"unsupported branch statement {item['id']}")
+                nested = carry and self.choice_loop(item)
+                slot, value = self.local_choice(item, inner, fn, linked=True, carry=nested)
+                if slot in outer:
+                    require(result in (None, slot), "expected one outer branch result")
+                    result = slot
+                if nested:
+                    require({"branches", "stop"} & self.functions[fn["id"]].get("fold", {}).keys(),
+                            "expected a nested aggregate choice or field search")
+                    self.save_result(fn, item, slot, f"G.Share{{{value}}}", prefixes)
+                    continue
+            prefixes.append(f"G.Let{{{slot}n, {value},")
+        require(result is not None, "missing local branch result")
+        tree = f"G.Name{{{result}n}}"
+        if carry:
+            tree = f"G.Pair{{{tree}, G.Name{{{receiver}n}}}}"
+        for prefix in reversed(prefixes):
+            tree = f"{prefix}\n    {tree}}}"
+        return result, f"G.Block{{{tree}}}"
 
     def scratch_prefix(self, fn, block, statements, outer, out):
         """Pass both fresh locals to an actual checked callee, then consume its final cursor."""
@@ -8617,18 +8897,31 @@ class Projection(GeneralLoops):
                 "expected assignment to a local name")
         binding = self.bindings[sym]
         decl = row(self.nodes, binding["node"])
-        if query is None and (token["text"], n["integer"]) == ("--", 35):
+        step = {("--", 35): "Minus", ("++", 34): "Plus"}.get((token["text"], n["integer"]))
+        if query is None and step:
             require(decl["kind"] == 10 and decl["flags"] & 1 and lhs["type_id"] == decl["type_id"] == 5
-                    and n["right"] == n["first"] == n["third"] == -1, "expected decrement of a mutable i64 local")
+                    and n["right"] == n["first"] == n["third"] == -1, "expected a step of a mutable i64 local")
             self.arithmetic = True
             slot = binding["slot"]
-            return slot, f"G.Compute{{S.Minus{{}}, False{{}}, G.Name{{{slot}n}}, G.Integer{{1n}}}}"
+            return slot, f"G.Compute{{S.{step}{{}}, False{{}}, G.Name{{{slot}n}}, G.Integer{{1n}}}}"
         rhs = row(self.nodes, n["right"])
         widen = n["integer"] == 36 and lhs["type_id"] == 5 and rhs["type_id"] == 4
         require(decl["kind"] == 10 and decl["flags"] & 1 and lhs["type_id"] in TYPES
                 and lhs["type_id"] == decl["type_id"] and (widen or lhs["type_id"] == rhs["type_id"]),
                 "expected a compatible mutable local assignment")
         slot = binding["slot"]
+        if query is not None and (token["text"], n["integer"], lhs["type_id"]) == ("+=", 26, 5) and (
+                "frame" in self.functions[query["id"]]):
+            # The local cannot change during the call, so reading it after
+            # the right side gives the value from before.
+            prefixes = []
+            value = self.query_value(query, rhs, scope, prefixes)
+            self.arithmetic = True
+            receiver = self.functions[query["id"]]["slots"][0]
+            value = f"G.Pair{{G.Compute{{S.Plus{{}}, False{{}}, G.Name{{{slot}n}}, {value}}}, G.Name{{{receiver}n}}}}"
+            for step in reversed(prefixes):
+                value = f"{step} {value}}}"
+            return slot, value
         if query is not None:
             require(token["text"] == "=" and n["integer"] == 36 and not widen,
                     "expected an ordinary query assignment")
@@ -9240,7 +9533,8 @@ class Projection(GeneralLoops):
                 if self.changes_receiver(fn, n):
                     slot, value = self.local_assign(n, scope, query=fn)
                     self.save_result(fn, n, slot, f"G.Share{{{value}}}", prefixes)
-                elif "branches" in self.functions[fn["id"]].get("fold", {}):
+                elif ("branches" in self.functions[fn["id"]].get("fold", {})
+                      or "frame" in self.functions[fn["id"]]):
                     entry = self.functions[fn["id"]]
                     slot = entry["slots"][0]
                     field = row(self.nodes, n["left"])
@@ -11021,7 +11315,8 @@ class Projection(GeneralLoops):
             pair = f"G.Pair{{{first}, G.First{{{name}}}}}"
             return f"G.Let{{{slot}n, {outcome}, G.Return{{G.Pair{{{pair}, G.Second{{{name}}}}}}}}}"
         if (results == actual and self.changes_receiver(fn, last)
-                and (last["kind"] != 20 or self.query_argument(fn, last) is not None)):
+                and (last["kind"] != 20 or self.framed(last) is not None
+                     or self.query_argument(fn, last) is not None)):
             self.scalar_exits.add(fn["id"])
             return "G.Return{" + self.query(fn, last, scope) + "}"
         if (entry.get("projected") and results == actual and last["kind"] == 20
@@ -11066,7 +11361,7 @@ class Projection(GeneralLoops):
         return self.term(a["id"], scope, compact=compact)
 
     def call(self, n, scope, results=None, effect=False, forward=None, emission=None, tail=False, recursive=None,
-             paired=False, output=False, prior=None, answer=None, owner=None, lent=None, counting=False):
+             paired=False, output=False, prior=None, answer=None, owner=None, lent=None, counting=False, caller=None):
         symbol = row(self.symbols, n["symbol"])
         args = list(chain(self.nodes, n["first"]))
         if symbol["flags"] & 64:
@@ -11149,7 +11444,8 @@ class Projection(GeneralLoops):
             depth = "depth" in self.functions[recursive["id"]].get("fold", {})
             count = len(self.functions[fn["id"]]["params"]) if paired or nest or deep is not None else 3 if depth else 2
             require(fn["id"] == recursive["id"] and fn["id"] in self.active and len(args) == count
-                    and args[0]["kind"] == 17 and args[0]["symbol"] == row(self.nodes, fn["first"])["symbol"],
+                    and args[0]["kind"] == 17
+                    and args[0]["symbol"] == row(self.nodes, (caller or fn)["first"])["symbol"],
                     "expected direct recursion on the original receiver")
             target = self.functions[fn["id"]]
         else:
@@ -11239,6 +11535,8 @@ class Projection(GeneralLoops):
             self.append_counts[root] = self.append_counts.get(root, 0) + target.get("append_count", 1)
         require(lent is None or "word_cell" in target, "expected a callee that updates the local")
         self.forward_span(target, args, scope)
+        self.list_callee(target, self.functions[self.active[-1]])
+        self.bound_from_call(target, args, self.functions[self.active[-1]], scope)
         values = []
         cell = target["word_cell"][0] if "word_cell" in target else None
         borrowed = {} if cell is not None else borrowed_parameters(target)
@@ -11406,6 +11704,26 @@ class Projection(GeneralLoops):
             require(self.record(item)["text"] == text, "expected bytes gathered with a shift and OR")
         self.record(count)
         return low + high
+
+    def upper_first(self, n):
+        """Tell whether an OR puts one widened u32 above another, with the
+        upper one written first."""
+        if not (n["kind"] == 19 and n["integer"] == 50 and n["type_id"] == n["aux"] == 9
+                and n["symbol"] == n["coerced_type"] == n["captures"] == -1):
+            return False
+        shifted, low = (row(self.nodes, n[k]) for k in ("left", "right"))
+        if not (shifted["kind"] == 19 and shifted["integer"] == 43 and shifted["type_id"] == shifted["aux"] == 9
+                and shifted["symbol"] == shifted["coerced_type"] == shifted["captures"] == -1):
+            return False
+        high, count = (row(self.nodes, shifted[k]) for k in ("left", "right"))
+        if not (all(cast["kind"] == 45 and self.gathered(cast) == 32 for cast in (high, low))
+                and count["kind"] == 12 and count["type_id"] == 5
+                and count["coerced_type"] == -1 and count["integer"] == 32):
+            return False
+        for item, text in ((n, "|"), (shifted, "<<"), (high, "as"), (low, "as")):
+            require(self.record(item)["text"] == text, "expected two halves joined with a shift and OR")
+        self.record(count)
+        return True
 
     def join(self, n, scope):
         """Check the precise widening, shift and disjoint OR on two limbs."""
@@ -11897,6 +12215,9 @@ class Projection(GeneralLoops):
                 shifted = row(nodes, n["right"])
                 bits = row(nodes, shifted["right"])["integer"]
                 return f"G.Binary{{S.Join{{{bits}n, True{{}}}}, {term(n['left'])}, {term(shifted['left'])}}}"
+            if self.upper_first(n):
+                high = row(nodes, n["left"])["left"]
+                return f"G.Binary{{S.Join{{32n, False{{}}}}, {term(high)}, {term(n['right'])}}}"
             if n["aux"] == ty == row(nodes, n["left"])["type_id"] == row(nodes, n["right"])["type_id"]:
                 return f"G.Binary{{S.BitOr{{{TYPES[ty][3]}n}}, {term(n['left'])}, {term(n['right'])}}}"
             return self.join(n, scope)
@@ -12249,6 +12570,8 @@ def project_root(ir, root, *, specialization=False, separate_masks=False, genera
     for key in ("slice_id", "frozen_slice_id"):
         if key in fn:
             parameters = parameters[:count] + [12 if t == fn[key] else t for t in parameters[count:]]
+    require(not project.inner_reads or only_reads(project.functions.values()),
+            "expected no writes beside a table of an embedded record")
     require(slices_unchanged(fn, "\n".join(project.definitions)), "unsupported slice or stored reference beside a write")
     if "word_cell" in fn:
         parameters = [5 if i == fn["word_cell"][0] else t for i, t in enumerate(parameters)]
