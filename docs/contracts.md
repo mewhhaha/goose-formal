@@ -791,7 +791,8 @@ no expected result. It may hold one loop, for which the condition has to
 be a single `ends`, and the first child must come from its own row. A
 number that a call adds one to must have passed a test like `depth > 64`
 with a limit below 127, which keeps the sum in range. A query with a loop
-cannot have such a number yet. With `"auto": true` in the plan
+cannot have such a number yet. The query can also mark its rows as
+described [below](#marked-rows). With `"auto": true` in the plan
 or `--auto`, the [recursive proof generator](../proof_recursion.py)
 writes the laws for all levels of calls by induction on their number:
 
@@ -807,6 +808,44 @@ routes that every such proof uses. The generator runs outside the trusted
 part. When it finds no proof, for example because the condition leaves
 out a link that the query follows, it names the tests on the way to the
 fault it could not exclude.
+
+### Marked rows
+
+[`opt_length_le`](../examples/optimizer/length-le/conditions.json) follows
+relations that can form a cycle, so no condition on the paths would do. It
+keeps the rows that it is using in the bits of its last argument:
+
+```goose
+for i in 0..bs.elen {
+    let bit = 1 << i;
+    if (seen & bit) != 0 { continue; }
+    let e: const OptLenEq& = bs.eqs[i];
+    if e.a_sym == a_sym && e.a_field == a_field &&
+       opt_length_le(bs, e.b_sym, e.b_field, b_sym, b_field, seen | bit) { return true; }
+}
+```
+
+The query needs one to five `i64` arguments besides its record, where the
+last one holds the marks, a loop from zero to a count in the record, and a body that starts with the bit and the test
+that skips a marked row. More immutable locals and skipping tests may
+follow, and then guards that all return the same answer. Only the tests of
+the guards can hold nested calls. As above, the rows of the table bound
+the calls, and a call past the bound faults.
+
+The generator proves that this never happens for `opt_length_le`. It follows
+the code that the compiler emits for that query, so another query of this
+form may be captured and still need a wider generator or a manual proof. Each nested call marks a row
+that was free, so it leaves one free row less, see
+[Marks.bend](../src/Marks.bend). The condition has to say that the count
+fits both the table and the 64 bits of the marks:
+
+```json
+["&&", ["<=", ["field", "bs", "elen"], 64],
+       ["<=", ["field", "bs", "elen"], ["len", ["field", "bs", "eqs"]]]]
+```
+
+The compiler keeps at most 8 relations. The arguments may be any numbers,
+and marks that are set at the start only make the search smaller.
 
 ### Descending links
 
