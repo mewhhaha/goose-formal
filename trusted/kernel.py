@@ -1312,13 +1312,16 @@ def enlarged_array(field, mode, ty, nodes, tokens, views):
 
 
 def grows_inside(loop, field, nodes, tokens, views):
-    """Whether a statement of the loop body appends to the given table."""
+    """Whether the loop body, or a function that it calls, changes the length of the given table."""
+    declared = {n["symbol"]: n["id"] for n in nodes.values() if n["kind"] == 3}
     body, pending = set(), [loop["right"]]
     while pending:
         i = pending.pop()
         if i in nodes and i not in body:
             body.add(i)
             pending += [nodes[i][k] for k in ("left", "right", "first", "third", "next")]
+            if nodes[i]["kind"] == 20 and nodes[i]["symbol"] in declared:
+                pending.append(nodes[declared[nodes[i]["symbol"]]]["right"])
     return any(call["id"] in body for k in ("push", "append", "resize", "clear", "pop")
                for call in array_calls(k, nodes, tokens, field, views))
 

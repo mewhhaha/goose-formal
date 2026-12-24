@@ -950,7 +950,8 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
     if "partial" in receipt:
         receipt["assumptions"].append(
             "The theorem does not say for which inputs the source has an answer. "
-            "For the others both the source and the modeled code stop without one.")
+            "For the others both the source and the modeled code stop without one. "
+            "A loop that is still running at its limit counts as such a stop.")
     if captured.writer and captured.writer.get("growth"):
         stride = captured.writer["growth"]
         if captured.writer.get("record"):
@@ -1428,7 +1429,7 @@ def report_scope(record):
     if "returns" in record:
         print("Returns " + describe(record["returns"]))
     elif "proofs" in record and record["proofs"] is None:
-        print("The code gives every answer of the source. When there is one is not stated." if "partial" in record else
+        print("The code gives every answer that the source reaches within its loop limits. When there is one is not stated." if "partial" in record else
               "Automatic totality proof. No user postcondition was supplied.")
     if "contracts" in record:
         scope = record["contracts"]
@@ -2154,7 +2155,7 @@ def main():
                              help="capture every loop with the general rule, even if its shape is known")
         if name == "verify":
             cmd.add_argument("--partial", action="store_true",
-                             help="prove only that the code gives each answer of the source, not when there is one")
+                             help="prove only that the code gives each answer that the source reaches within its loop limits, not when there is one")
             cmd.add_argument("proofs", nargs="?", type=Path, help="Bend law file or directory containing laws and proofs")
             cmd.add_argument("--auto", action="store_true", help="prove totality without a proof directory")
         elif name == "goals":

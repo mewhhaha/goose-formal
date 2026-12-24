@@ -1,4 +1,6 @@
 """Check proofs that leave open for which inputs the source has an answer (`--partial`)."""
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -9,13 +11,26 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from trusted import kernel  # noqa: E402
+from trusted import capture, kernel, modulecheck  # noqa: E402
 
 SOURCE = """fn find_byte(s: const u8[:], wanted: i64) -> i64 {
     for c, i in s { if (c as i64) == wanted { return i; } }
     return 0;
 }
 fn main() { print(find_byte("abc", 98)); }
+"""
+
+WALK = """struct Root { frame: i64 }
+struct Alt { root: i64, next: i64 }
+struct Sets { roots: Root[>..]&, alts: Alt[>..]& }
+fn walk(s: const Sets&, first: i64) -> i64 {
+    var last: i64 = -1; var at = first;
+    while at >= 0 { let frame = s.roots[s.alts[at].root].frame; if frame >= 0 { last = frame; } at = s.alts[at].next; }
+    return last;
+}
+fn note(roots: Root[>..]&, frame: i64) { roots.push(Root { frame: frame }); }
+fn grow(s: Sets&) { for r in s.roots { if r.frame > 0 { note(s.roots, 0); } } }
+fn main() { }
 """
 
 
@@ -29,7 +44,27 @@ def refused(label, reason, *args):
     assert code and reason in out, f"{label}: expected a refusal with {reason!r}\n{out[-1500:]}"
 
 
+def walks(work):
+    """A walk along links is limited by the table of the links, and a visited table keeps its length."""
+    source = work / "walk.goose"
+    source.write_text(WALK)
+    ir = json.loads(subprocess.check_output([os.environ.get("GOOSEW", "goosew"), "--library", "--check", "--dump-ir", source]))
+    tokens = {t["id"]: t["text"] for t in ir["tokens"]}
+    roots = {tokens[n["token"]]: n for n in ir["nodes"] if n["kind"] == 3}
+    found = capture.capture_root(ir, roots["walk"]["id"], general=True).evidence["functions"][0]["loops"]
+    assert found == [{"limit": ["rows", 0, 1], "loops": []}], found
+    nodes = {n["id"]: n for n in ir["nodes"]}
+    loop, = (n for n in ir["nodes"] if n["kind"] == 29)
+    field = nodes[loop["left"]]["symbol"]
+    # The array goes to the helper under another name.
+    given = nodes[roots["note"]["first"]]
+    views = {given["symbol"]: (field, given["type_id"])}
+    assert kernel.grows_inside(loop, field, nodes, tokens, views)
+    assert not kernel.grows_inside(loop, -1, nodes, tokens, views)
+
+
 def check(work):
+    walks(work)
     source = work / "find.goose"
     source.write_text(SOURCE)
     flags = ("verify", source, "find_byte", "--auto", "--general", "--wasm", "-O2")
@@ -66,6 +101,17 @@ def check(work):
 
     code, out = command("replay", folder / "receipt.json")
     assert code == 0, out[-3000:]
+    plan = work / "plan.json"
+    plan.write_text(json.dumps([{"function": "find_byte", "auto": True, "general": True, "partial": True}]))
+    refused("a partial member in a check of calls", "has no statement of when there is an answer",
+            "batch", source, plan, "--wasm", "-O2", "--check-group")
+    printed = io.StringIO()
+    entry = {"function": "find_byte", "requires": None}
+    with contextlib.redirect_stdout(printed):
+        modulecheck.summarize({"functions": [entry, {**entry, "partial": True}], "wasm": False, "source": "find.goose"})
+    assert printed.getvalue() == (
+        "Checked 1/2 implemented top-level functions in find.goose\n1 without and 0 with entry preconditions\n"
+        "1 more without a statement of when there is an answer, not counted\n"), printed.getvalue()
     conditions = work / "conditions.json"
     conditions.write_text("[]")
     refused("a condition", "--partial takes --auto", *flags, "--partial", "--contracts", conditions)

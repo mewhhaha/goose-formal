@@ -172,6 +172,8 @@ def inventory(folder, wasm, tree=None, complete=True):
                  "receipt_sha256": digest(content)}
         if "returns" in receipt:
             entry["returns"] = receipt["returns"]
+        if "partial" in receipt:
+            entry["partial"] = True
         reporter = projected.reporter if projected.report is not None else None
         same(receipt.get("assumes"), [reporter] if reporter else None, "unproved call")
         if reporter:
@@ -215,8 +217,10 @@ def unproved_calls(capture):
 
 
 def summarize(archive):
-    # A proof that ends at an unproved call does not count.
-    functions = [entry for entry in archive["functions"] if "assumes" not in entry]
+    # A proof that ends at an unproved call does not count, nor does one that
+    # leaves open when there is an answer.
+    agreed = sum("partial" in entry for entry in archive["functions"])
+    functions = [entry for entry in archive["functions"] if "assumes" not in entry and "partial" not in entry]
     partial = len(archive["functions"]) - len(functions)
     count = len(functions)
     conditional = sum(entry["requires"] is not None for entry in functions)
@@ -225,8 +229,10 @@ def summarize(archive):
     total = count + partial + len(archive.get("unproved", []))
     print(f"Checked {count}/{total} implemented top-level functions in {scope}{target}")
     print(f"{count - conditional} without and {conditional} with entry preconditions")
-    if partial:
-        print(f"{partial} more only up to an unproved call, not counted")
+    if partial > agreed:
+        print(f"{partial - agreed} more only up to an unproved call, not counted")
+    if agreed:
+        print(f"{agreed} more without a statement of when there is an answer, not counted")
 
 
 def call_obligations(folder, archive, *, group=False):
@@ -364,6 +370,8 @@ def _match_calls(folder, functions, compiler=None, *, build=False, transfer_only
         callers[root] = (item["function"], called_functions(capture["functions"]), rules, summaries)
         if "report" in capture["functions"][0]:
             errors.append(f"{item['function']} (root {root}) ends at an unproved call of {', '.join(receipt['assumes'])}")
+        if "partial" in receipt:
+            errors.append(f"{item['function']} (root {root}) has no statement of when there is an answer")
     if errors:
         raise ValueError("unresolved call obligations\n" + "\n".join(errors))
 

@@ -180,6 +180,8 @@ def summarize(folder, archive, calls, replay):
     members = {item["root"]: item for item in archive["functions"]}
     if partial := [item["function"] for item in archive["functions"] if "assumes" in item]:
         raise ValueError("proofs that end at an unproved call: " + ", ".join(partial))
+    if partial := [item["function"] for item in archive["functions"] if "partial" in item]:
+        raise ValueError("proofs without a statement of when there is an answer: " + ", ".join(partial))
     roots = list(members) + [item["root"] for item in archive.get("unproved", [])]
     if set(roots) != declared.keys() or len(roots) != len(declared) or len(members) != len(archive["functions"]):
         raise ValueError("inconsistent declaration inventory")

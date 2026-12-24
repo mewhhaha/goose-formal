@@ -360,10 +360,16 @@ class GeneralLoops:
             test = self.term(n["left"], inner)
             inside = [*self.below(self.node(n["left"])), *inside]
         if table is None:
-            index = next((m for m in inside if m["kind"] == 22
-                          and self.node(m["left"])["symbol"] not in self.local_lists
-                          and any(k["kind"] in (17, 21) and k["symbol"] in moving for k in self.below(self.node(m["right"])))), None)
+            def moved(nodes):
+                return next((m for m in nodes if m["kind"] == 22
+                             and self.node(m["left"])["symbol"] not in self.local_lists
+                             and any(k["kind"] in (17, 21) and k["symbol"] in moving for k in self.below(self.node(m["right"])))), None)
+
+            index = moved(inside)
             require(index is not None, "expected a loop that moves through a table")
+            # In `roots[alts[i].root]` the loop goes through `alts`.
+            while inner_index := moved(self.below(self.node(index["right"]))):
+                index = inner_index
             table = self.loop_table(self.node(index["left"]), scope)
             # The rows of this table also bound the lists that the loop goes through.
             for m in self.below(self.node(n["left"])) if test is not None else ():

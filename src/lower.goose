@@ -10142,7 +10142,12 @@ recursive fn moving_index(ir: IR, id: i64, bindings: const Binding[:], moving: M
         if slot >= 0 && (moving.targets >> slot) & 1 == 1 { return id; }
     }
     if inside && n.kind == N_MEMBER && moving.owner >= 0 && assigns_field(ir, moving.body, n.symbol, moving.owner) { return id; }
-    if !inside && n.kind == N_INDEX && n.right >= 0 && !growing_local(ir, ir.nodes[n.left]) && moving_index(ir, n.right, bindings, moving, true) >= 0 { return id; }
+    if !inside && n.kind == N_INDEX && n.right >= 0 && !growing_local(ir, ir.nodes[n.left]) && moving_index(ir, n.right, bindings, moving, true) >= 0 {
+        // In `roots[alts[i].root]` the loop goes through `alts`.
+        let within = moving_index(ir, n.right, bindings, moving, false);
+        if within >= 0 { return within; }
+        return id;
+    }
     for part in [n.left, n.right, n.third] {
         if part >= 0 {
             let found = moving_index(ir, part, bindings, moving, inside);

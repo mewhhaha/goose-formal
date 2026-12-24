@@ -2025,9 +2025,11 @@ form in the Wasm model. A recursive query can't return a row.
 ### Loops over a table that a row or record refers to
 
 `for t, id in p.types` also works when `types` is a reference to an array.
-Both readers refuse a function that changes a visited table inside the loop,
-and the replay check looks for such a change in the checked source too. A table may grow
-after the loop, as in `check_note_literal_use`.
+The Python reader refuses a function that changes a visited table inside the
+loop. The Goose reader does not look for every such change, but its model
+alone never makes a proof. The replay check follows the calls of the loop
+body and refuses one that changes the length of the visited table. A table
+may grow after the loop, as in `check_note_literal_use`.
 
 ### Proofs without the total statement
 
@@ -2036,11 +2038,23 @@ condition that rules those inputs out can take longer than the rest of the
 proof. A plan entry with `"partial": true`, or the option `--partial`, leaves
 it out. Then the theorem says for every input that the compiled code gives
 the same result as the source, faults included. It does not say for which
-inputs the source has a result. A loop that is still running when its limit
-is reached counts as no result here, in the source and in the code alike.
+inputs the source has a result.
+
+Each loop has a [limit](#read-only-functions-with-any-loops) that depends only
+on the inputs, and a loop that is still running at its limit counts as
+having no result, in the source and in the code. With the total statement a
+limit that is too small only loses the proof. Without it, nothing shows that
+the limit is large enough: `while xs[i & 0] > i { i += 1; }` can need more
+rounds than its limit allows, and then the theorem is empty for that input.
+So the claim is that the code gives every answer that the source reaches
+within its loop limits. For the listed functions the limits were read by
+hand. Each loop counts through a slice or a table, or goes from one index
+of the table that sets the limit to a next one that only the current index
+decides, so a loop that passes its limit never ends.
 [`examples/agreed.json`](../examples/agreed.json) lists the compiler functions
 that are proved this way. They are not in the compiler plan and not in its
-count, and the module check does not use them.
+count. The module check refuses such a proof in a check of calls, and
+counts it apart elsewhere.
 
 `Safety.total` is missing from such a proof, and `certified` says that each
 answer of the source is the answer of the code. LAWS.bend has one law, that
