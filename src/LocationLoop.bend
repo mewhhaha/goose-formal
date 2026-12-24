@@ -62,15 +62,14 @@ def newline(+q: Nat,+d: Nat,+text: List<&2,Nat>,+r: W.Slot,+l: Nat,+c: Nat,+i: N
 def other(+q: Nat,+d: Nat,+text: List<&2,Nat>,+r: W.Slot,+l: Nat,+c: Nat,+i: Nat,+e: Nat,+o: W.Locals) -> W.Locals:
   W.SetAt{14n,W.Long{S.sum(64n,i,1n)},W.SetAt{13n,W.Long{S.sum(64n,c,1n)},seen(q,d,text,r,l,c,i,e,o)}}
 
-# The loop leaves these states unchanged. Once an output buffer has a
-# published length, the interpreter allows no table read, because the
-# output might be the text. So a written state has length zero here.
+# The loop leaves these states unchanged. The buffer lies apart from the
+# records, so their text can be read whatever has been written.
 type Quiet is Data:
   Written{sp: W.Slot,old: List<&2,Nat>,more: List<&2,Nat>,len: Nat,cursor: Nat,spare: Nat,top: Nat,mem: W.Locals}
 
 def state(z: Quiet) -> W.State:
   match z:
-    case Written{sp,old,more,len,cursor,spare,top,mem}: W.Writing{sp,old,more,1n+len,cursor,spare,W.Area{top,mem,W.Apart{}}}
+    case Written{sp,old,more,len,cursor,spare,top,mem}: W.Writing{sp,old,more,len,cursor,spare,W.Area{top,mem,W.Apart{}}}
 
 def choice(a: Bool,b: Bool,c: Bool,d: Bool,last: W.Flow,no: W.Flow,yes: W.Flow) -> W.Flow:
   Bool.pick(W.Flow,a,last,Bool.pick(W.Flow,b,W.Trap{},Bool.pick(W.Flow,c,Bool.pick(W.Flow,Bool.not(d),no,yes),W.Trap{})))
@@ -85,8 +84,10 @@ def turn(+k: Nat,+q: Nat,+d: Nat,+text: List<&2,Nat>,+r: W.Slot,+l: Nat,+c: Nat,
    choice(ended(i,e),beyond(text,i),within(text,i),breaks(text,i),W.Jump{1n,frame(program(q,d,text,r),l,c,i,e,o),state(z)},
      W.Jump{0n,other(q,d,text,r,l,c,i,e,o),state(z)},W.Jump{0n,newline(q,d,text,r,l,c,i,e,o),state(z)}) : W.Flow}:
   match k z:
-    case 0n Written{sp,old,more,len,cursor,spare,top,mem}: {==}
-    case 1n+j Written{sp,old,more,len,cursor,spare,top,mem}: {==}
+    case 0n Written{sp,old,more,0n,cursor,spare,top,mem}: {==}
+    case 0n Written{sp,old,more,1n+len,cursor,spare,top,mem}: {==}
+    case 1n+j Written{sp,old,more,0n,cursor,spare,top,mem}: {==}
+    case 1n+j Written{sp,old,more,1n+len,cursor,spare,top,mem}: {==}
 
 def again(+k: Nat,+f: W.Flow,+m: Nat) -> W.Flow:
   F.path(W.rounds(k,body(),f,m))
