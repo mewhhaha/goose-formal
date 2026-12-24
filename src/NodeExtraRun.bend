@@ -1,5 +1,4 @@
 import Base
-import ./Bucket.bend as K
 import ./Enlarge.bend as E
 import ./NodeExtraAllowed.bend as A
 import ./NodeExtraDirect.bend as D
@@ -81,10 +80,11 @@ def wrapped(v: S.Value, +e: G.Expr, +env: G.Env, +m: Nat, +exact: {G.eval(e,env,
     case S.Fault{}: Empty.absurd({G.eval(e,env,S.Modulo{m}) == S.Fault{} : S.Value},E.conflict(good))
     case S.Good{x}: F.returned(e,env,m,x,exact)
 
-def executes(+nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2,Nat>>, +direct: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +count: Nat, +id: Nat, +p: N.Place, +m: Nat, +e: G.Expr, +env: G.Env, +ok: {A.allowed(nodes,slots,direct,extras,count,id) == S.bit(True{}) : S.Value},
-        +exact: {G.eval(e,env,S.Exact{}) == X.result(X.Hash{64n,K.first()},nodes,slots,direct,extras,count,id) : S.Value}) ->
+# The hash stays a name here, or the checker multiplies its bits.
+def executes(+w: Nat, +depth: Y.Depth(w), +h: X.Hash, +hash: T.Hashed(h), +nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2,Nat>>, +direct: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +count: Nat, +id: Nat, +p: N.Place, +m: Nat, +e: G.Expr, +env: G.Env, +ok: {A.allowed(nodes,slots,direct,extras,count,id) == S.bit(True{}) : S.Value},
+        +exact: {G.eval(e,env,S.Exact{}) == X.result(h,nodes,slots,direct,extras,count,id) : S.Value}) ->
   {R.ran(nodes,slots,direct,extras,count,id,p,m) == G.eval(e,env,S.Modulo{m}) : S.Value}:
-  +h : X.Hash = X.Hash{64n,K.first()}
-  +goal = X.result(h,nodes,slots,direct,extras,count,id)
-  Equal.trans(S.Value,R.ran(nodes,slots,direct,extras,count,id,p,m),goal,G.eval(e,env,S.Modulo{m}),ran(63n,{==},h,{==},nodes,slots,direct,extras,count,id,p,m,ok),
-    Equal.sym(S.Value,G.eval(e,env,S.Modulo{m}),goal,wrapped(goal,e,env,m,exact,answers(X.entry(h,slots,direct,extras,id),Z.high(63n,id),h,nodes,slots,direct,extras,count,id))))
+  %Equal.sym(S.Value,G.eval(e,env,S.Modulo{m}),X.result(h,nodes,slots,direct,extras,count,id),
+    wrapped(X.result(h,nodes,slots,direct,extras,count,id),e,env,m,exact,answers(X.entry(h,slots,direct,extras,id),Z.high(63n,id),h,nodes,slots,direct,extras,count,id))) :
+    {R.ran(nodes,slots,direct,extras,count,id,p,m) == _ : S.Value}
+  ran(w,depth,h,hash,nodes,slots,direct,extras,count,id,p,m,ok)

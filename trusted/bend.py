@@ -11,7 +11,9 @@ def command(bend, folder, env):
     option = "BUN_JSC_maxPerThreadStackUsage"
     if option not in env:
         target = folder / "Target.bend"
-        if target.is_file() and "_part0(last: W.Code)" in target.read_text():
+        text = target.read_text() if target.is_file() else ""
+        # The proofs for W.run_placed follow long paths in one term.
+        if "_part0(last: W.Code)" in text or "W.run_placed(" in text:
             return [sys.executable, str(Path(__file__).resolve()), str(bend)]
         env[option] = str(7 * 1024 * 1024)
     return [bend]
