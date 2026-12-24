@@ -509,7 +509,7 @@ def frame_queries(functions, reading=False):
     The frame query calls itself from field loops and from one helper,
     whose body is inlined at its call. Each other query starts with fresh
     budgets, taken from the lengths of the caller's tables. The checked
-    function is the frame query, or it calls that query and is no query itself.
+    function is the frame query or its helper.
     """
     root, = [f for f in functions if "frame" in f]
     layout, plan = root.get("projected"), root["frame"]
@@ -563,9 +563,11 @@ def called_functions(functions):
 
     A frame query and its helper recurse as one. The proof of either covers
     every call between the two from its own condition, as for a function that
-    calls itself. The helper is then no call to another proof.
+    calls itself. The helper is then no call to another proof. For any other
+    function that reaches the pair, both are callees.
     """
-    own = {f["frame"].get("helper") for f in functions if "frame" in f}
+    own = {f["frame"]["helper"] for f in functions if "frame" in f
+           and (f is functions[0] or functions[f["frame"]["helper"]]["root"] == functions[0]["root"])}
     return [f for f in functions[1:] if f["index"] not in own]
 
 
@@ -12182,6 +12184,8 @@ def project_root(ir, root, *, specialization=False, separate_masks=False, genera
                          separate_masks=separate_masks, general=general, steps=steps)
     fn = project.function(row(project.nodes, root))
     name = fn["function"]
+    if any("frame" in f for f in project.functions.values()):
+        frame_queries(list(project.functions.values()))
     # A helper is captured before its caller's written records are known.
     require("stores" in fn or not project.element_store, "expected an element store beside another written record")
     require(not any(table.get("revise") for table in project.byte_reads), "expected a byte table that is only stored")

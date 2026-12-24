@@ -1805,8 +1805,11 @@ function that it belongs to.
 The two functions form one recursion. The proof of either one starts from
 its own condition and covers every call between the two, as for a function
 that calls itself. So the [check of calls](proof-gate.md) doesn't count the
-helper as a callee, and a condition file has no rule for it. The checked
-function's call of the query does need a rule.
+helper as a callee of these two, and their condition files have no rule for
+it. The checked function's call of the query does need a rule. Nothing
+compares the helper's own condition with the calls inside the recursion. The
+proof that the whole program returns covers them. For any other function that
+calls the pair, both are callees. The capture refuses such a function for now.
 
 ### Callers of a recursive query
 

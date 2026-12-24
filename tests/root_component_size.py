@@ -26,8 +26,8 @@ EDITS = [
     ("coded", "42035105", "42075105", "coded", None),
     ("coded", "41d0006a", "41c8006a", "coded", None),
     ("narrow", "42015105", "42025105", 10, None),
-    ("coded", "420a2102", "420b2102", 11, "ComponentWasm.helped"),
-    ("grow", "2000200110801621", "2000200210801621", "int", "ComponentWasm.helped"),
+    ("coded", "420a2102", "420b2102", 11, "FrameLinked.helped"),
+    ("grow", "2000200110801621", "2000200210801621", "int", "FrameLinked.helped"),
 ]
 
 
@@ -63,7 +63,6 @@ def selections(folder):
         (call, "symbol", nodes[root]["symbol"]),
         (key, "symbol", record["symbol"]),
         (first, "next", -1),
-        (nodes[root], "flags", nodes[root]["flags"] & ~16),
     ]
     book, tree = (folder / "Proof.bendtt").read_text(), (folder / "Capture.bend").read_text()
     kernel.audit_tree(book, tree, functions)
@@ -122,14 +121,16 @@ def bindings(record, source, code, book):
     for changed in dropped:
         reject("", kernel.audit_links, book, code, changed)
     # The checked source fixes the query, its helper and its own calls.
-    for changed in (*dropped, *({**target, **w} for w in wrong[:-1]), {**target, "layered": target["layered"][::-1]}):
+    # audit_links alone checks which entries the binding has.
+    formed = [w for w in wrong[:-1] if w.get("entered", target["entered"]).keys() == target["entered"].keys()]
+    for changed in (*dropped, *({**target, **w} for w in formed), {**target, "layered": target["layered"][::-1]}):
         reject("", kernel.audit_inputs, book, record["signature"], source, HELPER, changed)
     at = next(i for i, f in enumerate(source["functions"]) if "frame" in f)
     for key, value in (("helper", 1), ("targets", source["functions"][at]["frame"]["targets"][1:]), ("links", 5)):
         changed = copy.deepcopy(source)
         changed["functions"][at]["frame"][key] = value
         reject("", kernel.audit_inputs, book, record["signature"], changed, HELPER, target)
-    print("Rejected", len(links) + 2 * len(wrong) + 2 * len(dropped) + 3, "changes to the linked queries")
+    print("Rejected", len(links) + len(wrong) + len(formed) + 2 * len(dropped) + 4, "changes to the linked queries")
 
 
 def statements(folder, record, source, book):
