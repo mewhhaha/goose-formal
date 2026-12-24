@@ -67,7 +67,7 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "NodeExtraRefill.bend", "NodeExtraReplace.bend", "NodeExtraResult.bend", "NodeExtraRun.bend",
                      "NodeExtraSearch.bend", "NodeExtraSeek.bend", "NodeExtraSource.bend", "NodeExtraSteps.bend",
                      "NodeExtraTable.bend", "NodeExtraTree.bend", "NodeExtraWiden.bend", "NodeExtras.bend", "ProbeWalk.bend",
-                     "Trek.bend"
+                     "Trek.bend",
                      "Cursor32.bend", "AltSearch.bend",
                      "LinkFrame.bend", "AltMachine.bend",
                      "KeySearch.bend", "InitSource.bend", "InitMachine.bend",

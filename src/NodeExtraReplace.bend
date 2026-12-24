@@ -1,5 +1,4 @@
 import Base
-import ./Buffer.bend as U
 import ./Enlarge.bend as E
 import ./NodeExtraCapacity.bend as C
 import ./NodeExtraChunk.bend as H
@@ -32,7 +31,7 @@ def clears(+nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2,Nat>>, +direct
   +h = S.rows(slots)
   +rest = Nat.add(S.rows(direct),Nat.add(S.rows(extras),0n))
   A.clears(D.left(A.Site{nodes,slots,direct,extras,count,id,p},slots),z,h,A.Site{nodes,slots,direct,extras,count,id,p},m,0n,slots,P.low(h,small),{==},cells,
-    H.loose(h,Nat.add(S.rows(nodes),Nat.add(h,rest)),raised(S.rows(nodes),h,Nat.add(h,rest),U.fits(h,rest))))
+    H.loose(h,Nat.add(S.rows(nodes),Nat.add(h,rest)),raised(S.rows(nodes),h,Nat.add(h,rest),H.wide(h,h,rest,I.self(h)))))
 
 # Fill the table of zeros up to z slots.
 def filled(+h: Nat, +z: Nat, +more: {Nat.is_lt(h,z) == True{} : Bool}) -> {S.join_rows(X.zeros(h),X.zeros(S.shortfall(h,z))) == X.zeros(z) : List<&2,List<&2,Nat>>}:
@@ -61,7 +60,7 @@ def refills(+nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2,Nat>>, +direc
   +rest = Nat.add(S.rows(new),Nat.add(S.rows(direct),Nat.add(e,0n)))
   F.refills(D.left(o,new),e,w,depth,h,hash,o,new,0n,W.Unknown{},m,few,H.right_zero(e),kept,
     H.loose(e,Nat.add(S.rows(nodes),rest),raised(S.rows(nodes),e,rest,
-      raised(S.rows(new),e,Nat.add(S.rows(direct),Nat.add(e,0n)),raised(S.rows(direct),e,Nat.add(e,0n),U.fits(e,0n))))))
+      raised(S.rows(new),e,Nat.add(S.rows(direct),Nat.add(e,0n)),raised(S.rows(direct),e,Nat.add(e,0n),H.wide(e,e,0n,I.self(e)))))))
 
 # The frame holds the last row that was copied, or nothing.
 type Frame is Data:
