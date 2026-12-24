@@ -10,6 +10,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from trusted import procedure
+import record_slices
 
 
 def constructors(module, kind):
@@ -61,6 +62,7 @@ def accesses():
 def main():
     print("Followed", accesses(), "kinds of loads and stores")
     print("Found every machine value in", check("Wasm.bend", "W", "Slot", 6), "exhaustive matches")
+    print("Sorted", record_slices.terms(), "source expressions into reads and writes")
     print("Found every source expression in", check("Goose.bend", "G", "Expr", 5), "exhaustive matches")
 
 
