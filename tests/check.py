@@ -1311,7 +1311,8 @@ def compiler_runtime(name, folder):
     elif name == "check_bottom":
         import bottom
         bottom.check(folder)
-    elif name in ("cc_loop_path", "cg_replayable"):
+    elif name in ("cc_loop_path", "cg_replayable", "check_empty_tree", "check_branch_array_literal", "check_proven_nonnull",
+                  "opt_diverges", "type_holds_linear", "cg_index_effects", "cc_has_yield", "opt_has_defer"):
         import recursive_queries
         recursive_queries.check(folder)
     elif name == "check_literal_tree":
@@ -1536,6 +1537,9 @@ def compiler_runtime(name, folder):
     elif name == "opt_add_guard_raw":
         import guard_append
         guard_append.check(folder, GOOSEW)
+    elif name == "opt_collect_fact":
+        import collect_fact
+        collect_fact.check(folder, GOOSEW)
     elif name == "opt_add_len_eq_raw":
         import length_append
         length_append.check(folder)

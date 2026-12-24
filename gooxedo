@@ -244,6 +244,8 @@ EXAMPLE_LIBRARIES = ("Agreement.bend", "Memo.bend", "MemoRows.bend", "MemoInsert
                      "SlotAppend.bend", "SlotSource.bend", "SlotRows.bend", "SlotSafety.bend", "SlotCalls.bend", "SlotLaws.bend", "SlotMachine.bend", "RowPlace.bend",
                      "PrefixSearch.bend", "RowSlot.bend", "GuardRow.bend", "GuardRowSource.bend", "GuardRowSearch.bend", "GuardRowMachine.bend", "GuardRowLaws.bend",
                      "LengthRow.bend", "LengthRowSource.bend", "LengthRowSearch.bend", "LengthRowMachine.bend", "LengthRowLaws.bend",
+                     "FactRow.bend", "FactRowCells.bend", "FactRowProbe.bend", "FactRowVisit.bend", "FactRowRun.bend", "FactRowMachine.bend",
+                     "FactRowSource.bend", "FactRowWalk.bend", "FactRowTree.bend", "FactRowLaws.bend", "FactRowSafety.bend",
                      "LastMark.bend", "MarkSearch.bend", "MarkMachine.bend",
                      "NumericRange.bend", "NumericWalk.bend", "NumericForm.bend", "NumericModel.bend", "NumericChoice.bend",
                      "FloatBytes.bend", "LiteralTree.bend", "LiteralResult.bend", "LiteralCall.bend", "LiteralScalar.bend", "FloatTreeCall.bend", "FloatLiteralTree.bend", "FloatLiteralResult.bend", "FloatLiteralCall.bend", "FloatLiteralWalk.bend",
@@ -696,12 +698,16 @@ def prepare(folder, model, captured, target, receipt, proofs, conditions, versio
         if scan:
             shutil.copyfile(ROOT / "src/Loop.bend", folder / "Loop.bend")
         backend = proof_search.backend(captured, quoted) if generate and not split else None
-        external = split or backend is not None or (not generate and (proofs / "BACKEND.bend").is_file())
+        # The path search relates an error report to the source on its own.
+        derived = not generate and captured.report is not None and not (proofs / "BACKEND.bend").is_file()
+        external = split or derived or backend is not None or (not generate and (proofs / "BACKEND.bend").is_file())
         modules["Target.bend"], finish = quoted.modules(captured, external)
         imports = "import ./Target.bend as Target\n"
         if external:
             if backend is not None:
                 modules["BACKEND.bend"] = backend
+            elif derived:
+                modules["BACKEND.bend"] = proof_paths.backend(bend, run, ROOT / "src", modules, captured, quoted.metadata)
             elif not generate:
                 shutil.copyfile(proofs / "BACKEND.bend", folder / "BACKEND.bend")
             imports += "import ./BACKEND.bend as Backend\n"
@@ -979,6 +985,9 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         elif captured.stores:
             names = ", ".join(str(captured.record_positions[i] + 1) for i in captured.stores)
             receipt["assumptions"].append(
+                "The referenced record is exclusive. Its fields, slice headers and slice contents are pairwise "
+                "disjoint and disjoint from every other input. Slice lengths are unchanged. "
+                "The result is the final projection of every read or written field." if captured.stores == [0] else
                 f"Record parameters {names} are exclusive. Their fields, table headers and table contents are "
                 "pairwise disjoint and disjoint from every other input. Table lengths are unchanged. "
                 "The result pairs the final projections of these records in parameter order, "
@@ -1314,6 +1323,10 @@ def original_request(receipt):
     elif proofs is not None:
         for name in (*USER_PROOFS, "BINDINGS.bend", "BACKEND.bend", "CALLS.bend"):
             if name in receipt["artifacts_sha256"]:
+                if name == "BACKEND.bend" and "assumes" in receipt and not (proofs / name).is_file():
+                    # Derived by the path search. reproduce() derives it again
+                    # and compares the hash, so a deleted file still fails.
+                    continue
                 actual = proof_file(proofs, name, receipt["function"])
                 compare(receipt["artifacts_sha256"][name], digest(actual.read_bytes()), name)
     for filename, sha in receipt["sources_sha256"].items():
