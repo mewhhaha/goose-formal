@@ -17,6 +17,8 @@ import ./Refine.bend as F
 import ./Goose.bend as G
 import ./Semantics.bend as S
 import ./Signed.bend as Z
+import ./Trek.bend as K
+import ./Wasm.bend as W
 
 # The compiled function gives the result that the law names, for every
 # input that the entry condition admits.
@@ -88,3 +90,12 @@ def executes(+w: Nat, +depth: Y.Depth(w), +h: X.Hash, +hash: T.Hashed(h), +nodes
     wrapped(X.result(h,nodes,slots,direct,extras,count,id),e,env,m,exact,answers(X.entry(h,slots,direct,extras,id),Z.high(63n,id),h,nodes,slots,direct,extras,count,id))) :
     {R.ran(nodes,slots,direct,extras,count,id,p,m) == _ : S.Value}
   ran(w,depth,h,hash,nodes,slots,direct,extras,count,id,p,m,ok)
+
+# The code and its start state become names one at a time, or the kernel
+# runs the compiled function to compare two spellings of them.
+def placed(+c: W.Code, +d: W.Code, +ls: W.Locals, +f: W.Flow, +n: Nat, +m: Nat, +v: S.Value, code: {d == c : W.Code}, room: {n == W.allowance(d) : Nat}, start: {f == W.index_enter(ls,W.get(ls,0n)) : W.Flow},
+           done: {W.rebuilt_answer(K.run(~W.note_loop,d,f,m,n,n,n)) == v : S.Value}) -> {W.run_placed(c,ls,m) == v : S.Value}:
+  %code : {W.run_placed(_,ls,m) == v : S.Value}
+  %room : {W.rebuilt_answer(K.run(~W.note_loop,d,W.index_enter(ls,W.get(ls,0n)),m,_,_,_)) == v : S.Value}
+  %start : {W.rebuilt_answer(K.run(~W.note_loop,d,_,m,n,n,n)) == v : S.Value}
+  done
