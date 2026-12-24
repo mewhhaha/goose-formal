@@ -3,10 +3,8 @@ import ./BINDINGS.bend as N
 import ./CheckedSize.bend as J
 import ./Contracts.bend as K
 import ./Goose.bend as G
-import ./GuardEntry.bend as E
 import ./GuardFrame.bend as A
 import ./GuardInvoke.bend as I
-import ./GuardRule.bend as F
 import ./ImageGuard.bend as V
 import ./ImageTypeCapture.bend as Scope
 import ./ImageTypeFrame.bend as M
@@ -21,28 +19,15 @@ import ./SizeCheckQuery.bend as Y
 import ./SizeClass.bend as D
 import ./SizeGraph.bend as H
 import ./SizePlan.bend as P
+import ./SelfCall.bend as L
 import ./StageCapture.bend as C
 import ./StageDispatch.bend as B
 import ./StageEntry.bend as O
 import ./StageFrame.bend as W
 import ./StageRule.bend as Rule
 
-# Every inserted check stays in the prepared tree. Each is discharged
-# only after the tests in front of its call have succeeded.
-def guard(test: G.Expr,code: G.Expr) -> G.Expr:
-  G.If{test,code,G.Abort{}}
-
-def self_check() -> G.Expr:
-  R.precondition(Q.rules(),N.stage_self())
-
-def scan_check() -> G.Expr:
-  R.precondition(Q.rules(),N.run_child())
-
 def image_check() -> G.Expr:
   R.precondition(Q.rules(),N.stage_image())
-
-def nested(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>) -> G.Expr:
-  guard(self_check(),R.frame(guard(scan_check(),A.program(True{},xs,ys))))
 
 def budget(+v: S.Value) -> G.Expr:
   A.child(True{},S.visits(S.member(S.second(v),5n)),S.visits(S.member(S.second(v),4n)))
@@ -51,7 +36,7 @@ def pictured() -> G.Expr:
   V.guarded(image_check())
 
 def self_code() -> G.Expr:
-  guard(self_check(),K.enforce(N.run(),Q.rules()))
+  L.guard(L.self_check(),K.enforce(N.run(),Q.rules()))
 
 def size_code() -> G.Expr:
   G.If{G.RankedLayout{N.size_owner(),5n,4n,N.size_id(),H.shape()},K.enforce(N.size(),Q.rules()),G.Abort{}}
@@ -62,7 +47,7 @@ def program() -> G.Expr:
 # The sizing value is never computed. A successful checked call fixes it
 # to the same reply, because evaluation under wrapping refines it.
 def scope(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) -> S.Value:
-  G.sizing(C.self(nested(xs,ys)),C.base(xs,ys,i))
+  G.sizing(C.self(L.nested(xs,ys)),C.base(xs,ys,i))
 
 def picture(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) -> G.Expr:
   G.prepare(pictured(),M.input(xs,ys,i,C.base(xs,ys,i)))
@@ -72,53 +57,23 @@ def sized(+env: G.Env,+v: S.Value) ->
   {==}
 
 def running(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
-  {G.expand(C.self(self_code()),C.base(xs,ys,i)) == C.self(nested(xs,ys)) : G.Expr}:
+  {G.expand(C.self(self_code()),C.base(xs,ys,i)) == C.self(L.nested(xs,ys)) : G.Expr}:
   {==}
 
 def body(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
   {G.expand(C.select(C.grow(self_code(),size_code()),C.other(pictured())),C.base(xs,ys,i)) ==
-   C.select(C.grow(nested(xs,ys),budget(scope(xs,ys,i))),C.other(picture(xs,ys,i))) : G.Expr}:
+   C.select(C.grow(L.nested(xs,ys),budget(scope(xs,ys,i))),C.other(picture(xs,ys,i))) : G.Expr}:
   +env = C.base(xs,ys,i)
   +v = scope(xs,ys,i)
   C.chosen(env,C.grow(self_code(),size_code()),C.other(pictured()),
-    C.grow(nested(xs,ys),budget(v)),C.other(picture(xs,ys,i)),
-    C.grown(env,self_code(),size_code(),nested(xs,ys),budget(v),v,{==},running(xs,ys,i),{==},sized(env,v)),
+    C.grow(L.nested(xs,ys),budget(v)),C.other(picture(xs,ys,i)),
+    C.grown(env,self_code(),size_code(),L.nested(xs,ys),budget(v),v,{==},running(xs,ys,i),{==},sized(env,v)),
     C.key(pictured(),env,M.input(xs,ys,i,env),{==},{==},{==},{==}))
 
 def prepared(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
-  {G.prepare(program(),C.input(xs,ys,i)) == C.caller(nested(xs,ys),budget(scope(xs,ys,i)),picture(xs,ys,i)) : G.Expr}:
+  {G.prepare(program(),C.input(xs,ys,i)) == C.caller(L.nested(xs,ys),budget(scope(xs,ys,i)),picture(xs,ys,i)) : G.Expr}:
   C.bound(C.input(xs,ys,i),C.select(C.grow(self_code(),size_code()),C.other(pictured())),C.base(xs,ys,i),
-    C.select(C.grow(nested(xs,ys),budget(scope(xs,ys,i))),C.other(picture(xs,ys,i))),{==},{==},{==},body(xs,ys,i))
-
-# The self check is the entry contract of that function at a new slot.
-def inserted(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+outer: G.Env) ->
-  {G.execute(self_check(),R.input(xs,ys,i,outer),S.Exact{}) == R.require(xs,ys,i) : S.Value}:
-  +live = Nat.is_lt(i,S.rows(ys))
-  +row = S.row_at(ys,i)
-  +env = R.input(xs,ys,i,outer)
-  %R.loaded(live,row,N.run_id(),env,self_check(),E.require(xs,ys,S.cell(row,1n)),{==}) :
-    {G.execute(self_check(),env,S.Exact{}) == E.either(S.bit(Cmp.is_lt(Signed.compare(i,0n))),_) : S.Value}
-  {==}
-
-def enter(+test: G.Expr,+code: G.Expr,+env: G.Env,+v: S.Value,
-          allowed: {G.execute(test,env,S.Exact{}) == S.bit(True{}) : S.Value},
-          done: {G.execute(code,env,S.Exact{}) == v : S.Value}) ->
-  {G.execute(guard(test,code),env,S.Exact{}) == v : S.Value}:
-  %Equal.sym(S.Value,G.execute(test,env,S.Exact{}),S.bit(True{}),allowed) :
-    {S.choose(_,G.execute(code,env,S.Exact{}),S.Fault{}) == v : S.Value}
-  done
-
-def self(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+outer: G.Env,+ok: R.Allowed(xs,ys,i)) ->
-  {G.execute(nested(xs,ys),R.input(xs,ys,i,outer),S.Exact{}) == U.result(S.Exact{},xs,ys,i) : S.Value}:
-  +env = R.input(xs,ys,i,outer)
-  +code = A.program(True{},xs,ys)
-  +p : S.Policy = S.Exact{}
-  +j = S.cell(S.row_at(ys,i),1n)
-  enter(self_check(),R.frame(guard(scan_check(),code)),env,U.result(p,xs,ys,i),
-    Equal.trans(S.Value,G.execute(self_check(),env,p),R.require(xs,ys,i),S.bit(True{}),inserted(xs,ys,i,outer),ok),
-    R.execute(p,xs,ys,i,outer,guard(scan_check(),code),sign => live => kind => mode =>
-      +allowed = R.child(xs,ys,i,ok,sign,live,kind,mode)
-      enter(scan_check(),code,A.input(xs,ys,j,env),F.result(p,xs,ys,j),allowed,I.checked(xs,ys,j,env,allowed))))
+    C.select(C.grow(L.nested(xs,ys),budget(scope(xs,ys,i))),C.other(picture(xs,ys,i))),{==},{==},{==},body(xs,ys,i))
 
 # Both budgets agree after a completed call. The sizing evaluator runs
 # the same guarded program under the wrapping policy.
@@ -131,8 +86,8 @@ def bounds(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+b: Boo
   {scope(xs,ys,i) == X.value(xs,X.Flagged{b,zs}) : S.Value}:
   Equal.sym(S.Value,X.value(xs,X.Flagged{b,zs}),scope(xs,ys,i),
     (%same : Z.Refines(X.value(xs,_),scope(xs,ys,i))
-     %self(xs,ys,i,C.base(xs,ys,i),ok) : Z.Refines(_,scope(xs,ys,i))
-     simulated(nested(xs,ys),xs,ys,i)))
+     %L.self(xs,ys,i,C.base(xs,ys,i),ok) : Z.Refines(_,scope(xs,ys,i))
+     simulated(L.nested(xs,ys),xs,ys,i)))
 
 # Settle both counts before the checked program is unfolded.
 def depth(+xs: List<&2,List<&2,Nat>>,+zs: List<&2,List<&2,Nat>>) ->
@@ -203,8 +158,8 @@ def again(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+ok: O.A
         Nat.is_lt(i,S.rows(zs)),W.element(S.Exact{},xs,ys,i,zs,False{},same,O.element(xs,ys,i,ok,out,grow))))
 
 def called(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+ok: O.Allowed(xs,ys,i)) ->
-  B.Self(S.Exact{},xs,ys,i,C.run(S.Exact{},xs,ys,i,nested(xs,ys))):
-  +out => inside => +grow => self(xs,ys,i,C.base(xs,ys,i),O.growing(xs,ys,i,ok,out,grow))
+  B.Self(S.Exact{},xs,ys,i,C.run(S.Exact{},xs,ys,i,L.nested(xs,ys))):
+  +out => inside => +grow => L.self(xs,ys,i,C.base(xs,ys,i),O.growing(xs,ys,i,ok,out,grow))
 
 def image(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+ok: O.Allowed(xs,ys,i)) ->
   B.Picture(S.Exact{},xs,ys,i,C.image(S.Exact{},xs,ys,i,picture(xs,ys,i))):
@@ -213,7 +168,7 @@ def image(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+ok: O.A
 def result(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+ok: O.Allowed(xs,ys,i)) ->
   {G.eval(program(),C.input(xs,ys,i),S.Exact{}) == Rule.result(S.Exact{},xs,ys,i) : S.Value}:
   +p : S.Policy = S.Exact{}
-  +a = nested(xs,ys)
+  +a = L.nested(xs,ys)
   +z = budget(scope(xs,ys,i))
   +c = picture(xs,ys,i)
   +one = C.run(p,xs,ys,i,a)

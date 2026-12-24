@@ -44,23 +44,27 @@ def agree(+p: W.Slot,+i: Nat,+st: W.State,+neg: Bool,+large: Bool,+bound: Cmp,+m
     case False{} False{} LT{} False{} False{} True{}: {==}
     case False{} False{} LT{} False{} True{} True{}: {==}
 
-def observed(+n: Nat,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat) -> K.Read:
-  +ys = R.initial(a)
+def observed(+n: Nat,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) -> K.Read:
   +bits = B.high(n,M.bits(ys,i))
-  trial(R.owner(a,xs),i,R.state(ys),Cmp.is_lt(Z.compare(i,0n)),Cmp.is_ge(Z.compare(i,S.rows(ys))),
-    Nat.cmp(i,S.rows(ys)),Nat.is_ne(M.tag(ys,i),B.low(32n,i)),B.odd(bits),B.odd(B.half(bits)))
+  trial(R.owner(a,xs),i,R.state(ys),Cmp.is_lt(Z.compare(i,0n)),Cmp.is_ge(Z.compare(i,S.rows(R.initial(a)))),
+    Nat.cmp(i,S.rows(R.initial(a))),Nat.is_ne(M.tag(ys,i),B.low(32n,i)),B.odd(bits),B.odd(B.half(bits)))
 
 def cached(+n: Nat,+ys: List<&2,List<&2,Nat>>,+i: Nat) -> Maybe<&2,D.Class>:
   +bits = B.high(n,M.bits(ys,i))
   D.cached(Nat.is_ne(M.tag(ys,i),B.low(32n,i)),B.odd(bits),B.odd(B.half(bits)))
 
-def simulate(+n: Nat,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+f: W.Flow,
-             ok: {K.read(f) == observed(n,a,xs,i) : K.Read}) ->
-  {K.read(f) == answer(R.owner(a,xs),i,R.state(R.initial(a)),X.outside(i,R.initial(a)),
-    Nat.is_lt(i,S.rows(R.initial(a))),cached(n,R.initial(a),i)) : K.Read}:
-  +ys = R.initial(a)
+def simulate(+n: Nat,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+f: W.Flow,
+             +length: {S.rows(ys) == S.rows(R.initial(a)) : Nat},ok: {K.read(f) == observed(n,a,xs,ys,i) : K.Read}) ->
+  {K.read(f) == answer(R.owner(a,xs),i,R.state(ys),X.outside(i,ys),
+    Nat.is_lt(i,S.rows(ys)),cached(n,ys,i)) : K.Read}:
   +bits = B.high(n,M.bits(ys,i))
   +out = answer(R.owner(a,xs),i,R.state(ys),X.outside(i,ys),Nat.is_lt(i,S.rows(ys)),cached(n,ys,i))
-  Equal.trans(K.Read,K.read(f),observed(n,a,xs,i),out,ok,
-    agree(R.owner(a,xs),i,R.state(ys),Cmp.is_lt(Z.compare(i,0n)),Cmp.is_ge(Z.compare(i,S.rows(ys))),
-      Nat.cmp(i,S.rows(ys)),Nat.is_ne(M.tag(ys,i),B.low(32n,i)),B.odd(bits),B.odd(B.half(bits))))
+  +p = R.owner(a,xs)
+  +st = R.state(ys)
+  +neg = Cmp.is_lt(Z.compare(i,0n))
+  +miss = Nat.is_ne(M.tag(ys,i),B.low(32n,i))
+  +lo = B.odd(bits)
+  +hi = B.odd(B.half(bits))
+  Equal.trans(K.Read,K.read(f),observed(n,a,xs,ys,i),out,ok,
+    (%length : {trial(p,i,st,neg,Cmp.is_ge(Z.compare(i,_)),Nat.cmp(i,_),miss,lo,hi) == out : K.Read}
+      agree(p,i,st,neg,Cmp.is_ge(Z.compare(i,S.rows(ys))),Nat.cmp(i,S.rows(ys)),miss,lo,hi)))

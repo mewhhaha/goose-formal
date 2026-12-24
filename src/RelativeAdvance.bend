@@ -104,7 +104,7 @@ def change(s: S.Schedule,+own: Bool,+tuple: Bool,+xs: List<&2,List<&2,Nat>>,+ys:
 
 # The child query keeps the row count and the kind of the owning type.
 def held(+q: V.Probe,+s: S.Schedule,+own: Bool,+tuple: Bool,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+j: Nat,+m: Nat,
-         safe: {V.stable(q) == True{} : Bool}) ->
+         safe: {V.observable(q) == True{} : Bool}) ->
   K.Held(q,V.read(q,ys),change(s,own,tuple,xs,ys,j,m)):
   K.pick(q,V.read(q,ys),Q.active(tuple,ys,S.row_at(xs,j)),T.reply(s,own,xs,ys,j,m),X.Flagged{False{},ys},
     E.frame(s,q,own,S.Modulo{m},False{},xs,ys,D.At{G.key(xs,j)},safe),{==})

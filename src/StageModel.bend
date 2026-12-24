@@ -1,29 +1,14 @@
 import Base
 import ./BINDINGS.bend as N
-import ./GuardModel.bend as A
 import ./ImageTypeRule.bend as X
-import ./ImageTypeSource.bend as I
 import ./Model.bend as M
-import ./RunDispatch.bend as D
-import ./RunRule.bend as R
+import ./NestedModel.bend as E
 import ./Semantics.bend as S
 import ./SharedSize.bend as B
 import ./SizeClass.bend as C
 import ./SizePlan.bend as P
 import ./StageDispatch.bend as Q
 import ./StageRule.bend as Rule
-
-def scan(xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>) -> D.Call():
-  +v => N.guard_model(P.input(xs,ys),v)
-
-def self(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
-  {N.self_model(P.input(xs,ys),S.word(i)) == R.result(S.Exact{},xs,ys,i) : S.Value}:
-  Equal.trans(S.Value,N.self_model(P.input(xs,ys),S.word(i)),D.run(xs,ys,i,scan(xs,ys)),R.result(S.Exact{},xs,ys,i),
-    {==},D.agree(S.Exact{},xs,ys,i,scan(xs,ys),sign => live => kind => mode => A.raw(xs,ys,S.cell(S.row_at(ys,i),1n))))
-
-def image(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) ->
-  {N.image_model(P.input(xs,ys),S.word(i)) == X.result(S.Exact{},xs,ys,i) : S.Value}:
-  I.raw_model(xs,ys,i,N.image_model(P.input(xs,ys),S.word(i)),{==})
 
 def size(+i: Nat) -> Q.Size():
   pair => +r => N.width(r,S.apply(~S.column,S.member(r,5n),S.apply(~S.pair,S.word(i),S.word(1n))))
@@ -52,4 +37,4 @@ def exact(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+id: Nat) ->
   +b = N.image_model(P.input(xs,ys),S.word(i))
   Equal.trans(S.Value,M.run(xs,ys,id),Q.run(xs,ys,i,a,size(i),b),Rule.result(S.Exact{},xs,ys,i),
     projection(xs,ys,id),Q.agree(S.Exact{},xs,ys,i,a,size(i),b,
-      out => inside => grow => self(xs,ys,i),again(xs,ys,i),other => image(xs,ys,i)))
+      out => inside => grow => E.self(xs,ys,i),again(xs,ys,i),other => E.image(xs,ys,i)))

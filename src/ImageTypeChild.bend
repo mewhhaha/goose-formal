@@ -55,7 +55,7 @@ def size_call(+child: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,L
   +v = Q.invoke(child,R.owner(a,xs),i,ys,ls,m)
   +out = R.bind(R.end(r),ls)
   %Equal.sym(W.Flow,W.exec(C.size(child),R.start(ls,ys),m),W.exec(tail(),v,m),
-    load(T.fold_index(),child,tail(),a,xs,ys,i,ls,m,rec,key)) :
+    load(T.cc_size_class_index(),child,tail(),a,xs,ys,i,ls,m,rec,key)) :
     {F.path(_) == grade(ls,r) : W.Flow}
   Equal.trans(W.Flow,F.path(W.exec(tail(),v,m)),F.path(W.exec(tail(),out,m)),grade(ls,r),
     F.exec(tail(),v,m,out,ok),graded(ls,m,r))
@@ -70,7 +70,7 @@ def image_call(+child: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,
   +v = Q.invoke(child,R.owner(a,xs),i,ys,ls,m)
   +goal = Y.answer(ys,ls,I.result(xs,ys,i))
   %Equal.sym(W.Flow,W.exec(C.image(child),R.start(ls,ys),m),W.exec(W.End{},v,m),
-    load(T.image_index(),child,W.End{},a,xs,ys,i,ls,m,rec,key)) :
+    load(T.cc_image_fields_index(),child,W.End{},a,xs,ys,i,ls,m,rec,key)) :
     {F.path(_) == goal : W.Flow}
   %Equal.sym(W.Flow,W.exec(W.End{},v,m),v,F.end_in(v,m,W.scratch())) :
     {F.path(_) == goal : W.Flow}
