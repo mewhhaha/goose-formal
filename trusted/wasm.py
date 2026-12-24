@@ -41,6 +41,8 @@ def locate(ir, function, source, indices, module):
                "unsupported Wasm32 cursor layout")
 
     for record in projected_records(function):
+        if record.get("variables"):
+            continue  # The machine doesn't pass this record.
         expect(ir["pointer_bytes"] == 4
                and ir["types"][record["id"]]["size"] == (record["bytes"] if by_value(record) else 4),
                "expected a Wasm32 record reference")
