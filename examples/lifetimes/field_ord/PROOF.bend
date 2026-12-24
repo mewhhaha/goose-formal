@@ -702,6 +702,26 @@ def text_started(+env: G.Env,+s: T.Sponge,+xs: List<&2,Nat>,+lo: Nat,+text: List
     {G.execute(text_code(Q.body1(),loop),scope,p) == begin(loop,p,xs,scope,_) : S.Value}
   text_shape(Q.body1(),loop,env,s,xs,lo,text,p)
 
+# The loops as the source sizes them and as the blocks are counted. Each step
+# compares code or numbers, never results, so the kernel runs nothing.
+def loops_open(+v: S.Value) -> {loops(v) == G.descend(S.visits(v),0n,G.expand(block_loop(),G.Bind{13n,v,G.EmptyEnv{}})) : G.Expr}: {==}
+
+def visits_are(+xs: List<&2,Nat>,+lo: Nat,+text: List<&2,Nat>) -> {S.visits(V.part(lo,xs,text)) == 1n+S.count(xs) : Nat}: {==}
+
+def expanded_open(+xs: List<&2,Nat>,+lo: Nat,+text: List<&2,Nat>) ->
+  {G.expand(block_loop(),G.Bind{13n,V.part(lo,xs,text),G.EmptyEnv{}}) == expanded(xs,lo,text) : G.Expr}: {==}
+
+def loops_count(+xs: List<&2,Nat>,+lo: Nat,+text: List<&2,Nat>) ->
+  {loops(V.part(lo,xs,text)) == G.descend(1n+S.count(xs),0n,expanded(xs,lo,text)) : G.Expr}:
+  %visits_are(xs,lo,text) : {loops(V.part(lo,xs,text)) == G.descend(_,0n,expanded(xs,lo,text)) : G.Expr}
+  %expanded_open(xs,lo,text) : {loops(V.part(lo,xs,text)) == G.descend(S.visits(V.part(lo,xs,text)),0n,_) : G.Expr}
+  loops_open(V.part(lo,xs,text))
+
+def opens_as(+p: S.Policy,+xs: List<&2,Nat>,+lo: Nat,+text: List<&2,Nat>,+env: G.Env,+s: T.Sponge,+limit: S.Value) ->
+  {opened_code(loops(V.part(lo,xs,text)),p,xs,env,s,limit) == started(p,xs,lo,text,env,s,limit) : S.Value}:
+  %loops_count(xs,lo,text) : {opened_code(loops(V.part(lo,xs,text)),p,xs,env,s,limit) == opened_code(_,p,xs,env,s,limit) : S.Value}
+  {==}
+
 def text_run(+env: G.Env,+s: T.Sponge,+xs: List<&2,Nat>,+lo: Nat,+text: List<&2,Nat>,+p: S.Policy,+ok: V.Cut(lo,xs,text)) ->
   {G.execute(text_code(Q.body1(),loops(V.part(lo,xs,text))),inside_env(env,s,xs,lo,text),p) == R.whole(1n+S.count(xs),p,xs,s) : S.Value}:
   +n = S.count(xs)
@@ -711,6 +731,7 @@ def text_run(+env: G.Env,+s: T.Sponge,+xs: List<&2,Nat>,+lo: Nat,+text: List<&2,
   +go = G.execute(text_code(Q.body1(),loop),scope,p)
   %run_words(p,xs,lo,text,ok,scope,t,S.difference(64n,n,8n),R.room(p,n),{==}) : {go == _ : S.Value}
   %last_block(p,n) : {go == started(p,xs,lo,text,scope,t,_) : S.Value}
+  %opens_as(p,xs,lo,text,scope,t,S.calculate(S.Minus{},False{},p,S.word(n),S.word(8n))) : {go == _ : S.Value}
   %begin_words(loop,p,xs,scope,t) : {go == _ : S.Value}
   text_started(env,s,xs,lo,text,p,loop)
 
@@ -1000,36 +1021,62 @@ def word_entered(h: H.State,t: H.Item,+env: G.Env,+p: S.Policy,+code: G.Expr,
     case H.Ones{}: run(h,H.Ones{})
     case H.Cell{+x}: run(h,H.Cell{x})
 
-def left_words(+env: G.Env,+p: S.Policy) -> H.Calls(+v => +s => +x => left_word(Q.body1(),env,p,v,s,x)):
-  +v => h => +t => word_entered(h,t,env,p,Q.body1(),h => +t => word_runs(h,t,env,p))
-
-def right_words(+env: G.Env,+p: S.Policy) -> H.Calls(+v => +s => +x => right_word(Q.body1(),env,p,v,s,x)):
-  +v => h => +t => word_entered(h,t,G.Bind{9n,H.value(t),env},p,Q.body1(),h => +u => word_runs(h,u,G.Bind{9n,H.value(t),env},p))
-
 # The loops are sized by the same part of the text that the call gets.
 def text_body(q: Rule,+code: G.Expr,+part: S.Value) -> G.Expr:
   match q:
     case Plain{p}: text_code(code,loops(part))
     case Checked{}: G.If{ge(G.Length{G.Name{13n}},G.Integer{0n}),text_code(code,loops(part)),G.Abort{}}
 
+def opened_call(+body: G.Expr,+p: S.Policy,+env: G.Env,+v: S.Value,+s: S.Value,+x: S.Value,+r: S.Value,+part: S.Value) -> S.Value:
+  S.seq(S.member(v,0n),S.seq(part,G.execute(body,G.Bind{13n,part,G.Bind{12n,S.member(v,0n),text_env(env,v,s,x,r)}},p)))
+
 def text_call(+q: Rule,+code: G.Expr,+env: G.Env,+v: S.Value,+s: S.Value,+x: S.Value,+r: S.Value,+part: S.Value) -> S.Value:
-  S.seq(S.member(v,0n),S.seq(part,G.execute(text_body(q,code,part),
-    G.Bind{13n,part,G.Bind{12n,S.member(v,0n),text_env(env,v,s,x,r)}},policy(q))))
+  opened_call(text_body(q,code,part),policy(q),env,v,s,x,r,part)
+
+# A body that is still a variable stops the run right after the call opens.
+def call_opens(+body: G.Expr,+p: S.Policy,+env: G.Env,+a: Nat,+b: Nat,+c: Nat,+d: Nat,+k: Nat,+s: S.Value,+x: S.Value,+r: S.Value,
+    +xs: List<&2,Nat>,+lo: Nat,+text: List<&2,Nat>) ->
+  {opened_call(body,p,env,H.parent(H.Hash{a,b,c,d,k}),s,x,r,V.part(lo,xs,text)) == G.execute(body,inside_env(text_env(env,H.parent(H.Hash{a,b,c,d,k}),s,x,r),T.Lanes{a,b,c,d,k},xs,lo,text),p) : S.Value}:
+  {==}
+
+def guard_opens(+body: G.Expr,+env: G.Env,+s: T.Sponge,+xs: List<&2,Nat>,+lo: Nat,+text: List<&2,Nat>) ->
+  {G.execute(G.If{ge(G.Length{G.Name{13n}},G.Integer{0n}),body,G.Abort{}},inside_env(env,s,xs,lo,text),S.Exact{}) ==
+    S.choose(S.bit(Cmp.is_ge(Z.compare(S.count(xs),0n))),G.execute(body,inside_env(env,s,xs,lo,text),S.Exact{}),S.Fault{}) : S.Value}:
+  {==}
+
+# The result of a call, from the result of its body.
+def call_gives(+q: Rule,+env: G.Env,+a: Nat,+b: Nat,+c: Nat,+d: Nat,+k: Nat,+s: S.Value,+x: S.Value,+r: S.Value,
+    +xs: List<&2,Nat>,+lo: Nat,+text: List<&2,Nat>,+body: G.Expr,+p: S.Policy,+out: S.Value,
+    code: {body == text_body(q,Q.body1(),V.part(lo,xs,text)) : G.Expr},same: {p == policy(q) : S.Policy},ok: {G.execute(body,inside_env(text_env(env,H.parent(H.Hash{a,b,c,d,k}),s,x,r),T.Lanes{a,b,c,d,k},xs,lo,text),p) == out : S.Value}) ->
+  {text_call(q,Q.body1(),env,H.parent(H.Hash{a,b,c,d,k}),s,x,r,V.part(lo,xs,text)) == out : S.Value}:
+  %code : {opened_call(_,policy(q),env,H.parent(H.Hash{a,b,c,d,k}),s,x,r,V.part(lo,xs,text)) == out : S.Value}
+  %same : {opened_call(body,_,env,H.parent(H.Hash{a,b,c,d,k}),s,x,r,V.part(lo,xs,text)) == out : S.Value}
+  %Equal.sym(S.Value,opened_call(body,p,env,H.parent(H.Hash{a,b,c,d,k}),s,x,r,V.part(lo,xs,text)),G.execute(body,inside_env(text_env(env,H.parent(H.Hash{a,b,c,d,k}),s,x,r),T.Lanes{a,b,c,d,k},xs,lo,text),p),call_opens(body,p,env,a,b,c,d,k,s,x,r,xs,lo,text)) :
+    {_ == out : S.Value}
+  ok
+
+def guarded_run(+env: G.Env,+s: T.Sponge,+xs: List<&2,Nat>,+lo: Nat,+text: List<&2,Nat>,+body: G.Expr,+out: S.Value,
+    ok: {G.execute(body,inside_env(env,s,xs,lo,text),S.Exact{}) == out : S.Value}) ->
+  {G.execute(G.If{ge(G.Length{G.Name{13n}},G.Integer{0n}),body,G.Abort{}},inside_env(env,s,xs,lo,text),S.Exact{}) ==
+    S.choose(S.bit(Cmp.is_ge(Z.compare(S.count(xs),0n))),out,S.Fault{}) : S.Value}:
+  +go = G.execute(G.If{ge(G.Length{G.Name{13n}},G.Integer{0n}),body,G.Abort{}},inside_env(env,s,xs,lo,text),S.Exact{})
+  %ok : {go == S.choose(S.bit(Cmp.is_ge(Z.compare(S.count(xs),0n))),_,S.Fault{}) : S.Value}
+  guard_opens(body,env,s,xs,lo,text)
 
 def text_runs(+text: List<&2,Nat>,+env: G.Env,+q: Rule,+h: H.State,+s: S.Value,+x: S.Value,+r: S.Value,
     +xs: List<&2,Nat>,+lo: Nat,+ok: V.Cut(lo,xs,text)) ->
   {text_call(q,Q.body1(),env,H.parent(h),s,x,r,V.part(lo,xs,text)) == absorbing(q,xs,L.sponge(h)) : S.Value}:
   match q h:
     case Plain{+p} H.Hash{+a,+b,+c,+d,+k}:
-      text_run(text_env(env,H.parent(H.Hash{a,b,c,d,k}),s,x,r),T.Lanes{a,b,c,d,k},xs,lo,text,p,ok)
+      call_gives(Plain{p},env,a,b,c,d,k,s,x,r,xs,lo,text,text_code(Q.body1(),loops(V.part(lo,xs,text))),p,R.whole(1n+S.count(xs),p,xs,T.Lanes{a,b,c,d,k}),{==},{==},
+        text_run(text_env(env,H.parent(H.Hash{a,b,c,d,k}),s,x,r),T.Lanes{a,b,c,d,k},xs,lo,text,p,ok))
     case Checked{} H.Hash{+a,+b,+c,+d,+k}:
       +scope = text_env(env,H.parent(H.Hash{a,b,c,d,k}),s,x,r)
-      +full : T.Sponge = T.Lanes{a,b,c,d,k}
-      +test = S.bit(Cmp.is_ge(Z.compare(S.count(xs),0n)))
-      %text_run(scope,full,xs,lo,text,S.Exact{},ok) :
-        {S.choose(test,G.execute(text_code(Q.body1(),loops(V.part(lo,xs,text))),inside_env(scope,full,xs,lo,text),S.Exact{}),S.Fault{}) ==
-          S.choose(test,_,S.Fault{}) : S.Value}
-      {==}
+      +code = text_code(Q.body1(),loops(V.part(lo,xs,text)))
+      +out = R.whole(1n+S.count(xs),S.Exact{},xs,T.Lanes{a,b,c,d,k})
+      call_gives(Checked{},env,a,b,c,d,k,s,x,r,xs,lo,text,G.If{ge(G.Length{G.Name{13n}},G.Integer{0n}),code,G.Abort{}},S.Exact{},
+        S.choose(S.bit(Cmp.is_ge(Z.compare(S.count(xs),0n))),out,S.Fault{}),{==},{==},
+        guarded_run(scope,T.Lanes{a,b,c,d,k},xs,lo,text,code,out,text_run(scope,T.Lanes{a,b,c,d,k},xs,lo,text,S.Exact{},ok)))
 
 def unread(+text: List<&2,Nat>,+env: G.Env,+q: Rule,+h: H.State,+s: S.Value,+x: S.Value,+r: S.Atom) ->
   {text_call(q,Q.body1(),env,H.parent(h),s,x,S.Good{r},S.Fault{}) == S.Fault{} : S.Value}:
@@ -1051,6 +1098,45 @@ def inside_node(inside: Bool,+x: Nat,ok: Bounds.Truth(inside)) -> {S.widen32(S.w
     case False{}:
       match ok:
 
+def fetch_open(+rows: List<&2,List<&2,Nat>>,+i: Nat,+k: Nat) ->
+  {fetched(rows,i,k) == S.widen32(S.within(Nat.is_lt(i,S.rows(rows)),S.word(S.cell(S.row_at(rows,i),k)))) : S.Value}:
+  {==}
+
+def entry_is(+nodes: List<&2,List<&2,Nat>>,+i: Nat) -> {fetched(nodes,i,3n) == entry(nodes,i) : S.Value}:
+  {==}
+
+def result_open(+q: Rule,+nodes: List<&2,List<&2,Nat>>,+tokens: List<&2,List<&2,Nat>>,+text: List<&2,Nat>,+canon: List<&2,List<&2,Nat>>,
+    +h: H.State,+i: Nat) ->
+  {outcome(q,tokens,text,h,Z.compare(i,0n),Z.compare(i,S.rows(canon)),Nat.is_lt(i,S.rows(canon)),L.wide(S.cell(S.row_at(canon,i),0n)),
+    Nat.is_lt(i,S.rows(nodes)),L.wide(S.cell(S.row_at(nodes,i),3n))) == result(q,nodes,tokens,text,canon,h,i) : S.Value}:
+  {==}
+
+def frame_over(+q: Rule,+p: S.Policy,+word: G.Expr,+body: G.Expr,+env: G.Env,
+    left: @h:H.State -> @+t:H.Item -> {G.execute(word,G.Bind{4n,H.value(t),G.Bind{3n,S.Good{H.atom(h)},env}},p) == S.Good{H.atom(H.absorb(h,t))} : S.Value},
+    right: @+u:H.Item -> @h:H.State -> @+t:H.Item -> {G.execute(word,G.Bind{4n,H.value(t),G.Bind{3n,S.Good{H.atom(h)},G.Bind{9n,H.value(u),env}}},p) == S.Good{H.atom(H.absorb(h,t))} : S.Value},
+    +tokens: List<&2,List<&2,Nat>>,+text: List<&2,Nat>,+h: H.State,+lo: Cmp,+hi: Cmp,+first: Bool,+w: Nat,+inside: Bool,+x: Nat,
+    same: @u:Bounds.Truth(inside) -> {source_text(body,tokens,text,env,p,H.parent(H.absorb(h,H.Cell{L.wide(w)})),S.word(L.wide(w)),S.word(L.wide(x))) ==
+      found(q,tokens,text,H.absorb(h,H.Cell{L.wide(w)}),L.wide(x)) : S.Value}) ->
+  {frame(p,+v => +s => +x => left_word(word,env,p,v,s,x),+v => +s => +x => right_word(word,env,p,v,s,x),
+      +v => +s => +x => source_text(body,tokens,text,env,p,v,s,x),h,lo,hi,S.widen32(S.within(first,S.word(w))),S.widen32(S.within(inside,S.word(x))),S.rows(tokens)) ==
+    outcome(q,tokens,text,h,lo,hi,first,L.wide(w),inside,L.wide(x)) : S.Value}:
+  framed(q,p,+v => +s => +x => left_word(word,env,p,v,s,x),+v => +s => +x => right_word(word,env,p,v,s,x),
+    +v => +s => +x => source_text(body,tokens,text,env,p,v,s,x),
+    +v => h => +t => word_entered(h,t,env,p,word,left),
+    +v => h => +t => word_entered(h,t,G.Bind{9n,H.value(t),env},p,word,right(t)),
+    tokens,text,h,lo,hi,first,w,inside,x,same)
+
+def frame_read(+nodes: List<&2,List<&2,Nat>>,+tokens: List<&2,List<&2,Nat>>,+text: List<&2,Nat>,+canon: List<&2,List<&2,Nat>>,
+    +a: Nat,+b: Nat,+c: Nat,+d: Nat,+k: Nat,+i: Nat,+q: Rule) ->
+  {frame(policy(q),+v => +s => +x => left_word(Q.body1(),base_env(nodes,tokens,text,canon,H.parent(H.Hash{a,b,c,d,k}),i),policy(q),v,s,x),+v => +s => +x => right_word(Q.body1(),base_env(nodes,tokens,text,canon,H.parent(H.Hash{a,b,c,d,k}),i),policy(q),v,s,x),
+        +v => +s => +x => source_text(text_body(q,Q.body1(),slice(text,token(tokens,fetched(nodes,i,3n)))),tokens,text,base_env(nodes,tokens,text,canon,H.parent(H.Hash{a,b,c,d,k}),i),policy(q),v,s,x),H.Hash{a,b,c,d,k},Z.compare(i,0n),Z.compare(i,S.rows(canon)),S.widen32(S.within(Nat.is_lt(i,S.rows(canon)),S.word(S.cell(S.row_at(canon,i),0n)))),S.widen32(S.within(Nat.is_lt(i,S.rows(nodes)),S.word(S.cell(S.row_at(nodes,i),3n)))),S.rows(tokens)) ==
+    outcome(q,tokens,text,H.Hash{a,b,c,d,k},Z.compare(i,0n),Z.compare(i,S.rows(canon)),Nat.is_lt(i,S.rows(canon)),L.wide(S.cell(S.row_at(canon,i),0n)),Nat.is_lt(i,S.rows(nodes)),L.wide(S.cell(S.row_at(nodes,i),3n))) : S.Value}:
+  frame_over(q,policy(q),Q.body1(),text_body(q,Q.body1(),slice(text,token(tokens,fetched(nodes,i,3n)))),base_env(nodes,tokens,text,canon,H.parent(H.Hash{a,b,c,d,k}),i),
+    h => +t => word_runs(h,t,base_env(nodes,tokens,text,canon,H.parent(H.Hash{a,b,c,d,k}),i),policy(q)),
+    +u => h => +t => word_runs(h,t,G.Bind{9n,H.value(u),base_env(nodes,tokens,text,canon,H.parent(H.Hash{a,b,c,d,k}),i)},policy(q)),tokens,text,H.Hash{a,b,c,d,k},
+    Z.compare(i,0n),Z.compare(i,S.rows(canon)),Nat.is_lt(i,S.rows(canon)),S.cell(S.row_at(canon,i),0n),Nat.is_lt(i,S.rows(nodes)),S.cell(S.row_at(nodes,i),3n),
+    u => source_reads(tokens,text,base_env(nodes,tokens,text,canon,H.parent(H.Hash{a,b,c,d,k}),i),q,H.absorb(H.Hash{a,b,c,d,k},H.Cell{L.wide(S.cell(S.row_at(canon,i),0n))}),L.wide(S.cell(S.row_at(canon,i),0n)),L.wide(S.cell(S.row_at(nodes,i),3n)),fetched(nodes,i,3n),inside_node(Nat.is_lt(i,S.rows(nodes)),S.cell(S.row_at(nodes,i),3n),u)))
+
 def sourced(+nodes: List<&2,List<&2,Nat>>,+tokens: List<&2,List<&2,Nat>>,+text: List<&2,Nat>,+canon: List<&2,List<&2,Nat>>,
     +a: Nat,+b: Nat,+c: Nat,+d: Nat,+k: Nat,+i: Nat,+q: Rule) ->
   {G.execute(shell(Q.body1(),text_body(q,Q.body1(),slice(text,token(tokens,entry(nodes,i))))),
@@ -1063,15 +1149,21 @@ def sourced(+nodes: List<&2,List<&2,Nat>>,+tokens: List<&2,List<&2,Nat>>,+text: 
   +env = base_env(nodes,tokens,text,canon,H.parent(h),i)
   +node = fetched(nodes,i,3n)
   +body = text_body(q,Q.body1(),slice(text,token(tokens,node)))
+  +out = outcome(q,tokens,text,h,Z.compare(i,0n),Z.compare(i,S.rows(canon)),Nat.is_lt(i,S.rows(canon)),L.wide(w),Nat.is_lt(i,S.rows(nodes)),L.wide(x))
+  %entry_is(nodes,i) :
+    {G.execute(shell(Q.body1(),text_body(q,Q.body1(),slice(text,token(tokens,_)))),env,p) == result(q,nodes,tokens,text,canon,h,i) : S.Value}
+  %result_open(q,nodes,tokens,text,canon,h,i) : {G.execute(shell(Q.body1(),body),env,p) == _ : S.Value}
   %Equal.sym(S.Value,G.execute(shell(Q.body1(),body),env,p),
       frame(p,+v => +s => +x => left_word(Q.body1(),env,p,v,s,x),+v => +s => +x => right_word(Q.body1(),env,p,v,s,x),
-        +v => +s => +x => source_text(body,tokens,text,env,p,v,s,x),h,Z.compare(i,0n),Z.compare(i,S.rows(canon)),
-        fetched(canon,i,0n),node,S.rows(tokens)),source_shape(Q.body1(),body,nodes,tokens,text,canon,a,b,c,d,k,i,p)) :
-    {_ == result(q,nodes,tokens,text,canon,h,i) : S.Value}
-  framed(q,p,+v => +s => +x => left_word(Q.body1(),env,p,v,s,x),+v => +s => +x => right_word(Q.body1(),env,p,v,s,x),
-    +v => +s => +x => source_text(body,tokens,text,env,p,v,s,x),left_words(env,p),right_words(env,p),tokens,text,h,
-    Z.compare(i,0n),Z.compare(i,S.rows(canon)),Nat.is_lt(i,S.rows(canon)),w,Nat.is_lt(i,S.rows(nodes)),x,
-    u => source_reads(tokens,text,env,q,H.absorb(h,H.Cell{L.wide(w)}),L.wide(w),L.wide(x),node,inside_node(Nat.is_lt(i,S.rows(nodes)),x,u)))
+        +v => +s => +x => source_text(body,tokens,text,env,p,v,s,x),h,Z.compare(i,0n),Z.compare(i,S.rows(canon)),fetched(canon,i,0n),node,S.rows(tokens)),source_shape(Q.body1(),body,nodes,tokens,text,canon,a,b,c,d,k,i,p)) :
+    {_ == out : S.Value}
+  %Equal.sym(S.Value,fetched(canon,i,0n),S.widen32(S.within(Nat.is_lt(i,S.rows(canon)),S.word(w))),fetch_open(canon,i,0n)) :
+    {frame(p,+v => +s => +x => left_word(Q.body1(),env,p,v,s,x),+v => +s => +x => right_word(Q.body1(),env,p,v,s,x),
+        +v => +s => +x => source_text(body,tokens,text,env,p,v,s,x),h,Z.compare(i,0n),Z.compare(i,S.rows(canon)),_,node,S.rows(tokens)) == out : S.Value}
+  %Equal.sym(S.Value,node,S.widen32(S.within(Nat.is_lt(i,S.rows(nodes)),S.word(x))),fetch_open(nodes,i,3n)) :
+    {frame(p,+v => +s => +x => left_word(Q.body1(),env,p,v,s,x),+v => +s => +x => right_word(Q.body1(),env,p,v,s,x),
+        +v => +s => +x => source_text(body,tokens,text,env,p,v,s,x),h,Z.compare(i,0n),Z.compare(i,S.rows(canon)),S.widen32(S.within(Nat.is_lt(i,S.rows(canon)),S.word(w))),_,S.rows(tokens)) == out : S.Value}
+  frame_read(nodes,tokens,text,canon,a,b,c,d,k,i,q)
 
 # The loops of the byte hash depend on the environment only through the
 # text that slot 13 holds, so they are sized one binding at a time.
