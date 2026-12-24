@@ -1304,6 +1304,33 @@ new path contains the owner and its component. Both branches clear
 failure in the two models. The runtime tests compare the entire memory
 image, including the source table and the other fields of the state.
 
+### Reading and writing module variables
+
+A function that uses a mutable module variable, itself or through a call, is read as if it received one more
+record as its first parameter. Its name is `module`, and its fields are all `var` declarations of the program.
+Conditions name them as `["field", "module", "watch_probes"]`. The theorem holds for every value of the
+variables, not only for the initial ones. `trusted/variables.py` and `src/variables.goose` add this record to
+the checked IR independently. The record is constant unless the function or a callee writes a variable. The
+source check compares each use with a top-level `var` of that name.
+
+The compiled function has no such parameter. It names each variable by a fixed address, which follows from the
+order, size and alignment of the declarations. The theorem's `VariablesAt` entry lists the addresses of the used
+variables. `Variable32` encodes as an ordinary `i32.const` and gives a pointer only for a listed address. Every
+other number faults when the code loads from it, and an address faults when the code computes with it.
+
+The address rule itself is checked against the whole module in [places.py](../trusted/places.py). Without
+optimization, each body has to contain the address of each variable that its source names, and of no other one.
+Optimized bodies may only contain those that their source can reach. Runtime helpers may contain none.
+
+Bend counts offsets in unary, so the machine does not use the real distances between variables. It lists them at
+multiples of a step that is larger than every static offset in the quoted code, and it adds nothing to a pointer
+that is not at offset zero. So no access can reach another variable, although memory holds it at another
+distance. The layout audit computes the step again from the module's bytes.
+
+A function that writes a variable must not reach it in a second way. The readers refuse a call that passes the
+variable by reference beside the record. A caller from outside has to keep its records apart from the module's
+memory, as for several records.
+
 ### Updating a record inside another record
 
 [`life_fpw_hash_type`](../examples/lifetimes/hash_type) passes `w.sha` to
