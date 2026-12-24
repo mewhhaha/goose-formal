@@ -110,7 +110,7 @@ def instruction(r, op, images=None, byte_result=False, runtime=False):
         return f"{INDEXED[op]}{{{index}n}}"
     if op in (0x23, 0x24):
         tag = {(0x23, 1): "ReadSP", (0x24, 1): "WriteSP", (0x23, 0): "ReadFrame",
-               (0x24, 0): "WriteFrame", (0x23, 10): "ReadLimit", (0x23, 11): "ReadAliases",
+               (0x24, 0): "WriteFrame", (0x23, 3): "ReadChannels", (0x24, 3): "WriteChannels", (0x23, 10): "ReadLimit", (0x23, 11): "ReadAliases",
                (0x23, 5): "ReadBuckets", (0x24, 5): "ResetBuckets",
                (0x23, 6): "ReadPageEnd", (0x24, 6): "ResetPageEnd",
                (0x23, 7): "ReadPageStart", (0x24, 7): "ResetPageStart",
@@ -279,6 +279,62 @@ def frame_amount(lo, hi):
     return lo + hi * 128
 
 
+def list_patterns():
+    """The fixed code that opens a local array, as written by Encode.open_list and Encode.instr."""
+    names = {"copy": "c", "header": "h", "block": "b", "low": "l", "size": "s", "none": "z"}
+    seen = set()
+
+    def part(text):
+        out = b""
+        for word in text.split():
+            if word in names or word in ("count", "line", "channels", "memory", "full"):
+                shape = {"line": rb"[\x80-\xff]{0,3}[\x00-\x7f]", "count": rb"[\x00-\x01]"}.get(
+                    word, rb"[\x00-\x7f]" if word in names else rb"[\x80-\xff]?[\x00-\x7f]")
+                out += b"(?P=" + word.encode() + b")" if word in seen else b"(?P<" + word.encode() + b">" + shape + b")"
+                seen.add(word)
+            else:
+                out += re.escape(bytes.fromhex(word))
+        return out
+
+    enlarge = ("3f00411074 4b0440 20 block 411076 20 block 41ffff03714545 6a3f006b4000417f460440"
+               " 41 line 10 memory 000b0b ")
+    opened = part("2303 22 block 23084f0440 41 line 10 channels 000b 20 block 41016a24032309 20 block 41046c6a 22 block"
+                  " 280200 21 low 20 block 280204 22 block " + enlarge +
+                  "20 block 41106b21 block 20 copy 41004118fc0b00 20 copy 20 low 360200 20 copy 20 block 360208"
+                  " 20 block 4100360204 20 block 20 low 360208 20 copy 280208 20 low 360200 20 copy 2802082802001a"
+                  " 41 count 21 size 20 header 2802082802001a 4100ad 21 none 20 header 280208 22 block 280200 22 low"
+                  " 20 block 28020849 20 low 20 block 4b72 20 none 20 block 20 low 6bad56720440 41 line 10 full 000b"
+                  " 20 low 20 none a76a 22 block " + enlarge +
+                  "20 header 4100360210 20 header 20 block 360200 20 header 20 size 360204")
+    seen.clear()
+    ready = part("20 header 20 size 36020c 20 header 4100360214 20 header 280208 20 block 360200")
+    return re.compile(opened, re.DOTALL), re.compile(ready, re.DOTALL)
+
+
+OPEN_LIST, LIST_READY = list_patterns()
+
+
+def open_list(r):
+    """Quote the setup of a local array as one step, if it starts one byte before the reader."""
+    if found := OPEN_LIST.match(r.data, r.i - 1):
+        line = [b & 127 for b in found["line"]]
+        # Encode.magnitude adds a last empty group exactly where the sign bit needs one.
+        if len(line) > 1 and line[-1] == 0:
+            line.pop()
+        expect(line[-1] < 64 or len(line) < len(found["line"]), "unsupported source line")
+        index = {k: found[k][0] if len(found[k]) == 1 else found[k][0] & 127 | found[k][1] << 7
+                 for k in ("channels", "memory", "full")}
+        locals_ = ", ".join(f"{found[k][0]}n" for k in ("copy", "header", "block", "low", "size", "none", "count"))
+        quote = (f"OpenList{{{locals_}, [{', '.join(f'{x}n' for x in line)}], "
+                 f"{', '.join(groups(index[k]) for k in index)}}}")
+    elif found := LIST_READY.match(r.data, r.i - 1):
+        quote = f"ListReady{{{', '.join(f'{found[k][0]}n' for k in ('header', 'size', 'block'))}}}"
+    else:
+        return None
+    r.i = found.end()
+    return f"W.Step{{W.{quote}"
+
+
 def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=False, cuts=None, *, entry=True,
              idle=None, loop=False, pushes=None,
              runtime=False):
@@ -300,7 +356,9 @@ def sequence(r, call, stop=0x0b, local_depth=None, images=None, byte_result=Fals
     while (op := r.byte()) not in stops:
         if cuts is not None:
             starts.append(r.i - 1)
-        if op in (2, 3):
+        if op in (0x20, 0x23) and (setup := open_list(r)):
+            ops.append(setup)
+        elif op in (2, 3):
             expect(r.byte() == 0x40, "expected empty block type")
             label = "Block" if op == 2 else "Loop"
             ops.append("W." + label + "{" + nested(11, loop=idle is not None and op == 3))

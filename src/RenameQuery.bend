@@ -114,6 +114,7 @@ def plugged(+e: G.Expr,+m: R.Moves,+links: Nat,+child: G.Expr) ->
     case G.Literal{+a}: {==}
     case G.Append{+a,+b}: {==}
     case G.EmptyRow{}: {==}
+    case G.NoRows{}: {==}
     case G.MaskWord{+a}: {==}
     case G.RowCell{+a,+b}: {==}
     case G.PushRow{+a,+b}: {==}
@@ -340,6 +341,7 @@ def kept(+e: G.Expr,+m: R.Names,+links: Nat,+child: G.Expr,+ok: Holds(R.good(e,m
     case G.Literal{+a}: U.impossible(Holds(R.good(G.plug(G.Literal{a},links,child),m)),ok)
     case G.Append{+a,+b}: U.impossible(Holds(R.good(G.plug(G.Append{a,b},links,child),m)),ok)
     case G.EmptyRow{}: U.impossible(Holds(R.good(G.plug(G.EmptyRow{},links,child),m)),ok)
+    case G.NoRows{}: U.impossible(Holds(R.good(G.plug(G.NoRows{},links,child),m)),ok)
     case G.MaskWord{+a}: U.impossible(Holds(R.good(G.plug(G.MaskWord{a},links,child),m)),ok)
     case G.RowCell{+a,+b}: U.impossible(Holds(R.good(G.plug(G.RowCell{a,b},links,child),m)),ok)
     case G.PushRow{+a,+b}: U.impossible(Holds(R.good(G.plug(G.PushRow{a,b},links,child),m)),ok)

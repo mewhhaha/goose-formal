@@ -54,6 +54,7 @@
   {"function": "parse_ahead", "module": "parser.goose", "auto": true, "contracts": "lookahead/parse_ahead/conditions.json"},
   {"function": "lex_peek", "module": "lexer.goose", "proofs": "lookahead/lex_peek", "contracts": "lookahead/lex_peek/conditions.json"},
   {"function": "life_fn_owned_by", "module": "checker_lifetimes.goose", "proofs": "integer_slices/owner"},
+  {"function": "life_holds_scan", "module": "checker_lifetimes.goose", "proofs": "lists/holds_scan", "contracts": "lists/holds_scan/conditions.json"},
   {"function": "life_par_dec_root", "module": "checker_lifetimes.goose", "proofs": "integer_slices/root", "contracts": "integer_slices/root/conditions.json"},
   {"function": "life_paged_get", "module": "checker_lifetimes.goose", "proofs": "tables/paged", "contracts": "tables/paged/conditions.json"},
   {"function": "life_par_sr_get", "module": "checker_lifetimes.goose", "proofs": "tables/paged_fields", "contracts": "tables/paged_fields/sr.json"},

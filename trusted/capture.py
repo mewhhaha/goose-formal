@@ -234,7 +234,7 @@ def projected_records(function):
 # The evidence of functions that only read. A record passed by value allows
 # nothing else, so a new kind of update is refused beside one by default.
 READS = {"root", "function", "source", "index", "params", "slots", "results", "reference", "projected",
-         "type_args", "traversal", "walk", "walks", "row_slices", "integer_slices", "loops"}
+         "type_args", "traversal", "walk", "walks", "row_slices", "integer_slices", "loops", "work_list"}
 
 
 def only_reads(functions):
@@ -789,7 +789,8 @@ class Capture:
             limits = write_limits(target["loops"], root, callees, call=call,
                                   number=lambda n, term: f"{n}n" + (f"+{term}" if term else ""),
                                   plus=lambda a, b: f"Nat.add({a}, {b})")
-            return f"W.looped({args}, {', '.join(limits)})"
+            runner = "listing" if any("work_list" in f for f in self.evidence["functions"]) else "looped"
+            return f"W.{runner}({args}, {', '.join(limits)})"
         if (budgets := loop_budgets(self.evidence["functions"])) is not None:
             budgets = ", ".join(b if type(b) is str else f"1n+S.rows(p{b[0]})" for b in budgets)
             ids = ", ".join(f"W.Groups{{{i & 127}n, {i >> 7}n}}" for i in target.get("rounds", []))
@@ -1313,6 +1314,7 @@ class Projection(GeneralLoops):
         self.symbols = ir["symbols"]
         self.bindings = {}
         self.local_rows = {}
+        self.local_lists = {}
         self.live_rows = {}
         self.borrowed_rows = {}
         # Expressions that an earlier step has already evaluated, and their slots.
@@ -1913,6 +1915,8 @@ class Projection(GeneralLoops):
             base = n
             require(row(self.types, n["type_id"])["kind"] in (5, 6) or n["kind"] == 17 and n["symbol"] in self.views,
                     "expected table storage")
+        if base["kind"] == 17 and base["symbol"] in self.local_lists:
+            return self.local_list(base, scope)
         if base["kind"] == 17 and integer_slice(row(self.types, base["type_id"])):
             return self.term(base["id"], scope), self.table_layout(base["type_id"])
         if base["kind"] == 17 and base["type_id"] in self.row_slices:
@@ -2605,7 +2609,8 @@ class Projection(GeneralLoops):
                 if mutable_bytes(t):
                     require(writer.setdefault("slice_id", t["id"]) == t["id"], "mixed slice representations")
                     desc = {"name": "u8[:]"}
-                elif self.functions and byte_view(t) and t["array_kind"] == 5 and t["flags"] == 4:
+                elif ((self.functions or self.specialization and fn["origin"] >= 0)
+                      and byte_view(t) and t["array_kind"] == 5 and t["flags"] == 4):
                     # A read-only specialization of u8[:], for example
                     # for the bytes of a local.
                     require(frozen_slice_id in (None, t["id"]), "mixed read-only slice representations")

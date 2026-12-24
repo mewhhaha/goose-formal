@@ -226,6 +226,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.EmptyBytes{}
     case G.Append{x, y}:
       G.Append{enforce(x, rules), enforce(y, rules)}
+    case G.NoRows{}:
+      G.NoRows{}
     case G.EmptyRow{}:
       G.EmptyRow{}
     case G.MaskWord{width}:
