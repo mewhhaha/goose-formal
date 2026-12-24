@@ -1,5 +1,6 @@
 import Base
 import ./CodeJoin.bend as J
+import ./SteadyJoin.bend as Y
 import ./Semantics.bend as S
 import ./Wasm.bend as W
 
@@ -18,7 +19,7 @@ def forked(+ts: List<&2,W.Code>, +b: Bool, +x: W.Flow, +y: W.Flow, +m: Nat) ->
     case +t <> +us:
       +u = W.restore(W.EmptyStack{},W.leave(x))
       +v = W.restore(W.EmptyStack{},W.leave(y))
-      %Equal.sym(W.Flow,W.steadily(t,W.Fork{b,u,v},m),W.Fork{b,W.steadily(t,u,m),W.steadily(t,v,m)},J.split_go(~W.steady_step,t,b,u,v,m,10n)) :
+      %Equal.sym(W.Flow,W.steadily(t,W.Fork{b,u,v},m),W.Fork{b,W.steadily(t,u,m),W.steadily(t,v,m)},Y.split_go(t,b,u,v,m,10n)) :
         {rest(us,_,m) == S.choose(S.bit(b),rest(us,W.steadily(t,u,m),m),rest(us,W.steadily(t,v,m),m)) : S.Value}
       forked(us,b,W.steadily(t,u,m),W.steadily(t,v,m),m)
 
@@ -26,7 +27,7 @@ def failed(+ts: List<&2,W.Code>, +m: Nat) -> {rest(ts,W.Trap{},m) == S.Fault{} :
   match ts:
     case Nil{}: {==}
     case +t <> +us:
-      %J.stop_by(~W.steady_step,t,m,10n) : {rest(us,_,m) == S.Fault{} : S.Value}
+      %Y.stop(t,m,10n) : {rest(us,_,m) == S.Fault{} : S.Value}
       failed(us,m)
 
 # The value of every leaf: k for a leaf that goes on with the next
@@ -266,7 +267,7 @@ def follow(~C: Data, ~size: C -> Nat, ~ts: Unit -> List<&2,W.Code>, ~t: Unit -> 
       %either(b,l,r,tree(~C,~k,~j,c,x),tree(~C,~k,~j,c,y),
         e => follow(~C,~size,~ts,~t,~k,~j,~K,~J,~next,~exit,c,x,left(e)),e => follow(~C,~size,~ts,~t,~k,~j,~K,~J,~next,~exit,c,y,right(e))) :
         {rest(ts(Unit{}),W.steadily(t(Unit{}),W.Fork{b,x,y},m),m) == _ : S.Value}
-      %Equal.sym(W.Flow,W.steadily(t(Unit{}),W.Fork{b,x,y},m),W.Fork{b,W.steadily(t(Unit{}),x,m),W.steadily(t(Unit{}),y,m)},J.split_go(~W.steady_step,t(Unit{}),b,x,y,m,10n)) :
+      %Equal.sym(W.Flow,W.steadily(t(Unit{}),W.Fork{b,x,y},m),W.Fork{b,W.steadily(t(Unit{}),x,m),W.steadily(t(Unit{}),y,m)},Y.split_go(t(Unit{}),b,x,y,m,10n)) :
         {rest(ts(Unit{}),_,m) == S.choose(S.bit(b),l,r) : S.Value}
       forked(ts(Unit{}),b,W.steadily(t(Unit{}),x,m),W.steadily(t(Unit{}),y,m),m)
     case W.Run{+ls,W.EmptyStack{},+st}: next(c,ls,st,leaves)
@@ -275,20 +276,20 @@ def follow(~C: Data, ~size: C -> Nat, ~ts: Unit -> List<&2,W.Code>, ~t: Unit -> 
       Empty.absurd({rest(ts(Unit{}),W.steadily(t(Unit{}),W.Run{ls,W.Push{v,s},st},m),m) == S.Fault{} : S.Value},leaves)
     case W.Jump{+d,+ls,+st}:
       +m = size(c)
-      %J.jump_by(~W.steady_step,t(Unit{}),m,d,ls,st,10n) : {rest(ts(Unit{}),_,m) == j(c,d,st) : S.Value}
+      %Y.jump(t(Unit{}),m,d,ls,st,10n) : {rest(ts(Unit{}),_,m) == j(c,d,st) : S.Value}
       exit(c,d,ls,st,leaves)
     case W.Exited{v,st}:
       +m = size(c)
       Empty.absurd({rest(ts(Unit{}),W.steadily(t(Unit{}),W.Exited{v,st},m),m) == S.Fault{} : S.Value},leaves)
     case W.Trap{}:
       +m = size(c)
-      %J.stop_by(~W.steady_step,t(Unit{}),m,10n) : {rest(ts(Unit{}),_,m) == S.Fault{} : S.Value}
+      %Y.stop(t(Unit{}),m,10n) : {rest(ts(Unit{}),_,m) == S.Fault{} : S.Value}
       failed(ts(Unit{}),m)
 
 # A piece of code runs to its own outcomes first.
 def cut(+p: J.Prefix, +t: W.Code, +ls: W.Locals, +s: W.Stack, +st: W.State, +m: Nat) ->
   {W.steadily(J.emit(p,t),W.Run{ls,s,st},m) == W.steadily(t,W.steadily(J.emit(p,W.End{}),W.Run{ls,s,st},m),m) : W.Flow}:
-  J.compose_by(~W.steady_step,p,t,W.Run{ls,s,st},m,10n)
+  Y.compose(p,t,W.Run{ls,s,st},m,10n)
 
 # A stage starts by reading a local on an empty stack. The runner then
 # repeats the first 18 locals, so only their current values matter.
@@ -299,7 +300,7 @@ def started(+i: Nat, +q: J.Prefix, +t: W.Code, +ls: W.Locals, +view: W.Locals, +
             same: {W.prefix(18n,ls) == view : W.Locals}) ->
   {W.steadily(W.Step{W.Get{i},J.emit(q,t)},W.Run{ls,W.EmptyStack{},st},m) == W.steadily(t,piece(i,q,view,st,m),m) : W.Flow}:
   %same : {W.steadily(W.Step{W.Get{i},J.emit(q,t)},W.Run{ls,W.EmptyStack{},st},m) == W.steadily(t,piece(i,q,_,st,m),m) : W.Flow}
-  J.compose_by(~W.steady_step,q,t,W.step_with(W.Get{i},W.EmptyStack{},W.prefix(18n,ls),st,m,W.scratch()),m,10n)
+  Y.compose(q,t,W.step_with(W.Get{i},W.EmptyStack{},W.prefix(18n,ls),st,m,W.scratch()),m,10n)
 
 def stage(~C: Data, ~size: C -> Nat, ~ts: Unit -> List<&2,W.Code>, ~i: Nat, ~t: Unit -> W.Code,
           ~k: @+c:C -> @+st:W.State -> S.Value, ~j: @+c:C -> @+d:Nat -> @+st:W.State -> S.Value,

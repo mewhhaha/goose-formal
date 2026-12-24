@@ -1,0 +1,1 @@
+[{"function": "drain", "requires": ["&&", ["&&", ["&&", ["&&", ["signed>=", ["len", ["field", "s", "rows"]], 0], ["signed>=", "end", 0]], ["signed>=", ["field", "s", "used"], 0]], ["signed<=", ["field", "s", "used"], ["len", ["field", "s", "rows"]]]], ["signed>=", ["field", "s", "open"], 0]]}]

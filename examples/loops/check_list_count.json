@@ -1,0 +1,46 @@
+[
+ {
+  "function": "check_list_count",
+  "requires": [
+   "&&",
+   [
+    "signed>=",
+    [
+     "len",
+     [
+      "field",
+      "p",
+      "nodes"
+     ]
+    ],
+    0
+   ],
+   [
+    "&&",
+    [
+     "add-safe",
+     [
+      "len",
+      [
+       "field",
+       "p",
+       "nodes"
+      ]
+     ],
+     1
+    ],
+    [
+     "acyclic",
+     [
+      "field",
+      "p",
+      "nodes"
+     ],
+     "next",
+     "first",
+     true
+    ]
+   ]
+  ]
+ }
+]
