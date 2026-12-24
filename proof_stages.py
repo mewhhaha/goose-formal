@@ -65,6 +65,10 @@ class Stages:
         self.args = ", ".join(types)
         self.codes, self.unfolded, self.helpers, self.count = {}, {}, [], 0
 
+    def shorten(self, code):
+        """The code as the run sees it."""
+        return code
+
     def spell(self, walk):
         """The walk with a name for each piece of code that is still ahead."""
         state, code, plan, rest = walk.args

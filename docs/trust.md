@@ -1837,6 +1837,27 @@ over texts.
 [compiler functions](../examples/loops) with their source on random
 tables, including indices outside a table.
 
+### The address of a returned record
+
+The caller of a function that [returns a record](wasm.md#returning-a-record)
+passes the address for it. The proofs assume that all bytes of the record
+at that address are writable and separate from every input record, every
+table and the frame of the function. The model has one state for the
+result and another for the inputs, so it does not see an overlap. A
+function that writes a field before it reads an input would give another
+answer if the caller passed the input's own address, as in `a = f(a)`. A
+record parameter without `&` is an address as well. The proof of a
+function doesn't check its callers.
+
+The proof also assumes that the reserved frame fits above the incoming
+stack pointer. The compiler emits a check for it, but neither the check
+nor its place before the first store is part of the theorem.
+
+The kernel rebuilds the offsets, widths and size of the record from the
+archived declaration. The entry condition can exclude an overflow: under
+the exact policy `["defined", ["i32.add", x, y]]` says that a sum fits.
+Without it the source has no answer for such an input and the proof fails.
+
 ## Versions and provenance
 
 The checkpoint used goose-to-wasm `2ac92981326333b71a1e6b3c911c69171c149cca`,

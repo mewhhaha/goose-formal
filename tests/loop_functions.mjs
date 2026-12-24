@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const BLOCK = 11, NAME = 17, UNARY = 18, MEMBER = 21, INDEX = 22, SLICE = 23, IF = 27, LOOP = 30, MATCH = 31;
-const VOID = 1, TIMES = 23, TYPE_ARRAY = 5, TYPE_SLICE = 6, REF = 7, STRUCT = 8, TUPLE = 13;
+const VOID = 1, TIMES = 23, TYPE_ARRAY = 5, TYPE_SLICE = 6, REF = 7, STRUCT = 8, ENUM = 9, TUPLE = 13;
 const PAD = 524288, CONTEXT = 34359738368, HIDDEN = 2 ** 55, TYPE_U16 = 7;
 
 class Cycle extends Error {}
@@ -87,6 +87,26 @@ function keyHash(_, th0, th1, keys, first, count) {
 // What each function answers, written from its source, and the values that
 // it tells apart in a column. Other columns get small numbers.
 export const loopFunctions = {
+  life_holds_scan: {
+    list: true,
+    columns: {"types.kind": [TYPE_ARRAY, TYPE_ARRAY, STRUCT, STRUCT, ENUM, TUPLE, 1, 4, REF, TYPE_SLICE], length_storage: [0, 3, 3, -1]},
+    answer({types, nodes}, type) {
+      const step = limited(), work = [type];
+      const add = x => { if (!work.includes(x)) work.push(x); };
+      for (const type of work) {
+        const t = at(types, type);
+        if (t.kind === TYPE_SLICE || t.kind === REF && t.length_storage < 0) return true;
+        if (t.kind === TYPE_ARRAY && t.element >= 0) add(t.element);
+        if ([STRUCT, ENUM, TUPLE].includes(t.kind)) {
+          for (let f = t.first; f >= 0; f = at(nodes, f).next) {
+            step();
+            if (at(nodes, f).type_id >= 0) add(nodes[f].type_id);
+          }
+        }
+      }
+      return false;
+    },
+  },
   life_only_static: {
     columns: {first: [0, 1, 2, 3, 9], count: [0, 1, 2, 3], root: [0, 0, 0, 0, 0, 1]},
     answer({sets, alts}, set) {
@@ -295,13 +315,34 @@ export const loopFunctions = {
   ws_callees_subset: {answer: (_, a, b) => a.every(x => b.includes(x))},
 };
 
-export function loopFunction(name, call, programTables, {memory, a, s: sp}, folder) {
-  const {answer, columns = {}, text, wide, total} = loopFunctions[name];
+// A function with a growing local array takes a free channel of the data stack.
+// Put the inputs behind that channel. A call may write only to the channel and
+// to its own frame, and it has to give the channel back.
+function channelOnly({memory, a, s, n: channels, e: edges}, scratch) {
+  const edge = i => new DataView(memory.buffer).getUint32(edges.value + 4 * i, true);
+  const free = channels.value, [low, high] = [edge(free), edge(free + 1)], frame = s.value;
+  memory.grow(Math.max(0, Math.ceil(high / 65536) - memory.buffer.byteLength / 65536) + 2);
+  return run => {
+    const {buffer} = memory, before = Buffer.from(Buffer.from(buffer));
+    run();
+    const after = Buffer.from(buffer);
+    assert.equal(memory.buffer, buffer);
+    for (const [start, end] of [[0, frame], [frame + scratch, low], [high, after.length]]) {
+      assert(before.subarray(start, end).equals(after.subarray(start, end)));
+    }
+    assert.deepEqual([a.value, s.value, channels.value], [0, frame, free]);
+  };
+}
+
+export function loopFunction(name, call, programTables, exports, folder, scratch) {
+  const {memory, a} = exports;
+  const {answer, columns = {}, text, wide, total, list} = loopFunctions[name];
   const {projected, params, integer_slices: slices = []} =
     JSON.parse(readFileSync(join(folder, "capture.json"), "utf8")).functions[0];
   let seed = 11, faults = 0, cycles = 0;
-  const top = sp?.value;
   const seen = new Map();
+  const alone = list && channelOnly(exports, scratch);
+  const globals = [a, exports.s, exports.n].filter(x => x).map(x => [x, x.value]);
   const below = n => (seed = seed * 48271 % 2147483647) % n;
   const link = () => below(4) === 0 ? -1 : below(50) === 0 ? [6, -7, 2 ** 31 - 1][below(3)] : below(6);
 
@@ -313,8 +354,7 @@ export function loopFunction(name, call, programTables, {memory, a, s: sp}, fold
       if (error instanceof Cycle) { cycles++; return; } // the compiled loop goes around too
       assert(error instanceof RangeError, error);
       assert.throws(() => call(...record), /unreachable|unexpected import call/, `${args}`);
-      a.value = 0;
-      if (sp) sp.value = top; // a trap leaves the frame open
+      for (const [global, value] of globals) global.value = value;
       faults++;
       return;
     }
@@ -383,7 +423,7 @@ export function loopFunction(name, call, programTables, {memory, a, s: sp}, fold
       return [id, {at, record: fill(at, observed)}];
     }));
     const tables = fill(p, projected.observed);
-    readOnly(() => {
+    (alone || readOnly)(() => {
       for (let i = 0; i < 6; i++) {
         const args = params.slice(1).map(type => lent.get(type)?.record ?? (type === 1 ? below(2) : below(9) - 1));
         const words = args.map((x, k) => lent.get(params[k + 1])?.at ?? (params[k + 1] === 1 ? x : BigInt(x)));
