@@ -1527,6 +1527,9 @@ def compiler_runtime(name, folder):
     elif name == "opt_add_nonneg":
         import slot_append
         slot_append.check(folder, GOOSEW)
+    elif name in ("push_instantiation", "life_push_future"):
+        import row_slot
+        row_slot.check(folder, GOOSEW if name == "push_instantiation" else None)
     elif name == "opt_add_guard_raw":
         import guard_append
         guard_append.check(folder, GOOSEW)

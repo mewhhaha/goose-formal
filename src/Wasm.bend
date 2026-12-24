@@ -1358,6 +1358,9 @@ def store32(offset: Nat, stack: Stack, ls: Locals, state: State) -> Flow:
       write_cell(index,Nat.add(at,off),cols,4n,S.Scalar{Bool.pick(Nat,b,1n,0n)},ls,s,st)
     case off Push{Offset{x},Push{Frame{at},s}} st:
       stage(Nat.add(at,off),4n,S.Scalar{B.low(32n,x)},ls,s,st)
+    # An i32 argument already has at most 32 bits.
+    case off Push{Full32{x},Push{Frame{at},s}} st:
+      stage(Nat.add(at,off),4n,S.Scalar{x},ls,s,st)
     # Inlining can fold a narrowed constructor argument into i32.const.
     case off Push{Small{x},Push{Frame{at},s}} st:
       stage(Nat.add(at,off),4n,S.Scalar{B.low(32n,x)},ls,s,st)
@@ -5958,6 +5961,25 @@ def replace_row(st: State, size: Nat, at: Nat, i: Nat, ls: Locals, s: Stack, fie
       Fork{ok,Run{ls,s,Linking{Writing{sp,Nil{},Nil{},0n,0n,cap,area},fields,xs,change}},Trap{}}
     case _ _: Trap{}
 
+# The header of a table stored inside the record has no pointer of its
+# own. Its address is the address of the field.
+def inside(value: Slot, address: Slot) -> Slot:
+  match value:
+    case Inline{rows}: Header{0n,rows}
+    case _: address
+
+def header_address(address: Slot, fields: Slot) -> Slot:
+  match address:
+    case Mutable{ptr,+at,old}: inside(field(fields,at),Mutable{ptr,at,old})
+    case other: other
+
+def header_access(i: Instr, s: Stack, fields: Slot) -> Stack:
+  match i s:
+    case Load32{off} Push{p,rest}: Push{header_address(p,fields),rest}
+    case Load64{} Push{p,rest}: Push{header_address(p,fields),rest}
+    case Store32{off} Push{v,Push{p,rest}}: Push{v,Push{header_address(p,fields),rest}}
+    case _ other: other
+
 # A record that reuses a spare row or appends one, and then updates its
 # scalar fields. Linking keeps the table and the fields apart, so a load
 # after either write sees the current version.
@@ -5968,6 +5990,10 @@ def extend_step(+inst: Instr, +stack: Stack, +ls: Locals, +st: State, +fields: S
       push(loaded32(field(fields,at)),ls,s,Linking{st,fields,xs,edit})
     case Store64{} Push{Long{x},Push{Existing{i,Reserved{cols},at},s}}:
       revise_cell(cols,at,8n,x,i,ls,s,st,fields,xs,edit)
+    case Load8{} Push{Mutable{ptr,at,old},s}:
+      load_field(field(fields,at),False{},ls,s,Linking{st,fields,xs,edit})
+    case Eq64{} Push{SavedLength{n,j},Push{Long{i},s}}:
+      Run{ls,Push{Flag{Nat.is_eq(i,n)},s},Linking{st,fields,xs,edit}}
     # The guard compares the signed count with the zero-extended length.
     case LtS64{} Push{SavedLength{n,j},Push{Long{i},s}}:
       Run{ls,Push{Flag{Cmp.is_lt(Z.compare(i,n))},s},Linking{st,fields,xs,edit}}
@@ -5978,7 +6004,9 @@ def extend_step(+inst: Instr, +stack: Stack, +ls: Locals, +st: State, +fields: S
 
 def extend_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
   match state:
-    case Linking{st,fields,rows,edit}: extend_step(i,s,ls,st,fields,rows,edit,m,budget)
+    case Linking{st,+fields,rows,edit}:
+      +op = i
+      extend_step(op,header_access(op,s,fields),ls,st,fields,rows,edit,m,budget)
     case _: Trap{}
 
 # The receiver as a read-only callee sees it before the first write.
@@ -6040,10 +6068,14 @@ def extend_start(+ls: Locals, receiver: Slot) -> Flow:
     case Mutable{ptr,0n,Entry{off,key,Header{h,Rows{p,+stride,Reserved{+cols},+xs}},rest}}:
       cells : Slot = Entry{off,key,Header{h,Rows{p,stride,Reserved{cols},xs}},rest}
       Run{ls,EmptyStack{},Linking{row_writer(stride,cols,xs),cells,xs,Unknown{}}}
+    case Mutable{ptr,0n,Entry{off,key,Inline{Rows{p,+stride,Reserved{+cols},+xs}},rest}}:
+      cells : Slot = Entry{off,key,Inline{Rows{p,stride,Reserved{cols},xs}},rest}
+      Run{ls,EmptyStack{},Linking{row_writer(stride,cols,xs),cells,xs,Unknown{}}}
     case _: Trap{}
 
 def extended(fields: Slot, table: S.Value) -> S.Value:
   match fields:
+    case Entry{off,key,Inline{rows},rest}: S.put(key,table,snapshot(rest))
     case Entry{off,key,Header{h,rows},rest}: S.put(key,table,snapshot(rest))
     case _: S.Fault{}
 

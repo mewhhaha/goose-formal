@@ -617,7 +617,7 @@ def check_syntax(evidence, rows, data, target=None):
     checked = Checked(evidence, rows, sources)
     functions = evidence["functions"]
     exports = [checked.check_function(f, target is not None) for f in functions]
-    if "extension" in functions[0]:
+    if "helper" in functions[0].get("extension", {}):
         checked.check_slot_helper(functions[0]["extension"]["helper"])
     # An inlined array helper has no function of its own in the capture.
     for f in evidence.get("inlined", []):
