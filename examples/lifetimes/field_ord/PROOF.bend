@@ -1276,27 +1276,36 @@ def sized(+q: Rule,+nodes: List<&2,List<&2,Nat>>,+tokens: List<&2,List<&2,Nat>>,
 
 def plain_tree() -> {shell(Q.body1(),Q.body4()) == Q.tree() : G.Expr}: {==}
 
-def sized_tree(+nodes: List<&2,List<&2,Nat>>,+tokens: List<&2,List<&2,Nat>>,+text: List<&2,Nat>,+canon: List<&2,List<&2,Nat>>,
-    +a: Nat,+b: Nat,+c: Nat,+d: Nat,+k: Nat,+n: Nat) ->
-  {shell(Q.body1(),text_code(Q.body1(),loops(slice(text,token(tokens,entry(nodes,S.bits64(n))))))) ==
-    G.prepare(Q.tree(),Q.inputs(nodes,tokens,text,canon,a,b,c,d,k,n)) : G.Expr}:
-  +ready = shell(Q.body1(),text_code(Q.body1(),loops(slice(text,token(tokens,entry(nodes,S.bits64(n)))))))
-  %plain_tree() : {ready == G.prepare(_,Q.inputs(nodes,tokens,text,canon,a,b,c,d,k,n)) : G.Expr}
-  sized(Plain{S.Exact{}},nodes,tokens,text,canon,a,b,c,d,k,n)
-
 def evaluated(+code: G.Expr,+env: G.Env,+p: S.Policy,+ready: G.Expr,+v: S.Value,
     name: {ready == G.prepare(code,env) : G.Expr},ok: {G.execute(ready,env,p) == v : S.Value}) -> {G.eval(code,env,p) == v : S.Value}:
   %name : {G.execute(_,env,p) == v : S.Value}
   ok
 
+def same_inputs(+nodes: List<&2,List<&2,Nat>>,+tokens: List<&2,List<&2,Nat>>,+text: List<&2,Nat>,+canon: List<&2,List<&2,Nat>>,
+    +a: Nat,+b: Nat,+c: Nat,+d: Nat,+k: Nat,+n: Nat) ->
+  {base_env(nodes,tokens,text,canon,H.parent(H.Hash{a,b,c,d,k}),S.bits64(n)) == Q.inputs(nodes,tokens,text,canon,a,b,c,d,k,n) : G.Env}:
+  {==}
+
+# Both forms of the captured source give this result. The code and the
+# policy are arguments, so the kernel never evaluates them here.
+def read_as(+q: Rule,+code: G.Expr,+p: S.Policy,name: {shell(Q.body1(),called(q)) == code : G.Expr},same: {policy(q) == p : S.Policy},
+    +nodes: List<&2,List<&2,Nat>>,+tokens: List<&2,List<&2,Nat>>,+text: List<&2,Nat>,+canon: List<&2,List<&2,Nat>>,
+    +a: Nat,+b: Nat,+c: Nat,+d: Nat,+k: Nat,+n: Nat) ->
+  {G.eval(code,Q.inputs(nodes,tokens,text,canon,a,b,c,d,k,n),p) == result(q,nodes,tokens,text,canon,H.Hash{a,b,c,d,k},S.bits64(n)) : S.Value}:
+  +env = Q.inputs(nodes,tokens,text,canon,a,b,c,d,k,n)
+  +out = result(q,nodes,tokens,text,canon,H.Hash{a,b,c,d,k},S.bits64(n))
+  +ready = shell(Q.body1(),text_body(q,Q.body1(),slice(text,token(tokens,entry(nodes,S.bits64(n))))))
+  %same : {G.eval(code,env,_) == out : S.Value}
+  %name : {G.eval(_,env,policy(q)) == out : S.Value}
+  evaluated(shell(Q.body1(),called(q)),env,policy(q),ready,out,sized(q,nodes,tokens,text,canon,a,b,c,d,k,n),
+    %same_inputs(nodes,tokens,text,canon,a,b,c,d,k,n) : {G.execute(ready,_,policy(q)) == out : S.Value}
+    sourced(nodes,tokens,text,canon,a,b,c,d,k,S.bits64(n),q))
+
 # The source gives the same result under either arithmetic policy.
 def tree(+nodes: List<&2,List<&2,Nat>>,+tokens: List<&2,List<&2,Nat>>,+text: List<&2,Nat>,+canon: List<&2,List<&2,Nat>>,
     +a: Nat,+b: Nat,+c: Nat,+d: Nat,+k: Nat,+n: Nat,+p: S.Policy) ->
   {G.eval(Q.tree(),Q.inputs(nodes,tokens,text,canon,a,b,c,d,k,n),p) == result(Plain{p},nodes,tokens,text,canon,H.Hash{a,b,c,d,k},S.bits64(n)) : S.Value}:
-  evaluated(Q.tree(),Q.inputs(nodes,tokens,text,canon,a,b,c,d,k,n),p,
-    shell(Q.body1(),text_code(Q.body1(),loops(slice(text,token(tokens,entry(nodes,S.bits64(n))))))),
-    result(Plain{p},nodes,tokens,text,canon,H.Hash{a,b,c,d,k},S.bits64(n)),sized_tree(nodes,tokens,text,canon,a,b,c,d,k,n),
-    sourced(nodes,tokens,text,canon,a,b,c,d,k,S.bits64(n),Plain{p}))
+  read_as(Plain{p},Q.tree(),p,plain_tree(),{==},nodes,tokens,text,canon,a,b,c,d,k,n)
 
 def model(+nodes: List<&2,List<&2,Nat>>,+tokens: List<&2,List<&2,Nat>>,+text: List<&2,Nat>,+canon: List<&2,List<&2,Nat>>,
     +a: Nat,+b: Nat,+c: Nat,+d: Nat,+k: Nat,+n: Nat) ->
@@ -1314,22 +1323,11 @@ def translation(+nodes: List<&2,List<&2,Nat>>,+tokens: List<&2,List<&2,Nat>>,+te
 # The same source with the callee's condition checked before its call.
 def enforced() -> {shell(Q.body1(),called(Checked{})) == Contracts.enforce(Q.tree(),Requires.rules()) : G.Expr}: {==}
 
-def sized_checked(+nodes: List<&2,List<&2,Nat>>,+tokens: List<&2,List<&2,Nat>>,+text: List<&2,Nat>,+canon: List<&2,List<&2,Nat>>,
-    +a: Nat,+b: Nat,+c: Nat,+d: Nat,+k: Nat,+n: Nat) ->
-  {shell(Q.body1(),text_body(Checked{},Q.body1(),slice(text,token(tokens,entry(nodes,S.bits64(n)))))) ==
-    G.prepare(Contracts.enforce(Q.tree(),Requires.rules()),Q.inputs(nodes,tokens,text,canon,a,b,c,d,k,n)) : G.Expr}:
-  +ready = shell(Q.body1(),text_body(Checked{},Q.body1(),slice(text,token(tokens,entry(nodes,S.bits64(n))))))
-  %enforced() : {ready == G.prepare(_,Q.inputs(nodes,tokens,text,canon,a,b,c,d,k,n)) : G.Expr}
-  sized(Checked{},nodes,tokens,text,canon,a,b,c,d,k,n)
-
 def checked_tree(+nodes: List<&2,List<&2,Nat>>,+tokens: List<&2,List<&2,Nat>>,+text: List<&2,Nat>,+canon: List<&2,List<&2,Nat>>,
     +a: Nat,+b: Nat,+c: Nat,+d: Nat,+k: Nat,+n: Nat) ->
   {G.eval(Contracts.enforce(Q.tree(),Requires.rules()),Q.inputs(nodes,tokens,text,canon,a,b,c,d,k,n),S.Exact{}) ==
     result(Checked{},nodes,tokens,text,canon,H.Hash{a,b,c,d,k},S.bits64(n)) : S.Value}:
-  evaluated(Contracts.enforce(Q.tree(),Requires.rules()),Q.inputs(nodes,tokens,text,canon,a,b,c,d,k,n),S.Exact{},
-    shell(Q.body1(),text_body(Checked{},Q.body1(),slice(text,token(tokens,entry(nodes,S.bits64(n)))))),
-    result(Checked{},nodes,tokens,text,canon,H.Hash{a,b,c,d,k},S.bits64(n)),sized_checked(nodes,tokens,text,canon,a,b,c,d,k,n),
-    sourced(nodes,tokens,text,canon,a,b,c,d,k,S.bits64(n),Checked{}))
+  read_as(Checked{},Contracts.enforce(Q.tree(),Requires.rules()),S.Exact{},enforced(),{==},nodes,tokens,text,canon,a,b,c,d,k,n)
 
 # From here on the entry condition holds, so nothing faults.
 def Active(v: S.Value) -> Type:
