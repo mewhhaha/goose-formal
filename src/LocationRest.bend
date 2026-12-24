@@ -1,5 +1,6 @@
 import Base
 import ./Arithmetic.bend as Add
+import ./Bits.bend as B
 import ./Bounds.bend as A
 import ./CodeJoin.bend as J
 import ./CodeSplit.bend as C
@@ -86,3 +87,61 @@ def looped(n: Nat,+q: Nat,+d: Nat,+text: List<&2,Nat>,+r: W.Slot,+l: Nat,+c: Nat
         Li.numbers(l,c,Lo.frame(Lo.program(q,d,text,r),l,c,i,e,o),ptr,xs,ys,cap,mem,m,limit,z,rounds,(bounded(64n,l,low),bounded(64n,c,high)),out,frame,{==},{==},room),
         looped(k,q,d,text,r,l,S.sum(64n,c,1n),after,e,o1,ptr,xs,ys,cap,mem,m,limit,z,rounds,low,summed(64n,c,1n),out,frame,room),
         looped(k,q,d,text,r,S.sum(64n,l,1n),1n,after,e,o2,ptr,xs,ys,cap,mem,m,limit,z,rounds,summed(64n,l,1n),one(63n),out,frame,room))
+
+# A flow and its chosen path continue in the same way.
+def followed(+tail: W.Code,+f: W.Flow,+m: Nat,+limit: Nat) -> {L.from(tail,f,m,limit) == L.from(tail,F.path(f),m,limit) : S.Value}:
+  +a = L.part(tail,f,m,limit)
+  +b = L.part(tail,F.path(f),m,limit)
+  %Equal.sym(S.Value,L.ending(a,m,limit),L.ending(F.path(a),m,limit),L.chosen(a,m,limit)) : {_ == L.ending(b,m,limit) : S.Value}
+  %Equal.sym(S.Value,L.ending(b,m,limit),L.ending(F.path(b),m,limit),L.chosen(b,m,limit)) : {L.ending(F.path(a),m,limit) == _ : S.Value}
+  %F.through_limit(tail,f,m,L.budget(),limit) : {L.ending(F.path(a),m,limit) == L.ending(_,m,limit) : S.Value}
+  {==}
+
+def left(+tail: W.Code,+f: W.Flow,+g: W.Flow,+m: Nat,+limit: Nat,ok: {F.path(f) == g : W.Flow}) ->
+  {L.from(tail,W.leave(f),m,limit) == L.from(tail,W.leave(g),m,limit) : S.Value}:
+  %Equal.sym(S.Value,L.from(tail,W.leave(f),m,limit),L.from(tail,F.path(W.leave(f)),m,limit),followed(tail,W.leave(f),m,limit)) :
+    {_ == L.from(tail,W.leave(g),m,limit) : S.Value}
+  %Equal.sym(S.Value,L.from(tail,W.leave(g),m,limit),L.from(tail,F.path(W.leave(g)),m,limit),followed(tail,W.leave(g),m,limit)) :
+    {L.from(tail,F.path(W.leave(f)),m,limit) == _ : S.Value}
+  %F.leave(f,g,ok) : {L.from(tail,F.path(W.leave(f)),m,limit) == L.from(tail,_,m,limit) : S.Value}
+  {==}
+
+def block(+ls: W.Locals,+st: W.State,+m: Nat,+limit: Nat) ->
+  {L.from(C.after(241n,L.line()),O.running(ls,st),m,limit) == resume(m,limit,L.part(Lo.loop(),O.running(ls,st),m,limit)) : S.Value}:
+  {==}
+
+# The loop, both numbers and the end, from any locals that hold the values
+# the loop reads.
+def visited(+n: Nat,+ls: W.Locals,+q: Nat,+d: Nat,+text: List<&2,Nat>,+r: W.Slot,+l: Nat,+c: Nat,+i: Nat,+e: Nat,
+            +ptr: Nat,+xs: List<&2,Nat>,+ys: List<&2,Nat>,+cap: Nat,+mem: W.Locals,+m: Nat,+z: Nat,
+            rounds: {Nat.add(1n+n,11n) == Nat.add(20n,z) : Nat},low: Fits(64n,l),high: Fits(64n,c),
+            hp: O.Holds(ls,0n,Lo.program(q,d,text,r)),hl: O.Holds(ls,12n,W.Long{l}),hc: O.Holds(ls,13n,W.Long{c}),
+            hi: O.Holds(ls,14n,W.Long{i}),he: O.Holds(ls,15n,W.Long{e}),
+            out: O.Holds(ls,2n,O.out(ptr,xs,cap)),frame: O.Holds(ls,3n,W.Frame{0n}),room: Li.Free(ys,cap,44n)) ->
+  {L.from(C.after(241n,L.line()),O.running(ls,O.state(xs,ys,cap,mem)),m,1n+n) == shown(xs,ys,Q.trip(1n+n,63n,text,l,c,i,e)) : S.Value}:
+  +z0 = quiet(xs,ys,cap,mem)
+  +f = L.part(Lo.loop(),O.running(ls,Lo.state(z0)),m,1n+n)
+  +g = Lo.steps(1n+n,q,d,text,r,l,c,i,e,ls,Lo.state(z0))
+  +want = shown(xs,ys,Q.trip(1n+n,63n,text,l,c,i,e))
+  Equal.trans(S.Value,L.from(C.after(241n,L.line()),O.running(ls,Lo.state(z0)),m,1n+n),resume(m,1n+n,f),want,block(ls,Lo.state(z0),m,1n+n),
+    Equal.trans(S.Value,resume(m,1n+n,f),resume(m,1n+n,g),want,
+      left(C.after(242n,L.line()),f,g,m,1n+n,Lo.enters(ls,q,d,text,r,l,c,i,e,z0,n,L.budget(),m,hp,hl,hc,hi,he)),
+      looped(1n+n,q,d,text,r,l,c,i,e,ls,ptr,xs,ys,cap,mem,m,1n+n,z,rounds,low,high,out,frame,room)))
+
+# The two rows that hold the start of the text and the token's position.
+def source_row(+at: Nat,+a: Nat,+b: Nat,+s: Nat) -> W.Slot:
+  W.Record{at,0n,W.RowData{65n,W.Cell{0n,W.Long{a},W.Cell{8n,W.Long{b},W.Cell{16n,W.Long{s},W.Unknown{}}}}}}
+
+def token_row(+at: Nat,+p: Nat,+k: Nat) -> W.Slot:
+  W.Record{at,0n,W.RowData{32n,W.Cell{8n,W.Full32{p},W.Cell{28n,W.Half{k},W.Unknown{}}}}}
+
+def counted(+ls: W.Locals,+s: Nat,+p: Nat) -> W.Locals:
+  W.SetAt{15n,W.Long{B.extend(31n,32n,p)},W.SetAt{14n,W.Long{s},W.SetAt{13n,W.Long{1n},W.SetAt{12n,W.Long{1n},ls}}}}
+
+def reading(+ls: W.Locals,+at: Nat,+a: Nat,+b: Nat,+s: Nat,+to: Nat,+p: Nat,+k: Nat) -> W.Locals:
+  W.SetAt{5n,source_row(at,a,b,s),W.SetAt{4n,token_row(to,p,k),ls}}
+
+def prepares(+ls: W.Locals,+at: Nat,+a: Nat,+b: Nat,+s: Nat,+to: Nat,+p: Nat,+k: Nat,+xs: List<&2,Nat>,+ys: List<&2,Nat>,+cap: Nat,+mem: W.Locals,+m: Nat,+limit: Nat) ->
+  {F.path(L.part(J.emit(J.prefix(L.piece(214n,27n)),W.End{}),O.running(reading(ls,at,a,b,s,to,p,k),O.state(xs,ys,cap,mem)),m,limit)) ==
+   O.running(counted(reading(ls,at,a,b,s,to,p,k),s,p),O.state(xs,ys,cap,mem)) : W.Flow}:
+  {==}
