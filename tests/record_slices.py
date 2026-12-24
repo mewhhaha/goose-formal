@@ -33,7 +33,7 @@ CHANGES = {
 READS = set("""
     Abort Name Member Boolean Constant NamedPower NamedLimit NamedMagnitude Literal32 WidenUnsigned Magnitude
     Integer Boundary Power Length Index Column OpenTable Earlier RowsWithin ChildLists Bitmap ValidViews
-    Reaches Ends ValidRuns RankedLayout RankedRegion RankedClone RankedStorage RankedPrefix RankedImage
+    Reaches Ends ValidRuns RankedLayout RankedRegion RankedClone RankedStorage RankedTail RankedPrefix RankedImage
     SearchVia Search LinkedRows GuardedRows Chain Follow Walk Span Across Endpoint Limit Slice While
     EmptyBytes EmptyView Literal EmptyRow MaskWord RowCell Linked Unsigned Narrow CheckedNarrow Shr SignedShr
     Loop RankedTree DepthTree Deep Rounds Expanded Ranked Limited LimitedRows Recur ShortFold Fold ScratchByte

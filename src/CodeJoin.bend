@@ -150,6 +150,7 @@ def arms_in(+x: W.Slot,+s: W.Stack,+a: W.Code,+b: W.Code,+t: W.Code,+m: Nat,+ls:
     case W.Address{_,_,_}: reject_in(t,m,limit,budget)
     case W.Ref{_,_,_,_}: reject_in(t,m,limit,budget)
     case W.Position{}: reject_in(t,m,limit,budget)
+    case W.Ending{_}: reject_in(t,m,limit,budget)
     case W.Output{_,_,_,_}: reject_in(t,m,limit,budget)
     case W.OutputView{_}: reject_in(t,m,limit,budget)
     case W.GrowthHeader{_}: reject_in(t,m,limit,budget)

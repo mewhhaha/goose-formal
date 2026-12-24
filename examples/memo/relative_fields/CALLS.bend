@@ -4,7 +4,7 @@ import ./Contracts.bend as K
 import ./Goose.bend as G
 import ./RelativeEntry.bend as E
 import ./RelativeRule.bend as Q
-import ./RelativeSource.bend as R
+import ./RelativeRoot.bend as R
 import ./Requires.bend as N
 import ./Safety.bend as Safety
 import ./Semantics.bend as S

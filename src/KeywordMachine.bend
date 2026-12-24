@@ -423,6 +423,8 @@ def apply(+cmd: W.Code, +f: W.Flow, +ls: W.Locals, +m: Nat, +out: S.Value,
       match ok:
     case W.Run{_,W.Push{W.Position{},_},_}:
       match ok:
+    case W.Run{_,W.Push{W.Ending{_},_},_}:
+      match ok:
     case W.Run{_,W.Push{W.Output{_,_,_,_},_},_}:
       match ok:
     case W.Run{_,W.Push{W.OutputView{_},_},_}:
@@ -634,6 +636,8 @@ def apply(+cmd: W.Code, +f: W.Flow, +ls: W.Locals, +m: Nat, +out: S.Value,
     case W.Run{_,W.Push{W.Flag{_},W.EmptyStack{}},W.Plain{W.Ref{_,_,_,_}}}:
       match ok:
     case W.Run{_,W.Push{W.Flag{_},W.EmptyStack{}},W.Plain{W.Position{}}}:
+      match ok:
+    case W.Run{_,W.Push{W.Flag{_},W.EmptyStack{}},W.Plain{W.Ending{_}}}:
       match ok:
     case W.Run{_,W.Push{W.Flag{_},W.EmptyStack{}},W.Plain{W.Output{_,_,_,_}}}:
       match ok:

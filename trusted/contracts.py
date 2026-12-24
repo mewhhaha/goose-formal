@@ -65,6 +65,20 @@ def ranked_layout(expr, args):
         require(type(depth) is str and depth in args and args[depth][0] == "i64" and depth != expr[3],
                 "expected a distinct signed depth parameter")
         expr = expr[:4] + expr[5:9]
+    ending = expr[0] == "ranked-tail"
+    if ending:
+        require(len(expr) == 12, "ranked-tail expects storage rules, a width cache and tail modes")
+        cache, ends = expr[10:]
+        *head, product, column, fixed = ranked_layout(["ranked-storage", *expr[1:10]], args)[1]
+        memo = ranked_layout(["ranked-region", *expr[1:9], cache], args)[1][-1]
+        require(isinstance(ends, list) and len(ends) == 4 and ends[0] == "tail"
+                and all(type(m) is int and 0 <= m <= 8191 for m in ends[2:])
+                and len({*ends[2:], *expr[7][3:5], fixed}) == 5,
+                "expected a tail column and two distinct growing array modes")
+        ordinal, narrow = link_column(args, expr[1], ends[1])
+        require(narrow == ("False",), "expected an i64 tail column")
+        return "bit", ("G.RankedTail", *head[1:], product, column, fixed, memo,
+                       ("S.TailColumns", ordinal, *ends[2:]))
     region = expr[0] == "ranked-region"
     storage = expr[0] == "ranked-storage"
     image = clone or region or storage or expr[0] in ("ranked-image", "ranked-prefix")
@@ -259,6 +273,37 @@ def leb(value):
     return groups
 
 
+def probe(expr, args):
+    """Follow the slots of a table round, as a hash probe does."""
+    require(len(expr) == 8, "probe expects slots, rows, column, key, start and two conditions")
+    _, slots, rows, column, key, start, free, found = expr
+    tables = [condition(e, args) for e in (slots, rows)]
+    require(all(kind == "table" and table[0] == "G.Member" for kind, table in tables)
+            and args.get((*slots[1:], "value")) == ("i32", 0), "probe expects an observed i32 slot table and rows")
+    (_, slots), (_, target) = tables
+    ordinal, narrow = link_column(args, rows, column)
+    (key_kind, key), (start_kind, start) = condition(key, args), condition(start, args)
+    require(narrow == ("False",) and key_kind == start_kind == "i64", "probe expects an i64 column, key and start")
+
+    # $slot is the current slot, $entry the row number that it holds.
+    at = 1 + max(args[name][1] for name in args if isinstance(name, str))
+    one, position = ("G.Integer", 1), ("G.Name", at)
+    held = ("G.Column", slots, ("G.Pair", position, ("G.Integer", 0)))
+    inside = {**args, "$slot": ("i64", at)}
+    free_kind, free = condition(free, inside)
+    found_kind, found = condition(found, {**inside, "$entry": ("i64", at + 1)})
+    require(free_kind == found_kind == "bit", "probe expects two Boolean conditions")
+
+    def entry(body):
+        return "G.Let", at + 1, ("G.Widen32", held), body
+
+    match = ("G.Binary", ("S.Eq",), ("G.Column", target, ("G.Pair", ("G.Name", at + 1), ("G.Integer", ordinal))), key)
+    last = ("G.Compute", ("S.Minus",), ("False",), ("G.Length", slots), one)
+    step = ("G.Binary", ("S.BitAnd", 64), ("G.Compute", ("S.Plus",), ("False",), position, one), last)
+    test = ("G.Binary", ("S.SignedGe32",), held, ("G.Integer", 0))
+    return "bit", ("G.Let", at, start, ("G.Walk", *slots[1:], at, test, entry(match), entry(found), step, free))
+
+
 def condition(expr, args):
     if type(expr) is bool:
         return "bit", ("G.Boolean", ("True" if expr else "False",))
@@ -288,7 +333,10 @@ def condition(expr, args):
                 "an i32 literal must be the right operand of a comparison with an i32")
     if op == "counted-prefix":
         return counted_prefix(expr, args)
-    if op in ("ranked-layout", "ranked-image", "ranked-region", "ranked-clone", "ranked-storage", "ranked-prefix"):
+    if op == "probe":
+        return probe(expr, args)
+    if op in ("ranked-layout", "ranked-image", "ranked-region", "ranked-clone", "ranked-storage", "ranked-prefix",
+              "ranked-tail"):
         return ranked_layout(expr, args)
     if op == "mask":
         require(len(expr) == 4 and type(expr[1]) is int and expr[1] in (8, 16, 32, 64),
@@ -553,11 +601,11 @@ def condition(expr, args):
         if op == "i64.shl":
             return "i64", ("G.Binary", ("S.ShiftLeft", 64), *terms)
         return "i64", ("G.SignedShr", *terms)
-    if op in ("i64.and", "i64.or"):
+    if op in ("i64.and", "i64.or", "i64.xor"):
         require(len(kinds) == 2 and all(kind == "i64" or type(arg) is int
                                        for kind, arg in zip(kinds, expr[1:])),
                 f"{op} expects two signed i64 operands")
-        return "i64", ("G.Binary", ("S.BitAnd" if op == "i64.and" else "S.BitOr", 64), *terms)
+        return "i64", ("G.Binary", ({"i64.and": "S.BitAnd", "i64.or": "S.BitOr", "i64.xor": "S.BitXor"}[op], 64), *terms)
     if op in ("u64.div", "u64.rem"):
         require(kinds == ["word", "word"], f"{op} expects two unsigned operands")
         residue = ("True" if op == "u64.rem" else "False",)
@@ -662,10 +710,10 @@ def describe(expr):
     operands = [describe(e) for e in expr[1:4 if op == "child-lists" else None]]
     if op in ("u64.ctz", "u64.shl", "u64.shr", "ranked-layout", "ranked-image", "containers",
               "bitmap", "links", "arrays", "ranked-region", "tuple", "width-cache", "ranked-clone", "owners",
-              "ranked-storage", "ranked-prefix", "fixed", "i32", "defined", "signed",
+              "ranked-storage", "ranked-prefix", "fixed", "ranked-tail", "tail", "i32", "defined", "signed",
               "counted-prefix", "guarded-rows", "search-via", "via"):
         return f"{op}({', '.join(operands)})"
-    if op in ("add-safe", "sub-safe", "mul-safe", "div-safe", "i64.add", "i64.sub", "i64.mul", "i64.div", "i64.rem", "u64.div", "u64.rem", "i64.shr", "i64.and",
+    if op in ("add-safe", "sub-safe", "mul-safe", "div-safe", "i64.add", "i64.sub", "i64.mul", "i64.div", "i64.rem", "u64.div", "u64.rem", "i64.shr", "i64.and", "i64.xor",
               "i32.add", "i32.sub"):
         return f"{op}({operands[0]}, {operands[1]})"
     if op == "cursor-result":
@@ -686,6 +734,10 @@ def describe(expr):
         key, tab, test, check, following, *start = operands
         first = f"{key} from {start[0]}" if start else key
         return f"along({first} = {following} while {test}, at most {tab}: {check})"
+    if op == "probe":
+        slots, rows, column, key, start, free, found = operands
+        return (f"probe({slots} from {start} for {rows}[$entry].{column} == {key}, "
+                f"if free: {free}, if found: {found})")
     if op == "after-i32-store":
         tab, index, field, value, check = operands
         return f"after({tab}[{index}].{field} = i32({value}), {check})"
@@ -857,7 +909,8 @@ def parse_contracts(raw, capture):
     results = {}
     for rule in requests:
         require(isinstance(rule, dict) and {"function", "requires"} <= rule.keys()
-                and not rule.keys() - {"function", "params", "requires", "returns"}
+                and not rule.keys() - {"function", "params", "requires", "returns", "checked"}
+                and rule.get("checked", "entry") == "entry"
                 and isinstance(rule["function"], str) and isinstance(rule.get("params", ""), str),
                 "expected function, optional params and requires")
         matches = []
@@ -877,6 +930,8 @@ def parse_contracts(raw, capture):
         args = argument_types(fn, params, capture)
         kind, term = condition(rule["requires"], args)
         require(kind == "bit", "precondition must return bool")
+        require("checked" not in rule or index != 0 and "returns" not in rule,
+                "only a callee without a return summary can be checked on entry")
         if "returns" in rule and fn.get("reference"):
             results[index] = cursor_result(rule["returns"], fn, params, args)
         elif "returns" in rule:
@@ -892,11 +947,13 @@ def parse_contracts(raw, capture):
     calls = None
     summaries = None
     for index in reversed(sorted(conditions)):
+        # A backedge always reenters the recursion that contains it.
+        check = "K.CheckEntry" if "checked" in selected[index] else "K.CheckCall"
         if results:
             tail = summaries or ("K.NoChecks",)
             summaries = (("K.Summarize", index, conditions[index], results[index], tail)
-                         if index in results else ("K.CheckCall", index, conditions[index], tail))
-        calls = ("K.CheckCall", index, conditions[index], calls or ("K.NoChecks",))
+                         if index in results else (check, index, conditions[index], tail))
+        calls = (check, index, conditions[index], calls or ("K.NoChecks",))
     scope = {"entry": selected.get(0),
              "calls": [{"index": k, **selected[k]} for k in sorted(conditions)]}
     return Contracts(entry, calls, scope, summaries, effect)

@@ -1,0 +1,9 @@
+[
+  {
+    "function": "type_holds_linear",
+    "params": "const Program&,i64",
+    "requires": ["ends", ["field", "p", "types"], "ty", [
+      [["==", "kind", 5], ["element", ["field", "p", "types"]]]
+    ]]
+  }
+]

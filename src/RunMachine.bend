@@ -61,13 +61,13 @@ def choose(+ys: List<&2,List<&2,Nat>>,+neg: Bool,+order: Cmp,+kind: Bool,+array:
     case False{} LT{} False{} True{}: {==}
     case False{} LT{} False{} False{}: {==}
 
-def execute(+body: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+m: Nat,
+def execute(+body: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+m: Nat,
+            length: {S.rows(ys) == S.rows(R.initial(a)) : Nat},
             ok: {R.finish(W.limited(body,R.start(K.params(False{},R.owner(a,xs),
-              S.cell(S.row_at(R.initial(a),i),1n),W.BaseLocals{}),R.initial(a)),m,1n+S.rows(xs))) ==
-              Pub.end(G.run(S.Modulo{m},xs,R.initial(a),S.cell(S.row_at(R.initial(a),i),1n))) : W.Flow}) ->
-  {R.finish(W.limited(B.whole(body),R.start(K.params(True{},R.owner(a,xs),i,W.BaseLocals{}),R.initial(a)),m,1n+S.rows(xs))) ==
-   Pub.end(H.run(S.Modulo{m},xs,R.initial(a),i)) : W.Flow}:
-  +ys = R.initial(a)
+              S.cell(S.row_at(ys,i),1n),W.BaseLocals{}),ys),m,1n+S.rows(xs))) ==
+              Pub.end(G.run(S.Modulo{m},xs,ys,S.cell(S.row_at(ys,i),1n))) : W.Flow}) ->
+  {R.finish(W.limited(B.whole(body),R.start(K.params(True{},R.owner(a,xs),i,W.BaseLocals{}),ys),m,1n+S.rows(xs))) ==
+   Pub.end(H.run(S.Modulo{m},xs,ys,i)) : W.Flow}:
   +p = R.owner(a,xs)
   +row = S.row_at(ys,i)
   +j = S.cell(row,1n)
@@ -75,28 +75,29 @@ def execute(+body: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+m: Nat,
   +r = G.run(S.Modulo{m},xs,ys,j)
   +out = Pub.end(H.run(S.Modulo{m},xs,ys,i))
   +neg = Cmp.is_lt(Z.compare(i,0n))
-  +o = Nat.cmp(i,S.rows(ys))
+  +o = Nat.cmp(i,S.rows(R.initial(a)))
   +kind = Nat.is_ne(S.cell(row,0n),5n)
   +array = Nat.is_ne(S.cell(row,9n),3n)
   +ls = B.ready(p,i)
   +f = B.child(body,p,j,ys,m,n)
   +child = R.finish(B.post(W.resume(f,ls),m,n))
   +flow = R.finish(W.limited(B.whole(body),R.start(B.params(p,i),ys),m,n))
-  %Equal.sym(W.Flow,flow,B.choice(ys,neg,Cmp.is_ge(o),Cmp.is_lt(o),kind,array,child),B.execute(body,a,xs,i,m,n)) :
+  %Equal.sym(W.Flow,flow,B.choice(ys,neg,Cmp.is_ge(o),Cmp.is_lt(o),kind,array,child),B.execute(body,a,xs,ys,i,m,n)) :
     {_ == out : W.Flow}
   %Equal.sym(W.Flow,child,Pub.end(r),resume(f,ls,m,n,r,ok)) :
     {B.choice(ys,neg,Cmp.is_ge(o),Cmp.is_lt(o),kind,array,_) == out : W.Flow}
-  choose(ys,neg,o,kind,array,r)
+  %length : {B.choice(ys,neg,Cmp.is_ge(Nat.cmp(i,_)),Cmp.is_lt(Nat.cmp(i,_)),kind,array,Pub.end(r)) == out : W.Flow}
+  choose(ys,neg,Nat.cmp(i,S.rows(ys)),kind,array,r)
 
 # The nested cc_self_run enters with the two argument locals installed
 # by W.enter, in the opposite order to a top-level invocation.
-def nested(+body: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+m: Nat,
+def nested(+body: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+m: Nat,
+           length: {S.rows(ys) == S.rows(R.initial(a)) : Nat},
            ok: {R.finish(W.limited(body,R.start(K.params(False{},R.owner(a,xs),
-             S.cell(S.row_at(R.initial(a),i),1n),W.BaseLocals{}),R.initial(a)),m,1n+S.rows(xs))) ==
-             Pub.end(G.run(S.Modulo{m},xs,R.initial(a),S.cell(S.row_at(R.initial(a),i),1n))) : W.Flow}) ->
-  {R.finish(B.child(B.whole(body),R.owner(a,xs),i,R.initial(a),m,1n+S.rows(xs))) ==
-   Pub.end(H.run(S.Modulo{m},xs,R.initial(a),i)) : W.Flow}:
-  +ys = R.initial(a)
+             S.cell(S.row_at(ys,i),1n),W.BaseLocals{}),ys),m,1n+S.rows(xs))) ==
+             Pub.end(G.run(S.Modulo{m},xs,ys,S.cell(S.row_at(ys,i),1n))) : W.Flow}) ->
+  {R.finish(B.child(B.whole(body),R.owner(a,xs),i,ys,m,1n+S.rows(xs))) ==
+   Pub.end(H.run(S.Modulo{m},xs,ys,i)) : W.Flow}:
   +p = R.owner(a,xs)
   +row = S.row_at(ys,i)
   +j = S.cell(row,1n)
@@ -104,7 +105,7 @@ def nested(+body: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+m: Nat,
   +r = G.run(S.Modulo{m},xs,ys,j)
   +out = Pub.end(H.run(S.Modulo{m},xs,ys,i))
   +neg = Cmp.is_lt(Z.compare(i,0n))
-  +o = Nat.cmp(i,S.rows(ys))
+  +o = Nat.cmp(i,S.rows(R.initial(a)))
   +kind = Nat.is_ne(S.cell(row,0n),5n)
   +array = Nat.is_ne(S.cell(row,9n),3n)
   +ls = B.read(p,B.read(p,B.read(p,K.params(False{},p,i,W.BaseLocals{}))))
@@ -112,4 +113,5 @@ def nested(+body: W.Code,+a: R.ABI,+xs: List<&2,List<&2,Nat>>,+i: Nat,+m: Nat,
   +child = R.finish(B.post(W.resume(f,ls),m,n))
   %Equal.sym(W.Flow,child,Pub.end(r),resume(f,ls,m,n,r,ok)) :
     {B.choice(ys,neg,Cmp.is_ge(o),Cmp.is_lt(o),kind,array,_) == out : W.Flow}
-  choose(ys,neg,o,kind,array,r)
+  %length : {B.choice(ys,neg,Cmp.is_ge(Nat.cmp(i,_)),Cmp.is_lt(Nat.cmp(i,_)),kind,array,Pub.end(r)) == out : W.Flow}
+  choose(ys,neg,Nat.cmp(i,S.rows(ys)),kind,array,r)

@@ -9,7 +9,7 @@ import ./Signed.bend as Z
 import ./SizeProbe.bend as K
 
 def run(a: R.ABI,xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,i: Nat,base: W.Locals,m: Nat) -> W.Flow:
-  W.exec(T.callee145(),R.start(K.params(False{},R.owner(a,xs),i,base),ys),m)
+  W.exec(T.root_struct_type_body(),R.start(K.params(False{},R.owner(a,xs),i,base),ys),m)
 
 def value(ys: List<&2,List<&2,Nat>>,b: Bool) -> W.Flow:
   W.Run{W.BaseLocals{},W.Push{W.Flag{b},W.EmptyStack{}},R.state(ys)}

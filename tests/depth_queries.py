@@ -33,6 +33,43 @@ recursive fn query(t: Tree&, node: i64) -> bool {
 }
 """
 
+PAIR = """struct Node { left: i64, kind: i32 }
+struct Tree { nodes: Node[>..] }
+
+recursive fn query(t: Tree&, a: i64, node: i64, b: i64) -> bool {
+    if node < 0 { return b > 8; }
+    let n = t.nodes[node];
+    if n.kind == 1 { return query(t, a, n.left, b + 1); }
+    return n.left == a;
+}
+"""
+
+NESTED = """struct Node { left: i64, first: i64, next: i64, kind: i32 }
+struct Tree { nodes: Node[>..] }
+
+recursive fn query(t: Tree&, a: i64, node: i64, depth: i64) -> bool {
+    if a < 0 || node < 0 || depth > 8 { return false; }
+    let n = t.nodes[node];
+    if n.kind == 1 { return query(t, a, n.left, depth + 1); }
+    var child = n.first;
+    while child >= 0 { if query(t, a, child, depth + 1) { return true; } child = t.nodes[child].next; }
+    return n.left == a;
+}
+"""
+
+LOOP = """struct Node { left: i64, first: i64, next: i64, kind: i32 }
+struct Tree { nodes: Node[>..] }
+
+recursive fn query(t: Tree&, node: i64) -> bool {
+    if node < 0 { return false; }
+    let n = t.nodes[node];
+    if n.kind == 1 { return true; }
+    var child = n.first;
+    while child >= 0 { if query(t, child) { return true; } child = t.nodes[child].next; }
+    return query(t, n.left);
+}
+"""
+
 CALLER = "\nfn caller(t: Tree&, node: i64) -> bool { return query(t, node, 0) || query(t, t.nodes[node].left, 0); }\n"
 
 
@@ -128,8 +165,6 @@ def check(work, compiler):
         "two levels": (inner, "query(t, m.left, depth + 2)"),
         "same level": (inner, "query(t, m.left, depth)"),
         "swapped sum": (inner, "query(t, m.left, 1 + depth)"),
-        "another limit": ("depth > 8", "depth >= 8"),
-        "no limit": ("node < 0 || depth > 8", "node < 0"),
         "a mutable local": ("    let n =", "    var d = depth;\n    let n ="),
         "a mutable local after the nested test": (last, "    var k = n.kind;\n    if k == 3 {"),
     }
@@ -149,19 +184,61 @@ def check(work, compiler):
     read = "let n = t.nodes[node];"
     guard = "if node < 0 { return false; }"
     wrong = {
-        "no guard": (guard + "\n", "\n"),
-        "another guard": (guard, "if node <= 0 { return false; }"),
-        "a guard on a constant": (guard, "if 0 < node { return false; }"),
         "another row": (read, "let n = t.nodes[node + 1];"),
         "a mutable row": (read, "var n = t.nodes[node];"),
         "a statement before the row": (read, "let k = node; " + read),
+        "a column of another row": (read, "let k = t.nodes[node + 1].kind; " + read),
+        "a mutable column": (read, "var k = t.nodes[node].kind; " + read),
     }
     refuse(ROWS, wrong)
-    # The extractor bounds the same calls, for a copied or a borrowed row.
-    for text in (ROWS, ROWS.replace("let n =", "let n: const Node& =")):
+    # The extractor bounds the same calls, for a copied or a borrowed row,
+    # after any guards, and for a local from a column of the row.
+    others = [ROWS.replace(guard, "if node < 0 || node >= t.nodes.len { return false; }"), ROWS.replace(guard + "\n", "\n"),
+              ROWS.replace("n.kind", "kind").replace("n.", "t.nodes[node].").replace(read, "let kind = t.nodes[node].kind;")]
+    for text in (ROWS, ROWS.replace("let n =", "let n: const Node& ="), *others):
         assert "deep0(S.visits(S.member(v0, 0n)),v0,v1)" in extract(text) and "deep" in project(text).evidence["functions"][0]
+    # The rows that count are those of the table that the query reads.
+    tables = ROWS.replace("struct Tree { nodes: Node", "root struct Tree { others: Node[>..], nodes: Node")
+    assert project(tables).evidence["functions"][0]["deep"]["table"] == 1
+    assert "deep0(S.visits(S.member(v0, 1n)),v0,v1)" in extract(tables)
     assert "deep0(S.allowed(8n,v1),v0,v1,v2)" in extract(SOURCE)
     assert all(extract(ROWS.replace(old, new)) is None for old, new in wrong.values())
+    # Up to four numbers can stand beside the record, in any order. A call
+    # binds them one after another, so none may read an earlier one.
+    several = PAIR.replace("query(t, a, n.left, b + 1)", "query(t, a, n.left, b + 1, c)").replace("b: i64)", "b: i64, c: i64)")
+    for text, bound in [(PAIR, "v0,v1,v2,v3)"), (several, "v0,v1,v2,v3,v4)"), (SOURCE.replace("depth > 8", "depth >= 8"), "v0,v1,v2)"),
+                        (SOURCE.replace(" || depth > 8", ""), "v0,v1,v2)")]:
+        deep = project(text).evidence["functions"][0]["deep"]
+        assert deep["table"] == 0 and "last" not in deep and f"deep0(S.visits(S.member(v0, 0n)),{bound}" in extract(text), text
+    wrong = {
+        "five numbers": ("b: i64)", "b: i64, c: i64, d: i64)", "b + 1)", "b + 1, c, d)"),
+        "a flag beside the numbers": ("b: i64)", "b: bool)", "b > 8", "b", "b + 1)", "b)"),
+        "numbers that change places": ("(t, a, n.left, b + 1)", "(t, node, n.left, a)"),
+        "a row at no parameter": ("t.nodes[node]", "t.nodes[node + a]"),
+    }
+    for name, changes in wrong.items():
+        text = PAIR
+        for old, new in zip(changes[::2], changes[1::2]):
+            assert old in text, name
+            text = text.replace(old, new)
+        try:
+            project(text)
+        except ValueError as exc:
+            print("reject", name, exc)
+        else:
+            raise AssertionError(f"accepted {name}")
+        # The model passes all arguments at once, so any order is right there.
+        assert name == "numbers that change places" or extract(text) is None, name
+    print("Captured queries with up to four numbers and rejected", len(wrong), "other shapes")
+    # The same order holds for a query with a depth and a loop.
+    nested = NESTED.replace("(t, a, n.left, depth + 1)", "(t, node, a, depth + 1)")
+    assert nested != NESTED and "nest" in project(NESTED).evidence["functions"][0]
+    try:
+        project(nested)
+    except ValueError as exc:
+        assert "reads a slot that the call binds" in str(exc), exc
+    else:
+        raise AssertionError("accepted numbers that change places beside a loop")
     # Without a call to itself, a function marked recursive needs no bound.
     call = "    if n.kind == 1 { return query(t, n.left) && query(t, n.right); }\n"
     plain = ROWS.replace(call, "")
@@ -169,6 +246,35 @@ def check(work, compiler):
     for text in (plain, flat):
         assert "deep" not in project(text).evidence["functions"][0] and "deep0" not in extract(text)
     print("Captured a query bounded by its rows and rejected", len(wrong), "other shapes")
+
+    # A loop over children counts its visits apart from the calls. Every
+    # level starts it again, so both captures bound it by the same rows.
+    guard = "if query(t, child) { return true; }"
+    step = "child = t.nodes[child].next;"
+    wrong = {
+        "a call in the loop's test": ("while child >= 0 {", "while child >= 0 && !query(t, child) {"),
+        "a loop without a guard": (guard + " ", ""),
+        "another answer from a second guard": (guard, guard + " if query(t, t.nodes[child].left) { return false; }"),
+        "an answer about the visited row": (guard, "let c = t.nodes[child]; if query(t, child) { return c.kind == 2; }"),
+        "a call in the answer": (guard, "if n.kind == 2 { return query(t, n.left); }"),
+        "a call in a local": (guard, "let q = query(t, child); if q { return true; }"),
+        "a guard with another way out": (guard, "if query(t, child) { break; }"),
+        "a cursor that a guard moves": (guard, "if query(t, child) { child = n.left; }"),
+        "a second mutable local": ("    var child", "    var last = n.left;\n    var child"),
+        "a loop with a statement before it": ("    while", "    let k = child;\n    while"),
+    }
+    refuse(LOOP, wrong)
+    accepted = [name for name, (old, new) in wrong.items() if extract(LOOP.replace(old, new)) is not None]
+    assert not accepted, accepted
+    twice = guard + " if query(t, t.nodes[child].left) { return true; }"
+    second = LOOP[LOOP.index("    var child"):LOOP.index("    return query")]
+    both = LOOP.replace("    return query", second.replace("child", "other") + "    return query")
+    for name, text, walks in [("one loop", LOOP, 1), ("two guards", LOOP.replace(guard, twice), 1), ("two loops", both, 2)]:
+        captured = "\n".join(map(str, project(text).definitions))
+        model = extract(text)
+        assert captured.count("G.Walk{") == walks and f"case 1n+ +n {walks}n _:" in model, name
+        assert model.count("S.visits(S.member(v0, 0n))") == walks + 1, name
+    print("Captured loops over children and rejected", len(wrong), "other shapes")
 
     # A caller has no calls of its own to bound. Each query gets the bound
     # of a direct entry, and the extractor counts from the argument.

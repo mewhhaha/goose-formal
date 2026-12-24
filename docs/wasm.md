@@ -676,6 +676,43 @@ shared proof of the tests, the call and the last byte.
 [buffer_writers.py](../tests/buffer_writers.py) compares all of memory in
 Node and rejects changed instructions.
 
+### The text of a source location
+
+[`format_token_location`](../examples/driver/location/LAWS.bend) appends
+the place of a token to a byte buffer: `<unknown>` for a token number
+outside the table, `<source>` for a file number outside the table, and
+otherwise the path, the line and the column. It counts the last two in a
+loop over the program's text. The [law](../src/LocationText.bend) states
+these numbers directly from the bytes before the token.
+
+Its [conditions file](../examples/driver/location/conditions.json)
+requires nothing for an unknown token or file. A known file must have its
+path inside the text, and its first byte must be neither negative nor
+behind the token, which lies in the text. The compiled proof does not
+need this. It covers every record, token and buffer, also when an
+unchecked sum wraps or an access traps.
+
+Both extractors read the loop as a pass over a pair of counters. The
+entry `turns` in the evidence names the field whose length
+bounds the visits, and the runner allows that length plus eleven. The
+function reads the text after it has written bytes. `W.Apart` marks an
+output that is disjoint from all tables of the record, which is an
+assumption about the caller. Only such an output allows these reads.
+
+The end of the slice `text[a..a + n]` is an unchecked sum. In a function
+whose slices have signed bounds, both extractors turn it into a sum of 64
+bits, exact in the source model and wrapping in the comparison with
+Wasm. A mathematical sum would make the comparison false for sums from
+2^64 on. The extractors now find such slices inside conditions and loops too.
+
+The proof runs the loop for a variable number of visits.
+[LocationLoop](../src/LocationLoop.bend) covers one visit,
+[LocationFuel](../src/LocationFuel.bend) shows that more visits than bytes
+change nothing, and [LocationCases](../src/LocationCases.bend) joins all
+paths. [LocationExact](../src/LocationExact.bend) shows that no counter
+overflows. [location_text.py](../tests/location_text.py) compares all of
+memory in Node and rejects changed instructions and declarations.
+
 ### Writers that count up a serial number
 
 `cc_ref_temp` and `cc_ref_start` save `CcBody.serial`, add one to it,
@@ -1420,8 +1457,8 @@ record starts with the same words, and its tag at offset 20 must be zero.
 These laws cover a record of the machine state `Editing` or a constant
 record without an array that is being appended to. They assume that the
 list holds bytes, so its elements are below 256, and that addresses fit
-u32, which holds for every address inside a 32-bit memory. No function
-receipt uses them so far. Not covered yet:
+u32, which holds for every address inside a 32-bit memory. `gooxedo bytes`
+below uses the laws about loads from constant records. Not covered yet:
 
 - the words of an array header inside the record that `i32.load` reads,
   other than its tag (`fixed_tag`, `current_tag`);
@@ -1489,6 +1526,77 @@ byte memory with Node's engine, checks an example and breaks the definitions.
 
 ```sh
 python3 tests/flat_memory.py
+```
+
+### Function results on bytes
+
+A receipt says that a function's Wasm body gives the source's result when
+it runs in the model, where a record is a list of fields. `gooxedo bytes`
+adds that the same body gives that result on a memory of bytes.
+
+```sh
+./gooxedo bytes build/proof-abc/receipt.json
+```
+
+It takes Wasm receipts, or a module receipt for all of its functions. For
+each one it checks the archive, proves the theorem `on_bytes` beside the
+archived proof and rechecks everything with the kernel. It writes no new
+receipt. Functions that it doesn't cover are listed with the first reason,
+which is `a proof` if the body can be written down but some path leaves it.
+
+[ByteMachine](../src/ByteMachine.bend) is a second interpreter of the same
+instruction terms, whose encoding the receipt compares with the compiled
+module. Its operands are plain i32 and i64 numbers and its memory is a list
+of bytes, so it knows nothing about records or pointers. An instruction
+without a rule makes the result `Unknown`, never a value or a trap.
+
+[ByteModel](../src/ByteModel.bend) proves once, for every body made of its
+instructions, that both machines agree. `follows` says that its own
+interpreter gives the model's result, and `carries` that the byte machine
+stays in the matching state. `refined` combines them with a receipt's
+execution theorem. For a function it states:
+
+- if every record, array and slice argument is in memory, with the headers
+  and rows behind the record's array pointers, and memory has at most 2^32
+  bytes, and the source gives a value at the receipt's modulus, then the
+  byte machine returns that value and leaves memory and the stack pointer
+  unchanged;
+- if the source faults, nothing. The receipt separately proves that the
+  source function doesn't, under its preconditions if it has any.
+
+It assumes, as the receipts do, that the list of moved arrays (global 11)
+is empty. [byte_machine.py](../trusted/byte_machine.py) writes the body and
+its arguments in the terms of ByteModel. The kernel compares them with the
+receipt's own `Target.bend`, and the command compares the whole statement
+in the kernel's input with one built from the receipt's execution law.
+
+A header holds the address of the rows, their number and a zero in its last
+word. For the rows, only the columns that the receipt names are described,
+but in every row, also in those that the call never reads. The byte of a
+Boolean has to be 0 or 1.
+The proof shows that a row's address doesn't wrap, because the row is in
+memory. That needs at least one described column.
+
+Not covered yet are loops, recursion, functions without a result, stores and
+records that the function writes, slices of bytes, arrays inside a record,
+16-bit fields, tables whose rows are one byte wide, and several
+instructions, such as 64-bit addition, 64-bit shifts to the left and
+division. At -O2, 61 of the planned compiler functions pass so
+far, 44 of them read tables or use the instructions added with tables. For
+two more, `cg_unforwarded_type` and `cg_inline_array_receiver`, the kernel
+runs out of fuel, and the command reports them as not covered.
+
+[The test](../tests/byte_machine.py) runs random programs on the byte
+machine and in Node's engine and compares results, traps and the stack
+pointer, including loops and calls. Programs with numbers from 2^48 are
+skipped, so wrapping subtraction and negative i64 numbers are not compared
+there. Sign extension is compared at smaller widths instead. For speed the test replaces four compiled helpers by JavaScript:
+halving, the lowest bit, subtraction and the length of memory. It also
+breaks definitions and proves four receipts on bytes, two of which read a
+table of the compiler (`SELFHOST` must be set).
+
+```sh
+python3 tests/byte_machine.py
 ```
 
 ## A mutable record
@@ -1655,6 +1763,11 @@ function with an `i64` result returns it beside that trace. The result has to
 be a constant or a local when an error is reported. The caller itself only
 reads its record.
 
+The path search proves the agreement of source and target on its own, also
+beside a manual proof of the source laws. [`region_sum`](../examples/reports/region_sum)
+needs such a proof: its guard `left > MAX - right` excludes the overflow of
+`left + right`.
+
 Such a theorem says when an error is reported, for which token and with which
 message. It says nothing about the effect of `diagnose`, so it is incomplete.
 Its receipt names the open call under `assumes`, and so must its plan entry.
@@ -1721,6 +1834,19 @@ The proof checks restoration of global 0 and leaves scratch contents
 unspecified. Runtime checks prefill the output with nonzero bytes,
 read the actual global before and after each call, and compare all
 linear memory outside the reserved area.
+
+## Updating several slices of one record
+
+`run_mixed` runs a function that writes scalar fields and rows of several
+slices of one record, such as
+[`opt_collect_fact`](../examples/optimizer/collect-fact). The record, its
+slices and a scratch frame under the stack pointer are separate places.
+The function can build a row in that frame and copy it over an existing
+row. The copy is accepted only if the cells written before it fill the
+row without a gap. One loop at the top level can search a table of slots,
+with at most one visit for each row and one more. A run that needs
+more visits is a fault. A normal return requires the restored stack
+pointer and an empty operand stack.
 
 ## Updating an existing byte
 

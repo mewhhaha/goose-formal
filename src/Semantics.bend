@@ -47,6 +47,12 @@ def bits64(x: Nat) -> Nat:
 def word64(x: Nat) -> Value:
   word(bits64(x))
 
+def bits32(x: Nat) -> Nat:
+  B.low(32n,x)
+
+def word32(x: Nat) -> Value:
+  word(bits32(x))
+
 def boundary(negative: Bool, bits: Nat) -> Value:
   Good{Limit{negative, bits}}
 
@@ -303,6 +309,18 @@ def push_row(out: Atom, item: Atom) -> Value:
     case Table{xs} PendingRow{cells}: table(extend_cells(xs,cells))
     case _ _: Fault{}
 
+# Every row but the last one of a list that has at least one.
+def front(tail: List<&2,List<&2,Nat>>, head: List<&2,Nat>) -> List<&2,List<&2,Nat>>:
+  match tail:
+    case Nil{}: Nil{}
+    case next <> rest: head <> front(rest,next)
+
+# Remove the last row. The compiled code stops when there is none.
+def drop_row(out: Value) -> Value:
+  match out:
+    case Good{Table{head <> tail}}: table(front(tail,head))
+    case _: Fault{}
+
 # The compact form of -1 as a 32-bit word. Other words that are only known
 # bit by bit are not stored.
 def all_set(n: Nat, bits: List<&2,Bool>) -> Bool:
@@ -340,6 +358,23 @@ def replaced(xs: List<&2,List<&2,Nat>>, i: Nat, k: Nat, v: Nat) -> List<&2,List<
     case h <> t 0n: set_cell(h,k,v) <> t
     case h <> t 1n+n: h <> replaced(t,n,k,v)
 
+# The number that a compact constant stands for.
+def compact_word(v: Atom) -> Nat:
+  match v:
+    case Word{x}: x
+    case Limit{sign,bits}: B.boundary(sign,bits)
+    case Power{bits}: Z.weight(bits)
+    case Flags{bits}: B.value(bits)
+    case _: 0n
+
+# The same write for a constant such as -1. A comparison of two tables
+# then compares the constants in their compact form.
+def replaced_by(xs: List<&2,List<&2,Nat>>, i: Nat, k: Nat, v: Atom) -> List<&2,List<&2,Nat>>:
+  match xs i:
+    case Nil{} _: Nil{}
+    case h <> t 0n: set_cell(h,k,compact_word(v)) <> t
+    case h <> t 1n+n: h <> replaced_by(t,n,k,v)
+
 # Revising an absent row faults. The saved index may refer to a row
 # before the most recent append when the RHS calls another constructor.
 def set_row(xs: List<&2,List<&2,Nat>>, index: Nat, column: Nat, value: Nat) -> Value:
@@ -348,9 +383,19 @@ def set_row(xs: List<&2,List<&2,Nat>>, index: Nat, column: Nat, value: Nat) -> V
     case h <> t 0n: table(set_cell(h,column,value) <> t)
     case h <> t 1n+n: prepend_row(h,set_row(t,n,column,value))
 
+# An absent row faults here as well.
+def set_constant(xs: List<&2,List<&2,Nat>>, index: Nat, column: Nat, value: Atom) -> Value:
+  match xs index:
+    case Nil{} _: Fault{}
+    case h <> t 0n: table(set_cell(h,column,compact_word(value)) <> t)
+    case h <> t 1n+n: prepend_row(h,set_constant(t,n,column,value))
+
 def set_word(xs: List<&2,List<&2,Nat>>, index: Nat, column: Nat, value: Value) -> Value:
   match value:
     case Good{Word{x}}: set_row(xs,index,column,x)
+    # A pair with zero marks a constant that keeps its compact form.
+    case Good{Pair{Flags{bits},Word{0n}}}: set_constant(xs,index,column,Flags{bits})
+    case Good{Pair{Limit{sign,bits},Word{0n}}}: set_constant(xs,index,column,Limit{sign,bits})
     case _: Fault{}
 
 # Replace a whole row, one column at a time. As with a single column, an
@@ -2832,3 +2877,108 @@ def prefix_entry(shape: Layout,arrays: Arrays,nodes: Value,types: Value,start: V
   match nodes types start:
     case Good{Table{xs}} Good{Table{ys}} Good{Word{i}}: bit(prefix_allowed(shape,arrays,xs,ys,i))
     case _ _ _: Fault{}
+
+# A record may end in a growing tail. Its chain follows the type of each
+# tail field, so every level repeats the conditions of all nested queries.
+type Tails is Data:
+  TailColumns{tail: Nat, grow: Nat, shrink: Nat}
+
+def tail_layout(shape: Layout,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,i: Nat) -> Bool:
+  layout(schedule(1n+rows(ys),1n+rows(xs)),shape,xs,ys,word(i))
+
+def tail_storage(shape: Layout,arrays: Arrays,tuple: Nat,first: Nat,fixed: Nat,
+                 +xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,i: Nat) -> Bool:
+  storage(schedule(1n+rows(ys),1n+rows(xs)),shape,arrays,tuple,first,fixed,xs,ys,word(i))
+
+# Every width must fit without relying on a cache hit. The scan asks for
+# several widths, and an earlier answer may be stored before a later one.
+def tail_width(+shape: Layout,arrays: Arrays,+tuple: Nat,+first: Nat,memo: WidthMemo,
+               +xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) -> Bool:
+  +plan = schedule(1n+rows(ys),1n+rows(xs))
+  Bool.and(region(plan,shape,arrays,tuple,first,False{},xs,ys,word(i)),
+    Bool.not(Z.high(31n,region_weight(plan,shape,tuple,first,memo,False{},False{},xs,ys,word(i)))))
+
+# The prefix ends before the tail field. Padding still consumes a link.
+def tail_prefix(links: Nat,+shape: Layout,+arrays: Arrays,+tuple: Nat,+first: Nat,+fixed: Nat,+memo: WidthMemo,
+                +stop: Nat,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,start: Value) -> Bool:
+  match links shape start:
+    case 1n+n Columns{k,a,b,d,f,+next,+key,+flags,+pad} Good{Word{+j}}:
+      +row = row_at(xs,j)
+      +i = link(True{},cell(row,key))
+      +here : Layout = Columns{k,a,b,d,f,next,key,flags,pad}
+      +item = Bool.and(tail_storage(here,arrays,tuple,first,fixed,xs,ys,i),
+        tail_width(here,arrays,tuple,first,memo,xs,ys,i))
+      Bool.pick(Bool,Bool.and(Cmp.is_ge(Z.compare(j,0n)),Nat.is_ne(j,stop)),
+        Bool.and(Nat.is_lt(j,rows(xs)),
+          Bool.and(Bool.pick(Bool,Nat.is_eq(B.single(pad,cell(row,flags)),0n),item,True{}),
+            tail_prefix(n,here,arrays,tuple,first,fixed,memo,stop,xs,ys,word(link(True{},cell(row,next)))))),True{})
+    case _ _ _: False{}
+
+# The element of a growing array is also searched for an image that refers
+# to itself. Out of range it is no image and needs no row.
+def tail_image(shape: Layout,arrays: Arrays,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) -> Bool:
+  match shape:
+    case Columns{+k,+a,b,+d,f,n,c,g,p}:
+      +here : Layout = Columns{k,a,b,d,f,n,c,g,p}
+      +row = row_at(ys,i)
+      +outside = Bool.or(Cmp.is_lt(Z.compare(i,0n)),Cmp.is_ge(Z.compare(i,rows(ys))))
+      +decl = cell(row,d)
+      +owned = Bool.and(Bool.and(Cmp.is_ge(Z.compare(decl,0n)),Nat.is_lt(decl,rows(xs))),
+        image(schedule(1n+rows(ys),2n+rows(xs)),here,arrays,xs,ys,word(i)))
+      Bool.or(outside,Bool.and(tail_layout(here,xs,ys,i),Bool.or(Nat.is_ne(cell(row,k),a),owned)))
+
+def tail_array(+shape: Layout,+arrays: Arrays,tuple: Nat,first: Nat,fixed: Nat,tails: Tails,
+               +xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat) -> Bool:
+  match arrays tails:
+    case Elements{k,tag,m,_,_,_,key} TailColumns{_,+grow,shrink}:
+      +row = row_at(ys,i)
+      +mode = cell(row,m)
+      +element = cell(row,key)
+      +open = Bool.or(Nat.is_eq(mode,grow),Nat.is_eq(mode,shrink))
+      Bool.pick(Bool,Bool.and(Nat.is_eq(cell(row,k),tag),open),
+        Bool.and(Bool.or(Nat.is_ne(mode,grow),tail_image(shape,arrays,xs,ys,element)),
+          tail_storage(shape,arrays,tuple,first,fixed,xs,ys,element)),True{})
+
+def tail_record(+shape: Layout,+arrays: Arrays,+tuple: Nat,+first: Nat,+fixed: Nat,+memo: WidthMemo,tails: Tails,
+                +xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+decl: Nat,+stop: Nat,
+                rest: @+k: Nat -> Bool) -> Bool:
+  match shape:
+    case Columns{k,a,b,d,+f,n,+c,g,p}:
+      +here : Layout = Columns{k,a,b,d,f,n,c,g,p}
+      +key = link(True{},cell(row_at(xs,stop),c))
+      +start = word(link(True{},cell(row_at(xs,decl),f)))
+      +inside = Bool.or(Cmp.is_lt(Z.compare(key,0n)),Nat.is_lt(key,rows(ys)))
+      Bool.and(Bool.and(Nat.is_lt(stop,rows(xs)),inside),
+        Bool.and(Bool.and(tail_layout(here,xs,ys,i),tail_storage(here,arrays,tuple,first,fixed,xs,ys,i)),
+          Bool.and(tail_prefix(1n+rows(xs),here,arrays,tuple,first,fixed,memo,stop,xs,ys,start),
+            Bool.and(Bool.or(Cmp.is_lt(Z.compare(key,0n)),tail_array(here,arrays,tuple,first,fixed,tails,xs,ys,key)),
+              rest(key)))))
+
+def tail_level(+shape: Layout,arrays: Arrays,tuple: Nat,first: Nat,fixed: Nat,memo: WidthMemo,+tails: Tails,
+               +xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,rest: @+k: Nat -> Bool) -> Bool:
+  match shape tails:
+    case Columns{+k,+a,b,+d,f,n,c,g,p} TailColumns{+t,_,_}:
+      +here : Layout = Columns{k,a,b,d,f,n,c,g,p}
+      +row = row_at(ys,i)
+      +decl = cell(row,d)
+      +stop = cell(row,t)
+      +outside = Bool.or(Cmp.is_lt(Z.compare(i,0n)),Cmp.is_ge(Z.compare(i,rows(ys))))
+      +record = Bool.and(Nat.is_eq(cell(row,k),a),Cmp.is_ge(Z.compare(decl,0n)))
+      Bool.or(outside,Bool.and(Bool.not(Z.high(31n,i)),Bool.pick(Bool,record,
+        Bool.and(Nat.is_lt(decl,rows(xs)),Bool.pick(Bool,Cmp.is_ge(Z.compare(stop,0n)),
+          tail_record(here,arrays,tuple,first,fixed,memo,tails,xs,ys,i,decl,stop,rest),True{})),True{})))
+
+def tail(depth: Nat,+shape: Layout,+arrays: Arrays,+tuple: Nat,+first: Nat,+fixed: Nat,+memo: WidthMemo,+tails: Tails,
+         +xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,start: Value) -> Bool:
+  match depth start:
+    case 1n+n Good{Word{+i}}:
+      tail_level(shape,arrays,tuple,first,fixed,memo,tails,xs,ys,i,
+        +k => tail(n,shape,arrays,tuple,first,fixed,memo,tails,xs,ys,word(k)))
+    case _ _: False{}
+
+def ranked_tail(shape: Layout,arrays: Arrays,tuple: Nat,first: Nat,fixed: Nat,memo: WidthMemo,tails: Tails,
+                nodes: Value,types: Value,start: Value) -> Value:
+  match nodes types:
+    case Good{Table{xs}} Good{Table{+ys}}:
+      bit(tail(1n+rows(ys),shape,arrays,tuple,first,fixed,memo,tails,xs,ys,start))
+    case _ _: Fault{}

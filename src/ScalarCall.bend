@@ -58,6 +58,7 @@ def inverse(+s: W.Slot) -> {slot(cell(s)) == s : W.Slot}:
     case W.Address{_,_,_}: {==}
     case W.Ref{_,_,_,_}: {==}
     case W.Position{}: {==}
+    case W.Ending{_}: {==}
     case W.Output{_,_,_,_}: {==}
     case W.OutputView{_}: {==}
     case W.GrowthHeader{_}: {==}

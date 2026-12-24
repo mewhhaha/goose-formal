@@ -108,8 +108,8 @@ def copied() -> {W.step(W.Copy{},W.Push{W.Small{2n},W.Push{W.Frame{8n},W.Push{W.
 
 # A table of two rows at address 1: a byte at offset 0 and a 16-bit number
 # at offset 1 of four bytes.
-def columns() -> L.Columns:
-  L.Column{0n,0n,W.Byte{},L.Column{1n,1n,W.Unsigned16{},L.Last{}}}
+def columns() -> M.Columns:
+  M.Column{0n,0n,W.Byte{},M.Column{1n,1n,W.Unsigned16{},M.Last{}}}
 
 def rows() -> List<&2,List<&2,Nat>>:
   [[5n,258n],[6n,3n]]
@@ -118,7 +118,7 @@ def table() -> L.Rows(rows(),columns(),4n,1n,[9n,5n,2n,1n,9n,6n,3n,0n,9n]):
   (((({==},Unit{}),{==}),(({==},{==}),Unit{})),(((({==},Unit{}),{==}),(({==},{==}),Unit{})),Unit{}))
 
 # A slice of the table: address 1 and two elements.
-def described() -> M.Placed(M.Field{0n,0n,M.Other{M.Packed{M.Rows{1n,4n,L.schema(columns()),rows()}}},M.End{}},0n,
+def described() -> M.Placed(M.Field{0n,0n,M.Other{M.Packed{M.Rows{1n,4n,M.schema(columns()),rows()}}},M.End{}},0n,
                             [1n,0n,0n,0n,2n,0n,0n,0n]):
   (({==},(({==},{==}),(({==},{==}),Unit{}))),Unit{})
 
@@ -144,7 +144,8 @@ MUTANTS = [
     ("FlatMemory", "Bool.or(Nat.is_le(Nat.add(b,y),a),", "Bool.or(Nat.is_le(b,a),", "frame"),
     ("FlatMemory", "case T.One{}: [B.low(8n,x)]", "case T.One{}: [x]", "decoded"),
     ("RecordMemory", "case Number{Long{_}} Ones{_}: True{}", "case Number{Long{_}} Ones{_}: False{}", "swap"),
-    ("RecordMemory", "{F.low(width(v),number(v)) == number(v) : Nat} & Full(v)", "{F.low(T.One{},number(v)) == number(v) : Nat} & Full(v)", "fresh"),
+    ("RecordMemory", "+Sigma<{F.low(width(v),number(v)) == number(v) : Nat}, _ => Full(v)>",
+     "+Sigma<{F.low(T.One{},number(v)) == number(v) : Nat}, _ => Full(v)>", "fresh"),
     ("RecordMemory", "Bool.and(free(rest,at,n),disjoint(rest))", "disjoint(rest)", "store"),
     ("RecordMemory", "False{}: W.StoreByte{}", "False{}: W.Store64{}", "write"),
     ("RecordMemory", "case Other{Inline{_}}: 24n", "case Other{Inline{_}}: 8n", "contained"),

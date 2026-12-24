@@ -726,13 +726,14 @@ arithmetic, because it reads their types as soon as it knows the operator.
 
 ### Recursion bounded by the rows
 
-A query on a record and a row has no depth. It may still call itself
-when its first statement tests `node < 0` and its second one binds
-the row at `node` to an immutable local, as in the
+A query without a depth guard in its first statement may still call itself
+when its first statement after any guards binds the row at one of its
+numbers to an immutable local, or a column of that row, as in the
 [check for closed control flow](../examples/checker/bottom). The capture
-then allows one call more than the table has rows. A path that visits no
-row twice never needs more, and the last call is the one that returns at
-a negative index. A call beyond that number faults.
+then allows one call more than that table has rows. When every call
+follows a link of that row, a path that visits no row twice never needs
+more, and only the last call can have an index without a row. A guard has to answer that call, because the read of the
+row would fault. A call beyond that number faults too.
 
 ```json
 ["ends", ["field", "p", "nodes"], "node", [
@@ -750,9 +751,47 @@ reaches may hold anything. A route can be followed more often than the
 query does. Here the first one also covers a block that a jump can leave
 early, for which the query answers without a call.
 
-A query of this kind needs no handwritten proof when its condition is a
-single `ends`, it calls only itself and the plan gives no expected
-result. With `"auto": true` in the plan
+Such a query can also loop over the children of its row, as
+[`cg_index_effects`](../examples/codegen/recursive/index-effects.json) does:
+
+```goose
+var child = n.first;
+while child >= 0 {
+    if cg_index_effects(p, child) { return true; }
+    child = p.nodes[child].next;
+}
+```
+
+The body may start with immutable locals. Then it needs at least one
+guard, and all of them have to return the same answer. The last statement
+moves the cursor along a link. Only the tests of the guards can hold
+nested calls. Each start of a loop gets one visit more than its table has
+rows, apart from the bound on the calls, and a visit beyond that number
+faults. The condition has to name the first child and the `next` link as
+routes. It then covers the later children too, although the query may
+stop at an earlier one. A function body that the parser has not read yet
+keeps a token number in `left`, so a condition that follows `left` from
+every row does not cover such a tree.
+
+The record may be followed by up to four numbers, such as the two rows
+that [`model_top_const_eq`](../examples/codegen/recursive/top-const-eq.json)
+compares and its depth. The row that bounds the calls can come from any
+of them, and a call may pass each one on, replace it by a link or add to
+it. A condition on two rows joins one `ends` for each with `&&`. A call
+binds its arguments one after another, so an argument may not read a
+number whose place an earlier argument has taken, also when that number
+stays the same. A test like `depth > 64` on the last number changes the
+form when it is part of the first statement. With one row and a depth it
+bounds the calls, as above, and with more numbers the query then needs a
+loop. Later tests of the depth do not change the bound on the calls.
+
+A query of this kind needs no handwritten proof when its condition is one
+`ends` or several joined by `&&`, it calls only itself and the plan gives
+no expected result. It may hold one loop, for which the condition has to
+be a single `ends`, and the first child must come from its own row. A
+number that a call adds one to must have passed a test like `depth > 64`
+with a limit below 127, which keeps the sum in range. A query with a loop
+cannot have such a number yet. With `"auto": true` in the plan
 or `--auto`, the [recursive proof generator](../proof_recursion.py)
 writes the laws for all levels of calls by induction on their number:
 
@@ -1123,6 +1162,49 @@ writes. The array element and the first field share one descent, so the
 optimized body has a single [link theorem](../src/StorageCode.bend) for both
 recursive calls.
 
+### Ranked tail records
+
+The [tail contract](../examples/memo/relative_tail_struct/conditions.json)
+follows `cc_relative_tail_struct`. It asks whether a record ends in a
+growing array, at any depth of last fields, and holds a link relative to
+itself.
+
+```json
+["ranked-tail", ["field", "p", "types"], ["field", "p", "nodes"], "id",
+  ["containers", "kind", 8, 9, "declaration"], ["links", "first", "next", "type_id"],
+  ["bit-set", "flags", 19], ["arrays", 5, "array_kind", 1, 2, "count", "element"],
+  ["tuple", 13, "first"], ["fixed", 0],
+  ["width-cache", "cc_memo_id", "cc_memo_flags", 20, "cc_region_width_cache"], ["tail", "tail", 3, 4]]
+```
+
+The columns are those of the ranked storage and width contracts. The last
+entry names the tail column and the modes of a growing and a grow-shrink
+array. A key outside the table is allowed and answers false. Every other
+key must fit a nonnegative signed i32. A declared struct with a tail needs
+a finite path through its tails, and at each struct on that path:
+
+- its declaration and its tail node are rows of the field table, and the
+  tail's type is negative or a row of the type table,
+- the struct has a ranked layout and ranked storage,
+- each field before the tail that is not padding has ranked storage and a
+  ranked width, and
+- the element of a growing tail array has ranked storage, and the
+  condition of `cc_self_run` if the array can only grow.
+
+The condition ignores cached answers and early exits, so it can reject a
+table on which the search would succeed.
+
+| Step | Proof |
+| --- | --- |
+| Rule | [TailRule](../src/TailRule.bend) states the answer and the revised rows, with the rules of the five queries it calls |
+| Source and calls | [TailRun](../src/TailRun.bend) follows the source and [TailRoot](../src/TailRoot.bend) joins it to the captured tree, plain and with checked calls |
+| Totality | [TailSafety](../src/TailSafety.bend) and [TailTotal](../src/TailTotal.bend) show that an admitted query answers |
+| Linked body | [TailLink](../src/TailLink.bend) rebuilds the code around its calls and [TailFlow](../src/TailFlow.bend) composes the steps between them |
+| Wasm | [TailBody](../src/TailBody.bend) follows one level, [TailWasm](../src/TailWasm.bend) the descent and [TailExecution](../src/TailExecution.bend) equates it with the source |
+
+The [receipt test](../tests/relative_tail_struct.py) compares all memory
+after each call with a separate model of the function and its callees.
+
 ### Relative field layout
 
 [`cc_relative_fields`](../examples/memo/relative_fields/conditions.json)
@@ -1310,6 +1392,25 @@ width of its own, so it cannot be the start.
 [`check_in_defer_body`](../examples/tables/defer_body/conditions.json)
 uses one such walk for the entries of an inline table, from the count in
 a record field minus one, and another for the enclosing functions.
+
+### A search of hash slots
+
+`["probe", slots, rows, column, key, start, free, found]` follows open
+addressing with linear steps. `slots` is an observed `i32[:]` field, and
+each nonnegative slot holds a row number of `rows`. A negative slot is
+free. The search begins at the i64 expression `start` and moves from
+slot `i` to `(i + 1) & (len(slots) - 1)`. It ends at a free slot, where
+`free` must hold, or at a slot whose row has `key` in the i64 `column`,
+where `found` must hold. Both conditions can use `$slot` for the slot
+number, and `found` can use `$entry` for the row number.
+
+The number of slots bounds the search. A table without a free slot and
+without the key makes the condition a fault, and so does a slot or a row
+number outside its table. Unlike `linear-table`, the condition asks
+nothing of the slots that the search doesn't visit.
+[`opt_collect_fact`](../examples/optimizer/collect-fact/conditions.json)
+uses it to ask for a spare row at a free slot and for a sum that fits at
+a known symbol. Its [tests](../tests/collect_fact.py) alter each argument.
 
 ### A cursor that waits for a cache write
 
@@ -2020,12 +2121,14 @@ a parameter or a JSON array with the operation first.
 | `["i64.shl", x, n]` | Left shift of an i64 by a constant from 0 to 63, retaining the low 64 bits |
 | `["i64.shr", x, n]` | Arithmetic right shift of an i64 by a constant from 0 to 63 |
 | `["i64.or", x, y]` | Bitwise OR with an i64 result |
+| `["i64.xor", x, y]` | Bitwise exclusive OR with an i64 result |
 | `["i64.and", x, y]` | Bitwise AND with an i64 result, usable in signed arithmetic |
 | `["mask", width, a, b]` | Bitwise AND of the two words truncated to 8, 16, 32 or 64 bits |
 | `["<=", a, b]` and `<`, `>`, `>=`, `==`, `!=` | Compare natural magnitudes. Equality and inequality also accept two Booleans. |
 | `["negative", x]`, `["positive", x]` | Strict signed comparison of an i32 or i64 with zero |
 | `["with-key", key, cell, predicate]` | Read an observed i64 column indexed by the i64 parameter `key`, then [rebind that parameter](#guarded-field-scans) only inside the Boolean predicate |
 | `["linear-table", slots, rows]` | The [slot array](../examples/tables/probe) has a power-of-two length below 2^63, contains a zero, and every entry is a nonnegative i32 no larger than the row count |
+| `["probe", slots, rows, column, key, start, free, found]` | [A search of hash slots](#a-search-of-hash-slots) from i64 slot `start` that ends at a free slot or at the row with this key |
 | `["bitmap", data, summary, after]` | [Consistent bitmap arrays and a valid signed cursor](#bitmap-scans) |
 | `["visits", table, start, depth, last, routes]` | [Every row on the routes](#recursion-with-a-depth-limit) from a start row exists, down to the last depth. The depth is a parameter or `0` |
 | `["ends", table, start, routes]` | [Every path on the routes](#recursion-bounded-by-the-rows) from a start row finds its rows and comes to an end |
@@ -2044,6 +2147,7 @@ a parameter or a JSON array with the operation first.
 | `["ranked-storage", types, nodes, key, containers, links, padding, arrays, tuple, fixed]` | [Fixed-storage search](#ranked-fixed-storage) through array elements and fields, stopping at open arrays. |
 | `["ranked-region", types, nodes, key, containers, links, padding, arrays, tuple, memo]` | [Recursive widths](#ranked-region-widths) with the layout and image ranks and an i32 cache bound. |
 | `["ranked-storage", types, nodes, key, containers, links, padding, arrays, tuple, fixed]` | Bounded [paths through closed arrays, records and tuples](#relative-field-layout) with i32 keys. An open array ends its path. |
+| `["ranked-tail", types, nodes, key, containers, links, padding, arrays, tuple, fixed, memo, tail]` | [Records that end in a growing array](#ranked-tail-records), with the storage and width ranks of the fields before it. |
 | `["signed<", x, y]` and `signed<=`, `signed>`, `signed>=` | Signed comparisons of two i32 or two i64 expressions. One operand may be a small literal. |
 | `["field", "p", "name"]` | Observed scalar or table member of a record parameter |
 | `["cell", table, index, "column"]` | Read an observed column (`value` for scalar elements) of a table field or a [slice parameter](trust.md#read-only-slices-of-records) at an i32 or i64 index. An i32 index is sign-extended. |
@@ -2076,6 +2180,13 @@ does not establish that it includes all the inputs you intended.
   nested calls and follows the original short-circuit control flow.
   Supply this proof in `CALLS.bend` or `PROOF.bend` if reduction alone
   cannot establish it.
+- A rule for a recursive callee can say `"checked": "entry"`. The guard then
+  stands only where another function calls it, not at the calls inside its
+  body. No receipt proves the condition at those inner calls. The callee's
+  own receipt proves that its whole recursion succeeds from the condition,
+  so use this only for a planned function. `--check-calls` and
+  `--check-group` require that receipt. The [tail query](#ranked-tail-records) uses it for three of its
+  callees. It can't be combined with `"returns"`.
 - A scalar callee rule can also specify `"returns"` in the same expression
   language as a batch plan. For example, the caller of `relay` uses
   `{"function":"relay","requires":"enabled","returns":"enabled"}`.

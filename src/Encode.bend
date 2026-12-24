@@ -544,4 +544,4 @@ def limits(+code: W.Code) -> Nat:
 
 def scratch(code: W.Code) -> Nat:
   +code = code
-  Bool.pick(Nat,uses(code,FramePointer{}),W.reservation(code),0n)
+  Bool.pick(Nat,uses(code,FramePointer{}),W.larger(W.reservation(code),W.frame_total(code)),0n)
