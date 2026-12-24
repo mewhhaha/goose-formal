@@ -155,6 +155,7 @@ def arms(+x: W.Slot,+s: W.Stack,+a: W.Code,+b: W.Code,+t: W.Code,+m: Nat,+ls: W.
     case W.Parcel{_}: reject(t,m,limit)
     case W.SliceBase{_}: reject(t,m,limit)
     case W.FrameView{_,_}: reject(t,m,limit)
+    case W.Held{_}: reject(t,m,limit)
     case W.Used64{_,_}: reject(t,m,limit)
     case W.Used{_,_}: reject(t,m,limit)
     case W.Pool{}: reject(t,m,limit)

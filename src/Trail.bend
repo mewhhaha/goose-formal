@@ -349,6 +349,7 @@ def known(+u: W.Stack, +s: W.Stack, +b: Bool, -k: W.Stack -> Type, h1: {Over{s} 
     case W.Push{W.Parcel{a},t}: Empty.absurd(k(W.Push{W.Parcel{a},t}),bare(s,h1))
     case W.Push{W.SliceBase{a},t}: Empty.absurd(k(W.Push{W.SliceBase{a},t}),bare(s,h1))
     case W.Push{W.FrameView{a,b},t}: Empty.absurd(k(W.Push{W.FrameView{a,b},t}),bare(s,h1))
+    case W.Push{W.Held{a},t}: Empty.absurd(k(W.Push{W.Held{a},t}),bare(s,h1))
     case W.Push{W.Used64{a,b},t}: Empty.absurd(k(W.Push{W.Used64{a,b},t}),bare(s,h1))
     case W.Push{W.Used{a,b},t}: Empty.absurd(k(W.Push{W.Used{a,b},t}),bare(s,h1))
     case W.Push{W.Pool{},t}: Empty.absurd(k(W.Push{W.Pool{},t}),bare(s,h1))

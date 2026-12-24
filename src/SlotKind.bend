@@ -70,6 +70,7 @@ def exact(t: W.Slot) -> {t == slot(kind(t),t) : W.Slot}:
     case W.Parcel{_}: {==}
     case W.SliceBase{_}: {==}
     case W.FrameView{_,_}: {==}
+    case W.Held{_}: {==}
     case W.Used64{_,_}: {==}
     case W.Used{_,_}: {==}
     case W.Pool{}: {==}
