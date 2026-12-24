@@ -718,7 +718,8 @@ class Target:
             expect(a < 1 << 20, "global address exceeds three signed LEB groups")
             locals_ = f"W.FlagAt{{{a & 127}n, {a >> 7 & 127}n, {a >> 14}n, p{i}, {locals_}}}"
         first = 0
-        slots = {}
+        slots, shown, twice = {}, {}, set()
+        root = capture.evidence["functions"][0]
         for index, layout in enumerate(capture.records):
             writable = ((not capture.results or capture.receiver is not None or capture.rebuild) and capture.report is None and not capture.emission and not capture.evidence["functions"][0].get("guarded_push")
                         and not capture.writer and not (capture.link and index == 0) and (capture.revision is None or capture.slice_edit)
@@ -759,7 +760,10 @@ class Target:
                         columns = f"W.ReadOnly{{{columns}}}"
                     if packed_bytes(table):
                         params[i] = "+" + params[i]
-                        slot = f"W.Packed{{data{i}, S.count(p{i}), p{i}}}"
+                        # Only one byte field of a record is open for writing.
+                        written = root.get("emission", {})
+                        fixed = "steps" in written and index == capture.written and field["ordinal"] != written.get("code")
+                        slot = f"W.{'DirectSlice' if fixed else 'Packed'}{{data{i}, S.count(p{i}), p{i}}}"
                     else:
                         slot = f"W.Rows{{data{i}, {table['stride']}n, {columns}, p{i}}}"
                     if table["mode"] == "dynamic":
@@ -770,6 +774,7 @@ class Target:
                     tag = {1: "Flag", 4: "Full32", 8: "Full32", 6: "Small", 5: "Long", 9: "Long"}[field["type"]]
                     value = f"S.bits64(p{i})" if capture.masked_field(field) else f"p{i}"
                     slot = f"W.{tag}{{{value}}}"
+                shown[i] = slot
                 if "reference" in field:
                     stored = field["reference"]["offset"]
                     inner = f"W.Cell{{{field['offset']}n, {slot}, {inner}}}"
@@ -788,6 +793,12 @@ class Target:
             if index in capture.stores:
                 address = f"W.Owned{{{capture.stores.index(index)}n, {address}}}"
             slots[capture.record_positions[index]] = address
+            if index == capture.written and "same" in root:
+                # This parameter holds the address in a field of the record.
+                table, = [shown[i] for i, f in order if f["ordinal"] == root["same"][1]]
+                slots[root["same"][0]] = table
+                # Its inputs now occur twice.
+                twice = set(re.findall(r"\w+", table))
             first += len(leaves(layout))
         for i, t in enumerate(parameters[:ordinary]):
             if (capture.reference and i == 1) or i < first:
@@ -860,6 +871,7 @@ class Target:
             names.append("dest")
             params.append("dest: Nat")
             locals_ = f"W.SetAt{{{index}n, W.Dest{{dest, 0n}}, {locals_}}}"
+        params = ["+" + p if p.partition(":")[0] in twice else p for p in params]
         binder = "".join(f"  for {param.lstrip('+')}\n" for param in params)
         vals = ", ".join(names)
         wasm = capture.machine("", vals, self.metadata)
@@ -1672,6 +1684,9 @@ def decode(ir, captured, source, indices, module):
             meta["procedure"] = procedure.plan(captured, bodies, located, indices, main,
                                                lambda index: writer_space(ir, functions, index), frame_peaks(bodies, main, 48))
             meta["spare_bytes"] = meta["procedure"]["room"]
+            if appends := emission.get("appends"):
+                positions = value_positions(functions[0])
+                meta["spare_lengths"] = [len(captured.fields) + positions.index(i) for i in appends]
         else:
             meta["spare_bytes"] = sum(spaces) if "calls" in emission else emission["capacity"]
     for i, table in captured.tables.items():

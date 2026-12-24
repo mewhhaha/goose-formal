@@ -1079,6 +1079,13 @@ def array_views(capture, nodes, types):
             raise ValueError("wrong array parameters of an inlined update")
         if not borrowed or [capture["functions"][0]["projected"]["fields"].index(f) for f in borrowed] != helper["fields"]:
             raise ValueError("wrong fields of an inlined array update")
+    root = capture["functions"][0]
+    for fn in capture["functions"]:
+        # A table parameter of a record procedure, checked in audit_tables.
+        if "same" in fn:
+            param = siblings(nodes[fn["root"]]["first"], nodes)[fn["same"][0]]
+            fields = projected_records(root)[written_record(root)]["fields"]
+            views[param["symbol"]] = fields[fn["same"][1]], param["type_id"]
     return views
 
 
@@ -1724,6 +1731,7 @@ def projected_fields(capture, record, stored=None):
                 and nodes[nodes[n["left"]]["left"]]["kind"] == 21}
     # The record behind a stored reference may have the type of a parameter.
     used = {n["symbol"] for n in nodes.values() if n["kind"] == 21 and n["id"] not in followed}
+    used |= {field for field, _ in views.values()}
     through = {nodes[n["left"]]["symbol"] for n in nodes.values()
                if n["kind"] == 21 and nodes[n["left"]]["kind"] == 21} & set(record["fields"])
     if len(through) > 1 or through and "keyed" not in capture["functions"][0]:
@@ -2170,7 +2178,7 @@ def audit_procedure(capture, root, emission, groups, target):
         # Any record. Only the tables that change need a header with an arena.
         changed = {*emission["pushes"], *emission["pops"], *emission.get("revises", ())}
         if (set(emission) != {"allocates", "procedure", "steps", "calls", "pushes", "pops", "stores", "revises", "rows"}
-                | ({"written"} if len(groups) > 1 else set()) | ({"code"} if "code" in emission else set())
+                | ({"written"} if len(groups) > 1 else set()) | {k for k in ("code", "appends") if k in emission}
                 or emission["allocates"] is not False or emission["procedure"] is not True or emission["steps"] is not True
                 or root["results"] not in ([], [1], [4], [5])
                 or not changed <= set(tables) or code in changed
@@ -2184,7 +2192,11 @@ def audit_procedure(capture, root, emission, groups, target):
                 or sorted(set(emission["revises"])) != [k for k, t in tables.items() if t.get("revise")]
                 or any(t.get(k) for t in tables.values() for k in ("grow", "push"))
                 or sorted(set(emission["pops"])) != taken
-                or any(k not in observed or k in tables for k in emission["stores"])):
+                or any(k not in observed or k in tables for k in emission["stores"])
+                or "appends" in emission and (
+                    "code" not in emission or not isinstance(emission["appends"], list) or not emission["appends"]
+                    or any(type(i) is not int or i not in value_positions(root) or root["params"][i] != 12
+                           for i in emission["appends"]))):
             raise ValueError("invalid record procedure")
     elif (set(emission) != {"allocates", "procedure", "calls", "pushes", "pops", "stores", "events", "code", "rows"}
             | ({"written"} if len(groups) > 1 else set())
@@ -2208,6 +2220,8 @@ def audit_procedure(capture, root, emission, groups, target):
                 or kind not in ("record", "events", "local", "saved", "whole", "choice", "bytes", "constant")
                 or not set(item.get("fields", ())) <= set(observed)):
             raise ValueError("invalid call in an emission procedure")
+    if any("same" in fn for fn in fns):
+        audit_tables(capture, root, observed, tables, written, nodes, tokens)
     if target is None:
         return
     plan = target.get("procedure")
@@ -2220,14 +2234,70 @@ def audit_procedure(capture, root, emission, groups, target):
             or target.get("spare_bytes") != plan["room"]
             or not isinstance(free, list) or [k for k, n in free] != sorted({k for k, n in free})
             or any(offsets.get(k) not in grown or type(n) is not int or not 0 < n < 256 for k, n in free)
-            or any(k in target for k in ("spare_lengths", "reserved_local_bytes", "reserved_row_bytes",
+            or target.get("spare_lengths", []) != spare_slices(root)
+            or any(k in target for k in ("reserved_local_bytes", "reserved_row_bytes",
                                          "reserved_rows", "emission_sites"))):
         raise ValueError("invalid reservation for an emission procedure")
+
+
+def audit_tables(capture, root, observed, tables, written, nodes, tokens):
+    """Check each table parameter that stands for a field of the written record."""
+    if "steps" not in root["emission"]:
+        raise ValueError("a table parameter outside a record procedure")
+    fields, views = projected_records(root)[written]["fields"], array_views(capture, nodes, None)
+    roles = {}
+    for fn in capture["functions"]:
+        if "same" not in fn:
+            continue
+        same, params = fn["same"], fn["params"]
+        if (not isinstance(same, list) or len(same) != 3 or any(type(i) is not int for i in same[:2])
+                or not 0 <= same[0] < len(params) or same[0] in record_positions(fn) or same[1] not in tables
+                or tables[same[1]]["mode"] != "dynamic" or params[same[0]] != observed[same[1]]["type"]
+                or same[2] != array_name(params[same[0]], capture, nodes, tokens)):
+            raise ValueError("invalid table parameter of a record procedure")
+        roles[nodes[fn["root"]]["symbol"]] = fn
+    for call in nodes.values():
+        if call["kind"] != 20 or call["symbol"] not in roles:
+            continue
+        # Every call has to pass this field of the record that it lends.
+        fn = roles[call["symbol"]]
+        args = siblings(call["first"], nodes)
+        position, ordinal, _ = fn["same"]
+        if len(args) != len(fn["params"]) or not field_access(args[position], fields[ordinal], views):
+            raise ValueError("a call passes another table")
+        if args[position]["kind"] == 21:
+            owner = nodes[nodes[args[position]["left"]]["left"]]
+            if owner["kind"] != 17 or all(args[i]["kind"] != 17 or args[i]["symbol"] != owner["symbol"]
+                                          for i in record_positions(fn)):
+                raise ValueError("a call passes a table of another record")
+
+
+def array_name(ty, capture, nodes, tokens):
+    """The declared type of a reference to a growing array, from the captured types."""
+    types = {item["id"]: item for item in capture.get("components", [])}
+    item = types[types[types[ty]["element"]]["element"]]
+    return (tokens[nodes[item["declaration"]]["token"]] if item["kind"] == 8 else TYPES[item["id"]][0]) + "[>..]&"
 
 
 def written_record(function):
     """The record that an emission procedure writes, among all its records."""
     return (function.get("emission") or {}).get("written", 0)
+
+
+def spare_slices(function):
+    """The inputs of the byte slices that a procedure appends. All record fields come first."""
+    fields = sum(len(r["observed"]) for r in projected_records(function))
+    positions = value_positions(function)
+    return [fields + positions.index(i) for i in function["emission"].get("appends", ())]
+
+
+def free_bytes(wasm):
+    """The free bytes assumed by an appending body: a number, and the length of each appended slice."""
+    room = nat(wasm["spare_bytes"], 8191)
+    for j, pos in enumerate(wasm.get("spare_lengths", [])):
+        count = f"(Semantics_3a_count x{pos})"
+        room = f"(Nat.add {room} {count})" if j or wasm["spare_bytes"] else count
+    return room
 
 
 def procedure_call(slots, m, signature, wasm):
@@ -2239,7 +2309,7 @@ def procedure_call(slots, m, signature, wasm):
     if len(records) > 1:
         run = f"run__beside +{nat(signature['written'])}"
     return (f"(Wasm_3a_{run} +{nat(wasm['procedure']['depth'])} +Target_3a_code +{slots} +x{m} "
-            f"+Target_3a_plan +{keys} +{nat(wasm['spare_bytes'], 8191)} +{nat(wasm['procedure']['stack'], 8191)})")
+            f"+Target_3a_plan +{keys} +{free_bytes(wasm)} +{nat(wasm['procedure']['stack'], 8191)})")
 
 
 def emission_call(slots, m, observed, wasm):
@@ -2302,7 +2372,7 @@ def audit_report(capture, target):
                 or any(root.get(k) is not None for k in (
                     "reference", "writer", "product", "receiver", "link", "revision", "emission", "guarded_push", "edit_append",
                     "extension", "walk", "walks", "span", "stores", "resized", "rewrites", "rebuild", "keyed", "output", "trace",
-                    "fold", "descent", "descent_query", "tail_query", "deep", "nest", "rounds", "inner_walk", "word_cell", "offset_ref",
+                    "fold", "descent", "descent_query", "tail_query", "deep", "nest", "rounds", "inner_walk", "word_cell", "offset_ref", "same",
                     "row_argument", "append_field", "collected", "row_search", "float_frame", "loops", "work_list"))
                 or target is not None and type(target.get("report")) is not int):
             raise ValueError("invalid error report")
@@ -2323,6 +2393,8 @@ def audit_inputs(kernel, signature, capture, function, target):
             or capture["root"] != root["root"] or root["index"] != 0
             or root["slots"] != list(range(len(root["params"])))):
         raise ValueError("inconsistent captured declaration")
+    if any("same" in fn for fn in capture["functions"]) and "steps" not in (root.get("emission") or {}):
+        raise ValueError("a table parameter outside a record procedure")
     ref = root.get("reference")
     writer = root.get("writer")
     projected = root.get("projected")
@@ -3032,11 +3104,15 @@ def audit_inputs(kernel, signature, capture, function, target):
                     columns = constructor("Wasm_3a_ReadOnly", columns)
                 ptr = addresses[i]
                 if packed_bytes(table):
-                    slot = constructor("Wasm_3a_Packed", f"x{ptr}", f"(Semantics_3a_count x{i})", f"x{i}")
+                    fixed = emission and "steps" in emission and not beside and field["ordinal"] != emission.get("code")
+                    slot = constructor("Wasm_3a_DirectSlice" if fixed else "Wasm_3a_Packed",
+                                       f"x{ptr}", f"(Semantics_3a_count x{i})", f"x{i}")
                 else:
                     slot = constructor("Wasm_3a_Rows", f"x{ptr}", nat(table["stride"], 8191), columns, f"x{i}")
                 if table["mode"] == "dynamic":
                     slot = constructor("Wasm_3a_Header", f"x{ptr + 1}", slot)
+                    if "same" in root and position == written_record(root) and field["ordinal"] == root["same"][1]:
+                        header = slot
                 elif table["mode"] == "inline":
                     slot = constructor("Wasm_3a_Inline", slot)
             else:
@@ -3072,6 +3148,8 @@ def audit_inputs(kernel, signature, capture, function, target):
         if stores and mutable:
             address = constructor("Wasm_3a_Owned", nat(stores.index(position)), address)
         bound[positions[position]] = address
+        if "same" in root and position == written_record(root):
+            bound[root["same"][0]] = header
     values = value_positions(root) if projected else []
     for i, t in enumerate(params):
         if i in addresses:
@@ -3196,6 +3274,10 @@ def audit_inputs(kernel, signature, capture, function, target):
             machine.append((dest, "Nat"))
             slot = constructor("Wasm_3a_Dest", dest, nat(0))
             frame = constructor("Wasm_3a_SetAt", nat(len(root["params"])), slot, frame)
+        if "same" in root:
+            # The table occurs twice, so its inputs are marked for reuse.
+            twice = set(re.findall(r"\bx[0-9]+\b", header))
+            machine = [("+" + name if name in twice else name, ty) for name, ty in machine]
         input_definition(kernel, "Target", machine, "Wasm_3a_Locals", frame)
 
 
@@ -3336,6 +3418,14 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                     + (2 if signature.get("link") == "cells" else 0)
                     + len(wasm.get("static_views", [])) + int(wasm.get("result_abi") == "indirect"))
         actuals += [f"x{count+i}" for i in range(pointers)]
+        if "same" in signature:
+            # The table that a parameter repeats, with its two addresses.
+            shared = [f for r in records[:written_record(signature)] for f in leaves(r)]
+            shared, = (len(shared) + i for i, f in enumerate(leaves(records[written_record(signature)]))
+                       if f["ordinal"] == signature["same"][1])
+            at = len(actuals) - sum(1 + int(t["mode"] == "dynamic") for i, t in tables.items() if i >= shared)
+            for i in (shared, at, at + 1):
+                actuals[i] = f"+x{i}"
         inputs = formals + ["Nat"] * (pointers + 1)
         slots = apply("Target_3a_inputs", actuals)
         m = len(actuals)
