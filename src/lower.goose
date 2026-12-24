@@ -2153,6 +2153,8 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
            shift.ty != n.ty || shift.aux != n.ty || shift.coerced >= 0 {
             reject(ir, n, "expected two disjoint unsigned halves");
         }
+        // The join reads below the shift, so it cannot use a saved value.
+        for done in work.lifted { if done.node == (if low_first { n.right } else { n.left }) { reject(ir, n, "effect in a joined number"); } }
         let cast = ir.nodes[shift.left];
         let count = ir.nodes[shift.right];
         if count.kind != N_INTEGER || count.integer != width || count.ty != I64 || count.coerced >= 0 ||
@@ -10323,7 +10325,8 @@ recursive fn writes_code(ir: IR, id: i64, depth: i64, event: bool) -> bool {
     return kind == ONE_EVENT || kind == EVENT_AND_CODE || kind == SAVED_LOCAL;
 }
 
-// Whether an expression contains a call that writes instructions. Only
+// Whether an expression contains a call that writes instructions, or with
+// `event` one that also records an event. Only
 // operands that term order settles are searched, so expr rejects others.
 recursive fn emits_inside(ir: IR, id: i64, depth: i64, event: bool) -> bool {
     if id < 0 { return false; }
@@ -10391,7 +10394,10 @@ recursive fn lift(ir: IR, f: Node, bindings: Binding[>..]&, id: i64, whole: bool
         let p = ir.nodes[part];
         if part == last { before = false; }
         if emits_inside(ir, part, 32, false) { close += lift(ir, f, bindings, part, true, work, out); }
-        else if before && p.kind != N_INTEGER && p.kind != N_BOOL && p.kind != N_NAME && p.ty >= BOOL && p.ty <= U64 {
+        var ready = p.kind == N_INTEGER || p.kind == N_BOOL || p.kind == N_NAME || (p.kind == N_MEMBER && buffer_type(ir, p.ty) && p.coerced < 0);
+        for done in work.lifted { if done.node == part { ready = true; } }
+        if before && !ready {
+            if p.ty < BOOL || p.ty > U64 { reject(ir, p, "expected a number before an effect"); }
             out.append("S.chain(");
             expr(Context { ir, bindings, f, -1 }, part, work, out);
             out.append(str(", +v", bindings.len, " => "));

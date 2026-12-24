@@ -1571,6 +1571,9 @@ def compiler_runtime(name, folder):
     elif name in ("cg_begin", "cg_end"):
         import procedures
         procedures.check(folder)
+    elif name == "cg_mark_publications":
+        import procedures
+        procedures.beside(folder)
     elif name in decimal_compiled.CASES:
         decimal_compiled.check(folder)
     elif name in buffer_writers.CASES:
@@ -4363,6 +4366,8 @@ def writer_checks(work):
     record_writers.check()
     import procedure_sources
     procedure_sources.check(GOOSEW)
+    import step_sources
+    step_sources.check(GOOSEW)
     import emission_stack
     emission_stack.verify()
     import record_output
