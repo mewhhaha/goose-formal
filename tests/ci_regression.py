@@ -75,7 +75,8 @@ RUNTIME_SECONDS = {
     "life_par_sr_get": 20, "life_par_ss_get": 20, "life_reached": 20, "life_set_has_nonstatic": 20,
     "life_set_kept": 20, "life_slice_slot_params": 20, "life_storage_path": 20, "lin_var_named": 20,
     "opt_array_element": 20, "opt_key_unsigned_raw": 20, "opt_mapped_symbol": 20, "parse_link": 20,
-    "source_blessed": 20, "source_shader_stage": 20, "wb_slice_u": 20, "ws_specs_same_order": 20, "ww": 20,
+    "source_blessed": 20, "source_shader_stage": 20, "wb_slice_u": 20,
+    "cg_ws_push_unique_res": 30, "ws_push_unique_i32": 30, "ws_specs_same_order": 20, "ww": 20,
 }
 FLAGS = ["--library", "-O2", "--check", "--dump-ir"]
 INPUTS = ("flags", "ir_sha256", "sources_sha256", "extractor_sha256", "goosew", "bend", "bendtt")

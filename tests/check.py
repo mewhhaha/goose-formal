@@ -1349,6 +1349,9 @@ def compiler_runtime(name, folder):
     elif name == "cg_result_types":
         import number_list
         number_list.check(folder)
+    elif name in ("expansion_hide", "life_named_result_push", "ws_push_unique_i32", "cg_ws_push_unique_res"):
+        import array_push
+        array_push.check(folder)
     elif name in ("life_par_sr_set", "life_par_ss_set"):
         import paged_writer
         paged_writer.check(folder)
@@ -4297,6 +4300,8 @@ def writer_checks(work):
     after_walk.fixture(GOOSEW)
     import number_list
     number_list.fixture(GOOSEW)
+    import array_push
+    array_push.fixture(GOOSEW)
     import cached_search
     cached_search.check(GOOSEW)
     import record_output
