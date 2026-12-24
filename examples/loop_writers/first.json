@@ -1,0 +1,1 @@
+[{"function": "first", "requires": ["signed>=", ["len", ["field", "s", "rows"]], 0]}]

@@ -27,7 +27,46 @@ function counted(l, root) {
   return at(l.roots, root).frame === 0n && at(l.roots, root).class_frame < 0n;
 }
 
+const less = (o, key) => { o[key] = add(o[key], -1n); };
+
 const UPDATES = {
+  life_pop_holds(l, target) {
+    while (l.hold_count > target) {
+      less(l, "hold_count");
+      const k = at(l.holds, l.hold_count).kind;
+      if (k === 1n || k === 2n) {
+        less(l, "build_holds");
+        if (k === 2n) less(l, "construct_holds");
+      } else if (k === 7n) less(l, "format_holds");
+    }
+  },
+  // The functions of examples/loop_writers.
+  drain(s, end) {
+    while (s.used > end) {
+      less(s, "used");
+      const k = at(s.rows, s.used).kind;
+      if (k === 3n) less(s, "open");
+      else if (k === 4n) s.seen = 1n;
+    }
+  },
+  latest(s, kind) {
+    s.rows.forEach((row, i) => { if (row.kind === kind) Object.assign(s, {last: BigInt(i), seen: 1n}); });
+  },
+  first(s, kind) {
+    s.open = 0n;
+    const i = s.rows.findIndex(row => row.kind === kind);
+    if (i >= 0) s.last = BigInt(i);
+    else s.seen = 0n;
+  },
+  reset(s) { Object.assign(s, {last: 0n, seen: 0n}); },
+  unwind(s, kind) {
+    if (kind === 0n) return UPDATES.reset(s);
+    s.last = 5n;
+    while (s.used > 0n) {
+      less(s, "used");
+      if (at(s.rows, s.used).kind === kind) less(s, "last");
+    }
+  },
   cc_region_slot(f, width) {
     const slot = f.region_live;
     f.region_live = add(f.region_live, width);
@@ -115,7 +154,7 @@ export function recordWriter(name, call, instance, signature, wasm) {
   const params = signature.parameters.slice(observed.length);
   const pick = random(0x5eedn);
   // Mostly numbers that can also be indices of the few rows.
-  const small = [-2n, -1n, -1n, 0n, 0n, 0n, 1n, 1n, 2n, 3n, 4n, 5n];
+  const small = [-2n, -1n, -1n, 0n, 0n, 0n, 1n, 1n, 2n, 3n, 4n, 5n, 7n];
   const value = type => {
     if (type === 1) return BigInt(pick(2));
     if (type === 6) return BigInt(pick(256));

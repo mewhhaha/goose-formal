@@ -4221,6 +4221,7 @@ def core_checks(work):
     import field_order
     import fixed_writers
     import conditional_pair
+    import loop_writers
     overlapping(work, [
         (wasm_immediates.check, work),
         (wasm_control.check, work),
@@ -4256,6 +4257,8 @@ def core_checks(work):
         (scan_flags.unsupported, work, GOOSEW),
         (fall_through.verify,),
         (fall_through.refused, work, GOOSEW),
+        (loop_writers.verify,),
+        (loop_writers.refused, work, GOOSEW),
         (record_positions.verify,),
         (record_positions.positions, work, GOOSEW),
         (record_values.verify,),
@@ -4372,6 +4375,12 @@ def writer_checks(work):
     nested_entry.fixture()
     import nested_scans
     nested_scans.fixture(GOOSEW)
+    import each_condition
+    each_condition.verify()
+    import loop_sources
+    loop_sources.verify(GOOSEW)
+    import loop_limits
+    loop_limits.fixture(GOOSEW)
     checked_casts(work)
     import list_links
     list_links.fixture(work)

@@ -14,6 +14,7 @@ from .capture import (by_value, called_queries, chain, leaves, limited_queries, 
                       output_bytes, packed_bytes, projected_records, read_only, row, self_calls, value_positions)
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
                      initialized_output, output_imports, saves_page_mark, scan_binding, skip_body)
+from .loops import compiled_shape, local_width, source_shape
 from .obligations import offset_cases
 
 
@@ -1730,6 +1731,31 @@ def decode(ir, captured, source, indices, module):
               if "rounds" in f and indices.get(f["root"]) in bodies]
     if rounds:
         meta["rounds"] = rounds
+    if any("loops" in f for f in functions):
+        # A function without a body of its own here was copied into its callers.
+        # Compare the nesting for a clear message. A loop that gets another
+        # loop's limit or none can only lose an answer.
+        for body in bodies.values():
+            # A product with a computed right operand, such as 2 * (i + 1), is
+            # dynamic. Both views encode i64.mul, and Encode checks the bytes.
+            if body.split is None:
+                body.code = re.sub(r"(W\.Step\{W\.(?:Add|Sub)64\{\},\s*W\.Step\{W\.)Mul64\{\}", r"\1Product64{}", body.code)
+        copied = {}
+        for f in reversed(functions[1:]):
+            i = indices.get(f["root"])
+            if i is not None and i not in bodies:
+                nesting = (source_shape(f["loops"], copied) if f.get("loops") else
+                           compiled_shape(sequence(module.body(i)[0], lambda _: 0)))
+                if nesting:
+                    copied[f["root"]] = nesting
+        expect(compiled_shape(bodies[main].code) == source_shape(functions[0].get("loops", []), copied),
+               "the compiled loops differ from the loops in the source")
+        looping = [(indices[f["root"]], f) for f in functions[1:] if f.get("loops") and f["root"] not in copied]
+        expect(all(i in bodies and compiled_shape(bodies[i].code) == source_shape(f["loops"], copied) for i, f in looping),
+               "the compiled loops of a callee differ from the loops in the source")
+        meta["loops"] = {"width": local_width(bodies[main].code),
+                         "callees": [[i, f["root"], local_width(bodies[i].code)] for i, f in looping],
+                         "copied": [[root, len(nesting)] for root, nesting in copied.items()]}
     if meta["calls"]:
         meta["index_encoding"] = "uleb2"
     return Target(meta, bodies)
