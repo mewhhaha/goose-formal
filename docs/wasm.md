@@ -1505,7 +1505,8 @@ It takes Wasm receipts, or a module receipt for all of its functions. For
 each one it checks the archive, proves the theorem `on_bytes` beside the
 archived proof and rechecks everything with the kernel. It writes no new
 receipt. Functions that it doesn't cover are listed with the first reason,
-which is `a proof` if the body can be written down but some path leaves it.
+which is `a proof` if the body can be written down but the checker below
+refuses it.
 
 [ByteMachine](../src/ByteMachine.bend) is a second interpreter of the same
 instruction terms, whose encoding the receipt compares with the compiled
@@ -1517,13 +1518,20 @@ without a rule makes the result `Unknown`, never a value or a trap.
 instructions, that both machines agree. `follows` says that its own
 interpreter gives the model's result, and `carries` that the byte machine
 stays in the matching state. `refined` combines them with a receipt's
-execution theorem. For a function it states:
+execution theorem, for a body whose paths all have a meaning on bytes.
+[ByteCheck](../src/ByteCheck.bend) decides that. It goes through a body
+once, with a kind for each local and operand, and `accepted` proves that it
+never accepts a body with another path. For a loop it looks for kinds that
+hold at the start of every round. `proved` uses both, so a new receipt
+needs no proof of its own. For a function it states:
 
 - if every record, array and slice argument is in memory, with the headers
   and rows behind the record's array pointers, and memory has at most 2^32
   bytes, and the source gives a value at the receipt's modulus, then the
   byte machine returns that value and leaves memory and the stack pointer
   unchanged;
+- the byte machine may start each loop as often as the model may, which is
+  ten times or once more than the receipt's table has rows, or more often;
 - if the source faults, nothing. The receipt separately proves that the
   source function doesn't, under its preconditions if it has any.
 
@@ -1540,14 +1548,13 @@ Boolean has to be 0 or 1.
 The proof shows that a row's address doesn't wrap, because the row is in
 memory. That needs at least one described column.
 
-Not covered yet are loops, recursion, functions without a result, stores and
+Not covered yet are loops inside loops, loops whose limit isn't one of the
+two above, recursion, functions without a result, stores and
 records that the function writes, slices of bytes, arrays inside a record,
 16-bit fields, tables whose rows are one byte wide, and several
 instructions, such as 64-bit addition, 64-bit shifts to the left and
-division. At -O2, 61 of the planned compiler functions pass so
-far, 44 of them read tables or use the instructions added with tables. For
-two more, `cg_unforwarded_type` and `cg_inline_array_receiver`, the kernel
-runs out of fuel, and the command reports them as not covered.
+division. At -O2, @N@ of the planned compiler functions pass so far, and
+@L@ of them have loops.
 
 [The test](../tests/byte_machine.py) runs random programs on the byte
 machine and in Node's engine and compares results, traps and the stack
@@ -1555,8 +1562,8 @@ pointer, including loops and calls. Programs with numbers from 2^48 are
 skipped, so wrapping subtraction and negative i64 numbers are not compared
 there. Sign extension is compared at smaller widths instead. For speed the test replaces four compiled helpers by JavaScript:
 halving, the lowest bit, subtraction and the length of memory. It also
-breaks definitions and proves four receipts on bytes, two of which read a
-table of the compiler (`SELFHOST` must be set).
+breaks definitions and proves seven receipts on bytes. Five are functions
+of the compiler (`SELFHOST` must be set), and three of those have loops.
 
 ```sh
 python3 tests/byte_machine.py

@@ -864,6 +864,118 @@ def exits_right(a: Exits, b: Exits, d: Nat, +env: D.Env, here: Leaves(b,d,env)) 
     case Way{Some{+a},_} Way{Some{+b},_} 0n: join_right(a,b,env,here)
     case Way{_,+r} Way{_,+s} 1n+ +d: exits_right(r,s,d,env,here)
 
+# The kernel evaluates an argument again wherever it is used. These hand on
+# a value that is written out, and change nothing else.
+def settle_sort(k: Sort, next: @+k:Sort -> Maybe<&2,Ends>) -> Maybe<&2,Ends>:
+  match k:
+    case No{}: next(No{})
+    case Yes{}: next(Yes{})
+    case AnyBit{}: next(AnyBit{})
+    case Known{+n}: next(Known{n})
+    case AnyByte{}: next(AnyByte{})
+    case AnyWord{}: next(AnyWord{})
+    case IsBig{+n}: next(IsBig{n})
+    case AnyLong{}: next(AnyLong{})
+    case InRecord{+o,+fs}: next(InRecord{o,fs})
+    case IsPointer{}: next(IsPointer{})
+    case IsUpper{}: next(IsUpper{})
+    case IsHead{+cs}: next(IsHead{cs})
+    case IsTable{+cs}: next(IsTable{cs})
+    case IsFloor{+cs}: next(IsFloor{cs})
+    case IsLow{}: next(IsLow{})
+    case IsScale{}: next(IsScale{})
+    case InRow{+o,+cs}: next(InRow{o,cs})
+
+def settle_sorts(ks: Sorts, next: @+ks:Sorts -> Maybe<&2,Ends>) -> Maybe<&2,Ends>:
+  match ks:
+    case NoSorts{}: next(NoSorts{})
+    case AndSort{k,ks}: settle_sort(k,+k => settle_sorts(ks,+ks => next(AndSort{k,ks})))
+
+def settle_frame(e: Frame, next: @+e:Frame -> Maybe<&2,Ends>) -> Maybe<&2,Ends>:
+  match e:
+    case NoLocals{}: next(NoLocals{})
+    case Local{+i,k,rest}: settle_sort(k,+k => settle_frame(rest,+rest => next(Local{i,k,rest})))
+
+def settle_exits(ex: Exits, next: @+ex:Exits -> Maybe<&2,Ends>) -> Maybe<&2,Ends>:
+  match ex:
+    case NoExit{}: next(NoExit{})
+    case Way{None{},rest}: settle_exits(rest,+rest => next(Way{None{},rest}))
+    case Way{Some{e},rest}: settle_frame(e,+e => settle_exits(rest,+rest => next(Way{Some{e},rest})))
+
+def settle_state(state: Maybe<&2,State>, next: @+state:Maybe<&2,State> -> Maybe<&2,Ends>) -> Maybe<&2,Ends>:
+  match state:
+    case None{}: next(None{})
+    case Some{At{e,ks}}: settle_frame(e,+e => settle_sorts(ks,+ks => next(Some{At{e,ks}})))
+
+def settle_ends(o: Maybe<&2,Ends>, next: @+o:Maybe<&2,Ends> -> Maybe<&2,Ends>) -> Maybe<&2,Ends>:
+  match o:
+    case None{}: next(None{})
+    case Some{Ends{state,ex}}: settle_state(state,+state => settle_exits(ex,+ex => next(Some{Ends{state,ex}})))
+
+def settled(o: Maybe<&2,Ends>) -> Maybe<&2,Ends>:
+  settle_ends(o,+o => o)
+
+def sort_same(k: Sort, -next: @+k:Sort -> Maybe<&2,Ends>) -> {settle_sort(k,next) == next(k) : Maybe<&2,Ends>}:
+  match k:
+    case No{}: {==}
+    case Yes{}: {==}
+    case AnyBit{}: {==}
+    case Known{_}: {==}
+    case AnyByte{}: {==}
+    case AnyWord{}: {==}
+    case IsBig{_}: {==}
+    case AnyLong{}: {==}
+    case InRecord{_,_}: {==}
+    case IsPointer{}: {==}
+    case IsUpper{}: {==}
+    case IsHead{_}: {==}
+    case IsTable{_}: {==}
+    case IsFloor{_}: {==}
+    case IsLow{}: {==}
+    case IsScale{}: {==}
+    case InRow{_,_}: {==}
+
+def sorts_same(ks: Sorts, -next: @+ks:Sorts -> Maybe<&2,Ends>) -> {settle_sorts(ks,next) == next(ks) : Maybe<&2,Ends>}:
+  match ks:
+    case NoSorts{}: {==}
+    case AndSort{+k,+ks}:
+      %Equal.sym(Maybe<&2,Ends>,settle_sort(k,+k => settle_sorts(ks,+ks => next(AndSort{k,ks}))),settle_sorts(ks,+ks => next(AndSort{k,ks})),
+          sort_same(k,+k => settle_sorts(ks,+ks => next(AndSort{k,ks})))) : {_ == next(AndSort{k,ks}) : Maybe<&2,Ends>}
+      sorts_same(ks,+ks => next(AndSort{k,ks}))
+
+def frame_same(e: Frame, -next: @+e:Frame -> Maybe<&2,Ends>) -> {settle_frame(e,next) == next(e) : Maybe<&2,Ends>}:
+  match e:
+    case NoLocals{}: {==}
+    case Local{+i,+k,+rest}:
+      %Equal.sym(Maybe<&2,Ends>,settle_sort(k,+k => settle_frame(rest,+rest => next(Local{i,k,rest}))),settle_frame(rest,+rest => next(Local{i,k,rest})),
+          sort_same(k,+k => settle_frame(rest,+rest => next(Local{i,k,rest})))) : {_ == next(Local{i,k,rest}) : Maybe<&2,Ends>}
+      frame_same(rest,+rest => next(Local{i,k,rest}))
+
+def exits_same(ex: Exits, -next: @+ex:Exits -> Maybe<&2,Ends>) -> {settle_exits(ex,next) == next(ex) : Maybe<&2,Ends>}:
+  match ex:
+    case NoExit{}: {==}
+    case Way{None{},+rest}: exits_same(rest,+rest => next(Way{None{},rest}))
+    case Way{Some{+e},+rest}:
+      %Equal.sym(Maybe<&2,Ends>,settle_frame(e,+e => settle_exits(rest,+rest => next(Way{Some{e},rest}))),settle_exits(rest,+rest => next(Way{Some{e},rest})),
+          frame_same(e,+e => settle_exits(rest,+rest => next(Way{Some{e},rest})))) : {_ == next(Way{Some{e},rest}) : Maybe<&2,Ends>}
+      exits_same(rest,+rest => next(Way{Some{e},rest}))
+
+def state_same(state: Maybe<&2,State>, -next: @+state:Maybe<&2,State> -> Maybe<&2,Ends>) -> {settle_state(state,next) == next(state) : Maybe<&2,Ends>}:
+  match state:
+    case None{}: {==}
+    case Some{At{+e,+ks}}:
+      %Equal.sym(Maybe<&2,Ends>,settle_frame(e,+e => settle_sorts(ks,+ks => next(Some{At{e,ks}}))),settle_sorts(ks,+ks => next(Some{At{e,ks}})),
+          frame_same(e,+e => settle_sorts(ks,+ks => next(Some{At{e,ks}})))) : {_ == next(Some{At{e,ks}}) : Maybe<&2,Ends>}
+      sorts_same(ks,+ks => next(Some{At{e,ks}}))
+
+def ends_same(o: Maybe<&2,Ends>, -next: @+o:Maybe<&2,Ends> -> Maybe<&2,Ends>) -> {settle_ends(o,next) == next(o) : Maybe<&2,Ends>}:
+  match o:
+    case None{}: {==}
+    case Some{Ends{+state,+ex}}:
+      %Equal.sym(Maybe<&2,Ends>,settle_state(state,+state => settle_exits(ex,+ex => next(Some{Ends{state,ex}}))),settle_exits(ex,+ex => next(Some{Ends{state,ex}})),
+          state_same(state,+state => settle_exits(ex,+ex => next(Some{Ends{state,ex}})))) : {_ == next(Some{Ends{state,ex}}) : Maybe<&2,Ends>}
+      exits_same(ex,+ex => next(Some{Ends{state,ex}}))
+
 # One instruction. The operands become these, and the locals stay.
 def leaves(+e: Frame, ks: Sorts) -> Maybe<&2,Ends>:
   Some{Ends{Some{At{e,ks}},NoExit{}}}
@@ -1019,6 +1131,9 @@ def meets(e: Maybe<&2,Frame>, state: Maybe<&2,State>, rest: Exits) -> Maybe<&2,E
     case Some{e} Some{At{f,NoSorts{}}}: Some{Ends{Some{At{join(f,e),NoSorts{}}},rest}}
     case Some{_} Some{At{_,AndSort{_,_}}}: None{}
 
+def after(o: Maybe<&2,Ends>, ex: Exits) -> Maybe<&2,Ends>:
+  settled(beside(o,ex))
+
 def left(o: Maybe<&2,Ends>) -> Maybe<&2,Ends>:
   match o:
     case None{}: None{}
@@ -1115,22 +1230,22 @@ def check_by(~loop: @+bound:Maybe<&2,Nat> -> @+b:D.Code -> @+e:Frame -> Maybe<&2
     case D.End{} o: o
     case _ None{}: None{}
     case _ Some{Ends{None{},ex}}: Some{Ends{None{},ex}}
-    case D.Do{op,p} Some{Ends{Some{At{e,ks}},ex}}: check_by(~loop,p,beside(instruction(op,ks,e),ex))
+    case D.Do{op,p} Some{Ends{Some{At{e,ks}},ex}}: check_by(~loop,p,after(instruction(op,ks,e),ex))
     case D.Block{b,p} Some{Ends{Some{At{e,ks}},ex}}:
-      check_by(~loop,p,beside(restored(left(check_by(~loop,b,leaves(e,NoSorts{}))),ks),ex))
-    case D.Loop{_,bound,b,p} Some{Ends{Some{At{e,NoSorts{}}},ex}}: check_by(~loop,p,beside(loop(bound,b,e),ex))
+      check_by(~loop,p,after(restored(left(check_by(~loop,b,leaves(e,NoSorts{}))),ks),ex))
+    case D.Loop{_,bound,b,p} Some{Ends{Some{At{e,NoSorts{}}},ex}}: check_by(~loop,p,after(loop(bound,b,e),ex))
     case D.If32{y,n,p} Some{Ends{Some{At{+e,AndSort{k,+ks}}},ex}}:
-      guarded(is_bit(k),check_by(~loop,p,beside(rejoined(ks,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)))),ex)))
+      guarded(is_bit(k),check_by(~loop,p,after(rejoined(ks,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)))),ex)))
     case D.If64{y,n,p} Some{Ends{Some{At{+e,AndSort{k,+ks}}},ex}}:
-      guarded(is_bit(k),check_by(~loop,p,beside(rejoined(ks,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)))),ex)))
+      guarded(is_bit(k),check_by(~loop,p,after(rejoined(ks,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)))),ex)))
     case D.IfElse{y,n,p} Some{Ends{Some{At{+e,AndSort{k,ks}}},ex}}:
-      guarded(is_bit(k),check_by(~loop,p,beside(restored(left(either(check_by(~loop,y,leaves(e,NoSorts{})),check_by(~loop,n,leaves(e,NoSorts{})))),ks),ex)))
+      guarded(is_bit(k),check_by(~loop,p,after(restored(left(either(check_by(~loop,y,leaves(e,NoSorts{})),check_by(~loop,n,leaves(e,NoSorts{})))),ks),ex)))
     case D.IfVoid{y,p} Some{Ends{Some{At{+e,AndSort{k,ks}}},ex}}:
-      guarded(is_bit(k),check_by(~loop,p,beside(restored(left(either(check_by(~loop,y,leaves(e,NoSorts{})),leaves(e,NoSorts{}))),ks),ex)))
+      guarded(is_bit(k),check_by(~loop,p,after(restored(left(either(check_by(~loop,y,leaves(e,NoSorts{})),leaves(e,NoSorts{}))),ks),ex)))
     case D.Call{_,+n,b,p} Some{Ends{Some{At{e,+ks}},ex}}:
-      check_by(~loop,p,beside(restored(resumed(check_by(~loop,b,entered(n,ks,NoLocals{})),e),pending(n,ks)),ex))
+      check_by(~loop,p,after(restored(resumed(check_by(~loop,b,entered(n,ks,NoLocals{})),e),pending(n,ks)),ex))
     case D.Resolve{_,p} Some{Ends{Some{At{e,AndSort{k,AndSort{+j,ks}}}},ex}}:
-      guarded(is_size(wide(k)),guarded(is_pointer(j),check_by(~loop,p,beside(leaves(e,AndSort{j,ks}),ex))))
+      guarded(is_size(wide(k)),guarded(is_pointer(j),check_by(~loop,p,after(leaves(e,AndSort{j,ks}),ex))))
     case _ _: None{}
 
 # A loop inside another one is not covered.
@@ -1156,11 +1271,6 @@ def grown(o: Maybe<&2,Ends>, +e: Frame) -> Frame:
     case Some{Ends{_,Way{Some{f},_}}}: join(e,f)
     case _: e
 
-def invariant(fuel: Nat, +b: D.Code, +e: Frame) -> Frame:
-  match fuel:
-    case 0n: e
-    case 1n+q: invariant(q,b,grown(round(b,e),e))
-
 def starts_again(+e: Frame, o: Maybe<&2,Ends>) -> Bool:
   match o:
     case Some{Ends{_,Way{Some{f},_}}}: covers_frame(e,f)
@@ -1173,19 +1283,26 @@ def left_loop(o: Maybe<&2,Ends>) -> Maybe<&2,Ends>:
     case Some{Ends{state,NoExit{}}}: Some{Ends{state,NoExit{}}}
     case Some{Ends{state,Way{_,rest}}}: Some{Ends{state,rest}}
 
-def rounds(+inv: Frame, +o: Maybe<&2,Ends>, +e: Frame) -> Maybe<&2,Ends>:
-  guarded(covers_frame(inv,e),guarded(starts_again(inv,o),left_loop(o)))
+# Whether the locals inv hold at the start of every round. If they do not,
+# weaker ones may.
+def judge(good: Bool, +o: Maybe<&2,Ends>, +inv: Frame, +e: Frame, weaker: Maybe<&2,Ends>) -> Maybe<&2,Ends>:
+  match good:
+    case True{}: guarded(covers_frame(inv,e),left_loop(o))
+    case False{}: weaker
+
+def turning(fuel: Nat, +b: D.Code, +inv: Frame, +e: Frame) -> Maybe<&2,Ends>:
+  match fuel:
+    case 0n: None{}
+    case 1n+ +q:
+      settle_ends(round(b,inv),+o => judge(starts_again(inv,o),o,inv,e,settle_frame(grown(o,inv),+f => turning(q,b,f,e))))
 
 def limited(bound: Maybe<&2,Nat>, +e: Frame) -> Bool:
   match bound:
     case None{}: True{}
     case Some{+j}: covers_local(AnyLong{},look(e,j))
 
-def turning(+b: D.Code, +inv: Frame, +e: Frame) -> Maybe<&2,Ends>:
-  rounds(inv,round(b,inv),e)
-
 def one_loop(+bound: Maybe<&2,Nat>, +b: D.Code, +e: Frame) -> Maybe<&2,Ends>:
-  guarded(limited(bound,e),turning(b,invariant(3n,b,e),e))
+  guarded(limited(bound,e),turning(4n,b,e,e))
 
 def check(p: D.Code, o: Maybe<&2,Ends>) -> Maybe<&2,Ends>:
   check_by(~one_loop,p,o)
@@ -1244,7 +1361,7 @@ def frame(env: D.Env) -> Frame:
     case D.Again{_,prev}: frame(prev)
 
 def covers_program(p: D.Code, env: D.Env, wide: Bool) -> Bool:
-  verdict(check(p,leaves(frame(env),NoSorts{})),wide)
+  verdict(check(p,settled(leaves(frame(env),NoSorts{}))),wide)
 
 def as_field(v: Maybe<&2,M.Value>) -> Maybe<&2,Field>:
   match v:
@@ -2801,6 +2918,16 @@ def leaves_beside(o: Maybe<&2,Ends>, +more: Exits, +d: Nat, +env: D.Env, fine: L
     case None{}: Unit{}
     case Some{Ends{_,+ex}}: exits_right(ex,more,d,env,fine)
 
+def after_same(+f: D.Flow, +o: Maybe<&2,Ends>, fine: Fine(f,o)) -> Fine(f,settled(o)):
+  %Equal.sym(Maybe<&2,Ends>,settled(o),o,ends_same(o,+o => o)) : Fine(f,_)
+  fine
+
+def after_fine(+f: D.Flow, +o: Maybe<&2,Ends>, +more: Exits, fine: Fine(f,o)) -> Fine(f,after(o,more)):
+  after_same(f,beside(o,more),beside_fine(f,o,more,fine))
+
+def leaves_after(+o: Maybe<&2,Ends>, +more: Exits, +d: Nat, +env: D.Env, fine: Leaves(more,d,env)) -> Fine(D.Jump{d,env},after(o,more)):
+  after_same(D.Jump{d,env},beside(o,more),leaves_beside(o,more,d,env,fine))
+
 def guard_fine(b: Bool, +f: D.Flow, +o: Maybe<&2,Ends>, fine: {b == True{} : Bool} -> Fine(f,o)) -> Fine(f,guarded(b,o)):
   match b:
     case False{}: Unit{}
@@ -3130,44 +3257,44 @@ def pass_on(~loop: @+bound:Maybe<&2,Nat> -> @+b:D.Code -> @+e:Frame -> Maybe<&2,
     case D.End{} Some{Ends{Some{At{_,_}},_}}: fine
     case D.Do{+op,+p} None{}: Unit{}
     case D.Do{+op,+p} Some{Ends{None{},_}}: fine
-    case D.Do{+op,+p} Some{Ends{Some{At{+e,+ks}},+ex}}: pass_on(~loop,p,beside(instruction(op,ks,e),ex),d,env,leaves_beside(instruction(op,ks,e),ex,d,env,fine))
+    case D.Do{+op,+p} Some{Ends{Some{At{+e,+ks}},+ex}}: pass_on(~loop,p,after(instruction(op,ks,e),ex),d,env,leaves_after(instruction(op,ks,e),ex,d,env,fine))
     case D.Block{+b,+p} None{}: Unit{}
     case D.Block{+b,+p} Some{Ends{None{},_}}: fine
-    case D.Block{+b,+p} Some{Ends{Some{At{+e,+ks}},+ex}}: pass_on(~loop,p,beside(restored(left(check_by(~loop,b,leaves(e,NoSorts{}))),ks),ex),d,env,leaves_beside(restored(left(check_by(~loop,b,leaves(e,NoSorts{}))),ks),ex,d,env,fine))
+    case D.Block{+b,+p} Some{Ends{Some{At{+e,+ks}},+ex}}: pass_on(~loop,p,after(restored(left(check_by(~loop,b,leaves(e,NoSorts{}))),ks),ex),d,env,leaves_after(restored(left(check_by(~loop,b,leaves(e,NoSorts{}))),ks),ex,d,env,fine))
     case D.Loop{+n,+bound,+b,+p} None{}: Unit{}
     case D.Loop{+n,+bound,+b,+p} Some{Ends{None{},_}}: fine
-    case D.Loop{+n,+bound,+b,+p} Some{Ends{Some{At{+e,NoSorts{}}},+ex}}: pass_on(~loop,p,beside(loop(bound,b,e),ex),d,env,leaves_beside(loop(bound,b,e),ex,d,env,fine))
+    case D.Loop{+n,+bound,+b,+p} Some{Ends{Some{At{+e,NoSorts{}}},+ex}}: pass_on(~loop,p,after(loop(bound,b,e),ex),d,env,leaves_after(loop(bound,b,e),ex,d,env,fine))
     case D.Loop{+n,+bound,+b,+p} Some{Ends{Some{At{_,AndSort{_,_}}},_}}: Unit{}
     case D.If32{+y,+n,+p} None{}: Unit{}
     case D.If32{+y,+n,+p} Some{Ends{None{},_}}: fine
     case D.If32{+y,+n,+p} Some{Ends{Some{At{_,NoSorts{}}},_}}: Unit{}
     case D.If32{+y,+n,+p} Some{Ends{Some{At{+e,AndSort{+j,+ks}}},+ex}}:
-      guard_fine(is_bit(j),D.Jump{d,env},check_by(~loop,p,beside(rejoined(ks,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)))),ex)),_ => pass_on(~loop,p,beside(rejoined(ks,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)))),ex),d,env,leaves_beside(rejoined(ks,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)))),ex,d,env,fine)))
+      guard_fine(is_bit(j),D.Jump{d,env},check_by(~loop,p,after(rejoined(ks,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)))),ex)),_ => pass_on(~loop,p,after(rejoined(ks,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)))),ex),d,env,leaves_after(rejoined(ks,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)))),ex,d,env,fine)))
     case D.If64{+y,+n,+p} None{}: Unit{}
     case D.If64{+y,+n,+p} Some{Ends{None{},_}}: fine
     case D.If64{+y,+n,+p} Some{Ends{Some{At{_,NoSorts{}}},_}}: Unit{}
     case D.If64{+y,+n,+p} Some{Ends{Some{At{+e,AndSort{+j,+ks}}},+ex}}:
-      guard_fine(is_bit(j),D.Jump{d,env},check_by(~loop,p,beside(rejoined(ks,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)))),ex)),_ => pass_on(~loop,p,beside(rejoined(ks,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)))),ex),d,env,leaves_beside(rejoined(ks,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)))),ex,d,env,fine)))
+      guard_fine(is_bit(j),D.Jump{d,env},check_by(~loop,p,after(rejoined(ks,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)))),ex)),_ => pass_on(~loop,p,after(rejoined(ks,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)))),ex),d,env,leaves_after(rejoined(ks,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)))),ex,d,env,fine)))
     case D.IfElse{+y,+n,+p} None{}: Unit{}
     case D.IfElse{+y,+n,+p} Some{Ends{None{},_}}: fine
     case D.IfElse{+y,+n,+p} Some{Ends{Some{At{_,NoSorts{}}},_}}: Unit{}
     case D.IfElse{+y,+n,+p} Some{Ends{Some{At{+e,AndSort{+j,+ks}}},+ex}}:
-      guard_fine(is_bit(j),D.Jump{d,env},check_by(~loop,p,beside(restored(left(either(check_by(~loop,y,leaves(e,NoSorts{})),check_by(~loop,n,leaves(e,NoSorts{})))),ks),ex)),_ => pass_on(~loop,p,beside(restored(left(either(check_by(~loop,y,leaves(e,NoSorts{})),check_by(~loop,n,leaves(e,NoSorts{})))),ks),ex),d,env,leaves_beside(restored(left(either(check_by(~loop,y,leaves(e,NoSorts{})),check_by(~loop,n,leaves(e,NoSorts{})))),ks),ex,d,env,fine)))
+      guard_fine(is_bit(j),D.Jump{d,env},check_by(~loop,p,after(restored(left(either(check_by(~loop,y,leaves(e,NoSorts{})),check_by(~loop,n,leaves(e,NoSorts{})))),ks),ex)),_ => pass_on(~loop,p,after(restored(left(either(check_by(~loop,y,leaves(e,NoSorts{})),check_by(~loop,n,leaves(e,NoSorts{})))),ks),ex),d,env,leaves_after(restored(left(either(check_by(~loop,y,leaves(e,NoSorts{})),check_by(~loop,n,leaves(e,NoSorts{})))),ks),ex,d,env,fine)))
     case D.IfVoid{+y,+p} None{}: Unit{}
     case D.IfVoid{+y,+p} Some{Ends{None{},_}}: fine
     case D.IfVoid{+y,+p} Some{Ends{Some{At{_,NoSorts{}}},_}}: Unit{}
     case D.IfVoid{+y,+p} Some{Ends{Some{At{+e,AndSort{+j,+ks}}},+ex}}:
-      guard_fine(is_bit(j),D.Jump{d,env},check_by(~loop,p,beside(restored(left(either(check_by(~loop,y,leaves(e,NoSorts{})),leaves(e,NoSorts{}))),ks),ex)),_ => pass_on(~loop,p,beside(restored(left(either(check_by(~loop,y,leaves(e,NoSorts{})),leaves(e,NoSorts{}))),ks),ex),d,env,leaves_beside(restored(left(either(check_by(~loop,y,leaves(e,NoSorts{})),leaves(e,NoSorts{}))),ks),ex,d,env,fine)))
+      guard_fine(is_bit(j),D.Jump{d,env},check_by(~loop,p,after(restored(left(either(check_by(~loop,y,leaves(e,NoSorts{})),leaves(e,NoSorts{}))),ks),ex)),_ => pass_on(~loop,p,after(restored(left(either(check_by(~loop,y,leaves(e,NoSorts{})),leaves(e,NoSorts{}))),ks),ex),d,env,leaves_after(restored(left(either(check_by(~loop,y,leaves(e,NoSorts{})),leaves(e,NoSorts{}))),ks),ex,d,env,fine)))
     case D.Call{+i,+n,+b,+p} None{}: Unit{}
     case D.Call{+i,+n,+b,+p} Some{Ends{None{},_}}: fine
-    case D.Call{+i,+n,+b,+p} Some{Ends{Some{At{+e,+ks}},+ex}}: pass_on(~loop,p,beside(restored(resumed(check_by(~loop,b,entered(n,ks,NoLocals{})),e),pending(n,ks)),ex),d,env,leaves_beside(restored(resumed(check_by(~loop,b,entered(n,ks,NoLocals{})),e),pending(n,ks)),ex,d,env,fine))
+    case D.Call{+i,+n,+b,+p} Some{Ends{Some{At{+e,+ks}},+ex}}: pass_on(~loop,p,after(restored(resumed(check_by(~loop,b,entered(n,ks,NoLocals{})),e),pending(n,ks)),ex),d,env,leaves_after(restored(resumed(check_by(~loop,b,entered(n,ks,NoLocals{})),e),pending(n,ks)),ex,d,env,fine))
     case D.Resolve{+i,+p} None{}: Unit{}
     case D.Resolve{+i,+p} Some{Ends{None{},_}}: fine
     case D.Resolve{+i,+p} Some{Ends{Some{At{_,NoSorts{}}},_}}: Unit{}
     case D.Resolve{+i,+p} Some{Ends{Some{At{_,AndSort{_,NoSorts{}}}},_}}: Unit{}
     case D.Resolve{+i,+p} Some{Ends{Some{At{+e,AndSort{+j,AndSort{+l,+ks}}}},+ex}}:
-      guard_fine(is_size(wide(j)),D.Jump{d,env},guarded(is_pointer(l),check_by(~loop,p,beside(leaves(e,AndSort{l,ks}),ex))),_ =>
-        guard_fine(is_pointer(l),D.Jump{d,env},check_by(~loop,p,beside(leaves(e,AndSort{l,ks}),ex)),_ => pass_on(~loop,p,beside(leaves(e,AndSort{l,ks}),ex),d,env,leaves_beside(leaves(e,AndSort{l,ks}),ex,d,env,fine))))
+      guard_fine(is_size(wide(j)),D.Jump{d,env},guarded(is_pointer(l),check_by(~loop,p,after(leaves(e,AndSort{l,ks}),ex))),_ =>
+        guard_fine(is_pointer(l),D.Jump{d,env},check_by(~loop,p,after(leaves(e,AndSort{l,ks}),ex)),_ => pass_on(~loop,p,after(leaves(e,AndSort{l,ks}),ex),d,env,leaves_after(leaves(e,AndSort{l,ks}),ex,d,env,fine))))
 
 def mode(k: D.Knobs) -> Bool:
   match k:
@@ -3355,7 +3482,7 @@ def fine_run(~turn: @+n:Nat -> @+bound:Maybe<&2,Nat> -> @+b:D.Code -> @+env:D.En
     case D.Do{+op,+p} D.Run{+env,+s} Some{Ends{None{},+ex}}: Empty.absurd(Fine(D.run_by(~turn,D.Do{op,p},D.Run{env,s},k),check_by(~loop,D.Do{op,p},Some{Ends{None{},ex}})),fine)
     case D.Do{+op,+p} D.Run{+env,+s} Some{Ends{Some{At{+e,+ks}},+ex}}:
       (+framed,+fit) = fine
-      fine_run(~turn,~loop,~w,~ok,p,D.step(op,s,env,k),k,flat,beside(instruction(op,ks,e),ex),beside_fine(D.step(op,s,env,k),instruction(op,ks,e),ex,
+      fine_run(~turn,~loop,~w,~ok,p,D.step(op,s,env,k),k,flat,after(instruction(op,ks,e),ex),after_fine(D.step(op,s,env,k),instruction(op,ks,e),ex,
           step_fine(op,ks,s,e,env,k,framed,fit)))
     case D.Block{+b,+p} D.Fork{+q,+l,+r} +o:
       +one = left_arm(q,l,r,o,fine)
@@ -3369,7 +3496,7 @@ def fine_run(~turn: @+n:Nat -> @+bound:Maybe<&2,Nat> -> @+b:D.Code -> @+env:D.En
     case D.Block{+b,+p} D.Run{+env,+s} Some{Ends{None{},+ex}}: Empty.absurd(Fine(D.run_by(~turn,D.Block{b,p},D.Run{env,s},k),check_by(~loop,D.Block{b,p},Some{Ends{None{},ex}})),fine)
     case D.Block{+b,+p} D.Run{+env,+s} Some{Ends{Some{At{+e,+ks}},+ex}}:
       (+framed,+fit) = fine
-      fine_run(~turn,~loop,~w,~ok,p,D.restore(D.leave(D.run_by(~turn,b,D.Run{env,D.Empty{}},k)),s),k,flat,beside(restored(left(check_by(~loop,b,leaves(e,NoSorts{}))),ks),ex),beside_fine(D.restore(D.leave(D.run_by(~turn,b,D.Run{env,D.Empty{}},k)),s),restored(left(check_by(~loop,b,leaves(e,NoSorts{}))),ks),ex,
+      fine_run(~turn,~loop,~w,~ok,p,D.restore(D.leave(D.run_by(~turn,b,D.Run{env,D.Empty{}},k)),s),k,flat,after(restored(left(check_by(~loop,b,leaves(e,NoSorts{}))),ks),ex),after_fine(D.restore(D.leave(D.run_by(~turn,b,D.Run{env,D.Empty{}},k)),s),restored(left(check_by(~loop,b,leaves(e,NoSorts{}))),ks),ex,
           restored_fine(D.leave(D.run_by(~turn,b,D.Run{env,D.Empty{}},k)),left(check_by(~loop,b,leaves(e,NoSorts{}))),s,ks,left_fine(D.run_by(~turn,b,D.Run{env,D.Empty{}},k),check_by(~loop,b,leaves(e,NoSorts{})),fine_run(~turn,~loop,~w,~ok,b,D.Run{env,D.Empty{}},k,flat,leaves(e,NoSorts{}),(framed,Unit{}))),fit)))
     case D.Loop{+n,+bound,+b,+p} D.Fork{+q,+l,+r} +o:
       +one = left_arm(q,l,r,o,fine)
@@ -3387,7 +3514,7 @@ def fine_run(~turn: @+n:Nat -> @+bound:Maybe<&2,Nat> -> @+b:D.Code -> @+env:D.En
       Empty.absurd(Fine(D.run_by(~turn,D.Loop{n,bound,b,p},D.Run{env,D.Push{v,s}},k),check_by(~loop,D.Loop{n,bound,b,p},Some{Ends{Some{At{e,NoSorts{}}},ex}})),none)
     case D.Loop{+n,+bound,+b,+p} D.Run{+env,D.Empty{}} Some{Ends{Some{At{+e,NoSorts{}}},+ex}}:
       (+framed,_) = fine
-      fine_run(~turn,~loop,~w,~ok,p,turn(n,bound,b,env,k),k,flat,beside(loop(bound,b,e),ex),beside_fine(turn(n,bound,b,env,k),loop(bound,b,e),ex,
+      fine_run(~turn,~loop,~w,~ok,p,turn(n,bound,b,env,k),k,flat,after(loop(bound,b,e),ex),after_fine(turn(n,bound,b,env,k),loop(bound,b,e),ex,
           ok(n,bound,b,e,env,k,flat,framed)))
     case D.If32{+y,+n,+p} D.Fork{+q,+l,+r} +o:
       +one = left_arm(q,l,r,o,fine)
@@ -3406,9 +3533,9 @@ def fine_run(~turn: @+n:Nat -> @+bound:Maybe<&2,Nat> -> @+b:D.Code -> @+env:D.En
     case D.If32{+y,+n,+p} D.Run{+env,D.Push{+v,+s}} Some{Ends{Some{At{+e,AndSort{+j,+ks}}},+ex}}:
       (+framed,+fits) = fine
       (+here,+rest) = fits
-      guard_fine(is_bit(j),D.run_by(~turn,D.If32{y,n,p},D.Run{env,D.Push{v,s}},k),check_by(~loop,p,beside(rejoined(ks,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)))),ex)),+yes =>
-        bit_top(~turn,v,a_bit(j,v,yes,here),s,env,D.If32{y,n,p},k,check_by(~loop,p,beside(rejoined(ks,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)))),ex)),
-          +q => fine_run(~turn,~loop,~w,~ok,p,D.joined(D.Fork{q,D.run_by(~turn,y,D.Run{env,s},k),D.run_by(~turn,n,D.Run{env,s},k)},s),k,flat,beside(rejoined(ks,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)))),ex),beside_fine(D.joined(D.Fork{q,D.run_by(~turn,y,D.Run{env,s},k),D.run_by(~turn,n,D.Run{env,s},k)},s),rejoined(ks,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)))),ex,
+      guard_fine(is_bit(j),D.run_by(~turn,D.If32{y,n,p},D.Run{env,D.Push{v,s}},k),check_by(~loop,p,after(rejoined(ks,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)))),ex)),+yes =>
+        bit_top(~turn,v,a_bit(j,v,yes,here),s,env,D.If32{y,n,p},k,check_by(~loop,p,after(rejoined(ks,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)))),ex)),
+          +q => fine_run(~turn,~loop,~w,~ok,p,D.joined(D.Fork{q,D.run_by(~turn,y,D.Run{env,s},k),D.run_by(~turn,n,D.Run{env,s},k)},s),k,flat,after(rejoined(ks,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)))),ex),after_fine(D.joined(D.Fork{q,D.run_by(~turn,y,D.Run{env,s},k),D.run_by(~turn,n,D.Run{env,s},k)},s),rejoined(ks,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)))),ex,
           rejoined_fine(D.Fork{q,D.run_by(~turn,y,D.Run{env,s},k),D.run_by(~turn,n,D.Run{env,s},k)},ks,s,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks))),fork(q,D.run_by(~turn,y,D.Run{env,s},k),D.run_by(~turn,n,D.Run{env,s},k),either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks))),either_left(D.run_by(~turn,y,D.Run{env,s},k),check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)),fine_run(~turn,~loop,~w,~ok,y,D.Run{env,s},k,flat,leaves(e,ks),(framed,rest))),either_right(D.run_by(~turn,n,D.Run{env,s},k),check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)),fine_run(~turn,~loop,~w,~ok,n,D.Run{env,s},k,flat,leaves(e,ks),(framed,rest)))),rest)))))
     case D.If64{+y,+n,+p} D.Fork{+q,+l,+r} +o:
       +one = left_arm(q,l,r,o,fine)
@@ -3427,9 +3554,9 @@ def fine_run(~turn: @+n:Nat -> @+bound:Maybe<&2,Nat> -> @+b:D.Code -> @+env:D.En
     case D.If64{+y,+n,+p} D.Run{+env,D.Push{+v,+s}} Some{Ends{Some{At{+e,AndSort{+j,+ks}}},+ex}}:
       (+framed,+fits) = fine
       (+here,+rest) = fits
-      guard_fine(is_bit(j),D.run_by(~turn,D.If64{y,n,p},D.Run{env,D.Push{v,s}},k),check_by(~loop,p,beside(rejoined(ks,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)))),ex)),+yes =>
-        bit_top(~turn,v,a_bit(j,v,yes,here),s,env,D.If64{y,n,p},k,check_by(~loop,p,beside(rejoined(ks,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)))),ex)),
-          +q => fine_run(~turn,~loop,~w,~ok,p,D.joined(D.Fork{q,D.run_by(~turn,y,D.Run{env,s},k),D.run_by(~turn,n,D.Run{env,s},k)},s),k,flat,beside(rejoined(ks,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)))),ex),beside_fine(D.joined(D.Fork{q,D.run_by(~turn,y,D.Run{env,s},k),D.run_by(~turn,n,D.Run{env,s},k)},s),rejoined(ks,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)))),ex,
+      guard_fine(is_bit(j),D.run_by(~turn,D.If64{y,n,p},D.Run{env,D.Push{v,s}},k),check_by(~loop,p,after(rejoined(ks,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)))),ex)),+yes =>
+        bit_top(~turn,v,a_bit(j,v,yes,here),s,env,D.If64{y,n,p},k,check_by(~loop,p,after(rejoined(ks,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)))),ex)),
+          +q => fine_run(~turn,~loop,~w,~ok,p,D.joined(D.Fork{q,D.run_by(~turn,y,D.Run{env,s},k),D.run_by(~turn,n,D.Run{env,s},k)},s),k,flat,after(rejoined(ks,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)))),ex),after_fine(D.joined(D.Fork{q,D.run_by(~turn,y,D.Run{env,s},k),D.run_by(~turn,n,D.Run{env,s},k)},s),rejoined(ks,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)))),ex,
           rejoined_fine(D.Fork{q,D.run_by(~turn,y,D.Run{env,s},k),D.run_by(~turn,n,D.Run{env,s},k)},ks,s,either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks))),fork(q,D.run_by(~turn,y,D.Run{env,s},k),D.run_by(~turn,n,D.Run{env,s},k),either(check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks))),either_left(D.run_by(~turn,y,D.Run{env,s},k),check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)),fine_run(~turn,~loop,~w,~ok,y,D.Run{env,s},k,flat,leaves(e,ks),(framed,rest))),either_right(D.run_by(~turn,n,D.Run{env,s},k),check_by(~loop,y,leaves(e,ks)),check_by(~loop,n,leaves(e,ks)),fine_run(~turn,~loop,~w,~ok,n,D.Run{env,s},k,flat,leaves(e,ks),(framed,rest)))),rest)))))
     case D.IfElse{+y,+n,+p} D.Fork{+q,+l,+r} +o:
       +one = left_arm(q,l,r,o,fine)
@@ -3448,9 +3575,9 @@ def fine_run(~turn: @+n:Nat -> @+bound:Maybe<&2,Nat> -> @+b:D.Code -> @+env:D.En
     case D.IfElse{+y,+n,+p} D.Run{+env,D.Push{+v,+s}} Some{Ends{Some{At{+e,AndSort{+j,+ks}}},+ex}}:
       (+framed,+fits) = fine
       (+here,+rest) = fits
-      guard_fine(is_bit(j),D.run_by(~turn,D.IfElse{y,n,p},D.Run{env,D.Push{v,s}},k),check_by(~loop,p,beside(restored(left(either(check_by(~loop,y,leaves(e,NoSorts{})),check_by(~loop,n,leaves(e,NoSorts{})))),ks),ex)),+yes =>
-        bit_top(~turn,v,a_bit(j,v,yes,here),s,env,D.IfElse{y,n,p},k,check_by(~loop,p,beside(restored(left(either(check_by(~loop,y,leaves(e,NoSorts{})),check_by(~loop,n,leaves(e,NoSorts{})))),ks),ex)),
-          +q => fine_run(~turn,~loop,~w,~ok,p,D.restore(D.leave(D.Fork{q,D.run_by(~turn,y,D.Run{env,D.Empty{}},k),D.run_by(~turn,n,D.Run{env,D.Empty{}},k)}),s),k,flat,beside(restored(left(either(check_by(~loop,y,leaves(e,NoSorts{})),check_by(~loop,n,leaves(e,NoSorts{})))),ks),ex),beside_fine(D.restore(D.leave(D.Fork{q,D.run_by(~turn,y,D.Run{env,D.Empty{}},k),D.run_by(~turn,n,D.Run{env,D.Empty{}},k)}),s),restored(left(either(check_by(~loop,y,leaves(e,NoSorts{})),check_by(~loop,n,leaves(e,NoSorts{})))),ks),ex,
+      guard_fine(is_bit(j),D.run_by(~turn,D.IfElse{y,n,p},D.Run{env,D.Push{v,s}},k),check_by(~loop,p,after(restored(left(either(check_by(~loop,y,leaves(e,NoSorts{})),check_by(~loop,n,leaves(e,NoSorts{})))),ks),ex)),+yes =>
+        bit_top(~turn,v,a_bit(j,v,yes,here),s,env,D.IfElse{y,n,p},k,check_by(~loop,p,after(restored(left(either(check_by(~loop,y,leaves(e,NoSorts{})),check_by(~loop,n,leaves(e,NoSorts{})))),ks),ex)),
+          +q => fine_run(~turn,~loop,~w,~ok,p,D.restore(D.leave(D.Fork{q,D.run_by(~turn,y,D.Run{env,D.Empty{}},k),D.run_by(~turn,n,D.Run{env,D.Empty{}},k)}),s),k,flat,after(restored(left(either(check_by(~loop,y,leaves(e,NoSorts{})),check_by(~loop,n,leaves(e,NoSorts{})))),ks),ex),after_fine(D.restore(D.leave(D.Fork{q,D.run_by(~turn,y,D.Run{env,D.Empty{}},k),D.run_by(~turn,n,D.Run{env,D.Empty{}},k)}),s),restored(left(either(check_by(~loop,y,leaves(e,NoSorts{})),check_by(~loop,n,leaves(e,NoSorts{})))),ks),ex,
           restored_fine(D.leave(D.Fork{q,D.run_by(~turn,y,D.Run{env,D.Empty{}},k),D.run_by(~turn,n,D.Run{env,D.Empty{}},k)}),left(either(check_by(~loop,y,leaves(e,NoSorts{})),check_by(~loop,n,leaves(e,NoSorts{})))),s,ks,left_fine(D.Fork{q,D.run_by(~turn,y,D.Run{env,D.Empty{}},k),D.run_by(~turn,n,D.Run{env,D.Empty{}},k)},either(check_by(~loop,y,leaves(e,NoSorts{})),check_by(~loop,n,leaves(e,NoSorts{}))),fork(q,D.run_by(~turn,y,D.Run{env,D.Empty{}},k),D.run_by(~turn,n,D.Run{env,D.Empty{}},k),either(check_by(~loop,y,leaves(e,NoSorts{})),check_by(~loop,n,leaves(e,NoSorts{}))),either_left(D.run_by(~turn,y,D.Run{env,D.Empty{}},k),check_by(~loop,y,leaves(e,NoSorts{})),check_by(~loop,n,leaves(e,NoSorts{})),fine_run(~turn,~loop,~w,~ok,y,D.Run{env,D.Empty{}},k,flat,leaves(e,NoSorts{}),(framed,Unit{}))),either_right(D.run_by(~turn,n,D.Run{env,D.Empty{}},k),check_by(~loop,y,leaves(e,NoSorts{})),check_by(~loop,n,leaves(e,NoSorts{})),fine_run(~turn,~loop,~w,~ok,n,D.Run{env,D.Empty{}},k,flat,leaves(e,NoSorts{}),(framed,Unit{}))))),rest)))))
     case D.IfVoid{+y,+p} D.Fork{+q,+l,+r} +o:
       +one = left_arm(q,l,r,o,fine)
@@ -3469,9 +3596,9 @@ def fine_run(~turn: @+n:Nat -> @+bound:Maybe<&2,Nat> -> @+b:D.Code -> @+env:D.En
     case D.IfVoid{+y,+p} D.Run{+env,D.Push{+v,+s}} Some{Ends{Some{At{+e,AndSort{+j,+ks}}},+ex}}:
       (+framed,+fits) = fine
       (+here,+rest) = fits
-      guard_fine(is_bit(j),D.run_by(~turn,D.IfVoid{y,p},D.Run{env,D.Push{v,s}},k),check_by(~loop,p,beside(restored(left(either(check_by(~loop,y,leaves(e,NoSorts{})),leaves(e,NoSorts{}))),ks),ex)),+yes =>
-        bit_top(~turn,v,a_bit(j,v,yes,here),s,env,D.IfVoid{y,p},k,check_by(~loop,p,beside(restored(left(either(check_by(~loop,y,leaves(e,NoSorts{})),leaves(e,NoSorts{}))),ks),ex)),
-          +q => fine_run(~turn,~loop,~w,~ok,p,D.restore(D.leave(D.Fork{q,D.run_by(~turn,y,D.Run{env,D.Empty{}},k),D.Run{env,D.Empty{}}}),s),k,flat,beside(restored(left(either(check_by(~loop,y,leaves(e,NoSorts{})),leaves(e,NoSorts{}))),ks),ex),beside_fine(D.restore(D.leave(D.Fork{q,D.run_by(~turn,y,D.Run{env,D.Empty{}},k),D.Run{env,D.Empty{}}}),s),restored(left(either(check_by(~loop,y,leaves(e,NoSorts{})),leaves(e,NoSorts{}))),ks),ex,
+      guard_fine(is_bit(j),D.run_by(~turn,D.IfVoid{y,p},D.Run{env,D.Push{v,s}},k),check_by(~loop,p,after(restored(left(either(check_by(~loop,y,leaves(e,NoSorts{})),leaves(e,NoSorts{}))),ks),ex)),+yes =>
+        bit_top(~turn,v,a_bit(j,v,yes,here),s,env,D.IfVoid{y,p},k,check_by(~loop,p,after(restored(left(either(check_by(~loop,y,leaves(e,NoSorts{})),leaves(e,NoSorts{}))),ks),ex)),
+          +q => fine_run(~turn,~loop,~w,~ok,p,D.restore(D.leave(D.Fork{q,D.run_by(~turn,y,D.Run{env,D.Empty{}},k),D.Run{env,D.Empty{}}}),s),k,flat,after(restored(left(either(check_by(~loop,y,leaves(e,NoSorts{})),leaves(e,NoSorts{}))),ks),ex),after_fine(D.restore(D.leave(D.Fork{q,D.run_by(~turn,y,D.Run{env,D.Empty{}},k),D.Run{env,D.Empty{}}}),s),restored(left(either(check_by(~loop,y,leaves(e,NoSorts{})),leaves(e,NoSorts{}))),ks),ex,
           restored_fine(D.leave(D.Fork{q,D.run_by(~turn,y,D.Run{env,D.Empty{}},k),D.Run{env,D.Empty{}}}),left(either(check_by(~loop,y,leaves(e,NoSorts{})),leaves(e,NoSorts{}))),s,ks,left_fine(D.Fork{q,D.run_by(~turn,y,D.Run{env,D.Empty{}},k),D.Run{env,D.Empty{}}},either(check_by(~loop,y,leaves(e,NoSorts{})),leaves(e,NoSorts{})),fork(q,D.run_by(~turn,y,D.Run{env,D.Empty{}},k),D.Run{env,D.Empty{}},either(check_by(~loop,y,leaves(e,NoSorts{})),leaves(e,NoSorts{})),either_left(D.run_by(~turn,y,D.Run{env,D.Empty{}},k),check_by(~loop,y,leaves(e,NoSorts{})),leaves(e,NoSorts{}),fine_run(~turn,~loop,~w,~ok,y,D.Run{env,D.Empty{}},k,flat,leaves(e,NoSorts{}),(framed,Unit{}))),either_right(D.Run{env,D.Empty{}},check_by(~loop,y,leaves(e,NoSorts{})),leaves(e,NoSorts{}),(framed,Unit{})))),rest)))))
     case D.Call{+i,+n,+b,+p} D.Fork{+q,+l,+r} +o:
       +one = left_arm(q,l,r,o,fine)
@@ -3485,7 +3612,7 @@ def fine_run(~turn: @+n:Nat -> @+bound:Maybe<&2,Nat> -> @+b:D.Code -> @+env:D.En
     case D.Call{+i,+n,+b,+p} D.Run{+env,+s} Some{Ends{None{},+ex}}: Empty.absurd(Fine(D.run_by(~turn,D.Call{i,n,b,p},D.Run{env,s},k),check_by(~loop,D.Call{i,n,b,p},Some{Ends{None{},ex}})),fine)
     case D.Call{+i,+n,+b,+p} D.Run{+env,+s} Some{Ends{Some{At{+e,+ks}},+ex}}:
       (+framed,+fit) = fine
-      fine_run(~turn,~loop,~w,~ok,p,D.restore(D.resume(D.run_by(~turn,b,D.enter(n,s,D.Base{}),k),env),D.pending(n,s)),k,flat,beside(restored(resumed(check_by(~loop,b,entered(n,ks,NoLocals{})),e),pending(n,ks)),ex),beside_fine(D.restore(D.resume(D.run_by(~turn,b,D.enter(n,s,D.Base{}),k),env),D.pending(n,s)),restored(resumed(check_by(~loop,b,entered(n,ks,NoLocals{})),e),pending(n,ks)),ex,
+      fine_run(~turn,~loop,~w,~ok,p,D.restore(D.resume(D.run_by(~turn,b,D.enter(n,s,D.Base{}),k),env),D.pending(n,s)),k,flat,after(restored(resumed(check_by(~loop,b,entered(n,ks,NoLocals{})),e),pending(n,ks)),ex),after_fine(D.restore(D.resume(D.run_by(~turn,b,D.enter(n,s,D.Base{}),k),env),D.pending(n,s)),restored(resumed(check_by(~loop,b,entered(n,ks,NoLocals{})),e),pending(n,ks)),ex,
           restored_fine(D.resume(D.run_by(~turn,b,D.enter(n,s,D.Base{}),k),env),resumed(check_by(~loop,b,entered(n,ks,NoLocals{})),e),D.pending(n,s),pending(n,ks),
             resumed_fine(D.run_by(~turn,b,D.enter(n,s,D.Base{}),k),check_by(~loop,b,entered(n,ks,NoLocals{})),e,env,fine_run(~turn,~loop,~w,~ok,b,D.enter(n,s,D.Base{}),k,flat,entered(n,ks,NoLocals{}),entered_fine(n,ks,s,NoLocals{},D.Base{},Unit{},fit)),framed),pending_fits(n,ks,s,fit))))
     case D.Resolve{+i,+p} D.Fork{+q,+l,+r} +o:
@@ -3511,10 +3638,10 @@ def fine_run(~turn: @+n:Nat -> @+bound:Maybe<&2,Nat> -> @+b:D.Code -> @+env:D.En
       (+framed,+fits) = fine
       (+one,+more) = fits
       (+two,+rest) = more
-      guard_fine(is_size(wide(j)),D.run_by(~turn,D.Resolve{i,p},D.Run{env,D.Push{v,D.Push{u,s}}},k),guarded(is_pointer(l),check_by(~loop,p,beside(leaves(e,AndSort{l,ks}),ex))),+big =>
-        guard_fine(is_pointer(l),D.run_by(~turn,D.Resolve{i,p},D.Run{env,D.Push{v,D.Push{u,s}}},k),check_by(~loop,p,beside(leaves(e,AndSort{l,ks}),ex)),+held =>
-          resolves(~turn,wide(j),l,v,u,s,env,k,p,i,check_by(~loop,p,beside(leaves(e,AndSort{l,ks}),ex)),big,held,wide_fits(j,v,one),two,
-            fine_run(~turn,~loop,~w,~ok,p,D.Fork{True{},D.Run{env,D.Push{u,s}},D.Trap{}},k,flat,beside(leaves(e,AndSort{l,ks}),ex),beside_fine(D.Fork{True{},D.Run{env,D.Push{u,s}},D.Trap{}},leaves(e,AndSort{l,ks}),ex,((framed,(two,rest)),Unit{}))))))
+      guard_fine(is_size(wide(j)),D.run_by(~turn,D.Resolve{i,p},D.Run{env,D.Push{v,D.Push{u,s}}},k),guarded(is_pointer(l),check_by(~loop,p,after(leaves(e,AndSort{l,ks}),ex))),+big =>
+        guard_fine(is_pointer(l),D.run_by(~turn,D.Resolve{i,p},D.Run{env,D.Push{v,D.Push{u,s}}},k),check_by(~loop,p,after(leaves(e,AndSort{l,ks}),ex)),+held =>
+          resolves(~turn,wide(j),l,v,u,s,env,k,p,i,check_by(~loop,p,after(leaves(e,AndSort{l,ks}),ex)),big,held,wide_fits(j,v,one),two,
+            fine_run(~turn,~loop,~w,~ok,p,D.Fork{True{},D.Run{env,D.Push{u,s}},D.Trap{}},k,flat,after(leaves(e,AndSort{l,ks}),ex),after_fine(D.Fork{True{},D.Run{env,D.Push{u,s}},D.Trap{}},leaves(e,AndSort{l,ks}),ex,((framed,(two,rest)),Unit{}))))))
 
 def no_loop_fine(+n: Nat, +bound: Maybe<&2,Nat>, +b: D.Code, +e: Frame, +env: D.Env, +k: D.Knobs, +flat: {mode(k) == True{} : Bool}, +framed: Framed(env,e)) ->
   Fine(D.never(n,bound,b,env,k),no_loop(bound,b,e)):
@@ -3610,28 +3737,45 @@ def begins(limit: Nat, +n: Nat, +b: D.Code, +m: Nat, +inv: Frame, +env: D.Env, +
     case 0n: trapped(left_loop(round(b,inv)))
     case 1n+ +q: turns_fine(q,D.run_by(~D.never,b,D.Run{D.Again{n,env},D.Empty{}},D.round_knobs(m)),n,b,m,inv,ok,round_fine(n,b,m,inv,env,framed))
 
-def rounds_fine(+n: Nat, +b: D.Code, +m: Nat, +limit: Nat, +inv: Frame, +e: Frame, +env: D.Env, +framed: Framed(env,e)) ->
-  Fine(D.turns(limit,D.Jump{0n,env},n,b,m),turning(b,inv,e)):
-  guard_fine(covers_frame(inv,e),D.turns(limit,D.Jump{0n,env},n,b,m),guarded(starts_again(inv,round(b,inv)),left_loop(round(b,inv))),+one =>
-    guard_fine(starts_again(inv,round(b,inv)),D.turns(limit,D.Jump{0n,env},n,b,m),left_loop(round(b,inv)),+two =>
-      begins(limit,n,b,m,inv,env,two,covers_framed(inv,e,env,one,framed))))
+def judge_fine(good: Bool, +o: Maybe<&2,Ends>, +inv: Frame, +e: Frame, +weaker: Maybe<&2,Ends>, +f: D.Flow, same: {good == starts_again(inv,o) : Bool},
+               holds: @+ok:{starts_again(inv,o) == True{} : Bool} -> Fine(f,guarded(covers_frame(inv,e),left_loop(o))), other: Fine(f,weaker)) ->
+  Fine(f,judge(good,o,inv,e,weaker)):
+  match good:
+    case True{}: holds(Equal.sym(Bool,True{},starts_again(inv,o),same))
+    case False{}: other
 
-def counted_fine(v: Maybe<&2,D.V>, +n: Nat, +b: D.Code, +m: Nat, +limit: Nat, +k: D.Knobs, +inv: Frame, +e: Frame, +env: D.Env, +framed: Framed(env,e),
-                 long: Holds(v,AnyLong{})) -> Fine(D.counted(v,n,b,env,m,limit,k),turning(b,inv,e)):
+def rounds_fine(fuel: Nat, +n: Nat, +b: D.Code, +m: Nat, +limit: Nat, +inv: Frame, +e: Frame, +env: D.Env, +framed: Framed(env,e)) ->
+  Fine(D.turns(limit,D.Jump{0n,env},n,b,m),turning(fuel,b,inv,e)):
+  match fuel:
+    case 0n: Unit{}
+    case 1n+ +q:
+      %Equal.sym(Maybe<&2,Ends>,turning(1n+q,b,inv,e),judge(starts_again(inv,round(b,inv)),round(b,inv),inv,e,settle_frame(grown(round(b,inv),inv),+f => turning(q,b,f,e))),
+          ends_same(round(b,inv),+o => judge(starts_again(inv,o),o,inv,e,settle_frame(grown(o,inv),+f => turning(q,b,f,e))))) :
+        Fine(D.turns(limit,D.Jump{0n,env},n,b,m),_)
+      %Equal.sym(Maybe<&2,Ends>,settle_frame(grown(round(b,inv),inv),+f => turning(q,b,f,e)),turning(q,b,grown(round(b,inv),inv),e),
+          frame_same(grown(round(b,inv),inv),+f => turning(q,b,f,e))) :
+        Fine(D.turns(limit,D.Jump{0n,env},n,b,m),judge(starts_again(inv,round(b,inv)),round(b,inv),inv,e,_))
+      judge_fine(starts_again(inv,round(b,inv)),round(b,inv),inv,e,turning(q,b,grown(round(b,inv),inv),e),D.turns(limit,D.Jump{0n,env},n,b,m),{==},
+        +ok => guard_fine(covers_frame(inv,e),D.turns(limit,D.Jump{0n,env},n,b,m),left_loop(round(b,inv)),+one =>
+          begins(limit,n,b,m,inv,env,ok,covers_framed(inv,e,env,one,framed))),
+        rounds_fine(q,n,b,m,limit,grown(round(b,inv),inv),e,env,framed))
+
+def counted_fine(v: Maybe<&2,D.V>, +n: Nat, +b: D.Code, +m: Nat, +limit: Nat, +k: D.Knobs, +e: Frame, +env: D.Env, +framed: Framed(env,e),
+                 long: Holds(v,AnyLong{})) -> Fine(D.counted(v,n,b,env,m,limit,k),turning(4n,b,e,e)):
   match v:
-    case None{}: Empty.absurd(Fine(D.counted(None{},n,b,env,m,limit,k),turning(b,inv,e)),long)
+    case None{}: Empty.absurd(Fine(D.counted(None{},n,b,env,m,limit,k),turning(4n,b,e,e)),long)
     case Some{+v}:
       (+x,known_as) = long
-      %Equal.sym(D.V,v,D.Long{x},known_as) : Fine(D.counted(Some{_},n,b,env,m,limit,k),turning(b,inv,e))
-      rounds_fine(n,b,m,limit,inv,e,env,framed)
+      %Equal.sym(D.V,v,D.Long{x},known_as) : Fine(D.counted(Some{_},n,b,env,m,limit,k),turning(4n,b,e,e))
+      rounds_fine(4n,n,b,m,limit,e,e,env,framed)
 
 def starts_fine(bound: Maybe<&2,Nat>, +n: Nat, +b: D.Code, +m: Nat, +limit: Nat, +k: D.Knobs, +e: Frame, +env: D.Env, +framed: Framed(env,e)) ->
   Fine(D.starts(bound,n,b,env,m,limit,k),one_loop(bound,b,e)):
   match bound:
-    case None{}: rounds_fine(n,b,m,limit,invariant(3n,b,e),e,env,framed)
+    case None{}: rounds_fine(4n,n,b,m,limit,e,e,env,framed)
     case Some{+j}:
-      guard_fine(covers_local(AnyLong{},look(e,j)),D.counted(D.look(env,j),n,b,env,m,limit,k),turning(b,invariant(3n,b,e),e),+ok =>
-        counted_fine(D.look(env,j),n,b,m,limit,k,invariant(3n,b,e),e,env,framed,covers_known(D.look(env,j),AnyLong{},look(e,j),ok,looks(e,j,env,framed))))
+      guard_fine(covers_local(AnyLong{},look(e,j)),D.counted(D.look(env,j),n,b,env,m,limit,k),turning(4n,b,e,e),+ok =>
+        counted_fine(D.look(env,j),n,b,m,limit,k,e,env,framed,covers_known(D.look(env,j),AnyLong{},look(e,j),ok,looks(e,j,env,framed))))
 
 def one_loop_fine(+n: Nat, +bound: Maybe<&2,Nat>, +b: D.Code, +e: Frame, +env: D.Env, +k: D.Knobs, +flat: {mode(k) == False{} : Bool}, +framed: Framed(env,e)) ->
   Fine(D.looped(n,bound,b,env,k),one_loop(bound,b,e)):
@@ -3772,8 +3916,9 @@ def verdict_covered(o: Maybe<&2,Ends>, +f: D.Flow, +wide: Bool, +ok: {verdict(o,
 # state without a meaning on bytes.
 def accepted(+p: D.Code, +env: D.Env, +wide: Bool, +k: D.Knobs, flat: {mode(k) == False{} : Bool}, ok: {covers_program(p,env,wide) == True{} : Bool}) ->
   {D.covered(D.run(p,D.Run{env,D.Empty{}},k),wide) == True{} : Bool}:
-  verdict_covered(check(p,leaves(frame(env),NoSorts{})),D.run(p,D.Run{env,D.Empty{}},k),wide,ok,
-    fine_run(~D.looped,~one_loop,~False{},~one_loop_fine,p,D.Run{env,D.Empty{}},k,flat,leaves(frame(env),NoSorts{}),(frame_fits(env),Unit{})))
+  verdict_covered(check(p,settled(leaves(frame(env),NoSorts{}))),D.run(p,D.Run{env,D.Empty{}},k),wide,ok,
+    fine_run(~D.looped,~one_loop,~False{},~one_loop_fine,p,D.Run{env,D.Empty{}},k,flat,settled(leaves(frame(env),NoSorts{})),
+      after_same(D.Run{env,D.Empty{}},leaves(frame(env),NoSorts{}),(frame_fits(env),Unit{}))))
 
 # A receipt of a program that the checker accepts holds on bytes. The
 # model starts at most 1n+rounds rounds of a loop.
