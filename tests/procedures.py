@@ -23,6 +23,9 @@ SOURCE = Path(__file__).with_suffix(".goose")
 FIRST, POP, DEPTH = "    control(f, 11);", "    f.labels.pop();\n", "f.depth = f.depth + 1;"
 BRANCH = "if kind == 3 { control(f, 5); }"
 SECOND = ("fn target(f: Body&, ", "fn target(f: Body&, other: Body&, ")
+# Another record beside the written one. The body only reads it.
+BEFORE, AFTER = [("fn target(f: Body&, ", f"fn target({pair}, ") for pair in ("p: const Prog&, f: Body&", "f: Body&, p: const Prog&")]
+PLAIN = ("fn target(f: Body&, ", "fn target(f: Body&, p: Prog&, ")
 ACCEPTED = [
     [],
     [(BRANCH, "if kind == 4 { return; }\n    " + BRANCH)],
@@ -35,14 +38,34 @@ ACCEPTED = [
     [(BRANCH, "if kind == 3 { let n = f.depth; control(f, n); }")],
     # Bytes come first, as in a writer of one byte field.
     [(FIRST, "    byte(f.code, 1);")],
+    # Calls inside an expression. The operands keep their source order around the calls.
+    [(DEPTH, "f.depth = f.depth + deeper(f, kind);")],
+    [(DEPTH, "f.depth = deeper(f, 1) + deeper(f, kind);")],
+    [(BRANCH, "if kind == 3 && deeper(f, 2) < 4 { control(f, 5); }")],
+    [(BRANCH, "if deeper(f, 2) < 4 || f.depth == kind { control(f, 5); }")],
+    [("f.labels.push(kind)", "f.labels.push(deeper(f, deeper(f, 1)))")],
+    [BEFORE, (DEPTH, "f.depth = f.depth + p.limit;")],
+    [AFTER, (BRANCH, "if kind < p.sizes.len { control(f, p.sizes[0]); }")],
+    [PLAIN, (DEPTH, "f.depth = p.sizes[0];")],
+    [BEFORE, (DEPTH, "f.depth = sized(p, f, 2) + f.depth;")],
+    [AFTER, ("f.labels.push(kind)", "f.labels.push(sized(p, f, 2))")],
 ]
 # Every copy is a valid program. Both readers have to refuse it.
 REFUSED = [
-    ([SECOND], "table access in an update"),
+    ([SECOND], "expected records of different types"),
+    ([PLAIN, (DEPTH, "p.limit = 2;")], "table access in an update"),
+    ([PLAIN, (DEPTH, "p.sizes.push(1);")], "table access in an update"),
+    ([PLAIN, (DEPTH, "p.sizes[0] = 1;")], "table access in an update"),
+    ([PLAIN, (DEPTH, "raised(p, f);"),
+      ("fn target(", "inline fn raised(p: Prog&, f: Body&) { control(f, 3); p.limit = 2; }\nfn target(")], "table access in an update"),
+    ([BEFORE, (BRANCH, "while deeper(f, 1) < 9 { control(f, 5); }")], "expected a direct emission call"),
+    ([(DEPTH, "f.depth += deeper(f, 1);")], "effect in a compound assignment"),
+    ([(DEPTH, "f.depth = f.labels[deeper(f, 1)];")], "unsupported field update"),
+    ([(DEPTH, "f.depth = (if kind == 1 { deeper(f, 1) } else { 2 });")], "unsupported field update"),
     ([SECOND, ("control(f, 11)", "control(other, 11)")], "table access in an update"),
     ([SECOND, ("f.labels.push", "other.labels.push")], "table access in an update"),
     ([SECOND, ("f.labels.pop", "other.labels.pop")], "table access in an update"),
-    ([SECOND, ("f.depth = f", "other.depth = f")], "table access in an update"),
+    ([SECOND, (DEPTH, "other.depth = f.depth + 1;")], "table access in an update"),
     ([(FIRST, "    let g: Body& = f;\n    control(g, 11);")], "expected an immutable i64 name"),
     ([(POP, POP + "    byte(f.spare, 1);\n")], "different output fields"),
     ([("    byte(f.code, opcode);", "    byte(f.spare, opcode);")], "unrelated emission table"),

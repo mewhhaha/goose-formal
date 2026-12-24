@@ -682,6 +682,9 @@ def field(cells: Slot, +offset: Nat) -> Slot:
   match cells:
     case RowData{stride, fields}:
       field(fields,offset)
+    # A record that a procedure reads beside the one it writes.
+    case ReadOnly{fields}:
+      field(fields,offset)
     case Entry{key, ordinal, value, rest}:
       Bool.pick(Slot, Nat.is_eq(key, offset), value, field(rest, offset))
     case Cell{key, value, rest}:
@@ -7759,6 +7762,7 @@ def renewed(v: Slot, record: Slot, out: Slot) -> Slot:
   match v:
     # The address of a table row is not the record.
     case Record{_,0n,RowData{_,_}}: Unknown{}
+    case Record{r,0n,ReadOnly{fields}}: Record{r,0n,ReadOnly{fields}}
     case Record{r,0n,fields}: record
     case Output{h,xs,room,image}: out
     case Long{x}: Long{x}
@@ -8342,12 +8346,14 @@ def buffer_only(r: Nat, fields: Slot) -> Slot:
 def event_input(args: Stack, r: Nat, fields: Slot) -> Locals:
   match args:
     case Push{Long{x},Push{Record{_,0n,RowData{_,_}},EmptyStack{}}}: BaseLocals{}
+    case Push{Long{x},Push{Record{_,0n,ReadOnly{_}},EmptyStack{}}}: BaseLocals{}
     case Push{Long{x},Push{Record{_,0n,_},EmptyStack{}}}: SetAt{1n,Long{x},SetAt{0n,Record{r,0n,fields},BaseLocals{}}}
     case _: BaseLocals{}
 
 def choice_input(args: Stack, record: Slot) -> Locals:
   match args:
     case Push{Long{x},Push{Long{w},Push{Record{_,0n,RowData{_,_}},EmptyStack{}}}}: BaseLocals{}
+    case Push{Long{x},Push{Long{w},Push{Record{_,0n,ReadOnly{_}},EmptyStack{}}}}: BaseLocals{}
     case Push{Long{x},Push{Long{w},Push{Record{_,0n,_},EmptyStack{}}}}:
       SetAt{2n,Long{x},SetAt{1n,Long{w},SetAt{0n,record,BaseLocals{}}}}
     case _: BaseLocals{}
@@ -8355,6 +8361,7 @@ def choice_input(args: Stack, record: Slot) -> Locals:
 def whole_slot(v: Slot, record: Slot) -> Slot:
   match v:
     case Record{_,0n,RowData{_,_}}: Unknown{}
+    case Record{q,0n,ReadOnly{fields}}: Record{q,0n,ReadOnly{fields}}
     case Record{_,0n,_}: record
     case Long{x}: Long{x}
     case Flag{b}: Flag{b}
@@ -8557,6 +8564,7 @@ def procedure_open(+depth: Nat, +code: Code, +ls: Locals, base: Slot, +m: Nat, +
                    room: Nat, +limit: Nat) -> S.Value:
   match base:
     case Record{_,0n,RowData{_,_}}: S.Fault{}
+    case Record{_,0n,ReadOnly{_}}: S.Fault{}
     case Record{r,0n,fields}:
       S.within(Nat.is_le(stack_need(code),limit),
         procedure_run(depth,Nat.add(code_size(code),plan_size(plan)),Walk{Resting{EmptyStack{},ls,0n,room},code,plan,Nil{}},r,fields,keys,m,limit))
@@ -8567,6 +8575,7 @@ def procedure_open(+depth: Nat, +code: Code, +ls: Locals, base: Slot, +m: Nat, +
 def run_procedure(+depth: Nat, +code: Code, +ls: Locals, +m: Nat, +plan: Plan, +keys: List<&2,Nat>, +room: Nat, +limit: Nat) -> S.Value:
   procedure_open(depth,code,ls,get(ls,0n),m,plan,keys,room,limit)
 
+<<<<<<< HEAD
 # A function can store a floating-point value in its own stack frame and
 # read the bytes back. The frame starts empty and lies above every record,
 # so each instruction reaches either the frame or the record. The bytes
@@ -8638,3 +8647,9 @@ def run_values(+code: Code, +ls: Locals, m: Nat) -> S.Value:
   frame : State = Writing{Saved{},Nil{},Nil{},0n,0n,0n,Area{0n,BaseLocals{},Unknown{}}}
   start : Flow = Run{ls,EmptyStack{},Stores{prepare(ls,initial(get(ls,0n))),frame}}
   observe_values(drive(~values_step,~values_loop,code,start,m,10n,10n,allowance(code)))
+=======
+# The same with records beside the written one, which has the given place.
+# The others are marked as read only, and stay as they are.
+def run_beside(+at: Nat, +depth: Nat, +code: Code, +ls: Locals, +m: Nat, +plan: Plan, +keys: List<&2,Nat>, +room: Nat, +limit: Nat) -> S.Value:
+  procedure_open(depth,code,ls,get(ls,at),m,plan,keys,room,limit)
+>>>>>>> effect-calls-base
