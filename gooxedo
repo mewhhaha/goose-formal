@@ -568,6 +568,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
                           **({"offset_ref": captured.offset_ref} if captured.offset_ref else {}),
                           **({"word_cell": captured.word_cell} if captured.word_cell else {}),
                           **({"emission": captured.emission} if captured.emission else {}),
+                          **({"same": root["same"]} if "same" in (root := captured.evidence["functions"][0]) else {}),
                           **({"written": captured.record_positions[captured.written]}
                              if "written" in (captured.emission or {}) else {}),
                           **({"link": captured.link} if captured.link else {}),
@@ -910,6 +911,10 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         receipt["assumptions"].append(
             f"The {position} {layout['name']} reference is live, stable and correctly typed "
             f"throughout the call. Its projected inputs in declaration order are {description or 'empty'}.")
+    if same := captured.evidence["functions"][0].get("same"):
+        field, = (f["name"] for f in captured.written_fields if f["ordinal"] == same[1])
+        receipt["assumptions"].append(
+            f"Parameter {same[0] + 1} is the field {field} of the record. The theorem says nothing about another table.")
     if len(captured.records) > 1:
         receipt["assumptions"].append(
             "Each reference obeys its Goose borrowing rules. All projections of shared bytes must agree.")
