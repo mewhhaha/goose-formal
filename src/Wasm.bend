@@ -2102,6 +2102,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls,Push{Existing{i,cols,1n},s},state}
     case Add32{} Push{Small{at},Push{Existing{i,cols,0n},s}}:
       Run{ls,Push{Existing{i,cols,at},s},state}
+    case Add32{} Push{Large{at},Push{Existing{i,cols,0n},s}}:
+      Run{ls,Push{Existing{i,cols,at},s},state}
     case Load64{} Push{Existing{i,RowData{stride,cols},at},s}:
       match state:
         case Revising{sp,+xs,top,data}:
