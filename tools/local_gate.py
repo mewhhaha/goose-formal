@@ -246,6 +246,7 @@ class Gate:
         jobs = [(Path(name).stem, ["python3", name]) for name in quick_tests(REPO)]
         jobs.append(("call-conditions", ["python3", "tools/check_calls.py"]))
         jobs.append(("compiler-readers", ["python3", "tools/check_readers.py"]))
+        jobs.append(("proof-names", ["python3", "tools/check_names.py"]))
         with ThreadPoolExecutor(4) as pool:
             return all(list(pool.map(lambda job: self.run(*job), jobs)))
 
