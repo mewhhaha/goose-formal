@@ -880,6 +880,23 @@ fits both the table and the 64 bits of the marks:
 The compiler keeps at most 8 relations. The arguments may be any numbers,
 and marks that are set at the start only make the search smaller.
 
+[`opt_has_len_min_raw`](../examples/optimizer/has-length-min/conditions.json)
+calls this query in a loop over a second table. The generator proves the
+query under the limits of its caller, with the lemmas of
+[LoopedCall.bend](../src/LoopedCall.bend), and uses that result in the
+statement about the remaining rounds. The caller's condition has to
+include what the query needs. The query itself is checked on entry only:
+
+```json
+{"function": "opt_length_le", "checked": "entry", "requires": …}
+```
+
+Its loop ends at a count in the record, not at the length of the table.
+The condition says that this count is at most the length, and
+[Capped.bend](../src/Capped.bend) shows from it that every index that
+passes the loop's test is a row. This works for one recursive query that
+returns a Boolean.
+
 ### Descending links
 
 The [scope lookup](../examples/tables/ancestors/lin.json) uses
@@ -2064,6 +2081,24 @@ the plan. In the [compiler plan](../examples/compiler.json),
 paths. `cg_terminal` applies a single definition of divergence to a
 node and its two children.
 
+### Returning a record
+
+A function that returns a record needs one value for each field, by name
+and in the order of the declaration:
+
+```json
+["record", ["from", 7], ["size", ["if", ["signed>", "a", "b"], "a", "b"]],
+           ["tag", "tag"], ["open", false], ["last", ["==", "a", "b"]]]
+```
+
+A missing field, another order or a value of another type is refused. This
+includes fields that the source fills with a default. `["i32.cast", x]`
+narrows an i64 and faults outside the i32 range, as the cast does in the
+source. Combine it with a `fits-i32` condition. With `"auto": true` and no
+returned value, the proof states that the result is defined and that the
+compiled function returns the same record. The [example](../examples/built_records/plan.json)
+has both kinds.
+
 ## Linked table queries
 
 A guard can justify a second lookup using a column of the first row.
@@ -2181,6 +2216,22 @@ and short lists of zeros or empty rows. These candidates serve only to
 prove that at least one input is admitted. They never limit the universal
 proof. A satisfiable condition can need a witness outside the search.
 Use a proof directory to supply one.
+
+## Finding a condition
+
+A function without loops and recursion needs no condition written by hand:
+
+```sh
+python3 tools/find_condition.py --module checker_lifetimes.goose --out /tmp/conditions life_leaf_stamp
+```
+
+The tool follows the captured source to every fault and every broken
+condition of a planned callee, and joins what excludes them. The file it
+writes goes to `--contracts`. The result is a proposal: the proof has to
+show that it is enough, and every caller has to meet it. Where a condition
+cannot express a test of the function, the tool asks for more than
+necessary and says so. Read the result for such a demand, or for one that
+no caller meets.
 
 ## Writing a condition
 

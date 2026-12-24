@@ -32,6 +32,18 @@ def check_variant(ir, binary, indices, archive, members, folder, root, *, build=
     return {"root": root, "origin": original}
 
 
+def byte_predicate(variant):
+    return variant.results == [1] and variant.parameters and set(variant.parameters) == {12}
+
+
+def byte_writer(variant):
+    """A function that only appends to its first argument, an exclusive array of bytes."""
+    entry = variant.evidence["functions"][0]
+    writer = entry.get("writer")
+    return (writer is not None and variant.results == [] and writer["name"] == "u8[>..]&" and "slice_id" not in writer
+            and entry["params"][:1] == [writer["id"]] and variant.parameters[1:] == [12])
+
+
 def compare_variant(ir, binary, indices, archive, members, folder, root):
     node = row(ir["nodes"], root)
     origin = node["origin"]
@@ -48,9 +60,9 @@ def compare_variant(ir, binary, indices, archive, members, folder, root):
 
     variant = capture_root(ir, root, specialization=True)
     functions = variant.evidence["functions"]
-    if (len(functions) != 1 or variant.results != [1] or "frozen_slice_id" not in functions[0]
-            or not variant.parameters or set(variant.parameters) != {12}):
-        raise ValueError("expected a leaf predicate over byte views")
+    if (len(functions) != 1 or "frozen_slice_id" not in functions[0]
+            or not (byte_predicate(variant) or byte_writer(variant))):
+        raise ValueError("expected a leaf predicate over byte views, or a leaf that appends one")
     # The frozen predicate must use sources already present in the
     # origin proof. In particular, offline replay never opens an IR path.
     saved = checked_json(path.parent / "Sources.json", receipt["artifacts_sha256"]["Sources.json"])

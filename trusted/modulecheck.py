@@ -156,7 +156,7 @@ def inventory(folder, wasm, tree=None, complete=True):
         for filename, sha in receipt["artifacts_sha256"].items():
             if filename.endswith(".bend") and filename not in local:
                 same(sha, shared.setdefault(filename, sha), "shared proof library " + filename)
-        projected = lookup.read(name, receipt.get("params"), index)
+        projected = lookup.read(name, receipt.get("params"), index, "general" in receipt)
         same(projected.evidence["root"], root, "overload")
         if receipt["format"] >= 7:
             same(list(receipt["sources_sha256"]), ir["sources"], "source file order")
@@ -257,7 +257,7 @@ def group_obligations(folder, functions, *, transfer=None):
     summary, remaining = _match_calls(folder, functions, transfer, transfer_only=True)
     specialized = summary["specialized_pairs"]
     return [f"Matched {summary['conditional']} conditional caller-callee pairs including nested calls.",
-            *([f"Matched {specialized} generated calls to identical unconditional byte predicates."] if specialized else []),
+            *([f"Matched {specialized} generated calls to identical unconditional functions over bytes."] if specialized else []),
             f"Matched {summary['returns']} scalar return summaries against independent member proofs.",
             f"Matched {summary['effects']} cursor effect summaries against independent member proofs.",
             "Entry requirements for calls from outside the checked trees", *(remaining or ["None"])]

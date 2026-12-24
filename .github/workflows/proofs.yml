@@ -127,6 +127,7 @@ jobs:
           python3 tests/direct_runs.py
           python3 tests/slot_cases.py
           python3 tests/local_gate.py
+          python3 tests/follow_gate.py
           python3 tests/workers.py
           python3 tools/ci_gate.py plan
       - *pins
@@ -444,7 +445,10 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git show -s --format=%P HEAD)" = "$BASE $CHANGE_HEAD"
+          # The event keeps the base from when the PR was opened, but GitHub merges
+          # into the current main. The full gate still requires the exact base.
+          read -r _ head extra <<< "$(git show -s --format=%P HEAD)"
+          test "$head" = "$CHANGE_HEAD" -a -z "$extra"
           echo "Draft feedback only for $GITHUB_SHA tree $(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_STEP_SUMMARY"
           echo "Mark ready for the full compiler and regression suites." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0

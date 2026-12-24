@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import tempfile
 
-from changes import checked_rows, reject_wasm
+from changes import checked_rows, reject_wasm, separated
 from prefix_frames import HERE, ROOT, manifest, sources
 from recursive_wasm import reject
 from tools import extractor
@@ -115,7 +115,7 @@ def selections(body, sources, book):
         for i, field, value in edits:
             assert changed[i][field] != value
             changed[i] = {**changed[i], field: value}
-        return capture.capture_root({**ir, "nodes": changed}, root)
+        return capture.capture_root({**ir, "nodes": separated(changed, root)}, root)
 
     def tree(member):
         return member.modules()["Capture.bend"].split("def tree()")[1].split("def inputs(")[0]

@@ -772,13 +772,39 @@ run in stages, and [SearchCounterRun](../src/SearchCounterRun.bend)
 states the machine after each append. Each stage takes the kernel about
 a second. In one piece the same run does not finish.
 
+#### A query that selects the writer
+
+`cc_array_value_ref` first asks `cc_image_type` about the type, which can
+change the cache in the program record. An array that is kept as an image
+gets a new reference, its declaration and an assignment. Any other value
+goes to `cc_temporary_ref`. `queried_counter` cuts the body after the
+query. The query runs on the first record under the rules for recursive
+queries, and one of the two writers then runs on the second record under
+the rules above. The answer holds both final records.
+
+- Only reads of arguments may stand before the query, because both
+  writers start from the locals at entry.
+- The query never gets the second record. A writer never gets the first
+  one, not even to read it.
+- The first writer keeps its record in local one. The model renames that
+  to local zero, and the writer may not assign either of the two.
+- The first writer has to leave through its own branch. Falling into the
+  second one makes the result a fault.
+- The second writer has to be one call whose number is the answer.
+
+[ArrayRefQuery](../src/ArrayRefQuery.bend) proves the query,
+[ArrayRefRun](../src/ArrayRefRun.bend) the stages of the first writer and
+[ArrayRefMachine](../src/ArrayRefMachine.bend) joins them. The proof of
+the second writer is the one of `cc_temporary_ref`, with the slots, texts
+and room of the caller in `BINDINGS.bend`.
+
 [The test](../tests/field_counters.py) runs the bodies in Node and
 compares the answer, the text and the other fields. It then changes the
 checked IR, the audited declaration and single instructions. Each change
 of an instruction must break a named lemma.
 
 ```sh
-./gooxedo batch "$SELFHOST/main.goose" examples/compiler.json --only cc_ref_temp --only cc_ref_start --only cc_temporary_ref --wasm -O2
+./gooxedo batch "$SELFHOST/main.goose" examples/compiler.json --only cc_ref_temp --only cc_ref_start --only cc_temporary_ref --only cc_array_value_ref --wasm -O2
 python3 tests/field_counters.py path/to/each-proof-folder
 ```
 
@@ -1396,6 +1422,55 @@ way as it would be in the callee.
 The [examples](../tests/loop_limits.py) run compiled nested, sequential
 and called loops and check that a limit with one round too few faults.
 
+`looped_calling` also allows calls of queries that call themselves up to
+a limit. Such a query keeps the rules it has under `limited`: each entry
+has its number of calls, and each call its number of rounds. The capture lists no limit for its loop. The
+caller names one table for the rounds. A wrong choice can again only lose
+an answer. The [examples](../tests/loop_calls.py) compare the source and
+the compiled code of three such callers with native runs.
+
+### Growing local arrays
+
+A query with loops can keep one local array of `i64` that grows, such as
+the list of types that a search still has to visit. The capture treats it
+as a value: a table with one column, which every `push` binds again to the
+table with one more row. `len`, an index and `for` over the array are the
+ordinary reads of a table.
+
+The compiled code takes a channel of the data stack and puts a header in
+the frame of the function. The runner `listing` in
+[Wasm.bend](../src/Wasm.bend) keeps the array beside the state of all
+other instructions. [`wasm.py`](../trusted/wasm.py) quotes the long opening
+sequence as `OpenList` and its end as `ListReady`.
+[Encode.bend](../src/Encode.bend) writes out all their bytes, and the
+theorem `encoding` compares these with the emitted function. The audit
+requires different locals for the values that the rules follow separately.
+
+* A push stores the element, then the length and the cursor. Between these
+  steps the array cannot be read.
+* The cursor and the length that the code loaded before a push do not count
+  as current after it. A round of a loop forgets both, so neither may wait
+  on the operand stack below a block that contains a loop. A loop in an arm
+  of a guard, or in a callee with limits, has no rule.
+* No other instruction may write memory. After the channel is returned, the
+  code may not read memory either.
+* The run must return the channel that it took, or return before it takes
+  one, and the answer must be a number or a flag.
+* A second array, a removal, or an array that leaves the function has no rule.
+
+The rules assume that a channel is free, that it does not overlap the
+frame or the inputs, and that a push finds room. Otherwise the program
+stops with an error, it does not return another answer. The receipt lists
+this assumption. The model never runs the branches that grow the memory or
+stop because it is full, so it does not notice a mistake there.
+
+[WorkList.bend](../src/WorkList.bend) has the invariant for loops that stop
+at the end of such an array: its elements are different rows of a table, so
+it never has more rows than that table. [WorkSearch.bend](../src/WorkSearch.bend)
+describes a loop that looks for a number in the array.
+
+### Loops that write a record
+
 A record that a loop writes is one more value that changes from round to
 round. The [generator](../proof_loops.py) finds the statement about the
 remaining rounds, as for a query. A field that a loop counts down needs a
@@ -1403,7 +1478,18 @@ fact beside it. The index of the table is always below the rounds that are
 left, so its last value is never read, and any other counter may pass zero,
 because it cannot reach the least signed word in the rounds that are left.
 [`Falling.bend`](../src/Falling.bend) proves both. The entry condition must
-say that the counters start at zero or above. The
+say that the counters start at zero or above.
+
+A loop may also store into fields of existing table rows. The changed table
+is then a new value in every round. The generator keeps the fact that its
+number of rows stays the same, because later bounds checks depend on it.
+[`RowEdit.bend`](../src/RowEdit.bend) proves this for each store.
+The 32-bit arguments of such a function are words of 32 bits, as in other
+functions that [store rows](trust.md#updates-of-one-record-in-any-order).
+A loop that never uses its counter as the index of a table, a push in a
+loop, and a returned value are not supported.
+`life_body_or_globals` in the [compiler plan](../examples/compiler.json) sets
+bits of a table in this way. The
 [examples](../tests/loop_writers.py) run each function on concrete records,
 and its compiled code with one changed instruction.
 
@@ -1869,6 +1955,35 @@ The checked Wasm signature determines which convention applies.
 An indirect result needs 16 writable bytes disjoint from all inputs.
 Both words start uninitialized in the model. Observation requires the
 original result address and both fields.
+
+Other functions return a [record with any number of scalar fields](../examples/built_records/records.goose).
+The caller supplies its address as the last argument. `run_built` starts
+with every field unset. A field keeps its declared offset and width until
+its first store, and a store with another width, into the middle of a
+field or outside the record fails. The result must be the same address,
+and a field that was never stored makes the answer a fault.
+
+A function can also copy a record into its frame, change the copy and
+return it. The frame then starts with that record. `run_drafted` gives
+the frame the same unset layout, checks that the record fits, and moves
+whole records only by a `memory.copy` of exactly the record's size. A
+load or store in the frame must meet a field at its offset and width. The
+frame must be released before the function returns. All locals of the body
+exist from the start with an unknown value, so a branch that skips an
+assignment leaves the same list of locals as one that makes it.
+
+The capture accepts one such local. Every statement of the function
+changes it, or is an `if` that does, and the last one returns it. Loops,
+calls, a second local record, nested records and 16-bit fields are
+refused, and so is every write to anything else. The proof has one short
+lemma for each statement, with the code and the program behind it left
+open, so its size grows with the number of statements and not with the
+number of paths. [`proof_drafts.py`](../proof_drafts.py) writes these
+lemmas, and [Drafts.bend](../src/Drafts.bend) joins them. The compiler's
+`life_isl_make_alt`, `life_merged` and `life_isl_shift_val` are proved this
+way. The [tests](../tests/built_records.py) forge layouts, change the
+compiled code and call every function in a real engine. See the
+[assumptions about the result address](trust.md#the-address-of-a-returned-record).
 
 [`subreader`](../examples/subreader/BACKEND.bend) also returns a success
 flag and updates a parent cursor. In the tested builds the compiler
