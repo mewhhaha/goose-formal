@@ -79,7 +79,7 @@ const UPDATES = {
       if (at(s.rows, s.used).kind === kind) less(s, "last");
     }
   },
-  mark(g, kind) {
+  mark_kind(g, kind) {
     g.rows.forEach((row, i) => { if (row.kind === kind) Object.assign(row, {next: BigInt(i), mark: 1n}); });
   },
   shift(g, kind) {
