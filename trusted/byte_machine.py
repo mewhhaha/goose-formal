@@ -308,6 +308,9 @@ def statement(target, wide):
         lines += [f"def {name}() -> D.Code:", "  " + body, ""]
         lines += [f"def {name}_shape() -> D.Loops({name}()):", "  " + program.shape(bodies[name]), ""]
     lines += ["def code() -> D.Code:", "  " + code, "", f"def arguments({params}) -> D.Env:", "  " + values, "",
+              "law same_arguments:", *(f"  for +{name}: {kind}" for name, kind in binders[:-1]),
+              f"  {{D.locals(arguments({names})) == Target.inputs({names}) : W.Locals}}", "",
+              f"def same_arguments({names}):", "  {==}", "",
               "law on_bytes:", *(f"  for +{name}: {kind}" for name, kind in binders),
               "  for +fuel: Nat", "  for +memory: List<&2, Nat>", "  for +sp: Nat", "  for +room: D.Room(32n, memory)",
               f"  for placed: D.Framed(arguments({names}), memory)",
@@ -353,7 +356,11 @@ def assemble(src, archive, destination, record):
 
 
 def check_statement(proof, wide):
-    """Compare the kernel's whole statement with one built from the receipt's own execution law."""
+    """Compare the kernel's whole statements with those built from the receipt's own execution law.
+
+    The premise about memory reads `arguments`, also a part that no run
+    reads, so a second statement says that these are the receipt's inputs.
+    """
     lines = proof.splitlines()
     laws = [line for line in lines if line.startswith("Target_3a_execution : ")]
     stated = [line for line in lines if line.startswith("Bytes_3a_on__bytes : ")]
@@ -367,6 +374,7 @@ def check_statement(proof, wide):
     kinds = re.findall(r"∀\+?x(\d+) : (.*?) -> (?=∀|$)", binders)
     if [int(i) for i, _ in kinds] != list(range(last + 1)) or values != [f"x{i}" for i in range(last)]:
         raise ValueError("unexpected variables of the execution law")
+    inputs = f"(Target_3a_inputs{found[3]})" if found[3] else "Target_3a_inputs"
     fuel, memory, sp, room, placed = (f"x{last + i}" for i in range(1, 6))
     arguments = "(" + " +".join(["Bytes_3a_arguments", *values]) + ")" if values else "Bytes_3a_arguments"
     start = (f"(.ByteMachine_3a_Run, ((ByteModel_3a_frame {arguments} +{sp}), ((.ByteMachine_3a_Empty, ()), "
@@ -377,5 +385,7 @@ def check_statement(proof, wide):
                 f"∀{placed} : (ByteModel_3a_Framed {arguments} +{memory}) -> "
                 f"(ByteModel_3a_Answer {answer} +(.{wide[:-2]}, ()) +(ByteMachine_3a_outcome "
                 f"(ByteMachine_3a_run (.Succ, ((Nat.add {rounds} {fuel}), ())) Target_3a_code {start})) +{memory} +{sp}) =")
-    if stated != [expected]:
+    same = ("Bytes_3a_same__arguments : " + "".join(f"∀+x{i} : {kind} -> " for i, kind in kinds[:-1])
+            + f"{{(ByteModel_3a_locals {arguments}) == {inputs} : Wasm_3a_Locals}} =")
+    if stated != [expected] or [line for line in lines if line.startswith("Bytes_3a_same__arguments : ")] != [same]:
         raise ValueError("unexpected statement about bytes")

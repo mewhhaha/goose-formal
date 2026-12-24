@@ -82,11 +82,34 @@ MUTANTS = [
     ("Wasm", "Run{ls,Push{Flag{Nat.is_eq(x,0n)},s},state}", "Run{ls,Push{Flag{Nat.is_eq(x,1n)},s},state}", "models_zero64"),
 ]
 
-# Changes to a statement that Bend rejects (the first) and accepts.
+# Changes to the statements, and whether Bend accepts them. Then the command must not.
+EXTRA = ("D.Base{}", "D.Bind{9n, D.Place{0n, 0n, M.End{}}, D.Base{}}")
 STATEMENTS = [
-    [("D.Long{p1}", "D.Long{1n+p1}")],
-    [("  for +sp: Nat\n", "  for +sp: Nat\n  for no: Empty\n"), ("memory, sp, room, placed):", "memory, sp, no, room, placed):")],
+    (False, [("D.Long{p1}", "D.Long{1n+p1}")]),
+    # No run reads this local, but the premise about memory does.
+    (False, [EXTRA]),
+    (True, [EXTRA, ("== Target.inputs(p0, p1, record) :", "== D.locals(arguments(p0, p1, record)) :")]),
+    (True, [("  for +sp: Nat\n", "  for +sp: Nat\n  for no: Empty\n"), ("memory, sp, room, placed):", "memory, sp, no, room, placed):")]),
 ]
+
+# The theorem for `before` on a real memory: a record at address 8 whose
+# `stop` is 3. So the premises can hold, and the answer is the number 1.
+WITNESS = """import Base
+import ./ByteMachine.bend as Y
+import ./ByteModel.bend as D
+import ./Target.bend as Target
+import ./Bytes.bend as Bytes
+
+def memory() -> List<&2,Nat>:
+  [0n,0n,0n,0n,0n,0n,0n,0n,3n,0n,0n,0n,0n,0n,0n,0n]
+
+def placed() -> D.Framed(Bytes.arguments(3n,2n,8n),memory()):
+  (Unit{},(((((({==},Unit{}),{==}),Unit{}),(Unit{},Unit{})),Unit{})))
+
+def result() -> {Y.outcome(Y.run(10n,Target.code(),Y.Run{D.frame(Bytes.arguments(3n,2n,8n),5n),Y.Empty{},memory(),5n})) ==
+                 Y.Returned{Y.Push{Y.I32{1n},Y.Empty{}},memory(),5n} : Y.Outcome}:
+  Bytes.on_bytes(3n,2n,8n,9n,0n,memory(),5n,{==},placed())
+"""
 
 
 def bend(folder, name, *flags):
@@ -163,7 +186,10 @@ def receipts():
         folder = Path(directory)
         byte_machine.assemble(SOURCES, before, folder, record)
         written = (folder / "Bytes.bend").read_text()
-        for number, changes in enumerate(STATEMENTS):
+        (folder / "Witness.bend").write_text(WITNESS)
+        result = bend(folder, "Witness.bend", "--verdict")
+        assert not result.returncode, result
+        for number, (accepted, changes) in enumerate(STATEMENTS):
             changed = written
             for old, new in changes:
                 assert changed.count(old) == 1, old
@@ -174,7 +200,7 @@ def receipts():
                        GOOXEDO_PROOF=str(output))
             result = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=folder, env=env, stdin=subprocess.DEVNULL,
                                     capture_output=True, text=True)
-            if number:
+            if accepted:
                 assert not result.returncode, result
                 try:
                     byte_machine.check_statement(output.read_text(), "False{}")
