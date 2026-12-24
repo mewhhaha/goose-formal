@@ -174,6 +174,10 @@ export const loopFunctions = {
     },
   },
   cc_place_type: {columns: placeColumns, answer: place},
+  cache_is_hex64: {
+    text: {lengths: [64, 64, 64, 63, 65, 0], usual: "0123456789abcdef09af", other: "/:`gAF\0\x80\xff"},
+    answer: (_, text) => text.length === 64 && /^[0-9a-f]*$/.test(String.fromCharCode(...text)),
+  },
   check_global_value: {
     columns: {flags: [0, 0, 1, 1, 2, 5, 1 + 2 ** 40]},
     answer({symbols}, symbol) {
@@ -230,7 +234,7 @@ export const loopFunctions = {
 };
 
 export function loopFunction(name, call, programTables, {memory, a, s: sp}, folder) {
-  const {answer, columns = {}} = loopFunctions[name];
+  const {answer, columns = {}, text} = loopFunctions[name];
   const {projected, params, integer_slices: slices = []} =
     JSON.parse(readFileSync(join(folder, "capture.json"), "utf8")).functions[0];
   let seed = 11, faults = 0, cycles = 0;
@@ -257,6 +261,17 @@ export function loopFunction(name, call, programTables, {memory, a, s: sp}, fold
   }
 
   for (let round = 0; round < 1500; round++) {
+    if (text) {
+      const bytes = Buffer.from(memory.buffer), start = bytes.length - text.lengths[below(text.lengths.length)];
+      for (let i = start; i < bytes.length; i++) {
+        const from = below(100) ? text.usual : text.other;
+        bytes[i] = from.charCodeAt(below(from.length));
+      }
+      const before = Buffer.from(bytes), view = bytes.subarray(start);
+      compare({}, [view], [BigInt(view.length) << 32n | BigInt(start)]);
+      assert(bytes.equals(before));
+      continue;
+    }
     if (slices.length) {
       const bytes = Buffer.from(memory.buffer);
       const lists = params.map(() => Array.from({length: below(5)}, () => below(4) - 1));
@@ -307,6 +322,6 @@ export function loopFunction(name, call, programTables, {memory, a, s: sp}, fold
   // The random tables have to reach different answers and, except for a
   // search that is always in range, a read outside a table.
   assert(seen.size > 1 && [...seen.values()].reduce((x, y) => x + y) > 500, `${name}: ${[...seen]}`);
-  assert(faults > 20 || name.startsWith("coro_") || name === "cg_yield_span" || slices.length, `${name}: ${faults} faults`);
+  assert(faults > 20 || name.startsWith("coro_") || name === "cg_yield_span" || text || slices.length, `${name}: ${faults} faults`);
   console.log(name, [...seen.values()].reduce((x, y) => x + y), "answers of", seen.size, "kinds,", faults, "traps and", cycles, "cycles left out");
 }
