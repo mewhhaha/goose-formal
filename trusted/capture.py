@@ -919,9 +919,12 @@ class Capture:
         if "span" in self.evidence["functions"][0]:
             return f"W.span({args}, {bound}n)"
         if self.embedded:
-            require(bound is None and not publishes(self.evidence["functions"][0]),
-                    "unexpected walk or answer in an embedded record update")
-            return f"S.put({self.embedded['ordinal']}n, W.run({args}), S.blank())"
+            require(not publishes(self.evidence["functions"][0]), "unexpected answer in an embedded record update")
+            run = f"W.run({args})"
+            if bound is not None:
+                require(packed_bytes(self.tables.get(bound, {})), "unexpected walk in an embedded record update")
+                run = f"W.run_with({args}, 1n+S.count(p{bound}))"
+            return f"S.put({self.embedded['ordinal']}n, {run}, S.blank())"
         if self.extension:
             return f"W.run_extension({args})"
         if publishes(self.evidence["functions"][0]):
@@ -1854,7 +1857,8 @@ class Projection(GeneralLoops):
             mode, array = "inline", outer
         else:
             require(outer["kind"] == 6 and outer["size"] == 8 and outer["flags"] in (0, 4)
-                    and outer["array_kind"] == 5 and outer["count"] == -1, "expected a record slice")
+                    and (outer["array_kind"] == 5 or outer["id"] == 12 and outer["array_kind"] == 0)
+                    and outer["count"] == -1, "expected a record slice")
             mode = "slice" if outer["flags"] else "mutable"
             array = outer
         item = row(self.types, array["element"])
@@ -1864,7 +1868,7 @@ class Projection(GeneralLoops):
         require(mode != "mutable" or item["kind"] == 8 or item["id"] in (4, 5, 8, 9), "expected mutable record elements")
         if item["id"] == 6:
             self.check_type(6)
-            require(item["size"] == 1 and mode in ("inline", "dynamic"), "invalid byte buffer")
+            require(item["size"] == 1 and (mode in ("inline", "dynamic") or outer["id"] == 12), "invalid byte buffer")
             self.memory = True
             return {"mode": mode, "row": 6, "stride": 1, "fields": [], "columns": []}
         if item["id"] in (4, 5, 8, 9) or item["id"] == 1 and mode == "slice":
@@ -2965,7 +2969,10 @@ class Projection(GeneralLoops):
                 "a growth loop needs the entry condition of the checked function")
         require(not (self.flag_columns & set(slots) or found) or "keyed" in entry,
                 "expected fixed-length embedded tables")
-        require(key not in self.borrowed_rows or "keyed" in entry or "resized" in entry,
+        # A row of a record that this update only reads stays as it is.
+        read = tuple(f"G.Member{{{s}n, " for s in self.read_tables)
+        require("keyed" in entry or "resized" in entry
+                or all(tab.startswith(read) for tab in self.borrowed_rows.get(key, [])),
                 "expected fixed-length embedded tables")
         # A record passed by value may be the caller's own row. Without a
         # write, a copy and the original can't be told apart.
@@ -4900,7 +4907,9 @@ class Projection(GeneralLoops):
         for n in actions:
             # A return may follow the last action, so next does not tell.
             if n["kind"] == 10 and n is not actions[-1]:
-                require(slot in self.editable, "expected a local beside an exclusive update")
+                # Beside other records, rows are only borrowed from those. No
+                # store of this update can reach them.
+                require(slot in self.editable or slot not in self.read_tables, "expected a local beside an exclusive update")
                 local, value = self.edit_local(n, scope, slot)
                 own.add(n["symbol"])
                 parts.append(f"G.Let{{{local}n, {value},")
@@ -9885,6 +9894,12 @@ class Projection(GeneralLoops):
         arg = args[target["slots"].index(target["span"])]
         if arg["kind"] == 23:
             arg = row(self.nodes, arg["left"])
+        if arg["kind"] == 21:
+            # A text that a borrowed record holds bounds the trips as well.
+            _, table = self.member(arg, scope, indexed=True)
+            require("cursor_loop" not in target and packed_bytes(table), "expected the bytes of a borrowed record")
+            self.walk_table(self.functions[self.active[-1]], table)
+            return
         require(arg["kind"] == 17 and arg["type_id"] == 12 and arg["symbol"] in scope, "expected a direct byte slice")
         binding = self.bindings[arg["symbol"]]
         entry = self.functions[binding["owner"]]
@@ -11262,8 +11277,8 @@ class Projection(GeneralLoops):
             require(sym == -1 and n["third"] != -1, "expected a byte slice with an upper bound")
             self.memory = True
             base = row(nodes, n["left"])
-            if base["type_id"] == 12:
-                require(ty == 12, "cannot make a mutable slice from a const slice")
+            require(base["type_id"] != 12 or ty == 12, "cannot make a mutable slice from a const slice")
+            if base["type_id"] == 12 and base["kind"] != 21:
                 data = term(n["left"])
             else:
                 data, table = self.table(base, scope)

@@ -1203,7 +1203,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
         mode = "dynamic"
     elif (outer["kind"], outer["array_kind"], outer["size"], outer["flags"], outer["count"]) == (5, 3, 24, 0, -1):
         mode, array = "inline", outer
-    elif ((outer["kind"], outer["size"], outer["array_kind"], outer["count"]) == (6, 8, 5, -1)
+    elif ((outer["kind"], outer["size"], outer["array_kind"], outer["count"]) == (6, 8, 0 if outer["id"] == 12 else 5, -1)
           and outer["flags"] in (0, 4)):
         mode, array = ("slice" if outer["flags"] else "mutable"), outer
         if mode == "mutable" and types[outer["element"]]["kind"] != 8 and outer["element"] not in (4, 5, 8, 9):
@@ -1216,7 +1216,8 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
     append = extended or any(call["id"] not in idle for call in array_calls("push", nodes, tokens, field, views))
     record = types[array["element"]]
     if record["id"] == 6:
-        if (mode == "slice" or tuple(record[k] for k in ("kind", "count", "flags", "size")) != (3, 8, 1, 1)
+        if (mode not in ("inline", "dynamic") and outer["id"] != 12
+                or tuple(record[k] for k in ("kind", "count", "flags", "size")) != (3, 8, 1, 1)
                 or any(t["storage"] or t["tail"] != -1 or t["length_storage"] != -1
                        for t in (outer, array, record))):
             raise ValueError("invalid byte storage")
@@ -3540,7 +3541,15 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             # The bound of a slice is its position in the function. A record
             # in front of it stands for all of its observed fields.
             formal = walk + len(fields) - 1 if records else walk
-            if not span and walk in tables:
+            inner = [f for f in map(nested_field, records) if f]
+            if inner and not span and packed_bytes(tables.get(walk, {})):
+                # A text that another record holds bounds the loops that
+                # write the embedded cells.
+                key = nat(inner[0]["ordinal"], 8191)
+                visits = constructor("Succ", f"(Semantics_3a_count x{walk})")
+                runner = f"(Wasm_3a_run__with Target_3a_code {slots} x{m} {visits})"
+                runner = f"(Semantics_3a_put {key} {runner} Semantics_3a_blank)"
+            elif not span and walk in tables:
                 runner = f"(Wasm_3a_walk Target_3a_code {slots} x{m} x{walk})"
             elif ((not records or span and len(records) == 1 and walk > 0) and len(fields) <= formal < count
                   and (params[formal] in slices or memory and params[formal] == 12)):
