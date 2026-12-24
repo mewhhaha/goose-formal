@@ -62,7 +62,7 @@ def verify():
 
 
 def refused(work, compiler):
-    """A tail that needs a loop of its own, and a tail that would grow without bound."""
+    """A tail that would grow without bound or change a table. Only the general rule reads a loop in a tail."""
     many = "\n".join(f"    if b {{ x = {i}; y = {i + 1}; }}" for i in range(16))
     bad = work / "falls.goose"
     bad.write_text(f"""struct State {{ used: i64, extra: i64 }}
@@ -124,5 +124,5 @@ fn shadows(a: i64, b: bool, c: bool) -> i64 {{
         else:
             raise AssertionError(f"accepted {name}")
         run = subprocess.run([ROOT / "gooxedo", "model", bad, name], capture_output=True, text=True)
-        assert run.returncode == 1 and "Traceback" not in run.stderr, run.stderr
-    print("refused loops and unbounded copies behind a branch")
+        assert run.returncode == (0 if name == "loops" else 1) and "Traceback" not in run.stderr, run.stderr
+    print("refused table effects and unbounded copies behind a branch")
