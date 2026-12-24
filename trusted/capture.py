@@ -3995,8 +3995,7 @@ class Projection(GeneralLoops):
                             "expected a returned number")
                     return done(f"G.Return{{{answer(self.term(value['id'], scope))}}}")
             if self.steps and value is None and self.only_computes(n, scope):
-                require(final or not self.can_return([n]) and not self.loop_returns(n), "return inside a nested branch")
-                self.compute_locals(fn, n, scope, entry, steps, answer)
+                self.compute_locals(fn, n, scope, entry, steps, answer, final)
                 continue
             if n["kind"] == 27:
                 require(n["type_id"] == 0 and n["coerced_type"] == n["captures"] == -1
@@ -4122,21 +4121,18 @@ class Projection(GeneralLoops):
         require(not final or not entry["results"], "missing final return")
         return done(answer())
 
-    def loop_returns(self, n):
-        """Whether a loop in this statement can end the function."""
-        return any(k["kind"] in (28, 29) and any(m["kind"] == 33 for m in self.below(k)) for k in self.below(n))
-
     def only_computes(self, n, scope):
         """Whether a statement changes nothing but locals: a loop, an assignment to a name, or an if around them."""
         if n["kind"] not in (27, 28, 29, 36):
             return False
         inside = [*self.below(n)]
         changes = [m for m in inside if m["kind"] == 36]
-        if any(row(self.nodes, m["left"])["kind"] != 17 for m in changes) or self.emits(n):
+        if any(row(self.nodes, m["left"])["kind"] != 17 for m in changes) or any(
+                m["kind"] == 20 and self.emission_role(m) in EMITTED for m in inside):
             return False
         return any(m["kind"] in (28, 29) for m in inside) or any(row(self.nodes, m["left"])["symbol"] in scope for m in changes)
 
-    def compute_locals(self, fn, n, scope, entry, steps, answer):
+    def compute_locals(self, fn, n, scope, entry, steps, answer, final):
         """Run such a statement as one value: the locals that it changes.
 
         If it can return, the value is a pair of a flag and either the answer
@@ -4147,6 +4143,7 @@ class Projection(GeneralLoops):
         changed = sorted({self.bindings[row(self.nodes, m["left"])["symbol"]]["slot"] for m in inside
                           if m["kind"] == 36 and row(self.nodes, m["left"])["symbol"] in scope})
         returns = any(m["kind"] == 33 for m in inside)
+        require(final or not returns, "return inside a nested branch")
         if "loops" not in entry:
             require(not entry["index"], "expected loops in the checked function")
             self.start_loops(fn)
