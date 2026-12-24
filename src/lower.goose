@@ -1000,7 +1000,7 @@ fn answer_slot(ir: IR, f: Node) -> i64 {
     if f.first < 0 || f.left < 0 || f.right < 0 || ir.nodes[f.left].next >= 0 { return -1; }
     let result = ir.nodes[f.left].ty;
     if result != BOOL && ((result != I32 && result != I64 && result != U64) ||
-                          !plain_update(ir, ir.nodes[f.right].first)) { return -1; }
+                          !plain_update(ir, ir.nodes[f.right].first) || counter_start(ir, f, COUNTER_DEPTH) >= 0) { return -1; }
     var todo: i64[>..] = [ir.nodes[f.right].first];
     var output = -1;
     while todo.len > 0 {
