@@ -5,6 +5,7 @@ import ./Edges.bend as E
 import ./Positive.bend as P
 import ./Semantics.bend as S
 import ./Signed.bend as Z
+import ./Visits.bend as V
 
 # A loop over the elements of a table starts with one round more than the
 # table has elements. Its index and its remaining rounds always add up to
@@ -107,3 +108,13 @@ def next(+rest: Nat, +at: Nat, +size: Nat, +small: {Z.high(63n,size) == False{} 
   turn(at,rest,
     %Equal.sym(Nat,Nat.add(at,rest),size,left) : {Z.high(63n,_) == False{} : Bool}
     small)
+
+# An index below the size, in the form of the comparison itself.
+def less(c: Cmp, below: {Cmp.is_lt(c) == True{} : Bool}) -> {c == LT{} : Cmp}:
+  match c:
+    case LT{}:
+      {==}
+    case EQ{}:
+      Empty.absurd({EQ{} == LT{} : Cmp},V.never(below))
+    case GT{}:
+      Empty.absurd({GT{} == LT{} : Cmp},V.never(below))

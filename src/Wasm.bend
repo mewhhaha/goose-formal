@@ -4684,6 +4684,26 @@ def rounds_left(n: Nat, +width: Nat, +body: Code) -> Code:
 def all_rounds(b: Code, +n: Nat, +width: Nat, body: Code) -> Code:
   Bool.pick(Code,returns(b),round_mark(width,rounds_left(n,width,body)),exhausted())
 
+def has_loop(c: Code) -> Bool:
+  match c:
+    case End{}: False{}
+    case Step{op,t}: has_loop(t)
+    case Block{b,t}: Bool.or(has_loop(b),has_loop(t))
+    case Loop{b,t}: True{}
+    case Call{i,n,b,t}: has_loop(t)
+    case IfVoid{b,t}: Bool.or(has_loop(b),has_loop(t))
+    case IfElse{x,y,t}: Bool.or(has_loop(x),Bool.or(has_loop(y),has_loop(t)))
+    case If32{x,y,t}: Bool.or(has_loop(x),Bool.or(has_loop(y),has_loop(t)))
+    case If64{x,y,t}: Bool.or(has_loop(x),Bool.or(has_loop(y),has_loop(t)))
+
+# Running no code gives a branch back at once, but waits for a run that is
+# not known yet. Behind a loop, rounds would then not all have one form. An
+# empty block changes nothing and treats both in the same way.
+def behind(b: Code, t: Code) -> Code:
+  match t:
+    case End{}: Bool.pick(Code,has_loop(b),Block{End{},End{}},End{})
+    case other: other
+
 # Copy each loop body as often as its limit says, on every entry. The code
 # traps when it needs another copy. A listed callee gets its own limits.
 # Other callees, such as the address resolver, keep their loops.
@@ -4691,14 +4711,14 @@ def with_trips(c: Code, +width: Nat, +trips: Trips, +callees: Callees) -> Code:
   match c:
     case End{}: End{}
     case Step{op,t}: Step{op,with_trips(t,width,trips,callees)}
-    case Block{+b,t}: Block{with_trips(b,width,trips,callees),with_trips(t,width,trips_left(b,trips),callees)}
+    case Block{+b,t}: Block{with_trips(b,width,trips,callees),behind(b,with_trips(t,width,trips_left(b,trips),callees))}
     case Loop{+b,t}:
       Bool.pick(Code,is_kept(trips),Loop{b,with_trips(t,width,trips_after(trips),callees)},
         all_rounds(b,trip_count(trips),width,with_trips(b,width,trips_inside(trips),callees)))
     case Call{+i,n,+b,t}:
       Call{i,n,Bool.pick(Code,has_trips(i,callees),with_trips(b,callee_width(i,callees),callee_trips(i,callees),callees),b),
         with_trips(t,width,trips,callees)}
-    case IfVoid{+b,t}: IfVoid{with_trips(b,width,trips,callees),with_trips(t,width,trips_left(b,trips),callees)}
+    case IfVoid{+b,t}: IfVoid{with_trips(b,width,trips,callees),behind(b,with_trips(t,width,trips_left(b,trips),callees))}
     case IfElse{+x,+y,t}:
       +after = trips_left(x,trips)
       IfElse{with_trips(x,width,trips,callees),with_trips(y,width,after,callees),with_trips(t,width,trips_left(y,after),callees)}
