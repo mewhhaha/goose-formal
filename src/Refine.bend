@@ -893,6 +893,8 @@ def execute_simulation(e, env, m):
       execute_simulation(x, env, m)
     case G.Length{x}:
       unary(~S.length, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
+    case G.Part{x}:
+      unary(~S.part, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.Call{id, frame}:
       execute_simulation(frame, env, m)
     case G.Index{x, y}:

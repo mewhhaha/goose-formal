@@ -595,7 +595,9 @@ def condition(expr, args):
             require(column in args, f"unknown or unobserved column {expr[3]!r}")
             domain, ordinal = args[column]
         kind, key = condition(expr[2], args)
-        require(kind in ("i32", "i64"), "cell expects a signed row index")
+        # An unsigned column can hold an index as well.
+        indirect = kind == "word" and isinstance(expr[2], list) and expr[2][0] == "cell"
+        require(kind in ("i32", "i64") or indirect, "cell expects a signed row index or an unsigned column")
         if kind == "i32":
             key = ("G.Widen32", key)
         cell = ("G.Column", field, ("G.Pair", key, ("G.Integer", ordinal)))

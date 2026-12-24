@@ -102,6 +102,7 @@ type Expr is Data:
   ScratchByte{byte: Nat, padding: Nat}
   CursorPrefix{result: Nat}
   ZeroBytes{count: Nat}
+  Part{slice: Expr}
   CursorSuffix{data: Nat, start: Nat}
   SignedText{value: Nat}
   SliceGroups{signed: Bool, dest: Nat, offset: Nat, input: Nat}
@@ -462,6 +463,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.word(n)
     case Length{xs}:
       S.length(execute(xs, env, policy))
+    case Part{xs}:
+      S.part(execute(xs, env, policy))
     case Index{x, y}:
       S.apply(~S.index, execute(x, env, policy), execute(y, env, policy))
     case Column{x, y}:
@@ -644,6 +647,8 @@ def expands(e: Expr, +fixed: Bool, +tables: Bool) -> Bool:
     case Update{symbol, ordinal, value}:
       expands(value,fixed,tables)
     case Length{slice}:
+      expands(slice,fixed,tables)
+    case Part{slice}:
       expands(slice,fixed,tables)
     case Index{slice, at}:
       Bool.or(expands(slice,fixed,tables),expands(at,fixed,tables))
@@ -925,6 +930,8 @@ def unfold(+n: Nat, +scoped: Bool, e: Expr, +env: Env) -> Expr:
       Update{symbol, ordinal, unfold(n,scoped,value,env)}
     case _ Length{slice}:
       Length{unfold(n,scoped,slice,env)}
+    case _ Part{slice}:
+      Part{unfold(n,scoped,slice,env)}
     case _ Index{slice, at}:
       Index{unfold(n,scoped,slice,env), unfold(n,scoped,at,env)}
     case _ Column{table, address}:

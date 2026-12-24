@@ -202,6 +202,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Constant{slot, n}
     case G.Length{x}:
       G.Length{enforce(x, rules)}
+    case G.Part{x}:
+      G.Part{enforce(x, rules)}
     case G.Index{x, y}:
       G.Index{enforce(x, rules), enforce(y, rules)}
     case G.Column{x, y}:

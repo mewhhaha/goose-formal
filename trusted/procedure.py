@@ -9,6 +9,8 @@ that does not fit the code.
 """
 import re
 
+from .capture import record_output, record_positions
+
 TOKEN = re.compile(r"\s*(?:([A-Za-z_][\w.]*)|(\d+)n?|(.))")
 ROOM = {"choice": 11}
 NOTHING, BYTES, SCALARS = None, ("Buffer",), ("Scalars",)
@@ -75,9 +77,9 @@ class Trace:
     a constant was subtracted, which only removing a row does.
     """
 
-    def __init__(self, tables, callees):
+    def __init__(self, tables, callees, place):
         self.tables, self.callees = tables, callees
-        self.locals, self.stack = {0: ("record", 0)}, []
+        self.locals, self.stack = {place: ("record", 0)}, []
 
     def pop(self):
         return self.stack.pop() if self.stack else NOTHING
@@ -193,8 +195,8 @@ class Trace:
 
 
 class Planner:
-    def __init__(self, tables, callees):
-        self.trace = Trace(tables, callees)
+    def __init__(self, tables, callees, place):
+        self.trace = Trace(tables, callees, place)
         self.callees = callees
         self.opened = {}
 
@@ -346,14 +348,14 @@ def plan(captured, bodies, located, indices, main, space, frames):
     """The plan of a procedure with its nesting depth, reserved bytes, rows and stack."""
     own, peaks = frames
     functions = captured.evidence["functions"]
-    offsets = {f["ordinal"]: f["offset"] for f in captured.fields}
+    offsets = {f["ordinal"]: f["offset"] for f in captured.written_fields}
     names = {i: located[i][1]["name"] for i in bodies}
 
     def effect(fn, compiled):
         """The plan of one function, over the fields that it uses itself."""
         emission = fn["emission"]
         code = offsets[emission["code"]]
-        tables = {f["offset"]: "code" if f["offset"] == code else "rows" for f in captured.fields if f.get("table")}
+        tables = {f["offset"]: "code" if f["offset"] == code else "rows" for f in captured.written_fields if f.get("table")}
         callees, depth, stack = {}, 0, 0
         for item in emission["calls"]:
             callee = functions[item["function"]]
@@ -366,7 +368,8 @@ def plan(captured, bodies, located, indices, main, space, frames):
             if index not in callees:
                 name = names[index]
                 callees[index] = "resolve" if name.startswith("$resolve") else "none"
-        planner = Planner(tables, callees)
+        positions = record_positions(fn)
+        planner = Planner(tables, callees, positions[record_output(fn)])
         steps, _ = planner.steps(planner.items(nodes(parse(bodies[compiled].code))), None, code)
         room = reserved(emission)
         # A callee runs above the frame of its caller.
@@ -408,7 +411,7 @@ def plan(captured, bodies, located, indices, main, space, frames):
             operands.append(natural(capacity(item, callee)))
             name = "LendSaved" if kind == "saved" else "LendEvents"
         elif kind == "local":
-            field = next(f for f in captured.fields if f["offset"] in want and f.get("table"))["offset"]
+            field = next(f for f in captured.written_fields if f["offset"] in want and f.get("table"))["offset"]
             rows[field], name, operands = 1, "LendLocal", [natural(field)]
         elif kind in ("bytes", "constant"):
             name = "LendBytes" if kind == "bytes" else "LendConstant"

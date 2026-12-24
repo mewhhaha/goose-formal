@@ -37,7 +37,7 @@ READS = set("""
     SearchVia Search LinkedRows GuardedRows Chain Follow Walk Span Across Endpoint Limit Slice While
     EmptyBytes EmptyView Literal EmptyRow MaskWord RowCell Linked Unsigned Narrow CheckedNarrow Shr SignedShr
     Loop RankedTree DepthTree Deep Rounds Expanded Ranked Limited LimitedRows Recur ShortFold Fold ScratchByte
-    CursorPrefix ZeroBytes CursorSuffix SignedText Each Step Pair First Second From32 Ctz64 From64 To32 To64
+    CursorPrefix ZeroBytes Part CursorSuffix SignedText Each Step Pair First Second From32 Ctz64 From64 To32 To64
     Demote Promote Ordered WrapI8 WrapI16 Widen16 Cast32 Widen32 CheckedSigned Reinterpret Call CastU64
     WrapU64 Not Compute32 Compute Binary If Let Return Block Share
     Below ShortCells Trail Widen8 CastInt FloatBytes NoRows
