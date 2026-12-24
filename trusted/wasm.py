@@ -10,8 +10,8 @@ from pathlib import Path
 import re
 
 from . import procedure
-from .capture import (called_queries, chain, leaves, limited_queries, nested_entry, nested_queries,
-                      output_bytes, packed_bytes, projected_records, row, value_positions)
+from .capture import (by_value, called_queries, chain, leaves, limited_queries, nested_entry, nested_queries,
+                      output_bytes, packed_bytes, projected_records, read_only, row, value_positions)
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
                      initialized_output, output_imports, saves_page_mark, scan_binding, skip_body)
 from .obligations import offset_cases
@@ -39,7 +39,8 @@ def locate(ir, function, source, indices, module):
                "unsupported Wasm32 cursor layout")
 
     for record in projected_records(function):
-        expect(ir["pointer_bytes"] == 4 and ir["types"][record["id"]]["size"] == 4,
+        expect(ir["pointer_bytes"] == 4
+               and ir["types"][record["id"]]["size"] == (record["bytes"] if by_value(record) else 4),
                "expected a Wasm32 record reference")
     if writer := function.get("writer"):
         expect(ir["pointer_bytes"] == 4 and ir["types"][writer["id"]]["size"] == 4
@@ -88,6 +89,8 @@ class Static:
     empty_views: bool = False
     views: set | None = None
     streams: list | None = None
+    # Error messages are as long as stream payloads.
+    messages: bool = False
 
 
 def short_negative(*groups):
@@ -209,7 +212,7 @@ def instruction(r, op, images=None, byte_result=False, runtime=False):
         mask = n & (n - 1) == 0 and r.data[r.i:r.i+1] == b"\x83"
         if images and images.empty_views and 8192 <= n < 1 << 20 and not mask:
             return f"EmptyView{{{n & 127}n, {n >> 7 & 127}n, {n >> 14}n}}"
-        if images and images.views is not None and 1 <= n >> 32 <= (4095 if images.streams else 48):
+        if images and images.views is not None and 1 <= n >> 32 <= (4095 if images.streams or images.messages else 48):
             address, width = n & 0xFFFFFFFF, n >> 32
             if address < 1 << 20:
                 images.views.add((address, width))
@@ -236,6 +239,9 @@ def instruction(r, op, images=None, byte_result=False, runtime=False):
     if op == 0x2e:
         expect((r.u32(), r.u32()) == (1, 0), "unsupported signed i16 load")
         return "LoadS16{}"
+    if op in (0x38, 0x39):
+        expect((r.u32(), r.u32()) == (op - 0x36, 0), "unsupported floating-point store")
+        return "StoreF32{}" if op == 0x38 else "StoreF64{}"
     if op in (0x28, 0x36):
         align, offset = r.u32(), r.u32()
         if runtime and op == 0x28 and align == 0 and offset < 128:
@@ -640,13 +646,17 @@ class Target:
         first = 0
         slots = {}
         for index, layout in enumerate(capture.records):
-            writable = ((not capture.results or capture.receiver is not None) and not capture.emission and not capture.evidence["functions"][0].get("guarded_push")
+            writable = ((not capture.results or capture.receiver is not None or capture.rebuild) and capture.report is None and not capture.emission and not capture.evidence["functions"][0].get("guarded_push")
                         and not capture.writer and not (capture.link and index == 0) and (capture.revision is None or capture.slice_edit)
                         and capture.receiver in (None, index) and (not capture.stores or index in capture.stores)
-                        and not layout["name"].startswith("const "))
+                        and not read_only(layout))
             cells = inner = "W.Unknown{}"
             stored = None
-            for i, field in reversed(list(enumerate(leaves(layout), first))):
+            order = list(enumerate(leaves(layout), first))
+            if capture.evidence["functions"][0].get("guarded_push"):
+                # The machine starts from the reserved table of the first cell.
+                order.sort(key=lambda item: not item[1].get("table", {}).get("append"))
+            for i, field in reversed(order):
                 if table := field.get("table"):
                     columns = column_slots(table["columns"])
                     if "procedure" in self.metadata:
@@ -682,7 +692,8 @@ class Target:
                         slot = f"W.Inline{{{slot}}}"
                 else:
                     tag = {1: "Flag", 4: "Full32", 8: "Full32", 6: "Small", 5: "Long", 9: "Long"}[field["type"]]
-                    slot = f"W.{tag}{{p{i}}}"
+                    value = f"S.bits64(p{i})" if capture.masked_field(field) else f"p{i}"
+                    slot = f"W.{tag}{{{value}}}"
                 if "reference" in field:
                     stored = field["reference"]["offset"]
                     inner = f"W.Cell{{{field['offset']}n, {slot}, {inner}}}"
@@ -813,7 +824,7 @@ class Target:
             if writer.get("record"):
                 definitions += f"\n\ndef growth_images() -> W.Slot:\n  {images}"
             loops = {f["function"] for f in capture.evidence["functions"]
-                     if f.get("writer", {}).get("loop_bound")}
+                     if any(f.get("writer", {}).get(k) for k in ("loop_bound", "scratch_loops"))}
             candidates = [b["function_index"] for b in (self.metadata, *self.metadata["callees"])
                           if b["name"] in loops]
             for k, index in enumerate(candidates):
@@ -1091,6 +1102,9 @@ def writer_space(ir, functions, index=0):
     suffixes = {x["append"]: x["bytes"] for x in fills}
     fills = {x["loop"] for x in fills}
     limits = {f["root"]: f.get("writer", {}).get("loop_bound") for f in functions}
+    # Blocks of a record field writer. Their conditions can appear between
+    # calls and need not return.
+    fields = {nodes[functions[0]["root"]]["right"]} if "sequence" in functions[0].get("emission", {}) else set()
 
     def reservation(root):
         if root in sizes:
@@ -1130,6 +1144,8 @@ def writer_space(ir, functions, index=0):
             n = nodes[index]
             if n["kind"] == 11:
                 return block(index)
+            if fields and nodes[n["right"]]["kind"] == 11 and root == functions[0]["root"]:
+                fields.update(n[k] for k in ("right", "third") if n[k] >= 0)
             expect(n["kind"] == 27, "expected terminal writer condition")
             a, xs = choice(n["right"])
             b, ys = choice(n["third"]) if n["third"] >= 0 else (0, [])
@@ -1143,7 +1159,18 @@ def writer_space(ir, functions, index=0):
             for stmt in chain(nodes, nodes[body]["first"]):
                 if stmt["kind"] in (10, 36) or stmt["id"] in fills:
                     continue
-                if stmt["kind"] == 27:
+                if stmt["kind"] == 27 and fields and body in fields:
+                    actions = list(chain(nodes, nodes[stmt["right"]]["first"]))
+                    fields.update(stmt[k] for k in ("right", "third") if stmt[k] >= 0)
+                    added, used = choice(stmt["id"])
+                    lengths.extend(used)
+                    if actions and actions[-1]["kind"] == 33:
+                        early = max(early, size + added)
+                    else:
+                        size += added
+                elif stmt["kind"] == 33 and stmt["first"] < 0:
+                    expect(fields and body in fields, "unexpected empty writer return")
+                elif stmt["kind"] == 27:
                     actions = list(chain(nodes, nodes[stmt["right"]]["first"]))
                     if actions[-1]["kind"] == 33 and len(actions) == 2:
                         added, used = amount(actions[0])
@@ -1324,6 +1351,7 @@ def decode(ir, captured, source, indices, module):
                and sorted(nested.values()) == [1, 2], "expected three recursive loops and two nested queries")
     bodies = {}
     active = set()
+    reporter = None
     empty_views = any(n["kind"] == 14 for n in captured.evidence["nodes"])
     images = (Static({g["address"] for g in captured.globals}, set(), empty_views)
               if captured.writer or captured.globals or empty_views else None)
@@ -1333,9 +1361,16 @@ def decode(ir, captured, source, indices, module):
         if functions[0].get("output_globals"):
             meta["output_globals"] = initialized_output(module, functions[0])
         images = Static(set(), set(), empty_views, set(), meta["streams"])
+    elif (captured.emission and "sequence" in captured.emission
+          or captured.writer and captured.writer.get("deferred")):
+        images = Static(set(), set(), empty_views, set())
     elif captured.trace is not None:
         meta["streams"] = output_imports(module)
         images = Static(set(), set(), empty_views, set(), meta["streams"])
+    elif captured.report is not None:
+        expect(captured.report in indices, "error reporter has no Wasm binding")
+        reporter = meta["report"] = indices[captured.report]
+        images = Static(set(), set(), empty_views, set(), messages=True)
     elif empty_views:
         strings = {n["token"] for n in captured.evidence["nodes"] if n["kind"] == 14}
         if any(t["id"] in strings and t["text"] != '""' for t in captured.evidence["tokens"]):
@@ -1359,6 +1394,9 @@ def decode(ir, captured, source, indices, module):
             calls = []
 
             def call(j):
+                if j == reporter:
+                    # The one call without a quoted body. The proof ends there.
+                    return None
                 if i == j and ((recursive and i == main) or i in nested):
                     arity = len(functions[0]["params"]) if i == main else arities[i]
                     calls.append([j, arity])
@@ -1411,8 +1449,16 @@ def decode(ir, captured, source, indices, module):
         expect(buffers == 1 or (buffers == 0 and returned_slice and images and images.views),
                "returned view needs one input buffer or static literals")
     if images and images.views:
-        meta["static_views"] = [module.image(a, n, output="streams" in meta) for a, n in sorted(images.views)]
-    if emission := captured.emission:
+        meta["static_views"] = [module.image(a, n, output="streams" in meta or "report" in meta) for a, n in sorted(images.views)]
+    emission = captured.emission
+    if emission and "sequence" in emission:
+        # The flat proof inputs place the record's fields first.
+        spare, lengths = writer_space(ir, functions)
+        expect(spare <= 8191, "writer exceeds supported reservation")
+        meta["spare_bytes"] = spare
+        if lengths:
+            meta["spare_lengths"] = [i + len(captured.fields) - 1 for i in lengths]
+    elif emission:
         if emission.get("procedure"):
             targets, spaces = [], []
         elif "calls" in emission:

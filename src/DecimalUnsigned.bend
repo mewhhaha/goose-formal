@@ -15,7 +15,7 @@ def entry(+limit: Nat,ptr: Nat,+xs: List<&2,Nat>,+x: Nat,+m: Nat) -> S.Value:
 
 # Both keep the round limit abstract, so no turn of the loop runs here.
 def emitted(+limit: Nat,+ptr: Nat,+xs: List<&2,Nat>,+x: Nat,+m: Nat) ->
-  {W.run_with(T.code(),T.inputs(xs,x,ptr),m,limit) == entry(limit,ptr,xs,B.low(64n,x),m) : S.Value}:
+  {W.run_with(T.writer0(),Loop.frame(xs,x,ptr),m,limit) == entry(limit,ptr,xs,B.low(64n,x),m) : S.Value}:
   {==}
 
 def single(+x: Nat,+xs: List<&2,Nat>,few: {Nat.is_lt(x,10n) == True{} : Bool}) ->
@@ -63,9 +63,9 @@ def entered(+limit: Nat,+ptr: Nat,+xs: List<&2,Nat>,+x: Nat,+m: Nat,
   pick(x,xs,H.section(Nat.add(limit,11n),Loop.ops(),Loop.site(),Loop.rest(),ptr,xs,x,m,limit),done)
 
 def bounded(+limit: Nat,+ptr: Nat,+xs: List<&2,Nat>,+x: Nat,+m: Nat,rounds: {21n == Nat.add(limit,11n) : Nat}) ->
-  {W.run_with(T.code(),T.inputs(xs,x,ptr),m,limit) == Loop.result(xs,D.text(B.low(64n,x))) : S.Value}:
+  {W.run_with(T.writer0(),Loop.frame(xs,x,ptr),m,limit) == Loop.result(xs,D.text(B.low(64n,x))) : S.Value}:
   +v = B.low(64n,x)
-  Equal.trans(S.Value,W.run_with(T.code(),T.inputs(xs,x,ptr),m,limit),entry(limit,ptr,xs,v,m),Loop.result(xs,D.text(v)),
+  Equal.trans(S.Value,W.run_with(T.writer0(),Loop.frame(xs,x,ptr),m,limit),entry(limit,ptr,xs,v,m),Loop.result(xs,D.text(v)),
     emitted(limit,ptr,xs,x,m),
     entered(limit,ptr,xs,v,m,Loop.long(Nat.add(limit,11n),ptr,xs,v,m,limit,rounds,B.low_fits(64n,x))))
 
@@ -75,7 +75,7 @@ law correct:
   for +x: Nat
   for +ptr: Nat
   for +m: Nat
-  {W.run(T.code(),T.inputs(xs,x,ptr),m) == S.Good{S.Buffer{xs,D.text(B.low(64n,x))}} : S.Value}
+  {W.run(T.writer0(),Loop.frame(xs,x,ptr),m) == S.Good{S.Buffer{xs,D.text(B.low(64n,x))}} : S.Value}
 
 def correct(xs,x,ptr,m):
   bounded(10n,ptr,xs,x,m,{==})

@@ -129,14 +129,45 @@ export function indexKey(call, memory, programTables, signature, wasm) {
   console.log("opt_index_key_into matched", JSON.stringify(totals));
 }
 
-// A member can only name a stable base. A name is always a path, and its
-// flag says whether the slice it holds can change.
-export function arrayPath(call, memory, programTables, signature, wasm) {
-  const o = 541, facts = 601, state = 1201;
+// Follow opt_array_path_into with checked reads. It returns the kind of
+// path that it published into the state record.
+function publishPath(out, state, {nodes, types, symbols, flags}, node) {
   const read = (rows, i) => {
     if (i < 0 || i >= rows.length) throw new RangeError("missing row");
     return rows[i];
   };
+  const unwrap = i => {
+    while (i >= 0 && read(nodes, i).kind === 18 && nodes[i].integer === 23n) i = nodes[i].left;
+    return i;
+  };
+  const symbol = state + 229, field = state + 237, constant = state + 245;
+  const miss = () => { out.writeBigInt64LE(-1n, symbol); return "miss"; };
+  const i = unwrap(Number(node));
+  if (i < 0) return miss();
+  const n = nodes[i];
+  if (n.kind === 17 && n.symbol >= 0) {
+    const s = n.symbol, {flags: bits, type} = read(symbols, s);
+    out.writeBigInt64LE(BigInt(s), symbol);
+    out.writeBigInt64LE(-1n, field);
+    out[constant] = Number(!(bits & 10n) && type >= 0n && read(types, Number(type)).kind === 6n &&
+      s < flags.length && !(flags[s] & 6));
+    return out[constant] ? "constant" : "changing";
+  }
+  if (n.kind !== 21 || n.symbol < 0 || n.left < 0) return miss();
+  const base = unwrap(n.left);
+  if (base < 0 || nodes[base].kind !== 17 || nodes[base].symbol < 0) return miss();
+  const s = nodes[base].symbol;
+  if (s >= flags.length || flags[s] & 6 || read(symbols, s).flags & 2n || symbols[s].type < 0n) return miss();
+  out.writeBigInt64LE(BigInt(s), symbol);
+  out.writeBigInt64LE(BigInt(n.symbol), field);
+  out[constant] = 0;
+  return "member";
+}
+
+// A member can only name a stable base. A name is always a path, and its
+// flag says whether the slice it holds can change.
+export function arrayPath(call, memory, programTables, signature, wasm) {
+  const o = 541, facts = 601, state = 1201;
   let seed = 206;
   const pick = xs => {
     seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
@@ -158,39 +189,13 @@ export function arrayPath(call, memory, programTables, signature, wasm) {
     bytes.writeUInt32LE(facts, o);
     bytes.writeUInt32LE(flags.length, o + 4);
     flags.forEach((flag, i) => bytes.writeUInt32LE(flag, facts + 16 * i));
-    const unwrap = i => {
-      while (i >= 0 && read(nodes, i).kind === 18 && nodes[i].integer === 23n) i = nodes[i].left;
-      return i;
-    };
     for (const node of [-1n, 0n, 3n, 4n, 5n, 6n, 7n, 1n << 32n]) {
       const expected = Buffer.from(bytes);
       checkRecordOutput({signature, wasm}, memory, [p, o, state], state);
       let kind = "miss";
       const answer = compare(() => call(p, o, state, node), memory, expected, out => {
-        const symbol = state + 229, field = state + 237, constant = state + 245;
-        const miss = () => { out.writeBigInt64LE(-1n, symbol); return false; };
-        const i = unwrap(Number(node));
-        if (i < 0) return miss();
-        const n = nodes[i];
-        if (n.kind === 17 && n.symbol >= 0) {
-          const s = n.symbol, {flags: bits, type} = read(symbols, s);
-          out.writeBigInt64LE(BigInt(s), symbol);
-          out.writeBigInt64LE(-1n, field);
-          out[constant] = Number(!(bits & 10n) && type >= 0n && read(types, Number(type)).kind === 6n &&
-            s < flags.length && !(flags[s] & 6));
-          kind = out[constant] ? "constant" : "changing";
-          return true;
-        }
-        if (n.kind !== 21 || n.symbol < 0 || n.left < 0) return miss();
-        const base = unwrap(n.left);
-        if (base < 0 || nodes[base].kind !== 17 || nodes[base].symbol < 0) return miss();
-        const s = nodes[base].symbol;
-        if (s >= flags.length || flags[s] & 6 || read(symbols, s).flags & 2n || symbols[s].type < 0n) return miss();
-        out.writeBigInt64LE(BigInt(s), symbol);
-        out.writeBigInt64LE(BigInt(n.symbol), field);
-        out[constant] = 0;
-        kind = "member";
-        return true;
+        kind = publishPath(out, state, {nodes, types, symbols, flags}, node);
+        return kind !== "miss";
       });
       totals[answer === undefined ? "fault" : kind]++;
       assert(expected.copy(bytes) === bytes.length);
@@ -198,4 +203,90 @@ export function arrayPath(call, memory, programTables, signature, wasm) {
   }
   assert(Object.values(totals).every(n => n > 50), JSON.stringify(totals));
   console.log("opt_array_path_into matched", JSON.stringify(totals));
+}
+
+// The length of an array is the call len(a) or the member a.len. Both
+// name the path of a, and every other node is a miss.
+export function lenTarget(call, memory, programTables, tableHeader, signature, wasm) {
+  const o = 541, facts = 601, state = 1201, tokenRows = 1601, text = 1931;
+  const read = (rows, i) => {
+    if (i < 0 || i >= rows.length) throw new RangeError("missing row");
+    return rows[i];
+  };
+  let seed = 1768;
+  const pick = xs => {
+    seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+    return xs[(seed >>> 16) % xs.length];
+  };
+  const letters = Buffer.from("xlenlens");
+  // The last three rows are not slices of the text.
+  const tokens = [[1, 4], [4, 7], [1, 3], [4, 8], [0, 3], [2, 2], [3, 1], [-1, 2], [4, 9]];
+  const totals = {called: 0, member: 0, unnamed: 0, spelling: 0, miss: 0, fault: 0};
+  for (let round = 0; round < 3000; round++) {
+    const types = Array.from({length: 3}, () => ({kind: pick([6n, 6n, 7n])}));
+    const symbols = Array.from({length: 5}, () => ({type: pick([0n, 1n, 1n, 2n, 2n, -1n, 9n]),
+      flags: pick([0n, 64n, 64n, 66n, 72n]), index: pick([21n, 21n, 21n, 21n, 20n, 21n + (1n << 32n)])}));
+    const flags = Array.from({length: pick([3, 5, 5, 6])}, () => pick([0, 0, 0, 1, 2, 4]));
+    const nodes = Array.from({length: 8}, (_, i) => ({
+      kind: i < 3 ? pick([17, 17, 17, 18]) : i < 5 ? pick([17, 18, 21, 21]) : pick([20, 20, 21, 21, 18]),
+      integer: pick([23n, 23n, 23n, 22n]), token: pick([0, 0, 1, 1, 1, 2, 3, 4, 5, 6, 7, 8, -1, 9]),
+      first: pick([i - 1, i - 2, 3, 4, 2, -1, 40]), next: pick([-1, -1, -1, -1, 0]),
+      left: pick([i - 1, i - 1, i - 1, i - 2, -1, 40]), symbol: i < 5 ? pick([0, 1, 2, 3, 4, -1, 5]) : pick([0, 1, 2, 3, 4, -1, -1, -1, -1, -1, 5]),
+    }));
+    const {p, bytes} = programTables(nodes, types, symbols);
+    bytes.fill(0x5b, o, 2001);
+    programTables(nodes, types, symbols);
+    bytes.writeUInt32LE(1501, p);
+    bytes.writeUInt32LE(1541, p + 12);
+    tableHeader(bytes, 1501, text, letters.length);
+    tableHeader(bytes, 1541, tokenRows, tokens.length);
+    letters.copy(bytes, text);
+    tokens.forEach(([lo, hi], i) => {
+      bytes.writeInt32LE(lo, tokenRows + 32 * i + 8);
+      bytes.writeInt32LE(hi, tokenRows + 32 * i + 12);
+    });
+    bytes.writeUInt32LE(facts, o);
+    bytes.writeUInt32LE(flags.length, o + 4);
+    flags.forEach((flag, i) => bytes.writeUInt32LE(flag, facts + 16 * i));
+    // A name outside the table is empty, so it is not len.
+    const spelled = token => {
+      if (token < 0 || token >= tokens.length) return false;
+      const [lo, hi] = tokens[token];
+      if (lo < 0 || hi < lo || hi > letters.length) throw new RangeError("invalid token");
+      return letters.subarray(lo, hi).equals(Buffer.from("len"));
+    };
+    for (const node of [-1n, 1n, 3n, 5n, 6n, 7n, 8n, 1n << 32n]) {
+      const expected = Buffer.from(bytes);
+      checkRecordOutput({signature, wasm}, memory, [p, o, state], state);
+      let kind = "miss";
+      const answer = compare(() => call(p, o, state, node), memory, expected, out => {
+        const found = (i, name) => {
+          const path = publishPath(out, state, {nodes, types, symbols, flags}, i);
+          kind = path === "miss" ? "unnamed" : name;
+          return path !== "miss";
+        };
+        const miss = () => { out.writeBigInt64LE(-1n, state + 229); return false; };
+        if (node < 0n) return miss();
+        const n = read(nodes, Number(node));
+        if (n.kind === 20 && n.symbol >= 0) {
+          const {flags: bits, index} = read(symbols, n.symbol);
+          if (bits & 64n && index === 21n && n.first >= 0 && read(nodes, n.first).next < 0) return found(n.first, "called");
+        }
+        if (n.kind === 21 && n.symbol < 0) {
+          if (spelled(n.token)) return found(n.left, "member");
+          kind = "spelling";
+        }
+        return miss();
+      });
+      totals[answer === undefined ? "fault" : kind]++;
+      assert(expected.copy(bytes) === bytes.length);
+    }
+  }
+  // The compared text belongs to the module. No argument can cover it.
+  const [literal] = wasm.static_views;
+  const {p} = programTables([], [], []);
+  const overlap = literal.address - 229;
+  assert.throws(() => checkRecordOutput({signature, wasm}, memory, [p, o, overlap], overlap), /static text/);
+  assert(Object.values(totals).every(n => n > 50), JSON.stringify(totals));
+  console.log("opt_len_target_into matched", JSON.stringify(totals));
 }

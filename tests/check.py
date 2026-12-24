@@ -1197,9 +1197,12 @@ def different_comparison(work, folder):
 def compiler_runtime(name, folder):
     import after_walk
     import bitmap
+    import buffer_writers
     import control_words
     import decimal_compiled
     import events
+    import field_writers
+    import region_call
     import grow32
     import integer_slices
     import keywords
@@ -1300,6 +1303,9 @@ def compiler_runtime(name, folder):
     elif name == "opt_float_value":
         import float_value
         float_value.check(folder)
+    elif name in ("float_bits", "set_token_float", "set_node_float"):
+        import float_bits
+        float_bits.check(folder)
     elif name == "check_bottom":
         import bottom
         bottom.check(folder)
@@ -1467,6 +1473,9 @@ def compiler_runtime(name, folder):
     elif name == "type_index_sync":
         import type_index
         type_index.check(folder)
+    elif name == "type_find":
+        import type_find
+        type_find.check(folder)
     elif name in ("cg_scan_edge", "cg_scan_capture_edge"):
         import scan_edge
         scan_edge.check(folder)
@@ -1510,12 +1519,21 @@ def compiler_runtime(name, folder):
     elif name == "opt_array_path_into":
         import record_answers
         record_answers.array_path(folder)
+    elif name == "opt_len_target_into":
+        import record_answers
+        record_answers.len_target(folder)
     elif name == "opt_sym_const_ub":
         import constant_bound
         constant_bound.check(folder, GOOSEW)
     elif name == "opt_add_nonneg":
         import slot_append
         slot_append.check(folder, GOOSEW)
+    elif name == "opt_add_guard_raw":
+        import guard_append
+        guard_append.check(folder, GOOSEW)
+    elif name == "opt_add_len_eq_raw":
+        import length_append
+        length_append.check(folder)
     elif name in ("check_place_root", "check_reference_kind", "append_child"):
         node_walks.check(folder)
     elif name in ("operation_field_operand", "operation_array_operand"):
@@ -1533,11 +1551,17 @@ def compiler_runtime(name, folder):
     elif name in ("cg_wire_advance", "cg_sp_node_ptr"):
         import emission_calls
         emission_calls.check(folder)
-    elif name == "cg_end":
+    elif name in ("cg_begin", "cg_end"):
         import procedures
         procedures.check(folder)
     elif name in decimal_compiled.CASES:
         decimal_compiled.check(folder)
+    elif name in buffer_writers.CASES:
+        buffer_writers.check(folder)
+    elif name in field_writers.CASES:
+        field_writers.check(folder)
+    elif name in region_call.CASES:
+        region_call.check(folder)
     elif name in list_links.CASES:
         list_links.check(folder)
     elif name in grow32.NAMES:
@@ -3436,6 +3460,8 @@ def frontend_checks(work):
     default_calls.check(work, GOOSEW)
     import depth_queries
     depth_queries.check(work, GOOSEW)
+    import float_bits
+    float_bits.shapes(work, GOOSEW)
     sys.path.insert(0, str(ROOT))
     from trusted import frontend
     sys.path.pop(0)
@@ -4111,6 +4137,7 @@ def core_checks(work):
     import table_budgets
     import fall_through
     import record_positions
+    import record_values
     import record_transfer
     import scan_flags
     import hash_type
@@ -4123,11 +4150,13 @@ def core_checks(work):
     import forged_operands
     import linkage
     import private_loops
+    import field_order
     wasm_immediates.check(work)
     wasm_control.check(work)
     wasm_rules.check(work)
     forged_operands.check(work)
     linkage.check(work, GOOSEW)
+    field_order.check()
     binary.check(work, GOOSEW)
     private_loops.verify()
     select = work / "select"
@@ -4167,6 +4196,9 @@ def core_checks(work):
     fall_through.refused(work, GOOSEW)
     record_positions.verify()
     record_positions.positions(work, GOOSEW)
+    record_values.verify()
+    record_values.unsupported(work, GOOSEW)
+    record_values.conditions(work)
     hash_type.embedded()
     pair_writes.verify()
     record_answers.verify(work, GOOSEW)
@@ -4265,6 +4297,8 @@ def writer_checks(work):
     procedure_attacks.verify()
     import record_writers
     record_writers.check()
+    import procedure_sources
+    procedure_sources.check(GOOSEW)
     import record_output
     record_output.shapes(GOOSEW)
     import resolve_component

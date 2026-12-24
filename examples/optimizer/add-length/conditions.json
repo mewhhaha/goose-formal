@@ -1,0 +1,7 @@
+[
+  {"function": "opt_add_len_eq_raw", "requires":
+    ["if", ["||", ["||", ["signed<", "a_sym", 0], ["signed<", "b_sym", 0]],
+                  ["&&", ["==", "a_sym", "b_sym"], ["==", "a_field", "b_field"]]], true,
+      ["if", ["signed<", ["field", "bs", "elen"], 0], false,
+        ["signed<=", ["field", "bs", "elen"], ["len", ["field", "bs", "eqs"]]]]]}
+]

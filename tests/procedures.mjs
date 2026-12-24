@@ -1,4 +1,4 @@
-// Run a compiled function that ends a labelled block. The expected event,
+// Run a compiled function that begins or ends a labelled block. The expected event,
 // byte and label count are written here by hand, independently of the
 // captured source and of the interpreter.
 import assert from "node:assert/strict";
@@ -21,7 +21,9 @@ const base = api.memory.grow(1) * 65536;
 const memory = Buffer.from(api.memory.buffer).subarray(base, base + 65536);
 const owner = 31, frame = 60000, {plan, stack, room, rows} = wasm.procedure;
 api.l.value = base + 65536;
-assert.equal(name, "cg_end");
+assert(["cg_begin", "cg_end"].includes(name));
+const begins = name === "cg_begin", serials = begins ? [0n, 41n, 2n ** 63n - 2n] : [0n];
+const operands = begins ? [[0x02n, 0x40n], [0x03n, 0x7en], [255n, -64n], [0n, 2n ** 40n + 5n]] : [[]];
 assert.equal(typeof plan, "string");
 
 function array(field, header, data, payload, stride, spare) {
@@ -44,25 +46,35 @@ function array(field, header, data, payload, stride, spare) {
 
 let count = 0;
 for (const enabled of [false, true]) for (const offset of [0, 1, 257]) {
-  for (const prior of [0, 1, 5]) for (const labels of [1, 2, 9]) {
+  for (const prior of [0, 1, 5]) for (const labels of [1, 2, 9]) for (const serial of serials) for (const given of operands) {
     memory.fill(0xb7);
     api.s.value = base + frame;
     api.a.value = 0;
     memory[owner + 4] = Number(enabled);
+    memory.writeBigInt64LE(serial, owner + 123);
     // Reserve exactly what the receipt asks for.
     const event = array(0, 1024, 4097, Buffer.alloc(prior * 9, 3), 9, 9 * rows.find(([field]) => field === 0)[1]);
     const emit = array(5, 1072, 12291, Buffer.alloc(offset, 65), 1, room);
     const header = 1120, data = 16389, kept = Buffer.alloc(labels * 8, 7);
-    array(21, header, data, kept, 8, 0);
+    const spare = begins ? 8 * rows.find(([field]) => field === 21)[1] : 0;
+    const label = array(21, header, data, kept, 8, spare);
     const expected = Buffer.from(memory), row = Buffer.alloc(9);
     row.writeInt32LE(offset, 0);
-    row[8] = 0x0b;
+    const code = begins ? Buffer.from(given.map(value => Number(value & 255n))) : Buffer.of(0x0b);
+    row[8] = code[0];
     event(expected, enabled ? row : Buffer.alloc(0));
-    emit(expected, Buffer.of(0x0b));
-    // The last label is only cut off. Its bytes stay where they are.
-    expected.writeUInt32LE(labels - 1, header + 4);
-    expected.writeUInt32LE(base + data + 8 * (labels - 1), data + kept.length);
-    assert.equal(api.x(base + owner), undefined);
+    emit(expected, code);
+    if (begins) {
+      const added = Buffer.alloc(8);
+      added.writeBigInt64LE(serial + 1n);
+      label(expected, added);
+      added.copy(expected, owner + 123);
+    } else {
+      // The last label is only cut off. Its bytes stay where they are.
+      expected.writeUInt32LE(labels - 1, header + 4);
+      expected.writeUInt32LE(base + data + 8 * (labels - 1), data + kept.length);
+    }
+    assert.equal(api.x(base + owner, ...given), begins ? serial + 1n : undefined);
     assert.equal(api.s.value, base + frame);
     assert.equal(api.a.value, 0);
     expected.set(memory.subarray(frame, frame + stack), frame);

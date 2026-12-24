@@ -537,7 +537,8 @@ text of every 64-bit input. As for other writers, the buffer must have
 free space after its last byte and no active alias list. The proof
 assumes 20 free bytes for `cc_u64` and 64 for `cc_number`. The second
 number is a rough bound, since no text is longer than 20 bytes. Growing
-the buffer remains open, and so do most callers of `cc_number`. The
+the buffer remains open. [Three callers](#appends-through-an-output-field)
+of `cc_number` are proved so far. The
 [source proofs](../examples/emission/decimal) and the compiled proofs
 end at the same bytes, so the two agree. For `cc_number` this includes
 the signed minimum.
@@ -593,6 +594,87 @@ empty prefix and after 17 earlier bytes.
 ```sh
 python3 tests/signed_decimal.py path/to/default-coverage --page-wasm path/to/compiler/Module.wasm
 ```
+
+### Appends through an output field
+
+`cc_region_argument`, `cc_restore` and `cc_emit_local_field_store`
+return nothing. They append C text to the `out` field of their record,
+as literals, as names that the caller passes and as calls of
+`cc_number`. The proof covers the exact bytes in order for every input,
+including both arms of each condition and the early return.
+
+- `cc_restore` subtracts two saved positions. Its
+  [conditions file](../examples/emission/field/restore/conditions.json)
+  requires that the difference fits in an `i64`, unless the function
+  returns first. The compiled proof does not need this.
+- `cc_emit_local_field_store` takes its name as a slice of any length.
+  Its output has room for the fixed text, 64 bytes for every number and
+  two copies of the name.
+
+As for the other writers, the free space is an assumption and the
+output has no active alias list.
+
+`cc_region_call` appends one row to another field of the same record,
+and only for a known function. The machine starts from the reserved
+table, so the target puts that table before the record's other fields.
+[region_call.py](../tests/region_call.py) compares all of memory in Node
+and rejects changed instructions.
+
+`W.field_writer` runs the quoted body and appends literals directly. At
+a call of `cc_number` it reserves 64 bytes and records the argument, the
+header and the bytes so far. It does not run the call. The recorded
+calls run afterwards, each in a fresh frame, and their bytes are joined
+in order. An append that is not finished before a call is a fault.
+
+Lengths and addresses are relative to the last call, so none may survive
+one. The caller drops them from its locals. A call below a condition or
+a loop is a fault, and so are operands below a block and a helper whose
+own body calls a number writer. The same holds for the source: the
+captured record keeps the bytes it had on entry, so both extractors
+reject a condition or an argument that reads the output field. See
+[field_order.py](../tests/field_order.py).
+
+[DecimalField](../src/DecimalField.bend) proves the joined bytes
+with the called body as a variable. [DecimalCaller](../src/DecimalCaller.bend)
+supplies the proof of `cc_number`, so its loop is not run again for each
+call. [DecimalParts](../src/DecimalParts.bend) proves the same bytes for
+the source, from a list of literals, names, numbers and optional parts.
+
+The captured tree contains a copy of `cc_number` for every call. An
+evaluation of the whole tree repeats the earlier copies for every later
+one, and the kernel then needs many minutes. Two devices avoid this:
+
+- The called bodies are variables while the tree is cut into its
+  appends. [AppendSteps](../src/AppendSteps.bend) joins any number
+  of appends, each with its own proof, into the text of the whole body.
+  `cc_emit_local_field_store` uses it for its two lists of appends. A
+  new caller needs its list of steps and one fact per step.
+- The reduction of an argument to 64 bits is done once. `Steps.moved`
+  and `Caller.moved` compare the inputs of two runs and never run them.
+
+Each proof also supplies its own `translation`. The full check of
+`cc_restore` fell from 11.6 to 2.7 minutes. The one of
+`cc_emit_local_field_store` takes 2.4 minutes. Before, it ran out of
+memory.
+
+[The test](../tests/field_writers.py) runs the bodies in Node and
+compares the text, the header, the pool and the memory outside the
+released frame. It then changes one instruction at a time, such as a
+literal's address, an argument or a condition. Each change gives other
+output in Node and must break a named lemma.
+
+```sh
+./gooxedo batch "$SELFHOST/main.goose" examples/compiler.json --only cc_region_argument --only cc_restore --only cc_emit_local_field_store --wasm -O2
+python3 tests/field_writers.py path/to/each-proof-folder
+```
+
+`cc_id`, `cc_type` and `cc_undef` append a name and a number to their own
+output argument. `W.buffer_writer` runs them by the same rules, with the
+bytes already in that argument kept out of the state. A target may use
+static views here, for the fixed text. `DecimalName.bend` holds the
+shared proof of the tests, the call and the last byte.
+[buffer_writers.py](../tests/buffer_writers.py) compares all of memory in
+Node and rejects changed instructions.
 
 ## Optimizer overflow checks
 
@@ -744,6 +826,20 @@ written record, and an update that is bounded by the length of a byte
 slice still need the record as the first parameter. The compiler's
 `cg_inline_array_receiver` reads a second record behind an `i64`. Its
 proof covers the exact answer for every type table and both type IDs.
+
+A function with a result can also take a record by value. The compiler
+passes the address of a complete record, as it does for a `const`
+reference, and that address can be the caller's own row. A copy and the
+original can't be told apart as long as nothing writes, so the capture and
+the kernel refuse every write beside such a parameter, in the function
+and in its callees. A [record that is appended](../examples/row_push/arguments)
+has its own profile. The [examples](../examples/record_values/records.goose) and
+[tests](../tests/record_values.py) cover values before and behind a
+reference, two values at the same address, and forged receipts. A
+function that hands its value on to another function copies it into its
+frame first. The interpreter has no rule for that copy, so such a proof
+does not close. The compiler's `life_place_holds`, `life_is_global_bound`
+and `check_constant_fits` take their record this way.
 
 A block can also end without a return. The model then repeats the
 statements behind the block in both arms, after the assignments of the
@@ -1385,6 +1481,23 @@ that passes the text on. The range check shifts the largest i64
 right by 0, 10, 20, 30 or 40. The evaluator keeps such a value as a
 limit with fewer bits, never as a written-out number.
 
+### Bytes of a floating-point value
+
+[`float_bits`](../examples/floats/bits/BACKEND.bend) stores an f64 in its
+own stack frame and reads it back byte by byte. The evaluator for such a
+function keeps the frame apart from any record. The frame holds a list of
+bytes, starts empty and must be released before the result is observed.
+`f32.store` and `f64.store` write the bytes of the bit pattern, and a
+load or store outside the frame faults. A loop over the bytes gets 17
+rounds, one more than the longest loop the source capture accepts. The
+[runtime test](../tests/float_bits.mjs) passes 1,171 bit patterns through
+a Wasm adapter, with NaN payloads, and checks that the memory below the
+stack pointer does not change.
+
+The [setters](../examples/floats/setter/BACKEND.bend) of tokens and nodes
+inline that function and store the bits in an integer field. One proof
+covers both. Their test checks every byte around the field.
+
 ### Whole blocks and a tail
 
 [`cache_sp_bytes`](../examples/cache/bytes/BACKEND.bend) mixes a byte
@@ -1450,6 +1563,43 @@ that needs a reservation for every call. [Live tests](../tests/scan_edge.mjs)
 compare the whole page for arrays with no spare row, one spare row and
 the last row in use. Without space the body aborts before it changes
 the record or either array.
+
+## Errors reported to an unproved function
+
+Many functions end by passing an error to `diagnose`, whose body has no
+proof yet. [`W.run_reported`](../src/Wasm.bend) runs such a body up to
+that call. The decoder quotes the call as `DeadCall`, which every other
+runner refuses. This runner accepts it once, with the leading record as the
+first operand, no open frame and no pending store. It records the token
+and the bytes of the message. The unproved function can change any memory, so
+only constants, locals and branches may follow. A later load, store, loop or
+call of an unproved function faults.
+
+The source model lists the same event. Its result is the pair of token and
+message followed by `True`, or `True` alone when nothing is reported. A
+function with an `i64` result returns it beside that trace. The result has to
+be a constant or a local when an error is reported. The caller itself only
+reads its record.
+
+Such a theorem says when an error is reported, for which token and with which
+message. It says nothing about the effect of `diagnose`, so it is incomplete.
+Its receipt names the open call under `assumes`, and so must its plan entry.
+[`examples/open_calls.json`](../examples/open_calls.json) lists these
+functions apart from the compiler plan:
+
+```sh
+./gooxedo batch "$SELFHOST/main.goose" examples/open_calls.json \
+  --coverage "$SELFHOST" --wasm -O2
+```
+
+- A request without `"assumes": "diagnose"` is refused, and a batch cannot
+  hold both complete and incomplete proofs.
+- The batch counts them as up to an unproved call, not as proved.
+- `--check-group`, `--check-calls` and the coverage manifest refuse them.
+
+[Its test](../tests/open_calls.py) checks each of these, and rejects changes
+to the source, the receipt, the target and the compiled body. Once `diagnose`
+and its callees are proved, their callers need a proof with its real effect.
 
 ## Printing beside a record update
 
@@ -2182,6 +2332,17 @@ array type walk only does so for its first kind test.
 [WalkFinish](../src/WalkFinish.bend) relates the captured continuation
 to the extracted model.
 
+A read-only function without recursion can also walk inside a branch.
+Where the block runs on after the walk, each way out of the loop goes
+on with the statements behind the branch. The capture and the extractor
+repeat them there, and the extractor refuses a walk that makes the model
+too large.
+[The storage type](../examples/tables/storage_type/BACKEND.bend) walks
+references in one of four branches. An index may load the header of the
+symbol table before it gets there or not, so `enter` starts the walk
+from two sets of locals. `simulate` covers both, because it holds for
+any locals behind the ones that the loop reads.
+
 ### Any finite number of visits
 
 The [machine proof](../src/PathMachine.bend) runs the recorded code
@@ -2236,6 +2397,17 @@ with an equality, so that the kernel never expands a product of 64 bits.
 memory, with colliding, empty and already synchronized sets, and compare
 every row. [Changed bodies](../tests/type_index.py) fail at the lemma for
 the changed bound, hash or link.
+
+[`type_find`](../examples/tables/type-find/BACKEND.bend) calls the rebuild
+and then reads the head of one bucket. The rebuild has its proof in the
+library [`TypeSyncMachine`](../src/TypeSyncMachine.bend), for the code in
+[`TypeSyncCode`](../src/TypeSyncCode.bend), and `type_index_sync` itself uses
+the same proof. A caller shows that its own copy of the callee is that code.
+[`TypeSyncShape`](../src/TypeSyncShape.bend) shows that the rebuild faults or
+leaves a record with the same types, two tables and a count, which is all
+that the code behind the call needs. The lemmas that join both parts take
+the code and the hash as arguments. Otherwise the kernel runs the body
+again for every step.
 
 ## Assumptions and limits
 

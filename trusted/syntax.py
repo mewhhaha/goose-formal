@@ -418,7 +418,9 @@ class Checked:
                 labels = ((labels[0], self.borrow_types[index]),)
             if value and value[0] == "array":
                 require(len(labels) == 1, "expected a single fixed array binding")
-                labels = ((labels[0], f"u8[{len(value[2])}]"),)
+                element = self.nodes[self.nodes[right]["first"]]["type_id"]
+                name = TYPES[element][0] if element in (10, 11) else "u8"
+                labels = ((labels[0], f"{name}[{len(value[2])}]"),)
             elif value and value[0] == "repeat":
                 require(len(labels) == 1 and value[3][0] == "integer", "expected a fixed repeat count")
                 labels = ((labels[0], f"u8[{value[3][2]}]"),)
@@ -471,7 +473,7 @@ class Checked:
                     require(self.copied_default(default, actual, ty), "wrong omitted argument")
             args = tuple(self.shape(v["id"]) for v in items)
             if target is None:
-                require(token[1] in ("len", "push", "append", "format", "resize", "clear", "pop")
+                require(token[1] in ("len", "push", "append", "format", "resize", "clear", "pop", "bytes_of")
                         and token[1] == self.builtins.get(n["symbol"]),
                         "unexpected builtin name")
                 pos = self.positions[n["token"]]
