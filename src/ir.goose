@@ -67,14 +67,19 @@ struct Node {
     integer: i64 = 0, flags: i64 = 0, coerced: i64 = -1, captures: i64 = -1,
 }
 struct Token {
-    source: i64 = -1, line: i64 = -1, target: i64 = -1, len_name: bool = false, bytes_name: bool = false, push_name: bool = false, resize_name: bool = false,
+    source: i64 = -1, line: i64 = -1, target: i64 = -1, len_name: bool = false, bytes_name: bool = false, push_name: bool = false, pop_name: bool = false, resize_name: bool = false,
     clear_name: bool = false,
     append_name: bool = false, format_name: bool = false, literal_len: i64 = -1, literal_at: i64 = 0, stream: i64 = -1,
     from_bits: i64 = -1, to_bits: i64 = -1, ctz: bool = false, discard: bool = false, reporter: bool = false,
 }
 struct Symbol { flags: i64 = 0, declaration: i64 = -1, name: i64 = -1 }
 struct Ty { size: i64 = -1, count: i64 = -1, declaration: i64 = -1, array_kind: i64 = -1, storage: i64 = -1, kind: i64 = -1, element: i64 = -1, first: i64 = -1, flags: i64 = 0 }
-struct IR { nodes: const Node[:], tokens: const Token[:], symbols: const Symbol[:], types: const Ty[:], literals: const u16[:], reports: const bool[:] }
+struct IR { nodes: const Node[:], tokens: const Token[:], symbols: const Symbol[:], types: const Ty[:], literals: const u16[:], reports: const bool[:],
+            // Read the selected function one statement at a time, whatever its shape.
+            steps: bool = false, same: const Same[:] = [] }
+// A parameter that gets a field of the record passed beside it, as the first
+// call of its function in the program says.
+struct Same { function: i64, position: i64, field: i64 }
 
 fn fail(message: const u8[:]) {
     write_stderr("gooxedo: "); write_stderr(message); write_stderr("\n");
@@ -148,6 +153,7 @@ fn read_token(r: json::Reader&, requests: u8[:][:], literals: u16[>..]&) -> Toke
             t.len_name = s == "len";
             t.bytes_name = s == "bytes_of";
             t.push_name = s == "push";
+            t.pop_name = s == "pop";
             t.resize_name = s == "resize";
             t.clear_name = s == "clear";
             t.append_name = s == "append";
@@ -219,7 +225,8 @@ fn mark_reports(nodes: const Node[:], tokens: const Token[:], symbols: const Sym
             var id = todo.pop();
             while id >= 0 {
                 let n = nodes[id];
-                if n.left >= 0 { todo.push(n.left); }
+                // A body that the compiler has not parsed keeps a token there.
+                if n.left >= 0 && n.kind != N_BLOCK { todo.push(n.left); }
                 if n.right >= 0 { todo.push(n.right); }
                 if n.third >= 0 { todo.push(n.third); }
                 if n.first >= 0 { todo.push(n.first); }

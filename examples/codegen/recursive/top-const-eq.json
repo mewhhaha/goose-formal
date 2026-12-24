@@ -1,0 +1,14 @@
+[
+  {
+    "function": "model_top_const_eq",
+    "requires": ["&&",
+      ["ends", ["field", "p", "types"], "a", [
+        [["==", "kind", 5], ["element", ["field", "p", "types"]]],
+        [["==", "kind", 6], ["element", ["field", "p", "types"]]],
+        [["==", "kind", 7], ["element", ["field", "p", "types"]]]]],
+      ["ends", ["field", "p", "types"], "b", [
+        [["==", "kind", 5], ["element", ["field", "p", "types"]]],
+        [["==", "kind", 6], ["element", ["field", "p", "types"]]],
+        [["==", "kind", 7], ["element", ["field", "p", "types"]]]]]]
+  }
+]

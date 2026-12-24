@@ -24,14 +24,28 @@ def source_checks(folder):
     narrow = nodes[widen["left"]]
     value = nodes[narrow["left"]]
     reject_ir(ir, root, [
-        (narrow, "flags", narrow["flags"] & ~512), (widen, "flags", widen["flags"] | 512),
+        (widen, "flags", widen["flags"] | 512),
         (narrow, "type_id", 11), (widen, "type_id", 10), (value, "type_id", 10),
         (narrow, "symbol", 0), (call, "symbol", -1), (kind, "symbol", kind["symbol"] + 1),
     ])
+    # `as f32` rounds a value like `as! f32` does.
+    prior, narrow["flags"] = narrow["flags"], narrow["flags"] & ~512
+    assert capture.capture_root(ir, root) == original
+    narrow["flags"] = prior
+    # The other path gets casts of its own, since a tree cannot share a node.
+    def copied(i):
+        if i == -1:
+            return -1
+        new = max(nodes) + 1
+        nodes[new] = {**nodes[i], "id": new}
+        for key in ("left", "right", "third", "first", "next"):
+            nodes[new][key] = copied(nodes[i][key])
+        return new
+
     # These programs are valid but different. The capture must show it.
     for label, node, key, changed in [
         ("drop both casts", returned, "first", value["id"]),
-        ("convert on the other path", final, "first", widen["id"]),
+        ("convert on the other path", final, "first", copied(widen["id"])),
     ]:
         prior, node[key] = node[key], changed
         assert capture.capture_root(ir, root) != original, label

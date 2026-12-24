@@ -1,0 +1,4 @@
+[
+  {"function": "cc_region_slot",
+   "requires": ["add-safe", ["field", "f", "region_live"], "width"]}
+]

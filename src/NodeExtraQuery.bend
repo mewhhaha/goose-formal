@@ -27,7 +27,7 @@ def rest(+nodes: List<&2,List<&2,Nat>>, +direct: List<&2,List<&2,Nat>>, +count: 
 
 def Reply(+query: W.Code, +nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2,Nat>>, +direct: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +count: Nat, +key: Nat, +p: N.Place, +m: Nat, +j: Nat) -> Type:
   +rec = Q.record(slots,extras,rest(nodes,direct,count,p))
-  {W.run_with(query,Q.layout(rec,key),m,W.record_visits(rec,W.first_field(query))) == S.word(j) : S.Value}
+  {W.run_with(query,Q.layout(rec,key),m,W.record_visits(rec,W.queried_field(query))) == S.word(j) : S.Value}
 
 def found(+h: X.Hash, +same: T.Hashed(h), +nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2,Nat>>, +direct: List<&2,List<&2,Nat>>, +extras: List<&2,List<&2,Nat>>, +count: Nat, +key: Nat, +p: N.Place, +m: Nat, +ready: T.Ready(slots,S.rows(extras)),
           slot: T.Slot(h,slots,extras,key), answer: D.Answer(slots,extras,key)) ->
@@ -57,6 +57,6 @@ def used(+query: W.Code, +nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2,
   +fs = N.fields(nodes,slots,direct,extras,count,p)
   +rec = Q.record(slots,extras,rest(nodes,direct,count,p))
   +table : W.Slot = W.Header{N.head(p,1n),L.slot_rows(p,slots)}
-  (sign,(some,(pushed(W.run_with(query,Q.layout(rec,id),m,W.record_visits(rec,W.first_field(query))),j,
+  (sign,(some,(pushed(W.run_with(query,Q.layout(rec,id),m,W.record_visits(rec,W.queried_field(query))),j,
       W.SetAt{6n,L.slot_rows(p,slots),W.SetAt{16n,table,W.SetAt{16n,table,L.ready(id,p,fs)}}},W.EmptyStack{},W.Linking{W.Copying{W.Saved{},8288n,W.Unknown{}},fs,Nil{},W.Unknown{}},reply),
     (bound,(below,(below,(entry,{==})))))))

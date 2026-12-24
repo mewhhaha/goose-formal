@@ -44,13 +44,13 @@ def row_test(test, args, table):
         return "S.Different", *link_column(args, table, parts[0])
     if op == "nonnegative" and len(parts) == 1:
         return "S.Nonnegative", *link_column(args, table, parts[0])
-    if op in ("==", "!=", "bit-set") and len(parts) == 2:
+    if op in ("==", "!=", "bit-set", "bit-clear") and len(parts) == 2:
         ordinal, narrow = link_column(args, table, parts[0])
         value = parts[1]
-        if op == "bit-set":
+        if op in ("bit-set", "bit-clear"):
             require(narrow == ("False",) and type(value) is int and 0 <= value < 64,
-                    "bit-set expects an i64 column and bit position 0 through 63")
-            return "S.BitSet", ordinal, value
+                    f"{op} expects an i64 column and bit position 0 through 63")
+            return "S.BitSet" if op == "bit-set" else "S.BitClear", ordinal, value
         require(type(value) is int and 0 <= value <= 8191, "expected a row tag from 0 through 8191")
         return "S.TagIs" if op == "==" else "S.NotEqual", ordinal, narrow, value
     raise ValueError(f"contract: invalid row test {test!r}")
@@ -65,6 +65,20 @@ def ranked_layout(expr, args):
         require(type(depth) is str and depth in args and args[depth][0] == "i64" and depth != expr[3],
                 "expected a distinct signed depth parameter")
         expr = expr[:4] + expr[5:9]
+    ending = expr[0] == "ranked-tail"
+    if ending:
+        require(len(expr) == 12, "ranked-tail expects storage rules, a width cache and tail modes")
+        cache, ends = expr[10:]
+        *head, product, column, fixed = ranked_layout(["ranked-storage", *expr[1:10]], args)[1]
+        memo = ranked_layout(["ranked-region", *expr[1:9], cache], args)[1][-1]
+        require(isinstance(ends, list) and len(ends) == 4 and ends[0] == "tail"
+                and all(type(m) is int and 0 <= m <= 8191 for m in ends[2:])
+                and len({*ends[2:], *expr[7][3:5], fixed}) == 5,
+                "expected a tail column and two distinct growing array modes")
+        ordinal, narrow = link_column(args, expr[1], ends[1])
+        require(narrow == ("False",), "expected an i64 tail column")
+        return "bit", ("G.RankedTail", *head[1:], product, column, fixed, memo,
+                       ("S.TailColumns", ordinal, *ends[2:]))
     region = expr[0] == "ranked-region"
     storage = expr[0] == "ranked-storage"
     image = clone or region or storage or expr[0] in ("ranked-image", "ranked-prefix")
@@ -211,26 +225,11 @@ def slice_chain(expr, args):
     return "bit", ("G.Let", at, first, ("G.Across", table[1], walk))
 
 
-def visits(expr, args):
-    """Bind the rows that a recursive query can visit, and the links it follows."""
-    op, bounded = expr[0], expr[0] == "visits"
-    if bounded:
-        require(len(expr) == 6, "visits expects a table, a start index, a depth, a last depth and routes")
-        _, table, start, depth, last, routes = expr
-        require(start != depth, "visits expects a depth other than the start index")
-        require(type(last) is int and 0 <= last < 254, "expected a last depth from 0 through 253")
-    else:
-        require(len(expr) == 4, "ends expects a table, a start index and routes")
-        _, table, start, routes = expr
-    domain, nodes = condition(table, args)
-    require(domain == "table" and nodes[0] == "G.Member", f"{op} expects an observed table")
-    # A caller without a depth can only enter such a query at zero.
-    entry = bounded and type(depth) is int and depth == 0
-    for name in (start, depth) if bounded and not entry else (start,):
-        require(type(name) is str and name in args and args[name][0] == "i64", f"{op} expects i64 parameters")
+def route_list(routes, table, nodes, args, op):
+    """Bind the gate and the steps of each route from a table, and name the table where it leads."""
     require(isinstance(routes, list) and routes, f"{op} expects a list of routes")
-    found = ("Nil",)
-    for route in reversed(routes):
+    found = []
+    for route in routes:
         require(isinstance(route, list) and len(route) > 1, "a route needs a row test and at least one step")
         test, *steps = route
         taken, at = [], table
@@ -244,7 +243,55 @@ def visits(expr, args):
         path = ("Nil",)
         for step in reversed(taken):
             path = ("Con", step, path)
-        found = ("Con", ("S.Route", row_test(test, args, table), path, ("True" if at == table else "False",)), found)
+        found.append((("S.Route", row_test(test, args, table), path), at))
+    return found
+
+
+def tours(table, start, routes, second, args):
+    """Bind the rows of two tables that a recursive query can visit, such as types and their fields."""
+    require(isinstance(second, list) and len(second) == 2, "ends expects a second table and its routes")
+    other, more = second
+    (domain, nodes), (kind, rows) = condition(table, args), condition(other, args)
+    require(domain == kind == "table" and nodes[0] == rows[0] == "G.Member" and nodes[1] == rows[1] and nodes[2] != rows[2],
+            "ends expects two observed tables of the same record")
+    require(type(start) is str and start in args and args[start][0] == "i64", "ends expects i64 parameters")
+    hops = []
+    for origin, given in ((table, routes), (other, more)):
+        require(isinstance(given, list), "ends expects a list of routes")
+        # A route that stops only asks for its rows, and the path goes no further.
+        stops = [isinstance(route, list) and route[-1:] == ["stop"] for route in given]
+        found = route_list([route[:-1] if stop else route for route, stop in zip(given, stops)], origin, nodes, args, "ends")
+        hops += [(origin, route, None if stop else at) for (route, at), stop in zip(found, stops)]
+    require(any(origin == table and at == other for origin, _, at in hops), "expected a route into the second table")
+    bit = lambda b: ("True" if b else "False",)
+    found = ("Nil",)
+    for origin, route, at in reversed(hops):
+        found = ("Con", ("S.Hop", bit(origin == other), bit(at == other), (*route, bit(at in (table, other)))), found)
+    return "bit", ("G.Tours", *nodes[1:], rows[2], found, args[start][1])
+
+
+def visits(expr, args):
+    """Bind the rows that a recursive query can visit, and the links it follows."""
+    op, bounded = expr[0], expr[0] == "visits"
+    if bounded:
+        require(len(expr) == 6, "visits expects a table, a start index, a depth, a last depth and routes")
+        _, table, start, depth, last, routes = expr
+        require(start != depth, "visits expects a depth other than the start index")
+        require(type(last) is int and 0 <= last < 254, "expected a last depth from 0 through 253")
+    else:
+        require(len(expr) in (4, 5), "ends expects a table, a start index and routes")
+        _, table, start, routes, *second = expr
+        if second:
+            return tours(table, start, routes, second[0], args)
+    domain, nodes = condition(table, args)
+    require(domain == "table" and nodes[0] == "G.Member", f"{op} expects an observed table")
+    # A caller without a depth can only enter such a query at zero.
+    entry = bounded and type(depth) is int and depth == 0
+    for name in (start, depth) if bounded and not entry else (start,):
+        require(type(name) is str and name in args and args[name][0] == "i64", f"{op} expects i64 parameters")
+    found = ("Nil",)
+    for route, at in reversed(route_list(routes, table, nodes, args, op)):
+        found = ("Con", (*route, ("True" if at == table else "False",)), found)
     if bounded:
         return "bit", ("G.Reaches", *nodes[1:], found, last, args[start][1],
                        ("None",) if entry else ("Some", args[depth][1]))
@@ -306,6 +353,9 @@ def condition(expr, args):
         return "word", ("G.Integer", expr)
     if type(expr) is str:
         require(expr in args, f"unknown parameter {expr!r}")
+        if (expr, "") in args:
+            # A borrowed array is a record with one unnamed field.
+            return condition(["field", expr, ""], args)
         domain, slot = args[expr]
         return domain, ("G.Name", slot)
     require(isinstance(expr, list) and expr and isinstance(expr[0], str), "expected an expression")
@@ -321,7 +371,8 @@ def condition(expr, args):
         return counted_prefix(expr, args)
     if op == "probe":
         return probe(expr, args)
-    if op in ("ranked-layout", "ranked-image", "ranked-region", "ranked-clone", "ranked-storage", "ranked-prefix"):
+    if op in ("ranked-layout", "ranked-image", "ranked-region", "ranked-clone", "ranked-storage", "ranked-prefix",
+              "ranked-tail"):
         return ranked_layout(expr, args)
     if op == "mask":
         require(len(expr) == 4 and type(expr[1]) is int and expr[1] in (8, 16, 32, 64),
@@ -396,6 +447,49 @@ def condition(expr, args):
         walk = ("G.Walk", *bound[1:], args[name][1], test, ("G.Not", predicate),
                 ("G.Boolean", ("False",)), step, ("G.Boolean", ("True",)))
         return "bit", ("G.Let", slot, first, walk) if start else walk
+    if op == "each":
+        # Every index of a half-open range meets a condition.
+        require(len(expr) == 6 and type(expr[1]) is str, "each expects a name, table, start, end and condition")
+        _, name, table, start, end, predicate = expr
+        require(condition(end, args)[0] == "i64" or type(end) is int and 0 <= end <= 8191, "each expects i64 bounds")
+        return condition(["while", name, table, start, ["signed<", name, end], ["i64.add", name, 1], predicate], args)
+    if op == "while":
+        # New names get their starts, and as long as a test holds, a condition
+        # holds too and each name gets its step. A step sees the new values of
+        # the names before it. The last values can have a condition of their
+        # own. The rows of the table bound the rounds, plus one final test, and
+        # a longer run is a fault. Each round binds all names again, as a loop
+        # in a body does, so that a proof can follow both.
+        require(len(expr) in (7, 8), "while expects names, a table, starts, a test, steps and a condition")
+        _, names, table, starts, going, steps, predicate, *last = expr
+        if type(names) is str:
+            names, starts, steps = [names], [starts], [steps]
+        require(all(type(x) is list for x in (names, starts, steps)) and 0 < len(names) == len(starts) == len(steps),
+                "while expects a start and a step for each name")
+        kind, bound = condition(table, args)
+        require(kind == "table" and bound[0] == "G.Member", "while expects an observed table")
+        require(len(set(names)) == len(names)
+                and all(type(x) is str and x.isidentifier() and x not in ("true", "false") and x not in args for x in names),
+                "while expects new names for its values")
+        live = sorted({args[key][1] for key in args if isinstance(key, str)})
+        slots = [1 + live[-1] + i for i in range(len(names))]
+        inner = {**args, **{x: ("i64", slot) for x, slot in zip(names, slots)}}
+        firsts, following = [condition(e, args) for e in starts], [condition(e, inner) for e in steps]
+        require(all(kind == "i64" or type(e) is int and 0 <= e <= 8191
+                    for (kind, _), e in zip(firsts + following, starts + steps)), "while expects i64 starts and steps")
+        going, test, end = (condition(e, inner) for e in (going, predicate, *(last or [True])))
+        require(going[0] == test[0] == end[0] == "bit", "while expects Boolean conditions")
+
+        def rebind(values, tree):
+            for slot, (_, value) in reversed(list(zip(slots, values))):
+                tree = ("G.Let", slot, value, tree)
+            for old in reversed(live):
+                tree = ("G.Let", old, ("G.Name", old), tree)
+            return tree
+
+        more = ("G.If", test[1], rebind(following, ("G.Recur",)), ("G.Boolean", ("False",)))
+        return "bit", rebind(firsts, ("G.LimitedRows", *bound[1:], (
+            "G.If", going[1], more, end[1])))
     if op == "after-i32-store":
         require(len(expr) == 6, "after-i32-store expects table, index, column, value and condition")
         domain, table = condition(expr[1], args)
@@ -549,7 +643,9 @@ def condition(expr, args):
             require(column in args, f"unknown or unobserved column {expr[3]!r}")
             domain, ordinal = args[column]
         kind, key = condition(expr[2], args)
-        require(kind in ("i32", "i64"), "cell expects a signed row index")
+        # An unsigned column can hold an index as well.
+        indirect = kind == "word" and isinstance(expr[2], list) and expr[2][0] == "cell"
+        require(kind in ("i32", "i64") or indirect, "cell expects a signed row index or an unsigned column")
         if kind == "i32":
             key = ("G.Widen32", key)
         cell = ("G.Column", field, ("G.Pair", key, ("G.Integer", ordinal)))
@@ -575,6 +671,10 @@ def condition(expr, args):
         # State the range test independently of the checked cast.
         low = ("G.Narrow", 32, *terms)
         return "bit", ("G.Binary", ("S.Eq",), ("G.Widen32", low), *terms)
+    if op == "i32.cast":
+        require(kinds == ["i64"], "i32.cast expects one i64")
+        # Outside the i32 range the cast faults, as it does in the source.
+        return "i32", ("G.Cast32", *terms)
     if op == "widen" and kinds == ["i16"]:
         return "i32", ("G.Widen16", *terms)
     if op == "widen" and kinds == ["i32"]:
@@ -700,15 +800,29 @@ def describe(expr):
         return json.dumps(expr)
     op = expr[0]
     if op in ("visits", "ends"):
+        def paths(routes):
+            return "; ".join(f"{describe(test)}: " + ", ".join(
+                step if step == "stop" else " ".join([step[0], *step[2:], "in", describe(step[1])]) for step in steps)
+                for test, *steps in routes)
+
+        if op == "ends" and len(expr) == 5:
+            table, start, routes, (other, more) = expr[1:]
+            return f"{op}({describe(table)}[{start}], {paths(routes)}; from {describe(other)}: {paths(more)})"
         table, start, *limit, routes = expr[1:]
-        paths = [f"{describe(test)}: " + ", ".join(" ".join([column, *need, "in", describe(target)]) for column, target, *need in steps)
-                 for test, *steps in routes]
         bound = f", {limit[0]} <= {limit[1]}" if limit else ""
-        return f"{op}({describe(table)}[{start}]{bound}, {'; '.join(paths)})"
+        return f"{op}({describe(table)}[{start}]{bound}, {paths(routes)})"
+    if op == "while":
+        _, names, _, starts, _, steps, _, *last = expr
+        if type(names) is str:
+            names, starts, steps = [names], [starts], [steps]
+        moves = ", ".join(f"{x} from {describe(a)} by {describe(b)}" for x, a, b in zip(names, starts, steps))
+        tab, test, check = (describe(expr[i]) for i in (2, 4, 6))
+        end = f"; then {describe(last[0])}" if last else ""
+        return f"while({moves}; {test}; at most {tab}: {check}{end})"
     operands = [describe(e) for e in expr[1:4 if op == "child-lists" else None]]
     if op in ("u64.ctz", "u64.shl", "u64.shr", "ranked-layout", "ranked-image", "containers",
               "bitmap", "links", "arrays", "ranked-region", "tuple", "width-cache", "ranked-clone", "owners",
-              "ranked-storage", "ranked-prefix", "fixed", "i32", "defined", "signed",
+              "ranked-storage", "ranked-prefix", "fixed", "ranked-tail", "tail", "i32", "defined", "signed",
               "counted-prefix", "guarded-rows", "search-via", "via"):
         return f"{op}({', '.join(operands)})"
     if op in ("add-safe", "sub-safe", "mul-safe", "div-safe", "i64.add", "i64.sub", "i64.mul", "i64.div", "i64.rem", "u64.div", "u64.rem", "i64.shr", "i64.and", "i64.xor",
@@ -732,6 +846,9 @@ def describe(expr):
         key, tab, test, check, following, *start = operands
         first = f"{key} from {start[0]}" if start else key
         return f"along({first} = {following} while {test}, at most {tab}: {check})"
+    if op == "each":
+        key, tab, start, end, check = operands
+        return f"each({key} in {start}..{end}, at most {tab}: {check})"
     if op == "probe":
         slots, rows, column, key, start, free, found = operands
         return (f"probe({slots} from {start} for {rows}[$entry].{column} == {key}, "
@@ -739,8 +856,8 @@ def describe(expr):
     if op == "after-i32-store":
         tab, index, field, value, check = operands
         return f"after({tab}[{index}].{field} = i32({value}), {check})"
-    if op == "bit-set":
-        return f"bit_set({operands[0]}, {operands[1]})"
+    if op in ("bit-set", "bit-clear"):
+        return f"{op.replace('-', '_')}({operands[0]}, {operands[1]})"
     if op == "linear-table":
         return f"linear_table({operands[0]}, {operands[1]})"
     if op == "valid-views":
@@ -859,11 +976,33 @@ def argument_types(fn, params, capture):
     return args
 
 
+def built_result(expr, built, args, capture):
+    """Specify a returned record by one value for each field, in declaration order."""
+    nodes, tokens = ({r["id"]: r for r in capture[k]} for k in ("nodes", "tokens"))
+    names = [tokens[nodes[i]["token"]]["text"] for i in built["fields"]]
+    require(isinstance(expr, list) and expr[:1] == ["record"]
+            and all(isinstance(e, list) and len(e) == 2 for e in expr[1:])
+            and [e[0] for e in expr[1:]] == names,
+            f"a returned record must give every field in order: {', '.join(names)}")
+    term = ("G.EmptyFields",)
+    for i, ty in reversed(list(enumerate(built["types"]))):
+        value = expr[i + 1][1]
+        kind, field = condition(value, args)
+        kinds = {1: ("bit",), 4: ("i32",), 5: ("i64",)}.get(ty, ("word",))
+        require(kind in kinds or ty in (4, 5) and type(value) is int and 0 <= value < 1 << (31 if ty == 4 else 63),
+                f"unexpected type of the value for {names[i]}")
+        term = ("G.Fields", i, field, term)
+    return term
+
+
 def return_value(expr, capture, index=0):
     """Build the expected result independently of the function body."""
     root = capture["functions"][index]
     slots = {p["slot"]: p for p in capture["symbols"].values()}
     params = [slots[i] for i in root["slots"]]
+    if "built" in root:
+        require(index == 0, "a returned record needs its own proof")
+        return built_result(expr, root["built"], argument_types(root, params, capture), capture)
     require(not root.get("reference") and root.get("revision") is None
             and root.get("receiver") is None and len(root["results"]) == 1,
             "returns expects one scalar result without updated receiver state")
@@ -911,7 +1050,8 @@ def parse_contracts(raw, capture):
     results = {}
     for rule in requests:
         require(isinstance(rule, dict) and {"function", "requires"} <= rule.keys()
-                and not rule.keys() - {"function", "params", "requires", "returns"}
+                and not rule.keys() - {"function", "params", "requires", "returns", "checked"}
+                and rule.get("checked", "entry") == "entry"
                 and isinstance(rule["function"], str) and isinstance(rule.get("params", ""), str),
                 "expected function, optional params and requires")
         matches = []
@@ -931,6 +1071,8 @@ def parse_contracts(raw, capture):
         args = argument_types(fn, params, capture)
         kind, term = condition(rule["requires"], args)
         require(kind == "bit", "precondition must return bool")
+        require("checked" not in rule or index != 0 and "returns" not in rule,
+                "only a callee without a return summary can be checked on entry")
         if "returns" in rule and fn.get("reference"):
             results[index] = cursor_result(rule["returns"], fn, params, args)
         elif "returns" in rule:
@@ -946,11 +1088,13 @@ def parse_contracts(raw, capture):
     calls = None
     summaries = None
     for index in reversed(sorted(conditions)):
+        # A backedge always reenters the recursion that contains it.
+        check = "K.CheckEntry" if "checked" in selected[index] else "K.CheckCall"
         if results:
             tail = summaries or ("K.NoChecks",)
             summaries = (("K.Summarize", index, conditions[index], results[index], tail)
-                         if index in results else ("K.CheckCall", index, conditions[index], tail))
-        calls = ("K.CheckCall", index, conditions[index], calls or ("K.NoChecks",))
+                         if index in results else (check, index, conditions[index], tail))
+        calls = (check, index, conditions[index], calls or ("K.NoChecks",))
     scope = {"entry": selected.get(0),
              "calls": [{"index": k, **selected[k]} for k in sorted(conditions)]}
     return Contracts(entry, calls, scope, summaries, effect)

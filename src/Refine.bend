@@ -114,6 +114,18 @@ def strict(~op: S.Atom -> S.Atom -> S.Value, a: S.Value, b: S.Value, x: S.Value,
       %q : Refines(op(u, v), S.apply(~op, S.Good{u}, _))
       refl(op(u, v))
 
+def put_field(i: Nat, a: S.Value, b: S.Value, x: S.Value, y: S.Value,
+              p: Refines(a, b), q: Refines(x, y)) -> Refines(S.put(i, a, x), S.put(i, b, y)):
+  match a x:
+    case S.Fault{} _:
+      Unit{}
+    case S.Good{u} S.Fault{}:
+      Unit{}
+    case S.Good{u} S.Good{v}:
+      %p : Refines(S.put(i, S.Good{u}, S.Good{v}), S.put(i, _, y))
+      %q : Refines(S.put(i, S.Good{u}, S.Good{v}), S.put(i, S.Good{u}, _))
+      refl(S.put(i, S.Good{u}, S.Good{v}))
+
 def filtered(ok: Bool, v: S.Value, target: S.Value, p: Refines(v,target)) ->
   Refines(S.within(ok,v),target):
   match ok:
@@ -736,6 +748,8 @@ def execute_simulation(e, env, m):
       refl(S.reaches(G.lookup(env,record),field,routes,last,G.lookup(env,start),G.level(env,depth)))
     case G.Ends{record, field, routes, start}:
       refl(S.ends(G.lookup(env,record),field,routes,G.lookup(env,start)))
+    case G.Tours{record, field, other, hops, start}:
+      refl(S.tours(G.lookup(env,record),field,other,hops,G.lookup(env,start)))
     case G.ValidRuns{record, field, first, count, target}:
       +x = G.lookup(env,record)
       refl(S.valid_runs(S.member(x,field),first,count,S.member(x,target)))
@@ -748,6 +762,9 @@ def execute_simulation(e, env, m):
     case G.RankedClone{record,types,nodes,key,depth,shape,arrays,tuple,first,fixed,growing}:
       +owner = G.lookup(env,record)
       refl(S.clone_entry(shape,arrays,tuple,first,fixed,growing,S.member(owner,nodes),S.member(owner,types),G.lookup(env,key),G.lookup(env,depth)))
+    case G.RankedTail{record,types,nodes,key,shape,arrays,tuple,first,fixed,memo,tails}:
+      +owner = G.lookup(env,record)
+      refl(S.ranked_tail(shape,arrays,tuple,first,fixed,memo,tails,S.member(owner,nodes),S.member(owner,types),G.lookup(env,key)))
     case G.RankedStorage{record,types,nodes,key,shape,arrays,tuple,first,fixed}:
       +owner = G.lookup(env,record)
       refl(S.ranked_storage(shape,arrays,tuple,first,fixed,S.member(owner,nodes),S.member(owner,types),G.lookup(env,key)))
@@ -850,6 +867,8 @@ def execute_simulation(e, env, m):
       unary(~S.second, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.Settle{x}:
       unary(~S.settle, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
+    case G.DropRow{x}:
+      unary(~S.drop_row, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.From32{x}:
       unary(~S.from32, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.Ctz64{x}:
@@ -892,6 +911,8 @@ def execute_simulation(e, env, m):
       execute_simulation(x, env, m)
     case G.Length{x}:
       unary(~S.length, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
+    case G.Part{x}:
+      unary(~S.part, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}), execute_simulation(x, env, m), {==})
     case G.Call{id, frame}:
       execute_simulation(frame, env, m)
     case G.Index{x, y}:
@@ -928,6 +949,8 @@ def execute_simulation(e, env, m):
       strict(~S.splice, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
              G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),
              execute_simulation(x, env, m), execute_simulation(y, env, m))
+    case G.NoRows{}:
+      {==}
     case G.EmptyRow{}:
       {==}
     case G.MaskWord{width}:
@@ -936,6 +959,12 @@ def execute_simulation(e, env, m):
       strict(~S.row_cell, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
              G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),
              execute_simulation(x, env, m), execute_simulation(y, env, m))
+    case G.EmptyFields{}:
+      {==}
+    case G.Fields{i, x, y}:
+      put_field(i, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
+                G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),
+                execute_simulation(x, env, m), execute_simulation(y, env, m))
     case G.PushRow{x, y}:
       strict(~S.push_row, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
              G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),

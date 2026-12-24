@@ -1,5 +1,6 @@
 import Base
-import ./EventAllocation.bend as A
+import ./Allocation.bend as A
+import ./EventAllocation.bend as M
 import ./Semantics.bend as S
 import ./LAWS.bend as L
 import ./Safety.bend as Safety
@@ -11,7 +12,7 @@ def L.emit_allocate(events,enabled,code,locals,params,ty,ok):
   +code = code
   +safe = S.safe(S.Plus{},63n,params,S.rows(locals))
   +i = A.slot(params,locals)
-  A.prove(safe,events,enabled,code,locals,ty,L.opcode(),i,T.yes(A.valid(safe,S.count(code),i),ok),{==})
+  M.prove(safe,events,enabled,code,locals,ty,L.opcode(),i,T.yes(A.valid(safe,S.count(code),i),ok),{==})
 
 def Safety.total(events,enabled,code,locals,params,ty,ok):
   +events = events

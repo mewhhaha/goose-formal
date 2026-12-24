@@ -437,33 +437,67 @@ model of the function.
 
 [cg_result_types](../examples/codegen/result-types/LAWS.bend) reads a
 `Program&` and pushes to an `i64[>..]&` in a later parameter. The array is
-the only field of its own exclusive reference, and every other record is
-read-only and of a different type. The source projection accepts a push of
-an i64, or of an i32 that is sign-extended, at any point of an update. It
-also accepts a `while` over a nonnegative i64 cursor whose body pushes one
-number and then moves the cursor to an i32 link of a table in another
-record. The [meaning](../src/Goose.bend) evaluates the number before the
+the only field of its own exclusive reference, and every other record, if
+there is one, is read-only and of a different type. The source projection
+accepts a push of an i64, an i32 or a record, at any point of an update. An
+i32 can be sign-extended to an i64 element. It also accepts a `while` over a
+nonnegative i64 cursor whose body pushes one number and then moves the
+cursor to an i32 link of a table in another record. The [meaning](../src/Goose.bend) evaluates the number before the
 cursor moves. A visit to an index outside the table faults, and so does one
 visit more than the table has rows.
 
 The interpreter mode `run_collect` in [Wasm.bend](../src/Wasm.bend) follows
-one push at a time. It checks the free space for exactly one element of
-eight bytes, stores that element at the old end, and then moves the cursor
+one push at a time. It checks the free space for exactly one element,
+stores that element at the old end, and then moves the cursor
 of the pool and the length by one. A store anywhere else, a second store, a
 store of another width and a missing length all have no result. A walk
 cannot begin, and a visit or the function cannot end, while a push is open.
-No stack frame can be opened in this mode. A loop has to start by leaving on
-a negative cursor and each visit has to end by continuing or leaving it.
-After the loop, the cursor and every other local that the loop assigned are
-unknown.
+A loop that pushes has to start by leaving on a negative cursor and each
+visit has to end by continuing or leaving it. After the loop, the cursor and
+every other local that the loop assigned are unknown.
+
+A record is first built in the stack frame, one column after the other in
+declaration order, and then copied to the array. The copy needs every
+column at its own offset and width, with no gap, and the exact size of a
+row. [expansion_hide](../examples/expansion/hide/LAWS.bend) pushes such a
+row. The frame has to be closed before the function returns.
+
+A function may also search the array before it pushes, as
+[ws_push_unique_i32](../examples/lists/push-unique/LAWS.bend) and
+[cg_ws_push_unique_res](../examples/lists/push-unique-from/LAWS.bend) do.
+The source projection accepts one such loop, over the elements or over
+`start..array.len`, whose only action is to return at an element that
+passes a test. The interpreter runs the compiled loop only if its body has
+no store, frame, or memory growth. Each visit has to leave the loop, leave
+the function or continue with another cursor. A visit may read the array
+and the read-only records. The visits that go on are at most as many as the
+array has elements, then one more visit may leave the loop. Anything longer
+is a fault. A search that starts at a negative index has no result unless
+it returns early, even if its test reads no element.
 
 The array owns its pool. Its header, elements and pool are pairwise
 disjoint and disjoint from the program record, its table headers and its
-rows. The pool cursor starts at the end of the last element. The remaining
+rows. Goose does not enforce this: it accepts `f(p, p.ids)`, where the
+array is a field of the record that `f` only reads. A read of `p.ids` after
+a push then sees the new element, but the proved result does not. The
+statement says nothing about such a call, and a caller has to exclude it.
+The pool cursor starts at the end of the last element. The remaining
 reservation holds every pushed element, one for each row of the list, and is
 within current memory of fewer than 65536 pages. The header alias tag is
-zero. The [rejection test](../tests/number_list.py) runs changed bodies
-through the interpreter and compares each result.
+zero. The rejection tests for [walks](../tests/number_list.py) and for
+[rows and searches](../tests/array_push.py) run changed bodies
+through the interpreter and compare each result.
+
+### Reads beside an output buffer
+
+A loop may read a record's text after the function has written to its
+byte buffer. The model of `format_token_location` therefore assumes that the
+buffer's header, bytes and allocator metadata are disjoint from the
+record, its table headers and its tables. `W.Apart` marks such an output,
+and the capture requests it only for a loop that counts over one text.
+The length of that text bounds the visits. The receipt states the
+separation, as for every writer beside records, and the free space: 130
+bytes and the length of the whole text, not only of the path.
 
 ### Compiler event recording
 
@@ -929,8 +963,9 @@ The result is the caller's record with the final code and events. The
 kernel finds the parameter a call writes from the captured declarations,
 wherever it stands in the argument list. It rejects a call whose
 destination is another record or field, a changed field list and a changed
-callee role. Loops, branches, returned values and writes to other fields
-are outside this model, and so is a caller that writes a second record.
+callee role. Loops and a caller that writes a second record are outside this
+model. Branches, returned numbers and other fields have
+[a rule of their own](#procedures-on-one-record).
 
 In the Wasm model a call that takes the record runs on the record, and one
 that takes the buffer runs on the buffer alone, including the bytes the
@@ -944,6 +979,162 @@ Growth is not modeled. The receipt lists both assumptions.
 independently encoded instructions and events. The [rejection
 tests](../tests/emission_calls.py) change operands, opcodes, destinations
 and the order of calls.
+
+### Procedures on one record
+
+[`cg_end`](../examples/events/end/LAWS.bend) writes the end of a block and
+drops the innermost label. [`cg_begin`](../examples/events/begin/LAWS.bend)
+opens one, stores a new number for it and returns that number. Such a
+function writes one exclusive record and
+runs its statements in order. A statement may be a call that writes code,
+a push or a pop of an i64 table, an update of a scalar field, an
+immutable i64 name or a branch. The function may return early, also from a
+branch inside a branch, and it may
+return one number. Its value is the record that it leaves. Loops, a mutable name
+and an assignment to a table element are refused. Both readers of the
+checked IR apply the rule on their own.
+
+A call that writes code may also stand inside an expression, on the right
+of `&&` or `||`, or in an argument. It becomes a step of its
+own before the statement. An operand that Goose evaluates before the
+call is read before it, so it keeps its old value. That holds for a whole
+operand, also if it contains such a call itself. A compound assignment
+such as `f.depth += next(f)` is refused, because Goose loads the old
+value first. A call in an index or in a value `if` is refused too, and so
+is a slice before a call.
+
+Records of other types may stand before or after the written one, as in
+[`cg_mark_publications`](../examples/events/publications/LAWS.bend). The body and
+its callees may only read them. The signature names the position of the
+written record. The source reader finds it from the edits, and the kernel
+checks that the record is exclusive and that no table of another record
+grows, shrinks or is stored to. With a wrong position the stores would fault, since
+`run_beside` marks all other records as read only. Every store through
+such a record or one of its rows faults, and so does a callee that gets
+one in the place of the record it writes. The model assumes that the
+written record and its tables overlap none of the others. The receipt
+lists this, and the caller has to establish it.
+
+The compiled body holds several parts of the record at once: the code
+buffer, a table that grows, one that loses a row, or the scalar fields.
+`run_procedure` in [Wasm.bend](../src/Wasm.bend) opens one of them at a
+time and puts it back before the next. A plan beside the quoted code says
+where the parts change and which part each callee borrows. The plan is not
+trusted. The runner faults when an instruction touches memory outside the
+open part, so a wrong plan makes the execution law false. It also faults
+
+- when a pointer to a row is used as a pointer to the record, in a store or
+  as an argument;
+- when a branch or the end of a block would lose an operand;
+- when the scratch pointer moves while a table loses a row;
+- when a call pushes on another table than the one its caller expects;
+- when a call writes an output stream, which the record cannot show;
+- when a call needs more scratch bytes than the receipt states. Any body
+  that uses the scratch pointer counts for at least 48.
+
+The free bytes, the free rows of each table and the scratch bytes are
+assumptions, and the receipt lists them. The kernel checks that they
+concern only the fields that can grow. It derives the popped tables and
+the written fields from the captured statements. The free rows may exceed
+what one run needs, because the count adds up branches that exclude each
+other. Growth is not modeled.
+
+[Runtime tests](../tests/procedures.mjs) reserve exactly what the receipt
+states and compare the whole page. The [other tests](../tests/procedures.py)
+compile edited sources that both readers must refuse, [hide
+effects](../tests/procedure_attacks.py) from the runner, change the audited
+evidence and single instructions, and run
+[compiled bodies with wrong plans](../tests/ProcedureCases.bend) beside
+the same bodies with an honest plan. For [random
+procedures](../tests/procedure_sources.py) the captured source must give
+the record that the compiled program prints, and so must the model of the
+second reader.
+
+#### Functions that write no code
+
+A function that the older shapes refuse is read by the same rule, one
+statement at a time. Then the record needs neither a code buffer nor a list
+of events. A statement may also
+
+- push a row with several columns, or a scalar row of another width;
+- assign a column of an existing row, also with `+=` and `|=`;
+- name a row of a table through a `const` borrow;
+- return or name a Boolean, i32, u32 or byte.
+
+A name for a row stands for the values that the row had at its declaration.
+Both readers refuse the function when any statement changes a table that has
+such a name. They refuse a call with an effect inside a pushed row or in an
+assignment to a row, because Goose takes the address of the row first.
+The captured evidence marks such a function with `steps`. The kernel derives
+the pushed, popped and revised tables and the written fields from the
+captured statements again, and compares them.
+
+The compiled run may hold the scalar fields and the existing rows of all
+tables at once, as the part `Cells`. A store has to hit one column of one
+existing row, with the width of that column. The length of a table and the
+address of its rows cannot change while this part is open. The model
+assumes that scalar fields, headers, rows and allocator metadata are
+pairwise disjoint, and the receipt lists this.
+
+A byte field can get a whole slice at once, as in `p.messages.append(message)`.
+The slice has to be a parameter of the function, or one that a caller hands
+on unchanged. The buffer then needs as many free bytes as the slice is
+long. The kernel derives that sum from `appends` in the evidence, and the
+receipt states it and that the slice lies apart from everything written.
+
+A parameter after the record can be one of the record's own growing
+tables, as `dest` in `record_diagnostic(p, p.warnings, ...)`. Then `p` and
+`dest` lead to the same rows. Both readers treat `dest` as another name for
+the field, so the model never holds two versions of the table. The
+first call in the program decides which field that is. The evidence keeps
+it as `same`, the receipt says that the theorem covers no other table, and
+the kernel checks that every captured call passes this field of the record
+it lends. Two calls in one graph that pass different fields are refused.
+In the compiled code the parameter and the field are two ways to the
+address of one table header. The theorem takes this address for both.
+When a part opens, the plan can let a local that holds the address of a
+header read the field again (`Rebind`). The runner compares the two
+addresses first and faults if they differ. A local keeps only the address
+between two parts, never the rows. [Tests](../tests/table_parameters.py)
+run a compiled function with wrong plans, addresses and instructions.
+
+[Adding a statement kind](statement-kinds.md) lists what a new statement needs.
+
+### Updates of one record in any order
+
+[`life_clear_kills`](../examples/record_writers/life_clear_kills.json)
+and [`life_assume_link_nc`](../examples/record_writers/life_assume_link_nc.json)
+set scalar fields of one record and fields of existing rows in its tables.
+Stores, immutable names, branches and early returns may come in any order.
+Every statement is applied to the record that the statements before it
+left, so a later read sees an earlier store and a name keeps the value from
+its own line. Pushes, loops, a second writable record and a name for a row
+are not part of this rule. A function that returns a value beside the
+record may store only scalar fields.
+
+The model gives every table rows of its own. Two reference fields of a
+record may name one array in Goose, as in `Rec { xs: q, ys: q }`, and a
+store through `ys` then changes what `xs` reads. The theorem does not cover
+that. It assumes that the receiver, every table header and payload and
+scratch are pairwise disjoint, and the receipt says so. `checkReceiver` checks
+these ranges for a record in memory, and the engine tests below confirm that
+it refuses a shared array.
+
+A constant such as -1 stays in a compact form until something reads it,
+because Bend writes numbers out in unary. `S.replaced_by` stores such a
+constant, and `RowEdit.same` proves that it gives the same table as a store
+of the number itself. [Store tests](../tests/StoreWidths.bend) check that
+an instruction which covers less or more than the field at its address is
+refused.
+
+These functions have generated proofs (`"auto": true`). The generator is
+not trusted. It proposes rewrites from [RowEdit.bend](../src/RowEdit.bend),
+and the kernel checks the finished proof. Most of these functions need an
+entry condition, because a missing row or an overflowing counter faults.
+[Small functions](../tests/record_writers.goose) cover two equal indices, a
+name read before its field is overwritten, a branch that falls through and
+an early return. [Engine tests](../tests/record_writers.mjs) run the compiled
+functions beside the same updates in JavaScript and compare the whole page.
 
 ### Passing a growing array
 
@@ -1477,18 +1668,19 @@ theorem checks all four bytes. A frozen cache leaves the row unchanged.
 ### Recursion with a depth limit
 
 A read-only query may call itself if its entry guard bounds an i64
-depth, or if its first local after any guards reads the row at its
-index. The source model and the Wasm model each
-replace a nested call with a copy of the body that has one call less,
-and with a fault once none is left. Both take the number of calls from
-the same guard constant, or from the row count of
-that table plus one. A wrong number can fail a proof but cannot make a
-false one pass, because running out faults and the safety theorem
-excludes faults. The kernel audit checks that every recursive call in
-the Wasm body names the proved function and passes three arguments, or
-two without a depth. It also compares their number with the captured
-source calls. The Wasm model has no limit on the machine stack, as for
-other calls.
+depth, or if its first local after any guards reads the row at one of
+its numbers. The source model and the Wasm model each replace a nested
+call with a copy of the body that has one call less, and with a fault
+once none is left. Both take the number of calls from the same guard
+constant, or from the row count of that table plus one. A query with a
+loop among its statements takes the rows. A wrong number can fail a
+proof but cannot make a false one pass, because running out faults and
+the safety theorem excludes faults. The kernel audit checks that every
+recursive call in the Wasm body names the proved function and passes all
+its arguments: three if the entry guard gives the bound, or the record
+and one to four numbers if the rows do. It also compares their number
+with the captured source calls. The Wasm model has no limit on the
+machine stack, as for other calls.
 
 A read-only predicate on the same record may call these queries, also
 if it is one of them. Its capture lists each one by function index with its own number of calls,
@@ -1564,6 +1756,22 @@ arity of three at both call sites, the `i64` and `bool` parameter types,
 and the absence of nested queries. `Wasm.mode_query` uses the bounds of an
 ordinary recursive table query, because the mode does not limit the path.
 
+### Tail queries with nested searches
+
+`cc_relative_tail_struct` calls itself once a level, outside its field
+loop, and asks four other recursive queries. Some of those ask others in
+turn, so five are linked. The capture allows this only when every query
+uses the caller's two tables. `layered` in the receipt lists how many calls
+each query makes to itself. The check compares those counts with the
+captured source, and a law about each query's code finds its field loop.
+
+`Wasm.layered` links the innermost queries first. Each query gets a depth
+and field budget from the row counts of the caller's tables. An own call
+stays open only inside its function, and any other open call becomes a
+trap. `Wasm.tail_query` then links the function itself with the same
+budgets. The [linkage proof](../src/TailLink.bend) shows that no part of
+the program is left out.
+
 ### Callers of a recursive query
 
 A caller lists the loops inside its callees (`leaves`), the recursions it
@@ -1572,6 +1780,66 @@ functions without a loop (`wrappers`). The kernel compares these lists
 with laws about each callee's code. A missing or misplaced index is an
 error. The linker replaces the leaves first and the recursions after
 them, each with a budget taken from the current tables.
+
+### Read-only functions with any loops
+
+A function that only reads can have `while` loops, `for` loops over an
+i64 range, a slice or a table, and any nesting of these with `break`,
+`continue`, `return`, assignments and branches. Selection first tries
+the shapes described above. Only when none of them fits does it capture
+the whole call graph [one statement at a time](../trusted/general_loops.py),
+which the evidence records as `general`.
+A plan entry with `"general": true`, or the option `--general`, asks for
+this reading even if a known shape fits. The automatic proof needs that
+for [`cc_place_type`](../examples/loops/cc_place_type.json), whose loop
+also fits a shape that has only handwritten proofs.
+
+Every loop runs a limited number of rounds, taken from the inputs: one
+for each element of the slice or row of the table that it moves through,
+and one for the last test. The capture picks the slice or table that the
+loop runs over, or else the first one read at an index the loop changes. Running
+out is a fault in the source model and a trap in the
+[Wasm model](wasm.md#a-limit-for-each-loop). A limit that doesn't fit the loop
+can therefore lose a proof, but not make a wrong one pass. `loops` in the
+capture lists these limits in source order, and the kernel compares them
+with the limits of the compiled code.
+
+A round starts by binding every live name again, in one fixed order. This
+changes no value. It gives the state the same form before each round, so
+the [generator](../proof_loops.py) can find the induction statements by
+running one round and generalizing the result. It proves by induction
+that the model agrees with the source, that every admitted input returns
+and that the compiled code gives the same answer.
+
+Not covered are writes, table growth, records built by the
+function, and loops that move through nothing the inputs bound.
+
+[Generated programs](../tests/loop_sources.py) compare the captured
+meaning with native runs, including programs that have to fault.
+[Runtime tests](../tests/loop_functions.mjs) compare the compiled
+[compiler functions](../examples/loops) with their source on random
+tables, including indices outside a table.
+
+### The address of a returned record
+
+The caller of a function that [returns a record](wasm.md#returning-a-record)
+passes the address for it. The proofs assume that all bytes of the record
+at that address are writable and separate from every input record, every
+table and the frame of the function. The model has one state for the
+result and another for the inputs, so it does not see an overlap. A
+function that writes a field before it reads an input would give another
+answer if the caller passed the input's own address, as in `a = f(a)`. A
+record parameter without `&` is an address as well. The proof of a
+function doesn't check its callers.
+
+The proof also assumes that the reserved frame fits above the incoming
+stack pointer. The compiler emits a check for it, but neither the check
+nor its place before the first store is part of the theorem.
+
+The kernel rebuilds the offsets, widths and size of the record from the
+archived declaration. The entry condition can exclude an overflow: under
+the exact policy `["defined", ["i32.add", x, y]]` says that a sum fits.
+Without it the source has no answer for such an input and the proof fails.
 
 ## Versions and provenance
 

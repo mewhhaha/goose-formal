@@ -78,7 +78,7 @@ def keeps(+query: W.Code, +nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&2
   +o : A.Site = A.Site{nodes,slots,direct,extras,count,id,p}
   +fs = N.fields(nodes,slots,direct,extras,count,p)
   +rec = O.record(slots,extras,Q.rest(nodes,direct,count,p))
-  +found = W.run_with(query,O.layout(rec,id),m,W.record_visits(rec,W.first_field(query)))
+  +found = W.run_with(query,O.layout(rec,id),m,W.record_visits(rec,W.queried_field(query)))
   +table : W.Slot = W.Header{N.head(p,1n),L.slot_rows(p,slots)}
   (sign,(some,(Q.pushed(found,j,W.SetAt{6n,L.slot_rows(p,slots),W.SetAt{16n,table,W.SetAt{16n,table,L.ready(id,p,fs)}}},W.EmptyStack{},linking(o,slots,W.Unknown{}),reply),
     (bound,(below,(below,(free,(light,
@@ -139,13 +139,13 @@ def doubles(+query: W.Code, +nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<
   (+over,(+under,(+now,+same))) = slot
   +o : A.Site = A.Site{nodes,slots,direct,extras,count,id,p}
   +rec = O.record(t,extras,Q.rest(nodes,direct,count,p))
-  +found = W.run_with(query,O.layout(rec,id),m,W.record_visits(rec,W.first_field(query)))
+  +found = W.run_with(query,O.layout(rec,id),m,W.record_visits(rec,W.queried_field(query)))
   +h = S.rows(slots)
   +end = F.behind(o,t,S.rows(extras),W.Cell{4096n,row,columns})
   +fs = N.fields(nodes,slots,direct,extras,count,p)
   +old = O.record(slots,extras,Q.rest(nodes,direct,count,p))
   +table : W.Slot = W.Header{N.head(p,1n),L.slot_rows(p,slots)}
-  (sign,(some,(Q.pushed(W.run_with(query,O.layout(old,id),m,W.record_visits(old,W.first_field(query))),j,W.SetAt{6n,L.slot_rows(p,slots),W.SetAt{16n,table,W.SetAt{16n,table,L.ready(id,p,fs)}}},W.EmptyStack{},linking(o,slots,W.Unknown{}),reply),
+  (sign,(some,(Q.pushed(W.run_with(query,O.layout(old,id),m,W.record_visits(old,W.queried_field(query))),j,W.SetAt{6n,L.slot_rows(p,slots),W.SetAt{16n,table,W.SetAt{16n,table,L.ready(id,p,fs)}}},W.EmptyStack{},linking(o,slots,W.Unknown{}),reply),
     (bound,(below,(below,(free,(heavy,(size,
       (jumped(A.laps(D.left(o,slots),A.visit(S.multiply(64n,S.rows(slots),2n),h,o,slots,0n,m),S.multiply(64n,S.rows(slots),2n),h,o,m),A.behind(S.multiply(64n,S.rows(slots),2n),h,o,X.zeros(h),h),clear,{==}),
       (jumped(G.laps(more(o,S.multiply(64n,S.rows(slots),2n),X.zeros(h)),G.visit(S.multiply(64n,S.rows(slots),2n),h,o,X.zeros(h),m),S.multiply(64n,S.rows(slots),2n),h,o,m),G.behind(S.multiply(64n,S.rows(slots),2n),h,o,new),widen,{==}),
@@ -166,7 +166,7 @@ def starts(+query: W.Code, +nodes: List<&2,List<&2,Nat>>, +slots: List<&2,List<&
   (+over,(+under,(+now,+same))) = slot
   +o : A.Site = A.Site{nodes,slots,direct,extras,count,id,p}
   +rec = O.record(t,extras,Q.rest(nodes,direct,count,p))
-  +found = W.run_with(query,O.layout(rec,id),m,W.record_visits(rec,W.first_field(query)))
+  +found = W.run_with(query,O.layout(rec,id),m,W.record_visits(rec,W.queried_field(query)))
   +h = S.rows(slots)
   +end = F.behind(o,t,S.rows(extras),W.Cell{4096n,row,columns})
   (sign,(some,(heavy,(size,
@@ -192,13 +192,13 @@ def bare_doubles(+query: W.Code, +nodes: List<&2,List<&2,Nat>>, +slots: List<&2,
   (+over,(+under,(+now,+same))) = slot
   +o : A.Site = A.Site{nodes,slots,direct,extras,count,id,p}
   +rec = O.record(t,extras,Q.rest(nodes,direct,count,p))
-  +found = W.run_with(query,O.layout(rec,id),m,W.record_visits(rec,W.first_field(query)))
+  +found = W.run_with(query,O.layout(rec,id),m,W.record_visits(rec,W.queried_field(query)))
   +h = S.rows(slots)
   +end = F.behind(o,t,S.rows(extras),W.Unknown{})
   +fs = N.fields(nodes,slots,direct,extras,count,p)
   +old = O.record(slots,extras,Q.rest(nodes,direct,count,p))
   +table : W.Slot = W.Header{N.head(p,1n),L.slot_rows(p,slots)}
-  (sign,(some,(Q.pushed(W.run_with(query,O.layout(old,id),m,W.record_visits(old,W.first_field(query))),j,W.SetAt{6n,L.slot_rows(p,slots),W.SetAt{16n,table,W.SetAt{16n,table,L.ready(id,p,fs)}}},W.EmptyStack{},linking(o,slots,W.Unknown{}),reply),
+  (sign,(some,(Q.pushed(W.run_with(query,O.layout(old,id),m,W.record_visits(old,W.queried_field(query))),j,W.SetAt{6n,L.slot_rows(p,slots),W.SetAt{16n,table,W.SetAt{16n,table,L.ready(id,p,fs)}}},W.EmptyStack{},linking(o,slots,W.Unknown{}),reply),
     (bound,(below,(below,(free,(heavy,(size,
       (jumped(A.laps(D.left(o,slots),A.visit(S.multiply(64n,S.rows(slots),2n),h,o,slots,0n,m),S.multiply(64n,S.rows(slots),2n),h,o,m),A.behind(S.multiply(64n,S.rows(slots),2n),h,o,X.zeros(h),h),clear,{==}),
       (jumped(G.laps(more(o,S.multiply(64n,S.rows(slots),2n),X.zeros(h)),G.visit(S.multiply(64n,S.rows(slots),2n),h,o,X.zeros(h),m),S.multiply(64n,S.rows(slots),2n),h,o,m),G.behind(S.multiply(64n,S.rows(slots),2n),h,o,new),widen,{==}),
@@ -219,7 +219,7 @@ def bare_starts(+query: W.Code, +nodes: List<&2,List<&2,Nat>>, +slots: List<&2,L
   (+over,(+under,(+now,+same))) = slot
   +o : A.Site = A.Site{nodes,slots,direct,extras,count,id,p}
   +rec = O.record(t,extras,Q.rest(nodes,direct,count,p))
-  +found = W.run_with(query,O.layout(rec,id),m,W.record_visits(rec,W.first_field(query)))
+  +found = W.run_with(query,O.layout(rec,id),m,W.record_visits(rec,W.queried_field(query)))
   +h = S.rows(slots)
   +end = F.behind(o,t,S.rows(extras),W.Unknown{})
   (sign,(some,(heavy,(size,

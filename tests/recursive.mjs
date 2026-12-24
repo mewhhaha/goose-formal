@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 
 const IMPORT = 1, FUNCTION = 3, STRUCT = 5, ENUM = 7, ALIAS = 9, VARIABLE = 10, BLOCK = 11, INTEGER = 12,
-  STRING = 14, NULL = 16, NAME = 17, UNARY = 18, CALL = 20, MEMBER = 21, INDEX = 22, ARRAY = 24, FILL = 25, IF = 27,
+  FLOATING = 13, STRING = 14, BOOLEAN = 15, NULL = 16, NAME = 17, UNARY = 18, CALL = 20, MEMBER = 21, INDEX = 22, ARRAY = 24, FILL = 25, IF = 27,
   WHILE = 28, FOR = 29, LOOP = 30, MATCH = 31, ARM = 32, RETURN = 33, BREAK = 34, CONTINUE = 35, ASSIGN = 36,
-  FUNCTION_VALUE = 43, EMPTY = 47, DEFER = 59, YIELD = 62;
+  FUNCTION_VALUE = 43, EMPTY = 47, MULTIPLE = 51, DEFER = 59, YIELD = 62;
+const PLAIN = [INTEGER, FLOATING, STRING, BOOLEAN, NULL, EMPTY];
 const STAR = 23, REFERENCE = 49, TAIL = 64, DEFAULT = 1 << 24, SLICE = 6, REF = 7, OPTIONAL = 2;
 const EARLY = 1 << 25, DIVERGES = 2 ** 36, BUILTIN = 64, LINEAR = 8, TYPE_ARRAY = 5, TYPE_STRUCT = 8;
+const VOID = 1, BOOL = 2, INT = 3, FLOAT = 4, TYPE_ENUM = 9, UNSIGNED = 1, BOUND = 1 << 28, GLOBAL = 2, CAPTURE = 128;
+const TYPE_FN = 10, TYPE_TUPLE = 13, PAD = 1 << 19, ROOT = 2 ** 43;
 const LINKS = ["first", "last", "next", "left", "right", "third"];
 
 // Read a row as the emitted code does, which traps outside the table.
@@ -23,6 +26,22 @@ function child(nodes, i, test) {
 function emptySlice({types}, n) {
   return (n.flags & DEFAULT) !== 0 && n.type >= 0 && at(types, n.type).kind === SLICE;
 }
+
+function comparedColumns(below) {
+  const few = (...values) => values[below(8)] ?? values[0];
+  return {count: few(32, 64), declaration: few(1, 2), array: few(0, 1), storage: few(0, 1), length: few(-1, 5),
+          pool: few(-1, below(12)), indexType: few(-1, 3, 4)};
+}
+
+// Each row beside a few near it, and depths on both sides of the limit.
+function pairs(i, rows) {
+  const others = [i, i + 1, i - 1, i - 2, i + 5, rows - 1 - i, -1, rows];
+  const depths = [0, 0, 60, 64, 65, -1, -(2 ** 62)];
+  return others.map((j, k) => [i, j, depths[(i + k + depths.length) % depths.length]]);
+}
+
+// Each row at a few depths, which the queries on heap expressions limit to 24.
+const depths = i => [[i, 0], [i, 21 + i % 3], [i, 24], [i, 25 + i], [i, -(2 ** 62)]];
 
 // What each query answers, written from its source. The kinds are the
 // ones that it tells apart, and one that it does not know. A query that
@@ -80,6 +99,70 @@ export const recursiveQueries = {
         return type >= 0 && type < types.length && types[type].linear === 1;
       }
       return t.kind === TYPE_ARRAY && t.element >= 0 && linear({nodes, types}, t.element);
+    },
+  },
+  // These take more numbers. A comparison gets two rows, which are equal
+  // more often when they hold few different values, and a depth.
+  model_top_const_eq: {
+    kinds: [VOID, BOOL, INT, INT, FLOAT, TYPE_ARRAY, TYPE_ARRAY, REF, REF, SLICE, SLICE, TYPE_STRUCT, TYPE_ENUM, 12], table: "types",
+    flags: [0, 0, 0, 0, 4, UNSIGNED, BOUND, OPTIONAL], columns: comparedColumns, numbers: pairs,
+    path: [{kind: INT}, {kind: REF}, "element"],
+    answer: function equal(tables, a, b, depth) {
+      if (a === b) return true;
+      if (a < 0 || b < 0 || depth > 64) return false;
+      const x = at(tables.types, a), y = at(tables.types, b);
+      const agree = (...names) => names.every(k => x[k] === y[k]);
+      if (!agree("kind")) return false;
+      const nested = () => equal(tables, x.element, y.element, depth + 1);
+      switch (x.kind) {
+        case VOID: case BOOL: return true;
+        case INT: return agree("count", "storage", "pool") && x.indexType >= 0 === y.indexType >= 0
+          && ((x.flags ^ y.flags) & (UNSIGNED | BOUND)) === 0;
+        case FLOAT: return agree("count");
+        case TYPE_ARRAY: return agree("array", "count", "length") && nested();
+        case REF: return agree("length", "pool") && ((x.flags ^ y.flags) & OPTIONAL) === 0 && nested();
+        case SLICE: return nested();
+        case TYPE_STRUCT: case TYPE_ENUM: return agree("declaration", "pool");
+        default: return false;
+      }
+    },
+  },
+  model_may_same_type: {
+    kinds: [VOID, INT, INT, FLOAT, TYPE_ARRAY, TYPE_ARRAY, TYPE_ARRAY, TYPE_STRUCT, TYPE_STRUCT, TYPE_ENUM, REF], table: "types",
+    flags: [0, 0, 0, 0, 4, UNSIGNED], columns: comparedColumns, numbers: pairs,
+    path: [{kind: INT}, {kind: TYPE_ARRAY}, "element"],
+    answer: function same(tables, a, b, depth) {
+      if (a === b) return true;
+      if (a < 0 || b < 0 || depth > 64) return false;
+      const {types} = tables, x = at(types, a), y = at(types, b);
+      const variants = t => t.kind === TYPE_ENUM || t.kind === TYPE_STRUCT && t.pool >= 0 && at(types, t.pool).kind === TYPE_ENUM;
+      const first = variants(x), second = variants(y);
+      if (first || second) {
+        return first && second && (x.kind !== TYPE_ENUM || y.kind !== TYPE_ENUM || x.declaration === y.declaration);
+      }
+      if (x.kind !== y.kind) return false;
+      if (x.kind === TYPE_STRUCT) return x.declaration === y.declaration;
+      if (x.kind === INT) return x.storage !== 0 || y.storage !== 0 || x.count === y.count && ((x.flags ^ y.flags) & UNSIGNED) === 0;
+      if (x.kind === FLOAT) return x.count === y.count;
+      return x.kind !== TYPE_ARRAY || x.array === y.array && same(tables, x.element, y.element, depth + 1);
+    },
+  },
+  cg_private_place: {
+    kinds: [NAME, NAME, MEMBER, MEMBER, INDEX, INDEX, UNARY], flags: [0],
+    symbols: [{type: 2}, {type: 1}, {type: -1}, {type: 9}, {type: 2, flags: GLOBAL}, {type: 2, flags: CAPTURE}, {type: 2, owner: 4}, {type: 2}],
+    columns: below => ({symbol: below(9) - 1, type: [2, 2, 2, 2, -1, 0, 9][below(7)]}),
+    numbers: i => [[3, i], [4, i]],
+    path: [{kind: NAME, symbol: 0}, {kind: MEMBER}, "left"],
+    answer: function place(tables, owner, i) {
+      const {nodes, types, symbols} = tables;
+      if (i < 0) return false;
+      const n = at(nodes, i);
+      if (types[n.type]?.kind === REF) return false;
+      if (n.kind === NAME) {
+        const s = symbols[n.symbol];
+        return s !== undefined && s.owner === owner && (s.flags & (GLOBAL | CAPTURE)) === 0 && types[s.type]?.kind !== REF;
+      }
+      return (n.kind === MEMBER || n.kind === INDEX) && place(tables, owner, n.left);
     },
   },
   check_empty_tree: {
@@ -166,36 +249,205 @@ export const recursiveQueries = {
       return child(nodes, n.first, i => defers(tables, i)) || [n.left, n.right, n.third].some(i => defers(tables, i));
     },
   },
+  // These pass a depth to their children. The second one has another loop,
+  // over the arguments of a few builtin functions.
+  cg_heap_expr_mentions_global: {
+    kinds: [INTEGER, NAME, NAME, NAME, EMPTY, BLOCK, BLOCK, CALL, IF, FUNCTION], numbers: depths,
+    flags: [0], symbols: [{}, {}, {flags: GLOBAL}, {flags: CAPTURE}],
+    loop: [{kind: BLOCK}, {kind: BLOCK}, {kind: NAME, symbol: 2}], path: [{kind: INTEGER}, {kind: BLOCK}, "left"],
+    answer: function mentions(tables, i, depth) {
+      const {nodes, symbols} = tables;
+      if (i < 0 || depth > 24) return true;
+      const n = at(nodes, i);
+      if (n.kind === NAME) return ((symbols[n.symbol]?.flags ?? 0) & GLOBAL) !== 0;
+      if (PLAIN.includes(n.kind)) return false;
+      return [n.left, n.right, n.third].some(i => i >= 0 && mentions(tables, i, depth + 1))
+        || child(nodes, n.first, i => mentions(tables, i, depth + 1));
+    },
+  },
+  cg_heap_expr_has_call_or_mut: {
+    kinds: [INTEGER, NAME, EMPTY, CALL, CALL, CALL, CALL, BLOCK, IF, MEMBER, MEMBER, ASSIGN], numbers: depths, flags: [0],
+    symbols: [{flags: BUILTIN, index: 0}, {flags: BUILTIN, index: 39}, {flags: BUILTIN, index: 1}, {index: 3}],
+    loop: [{kind: CALL, symbol: 1}, {kind: BLOCK}, {kind: DEFER}], path: [{kind: NAME}, {kind: MEMBER}, "right"],
+    answer: function calls(tables, i, depth) {
+      const {nodes, symbols} = tables;
+      if (i < 0 || depth > 24) return true;
+      const n = at(nodes, i);
+      if (PLAIN.includes(n.kind) || n.kind === NAME) return false;
+      const listed = () => child(nodes, n.first, i => calls(tables, i, depth + 1));
+      if (n.kind === CALL) {
+        const s = n.symbol >= 0 ? at(symbols, n.symbol) : {flags: 0};
+        const plain = [0, 3, 4, 5, 6, 14, 15, 17, 21, 22, 38, 39].includes(s.index);
+        return (s.flags & BUILTIN) === 0 || !plain || listed();
+      }
+      if ([ASSIGN, MULTIPLE, LOOP, WHILE, FOR, DEFER].includes(n.kind)) return true;
+      return [n.left, n.right, n.third].some(i => i >= 0 && calls(tables, i, depth + 1)) || listed();
+    },
+  },
+  // These go from a type to those of its fields, which are rows of the nodes.
+  cg_snapshot_field: {
+    types: [{kind: BOOL}, {kind: SLICE}],
+    answer: function snapshot({nodes, types}, i) {
+      if (i < 0 || at(types, i).size < 0) return false;
+      const t = types[i], inner = i => snapshot({nodes, types}, i);
+      if (t.kind === TYPE_STRUCT) {
+        const declared = t.declaration >= 0 && at(nodes, t.declaration);
+        if (declared && declared.kind === STRUCT && declared.flags === ROOT || t.tail >= 0) return false;
+        return !child(nodes, t.first, i => at(nodes, i).flags !== PAD && !inner(at(nodes, i).type));
+      }
+      if (t.kind === TYPE_ARRAY) return t.array === 0 && inner(t.element);
+      if (t.kind === REF) return t.length < 0;
+      return [BOOL, FLOAT, SLICE, TYPE_FN].includes(t.kind) || t.kind === INT && t.storage === 0;
+    },
+  },
+  cg_heap_type_has_ref_or_slice: {
+    types: [{kind: INT}, {kind: REF}], numbers: i => [[i, 0], [i, i % 12], [i, 12]],
+    answer: function refers({nodes, types}, i, depth) {
+      if (i < 0 || i >= types.length) return false;
+      if (depth >= 12) return true;
+      const t = types[i], inner = i => refers({nodes, types}, i, depth + 1);
+      if (t.kind === TYPE_ARRAY) return inner(t.element);
+      if (t.kind === TYPE_STRUCT || t.kind === TYPE_TUPLE) return child(nodes, t.first, i => at(nodes, i).flags !== PAD && inner(at(nodes, i).type));
+      if (t.kind === TYPE_ENUM) return child(nodes, t.first, i => at(nodes, i).type >= 0 && inner(at(nodes, i).type));
+      return [REF, SLICE, TYPE_FN].includes(t.kind);
+    },
+  },
+  cg_may_contain_owner: {
+    types: [{kind: INT}, {kind: SLICE}], numbers: i => [[i, 0], [i, i % 8], [i, 8], [i, 9]],
+    answer: function owner({nodes, types}, i, depth) {
+      if (depth > 8 || i < 0 || i >= types.length) return true;
+      if (i <= 11) return false;
+      const t = types[i], inner = i => owner({nodes, types}, i, depth + 1);
+      if ([INT, FLOAT, BOOL, VOID, TYPE_FN].includes(t.kind)) return false;
+      if (t.kind === TYPE_ARRAY) {
+        return i >= 13 && ([1, 3, 4].includes(t.array) || t.array === 2 && t.count < 0) || inner(t.element);
+      }
+      if (![TYPE_STRUCT, TYPE_ENUM, TYPE_TUPLE].includes(t.kind)) return true;
+      return child(nodes, t.first, i => at(nodes, i).flags !== PAD && inner(at(nodes, i).type));
+    },
+  },
+  cg_field_defaults: {
+    types: [{kind: INT}, {kind: SLICE}],
+    answer: function defaults({nodes, types}, i) {
+      const t = at(types, i), inner = i => defaults({nodes, types}, i);
+      if (t.kind === TYPE_ARRAY) return t.array === 0 && t.count > 0 && inner(t.element);
+      if (t.kind === TYPE_ENUM) return t.first >= 0 && inner(at(nodes, t.first).type);
+      return t.kind === TYPE_STRUCT && child(nodes, t.first, i => at(nodes, i).flags !== PAD && (at(nodes, i).right >= 0 || inner(at(nodes, i).type)));
+    },
+  },
+  type_has_field_defaults: {
+    types: [{kind: INT}, {kind: SLICE}],
+    answer: function declared({nodes, types}, i) {
+      const t = at(types, i), inner = i => declared({nodes, types}, i);
+      if (t.kind === TYPE_ARRAY) return t.array === 0 && t.count > 0 && inner(t.element);
+      if (t.kind !== TYPE_ENUM && t.kind !== TYPE_STRUCT || t.declaration < 0) return false;
+      const {first} = at(nodes, t.declaration);
+      if (t.kind === TYPE_ENUM) return first >= 0 && inner(at(nodes, first).type);
+      return child(nodes, first, i => at(nodes, i).flags !== PAD && (at(nodes, i).right >= 0 || inner(at(nodes, i).type)));
+    },
+  },
 };
 
+// Types that lead to earlier ones through their element or their fields.
+function typeQuery(name, call, programTables) {
+  const {types: [inner, last], answer, numbers = i => [[i]]} = recursiveQueries[name];
+  let seed = 7, yes = 0, no = 0, faults = 0;
+  const below = n => (seed = seed * 48271 % 2147483647) % n;
+  const few = (...values) => values[below(8)] ?? values[0];
+
+  function check(nodes, types, from = -1) {
+    const {p, readOnly} = programTables(nodes, types, []);
+    readOnly(() => {
+      for (let i = from; i <= types.length; i++) for (const given of numbers(i)) {
+        let expected;
+        try {
+          expected = answer({nodes, types}, ...given);
+        } catch (error) {
+          assert(error instanceof RangeError, error);
+          assert.throws(() => call(p, ...given.map(BigInt)), /unreachable|unexpected import call/, `numbers ${given}`);
+          faults++;
+          continue;
+        }
+        assert.equal(call(p, ...given.map(BigInt)), Number(expected), `numbers ${given}`);
+        expected ? yes++ : no++;
+      }
+    });
+  }
+
+  const node = row => ({kind: 10, flags: 0, first: -1, next: -1, left: -1, right: -1, third: -1, type: -1, ...row});
+  const type = row => ({kind: INT, element: -1, count: 1, declaration: -1, first: -1, flags: 0, size: 8, array: 0, storage: 0,
+                        length: -1, pool: -1, indexType: -1, tail: -1, ...row});
+  // The fields of a type, and a declaration that lists the same ones.
+  function record(nodes, fields) {
+    const first = fields.length ? nodes.length : -1;
+    fields.forEach((f, i) => nodes.push(node({next: i + 1 < fields.length ? nodes.length + 1 : -1, ...f})));
+    nodes.push(node({kind: STRUCT, first}));
+    return {first, declaration: nodes.length - 1};
+  }
+
+  for (let round = 0; round < 200; round++) {
+    const nodes = [], types = [];
+    for (let i = 0; i < 50; i++) {
+      const link = () => below(40) ? i - 1 - below(Math.min(i + 1, 6)) : [-1, 1 << 20][below(2)];
+      const fields = Array.from({length: below(4)}, () => ({type: link(), flags: few(0, PAD), right: few(-1, -1, -1, 0)}));
+      const listed = record(nodes, fields);
+      if (below(12) === 0) nodes.at(-1).flags = ROOT;
+      if (below(60) === 0) listed.first = 1 << 20;
+      if (below(20) === 0) listed.declaration = [-1, 1 << 20][below(2)];
+      types.push(type({
+        kind: [VOID, BOOL, INT, FLOAT, TYPE_ARRAY, TYPE_ARRAY, TYPE_ARRAY, SLICE, REF, TYPE_FN, TYPE_TUPLE,
+               TYPE_ENUM, TYPE_ENUM, TYPE_STRUCT, TYPE_STRUCT, TYPE_STRUCT, TYPE_STRUCT, TYPE_STRUCT][below(18)],
+        element: link(), ...listed, count: few(1, 0, -1), size: few(8, 8, 8, -1), array: few(0, 0, 1, 2, 3, 4), storage: few(0, 1),
+        length: few(-1, 0), tail: few(-1, -1, -1, 0),
+      }));
+    }
+    check(nodes, types);
+  }
+  // A type with many fields, where the last one decides or does not exist.
+  const start = Array.from({length: 14}, () => type(inner));
+  for (const end of [13, 14, 1 << 20]) {
+    const nodes = [], types = [...start, type(last)];
+    const fields = Array.from({length: 700}, (_, i) => ({type: i < 699 ? 13 : end}));
+    types.push(type({kind: TYPE_STRUCT, ...record(nodes, fields)}));
+    check(nodes, types, 12);
+  }
+  // A path through many types, from field to field.
+  const nodes = [], types = [...start, type(last)];
+  while (types.length < 700) types.push(type({kind: TYPE_STRUCT, ...record(nodes, [{type: types.length - 1}])}));
+  check(nodes, types);
+  console.log(name, yes, "accepted and", no, "other types,", faults, "out-of-range traps");
+}
+
 export function recursiveQuery(name, call, programTables) {
-  const {kinds, answer, loop, leaves = [], table = "nodes", flags,
-    path = [{kind: NAME}, {kind: MEMBER, right: 1 << 20}, "left"]} = recursiveQueries[name];
+  if (recursiveQueries[name].types) return typeQuery(name, call, programTables);
+  const {kinds, answer, loop, leaves = [], table = "nodes", flags, columns, numbers = i => [[i]], symbols,
+    path = loop ? null : [{kind: NAME}, {kind: MEMBER, right: 1 << 20}, "left"]} = recursiveQueries[name];
   let seed = 7, yes = 0, no = 0, faults = 0;
   const below = n => (seed = seed * 48271 % 2147483647) % n;
   const fixed = {
     nodes: [-1, 0, 1, 2, 3, 1 << 20].map(type => ({type})),
     types: [{kind: REF, flags: 0}, {kind: REF, flags: OPTIONAL}, {kind: SLICE, flags: 0}],
-    symbols: flags ? [{flags: 0, index: 4}, {flags: BUILTIN, index: 3}, {flags: BUILTIN, index: 4}, {flags: BUILTIN, index: 5}] : [],
+    symbols: symbols ? symbols.map(s => ({flags: 0, owner: 3, ...s})) : flags ? [{flags: 0, index: 4}, {flags: BUILTIN, index: 3}, {flags: BUILTIN, index: 4}, {flags: BUILTIN, index: 5}] : [],
   };
 
   function check(rows, from = -1) {
     const blank = Object.fromEntries([...LINKS, "type", ...flags ? ["symbol", "element", "declaration"] : []].map(k => [k, -1]));
-    const nodes = rows.map(n => ({integer: 0, flags: 0, linear: 0, ...blank, ...n}));
+    const plain = {count: 0, array: 0, storage: 0, length: -1, pool: -1, indexType: -1};
+    const nodes = rows.map(n => ({integer: 0, flags: 0, linear: 0, ...blank, ...plain, ...n}));
     const tables = {...fixed, [table]: nodes};
     const {p, readOnly} = programTables(tables.nodes, tables.types, tables.symbols);
     readOnly(() => {
-      for (let i = from; i <= nodes.length; i++) {
+      for (let i = from; i <= nodes.length; i++) for (const given of numbers(i, nodes.length)) {
         let expected;
         try {
-          expected = answer(tables, i);
+          expected = answer(tables, ...given);
         } catch (error) {
           assert(error instanceof RangeError, error);
-          assert.throws(() => call(p, BigInt(i)), /unreachable|unexpected import call/, `row ${i}`);
+          assert.throws(() => call(p, ...given.map(BigInt)), /unreachable|unexpected import call/, `numbers ${given}`);
           faults++;
           continue;
         }
-        assert.equal(call(p, BigInt(i)), Number(expected), `row ${i}`);
+        assert.equal(call(p, ...given.map(BigInt)), Number(expected), `numbers ${given}`);
         expected ? yes++ : no++;
       }
     });
@@ -218,6 +470,7 @@ export function recursiveQuery(name, call, programTables) {
           flags: flags[below(flags.length)], symbol: below(5) - 1 + (below(60) === 0 ? 9 : 0), element: link(),
           declaration: below(8) - 1, linear: below(6) === 0 ? 1 : 0,
         },
+        ...columns?.(below),
       });
     }
     check(nodes);
@@ -232,7 +485,8 @@ export function recursiveQuery(name, call, programTables) {
       nodes.push(end, {...parent, first: leaves.length});
       check(nodes, 690);
     }
-  } else {
+  }
+  if (path) {
     // A path through every row, in both directions.
     const [last, step, link] = path;
     const chain = [last];

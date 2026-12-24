@@ -6,6 +6,12 @@ import ./SelectedFlow.bend as P
 import ./CallPath.bend as Path
 import ./CallResult.bend as Out
 import ./Signed.bend as Z
+import ./Bits.bend as B
+import ./Residue.bend as R
+import ./Arithmetic.bend as AR
+import ./Positive.bend as Pos
+import ./CloneDepth.bend as Depth
+import ./LinkedGuard.bend as Link
 
 # Lemmas for generated proofs about functions that call themselves. A
 # nested call is one opaque reply, in the source and in the Wasm code.
@@ -41,6 +47,24 @@ def answered(v: S.Value) -> Bool:
   match v:
     case S.Good{_}: True{}
     case S.Fault{}: False{}
+
+# Both values are the same answer.
+def matches(a: Bool,b: Bool) -> Bool:
+  match a b:
+    case True{} True{}: True{}
+    case False{} False{}: True{}
+    case True{} False{}: False{}
+    case False{} True{}: False{}
+
+def says(+a: Bool,v: S.Value) -> Bool:
+  match v:
+    case S.Good{S.Bit{b}}: matches(a,b)
+    case _: False{}
+
+def agreed(a: S.Value,b: S.Value) -> Bool:
+  match a:
+    case S.Good{S.Bit{x}}: says(x,b)
+    case _: False{}
 
 def is_bit(v: S.Value) -> Bool:
   match v:
@@ -217,6 +241,63 @@ def holds(+b: Bool,ok: {S.bit(b) == S.bit(True{}) : S.Value}) -> Yes(b):
   match b:
     case True{}: {==}
     case False{}: Empty.absurd(Yes(False{}),%Equal.sym(S.Value,S.bit(False{}),S.bit(True{}),ok) : Shown(S.predicate(_)) Unit{})
+
+# The two parts of an entry condition `a && rest`.
+def first_part(+a: Bool,+rest: S.Value,ok: {S.choose(S.bit(a),rest,S.bit(False{})) == S.bit(True{}) : S.Value}) -> Yes(a):
+  match a:
+    case True{}: {==}
+    case False{}: holds(False{},ok)
+
+def last_part(+a: Bool,+rest: S.Value,ok: {S.choose(S.bit(a),rest,S.bit(False{})) == S.bit(True{}) : S.Value}) ->
+  {rest == S.bit(True{}) : S.Value}:
+  match a:
+    case True{}: ok
+    case False{}: Empty.absurd({rest == S.bit(True{}) : S.Value},never(holds(False{},ok)))
+
+def matched(a: Bool,b: Bool,ok: Yes(matches(a,b))) -> {S.bit(a) == S.bit(b) : S.Value}:
+  match a b:
+    case True{} True{}: {==}
+    case False{} False{}: {==}
+    case True{} False{}: Empty.absurd({S.bit(True{}) == S.bit(False{}) : S.Value},never(ok))
+    case False{} True{}: Empty.absurd({S.bit(False{}) == S.bit(True{}) : S.Value},never(ok))
+
+def said_same(+x: Bool,v: S.Value,ok: Yes(says(x,v))) -> {S.bit(x) == v : S.Value}:
+  match v:
+    case S.Good{S.Bit{+b}}: matched(x,b,ok)
+    case S.Fault{}: Empty.absurd({S.bit(x) == S.Fault{} : S.Value},never(ok))
+    case S.Good{S.Word{+a}}: Empty.absurd({S.bit(x) == S.Good{S.Word{a}} : S.Value},never(ok))
+    case S.Good{S.Limit{+a,+b}}: Empty.absurd({S.bit(x) == S.Good{S.Limit{a,b}} : S.Value},never(ok))
+    case S.Good{S.Power{+a}}: Empty.absurd({S.bit(x) == S.Good{S.Power{a}} : S.Value},never(ok))
+    case S.Good{S.Flags{+a}}: Empty.absurd({S.bit(x) == S.Good{S.Flags{a}} : S.Value},never(ok))
+    case S.Good{S.Int{+a,+b}}: Empty.absurd({S.bit(x) == S.Good{S.Int{a,b}} : S.Value},never(ok))
+    case S.Good{S.Float{+a,+b}}: Empty.absurd({S.bit(x) == S.Good{S.Float{a,b}} : S.Value},never(ok))
+    case S.Good{S.View{+a,+b,+c}}: Empty.absurd({S.bit(x) == S.Good{S.View{a,b,c}} : S.Value},never(ok))
+    case S.Good{S.Pair{+a,+b}}: Empty.absurd({S.bit(x) == S.Good{S.Pair{a,b}} : S.Value},never(ok))
+    case S.Good{S.Buffer{+a,+b}}: Empty.absurd({S.bit(x) == S.Good{S.Buffer{a,b}} : S.Value},never(ok))
+    case S.Good{S.Table{+a}}: Empty.absurd({S.bit(x) == S.Good{S.Table{a}} : S.Value},never(ok))
+    case S.Good{S.Row{+a}}: Empty.absurd({S.bit(x) == S.Good{S.Row{a}} : S.Value},never(ok))
+    case S.Good{S.PendingRow{+a}}: Empty.absurd({S.bit(x) == S.Good{S.PendingRow{a}} : S.Value},never(ok))
+    case S.Good{S.EmptyRecord{}}: Empty.absurd({S.bit(x) == S.Good{S.EmptyRecord{}} : S.Value},never(ok))
+    case S.Good{S.Field{+a,+b,+c}}: Empty.absurd({S.bit(x) == S.Good{S.Field{a,b,c}} : S.Value},never(ok))
+
+def agreed_same(v: S.Value,+w: S.Value,ok: Yes(agreed(v,w))) -> {v == w : S.Value}:
+  match v:
+    case S.Good{S.Bit{+x}}: said_same(x,w,ok)
+    case S.Fault{}: Empty.absurd({S.Fault{} == w : S.Value},never(ok))
+    case S.Good{S.Word{+a}}: Empty.absurd({S.Good{S.Word{a}} == w : S.Value},never(ok))
+    case S.Good{S.Limit{+a,+b}}: Empty.absurd({S.Good{S.Limit{a,b}} == w : S.Value},never(ok))
+    case S.Good{S.Power{+a}}: Empty.absurd({S.Good{S.Power{a}} == w : S.Value},never(ok))
+    case S.Good{S.Flags{+a}}: Empty.absurd({S.Good{S.Flags{a}} == w : S.Value},never(ok))
+    case S.Good{S.Int{+a,+b}}: Empty.absurd({S.Good{S.Int{a,b}} == w : S.Value},never(ok))
+    case S.Good{S.Float{+a,+b}}: Empty.absurd({S.Good{S.Float{a,b}} == w : S.Value},never(ok))
+    case S.Good{S.View{+a,+b,+c}}: Empty.absurd({S.Good{S.View{a,b,c}} == w : S.Value},never(ok))
+    case S.Good{S.Pair{+a,+b}}: Empty.absurd({S.Good{S.Pair{a,b}} == w : S.Value},never(ok))
+    case S.Good{S.Buffer{+a,+b}}: Empty.absurd({S.Good{S.Buffer{a,b}} == w : S.Value},never(ok))
+    case S.Good{S.Table{+a}}: Empty.absurd({S.Good{S.Table{a}} == w : S.Value},never(ok))
+    case S.Good{S.Row{+a}}: Empty.absurd({S.Good{S.Row{a}} == w : S.Value},never(ok))
+    case S.Good{S.PendingRow{+a}}: Empty.absurd({S.Good{S.PendingRow{a}} == w : S.Value},never(ok))
+    case S.Good{S.EmptyRecord{}}: Empty.absurd({S.Good{S.EmptyRecord{}} == w : S.Value},never(ok))
+    case S.Good{S.Field{+a,+b,+c}}: Empty.absurd({S.Good{S.Field{a,b,c}} == w : S.Value},never(ok))
 
 def present_bit(r: Maybe<&2,Bool>,ok: Yes(answered(of(bit(r))))) -> (&b: Bool -> {r == Some{b} : Maybe<&2,Bool>}):
   match r:
@@ -513,6 +594,23 @@ def upward(c: Cmp,ok: {True{} == Bool.not(Cmp.is_lt(c)) : Bool}) -> {True{} == C
     case EQ{}: {==}
     case GT{}: {==}
 
+def short(c: Cmp,ok: {True{} == Bool.not(Cmp.is_ge(c)) : Bool}) -> {True{} == Cmp.is_lt(c) : Bool}:
+  match c:
+    case LT{}: {==}
+    case EQ{}: ok
+    case GT{}: ok
+
+# A link that was tested before it was widened.
+def widened(+x: Nat,ok: {True{} == Bool.not(Cmp.is_lt(Z.compare32(x,0n))) : Bool}) ->
+  {True{} == Bool.not(Cmp.is_lt(Z.compare(B.extend(31n,32n,x),0n))) : Bool}:
+  %Link.zero(x) : {True{} == Bool.not(Cmp.is_lt(_)) : Bool}
+  ok
+
+def widened_link(+x: Nat,ok: {True{} == Cmp.is_ge(Z.compare32(x,0n)) : Bool}) ->
+  {True{} == Cmp.is_ge(Z.compare(B.extend(31n,32n,x),0n)) : Bool}:
+  %Link.zero(x) : {True{} == Cmp.is_ge(_) : Bool}
+  ok
+
 def inside_signs(a: Bool,b: Bool,+i: Nat,+n: Nat,up: {True{} == Cmp.is_ge(Z.order(a,False{},i,0n)) : Bool},
                  below: {True{} == Cmp.is_lt(Z.order(a,b,i,n)) : Bool}) -> {True{} == Cmp.is_lt(Nat.cmp(i,n)) : Bool}:
   match a b:
@@ -523,3 +621,213 @@ def inside_signs(a: Bool,b: Bool,+i: Nat,+n: Nat,up: {True{} == Cmp.is_ge(Z.orde
 def inside(+i: Nat,+n: Nat,up: {True{} == Cmp.is_ge(Z.compare(i,0n)) : Bool},below: {True{} == Cmp.is_lt(Z.compare(i,n)) : Bool}) ->
   {True{} == Cmp.is_lt(Nat.cmp(i,n)) : Bool}:
   inside_signs(Z.high(63n,i),Z.high(63n,n),i,n,up,below)
+
+# A number that a nested call adds one to. It has to be a word, and
+# below the limit of its test the sum is one again without an overflow.
+def word_at(k: Nat,d: Nat) -> Bool:
+  Nat.is_lt(d,Z.weight(k))
+
+def shown_below(a: Nat,b: Nat,ok: Z.Below(a,b)) -> Yes(Nat.is_lt(a,b)):
+  match a b:
+    case _ 0n: Empty.absurd(Yes(Nat.is_lt(a,0n)),ok)
+    case 0n 1n+_: {==}
+    case 1n+i 1n+j: shown_below(i,j,ok)
+
+def is_below(a: Nat,b: Nat,ok: Yes(Nat.is_lt(a,b))) -> Z.Below(a,b):
+  match a b:
+    case 0n 0n: never(ok)
+    case 1n+_ 0n: never(ok)
+    case 0n 1n+_: Unit{}
+    case 1n+i 1n+j: is_below(i,j,ok)
+
+def low_below(+k: Nat,+x: Nat) -> Z.Below(B.low(k,x),Z.weight(k)):
+  %B.size(k,x) : Z.Below(B.value(B.digits(k,x)),Z.weight(_))
+  B.bounded(B.digits(k,x))
+
+def lowered_at(+k: Nat,+x: Nat) -> Yes(word_at(k,B.low(k,x))):
+  shown_below(B.low(k,x),Z.weight(k),low_below(k,x))
+
+def lowered(+x: Nat) -> Yes(word_at(64n,B.low(64n,x))):
+  lowered_at(64n,x)
+
+def summed_at(+k: Nat,+x: Nat,+y: Nat) -> Yes(word_at(k,S.sum(k,x,y))):
+  %Equal.sym(Nat,S.sum(k,x,y),Nat.mod(Nat.add(x,y),Z.weight(k)),AR.addition(k,x,y)) : Yes(word_at(k,_))
+  shown_below(Nat.mod(Nat.add(x,y),Z.weight(k)),Z.weight(k),R.fits(Z.mask(k),Nat.add(x,y)))
+
+def summed(+x: Nat,+y: Nat) -> Yes(word_at(64n,S.sum(64n,x,y))):
+  summed_at(64n,x,y)
+
+def room_at(+c: Cmp,+safe: Bool,ok: {Cmp.is_gt(c) == False{} : Bool} -> {safe == True{} : Bool}) -> Yes(implies(Cmp.is_le(c),safe)):
+  match c:
+    case LT{}: ok({==})
+    case EQ{}: ok({==})
+    case GT{}: {==}
+
+def word_below(+k: Nat,+d: Nat,ok: Yes(word_at(k,d))) -> Z.Below(d,Z.weight(k)):
+  is_below(d,Z.weight(k),ok)
+
+def small(+limit: Nat,fit: Z.Below(limit,Z.weight(7n))) -> Z.Below(limit,Z.weight(Nat.add(56n,7n))):
+  Pos.widen(56n,7n,limit,fit)
+
+# The bounds of a concrete limit are `small(limit,Unit{})`.
+def room(+d: Nat,+limit: Nat,fit: Z.Below(limit,Z.weight(63n)) & Z.Below(limit,Z.weight(63n)),
+         next: Z.Below(1n+limit,Z.weight(63n)),ok: Yes(word_at(64n,d))) ->
+  Yes(implies(Cmp.is_le(Z.compare(d,limit)),S.safe(S.Plus{},63n,d,1n))):
+  room_at(Z.compare(d,limit),S.safe(S.Plus{},63n,d,1n),
+    open => Depth.valid_at(63n,d,limit,word_below(64n,d,ok),open,fit,small(1n,Unit{}),next))
+
+# Two fields with equal values pass the same tests.
+def equal_values(x: Nat,y: Nat,ok: {True{} == Cmp.is_eq(Nat.cmp(x,y)) : Bool}) -> {x == y : Nat}:
+  match x y:
+    case 0n 0n: {==}
+    case 0n 1n+j: Empty.absurd({0n == 1n+j : Nat},%ok : Shown(Some{_}) Unit{})
+    case 1n+i 0n: Empty.absurd({1n+i == 0n : Nat},%ok : Shown(Some{_}) Unit{})
+    case 1n+ +i 1n+ +j: %equal_values(i,j,ok) : {1n+i == 1n+_ : Nat} {==}
+
+def equal_test(+x: Nat,+y: Nat,+c: Nat,ok: {True{} == Cmp.is_eq(Nat.cmp(x,y)) : Bool}) ->
+  {Cmp.is_eq(Nat.cmp(x,c)) == Cmp.is_eq(Nat.cmp(y,c)) : Bool}:
+  %equal_values(x,y,ok) : {Cmp.is_eq(Nat.cmp(x,c)) == Cmp.is_eq(Nat.cmp(_,c)) : Bool}
+  {==}
+
+# The same facts about a path through two tables.
+def tour_over(n: Nat,todo: List<&2,S.Hop>,+hops: List<&2,S.Hop>,+full: Nat,+r: S.Value) ->
+  {True{} == S.toured(n,1n,0n,todo,hops,full,r,S.Ended{}) : Bool}:
+  match n todo:
+    case 0n Nil{}: {==}
+    case 0n S.Hop{_,_,S.Route{_,_,_}} <> _: {==}
+    case 1n+_ Nil{}: {==}
+    case 1n+_ S.Hop{_,_,S.Route{_,_,_}} <> _: {==}
+
+def tour_lost(n: Nat,stage: Nat,f: Nat,todo: List<&2,S.Hop>,+hops: List<&2,S.Hop>,+full: Nat,+r: S.Value) ->
+  {False{} == S.toured(n,stage,f,todo,hops,full,r,S.Missing{}) : Bool}:
+  match n stage f todo:
+    case 0n 0n 0n Nil{}: {==}
+    case 0n 0n 0n S.Hop{_,_,S.Route{_,_,_}} <> _: {==}
+    case 0n 0n 1n+_ Nil{}: {==}
+    case 0n 0n 1n+_ S.Hop{_,_,S.Route{_,_,_}} <> _: {==}
+    case 0n 1n 0n Nil{}: {==}
+    case 0n 1n 0n S.Hop{_,_,S.Route{_,_,_}} <> _: {==}
+    case 0n 1n 1n+_ Nil{}: {==}
+    case 0n 1n 1n+_ S.Hop{_,_,S.Route{_,_,_}} <> _: {==}
+    case 0n 2n+_ 0n Nil{}: {==}
+    case 0n 2n+_ 0n S.Hop{_,_,S.Route{_,_,_}} <> _: {==}
+    case 0n 2n+_ 1n+_ Nil{}: {==}
+    case 0n 2n+_ 1n+_ S.Hop{_,_,S.Route{_,_,_}} <> _: {==}
+    case 1n+_ 0n 0n Nil{}: {==}
+    case 1n+_ 0n 0n S.Hop{_,_,S.Route{_,_,_}} <> _: {==}
+    case 1n+_ 0n 1n+_ Nil{}: {==}
+    case 1n+_ 0n 1n+_ S.Hop{_,_,S.Route{_,_,_}} <> _: {==}
+    case 1n+_ 1n 0n Nil{}: {==}
+    case 1n+_ 1n 0n S.Hop{_,_,S.Route{_,_,_}} <> _: {==}
+    case 1n+_ 1n 1n+_ Nil{}: {==}
+    case 1n+_ 1n 1n+_ S.Hop{_,_,S.Route{_,_,_}} <> _: {==}
+    case 1n+_ 2n+_ 0n Nil{}: {==}
+    case 1n+_ 2n+_ 0n S.Hop{_,_,S.Route{_,_,_}} <> _: {==}
+    case 1n+_ 2n+_ 1n+_ Nil{}: {==}
+    case 1n+_ 2n+_ 1n+_ S.Hop{_,_,S.Route{_,_,_}} <> _: {==}
+
+# The j-th hop, from a place that has the budgets 1n+m and g left.
+def ahead(+m: Nat,stage: Nat,+g: Nat,j: Nat,todo: List<&2,S.Hop>,+hops: List<&2,S.Hop>,+full: Nat,+r: S.Value,+i: Nat,+row: List<&2,Nat>) -> Bool:
+  match stage j todo:
+    case 0n 0n S.Hop{second,into,S.Route{gate,steps,returns}} <> _:
+      +next = S.depart(Bool.and(second,S.follows(gate,i,row)),steps,r,returns,S.Found{i,row})
+      Bool.pick(Bool,into,S.toured(1n+m,0n,g,hops,hops,full,r,next),S.toured(m,1n,0n,hops,hops,full,r,next))
+    case 1n 0n S.Hop{second,into,S.Route{gate,steps,returns}} <> _:
+      +next = S.depart(Bool.and(Bool.not(second),S.follows(gate,i,row)),steps,r,returns,S.Found{i,row})
+      Bool.pick(Bool,into,S.toured(1n+m,0n,full,hops,hops,full,r,next),S.toured(m,1n,0n,hops,hops,full,r,next))
+    case +s 1n+j _ <> more: ahead(m,s,g,j,more,hops,full,r,i,row)
+    case _ _ _: True{}
+
+def hopping(+m: Nat,+stage: Nat,+g: Nat,+j: Nat,+hops: List<&2,S.Hop>,+full: Nat,+r: S.Value,at: S.Place) -> Bool:
+  match at:
+    case S.Found{+i,+row}: ahead(m,stage,g,j,hops,hops,full,r,i,row)
+    case _: True{}
+
+def tour_standing(stage: Nat,+m: Nat,f: Nat,todo: List<&2,S.Hop>,+hops: List<&2,S.Hop>,+full: Nat,+r: S.Value,at: S.Place,
+                  ok: Yes(S.toured(1n+m,stage,f,todo,hops,full,r,at))) -> Yes(present(at)):
+  match stage f todo at:
+    case _ _ _ S.Ended{}: {==}
+    case _ _ _ S.Found{_,_}: {==}
+    case 0n 0n Nil{} S.Missing{}: ok
+    case 0n 0n S.Hop{_,_,S.Route{_,_,_}} <> _ S.Missing{}: ok
+    case 0n 1n+_ Nil{} S.Missing{}: ok
+    case 0n 1n+_ S.Hop{_,_,S.Route{_,_,_}} <> _ S.Missing{}: ok
+    case 1n 0n Nil{} S.Missing{}: ok
+    case 1n 0n S.Hop{_,_,S.Route{_,_,_}} <> _ S.Missing{}: ok
+    case 1n 1n+_ Nil{} S.Missing{}: ok
+    case 1n 1n+_ S.Hop{_,_,S.Route{_,_,_}} <> _ S.Missing{}: ok
+    case 2n+_ 0n Nil{} S.Missing{}: ok
+    case 2n+_ 0n S.Hop{_,_,S.Route{_,_,_}} <> _ S.Missing{}: ok
+    case 2n+_ 1n+_ Nil{} S.Missing{}: ok
+    case 2n+_ 1n+_ S.Hop{_,_,S.Route{_,_,_}} <> _ S.Missing{}: ok
+
+def tour_spent(todo: List<&2,S.Hop>,+hops: List<&2,S.Hop>,+full: Nat,+r: S.Value,at: S.Place,
+               ok: Yes(S.toured(0n,1n,0n,todo,hops,full,r,at))) -> Yes(gone(at)):
+  match todo at:
+    case _ S.Ended{}: {==}
+    case Nil{} S.Found{_,_}: ok
+    case S.Hop{_,_,S.Route{_,_,_}} <> _ S.Found{_,_}: ok
+    case Nil{} S.Missing{}: ok
+    case S.Hop{_,_,S.Route{_,_,_}} <> _ S.Missing{}: ok
+
+def outward(j: Nat,+m: Nat,todo: List<&2,S.Hop>,+hops: List<&2,S.Hop>,+full: Nat,+r: S.Value,+i: Nat,+row: List<&2,Nat>,
+            +ok: Yes(S.toured(1n+m,1n,0n,todo,hops,full,r,S.Found{i,row}))) -> Yes(ahead(m,1n,0n,j,todo,hops,full,r,i,row)):
+  match j todo:
+    case 0n Nil{}: {==}
+    case 1n+_ Nil{}: {==}
+    case 0n S.Hop{+second,+into,S.Route{+gate,+steps,+returns}} <> +more:
+      left_of(ahead(m,1n,0n,0n,S.Hop{second,into,S.Route{gate,steps,returns}} <> more,hops,full,r,i,row),
+        S.toured(1n+m,1n,0n,more,hops,full,r,S.Found{i,row}),ok)
+    case 1n+j S.Hop{+second,+into,S.Route{+gate,+steps,+returns}} <> +more:
+      outward(j,m,more,hops,full,r,i,row,
+        right_of(ahead(m,1n,0n,0n,S.Hop{second,into,S.Route{gate,steps,returns}} <> more,hops,full,r,i,row),
+          S.toured(1n+m,1n,0n,more,hops,full,r,S.Found{i,row}),ok))
+
+def sideways(j: Nat,+m: Nat,+g: Nat,todo: List<&2,S.Hop>,+hops: List<&2,S.Hop>,+full: Nat,+r: S.Value,+i: Nat,+row: List<&2,Nat>,
+             +ok: Yes(S.toured(1n+m,0n,1n+g,todo,hops,full,r,S.Found{i,row}))) -> Yes(ahead(m,0n,g,j,todo,hops,full,r,i,row)):
+  match j todo:
+    case 0n Nil{}: {==}
+    case 1n+_ Nil{}: {==}
+    case 0n S.Hop{+second,+into,S.Route{+gate,+steps,+returns}} <> +more:
+      left_of(ahead(m,0n,g,0n,S.Hop{second,into,S.Route{gate,steps,returns}} <> more,hops,full,r,i,row),
+        S.toured(1n+m,0n,1n+g,more,hops,full,r,S.Found{i,row}),ok)
+    case 1n+j S.Hop{+second,+into,S.Route{+gate,+steps,+returns}} <> +more:
+      sideways(j,m,g,more,hops,full,r,i,row,
+        right_of(ahead(m,0n,g,0n,S.Hop{second,into,S.Route{gate,steps,returns}} <> more,hops,full,r,i,row),
+          S.toured(1n+m,0n,1n+g,more,hops,full,r,S.Found{i,row}),ok))
+
+def hop_first(+j: Nat,+m: Nat,+hops: List<&2,S.Hop>,+full: Nat,+r: S.Value,at: S.Place,
+              +ok: Yes(S.toured(1n+m,1n,0n,hops,hops,full,r,at))) -> Yes(hopping(m,1n,0n,j,hops,full,r,at)):
+  match at:
+    case S.Ended{}: {==}
+    case S.Missing{}: {==}
+    case S.Found{+i,+row}: outward(j,m,hops,hops,full,r,i,row,ok)
+
+def hop_second(+j: Nat,+m: Nat,+g: Nat,+hops: List<&2,S.Hop>,+full: Nat,+r: S.Value,at: S.Place,
+               +ok: Yes(S.toured(1n+m,0n,1n+g,hops,hops,full,r,at))) -> Yes(hopping(m,0n,g,j,hops,full,r,at)):
+  match at:
+    case S.Ended{}: {==}
+    case S.Missing{}: {==}
+    case S.Found{+i,+row}: sideways(j,m,g,hops,hops,full,r,i,row,ok)
+
+# A loop without a visit left owes nothing, since its path cannot go on.
+def past(+a: Bool,+b: Bool,ok: Yes(b)) -> Yes(implies(a,b)):
+  match a:
+    case True{}: ok
+    case False{}: {==}
+
+def idle(n: Nat,todo: List<&2,S.Hop>,+hops: List<&2,S.Hop>,+full: Nat,+r: S.Value,at: S.Place,+b: Bool) ->
+  Yes(implies(S.toured(n,0n,0n,todo,hops,full,r,at),b)):
+  match n todo at:
+    case 0n Nil{} S.Ended{}: {==}
+    case 0n Nil{} S.Missing{}: {==}
+    case 0n Nil{} S.Found{_,_}: {==}
+    case 0n S.Hop{_,_,S.Route{_,_,_}} <> _ S.Ended{}: {==}
+    case 0n S.Hop{_,_,S.Route{_,_,_}} <> _ S.Missing{}: {==}
+    case 0n S.Hop{_,_,S.Route{_,_,_}} <> _ S.Found{_,_}: {==}
+    case 1n+_ Nil{} S.Ended{}: {==}
+    case 1n+_ Nil{} S.Missing{}: {==}
+    case 1n+_ Nil{} S.Found{_,_}: {==}
+    case 1n+_ S.Hop{_,_,S.Route{_,_,_}} <> _ S.Ended{}: {==}
+    case 1n+_ S.Hop{_,_,S.Route{_,_,_}} <> _ S.Missing{}: {==}
+    case 1n+_ S.Hop{_,_,S.Route{_,_,_}} <> _ S.Found{_,_}: {==}

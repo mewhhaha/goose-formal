@@ -6,24 +6,30 @@ BendTT still checks totality, call conditions, the requested result and
 target agreement against the actual interpreters.
 """
 
+import json
 import re
 import shutil
 import sys
 import tempfile
+from functools import reduce
 from itertools import product
 from pathlib import Path
 from threading import Lock
 
+import proof_callees
 import proof_search
-from proof_terms import Book, Neutral, Term, Unsupported, wrap
+from proof_stages import Stages
+from proof_terms import FUNCTION, Book, Neutral, Term, Unsupported, natural, variables, wrap
+from trusted.capture import spare_room
 
 
 _reduction_lock = Lock()
 
 
 def terms(t):
+    """The subterms that do not mention the variable of a waiting continuation."""
     yield t
-    if t.name != "#":
+    if t.name not in ("#", FUNCTION):
         for a in t.args:
             yield from terms(a)
 
@@ -37,7 +43,7 @@ def replace(t, pivot, value):
 
 
 def full_width(t):
-    """Drop a truncation to the width that a literal's bits already have.
+    """Drop a truncation to a width that a literal already has.
 
     Source and machine then test a parameter against the same term. Both
     sides are closed, so the kernel sees them as equal.
@@ -47,6 +53,9 @@ def full_width(t):
     t = Term(t.name, tuple(map(full_width, t.args)))
     if t.name == "Bits_3a_truncate" and t.args[1].name == "Bits_3a_expand" and t.args[0] == t.args[1].args[1]:
         return t.args[1]
+    if (t.name == "Bits_3a_low" and t.args[0].name == t.args[1].name == "#"
+            and t.args[1].args[0] < 1 << min(t.args[0].args[0], 8)):
+        return t.args[1]
     return t
 
 
@@ -54,8 +63,86 @@ def abstract(prefix):
     return Term("$" + prefix)
 
 
+def stored_field(term):
+    """The table, row, column and value of a store that still computes its value."""
+    if term.name != "Semantics_3a_apply:revise" or term.args[0].name != ".Semantics_3a_Good":
+        return None
+    table, = term.args[0].args
+    place = term.args[1]
+    if table.name != ".Semantics_3a_Table" or place.name != "Semantics_3a_apply:pair":
+        return None
+    row, cell = place.args
+    if cell.name != "Semantics_3a_apply:pair":
+        return None
+    words = []
+    for value in (row, cell.args[0]):
+        if value.name != ".Semantics_3a_Good" or value.args[0].name != ".Semantics_3a_Word":
+            return None
+        words.append(value.args[0].args[0])
+    return (table.args[0], *words, cell.args[1])
+
+
+# Tables after a store. The second one holds a constant such as -1.
+STORES = ("Semantics_3a_replaced", "Semantics_3a_replaced__by")
+
+
+def kept_field(term):
+    """The value of a field that the last store to its table did not replace."""
+    if term.name != "Semantics_3a_cell" or term.args[0].name != "Semantics_3a_row__at":
+        return None
+    (table, row), column = term.args[0].args, term.args[1]
+    if table.name not in STORES:
+        return None
+    rows, changed, field, value = table.args
+    if field.name != "#" or column.name != "#" or field == column:
+        return None
+    before = Term("Semantics_3a_cell", (Term("Semantics_3a_row__at", (rows, row)), column))
+    lemma = "E.field_by" if table.name.endswith("__by") else "E.field"
+    return before, lemma, (rows, changed, field, value, row, column)
+
+
+def row_edit(book, term):
+    """An equal form of a store or of a table after it, and the lemma with its arguments.
+
+    A replaced field keeps the length of its table. The bound check of the
+    store comes first, so an absent row still faults.
+    """
+    if term.name == "Semantics_3a_set__row":
+        args, lemma = term.args, "E.checked"
+        value = Term(".Semantics_3a_Good", (Term(".Semantics_3a_Table", (Term("Semantics_3a_replaced", args),)),))
+    elif term.name == "Semantics_3a_set__constant":
+        args, lemma = term.args, "E.constant"
+        value = Term(".Semantics_3a_Good", (Term(".Semantics_3a_Table", (Term("Semantics_3a_replaced__by", args),)),))
+    elif args := stored_field(term):
+        lemma, value = "E.stored", book.quote(book.invoke("RowEdit_3a_written", args))
+    elif term.name == "Semantics_3a_rows" and term.args[0].name in STORES:
+        args = term.args[0].args
+        lemma = "E.length_by" if term.args[0].name.endswith("__by") else "E.length"
+        return Term("Semantics_3a_rows", args[:1]), lemma, args, ()
+    elif (term.name == "Bits_3a_low" and term.args[1].name == "Semantics_3a_sum"
+            and term.args[0] == term.args[1].args[0]):
+        return term.args[1], "E.narrow_sum", term.args[1].args, ()
+    elif kept := kept_field(term):
+        return *kept, ("{==}",)
+    else:
+        return None
+    inside = Term("Nat.cmp", (args[1], Term("Semantics_3a_rows", args[:1])))
+    return Term("Semantics_3a_within", (Term("Cmp.is__lt", (inside,)), value)), lemma, args, ()
+
+
+class Repeated(Exception):
+    """A decision is needed again below the branch that made it."""
+
+
 class Search:
-    def __init__(self, book, params, prefix, predicate=False):
+    def __init__(self, book, params, prefix, predicate=False, remember=False):
+        self.path = []
+        # A store can bring back a test that the path has already
+        # decided. Such a test keeps the evidence of its outcome.
+        self.remember = remember
+        self.repeated = set()
+        self.decided = {}
+        self.facts = {}
         self.used_guards = set()
         self.predicate = predicate
         self.size = 0
@@ -115,7 +202,7 @@ class Search:
         text = compact.pretty()
         if len(text) < 70:
             return compact
-        names = {a.name[1:] for a in terms(compact) if a.name.startswith("$")}
+        names = {a[1:] for a in variables(compact)}
         if not names.issubset(self.params):
             return compact
         args = [p for p in self.params if p in names]
@@ -131,7 +218,14 @@ class Search:
 
     def simplify(self, t):
         if t not in self.reduced:
-            self.reduced[t] = full_width(self.book.quote(self.book.unquote(t)))
+            result = t
+            while True:
+                reduced = self.book.quote(self.book.unquote(result))
+                result = full_width(reduced)
+                # A literal that lost its truncation can settle another test.
+                if result == reduced:
+                    break
+            self.reduced[t] = result
         return self.reduced[t]
 
     def pivot(self, data):
@@ -168,6 +262,7 @@ class Search:
                     return t, "Bool", ["True", "False"]
         raise Unsupported(
             "could not prove the remaining branch " + str([x.pretty()[:225] for x in data])
+            + "".join(f"\n  after {step}" for step in self.path)
         )
 
     def compared_flags(self, data):
@@ -191,7 +286,9 @@ class Search:
         # The function arguments already bind the two flags.
         names = [x.name[1:] for x in pair]
         remaining = [a for a in args if a not in names]
-        params = ", ".join(f"+{a}: {self.params[a]}" for a in [*remaining, *names])
+        types = {name: text for text, (name, _, _) in zip(self.known(), self.facts.values())}
+        binding = [*(a for a in remaining if a not in types), *names, *types]
+        params = ", ".join(types.get(a) or f"+{a}: {self.params[a]}" for a in binding)
         body = []
         goal = self.statement([self.render(x) for x in data])
         for a, b in product((".True", ".False"), repeat=2):
@@ -202,7 +299,7 @@ class Search:
         self.helpers.append(
             f"def {fn}({params}) ->\n  {goal}:\n  match {' '.join(names)}:\n" + "\n".join(body)
         )
-        return f"{fn}({', '.join([*remaining, *names])})"
+        return f"{fn}({', '.join(binding)})"
 
     def bounds(self, data, pivot):
         # The lower comparison can take place before sign extension.
@@ -242,9 +339,16 @@ class Search:
         narrow = Term("Signed_3a_compare32", (field, zero))
         wide = Term("Signed_3a_compare", (Term("Bits_3a_extend", (*widths, field)), zero))
         other = wide if pivot == narrow else narrow
+        lemma = f"D.zero({field.pretty()})"
+        if other in self.decided:
+            # The path has already settled the test at the other width.
+            self.used_guards.add("D.zero")
+            if pivot == narrow:
+                lemma = f"Equal.sym(Cmp, {wide.pretty()}, {narrow.pretty()}, {lemma})"
+            return pivot, other, lemma
         if any(other == t for x in data for t in terms(x)):
             self.used_guards.add("D.zero")
-            return wide, narrow, f"D.zero({field.pretty()})"
+            return wide, narrow, lemma
         return None
 
     def byte_read(self, data):
@@ -264,6 +368,15 @@ class Search:
                 test = Term("Cmp.is__lt", (Term("Nat.cmp", (index, size)),))
                 good = Term(".Semantics_3a_Good", (Term(".Semantics_3a_Word", (cell,)),))
                 return term, Term("Semantics_3a_within", (test, good)), f"Y.checked({args})"
+        return None
+
+    def row_edit(self, data):
+        for expression in data:
+            for term in terms(expression):
+                if edit := row_edit(self.book, term):
+                    after, lemma, args, facts = edit
+                    self.used_guards.add("edit")
+                    return term, after, f"{lemma}({', '.join([*(x.pretty() for x in args), *facts])})"
         return None
 
     def covered(self, data, bindings, args, tests, valid):
@@ -401,14 +514,17 @@ class Search:
                         and mask.args[2] == Term("#", (63,))):
                     yield t, f"Trailing.count({mask.args[1].pretty()})"
 
-    def same_owner(self, data):
-        # An error report names the record it was given. Compare that
-        # address with itself once, for all paths.
-        for t in dict.fromkeys(t for value in data for t in terms(value)):
-            if (t.name == "Cmp.is__eq" and t.args[0].name == "Nat.cmp"
-                    and t.args[0].args[0] == t.args[0].args[1] and t.args[0].args[0].name.startswith("$")):
-                name = t.args[0].args[0].pretty()
-                yield t, f"Equal.sym(Bool, Nat.is_eq({name}, {name}), True{{}}, T.equal({name}))"
+    def same_number(self, data):
+        # An error report names the record it was given, and an append takes
+        # a whole slice. Compare that number with itself once, for all paths.
+        laws = {"Nat.cmp": ("Cmp", Term(".EQ"), "level"), "Nat.sub": ("Nat", Term("#", (0,)), "spent")}
+        for t in dict.fromkeys(t for value in data for t in terms(value) if t.name in laws):
+            number = t.args[0]
+            if number == t.args[1] and (number.name.startswith("$") or number.name == "Semantics_3a_count"
+                                        and number.args[0].name.startswith("$")):
+                ty, value, law = laws[t.name]
+                name = number.pretty()
+                yield t, value, f"Equal.sym({ty}, {t.pretty()}, {value.pretty()}, T.{law}({name}))"
 
     def obligation(self, goal, *data):
         try:
@@ -417,12 +533,12 @@ class Search:
             if goal == "L.returns" and (lemma := self.product_limit(*data)):
                 return lemma
             steps = []
-            if goal == "Target.execution":
-                for before, lemma in self.same_owner(data):
-                    self.used_guards.add("owner")
-                    motive = self.statement([self.render(replace(t, before, abstract("_"))) for t in data])
-                    steps.append(f"%{lemma} : {motive}")
-                    data = tuple(self.simplify(replace(t, before, Term(".True"))) for t in data)
+            while found := next(self.same_number(data), None):
+                before, after, lemma = found
+                self.used_guards.add("same")
+                motive = self.statement([self.render(replace(t, before, abstract("_"))) for t in data])
+                steps.append(f"%{lemma} : {motive}")
+                data = tuple(self.simplify(replace(t, before, after)) for t in data)
             while count := next(self.masked_counts(data), None):
                 before, lemma = count
                 self.used_guards.add("shift")
@@ -435,9 +551,85 @@ class Search:
                     motive = self.statement([self.render(replace(t, before, abstract("_"))) for t in data])
                     steps.append(f"%{lemma} : {motive}")
                     data = tuple(self.simplify(replace(t, before, after)) for t in data)
-            return "\n  ".join([*steps, self.prove(*data)])
+            return "\n  ".join([*steps, self.settled(data)])
         except Unsupported as error:
             raise Unsupported(f"{goal}: {error}") from error
+
+    def settled(self, data):
+        """Search again whenever a further decision has to be kept."""
+        before = (len(self.helpers), len(self.definitions), self.size, dict(self.memo),
+                  dict(self.shared), dict(self.uses))
+        while True:
+            try:
+                return self.prove(*data)
+            except Repeated:
+                helpers, definitions, self.size, memo, shared, uses = before
+                del self.helpers[helpers:], self.definitions[definitions:]
+                self.memo, self.shared, self.uses = dict(memo), dict(shared), dict(uses)
+                self.active, self.path, self.decided, self.facts = set(), [], {}, {}
+
+    def decision(self, pivot):
+        """The recorded outcome of a test that the path has already made."""
+        if not self.remember:
+            return None
+        if pivot not in self.decided:
+            return self.ranked(pivot)
+        self.keep(pivot)
+        name, ctor, _ = self.facts[pivot]
+        return pivot, Term("." + ctor), name
+
+    def keep(self, *pivots):
+        """Search again with these decisions as evidence, unless they already are."""
+        lost = [p for p in pivots if p not in self.facts]
+        if lost:
+            if self.repeated.issuperset(lost):
+                raise Unsupported("a kept decision was lost")
+            self.repeated.update(lost)
+            raise Repeated()
+
+    def read_back(self, data):
+        """The field that the last store replaced holds the stored value."""
+        for t in (t for x in data for t in terms(x)) if self.remember else ():
+            if t.name != "Semantics_3a_cell" or t.args[0].name != "Semantics_3a_row__at":
+                continue
+            (table, row), column = t.args[0].args, t.args[1]
+            if table.name != "Semantics_3a_replaced" or table.args[1:3] != (row, column):
+                continue
+            earlier, value = table.args[0], table.args[3]
+            stores = []
+            while earlier.name in STORES:
+                stores.append(earlier)
+                earlier = earlier.args[0]
+            found = Term("Nat.cmp", (row, Term("Semantics_3a_rows", (earlier,))))
+            if self.decided.get(found) != "LT":
+                continue
+            self.keep(found)
+            inside = self.facts[found][0]
+            for store in reversed(stores):
+                lemma = "E.remains_by" if store.name.endswith("__by") else "E.remains"
+                inside = f"{lemma}({', '.join(x.pretty() for x in (*store.args, row))}, {inside})"
+            self.used_guards.add("edit")
+            return t, value, f"E.read_back({', '.join(x.pretty() for x in table.args)}, {inside})"
+        return None
+
+    def ranked(self, pivot):
+        """An index that passed a signed check of both ends is a row number."""
+        if pivot.name != "Nat.cmp":
+            return None
+        index, size = pivot.args
+        lower = Term("Signed_3a_compare", (index, Term("#", (0,))))
+        upper = Term("Signed_3a_compare", (index, size))
+        if self.decided.get(lower) not in ("EQ", "GT") or self.decided.get(upper) != "LT":
+            return None
+        self.keep(lower, upper)
+        self.used_guards.add("edit")
+        first, ctor, _ = self.facts[lower]
+        return pivot, Term(".LT"), (f"E.ranked_from({ctor}{{}}, {index.pretty()}, {size.pretty()}, {{==}}, "
+                                    f"{first}, {self.facts[upper][0]})")
+
+    def known(self):
+        return [f"+{name}: {{{ctor}{{}} == {pivot.pretty()} : {kind}}}"
+                for pivot, (name, ctor, kind) in self.facts.items()]
 
     def prove(self, *data):
         # A visible Good supplies an existential witness even when its
@@ -448,27 +640,35 @@ class Search:
                 return f"({answer.pretty()},{{==}})"
             if answer.name == ".Semantics_3a_Bit":
                 return f"({answer.args[0].pretty()},{{==}})"
-        if data in self.memo:
-            return self.memo[data]
+        key = (data, tuple(self.facts.items())) if self.facts else data
+        if key in self.memo:
+            return self.memo[key]
         if len(data) == 2 and data[0] == data[1]:
             return "{==}"
-        if data in self.active or len(self.active) > 32 or len(self.memo) > 160:
+        if data in self.active or len(self.active) > (128 if self.remember else 32) or len(self.memo) > (640 if self.remember else 160):
             raise Unsupported("branch budget exhausted")
         self.active.add(data)
         for t in data:
             self.count(t)
-        scope = {a.name[1:] for x in data for a in terms(x) if a.name.startswith("$")}
+        scope = {a[1:] for x in (*data, *self.facts) for a in variables(x)}
         args = [k for k in self.params if k in scope]
-        binders = ", ".join(f"+{k}: {self.params[k]}" for k in args)
+        binders = ", ".join([*(f"+{k}: {self.params[k]}" for k in args), *self.known()])
+        args += [name for name, _, _ in self.facts.values()]
         if binders:
             binders += ", "
         coverage = None
         flags = self.compared_flags(data)
-        aligned = self.byte_read(data)
+        aligned = self.byte_read(data) or self.row_edit(data) or self.read_back(data)
         if not flags and not aligned:
-            pivot, kind, cases = self.pivot(data)
-            coverage = self.bounds(data, pivot) if self.prefix != "part" else None
-            aligned = self.linked_zero(data, pivot) if not coverage else None
+            # Finish what the path already settles on either side first, so
+            # that later splits don't repeat those steps in every branch.
+            pivot = next((t for x in data for t in terms(x) if t in self.decided), None) if self.remember else None
+            pivot, kind, cases = (pivot, None, ()) if pivot else self.pivot(data)
+            aligned = self.decision(pivot)
+            if not aligned:
+                # A stored row is found by the bare comparison, which ranked() settles.
+                coverage = self.bounds(data, pivot) if self.prefix != "part" and not self.remember else None
+                aligned = self.linked_zero(data, pivot) if not coverage else None
         if flags:
             value = self.flag_cases(data, flags, args)
         elif coverage:
@@ -477,7 +677,7 @@ class Search:
             before, after, lemma = aligned
             goal = self.statement([self.render(x) for x in data])
             motive = self.statement([self.render(replace(x, before, abstract("_"))) for x in data])
-            proof = self.prove(*(replace(x, before, after) for x in data))
+            proof = self.prove(*(self.simplify(replace(x, before, after)) for x in data))
             name = self.prefix + str(len(self.helpers))
             self.helpers.append(
                 f"def {name}({binders.removesuffix(', ')}) ->\n  {goal}:\n"
@@ -487,23 +687,33 @@ class Search:
         else:
             goal = [self.render(replace(x, pivot, abstract("decision"))) for x in data]
             body = []
+            kept = pivot in self.repeated
+            fact = f"f{len(self.facts)}"
             for ctor in cases:
                 specialized = tuple(
                     self.simplify(replace(x, pivot, Term("." + ctor))) for x in data
                 )
+                self.path.append(f"{pivot.pretty()[:160]} = {ctor}")
+                self.decided[pivot] = ctor
+                if kept:
+                    self.facts[pivot] = fact, ctor, kind
                 proof = self.prove(*specialized)
+                self.facts.pop(pivot, None)
+                del self.decided[pivot]
+                self.path.pop()
                 body.append(f"    case {ctor}{{}}:\n      {proof}")
             name = self.prefix + str(len(self.helpers))
+            evidence = f", +{fact}: {{decision == {pivot.pretty()} : {kind}}}" if kept else ""
             self.helpers.append(
-                f"def {name}({binders}decision: {kind}) ->\n  {self.statement(goal)}:\n  match decision:\n"
+                f"def {name}({binders}decision: {kind}{evidence}) ->\n  {self.statement(goal)}:\n  match decision:\n"
                 + "\n".join(body)
             )
-            value = name + "(" + ", ".join([*args, pivot.pretty()]) + ")"
+            value = name + "(" + ", ".join([*args, pivot.pretty(), *(["{==}"] if kept else [])]) + ")"
         self.size += len(self.helpers[-1])
-        if self.size > 400_000:
+        if self.size > (2_000_000 if self.remember else 400_000):
             raise Unsupported("proof generation limit reached")
         self.active.remove(data)
-        self.memo[data] = value
+        self.memo[key] = value
         return value
 
 
@@ -516,10 +726,27 @@ import ./Capture.bend as C
 """
 
 
+def writes_record(capture):
+    """An update of single fields and existing rows of one record, without loops or pushes."""
+    root = capture.evidence["functions"][0]
+    return bool(capture.projected
+                and (capture.receiver is not None if capture.results else capture.keyed is not None)
+                and not root.get("idle_loops") and not root.get("pushes") and not capture.emission) or stepwise(capture)
+
+
+def stepwise(capture):
+    """A function that was read one statement at a time, with the callees that write its record."""
+    return bool(capture.emission and capture.emission.get("procedure"))
+
+
 def eligible(capture, contracts):
     """Keep the specialized arithmetic lemmas for simple guarded reads."""
     if capture.report is not None:
         return not (contracts and contracts.calls and not contracts.entry)
+    if capture.built:
+        return not (contracts and contracts.calls)
+    if writes_record(capture):
+        return True
     if (
         not (capture.tables or capture.arithmetic
              or any("G.CheckedSigned{6n," in d or "G.Ctz64{" in d for d in capture.definitions))
@@ -549,10 +776,12 @@ def inspect(bend, run, source, modules, expected):
     """Ask the ordinary elaborator for the computational terms only."""
     with tempfile.TemporaryDirectory() as temp:
         dest = Path(temp)
-        for name in ("Goose", "Semantics", "Bits", "Signed", "Contracts", "Wasm"):
+        for name in ("Goose", "Semantics", "Bits", "Signed", "Contracts", "Wasm", "RowEdit", "NarrowSum",
+                     "Arithmetic", "Bounds", "Complement", "Groups", "Leb", "Guard", "Mask", "Refine", "Residue", "Shift",
+                     "Slices", "ListLinks", "Token", "ProcedureRun"):
             shutil.copyfile(source / f"{name}.bend", dest / f"{name}.bend")
         (dest / "Capture.bend").write_text(modules["Capture.bend"])
-        imports = IMPORTS
+        imports = IMPORTS + "import ./RowEdit.bend as RowEdit\n"
         if "Requires.bend" in modules:
             (dest / "Requires.bend").write_text(modules["Requires.bend"])
             imports += "import ./Requires.bend as Requires\n"
@@ -562,7 +791,7 @@ def inspect(bend, run, source, modules, expected):
             # Keep the finite leaves of nested queries and the executable
             # fragments of split encodings, without any byte proofs.
             code = re.findall(
-                r"^def (?:(?:code|callee\d+)(?:_(?:first|second|part\d+|rest\d+))?|return\d+|inputs)"
+                r"^def (?:(?:code|callee\d+)(?:_(?:first|second|part\d+|rest\d+))?|return\d+|inputs|plan)"
                 r"\(.*\n(?:  .*\n)+",
                 modules["Target.bend"],
                 re.MULTILINE,
@@ -572,7 +801,7 @@ def inspect(bend, run, source, modules, expected):
                 + "\n".join(code)
             )
             (dest / "Target.bend").write_text(program)
-            imports += "import ./Target.bend as Target\n"
+            imports += "import ./Target.bend as Target\nimport ./ProcedureRun.bend as ProcedureRun\n"
         if expected is not None:
             imports += f"\ndef expected() -> G.Expr:\n  {expected}\n"
         (dest / "Inspect.bend").write_text(imports)
@@ -580,7 +809,7 @@ def inspect(bend, run, source, modules, expected):
         return Book((dest / "Inspect.bendtt").read_text())
 
 
-def execution(book, capture, wasm):
+def execution(book, capture, wasm, target):
     """Compare the compiled body with the source on every path."""
     params = {f"p{i}": capture.param_type(i) for i in range(len(capture.parameters))}
     names = list(params)
@@ -588,15 +817,22 @@ def execution(book, capture, wasm):
     # machines must agree, including agreement on a fault.
     reporter = wasm.get("report")
     images = [f"image{i}" for i, _ in enumerate(wasm.get("static_views", []))] if reporter is not None else []
-    views = [f"ptr{i}" for i, t in enumerate(capture.parameters) if t == 12] if reporter is not None else []
-    vs = [*names, *views, *capture.record_pointers, *capture.table_pointers, *images]
+    views = [f"ptr{i}" for i, t in enumerate(capture.parameters) if t == 12] if reporter is not None or stepwise(capture) else []
+    vs = [*names, *views, *capture.record_pointers, *capture.table_pointers, *images, *(["dest"] if capture.built else [])]
     ps = [*vs, "m"]
-    machine = Search(book, {**dict.fromkeys(ps, "Nat"), **params}, "part", predicate=capture.predicate)
+    machine = Search(book, {**dict.fromkeys(ps, "Nat"), **params}, "part", capture.predicate, remember=writes_record(capture))
     modulus = abstract("m")
     locals_ = book.invoke("Target_3a_inputs", tuple(map(abstract, vs)))
     code = book.invoke("Target_3a_code", ())
-    if reporter is None:
-        compiled = book.invoke("Wasm_3a_run", (code, locals_, modulus))
+    if proof_callees.applies(capture, wasm):
+        return called(book, capture, wasm, target, machine, names, vs)
+    if stepwise(capture):
+        compiled, run = started(book, capture, wasm, vs)
+    elif reporter is None:
+        # A function with a result can also return its updated record.
+        runner = ("Wasm_3a_run__built" if capture.built else
+                  "Wasm_3a_run__answer" if capture.receiver is not None and capture.results else "Wasm_3a_run")
+        compiled = book.invoke(runner, (code, locals_, modulus))
     else:
         index = book.unquote(Term("#", (reporter,)))
         compiled = book.invoke("Wasm_3a_run__reported", (code, locals_, modulus, index))
@@ -604,9 +840,14 @@ def execution(book, capture, wasm):
     tree = book.invoke("Capture_3a_tree", ())
     source_value = book.invoke("Goose_3a_eval", (tree, env, wrap("Semantics_3a_Modulo", modulus)))
     term = machine.obligation("Target.execution", book.quote(compiled), book.quote(source_value))
+    if stepwise(capture):
+        helpers, term = joined(book, capture, wasm, vs, machine.params, term, *run)
+        machine.helpers.extend(helpers)
     duplicate = "".join(f"  +{n} = {n}\n" for n in ps)
     start = IMPORTS + "import ./Wasm.bend as W\nimport ./Target.bend as Target\n"
-    if "owner" in machine.used_guards:
+    if stepwise(capture):
+        start += "import ./ProcedureRun.bend as P\n"
+    if "same" in machine.used_guards:
         start += "import ./Tables.bend as T\n"
     if "shift" in machine.used_guards:
         start += "import ./Trailing.bend as Trailing\n"
@@ -618,6 +859,8 @@ def execution(book, capture, wasm):
         start += "import ./LinkedGuard.bend as D\n"
     if "byte" in machine.used_guards:
         start += "import ./QueryByte.bend as Y\n"
+    if "edit" in machine.used_guards:
+        start += "import ./RowEdit.bend as E\n"
     return (
         "\n\n".join(
             [
@@ -634,6 +877,8 @@ def execution(book, capture, wasm):
 def proof(book, capture, contracts, expected, target, supplied_laws=False, wasm=None):
     params = {f"p{i}": capture.param_type(i) for i in range(len(capture.parameters))}
     names = list(params)
+    if target and proof_callees.applies(capture, wasm) and contracts and contracts.entry and expected is None:
+        return writer(book, capture, contracts, target, params, supplied_laws, wasm)
     args = ", ".join(names)
     entry = contracts and contracts.entry
     imports = (
@@ -652,6 +897,11 @@ import ./Assume.bend as U
         imports += "import ./Requires.bend as Requires\nimport ./Query.bend as Q\n"
     binders = ", ".join(names + (["allowed"] if entry else []))
     repeat = "".join(f"  +{n} = {n}\n" for n in names)
+    remember = writes_record(capture)
+    if remember:
+        # Every store is computed again on each path below it.
+        book.sequential = True
+        book.fuel, book.nodes = 10 * book.fuel, 10 * book.nodes
     env = book.invoke("Capture_3a_inputs", tuple(map(abstract, names)))
     tree = book.invoke("Capture_3a_tree", ())
     exact = wrap("Semantics_3a_Exact")
@@ -676,11 +926,20 @@ import ./Assume.bend as U
         if capture.predicate
         else book.invoke("Semantics_3a_word", (wrap("Zero"),))
     )
-    total = Search(book, params, "total", capture.predicate)
-    result = total.obligation("Safety.total", guarded(actual, outside))
+    total = Search(book, params, "total", capture.predicate, remember)
+    partial = entry and remember and '"defined"' in json.dumps(contracts.scope["entry"]["requires"])
+    if partial:
+        # A checked sum in the condition can lack a value.
+        met = book.invoke("RowEdit_3a_met", (guard,))
+        goal = book.quote(book.invoke("Semantics_3a_choose", (met, actual, outside)))
+        total.used_guards.add("edit")
+    else:
+        goal = guarded(actual, outside)
+    result = total.obligation("Safety.total", goal)
     if entry:
         method = "predicate" if capture.predicate else "value"
-        result = f"U.{method}({condition},{observed},allowed,\n    {result})"
+        lemma = "E.allowed_value" if partial else f"U.{method}"
+        result = f"{lemma}({condition},{observed},allowed,\n    {result})"
     script = [
         imports,
         *total.definitions,
@@ -696,7 +955,7 @@ import ./Assume.bend as U
         script[0] += "import ./Contracts.bend as K\n"
         rules = book.invoke("Requires_3a_rules", ())
         enforced = evaluate(book.invoke("Contracts_3a_enforce", (tree, rules)))
-        check = Search(book, params, "calls")
+        check = Search(book, params, "calls", remember=remember)
         fault = wrap("Semantics_3a_Fault")
         term = check.obligation("Safety.calls", guarded(enforced, fault), guarded(actual, fault))
         guarded_tree = "G.eval(K.enforce(C.tree(),Requires.rules()),env,S.Exact{})"
@@ -705,7 +964,7 @@ import ./Assume.bend as U
         script.extend([*check.definitions, *check.helpers, f"def Safety.calls({binders}):\n{repeat}  {body}"])
     if expected is not None:
         desired = evaluate(book.invoke("expected", ()))
-        post = Search(book, params, "post", predicate=capture.predicate)
+        post = Search(book, params, "post", capture.predicate, remember)
         fault = wrap("Semantics_3a_Fault")
         term = post.obligation("L.returns", guarded(actual, fault), guarded(desired, fault))
         if entry:
@@ -724,6 +983,8 @@ import ./Assume.bend as U
         )
     if guards:
         script[0] += "import ./Guard.bend as H\n"
+    if "same" in guards:
+        script[0] += "import ./Tables.bend as T\n"
     if "decimal" in guards:
         script[0] += "import ./DecimalGuard.bend as Digit\n"
     if "product-limit" in guards:
@@ -734,19 +995,152 @@ import ./Assume.bend as U
         script[0] += "import ./LinkedGuard.bend as D\n"
     if "byte" in guards:
         script[0] += "import ./QueryByte.bend as Y\n"
-    backend = execution(book, capture, wasm) if target else None
+    if "edit" in guards:
+        script[0] += "import ./RowEdit.bend as E\n"
+    backend = execution(book, capture, wasm, target) if target else None
     return "\n\n".join(script) + "\n", backend
+
+
+def opened(book, capture, names):
+    """The written record in front of a procedure's run, and the order of its fields."""
+    keys = [f["ordinal"] for f in capture.written_fields]
+    place = capture.record_positions[capture.written] if len(capture.records) > 1 else 0
+    locals_ = book.invoke("Target_3a_inputs", tuple(map(abstract, names)))
+    base = book.quote(book.invoke("Wasm_3a_get", (locals_, natural(place))))
+    if base.name != ".Wasm_3a_Record" or base.args[2].name != ".Wasm_3a_Cell":
+        raise Unsupported("expected the written record among the parameters")
+    record, _, fields = base.args
+    program = [book.invoke("Target_3a_" + name, ()) for name in ("code", "plan")]
+    order = reduce(lambda rest, key: wrap("Con", natural(key), rest), reversed(keys), wrap("Nil"))
+    return keys, place, record, fields, (program, locals_, order)
+
+
+def started(book, capture, wasm, names):
+    """The run of a procedure below its stack check, and the arguments of the lemma that joins the two."""
+    how = wasm["procedure"]
+    keys, place, record, fields, parts = opened(book, capture, names)
+    program, locals_, order = parts
+    spare = [book.invoke("Semantics_3a_count", (abstract(f"p{i}"),)) for i in wasm.get("spare_lengths", ())]
+    if wasm["spare_bytes"] or not spare:
+        spare.insert(0, natural(wasm["spare_bytes"]))
+    room = reduce(lambda total, part: book.invoke("Nat.add", (total, part)), spare)
+    begun = book.invoke("ProcedureRun_3a_begun", (
+        natural(how["depth"]), program[0], locals_, abstract("m"), program[1], order,
+        room, natural(how["stack"]), book.unquote(record), book.unquote(fields)))
+    split = how["depth"] or "steps" not in capture.emission
+    return begun, (keys, place, record, fields, parts if split else None)
+
+
+def writer(book, capture, contracts, target, params, supplied_laws, wasm):
+    """The proofs of a caller whose callees have known results."""
+    book.sequential, names = True, list(params)
+    book.fuel, book.nodes = 100 * book.fuel, 100 * book.nodes
+    callees = proof_callees.Callees(book, capture, wasm, target)
+    helpers, witness, calls = proof_callees.total(book, capture, callees, names, params, bool(contracts.calls))
+    binders = ", ".join([*names, "allowed"])
+    repeat = "".join(f"  +{n} = {n}\n" for n in [*names, "allowed"])
+    script = [IMPORTS + "import ./Safety.bend as Safety\nimport ./LAWS.bend as L\n" + proof_callees.IMPORTS + proof_callees.TOTAL,
+              *helpers, proof_search.totality(binders, f"{repeat}  {witness}", supplied_laws),
+              proof_search.witness(capture, names, contracts.scope["entry"]["requires"])]
+    if calls:
+        script.append(f"def Safety.calls({binders}):\n{repeat}  {calls}")
+    return "\n\n".join(script) + "\n", execution(book, capture, wasm, target)
+
+
+def called(book, capture, wasm, target, machine, names, slots):
+    """Join the runs of a caller and of its captured body, which share the results of all callees."""
+    types, book.sequential = machine.params, True
+    book.fuel, book.nodes = 100 * book.fuel, 100 * book.nodes
+    callees = proof_callees.Callees(book, capture, wasm, target)
+    types = {n: types[n] for n in [*slots, "m"]}
+    policy = Term(".Semantics_3a_Modulo", (abstract("m"),))
+    before, meaning, value = proof_callees.source(book, callees, names, types, policy)
+    keys, place, record, fields, parts = opened(book, capture, slots)
+    stages = proof_callees.Lending(book, types, callees)
+    # The end of the compiled run decides which tests are left to compare.
+    source = f"G.eval(C.tree(),C.inputs({', '.join(names)}),S.Modulo{{m}})"
+
+    value, steps = proof_callees.separate(value)
+    if steps:
+        binders = ", ".join(f"+{n}: {t}" for n, t in types.items())
+        rewrites = "\n".join(f"  %{step.pretty()} :\n    {{{source} == {shape.pretty()} : S.Value}}" for shape, step in reversed(steps))
+        before.append(f"def parts({binders}) ->\n  {{{source} ==\n   {value.pretty()} : S.Value}}:\n{rewrites}\n  {meaning}")
+        meaning = f"parts({', '.join(types)})"
+
+    def agreed(result):
+        same = machine.obligation("Target.execution", result, value)
+        return (f"Equal.trans(S.Value,{result.pretty()},\n    {value.pretty()},\n    {source},\n    {same},\n"
+                f"    Equal.sym(S.Value,{source},{value.pretty()},{meaning}))")
+
+    helpers, term = joined(book, capture, wasm, slots, types, agreed, keys, place, record, fields, parts, stages)
+    start = (IMPORTS + "import ./Wasm.bend as W\nimport ./Target.bend as Target\nimport ./ProcedureRun.bend as P\n"
+             + proof_callees.IMPORTS + (proof_callees.MACHINES if callees.recorded else "")
+             + ("import ./RowEdit.bend as E\n" if "edit" in machine.used_guards else ""))
+    duplicate = "".join(f"  +{n} = {n}\n" for n in types)
+    return "\n\n".join([start, *callees.helpers, *machine.definitions, *machine.helpers, *before, *helpers,
+                         f"def Target.execution({', '.join(types)}):\n{duplicate}  {term}"]) + "\n"
+
+
+def staged(book, how, types, wasm, given, args, names, record, fields, order, parts, stages=None):
+    """The run through all callees, turn by turn, and the lemma that joins it to the compiled function."""
+    (code, plan), locals_, m = parts[0], parts[1], abstract("m")
+    fuel = book.quote(book.invoke("Nat.add", (book.invoke("Wasm_3a_code__size", (code,)), book.invoke("Wasm_3a_plan__size", (plan,))))).args[0]
+    stages = stages or Stages(book, types)
+    walk = Term(".Wasm_3a_Walk", (
+        Term(".Wasm_3a_Resting", (Term(".Wasm_3a_EmptyStack"), book.quote(locals_), Term("#", (0,)), Term("#", (wasm["spare_bytes"],)))),
+        stages.shorten(book.quote(code)), book.quote(plan), Term(".Nil")))
+    frame = (Term("#", (how["depth"],)), record, fields, book.quote(parts[2]), m, Term("#", (how["stack"],)))
+    proof, result = stages.prove(fuel, walk, frame)
+    here = stages.spell(walk)
+    binders = ", ".join(f"+{n}: {types[n]}" for n in [*names, "m"])
+    head = here.args[1].pretty()
+    helpers = [
+        *stages.definitions(), *stages.helpers,
+        f"def turns() -> {{{fuel}n == Nat.add(W.code_size(Target.code()),W.plan_size(Target.plan())) : Nat}}:\n  {{==}}",
+        f"def same() -> {{{head} == Target.code() : W.Code}}:\n  {{==}}",
+        f"def inputs({binders}) ->\n  {{{walk.args[0].args[1].pretty()} == Target.inputs({', '.join(names)}) : W.Locals}}:\n  {{==}}",
+        f"def planned() -> {{{walk.args[2].pretty()} == Target.plan() : W.Plan}}:\n  {{==}}",
+    ]
+    joined = (f"P.spelled({given},{fields.pretty()},{fuel}n,{head},{walk.args[0].args[1].pretty()},{walk.args[2].pretty()},\n"
+              f"    {result.pretty()},turns(),same(),inputs({args}),planned(),\n    {proof})")
+    return helpers, joined, result
+
+
+def joined(book, capture, wasm, names, types, run, keys, place, record, fields, parts, stages=None):
+    """Join the stack check, the record's place and the run. Each is a lemma, so the kernel evaluates it once."""
+    how, args = wasm["procedure"], ", ".join([*names, "m"])
+    binders = ", ".join(f"+{n}: {types[n]}" for n in [*names, "m"])
+    inputs = f"Target.inputs({', '.join(names)})"
+    source = f"G.eval(C.tree(),C.inputs({', '.join(n for n in types if re.fullmatch(r'p[0-9]+', n))}),S.Modulo{{m}})"
+    given = (f"{how['depth']}n,Target.code(),{inputs},m,Target.plan(),[{', '.join(f'{k}n' for k in keys)}],"
+             f"{spare_room(wasm)},{how['stack']}n,{record.pretty()}")
+    lemma = "opened(" if len(capture.records) == 1 else f"opened_beside({place}n,"
+    before = []
+    if parts:
+        before, whole, result = staged(book, how, types, wasm, given, args, names, record, fields, keys, parts, stages)
+        run = run(result) if callable(run) else run
+        before.append(f"def agreed({binders}) ->\n  {{{result.pretty()} ==\n    {source} : S.Value}}:\n  {run}")
+        run = (f"Equal.trans(S.Value,P.begun({given},{fields.pretty()}),\n    {result.pretty()},\n    {source},\n"
+               f"    {whole},\n    agreed({args}))")
+    helpers = [
+        *before,
+        f"def place({binders}) ->\n  {{W.get({inputs},{place}n) == W.Record{{{record.pretty()},0n,{fields.pretty()}}} : W.Slot}}:\n  {{==}}",
+        f"def stack() -> {{Nat.is_le(W.stack_need(Target.code()),{how['stack']}n) == True{{}} : Bool}}:\n  {{==}}",
+        f"def ran({binders}) ->\n  {{P.begun({given},{fields.pretty()}) ==\n    {source} : S.Value}}:\n  {run}",
+    ]
+    return helpers, (f"P.{lemma}{given},{','.join(x.pretty() for x in fields.args)},\n    {source},"
+                     f"place({args}),stack(),ran({args}))")
 
 
 def propose(bend, run, source, modules, capture, contracts, expected, supplied_laws=False, wasm=None):
     book = inspect(bend, run, source, modules, expected)
-    return bounded(lambda: proof(book, capture, contracts, expected, "Target.bend" in modules, supplied_laws, wasm))
+    return bounded(lambda: proof(book, capture, contracts, expected, modules.get("Target.bend"), supplied_laws, wasm))
 
 
 def backend(bend, run, source, modules, capture, wasm):
     """Propose the target agreement alone, beside a manual proof of the source laws."""
     book = inspect(bend, run, source, modules, None)
-    return bounded(lambda: execution(book, capture, wasm))
+    return bounded(lambda: execution(book, capture, wasm, modules.get("Target.bend")))
 
 
 def bounded(search):

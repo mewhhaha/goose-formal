@@ -1,0 +1,523 @@
+"""Plan how the compiled body of an emission procedure is run.
+
+The body edits several parts of one record: it appends to tables and to
+the code buffer, removes a last element and stores scalar fields. The
+runner W.run_procedure opens one part at a time. This module follows the
+quoted code once and says which part each stretch needs, and which calls
+run a callee alone. Nothing here is trusted: the runner faults on a plan
+that does not fit the code.
+"""
+import re
+
+from .capture import record_output, record_positions
+
+TOKEN = re.compile(r"\s*(?:([A-Za-z_][\w.]*)|(\d+)n?|(.))")
+ROOM = {"choice": 11}
+NOTHING, BYTES, SCALARS, CELLS = None, ("Buffer",), ("Scalars",), ("Cells",)
+# A use of the stack frame. A new row is built there before it is copied,
+# so the frame opens with the table that grows next.
+FRAME = ("Frame",)
+
+
+class Unplanned(ValueError):
+    pass
+
+
+def parse(text):
+    """Read a quoted term as nested tuples (name, arguments...)."""
+    tokens = [(a.removeprefix("W."), b, c) for a, b, c in TOKEN.findall(text) if a or b or c]
+    stack, done = [["", []]], None
+    for name, number, mark in tokens:
+        if name:
+            stack[-1][1].append([name])
+        elif number:
+            stack[-1][1].append(int(number))
+        elif mark in "{([":
+            if mark == "[":
+                stack[-1][1].append(["list"])
+            stack.append(["", []])
+        elif mark in "})]":
+            done = stack.pop()[1]
+            stack[-1][1][-1].extend(done)
+        elif mark != ",":
+            raise Unplanned(f"unexpected {mark!r} in quoted code")
+    (term,), = [x[1] for x in stack]
+    return term
+
+
+def nodes(code):
+    """The statements of a sequence, without their tails."""
+    found = []
+    while code[0] != "End":
+        found.append(code[:-1])
+        code = code[-1]
+    return found
+
+
+def number(op):
+    if op[0] in ("Small32", "Const64"):
+        return op[1]
+    if op[0] in ("Large32", "Extended64") and isinstance(op[1], list):
+        return op[1][1] + (op[1][2] << 7)
+    return {"True32": 1, "False32": 0, "Count64": 32}.get(op[0])
+
+
+PUSH = {"Small32", "Large32", "Static32", "Literal32", "Negative32", "True32", "False32", "Const64", "Count64",
+        "Extended64", "Boundary64", "Power64", "Magnitude64", "MinusOne", "Mask16", "Mask32", "Product64",
+        "ReadLimit", "Pages", "ReadAliases", "Ones64"}
+SAME = {"Eqz32", "Eqz64", "Wrap64", "Extend32", "ExtendS32", "Extend8", "Extend16", "Ctz64", "Grow"}
+POP = {"Drop", "BrIf", "RestoreAliases", "WriteFrame"}
+STORE = {"Store32", "Store64", "StoreByte", "StoreHalf", "StorePair", "StoreBytes64", "StoreNext64", "StoreField"}
+LOAD = {"Load32", "Load64", "Load8", "LoadPair", "LoadBytes64", "LoadU16", "LoadS16", "LoadField"}
+END = {"Br", "Abort", "DeadCall", "Unreachable"}
+
+
+class Trace:
+    """Follow addresses through a body, without regard to branches.
+
+    A value is the record with an offset, an address in the storage of a
+    field, a number, or nothing. The last item of an address says whether
+    a constant was subtracted, which only removing a row does.
+    """
+
+    def __init__(self, tables, callees, place, rows=False):
+        self.tables, self.callees, self.rows = tables, callees, rows
+        self.locals, self.stack = {place: ("record", 0)}, []
+
+    def pop(self):
+        return self.stack.pop() if self.stack else NOTHING
+
+    def follow(self, node):
+        """The parts written by a node and the fields whose storage it uses."""
+        writes, uses, name = [], set(), node[0]
+        base = len(self.stack)
+
+        def use(value):
+            if value and value[0] == "at":
+                uses.add(value[1])
+
+        def store(address, value):
+            use(address)
+            use(value)
+            if address and address[0] == "record":
+                writes.append(CELLS if self.rows else SCALARS)
+            elif address and address[0] == "frame":
+                writes.append(FRAME)
+            elif address and address[0] == "at" and address[3:] == ("rows",):
+                writes.append(CELLS)
+            elif address and address[0] == "at":
+                field = address[1]
+                if self.tables[field] == "code":
+                    writes.append(BYTES)
+                else:
+                    writes.append(("Dropping" if value and value[0] == "at" and value[2] else "Growing", field))
+
+        if name == "Call":
+            index, arity = node[1][1] + (node[1][2] << 7), node[2]
+            args = [self.pop() for _ in range(arity)][::-1]
+            for value in args:
+                use(value)
+            callee = self.callees[index]
+            if callee == "resolve":
+                self.stack.append(args[0])
+            elif isinstance(callee, dict):
+                self.stack.extend([NOTHING] * callee["results"])
+            elif callee == "value":
+                self.stack.append(NOTHING)
+            return writes, uses
+        if name in ("Block", "Loop", "IfVoid", "IfElse", "If32", "If64"):
+            if name.startswith("If"):
+                use(self.pop())
+            height, result = len(self.stack), NOTHING
+            for body in node[1:]:
+                for inner in nodes(body):
+                    w, u = self.follow(inner)
+                    writes += w
+                    uses |= u
+                if name in ("If32", "If64"):
+                    result = result or (self.stack[-1] if len(self.stack) > height else NOTHING)
+                del self.stack[height:]
+            if name in ("If32", "If64"):
+                self.stack.append(result)
+            return writes, uses
+        op = node[1]
+        kind = op[0]
+        if kind == "Get":
+            self.stack.append(self.locals.get(op[1]))
+        elif kind == "Set":
+            self.locals[op[1]] = self.pop()
+        elif kind == "Tee":
+            self.locals[op[1]] = self.stack[-1]
+        elif kind == "ReadFrame":
+            self.stack.append(("frame",) if self.rows else NOTHING)
+            writes.append(FRAME if self.rows else BYTES)
+        elif kind in PUSH:
+            n = number(op)
+            self.stack.append(NOTHING if n is None else ("number", n))
+        elif kind in LOAD:
+            address = self.pop()
+            use(address)
+            if self.rows and kind == "Load64" and address and address[0] == "at" and self.tables[address[1]] == "code":
+                # The open buffer has no header that is read as a whole.
+                writes.append(CELLS)
+            if self.rows and address and address[0] == "at":
+                # The header leads to the rows and to the arena. A column is a number.
+                part = {0: "rows", 8: "pool"}.get(op[1] if len(op) > 1 else 0) if len(address) == 3 else None
+                self.stack.append((*address[:2], False, part) if part else
+                                  (*address[:2], False, "cursor") if address[3:] == ("pool",) else NOTHING)
+            elif address and address[0] == "record":
+                field = address[1] + (op[1] if len(op) > 1 and isinstance(op[1], int) else 0)
+                self.stack.append(("at", field, False) if field in self.tables else NOTHING)
+            else:
+                self.stack.append(address and address[:2] + (False,) if address and address[0] == "at" else NOTHING)
+        elif kind in STORE:
+            value = self.pop()
+            store(self.pop(), value)
+        elif kind in ("Copy", "Fill"):
+            _, source, target = self.pop(), self.pop(), self.pop()
+            store(target, source if kind == "Copy" else NOTHING)
+        elif kind in POP:
+            use(self.pop())
+            if kind == "WriteFrame":
+                writes.append(FRAME if self.rows else BYTES)
+        elif kind in SAME:
+            use(self.stack[-1] if self.stack else NOTHING)
+        elif kind in END:
+            pass
+        else:
+            # Every other instruction combines two operands.
+            right, left = self.pop(), self.pop()
+            use(left)
+            use(right)
+            self.stack.append(self.combine(kind, left, right))
+        return writes, uses
+
+    @staticmethod
+    def combine(kind, left, right):
+        if kind in ("Add32", "Add64"):
+            if left and left[0] == "frame":
+                return left
+            if left and right and left[0] == right[0] == "number":
+                return ("number", left[1] + right[1])
+            for a, b in ((left, right), (right, left)):
+                if a and a[0] == "record" and b and b[0] == "number":
+                    return ("record", a[1] + b[1])
+                if a and a[0] == "at":
+                    return a
+        if kind in ("Sub32", "Sub64") and left and left[0] == "at":
+            return ("at", left[1], bool(right and right[0] == "number"), *left[3:])
+        if left and left[0] == "at" and kind in ("Or32", "Or64", "Shr64", "Shl64", "And32", "And64"):
+            return left
+        return NOTHING
+
+
+def mentions(node):
+    """The locals that a node reads and assigns, in the order of the code."""
+    if node[0] == "Step":
+        if node[1][0] in ("Get", "Set", "Tee"):
+            yield node[1][:2]
+    elif node[0] != "Call":
+        for body in node[1:]:
+            for inner in nodes(body):
+                yield from mentions(inner)
+
+
+class Planner:
+    def __init__(self, tables, callees, place, rows=False):
+        self.trace = Trace(tables, callees, place, rows)
+        self.quiet = CELLS if rows else BYTES
+        self.callees = callees
+        self.opened = {}
+
+    def lent(self, node):
+        if node[0] != "Call":
+            return None
+        callee = self.callees[node[1][1] + (node[1][2] << 7)]
+        return callee if isinstance(callee, dict) else None
+
+    def calls(self, node):
+        return self.lent(node) is not None or node[0] in ("Block", "Loop", "IfVoid", "IfElse", "If32", "If64") and any(
+            self.calls(x) for body in node[1:] for x in nodes(body))
+
+    def items(self, code):
+        """Annotate a sequence: parts written, storage used, operands below."""
+        found = []
+        for node in code:
+            height = len(self.trace.stack)
+            trace = self.trace
+            before = dict(trace.locals), list(trace.stack)
+            writes, uses = trace.follow(node)
+            parts = list(dict.fromkeys(writes))
+            inside = None
+            lent = self.lent(node)
+            if lent is None and (len(parts) > 1 or self.calls(node)):
+                if node[0] not in ("Block", "IfVoid"):
+                    raise Unplanned(f"a {node[0]} writes several parts")
+                trace.locals, trace.stack = before
+                body = nodes(node[1])
+                if node[0] == "IfVoid":
+                    body = [["Step", ["Eqz32"]], ["Step", ["BrIf", 0]]] + body
+                kept = trace.stack[:-1] if node[0] == "IfVoid" else list(trace.stack)
+                inside = self.items(body)
+                trace.stack = kept
+            # The locals that hold the address of a table's header before the node.
+            headers = {i: v[1] for i, v in before[0].items() if v and v[0] == "at" and v[2:] == (False,)}
+            found.append({"height": height, "parts": parts, "uses": uses, "inside": inside, "lent": lent,
+                          "headers": headers, "mentions": list(mentions(node))})
+        return found
+
+    def place_frame(self, items, following):
+        """Give each use of the frame to the next table that grows, or else to the bytes."""
+        for item in reversed(items):
+            if item["inside"] is not None:
+                following = self.place_frame(item["inside"], following)
+                continue
+            item["parts"] = list(dict.fromkeys((following or BYTES) if p == FRAME else p for p in item["parts"]))
+            following = next((p for p in item["parts"] if p[0] == "Growing"), following)
+        return following
+
+    @staticmethod
+    def first(items):
+        """The first part that a sequence writes, looking into blocks."""
+        for item in items:
+            if item["inside"] is not None:
+                part = Planner.first(item["inside"])
+            else:
+                part = item["parts"][0] if item["parts"] else None
+            if part:
+                return part
+            if item["lent"]:
+                return None
+        return None
+
+    @staticmethod
+    def field(part, code):
+        return code if part == BYTES else part[1] if part and len(part) > 1 else None
+
+    @staticmethod
+    def header(items, after, part, code):
+        """A local with the address of a header in the new part that is read again, and the field."""
+        first = {}
+        for kind, i in [m for item in items for m in item["mentions"]] + after:
+            first.setdefault(i, kind)
+        for i, at in items[0]["headers"].items():
+            if first.get(i) == "Get" and (part == CELLS or at == Planner.field(part, code)):
+                return i, at
+        return None
+
+    def steps(self, items, part, code, after=()):
+        """A list of steps and the part that is open after them.
+
+        A part stays open while its addresses are in use. The next one
+        opens at the first later point that leaves no operands behind.
+        """
+        steps, i = [], 0
+
+        def keep(n):
+            if n:
+                if steps and steps[-1][0] == "Keep":
+                    steps[-1][1] += n
+                else:
+                    steps.append(["Keep", n])
+
+        def switch(new, at):
+            held = self.header(items[at:], list(after), new, code) if at < len(items) else None
+            steps.append(["Rebind", (new, *held)] if held else ["Switch", new])
+            if new[0] == "Growing":
+                self.opened[new[1]] = self.opened.get(new[1], 0) + 1
+
+        while i < len(items):
+            # The stretch up to the next block or call that is entered.
+            j = i
+            while j < len(items) and items[j]["inside"] is None and not items[j]["lent"]:
+                j += 1
+            run = items[i:j]
+            k = 0
+            while k < len(run):
+                want = next((n for n in range(k, len(run)) if run[n]["parts"] and run[n]["parts"][0] != part), None)
+                if want is None:
+                    following = None
+                    if part is None:
+                        following = self.first(items[j:]) if j < len(items) and items[j]["inside"] is not None else None
+                        switch(following or self.quiet, i + k)
+                        part = following or self.quiet
+                    elif part == SCALARS and j < len(items) and items[j]["lent"]:
+                        # A callee takes the record itself, not the open fields.
+                        written = max((n + 1 for n in range(k, len(run)) if run[n]["parts"]), default=k)
+                        cut = next((n for n in range(written, len(run)) if not run[n]["height"]), None)
+                        if cut is not None:
+                            keep(cut - k)
+                            switch(BYTES, i + cut)
+                            part, k = BYTES, cut
+                    keep(len(run) - k)
+                    k = len(run)
+                    break
+                new = run[want]["parts"][0]
+                cut = k
+                if part is not None:
+                    old = self.field(part, code)
+                    for n in range(k, want):
+                        if run[n]["parts"] or old in run[n]["uses"] and self.field(new, code) != old:
+                            cut = n + 1
+                    while cut < want and run[cut]["height"]:
+                        cut += 1
+                keep(cut - k)
+                switch(new, i + cut)
+                part = new
+                # Go past the write that asked for this part.
+                keep(want + 1 - cut)
+                k = want + 1
+            i = j
+            if i < len(items):
+                item = items[i]
+                if item["lent"]:
+                    steps.append(["Lend", item["lent"]])
+                    for field, n in item["lent"]["rows"].items():
+                        self.opened[field] = self.opened.get(field, 0) + n
+                else:
+                    later = [m for x in items[i + 1:] for m in x["mentions"]] + list(after)
+                    inner, _ = self.steps(item["inside"], part, code, later)
+                    steps.append(["Within", inner])
+                part = None
+                i += 1
+        return steps, part
+
+
+def natural(n):
+    return f"{n}n"
+
+
+def opening(part):
+    return f"W.{part[0]}{{{', '.join(natural(x) for x in part[1:])}}}"
+
+
+def vector(xs):
+    return "[" + ", ".join(natural(x) for x in xs) + "]"
+
+
+def term(steps):
+    """Render steps as nested constructors."""
+    out = "W.Arrived{}"
+    for step in reversed(steps):
+        kind, value = step
+        if kind == "Keep":
+            out = f"W.Keep{{{value}n, {out}}}"
+        elif kind == "Switch":
+            out = f"W.Switch{{{opening(value)}, {out}}}"
+        elif kind == "Rebind":
+            part, i, at = value
+            out = f"W.Rebind{{{opening(part)}, {natural(i)}, {natural(at)}, {out}}}"
+        elif kind == "Within":
+            out = f"W.Within{{{term(value)}, {out}}}"
+        else:
+            out = f"W.{value['name']}{{{', '.join([*value['operands'], out])}}}"
+            if value.get("slices"):
+                out = f"W.LendSlices{{{vector(value['slices'])}, {out}}}"
+    return out
+
+
+def plan(captured, bodies, located, indices, main, space, frames):
+    """The plan of a procedure with its nesting depth, reserved bytes, rows and stack."""
+    own, peaks = frames
+    functions = captured.evidence["functions"]
+    offsets = {f["ordinal"]: f["offset"] for f in captured.written_fields}
+    names = {i: located[i][1]["name"] for i in bodies}
+
+    def effect(fn, compiled):
+        """The plan of one function, over the fields that it uses itself."""
+        emission = fn["emission"]
+        code = offsets[emission["code"]] if "code" in emission else None
+        tables = {f["offset"]: "code" if f["offset"] == code else "rows" for f in captured.written_fields if f.get("table")}
+        callees, depth, stack = {}, 0, 0
+        for item in emission["calls"]:
+            callee = functions[item["function"]]
+            index = indices.get(callee["root"])
+            if index not in dict(bodies[compiled].calls):
+                continue
+            callees[index], below, used = lend(item, callee, index)
+            depth, stack = max(depth, below), max(stack, used)
+        for index, _ in bodies[compiled].calls:
+            if index not in callees:
+                name = names[index]
+                callees[index] = "resolve" if name.startswith("$resolve") else inlined(index) or "none"
+        positions = record_positions(fn)
+        planner = Planner(tables, callees, positions[record_output(fn)], "steps" in emission)
+        if "same" in fn:
+            planner.trace.locals[fn["same"][0]] = ("at", offsets[fn["same"][1]], False)
+        items = planner.items(nodes(parse(bodies[compiled].code)))
+        planner.place_frame(items, None)
+        steps, _ = planner.steps(items, None, code)
+        steps = term(steps)
+        room = reserved(emission)
+        # A callee runs above the frame of its caller.
+        return steps, room, planner.opened, depth, max(peaks[compiled], own[compiled] + stack)
+
+    def inlined(index):
+        """A writer that is called from the inlined body of another callee."""
+        fn = next((f for f in functions if indices.get(f["root"]) == index), None)
+        if fn is None or fn["results"] or fn.get("emission") or fn.get("writer", {}).get("name") != "u8[>..]&":
+            return None
+        kind = "constant" if len(fn["params"]) == 2 and framed(index) else "bytes"
+        spare, lengths = space(fn["index"])
+        return None if lengths else lend({"kind": kind, "function": fn["index"]}, fn, index)[0]
+
+    def framed(index, seen=()):
+        """Whether a compiled function or one of its callees moves the scratch pointer."""
+        return "W.ReadFrame" in bodies[index].code or any(
+            framed(i, (*seen, index)) for i, _ in bodies[index].calls if i in bodies and i not in seen)
+
+    def reserved(emission):
+        """Bytes appended by the source, over every call that it makes."""
+        total = 0
+        for item in emission["calls"]:
+            callee = functions[item["function"]]
+            if item["kind"] == "whole":
+                total += reserved(callee["emission"])
+            elif item["kind"] != "local":
+                total += capacity(item, callee)
+        return total
+
+    def capacity(item, callee):
+        part = callee.get("emission") or {}
+        writer = functions[part["writer"]] if "writer" in part else callee
+        if "branches" in part:
+            return part["capacity"]
+        spare, lengths = space(writer["index"])
+        if lengths:
+            raise Unplanned("a call appends a slice of unknown length")
+        return spare
+
+    def lend(item, callee, index):
+        kind, results = item["kind"], len(callee["results"])
+        want = [offsets[k] for k in item.get("fields", ())]
+        part = callee.get("emission") or {}
+        rows, depth, stack = {}, 0, peaks[index]
+        if kind in ("record", "events", "saved"):
+            events = offsets[part["events"]]
+            rows[events] = 1
+            operands = [vector(want)]
+            if kind == "saved":
+                locals_ = offsets[part["locals"]]
+                rows[locals_] = 1
+            operands.append(natural(capacity(item, callee)))
+            name = "LendSaved" if kind == "saved" else "LendEvents"
+        elif kind == "local":
+            field = next(f for f in captured.written_fields if f["offset"] in want and f.get("table"))["offset"]
+            rows[field], name, operands = 1, "LendLocal", [natural(field)]
+        elif kind in ("bytes", "constant"):
+            name = "LendBytes" if kind == "bytes" else "LendConstant"
+            operands = [natural(capacity(item, callee))]
+        elif kind == "choice":
+            name, operands = "LendChoice", []
+        else:
+            steps, room, rows, depth, stack = effect(callee, index)
+            depth += 1
+            name = "LendWhole"
+            operands = [vector(want), vector(item["fields"]), vector(rows.get(k, 0) for k in want), natural(room), steps]
+            slices = [len(callee["params"]) - 1 - i for i in part.get("appends", ())]
+            return {"name": name, "operands": operands, "rows": rows, "results": results, "slices": slices}, depth, stack
+        return {"name": name, "operands": operands, "rows": rows, "results": results}, depth, stack
+
+    steps, room, rows, depth, stack = effect(functions[0], main)
+    return {"plan": steps, "depth": depth, "room": room, "stack": stack,
+            "rows": [[k, n] for k, n in sorted(rows.items()) if n]}

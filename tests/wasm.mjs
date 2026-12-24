@@ -11,6 +11,10 @@ import { floatValue } from "./float_value.mjs";
 import { floatBits, floatSetter, floatWriter } from "./float_bits.mjs";
 import { literalTree } from "./literal_tree.mjs";
 import { bottomCheck } from "./bottom.mjs";
+import { lengthMinimum, lengthQuery } from "./length_le.mjs";
+import { loopFunctions, loopFunction } from "./loop_functions.mjs";
+import { recordWriters, recordWriter } from "./record_writers.mjs";
+import { stepWriters, stepWriter } from "./step_writers.mjs";
 import { recursiveQueries, recursiveQuery } from "./recursive.mjs";
 import { floatLiteralTree } from "./float_literal_tree.mjs";
 import { floatTree } from "./float_tree.mjs";
@@ -39,10 +43,11 @@ import { chooseRecord, scanFlags, storeByte } from "./scan_flags.mjs";
 import { fallsThrough, runBranches } from "./fall_through.mjs";
 import { placed, recordPositions } from "./record_positions.mjs";
 import { byValue, recordValues } from "./record_values.mjs";
+import { buildsRecord, builtRecords } from "./built_records.mjs";
 import { scanRegion } from "./scan_region.mjs";
 import { boundedLength, byteCursor, cursorMatch } from "./byte_cursor.mjs";
 import { cacheRound, typeHash } from "./cache_round.mjs";
-import { cellMasks, dirtyList, idleGrowth, innerRead, islandCount, liveCell, pairWrites } from "./pair_writes.mjs";
+import { cellMasks, dirtyList, idleGrowth, innerRead, islandCount, liveCell, pairWrites, setLive } from "./pair_writes.mjs";
 import { decimal } from "./decimal_text.mjs";
 import { imageCaller, recursiveLayout } from "./recursive_layout.mjs";
 import { byteRecord } from "./byte_record.mjs";
@@ -177,8 +182,9 @@ const globals = sizeHelper || spans.includes(name) ? expose(body, 1, 3, "p")
 const profiled = wasm.empty_pages ? expose(expose(globals, 6, 3, "u"), 8, 3, "a")
   : wasm.spare_bytes || wasm.spare_lengths || wasm.empty_channels || wasm.growth_stride
     ? expose(globals, 11, 3, "a") : globals;
-const module = new WebAssembly.Module(wasm.growth_stride && wasm.scratch_bytes
-  ? expose(profiled, 10, 3, "l") : profiled);
+const listed = loopFunctions[name]?.list ? expose(expose(profiled, 3, 3, "n"), 9, 3, "e") : profiled;
+const module = new WebAssembly.Module((wasm.growth_stride || wasm.procedure) && wasm.scratch_bytes
+  ? expose(listed, 10, 3, "l") : listed);
 const imports = {};
 for (const dependency of WebAssembly.Module.imports(module)) {
   (imports[dependency.module] ??= {})[dependency.name] = () => {
@@ -888,6 +894,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
     }
     assert(bytes.equals(before));
   }
+} else if (buildsRecord(name, signature)) {
+  builtRecords(name, call, instance.exports.memory, instance.exports.s, wasm.scratch_bytes);
 } else if (byValue(name, signature)) {
   recordValues(name, call, instance.exports.memory);
 } else if (fallsThrough(name, signature)) {
@@ -1103,6 +1111,8 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   floatWriter(name, call, instance.exports, wasm.scratch_bytes);
 } else if (name === "check_literal_tree") {
   literalTree(call, programTables);
+} else if (name in loopFunctions) {
+  loopFunction(name, call, programTables, instance.exports, dir, wasm.scratch_bytes);
 } else if (name in recursiveQueries) {
   recursiveQuery(name, call, programTables);
 } else if (name === "check_bottom") {
@@ -1622,6 +1632,10 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
       assert.equal(call(x), Number(expected));
     }
   }
+} else if (recordWriters.includes(name)) {
+  recordWriter(name, call, instance, signature, wasm);
+} else if (stepWriters.includes(name)) {
+  stepWriter(name, call, instance, {signature, wasm});
 } else if (name === "cg_value_array_receiver") {
   const {name: flag, address} = signature.globals[0];
   assert.equal(flag, "cg_dynamic_heap");
@@ -3374,6 +3388,10 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   indexKey(call, instance.exports.memory, programTables, signature, wasm);
 } else if (name === "opt_sym_const_ub") {
   constantBound(call, programTables, instance.exports);
+} else if (name === "opt_length_le") {
+  lengthQuery(call, programTables, instance.exports);
+} else if (name === "opt_has_len_min_raw") {
+  lengthMinimum(call, programTables, instance.exports);
 } else if (name === "opt_array_path_into") {
   arrayPath(call, instance.exports.memory, programTables, signature, wasm);
 } else if (name === "opt_len_target_into") {
@@ -4047,7 +4065,7 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name"].includes(name)
   cacheRound(name, call, instance.exports.memory, signature);
 } else if (signature.keyed) {
   ({set_live: liveCell, set_cell: cellMasks, reserve: idleGrowth, hold: innerRead, set_contents: islandCount,
-    mark_cell: dirtyList, mark_root: dirtyList, life_mark_dirty_gcell: dirtyList, life_mark_dirty_groot: dirtyList,
+    mark_cell: dirtyList, mark_root: dirtyList, life_mark_dirty_gcell: dirtyList, life_mark_dirty_groot: dirtyList, life_set_live: setLive,
   }[name] ?? pairWrites)(name, call, instance.exports.memory, signature, wasm);
 } else if (name === "life_fpw_hash_type") {
   typeHash(name, call, instance.exports.memory, signature);

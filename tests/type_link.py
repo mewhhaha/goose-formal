@@ -48,7 +48,9 @@ def source(folder):
     # A changed value is a legal program with another tree.
     tree = body.modules()["Capture.bend"]
     assert len(stores) == 8
-    zero = sign["right"]
+    # A node has one place in a tree, so the change needs a literal of its own.
+    zero = max(nodes) + 1
+    nodes[zero] = {**nodes[sign["right"]], "id": zero}
     for node in (starts[at["symbol"]], *stores):
         node["right"], prior = zero, node["right"]
         assert capture_root(ir, root).modules()["Capture.bend"] != tree
@@ -111,9 +113,10 @@ while at >= 0 && at < x { last = at; at = s.rows[at].next; }
 SHAPES = [
     ("s.rows[x].next = x; s.own[x].next = x;", "", True),
     (FIND + "s.rows[x].next = at; if last < 0 { s.own[x].next = x; } else { s.rows[last].next = x; }", "", True),
-    # A growing table, a scalar field, a result or a call beside the tables.
+    # The rule for writers of one record reads a scalar field beside the tables.
+    ("s.rows[x].next = x; s.own[x].next = x; s.n = x;", "", True),
+    # A growing table, a result or a call beside the tables.
     ("s.rows[x].next = x; s.own[x].next = x; s.small.push(x);", "", False),
-    ("s.rows[x].next = x; s.own[x].next = x; s.n = x;", "", False),
     ("s.rows[x].next = x; s.own[x].next = x; return x;", " -> i64", False),
     ("s.n = x; both(s, x);", "", False),
     ("s.rows[x].next = twice(x); s.own[x].next = x;", "", False),

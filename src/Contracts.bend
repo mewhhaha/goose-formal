@@ -7,6 +7,7 @@ import ./Semantics.bend as S
 type Rules is Data:
   NoChecks{}
   CheckCall{function: Nat, condition: G.Expr, rest: Rules}
+  CheckEntry{function: Nat, condition: G.Expr, rest: Rules}
   Summarize{function: Nat, condition: G.Expr, result: G.Expr, rest: Rules}
 
 # Keep the original argument expressions, evaluation order and slot IDs.
@@ -33,6 +34,20 @@ def insert(frame: G.Expr, pre: G.Expr) -> G.Expr:
     case _:
       G.Abort{}
 
+# Check a recursive function only where another function calls it. Its own
+# proof covers the recursion below that call, starting from the same
+# condition, and doesn't check its own calls either.
+def enter(frame: G.Expr, pre: G.Expr) -> G.Expr:
+  match frame:
+    case G.Let{slot, arg, rest}:
+      G.Let{slot, arg, enter(rest, pre)}
+    case G.Block{body}:
+      G.If{pre, G.Block{body}, G.Abort{}}
+    case G.Recur{}:
+      G.Recur{}
+    case _:
+      G.Abort{}
+
 def guard(rules: Rules, +id: Nat, +frame: G.Expr) -> G.Expr:
   match rules:
     case NoChecks{}:
@@ -41,6 +56,8 @@ def guard(rules: Rules, +id: Nat, +frame: G.Expr) -> G.Expr:
       Bool.pick(G.Expr, Nat.is_eq(id, target), substitute(frame,pre,result), guard(rest,id,frame))
     case CheckCall{target, pre, rest}:
       Bool.pick(G.Expr, Nat.is_eq(id, target), insert(frame, pre), guard(rest, id, frame))
+    case CheckEntry{target, pre, rest}:
+      Bool.pick(G.Expr, Nat.is_eq(id, target), enter(frame, pre), guard(rest, id, frame))
 
 # Preserve evaluation order, including short-circuiting. Traverse
 # argument expressions and callee bodies as well as the root function.
@@ -84,6 +101,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Reaches{record,field,routes,last,start,depth}
     case G.Ends{record, field, routes, start}:
       G.Ends{record,field,routes,start}
+    case G.Tours{record, field, other, hops, start}:
+      G.Tours{record,field,other,hops,start}
     case G.ValidRuns{record, field, first, count, target}:
       G.ValidRuns{record,field,first,count,target}
     case G.RankedLayout{record, types, nodes, key, shape}:
@@ -92,6 +111,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.RankedRegion{record,types,nodes,key,shape,arrays,tuple,first,memo}
     case G.RankedClone{record,types,nodes,key,depth,shape,arrays,tuple,first,fixed,growing}:
       G.RankedClone{record,types,nodes,key,depth,shape,arrays,tuple,first,fixed,growing}
+    case G.RankedTail{record,types,nodes,key,shape,arrays,tuple,first,fixed,memo,tails}:
+      G.RankedTail{record,types,nodes,key,shape,arrays,tuple,first,fixed,memo,tails}
     case G.RankedStorage{record,types,nodes,key,shape,arrays,tuple,first,fixed}:
       G.RankedStorage{record,types,nodes,key,shape,arrays,tuple,first,fixed}
     case G.RankedPrefix{record,types,nodes,key,shape,arrays}:
@@ -187,6 +208,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Constant{slot, n}
     case G.Length{x}:
       G.Length{enforce(x, rules)}
+    case G.Part{x}:
+      G.Part{enforce(x, rules)}
     case G.Index{x, y}:
       G.Index{enforce(x, rules), enforce(y, rules)}
     case G.Column{x, y}:
@@ -207,12 +230,18 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.EmptyBytes{}
     case G.Append{x, y}:
       G.Append{enforce(x, rules), enforce(y, rules)}
+    case G.NoRows{}:
+      G.NoRows{}
     case G.EmptyRow{}:
       G.EmptyRow{}
     case G.MaskWord{width}:
       G.MaskWord{width}
     case G.RowCell{x, y}:
       G.RowCell{enforce(x, rules), enforce(y, rules)}
+    case G.EmptyFields{}:
+      G.EmptyFields{}
+    case G.Fields{i, x, y}:
+      G.Fields{i, enforce(x, rules), enforce(y, rules)}
     case G.PushRow{x, y}:
       G.PushRow{enforce(x, rules), enforce(y, rules)}
     case G.Revise{x, y}:
@@ -245,6 +274,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Second{enforce(x, rules)}
     case G.Settle{x}:
       G.Settle{enforce(x, rules)}
+    case G.DropRow{x}:
+      G.DropRow{enforce(x, rules)}
     case G.From32{x}:
       G.From32{enforce(x, rules)}
     case G.Ctz64{x}:

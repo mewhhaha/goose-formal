@@ -6,6 +6,7 @@ import tempfile
 
 from branch_walks import check_examples
 from changes import checked_rows, reject_ir, reject_wasm
+from trusted import kernel
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -24,7 +25,7 @@ def rows(*items):
 
 
 FUNCTION, BLOCK, INTEGER, NULL, NAME, UNARY, CALL, MEMBER, INDEX, ARRAY, FILL, IF = 3, 11, 12, 16, 17, 18, 20, 21, 22, 24, 25, 27
-MATCH, ARM, RETURN, CONTINUE, EMPTY, DEFER, YIELD = 31, 32, 33, 35, 47, 59, 62
+MATCH, ARM, RETURN, CONTINUE, ASSIGN, EMPTY, DEFER, YIELD = 31, 32, 33, 35, 36, 47, 59, 62
 REFERENCE, TAIL, DEFAULT = 49, 64, "Z.weight(24n)"
 # A reference, an optional one and a slice.
 TYPES = "[[7n,0n,0n,0n,0n,0n],[7n,0n,0n,0n,0n,2n],[6n,0n,0n,0n,0n,0n]]"
@@ -87,6 +88,53 @@ CASES |= {
 }
 
 
+def shape(kind, element=None, count=0, declaration=None, flags=0, array=0, storage=0, length=None, pool=None, index=None):
+    """A type with the columns that the comparisons of two types read."""
+    element, declaration, length, pool, index = (
+        "Z.weight(63n)" if i is None else f"{i}n" for i in (element, declaration, length, pool, index))
+    return (f"[{kind}n,{element},{count}n,{declaration},0n,{flags}n,0n,0n,0n,{array}n,{storage}n,{length},0n,{pool},{index}]")
+
+
+def variable(owner, type=2, flags=0):
+    """A symbol with the columns that cg_private_place reads."""
+    return f"[0n,{'Z.weight(63n)' if type is None else f'{type}n'},0n,0n,0n,{flags}n,0n,{owner}n]"
+
+
+EQUAL = rows(
+    shape(3, count=32), shape(3, count=32), shape(3, count=64), shape(3, count=32, flags=1), shape(7, 0), shape(7, 1), shape(7, 2),
+    shape(5, 0, count=4, array=1), shape(5, 1, count=4, array=1), shape(5, 1, count=5, array=1), shape(8, declaration=1),
+    shape(8, declaration=1), shape(8, declaration=2), shape(7, 13), shape(6, 99), shape(6, 0), shape(7, 0, flags=2), shape(2), shape(2))
+SAME = rows(
+    shape(9, declaration=1), shape(9, declaration=2), shape(9, declaration=1), shape(8, declaration=5, pool=0),
+    shape(8, declaration=5), shape(8, declaration=5), shape(8, declaration=6), shape(3, count=32), shape(3, count=32),
+    shape(3, count=64), shape(3, count=16, storage=1), shape(5, 7), shape(5, 9), shape(5, 8), shape(5, 7, array=1),
+    shape(8, declaration=5, pool=99), shape(8, declaration=5, pool=6), shape(5, 99))
+PRIVATE = rows(
+    node(NAME, symbol=0), node(NAME, symbol=1), node(NAME, symbol=2), node(NAME, symbol=3), node(NAME, symbol=4), node(NAME),
+    node(MEMBER, 0), node(INDEX, 6), node(MEMBER, 0, type=0), node(MEMBER, 1), node(NAME, symbol=9), node(MEMBER, 99),
+    node(CALL), node(NAME, symbol=0, type=9), node(NAME, symbol=5))
+VARIABLES = rows(variable(3), variable(4), variable(3, flags=2), variable(3, type=0), variable(3, type=None), variable(3, flags=128))
+# These pass more than one number. Two of them compare two rows, with a
+# depth that ends the comparison after 64 levels.
+CASES |= {
+    "model_top_const_eq": [(f"{EQUAL},{a},{b}n,{depth}n", allowed, answer) for a, b, depth, allowed, answer in [
+        ("0n", 1, 0, True, True), ("0n", 2, 0, True, False), ("0n", 3, 0, True, False), ("4n", 5, 0, True, True),
+        ("4n", 6, 0, True, False), ("7n", 8, 0, True, True), ("7n", 9, 0, True, False), ("10n", 11, 0, True, True),
+        ("10n", 12, 0, True, False), ("4n", 16, 0, True, False), ("17n", 18, 0, True, True), ("4n", 5, 63, True, True),
+        ("4n", 5, 64, True, False), ("0n", 1, 65, True, False), ("Z.weight(63n)", 1, 0, True, False),
+        ("13n", 13, 0, False, True), ("13n", 4, 0, False, False), ("14n", 15, 0, False, FAULT), ("0n", 99, 0, False, FAULT)]],
+    "model_may_same_type": [(f"{SAME},{a}n,{b}n,{depth}n", allowed, answer) for a, b, depth, allowed, answer in [
+        (0, 2, 0, True, True), (0, 1, 0, True, False), (0, 3, 0, True, True), (0, 4, 0, True, False), (3, 4, 0, True, False),
+        (4, 5, 0, True, True), (4, 6, 0, True, False), (7, 8, 0, True, True), (7, 9, 0, True, False), (7, 10, 0, True, True),
+        (7, 4, 0, True, False), (11, 13, 0, True, True), (11, 12, 0, True, False), (11, 14, 0, True, False),
+        (11, 13, 64, True, False), (16, 4, 0, True, True), (15, 4, 0, False, FAULT), (11, 17, 0, False, FAULT)]],
+    "cg_private_place": [(f"{PRIVATE},{TYPES},{VARIABLES},3n,{i}n", allowed, answer) for i, allowed, answer in [
+        (0, True, True), (1, True, False), (2, True, False), (3, True, False), (4, True, True), (5, True, False),
+        (6, True, True), (7, True, True), (8, True, False), (9, True, False), (10, True, False), (11, False, FAULT),
+        (12, True, False), (13, True, True), (14, True, False)]] + [(f"{CYCLE},{TYPES},{VARIABLES},3n,0n", False, FAULT)],
+}
+
+
 # In each of these a child comes before its next one, and a row 99 does
 # not exist. A condition asks for all links that a visit could follow.
 CASES |= {
@@ -128,7 +176,88 @@ CASES |= {
         node(FUNCTION, right=1), node(IF, 0, 0, third=0), node(BLOCK, first=99), node(BLOCK, 1), node(BLOCK, right=1),
     ], {0: False, 1: True, 2: True, 3: False, 5: False, 6: False, 7: False, 8: (False, FAULT), 9: True, 10: True}),
 }
+# These pass a depth, answer true after 24 levels and loop over children.
+MENTIONED = rows(symbol(0, 0), symbol(2, 0))
+BUILTINS = rows(symbol(64, 0), symbol(64, 39), symbol(64, 1), symbol(0, 3))
+MENTIONS = rows(
+    node(INTEGER), node(NAME, symbol=0), node(NAME, symbol=1), node(NAME, symbol=9), node(BLOCK, first=5),
+    node(BLOCK, 0, next=6), node(BLOCK, 1), node(BLOCK, first=8), node(BLOCK, next=2), node(BLOCK, third=2),
+    node(BLOCK, first=99), node(BLOCK, 2, first=99), node(NAME))
+HOLDS = rows(
+    node(NAME), node(CALL, symbol=0), node(CALL, symbol=2), node(CALL, symbol=3), node(CALL), node(CALL, symbol=9),
+    node(CALL, first=7, symbol=1), node(NAME, next=8), node(MEMBER, 0), node(CALL, first=10, symbol=0), node(NAME, next=2),
+    node(BLOCK, first=12), node(NAME, next=13), node(BLOCK, first=14), node(ASSIGN), node(BLOCK, 0, 7, 0, first=7),
+    node(CALL, first=99, symbol=0), node(BLOCK, first=99))
+CASES |= {
+    "cg_heap_expr_mentions_global": [(f"{MENTIONS},{MENTIONED},{i},{depth}n", allowed, answer) for i, depth, allowed, answer in [
+        ("0n", 0, True, False), ("1n", 0, True, False), ("2n", 0, True, True), ("3n", 0, True, False), ("4n", 0, True, False),
+        ("7n", 0, True, True), ("9n", 0, True, True), ("12n", 0, True, False), ("0n", 24, True, False), ("0n", 25, True, True),
+        ("4n", 22, True, False), ("4n", 23, True, True), ("Z.weight(63n)", 0, True, True), ("10n", 0, False, FAULT),
+        ("11n", 0, False, True), ("99n", 0, False, FAULT)]],
+    "cg_heap_expr_has_call_or_mut": [(f"{HOLDS},{BUILTINS},{i},{depth}n", allowed, answer) for i, depth, allowed, answer in [
+        ("0n", 0, True, False), ("1n", 0, True, False), ("2n", 0, True, True), ("3n", 0, True, True), ("4n", 0, True, True),
+        ("6n", 0, True, False), ("9n", 0, True, True), ("11n", 0, True, True), ("14n", 0, True, True), ("15n", 0, True, False),
+        ("0n", 24, True, False), ("0n", 25, True, True), ("6n", 22, True, False), ("6n", 23, True, True),
+        ("Z.weight(63n)", 0, True, True), ("5n", 0, False, FAULT), ("16n", 0, False, FAULT), ("17n", 0, False, FAULT)]],
+}
+
+
+def described(kind, element=None, count=1, declaration=None, first=None, array=0, storage=0, size=8, length=None, tail=None):
+    """A type with the columns that the queries over its fields read."""
+    element, declaration, first, size, length, tail = (
+        "Z.weight(63n)" if i is None else f"{i}n" for i in (element, declaration, first, size, length, tail))
+    return (f"[{kind}n,{element},{count}n,{declaration},{first},0n,0n,{size},0n,{array}n,{storage}n,{length},0n,0n,0n,0n,{tail}]")
+
+
+PAD, KEPT = "Z.weight(19n)", "Z.weight(43n)"
+# The fields come first, each list before its declaration. Row 9 of the
+# types has a field without a row, and the last one is a growing array of
+# itself, which these queries do not follow.
+FIELDS = rows(
+    node(10, type=1, next=1), node(10, flags=PAD, next=2), node(10, type=2), node(5, first=0),
+    node(10, type=1, next=5), node(10, type=1, right=0), node(5, first=4), node(5, first=4, flags=KEPT),
+    node(10, type=99), node(5, first=8), node(10, type=0), node(5, first=10), node(10, type=4), node(5, first=12))
+FIELD_TYPES = rows(
+    described(7, length=0), described(3), described(2), described(8, declaration=3, first=0), described(8, declaration=6, first=4),
+    described(5, element=3), described(5, element=4), described(5, element=4, array=3), described(8, declaration=7, first=4),
+    described(8, declaration=9, first=8), described(8, declaration=11, first=10), described(9, declaration=13, first=12),
+    described(8), described(3, storage=1), described(6), described(5, element=99), described(5), described(3, size=None),
+    described(5, element=18, array=3))
+# A struct that is its own field, one whose list of fields never ends and
+# one with a declaration that is not there.
+BROKEN = [(f"{fields},{rows(described(8, declaration=declaration, first=0), described(7))},0n", False, FAULT) for fields, declaration in (
+    (rows(node(10, type=0), node(5, first=0)), 1), (rows(node(10, type=1, next=0), node(5, first=0)), 1), (rows(node(10, type=1)), 99))]
+
+
+def typed(answers, depths=None):
+    """The answer for each listed type, or a pair with the value of the condition."""
+    return [(f"{FIELDS},{FIELD_TYPES},{i}n" + (f",{depths}n" if depths is not None else ""),
+             *(a if isinstance(a, tuple) else (True, a))) for i, a in answers.items()]
+
+
+# These follow the fields of a type to other types.
+CASES |= {
+    "cg_snapshot_field": typed({
+        0: False, 1: True, 2: True, 3: True, 4: True, 5: True, 7: False, 8: False, 9: (False, FAULT), 11: False, 13: False,
+        14: True, 15: (False, FAULT), 16: False, 17: False, 18: False, 99: (False, FAULT)}) + BROKEN,
+    "cg_heap_type_has_ref_or_slice": typed({
+        0: True, 1: False, 3: False, 4: False, 6: False, 9: (False, False), 11: False, 12: False, 14: True,
+        15: (False, False), 16: False, 99: (False, False)}, 0) + typed({1: True, 14: True}, 12) + typed({3: True, 1: False}, 11),
+    "cg_may_contain_owner": typed({0: False, 11: False, 12: False, 13: False, 14: True, 15: (False, True), 16: True}, 0)
+    + typed({13: False}, 8) + typed({13: True}, 9),
+    "cg_field_defaults": typed({
+        0: False, 3: False, 4: True, 5: False, 6: True, 7: False, 8: True, 9: (False, FAULT), 11: True,
+        12: False, 15: (False, FAULT), 16: (False, FAULT), 18: False, 99: (False, FAULT)}) + BROKEN[:2],
+    "type_has_field_defaults": typed({
+        0: False, 3: False, 4: True, 5: False, 6: True, 7: False, 8: True, 9: (False, FAULT), 11: True, 12: False,
+        15: (False, FAULT), 18: False, 99: (False, FAULT)}) + BROKEN,
+}
 CHANGES = {
+    "model_top_const_eq": [("array kind", "420552", "420c52"), ("reference kind", "420752", "420c52"), ("flag kind", "420251", "420351")],
+    "model_may_same_type": [
+        ("array kind", "420552", "420c52"), ("record kind", "420852", "420c52"), ("next depth", "42017c", "42027c"),
+    ],
+    "cg_private_place": [("member kind", "421551", "421451"), ("name kind", "421152", "421052"), ("symbol flags", "42820183", "42800183")],
     "opt_diverges": [
         ("right branch", "1741286a4104", "1741246a4104"), ("builtin", "420451", "420651"), ("break kind", "422251", "422451"),
     ],
@@ -174,6 +303,37 @@ CHANGES = {
         ("answer below the loop", "410121020c03", "410021020c03"),
         ("defer kind", "423b52", "423c52"),
     ],
+    "cg_heap_expr_mentions_global": [
+        ("next child", "1741206a4104", "1741246a4104"),
+        ("limit of the depth", "421857", "421957"),
+        ("next depth", "2005ac200242017c", "2005ac200242027c"),
+    ],
+    "cg_heap_expr_has_call_or_mut": [
+        ("next argument", "1741206a410410fd17410410fd1728020021070c", "1741246a410410fd17410410fd1728020021070c"),
+        ("limit of the depth", "421857", "421957"),
+        ("last builtin", "422752", "422852"),
+    ],
+    "cg_snapshot_field": [
+        ("next field", "1741206a4104", "1741246a4104"), ("padding", "42808020", "42808040"),
+        ("answer after the fields", "0b0b410121020c01", "0b0b410021020c01"),
+    ],
+    "cg_heap_type_has_ref_or_slice": [
+        ("limit of the depth", "02420c53", "02420d53"), ("padding", "42808020", "42808040"),
+        ("next variant", "1741206a410410fd17410410fd17280200ac21070c000b0b410021030c010b200541",
+         "1741246a410410fd17410410fd17280200ac21070c000b0b410021030c010b200541"),
+    ],
+    "cg_may_contain_owner": [
+        ("limit of the depth", "420855047f", "420955047f"), ("padding", "42808020", "42808040"),
+        ("answer after the fields", "410021030c010b410121", "410121030c010b410121"),
+    ],
+    "cg_field_defaults": [
+        ("next field", "1741206a4104", "1741246a4104"), ("padding", "42808020", "42808040"),
+        ("answer after the fields", "0b0b410021020c00", "0b0b410121020c00"),
+    ],
+    "type_has_field_defaults": [
+        ("next field", "1741206a4104", "1741246a4104"), ("padding", "42808020", "42808040"),
+        ("answer after the fields", "0b0b410021020c00", "0b0b410121020c00"),
+    ],
 }
 
 
@@ -182,24 +342,52 @@ def capture_checks(folder):
     ir, root, _ = checked_rows(folder)
     nodes = ir["nodes"]
     fn = nodes[root]
-    guard = nodes[nodes[nodes[fn["right"]]["first"]]["left"]]
+    first = nodes[nodes[fn["right"]]["first"]]
+    guard = nodes[first["left"]] if first["kind"] == 27 else None
+    number = nodes[nodes[fn["first"]]["next"]]["symbol"]
     calls = [n for n in nodes.values() if n["kind"] == 20 and n["symbol"] == fn["symbol"]
              and nodes[n["first"]]["symbol"] == nodes[fn["first"]]["symbol"]]
     receiver, link = nodes[calls[0]["first"]], nodes[nodes[calls[0]["first"]]["next"]]
-    changes = [(guard, "integer", 40), (receiver, "symbol", nodes[guard["left"]]["symbol"]), (link, "type_id", 1)]
+    changes = [*([(guard, "integer", 40)] if guard else []), (receiver, "symbol", number), (link, "type_id", 1)]
     for loop in [n for n in nodes.values() if n["kind"] == 28]:
         step = early = nodes[nodes[loop["right"]]["first"]]
         while step["next"] >= 0:
             step = nodes[step["next"]]
         changes += [(loop, "third", loop["left"]), (early, "third", early["right"]), (step, "integer", 37),
-                    (nodes[step["left"]], "symbol", nodes[guard["left"]]["symbol"])]
+                    (nodes[step["left"]], "symbol", number)]
     reject_ir(ir, root, changes)
 
 
-def missing_route(record, name):
+def arity_checks(folder, record):
+    """The kernel audit rejects a call or a signature with another number of arguments."""
+    module = (folder / "Module.wasm").read_bytes()
+    proof = (folder / "Proof.bendtt").read_text()
+    fn = json.loads((folder / "capture.json").read_bytes())["functions"][0]
+    target, deep = record["wasm"], fn["deep"]
+    kernel.audit_links(proof, module, target, deep=deep)
+    count, own = len(target["parameters"]), target["function_index"]
+    direct = next(line for line in proof.splitlines() if line.startswith("Target_3a_direct : "))
+    calls = [[i, n + (i == own)] for i, n in target["calls"]]
+    for name, text, changed in [
+            ("one parameter less", proof, {**target, "parameters": target["parameters"][:-1]}),
+            ("one parameter more", proof, {**target, "parameters": [*target["parameters"], "i64"]}),
+            ("a call with one more argument", proof, {**target, "calls": calls}),
+            ("no direct call", proof.replace(direct, direct.replace(f"+{kernel.nat(count)}", f"+{kernel.nat(count + 1)}")
+                                             if count > 3 else ""), target)]:
+        try:
+            kernel.audit_links(text, module, changed, deep=deep)
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted {name}")
+    print("Rejected 4 other argument counts")
+
+
+def missing_route(record, name, second=False, at=-1):
     """A condition that leaves out a link the query follows gets no proof."""
     conditions = json.loads((ROOT / f"examples/{name}.json").read_text())
-    conditions[0]["requires"][3].pop()
+    requires = conditions[0]["requires"]
+    ends = requires[1] if requires[0] == "&&" else requires
+    (ends[4][1] if second else ends[3]).pop(at)
     with tempfile.TemporaryDirectory() as work:
         path = Path(work) / "conditions.json"
         path.write_text(json.dumps(conditions))
@@ -214,9 +402,14 @@ def check(folder):
     name = record["function"]
     subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
     capture_checks(folder)
-    conditions = {"cg_replayable": "codegen/recursive/replayable", "cc_has_yield": "codegen/recursive/has-yield",
-                  "opt_diverges": "optimizer/recursive/diverges"}
+    arity_checks(folder, record)
+    conditions = {"cg_replayable": ["codegen/recursive/replayable"], "cc_has_yield": ["codegen/recursive/has-yield"],
+                  "opt_diverges": ["optimizer/recursive/diverges"], "model_top_const_eq": ["codegen/recursive/top-const-eq"],
+                  # The next field, the first row of an enum and the declaration of a type.
+                  "cg_field_defaults": ["codegen/recursive/field-defaults", True, 0],
+                  "type_has_field_defaults": ["codegen/recursive/declared-defaults"],
+                  "cg_snapshot_field": ["codegen/recursive/snapshot-field", False, 0]}
     if name in conditions:
-        missing_route(record, conditions[name])
+        missing_route(record, *conditions[name])
     check_examples(folder, CASES[name])
     reject_wasm(folder, record, CHANGES[name], goal="inner_level")

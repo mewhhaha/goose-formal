@@ -57,6 +57,7 @@ def flagged(+w: Site, +b: Bool, +y: W.Locals, +m: Nat, +limit: Nat, state: W.Sta
     case Call{} W.Editing{W.Ref{_,_,_,_},fields}: match ok:
     case Call{} W.Editing{W.Position{},fields}: match ok:
     case Call{} W.Editing{W.Output{_,_,_,_},fields}: match ok:
+    case Call{} W.Editing{W.Apart{},fields}: match ok:
     case Call{} W.Editing{W.OutputView{_},fields}: match ok:
     case Call{} W.Editing{W.GrowthHeader{_},fields}: match ok:
     case Call{} W.Editing{W.Packing{_,_},fields}: match ok:
@@ -78,7 +79,9 @@ def flagged(+w: Site, +b: Bool, +y: W.Locals, +m: Nat, +limit: Nat, state: W.Sta
     case Call{} W.Editing{W.Available64{_,_},fields}: match ok:
     case Call{} W.Editing{W.Wide{_},fields}: match ok:
     case Call{} W.Editing{W.Octet{_},fields}: match ok:
+    case Call{} W.Editing{W.Ending{_},fields}: match ok:
     case Call{} W.Editing{W.DeferredCall{_,_,_,_,_},fields}: match ok:
+    case Call{} W.Editing{W.Listed{_},fields}: match ok:
     case Call{} W.Editing{W.Append{_},fields}: match ok:
     case Call{} W.Editing{W.Record{_,_,_},fields}: match ok:
     case Call{} W.Editing{W.Cell{_,_,_},fields}: match ok:
@@ -162,6 +165,7 @@ def flagged(+w: Site, +b: Bool, +y: W.Locals, +m: Nat, +limit: Nat, state: W.Sta
     case Member{} W.Editing{W.Ref{_,_,_,_},fields}: match ok:
     case Member{} W.Editing{W.Position{},fields}: match ok:
     case Member{} W.Editing{W.Output{_,_,_,_},fields}: match ok:
+    case Member{} W.Editing{W.Apart{},fields}: match ok:
     case Member{} W.Editing{W.OutputView{_},fields}: match ok:
     case Member{} W.Editing{W.GrowthHeader{_},fields}: match ok:
     case Member{} W.Editing{W.Packing{_,_},fields}: match ok:
@@ -183,7 +187,9 @@ def flagged(+w: Site, +b: Bool, +y: W.Locals, +m: Nat, +limit: Nat, state: W.Sta
     case Member{} W.Editing{W.Available64{_,_},fields}: match ok:
     case Member{} W.Editing{W.Wide{_},fields}: match ok:
     case Member{} W.Editing{W.Octet{_},fields}: match ok:
+    case Member{} W.Editing{W.Ending{_},fields}: match ok:
     case Member{} W.Editing{W.DeferredCall{_,_,_,_,_},fields}: match ok:
+    case Member{} W.Editing{W.Listed{_},fields}: match ok:
     case Member{} W.Editing{W.Append{_},fields}: match ok:
     case Member{} W.Editing{W.Record{_,_,_},fields}: match ok:
     case Member{} W.Editing{W.Cell{_,_,_},fields}: match ok:
@@ -266,6 +272,7 @@ def single(+w: Site, v: W.Slot, +y: W.Locals, +m: Nat, +limit: Nat, state: W.Sta
     case W.Ref{_,_,_,_}: match ok:
     case W.Position{}: match ok:
     case W.Output{_,_,_,_}: match ok:
+    case W.Apart{}: match ok:
     case W.OutputView{_}: match ok:
     case W.GrowthHeader{_}: match ok:
     case W.Packing{_,_}: match ok:
@@ -287,7 +294,9 @@ def single(+w: Site, v: W.Slot, +y: W.Locals, +m: Nat, +limit: Nat, state: W.Sta
     case W.Available64{_,_}: match ok:
     case W.Wide{_}: match ok:
     case W.Octet{_}: match ok:
+    case W.Ending{_}: match ok:
     case W.DeferredCall{_,_,_,_,_}: match ok:
+    case W.Listed{_}: match ok:
     case W.Append{_}: match ok:
     case W.Record{_,_,_}: match ok:
     case W.Cell{_,_,_}: match ok:

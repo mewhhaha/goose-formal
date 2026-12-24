@@ -6,18 +6,49 @@ import shutil
 import subprocess
 import tempfile
 
+from tools import extractor
 from trusted import bend as elaborator, capture, kernel, reference, wasm
 from trusted.layout import Reader
+
+
+def shaped_model(ir, name, root):
+    """Run the extractor on its known shapes alone, without the general rule for loops."""
+    return subprocess.run([*extractor.command(len(ir)), name, str(root)], input=ir, capture_output=True)
 
 
 def checked_rows(folder):
     rows = json.loads((folder / "CheckedRows.json").read_bytes())
     ir = {k: {n["id"]: n for n in rows[k]} for k in capture.TABLES}
     ir["pointer_bytes"] = rows["pointer_bytes"]
-    root = json.loads((folder / "capture.json").read_bytes())["root"]
-    nodes = ir["nodes"]
-    original = capture.capture_root(ir, root)
+    evidence = json.loads((folder / "capture.json").read_bytes())
+    root = evidence["root"]
+    original = capture.capture_root(ir, root, general=evidence.get("general", False))
     return ir, root, original
+
+
+def separated(nodes, root):
+    """Give every place in a changed tree its own node, as the checker does.
+
+    An edit can point a second parent at a node. The readers refuse such a
+    tree at once, so the comparison under test would never run.
+    """
+    nodes, seen = dict(nodes), set()
+    extra = max(nodes) + 1
+    todo = [root]
+    while todo:
+        n = nodes[todo.pop()]
+        assert n["id"] not in seen
+        seen.add(n["id"])
+        for field in ("left", "right", "third", "first", "next"):
+            child = n[field]
+            if child not in nodes:  # The saved rows end with the function.
+                continue
+            if child in seen or child in todo:
+                nodes[extra] = {**nodes[child], "id": extra}
+                n = nodes[n["id"]] = {**n, field: extra}
+                child, extra = extra, extra + 1
+            todo.append(child)
+    return nodes
 
 
 def reject_ir(ir, root, changes):
@@ -102,14 +133,12 @@ def execution_probe(folder, case, goal):
     return check
 
 
-def reject_wasm(folder, record, cases, goal="Target.execution", callee=None, *, isolated=False):
-    target = record["wasm"]
+def quoting(folder, record, target, callee=None):
+    """Return the bytes of one function of a receipt, and how to quote other bytes in their place."""
     data = (folder / "Module.wasm").read_bytes()
-    selected = target if callee is None else next(c for c in target["callees"] if c["name"] == callee)
-    index = selected["function_index"] if callee is not None else None
-    start, end = selected["instruction_offset"], selected["end_offset"]
-    body = data[start:end]
-    arities = dict(target["calls"])
+    index = target["function_index"] if callee is not None else None
+    body = data[target["instruction_offset"]:target["end_offset"]]
+    arities = dict(record["wasm"]["calls"])
     flags = {g["address"] for g in record["signature"].get("globals", [])}
     # An empty alias list says nothing about string constants. Use the
     # original source evidence to distinguish packed views from powers of two.
@@ -122,13 +151,23 @@ def reject_wasm(folder, record, cases, goal="Target.execution", callee=None, *, 
     def quote(raw):
         byte_result = record["signature"]["results"] in ([6], [7], [8])
         images = None
-        if views or flags or record["signature"].get("writer") or "streams" in target or "report" in target:
-            images = wasm.Static(flags, set(), views, set() if target.get("static_views") else None,
-                                 target.get("streams"), "report" in target
+        if views or flags or record["signature"].get("writer") or "streams" in record["wasm"] or "report" in record["wasm"]:
+            images = wasm.Static(flags, set(), views, set() if record["wasm"].get("static_views") else None,
+                                 record["wasm"].get("streams"), "report" in record["wasm"]
                                  or "position" in (record["signature"].get("writer") or {}))
         code = wasm.Body.read(Reader(raw), arities.get, [], images, byte_result, loops, pushes).declaration(index)
         # A called recursion quotes its own call by the index alone.
         return code if index is None else code.replace(f"n, callee{index}(),", f"n, return{index}(),")
+
+    return body, quote
+
+
+def reject_wasm(folder, record, cases, goal="Target.execution", callee=None, *, isolated=False):
+    target = record["wasm"]
+    data = (folder / "Module.wasm").read_bytes()
+    selected = target if callee is None else next(c for c in target["callees"] if c["name"] == callee)
+    start, end = selected["instruction_offset"], selected["end_offset"]
+    body, quote = quoting(folder, record, selected, callee)
 
     with tempfile.TemporaryDirectory() as work:
         case = Path(work) / "proof"

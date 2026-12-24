@@ -1,6 +1,7 @@
 import Base
 import ./ImageTypeRule.bend as X
 import ./LayoutSchedule.bend as J
+import ./WidthEffect.bend as Q
 import ./RegionCache.bend as C
 import ./RegionCacheFrame.bend as E
 import ./RegionGraph.bend as G
@@ -17,6 +18,7 @@ import ./Bits.bend as B
 type Trace is Data:
   Start{}
   Image{prev: Trace,key: Nat}
+  Query{prev: Trace,op: Q.Query}
   Write{prev: Trace,key: Nat,width: Nat,fields: S.Schedule}
 
 def table(ys: List<&2,List<&2,Nat>>,r: X.Reply) -> List<&2,List<&2,Nat>>:
@@ -30,6 +32,7 @@ def apply(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,log: Trace) -> L
     case Image{prev,i}:
       +zs = apply(xs,ys,prev)
       table(zs,X.run(S.Exact{},xs,zs,i))
+    case Query{prev,op}: Q.apply(op,xs,apply(xs,ys,prev))
     case Write{prev,i,w,_}: C.changed(apply(xs,ys,prev),i,w)
 
 def limit(+s: S.Schedule,+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,w: Nat) -> Bool:
@@ -41,6 +44,7 @@ def safe(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,log: Trace) -> Bo
   match log:
     case Start{}: True{}
     case Image{prev,_}: safe(xs,ys,prev)
+    case Query{prev,_}: safe(xs,ys,prev)
     case Write{prev,i,w,s}: Bool.and(safe(xs,ys,prev),limit(s,xs,ys,i,w))
 
 def Done(xs: List<&2,List<&2,Nat>>,ys: List<&2,List<&2,Nat>>,zs: List<&2,List<&2,Nat>>,log: Trace) -> Data:
@@ -64,6 +68,11 @@ def stored(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+zs: List<&2,Li
   %done : {C.changed(apply(xs,ys,log),i,w) == C.changed(_,i,w) : List<&2,List<&2,Nat>>}
   {==}
 
+def queried(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+zs: List<&2,List<&2,Nat>>,+log: Trace,
+            +op: Q.Query,done: Done(xs,ys,zs,log)) -> Done(xs,ys,Q.apply(op,xs,zs),Query{log,op}):
+  %done : {Q.apply(op,xs,apply(xs,ys,log)) == Q.apply(op,xs,_) : List<&2,List<&2,Nat>>}
+  {==}
+
 def image(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+i: Nat,+q: F.Probe,+r: X.Reply,
           done: {X.run(S.Exact{},xs,ys,i) == r : X.Reply},stable: {E.stable(q) == True{} : Bool}) ->
   {F.read(q,table(ys,r)) == F.read(q,ys) : Nat}:
@@ -83,6 +92,10 @@ def holds(+xs: List<&2,List<&2,Nat>>,+ys: List<&2,List<&2,Nat>>,+log: Trace,+q: 
       +r = X.run(S.Exact{},xs,zs,i)
       Equal.trans(Nat,F.read(q,table(zs,r)),F.read(q,zs),F.read(q,ys),
         image(xs,zs,i,q,r,{==},stable),holds(xs,ys,prev,q,stable))
+    case Query{+prev,+op}:
+      +zs = apply(xs,ys,prev)
+      Equal.trans(Nat,F.read(q,Q.apply(op,xs,zs)),F.read(q,zs),F.read(q,ys),
+        Q.kept(op,q,xs,zs,F.accepted(q,E.first(F.stable(q),E.unaltered(q),stable))),holds(xs,ys,prev,q,stable))
     case Write{+prev,+i,+w,_}:
       +zs = apply(xs,ys,prev)
       Equal.trans(Nat,F.read(q,C.changed(zs,i,w)),F.read(q,zs),F.read(q,ys),

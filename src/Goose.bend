@@ -35,12 +35,14 @@ type Expr is Data:
   SingleCells{record: Nat, field: Nat}
   Reaches{record: Nat, field: Nat, routes: List<&2,S.Route>, last: Nat, start: Nat, depth: Maybe<&2,Nat>}
   Ends{record: Nat, field: Nat, routes: List<&2,S.Route>, start: Nat}
+  Tours{record: Nat, field: Nat, other: Nat, hops: List<&2,S.Hop>, start: Nat}
   ValidRuns{record: Nat, field: Nat, first: Nat, count: Nat, target: Nat}
   RankedLayout{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout}
   RankedRegion{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, memo: S.WidthMemo}
   RankedClone{record: Nat, types: Nat, nodes: Nat, key: Nat, depth: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, owner: Nat, growing: Nat}
   RankedStorage{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, fixed: Nat}
   RankedPrefix{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays}
+  RankedTail{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays, tuple: Nat, first: Nat, fixed: Nat, memo: S.WidthMemo, tails: S.Tails}
   RankedImage{record: Nat, types: Nat, nodes: Nat, key: Nat, shape: S.Layout, arrays: S.Arrays}
   SearchVia{record: Nat, field: Nat, key: Nat, narrow: Bool, target: Nat, other: Nat, column: Nat, small: Bool, wanted: Nat, start: Expr}
   Search{record: Nat, field: Nat, key: Nat, narrow: Bool, column: Nat, small: Bool, wanted: Nat, start: Expr}
@@ -69,9 +71,14 @@ type Expr is Data:
   EmptyView{}
   Literal{bytes: List<&2,Nat>}
   Append{buffer: Expr, bytes: Expr}
+  # A growing local array before its first element.
+  NoRows{}
   EmptyRow{}
   MaskWord{width: Nat}
   RowCell{value: Expr, rest: Expr}
+  # A new record, one declared field at a time.
+  EmptyFields{}
+  Fields{ordinal: Nat, value: Expr, rest: Expr}
   PushRow{table: Expr, row: Expr}
   Revise{table: Expr, change: Expr}
   Resize{table: Expr, change: Expr}
@@ -101,6 +108,7 @@ type Expr is Data:
   ScratchByte{byte: Nat, padding: Nat}
   CursorPrefix{result: Nat}
   ZeroBytes{count: Nat}
+  Part{slice: Expr}
   CursorSuffix{data: Nat, start: Nat}
   SignedText{value: Nat}
   SliceGroups{signed: Bool, dest: Nat, offset: Nat, input: Nat}
@@ -115,6 +123,8 @@ type Expr is Data:
   Second{pair: Expr}
   # Close a written buffer, so that a later length sees all of it.
   Settle{buffer: Expr}
+  # A table without its last row. An empty table has none to give up.
+  DropRow{table: Expr}
   From32{operand: Expr}
   Ctz64{operand: Expr}
   From64{operand: Expr}
@@ -300,6 +310,7 @@ def replaces(sym: Nat, rhs: Expr) -> Bool:
     case Update{i,c,Second{x}}: True{}
     case Update{i,c,First{x}}: True{}
     case Update{i,c,Settle{x}}: True{}
+    case Update{i,c,DropRow{x}}: True{}
     case Call{id, Let{slot, Name{prior}, body}}:
       Nat.is_eq(sym,prior)
     case _:
@@ -351,6 +362,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.reaches(lookup(env,record),field,routes,last,lookup(env,start),level(env,depth))
     case Ends{record, field, routes, start}:
       S.ends(lookup(env,record),field,routes,lookup(env,start))
+    case Tours{record, field, other, hops, start}:
+      S.tours(lookup(env,record),field,other,hops,lookup(env,start))
     case ValidRuns{record, field, first, count, target}:
       +x = lookup(env,record)
       S.valid_runs(S.member(x,field),first,count,S.member(x,target))
@@ -363,6 +376,9 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
     case RankedClone{record,types,nodes,key,depth,shape,arrays,tuple,first,fixed,growing}:
       +owner = lookup(env,record)
       S.clone_entry(shape,arrays,tuple,first,fixed,growing,S.member(owner,nodes),S.member(owner,types),lookup(env,key),lookup(env,depth))
+    case RankedTail{record,types,nodes,key,shape,arrays,tuple,first,fixed,memo,tails}:
+      +owner = lookup(env,record)
+      S.ranked_tail(shape,arrays,tuple,first,fixed,memo,tails,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
     case RankedStorage{record,types,nodes,key,shape,arrays,tuple,first,fixed}:
       +owner = lookup(env,record)
       S.ranked_storage(shape,arrays,tuple,first,fixed,S.member(owner,nodes),S.member(owner,types),lookup(env,key))
@@ -459,6 +475,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.word(n)
     case Length{xs}:
       S.length(execute(xs, env, policy))
+    case Part{xs}:
+      S.part(execute(xs, env, policy))
     case Index{x, y}:
       S.apply(~S.index, execute(x, env, policy), execute(y, env, policy))
     case Column{x, y}:
@@ -479,12 +497,18 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.buffer(Nil{})
     case Append{x, y}:
       S.apply(~S.splice, execute(x, env, policy), execute(y, env, policy))
+    case NoRows{}:
+      S.table(Nil{})
     case EmptyRow{}:
       S.Good{S.PendingRow{Nil{}}}
     case MaskWord{width}:
       S.boundary(False{},width)
     case RowCell{x, y}:
       S.apply(~S.row_cell, execute(x, env, policy), execute(y, env, policy))
+    case EmptyFields{}:
+      S.blank()
+    case Fields{i, x, y}:
+      S.put(i, execute(x, env, policy), execute(y, env, policy))
     case PushRow{x, y}:
       S.apply(~S.push_row, execute(x, env, policy), execute(y, env, policy))
     case Revise{x, y}:
@@ -519,6 +543,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.second(execute(p, env, policy))
     case Settle{x}:
       S.settle(execute(x, env, policy))
+    case DropRow{x}:
+      S.drop_row(execute(x, env, policy))
     case From32{x}:
       S.from32(execute(x, env, policy))
     case Ctz64{x}:
@@ -638,6 +664,8 @@ def expands(e: Expr, +fixed: Bool, +tables: Bool) -> Bool:
       expands(value,fixed,tables)
     case Length{slice}:
       expands(slice,fixed,tables)
+    case Part{slice}:
+      expands(slice,fixed,tables)
     case Index{slice, at}:
       Bool.or(expands(slice,fixed,tables),expands(at,fixed,tables))
     case Column{table, address}:
@@ -655,6 +683,8 @@ def expands(e: Expr, +fixed: Bool, +tables: Bool) -> Bool:
     case Append{buffer, bytes}:
       Bool.or(expands(buffer,fixed,tables),expands(bytes,fixed,tables))
     case RowCell{x, y}:
+      Bool.or(expands(x,fixed,tables),expands(y,fixed,tables))
+    case Fields{i, x, y}:
       Bool.or(expands(x,fixed,tables),expands(y,fixed,tables))
     case PushRow{x, y}:
       Bool.or(expands(x,fixed,tables),expands(y,fixed,tables))
@@ -690,6 +720,8 @@ def expands(e: Expr, +fixed: Bool, +tables: Bool) -> Bool:
       expands(pair,fixed,tables)
     case Settle{buffer}:
       expands(buffer,fixed,tables)
+    case DropRow{table}:
+      expands(table,fixed,tables)
     case From32{operand}:
       expands(operand,fixed,tables)
     case Ctz64{operand}:
@@ -775,6 +807,8 @@ def resolve(e: Expr, +depth: Nat, +links: Nat) -> Expr:
   match e:
     case Ranked{_,_,_,body}:
       Expanded{descend(depth,links,body)}
+    case RankedTree{_,_,_,body}:
+      Expanded{descend(depth,links,resolve(body,depth,links))}
     case Return{result}:
       Return{resolve(result,depth,links)}
     case Binary{op,x,y}:
@@ -915,6 +949,8 @@ def unfold(+n: Nat, +scoped: Bool, e: Expr, +env: Env) -> Expr:
       Update{symbol, ordinal, unfold(n,scoped,value,env)}
     case _ Length{slice}:
       Length{unfold(n,scoped,slice,env)}
+    case _ Part{slice}:
+      Part{unfold(n,scoped,slice,env)}
     case _ Index{slice, at}:
       Index{unfold(n,scoped,slice,env), unfold(n,scoped,at,env)}
     case _ Column{table, address}:
@@ -933,6 +969,8 @@ def unfold(+n: Nat, +scoped: Bool, e: Expr, +env: Env) -> Expr:
       Append{unfold(n,scoped,buffer,env), unfold(n,scoped,bytes,env)}
     case _ RowCell{x, y}:
       RowCell{unfold(n,scoped,x,env), unfold(n,scoped,y,env)}
+    case _ Fields{i, x, y}:
+      Fields{i, unfold(n,scoped,x,env), unfold(n,scoped,y,env)}
     case _ PushRow{x, y}:
       PushRow{unfold(n,scoped,x,env), unfold(n,scoped,y,env)}
     case _ Revise{x, y}:
@@ -967,6 +1005,8 @@ def unfold(+n: Nat, +scoped: Bool, e: Expr, +env: Env) -> Expr:
       Second{unfold(n,scoped,pair,env)}
     case _ Settle{buffer}:
       Settle{unfold(n,scoped,buffer,env)}
+    case _ DropRow{table}:
+      DropRow{unfold(n,scoped,table,env)}
     case _ From32{operand}:
       From32{unfold(n,scoped,operand,env)}
     case _ Ctz64{operand}:

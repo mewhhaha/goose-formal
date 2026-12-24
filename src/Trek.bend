@@ -220,8 +220,8 @@ def carry(~handle: W.Code -> W.Locals -> W.State -> W.Flow -> Nat -> Nat -> W.Fl
 def asked(q: W.Question, +body: W.Code, +ls: W.Locals, +m: Nat, +f: W.Flow) ->
   {F.path(W.note_called(q,body,ls,m,f)) == F.path(W.note_called(q,body,ls,m,F.path(f))) : W.Flow}:
   match q:
-    case W.Asked{x,r,s,st,fields,edit}: {==}
-    case W.Unasked{}: P.once(f)
+    case W.Inquired{x,r,s,st,fields,edit}: {==}
+    case W.Uninquired{}: P.once(f)
 
 # The caller's state after a call, also when the call is a query.
 def behind(+body: W.Code, +arity: Nat, +a: W.Stack, +st: W.State, +m: Nat, +c: W.Invocation, +s: W.Stack, +f: W.Flow, +ls: W.Locals) ->

@@ -1,0 +1,454 @@
+import Base
+import ./Semantics.bend as S
+import ./Wasm.bend as W
+
+# Compiled bodies that the procedure runner has to refuse, next to the
+# honest form of each. Every body here is valid Wasm. A runner that
+# accepts a refused one would return a value that memory does not hold.
+
+def steps(xs: List<&2,W.Instr>, tail: W.Code) -> W.Code:
+  match xs:
+    case Nil{}: tail
+    case x <> rest: W.Step{x,steps(rest,tail)}
+
+def alone(xs: List<&2,W.Instr>) -> W.Code:
+  steps(xs,W.End{})
+
+def receiver(fields: W.Slot) -> W.Locals:
+  W.SetAt{0n,W.Record{1000n,0n,fields},W.BaseLocals{}}
+
+def kept(n: Nat) -> W.Plan:
+  W.Switch{W.Scalars{},W.Keep{n,W.Arrived{}}}
+
+def numbers(header: Nat, data: Nat) -> W.Slot:
+  W.Header{header,W.Rows{data,8n,W.Column{0n,0n,W.Word{},W.Unknown{}},[[42n]]}}
+
+def bytes() -> W.Slot:
+  W.Header{2000n,W.Packed{3000n,0n,Nil{}}}
+
+def number(n: Nat) -> W.Slot:
+  W.Cell{0n,W.Long{n},W.Unknown{}}
+
+# A pointer to a row is not a pointer to the record. The store must not
+# read the row's column as a field after the part is closed.
+def row_store() -> W.Code:
+  alone([W.Get{0n},W.Small32{8n},W.Add32{},W.Load32{0n},W.Load64{},W.Wrap64{},W.Const64{0n},W.Wrap64{},W.Small32{3n},W.Shl32{},
+    W.Add32{},W.Set{1n},W.Get{0n},W.Small32{12n},W.Add32{},W.Get{1n},W.Load64{},W.Store64{}])
+
+def with_table(rest: W.Slot) -> W.Locals:
+  receiver(W.Cell{0n,W.Long{7n},W.Cell{8n,numbers(2000n,3000n),rest}})
+
+def row_pointer(plan: W.Plan) -> S.Value:
+  W.run_procedure(0n,row_store(),with_table(W.Cell{12n,W.Long{0n},W.Unknown{}}),0n,plan,[0n,1n,2n],8n,0n)
+
+def row_pointer_refused() ->
+  {row_pointer(W.Switch{W.Scalars{},W.Keep{12n,kept(6n)}}) == S.Fault{} : S.Value}:
+  {==}
+
+def row_pointer_honest() ->
+  {row_pointer(kept(18n)) ==
+    S.Good{S.Field{0n,S.Word{7n},S.Field{1n,S.Table{[[42n]]},S.Field{2n,S.Word{42n},S.EmptyRecord{}}}}} : S.Value}:
+  {==}
+
+# The same pointer must not reach a callee as its record.
+def store_nine() -> W.Code:
+  alone([W.Get{0n},W.Const64{9n},W.Store64{}])
+
+def lent_row(body: W.Code, kept_first: Nat) -> S.Value:
+  W.run_procedure(1n,body,with_table(W.Unknown{}),0n,
+    W.Switch{W.Scalars{},W.Keep{kept_first,W.LendWhole{[0n,8n],[0n,1n],[0n,0n],0n,kept(3n),W.Arrived{}}}},[0n,1n],8n,0n)
+
+def lent_row_refused() ->
+  {lent_row(steps([W.Get{0n},W.Small32{8n},W.Add32{},W.Load32{0n},W.Load64{},W.Wrap64{},W.Const64{0n},W.Wrap64{},W.Small32{3n},
+    W.Shl32{},W.Add32{}],W.Call{W.Groups{0n,0n},1n,store_nine(),W.End{}}),11n) == S.Fault{} : S.Value}:
+  {==}
+
+def lent_record_honest() ->
+  {W.run_procedure(1n,W.Step{W.Get{0n},W.Call{W.Groups{0n,0n},1n,store_nine(),W.End{}}},
+    receiver(W.Cell{0n,W.Long{7n},W.Cell{8n,bytes(),W.Unknown{}}}),0n,
+    W.Switch{W.Buffer{},W.Keep{1n,W.LendWhole{[0n],[0n],[0n],0n,kept(3n),W.Arrived{}}}},[0n,1n],8n,0n) ==
+    S.Good{S.Field{0n,S.Word{9n},S.Field{1n,S.Buffer{[],[]},S.EmptyRecord{}}}} : S.Value}:
+  {==}
+
+# A block in the callee ends with a number on its stack. A branch out of
+# it, or its end, must not lose that number.
+def leaves(inside: W.Code) -> W.Code:
+  W.Step{W.Const64{9n},W.Block{inside,W.End{}}}
+
+def lent_block(inside: W.Code, plan: W.Plan) -> S.Value:
+  W.run_procedure(1n,
+    W.Block{W.Step{W.Const64{5n},W.Step{W.Get{0n},W.Call{W.Groups{0n,0n},1n,leaves(inside),alone([W.Set{1n},W.Br{0n}])}}},
+      alone([W.Get{0n},W.Get{1n},W.Store64{}])},
+    receiver(number(7n)),0n,
+    W.Within{W.Switch{W.Scalars{},W.Keep{2n,W.LendWhole{[0n],[0n],[0n],0n,plan,kept(2n)}}},kept(3n)},[0n],1n,0n)
+
+def lent_block_refused() ->
+  {lent_block(W.Block{alone([W.Br{1n}]),W.End{}},
+    W.Switch{W.Scalars{},W.Keep{1n,W.Within{W.Keep{1n,W.Arrived{}},W.Arrived{}}}}) == S.Fault{} : S.Value}:
+  {==}
+
+# The 5 below an entered block is still there after its end.
+def entered_honest() ->
+  {W.run_procedure(0n,
+    W.Step{W.Const64{5n},W.Block{alone([W.Get{0n},W.Const64{9n},W.Store64{}]),alone([W.Set{1n},W.Get{0n},W.Get{1n},W.Store64{}])}},
+    receiver(number(7n)),0n,
+    W.Switch{W.Scalars{},W.Keep{1n,W.Within{W.Keep{3n,W.Arrived{}},W.Keep{4n,W.Arrived{}}}}},[0n],1n,0n) ==
+    S.Good{S.Field{0n,S.Word{5n},S.EmptyRecord{}}} : S.Value}:
+  {==}
+
+# The scratch buffer must not move while the part for a pop is open. The
+# second frame starts at 16 here, whichever part reads the global.
+def allocate() -> List<&2,W.Instr>:
+  [W.ReadFrame{},W.Tee{2n},W.Small32{16n},W.Add32{},W.WriteFrame{}]
+
+def pop() -> List<&2,W.Instr>:
+  [W.Get{0n},W.Small32{16n},W.Add32{},W.Load32{0n},W.Tee{5n},W.Load32{8n},W.Get{5n},W.Load32{8n},W.Load32{0n},W.Const64{8n},
+   W.Wrap64{},W.Sub32{},W.Store32{0n},W.Get{5n},W.Get{5n},W.Load32{4n},W.True32{},W.Sub32{},W.Store32{4n}]
+
+def emit() -> List<&2,W.Instr>:
+  [W.Get{3n},W.Small32{16n},W.Add32{},W.WriteFrame{},W.Get{2n},W.Small32{5n},W.StoreByte{},W.Get{3n},W.Small32{6n},W.StoreByte{},
+   W.Get{0n},W.Load32{0n},W.Tee{4n},W.Load32{8n},W.Tee{6n},W.Load32{0n},W.Get{2n},W.Small32{1n},W.Copy{},W.Get{6n},W.Get{6n},
+   W.Load32{0n},W.Const64{1n},W.Wrap64{},W.Add32{},W.Store32{0n},
+   W.Get{4n},W.Get{4n},W.Load32{4n},W.True32{},W.Add32{},W.Store32{4n},W.Get{2n},W.WriteFrame{}]
+
+def moved_frame(popped: Nat, last: Nat) -> S.Value:
+  W.run_procedure(0n,steps(allocate(),steps(pop(),steps([W.ReadFrame{},W.Set{3n}],alone(emit())))),
+    receiver(W.Cell{0n,bytes(),W.Cell{16n,numbers(4000n,5000n),W.Unknown{}}}),0n,
+    W.Switch{W.Buffer{},W.Keep{5n,W.Switch{W.Dropping{16n},W.Keep{popped,W.Switch{W.Buffer{},W.Keep{last,W.Arrived{}}}}}}},
+    [0n,1n],8n,48n)
+
+def moved_frame_refused() ->
+  {moved_frame(21n,34n) == S.Fault{} : S.Value}:
+  {==}
+
+def moved_frame_honest() ->
+  {moved_frame(19n,36n) == S.Good{S.Field{0n,S.Buffer{[5n],[]},S.Field{1n,S.Table{[]},S.EmptyRecord{}}}} : S.Value}:
+  {==}
+
+# The caller holds 48 bytes of scratch space when it calls a writer that
+# takes 48 more. The stated 96 bytes suffice and one less does not.
+def frames(limit: Nat) -> S.Value:
+  W.run_procedure(0n,
+    steps([W.ReadFrame{},W.Tee{2n},W.Small32{16n},W.Add32{},W.WriteFrame{},W.ReadFrame{},W.Tee{3n},W.Small32{32n},W.Add32{},
+      W.WriteFrame{},W.Get{0n},W.Load32{0n}],
+      W.Call{W.Groups{0n,0n},1n,alone([W.ReadFrame{},W.Tee{1n},W.Small32{48n},W.Add32{},W.WriteFrame{},W.Get{1n},W.WriteFrame{}]),
+        alone([W.Get{2n},W.WriteFrame{}])}),
+    receiver(W.Cell{0n,bytes(),W.Unknown{}}),0n,
+    W.Switch{W.Buffer{},W.Keep{12n,W.LendBytes{0n,W.Switch{W.Buffer{},W.Keep{2n,W.Arrived{}}}}}},[0n],8n,limit)
+
+def frames_refused() ->
+  {frames(95n) == S.Fault{} : S.Value}:
+  {==}
+
+def frames_honest() ->
+  {frames(96n) == S.Good{S.Field{0n,S.Buffer{[],[]},S.EmptyRecord{}}} : S.Value}:
+  {==}
+
+# A number may be stored in a new row while a scratch frame is open. The
+# frame stays open after the store, so a body that keeps it has to fault.
+def pushed(last: List<&2,W.Instr>, kept: Nat) -> S.Value:
+  W.run_procedure(0n,
+    steps([W.ReadFrame{},W.Tee{2n},W.Small32{16n},W.Add32{},W.WriteFrame{},W.Get{0n},W.Load32{0n},W.Tee{4n},W.Load32{8n},W.Tee{6n},
+      W.Load32{0n},W.Const64{9n},W.Store64{},W.Get{6n},W.Get{6n},W.Load32{0n},W.Const64{8n},W.Wrap64{},W.Add32{},W.Store32{0n},
+      W.Get{4n},W.Get{4n},W.Load32{4n},W.True32{},W.Add32{},W.Store32{4n}],alone(last)),
+    receiver(W.Cell{0n,W.Header{2000n,W.Rows{3000n,8n,W.Reserved{W.Column{0n,0n,W.Word{},W.Unknown{}}},[[42n]]}},W.Unknown{}}),0n,
+    W.Switch{W.Growing{0n},W.Keep{kept,W.Arrived{}}},[0n],8n,48n)
+
+def pushed_refused() ->
+  {pushed(Nil{},26n) == S.Fault{} : S.Value}:
+  {==}
+
+def pushed_honest() ->
+  {pushed([W.Get{2n},W.WriteFrame{}],28n) == S.Good{S.Field{0n,S.Table{[[42n],[9n]]},S.EmptyRecord{}}} : S.Value}:
+  {==}
+
+# A record beside the written one is only read. Local 0 is written here,
+# and local 1 has a number at 0 and a table at 8 that nothing may change.
+def beside(fields: W.Slot) -> W.Locals:
+  W.SetAt{1n,W.Record{7000n,0n,fields},receiver(W.Cell{0n,W.Long{7n},W.Cell{8n,bytes(),W.Unknown{}}})}
+
+def lent() -> W.Locals:
+  beside(W.ReadOnly{W.Cell{0n,W.Long{5n},W.Cell{8n,numbers(8000n,9000n),W.Unknown{}}}})
+
+def scalars(body: W.Code, n: Nat) -> S.Value:
+  W.run_beside(0n,0n,body,lent(),0n,kept(n),[0n,1n],8n,0n)
+
+def after(n: Nat) -> S.Value:
+  S.Good{S.Field{0n,S.Word{n},S.Field{1n,S.Buffer{[],[]},S.EmptyRecord{}}}}
+
+def beside_honest() ->
+  {scalars(alone([W.Get{0n},W.Get{1n},W.Load64{},W.Store64{}]),4n) == after(5n) : S.Value}:
+  {==}
+
+def beside_store_refused() ->
+  {scalars(alone([W.Get{1n},W.Get{0n},W.Load64{},W.Store64{}]),4n) == S.Fault{} : S.Value}:
+  {==}
+
+# The address of the first row of the table that is only read.
+def lent_row_address() -> List<&2,W.Instr>:
+  [W.Get{1n},W.Small32{8n},W.Add32{},W.Load32{0n},W.Load64{},W.Wrap64{},W.Const64{0n},W.Wrap64{},W.Small32{3n},W.Shl32{},W.Add32{}]
+
+def beside_row_honest() ->
+  {scalars(W.Step{W.Get{0n},steps(lent_row_address(),alone([W.Load64{},W.Store64{}]))},14n) == after(42n) : S.Value}:
+  {==}
+
+def beside_row_refused() ->
+  {scalars(steps(lent_row_address(),alone([W.Const64{9n},W.Store64{}])),13n) == S.Fault{} : S.Value}:
+  {==}
+
+# Dropping a row stores a shorter length. The header is found the same way
+# in both records.
+def drop_row(at: Nat) -> W.Code:
+  alone([W.Get{at},W.Small32{8n},W.Add32{},W.Load32{0n},W.Tee{5n},W.Load32{8n},W.Get{5n},W.Load32{8n},W.Load32{0n},W.Const64{8n},
+    W.Wrap64{},W.Sub32{},W.Store32{0n},W.Get{5n},W.Get{5n},W.Load32{4n},W.True32{},W.Sub32{},W.Store32{4n}])
+
+def dropped(at: Nat) -> S.Value:
+  +fields : W.Slot = W.Cell{0n,W.Long{5n},W.Cell{8n,numbers(8000n,9000n),W.Unknown{}}}
+  W.run_beside(0n,0n,drop_row(at),
+    W.SetAt{1n,W.Record{7000n,0n,W.ReadOnly{fields}},receiver(W.Cell{0n,W.Long{7n},W.Cell{8n,numbers(2000n,3000n),W.Unknown{}}})},0n,
+    W.Switch{W.Dropping{8n},W.Keep{19n,W.Arrived{}}},[0n,1n],8n,0n)
+
+def beside_drop_honest() ->
+  {dropped(0n) == S.Good{S.Field{0n,S.Word{7n},S.Field{1n,S.Table{Nil{}},S.EmptyRecord{}}}} : S.Value}:
+  {==}
+
+def beside_drop_refused() -> {dropped(1n) == S.Fault{} : S.Value}:
+  {==}
+
+# A callee writes through its first parameter. Only the written record
+# may stand there.
+def beside_call(first: Nat, second: Nat, callee: W.Code, at: List<&2,Nat>, inner: Nat) -> S.Value:
+  W.run_beside(0n,1n,W.Step{W.Get{first},W.Step{W.Get{second},W.Call{W.Groups{0n,0n},2n,callee,W.End{}}}},lent(),0n,
+    W.Switch{W.Buffer{},W.Keep{2n,W.LendWhole{at,[0n],[0n],0n,kept(inner),W.Arrived{}}}},[0n,1n],8n,0n)
+
+def copy() -> W.Code:
+  alone([W.Get{0n},W.Get{1n},W.Load64{},W.Store64{}])
+
+def beside_call_honest() ->
+  {beside_call(0n,1n,copy(),[0n],4n) == after(5n) : S.Value}:
+  {==}
+
+def beside_call_refused() ->
+  {beside_call(1n,0n,copy(),[0n],4n) == S.Fault{} : S.Value}:
+  {==}
+
+# A callee that gets the written record must not write the other one.
+def beside_callee_refused() ->
+  {beside_call(0n,1n,alone([W.Get{1n},W.Get{0n},W.Load64{},W.Store64{}]),[0n],4n) == S.Fault{} : S.Value}:
+  {==}
+
+# The same record is refused as the written one, and accepted without the mark.
+def store_other() -> W.Code:
+  alone([W.Get{1n},W.Const64{9n},W.Store64{}])
+
+def beside_opened(fields: W.Slot) -> S.Value:
+  W.run_beside(1n,0n,store_other(),beside(fields),0n,kept(3n),[0n,1n],8n,0n)
+
+def beside_opened_honest() ->
+  {beside_opened(W.Cell{0n,W.Long{5n},W.Cell{8n,bytes(),W.Unknown{}}}) == after(9n) : S.Value}:
+  {==}
+
+def beside_opened_refused() ->
+  {beside_opened(W.ReadOnly{W.Cell{0n,W.Long{5n},W.Cell{8n,bytes(),W.Unknown{}}}}) == S.Fault{} : S.Value}:
+  {==}
+
+# The part for single fields and rows. Rows of both tables may change while
+# it is open. The number of rows and every other part stay as they are.
+def two_tables() -> W.Locals:
+  receiver(W.Cell{0n,W.Long{7n},W.Cell{8n,numbers(2000n,3000n),W.Cell{12n,numbers(4000n,5000n),W.Unknown{}}}})
+
+def row_at(field: Nat, at: Nat) -> List<&2,W.Instr>:
+  [W.Get{0n},W.Small32{field},W.Add32{},W.Load32{0n},W.Load64{},W.Wrap64{},W.Const64{at},W.Wrap64{},W.Small32{3n},W.Shl32{},W.Add32{}]
+
+def cells(body: W.Code, plan: W.Plan) -> S.Value:
+  W.run_procedure(0n,body,two_tables(),0n,plan,[0n,1n,2n],8n,0n)
+
+def opened(n: Nat, rest: W.Plan) -> W.Plan:
+  W.Switch{W.Cells{},W.Keep{n,rest}}
+
+def tables(number: Nat, first: Nat, second: Nat) -> S.Value:
+  S.Good{S.Field{0n,S.Word{number},S.Field{1n,S.Table{[[first]]},S.Field{2n,S.Table{[[second]]},S.EmptyRecord{}}}}}
+
+def set_row(field: Nat, at: Nat) -> W.Code:
+  steps(row_at(field,at),alone([W.Const64{9n},W.Store64{}]))
+
+def cells_first_honest() -> {cells(set_row(8n,0n),opened(13n,W.Arrived{})) == tables(7n,9n,42n) : S.Value}:
+  {==}
+
+def cells_second_honest() -> {cells(set_row(12n,0n),opened(13n,W.Arrived{})) == tables(7n,42n,9n) : S.Value}:
+  {==}
+
+# There is only one row, and nothing in this body compares the index.
+def cells_range_refused() -> {cells(set_row(8n,1n),opened(13n,W.Arrived{})) == S.Fault{} : S.Value}:
+  {==}
+
+# A narrower store would leave the upper bytes of the number behind.
+def cells_width_refused() ->
+  {cells(steps(row_at(8n,0n),alone([W.Small32{9n},W.Store32{0n}])),opened(13n,W.Arrived{})) == S.Fault{} : S.Value}:
+  {==}
+
+# One field and two rows, with the first row read back after its store.
+def cells_mixed_honest() ->
+  {cells(steps(row_at(8n,0n),steps([W.Const64{9n},W.Store64{},W.Get{0n}],steps(row_at(8n,0n),alone([W.Load64{},W.Store64{}])))),
+    opened(27n,W.Arrived{})) == tables(9n,9n,42n) : S.Value}:
+  {==}
+
+# The address of a row is forgotten when another part opens.
+def cells_kept_address(first: Nat, second: Nat) -> S.Value:
+  cells(steps(row_at(8n,0n),alone([W.Set{1n},W.Get{1n},W.Const64{9n},W.Store64{}])),opened(first,opened(second,W.Arrived{})))
+
+def cells_address_honest() -> {cells_kept_address(0n,15n) == tables(7n,9n,42n) : S.Value}:
+  {==}
+
+def cells_address_refused() -> {cells_kept_address(12n,3n) == S.Fault{} : S.Value}:
+  {==}
+
+# A table must not lose a row in this part.
+def cells_drop_refused() ->
+  {W.run_procedure(0n,drop_row(0n),two_tables(),0n,opened(19n,W.Arrived{}),[0n,1n,2n],8n,0n) == S.Fault{} : S.Value}:
+  {==}
+
+# A callee may get the record itself, but not a place inside it.
+def cells_lent(place: List<&2,W.Instr>, first: Nat) -> S.Value:
+  W.run_procedure(1n,steps(place,W.Call{W.Groups{0n,0n},1n,store_nine(),W.End{}}),two_tables(),0n,
+    opened(first,W.LendWhole{[0n],[0n],[0n],0n,kept(3n),W.Arrived{}}),[0n,1n,2n],8n,0n)
+
+def cells_lent_honest() -> {cells_lent([W.Get{0n}],1n) == tables(9n,42n,42n) : S.Value}:
+  {==}
+
+def cells_lent_field_refused() -> {cells_lent([W.Get{0n},W.Small32{8n},W.Add32{}],3n) == S.Fault{} : S.Value}:
+  {==}
+
+def cells_lent_row_refused() -> {cells_lent(row_at(8n,0n),11n) == S.Fault{} : S.Value}:
+  {==}
+
+# A frame above the usual 48 bytes needs its prologue in one stretch, and
+# the stated stack has to hold it.
+def wide_frame(first: Nat, second: Nat, limit: Nat) -> S.Value:
+  W.run_procedure(0n,alone([W.ReadFrame{},W.Tee{2n},W.Small32{64n},W.Add32{},W.WriteFrame{},W.Get{2n},W.WriteFrame{}]),
+    receiver(W.Cell{0n,bytes(),W.Unknown{}}),0n,W.Switch{W.Buffer{},W.Keep{first,W.Keep{second,W.Arrived{}}}},[0n],8n,limit)
+
+def wide_frame_honest() -> {wide_frame(5n,2n,64n) == S.Good{S.Field{0n,S.Buffer{[],[]},S.EmptyRecord{}}} : S.Value}:
+  {==}
+
+def wide_frame_limit_refused() -> {wide_frame(5n,2n,63n) == S.Fault{} : S.Value}:
+  {==}
+
+def wide_frame_hidden_refused() -> {wide_frame(4n,3n,64n) == S.Fault{} : S.Value}:
+  {==}
+
+# A view of the code buffer that was loaded before a byte is overwritten.
+def one_byte(plan: W.Plan, code: W.Code) -> S.Value:
+  W.run_procedure(0n,code,receiver(W.Cell{0n,W.Header{2000n,W.Packed{3000n,1n,[42n]}},W.Unknown{}}),4096n,plan,[0n],0n,0n)
+
+def load_view(rest: W.Code) -> W.Code:
+  steps([W.Get{0n},W.Load32{0n},W.Load64{},W.Set{1n}],rest)
+
+def read_view() -> W.Code:
+  alone([W.Get{1n},W.Wrap64{},W.Load8{},W.Extend32{}])
+
+def overwrite(rest: W.Code) -> W.Code:
+  steps([W.Get{0n},W.Load32{0n},W.Load64{},W.Wrap64{},W.Const64{0n},W.From64{},W.To64{},W.Wrap64{},W.Add32{},W.Small32{9n},W.StoreByte{}],rest)
+
+def overwritten(first: Nat) -> S.Value:
+  S.Good{S.Pair{S.Word{first},S.Field{0n,S.Buffer{[9n],Nil{}},S.EmptyRecord{}}}}
+
+def old_view_refused() ->
+  {one_byte(W.Switch{W.Scalars{},W.Keep{4n,W.Switch{W.Buffer{},W.Keep{15n,W.Arrived{}}}}},load_view(overwrite(read_view()))) == S.Fault{} : S.Value}:
+  {==}
+
+def old_view_cells_refused() ->
+  {one_byte(W.Switch{W.Cells{},W.Keep{4n,W.Switch{W.Buffer{},W.Keep{15n,W.Arrived{}}}}},load_view(overwrite(read_view()))) == S.Fault{} : S.Value}:
+  {==}
+
+def new_view_honest() ->
+  {one_byte(W.Switch{W.Buffer{},W.Keep{11n,W.Switch{W.Scalars{},W.Keep{8n,W.Arrived{}}}}},overwrite(load_view(read_view()))) == overwritten(9n) : S.Value}:
+  {==}
+
+# The same store inside a callee.
+def overwriting() -> W.Code:
+  alone([W.Get{0n},W.Load64{},W.Wrap64{},W.Get{1n},W.Wrap64{},W.Add32{},W.Small32{9n},W.StoreByte{}])
+
+def lent_overwrite(rest: W.Code) -> W.Code:
+  steps([W.Get{0n},W.Load32{0n},W.Const64{0n}],W.Call{W.Groups{0n,0n},2n,overwriting(),rest})
+
+def old_view_beside_call_refused() ->
+  {one_byte(W.Switch{W.Scalars{},W.Keep{4n,W.Switch{W.Buffer{},W.Keep{3n,W.LendBytes{0n,W.Switch{W.Buffer{},W.Keep{4n,W.Arrived{}}}}}}}},
+    load_view(lent_overwrite(read_view()))) == S.Fault{} : S.Value}:
+  {==}
+
+def new_view_beside_call_honest() ->
+  {one_byte(W.Switch{W.Buffer{},W.Keep{3n,W.LendBytes{0n,W.Switch{W.Scalars{},W.Keep{8n,W.Arrived{}}}}}},lent_overwrite(load_view(read_view())))
+    == overwritten(9n) : S.Value}:
+  {==}
+
+# A slice argument is no view of the record and lasts.
+def argument_honest() ->
+  {W.run_procedure(0n,overwrite(read_view()),W.SetAt{1n,W.Packed{5000n,1n,[7n]},receiver(W.Cell{0n,W.Header{2000n,W.Packed{3000n,1n,[42n]}},W.Unknown{}})},
+    4096n,W.Switch{W.Buffer{},W.Keep{11n,W.Switch{W.Scalars{},W.Keep{4n,W.Arrived{}}}}},[0n],0n,0n) == overwritten(7n) : S.Value}:
+  {==}
+
+# Two byte fields, of which the procedure writes one. An append through the
+# header of the other one must not land in it.
+def append_seven(at: Nat) -> W.Code:
+  alone([W.Get{0n},W.Small32{at},W.Add32{},W.Load32{0n},W.Tee{4n},W.Load32{8n},W.Tee{6n},W.Load32{0n},W.Small32{7n},W.StoreByte{},
+    W.Get{6n},W.Get{6n},W.Load32{0n},W.Const64{1n},W.Wrap64{},W.Add32{},W.Store32{0n},
+    W.Get{4n},W.Get{4n},W.Load32{4n},W.True32{},W.Add32{},W.Store32{4n}])
+
+def two_buffers(at: Nat) -> S.Value:
+  W.run_procedure(0n,append_seven(at),receiver(W.Cell{4n,W.Header{2000n,W.DirectSlice{3000n,1n,[1n]}},
+    W.Cell{8n,W.Header{2100n,W.Packed{4000n,1n,[2n]}},W.Unknown{}}}),4096n,W.Switch{W.Buffer{},W.Keep{23n,W.Arrived{}}},[0n,1n],1n,0n)
+
+def other_buffer_refused() ->
+  {two_buffers(4n) == S.Fault{} : S.Value}:
+  {==}
+
+def own_buffer_honest() ->
+  {two_buffers(8n) == S.Good{S.Field{0n,S.View{0n,1n,[1n]},S.Field{1n,S.Buffer{[2n,7n],Nil{}},S.EmptyRecord{}}}} : S.Value}:
+  {==}
+
+# A local keeps the address of a header, never what it holds.
+def held_length() -> W.Code:
+  alone([W.Get{0n},W.Small32{8n},W.Add32{},W.Load32{0n},W.Set{1n},W.Get{1n},W.Load64{},W.Count64{},W.Shr64{}])
+
+def header_kept(plan: W.Plan) -> S.Value:
+  W.run_procedure(0n,held_length(),with_table(W.Unknown{}),0n,plan,[0n,1n],8n,0n)
+
+def header_not_bound_refused() ->
+  {header_kept(W.Switch{W.Scalars{},W.Keep{5n,W.Switch{W.Cells{},W.Keep{4n,W.Arrived{}}}}}) == S.Fault{} : S.Value}:
+  {==}
+
+# The address in the local has to be that of the named field.
+def other_header(at: Nat) -> S.Value:
+  W.run_procedure(0n,held_length(),two_tables(),0n,W.Switch{W.Scalars{},W.Keep{5n,W.Rebind{W.Cells{},1n,at,W.Keep{4n,W.Arrived{}}}}},[0n,1n,2n],8n,0n)
+
+def header_wrong_field_refused() ->
+  {other_header(12n) == S.Fault{} : S.Value}:
+  {==}
+
+def header_right_field_honest() ->
+  {other_header(8n) == S.Good{S.Pair{S.Word{1n},S.Field{0n,S.Word{7n},S.Field{1n,S.Table{[[42n]]},S.Field{2n,S.Table{[[42n]]},S.EmptyRecord{}}}}}} : S.Value}:
+  {==}
+
+def header_bound_honest() ->
+  {header_kept(W.Switch{W.Scalars{},W.Keep{5n,W.Rebind{W.Cells{},1n,8n,W.Keep{4n,W.Arrived{}}}}}) ==
+    S.Good{S.Pair{S.Word{1n},S.Field{0n,S.Word{7n},S.Field{1n,S.Table{[[42n]]},S.EmptyRecord{}}}}} : S.Value}:
+  {==}
+
+# A record behind a stored reference of the read-only record is not the
+# written one, also after a change of the part.
+def behind_reference(tail: List<&2,W.Instr>, plan: W.Plan) -> S.Value:
+  W.run_beside(0n,0n,steps([W.Get{1n},W.Small32{8n},W.Add32{},W.Load32{0n},W.Set{2n}],alone(tail)),
+    W.SetAt{1n,W.Record{7000n,0n,W.ReadOnly{W.Cell{8n,W.Record{9000n,0n,W.Cell{0n,W.Long{5n},W.Unknown{}}},W.Unknown{}}}},
+      receiver(W.Cell{0n,W.Long{7n},W.Unknown{}})},0n,plan,[0n],0n,0n)
+
+def reopened(n: Nat) -> W.Plan:
+  W.Switch{W.Scalars{},W.Keep{5n,W.Switch{W.Scalars{},W.Keep{n,W.Arrived{}}}}}
+
+def behind_reference_honest() ->
+  {behind_reference([W.Get{2n},W.Load64{}],reopened(2n)) == S.Good{S.Pair{S.Word{5n},S.Field{0n,S.Word{7n},S.EmptyRecord{}}}} : S.Value}:
+  {==}
+
+def behind_reference_store_refused() ->
+  {behind_reference([W.Get{2n},W.Const64{9n},W.Store64{}],reopened(3n)) == S.Fault{} : S.Value}:
+  {==}

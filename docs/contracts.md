@@ -726,13 +726,13 @@ arithmetic, because it reads their types as soon as it knows the operator.
 
 ### Recursion bounded by the rows
 
-A query on a record and a row has no depth. It may still call itself
-when its first statement after any guards binds the row at `node` to an
-immutable local, or a column of that row, as in the
+A query without a depth guard in its first statement may still call itself
+when its first statement after any guards binds the row at one of its
+numbers to an immutable local, or a column of that row, as in the
 [check for closed control flow](../examples/checker/bottom). The capture
-then allows one call more than the table has rows. A path that visits no
-row twice never needs more, and only the last call can have an index
-without a row. A guard has to answer that call, because the read of the
+then allows one call more than that table has rows. When every call
+follows a link of that row, a path that visits no row twice never needs
+more, and only the last call can have an index without a row. A guard has to answer that call, because the read of the
 row would fault. A call beyond that number faults too.
 
 ```json
@@ -773,11 +773,60 @@ stop at an earlier one. A function body that the parser has not read yet
 keeps a token number in `left`, so a condition that follows `left` from
 every row does not cover such a tree.
 
-A query of this kind needs no handwritten proof when its condition is a
-single `ends`, it calls only itself and the plan gives no expected
-result. It may hold one loop, and the first child must come from its own
-row. With `"auto": true` in the plan
-or `--auto`, the [recursive proof generator](../proof_recursion.py)
+The record may be followed by up to four numbers, such as the two rows
+that [`model_top_const_eq`](../examples/codegen/recursive/top-const-eq.json)
+compares and its depth. The row that bounds the calls can come from any
+of them, and a call may pass each one on, replace it by a link or add to
+it. A condition on two rows joins one `ends` for each with `&&`. A call
+binds its arguments one after another, so an argument may not read a
+number whose place an earlier argument has taken, also when that number
+stays the same. A test like `depth > 64` on the last number changes the
+form when it is part of the first statement. With one row and a depth it
+bounds the calls, as above, unless the body has a loop as one of its
+statements. Then the rows bound them, as for
+[`cg_heap_expr_mentions_global`](../examples/codegen/recursive/mentions-global.json).
+With more numbers the query needs a loop. Later tests of the depth do not
+change the bound on the calls.
+
+The children can also be rows of another table, such as the fields of a
+type. The rows of the types then bound the calls and those of the nodes
+bound the loop. A second list of routes, with the table that they start
+from, says how a path goes on through the fields. It is the last part of
+the condition for [`cg_snapshot_field`](../examples/codegen/recursive/snapshot-field.json):
+
+```json
+["ends", ["field", "p", "types"], "id", [
+  [["==", "kind", 8], ["declaration", ["field", "p", "nodes"]], "stop"],
+  [["==", "kind", 8], ["first", ["field", "p", "nodes"]]],
+  [["&&", ["==", "kind", 5], ["==", "array_kind", 0]], ["element", ["field", "p", "types"]]]
+], [["field", "p", "nodes"], [
+  [true, ["next", ["field", "p", "nodes"]]],
+  [true, ["type_id", ["field", "p", "types"]]]
+]]]
+```
+
+A path goes on from the row where a route ends if that belongs to one of
+the two tables. With `"stop"` at the end, as for the declaration of a
+type, the row only has to exist. A path must end before it has visited
+more types than there are, and each list of fields on it must end as well.
+
+Some queries read the first row without a test for a negative index, such
+as [`cg_field_defaults`](../examples/codegen/recursive/field-defaults.json).
+Their links end in `"required"`, and a second part, joined to the `ends`
+by `&&`, asks for the start row itself: `["signed>=", "id", 0]`. A padding
+field has no type and the query skips it, so the route through the fields
+starts with `["bit-clear", "flags", 19]`.
+
+A query of this kind needs no handwritten proof when its condition is one
+`ends` or several joined by `&&`, it is the only recursive function that it
+calls and the plan gives no expected result. If the file also has the
+condition of a function that it calls, the generator proves that each such
+call meets it, at every level. It may hold two loops, for which the condition has to
+be a single `ends`, and the first child must come from its own row. A
+number that a call adds one to must have passed a test like `depth > 64`
+with a limit below 127, which keeps the sum in range. The query can also
+mark its rows as described [below](#marked-rows). With `"auto": true` in
+the plan or `--auto`, the [recursive proof generator](../proof_recursion.py)
 writes the laws for all levels of calls by induction on their number:
 
 ```sh
@@ -792,6 +841,61 @@ routes that every such proof uses. The generator runs outside the trusted
 part. When it finds no proof, for example because the condition leaves
 out a link that the query follows, it names the tests on the way to the
 fault it could not exclude.
+
+### Marked rows
+
+[`opt_length_le`](../examples/optimizer/length-le/conditions.json) follows
+relations that can form a cycle, so no condition on the paths would do. It
+keeps the rows that it is using in the bits of its last argument:
+
+```goose
+for i in 0..bs.elen {
+    let bit = 1 << i;
+    if (seen & bit) != 0 { continue; }
+    let e: const OptLenEq& = bs.eqs[i];
+    if e.a_sym == a_sym && e.a_field == a_field &&
+       opt_length_le(bs, e.b_sym, e.b_field, b_sym, b_field, seen | bit) { return true; }
+}
+```
+
+The query needs one to five `i64` arguments besides its record, where the
+last one holds the marks, a loop from zero to a count in the record, and a body that starts with the bit and the test
+that skips a marked row. More immutable locals and skipping tests may
+follow, and then guards that all return the same answer. Only the tests of
+the guards can hold nested calls. As above, the rows of the table bound
+the calls, and a call past the bound faults.
+
+The generator proves that this never happens for `opt_length_le`. It follows
+the code that the compiler emits for that query, so another query of this
+form may be captured and still need a wider generator or a manual proof. Each nested call marks a row
+that was free, so it leaves one free row less, see
+[Marks.bend](../src/Marks.bend). The condition has to say that the count
+fits both the table and the 64 bits of the marks:
+
+```json
+["&&", ["<=", ["field", "bs", "elen"], 64],
+       ["<=", ["field", "bs", "elen"], ["len", ["field", "bs", "eqs"]]]]
+```
+
+The compiler keeps at most 8 relations. The arguments may be any numbers,
+and marks that are set at the start only make the search smaller.
+
+[`opt_has_len_min_raw`](../examples/optimizer/has-length-min/conditions.json)
+calls this query in a loop over a second table. The generator proves the
+query under the limits of its caller, with the lemmas of
+[LoopedCall.bend](../src/LoopedCall.bend), and uses that result in the
+statement about the remaining rounds. The caller's condition has to
+include what the query needs. The query itself is checked on entry only:
+
+```json
+{"function": "opt_length_le", "checked": "entry", "requires": …}
+```
+
+Its loop ends at a count in the record, not at the length of the table.
+The condition says that this count is at most the length, and
+[Capped.bend](../src/Capped.bend) shows from it that every index that
+passes the loop's test is a row. This works for one recursive query that
+returns a Boolean.
 
 ### Descending links
 
@@ -988,8 +1092,8 @@ the terminal node is a name and its symbol is in range. The
 and falls outside the totality guarantee.
 
 Row tests can compare a signed column to a tag from 0 to 8191 with
-`==` or `!=`, select a zero-based bit from an i64 column with `bit-set`,
-or combine tests with `&&` and `||`. They also support `["nonnegative", column]`,
+`==` or `!=`, ask for a zero-based bit of an i64 column with `bit-set` or
+`bit-clear`, or combine tests with `&&` and `||`. They also support `["nonnegative", column]`,
 `["!=", column, "$index"]` and `["positive", "$index"]` for the
 current row number. Tests may use only columns the program observes.
 A leading `["positive", "$index"]` makes zero an additional sentinel.
@@ -1146,6 +1250,49 @@ table, including the cache writes of every child. The
 writes. The array element and the first field share one descent, so the
 optimized body has a single [link theorem](../src/StorageCode.bend) for both
 recursive calls.
+
+### Ranked tail records
+
+The [tail contract](../examples/memo/relative_tail_struct/conditions.json)
+follows `cc_relative_tail_struct`. It asks whether a record ends in a
+growing array, at any depth of last fields, and holds a link relative to
+itself.
+
+```json
+["ranked-tail", ["field", "p", "types"], ["field", "p", "nodes"], "id",
+  ["containers", "kind", 8, 9, "declaration"], ["links", "first", "next", "type_id"],
+  ["bit-set", "flags", 19], ["arrays", 5, "array_kind", 1, 2, "count", "element"],
+  ["tuple", 13, "first"], ["fixed", 0],
+  ["width-cache", "cc_memo_id", "cc_memo_flags", 20, "cc_region_width_cache"], ["tail", "tail", 3, 4]]
+```
+
+The columns are those of the ranked storage and width contracts. The last
+entry names the tail column and the modes of a growing and a grow-shrink
+array. A key outside the table is allowed and answers false. Every other
+key must fit a nonnegative signed i32. A declared struct with a tail needs
+a finite path through its tails, and at each struct on that path:
+
+- its declaration and its tail node are rows of the field table, and the
+  tail's type is negative or a row of the type table,
+- the struct has a ranked layout and ranked storage,
+- each field before the tail that is not padding has ranked storage and a
+  ranked width, and
+- the element of a growing tail array has ranked storage, and the
+  condition of `cc_self_run` if the array can only grow.
+
+The condition ignores cached answers and early exits, so it can reject a
+table on which the search would succeed.
+
+| Step | Proof |
+| --- | --- |
+| Rule | [TailRule](../src/TailRule.bend) states the answer and the revised rows, with the rules of the five queries it calls |
+| Source and calls | [TailRun](../src/TailRun.bend) follows the source and [TailRoot](../src/TailRoot.bend) joins it to the captured tree, plain and with checked calls |
+| Totality | [TailSafety](../src/TailSafety.bend) and [TailTotal](../src/TailTotal.bend) show that an admitted query answers |
+| Linked body | [TailLink](../src/TailLink.bend) rebuilds the code around its calls and [TailFlow](../src/TailFlow.bend) composes the steps between them |
+| Wasm | [TailBody](../src/TailBody.bend) follows one level, [TailWasm](../src/TailWasm.bend) the descent and [TailExecution](../src/TailExecution.bend) equates it with the source |
+
+The [receipt test](../tests/relative_tail_struct.py) compares all memory
+after each call with a separate model of the function and its callees.
 
 ### Relative field layout
 
@@ -1334,6 +1481,31 @@ width of its own, so it cannot be the start.
 [`check_in_defer_body`](../examples/tables/defer_body/conditions.json)
 uses one such walk for the entries of an inline table, from the count in
 a record field minus one, and another for the enclosing functions.
+
+### A condition on every round of a loop
+
+`["each", key, table, start, end, check]` asks for `check` at every i64
+from `start` up to, but not including, `end`. The key is a new name that
+only `check` can use. [`life_only_static`](../examples/loops/life_only_static.json)
+uses it to ask that every alternative of a set is inside its table.
+
+`["while", keys, table, starts, test, steps, check]` follows a loop whose
+steps aren't a plain count. The keys get the values of `starts`. While
+`test` holds, `check` must hold too, and each key moves to its step. For
+one key, write the name, start and step without a list. With several, a
+step sees the new values of the keys before it, as assignments in a loop
+body do. An eighth argument is a condition on the values that end the
+loop. [`cc_dispatch_parameter`](../examples/loops/cc_dispatch_parameter.json)
+follows a list of fields and counts them at the same time.
+
+The number of rows in `table` bounds the rounds, with one more for the
+final test. A longer run makes the condition a fault, so neither a cycle
+nor a table that is too short for the loop is ever accepted. `each` is a
+short form of `while`. Unlike [`along`](#a-condition-on-every-step-of-a-walk),
+both repeat their rounds in the way a
+[general loop](trust.md#read-only-functions-with-any-loops) does, so the
+automatic proof can follow the condition and the function together. The
+[tests](../tests/each_condition.py) compare them with a plain reading.
 
 ### A search of hash slots
 
@@ -1909,6 +2081,24 @@ the plan. In the [compiler plan](../examples/compiler.json),
 paths. `cg_terminal` applies a single definition of divergence to a
 node and its two children.
 
+### Returning a record
+
+A function that returns a record needs one value for each field, by name
+and in the order of the declaration:
+
+```json
+["record", ["from", 7], ["size", ["if", ["signed>", "a", "b"], "a", "b"]],
+           ["tag", "tag"], ["open", false], ["last", ["==", "a", "b"]]]
+```
+
+A missing field, another order or a value of another type is refused. This
+includes fields that the source fills with a default. `["i32.cast", x]`
+narrows an i64 and faults outside the i32 range, as the cast does in the
+source. Combine it with a `fits-i32` condition. With `"auto": true` and no
+returned value, the proof states that the result is defined and that the
+compiled function returns the same record. The [example](../examples/built_records/plan.json)
+has both kinds.
+
 ## Linked table queries
 
 A guard can justify a second lookup using a column of the first row.
@@ -2027,6 +2217,22 @@ prove that at least one input is admitted. They never limit the universal
 proof. A satisfiable condition can need a witness outside the search.
 Use a proof directory to supply one.
 
+## Finding a condition
+
+A function without loops and recursion needs no condition written by hand:
+
+```sh
+python3 tools/find_condition.py --module checker_lifetimes.goose --out /tmp/conditions life_leaf_stamp
+```
+
+The tool follows the captured source to every fault and every broken
+condition of a planned callee, and joins what excludes them. The file it
+writes goes to `--contracts`. The result is a proposal: the proof has to
+show that it is enough, and every caller has to meet it. Where a condition
+cannot express a test of the function, the tool asks for more than
+necessary and says so. Read the result for such a demand, or for one that
+no caller meets.
+
 ## Writing a condition
 
 Use a nonempty JSON list. Each rule must identify one declaration
@@ -2074,6 +2280,7 @@ a parameter or a JSON array with the operation first.
 | `["bitmap", data, summary, after]` | [Consistent bitmap arrays and a valid signed cursor](#bitmap-scans) |
 | `["visits", table, start, depth, last, routes]` | [Every row on the routes](#recursion-with-a-depth-limit) from a start row exists, down to the last depth. The depth is a parameter or `0` |
 | `["ends", table, start, routes]` | [Every path on the routes](#recursion-bounded-by-the-rows) from a start row finds its rows and comes to an end |
+| `["ends", table, start, routes, [other, routes]]` | The same for [paths through two tables](#recursion-bounded-by-the-rows), such as types and their fields |
 | `["earlier", table, column]` | Every signed link is negative or points to a strictly earlier row |
 | `["below", table, column, limit]` | Every signed entry of the column is negative or smaller than the i64 limit. The limit counts as unsigned, so a negative one allows every entry. See the [hash index](../examples/tables/type-index) |
 | `["short-cells", table, column]` | Every cell of the signed i32 column is a 32-bit pattern. Tables in memory always satisfy this |
@@ -2084,6 +2291,8 @@ a parameter or a JSON array with the operation first.
 | `["child-lists", table, first, next, [column, ...]]` | Every row has a finite list of children, and each other child is negative or a row |
 | `["along", key, table, test, check, step]` | [Each step of a walk](#a-condition-on-every-step-of-a-walk) that starts at the key meets `check` while `test` holds |
 | `["along", key, table, test, check, step, start]` | The same for a new key that [starts at an i64 expression](#a-condition-on-every-step-of-a-walk) |
+| `["each", key, table, start, end, check]` | [Every index in a range](#a-condition-on-every-round-of-a-loop) from `start` up to `end` meets `check` |
+| `["while", keys, table, starts, test, steps, check]` | [Every round of a loop](#a-condition-on-every-round-of-a-loop) with one or more changing values meets `check`. An eighth argument is a condition on the last values |
 | `["acyclic", table, column, start, test]` | [The selected path](#paths-in-either-direction) stays in bounds and never repeats |
 | `["follow", table, column, start, test]` | Signed i64 endpoint for a [row test](#paths-in-either-direction). A missing row or a continuing cycle faults. |
 | `["ranked-layout", types, nodes, key, containers, links, padding]` | Bounded [recursive field and type paths](#ranked-layouts), independent of memo contents. |
@@ -2091,6 +2300,7 @@ a parameter or a JSON array with the operation first.
 | `["ranked-storage", types, nodes, key, containers, links, padding, arrays, tuple, fixed]` | [Fixed-storage search](#ranked-fixed-storage) through array elements and fields, stopping at open arrays. |
 | `["ranked-region", types, nodes, key, containers, links, padding, arrays, tuple, memo]` | [Recursive widths](#ranked-region-widths) with the layout and image ranks and an i32 cache bound. |
 | `["ranked-storage", types, nodes, key, containers, links, padding, arrays, tuple, fixed]` | Bounded [paths through closed arrays, records and tuples](#relative-field-layout) with i32 keys. An open array ends its path. |
+| `["ranked-tail", types, nodes, key, containers, links, padding, arrays, tuple, fixed, memo, tail]` | [Records that end in a growing array](#ranked-tail-records), with the storage and width ranks of the fields before it. |
 | `["signed<", x, y]` and `signed<=`, `signed>`, `signed>=` | Signed comparisons of two i32 or two i64 expressions. One operand may be a small literal. |
 | `["field", "p", "name"]` | Observed scalar or table member of a record parameter |
 | `["cell", table, index, "column"]` | Read an observed column (`value` for scalar elements) of a table field or a [slice parameter](trust.md#read-only-slices-of-records) at an i32 or i64 index. An i32 index is sign-extended. |
@@ -2123,6 +2333,13 @@ does not establish that it includes all the inputs you intended.
   nested calls and follows the original short-circuit control flow.
   Supply this proof in `CALLS.bend` or `PROOF.bend` if reduction alone
   cannot establish it.
+- A rule for a recursive callee can say `"checked": "entry"`. The guard then
+  stands only where another function calls it, not at the calls inside its
+  body. No receipt proves the condition at those inner calls. The callee's
+  own receipt proves that its whole recursion succeeds from the condition,
+  so use this only for a planned function. `--check-calls` and
+  `--check-group` require that receipt. The [tail query](#ranked-tail-records) uses it for three of its
+  callees. It can't be combined with `"returns"`.
 - A scalar callee rule can also specify `"returns"` in the same expression
   language as a batch plan. For example, the caller of `relay` uses
   `{"function":"relay","requires":"enabled","returns":"enabled"}`.

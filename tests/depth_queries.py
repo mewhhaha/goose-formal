@@ -33,6 +33,30 @@ recursive fn query(t: Tree&, node: i64) -> bool {
 }
 """
 
+PAIR = """struct Node { left: i64, kind: i32 }
+struct Tree { nodes: Node[>..] }
+
+recursive fn query(t: Tree&, a: i64, node: i64, b: i64) -> bool {
+    if node < 0 { return b > 8; }
+    let n = t.nodes[node];
+    if n.kind == 1 { return query(t, a, n.left, b + 1); }
+    return n.left == a;
+}
+"""
+
+NESTED = """struct Node { left: i64, first: i64, next: i64, kind: i32 }
+struct Tree { nodes: Node[>..] }
+
+recursive fn query(t: Tree&, a: i64, node: i64, depth: i64) -> bool {
+    if a < 0 || node < 0 || depth > 8 { return false; }
+    let n = t.nodes[node];
+    if n.kind == 1 { return query(t, a, n.left, depth + 1); }
+    var child = n.first;
+    while child >= 0 { if query(t, a, child, depth + 1) { return true; } child = t.nodes[child].next; }
+    return n.left == a;
+}
+"""
+
 LOOP = """struct Node { left: i64, first: i64, next: i64, kind: i32 }
 struct Tree { nodes: Node[>..] }
 
@@ -95,6 +119,31 @@ def conditions():
     ends = ["ends", nodes, "node", good[5]]
     assert condition(ends, args) == ("bit", ("G.Ends", 0, 4, condition(good, args)[1][3], 1))
     wrong += [ends[:-1], [*ends, 1], [*ends[:2], "flag", ends[3]], [*ends[:3], []], ["ends", *good[1:]], ["visits", *ends[1:]]]
+    # A route can depend on one bit, set or clear.
+    flagged = lambda op, column, bit: [*ends[:3], [[[op, column, bit], ["left", nodes]]]]
+    for op, gate in (("bit-set", "S.BitSet"), ("bit-clear", "S.BitClear")):
+        assert condition(flagged(op, "left", 19), args)[1][3][1][1] == (gate, 1, 19)
+        wrong += [flagged(op, "kind", 19), flagged(op, "left", 64)]
+    # Paths through two tables, with the routes from each of them.
+    tour = [*ends, [names, [[True, ["node", nodes]]]]]
+    _, (tag, slot, field, other, hops, start) = condition(tour, args)
+    assert (tag, slot, field, other, start) == ("G.Tours", 0, 4, 5, 1)
+    found = []
+    while hops != ("Nil",):
+        _, (_, second, onto, (_, _, _, returns)), hops = hops
+        found.append((second, onto, returns))
+    assert found == [(no, no, yes), (no, no, yes), (no, yes, yes), (yes, no, yes)], found
+    assert describe(tour).endswith("; from t.names: true: node in t.nodes)"), describe(tour)
+    # A route that stops leaves both tables.
+    stopped = [*ends, [names, [[True, ["node", nodes], "stop"]]]]
+    last = condition(stopped, args)[1][4]
+    while last[2] != ("Nil",):
+        last = last[2]
+    assert last[1][:3] == ("S.Hop", yes, no) and last[1][3][3] == no and "node in t.nodes, stop" in describe(stopped)
+    back = [True, ["node", nodes]]
+    wrong += [[*ends, []], [*ends, [names]], [*ends, [names, []]], [*ends, [nodes, [left]]], [*ends[:3], [left], [names, [back]]],
+              [*ends, [names, [left]]], [*ends, ["node", [back]]], [*ends, [["field", "u", "nodes"], [back]]], [*tour, 1],
+              [*ends[:3], [[*left, "stop"]]], [*ends, [names, [[True, "stop"]]]]]
     for expr in wrong:
         try:
             condition(expr, args)
@@ -141,8 +190,6 @@ def check(work, compiler):
         "two levels": (inner, "query(t, m.left, depth + 2)"),
         "same level": (inner, "query(t, m.left, depth)"),
         "swapped sum": (inner, "query(t, m.left, 1 + depth)"),
-        "another limit": ("depth > 8", "depth >= 8"),
-        "no limit": ("node < 0 || depth > 8", "node < 0"),
         "a mutable local": ("    let n =", "    var d = depth;\n    let n ="),
         "a mutable local after the nested test": (last, "    var k = n.kind;\n    if k == 3 {"),
     }
@@ -181,6 +228,50 @@ def check(work, compiler):
     assert "deep0(S.visits(S.member(v0, 1n)),v0,v1)" in extract(tables)
     assert "deep0(S.allowed(8n,v1),v0,v1,v2)" in extract(SOURCE)
     assert all(extract(ROWS.replace(old, new)) is None for old, new in wrong.values())
+    # Up to four numbers can stand beside the record, in any order. A call
+    # binds them one after another, so none may read an earlier one.
+    several = PAIR.replace("query(t, a, n.left, b + 1)", "query(t, a, n.left, b + 1, c)").replace("b: i64)", "b: i64, c: i64)")
+    for text, bound in [(PAIR, "v0,v1,v2,v3)"), (several, "v0,v1,v2,v3,v4)"), (SOURCE.replace("depth > 8", "depth >= 8"), "v0,v1,v2)"),
+                        (SOURCE.replace(" || depth > 8", ""), "v0,v1,v2)")]:
+        deep = project(text).evidence["functions"][0]["deep"]
+        assert deep["table"] == 0 and "last" not in deep and f"deep0(S.visits(S.member(v0, 0n)),{bound}" in extract(text), text
+    wrong = {
+        "five numbers": ("b: i64)", "b: i64, c: i64, d: i64)", "b + 1)", "b + 1, c, d)"),
+        "a flag beside the numbers": ("b: i64)", "b: bool)", "b > 8", "b", "b + 1)", "b)"),
+        "numbers that change places": ("(t, a, n.left, b + 1)", "(t, node, n.left, a)"),
+        "a row at no parameter": ("t.nodes[node]", "t.nodes[node + a]"),
+    }
+    for name, changes in wrong.items():
+        text = PAIR
+        for old, new in zip(changes[::2], changes[1::2]):
+            assert old in text, name
+            text = text.replace(old, new)
+        try:
+            project(text)
+        except ValueError as exc:
+            print("reject", name, exc)
+        else:
+            raise AssertionError(f"accepted {name}")
+        # The model passes all arguments at once, so any order is right there.
+        assert name == "numbers that change places" or extract(text) is None, name
+    print("Captured queries with up to four numbers and rejected", len(wrong), "other shapes")
+    # The same order holds for a query with a depth and a loop.
+    nested = NESTED.replace("(t, a, n.left, depth + 1)", "(t, node, a, depth + 1)")
+    assert nested != NESTED and "nest" in project(NESTED).evidence["functions"][0]
+    try:
+        project(nested)
+    except ValueError as exc:
+        assert "reads a slot that the call binds" in str(exc), exc
+    else:
+        raise AssertionError("accepted numbers that change places beside a loop")
+    # With one row and a depth, a loop among the statements leaves the bound
+    # to the rows. Without the loop the depth is the bound.
+    text = NESTED.replace("a: i64, ", "").replace("a < 0 || ", "").replace("(t, a, ", "(t, ").replace("n.left == a", "n.kind == 2")
+    loop = text[text.index("    var child"):text.index("    return n.kind")]
+    for text, bound in [(text, "S.visits(S.member(v0, 0n))"), (text.replace(loop, ""), "S.allowed(8n,v1)")]:
+        deep = project(text).evidence["functions"][0]["deep"]
+        assert ("table" in deep) != ("last" in deep) and ("table" in deep) == ("visits" in bound)
+        assert f"deep0({bound}," in extract(text), text
     # Without a call to itself, a function marked recursive needs no bound.
     call = "    if n.kind == 1 { return query(t, n.left) && query(t, n.right); }\n"
     plain = ROWS.replace(call, "")
