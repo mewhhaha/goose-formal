@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from trusted import modulecheck, syntax
-from trusted.capture import TABLES, Projection, ReadTable, capture_root, chain
+from trusted.capture import TABLES, Projection, ReadTable, chain, read_root
 from trusted.contracts import unique_keys
 from trusted.kernel import digest
 
@@ -91,20 +91,9 @@ def observations(ir, root):
     return dict(callees=sorted(calls), other_calls=other, operators=operators, casts=casts, coercions=coercions)
 
 
-def read(ir, root):
-    """Capture a function by its shape, or else with the general rule for loops, like Selector.read."""
-    try:
-        return capture_root(ir, root)
-    except ValueError as error:
-        try:
-            return capture_root(ir, root, general=True)
-        except ValueError:
-            raise error from None
-
-
 def diagnose(ir, root, sources):
     try:
-        cap = read(ir, root)
+        cap = read_root(ir, root)
     except ValueError as exc:
         tables = {name: ReadTable(ir[name]) for name in TABLES}
         trace = Trace(dict(tables, pointer_bytes=ir.get("pointer_bytes")))

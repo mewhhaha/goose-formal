@@ -180,26 +180,30 @@ class Selector:
         return capture_root(self._ir, self.select(name, params, module)["id"], general=general)
 
     def read(self, name, params=None, module=0, general=False):
-        """Capture a function by its shape, or else with the general rule for loops.
-
-        Only a function that both refuse is read with module variables as
-        the fields of a record.
-        """
+        """Capture a function by the first rule that reads it, or only with the general rule for loops."""
         if general:
             return self.capture(name, params, module, general=True)
-        try:
-            return self.capture(name, params, module)
-        except ValueError as error:
-            root = self.select(name, params, module)["id"]
-            for ir, loops in ((self._ir, True), (None, False), (None, True)):
-                ir = ir or with_record(self._ir, root)
-                if ir is None:
-                    break
-                try:
-                    return capture_root(ir, root, general=loops)
-                except ValueError:
-                    pass
-            raise error from None
+        return read_root(self._ir, self.select(name, params, module)["id"])
+
+
+def read_root(ir, root):
+    """Capture a function by its shape, or else with the general rule for loops.
+
+    Only a function that both refuse is read with module variables as
+    the fields of a record.
+    """
+    try:
+        return capture_root(ir, root)
+    except ValueError as error:
+        for tables, loops in ((ir, True), (None, False), (None, True)):
+            tables = tables or with_record(ir, root)
+            if tables is None:
+                break
+            try:
+                return capture_root(tables, root, general=loops)
+            except ValueError:
+                pass
+        raise error from None
 
 
 def select(ir, name, params=None, module=0):
@@ -3663,17 +3667,6 @@ class Projection(GeneralLoops):
             writer["fixed"] = True
         self.active.pop()
         return entry
-
-    def place_loops(self, call, entry):
-        """Note a call of a query with loops in a caller that has none of its own.
-
-        The compiler can copy such a query into the caller. A call that ends
-        several paths is read once for each, but counts once.
-        """
-        caller = self.active[-1]
-        if entry.get("loops") and caller not in self.looping and (caller, call["id"]) not in self.placed:
-            self.placed.add((caller, call["id"]))
-            self.functions[caller].setdefault("loops", []).append({"callee": entry["root"]})
 
     @staticmethod
     def plain_statements(statements):
@@ -11344,7 +11337,6 @@ class Projection(GeneralLoops):
                 require(self.given.setdefault(fn["id"], given) == given, "calls that pass different tables of a record")
             target = (self.entered_helper(fn) if fn["id"] in self.active and "frame" in self.functions[self.active[-1]]
                       else self.function(fn, stream=output))
-            self.place_loops(n, target)
         require(bool(target.get("output") or "report" in target) == output, "unobserved or missing output trace")
         nested = target.get("emission") or {}
         require("counted" in nested if counting else bool(nested) == (emission in ("record", "whole", "text")),
@@ -11427,7 +11419,7 @@ class Projection(GeneralLoops):
             self.append_counts[root] = self.append_counts.get(root, 0) + target.get("append_count", 1)
         require(lent is None or "word_cell" in target, "expected a callee that updates the local")
         self.forward_span(target, args, scope)
-        self.list_callee(target, self.functions[self.active[-1]])
+        self.list_callee(n, target, self.functions[self.active[-1]])
         self.bound_from_call(target, args, self.functions[self.active[-1]], scope)
         values = []
         cell = target["word_cell"][0] if "word_cell" in target else None

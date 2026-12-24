@@ -416,11 +416,19 @@ class GeneralLoops:
         data, layout = self.table(base, scope)
         return data, layout, slot
 
-    def list_callee(self, target, caller):
-        """Name a callee with loops where its call stands, since the compiler may copy it there."""
-        if target.get("loops"):
-            loops = caller.setdefault("loops", [])
-            self.open_loops.get(caller["root"], loops).append({"callee": target["root"]})
+    def list_callee(self, call, target, caller):
+        """Name a callee with loops where its call stands, since the compiler may copy it there.
+
+        In a caller without loops of its own, a call that ends several paths
+        is read once for each, but counts once.
+        """
+        key = caller["root"], call["id"]
+        if not target.get("loops") or key in self.placed:
+            return
+        if caller["root"] not in self.looping:
+            self.placed.add(key)
+        loops = caller.setdefault("loops", [])
+        self.open_loops.get(caller["root"], loops).append({"callee": target["root"]})
 
     def bound_from_call(self, target, args, caller, scope):
         """Take the limit of a loop over a slice from the call, in terms of the caller's inputs.
