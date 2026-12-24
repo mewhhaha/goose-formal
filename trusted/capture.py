@@ -8370,12 +8370,12 @@ class Projection(GeneralLoops):
                 "expected assignment to a local name")
         binding = self.bindings[sym]
         decl = row(self.nodes, binding["node"])
-        if query is None and (token["text"], n["integer"]) in (("--", 35), ("++", 34)):
+        step = {("--", 35): "Minus", ("++", 34): "Plus"}.get((token["text"], n["integer"]))
+        if query is None and step:
             require(decl["kind"] == 10 and decl["flags"] & 1 and lhs["type_id"] == decl["type_id"] == 5
                     and n["right"] == n["first"] == n["third"] == -1, "expected a step of a mutable i64 local")
             self.arithmetic = True
             slot = binding["slot"]
-            step = "Minus" if token["text"] == "--" else "Plus"
             return slot, f"G.Compute{{S.{step}{{}}, False{{}}, G.Name{{{slot}n}}, G.Integer{{1n}}}}"
         rhs = row(self.nodes, n["right"])
         widen = n["integer"] == 36 and lhs["type_id"] == 5 and rhs["type_id"] == 4

@@ -7059,19 +7059,18 @@ fn emit_cursor_loop(c: Context, n: Node, start: i64, close: i64, work: Work&, ou
 fn local_assignment(c: Context, n: Node, condition: i64, work: Work&, out: u8[>..]&,
                     paired: bool = false, test: i64 = -1) -> Binding {
     let ir = c.ir;
-    let unit = n.kind == N_ASSIGN && (n.integer == 34 || n.integer == 35) && n.right < 0 && !paired && condition < 0;
-    if n.kind != N_ASSIGN || n.left < 0 || (n.right < 0 && !unit) || n.ty != 0 { reject(ir, n, "expected assignment"); }
+    let step = n.kind == N_ASSIGN && (n.integer == 34 || n.integer == 35) && n.right < 0 && !paired && condition < 0;
+    if n.kind != N_ASSIGN || n.left < 0 || (n.right < 0 && !step) || n.ty != 0 { reject(ir, n, "expected assignment"); }
     let lhs = ir.nodes[n.left];
     let prev = latest(c.bindings, lhs.symbol);
-    if unit {
-        if prev < 0 || !counter(lhs, lhs.symbol) || c.bindings[prev].ty != I64 { reject(ir, n, "expected a step of a local"); }
+    if step {
+        if prev < 0 || !counter(lhs, lhs.symbol) || c.bindings[prev].ty != I64 { reject(ir, n, "expected a step of a mutable i64 local"); }
         let local = ir.symbols[lhs.symbol].declaration;
         if local < 0 || ir.nodes[local].kind != N_VARIABLE || (ir.nodes[local].flags & F_VAR) == 0 {
             reject(ir, n, "expected mutable local");
         }
         work.arithmetic = true;
-        out.append(if n.integer == 34 { "S.calculate(S.Plus{}, " } else { "S.calculate(S.Minus{}, " });
-        out.append(str("False{}, S.Exact{}, v", prev, ", S.word(1n))"));
+        out.append(str("S.calculate(S.", if n.integer == 34 { "Plus" } else { "Minus" }, "{}, False{}, S.Exact{}, v", prev, ", S.word(1n))"));
         return Binding { lhs.symbol, lhs.ty };
     }
     let widen = n.integer == 36 && lhs.ty == I64 && ir.nodes[n.right].ty == I32;

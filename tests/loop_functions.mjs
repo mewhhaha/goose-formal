@@ -210,6 +210,17 @@ export const loopFunctions = {
       return field;
     },
   },
+  cc_param_symbol: {
+    answer({nodes}, fn, index) {
+      const step = limited();
+      let position = 0;
+      for (let f = at(nodes, fn).first; f >= 0; f = at(nodes, f).next, position++) {
+        step();
+        if (position === index) return at(nodes, f).symbol;
+      }
+      return -1;
+    },
+  },
   cc_place_type: {columns: placeColumns, answer: place},
   cache_is_hex64: {
     text: {lengths: [64, 64, 64, 63, 65, 0], usual: "0123456789abcdef09af", other: "/:`gAF\0\x80\xff"},
