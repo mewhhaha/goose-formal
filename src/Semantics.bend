@@ -618,6 +618,14 @@ def suffix(data: Atom, start: Atom) -> Value:
       within(Nat.is_le(lo,count(xs)),Good{Buffer{Nil{},drop_bytes(lo,xs)}})
     case _ _: Fault{}
 
+# The bytes of a slice, copied out of the text that it looks into.
+def part(slice: Value) -> Value:
+  match slice:
+    case Good{View{+offset,+size,+xs}}:
+      within(Nat.is_le(Nat.add(offset,size),count(xs)),
+        Good{Buffer{Nil{},take_bytes(size,drop_bytes(offset,xs))}})
+    case _: Fault{}
+
 # The offset returned by the in-place writer is the exclusive slice end.
 def cursor_prefix(result: Value) -> Value:
   match result:

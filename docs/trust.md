@@ -488,6 +488,17 @@ zero. The rejection tests for [walks](../tests/number_list.py) and for
 [rows and searches](../tests/array_push.py) run changed bodies
 through the interpreter and compare each result.
 
+### Reads beside an output buffer
+
+A loop may read a record's text after the function has written to its
+byte buffer. The model of `format_token_location` therefore assumes that the
+buffer's header, bytes and allocator metadata are disjoint from the
+record, its table headers and its tables. `W.Apart` marks such an output,
+and the capture requests it only for a loop that counts over one text.
+The length of that text bounds the visits. The receipt states the
+separation, as for every writer beside records, and the free space: 130
+bytes and the length of the whole text, not only of the path.
+
 ### Compiler event recording
 
 The [event proofs](../examples/events.json) use a live, exclusive

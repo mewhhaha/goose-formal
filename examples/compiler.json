@@ -313,6 +313,8 @@
    "contracts": "cache/parse/conditions.json"},
   {"function": "driver_number", "module": "driver.goose", "proofs": "driver/number",
    "contracts": "driver/number/conditions.json"},
+  {"function": "format_token_location", "module": "model.goose", "proofs": "driver/location",
+   "contracts": "driver/location/conditions.json"},
   {"function": "driver_size", "module": "driver.goose", "proofs": "driver/size",
    "contracts": "driver/size/conditions.json"},
   {"function": "cache_put_u8", "module": "cache.goose", "proofs": "emission/byte"},
