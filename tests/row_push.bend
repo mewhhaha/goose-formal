@@ -8,6 +8,10 @@ import ./Semantics.bend as S
 import ./Insert.bend as Insert
 import ./Two.bend as Two
 import ./Beyond.bend as Beyond
+import ./Other.bend as Other
+import ./Hidden.bend as Hidden
+import ./Wrong.bend as Wrong
+import ./Longer.bend as Longer
 
 # Inspect the full payload without reducing every i32 sentinel to unary.
 # R.materialized connects this form to the ordinary table operation.
@@ -64,6 +68,35 @@ def unchanged() ->
 
 def missing() ->
   {Beyond.run(Nil{}) == S.Fault{} : S.Value}:
+  {==}
+
+# These models keep the whole record. The answer comes before the tables.
+def tables(answer: Nat, +entries: List<&2,List<&2,Nat>>, +other: List<&2,List<&2,Nat>>) -> S.Value:
+  S.apply(~S.pair,S.word(answer),S.put(0n,S.table(entries),S.put(1n,S.table(other),S.blank())))
+
+# The push goes to one table and the edit to the row with the same index
+# of the other one, which has to exist.
+def other_table() ->
+  {Other.run([[7n,8n,9n]],[[1n,1n,1n],[3n,3n,3n]]) ==
+    tables(1n,[[7n,8n,9n],[1n,2n,0n]],[[1n,1n,1n],[3n,3n,5n]]) : S.Value}:
+  {==}
+
+def other_missing() ->
+  {Other.run([[7n,8n,9n]],[[1n,1n,1n]]) == S.Fault{} : S.Value}:
+  {==}
+
+def pushed_inside() ->
+  {Hidden.run([[7n,8n,9n]]) ==
+    S.apply(~S.pair,S.word(2n),S.put(0n,S.table([[7n,8n,9n],[1n,2n,0n]]),S.blank())) : S.Value}:
+  {==}
+
+def other_length() ->
+  {Wrong.run([[7n,8n,9n]],Nil{},3n,4n) == tables(0n,[[7n,8n,9n],[3n,4n,0n]],Nil{}) : S.Value}:
+  {==}
+
+def longer() ->
+  {Longer.run([[7n,8n,9n]],3n,4n) ==
+    S.apply(~S.pair,S.word(2n),S.put(0n,S.table([[7n,8n,9n],[3n,4n,0n]]),S.blank())) : S.Value}:
   {==}
 
 # Updating the saved position after another append preserves both the

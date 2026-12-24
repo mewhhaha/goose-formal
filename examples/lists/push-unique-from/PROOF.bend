@@ -9,7 +9,6 @@ import ./RowBound.bend as H
 import ./RowMatch.bend as F
 import ./RowRange.bend as D
 import ./Safety.bend as Safety
-import ./SearchCounter.bend as Q
 import ./Semantics.bend as S
 import ./Signed.bend as Z
 import ./Positive.bend as Pos
@@ -26,7 +25,7 @@ def searched(n: Nat, +xs: List<&2,List<&2,Nat>>, +s: S.Value, +v: Nat, +i: Nat) 
       +tail = D.run(k,p,True{},j,S.rows(xs),xs,A.unique(v))
       +out = D.enter(True{},i,S.rows(xs),xs,A.unique(v),S.seq(inc,tail))
       %Equal.sym(S.Value,S.bind(inc,+a => M.search(k,A.owner(xs),s,S.word(v),a)),S.seq(inc,more),
-        Q.advance(i,p,+a => M.search(k,A.owner(xs),s,S.word(v),a))) : {A.turn(True{},A.owner(xs),S.word(v),i,_) == out : S.Value}
+        A.advance(i,p,+a => M.search(k,A.owner(xs),s,S.word(v),a))) : {A.turn(True{},A.owner(xs),S.word(v),i,_) == out : S.Value}
       %Equal.sym(S.Value,more,tail,searched(k,xs,s,v,j)) : {A.turn(True{},A.owner(xs),S.word(v),i,S.seq(inc,_)) == out : S.Value}
       A.visited(True{},xs,v,i,S.seq(inc,tail))
 
