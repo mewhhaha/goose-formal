@@ -492,20 +492,19 @@ def adding(plan: W.Plan) -> S.Value:
       W.End{}}),receiver(number(7n)),0n,plan,[0n],0n,0n,2n,W.Trip{4n,W.NoTrips{},W.NoTrips{}},W.NoCallee{})
 
 def adding_honest() ->
-  {adding(kept(3n)) == S.Good{S.Field{0n,S.Word{10n},S.EmptyRecord{}}} : S.Value}:
+  {adding(kept(4n)) == S.Good{S.Field{0n,S.Word{10n},S.EmptyRecord{}}} : S.Value}:
   {==}
 
 # The stack that a loop's body needs counts against the limit.
 def framed(limit: Nat) -> S.Value:
   W.run_looped(0n,0n,steps([W.Const64{0n},W.Set{1n}],
-    W.Block{W.Loop{steps([W.Get{1n},W.Const64{3n},W.Eq64{},W.BrIf{1n}],W.Call{W.Groups{0n,0n},0n,
-      alone([W.ReadFrame{},W.Small32{16n},W.Sub32{},W.Tee{0n},W.WriteFrame{},W.Get{0n},W.Small32{16n},W.Add32{},W.WriteFrame{}]),alone(next_round())}),W.End{}},W.End{}}),
-    receiver(number(7n)),0n,kept(3n),[0n],0n,limit,2n,W.Trip{4n,W.NoTrips{},W.NoTrips{}},W.NoCallee{})
+    W.Block{W.Loop{steps([W.Get{1n},W.Const64{3n},W.Eq64{},W.BrIf{1n},W.ReadFrame{},W.Tee{2n},W.Small32{32n},W.Add32{},W.WriteFrame{},
+      W.Get{2n},W.WriteFrame{}],alone(next_round())),W.End{}},W.End{}}),
+    receiver(W.Cell{0n,bytes(),W.Unknown{}}),0n,W.Switch{W.Buffer{},W.Keep{4n,W.Arrived{}}},[0n],8n,limit,3n,
+    W.Trip{4n,W.NoTrips{},W.NoTrips{}},W.NoCallee{})
 
-def deep_loop_refused() ->
-  {framed(15n) == S.Fault{} : S.Value}:
+def deep_loop_refused() -> {framed(47n) == S.Fault{} : S.Value}:
   {==}
 
-def deep_loop_honest() ->
-  {framed(16n) == S.Good{S.Field{0n,S.Word{7n},S.EmptyRecord{}}} : S.Value}:
+def deep_loop_honest() -> {framed(48n) == S.Good{S.Field{0n,S.Buffer{[],[]},S.EmptyRecord{}}} : S.Value}:
   {==}

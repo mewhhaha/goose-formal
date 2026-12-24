@@ -638,8 +638,9 @@ def query_loops(functions):
     for i, ty in enumerate(root["params"]):
         if i in records or i in root.get("same", [])[:1]:
             continue
-        if ty == 12 or ty in slices:
-            lengths[i] = "bytes" if ty == 12 else "rows", index
+        text = ty == 12 or ty in (root.get("slice_id"), root.get("frozen_slice_id"))
+        if text or ty in slices:
+            lengths[i] = "bytes" if text else "rows", index
         index += 1
     return loop_limits(functions, observed, lengths, texts)
 
@@ -1408,6 +1409,8 @@ class Projection(GeneralLoops):
         self.element_store = False
         self.read_tables = set()
         self.edits = {}
+        # The list for the loops of the statement that is read, by function.
+        self.open_loops = {}
         self.idle_loops = 0
         self.free_rows = []
         self.inner_tables = self.inner_reads = False
@@ -4179,6 +4182,7 @@ class Projection(GeneralLoops):
         # The sentinel in place of an enclosing loop gives a loop found here a value.
         tree = self.loop_statements(fn, [n], scope.copy(), general_loops.Place(
             entry["results"], entry["loops"], end=done, loop=n, valued=returns))
+        self.open_loops[fn["id"]] = entry["loops"]
         slot = self.hidden_slot(fn, -1 - n["left"], n)
         steps.append(f"G.Let{{{slot}n, {tree}, ")
         value = f"G.Name{{{slot}n}}"
@@ -10982,6 +10986,7 @@ class Projection(GeneralLoops):
             self.append_counts[root] = self.append_counts.get(root, 0) + target.get("append_count", 1)
         require(lent is None or "word_cell" in target, "expected a callee that updates the local")
         self.forward_span(target, args, scope)
+        self.list_callee(target, self.functions[self.active[-1]])
         self.bound_from_call(target, args, self.functions[self.active[-1]], scope)
         values = []
         cell = target["word_cell"][0] if "word_cell" in target else None

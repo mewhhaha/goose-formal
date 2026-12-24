@@ -151,6 +151,7 @@ class GeneralLoops:
 
     def loop_statements(self, fn, items, scope, place):
         """Every path through these statements returns, or ends in one of the terms of the place."""
+        self.open_loops[fn["id"]] = place.loops
         if not items:
             require(place.end is not None, "missing final return")
             return place.end
@@ -295,7 +296,7 @@ class GeneralLoops:
         self.record(n)
         body = self.node(n["right"])
         require(n["type_id"] == 0 and n["third"] == n["captures"] == -1 and body["kind"] == 11, "expected an ordinary loop")
-        inner = scope.copy()
+        inner, held = scope.copy(), []
         inside = [*self.below(body)]
         # The names of the enclosing scope that a round can change.
         targets = {self.node(m["left"])["symbol"] for m in inside if m["kind"] == 36}
@@ -323,6 +324,7 @@ class GeneralLoops:
             require(self.tokens[n["token"]]["text"] == "while" and n["first"] == -1
                     and self.node(n["left"])["type_id"] == 1, "expected a while loop with a Boolean test")
             own, seeds, steps, load, table = [], [], [], [], None
+            held = self.open_loops[fn["id"]] = []
             test = self.term(n["left"], inner)
             inside = [*self.below(self.node(n["left"])), *inside]
         if table is None:
@@ -338,7 +340,7 @@ class GeneralLoops:
         elif table[1] is not None and "limit" in table[1]:
             table = table[1]["limit"]
         limit, wrapper = self.loop_limit(entry, table)
-        found = {"limit": limit, "loops": []}
+        found = {"limit": limit, "loops": held}
         place.loops.append(found)
         live = sorted({*(self.bindings[s]["slot"] for s in scope if s not in self.same), *place.hidden})
         same = [(s, name(s)) for s in live]
@@ -427,6 +429,12 @@ class GeneralLoops:
         data, layout = self.table(base, scope)
         return data, layout, slot
 
+    def list_callee(self, target, caller):
+        """Name a callee with loops where its call stands, since the compiler may copy it there."""
+        if target.get("loops"):
+            loops = caller.setdefault("loops", [])
+            self.open_loops.get(caller["root"], loops).append({"callee": target["root"]})
+
     def bound_from_call(self, target, args, caller, scope):
         """Take the limit of a loop over a slice from the call, in terms of the caller's inputs.
 
@@ -435,19 +443,35 @@ class GeneralLoops:
         """
         waiting = [item for item in target.get("loops", ()) if "callee" not in item
                    and item["limit"][0] == "length" and "bound" not in item]
-        if not waiting or caller["index"]:
+        if not waiting:
             return
+        root = next(iter(self.functions.values()))
         texts, tables = [], []
         for arg in args:
             if not self.is_bytes(arg["type_id"]):
                 continue
             slot = self.bindings[arg["symbol"]]["slot"] if arg["kind"] == 17 and arg["symbol"] in self.bindings else None
-            if slot in caller["slots"]:
-                texts.append(["length", caller["slots"].index(slot)])
-            elif arg["kind"] == 22:
-                _, layout = self.table(self.node(arg["left"]), scope)
-                record, field = self.table_source(caller, layout)
-                tables.append(["rows", record, field])
+            if slot is not None:
+                if caller is root and slot in root["slots"]:
+                    texts.append(["length", root["slots"].index(slot)])
+                continue
+            if arg["kind"] == 20:
+                # A part of a text that a callee returns.
+                called = self.node(self.symbols[arg["symbol"]]["node"])
+                arg = next((m for m in self.below(self.node(called["right"])) if m["kind"] == 23), arg)
+            base = self.node(arg["left"]) if arg["kind"] == 23 else None
+            if base and base["kind"] == 17 and base["symbol"] in self.bindings:
+                # A part of a slice is never longer than the slice.
+                slot = self.bindings[base["symbol"]]["slot"]
+                if caller is root and slot in root["slots"]:
+                    tables.append(["length", root["slots"].index(slot)])
+            elif base and base["kind"] in (18, 21):
+                _, layout = self.table(base, {*self.bindings})
+                shared = caller is root or (caller.get("projected") and root.get("projected")
+                                            and caller["projected"]["id"] == root["projected"]["id"])
+                if shared:
+                    record, field = self.table_source(caller, layout)
+                    tables.append(["rows", record if caller is root else root["slots"][0], field])
         # Slices that are compared have one length, and that of a parameter is an input.
         for item in waiting:
             if texts or tables:
