@@ -26,12 +26,15 @@ fn main() {
     while i < requests.len {
         if i > 0 { out.push(0); }
         let id = if requests.len == 1 { "" } else { requests[i + 1] };
-        let steps = id.len > 0 && id[0] == '+';
-        let selected = if steps { id[1..] } else { id };
+        // A plus sign in front of the ID selects the general capture of loops,
+        // an equals sign the capture of one statement at a time.
+        let general = id.len > 0 && id[0] == '+';
+        let steps = id.len > 0 && id[0] == '=';
+        let selected = if general || steps { id[1..] } else { id };
         var same: Same[>..] = [];
         if steps { find_same(IR { nodes, tokens, symbols, types, literals, reports, steps }, same); }
         let ir = IR { nodes, tokens, symbols, types, literals, reports, steps, same };
-        lower(ir, target_index(requests, requests[i]), selected, out);
+        lower(ir, target_index(requests, requests[i]), selected, general, out);
         i += 2;
     }
     write_stdout(out);

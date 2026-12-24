@@ -39,6 +39,11 @@ inline fn title(f: Body&, text: const u8[:]) -> i64 { note(f, f.labels, text, 1)
 """
 TEXT = b"hey"
 COLUMNS = [("start", "i32"), ("operand", "i32"), ("opcode", "u8")]
+# An operand with an effect of its own is finished before the next effect.
+FIXED = ["f.depth = (bump(f, 1) + f.depth) + bump(f, 1);",
+         "if bump(f, 1) + f.depth < bump(f, 2) { control(f, 3); }",
+         "if (bump(f, 1) > 0 && f.depth < 3) == small(f, 1) { control(f, 3); }",
+         "f.labels.push(bump(f, kind) + (f.depth + bump(f, 1)) + f.depth);"]
 INPUTS = [(rec, kind) for rec in (False, True) for kind in (0, 1, 3, 4)]
 
 
@@ -69,7 +74,8 @@ class Gen:
             pick += ["p.limit", "p.sizes[1]", "p.sizes.len", "p.sizes[0] + f.depth"]
         if r.random() < 0.25:
             made = f"{r.choice(['bump(', 'saved(', 'size(p, '] if self.beside else ['bump(', 'saved('])}f, {self.value(names, True)})"
-            return r.choice([made, f"{made} + {r.choice(pick)}", f"{r.choice(pick)} + {made}", f"{made} + bump(f, 1)"])
+            return r.choice([made, f"{made} + {r.choice(pick)}", f"{r.choice(pick)} + {made}", f"{made} + bump(f, 1)",
+                             f"({made} + {r.choice(pick)}) + bump(f, 1)"])
         return r.choice(pick)
 
     def cond(self, names):
@@ -134,20 +140,18 @@ class Gen:
                     names.append(f"n{self.fresh}")
                 out.append(call + ";")
             elif kind == "if":
-                text = f"if {self.cond(names)} {{ {self.block(names, depth - 1, False, False)} }}"
+                text = f"if {self.cond(names)} {{ {self.block(names, depth - 1, final, results)} }}"
                 if r.random() < 0.5:
-                    text += f" else {{ {self.block(names, depth - 1, False, False)} }}"
+                    text += f" else {{ {self.block(names, depth - 1, final, results)} }}"
                 out.append(text)
             elif kind == "early":
                 inner = self.block(names, 0, False, False)
                 back = f"return {self.value(names)};" if results else "return;"
                 text = f"{{ {inner} {back} }}"
                 if r.random() < 0.5:
-                    other = self.block(names, 0, False, False)
-                    if "let " not in other:
-                        pair = [text, f"{{ {other} }}"]
-                        r.shuffle(pair)
-                        text = " else ".join(pair)
+                    pair = [text, f"{{ {self.block(names, 0, False, False)} }}"]
+                    r.shuffle(pair)
+                    text = " else ".join(pair)
                 out.append(f"if {self.cond(names)} {text}")
         return " ".join(out)
 
@@ -169,7 +173,10 @@ def arguments(beside):
 
 def program(seed, count):
     rng, text, names = random.Random(seed), HEADER, []
-    for at in range(count):
+    for at, body in enumerate(FIXED):
+        text += f"fn t{at}(f: Body&, kind: i64) {{ control(f, 11); {body} }}\n"
+        names.append((f"t{at}", False, None))
+    for at in range(len(FIXED), count):
         results = rng.random() < 0.4
         beside = rng.choice([None, "before", "after"])
         worded = rng.random() < 0.3
@@ -241,7 +248,7 @@ def state(observed, rec, depth, events, code, labels):
 def generated(ir, name, root, steps):
     """The model of a function from the other reader, or None if it refuses."""
     raw = json.dumps(ir).encode()
-    out = subprocess.run([*extractor.command(len(raw)), name, f"{'+' if steps else ''}{root}"], input=raw, capture_output=True)
+    out = subprocess.run([*extractor.command(len(raw)), name, f"{'=' if steps else ''}{root}"], input=raw, capture_output=True)
     return out.stdout.decode() if out.returncode == 0 else None
 
 

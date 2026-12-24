@@ -17,6 +17,7 @@ from pathlib import Path
 from threading import Lock
 
 import proof_search
+from proof_stages import Stages
 from proof_terms import FUNCTION, Book, Neutral, Term, Unsupported, natural, variables, wrap
 from trusted.capture import spare_room
 
@@ -733,7 +734,7 @@ def writes_record(capture):
 
 def stepwise(capture):
     """A function that was read one statement at a time, with the callees that write its record."""
-    return bool(capture.emission and capture.emission.get("steps"))
+    return bool(capture.emission and capture.emission.get("procedure"))
 
 
 def eligible(capture, contracts):
@@ -833,7 +834,7 @@ def execution(book, capture, wasm):
     source_value = book.invoke("Goose_3a_eval", (tree, env, wrap("Semantics_3a_Modulo", modulus)))
     term = machine.obligation("Target.execution", book.quote(compiled), book.quote(source_value))
     if stepwise(capture):
-        helpers, term = joined(capture, wasm, vs, machine.params, term, *run)
+        helpers, term = joined(book, capture, wasm, vs, machine.params, term, *run)
         machine.helpers.extend(helpers)
     duplicate = "".join(f"  +{n} = {n}\n" for n in ps)
     start = IMPORTS + "import ./Wasm.bend as W\nimport ./Target.bend as Target\n"
@@ -1010,10 +1011,37 @@ def started(book, capture, wasm, names):
     begun = book.invoke("ProcedureRun_3a_begun", (
         natural(how["depth"]), program[0], locals_, abstract("m"), program[1], order,
         room, natural(how["stack"]), book.unquote(record), book.unquote(fields)))
-    return begun, (keys, place, record, fields)
+    if how["depth"] or "steps" not in capture.emission:
+        return begun, (keys, place, record, fields, (program, locals_, order))
+    return begun, (keys, place, record, fields, None)
 
 
-def joined(capture, wasm, names, types, run, keys, place, record, fields):
+def staged(book, how, types, wasm, given, args, names, record, fields, order, parts):
+    """The run through all callees, turn by turn, and the lemma that joins it to the compiled function."""
+    (code, plan), locals_, m = parts[0], parts[1], abstract("m")
+    fuel = book.quote(book.invoke("Nat.add", (book.invoke("Wasm_3a_code__size", (code,)), book.invoke("Wasm_3a_plan__size", (plan,))))).args[0]
+    stages = Stages(book, types)
+    walk = Term(".Wasm_3a_Walk", (
+        Term(".Wasm_3a_Resting", (Term(".Wasm_3a_EmptyStack"), book.quote(locals_), Term("#", (0,)), Term("#", (wasm["spare_bytes"],)))),
+        book.quote(code), book.quote(plan), Term(".Nil")))
+    frame = (Term("#", (how["depth"],)), record, fields, book.quote(parts[2]), m, Term("#", (how["stack"],)))
+    proof, result = stages.prove(fuel, walk, frame)
+    here = stages.spell(walk)
+    binders = ", ".join(f"+{n}: {types[n]}" for n in [*names, "m"])
+    head = here.args[1].pretty()
+    helpers = [
+        *stages.definitions(), *stages.helpers,
+        f"def turns() -> {{{fuel}n == Nat.add(W.code_size(Target.code()),W.plan_size(Target.plan())) : Nat}}:\n  {{==}}",
+        f"def same() -> {{{head} == Target.code() : W.Code}}:\n  {{==}}",
+        f"def inputs({binders}) ->\n  {{{walk.args[0].args[1].pretty()} == Target.inputs({', '.join(names)}) : W.Locals}}:\n  {{==}}",
+        f"def planned() -> {{{walk.args[2].pretty()} == Target.plan() : W.Plan}}:\n  {{==}}",
+    ]
+    joined = (f"P.spelled({given},{fields.pretty()},{fuel}n,{head},{walk.args[0].args[1].pretty()},{walk.args[2].pretty()},\n"
+              f"    {result.pretty()},turns(),same(),inputs({args}),planned(),\n    {proof})")
+    return helpers, joined, result
+
+
+def joined(book, capture, wasm, names, types, run, keys, place, record, fields, parts):
     """Join the stack check, the record's place and the run. Each is a lemma, so the kernel evaluates it once."""
     how, args = wasm["procedure"], ", ".join([*names, "m"])
     binders = ", ".join(f"+{n}: {types[n]}" for n in [*names, "m"])
@@ -1022,7 +1050,14 @@ def joined(capture, wasm, names, types, run, keys, place, record, fields):
     given = (f"{how['depth']}n,Target.code(),{inputs},m,Target.plan(),[{', '.join(f'{k}n' for k in keys)}],"
              f"{spare_room(wasm)},{how['stack']}n,{record.pretty()}")
     lemma = "opened(" if len(capture.records) == 1 else f"opened_beside({place}n,"
+    before = []
+    if parts:
+        before, whole, result = staged(book, how, types, wasm, given, args, names, record, fields, keys, parts)
+        before.append(f"def agreed({binders}) ->\n  {{{result.pretty()} ==\n    {source} : S.Value}}:\n  {run}")
+        run = (f"Equal.trans(S.Value,P.begun({given},{fields.pretty()}),\n    {result.pretty()},\n    {source},\n"
+               f"    {whole},\n    agreed({args}))")
     helpers = [
+        *before,
         f"def place({binders}) ->\n  {{W.get({inputs},{place}n) == W.Record{{{record.pretty()},0n,{fields.pretty()}}} : W.Slot}}:\n  {{==}}",
         f"def stack() -> {{Nat.is_le(W.stack_need(Target.code()),{how['stack']}n) == True{{}} : Bool}}:\n  {{==}}",
         f"def ran({binders}) ->\n  {{P.begun({given},{fields.pretty()}) ==\n    {source} : S.Value}}:\n  {run}",

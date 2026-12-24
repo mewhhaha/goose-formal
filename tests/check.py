@@ -158,7 +158,7 @@ export fn sample(code: u8, pending: bool) -> i64 {
     # value untouched. It cannot be treated as a read-only input.
     path.write_text(path.read_text().replace("const Token&", "Token&")
                     .replace("if carry(t)", "t.unused += 1; if carry(t)"))
-    verify(path, "current", ROOT / "examples/records/kind", failure="read-only record")
+    verify(path, "current", ROOT / "examples/records/kind", failure="expected one final result")
     print("Record reads through a direct reborrow passed and an unmodeled store was rejected")
 
 
@@ -1530,6 +1530,9 @@ def compiler_runtime(name, folder):
     elif name == "opt_len_target_into":
         import record_answers
         record_answers.len_target(folder)
+    elif name == "opt_length_le":
+        import length_le
+        length_le.check(folder, GOOSEW)
     elif name == "opt_sym_const_ub":
         import constant_bound
         constant_bound.check(folder, GOOSEW)
@@ -1568,6 +1571,9 @@ def compiler_runtime(name, folder):
     elif name in ("cg_begin", "cg_end"):
         import procedures
         procedures.check(folder)
+    elif name == "cg_mark_publications":
+        import procedures
+        procedures.beside(folder)
     elif name in decimal_compiled.CASES:
         decimal_compiled.check(folder)
     elif name in buffer_writers.CASES:
@@ -4141,6 +4147,54 @@ def changed_store(work, folder):
     print("A re-encoded store of the wrong cursor position failed execution equivalence")
 
 
+def check_jobs():
+    jobs = int(os.environ.get("CI_CHECK_JOBS", "1"))
+    if not 1 <= jobs <= 4:
+        raise ValueError("CI_CHECK_JOBS must be between 1 and 4")
+    return jobs
+
+
+def changed_selection(work):
+    select = work / "select"
+    shutil.copytree(ROOT / "examples/select", select)
+    mistranslation(work, verify(select / "select.goose", "select", select))
+    selection = verify(select / "select.goose", "select", select, "--wasm", "-O0")
+    run("node", ROOT / "tests/wasm.mjs", selection)
+    replay_checks(work, selection, select / "select.goose")
+
+
+def overlapping(work, checks):
+    """Run independent checks side by side, and name each one that fails.
+
+    A check comes with its arguments. Everywhere in them, `work` becomes a
+    folder of its own. Only CI overlaps checks. Each one then has its own
+    process and one proof worker, so it shares neither files nor patched state.
+    """
+    from tools import workers
+    jobs = check_jobs()
+
+    def run_check(item):
+        fn, *args = item
+        name = f"{fn.__module__}_{fn.__name__}"
+        folder = work / name
+        folder.mkdir()
+        if jobs > 1:
+            os.environ["GOOXEDO_JOBS"] = "1"
+        try:
+            with phase("core", case=f"core_checks:{name}"):
+                fn(*(folder if arg is work else arg for arg in args))
+        except Exception:
+            traceback.print_exc()
+            raise
+
+    if jobs == 1:
+        for item in checks:
+            run_check(item)
+        return
+    for _ in workers.settled(workers.ordered(workers.attempt(run_check, Exception), checks, jobs), AssertionError):
+        pass
+
+
 def core_checks(work):
     import wasm_immediates
     import wasm_control
@@ -4168,60 +4222,58 @@ def core_checks(work):
     import linkage
     import private_loops
     import field_order
-    wasm_immediates.check(work)
-    wasm_control.check(work)
-    wasm_rules.check(work)
-    forged_operands.check(work)
-    linkage.check(work, GOOSEW)
-    field_order.check()
-    binary.check(work, GOOSEW)
-    private_loops.verify()
-    select = work / "select"
-    shutil.copytree(ROOT / "examples/select", select)
-    mistranslation(work, verify(select / "select.goose", "select", select))
-    selection = verify(select / "select.goose", "select", select, "--wasm", "-O0")
-    run("node", ROOT / "tests/wasm.mjs", selection)
-    replay_checks(work, selection, select / "select.goose")
-    returning_branches(work)
-    module_flags(work)
-    law_files(work)
-    draft_checks(work)
-    output_law(work)
-    checkpoints(work)
-    automatic_checks(work)
-    automatic_table(work)
-    dependent_queries(work)
-    compact_masks(work)
     import fixed_writers
-    fixed_writers.check_constants(work)
     import conditional_pair
-    updates = work / "conditional-pair"
-    updates.mkdir()
-    conditional_pair.check(updates)
-    layout_flags.verify()
-    receiver_queries.verify()
-    layout_choices.verify()
-    layout_updates.verify()
-    table_roles.verify()
-    marked_walk.verify()
-    table_budgets.verify(GOOSEW)
-    record_transfer.verify(work, GOOSEW)
-    scan_flags.examples()
-    condition_effects.verify()
-    scan_flags.unsupported(work, GOOSEW)
-    fall_through.verify()
-    fall_through.refused(work, GOOSEW)
-    record_positions.verify()
-    record_positions.positions(work, GOOSEW)
-    record_values.verify()
-    record_values.unsupported(work, GOOSEW)
-    record_values.conditions(work)
-    hash_type.embedded()
-    pair_writes.verify()
-    record_answers.verify(work, GOOSEW)
-    root_writer.names(work, GOOSEW)
-    root_writer.continued(work)
-    defaults.verify()
+    import loop_writers
+    overlapping(work, [
+        (wasm_immediates.check, work),
+        (wasm_control.check, work),
+        (wasm_rules.check, work),
+        (forged_operands.check, work),
+        (linkage.check, work, GOOSEW),
+        (field_order.check,),
+        (binary.check, work, GOOSEW),
+        (private_loops.verify,),
+        (changed_selection, work),
+        (returning_branches, work),
+        (module_flags, work),
+        (law_files, work),
+        (draft_checks, work),
+        (output_law, work),
+        (checkpoints, work),
+        (automatic_checks, work),
+        (automatic_table, work),
+        (dependent_queries, work),
+        (compact_masks, work),
+        (fixed_writers.check_constants, work),
+        (conditional_pair.check, work),
+        (layout_flags.verify,),
+        (receiver_queries.verify,),
+        (layout_choices.verify,),
+        (layout_updates.verify,),
+        (table_roles.verify,),
+        (marked_walk.verify,),
+        (table_budgets.verify, GOOSEW),
+        (record_transfer.verify, work, GOOSEW),
+        (scan_flags.examples,),
+        (condition_effects.verify,),
+        (scan_flags.unsupported, work, GOOSEW),
+        (fall_through.verify,),
+        (fall_through.refused, work, GOOSEW),
+        (loop_writers.verify,),
+        (loop_writers.refused, work, GOOSEW),
+        (record_positions.verify,),
+        (record_positions.positions, work, GOOSEW),
+        (record_values.verify,),
+        (record_values.unsupported, work, GOOSEW),
+        (record_values.conditions, work),
+        (hash_type.embedded,),
+        (pair_writes.verify,),
+        (record_answers.verify, work, GOOSEW),
+        (root_writer.names, work, GOOSEW),
+        (root_writer.continued, work),
+        (defaults.verify,),
+    ])
 
 
 ARITHMETIC_CHECKS = (decimal_writer, unsigned_division, signed_products, decimal_digits, signed_division,
@@ -4240,9 +4292,7 @@ def arithmetic_check(name, work):
 def arithmetic_checks(work):
     # Only CI overlaps these. Each check gets its own process and directory,
     # so it shares neither files nor patched state. Any failure propagates.
-    jobs = int(os.environ.get("CI_ARITHMETIC_JOBS", "1"))
-    if not 1 <= jobs <= 4:
-        raise ValueError("CI_ARITHMETIC_JOBS must be between 1 and 4")
+    jobs = check_jobs()
     if jobs == 1:
         for check in ARITHMETIC_CHECKS:
             with phase("arithmetic", case=f"arithmetic_checks:{check.__name__}"):
@@ -4316,6 +4366,8 @@ def writer_checks(work):
     record_writers.check()
     import procedure_sources
     procedure_sources.check(GOOSEW)
+    import step_sources
+    step_sources.check(GOOSEW)
     import emission_stack
     emission_stack.verify()
     import record_output
@@ -4328,6 +4380,12 @@ def writer_checks(work):
     nested_entry.fixture()
     import nested_scans
     nested_scans.fixture(GOOSEW)
+    import each_condition
+    each_condition.verify()
+    import loop_sources
+    loop_sources.verify(GOOSEW)
+    import loop_limits
+    loop_limits.fixture(GOOSEW)
     checked_casts(work)
     import list_links
     list_links.fixture(work)

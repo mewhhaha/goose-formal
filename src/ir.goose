@@ -225,7 +225,8 @@ fn mark_reports(nodes: const Node[:], tokens: const Token[:], symbols: const Sym
             var id = todo.pop();
             while id >= 0 {
                 let n = nodes[id];
-                if n.left >= 0 { todo.push(n.left); }
+                // A body that the compiler has not parsed keeps a token there.
+                if n.left >= 0 && n.kind != N_BLOCK { todo.push(n.left); }
                 if n.right >= 0 { todo.push(n.right); }
                 if n.third >= 0 { todo.push(n.third); }
                 if n.first >= 0 { todo.push(n.first); }
