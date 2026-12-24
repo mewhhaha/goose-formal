@@ -195,6 +195,8 @@ def plugged(+e: G.Expr,+m: R.Moves,+links: Nat,+child: G.Expr) ->
     case G.Below{+a,+b,+c,+d,+e}: {==}
     case G.ChildLists{+a,+b,+c,+d,+e}: {==}
     case G.ShortCells{+a,+b,+c}: {==}
+    case G.Negatives{+a,+b,+c}: {==}
+    case G.SingleCells{+a,+b}: {==}
     case G.Reaches{+a,+b,+c,+d,+e,+f}: {==}
     case G.Ends{+a,+b,+c,+d}: {==}
     case G.Tours{+a,+b,+c,+d,+e}: {==}
@@ -404,6 +406,8 @@ def kept(+e: G.Expr,+m: R.Names,+links: Nat,+child: G.Expr,+ok: Holds(R.good(e,m
     case G.Below{+a,+b,+c,+d,+e}: U.impossible(Holds(R.good(G.plug(G.Below{a,b,c,d,e},links,child),m)),ok)
     case G.ChildLists{+a,+b,+c,+d,+e}: U.impossible(Holds(R.good(G.plug(G.ChildLists{a,b,c,d,e},links,child),m)),ok)
     case G.ShortCells{+a,+b,+c}: U.impossible(Holds(R.good(G.plug(G.ShortCells{a,b,c},links,child),m)),ok)
+    case G.Negatives{+a,+b,+c}: U.impossible(Holds(R.good(G.plug(G.Negatives{a,b,c},links,child),m)),ok)
+    case G.SingleCells{+a,+b}: U.impossible(Holds(R.good(G.plug(G.SingleCells{a,b},links,child),m)),ok)
     case G.Reaches{+a,+b,+c,+d,+e,+f}: U.impossible(Holds(R.good(G.plug(G.Reaches{a,b,c,d,e,f},links,child),m)),ok)
     case G.Ends{+a,+b,+c,+d}: U.impossible(Holds(R.good(G.plug(G.Ends{a,b,c,d},links,child),m)),ok)
     case G.Tours{+a,+b,+c,+d,+e}: U.impossible(Holds(R.good(G.plug(G.Tours{a,b,c,d,e},links,child),m)),ok)
