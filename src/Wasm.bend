@@ -24,6 +24,16 @@ type Instr is Data:
   ReadFrame{}
   WriteFrame{}
   ReadLimit{}
+  # Global 3 counts the channels of the data stack that are in use.
+  ReadChannels{}
+  WriteChannels{}
+  # The fixed code that takes a channel, clears a header in the frame and
+  # sets the length to the number of literal elements, and the end of that
+  # setup. The fields are the locals that it uses, the source line as
+  # seven-bit groups and the three failure handlers.
+  OpenList{copy: Nat, header: Nat, block: Nat, low: Nat, size: Nat, none: Nat, count: Nat,
+           line: List<&2,Nat>, channels: Immediate, memory: Immediate, full: Immediate}
+  ListReady{header: Nat, size: Nat, block: Nat}
   ReadAliases{}
   RestoreAliases{}
   ReadBuckets{}
@@ -194,6 +204,32 @@ type PushPart is Data:
   Moved{}
   Grown{}
 
+# A growing local array of i64 elements. The first group describes where a
+# run stands: before the array is opened, while it is set up, between two
+# pushes with a number of literal elements still to come, after the store of
+# an element, after the cursor has moved past it, and after the array is
+# closed. The second group is what the code can hold in a local: global 3 on
+# entry, the two temporaries of the setup, the control block and the words
+# read from it or from the header. A word that a push changes carries the
+# number of pushes that ran before the read in the current round.
+type ListPart is Data:
+  ListBefore{}
+  ListSetUp{count: Nat}
+  ListOpen{owed: Nat}
+  ListStored{owed: Nat, value: Nat}
+  ListCounted{value: Nat}
+  ListClosed{}
+  ListChannels{}
+  ListInitial{}
+  ListStart{}
+  ListBlock{}
+  ListLowEdge{}
+  ListCursor{pushes: Nat}
+  ListBeyond{pushes: Nat}
+  ListSpace{pushes: Nat}
+  ListTotal{pushes: Nat}
+  ListLonger{pushes: Nat}
+
 # Symbolic quantities in one enlargement of an embedded array. The array
 # owns its pool, so the pool cursor is the end of its last element. The
 # positions of a fill loop are relative to the element being visited.
@@ -342,6 +378,8 @@ type Slot is Data:
   Building{stride: Nat, limit: Nat, layout: Slot, columns: Slot, rows: List<&2,List<&2,Nat>>, cells: List<&2,S.Cell>, copied: Bool, added: List<&2,List<&2,S.Cell>>}
   RefWord{address: Nat, key: Nat, value: Nat}
   Existing{index: Nat, columns: Slot, offset: Nat}
+  # Part of a growing local array.
+  Listed{list: ListPart}
   # Part of a push into an embedded array of integers.
   Append{part: PushPart}
   Changed{index: Nat, ordinal: Nat, value: Nat}
@@ -7888,3 +7926,190 @@ def run_values(+code: Code, +ls: Locals, m: Nat) -> S.Value:
   frame : State = Writing{Saved{},Nil{},Nil{},0n,0n,0n,Area{0n,BaseLocals{},Unknown{}}}
   start : Flow = Run{ls,EmptyStack{},Stores{prepare(ls,initial(get(ls,0n))),frame}}
   observe_values(drive(~values_step,~values_loop,code,start,m,10n,10n,allowance(code)))
+
+# A read-only function can build one growing array of its own. The array
+# lies in a channel of the data stack, its header in the stack frame. No
+# other memory of the run can lie there, because the channel was free. The
+# record state of the pair keeps the elements, the phase of a push and the
+# address of the header, the other state is that of the function.
+#
+# A channel ends when its memory is full, and memory can fail to grow. Both
+# stop the program. The rules assume that neither happens, like the page
+# check of a stack frame. A push only appends, so the elements in an earlier
+# read of the header stay valid while the array is open.
+def work_state(+part: ListPart, rows: List<&2,List<&2,Nat>>, pushes: Nat, home: Slot, base: State) -> State:
+  Stores{Revising{Listed{part},rows,pushes,home},base}
+
+def opened_list(+count: Nat, +size: Nat, +block: Nat, home: Slot, copied: Slot, ls: Locals, base: State) -> Flow:
+  match home copied base:
+    case Frame{+at} Frame{+same} Copying{sp,+top,fields}:
+      locals : Locals = SetAt{size,Listed{ListInitial{}},SetAt{block,Listed{ListStart{}},ls}}
+      Bool.pick(Flow,Bool.and(Nat.is_eq(at,same),room(at,24n,top)),
+        Run{locals,EmptyStack{},work_state(ListSetUp{count},Nil{},0n,Frame{at},Copying{sp,top,fields})},Trap{})
+    case _ _ _: Trap{}
+
+def ready_list(home: Slot, header: Slot, size: Slot, block: Slot, count: Nat, ls: Locals, base: State) -> Flow:
+  match home header size block:
+    case Frame{+at} Frame{+same} Listed{ListInitial{}} Listed{ListStart{}}:
+      Bool.pick(Flow,Nat.is_eq(at,same),Run{ls,EmptyStack{},work_state(ListOpen{count},Nil{},0n,Frame{at},base)},Trap{})
+    case _ _ _ _: Trap{}
+
+# The packed length and address of the elements between two pushes.
+def work_rows(xs: List<&2,List<&2,Nat>>) -> Slot:
+  Rows{0n,8n,Column{0n,0n,Word{},Unknown{}},xs}
+
+def work_home(home: Slot, at: Nat) -> Bool:
+  match home:
+    case Frame{n}: Nat.is_eq(n,at)
+    case _: False{}
+
+def work_header(i: Instr, mine: Bool, ls: Locals, s: Stack, +part: ListPart, +xs: List<&2,List<&2,Nat>>, +pushes: Nat,
+                home: Slot, base: State) -> Flow:
+  match i mine part:
+    case Load32{20n} True{} part: Run{ls,Push{Flag{False{}},s},work_state(part,xs,pushes,home,base)}
+    case Load32{8n} True{} part: Run{ls,Push{Listed{ListBlock{}},s},work_state(part,xs,pushes,home,base)}
+    case Load32{4n} True{} ListOpen{0n}: Run{ls,Push{Listed{ListTotal{pushes}},s},work_state(ListOpen{0n},xs,pushes,home,base)}
+    case Load64{} True{} ListOpen{0n}: Run{ls,Push{work_rows(xs),s},work_state(ListOpen{0n},xs,pushes,home,base)}
+    case _ _ _: Trap{}
+
+# The cursor moves past the element. For a literal the length already
+# includes it.
+def work_moved(part: ListPart, same: Bool, ls: Locals, s: Stack, xs: List<&2,List<&2,Nat>>, pushes: Nat,
+               home: Slot, base: State) -> Flow:
+  match part same:
+    case ListStored{0n,x} True{}: Run{ls,s,work_state(ListCounted{x},xs,pushes,home,base)}
+    case ListStored{1n+k,x} True{}:
+      Run{ls,s,work_state(ListOpen{k},S.extend_cells(xs,S.Scalar{x} <> Nil{}),1n+pushes,home,base)}
+    case _ _: Trap{}
+
+def work_longer(part: ListPart, mine: Bool, same: Bool, ls: Locals, s: Stack, xs: List<&2,List<&2,Nat>>, pushes: Nat,
+                home: Slot, base: State) -> Flow:
+  match part mine same:
+    case ListCounted{x} True{} True{}:
+      Run{ls,s,work_state(ListOpen{0n},S.extend_cells(xs,S.Scalar{x} <> Nil{}),1n+pushes,home,base)}
+    case _ _ _: Trap{}
+
+def work_element(part: ListPart, same: Bool, x: Nat, ls: Locals, s: Stack, xs: List<&2,List<&2,Nat>>, pushes: Nat,
+                 home: Slot, base: State) -> Flow:
+  match part same:
+    case ListOpen{k} True{}: Run{ls,s,work_state(ListStored{k,x},xs,pushes,home,base)}
+    case _ _: Trap{}
+
+def work_close(part: ListPart, xs: List<&2,List<&2,Nat>>, ls: Locals, base: State) -> Flow:
+  match part:
+    case ListBefore{}: Run{ls,EmptyStack{},work_state(ListBefore{},xs,0n,Unknown{},base)}
+    case ListOpen{0n}: Run{ls,EmptyStack{},work_state(ListClosed{},Nil{},0n,Unknown{},base)}
+    case ListClosed{}: Run{ls,EmptyStack{},work_state(ListClosed{},Nil{},0n,Unknown{},base)}
+    case _: Trap{}
+
+# Nothing else may write memory. The frame stays as it is while the array is
+# open. Afterwards an old address could lead into the free channel, so there
+# is no further access to memory.
+def is_load(i: Instr) -> Bool:
+  match i:
+    case Load8{}: True{}
+    case LoadS16{}: True{}
+    case LoadU16{}: True{}
+    case LoadPair{}: True{}
+    case Load32{_}: True{}
+    case Load64{}: True{}
+    case LoadField{_,_}: True{}
+    case LoadBytes64{}: True{}
+    case _: False{}
+
+def work_allows(+i: Instr, part: ListPart) -> Bool:
+  match i part:
+    case ReadFrame{} ListBefore{}: True{}
+    case WriteFrame{} ListBefore{}: True{}
+    case ReadFrame{} ListClosed{}: True{}
+    case WriteFrame{} ListClosed{}: True{}
+    case op ListClosed{}: Bool.and(Bool.not(is_load(op)),reads_only(Step{op,End{}}))
+    case op _: reads_only(Step{op,End{}})
+
+def work_step(+i: Instr, +s: Stack, +ls: Locals, +part: ListPart, +xs: List<&2,List<&2,Nat>>, +pushes: Nat,
+              +home: Slot, +base: State, +m: Nat, +budget: Nat) -> Flow:
+  match i s part:
+    case ReadChannels{} t ListBefore{}: Run{ls,Push{Listed{ListChannels{}},t},work_state(part,xs,pushes,home,base)}
+    case ReadChannels{} t _: Trap{}
+    case WriteChannels{} Push{Listed{ListChannels{}},EmptyStack{}} part: work_close(part,xs,ls,base)
+    case OpenList{copy,header,block,low,size,none,count,line,a,b,c} EmptyStack{} ListBefore{}:
+      old : Locals = SetAt{none,Unknown{},SetAt{low,Unknown{},ls}}
+      opened_list(count,size,block,get(ls,header),get(ls,copy),old,base)
+    case ListReady{header,size,block} EmptyStack{} ListSetUp{count}:
+      ready_list(home,get(ls,header),get(ls,size),get(ls,block),count,ls,base)
+    case Load32{0n} Push{Listed{ListBlock{}},t} ListOpen{k}: Run{ls,Push{Listed{ListCursor{pushes}},t},work_state(part,xs,pushes,home,base)}
+    case Load32{8n} Push{Listed{ListBlock{}},t} ListOpen{k}: Run{ls,Push{Listed{ListLowEdge{}},t},work_state(part,xs,pushes,home,base)}
+    case Lt32{} Push{Listed{ListLowEdge{}},Push{Listed{ListCursor{_}},t}} _: Run{ls,Push{Flag{False{}},t},work_state(part,xs,pushes,home,base)}
+    case Gt32{} Push{Listed{ListBlock{}},Push{Listed{ListCursor{_}},t}} _: Run{ls,Push{Flag{False{}},t},work_state(part,xs,pushes,home,base)}
+    case Sub32{} Push{Listed{ListCursor{n}},Push{Listed{ListBlock{}},t}} _: Run{ls,Push{Listed{ListSpace{n}},t},work_state(part,xs,pushes,home,base)}
+    case Extend32{} Push{Listed{ListSpace{n}},t} _: Run{ls,Push{Listed{ListSpace{n}},t},work_state(part,xs,pushes,home,base)}
+    case Gt64{} Push{Listed{ListSpace{n}},Push{Long{8n},t}} _: Run{ls,Push{Flag{False{}},t},work_state(part,xs,pushes,home,base)}
+    case Add32{} Push{Offset{8n},Push{Listed{ListCursor{n}},t}} _: Run{ls,Push{Listed{ListBeyond{n}},t},work_state(part,xs,pushes,home,base)}
+    case Gt32{} Push{Capacity{},Push{Listed{ListBeyond{_}},t}} _: Run{ls,Push{Flag{False{}},t},work_state(part,xs,pushes,home,base)}
+    case Add32{} Push{Flag{True{}},Push{Listed{ListTotal{n}},t}} _: Run{ls,Push{Listed{ListLonger{n}},t},work_state(part,xs,pushes,home,base)}
+    case Store64{} Push{Long{x},Push{Listed{ListCursor{n}},t}} part:
+      work_element(part,Nat.is_eq(n,pushes),x,ls,t,xs,pushes,home,base)
+    case Store64{} Push{Extended{x},Push{Listed{ListCursor{n}},t}} part:
+      work_element(part,Nat.is_eq(n,pushes),x,ls,t,xs,pushes,home,base)
+    case Store32{0n} Push{Listed{ListBeyond{n}},Push{Listed{ListBlock{}},t}} part:
+      work_moved(part,Nat.is_eq(n,pushes),ls,t,xs,pushes,home,base)
+    case Store32{4n} Push{Listed{ListLonger{n}},Push{Frame{at},t}} part:
+      work_longer(part,work_home(home,at),Nat.is_eq(n,pushes),ls,t,xs,pushes,home,base)
+    case op Push{Frame{at},t} part:
+      Bool.pick(Flow,is_load(op),work_header(op,work_home(home,at),ls,t,part,xs,pushes,home,base),
+        Bool.pick(Flow,work_allows(op,part),beside(Revising{Listed{part},xs,pushes,home},advance_step(op,Push{Frame{at},t},ls,base,m,budget)),Trap{}))
+    case op stack part:
+      Bool.pick(Flow,work_allows(op,part),beside(Revising{Listed{part},xs,pushes,home},advance_step(op,stack,ls,base,m,budget)),Trap{})
+
+def work_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
+  match state:
+    case Stores{Revising{Listed{part},xs,pushes,home},base}: work_step(i,s,ls,part,xs,pushes,home,base,m,budget)
+    case _: Trap{}
+
+# Forget what a local knows about a push. The count of pushes then starts
+# again in every round, so that all rounds start from states of one form.
+def work_local(value: Slot) -> Slot:
+  match value:
+    case Listed{ListChannels{}}: Listed{ListChannels{}}
+    case Listed{_}: Unknown{}
+    case other: other
+
+def work_recent(n: Nat, +ls: Locals, base: Locals) -> Locals:
+  match n:
+    case 0n: base
+    case 1n+ +i: SetAt{i,work_local(get(ls,i)),work_recent(i,ls,base)}
+
+def work_round(+width: Nat, +ls: Locals, state: State) -> Flow:
+  match state:
+    case Stores{Revising{part,xs,pushes,home},base}:
+      Run{work_recent(width,ls,shared(ls)),EmptyStack{},Stores{Revising{part,xs,0n,home},base}}
+    case _: Trap{}
+
+def work_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
+  match body:
+    case Step{Get{width},End{}}: work_round(width,ls,state)
+    case other: bounded(other,ls,state,first,m,limit)
+
+# The array is closed and the frame released on every path to the end. The
+# answer is a number or a flag, never a view into the array.
+def work_answer(stack: Stack) -> Bool:
+  match stack:
+    case Push{Flag{_},EmptyStack{}}: True{}
+    case Push{Small{_},EmptyStack{}}: True{}
+    case Push{Full32{_},EmptyStack{}}: True{}
+    case Push{Long{_},EmptyStack{}}: True{}
+    case Push{Extended{_},EmptyStack{}}: True{}
+    case _: False{}
+
+def observe_list(f: Flow) -> S.Value:
+  match f:
+    case Run{ls,+s,Stores{Revising{Listed{ListBefore{}},xs,pushes,home},Plain{Saved{}}}}:
+      S.choose(S.bit(work_answer(s)),result(s),S.Fault{})
+    case Run{ls,+s,Stores{Revising{Listed{ListClosed{}},xs,pushes,home},Plain{Saved{}}}}:
+      S.choose(S.bit(work_answer(s)),result(s),S.Fault{})
+    case Fork{b,yes,no}: S.choose(S.bit(b),observe_list(yes),observe_list(no))
+    case _: S.Fault{}
+
+def listing(+code: Code, +ls: Locals, +m: Nat, width: Nat, trips: Trips, callees: Callees) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},work_state(ListBefore{},Nil{},0n,Unknown{},prepare(ls,initial(get(ls,0n))))}
+  observe_list(drive(~work_advance,~work_loop,with_trips(code,width,trips,callees),start,m,10n,10n,allowance(code)))

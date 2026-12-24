@@ -2797,7 +2797,7 @@ def float_frame(root, source):
 
 def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=None, walks=None, span=False,
                  breaks=False, nest=None, budgets=None, deep=None, limited=(), values=False, depth=False,
-                 limits=None):
+                 limits=None, listing=False):
     """Match the whole theorem, including quantifiers and all premises.
 
     Reconstruct the expected BendTT terms from the checked signature, without
@@ -2953,7 +2953,7 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
             limits = write_limits(wasm["loops"], root, callees, call=call,
                                   number=lambda n, term: nat(n) if term is None else constructor("Succ", term),
                                   plus=lambda a, b: f"(Nat.add {a} {b})")
-            runner = f"(Wasm_3a_looped Target_3a_code {slots} x{m} {' '.join(limits)})"
+            runner = f"(Wasm_3a_{'listing' if listing else 'looped'} Target_3a_code {slots} x{m} {' '.join(limits)})"
         elif budgets is not None:
             if any(type(b) is not str and b[0] not in tables for b in budgets):
                 raise ValueError("missing loop bound for a nested loop")
@@ -3193,7 +3193,8 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False):
                            *audited_bounds(capture["functions"]),
                            values=float_frame(root, source),
                            depth="depth" in root.get("fold", {}),
-                           limits=query_loops(capture["functions"])) if signature else {})
+                           limits=query_loops(capture["functions"]),
+                           listing=any("work_list" in fn for fn in capture["functions"])) if signature else {})
     if pin:
         checks["interpreters"] = reference.audit(folder, kernel, target is not None, scope is not None)
     if "\nMask_3a_signed__zero :" in kernel:

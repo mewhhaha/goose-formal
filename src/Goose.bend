@@ -67,6 +67,8 @@ type Expr is Data:
   EmptyView{}
   Literal{bytes: List<&2,Nat>}
   Append{buffer: Expr, bytes: Expr}
+  # A growing local array before its first element.
+  NoRows{}
   EmptyRow{}
   MaskWord{width: Nat}
   RowCell{value: Expr, rest: Expr}
@@ -473,6 +475,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.buffer(Nil{})
     case Append{x, y}:
       S.apply(~S.splice, execute(x, env, policy), execute(y, env, policy))
+    case NoRows{}:
+      S.table(Nil{})
     case EmptyRow{}:
       S.Good{S.PendingRow{Nil{}}}
     case MaskWord{width}:

@@ -702,7 +702,8 @@ class Capture:
             limits = write_limits(target["loops"], root, callees, call=call,
                                   number=lambda n, term: f"{n}n" + (f"+{term}" if term else ""),
                                   plus=lambda a, b: f"Nat.add({a}, {b})")
-            return f"W.looped({args}, {', '.join(limits)})"
+            runner = "listing" if any("work_list" in f for f in self.evidence["functions"]) else "looped"
+            return f"W.{runner}({args}, {', '.join(limits)})"
         if (budgets := loop_budgets(self.evidence["functions"])) is not None:
             budgets = ", ".join(b if type(b) is str else f"1n+S.rows(p{b[0]})" for b in budgets)
             ids = ", ".join(f"W.Groups{{{i & 127}n, {i >> 7}n}}" for i in target.get("rounds", []))
@@ -1165,6 +1166,7 @@ class Projection(GeneralLoops):
         self.symbols = ir["symbols"]
         self.bindings = {}
         self.local_rows = {}
+        self.local_lists = {}
         self.live_rows = {}
         self.borrowed_rows = {}
         self.flag_columns = set()
@@ -1739,6 +1741,8 @@ class Projection(GeneralLoops):
             base = n
             require(row(self.types, n["type_id"])["kind"] in (5, 6) or n["kind"] == 17 and n["symbol"] in self.views,
                     "expected table storage")
+        if base["kind"] == 17 and base["symbol"] in self.local_lists:
+            return self.local_list(base, scope)
         if base["kind"] == 17 and integer_slice(row(self.types, base["type_id"])):
             return self.term(base["id"], scope), self.table_layout(base["type_id"])
         if base["kind"] == 17 and base["type_id"] in self.row_slices:

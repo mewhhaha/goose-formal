@@ -206,6 +206,7 @@ def arms_at(+x: W.Slot,+s: W.Stack,+a: W.Code,+b: W.Code,+t: W.Code,+m: Nat,+ls:
     case W.Ceiling{}: reject_at(t,m,limit)
     case W.PageEnd{}: reject_at(t,m,limit)
     case W.PageStart{}: reject_at(t,m,limit)
+    case W.Listed{_}: reject_at(t,m,limit)
     case W.Append{_}: reject_at(t,m,limit)
     case W.OpaqueBit{}: reject_at(t,m,limit)
     case W.PageCount{}: reject_at(t,m,limit)
