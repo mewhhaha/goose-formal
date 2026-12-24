@@ -2,6 +2,7 @@ import lower;
 
 // Parse the checked tables once for a list of name and node-ID pairs.
 // A single name without its ID still selects from the entry module.
+// A plus sign before the ID asks for the reading one statement at a time.
 fn main() {
     let argv = args();
     if argv.len < 2 || (argv.len > 2 && argv.len % 2 == 0) {
@@ -20,12 +21,14 @@ fn main() {
     read_ir(text, requests, nodes, tokens, symbols, types, literals);
     var reports: bool[>..] = [];
     mark_reports(nodes, tokens, symbols, reports);
-    let ir = IR { nodes, tokens, symbols, types, literals, reports };
     var out: u8[>..] = [];
     var i = 0;
     while i < requests.len {
         if i > 0 { out.push(0); }
-        let selected = if requests.len == 1 { "" } else { requests[i + 1] };
+        let id = if requests.len == 1 { "" } else { requests[i + 1] };
+        let steps = id.len > 0 && id[0] == '+';
+        let selected = if steps { id[1..] } else { id };
+        let ir = IR { nodes, tokens, symbols, types, literals, reports, steps };
         lower(ir, target_index(requests, requests[i]), selected, out);
         i += 2;
     }

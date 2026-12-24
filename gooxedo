@@ -455,15 +455,23 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
     paths = [Path(p).resolve() for p in tables["sources"]]
     selectors = []
     indices = []
+    early = []
     for request, path in zip(requests, targets):
         if paths.count(path) != 1:
             raise ValueError(f"expected exactly one checked module for {path}")
         index = paths.index(path)
         indices.append(index)
         node = lookup.select(request.function, request.params, index)
-        selectors.extend([request.function, str(node["id"])])
+        # Whether the shapes of capture.py cover the function decides how both read it.
+        try:
+            captured = lookup.capture(request.function, request.params, index)
+        except ValueError:
+            captured = None
+        early.append(captured)
+        steps = captured is not None and "steps" in (captured.emission or {})
+        selectors.extend([request.function, "+" * steps + str(node["id"])])
     if archive:
-        modulecheck.require_selection(tables, map(int, selectors[1::2]), tree, complete)
+        modulecheck.require_selection(tables, [int(i.lstrip("+")) for i in selectors[1::2]], tree, complete)
         (archive / "Checked.json").write_bytes(ir)
     extractor_sha = digest(command[0].read_bytes())
     try:
@@ -471,7 +479,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
     except ValueError as error:
         if len(requests) != 1:
             raise
-        root = tables["nodes"][int(selectors[1])]
+        root = tables["nodes"][int(selectors[1].lstrip("+"))]
         token = tables["tokens"][root["token"]]
         where = f"{targets[0]}:{token['line']}:{token['column']}"
         raise ValueError(f"{where}: {requests[0].function}: {error}") from error
@@ -484,7 +492,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
     if paths[0] != source.resolve() or any(by_path.get(p) != value for p, value in initial.items()):
         raise ValueError("input changed during extraction")
     inputs = {name: by_path[p] for name, p in zip(tables["sources"], paths)}
-    checked = [lookup.capture(r.function, r.params, index) for r, index in zip(requests, indices)]
+    checked = [captured or lookup.capture(r.function, r.params, index) for captured, r, index in zip(early, requests, indices)]
     for request, captured in zip(requests, checked):
         reporter = captured.reporter if captured.report is not None else None
         if request.assumes != reporter:
