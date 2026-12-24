@@ -1706,6 +1706,9 @@ fn integer_width(ty: i64) -> i64 {
     return 0;
 }
 
+// Whether a call can pass this type for an i64 without a cast.
+fn widens_argument(ty: i64) -> bool { return ty == I32 || (ty >= U8 && ty < U64); }
+
 // Convert an operand to the wider type at which the checker compares or
 // adds it. Narrow signed fields keep their own width until they widen.
 recursive fn emit_promoted(c: Context, id: i64, target: i64, work: Work&, out: u8[>..]&) {
@@ -2710,7 +2713,7 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             while arg_id >= 0 && param_id >= 0 {
                 let formal = ir.types[ir.nodes[param_id].ty];
                 let actual = ir.types[ir.nodes[arg_id].ty];
-                let widen = ir.nodes[arg_id].ty == I32 && ir.nodes[param_id].ty == I64;
+                let widen = ir.nodes[param_id].ty == I64 && widens_argument(ir.nodes[arg_id].ty);
                 if ir.nodes[arg_id].ty != ir.nodes[param_id].ty && !widen &&
                    !(formal.kind == 7 && formal.flags == 4 && actual.kind == 7 && actual.flags == 0 &&
                      formal.element == actual.element && projected(ir, ir.nodes[param_id].ty)) &&
@@ -2754,11 +2757,10 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
                     // loop is a word already.
                     let bits = !widen && !(recursive_edge && work.deep) && (ir.nodes[param_id].ty == I64 || ir.nodes[param_id].ty == U64) && has_loop(ir, f) && work.extent < 0;
                     if bits { out.append("S.apply(~S.narrow, S.word(64n), "); }
-                    if widen { out.append("S.widen32("); }
                     let compact = !bits && !widen && ir.nodes[arg_id].kind == N_INTEGER &&
                                   wrapped_input(ir, f, ir.nodes[param_id]);
-                    expr(c, arg_id, work, out, false, false, -1, compact);
-                    if widen { out.push(')'); }
+                    if widen { emit_promoted(c, arg_id, I64, work, out); }
+                    else { expr(c, arg_id, work, out, false, false, -1, compact); }
                     if bits { out.push(')'); }
                 }
                 arg_id = ir.nodes[arg_id].next;
@@ -11916,7 +11918,6 @@ fn compute_locals(ir: IR, f: Node, bindings: Binding[>..]&, id: i64, final: bool
     let returns = contains_kind(ir, id, N_RETURN, N_RETURN);
     if count > 60 { reject(ir, ir.nodes[id], "too many locals"); }
     if returns && !final { reject(ir, ir.nodes[id], "return inside a nested branch"); }
-    if work.ordinal != 0 { reject(ir, ir.nodes[id], "expected loops in the checked function"); }
     work.memory = true;
     work.arithmetic = true;
     let targets = loop_targets(ir, id, bindings, -1);
@@ -12743,14 +12744,14 @@ fn emit_field_call(c: Context, id: i64, bytes: bool, work: Work&, out: u8[>..]&,
             out.append(str("v", slot));
         } else {
             let ty = given.ty;
-            // An i32 can stand for the i64 with the same value.
-            let widens = ir.steps && !bytes && ty == I32 && formal.ty == I64 && given.coerced < 0;
-            if ty != formal.ty && !widens || (ty != I64 && ty != BOOL && !(ir.steps && !bytes && step_value(ty)) && !((bytes || work.procedure) && ty >= 0 && byte_slice(ir.types[ty]))) {
+            // An i32 or a shorter unsigned number can stand for the i64 with the same value.
+            let widens = !bytes && widens_argument(ty) && formal.ty == I64 && given.coerced < 0;
+            if ty != formal.ty && !widens || (ty != I64 && ty != BOOL && !(ir.steps && !bytes && step_value(ty)) && !widens && !((bytes || work.procedure) && ty >= 0 && byte_slice(ir.types[ty]))) {
                 reject(ir, n, "expected i64 writer operand");
             }
             if bytes && prior >= 0 { field_operand(c, arg, work); }
             let compact = given.kind == N_INTEGER && wrapped_input(ir, f, formal);
-            if widens { widened(c, arg, work, out); }
+            if widens { emit_promoted(c, arg, I64, work, out); }
             else { expr(c, arg, work, out, false, false, -1, compact); }
         }
         arg = given.next;

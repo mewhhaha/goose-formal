@@ -482,11 +482,12 @@ class GeneralLoops:
         The first call decides for all. A limit that is too small only loses
         the proof, so nothing depends on this choice being right.
         """
+        root = next(iter(self.functions.values()))
+        self.settle_bounds(target, args, caller, root)
         waiting = [item for item in target.get("loops", ()) if "callee" not in item
                    and item["limit"][0] == "length" and "bound" not in item]
         if not waiting:
             return
-        root = next(iter(self.functions.values()))
         texts, tables = [], []
         for arg in args:
             if not self.is_bytes(arg["type_id"]):
@@ -513,21 +514,41 @@ class GeneralLoops:
                 if shared:
                     record, field = self.table_source(caller, layout)
                     tables.append(["rows", record if caller is root else root["slots"][0], field])
-        self.share_limit(target, args, texts, caller, root)
+        self.share_limit(target, args, caller)
         # Slices that are compared have one length, and that of a parameter is an input.
+        handed = [slot for slot in map(self.parameter_slot, args) if slot in caller["slots"]]
         for item in waiting:
-            if texts or tables:
+            if caller is not root and handed:
+                # The caller's own callers say which input this parameter is.
+                self.unsettled.setdefault(caller["root"], []).append((item, handed[0]))
+            elif texts or tables:
                 item["bound"] = (texts or tables)[0]
 
-    def share_limit(self, target, args, texts, caller, root):
+    def parameter_slot(self, arg):
+        """The slot of a text that is handed on under its name, or None."""
+        if self.is_bytes(arg["type_id"]) and arg["kind"] == 17 and arg["symbol"] in self.bindings:
+            return self.bindings[arg["symbol"]]["slot"]
+        return None
+
+    def settle_bounds(self, target, args, caller, root):
+        """Name the input behind each limit that `target` only knows as its own parameter."""
+        for item, slot in self.unsettled.pop(target["root"], ()):
+            given = self.parameter_slot(args[target["slots"].index(slot)])
+            if given is None or given not in caller["slots"]:
+                continue
+            if caller is root:
+                item["bound"] = ["length", root["slots"].index(given)]
+            else:
+                self.unsettled.setdefault(caller["root"], []).append((item, given))
+
+    def share_limit(self, target, args, caller):
         """Bound a callee's loops over a slice by one that no round of the caller changes.
 
         The rounds are counted once, before the caller's first round, when
         another slice can still have another length.
         """
-        fixed = [i for i, a in enumerate(args) if caller is root and self.is_bytes(a["type_id"]) and a["kind"] == 17
-                 and a["symbol"] in self.bindings and self.bindings[a["symbol"]]["slot"] in root["slots"]]
-        if not texts or not fixed:
+        fixed = [i for i, a in enumerate(args) if self.parameter_slot(a) in caller["slots"]]
+        if not fixed:
             return
         moving = [target["slots"][i] for i, a in enumerate(args) if self.is_bytes(a["type_id"]) and i not in fixed]
         label = f"def body{target['index']}("

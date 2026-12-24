@@ -284,7 +284,7 @@ EXAMPLE_LIBRARIES = ("ProcedureRun.bend", "Precedence.bend", "Agreement.bend", "
                      "FreshModel.bend", "FreshSource.bend", "FreshMachine.bend",
                      "NestReply.bend", "NestStep.bend", "NestTail.bend", "NestEnter.bend", "NestWasm.bend", "NestGuard.bend",
                      "BitmapSpec.bend", "BitmapSafety.bend", "BitmapWasm.bend", "BitmapPrefix.bend", "BitmapAgreement.bend", "BitmapWrap.bend", "BitmapModulo.bend",
-                     "Trailing.bend",
+                     "Trailing.bend", "Unfolding.bend",
                      "Quotient.bend", "Shift.bend", "Division.bend", "Divide.bend", "Remainder.bend", "Unsigned.bend",
                      "Decimal.bend", "DecimalGuard.bend", "DecimalCapacity.bend", "DecimalLoop.bend", "DecimalWrite.bend", "DecimalSigned.bend", "DecimalParts.bend", "AppendSteps.bend", "Binding.bend",
                      "Literal.bend", "Grid.bend", "Rounding.bend", "FloatFold.bend", "DivideBound.bend", "MulLimit.bend",

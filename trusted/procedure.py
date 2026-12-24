@@ -526,6 +526,15 @@ def plan(captured, bodies, located, indices, main, space, frames, moved=None):
     back = {offsets[f["ordinal"]]: f["offset"] for f in captured.written_fields}
     names = {i: located[i][1]["name"] for i in bodies}
 
+    def compiled_calls(emission, called):
+        """The calls that the compiled body makes, also those from a callee that the compiler inlined."""
+        for item in emission["calls"]:
+            callee = functions[item["function"]]
+            if indices.get(callee["root"]) in called:
+                yield item
+            elif item["kind"] == "whole":
+                yield from compiled_calls(callee["emission"], called)
+
     def effect(fn, compiled):
         """The plan of one function, over the fields that it uses itself."""
         emission = fn["emission"]
@@ -533,11 +542,9 @@ def plan(captured, bodies, located, indices, main, space, frames, moved=None):
         tables = {offsets[f["ordinal"]]: "code" if offsets[f["ordinal"]] == code else "rows"
                   for f in captured.written_fields if f.get("table")}
         callees, depth, stack = {}, 0, 0
-        for item in emission["calls"]:
+        for item in compiled_calls(emission, dict(bodies[compiled].calls)):
             callee = functions[item["function"]]
-            index = indices.get(callee["root"])
-            if index not in dict(bodies[compiled].calls):
-                continue
+            index = indices[callee["root"]]
             callees[index], below, used = lend(item, callee, index)
             depth, stack = max(depth, below), max(stack, used)
         for index, _ in bodies[compiled].calls:

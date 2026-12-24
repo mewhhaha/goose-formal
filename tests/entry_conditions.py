@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import proof_conditions
 from proof_paths import bounded
-from trusted import capture
+from trusted import capture, contracts
 
 SOURCE = """struct Row { next: i64, size: i32 }
 struct Book { n: i64, rows: Row[>..]& }
@@ -44,7 +44,24 @@ def check(goosew):
         captured = capture.capture_root(ir, roots[name])
         found, dropped = bounded(lambda: proof_conditions.find("bend", run, ROOT / "src", captured))
         assert found == wanted and not dropped, f"{name}: {found}"
+    literal_index(capture.capture_root(ir, roots["linked"]).evidence)
     print(f"Found {len(EXPECTED)} entry conditions")
+
+
+def literal_index(evidence):
+    """A condition can name a fixed row, but only an i64 can be its index."""
+    def parse(index):
+        rules = [{"function": "linked", "requires": ["!=", ["cell", ROWS, index, "next"], 0]}]
+        return contracts.parse_contracts(json.dumps(rules).encode(), evidence)
+
+    for index in (0, 1, (1 << 63) - 1):
+        parse(index)
+    for index in (1 << 63, True, "0"):
+        try:
+            parse(index)
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted {index!r} as a row")
 
 
 if __name__ == "__main__":

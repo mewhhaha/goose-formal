@@ -1112,8 +1112,13 @@ The compiled code copies such a row to its stack frame. The part `Holding`
 accepts one copy of exactly one complete row, from the start of a row that
 exists. When the part closes, every local that led into the frame only leads
 to the copied values, and frame addresses on the operand stack are forgotten.
-No instruction that follows may read the stack pointer, also not in a block
-or in a function that is called. So no address is left that a store to the
+No instruction that follows may read the stack pointer, also not in a block.
+The same holds for a function that is called, unless the plan runs it with
+parts of its own. Such a call may ask for the pointer while the pointer
+still lies above the copy. The runner checks when the part closes that the
+copy ends there, so the frames of these calls lie behind it. Once the code
+moves the pointer back, nothing that follows may have a frame. So no address
+is left that a store to the
 frame accepts, and the copy stays as it is until the end. One function can
 hold one copy. As with other frames, the frame must lie apart from the record
 and its tables.
@@ -1157,7 +1162,10 @@ do the loops of the callees, also those that a loop calls in each round.
 
 `W.run_looped` runs the compiled body. It copies each loop as often as its
 limit says before the run starts. The limits of the stack and of the runner's own turns
-come from the original body. A limit that is too small faults. The limit of a loop over a slice
+come from the original body. A callee gets four turns for each step of its plan,
+because its code already holds the copies, whose number depends on the inputs. The rounds
+of a loop are copies of one body, so the stack that a callee needs is that of
+one round. A limit that is too small faults. The limit of a loop over a slice
 in a callee is given by the checked function: the length of its own slice
 parameter, or of the text that the slice is part of. A wrong choice loses a
 proof and cannot make one, so the capture may take it from any call.

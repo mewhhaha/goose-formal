@@ -2049,7 +2049,9 @@ def decode(ir, captured, source, indices, module):
                     copied[f["root"]] = nesting
         expect(compiled_shape(bodies[main].code) == source_shape(functions[0].get("loops", []), copied),
                "the compiled loops differ from the loops in the source")
-        looping = [(indices[f["root"]], f) for f in functions[1:] if f.get("loops") and f["root"] not in copied]
+        # A function without a body that only calls such callees has no loop to compare.
+        looping = [(indices[f["root"]], f) for f in functions[1:] if f.get("loops") and f["root"] not in copied
+                   and (indices[f["root"]] in bodies or source_shape(f["loops"], copied))]
         expect(all(i in bodies and compiled_shape(bodies[i].code) == source_shape(f["loops"], copied) for i, f in looping),
                "the compiled loops of a callee differ from the loops in the source")
         meta["loops"] = {"width": local_width(bodies[main].code),

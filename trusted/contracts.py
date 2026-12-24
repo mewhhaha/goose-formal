@@ -680,7 +680,9 @@ def condition(expr, args):
         kind, key = condition(expr[2], args)
         # An unsigned column can hold an index as well.
         indirect = kind == "word" and isinstance(expr[2], list) and expr[2][0] == "cell"
-        require(kind in ("i32", "i64") or indirect, "cell expects a signed row index or an unsigned column")
+        literal = type(expr[2]) is int and 0 <= expr[2] < 1 << 63
+        require(kind in ("i32", "i64") or indirect or literal,
+                "cell expects a signed row index, an unsigned column or a literal")
         if kind == "i32":
             key = ("G.Widen32", key)
         cell = ("G.Column", field, ("G.Pair", key, ("G.Integer", ordinal)))

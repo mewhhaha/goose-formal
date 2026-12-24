@@ -145,12 +145,15 @@ class Text:
             return f"{self.name(name[1:])}{{{args}}}"
         return f"{self.name(name)}({args})"
 
+    def nameable(self, term):
+        return True
+
     def show(self, term):
         if term in self.names:
             return self.names[term]
         text = self.plain(term)
         kind = SHARED.get(head(term))
-        if kind and self.uses.get(term, 0) > 1 and len(text) > 60:
+        if kind and self.uses.get(term, 0) > 1 and len(text) > 60 and self.nameable(term):
             free = variables(term)
             if free <= set(self.params):
                 args = [p for p in self.params if p in free]
@@ -271,11 +274,14 @@ class Search:
             left, right = next((a, b) for a, b in zip(left.args, right.args) if a != b)
         return left, right
 
+    # The most text of the lemmas of one search.
+    LONGEST = 3_000_000
+
     def helper(self, params, goal, body):
         name = f"{self.prefix}{len(self.helpers)}"
         head = ", ".join(params)
         self.helpers.append(f"def {name}({head}) ->\n  {goal}:\n{body}")
-        if sum(map(len, self.helpers)) > 3_000_000 or len(self.helpers) > 1500:
+        if sum(map(len, self.helpers)) > self.LONGEST or len(self.helpers) > 1500:
             raise Unsupported("proof generation limit reached")
         return name
 

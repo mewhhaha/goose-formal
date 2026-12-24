@@ -2918,8 +2918,10 @@ def audit_inputs(kernel, signature, capture, function, target):
         # the compiler copied it into its callers.
         limited = target.get("loops", {"callees": [], "copied": []})
         copied = dict(limited["copied"])
+        # A function without a body that has no loop of its own only passes calls on.
         looping = [[fn["function"], fn["root"]] for fn in capture["functions"][1:]
-                   if fn.get("loops") and fn["root"] not in copied]
+                   if fn.get("loops") and fn["root"] not in copied
+                   and (fn["function"] in named.values() or any("callee" not in item for item in fn["loops"]))]
         if (("loops" in target) != any("loops" in fn for fn in capture["functions"])
                 or not set(copied) <= {fn["root"] for fn in capture["functions"][1:]}
                 or any(type(n) is not int or n < 1 for n in copied.values())

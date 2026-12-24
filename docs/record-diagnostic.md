@@ -35,29 +35,28 @@ old value on both normal exits.
 | [Write](../tests/record/Write.bend) | the appended message and the new row |
 | [Record](../tests/record/Record.bend) | the source rule and the joined statement |
 
-## What is not proved
+## In the compiler plan
 
-The function is not in `examples/compiler.json` and does not count as
-proved. The statement joins the parts with rules of its own, which the
-interpreter does not have yet:
+`examples/compiler.json` lists the function, with a generated proof. That
+proof uses the general rules for statements and loops, and
+[its condition](../examples/loops/record_diagnostic.json) is about the
+arguments only. The proof above came first. It stays as a second statement
+about the same body, written with other rules, and `tests/record_diagnostic.py`
+changes the source and the instructions under it.
 
-- `dest` is a table apart from the fields of `p` that the body reads. In the
-  compiler it is `p.diagnostics` or `p.warnings`, and the body reads neither
-  through `p`.
-- The message append and the row push each open their own output buffer. The
-  message, the frame, `p.text`, `p.messages`, `p.sources` and `dest` do not
-  overlap.
-- The state during the message append has no stack frame, since those
-  instructions do not use it. The row push starts with the 128-byte frame
-  again, by definition.
-- The search repeats with the runner `visits`, which gives the comparison inside
-  each visit its own budget. A search over n rows gets n + 1 visits or more.
-- After the search ends, the rest of the block runs. After a match, only
-  the epilogue runs. `finish` reads this from the block structure.
+The plan also lists its callers `warn_at` and `warn`, whose
+[conditions](../examples/loops/warn.json) include the one of `record_diagnostic`.
+`warn_at` passes `p.warnings` as the table. `warn` takes the position from a
+token, and its compiled code keeps a copy of that token in its frame during
+the call.
 
-The usual assumptions of the interpreter apply: tables are contiguous, the
-resolver's alias list is empty, a new row fits, and the frame fits below the
-stack limit. The segmented lookup and the abort calls trap.
+The two differ in how they place memory. Above, `dest` is a table apart from
+the fields of `p` that the body reads, and the message append and the row push
+each open their own output buffer. In the plan, `dest` is `p.diagnostics`.
+
+The usual assumptions of the interpreter apply to both: tables are contiguous,
+the resolver's alias list is empty, a new row fits, and the frame fits below
+the stack limit. The segmented lookup and the abort calls trap.
 
 ## Check it
 
@@ -79,7 +78,9 @@ instructions with the bytes of the module, and rejects 26 instruction
 changes, each requoted and checked against the unchanged theorem.
 
 [A Node control](../tests/record_diagnostic.mjs) calls the function in the
-compiler module and compares 64 KiB of memory with the source rule. The 1,560
+compiler module and compares 64 KiB of memory with the source rule. The
 calls include matches, different messages, invalid ranges, missing sources
-and full tables. For an abort it only checks that the call stops, not why or
-what it wrote before, and it does not compare the stack frame. It observes each of the 26 instruction changes.
+and full tables. It also calls `warn_at` and `warn`, with tokens inside and outside
+of the table. For an abort it only checks that the call stops, not why or
+what it wrote before, and it does not compare the stack frame. It observes each
+of the 26 instruction changes, and nine changes to the two callers.
