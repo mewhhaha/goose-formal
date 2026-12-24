@@ -2141,6 +2141,56 @@ compiled bodies and compares them with separately assembled Wasm. It
 also validates the emitted text as Wasm. What the emitted instructions
 compute remains [open](https://github.com/mewhhaha/goose-formal/issues/13).
 
+### A long record update
+
+[`life_set_live`](../examples/lifetimes/set-live) changes six numbers,
+four tables, three bitmaps with their summaries and two lists in 6.8 KB of
+code. One run of the whole body is out of reach of the kernel. For an
+update of more than four arrays the receipt states `W.run_steady`. It
+differs from `W.run` in one step. Before a local or an inlined call is read
+on an empty stack, it writes the current value of the first 18 locals
+again. Two paths that meet then hold their values in the same order.
+No lookup changes its result, by `prefix_preserves` in
+[Backedge](../src/Backedge.bend).
+
+[Stages](../src/Stages.bend) joins the proof of the body from 39 pieces,
+one for each statement or pair of statements. Each lemma runs its piece
+from any state that can reach it. It shows what every leaf holds, and that
+the same step of the source model gives this value. The continuation is a
+variable in these lemmas, so the kernel never opens the rest of the body.
+[SteadyJoin](../src/SteadyJoin.bend) joins two pieces for this machine.
+The files of the example were written by scripts that ran the pieces in
+Bend. The scripts are not part of the proof. A wrong state or a wrong
+leaf fails in one of the lemmas.
+
+[The laws](../examples/lifetimes/set-live/LAWS.bend) make two claims. The
+first gives the whole final record. It follows the statements of the
+source, so it restates the function rather than explaining it. The second
+is independent of the code: the check of the three scans on the bitmaps
+still passes after the call if it passed before. No law says that a
+bitmap agrees with the flags of the cells. Only the test checks that. The
+scan proofs keep their own statements.
+
+The function calls `life_mark_dirty_gcell` and `life_mark_dirty_groot`, which
+have entry conditions of their own. A third law shows that each call meets
+them. [LiveCalls](../src/LiveCalls.bend) follows the same paths with these
+two checks added.
+
+The theorem covers the body at `-O2` for every modulus of the word policy.
+The [entry condition](../examples/lifetimes/set-live/conditions.json)
+asks for more than each path reads, also for a call that changes nothing:
+
+- a row for the cell in every table, and rows for its root, its symbol and the current island,
+- counters that can still go up, `global_live_epoch` twice,
+- a cell index and a root index that fit in 32 bits, and
+- tables that are already long enough, so [no growth loop runs](trust.md#growth-loops-that-must-not-run).
+
+The count of visible live cells has to be at least one only when the call
+clears such a cell. The receipt also assumes a free row in both dirty
+lists, as for [any list with a free row](trust.md#appending-to-a-list-with-a-free-row).
+[The test](../tests/pair_writes.mjs) compares all of memory with a model
+that keeps sets of cells. It has to notice each store that is left out.
+
 ### Signed opcode and immediate
 
 [`wb_signed_op`](../examples/emission/signed-op) appends its opcode

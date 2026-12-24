@@ -9231,8 +9231,9 @@ fn row_bound(ir: IR, f: Node) -> i64 {
         last = param;
         param = ir.nodes[param].next;
     }
-    // A guard on the depth in the first statement leaves the bound to it.
-    if numbers < 1 || numbers > 4 || !plain_statements(ir, id) || numbers > 1 && depth_limit(ir, id, ir.nodes[last].symbol) >= 0 { return -1; }
+    // With more than one row, a guard on the depth in the first statement
+    // leaves the bound to it.
+    if numbers < 1 || numbers > 4 || !plain_statements(ir, id) || numbers > 2 && depth_limit(ir, id, ir.nodes[last].symbol) >= 0 { return -1; }
     while id >= 0 && ir.nodes[id].kind == N_IF { id = ir.nodes[id].next; }
     if id < 0 { return -1; }
     let first = ir.nodes[id];
@@ -9260,6 +9261,8 @@ fn last_depth(ir: IR, f: Node) -> i64 {
     let depth = ir.nodes[ir.nodes[node].next];
     if ir.nodes[node].ty != I64 || depth.ty != I64 || depth.next >= 0 || ir.nodes[id].kind != N_IF { return -1; }
     if !plain_statements(ir, id) { return -1; }
+    // A query that ends with a loop over children counts its calls by the rows.
+    while id >= 0 { if ir.nodes[id].kind == N_WHILE { return -1; } id = ir.nodes[id].next; }
     let either = ir.nodes[ir.nodes[ir.nodes[f.right].first].left];
     if either.kind != N_BINARY || either.integer != 53 { return -1; }
     let over = ir.nodes[either.right];
