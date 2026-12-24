@@ -2575,7 +2575,8 @@ class Projection(GeneralLoops):
                 if mutable_bytes(t):
                     require(writer.setdefault("slice_id", t["id"]) == t["id"], "mixed slice representations")
                     desc = {"name": "u8[:]"}
-                elif self.functions and byte_view(t) and t["array_kind"] == 5 and t["flags"] == 4:
+                elif ((self.functions or self.specialization and fn["origin"] >= 0)
+                      and byte_view(t) and t["array_kind"] == 5 and t["flags"] == 4):
                     # A read-only specialization of u8[:], for example
                     # for the bytes of a local.
                     require(frozen_slice_id in (None, t["id"]), "mixed read-only slice representations")
