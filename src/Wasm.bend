@@ -297,6 +297,8 @@ type Slot is Data:
   # Distinguish the existing byte prefix from the append frontier.
   # Length and address increments are relative to the incoming values.
   Output{header: Nat, prefix: List<&2, Nat>, spare: Nat, image: Slot}
+  # In place of an image: no table of a record overlaps the output.
+  Apart{}
   OutputView{length: Nat}
   GrowthHeader{length: Nat}
   # For a packed constructor, retain only the initialized prefix of
@@ -684,6 +686,9 @@ def field(cells: Slot, +offset: Nat) -> Slot:
   match cells:
     case RowData{stride, fields}:
       field(fields,offset)
+    # A record that a procedure reads beside the one it writes.
+    case ReadOnly{fields}:
+      field(fields,offset)
     case Entry{key, ordinal, value, rest}:
       Bool.pick(Slot, Nat.is_eq(key, offset), value, field(rest, offset))
     case Cell{key, value, rest}:
@@ -706,6 +711,9 @@ def packed_load(value: Slot, ls: Locals, stack: Stack, state: State) -> Flow:
       view : Slot = Published{stride,layout,1n+n,Nat.add(1n+n,S.rows(xs))}
       Fork{Bool.and(Nat.is_eq(width,stride),Nat.is_eq(pos,Nat.mul(1n+n,stride))),
         Run{ls,Push{view,stack},st},Trap{}}
+    # The output may be the array that is read, unless the function's
+    # inputs say that it lies apart from all records.
+    case _ Writing{sp,buf,ys,1n+n,pos,cap,Area{top,mem,Apart{}}}: push(value,ls,stack,state)
     case Rows{base,width,Reserved{columns},old} Writing{sp,buf,ys,1n+n,pos,cap,area}: Trap{}
     # Bytes appended to a separate buffer leave this table as it was. A
     # table with rows under construction keeps another image in its area.
@@ -2260,6 +2268,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     case Copy{} Push{Offset{n}, Push{Pointer{ptr, +data}, Push{Frontier{pos, spare}, s}}}:
       copied = write_bytes(Parcel{data}, Frontier{pos, spare}, ls, s, state)
       Fork{Nat.is_eq(n,S.count(data)), copied, Trap{}}
+    # A part of an input array. It ends inside the array, as its slice did.
+    case Copy{} Push{Offset{+n}, Push{Address{base, +at, +data}, Push{Frontier{pos, spare}, s}}}:
+      copied = write_bytes(Parcel{S.take_bytes(n,S.drop_bytes(at,data))}, Frontier{pos, spare}, ls, s, state)
+      Fork{Nat.is_le(Nat.add(at,n),S.count(data)), copied, Trap{}}
     case Copy{} Push{Offset{n}, Push{Frame{at}, Push{Frontier{pos, spare}, s}}}:
       write_bytes(block_load(n, Frame{at}, state), Frontier{pos, spare}, ls, s, state)
     case Add32{} Push{Flag{True{}}, Push{Used{+n, +spare}, s}}:
@@ -2819,6 +2831,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
     case Ne32{} Push{Pattern{bits},Push{Full32{x},s}}:
       Run{ls,Push{Flag{Bool.not(B.matches(B.truncate(32n,bits),x))},s},state}
     case Wrap64{} Push{Long{n}, s}:
+      Run{ls, Push{Offset{n}, s}, state}
+    case Wrap64{} Push{Length{n}, s}:
       Run{ls, Push{Offset{n}, s}, state}
     case Wrap64{} Push{Index{i, limit}, s}:
       Run{ls, Push{Offset{i}, s}, state}
@@ -8482,6 +8496,7 @@ def renewed(v: Slot, record: Slot, out: Slot) -> Slot:
   match v:
     # The address of a table row is not the record.
     case Record{_,0n,RowData{_,_}}: Unknown{}
+    case Record{r,0n,ReadOnly{fields}}: Record{r,0n,ReadOnly{fields}}
     case Record{r,0n,fields}: record
     case Output{h,xs,room,image}: out
     case Long{x}: Long{x}
@@ -9134,12 +9149,14 @@ def buffer_only(r: Nat, fields: Slot) -> Slot:
 def event_input(args: Stack, r: Nat, fields: Slot) -> Locals:
   match args:
     case Push{Long{x},Push{Record{_,0n,RowData{_,_}},EmptyStack{}}}: BaseLocals{}
+    case Push{Long{x},Push{Record{_,0n,ReadOnly{_}},EmptyStack{}}}: BaseLocals{}
     case Push{Long{x},Push{Record{_,0n,_},EmptyStack{}}}: SetAt{1n,Long{x},SetAt{0n,Record{r,0n,fields},BaseLocals{}}}
     case _: BaseLocals{}
 
 def choice_input(args: Stack, record: Slot) -> Locals:
   match args:
     case Push{Long{x},Push{Long{w},Push{Record{_,0n,RowData{_,_}},EmptyStack{}}}}: BaseLocals{}
+    case Push{Long{x},Push{Long{w},Push{Record{_,0n,ReadOnly{_}},EmptyStack{}}}}: BaseLocals{}
     case Push{Long{x},Push{Long{w},Push{Record{_,0n,_},EmptyStack{}}}}:
       SetAt{2n,Long{x},SetAt{1n,Long{w},SetAt{0n,record,BaseLocals{}}}}
     case _: BaseLocals{}
@@ -9147,6 +9164,7 @@ def choice_input(args: Stack, record: Slot) -> Locals:
 def whole_slot(v: Slot, record: Slot) -> Slot:
   match v:
     case Record{_,0n,RowData{_,_}}: Unknown{}
+    case Record{q,0n,ReadOnly{fields}}: Record{q,0n,ReadOnly{fields}}
     case Record{_,0n,_}: record
     case Long{x}: Long{x}
     case Flag{b}: Flag{b}
@@ -9349,6 +9367,7 @@ def procedure_open(+depth: Nat, +code: Code, +ls: Locals, base: Slot, +m: Nat, +
                    room: Nat, +limit: Nat) -> S.Value:
   match base:
     case Record{_,0n,RowData{_,_}}: S.Fault{}
+    case Record{_,0n,ReadOnly{_}}: S.Fault{}
     case Record{r,0n,fields}:
       S.within(Nat.is_le(stack_need(code),limit),
         procedure_run(depth,Nat.add(code_size(code),plan_size(plan)),Walk{Resting{EmptyStack{},ls,0n,room},code,plan,Nil{}},r,fields,keys,m,limit))
@@ -9358,6 +9377,11 @@ def procedure_open(+depth: Nat, +code: Code, +ls: Locals, base: Slot, +m: Nat, +
 # the buffer, and bytes of stack for the function and all its callees.
 def run_procedure(+depth: Nat, +code: Code, +ls: Locals, +m: Nat, +plan: Plan, +keys: List<&2,Nat>, +room: Nat, +limit: Nat) -> S.Value:
   procedure_open(depth,code,ls,get(ls,0n),m,plan,keys,room,limit)
+
+# The same with records beside the written one, which has the given place.
+# The others are marked as read only, and stay as they are.
+def run_beside(+at: Nat, +depth: Nat, +code: Code, +ls: Locals, +m: Nat, +plan: Plan, +keys: List<&2,Nat>, +room: Nat, +limit: Nat) -> S.Value:
+  procedure_open(depth,code,ls,get(ls,at),m,plan,keys,room,limit)
 
 # A function can store a floating-point value in its own stack frame and
 # read the bytes back. The frame starts empty and lies above every record,

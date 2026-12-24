@@ -11,7 +11,8 @@ import re
 
 from . import procedure
 from .capture import (by_value, called_queries, chain, leaves, limited_queries, nested_entry, nested_queries,
-                      output_bytes, packed_bytes, projected_records, read_only, row, self_calls, value_positions)
+                      output_bytes, packed_bytes, projected_records, read_only, record_positions, row,
+                      self_calls, value_positions)
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
                      initialized_output, output_imports, saves_page_mark, scan_binding, skip_body)
 from .loops import compiled_shape, local_width, source_shape
@@ -674,7 +675,9 @@ class Target:
             for i, field in reversed(order):
                 if table := field.get("table"):
                     columns = column_slots(table["columns"])
-                    if "procedure" in self.metadata:
+                    if "procedure" in self.metadata and index != capture.written:
+                        pass
+                    elif "procedure" in self.metadata:
                         count = dict(self.metadata["procedure"]["rows"]).get(field["offset"], 0)
                         if count > 1:
                             columns = f"W.Batch{{{count}n, {columns}}}"
@@ -719,6 +722,8 @@ class Target:
             if stored is not None:
                 expect(not writable, "stored reference in a written record")
                 cells = f"W.Cell{{{stored}n, W.Record{{inner{index}, 0n, {inner}}}, {cells}}}"
+            if "procedure" in self.metadata and index != capture.written:
+                cells = f"W.ReadOnly{{{cells}}}"
             shape = "Mutable" if writable else "Record"
             base = capture.record_pointers[index]
             address = f"W.{shape}{{{base}, 0n, {cells}}}"
@@ -760,7 +765,7 @@ class Target:
                 images = packed_images(self.metadata.get("growth_images", []))
                 slot = f"W.Rows{{ptr0, {capture.writer['growth']}n, {images}, p0}}"
             elif i == capture.output_input:
-                image = "W.Unknown{}"
+                image = "W.Apart{}" if "turns" in capture.writer else "W.Unknown{}"
                 if data := self.metadata.get("static_data"):
                     a = data["address"]
                     values = ", ".join(f"{b}n" for b in data["bytes"])
@@ -1124,6 +1129,15 @@ law compiled:
         return (program, finish) if manual else (program + finish, "")
 
 
+def text_input(function, position, field):
+    """The input that holds a byte array of a record parameter."""
+    records = projected_records(function)
+    which = record_positions(function).index(position)
+    ordinal = records[which]["fields"].index(field)
+    return (sum(len(r["observed"]) for r in records[:which])
+            + next(i for i, f in enumerate(records[which]["observed"]) if f["ordinal"] == ordinal))
+
+
 def writer_space(ir, functions, index=0):
     """Fixed maximum over early exits, plus every possible slice length."""
     nodes, sizes = ir["nodes"], {}
@@ -1157,6 +1171,16 @@ def writer_space(ir, functions, index=0):
             return ty["size"]
 
         def length_of(arg):
+            if arg["kind"] == 23:
+                # A part of a record's text is no longer than the text. Name its
+                # record by position and its field by declaration.
+                text = nodes[arg["left"]]
+                text = nodes[text["left"]] if text["kind"] == 18 else text
+                holder = nodes[text["left"]]
+                name = nodes[holder["left"]] if holder["kind"] == 18 else {}
+                expect(root == functions[0]["root"] and text["kind"] == 21 and name.get("kind") == 17
+                       and name["symbol"] in inputs, "expected a part of a record's text")
+                return inputs[name["symbol"]], text["symbol"]
             expect(arg["kind"] == 17 and arg["symbol"] in inputs
                    and ir["types"][arg["type_id"]]["size"] == 8,
                    "expected a whole input slice in a writer call")
@@ -1221,7 +1245,8 @@ def writer_space(ir, functions, index=0):
                     size += added
                     lengths.extend(used)
                     continue
-                if stmt["kind"] in (10, 36) or stmt["id"] in fills:
+                # A range loop here only counts. The source capture refuses writes in it.
+                if stmt["kind"] in (10, 29, 36) or stmt["id"] in fills:
                     continue
                 if root in counting and stmt["kind"] == 27 and nodes[nodes[stmt["right"]]["first"]]["kind"] == 33:
                     # An early return of a number writes nothing.
@@ -1616,7 +1641,8 @@ def decode(ir, captured, source, indices, module):
         if lengths:
             if captured.projected:
                 # Name the inputs. They list the fields of all records first.
-                lengths = [len(captured.fields) + value_positions(functions[0]).index(i) for i in lengths]
+                lengths = [text_input(functions[0], *i) if type(i) is tuple else
+                           len(captured.fields) + value_positions(functions[0]).index(i) for i in lengths]
             meta["spare_lengths"] = lengths
         if images.ranges:
             expect(len(images.ranges) == 1, "expected one static byte range")
