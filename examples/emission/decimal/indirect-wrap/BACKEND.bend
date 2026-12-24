@@ -6,6 +6,7 @@ import ./DecimalField.bend as D
 import ./DecimalParts.bend as P
 import ./Goose.bend as G
 import ./LAWS.bend as L
+import ./Model.bend as Model
 import ./PROOF.bend as User
 import ./Parts.bend as J
 import ./Refine.bend as F
@@ -98,6 +99,17 @@ def ran(+xs: List<&2,Nat>,+prefix: List<&2,Nat>,+x: Nat,+params: List<&2,Nat>,+a
      finish(prefix,x,params,args,h,R.checked(last(),texts(prefix,params,args),P.result(Nil{},S.concat(args,[10n]))))) : W.Ended}:
   {==}
 
+# The field has room for every append.
+def settled(+prefix: List<&2,Nat>,+x: Nat,+params: List<&2,Nat>,+args: List<&2,Nat>,+h: Nat) ->
+  {R.guarded(tests(),texts(prefix,params,args),
+     finish(prefix,x,params,args,h,R.checked(last(),texts(prefix,params,args),P.result(Nil{},S.concat(args,[10n]))))) ==
+   finish(prefix,x,params,args,h,P.result(Nil{},S.concat(args,[10n]))) : W.Ended}:
+  +given = texts(prefix,params,args)
+  +rest = P.result(Nil{},S.concat(args,[10n]))
+  %R.through(last(),given,rest,{==}) :
+    {R.guarded(tests(),given,finish(prefix,x,params,args,h,R.checked(last(),given,rest))) == finish(prefix,x,params,args,h,_) : W.Ended}
+  R.reached(tests(),given,finish(prefix,x,params,args,h,R.checked(last(),given,rest)),{==})
+
 def meaning(+prefix: List<&2,Nat>,+x: Nat,+params: List<&2,Nat>,+args: List<&2,Nat>,+h: Nat) ->
   {S.concat(D.text(calls(prefix,x,params,h)),S.concat(args,[10n])) ==
    L.line(prefix,S.signed_digits(B.low(64n,x)),params,args) : List<&2,Nat>}:
@@ -142,17 +154,16 @@ def Target.execution(xs,prefix,x,params,args,h,p1,p2,p3,i0,i1,i2,i3,m):
   +answer : S.Atom = S.Buffer{xs,L.line(prefix,S.signed_digits(B.low(64n,x)),params,args)}
   +source = G.eval(C.tree(),C.inputs(xs,prefix,x,params,args),S.Modulo{m})
   +end = ended(xs,prefix,x,params,args,h,p1,p2,p3,i0,i1,i2,i3,m)
-  +checked = R.checked(last(),given,P.result(Nil{},rest))
   +done = finish(prefix,x,params,args,h,P.result(Nil{},rest))
   %Equal.sym(S.Value,source,S.Good{answer},
-     F.returned(C.tree(),C.inputs(xs,prefix,x,params,args),m,answer,L.emit(xs,prefix,x,params,args))) :
+     F.returned(C.tree(),C.inputs(xs,prefix,x,params,args),m,answer,
+       Equal.trans(S.Value,G.eval(C.tree(),C.inputs(xs,prefix,x,params,args),S.Exact{}),Model.run(xs,prefix,x,params,args),S.Good{answer},
+         Equal.sym(S.Value,Model.run(xs,prefix,x,params,args),G.eval(C.tree(),C.inputs(xs,prefix,x,params,args),S.Exact{}),
+           User.translation(xs,prefix,x,params,args)),
+         L.emit(xs,prefix,x,params,args)))) :
     {W.field_result_of(end,xs,m) == _ : S.Value}
   %meaning(prefix,x,params,args,h) : {W.field_result_of(end,xs,m) == P.result(xs,_) : S.Value}
   D.finished(end,calls(prefix,x,params,h),Target.writer0(),rest,xs,m,
-    Equal.trans(W.Ended,end,R.guarded(tests(),given,finish(prefix,x,params,args,h,checked)),done,
-      ran(xs,prefix,x,params,args,h,p1,p2,p3,i0,i1,i2,i3,m),
-      Equal.trans(W.Ended,R.guarded(tests(),given,finish(prefix,x,params,args,h,checked)),finish(prefix,x,params,args,h,checked),done,
-        R.reached(tests(),given,finish(prefix,x,params,args,h,checked),{==}),
-        Equal.cong(S.Value,W.Ended,v => finish(prefix,x,params,args,h,v),checked,P.result(Nil{},rest),
-          R.through(last(),given,P.result(Nil{},rest),{==})))),
+    Equal.trans(W.Ended,end,R.guarded(tests(),given,finish(prefix,x,params,args,h,R.checked(last(),given,P.result(Nil{},rest)))),done,
+      ran(xs,prefix,x,params,args,h,p1,p2,p3,i0,i1,i2,i3,m),settled(prefix,x,params,args,h)),
     Caller.written(calls(prefix,x,params,h),m))
