@@ -3,5 +3,9 @@
   {"function": "latest", "contracts": "latest.json", "auto": true},
   {"function": "first", "contracts": "first.json", "auto": true},
   {"function": "reset", "auto": true},
-  {"function": "unwind", "contracts": "unwind.json", "auto": true}
+  {"function": "unwind", "contracts": "unwind.json", "auto": true},
+  {"function": "mark", "contracts": "mark.json", "auto": true},
+  {"function": "shift", "contracts": "shift.json", "auto": true},
+  {"function": "take", "contracts": "take.json", "auto": true},
+  {"function": "cover", "contracts": "cover.json", "auto": true}
 ]

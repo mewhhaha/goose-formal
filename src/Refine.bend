@@ -945,6 +945,8 @@ def execute_simulation(e, env, m):
       strict(~S.splice, G.execute(x, env, S.Exact{}), G.execute(x, env, S.Modulo{m}),
              G.execute(y, env, S.Exact{}), G.execute(y, env, S.Modulo{m}),
              execute_simulation(x, env, m), execute_simulation(y, env, m))
+    case G.NoRows{}:
+      {==}
     case G.EmptyRow{}:
       {==}
     case G.MaskWord{width}:
