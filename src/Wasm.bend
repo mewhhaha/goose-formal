@@ -8192,8 +8192,8 @@ def opened_slot(v: Slot, +record: Slot, +out: Slot) -> Slot:
     case Limit{sign,n}: Limit{sign,n}
     case Offset{n}: Offset{n}
     case Large{n}: Large{n}
-    # A slice argument lies apart from everything that is written. Only the
-    # inputs hold one, so it never describes the bytes of the open buffer.
+    # A slice argument lies apart from everything that is written, and a
+    # loaded view of a byte field keeps its bytes: they are only added to.
     case Packed{ptr,n,data}: Packed{ptr,n,data}
     case Full32{n}: Full32{n}
     case other: renewed(other,record,out)
