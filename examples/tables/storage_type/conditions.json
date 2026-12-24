@@ -1,0 +1,17 @@
+[
+  {"function": "check_storage_type", "requires":
+    ["&&", ["<", "node", ["len", ["field", "p", "nodes"]]],
+      ["if", ["&&", ["==", ["widen", ["cell", ["field", "p", "nodes"], "node", "kind"]], 21],
+          ["!", ["negative", ["cell", ["field", "p", "nodes"], "node", "symbol"]]]],
+        ["<", ["widen", ["cell", ["field", "p", "nodes"], "node", "symbol"]], ["len", ["field", "p", "nodes"]]],
+        ["if", ["==", ["widen", ["cell", ["field", "p", "nodes"], "node", "kind"]], 22],
+          ["&&", ["<", ["widen", ["cell", ["field", "p", "nodes"], "node", "left"]], ["len", ["field", "p", "nodes"]]],
+            ["acyclic", ["field", "p", "types"], "element",
+              ["cell", ["field", "p", "nodes"], ["cell", ["field", "p", "nodes"], "node", "left"], "type_id"], ["==", "kind", 7]]],
+          ["if", ["&&", ["==", ["widen", ["cell", ["field", "p", "nodes"], "node", "kind"]], 18],
+              ["==", ["cell", ["field", "p", "nodes"], "node", "integer"], 23]],
+            ["&&", ["<", ["widen", ["cell", ["field", "p", "nodes"], "node", "left"]], ["len", ["field", "p", "nodes"]]],
+              ["||", ["negative", ["cell", ["field", "p", "nodes"], ["cell", ["field", "p", "nodes"], "node", "left"], "type_id"]],
+                ["<", ["widen", ["cell", ["field", "p", "nodes"], ["cell", ["field", "p", "nodes"], "node", "left"], "type_id"]], ["len", ["field", "p", "types"]]]]],
+            true]]]]}
+]

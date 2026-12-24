@@ -51,6 +51,8 @@ type Instr is Data:
   StoreHalf{}
   LoadBytes64{}
   StoreBytes64{}
+  LoadBytes32{}
+  StoreBytes32{}
   StoreF32{}
   StoreF64{}
   Static32{lo: Nat, mid: Nat, hi: Nat}
@@ -691,6 +693,11 @@ def packed_load(value: Slot, ls: Locals, stack: Stack, state: State) -> Flow:
       view : Slot = Published{stride,layout,1n+n,Nat.add(1n+n,S.rows(xs))}
       Fork{Bool.and(Nat.is_eq(width,stride),Nat.is_eq(pos,Nat.mul(1n+n,stride))),
         Run{ls,Push{view,stack},st},Trap{}}
+    case Rows{base,width,Reserved{columns},old} Writing{sp,buf,ys,1n+n,pos,cap,area}: Trap{}
+    # Bytes appended to a separate buffer leave this table as it was. A
+    # table with rows under construction keeps another image in its area.
+    case Rows{base,width,columns,rows} Writing{sp,buf,ys,1n+n,pos,cap,Area{top,mem,Unknown{}}}:
+      Run{ls,Push{Rows{base,width,columns,rows},stack},Writing{sp,buf,ys,1n+n,pos,cap,Area{top,mem,Unknown{}}}}
     case _ Writing{sp,buf,ys,1n+n,pos,cap,area}: Trap{}
     case x st: push(x,ls,stack,st)
 
@@ -1356,6 +1363,9 @@ def store32(offset: Nat, stack: Stack, ls: Locals, state: State) -> Flow:
       write_cell(index,Nat.add(at,off),cols,4n,S.Scalar{Bool.pick(Nat,b,1n,0n)},ls,s,st)
     case off Push{Offset{x},Push{Frame{at},s}} st:
       stage(Nat.add(at,off),4n,S.Scalar{B.low(32n,x)},ls,s,st)
+    # An i32 argument already has at most 32 bits.
+    case off Push{Full32{x},Push{Frame{at},s}} st:
+      stage(Nat.add(at,off),4n,S.Scalar{x},ls,s,st)
     # Inlining can fold a narrowed constructor argument into i32.const.
     case off Push{Small{x},Push{Frame{at},s}} st:
       stage(Nat.add(at,off),4n,S.Scalar{B.low(32n,x)},ls,s,st)
@@ -2709,6 +2719,9 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Run{ls, Push{Flag{greater(i, n)}, s}, state}
     case LtS64{} Push{Power{bits}, Push{Long{v}, s}}:
       Run{ls, Push{Flag{Z.fits(bits, v)}, s}, state}
+    # A 64-bit value against the smallest signed value of a narrower type.
+    case GeS64{} Push{Limit{True{}, bits}, Push{Long{v}, s}}:
+      Run{ls, Push{Flag{S.lower_bound(bits, v)}, s}, state}
     case GeS64{} Push{Power{bits}, Push{Long{v}, s}}:
       Run{ls, Push{Flag{Bool.not(Z.fits(bits, v))}, s}, state}
     case LeS64{} Push{Limit{False{}, bits}, Push{Long{v}, s}}:
@@ -4032,6 +4045,9 @@ def reads_only(code: Code) -> Bool:
     case Step{StoreHalf{},_}: False{}
     case Step{Store64{},_}: False{}
     case Step{StoreBytes64{},_}: False{}
+    case Step{StoreBytes32{},_}: False{}
+    case Step{StoreF32{},_}: False{}
+    case Step{StoreF64{},_}: False{}
     case Step{StoreNext64{},_}: False{}
     case Step{StorePair{},_}: False{}
     case Step{Copy{},_}: False{}
@@ -5199,6 +5215,8 @@ def literal32_bits(v: Slot) -> List<&2,Bool>:
     case Full32{n}: B.digits(32n,n)
     case Offset{n}: B.digits(32n,n)
     case AllOnes32{}: B.ones(32n)
+    case Mask{}: B.digits(32n,255n)
+    case LowMask{}: B.expand([127n,127n,3n],32n)
     case Pattern{+bits}: Bool.pick(List<&2,Bool>,Nat.is_eq(B.width(bits),32n),bits,Nil{})
     case _: Nil{}
 
@@ -5489,6 +5507,7 @@ def lasting(value: Slot) -> Slot:
     case Full32{x}: Full32{x}
     case Small{x}: Small{x}
     case Flag{b}: Flag{b}
+    case Frame{0n}: Frame{0n}
     case _: Unknown{}
 
 def lasting_locals(ls: Locals) -> Locals:
@@ -5630,6 +5649,284 @@ def buffer_prefix(out: Slot) -> List<&2,Nat>:
 def buffer_writer(+code: Code,+ls: Locals,+m: Nat) -> S.Value:
   field_result_of(buffer_ended(code,get(ls,0n),ls,m),buffer_prefix(get(ls,0n)),m)
 
+# A field writer can also count up one i64 field of its record. The new
+# number replaces the old one in the parameter. Every other copy of the
+# record address still names the old number, so none of them survives.
+def counted_cells(cells: Slot,+at: Nat,+x: Nat) -> Slot:
+  match cells:
+    case Cell{+k,Long{old},rest}: Bool.pick(Slot,Nat.is_eq(k,at),Cell{k,Long{x},rest},Unknown{})
+    case Cell{k,value,rest}: Cell{k,value,counted_cells(rest,at,x)}
+    case _: Unknown{}
+
+def recordless(ls: Locals) -> Locals:
+  match ls:
+    case SetAt{i,Record{r,at,cells},rest}: SetAt{i,Unknown{},recordless(rest)}
+    case SetAt{i,value,rest}: SetAt{i,value,recordless(rest)}
+    case base: base
+
+def counted_receiver(receiver: Slot,at: Nat,x: Nat,ls: Locals,state: State) -> Flow:
+  match receiver state:
+    case Record{r,0n,cells} Writing{Saved{},buf,ys,i,j,cap,area}:
+      Run{SetAt{0n,Record{r,0n,counted_cells(cells,at,x)},recordless(ls)},EmptyStack{},Writing{Saved{},buf,ys,i,j,cap,area}}
+    case _ _: Trap{}
+
+def counted_store(+ls: Locals,at: Nat,x: Nat,state: State) -> Flow:
+  counted_receiver(get(ls,0n),at,x,ls,state)
+
+def counter_step(i: Instr,s: Stack,ls: Locals,state: State,m: Nat,budget: Nat) -> Flow:
+  match i s:
+    case Store64{} Push{Long{x},Push{Record{r,at,cells},EmptyStack{}}}: counted_store(ls,at,x,state)
+    case op stack: advance_step(op,stack,ls,state,m,budget)
+
+# The saved number on the stack, the record at the end, and the text.
+type Counted is Data:
+  Counted{answer: S.Value, record: Slot, text: Ended}
+
+def uncounted() -> Counted:
+  Counted{S.Fault{},Unknown{},Ended{Unknown{},S.Fault{}}}
+
+def counter_end(f: Flow) -> Counted:
+  match f:
+    case Fork{b,yes,no}: Bool.pick(Counted,b,counter_end(yes),counter_end(no))
+    case Run{+ls,Push{Long{x},EmptyStack{}},+state}:
+      Counted{S.word(x),get(ls,0n),ended(Run{ls,EmptyStack{},state})}
+    case _: uncounted()
+
+def counted_number(cells: Slot) -> S.Value:
+  match cells:
+    case Cell{at,Long{x},rest}: S.word(x)
+    case Cell{at,value,rest}: counted_number(rest)
+    case _: S.Fault{}
+
+def counted_field(record: Slot) -> S.Value:
+  match record:
+    case Record{r,0n,cells}: counted_number(cells)
+    case _: S.Fault{}
+
+def counted_result(end: Counted,xs: List<&2,Nat>,m: Nat,key: Nat,out: Nat,record: S.Value) -> S.Value:
+  match end:
+    case Counted{answer,last,text}:
+      S.apply(~S.pair,answer,S.update(field_result_of(text,xs,m),S.update(counted_field(last),record,key),out))
+
+# A store can stand under an arm of a condition, where operands below the
+# condition are out of sight, or in a loop, which repeats its first
+# locals. Either could bring an old number back.
+def stores_apart(code: Code,+inside: Bool) -> Bool:
+  match code:
+    case End{}: True{}
+    case Step{Store64{},tail}: Bool.and(Bool.not(inside),stores_apart(tail,inside))
+    case Step{op,tail}: stores_apart(tail,inside)
+    case Call{index,arity,body,tail}: stores_apart(tail,inside)
+    case Block{body,tail}: Bool.and(stores_apart(body,inside),stores_apart(tail,inside))
+    case Loop{body,tail}: Bool.and(stores_apart(body,True{}),stores_apart(tail,inside))
+    case IfVoid{yes,tail}: Bool.and(stores_apart(yes,True{}),stores_apart(tail,inside))
+    case IfElse{yes,no,tail}: Bool.and(stores_apart(yes,True{}),Bool.and(stores_apart(no,True{}),stores_apart(tail,inside)))
+    case If64{yes,no,tail}: Bool.and(stores_apart(yes,True{}),Bool.and(stores_apart(no,True{}),stores_apart(tail,inside)))
+    case If32{yes,no,tail}: Bool.and(stores_apart(yes,True{}),Bool.and(stores_apart(no,True{}),stores_apart(tail,inside)))
+
+def counting(+code: Code) -> Bool:
+  Bool.and(calls_apart(code,False{}),stores_apart(code,False{}))
+
+def unrecorded(stack: Stack) -> Bool:
+  match stack:
+    case Push{Record{r,at,cells},below}: False{}
+    case Push{value,below}: unrecorded(below)
+    case EmptyStack{}: True{}
+
+def storeless(code: Code) -> Bool:
+  match code:
+    case End{}: True{}
+    case Step{Store64{},tail}: False{}
+    case Step{op,tail}: storeless(tail)
+    case Call{index,arity,body,tail}: Bool.and(storeless(body),storeless(tail))
+    case Block{body,tail}: Bool.and(storeless(body),storeless(tail))
+    case Loop{body,tail}: Bool.and(storeless(body),storeless(tail))
+    case IfVoid{yes,tail}: Bool.and(storeless(yes),storeless(tail))
+    case IfElse{yes,no,tail}: Bool.and(storeless(yes),Bool.and(storeless(no),storeless(tail)))
+    case If32{yes,no,tail}: Bool.and(storeless(yes),Bool.and(storeless(no),storeless(tail)))
+    case If64{yes,no,tail}: Bool.and(storeless(yes),Bool.and(storeless(no),storeless(tail)))
+
+# The caller would keep its own number if such a callee stored another
+# one. Only the address resolver gets the record, and it stores nothing.
+def counted_call(body: Code,arity: Nat,stack: Stack,state: State,ls: Locals,m: Nat,normal: Flow) -> Flow:
+  +stack = stack
+  +body = body
+  Bool.pick(Flow,Bool.pick(Bool,unrecorded(stack),True{},storeless(body)),field_call(body,arity,stack,state,ls,m,normal),Trap{})
+
+# As for field_ended, the lent length needs one byte more than the room.
+def field_counted(+code: Code,+ls: Locals,+m: Nat,+room: Nat) -> Counted:
+  state : State = Writing{Saved{},Nil{},Nil{},0n,0n,room,Area{0n,BaseLocals{},Unknown{}}}
+  start : Flow = Run{SetAt{0n,field_receiver(get(ls,0n),1n+room),ls},EmptyStack{},state}
+  Bool.pick(Counted,counting(code),
+    counter_end(dispatch_by(~field_block,~counter_step,~bounded,~counted_call,code,start,m,10n,10n,reservation(code))),uncounted())
+
+def field_counter(+code: Code,+ls: Locals,+m: Nat,+room: Nat,key: Nat,out: Nat,record: S.Value) -> S.Value:
+  counted_result(field_counted(code,ls,m,room),field_prefix(get(ls,0n)),m,key,out,record)
+
+# A counting writer can call another one on the same record. The caller
+# gets the final record of that call back, and no older copy survives.
+# Both have to keep the record itself in their first local.
+def counted_return(receiver: Slot,x: Nat,state: State,ls: Locals) -> Flow:
+  match receiver:
+    case Record{r,0n,cells}:
+      Run{SetAt{0n,Record{r,0n,cells},recordless(lasting_locals(ls))},Push{Long{x},EmptyStack{}},state}
+    case _: Trap{}
+
+def lent_counter(f: Flow,+ls: Locals) -> Flow:
+  match f:
+    case Fork{b,yes,no}: Fork{b,lent_counter(yes,ls),lent_counter(no,ls)}
+    case Run{frame,Push{Long{x},EmptyStack{}},state}: counted_return(get(frame,0n),x,state,ls)
+    case _: Trap{}
+
+def holds_record(receiver: Slot) -> Bool:
+  match receiver:
+    case Record{r,0n,cells}: True{}
+    case _: False{}
+
+def counter_call(body: Code,arity: Nat,stack: Stack,state: State,ls: Locals,m: Nat,normal: Flow) -> Flow:
+  match arity stack:
+    case 1n Push{Record{r,0n,cells},EmptyStack{}}:
+      +ls = ls
+      +body = body
+      start : Flow = Run{SetAt{0n,Record{r,0n,cells},shared(ls)},EmptyStack{},state}
+      Bool.pick(Flow,Bool.and(holds_record(get(ls,0n)),counting(body)),
+        lent_counter(dispatch_by(~field_block,~counter_step,~bounded,~counted_call,body,start,m,10n,10n,reservation(body)),ls),Trap{})
+    case n s: counted_call(body,n,s,state,ls,m,normal)
+
+# An inlined search over one table can stand before the first write. Cut
+# the body after the block that saves its result. The next block tests it.
+type Searched is Data:
+  Searched{search: Code, found: Nat, frame: Nat, writes: Code}
+  Whole{}
+
+def searched_block(scan: Code,rest: Code) -> Searched:
+  match rest:
+    case Block{Step{Get{+found},test},tail}:
+      Searched{Block{scan,End{}},found,0n,Block{Step{Get{found},test},tail}}
+    case _: Whole{}
+
+def before_search(i: Instr,cut: Searched) -> Searched:
+  match cut:
+    case Searched{search,found,frame,writes}: Searched{Step{i,search},found,frame,writes}
+    case Whole{}: Whole{}
+
+def search_body(code: Code) -> Searched:
+  match code:
+    case Step{i,tail}: before_search(i,search_body(tail))
+    case Block{scan,rest}: searched_block(scan,rest)
+    case _: Whole{}
+
+# Whether the code itself assigns a local. A called body has its own.
+def assigns(code: Code,+i: Nat) -> Bool:
+  match code:
+    case Step{Set{j},tail}: Bool.or(Nat.is_eq(i,j),assigns(tail,i))
+    case Step{Tee{j},tail}: Bool.or(Nat.is_eq(i,j),assigns(tail,i))
+    case Step{Ones64{j},tail}: Bool.or(Nat.is_eq(i,j),assigns(tail,i))
+    case Step{op,tail}: assigns(tail,i)
+    case Call{f,n,body,tail}: assigns(tail,i)
+    case Block{body,tail}: Bool.or(assigns(body,i),assigns(tail,i))
+    case Loop{body,tail}: Bool.or(assigns(body,i),assigns(tail,i))
+    case IfVoid{yes,tail}: Bool.or(assigns(yes,i),assigns(tail,i))
+    case IfElse{yes,no,tail}: Bool.or(assigns(yes,i),Bool.or(assigns(no,i),assigns(tail,i)))
+    case If32{yes,no,tail}: Bool.or(assigns(yes,i),Bool.or(assigns(no,i),assigns(tail,i)))
+    case If64{yes,no,tail}: Bool.or(assigns(yes,i),Bool.or(assigns(no,i),assigns(tail,i)))
+    case End{}: False{}
+
+# Whether the code itself leaves the stack pointer and its saved base in
+# local i alone.
+def unframed(code: Code,+i: Nat) -> Bool:
+  match code:
+    case Step{ReadFrame{},tail}: False{}
+    case Step{WriteFrame{},tail}: False{}
+    case Step{ReadSP{},tail}: False{}
+    case Step{WriteSP{},tail}: False{}
+    case Step{Get{j},tail}: Bool.and(Bool.not(Nat.is_eq(i,j)),unframed(tail,i))
+    case Step{op,tail}: unframed(tail,i)
+    case Call{f,n,body,tail}: unframed(tail,i)
+    case Block{body,tail}: Bool.and(unframed(body,i),unframed(tail,i))
+    case Loop{body,tail}: Bool.and(unframed(body,i),unframed(tail,i))
+    case IfVoid{yes,tail}: Bool.and(unframed(yes,i),unframed(tail,i))
+    case IfElse{yes,no,tail}: Bool.and(unframed(yes,i),Bool.and(unframed(no,i),unframed(tail,i)))
+    case If32{yes,no,tail}: Bool.and(unframed(yes,i),Bool.and(unframed(no,i),unframed(tail,i)))
+    case If64{yes,no,tail}: Bool.and(unframed(yes,i),Bool.and(unframed(no,i),unframed(tail,i)))
+    case End{}: True{}
+
+# The epilogue restores the frame and loads the answer. A search that
+# branches there would skip the writes. It has no label for that branch,
+# so its result is a fault. The writes run with their frame at zero, which
+# is not where the stack pointer stands, so they may not read it or the
+# saved base. Nor may they move either before the epilogue.
+def search_exit(cut: Searched,tail: Code) -> Searched:
+  match cut tail:
+    case Searched{search,found,_,+writes} Step{Get{+frame},Step{WriteFrame{},Step{Get{r},End{}}}}:
+      Bool.pick(Searched,Bool.and(Bool.not(assigns(writes,frame)),unframed(writes,frame)),
+        Searched{search,found,frame,Block{writes,Step{Get{frame},Step{WriteFrame{},Step{Get{r},End{}}}}}},Whole{})
+    case _ _: Whole{}
+
+def after_guard(yes: Code,cut: Searched) -> Searched:
+  match cut:
+    case Searched{search,found,frame,writes}: Searched{IfVoid{yes,search},found,frame,writes}
+    case Whole{}: Whole{}
+
+def search_parts(code: Code) -> Searched:
+  match code:
+    case Step{i,tail}: before_search(i,search_parts(tail))
+    case IfVoid{yes,tail}: after_guard(yes,search_parts(tail))
+    case Block{body,tail}: search_exit(search_body(body),tail)
+    case _: Whole{}
+
+def keeps(ls: Locals,+code: Code) -> Bool:
+  match ls:
+    case SetAt{i,value,rest}: Bool.and(Bool.not(assigns(code,i)),keeps(rest,code))
+    case _: True{}
+
+# The search can only read, and it leaves its frame open. Every exit has
+# to save an i64 and the base of that frame.
+def search_answer(found: Slot,frame: Slot) -> S.Value:
+  match found frame:
+    case Long{x} Frame{0n}: S.word(x)
+    case Limit{True{},0n} Frame{0n}: S.boundary(True{},0n)
+    case _ _: S.Fault{}
+
+def search_result(f: Flow,+found: Nat,+frame: Nat) -> S.Value:
+  match f:
+    case Fork{b,yes,no}: S.choose(S.bit(b),search_result(yes,found,frame),search_result(no,found,frame))
+    case Run{+ls,EmptyStack{},Copying{Saved{},top,row}}: search_answer(get(ls,found),get(ls,frame))
+    case _: S.Fault{}
+
+def search_run(+code: Code,+found: Nat,+frame: Nat,+ls: Locals,+m: Nat,+limit: Nat) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},Plain{Saved{}}}
+  search_result(machine(~copy_loop,code,start,m,limit,limit,allowance(code)),found,frame)
+
+# The writes start from the parameters, the result of the search and the
+# open frame. Any other local of the search is unknown to them.
+def searched_writes(+code: Code,+found: Nat,+frame: Nat,+ls: Locals,+m: Nat,+room: Nat,x: Slot) -> Counted:
+  state : State = Writing{Saved{},Nil{},Nil{},0n,0n,room,Area{0n,BaseLocals{},Unknown{}}}
+  +args : Locals = SetAt{0n,field_receiver(get(ls,0n),1n+room),ls}
+  start : Flow = Run{SetAt{found,x,SetAt{frame,Frame{0n},args}},EmptyStack{},state}
+  Bool.pick(Counted,counting(code),
+    counter_end(dispatch_by(~field_block,~counter_step,~bounded,~counter_call,code,start,m,10n,10n,reservation(code))),uncounted())
+
+def searched_number(result: S.Value,+code: Code,+found: Nat,+frame: Nat,+ls: Locals,+m: Nat,+room: Nat,key: Nat,out: Nat,
+                    record: S.Value) -> S.Value:
+  match result:
+    case S.Good{S.Word{x}}:
+      counted_result(searched_writes(code,found,frame,ls,m,room,Long{x}),field_prefix(get(ls,0n)),m,key,out,record)
+    case S.Good{S.Limit{True{},0n}}:
+      counted_result(searched_writes(code,found,frame,ls,m,room,Limit{True{},0n}),field_prefix(get(ls,0n)),m,key,out,record)
+    case _: S.Fault{}
+
+def searched_counter(cut: Searched,+ls: Locals,+m: Nat,+room: Nat,+limit: Nat,key: Nat,out: Nat,record: S.Value) -> S.Value:
+  match cut:
+    case Searched{+search,+found,+frame,+writes}:
+      S.within(keeps(ls,search),searched_number(search_run(search,found,frame,ls,m,limit),
+        writes,found,frame,ls,m,room,key,out,record))
+    case Whole{}: S.Fault{}
+
+def search_counter(+code: Code,+ls: Locals,+m: Nat,+room: Nat,+table: List<&2,List<&2,Nat>>,key: Nat,out: Nat,
+                   record: S.Value) -> S.Value:
+  searched_counter(search_parts(code),ls,m,room,1n+S.rows(table),key,out,record)
+
 def signed_const(+code: Code,ls: Locals,m: Nat) -> S.Value:
   Bool.pick(S.Value,Nat.is_le(56n,reservation(code)),constant_result(code,ls,m),S.Fault{})
 
@@ -5706,6 +6003,78 @@ def run_traced(+code: Code, +ls: Locals, m: Nat, key: Nat, out: Nat, err: Nat) -
   start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
   traced_observe(limited_in(code,start,m,10n,allowance(code)),key,out,err)
 
+# A function can end by passing an error to a routine that has no proof.
+# The state then holds the target, the record and the arguments of that
+# call. DeadCall quotes the call, so every other runner faults on it. This
+# one states that the call is reached and says nothing about its effect.
+def report_target(i: Immediate) -> Nat:
+  match i:
+    case Groups{a,b}: Nat.add(a,Nat.mul(b,128n))
+
+def report_call(i: Immediate, s: Stack, ls: Locals, state: State) -> Flow:
+  match s state:
+    case Push{text,Push{token,Push{Record{ptr,0n,cells},EmptyStack{}}}} Plain{Saved{}}:
+      event = S.apply(~S.pair,scalar(token),bytes_of(text))
+      from : S.Value = S.Good{S.Pair{S.Word{report_target(i)},S.Word{ptr}}}
+      Run{ls,EmptyStack{},FinalAppend{Saved{},0n,S.apply(~S.pair,from,S.apply(~S.pair,event,S.bit(True{})))}}
+    case _ _: Trap{}
+
+# The routine may have changed any memory. Only constants and locals can
+# still be used, so a load, a store or a second report faults.
+def report_exit(i: Instr, s: Stack, +ls: Locals, sp: Slot, top: Nat, event: S.Value) -> Flow:
+  match i s:
+    case Br{d} EmptyStack{}: Jump{d,ls,FinalAppend{sp,top,event}}
+    case Const64{n} EmptyStack{}: Run{ls,Push{Long{n},EmptyStack{}},FinalAppend{sp,top,event}}
+    case Get{n} EmptyStack{}: Run{ls,Push{get(ls,n),EmptyStack{}},FinalAppend{sp,top,event}}
+    case Set{n} Push{x,EmptyStack{}}: Run{SetAt{n,x,ls},EmptyStack{},FinalAppend{sp,top,event}}
+    case _ _: Trap{}
+
+def report_state(state: State, i: Instr, s: Stack, ls: Locals, m: Nat, budget: Nat) -> Flow:
+  match state i:
+    case FinalAppend{sp,top,event} op: report_exit(op,s,ls,sp,top,event)
+    case st DeadCall{target}: report_call(target,s,ls,st)
+    case st op: advance_step(op,s,ls,st,m,budget)
+
+def report_step(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
+  report_state(state,i,s,ls,m,budget)
+
+# The loop rules repeat a body with the ordinary step, which can still load
+# from the old record. So no loop can start once an error is reported.
+def report_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
+  match state:
+    case FinalAppend{sp,top,event}: Trap{}
+    case st: bounded(body,ls,st,first,m,limit)
+
+# A void function yields the trace alone, any other one also its result.
+def report_with(trace: S.Value, stack: Stack) -> S.Value:
+  match stack:
+    case EmptyStack{}: trace
+    case Push{x,rest}: S.apply(~S.pair,trace,result(Push{x,rest}))
+
+def report_trace(event: S.Value, target: Nat, record: Nat) -> S.Value:
+  match event:
+    case S.Good{S.Pair{S.Pair{S.Word{i},S.Word{ptr}},trace}}:
+      S.within(Bool.and(Nat.is_eq(i,target),Nat.is_eq(ptr,record)),S.Good{trace})
+    case _: S.Fault{}
+
+def report_observe(f: Flow, +target: Nat, +record: Nat) -> S.Value:
+  match f:
+    case Run{ls,s,Plain{Saved{}}}: report_with(S.bit(True{}),s)
+    case Run{ls,s,FinalAppend{Saved{},0n,event}}: report_with(report_trace(event,target,record),s)
+    case Fork{b,y,n}: S.choose(S.bit(b),report_observe(y,target,record),report_observe(n,target,record))
+    case _: S.Fault{}
+
+# The error has to go to the record that the function was given.
+def report_result(record: Slot, after: Flow, target: Nat) -> S.Value:
+  match record:
+    case Record{ptr,0n,cells}: report_observe(after,target,ptr)
+    case _: S.Fault{}
+
+def run_reported(+code: Code, +ls: Locals, m: Nat, target: Nat) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},Plain{Saved{}}}
+  after = drive(~report_step,~report_loop,code,start,m,10n,10n,allowance(code))
+  report_result(get(ls,0n),after,target)
+
 # Only the empty alias chain is allowed. Reject any live backedge.
 def link_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
   once(first)
@@ -5737,6 +6106,25 @@ def replace_row(st: State, size: Nat, at: Nat, i: Nat, ls: Locals, s: Stack, fie
       Fork{ok,Run{ls,s,Linking{Writing{sp,Nil{},Nil{},0n,0n,cap,area},fields,xs,change}},Trap{}}
     case _ _: Trap{}
 
+# The header of a table stored inside the record has no pointer of its
+# own. Its address is the address of the field.
+def inside(value: Slot, address: Slot) -> Slot:
+  match value:
+    case Inline{rows}: Header{0n,rows}
+    case _: address
+
+def header_address(address: Slot, fields: Slot) -> Slot:
+  match address:
+    case Mutable{ptr,+at,old}: inside(field(fields,at),Mutable{ptr,at,old})
+    case other: other
+
+def header_access(i: Instr, s: Stack, fields: Slot) -> Stack:
+  match i s:
+    case Load32{off} Push{p,rest}: Push{header_address(p,fields),rest}
+    case Load64{} Push{p,rest}: Push{header_address(p,fields),rest}
+    case Store32{off} Push{v,Push{p,rest}}: Push{v,Push{header_address(p,fields),rest}}
+    case _ other: other
+
 # A record that reuses a spare row or appends one, and then updates its
 # scalar fields. Linking keeps the table and the fields apart, so a load
 # after either write sees the current version.
@@ -5747,6 +6135,10 @@ def extend_step(+inst: Instr, +stack: Stack, +ls: Locals, +st: State, +fields: S
       push(loaded32(field(fields,at)),ls,s,Linking{st,fields,xs,edit})
     case Store64{} Push{Long{x},Push{Existing{i,Reserved{cols},at},s}}:
       revise_cell(cols,at,8n,x,i,ls,s,st,fields,xs,edit)
+    case Load8{} Push{Mutable{ptr,at,old},s}:
+      load_field(field(fields,at),False{},ls,s,Linking{st,fields,xs,edit})
+    case Eq64{} Push{SavedLength{n,j},Push{Long{i},s}}:
+      Run{ls,Push{Flag{Nat.is_eq(i,n)},s},Linking{st,fields,xs,edit}}
     # The guard compares the signed count with the zero-extended length.
     case LtS64{} Push{SavedLength{n,j},Push{Long{i},s}}:
       Run{ls,Push{Flag{Cmp.is_lt(Z.compare(i,n))},s},Linking{st,fields,xs,edit}}
@@ -5757,7 +6149,9 @@ def extend_step(+inst: Instr, +stack: Stack, +ls: Locals, +st: State, +fields: S
 
 def extend_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
   match state:
-    case Linking{st,fields,rows,edit}: extend_step(i,s,ls,st,fields,rows,edit,m,budget)
+    case Linking{st,+fields,rows,edit}:
+      +op = i
+      extend_step(op,header_access(op,s,fields),ls,st,fields,rows,edit,m,budget)
     case _: Trap{}
 
 # The receiver as a read-only callee sees it before the first write.
@@ -5819,10 +6213,14 @@ def extend_start(+ls: Locals, receiver: Slot) -> Flow:
     case Mutable{ptr,0n,Entry{off,key,Header{h,Rows{p,+stride,Reserved{+cols},+xs}},rest}}:
       cells : Slot = Entry{off,key,Header{h,Rows{p,stride,Reserved{cols},xs}},rest}
       Run{ls,EmptyStack{},Linking{row_writer(stride,cols,xs),cells,xs,Unknown{}}}
+    case Mutable{ptr,0n,Entry{off,key,Inline{Rows{p,+stride,Reserved{+cols},+xs}},rest}}:
+      cells : Slot = Entry{off,key,Inline{Rows{p,stride,Reserved{cols},xs}},rest}
+      Run{ls,EmptyStack{},Linking{row_writer(stride,cols,xs),cells,xs,Unknown{}}}
     case _: Trap{}
 
 def extended(fields: Slot, table: S.Value) -> S.Value:
   match fields:
+    case Entry{off,key,Inline{rows},rest}: S.put(key,table,snapshot(rest))
     case Entry{off,key,Header{h,rows},rest}: S.put(key,table,snapshot(rest))
     case _: S.Fault{}
 
@@ -6096,6 +6494,11 @@ def fill_steps(left: Nat, +body: Code, +i: Nat, +ls: Locals, +key: Nat, +stride:
     case 1n+k:
       +k = k
       fill_next(fill_turn(1n+k,body,i,ls,key,stride,m),fill_steps(k,body,i,ls,key,stride,m))
+
+def has_word(value: S.Value) -> Bool:
+  match value:
+    case S.Good{S.Word{x}}: True{}
+    case _: False{}
 
 def has_table(value: S.Value) -> Bool:
   match value:
@@ -7069,6 +7472,110 @@ def run_stores(+code: Code, +ls: Locals, m: Nat) -> S.Value:
   start : Flow = Run{ls,EmptyStack{},open_stores(ls,Plain{Saved{}})}
   observe_stores(drive(~stores_advance,~link_loop,code,start,m,10n,10n,allowance(code)))
 
+# One record can also stage a whole row in a scratch frame and copy it
+# over an existing row. The frame belongs to the part that every record
+# shares. Its cells have to be written once each, in address order.
+def staged_end(data: Slot) -> Nat:
+  match data:
+    case Cell{at,Long{x},rest}: Nat.add(8n,at)
+    case Cell{at,v,rest}: Nat.add(4n,at)
+    case _: 0n
+
+def stage_cell(+at: Nat, size: Nat, v: Slot, sp: Slot, +top: Nat, +data: Slot, record: State, ls: Locals, s: Stack) -> Flow:
+  ok = Bool.and(Nat.is_eq(at,staged_end(data)),Nat.is_le(Nat.add(at,size),top))
+  Fork{ok,Run{ls,s,Stores{record,Copying{sp,top,Cell{at,v,data}}}},Trap{}}
+
+def columns_size(cols: Slot) -> Nat:
+  match cols:
+    case Column{off,key,kind,rest}: Nat.add(column_size(kind),columns_size(rest))
+    case _: 0n
+
+# The copy changes one column at a time, as the source does. A column
+# without a staged cell of its size leaves no record.
+def place_row(cols: Slot, +layout: Slot, +data: Slot, +key: Nat, +i: Nat, fields: Slot) -> Slot:
+  match cols:
+    case Column{+off,k,kind,rest}:
+      change : Slot = slice_change(field(data,off),column_size(kind),off,i,layout)
+      place_row(rest,layout,data,key,i,changed_slice(change,fields,key))
+    case Unknown{}: fields
+    case _: Unknown{}
+
+def beside_flow(f: Flow, others: State) -> Flow:
+  match f:
+    case Run{ls,s,record}: Run{ls,s,Stores{record,others}}
+    case _: Trap{}
+
+def copy_staged(cols: Slot, +size: Nat, +stride: Nat, i: Nat, +data: Slot, record: State, others: State, ls: Locals, s: Stack) -> Flow:
+  match cols record:
+    case SliceAt{key,+layout} Editing{sp,fields}:
+      whole = Bool.and(Nat.is_eq(size,stride),Bool.and(Nat.is_eq(size,staged_end(data)),Nat.is_eq(size,columns_size(layout))))
+      Fork{whole,beside_flow(stored(place_row(layout,layout,data,key,i,fields),sp,ls,s),others),Trap{}}
+    case _ _: Trap{}
+
+# Scalar steps may also open, address and close the scratch frame.
+def scratch_result(f: Flow, record: State) -> Flow:
+  match f:
+    case Run{ls,s,Plain{sp}}: Run{ls,s,Stores{record,Plain{sp}}}
+    case Run{ls,s,Copying{sp,top,data}}: Run{ls,s,Stores{record,Copying{sp,top,data}}}
+    case Jump{d,ls,Plain{sp}}: Jump{d,ls,Stores{record,Plain{sp}}}
+    case Jump{d,ls,Copying{sp,top,data}}: Jump{d,ls,Stores{record,Copying{sp,top,data}}}
+    case Fork{b,yes,no}:
+      +record = record
+      Fork{b,scratch_result(yes,record),scratch_result(no,record)}
+    case _: Trap{}
+
+def mixed_step(+i: Instr, +stack: Stack, +ls: Locals, record: State, others: State, +m: Nat, +budget: Nat) -> Flow:
+  match i stack others:
+    case Store64{} Push{Long{x},Push{Frame{at},s}} Copying{sp,top,data}:
+      stage_cell(at,8n,Long{x},sp,top,data,record,ls,s)
+    case Store32{off} Push{v,Push{Frame{at},s}} Copying{sp,top,data}:
+      stage_cell(Nat.add(off,at),4n,v,sp,top,data,record,ls,s)
+    case Copy{} Push{Small{size},Push{Frame{0n},Push{Owned{0n,Existing{i,RowData{stride,cols},0n}},s}}} Copying{sp,top,data}:
+      copy_staged(cols,size,stride,i,data,record,Copying{sp,top,Unknown{}},ls,s)
+    case i Push{Owned{0n,+a},+s} others:
+      +record = record
+      +others = others
+      Bool.pick(Flow,takes_address(i),
+        ahead(others,owned_result(step_with(i,Push{a,EmptyStack{}},BaseLocals{},record,m,budget),0n,ls,s)),
+        scratch_result(step_with(i,Push{Owned{0n,a},s},ls,others,m,budget),record))
+    case i Push{+v,Push{Owned{0n,+a},+s}} others:
+      +record = record
+      +others = others
+      Bool.pick(Flow,joins_address(i),
+        ahead(others,owned_result(step_with(i,Push{v,Push{a,EmptyStack{}}},BaseLocals{},record,m,budget),0n,ls,s)),
+        scratch_result(step_with(i,Push{v,Push{Owned{0n,a},s}},ls,others,m,budget),record))
+    case i s others: scratch_result(step_with(i,s,ls,others,m,budget),record)
+
+def mixed_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
+  match state:
+    case Stores{record,others}: mixed_step(i,s,ls,record,others,m,budget)
+    case _: Trap{}
+
+# The probe has one visit for each row and one more. Every visit starts
+# from the current values of the locals up to the highest one read. A
+# nested loop is not part of this profile.
+def mixed_rounds(fuel: Nat, +body: Code, f: Flow, +m: Nat) -> Flow:
+  match fuel f:
+    case k Fork{b,yes,no}:
+      +k : Nat = k
+      Fork{b,mixed_rounds(k,body,yes,m),mixed_rounds(k,body,no,m)}
+    case 0n Jump{0n,ls,state}: Trap{}
+    case 1n+n Jump{0n,ls,state}:
+      start : Flow = Run{prefix(1n+highest(body,0n),ls),EmptyStack{},state}
+      mixed_rounds(n,body,drive(~mixed_advance,~link_loop,body,start,m,10n,10n,allowance(body)),m)
+    case _ Jump{1n+d,ls,state}: Jump{d,ls,state}
+    case _ other: other
+
+def mixed_loop(body: Code, ls: Locals, state: State, first: Flow, m: Nat, limit: Nat) -> Flow:
+  match body:
+    case Step{Get{i},Step{size,Call{index,2n,resolver,tail}}}:
+      mixed_rounds(limit,Step{Get{i},Step{size,Call{index,2n,resolver,tail}}},Jump{0n,ls,state},m)
+    case _: once(first)
+
+def run_mixed(+code: Code, +ls: Locals, m: Nat, visits: Nat) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},open_stores(ls,Plain{Saved{}})}
+  observe_stores(drive(~mixed_advance,~mixed_loop,code,start,m,visits,10n,allowance(code)))
+
 # A record can own a dynamic table next to its scalar fields and one
 # fixed slice. The linking state keeps the current fields, its base state
 # keeps the arena of the growing table. The input layout gives them
@@ -7267,6 +7774,12 @@ def index_moved(fields: Slot, flow: Flow) -> Flow:
     case Enlarge{x}: Trap{}
     case _: flow
 
+def index_long(v: Slot) -> Slot:
+  match v:
+    case Long{x}: Long{x}
+    case Shifted64{x,n}: Long{shifted_value(x,n)}
+    case _: Unknown{}
+
 def index_step(+i: Instr, +s: Stack, +ls: Locals, +st: State, +fields: Slot, +edit: Slot, m: Nat, budget: Nat) -> Flow:
   match i s:
     case ReadFrame{} t: retain(step_with(ReadFrame{},t,ls,st,m,budget),fields,Nil{},edit)
@@ -7431,12 +7944,6 @@ type IndexTurn is Data:
 def index_locals(receiver: Slot, x: Slot, y: Slot) -> Locals:
   SetAt{10n,Frame{0n},SetAt{4n,y,SetAt{3n,x,SetAt{0n,receiver,BaseLocals{}}}}}
 
-def index_long(v: Slot) -> Slot:
-  match v:
-    case Long{x}: Long{x}
-    case Shifted64{x,n}: Long{shifted_value(x,n)}
-    case _: Unknown{}
-
 # The receiver and the frame pointer still have to be in place, and the
 # fields must not hold an unpublished update.
 def index_kept(receiver: Slot, frame: Slot, turn: IndexTurn) -> IndexTurn:
@@ -7520,6 +8027,113 @@ def index_enter(+ls: Locals, receiver: Slot) -> Flow:
 def run_index(+code: Code, +ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>) -> S.Value:
   +limit : Nat = 1n+S.rows(table)
   index_observe(dispatch(~index_advance,~index_loop,~index_call,code,index_enter(ls,get(ls,0n)),m,limit,limit,allowance(code)))
+
+def rebuilt_word(value: S.Value) -> Nat:
+  match value:
+    case S.Good{S.Word{x}}: x
+    case _: 0n
+
+# A word of a row as it is now, whenever its address was computed.
+# A rebuild can leave fewer rows than there were at that time.
+def index_held(value: Slot, +i: Nat, at: Nat) -> Slot:
+  match value:
+    case Header{h,Rows{p,w,Growable{key,cols},+xs}}:
+      Bool.pick(Slot,Nat.is_lt(i,S.rows(xs)),index_long(field(project(cols,S.row_at(xs,i)),at)),Unknown{})
+    case _: Unknown{}
+
+# The caller itself only reads.
+def rebuilt_writes(i: Instr) -> Bool:
+  match i:
+    case WriteFrame{}: True{}
+    case RestoreAliases{}: True{}
+    case ResetBuckets{}: True{}
+    case ResetPageEnd{}: True{}
+    case ResetPageStart{}: True{}
+    case RestoreMark{}: True{}
+    case Store32{offset}: True{}
+    case StoreByte{}: True{}
+    case WriteBytes{index}: True{}
+    case Grow{}: True{}
+    case Copy{}: True{}
+    case Fill{}: True{}
+    case StorePair{}: True{}
+    case StoreHalf{}: True{}
+    case StoreBytes64{}: True{}
+    case StoreNext64{}: True{}
+    case StoreField{wide,offset}: True{}
+    case Store64{}: True{}
+    case _: False{}
+
+def rebuilt_step(+i: Instr, s: Stack, +ls: Locals, +st: State, +fields: Slot, +edit: Slot, m: Nat, budget: Nat) -> Flow:
+  match i s:
+    # Read the current row, never the one behind the pointer.
+    case Load64{} Push{Existing{r,RowData{w,Growable{key,cols}},at},t}:
+      push(index_held(field(fields,key),r,at),ls,t,index_state(st,fields,edit))
+    case op t: Bool.pick(Flow,rebuilt_writes(op),Trap{},index_step(op,t,ls,st,fields,edit,m,budget))
+
+def rebuilt_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
+  match state:
+    case Linking{st,fields,Nil{},edit}: rebuilt_step(i,s,ls,st,fields,edit,m,budget)
+    case _: Trap{}
+
+# The rebuild may move the rows of every table. Only numbers and the record
+# itself survive the call. The caller cannot use an older address.
+def rebuilt_local(value: Slot) -> Slot:
+  match value:
+    case Long{x}: Long{x}
+    case Mutable{r,0n,old}: Mutable{r,0n,old}
+    case _: Unknown{}
+
+def rebuilt_locals(ls: Locals) -> Locals:
+  match ls:
+    case SetAt{i,value,rest}: SetAt{i,rebuilt_local(value),rebuilt_locals(rest)}
+    case _: BaseLocals{}
+
+# A call of the rebuild runs the callee alone on the current fields. The
+# rows and the counter that it returns replace all of them.
+def rebuilt_fields(fields: Slot, +result: S.Value) -> Slot:
+  match fields:
+    case Entry{at,+ordinal,Header{h,Rows{p,w,cols,xs}},rest}:
+      Entry{at,ordinal,Header{h,Rows{p,w,cols,table_rows(S.member(result,ordinal))}},rebuilt_fields(rest,result)}
+    case Entry{at,+ordinal,Long{x},rest}:
+      Entry{at,ordinal,Long{rebuilt_word(S.member(result,ordinal))},rebuilt_fields(rest,result)}
+    case _: Unknown{}
+
+def rebuilt_kept(fields: Slot, +result: S.Value) -> Bool:
+  match fields:
+    case Entry{at,ordinal,Header{h,Rows{p,w,cols,xs}},rest}: Bool.and(has_table(S.member(result,ordinal)),rebuilt_kept(rest,result))
+    case Entry{at,ordinal,Long{x},rest}: Bool.and(has_word(S.member(result,ordinal)),rebuilt_kept(rest,result))
+    case Unknown{}: True{}
+    case _: False{}
+
+def rebuilt_done(+result: S.Value, ls: Locals, +fields: Slot) -> Flow:
+  Fork{rebuilt_kept(fields,result),Run{rebuilt_locals(ls),EmptyStack{},index_state(Plain{Saved{}},rebuilt_fields(fields,result),Unknown{})},Trap{}}
+
+# The rows of the only fixed table bound the visits, as in run_index.
+def rebuilt_extent(fields: Slot) -> List<&2,List<&2,Nat>>:
+  match fields:
+    case Entry{at,ordinal,Header{h,Rows{p,w,Growable{key,cols},xs}},rest}: rebuilt_extent(rest)
+    case Entry{at,ordinal,Header{h,Rows{p,w,cols,xs}},rest}: xs
+    case Entry{at,ordinal,value,rest}: rebuilt_extent(rest)
+    case _: Nil{}
+
+def rebuilt_call(body: Code, arity: Nat, stack: Stack, state: State, ls: Locals, m: Nat, normal: Flow) -> Flow:
+  match arity stack state:
+    case 1n Push{Mutable{+r,0n,old},EmptyStack{}} Linking{Plain{Saved{}},+fields,Nil{},edit}:
+      rebuilt_done(run_index(body,SetAt{0n,Mutable{r,0n,fields},BaseLocals{}},m,rebuilt_extent(fields)),ls,fields)
+    case _ _ _: normal
+
+# A function that calls the rebuild and then returns one scalar. The
+# answer comes with the record that the callee left behind.
+def rebuilt_answer(f: Flow) -> S.Value:
+  match f:
+    case Run{ls,stack,Linking{Plain{Saved{}},fields,Nil{},edit}}: S.apply(~S.pair,result(stack),index_fields(fields))
+    case Fork{b,y,n}: S.choose(S.bit(b),rebuilt_answer(y),rebuilt_answer(n))
+    case _: S.Fault{}
+
+def run_rebuilt(+code: Code, +ls: Locals, m: Nat, table: List<&2,List<&2,Nat>>) -> S.Value:
+  +limit : Nat = 1n+S.rows(table)
+  rebuilt_answer(dispatch(~rebuilt_advance,~nested,~rebuilt_call,code,index_enter(ls,get(ls,0n)),m,limit,limit,allowance(code)))
 
 # A caller of proved writers borrows one record. Its own instructions run
 # over the byte buffer of that record. A call named by a site runs the
@@ -7814,6 +8428,75 @@ def emission_open(ls: Locals, base: Slot, +room: Nat, +code: Code, +sites: List<
       emission_run(visits(code),Reach{reopen(ls,r,fields,buffer_bytes(fields),0n,room),code,Nil{}},r,fields,sites,keys,m)
     case _: S.Fault{}
 
+# The frame that the compiler reserves around a body: one prologue, one
+# write of the raised pointer and one that restores it.
+def counts_frame(code: Code, +scale: Nat) -> Nat:
+  match code:
+    case End{}: 0n
+    case Step{ReadFrame{},tail}: Nat.add(scale,counts_frame(tail,scale))
+    case Step{WriteFrame{},tail}: Nat.add(scale,counts_frame(tail,scale))
+    case Step{inst,tail}: counts_frame(tail,scale)
+    case Block{body,tail}: Nat.add(counts_frame(body,scale),counts_frame(tail,scale))
+    # A write in a loop can run any number of times.
+    case Loop{body,tail}: Nat.add(counts_frame(body,4n),counts_frame(tail,scale))
+    case Call{i,n,body,tail}: counts_frame(tail,scale)
+    case IfVoid{yes,tail}: Nat.add(counts_frame(yes,scale),counts_frame(tail,scale))
+    case IfElse{yes,no,tail}: Nat.add(counts_frame(yes,scale),Nat.add(counts_frame(no,scale),counts_frame(tail,scale)))
+    case If32{yes,no,tail}: Nat.add(counts_frame(yes,scale),Nat.add(counts_frame(no,scale),counts_frame(tail,scale)))
+    case If64{yes,no,tail}: Nat.add(counts_frame(yes,scale),Nat.add(counts_frame(no,scale),counts_frame(tail,scale)))
+
+# The first write after the prologue takes the end of the frame from the
+# local that the prologue left it in. Only the limit check comes before it.
+def raises(code: Code, +i: Nat) -> Bool:
+  match code:
+    case Step{Get{j},Step{WriteFrame{},tail}}: Nat.is_eq(i,j)
+    case Step{ReadFrame{},tail}: False{}
+    case Step{WriteFrame{},tail}: False{}
+    case Step{Set{j},tail}: Bool.and(Bool.not(Nat.is_eq(i,j)),raises(tail,i))
+    case Step{Tee{j},tail}: Bool.and(Bool.not(Nat.is_eq(i,j)),raises(tail,i))
+    case Step{Ones64{j},tail}: Bool.and(Bool.not(Nat.is_eq(i,j)),raises(tail,i))
+    case Step{inst,tail}: raises(tail,i)
+    case IfVoid{+yes,tail}: Bool.and(Bool.not(assigns(yes,i)),Bool.and(Nat.is_eq(counts_frame(yes,1n),0n),raises(tail,i)))
+    case _: False{}
+
+def opens_frame(code: Code) -> Bool:
+  match code:
+    case Step{ReadFrame{},Step{Tee{i},Step{FrameAdd{size},Step{Tee{j},tail}}}}: raises(tail,j)
+    case Step{ReadFrame{},Step{Tee{i},Step{Small32{n},Step{Add32{},Step{Tee{j},tail}}}}}: raises(tail,j)
+    case _: False{}
+
+# A body of that form uses exactly the frame that its prologue names. The
+# final check of the pointer rules out any other third access.
+def tidy_frame(+code: Code) -> Bool:
+  +n = counts_frame(code,1n)
+  Bool.or(Nat.is_eq(n,0n),Bool.and(Nat.is_eq(n,3n),opens_frame(code)))
+
+def frame_use(tidy: Bool, frames: Frames) -> Nat:
+  match tidy frames:
+    case True{} Depth{n,child}: n
+    case False{} Depth{n,child}: larger(scratch(),n)
+
+# The stack that a body and its callees can use while they are live. The
+# runner lets every other body move the pointer by the scratch size.
+def framed_use(code: Code) -> Frames:
+  match code:
+    case End{}: Depth{0n,0n}
+    case Step{inst,tail}: framed_use(tail)
+    case Block{body,tail}: join_frames(framed_use(body),framed_use(tail))
+    case Loop{body,tail}: join_frames(framed_use(body),framed_use(tail))
+    case Call{i,n,+body,tail}:
+      +inner = stack_frames(body)
+      join_frames(Depth{0n,Nat.add(frame_use(tidy_frame(body),inner),peak(framed_use(body)))},framed_use(tail))
+    case IfVoid{yes,tail}: join_frames(framed_use(yes),framed_use(tail))
+    case IfElse{yes,no,tail}: join_frames(framed_use(yes),join_frames(framed_use(no),framed_use(tail)))
+    case If32{yes,no,tail}: join_frames(framed_use(yes),join_frames(framed_use(no),framed_use(tail)))
+    case If64{yes,no,tail}: join_frames(framed_use(yes),join_frames(framed_use(no),framed_use(tail)))
+
+# Runners that give each call a frame region of its own do not compare
+# their sum with a limit. The stated reservation has to cover it.
+def frame_total(+code: Code) -> Nat:
+  Nat.add(frame_use(tidy_frame(code),stack_frames(code)),peak(framed_use(code)))
+
 def run_emission(+code: Code, +ls: Locals, +m: Nat, +sites: List<&2,Site>, +keys: List<&2,Nat>, +room: Nat) -> S.Value:
   emission_open(ls,get(ls,0n),room,code,sites,keys,m)
 
@@ -7825,6 +8508,8 @@ def frame_word(i: Instr, v: Slot) -> Slot:
   match i v:
     case StoreF32{} Float32{x}: Parcel{S.byte_image(4n,x)}
     case StoreF64{} Float64{x}: Parcel{S.byte_image(8n,x)}
+    case StoreBytes32{} Flag{False{}}: Parcel{S.byte_image(4n,0n)}
+    case StoreBytes32{} Parcel{+xs}: Bool.pick(Slot,Nat.is_eq(S.count(xs),4n),Parcel{xs},Unknown{})
     case StoreBytes64{} Long{x}: Parcel{S.byte_image(8n,x)}
     case StoreBytes64{} Parcel{+xs}: Bool.pick(Slot,Nat.is_eq(S.count(xs),8n),Parcel{xs},Unknown{})
     case _ _: Unknown{}
@@ -7834,24 +8519,39 @@ def frame_byte(v: Slot) -> Slot:
     case Parcel{x <> Nil{}}: Small{x}
     case _: Unknown{}
 
+# A writer keeps its frame and its output in one state. It copies the
+# bytes from the frame to the output without reading them one by one.
+def image_step(i: Instr, s: Stack, ls: Locals, +frame: State, m: Nat, budget: Nat) -> Flow:
+  match i s:
+    case StoreF32{} Push{v,Push{Frame{at},rest}}: write_bytes(frame_word(StoreF32{},v),Frame{at},ls,rest,frame)
+    case StoreF64{} Push{v,Push{Frame{at},rest}}: write_bytes(frame_word(StoreF64{},v),Frame{at},ls,rest,frame)
+    case StoreBytes32{} Push{v,Push{Frame{at},rest}}: write_bytes(frame_word(StoreBytes32{},v),Frame{at},ls,rest,frame)
+    case StoreBytes64{} Push{v,Push{Frame{at},rest}}: write_bytes(frame_word(StoreBytes64{},v),Frame{at},ls,rest,frame)
+    case LoadBytes32{} Push{Frame{at},rest}: push(block_load(4n,Frame{at},frame),ls,rest,frame)
+    case Add32{} Push{Offset{n},Push{Frame{at},rest}}: literal_address(Nat.add(at,n),ls,rest,frame)
+    # The array has one element and its index is a constant.
+    case Gt32{} Push{Flag{b},Push{Flag{a},rest}}: Run{ls,Push{Flag{Bool.and(a,Bool.not(b))},rest},frame}
+    case op stack: advance_step(op,stack,ls,frame,m,budget)
+
+def writer_step(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
+  image_step(i,s,ls,state,m,budget)
+
+def write_values(+code: Code, +ls: Locals, m: Nat) -> S.Value:
+  start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
+  observe(drive(~writer_step,~nested,code,start,m,10n,10n,allowance(code)))
+
 # The trip counter and its byte offset are constants. Settle them, so that
 # a later use does not repeat the arithmetic behind them.
 def value_step(i: Instr, s: Stack, ls: Locals, +frame: State, m: Nat, budget: Nat) -> Flow:
   match i s:
-    case StoreF32{} Push{v,Push{Frame{at},rest}}: write_bytes(frame_word(StoreF32{},v),Frame{at},ls,rest,frame)
-    case StoreF64{} Push{v,Push{Frame{at},rest}}: write_bytes(frame_word(StoreF64{},v),Frame{at},ls,rest,frame)
-    case StoreBytes64{} Push{v,Push{Frame{at},rest}}: write_bytes(frame_word(StoreBytes64{},v),Frame{at},ls,rest,frame)
     case Load8{} Push{Frame{at},rest}: push(frame_byte(block_load(1n,Frame{at},frame)),ls,rest,frame)
-    case Add32{} Push{Offset{n},Push{Frame{at},rest}}: literal_address(Nat.add(at,n),ls,rest,frame)
     case Mul64{} Push{Long{8n},Push{Long{x},rest}}: settle_byte(S.multiply(64n,x,8n),k => Run{ls,Push{Long{k},rest},frame})
     case Add64{} Push{Long{1n},Push{Long{x},rest}}: settle_byte(S.sum(64n,x,1n),k => Run{ls,Push{Long{k},rest},frame})
     case Or64{} Push{Shifted64{x,n},Push{Long{a},rest}}:
       settle_byte(B.low(6n,n),k => Run{ls,Push{Long{B.word_or(64n,a,B.low(64n,B.shift(k,x)))},rest},frame})
     # There is no output buffer that bounds a 32-bit count.
     case Extend32{} Push{Offset{n},rest}: Run{ls,Push{Long{B.low(32n,n)},rest},frame}
-    # The array has one element and its index is a constant.
-    case Gt32{} Push{Flag{b},Push{Flag{a},rest}}: Run{ls,Push{Flag{Bool.and(a,Bool.not(b))},rest},frame}
-    case op stack: advance_step(op,stack,ls,frame,m,budget)
+    case op stack: image_step(op,stack,ls,frame,m,budget)
 
 def beside_record(mine: Bool, i: Instr, s: Stack, ls: Locals, record: State, frame: State, m: Nat, budget: Nat) -> Flow:
   match mine:

@@ -18,7 +18,9 @@ fn main() {
     // the resizable u8 output when emitters rewind their buffers.
     var literals: u16[>..] = [];
     read_ir(text, requests, nodes, tokens, symbols, types, literals);
-    let ir = IR { nodes, tokens, symbols, types, literals };
+    var reports: bool[>..] = [];
+    mark_reports(nodes, tokens, symbols, reports);
+    let ir = IR { nodes, tokens, symbols, types, literals, reports };
     var out: u8[>..] = [];
     var i = 0;
     while i < requests.len {

@@ -259,6 +259,37 @@ def leb(value):
     return groups
 
 
+def probe(expr, args):
+    """Follow the slots of a table round, as a hash probe does."""
+    require(len(expr) == 8, "probe expects slots, rows, column, key, start and two conditions")
+    _, slots, rows, column, key, start, free, found = expr
+    tables = [condition(e, args) for e in (slots, rows)]
+    require(all(kind == "table" and table[0] == "G.Member" for kind, table in tables)
+            and args.get((*slots[1:], "value")) == ("i32", 0), "probe expects an observed i32 slot table and rows")
+    (_, slots), (_, target) = tables
+    ordinal, narrow = link_column(args, rows, column)
+    (key_kind, key), (start_kind, start) = condition(key, args), condition(start, args)
+    require(narrow == ("False",) and key_kind == start_kind == "i64", "probe expects an i64 column, key and start")
+
+    # $slot is the current slot, $entry the row number that it holds.
+    at = 1 + max(args[name][1] for name in args if isinstance(name, str))
+    one, position = ("G.Integer", 1), ("G.Name", at)
+    held = ("G.Column", slots, ("G.Pair", position, ("G.Integer", 0)))
+    inside = {**args, "$slot": ("i64", at)}
+    free_kind, free = condition(free, inside)
+    found_kind, found = condition(found, {**inside, "$entry": ("i64", at + 1)})
+    require(free_kind == found_kind == "bit", "probe expects two Boolean conditions")
+
+    def entry(body):
+        return "G.Let", at + 1, ("G.Widen32", held), body
+
+    match = ("G.Binary", ("S.Eq",), ("G.Column", target, ("G.Pair", ("G.Name", at + 1), ("G.Integer", ordinal))), key)
+    last = ("G.Compute", ("S.Minus",), ("False",), ("G.Length", slots), one)
+    step = ("G.Binary", ("S.BitAnd", 64), ("G.Compute", ("S.Plus",), ("False",), position, one), last)
+    test = ("G.Binary", ("S.SignedGe32",), held, ("G.Integer", 0))
+    return "bit", ("G.Let", at, start, ("G.Walk", *slots[1:], at, test, entry(match), entry(found), step, free))
+
+
 def condition(expr, args):
     if type(expr) is bool:
         return "bit", ("G.Boolean", ("True" if expr else "False",))
@@ -288,6 +319,8 @@ def condition(expr, args):
                 "an i32 literal must be the right operand of a comparison with an i32")
     if op == "counted-prefix":
         return counted_prefix(expr, args)
+    if op == "probe":
+        return probe(expr, args)
     if op in ("ranked-layout", "ranked-image", "ranked-region", "ranked-clone", "ranked-storage", "ranked-prefix"):
         return ranked_layout(expr, args)
     if op == "mask":
@@ -593,11 +626,11 @@ def condition(expr, args):
         if op == "i64.shl":
             return "i64", ("G.Binary", ("S.ShiftLeft", 64), *terms)
         return "i64", ("G.SignedShr", *terms)
-    if op in ("i64.and", "i64.or"):
+    if op in ("i64.and", "i64.or", "i64.xor"):
         require(len(kinds) == 2 and all(kind == "i64" or type(arg) is int
                                        for kind, arg in zip(kinds, expr[1:])),
                 f"{op} expects two signed i64 operands")
-        return "i64", ("G.Binary", ("S.BitAnd" if op == "i64.and" else "S.BitOr", 64), *terms)
+        return "i64", ("G.Binary", ({"i64.and": "S.BitAnd", "i64.or": "S.BitOr", "i64.xor": "S.BitXor"}[op], 64), *terms)
     if op in ("u64.div", "u64.rem"):
         require(kinds == ["word", "word"], f"{op} expects two unsigned operands")
         residue = ("True" if op == "u64.rem" else "False",)
@@ -713,7 +746,7 @@ def describe(expr):
               "ranked-storage", "ranked-prefix", "fixed", "i32", "defined", "signed",
               "counted-prefix", "guarded-rows", "search-via", "via"):
         return f"{op}({', '.join(operands)})"
-    if op in ("add-safe", "sub-safe", "mul-safe", "div-safe", "i64.add", "i64.sub", "i64.mul", "i64.div", "i64.rem", "u64.div", "u64.rem", "i64.shr", "i64.and",
+    if op in ("add-safe", "sub-safe", "mul-safe", "div-safe", "i64.add", "i64.sub", "i64.mul", "i64.div", "i64.rem", "u64.div", "u64.rem", "i64.shr", "i64.and", "i64.xor",
               "i32.add", "i32.sub"):
         return f"{op}({operands[0]}, {operands[1]})"
     if op == "cursor-result":
@@ -737,6 +770,10 @@ def describe(expr):
     if op == "each":
         key, tab, start, end, check = operands
         return f"each({key} in {start}..{end}, at most {tab}: {check})"
+    if op == "probe":
+        slots, rows, column, key, start, free, found = operands
+        return (f"probe({slots} from {start} for {rows}[$entry].{column} == {key}, "
+                f"if free: {free}, if found: {found})")
     if op == "after-i32-store":
         tab, index, field, value, check = operands
         return f"after({tab}[{index}].{field} = i32({value}), {check})"
@@ -901,7 +938,8 @@ def read_contracts(path, capture):
 def parse_contracts(raw, capture):
     requests = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_keys)
     require(isinstance(requests, list) and requests, "expected a nonempty list")
-    slots = {s["slot"]: s for s in capture["symbols"].values()}
+    # A callee with a frame of its own can repeat the slots of its caller.
+    slots = {(s["owner"], s["slot"]): s for s in capture["symbols"].values()}
     selected = {}
     conditions = {}
     results = {}
@@ -914,7 +952,7 @@ def parse_contracts(raw, capture):
         for fn in capture["functions"]:
             if rule["function"] != fn["function"]:
                 continue
-            params = [slots[i] for i in fn["slots"]]
+            params = [slots[fn["root"], i] for i in fn["slots"]]
             if "params" in rule:
                 labels = [p.strip() for p in rule["params"].split(",")] if rule["params"].strip() else []
                 if labels != [p["type"] for p in params]:

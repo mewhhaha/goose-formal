@@ -883,6 +883,9 @@ first proof of a loop that calls a function with stores to several tables,
 and the first in which one table is cleared, enlarged and assigned in the
 same run.
 
+`type_find` calls `type_index_sync`. It is the first proof of a caller of a
+rebuild, and reuses the proof of the callee.
+
 ## Compiler events and node links
 
 Full replay at `c2c4e89` checked **273 of 2,803** functions (9.74%).
