@@ -1907,6 +1907,15 @@ def opened(plan, name, params, whole, right, kind, source, proof, first, side=1,
     return goal(show(whole[side])), before, proof
 
 
+def found_value(value):
+    """What a read behind a check gives if the check holds: a row, or a difference that does not overflow."""
+    if value.name == "Semantics_3a_within" and value.args[1].name == ".Semantics_3a_Good":
+        return value.args[1]
+    if value.name == "Semantics_3a_checked":
+        return Term(".Semantics_3a_Good", (Term(".Semantics_3a_Word", value.args[1:]),))
+    return None
+
+
 class Branched:
     """The tests and rows that a source tree reads before its first loop.
 
@@ -1936,12 +1945,12 @@ class Branched:
         if tree.name == ".Goose_3a_If" and left.name == "Semantics_3a_choose" and left.args[0] == self.ends[1].args[0]:
             self.kind = "test"
             self.parts = [Branched(plan, x, t, env, policy) for x, t in zip(left.args[1:], tree.args[1:])]
-        elif tree.name == proof_unfolding.LET and not proof_unfolding.calls_first(tree) and value.name == "Semantics_3a_within" \
-                and value.args[1].name == ".Semantics_3a_Good" and left.name == "Semantics_3a_chain" and left.args[0] == value:
+        elif tree.name == proof_unfolding.LET and not proof_unfolding.calls_first(tree) and (good := found_value(value)) \
+                and left.name == "Semantics_3a_chain" and left.args[0] == value:
             bound, after = left.args[1].args
             self.kind, self.row, self.bound, self.after = "row", value, bound, after
-            here = Term(proof_unfolding.BIND, (slot, value.args[1], env))
-            self.parts = [Branched(plan, numbered(plan.normal(replace(after, bound, value.args[1]))), rest, here, policy)]
+            here = Term(proof_unfolding.BIND, (slot, good, env))
+            self.parts = [Branched(plan, numbered(plan.normal(replace(after, bound, good))), rest, here, policy)]
 
     @classmethod
     def before_loops(cls, plan, params, left, source):
@@ -1995,10 +2004,11 @@ def parted(plan, name, params, whole, source, branched, proofs):
             here, policy = show(part.env), show(part.policy)
             ran = f"+v => G.execute({show(rest)},G.Bind{{{show(slot)},v,{here}}},{policy})"
             again = show(plan.normal(Term("Goose_3a_replaces", (slot, first))))
-            sides = lambda ok: (f"S.chain(S.within({ok},{value}), +v => {body}v))", f"S.stage({again},S.within({ok},{value}),{ran})")
+            checked = "S." + part.row.name.removeprefix("Semantics_3a_")
+            sides = lambda ok: (f"S.chain({checked}({ok},{value}), +v => {body}v))", f"S.stage({again},{checked}({ok},{value}),{ran})")
             model, after = sides(there)
             yes = sides("True{}")
-            atom = show(part.row.args[1].args[0])
+            atom = show(found_value(part.row).args[0])
             before.append(
                 f"def {name}_there{index}({formal}, +there: Bool) ->\n  {equal(*sides('there'))}:\n  match there:\n"
                 f"    case False{{}}: {{==}}\n    case True{{}}:\n"
