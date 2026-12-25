@@ -4349,6 +4349,8 @@ class Projection(KnownCalls, GeneralLoops):
             effect["written"] = written[0]
             if len(written) > 1:
                 require(self.steps and not holds_variables(entry), "expected one written record")
+                # A number behind a reference is no record.
+                require(not any(self.scalar_output(row(self.types, records[i]["id"])) for i in written), "expected ordinary records")
                 effect["joined"] = written
             self.read_tables.update(slot for i, slot in enumerate(record_slots(entry)) if i not in written)
         self.editable.update(record_slots(entry)[i] for i in written or [record_output(entry)])

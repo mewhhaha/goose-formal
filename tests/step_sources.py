@@ -367,7 +367,6 @@ fn change(x: i64&) { x = 4; }
 # Another name for the record, a row or a global, a push or store after a
 # row name, and an effect in an index, a right side or a pushed row.
 REFUSED = [
-    ("o: Other&, b: Book&", "b.n = 1; b.rows.push(Row { key: 0, small: 0, on: true, byte: 0 }); o.x = 2;"),
     ("o: Other&, b: Book&", "viax(o, b); b.rows[0].key = 1; addr(b);"),
     ("b: Book&", "both(b, b); addr(b);"),
     ("b: Book&", "b.rows[bump(b)].key = 1; addr(b);"),
@@ -403,6 +402,7 @@ REFUSED = [
 ]
 # Their order of evaluation was read in the model once.
 ACCEPTED = [
+    ("o: Other&, b: Book&", "b.n = 1; b.rows.push(Row { key: 0, small: 0, on: true, byte: 0 }); o.x = 2;"),
     ("b: Book&", "b.rows.push(Row { key: b.rows.len, small: 0, on: true, byte: 0 }); b.n = b.rows.len;"),
     ("b: Book&", "let z = b.n + bump(b); addr(b); b.m = z;"),
     ("b: Book&", "let z = bump(b) - bump(b); addr(b); b.m = z;"),

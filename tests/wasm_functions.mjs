@@ -354,6 +354,32 @@ function randomInputs(f) {
   return env
 }
 
+/**
+ * The first of several written records lists the fields of all of them, and the
+ * others start at a later offset of that list. Give each record its own fields.
+ */
+function apart(locals) {
+  const slots = []
+  for (let l = locals; l.prev; l = l.prev) if (l.$ === 'SetAt' && l.value.$ === 'Record') slots.push(l.value)
+  const later = slots.filter(s => s.offset > 0n).sort((a, b) => Number(a.offset - b.offset))
+  if (!later.length) return new Map()
+  const end = later[0].offset, first = slots.filter(s => s.offset === 0n && last(s.fields) >= end)
+  assert.equal(first.length, 1, 'one record lists the fields of all written ones')
+  const joined = [first[0], ...later]
+  return new Map(joined.map((slot, i) => {
+    const cells = []
+    for (let c = first[0].fields; c.$ === 'Cell'; c = c.rest) {
+      if (c.offset >= slot.offset && !(c.offset >= joined[i + 1]?.offset)) cells.push({ ...c, offset: c.offset - slot.offset })
+    }
+    return [slot, { slot: { ...slot, offset: 0n, fields: cells.reduceRight((rest, c) => ({ ...c, rest }), { $: 'Unknown' }) }, place: i }]
+  }))
+}
+function last(fields) {
+  let at = -1n
+  for (; fields.$ === 'Cell'; fields = fields.rest) if (fields.offset > at) at = fields.offset
+  return at
+}
+
 /** Lay the inputs out in memory. Every object lies in random bytes of its own. */
 class Layout {
   constructor(f, env) {
@@ -376,6 +402,15 @@ class Layout {
     if (f.list) this.loose.push(CHANNEL)
     this.args = []
     let locals = evaluate(f.inputs, env)
+    this.apart = apart(locals)
+    if (this.apart.size) {
+      // The interpreter alone lets an address run into the next record, and
+      // trusted/reach.py refuses such code. Here memory has the order of the list.
+      const slots = [...this.apart.keys()], start = this.take(Number(slots.at(-1).offset) + f.recordSize, 1)
+      for (const slot of slots) env[Object.keys(env).find(name => env[name] === slot.address)] = start + slot.offset
+      locals = evaluate(f.inputs, env)
+      this.apart = apart(locals)
+    }
     env.inputs = locals
     for (; locals.prev; locals = locals.prev) {
       const { $, index, value, low, mid, high } = locals, at = low === undefined ? 0 : Number(low + mid * 128n + high * 16384n)
@@ -491,9 +526,9 @@ class Layout {
       case 'Owned': return this.argument(slot.address)
       case 'Header': this.header(Number(slot.address), slot.slice); return slot.address
       case 'Record': case 'Mutable': {
-        const ordinals = new Map()
+        const own = this.apart.get(slot), ordinals = new Map()
         for (let c = slot.initial; c?.value; c = c.rest) ordinals.set(c.ordinal, Number(c.offset))
-        this.records.push({ base: slot.address, writable: slot.$ === 'Mutable', closed: slot.fields?.$ === 'ReadOnly', ordinals, fields: this.fields(slot) })
+        this.records.push({ base: slot.address, writable: slot.$ === 'Mutable', closed: slot.fields?.$ === 'ReadOnly', ordinals, fields: this.fields(own?.slot ?? slot), place: own?.place })
         return slot.address
       }
       case 'RefWord': put(before, Number(slot.address), 8, slot.value); this.cells.unshift(Number(slot.address)); return slot.address
@@ -567,7 +602,8 @@ class Answer {
     const fields = states.filter(s => s.$ === 'Field' || s.$ === 'EmptyRecord')
     // Some writers take their record as a borrowed one. Its fields tell which it is.
     const holder = s => records.find(r => !r.closed && s.$ === 'Field' && this.offsets(r).has(s.ordinal)) ?? records[0]
-    fields.forEach((s, i) => this.fields(fields.length > 1 ? writable.find(r => r.base === this.f.base(i)) ?? holder(s) : writable[0] ?? holder(s), s))
+    const joined = records.filter(r => r.place !== undefined).sort((a, b) => a.place - b.place)
+    fields.forEach((s, i) => this.fields(joined.length ? joined[i] : fields.length > 1 ? writable.find(r => r.base === this.f.base(i)) ?? holder(s) : writable[0] ?? holder(s), s))
     const buffer = states.find(s => s.$ === 'Buffer')
     if (buffer) this.rows(output ?? tables.find(t => t.bytes && t.header), items(buffer.prefix).concat(items(buffer.appended)).map(b => [b]))
     const plain = states.filter(s => s.$ === 'Table'), own = [...records[0]?.fields.values() ?? []].map(x => x.table).filter(t => t && !t.bytes)
