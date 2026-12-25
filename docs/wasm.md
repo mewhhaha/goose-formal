@@ -1625,14 +1625,30 @@ the table's field. A copy of a row between two tables is refused, and so is
 a copy through a name for a row. For a table of numbers the replay check
 looks at the field on the left side and the type of the right side. Which
 value the right side reads is checked by the second capture of the recorded
-rows, as everywhere. Both rules hold only in a function with a loop of its
-own, not in one that only calls a function with loops.
+rows, as everywhere. Both rules hold only if the function, or one that it calls
+for its effect, has a loop.
 
 When a function has several loops, the source model gives the record
 behind each loop a value of its own, which the later statements read. The
 limits of later loops come from the record as it was at the start of the
 function. As above, a limit that is too small can only lose an answer.
 `opt_kill_sym_only` has five loops of this kind.
+
+A function may also call another function whose loops write the same
+record, before, between or behind loops of its own. The called function is
+read again from its own source and code. Its later loops, too, take their
+limits from an earlier version of the record: the one at the start of the
+caller if the call passes the record that the caller writes, else the one at
+the call. The tables keep their rows in all these loops, so both have the
+same number of rows. A loop of the called function that moves through a table
+of another record names the input that it comes from. A row may be copied in
+the caller or the called function once one of them has such a loop.
+`opt_kill_ref_indices` calls a function with loops behind its own loop.
+
+If the called function has an entry condition, the caller's proof shows that
+it holds at the call. For a call behind loops the generator keeps the rest of
+the program behind each loop as a variable, because the kernel would
+otherwise run a round of every loop to compare two programs.
 `life_body_or_globals` in the [compiler plan](../examples/compiler.json) sets
 bits of a table in this way, and `opt_mark_guard_pos` marks the rows of a
 symbol. The

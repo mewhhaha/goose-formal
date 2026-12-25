@@ -591,6 +591,11 @@ class Loop(Search):
     def step(self, left, right):
         if self.plan.callee and (proof := self.plan.callee.step(self, left, right)):
             return proof
+        if self.plan.asking:
+            for side in self.difference(left, right):
+                for test in self.chain(side):
+                    if test in self.given:
+                        return self.rewrite(left, right, test, Term(".True"), self.given[test])
         for side in (left, right):
             for term in terms(side):
                 if fact := self.stored(term) or self.seen and self.kind != "Bool" and self.parted(term):
@@ -1676,6 +1681,7 @@ class Plan:
         self.shown = {}
         # A callee that calls itself, and the module of its proofs.
         self.callee, self.local, self.given = None, "", {}
+        self.asking = False  # Whether the parts of the entry condition in `given` answer its tests.
         # Whether the statement about a loop leaves out what follows it.
         self.alone = self.long = False
         # Whether the loops of a writer have values of their own.
@@ -2313,24 +2319,80 @@ def propose(bend, run, source_folder, modules, model, capture, contracts, expect
             sys.setrecursionlimit(limit)
 
 
+class Opened:
+    """Two source programs with their loops as variables."""
+
+    def __init__(self, plan, name, params, trees, inputs, policy):
+        self.plan, self.name, self.params, self.inputs, self.policy = plan, name, params, inputs, policy
+        self.trees, self.loops = trees, {}
+        self.expanded = [plan.normal(Term("Goose_3a_prepare", (tree, inputs))) for tree in trees]
+        self.programs = [self.run(tree) for tree in self.expanded]
+
+    def run(self, tree):
+        return Term("Goose_3a_execute", (tree, self.inputs, self.policy))
+
+    def close(self, term):
+        if term.name == "Goose_3a_descend":
+            return self.loops.setdefault(term, var(f"loop{len(self.loops)}"))
+        return term if not term.args or term.name == "#" else Term(term.name, tuple(map(self.close, term.args)))
+
+    def compare(self, wanted):
+        """Prove that both programs agree if every condition holds, and say it about the trees."""
+        plan, name, show = self.plan, self.name, Rounds({}, "", "").show
+        given = ", ".join(self.params)
+        closed = [self.run(self.close(tree)) for tree in self.expanded]
+        asked = self.close(plan.normal(wanted))
+        types = {**{v.name[1:]: "G.Expr" for v in self.loops.values()}, **self.params}
+        out = [proof_guards.compare(plan, types, asked, *closed, name=name + "_open")]
+        there = show(Term("reached", (wanted,)))
+        decide = lambda a, b: f"{{decide({there},{a},{b}) == {b} : S.Value}}"
+        checked, plain = (f"G.eval({show(tree)},{show(self.inputs)},{show(self.policy)})" for tree in self.trees)
+        laws = []
+        for i, (tree, expanded) in enumerate(zip(self.trees, self.expanded)):
+            out += proof_unfolding.expanded(f"{name}_expanded{i}", self.params, tree, self.inputs, expanded, plan.normal, show)
+            laws.append(f"Unfold.evaluated({show(tree)},{show(self.inputs)},{show(self.policy)},{show(expanded)},{name}_expanded{i}({given}))")
+        first, second = map(show, self.programs)
+        formal = ", ".join(f"+{p}: {t}" for p, t in self.params.items())
+        out.append(f"def {name}({formal}) ->\n  {decide(checked, plain)}:\n"
+                   f"  %Equal.sym(S.Value,{checked},{first},{laws[0]}) :\n    {decide('_', plain)}\n"
+                   f"  %Equal.sym(S.Value,{plain},{second},{laws[1]}) :\n    {decide(first, '_')}\n"
+                   f"  {call(name + '_open', *map(show, self.loops), *self.params)}\n")
+        return ["\n\n".join(out)]
+
+
 def guards(plan, params, source, present, allowed):
     """Prove that every call meets the condition of its function."""
     exact = Term(".Semantics_3a_Exact")
     inputs = Term("Capture_3a_inputs", tuple(map(var, params)))
     tree = Term("Contracts_3a_enforce", (Term("Capture_3a_tree"), Term("Requires_3a_rules")))
     checked, plain = Term("Goose_3a_eval", (tree, inputs, exact)), source(exact)
-    wanted = proof_guards.questions(plan.normal(checked))
+    # The kernel would run a round of every loop at each comparison. Behind
+    # several loops that takes too much memory, so there a loop is a variable.
+    opened = plan.several and Opened(plan, "closed", params, (tree, Term("Capture_3a_tree")), inputs, exact)
+    wanted = proof_guards.questions(plan.normal(opened.programs[0] if opened else checked))
     there = Term("reached", (wanted,))
     total = Term(UNLESS, (there, Term("Bool.not", (allowed,)))) if allowed else there
     names = ", ".join(params)
-    formal = ", ".join(f"+{p}: {t}" for p, t in params.items())
     show = Rounds({}, "", "").show
-    on = f"asked({show(there)},{show(allowed)},allows({show(allowed.args[0])},ok),asks({names}))" if allowed else f"asks({names})"
-    ok = f", ok: {{{show(allowed.args[0])} == S.bit(True{{}}) : S.Value}}" if allowed else ""
-    return [proof_guards.LEMMAS, induct(plan, "asks", params, total, Term(".True"), "Bool"),
-            proof_guards.compare(plan, params, wanted, checked, plain),
+    held = []
+    try:
+        asks = induct(plan, "asks", params, total, Term(".True"), "Bool")
+    except Unsupported:
+        if not allowed:
+            raise
+        # A call behind a loop can need a part of the condition that the loop doesn't mention.
+        plan.given, held = proof_calls.granted(plan.normal(allowed.args[0]), plan.book.types)
+        plan.asking = True
+        try:
+            asks = induct(plan, "asks", params, total, Term(".True"), "Bool")
+        finally:
+            plan.asking, plan.given = False, {}
+    given = ", ".join([names, *held])
+    on = f"asked({show(there)},{show(allowed)},allows({show(allowed.args[0])},ok),asks({given}))" if allowed else f"asks({names})"
+    return [proof_guards.LEMMAS, asks,
+            *(opened.compare(wanted) if opened else [proof_guards.compare(plan, params, wanted, checked, plain)]),
             f"def Safety.calls({names}{', ok' if allowed else ''}):\n" + "".join(f"  +{p} = {p}\n" for p in params)
-            + f"  decided({show(there)},{show(checked)},{show(plain)},{on},closed({names}))\n"]
+            + ("  +ok = ok\n" if held else "") + f"  decided({show(there)},{show(checked)},{show(plain)},{on},closed({names}))\n"]
 
 
 def target_names(modules):

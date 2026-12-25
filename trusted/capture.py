@@ -1604,7 +1604,7 @@ class Projection(KnownCalls, GeneralLoops):
         self.editable = set()
         self.element_store = False
         self.copied_row = False
-        self.writes_in_loops = False  # Set for a function that is read by loop_writer.
+        self.loop_writers = []  # The functions that are read by loop_writer.
         self.read_tables = set()
         self.edits = {}
         # The list for the loops of the statement that is read, by function.
@@ -1636,6 +1636,7 @@ class Projection(KnownCalls, GeneralLoops):
         self.placed = set()
         # Loops whose limit is a parameter of their function's caller, by the root of that caller.
         self.unsettled = {}
+        self.unsettled_rows = {}  # The same for the tables of a record that is not the first input.
         self.definitions = []
         self.append_counts = {}
         # Projected fields and callees used below each function. The
@@ -6704,7 +6705,7 @@ class Projection(KnownCalls, GeneralLoops):
         base, table = self.row_index(index, scope)
         owner = row(self.nodes, index["left"])
         receiver, key, _ = self.table_field(owner, scope)
-        if item["kind"] == 22 and self.writes_in_loops:
+        if item["kind"] == 22 and self.loop_writers:
             self.copied_row = True
             return self.copy_row(action, token, index, item, scope, slot)
         require(slot in self.editable and (self.steps or "stores" in entry and "row_constructor" not in entry)
@@ -12081,6 +12082,7 @@ class Projection(KnownCalls, GeneralLoops):
             read = {int(k) for v in values[i + 1:] if v is not None for k in re.findall(r"G\.(?:Name|Member)\{(\d+)n", v)}
             require(slot not in read or recursive is not None and i == 0, "an argument reads a slot that the call binds")
         frame = f"body{target['index']}()" if recursive is None else "G.Recur{}"
+        frame = self.start_frame(self.active[-1], target, values, frame)
         for slot, value in reversed(list(zip(target["slots"], values))):
             if value is None:
                 continue
@@ -13005,7 +13007,7 @@ def project_root(ir, root, *, specialization=False, separate_masks=False, genera
     if any("frame" in f for f in project.functions.values()):
         frame_queries(list(project.functions.values()))
     # A helper is captured before its caller's written records are known.
-    looping = project.writes_in_loops and own_loops(fn)
+    looping = any(own_loops(project.functions[i]) for i in project.loop_writers)
     require(looping or not project.copied_row, "expected a loop beside a copied row")
     require("stores" in fn or looping or not project.element_store, "expected an element store beside another written record")
     require(not any(table.get("revise") or table.get("clear") for table in project.byte_reads), "expected a byte table that is only stored")

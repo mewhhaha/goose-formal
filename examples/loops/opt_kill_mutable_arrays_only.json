@@ -1,0 +1,62 @@
+[
+  {
+    "function": "opt_kill_mutable_arrays_only",
+    "requires": [
+      "&&",
+      ["signed>=", ["len", ["field", "bs", "guards"]], 0],
+      [
+        "&&",
+        ["signed>=", ["field", "bs", "glen"], 0],
+        [
+          "&&",
+          ["signed<=", ["field", "bs", "glen"], ["len", ["field", "bs", "guards"]]],
+          [
+            "&&",
+            ["signed>=", ["len", ["field", "bs", "aliases"]], 0],
+            [
+              "&&",
+              ["signed>=", ["field", "bs", "alen"], 0],
+              [
+                "&&",
+                ["signed<=", ["field", "bs", "alen"], ["len", ["field", "bs", "aliases"]]],
+                [
+                  "&&",
+                  ["signed>=", ["len", ["field", "bs", "mins"]], 0],
+                  [
+                    "&&",
+                    ["signed>=", ["field", "bs", "mlen"], 0],
+                    [
+                      "&&",
+                      ["signed<=", ["field", "bs", "mlen"], ["len", ["field", "bs", "mins"]]],
+                      [
+                        "&&",
+                        ["signed>=", ["len", ["field", "bs", "eqs"]], 0],
+                        [
+                          "&&",
+                          ["signed>=", ["field", "bs", "elen"], 0],
+                          ["signed<=", ["field", "bs", "elen"], ["len", ["field", "bs", "eqs"]]]
+                        ]
+                      ]
+                    ]
+                  ]
+                ]
+              ]
+            ]
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "function": "opt_kill_eq_mutable_only",
+    "requires": [
+      "&&",
+      ["signed>=", ["len", ["field", "bs", "eqs"]], 0],
+      [
+        "&&",
+        ["signed>=", ["field", "bs", "elen"], 0],
+        ["signed<=", ["field", "bs", "elen"], ["len", ["field", "bs", "eqs"]]]
+      ]
+    ]
+  }
+]

@@ -15,5 +15,8 @@
   {"function": "cg_forward_span", "module": "codegen.goose", "auto": true, "partial": true},
   {"function": "ws_pack", "module": "codegen.goose", "auto": true, "partial": true},
   {"function": "cg_mark_regions", "module": "codegen.goose", "auto": true, "partial": true},
-  {"function": "opt_watch_dependency", "module": "optimizer.goose", "auto": true, "partial": true}
+  {"function": "opt_watch_dependency", "module": "optimizer.goose", "auto": true, "partial": true},
+  {"function": "lin_in_trusted", "module": "checker.goose", "auto": true, "partial": true},
+  {"function": "source_spmd_find_file", "module": "sources.goose", "auto": true, "partial": true},
+  {"function": "cg_abort_helper", "module": "codegen.goose", "auto": true, "partial": true}
 ]

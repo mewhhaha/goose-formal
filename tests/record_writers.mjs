@@ -29,6 +29,8 @@ function counted(l, root) {
 
 const less = (o, key) => { o[key] = add(o[key], -1n); };
 
+const more = (o, ...keys) => { for (const key of keys) o[key] = add(o[key], 1n); };
+
 // Remove every used row that passes a test by copying the last used row over it.
 function remove(o, table, used, test) {
   for (let i = 0n; i < o[used];) {
@@ -88,6 +90,16 @@ const UPDATES = {
     remove(bs, "aliases", "alen", a => a.sym === sym || a.arr_sym === sym);
     remove(bs, "mins", "mlen", m => m.arr_sym === sym);
     remove(bs, "eqs", "elen", e => e.a_sym === sym || e.b_sym === sym);
+  },
+  opt_kill_ref_indices(bs) {
+    more(bs, "mut_any_gen", "mut_refs_gen");
+    UPDATES.opt_kill_ref_indices_only(bs);
+  },
+  opt_kill_mutable_arrays_only(bs) {
+    remove(bs, "guards", "glen", g => !g.arr_imm_slice || g.index_is_ref);
+    remove(bs, "aliases", "alen", a => !a.arr_imm_slice);
+    remove(bs, "mins", "mlen", m => !m.arr_imm_slice);
+    UPDATES.opt_kill_eq_mutable_only(bs);
   },
   // The functions of examples/loop_writers.
   drop(b, x) {

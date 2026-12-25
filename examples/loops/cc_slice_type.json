@@ -1,0 +1,1 @@
+[{"function": "cc_slice_type", "requires": ["signed>=", ["len", ["field", "p", "types"]], 0]}]

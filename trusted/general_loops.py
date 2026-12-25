@@ -104,6 +104,17 @@ class GeneralLoops:
         for child in self.siblings(n["first"]):
             yield from self.below(child, above)
 
+    def loop_behind(self, statement):
+        """Whether a statement runs a loop, itself or in a function that it calls for its effect."""
+        return any(m["kind"] in (28, 29, 30) or m["kind"] == 20 and m["type_id"] == 0 and (called := self.effect_body(m)) is not None
+                   and self.loop_behind(called) for m in self.below(statement))
+
+    def effect_body(self, call):
+        """The body of a function that returns nothing, for a direct call that is not recursive."""
+        target = self.symbols[call["symbol"]]["node"] if call["symbol"] >= 0 else -1
+        fn = self.node(target) if target >= 0 else None
+        return self.node(fn["right"]) if fn and fn["kind"] == 3 and fn["right"] >= 0 and not fn["flags"] & 16 else None
+
     def has_general_loop(self, fn):
         # A recursive query keeps the loop rule of its own shape.
         # A record procedure reads the loops of its queries this way too.
@@ -130,17 +141,34 @@ class GeneralLoops:
     def loop_writer(self, fn, statements, scope, slot):
         """The last version of the one record that this function writes."""
         entry = self.functions[fn["id"]]
-        require(not entry["index"] and not entry["reference"], "expected loops in the checked function")
+        require(not entry["reference"], "expected loops in the checked function")
         self.editable.add(slot)
-        self.writes_in_loops = True
+        self.loop_writers.append(fn["id"])
         place = Place(None, self.start_loops(fn), end=name(slot), written=slot)
-        if sum(any(m["kind"] in (28, 29, 30) for m in self.below(n)) for n in statements) < 2:
+        looping = [n for n in statements if self.loop_behind(n)]
+        own = all(any(m["kind"] in (28, 29, 30) for m in self.below(n)) for n in looping)
+        if own and len(looping) < 2 and not entry["index"]:
             return self.loop_statements(fn, statements, scope, place)
         # The tables keep their rows, so every limit can come from the record at the start.
         # Then it doesn't depend on the loops before.
-        start = self.first_versions[fn["id"]] = self.hidden_slot(fn, -1 - fn["right"], fn)
+        start = self.hidden_slot(fn, -1 - fn["right"], fn)
+        self.first_versions[fn["id"]] = slot, start
         tree = self.loop_statements(fn, statements, scope, replace(place, hidden=(start,)))
-        return f"G.Let{{{start}n, {name(slot)}, {tree}}}"
+        # The caller can have loops before the call, so it says where a called function starts.
+        return tree if entry["index"] else f"G.Let{{{start}n, {name(slot)}, {tree}}}"
+
+    def start_frame(self, caller, target, values, frame):
+        """Bind the record whose tables limit the loops of a called function."""
+        called = next((k for k in self.first_versions if self.functions[k] is target), None)
+        if called is None:
+            return frame
+        slot, start = self.first_versions[called]
+        written, first = self.first_versions.get(caller, (None, None))
+        given = values[target["slots"].index(slot)]
+        if written is None or given != name(written):
+            first = slot
+        require(first == slot or first not in target["slots"], "a call binds the slot of the first record")
+        return f"G.Let{{{start}n, {name(first)}, {frame}}}"
 
     def loop_edit(self, fn, n, scope, slot):
         """One change of the record. A table keeps its rows, so a limit from the inputs stays valid."""
@@ -357,7 +385,7 @@ class GeneralLoops:
         return slot, f"G.PushRow{{{data}, {self.list_cell(args[1], layout, scope)}}}"
 
     def hidden_slot(self, fn, key, node):
-        slot = len(self.bindings)
+        slot = self.next_slot()
         require(key not in self.bindings, "repeated loop")
         self.bindings[key] = {"slot": slot, "type": "effect", "owner": fn["id"], "name": None, "node": node["id"]}
         return slot
@@ -421,7 +449,7 @@ class GeneralLoops:
                     self.local_lists[m["symbol"]]["limit"] = table
         elif table[1] is not None and "limit" in table[1]:
             table = table[1]["limit"]
-        limit, wrapper = self.loop_limit(entry, table, place.written, self.first_versions.get(fn["id"]))
+        limit, wrapper = self.loop_limit(entry, table, place.written, self.first_versions.get(fn["id"], (None, None))[1])
         found = {"limit": limit, "loops": held}
         place.loops.append(found)
         live = sorted({*(self.bindings[s]["slot"] for s in scope if s not in self.same), *place.hidden,
@@ -431,8 +459,7 @@ class GeneralLoops:
         again = rebind([*same, *steps], "G.Recur{}")
         # What follows a loop stands inside its last round. A writer with more
         # loops behind this one gets the changed values instead, like a nested loop.
-        nested = place.loop is not None or place.written is not None and any(
-            m["kind"] in (28, 29, 30) for later in tail for m in self.below(later))
+        nested = place.loop is not None or place.written is not None and any(map(self.loop_behind, tail))
         returns = any(m["kind"] == 33 for m in inside)
         # The fields that stay as they are keep their known values behind the loop.
         fields = self.changed_fields(inside, place.written, scope) if nested and place.loop is None and place.written in changed else None
@@ -550,6 +577,7 @@ class GeneralLoops:
         """
         root = next(iter(self.functions.values()))
         self.settle_bounds(target, args, caller, root)
+        self.settle_rows(target, args, caller, root)
         waiting = [item for item in target.get("loops", ()) if "callee" not in item
                    and item["limit"][0] == "length" and "bound" not in item]
         if not waiting:
@@ -606,6 +634,31 @@ class GeneralLoops:
                 item.setdefault("bound", ["length", root["slots"].index(given)])
             else:
                 self.unsettled.setdefault(caller["root"], []).append((item, given))
+
+    def settle_rows(self, target, args, caller, root):
+        """Name the input behind each table of another record than the first, which every callee can share."""
+        shared = (target.get("projected") and root.get("projected") and target["slots"]
+                  and target["projected"]["element"] == root["projected"]["element"])
+
+        def visits(items):
+            for item in items:
+                if "callee" not in item:
+                    yield item
+                    yield from visits(item["loops"])
+
+        waiting = [(item, *item["limit"][1:]) for item in visits(target.get("loops", ()))
+                   if item["limit"][0] == "rows" and "bound" not in item and not (shared and item["limit"][1] == target["slots"][0])]
+        for item, slot, field in [*waiting, *self.unsettled_rows.pop(target["root"], ())]:
+            if "bound" in item or slot not in target["slots"]:
+                continue
+            arg = args[target["slots"].index(slot)]
+            given = self.bindings[arg["symbol"]]["slot"] if arg["kind"] == 17 and arg["symbol"] in self.bindings else None
+            if given not in caller["slots"]:
+                continue
+            if caller is root:
+                item["bound"] = ["rows", given, field]
+            else:
+                self.unsettled_rows.setdefault(caller["root"], []).append((item, given, field))
 
     def share_limit(self, target, args, caller):
         """Bound a callee's loops over a slice by one that no round of the caller changes.

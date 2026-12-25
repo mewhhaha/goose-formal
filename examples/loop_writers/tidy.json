@@ -1,0 +1,4 @@
+[
+  {"function": "tidy", "requires": ["&&", ["signed>=", ["len", ["field", "b", "guards"]], 0], ["&&", ["signed>=", ["field", "b", "glen"], 0], ["&&", ["signed<=", ["field", "b", "glen"], ["len", ["field", "b", "guards"]]], ["&&", ["signed>=", ["len", ["field", "b", "nums"]], 0], ["&&", ["signed>=", ["field", "b", "nlen"], 0], ["signed<=", ["field", "b", "nlen"], ["len", ["field", "b", "nums"]]]]]]]]},
+  {"function": "kill", "requires": ["&&", ["signed>=", ["len", ["field", "b", "guards"]], 0], ["&&", ["signed>=", ["field", "b", "glen"], 0], ["signed<=", ["field", "b", "glen"], ["len", ["field", "b", "guards"]]]]]}
+]

@@ -1,5 +1,6 @@
 [
   {"function": "drop", "contracts": "drop.json", "auto": true},
   {"function": "kill", "contracts": "kill.json", "auto": true},
-  {"function": "purge", "contracts": "purge.json", "auto": true}
+  {"function": "purge", "contracts": "purge.json", "auto": true},
+  {"function": "tidy", "contracts": "tidy.json", "auto": true}
 ]

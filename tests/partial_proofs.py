@@ -22,7 +22,7 @@ fn main() { print(find_byte("abc", 98)); }
 
 WALK = """struct Root { frame: i64 }
 struct Alt { root: i64, next: i64 }
-struct Sets { roots: Root[>..]&, alts: Alt[>..]& }
+struct Sets { roots: Root[>..]&, alts: Alt[>..]&, marks: i64[>..]& }
 fn walk(s: const Sets&, first: i64) -> i64 {
     var last: i64 = -1; var at = first;
     while at >= 0 { let frame = s.roots[s.alts[at].root].frame; if frame >= 0 { last = frame; } at = s.alts[at].next; }
@@ -33,6 +33,10 @@ fn grow(s: Sets&) { for r in s.roots { if r.frame > 0 { note(s.roots, 0); } } }
 fn keep(s: Sets&) { for r in s.roots { if r.frame > 0 { print(r.frame); } } }
 fn empty(s: Sets&) { for r in s.roots { if r.frame > 0 { s.roots.clear(); } } }
 fn shorten(s: Sets&) { for r in s.roots { if r.frame > 0 { s.roots.pop(); } } }
+fn keep_marks(s: Sets&) { for m, i in s.marks { if m > i { print(m); } } }
+fn empty_marks(s: Sets&) { for m in s.marks { if m > 0 { s.marks.clear(); } } }
+fn shorten_marks(s: Sets&) { for m in s.marks { if m > 0 { s.marks.pop(); } } }
+fn grow_marks(s: Sets&) { for m in s.marks { if m > 0 { s.marks.push(m); } } }
 fn main() { }
 """
 
@@ -89,10 +93,13 @@ def walks(work):
 
     def layout(name):
         shown = below(nodes, [roots[name]["id"], *records])
-        return kernel.table_layout(field, shown, tokens, types, outer=types[nodes[loop_of(nodes, roots[name])["left"]]["type_id"]])
+        visited = nodes[loop_of(nodes, roots[name])["left"]]
+        return kernel.table_layout(visited["symbol"], shown, tokens, types, outer=types[visited["type_id"]])
 
     layout("keep")
-    for name in ("empty", "shorten"):
+    # A visit reads the numbers of an array.
+    assert [c["type"] for c in layout("keep_marks")["columns"]] == [5]
+    for name in ("empty", "shorten", "empty_marks", "shorten_marks", "grow_marks"):
         try:
             layout(name)
         except ValueError as error:
