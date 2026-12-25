@@ -36,6 +36,7 @@ function put(rows, used, row) {
 }
 // Declared in selfhost/model.goose.
 const TY_ARRAY = 5n, TY_STRUCT = 8n, TY_ENUM = 9n;
+const A_VAR = 1n, A_LIMITED = 2n, A_GROW = 3n, A_GROWSHRINK = 4n;
 const first = (rows, id) => id >= 0n && id < BigInt(rows.length) ? rows[Number(id)] : 2147483647n;
 const WCHK_TY_TUPLE = 6n, WCHK_TY_NOMINAL = 8n;
 const TY_BOOL = 2n, TY_INT = 3n, TY_FLOAT = 4n, TF_UNSIGNED = 1n, F_BOUND_TYPE = 1n << 28n;
@@ -43,7 +44,114 @@ const N_INTEGER = 12n, N_FLOAT = 13n, N_BOOL = 15n, N_UNARY = 18n, T_MINUS = 22n
 const kind = (p, id) => id < 0n || id >= BigInt(p.types.length) ? 0n : p.types[Number(id)].kind;
 // `(1 << n) - 1` with the shift count and the overflow of the machine.
 const mask = n => BigInt.asIntN(64, (1n << (n & 63n)) - 1n);
+// The encoding of Wasm instructions, for the functions that write them.
+function unsigned(value) {
+  const out = [];
+  for (let n = BigInt.asUintN(64, value);;) {
+    const digit = n & 127n;
+    n >>= 7n;
+    if (n === 0n) return [...out, digit];
+    out.push(digit | 128n);
+  }
+}
+function signed(n) {
+  const out = [];
+  for (;;) {
+    const digit = n & 127n;
+    n >>= 7n;
+    if (n === (digit & 64n ? -1n : 0n)) return [...out, digit];
+    out.push(digit | 128n);
+  }
+}
+const op = (f, opcode, number) => { f.code.push(opcode, ...unsigned(number)); };
+const access = (f, opcode, alignment) => { f.code.push(opcode, alignment, 0n); };
+const constant = (f, number, wide) => { f.code.push(wide ? 0x42n : 0x41n, ...signed(wide ? number : word(number))); };
+const ADDRESS = wide => wide ? 0x7en : 0x7fn;
+// Notes where an instruction begins, so that a later pass can change it.
+function note(f, opcode, operand) {
+  if (f.record_events) f.events.push({start: BigInt(f.code.length), operand: narrow(operand), opcode});
+}
+function get(f, slot) {
+  if (slot >= f.params) note(f, 0x20n, slot);
+  op(f, 0x20n, slot);
+}
+function save(f, type) {
+  const slot = f.params + BigInt(f.locals.length);
+  if (slot !== word64(slot)) throw new Fault();
+  f.locals.push(type);
+  note(f, 0x21n, slot);
+  op(f, 0x21n, slot);
+  return slot;
+}
+const owner = (p, id) => id >= 13n && kind(p, id) === TY_ARRAY &&
+  ([A_VAR, A_GROW, A_GROWSHRINK].includes(at(p.types, id).array_kind) || at(p.types, id).array_kind === A_LIMITED && at(p.types, id).count < 0n);
+// The bytes of an array's length that stands before its elements, or 0.
+function prefix(p, id) {
+  const {array_kind, count} = at(p.types, id);
+  if (array_kind !== A_LIMITED || owner(p, id)) return 0;
+  return count < 256n ? 1 : count < 65536n ? 2 : count < 1n << 32n ? 4 : 8;
+}
 const UPDATES = {
+  cg_length_store([p, f, {cg_wide: wide}], id) {
+    const bytes = prefix(p, id);
+    if (wide) { access(f, {1: 0x3cn, 2: 0x3dn, 4: 0x3en}[bytes] ?? 0x37n, 0n); return; }
+    // A count of 32 bits becomes one of 64 bits.
+    if (![1, 2, 4].includes(bytes)) f.code.push(0xadn);
+    access(f, {1: 0x3an, 2: 0x3bn, 4: 0x36n}[bytes] ?? 0x37n, 0n);
+  },
+  cg_length_load([p, f, {cg_wide: wide}], id) {
+    const bytes = prefix(p, id);
+    if (wide) { access(f, {1: 0x31n, 2: 0x33n, 4: 0x35n}[bytes] ?? 0x29n, 0n); return; }
+    access(f, {1: 0x2dn, 2: 0x2fn, 4: 0x28n}[bytes] ?? 0x29n, 0n);
+    if (![1, 2, 4].includes(bytes)) f.code.push(0xa7n);
+  },
+  cg_sp_load64([f, {cg_wide: wide}], address, index, offset) {
+    get(f, address);
+    get(f, index);
+    f.code.push(0x42n, 3n, 0x86n, ...wide ? [0x7cn] : [0xa7n, 0x6an]);
+    if (offset !== 0n) { constant(f, offset, wide); f.code.push(wide ? 0x7cn : 0x6an); }
+    access(f, 0x29n, 3n);
+  },
+  cg_canonical_address([m, f, {cg_wide: wide}], bytes) {
+    if (m.prefix_helper < 0n || m.omit_publications || bytes <= 0n) return;
+    constant(f, bytes, wide);
+    op(f, 0x10n, m.prefix_helper);
+  },
+  cg_forward_span([, m, f], original, bytes, replacement) {
+    if (m.forward_helper < 0n) return;
+    for (const slot of [original, bytes, replacement]) get(f, slot);
+    op(f, 0x10n, m.forward_helper);
+  },
+  ws_pack([f, {cg_wide: wide}]) {
+    if (!wide) { f.code.push(0x42n, 32n, 0x86n, 0x84n); return; }
+    const count = save(f, 0x7en);
+    f.code.push(0xfdn, 0x12n);
+    get(f, count);
+    f.code.push(0xfdn, 0x1en, 1n);
+  },
+  cg_mark_regions([f, {cg_wide: wide, cg_dynamic_heap: dynamic}]) {
+    note(f, 0x23n, 3n);
+    op(f, 0x23n, 3n);
+    const mark = save(f, 0x7fn);
+    if (dynamic) {
+      note(f, 0x23n, 13n);
+      op(f, 0x23n, 13n);
+      save(f, ADDRESS(wide));
+    }
+    return mark;
+  },
+  cg_value_array_adaptation([p, destination, {cg_dynamic_heap: dynamic}], natural) {
+    if (!owner(p, natural) || !owner(p, destination.type_id) || at(p.types, natural).array_kind !== A_VAR) return 0;
+    const {array_kind, length_storage} = at(p.types, destination.type_id), grows = array_kind === A_GROW || array_kind === A_GROWSHRINK;
+    if (dynamic && grows) return 0;
+    return +(!!destination.elements || grows || array_kind === A_VAR && length_storage !== at(p.types, natural).length_storage);
+  },
+  opt_watch_dependency([cache], node, summary) {
+    const next = at(cache.watch_heads, node);
+    if (next >= 0n && at(cache.watches, next).summary === summary) return;
+    cache.watch_heads[Number(node)] = BigInt(cache.watches.length);
+    cache.watches.push({summary, next});
+  },
   // The functions of examples/step_rows.
   exchange([b, v], i) { b.count = at(b.rows, i).key; b.rows[Number(i)] = {...v}; },
   restart([b], i, key) {
@@ -199,8 +307,20 @@ const UPDATES = {
     return 1;
   },
 };
+// A type below 13 is built in and never owns its elements, so some functions
+// need more rows, and arguments that find them.
+const TYPES = {
+  rows: 18, arguments: [13n, 14n, 15n, 16n, 17n, 3n], kind: [TY_ARRAY, TY_ARRAY, TY_STRUCT],
+  array_kind: [0n, A_VAR, A_LIMITED, A_LIMITED, A_GROW, A_GROWSHRINK],
+  count: [-1n, 0n, 255n, 256n, 65535n, 65536n, (1n << 32n) - 1n, 1n << 32n],
+};
 // Values that a table field often has, so that many calls get past the tests.
 const COMMON = {
+  cg_length_store: TYPES,
+  cg_length_load: TYPES,
+  cg_value_array_adaptation: {
+    ...TYPES, array_kind: [A_VAR, A_VAR, A_VAR, A_GROW, A_GROWSHRINK, A_LIMITED], type_id: TYPES.arguments, length_storage: [4n, 8n],
+  },
   watch_syntax_slot: {
     token: [0n, 1n, 2n], source: [0n, 1n, 2n], value: [0n, 1n, 2n], root: [0n, 1n, 2n], node_count: [1n, 2n, 3n],
   },
@@ -245,12 +365,13 @@ function store(bytes, type, pos, value) {
   else bytes.writeBigInt64LE(value, pos);
 }
 
-export function stepWriter(name, call, instance, {signature, wasm}) {
+export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   const memory = Buffer.from(instance.exports.memory.buffer), pick = random(0x57e9n);
-  const {rows: spares, stack} = wasm.procedure ?? {rows: [], stack: 0}, free = new Map(spares);
+  const {rows: spares, stack, room} = wasm.procedure ?? {rows: [], stack: 0, room: 0}, free = new Map(spares);
   const records = [signature.projected, ...signature.projected.others ?? []];
-  assert.equal(wasm.spare_bytes ?? 0, 0, "no code buffer");
-  const params = signature.parameters.slice(records.reduce((n, r) => n + r.observed.length, 0));
+  // The switches of the compiler that the function reads stand behind its arguments.
+  const switches = signature.globals ?? [], buffer = signature.emission?.code;
+  const params = signature.parameters.slice(records.reduce((n, r) => n + r.observed.length, 0), signature.parameters.length - switches.length);
   const common = COMMON[name] ?? {}, integers = signature.integer_slices?.[0]?.[0];
   const value = (type, field) => {
     if (field in common && pick(8)) return common[field][pick(common[field].length)];
@@ -261,12 +382,11 @@ export function stepWriter(name, call, instance, {signature, wasm}) {
     const limit = 2n ** (type === 4 ? 31n : 63n);
     return [-limit, 1n - limit, limit - 2n, limit - 1n][pick(4)];
   };
-  const behind = signature.written >= records.length;
-  assert(!behind || signature.emission.written === records.length - 1, "only the last record stands apart");
   const counts = {returns: 0, faults: 0}, answers = new Set(), page = 16384;
   // The compiled code names a module variable by its address.
   const own = records.map(r => r.variables ? 1024 : null);
-  const first = 8203 + (records.find(r => r.variables)?.bytes ?? 0);
+  assert(!switches.length || !own.some(x => x !== null), "switches beside a record of module variables");
+  const first = Math.max(8203 + (records.find(r => r.variables)?.bytes ?? 0), ...switches.map(x => x.address + 72));
   for (let run = 0; run < 20000; run++) {
     memory.fill(0xa7, first - 64, first + page);
     let next = first;
@@ -285,7 +405,10 @@ export function stepWriter(name, call, instance, {signature, wasm}) {
           places.push(() => [[field.type, pos, state[key]]]);
           continue;
         }
-        const {mode, stride, columns, fields, row: element} = field.table, length = pick(5), spare = stride * (free.get(field.offset) ?? 0);
+        const {mode, stride, columns, fields, row: element} = field.table;
+        const length = common.rows && fields.length ? common.rows : pick(5);
+        // Reserve exactly what the receipt asks for.
+        const spare = field.ordinal === buffer ? room : stride * (free.get(field.offset) ?? 0);
         assert(["dynamic", "inline"].includes(mode));
         const header = mode === "inline" ? pos : take(24), data = take(length * stride + spare + 16), pool = data + length * stride + spare;
         if (mode === "dynamic") memory.writeUInt32LE(header, pos);
@@ -307,12 +430,20 @@ export function stepWriter(name, call, instance, {signature, wasm}) {
     }
     // A slice of i32 numbers is an address and a length in one word.
     const draw = () => params.map(type => {
-      if (type !== integers) return value(type);
+      if (type !== integers) return value(type, "arguments");
       const numbers = Array.from({length: pick(5)}, () => value(4)), pos = take(4 * numbers.length);
       places.push(() => numbers.map((x, i) => [4, pos + 4 * i, x]));
       lists.set(numbers, BigInt(numbers.length) << 32n | BigInt(pos));
       return numbers;
     });
+    if (switches.length) {
+      const values = {};
+      for (const {name, address} of switches) {
+        values[name] = BigInt(pick(2));
+        places.push(() => [[1, address, values[name]]]);
+      }
+      model.push(values);
+    }
     let args = integers && draw();
     ALIKE[name]?.(model, ...args, pick);
     const frame = take(stack);
@@ -337,13 +468,14 @@ export function stepWriter(name, call, instance, {signature, wasm}) {
       fault = true;
     }
     const passed = args.map((v, i) => lists.get(v) ?? (params[i] === 5 ? v : Number(v))), given = bases.filter((_, i) => own[i] === null);
-    // The written record can stand behind other arguments.
-    if (behind) {
-      assert.equal(given.length, bases.length, "module variables have no argument");
-      passed.splice(signature.written - bases.length + 1, 0, given.pop());
-    }
-    const invoke = () => call(...given, ...passed);
+    // A record can stand behind other arguments.
+    const all = wasm.parameters.filter(type => !/^(const )?module&$/.test(type))
+      .map(type => /^(const )?([iu]\d+|bool)(\[:\])?$/.test(type) ? passed.shift() : given.shift());
+    assert.equal(given.length + passed.length, 0, "every argument has its place");
+    const invoke = () => call(...all);
     if (fault) {
+      // Nothing is claimed about the code then.
+      if (partial) { counts.faults++; continue; }
       assert.throws(invoke, /unreachable|unexpected import call/);
       counts.faults++;
       continue;
