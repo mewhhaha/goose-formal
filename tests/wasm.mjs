@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { setFlagsFromString } from "node:v8";
 
 import { afterWalk } from "./after_walk.mjs";
 import { branchingWalk } from "./branch_walks.mjs";
@@ -59,6 +60,11 @@ import { lifetimeRoot, rootClass } from "./lifetime_roots.mjs";
 import { expose } from "./expose.mjs";
 import { fixedWriter, fixedWriters } from "./fixed_writers.mjs";
 import { checkReceiver, checkRecordOutput } from "../tools/receiver.mjs";
+
+// Node 24 can wait forever when it exits after a failed check. A background
+// Maglev job wants a garbage collection from the main thread, which waits for
+// that job to end. Changed code has to fail here, so CI meets this often.
+setFlagsFromString("--no-maglev");
 
 // Reinterpret float results inside Wasm. Passing an f32 to JS first
 // could quiet a signaling NaN or change its payload. The tiny adapter
