@@ -1,0 +1,39 @@
+[
+  {
+    "function": "cg_variant_result",
+    "requires": [
+      "&&",
+      ["||", ["negative", "target"], ["<", "target", ["len", ["field", "p", "types"]]]],
+      [
+        "while",
+        "from",
+        ["field", "p", "types"],
+        "natural",
+        [
+          "&&",
+          ["&&", ["signed>=", "from", 0], ["signed<", "from", ["len", ["field", "p", "types"]]]],
+          ["==", ["cell", ["field", "p", "types"], "from", "kind"], 7]
+        ],
+        ["cell", ["field", "p", "types"], "from", "element"],
+        true,
+        [
+          "||",
+          ["negative", "from"],
+          [
+            "||",
+            ["signed>=", "from", ["len", ["field", "p", "types"]]],
+            [
+              "||",
+              ["!=", ["cell", ["field", "p", "types"], "from", "kind"], 8],
+              [
+                "||",
+                ["negative", ["cell", ["field", "p", "types"], "from", "pool"]],
+                ["<", ["cell", ["field", "p", "types"], "from", "pool"], ["len", ["field", "p", "types"]]]
+              ]
+            ]
+          ]
+        ]
+      ]
+    ]
+  }
+]

@@ -17,7 +17,7 @@ from .capture import (REPORTERS, SCALAR_CELLS, SCALAR_ROWS, TYPES, by_value, cal
 from .contracts import read_contracts, render, return_value
 from .known import ANSWERS, ANSWERS_FROM
 from .layout import Reader, aggregate_loops, audit_layout, describe, layout, skip_body
-from .loops import stores_words, write_limits
+from .loops import own_loops, stores_words, write_limits
 from .obligations import conditional_run
 
 
@@ -1135,8 +1135,8 @@ def rebuilt_array(field, row, outer, nodes, tokens, record, owners):
     return found
 
 
-def element_stores(field, outer, ty, nodes, tokens, record, owners):
-    """Check every assignment to an element of one integer table."""
+def element_stores(field, outer, ty, nodes, tokens, record, owners, borrowed=False):
+    """Check every assignment to an element of one integer table. A record can hold the table by reference."""
     found = False
     for action in nodes.values():
         if action["kind"] != 36:
@@ -1152,7 +1152,8 @@ def element_stores(field, outer, ty, nodes, tokens, record, owners):
         if (action["symbol"] != -1 or index["type_id"] != ty or index["third"] != -1
                 or nodes[action["right"]]["type_id"] != ty or header["type_id"] != outer["id"]
                 or op not in ((("=", 36), ("|=", 32), ("&=", 31)) if ty in (5, 9) else (("=", 36),))
-                or ref is not header or not receiver_member(header, nodes, record, owners)):
+                or ref is not header and not (borrowed and ref["integer"] == 23 and ref["type_id"] == outer["element"])
+                or not receiver_member(header, nodes, record, owners)):
             raise ValueError("invalid existing-element assignment")
         found = True
     return found
@@ -1167,10 +1168,23 @@ def stores_column(action, field, nodes):
     return header is not index and header["kind"] == 21 and header["symbol"] == field
 
 
-def placed_rows(field, outer, record, nodes, tokens, owner, owners):
+def row_of_field(index, field, outer, record, nodes, owner, owners):
+    """Test whether an index expression names a row of the table in this field of the receiver."""
+    if (index["kind"] != 22
+            or (index["type_id"], index["third"], index["coerced_type"], index["captures"]) != (record["id"], -1, -1, -1)):
+        return False
+    ref = nodes[index["left"]]
+    header = nodes[ref["left"]] if ref["kind"] == 18 else ref
+    return (header["kind"] == 21 and header["symbol"] == field and header["type_id"] == outer["id"]
+            and (ref is header or ref["integer"] == 23 and ref["type_id"] == outer["element"])
+            and receiver_member(header, nodes, owner, owners))
+
+
+def placed_rows(field, outer, record, nodes, tokens, owner, owners, copies=False):
     """List the assignments that replace a whole row of one exclusive table.
 
-    The new row is a constructed one or a record parameter that is passed by value.
+    The new row is a constructed one or a record parameter that is passed by
+    value. In a function with loops it is another row of the same table.
     """
     found = []
     values = {n["symbol"] for n in nodes.values() if n["kind"] == 4 and n["type_id"] == record["id"]}
@@ -1187,7 +1201,9 @@ def placed_rows(field, outer, record, nodes, tokens, owner, owners):
         if (action["symbol"] != -1 or (action["integer"], tokens[action["token"]]) != (36, "=") or index["third"] != -1
                 or header["type_id"] != outer["id"] or not receiver_member(header, nodes, owner, owners)
                 or (item["type_id"], item["coerced_type"], item["captures"]) != (record["id"], -1, -1)
-                or not (item["kind"] == 26 and nodes[item["left"]]["type_id"] == record["id"]
+                or not (row_of_field(index, field, outer, record, nodes, owner, owners)
+                        and row_of_field(item, field, outer, record, nodes, owner, owners) if copies else
+                        item["kind"] == 26 and nodes[item["left"]]["type_id"] == record["id"]
                         or item["kind"] == 17 and item["symbol"] in values)):
             raise ValueError("invalid assignment of a whole row")
         found.append(action["id"])
@@ -1270,7 +1286,8 @@ def changed_tables(capture, record, nodes):
             header = nodes[header["left"]]
         if header is index or not receiver_member(header, nodes, record, owners):
             raise ValueError("unrecognized assignment beside several tables")
-        if target is index and index["type_id"] not in TYPES:
+        if target is index and index["type_id"] not in TYPES and nodes[action["right"]]["kind"] != 22:
+            # The layout of the table checks a copy of another row.
             raise ValueError("cannot replace a whole row")
         changed.add(record["fields"].index(header["symbol"]))
     return sorted(changed)
@@ -1659,7 +1676,7 @@ def borrowed_number(capture, record):
 
 
 def table_layout(field, nodes, tokens, types, writable=False, revision=False, record_owner=None, owners=(), rewritten=(),
-                 rebuild=None, enlarged=False, views=None, outer=None, keyed=False, extended=False, looped=False, queried=None,
+                 rebuild=None, enlarged=False, views=None, outer=None, keyed=False, extended=False, looped=False, copied=False, queried=None,
                  stepped=False, entries=False):
     """Derive stride, offsets and column ordinals from archived declarations."""
     views = views or {}
@@ -1753,9 +1770,10 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
         layout = {"mode": mode, "row": ty, "stride": stride, "fields": [], "columns": columns}
         # The caller refuses a store to a table that is not listed as revised.
         if revision:
-            if not element_stores(field, outer, ty, nodes, tokens, record_owner, owners):
+            borrowed = copied and not stepped and mode == "dynamic" and not outer["flags"]
+            if not element_stores(field, outer, ty, nodes, tokens, record_owner, owners, borrowed):
                 raise ValueError("missing existing-element assignment")
-            if mode != "inline" or not columns:
+            if mode != "inline" and not borrowed or not columns:
                 raise ValueError("expected an exclusive embedded integer table")
             layout["revise"] = True
         return layout
@@ -1813,7 +1831,9 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             if index["type_id"] != record["id"] or base["kind"] == 21 and base["type_id"] != outer["id"]:
                 raise ValueError("inconsistent table element")
             used.add(node["symbol"])
-    placed = placed_rows(field, outer, record, nodes, tokens, record_owner, owners) if stepped and revision else []
+    placed = []
+    if revision and (stepped or keyed and copied):
+        placed = placed_rows(field, outer, record, nodes, tokens, record_owner, owners, copies=not stepped)
     offset, fields, columns = row_columns(record, used, append or bool(placed), nodes, tokens, types)
     layout = {"mode": mode, "row": record["id"], "stride": offset, "fields": fields, "columns": columns}
     if append and enlarged:
@@ -2378,7 +2398,7 @@ def projected_fields(capture, record, stored=None):
                                              [record["fields"][k] for k in rewrites],
                                              rebuild and record["fields"][rebuild["count"]],
                                              "resized" in entry, views, keyed=keyed, extended=extended,
-                                             looped="loops" in entry, stepped="steps" in (entry.get("emission") or {}),
+                                             looped="loops" in entry, copied=own_loops(entry), stepped="steps" in (entry.get("emission") or {}),
                                              entries="placed" in entry,
                                              queried=capture if entry.get("emission", {}).get("record") is not None else None)
                 # List updates and writers of several records check their own stores and table roles.

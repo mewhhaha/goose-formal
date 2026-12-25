@@ -61,6 +61,22 @@ def parts(slots, value):
     return [(slots[0], f"G.First{{{value}}}"), *parts(slots[1:], f"G.Second{{{value}}}")]
 
 
+def field_state(slots, record, fields):
+    """Like `state`, with only the changed fields of the record."""
+    values = [v for s in slots for v in ([f"G.Member{{{s}n, {k}n}}" for k in fields] if s == record else [name(s)])]
+    result = values.pop()
+    for value in reversed(values):
+        result = f"G.Pair{{{value}, {result}}}"
+    return result
+
+
+def field_parts(slots, record, fields, value):
+    """Like `parts`, for such a state. The other fields come from the record before the loop."""
+    places = [(s, k) for s in slots for k in (fields if s == record else [None])]
+    found = parts([*range(len(places))], value)
+    return [(s, part if k is None else f"G.Update{{{s}n, {k}n, {part}}}") for (s, k), (_, part) in zip(places, found)]
+
+
 class GeneralLoops:
     """Methods of Projection. `self.general` selects this capture for the whole call graph."""
 
@@ -116,8 +132,15 @@ class GeneralLoops:
         entry = self.functions[fn["id"]]
         require(not entry["index"] and not entry["reference"], "expected loops in the checked function")
         self.editable.add(slot)
-        return self.loop_statements(fn, statements, scope,
-                                    Place(None, self.start_loops(fn), end=name(slot), written=slot))
+        self.writes_in_loops = True
+        place = Place(None, self.start_loops(fn), end=name(slot), written=slot)
+        if sum(any(m["kind"] in (28, 29, 30) for m in self.below(n)) for n in statements) < 2:
+            return self.loop_statements(fn, statements, scope, place)
+        # The tables keep their rows, so every limit can come from the record at the start.
+        # Then it doesn't depend on the loops before.
+        start = self.first_versions[fn["id"]] = self.hidden_slot(fn, -1 - fn["right"], fn)
+        tree = self.loop_statements(fn, statements, scope, replace(place, hidden=(start,)))
+        return f"G.Let{{{start}n, {name(slot)}, {tree}}}"
 
     def loop_edit(self, fn, n, scope, slot):
         """One change of the record. A table keeps its rows, so a limit from the inputs stays valid."""
@@ -141,6 +164,27 @@ class GeneralLoops:
                 if target["kind"] == 21 and self.node(target["left"])["kind"] != 22:
                     fields.add(target["symbol"])
         return fields, changes
+
+    def changed_fields(self, inside, slot, scope):
+        """The ordinals of the record's own fields that a loop assigns, or None if it can change any field."""
+        found = set()
+        for n in inside:
+            if n["kind"] == 20 and n["type_id"] == 0:
+                return None
+            if n["kind"] != 36:
+                continue
+            chain = [self.node(n["left"])]
+            while chain[-1]["kind"] in (21, 22) or chain[-1]["kind"] == 18 and chain[-1]["integer"] == 23:
+                chain.append(self.node(chain[-1]["left"]))
+            base = chain[-1]
+            if base is chain[0] or base["symbol"] not in self.bindings or self.bindings[base["symbol"]]["slot"] != slot:
+                continue
+            member = next(m for m in reversed(chain) if m["kind"] in (21, 22))
+            fields = self.ref_name(base, scope)[1]["fields"]
+            if member["kind"] != 21 or member["symbol"] not in fields or self.types[member["type_id"]]["kind"] == 8:
+                return None
+            found.add(fields.index(member["symbol"]))
+        return sorted(found)
 
     def loop_block_end(self, fn):
         """The last statement of a function."""
@@ -377,7 +421,7 @@ class GeneralLoops:
                     self.local_lists[m["symbol"]]["limit"] = table
         elif table[1] is not None and "limit" in table[1]:
             table = table[1]["limit"]
-        limit, wrapper = self.loop_limit(entry, table)
+        limit, wrapper = self.loop_limit(entry, table, place.written, self.first_versions.get(fn["id"]))
         found = {"limit": limit, "loops": held}
         place.loops.append(found)
         live = sorted({*(self.bindings[s]["slot"] for s in scope if s not in self.same), *place.hidden,
@@ -385,10 +429,15 @@ class GeneralLoops:
         same = [(s, name(s)) for s in live]
         hidden = (*place.hidden, *own)
         again = rebind([*same, *steps], "G.Recur{}")
-        nested = place.loop is not None
+        # What follows a loop stands inside its last round. A writer with more
+        # loops behind this one gets the changed values instead, like a nested loop.
+        nested = place.loop is not None or place.written is not None and any(
+            m["kind"] in (28, 29, 30) for later in tail for m in self.below(later))
         returns = any(m["kind"] == 33 for m in inside)
+        # The fields that stay as they are keep their known values behind the loop.
+        fields = self.changed_fields(inside, place.written, scope) if nested and place.loop is None and place.written in changed else None
         if nested:
-            result = state(changed)
+            result = state(changed) if fields is None else field_state(changed, place.written, fields)
             done = f"G.Pair{{G.Boolean{{False{{}}}}, {result}}}" if returns else result
         elif test is None and not any(m["kind"] == 34 and m["symbol"] == n["id"] for m in inside):
             # Only a return ends this loop, so nothing behind it runs.
@@ -407,10 +456,14 @@ class GeneralLoops:
             return tree
         slot = self.hidden_slot(fn, -1 - n["right"], body)
         value = f"G.Second{{{name(slot)}}}" if returns else name(slot)
-        after = rebind(parts(changed, value), self.loop_statements(fn, tail, scope.copy(), place))
+        found = parts(changed, value) if fields is None else field_parts(changed, place.written, fields, value)
+        after = rebind(found, self.loop_statements(fn, tail, scope.copy(), place))
         if returns:
             answer = name(slot) if place.valued else f"G.Return{{{value}}}"
             after = f"G.If{{G.First{{{name(slot)}}}, {answer}, {after}}}"
+        if place.loop is None:
+            # A shared value has one name, so that a proof does not repeat the loop.
+            tree = f"G.Share{{{tree}}}"
         return f"G.Let{{{slot}n, {tree}, {after}}}"
 
     def range_loop(self, fn, loop, source, names, scope):
@@ -574,10 +627,12 @@ class GeneralLoops:
             if item.get("limit", [None])[0] == "length" and item["limit"][1] not in fixed:
                 item["limit"] = ["length", fixed[0]]
 
-    def loop_limit(self, entry, table):
-        """The input that bounds the rounds, and the term that expands them."""
+    def loop_limit(self, entry, table, written=None, start=None):
+        """The input that bounds the rounds, and the term that expands them.
+
+        The slot `start` holds the written record as it was at first."""
         _, layout, slot = table
         if slot is not None and slot in entry["slots"]:
             return ["length", entry["slots"].index(slot)], f"G.Across{{{slot}n, "
         record, field = self.table_source(entry, layout)
-        return ["rows", record, field], f"G.LimitedRows{{{record}n, {field}n, "
+        return ["rows", record, field], f"G.LimitedRows{{{start if start is not None and record == written else record}n, {field}n, "

@@ -1609,11 +1609,36 @@ The 32-bit arguments of such a function are words of 32 bits, as in other
 functions that [store rows](trust.md#updates-of-one-record-in-any-order).
 A loop that never uses its counter as the index of a table, a push in a
 loop, and a returned value are not supported.
+
+A loop may remove a row by lowering the used length and copying the last
+used row over the removed one, as in `n--; xs[i] = xs[n]`. For a table of
+numbers this is one load and one store. For a table of rows the compiler
+emits `memory.copy`. The interpreter accepts it only between two rows of the
+same table whose addresses were made with a bounds check, only for exactly
+one stride, and only if the columns that the proof lists fill the whole
+stride. A row with padding or with a column that the proof leaves out is
+refused, because the copy would change bytes that the model doesn't show.
+The source model reads every column of the copied row from the table as it
+was before the store, and then stores them one by one. The replay check lists
+every column of such a table and compares both sides of the assignment with
+the table's field. A copy of a row between two tables is refused, and so is
+a copy through a name for a row. For a table of numbers the replay check
+looks at the field on the left side and the type of the right side. Which
+value the right side reads is checked by the second capture of the recorded
+rows, as everywhere. Both rules hold only in a function with a loop of its
+own, not in one that only calls a function with loops.
+
+When a function has several loops, the source model gives the record
+behind each loop a value of its own, which the later statements read. The
+limits of later loops come from the record as it was at the start of the
+function. As above, a limit that is too small can only lose an answer.
+`opt_kill_sym_only` has five loops of this kind.
 `life_body_or_globals` in the [compiler plan](../examples/compiler.json) sets
 bits of a table in this way, and `opt_mark_guard_pos` marks the rows of a
 symbol. The
 [examples](../tests/loop_writers.py) run each function on concrete records,
-and its compiled code with one changed instruction.
+and its compiled code with one changed instruction. They also change the
+recorded source of a row copy and check that the replay refuses it.
 
 ## Integer reads
 

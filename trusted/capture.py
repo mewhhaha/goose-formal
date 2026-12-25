@@ -13,7 +13,7 @@ from . import slots
 from . import general_loops
 from .general_loops import GeneralLoops
 from .known import ANSWERS, KnownCalls
-from .loops import loop_limits, stores_words, write_limits
+from .loops import loop_limits, own_loops, stores_words, write_limits
 from .numeral import integer
 from .variables import with_record
 
@@ -1603,6 +1603,8 @@ class Projection(KnownCalls, GeneralLoops):
         self.observed = {}
         self.editable = set()
         self.element_store = False
+        self.copied_row = False
+        self.writes_in_loops = False  # Set for a function that is read by loop_writer.
         self.read_tables = set()
         self.edits = {}
         # The list for the loops of the statement that is read, by function.
@@ -1618,6 +1620,7 @@ class Projection(KnownCalls, GeneralLoops):
         self.inlined = []
         self.revising = set()
         self.signed_ranges = set()
+        self.first_versions = {}  # The slots of written records as they were at the start.
         self.scalar_exits = set()
         self.components = {}
         self.projection = {}
@@ -6701,6 +6704,9 @@ class Projection(KnownCalls, GeneralLoops):
         base, table = self.row_index(index, scope)
         owner = row(self.nodes, index["left"])
         receiver, key, _ = self.table_field(owner, scope)
+        if item["kind"] == 22 and self.writes_in_loops:
+            self.copied_row = True
+            return self.copy_row(action, token, index, item, scope, slot)
         require(slot in self.editable and (self.steps or "stores" in entry and "row_constructor" not in entry)
                 and token["text"] == "=" and action["integer"] == 36 and action["symbol"] == -1
                 and (item["kind"] == 26 and self.record(item)["text"] == "{" or self.steps and item["kind"] == 17)
@@ -6725,6 +6731,28 @@ class Projection(KnownCalls, GeneralLoops):
             if constructor not in entry.setdefault("packed_constructors", []):
                 entry["packed_constructors"].append(constructor)
         return f"G.Update{{{slot}n, {key}n, {base}}}"
+
+    def copy_row(self, action, token, index, item, scope, slot):
+        """Store one row of a table over another row of the same table."""
+        base, table = self.row_index(index, scope)
+        source, other = self.row_index(item, scope)
+        owner = row(self.nodes, index["left"])
+        receiver, key, _ = self.table_field(owner, scope)
+        require(slot in self.editable and token["text"] == "=" and action["integer"] == 36 and action["symbol"] == -1
+                and item["type_id"] == index["type_id"] and item["captures"] == item["coerced_type"] == -1
+                and receiver == slot and base == source == f"G.Member{{{slot}n, {key}n}}" and other is table
+                and table["mode"] in ("dynamic", "inline") and row(self.types, owner["type_id"])["flags"] == 0,
+                "expected a row of the same exclusive table")
+        self.edits.setdefault(slot, set()).add(key)
+        table["revise"] = True
+        at, there = self.row_key(index, scope), self.row_key(item, scope)
+        changed = base
+        for ordinal, field in enumerate(table["fields"]):
+            require(self.observe_field(row(self.nodes, field), table) == ordinal, "wrong column order")
+            # Every column comes from the table as it was before the store.
+            cell = f"G.Column{{{base}, G.Pair{{{there}, G.Integer{{{ordinal}n}}}}}}"
+            changed = f"G.Revise{{{changed}, G.Pair{{{at}, G.Pair{{G.Integer{{{ordinal}n}}, {cell}}}}}}}"
+        return f"G.Update{{{slot}n, {key}n, {changed}}}"
 
     def table_field(self, owner, scope):
         """The record and field that hold a table."""
@@ -6856,6 +6884,7 @@ class Projection(KnownCalls, GeneralLoops):
         if field["kind"] == 21 and row(self.nodes, field["left"])["kind"] == 22:
             return self.edit_column(n, token, field, row(self.nodes, field["left"]), scope, slot)
         if field["kind"] == 22 and (row(self.nodes, n["right"])["kind"] == 26
+                                    or row(self.nodes, n["right"])["kind"] == 22 and row(self.types, field["type_id"])["kind"] == 8
                                     or self.steps and row(self.types, field["type_id"])["kind"] == 8):
             return self.edit_row(n, token, field, scope, slot)
         if field["kind"] == 22:
@@ -12976,7 +13005,9 @@ def project_root(ir, root, *, specialization=False, separate_masks=False, genera
     if any("frame" in f for f in project.functions.values()):
         frame_queries(list(project.functions.values()))
     # A helper is captured before its caller's written records are known.
-    require("stores" in fn or not project.element_store, "expected an element store beside another written record")
+    looping = project.writes_in_loops and own_loops(fn)
+    require(looping or not project.copied_row, "expected a loop beside a copied row")
+    require("stores" in fn or looping or not project.element_store, "expected an element store beside another written record")
     require(not any(table.get("revise") or table.get("clear") for table in project.byte_reads), "expected a byte table that is only stored")
     flags = project.global_layout() if project.globals else []
     if project.output_globals:

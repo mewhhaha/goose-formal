@@ -1,0 +1,14 @@
+[
+  {
+    "function": "opt_kill_ref_indices_only",
+    "requires": [
+      "&&",
+      ["signed>=", ["len", ["field", "bs", "guards"]], 0],
+      [
+        "&&",
+        ["signed>=", ["field", "bs", "glen"], 0],
+        ["signed<=", ["field", "bs", "glen"], ["len", ["field", "bs", "guards"]]]
+      ]
+    ]
+  }
+]

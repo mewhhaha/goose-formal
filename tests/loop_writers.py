@@ -8,11 +8,13 @@ import subprocess
 import tempfile
 
 from changes import checked_rows, quoting
-from trusted import capture
+from trusted import capture, kernel
 
 ROOT = Path(__file__).resolve().parents[1]
 FOLDER = ROOT / "examples/loop_writers"
 ROWS = ((3, 0, 1), (4, 0, 1), (3, 0, 0), (5, 0, 1))
+GUARDS = ((1, 10, 0), (2, 20, 1), (3, 30, 0), (4, 40, 1))
+NUMBERS = ((3,), (5,), (3,), (7,))
 
 # Inputs in the order of the model, the record behind the call, and changes
 # of one instruction with the record that the changed code leaves.
@@ -79,6 +81,29 @@ CASES = {
         ((((4, 1, 1), (3, 2, 0), (3, 5, 1)), ((6,), (9,)), 1), (((4, 1, 1), (3, 2, 0), (3, 5, 1)), ((6,), (13,))), [
             ("flip the bits", "86842104", "86852104", (((4, 1, 1), (3, 2, 0), (3, 5, 1)), ((6,), (12,))))]),
     ],
+    # nums, nlen; x
+    "drop": [
+        ((NUMBERS, 4, 3), (((7,), (5,), (3,), (7,)), 2), [
+            ("take two", "42017d2103", "42027d2103", (NUMBERS, 0)),
+            ("keep the others", "2001520d00", "2001510d00", (((3,), (3,), (3,), (7,)), 2))]),
+        ((NUMBERS, 3, 8), (NUMBERS, 3), []),
+        (((), 0, 3), ((), 0), []),
+    ],
+    # guards, glen
+    "kill": [
+        ((GUARDS, 4), ((GUARDS[0], GUARDS[2], GUARDS[2], GUARDS[3]), 2), [
+            ("skip a row", "42017c2101", "42027c2101", (GUARDS, 4)),
+            ("copy the other way", "200420054111fc0a", "200520044111fc0a", ((GUARDS[0], *GUARDS[1:2] * 3), 1)),
+            ("copy a part of the row", "200420054111fc0a", "200420054110fc0a", None),
+            ("copy beyond the row", "200420054111fc0a", "200420054112fc0a", None)]),
+        ((GUARDS, 1), (GUARDS, 1), []),
+    ],
+    # guards, nums, glen, nlen; x
+    "purge": [
+        ((((3, 1, 0), (4, 2, 1)), ((3,), (3,), (8,)), 2, 3, 3), (((4, 2, 1), (4, 2, 1)), ((8,), (3,), (8,)), 1, 1), [
+            ("leave behind the first loop", "590d01024002402000100f280200", "590d02024002402000100f280200",
+             (((4, 2, 1), (4, 2, 1)), ((3,), (3,), (8,)), 1, 3))]),
+    ],
 }
 
 
@@ -118,8 +143,9 @@ def run(folder, receipt):
         laws.append(f"law case{len(laws)}: {{{left} == {right} : S.Value}}\ndef case{len(laws)}(): {{==}}\n")
 
     for given, after, changes in CASES[name]:
-        values = dict(zip(params, map(show, given)), record="4096n", data0="8192n", data1="12288n", m="65536n")
-        there = re.sub(r"\b(p\d+|record|data\d|m)\b", lambda x: values[x[1]], call)
+        values = dict(zip(params, map(show, given)), record="4096n", data0="8192n", data1="12288n", m="65536n",
+                      header0="5120n", header1="6144n")
+        there = re.sub(r"\b(p\d+|record|data\d|header\d|m)\b", lambda x: values[x[1]], call)
         args = ", ".join(map(show, given))
         for left in (f"M.run({args})", f"G.eval(C.tree(), C.inputs({args}), S.Exact{{}})", there):
             law(left, record(after, ordinals))
@@ -162,9 +188,80 @@ def links(folder):
                 node[key] = prior
 
 
-def verify():
+def forged_copies(folder, receipt):
+    """The replay refuses evidence whose row store is not the copy that the program has."""
+    saved = {name: (folder / name).read_text() for name in ("capture.json", "CheckedRows.json")}
+    nodes = {n["id"]: n for n in json.loads(saved["capture.json"])["nodes"]}
+    copies = [n for n in nodes.values() if n["kind"] == 36 and n["right"] >= 0
+              and nodes[n["left"]]["kind"] == nodes[n["right"]]["kind"] == 22]
+
+    layout = {"capture.json": {"indent": 2}, "CheckedRows.json": {"separators": (",", ":")}}
+
+    def write(name, rows):
+        return json.dumps(rows, **layout[name]) + "\n"
+
+    def audit():
+        kernel.audit(folder, receipt["wasm"], receipt["signature"], receipt["function"], receipt.get("contracts"))
+
+    def refuse(label, alone, changes, extra=None):
+        """Change nodes in the evidence and in the checked rows. `alone` says that the audit needs no second capture."""
+        try:
+            for name, text in saved.items():
+                changed = json.loads(text)
+                for n in changed["nodes"]:
+                    n.update(changes.get(n["id"], {}))
+                changed["nodes"] += [extra] if extra else []
+                (folder / name).write_text(write(name, changed))
+            for check in [audit] if alone else [audit, lambda: capture.replay_rows(folder)]:
+                try:
+                    check()
+                except (ValueError, KeyError):  # a link to no node stops the audit too
+                    return
+            raise AssertionError(f"accepted a row store with {label}")
+        finally:
+            for name, text in saved.items():
+                (folder / name).write_text(text)
+
+    # Only the changed nodes may differ, not the way the file is written.
+    assert all(write(name, json.loads(text)) == text for name, text in saved.items())
+    audit()
+    capture.replay_rows(folder)
+    count = 0
+    for store in copies:
+        row, item = nodes[store["left"]], nodes[store["right"]]
+        table = nodes[item["left"]]
+        field = nodes[table["left"]] if table["kind"] == 18 else table
+        others = {n["symbol"] for n in nodes.values() if n["kind"] == 21 and n["type_id"] == field["type_id"]} - {field["symbol"]}
+        forged = [
+            ("another operator", True, {store["id"]: {"integer": 26}}),
+            ("an operator function", True, {store["id"]: {"symbol": 0}}),
+            ("a slice on the left", True, {row["id"]: {"third": row["right"]}}),
+            ("the other row on the right", False, {item["id"]: {"right": row["right"]}}),
+            ("both rows swapped", False, {store["id"]: {"left": item["id"], "right": row["id"]}}),
+            ("a number on the right", False, {store["id"]: {"right": item["right"]}}),
+            ("a slice on the right", False, {item["id"]: {"third": item["right"]}}),
+            ("another table", False, {field["id"]: {"symbol": next(iter(others), -5)}}),
+            ("a table of another record", False, {field["id"]: {"left": item["right"]}}),
+        ]
+        if row["type_id"] not in kernel.TYPES:
+            forged += [
+                ("the table on the right", True, {store["id"]: {"right": table["id"]}}),
+                ("a row of another type", True, {item["id"]: {"type_id": 1000}}),
+                ("a row of a number", True, {item["id"]: {"left": item["right"]}}),
+                ("a converted row on the left", True, {row["id"]: {"coerced_type": item["type_id"]}}),
+                ("a captured row on the left", True, {row["id"]: {"captures": 0}}),
+            ]
+        for case in forged:
+            refuse(*case)
+        refuse("a second one beside it", False, {}, store | {"id": max(nodes) + 1})
+        count += len(forged) + 1
+    if copies:
+        print(f"{receipt['function']}: refused {count} forged copies of a row")
+
+
+def verify(source="writers", plan="plan", others=("reset",)):
     output = subprocess.check_output(
-        [ROOT / "gooxedo", "batch", FOLDER / "writers.goose", FOLDER / "plan.json", "--wasm", "-O2",
+        [ROOT / "gooxedo", "batch", FOLDER / f"{source}.goose", FOLDER / f"{plan}.json", "--wasm", "-O2",
          "--complete", "--check-calls"], text=True)
     module = Path(output.splitlines()[-1])
     subprocess.run([ROOT / "gooxedo", "replay", module, "--require-current", "--check-calls"], check=True)
@@ -177,12 +274,18 @@ def verify():
         if receipt["function"] in CASES:
             run(folder, receipt)
             links(folder)
+            forged_copies(folder, receipt)
             names.append(receipt["function"])
-    assert sorted(names) == sorted(CASES)
+    planned = {entry["function"] for entry in json.loads((FOLDER / f"{plan}.json").read_text())}
+    assert sorted(names) == sorted(planned - set(others))
+
+
+def swaps():
+    verify("swaps", "swaps-plan", ())
 
 
 def refused(work, compiler):
-    """A loop beside a growing table, loops without a table that bounds them, and stores to a row in use."""
+    """A loop beside a growing table, loops without a limit, stores to a row in use, and copies between two tables."""
     bad = work / "loops.goose"
     bad.write_text("""struct Row { kind: i32, next: i64 }
 root struct Stack { rows: Row[>..], used: i64, last: i64 }
@@ -212,20 +315,40 @@ fn set(s: Stack&, i: i64, n: i64) { s.rows[i].next = n; }
 fn through(s: Stack&, n: i64) {
     for row, i in s.rows { set(s, i, n); s.last = row.next; }
 }
+struct Pair { rows: Row[>..]&, spare: Row[>..]&, nums: i64[>..]&, used: i64 }
+fn find(p: Pair&, n: i64) -> i64 {
+    var i = 0;
+    while i < p.rows.len { if p.rows[i].next == n { return i; } i++; }
+    return -1;
+}
+fn after(p: Pair&, i: i64, j: i64) { if find(p, i) > 0 { p.rows[i] = p.rows[j]; p.used = 1; } }
+fn before(p: Pair&, i: i64, j: i64) { p.rows[i] = p.rows[j]; if find(p, i) > 0 { p.used = 1; } }
+fn number(p: Pair&, i: i64, j: i64) { if find(p, i) > 0 { p.nums[i] = p.nums[j]; p.used = 1; } }
+fn swaps(p: Pair&) {
+    var i = 0;
+    while i < p.used {
+        if p.rows[i].next == 0 { p.used--; p.rows[i] = p.spare[p.used]; } else { i++; }
+    }
+}
 """)
     ir = json.loads(subprocess.check_output([compiler, "--library", "-O2", "--check", "--dump-ir", bad]))
     lookup = capture.Selector(ir)
+    assert lookup.capture("find", general=True)
     for name, why in (("grows", "a table that grows"), ("cuts", "moves through a table"),
                       ("calls", "moves through a table"), ("open", "moves through a table"),
-                      ("items", "borrowed"), ("counted", "borrowed"), ("named", "invalid row binding"), ("through", "")):
+                      ("items", "borrowed"), ("counted", "borrowed"), ("named", "invalid row binding"), ("through", ""),
+                      ("swaps", "expected a row of the same exclusive table"),
+                      ("after", ""), ("before", ""), ("number", "")):
         try:
             lookup.capture(name, general=True)
         except ValueError as error:
             assert why in str(error), error
         else:
             raise AssertionError(f"accepted {name}")
-    print("Refused four loops without a limit, and four stores to a table whose row has a name")
+    print("Refused four loops without a limit, and four stores to a table whose row has a name, "
+          "a copy from another table, and copies without a loop")
 
 
 if __name__ == "__main__":
     verify()
+    swaps()
