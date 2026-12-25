@@ -32,5 +32,6 @@
   {"function": "cg_image_owner", "module": "codegen.goose", "auto": true, "partial": true, "known": ["cg_byte_record", "cg_record_image"]},
   {"function": "cg_region_value", "module": "codegen.goose", "auto": true, "partial": true, "known": ["cg_byte_record", "cg_enum_image", "cg_frame_owner", "cg_record_image"]},
   {"function": "cc_indirect", "module": "codegen_c_storage.goose", "auto": true, "partial": true, "known": ["cc_frame_size"]},
-  {"function": "cc_helper_indirect", "module": "codegen_c_storage.goose", "auto": true, "partial": true, "known": ["cc_frame_size", "cc_image_type", "cc_relative_fields", "cc_relative_tail_struct", "cc_self_run"]}
+  {"function": "cc_helper_indirect", "module": "codegen_c_storage.goose", "auto": true, "partial": true, "known": ["cc_frame_size", "cc_image_type", "cc_relative_fields", "cc_relative_tail_struct", "cc_self_run"]},
+  {"function": "life_summary_insert", "module": "checker_lifetimes.goose", "auto": true, "partial": true}
 ]

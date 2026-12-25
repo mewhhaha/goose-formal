@@ -282,6 +282,19 @@ const composite = (p, id) => [TY_ARRAY, TY_STRUCT, TY_ENUM, TY_TUPLE].includes(k
 const indirect = (p, id) => composite(p, id) && frameSize(p, id) > 4096n;
 
 const UPDATES = {
+  life_summary_insert([l], key, index, frame) {
+    const slots = l.summary_slots, mask = BigInt(slots.length) - 1n;
+    let slot = key & mask;
+    // A full table has no answer: the probe never ends.
+    for (let probes = 0; at(slots, slot).index >= 0n; slot = slot + 1n & mask)
+      if (++probes > slots.length) throw new Fault();
+    const entry = () => ({key, index: narrow(index), frame: narrow(frame)});
+    slots[Number(slot)] = entry();
+    const recent = key & l.summary_l1_mask;
+    at(l.summary_l1, recent);
+    l.summary_l1[Number(recent)] = entry();
+    l.summary_slot_count = word64(l.summary_slot_count + 1n);
+  },
   cg_image_owner([p, {cg_type_memos_frozen: frozen}], id) { return Number(imageOwner(p, frozen, id)); },
   cg_region_value([p, {cg_type_memos_frozen: frozen}], id) {
     return Number(owner(p, id) || frameOwner(p, frozen, id) || imageOwner(p, frozen, id) || enumImage(p, id));
@@ -570,6 +583,7 @@ const FRAMES = {
 };
 // Values that a table field often has, so that many calls get past the tests.
 const COMMON = {
+  life_summary_insert: {arguments: [0n, 1n, 2n, 3n, 6n, -5n], index: [-1n, -1n, 0n], summary_l1_mask: [0n, 1n, 1n, 3n]},
   cg_image_owner: IMAGES,
   cg_region_value: IMAGES,
   cc_indirect: FRAMES,
@@ -599,7 +613,7 @@ const COMMON = {
   },
 };
 // How many of the 20,000 inputs of a partial proof have an answer, if few do.
-const LEAST = {cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000};
+const LEAST = {life_summary_insert: 7600, cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000};
 // Random inputs that seldom agree are made to agree here.
 const ALIKE = {
   wchk_ty_rec_eq([module, a, b], extra, pick) {
