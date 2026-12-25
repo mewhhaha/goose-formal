@@ -855,3 +855,55 @@ def waiting_row_honest() ->
   {waiting_row([],1n,app(row_at(8n,0n),[W.Const64{6n},W.Store64{}]),13n) ==
     S.Good{S.Field{0n,S.Word{9n},S.Field{1n,S.Table{[[6n]]},S.EmptyRecord{}}}} : S.Value}:
   {==}
+
+# A function with its own proof only states how much stack it uses. Once the
+# pointer went back, its frame would lie over the copied row.
+def stated(shape: S.Shape, use: Nat) -> W.Code:
+  alone([W.Known{W.Complete{},shape,0n,W.Needed{Nil{},Nil{},Nil{},0n,use}}])
+
+def with_answers() -> W.Locals:
+  W.SetAt{0n,W.Record{1000n,0n,W.Cell{0n,W.Long{7n},W.Cell{8n,numbers(2000n,3000n),W.Unknown{}}}},
+    W.SetAt{5n,W.Flag{True{}},W.AnswersAt{0n,S.EmptyRecord{},W.BaseLocals{}}}}
+
+def read_copy() -> W.Code:
+  alone([W.Drop{},W.Get{1n},W.Load64{}])
+
+def copy_and_row() -> S.Value:
+  S.Good{S.Pair{S.Word{42n},S.Field{0n,S.Word{7n},S.Field{1n,S.Table{[[42n]]},S.EmptyRecord{}}}}}
+
+def held_stated(shape: S.Shape, use: Nat, plan: W.Plan) -> S.Value:
+  W.run_procedure(1n,steps(app(framing(),close_held()),W.Call{W.Groups{0n,0n},0n,stated(shape,use),read_copy()}),with_answers(),0n,
+    W.Switch{W.Holding{},W.Keep{19n,W.Switch{W.Reading{},plan}}},[0n,1n],8n,96n)
+
+def held_stated_honest() -> {held_stated(S.Numeral{},0n,W.Keep{6n,W.Arrived{}}) == copy_and_row() : S.Value}:
+  {==}
+
+def held_stated_refused() -> {held_stated(S.Numeral{},48n,W.Keep{6n,W.Arrived{}}) == S.Fault{} : S.Value}:
+  {==}
+
+# The answer of a function that may change the record, but no field here.
+def changing() -> S.Shape:
+  S.Joint{S.Numeral{},S.Nothing{}}
+
+def lend_nothing() -> W.Plan:
+  W.LendWhole{[],[],[],0n,W.Arrived{},then_read(3n)}
+
+def held_lent_stated_honest() -> {held_stated(changing(),0n,W.Keep{2n,lend_nothing()}) == copy_and_row() : S.Value}:
+  {==}
+
+def held_lent_stated_refused() -> {held_stated(changing(),48n,W.Keep{2n,lend_nothing()}) == S.Fault{} : S.Value}:
+  {==}
+
+# Both arms move the pointer back, and the call stands behind the condition.
+def held_arms(use: Nat) -> S.Value:
+  W.run_procedure(1n,
+    steps(app(framing(),[W.Get{5n}]),W.If32{alone([W.Get{1n},W.WriteFrame{},W.True32{}]),alone([W.Get{1n},W.WriteFrame{},W.False32{}]),
+      W.Step{W.Drop{},W.Call{W.Groups{0n,0n},0n,stated(changing(),use),read_copy()}}}),with_answers(),0n,
+    W.Switch{W.Holding{},W.Keep{19n,W.Switch{W.Reading{},W.Keep{1n,
+      W.Between{W.Keep{3n,W.Arrived{}},W.Keep{3n,W.Arrived{}},W.Keep{1n,lend_nothing()}}}}}},[0n,1n],8n,96n)
+
+def held_arms_honest() -> {held_arms(0n) == copy_and_row() : S.Value}:
+  {==}
+
+def held_arms_refused() -> {held_arms(48n) == S.Fault{} : S.Value}:
+  {==}

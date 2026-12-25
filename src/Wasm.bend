@@ -9886,11 +9886,13 @@ def frameless_stack(s: Stack) -> Stack:
     case EmptyStack{}: EmptyStack{}
 
 # Whether neither the code nor a function that it calls asks for the stack
-# pointer. Such code only knows the frame addresses that it is given.
+# pointer. Such code only knows the frame addresses that it is given. The
+# body of a function with its own proof is not here, only how much stack it uses.
 def frameless(code: Code) -> Bool:
   match code:
     case End{}: True{}
     case Step{ReadFrame{},tail}: False{}
+    case Step{Known{places,shape,slot,Needed{at,keys,rows,k,use}},tail}: Bool.and(Nat.is_eq(use,0n),frameless(tail))
     case Step{inst,tail}: frameless(tail)
     case Block{body,tail}: Bool.and(frameless(body),frameless(tail))
     case Loop{body,tail}: Bool.and(frameless(body),frameless(tail))

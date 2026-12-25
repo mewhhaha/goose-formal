@@ -1123,7 +1123,8 @@ The same holds for a function that is called, unless the plan runs it with
 parts of its own. Such a call may ask for the pointer while the pointer
 still lies above the copy. The runner checks when the part closes that the
 copy ends there, so the frames of these calls lie behind it. Once the code
-moves the pointer back, nothing that follows may have a frame. So no address
+moves the pointer back, nothing that follows may have a frame. A function
+with its own proof counts by the stack that its proof states. So no address
 is left that a store to the
 frame accepts, and the copy stays as it is until the end. One function can
 hold one copy. As with other frames, the frame must lie apart from the record
