@@ -144,7 +144,7 @@ def check(work):
     refused("a partial member in a check of calls", "has no statement of when there is an answer",
             "batch", source, plan, "--wasm", "-O2", "--check-group")
     printed = io.StringIO()
-    entry = {"function": "find_byte", "requires": None}
+    entry = {"function": "find_byte", "root": 0, "requires": None}
     with contextlib.redirect_stdout(printed):
         modulecheck.summarize({"functions": [entry, {**entry, "partial": True}], "wasm": False, "source": "find.goose"})
     assert printed.getvalue() == (
