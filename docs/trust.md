@@ -2084,10 +2084,10 @@ runs callers in an engine together with the real code of these functions.
 `for t, id in p.types` also works when `types` is a reference to an array.
 The Python reader refuses a function that changes a visited table inside the
 loop. The Goose reader does not look for every such change, but its model
-alone never makes a proof. For a table of records the replay check follows
-the calls of the loop body and refuses one that changes the length of the
-visited table. For an array of numbers only the Python reader looks. A table
-may grow after the loop, as in `check_note_literal_use`.
+alone never makes a proof. The replay check follows the calls of the
+loop body and refuses one that changes the length of the visited table or
+array of numbers. A table may grow after the loop, as in
+`check_note_literal_use`.
 
 ### Proofs without the total statement
 

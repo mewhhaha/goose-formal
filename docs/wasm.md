@@ -1641,8 +1641,8 @@ limits from an earlier version of the record: the one at the start of the
 caller if the call passes the record that the caller writes, else the one at
 the call. The tables keep their rows in all these loops, so both have the
 same number of rows. A loop of the called function that moves through a table
-of another record names the input that it comes from. A row may be copied in
-the caller or the called function once one of them has such a loop.
+of another record names the input that it comes from. The caller may also
+copy a row behind the call.
 `opt_kill_ref_indices` calls a function with loops behind its own loop.
 
 If the called function has an entry condition, the caller's proof shows that
