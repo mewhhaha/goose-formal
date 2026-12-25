@@ -279,7 +279,7 @@ class GeneralLoops:
                 if place.written is not None and place.results and self.types[n["type_id"]]["kind"] == 7:
                     # A borrow shows later changes of its row, and the value that stands for it doesn't.
                     behind = [m for later in tail for m in self.below(later)]
-                    require(not self.written_parts(behind, place.written)[1], "a row is borrowed from a table that changes")
+                    require(not self.written_parts(behind, place.written)[1], "a row is borrowed beside a record that changes")
                 slot, init = self.bind_row(fn, n, scope)
             return f"G.Let{{{slot}n, {init}, {self.loop_statements(fn, tail, scope, place)}}}"
         if self.is_push(n):

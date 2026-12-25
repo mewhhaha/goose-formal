@@ -1612,13 +1612,15 @@ loop are not supported.
 
 Such a function may read other records beside the one that it writes, in any
 order of the parameters. Each record has a type of its own, and the proof
-assumes that they lie apart in memory. The function may also return one
+assumes that they lie apart in memory. So a caller must not pass a row of the
+written table as a `const Row&`. The function may also return one
 number or Boolean. The model then gives a pair of that answer and the record,
 and `looped_answer` in [`Wasm.bend`](../src/Wasm.bend) reads both from the
 last state: the number from the stack and the fields from the memory that the
 code left. A name for a row, as in `let row: const Row& = g.rows[i]`, is
-refused if the function changes a row of that table while the name is in use,
-because the model reads the row only once.
+refused if a statement behind it in the same block changes the written record,
+because the model reads the row only once. This also refuses some programs
+that change another field or table.
 `life_nearest_recursive_slow` marks the rows of a chain and returns its end.
 
 A loop may remove a row by lowering the used length and copying the last
