@@ -1834,6 +1834,18 @@ def given_fits(cols: Slot, fields: Slot, +at: Nat, +i: Nat, stride: Nat) -> Bool
     case Unknown{} Unknown{}: Nat.is_eq(at,stride)
     case _ _: False{}
 
+# The same for a row that the frame keeps. Its cells have the offsets of the
+# frame, and `from` is where the copied bytes start.
+def held_fits(cols: Slot, fields: Slot, +from: Nat, +at: Nat, +i: Nat, stride: Nat) -> Bool:
+  match cols fields:
+    case Column{off,key,w,rest} Cell{place,value,more}:
+      +w = w
+      here = Bool.and(Nat.is_eq(off,at),Bool.and(Nat.is_eq(place,Nat.add(from,at)),Nat.is_eq(key,i)))
+      known = Nat.is_eq(S.count(given_number(w,value)),1n)
+      Bool.and(Bool.and(here,known),held_fits(rest,more,from,Nat.add(at,column_size(w)),1n+i,stride))
+    case Unknown{} Unknown{}: Nat.is_eq(at,stride)
+    case _ _: False{}
+
 def row_scalars(values: List<&2,Nat>, done: List<&2,S.Cell>) -> List<&2,S.Cell>:
   match values:
     case Nil{}: done
@@ -1850,6 +1862,11 @@ def transfer(src: Slot, +state: State, n: Nat, dst: Slot, ls: Locals, s: Stack) 
       new = row_scalars(given_row(cols,fields),Nil{})
       area : Workspace = Area{top,mem,Building{stride,1n,layout,Unknown{},rows,new,True{},Nil{}}}
       ok = Bool.and(Nat.is_eq(width,stride),Bool.and(Nat.is_le(width,cap),given_fits(cols,fields,0n,0n,stride)))
+      Fork{ok,copy_to_frontier(dst,0n,Run{ls,s,Writing{sp,Nil{},Nil{},0n,0n,cap,area}}),Trap{}}
+    case Record{ptr,from,Held{+fields}} Writing{sp,Nil{},Nil{},0n,0n,+cap,Area{top,mem,Building{+stride,1n,layout,+cols,rows,Nil{},False{},Nil{}}}} +width:
+      new = row_scalars(given_row(cols,fields),Nil{})
+      area : Workspace = Area{top,mem,Building{stride,1n,layout,Unknown{},rows,new,True{},Nil{}}}
+      ok = Bool.and(Nat.is_eq(width,stride),Bool.and(Nat.is_le(width,cap),held_fits(cols,fields,from,0n,0n,stride)))
       Fork{ok,copy_to_frontier(dst,0n,Run{ls,s,Writing{sp,Nil{},Nil{},0n,0n,cap,area}}),Trap{}}
     case Existing{i,RowData{stride,cols},0n} Revising{sp,+xs,+top,old} +width:
       # Snapshot all projected columns at the instant of memory.copy.
@@ -2558,6 +2575,8 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       transfer(Frame{at}, state, 8n, Frontier{to,room}, ls, s)
     case Copy{} Push{Large{n}, Push{RowArgument{size,values}, Push{dst, s}}}:
       transfer(RowArgument{size,values}, state, n, dst, ls, s)
+    case Copy{} Push{Large{n}, Push{Record{ptr,at,Held{fields}}, Push{dst, s}}}:
+      transfer(Record{ptr,at,Held{fields}}, state, n, dst, ls, s)
     case Copy{} Push{Large{n}, Push{Record{ptr,0n,ReadOnly{fields}}, Push{dst, s}}}:
       transfer(Record{ptr,0n,ReadOnly{fields}}, state, n, dst, ls, s)
     case Copy{} Push{Offset{n}, Push{Pointer{ptr, +data}, Push{Frontier{pos, spare}, s}}}:
@@ -9794,6 +9813,11 @@ def place_given(+cols: Slot, +size: Nat, +fields: Slot, i: Nat, ls: Locals, s: S
   Fork{given_fits(cols,fields,0n,0n,size),
     Run{ls,s,Linking{st,Unknown{},xs,Existing{i,RowArgument{size,given_row(cols,fields)},0n}}},Trap{}}
 
+# The same from a row that the frame keeps.
+def place_held(+cols: Slot, +size: Nat, +fields: Slot, +from: Nat, i: Nat, ls: Locals, s: Stack, st: State, xs: List<&2,List<&2,Nat>>) -> Flow:
+  Fork{held_fits(cols,fields,from,0n,0n,size),
+    Run{ls,s,Linking{st,Unknown{},xs,Existing{i,RowArgument{size,given_row(cols,fields)},0n}}},Trap{}}
+
 # After the copy no instruction of the part may look at the memory.
 def beside_memory(i: Instr) -> Bool:
   match i:
@@ -9814,6 +9838,10 @@ def place_op(+i: Instr, +stack: Stack, +ls: Locals, +st: State, +xs: List<&2,Lis
     case CopyEight{} Push{Frame{at},Push{Existing{j,Reserved{cols},0n},s}}: place_frame(cols,8n,at,j,ls,s,st,xs)
     case Copy{} Push{Small{size},Push{Frame{at},Push{Existing{j,Reserved{cols},0n},s}}}: place_frame(cols,size,at,j,ls,s,st,xs)
     case Copy{} Push{Large{size},Push{Frame{at},Push{Existing{j,Reserved{cols},0n},s}}}: place_frame(cols,size,at,j,ls,s,st,xs)
+    case Copy{} Push{Small{size},Push{Record{ptr,at,Held{fields}},Push{Existing{j,Reserved{cols},0n},s}}}:
+      place_held(cols,size,fields,at,j,ls,s,st,xs)
+    case Copy{} Push{Large{size},Push{Record{ptr,at,Held{fields}},Push{Existing{j,Reserved{cols},0n},s}}}:
+      place_held(cols,size,fields,at,j,ls,s,st,xs)
     case Copy{} Push{Small{size},Push{Record{ptr,0n,ReadOnly{fields}},Push{Existing{j,Reserved{cols},0n},s}}}:
       place_given(cols,size,fields,j,ls,s,st,xs)
     case Copy{} Push{Large{size},Push{Record{ptr,0n,ReadOnly{fields}},Push{Existing{j,Reserved{cols},0n},s}}}:
@@ -9847,12 +9875,79 @@ def hold_row(+at: Nat, +n: Nat, +stride: Nat, data: Slot, ls: Locals, s: Stack, 
   Fork{Bool.and(Nat.is_eq(n,stride),Nat.is_le(Nat.add(at,n),top)),
     Run{ls,s,Copying{sp,top,Cell{at,RowData{stride,data},Unknown{}}}},Trap{}}
 
+# A number as a column of a row holds it, by the bytes of the store.
+def kept_number(v: Slot, size: Nat) -> Slot:
+  match v size:
+    case Long{x} 8n: Long{x}
+    case Offset{x} 4n: Full32{B.low(32n,x)}
+    case Full32{x} 4n: Full32{x}
+    case Small{x} 4n: Full32{B.low(32n,x)}
+    case Flag{b} 1n: Flag{b}
+    case _ _: Unknown{}
+
+def kept_size(v: Slot) -> Nat:
+  match v:
+    case Long{x}: 8n
+    case Full32{x}: 4n
+    case Flag{b}: 1n
+    case _: 0n
+
+# The bytes of a record whose fields follow each other without a gap. Zero
+# is the size of no copy, so it refuses all others.
+def packed_size(cells: Slot, +at: Nat) -> Nat:
+  match cells:
+    case Cell{place,+value,rest}:
+      Bool.pick(Nat,Bool.and(Nat.is_eq(place,at),Nat.is_lt(0n,kept_size(value))),packed_size(rest,Nat.add(at,kept_size(value))),0n)
+    case Unknown{}: at
+    case _: 0n
+
+# A store into the row that the frame keeps. It hits one whole column with
+# its width, or else it adds the column that follows the ones so far. A row
+# that is built this way has no gap, and `stride` counts its bytes.
+def kept_change(cells: Slot, +off: Nat, +v: Slot) -> Slot:
+  match cells:
+    case Cell{+at,+old,+rest}:
+      Bool.pick(Slot,Nat.is_eq(at,off),
+        Bool.pick(Slot,Nat.is_eq(kept_size(old),kept_size(v)),Cell{at,v,rest},Unknown{}),
+        Cell{at,old,kept_change(rest,off,v)})
+    case _: Cell{off,v,Unknown{}}
+
+def kept_has(cells: Slot, +off: Nat, +size: Nat) -> Bool:
+  match cells:
+    case Cell{at,old,rest}: Bool.or(Bool.and(Nat.is_eq(at,off),Nat.is_eq(kept_size(old),size)),kept_has(rest,off,size))
+    case _: False{}
+
+def kept_store(+to: Nat, +size: Nat, +v: Slot, state: State, ls: Locals, s: Stack) -> Flow:
+  match state:
+    case Copying{sp,+top,Unknown{}}:
+      Fork{Bool.and(Nat.is_eq(kept_size(v),size),Nat.is_le(Nat.add(to,size),top)),
+        Run{ls,s,Copying{sp,top,Cell{to,RowData{size,Cell{0n,v,Unknown{}}},Unknown{}}}},Trap{}}
+    case Copying{sp,+top,Cell{+at,RowData{+stride,+data},Unknown{}}}:
+      +off = Nat.sub(to,at)
+      +old = Bool.and(Nat.is_le(at,to),kept_has(data,off,size))
+      +next = Nat.is_eq(to,Nat.add(at,stride))
+      fits = Bool.and(Nat.is_eq(kept_size(v),size),Nat.is_le(Nat.add(to,size),top))
+      width = Bool.pick(Nat,old,stride,Nat.add(stride,size))
+      Fork{Bool.and(fits,Bool.or(old,next)),
+        Run{ls,s,Copying{sp,top,Cell{at,RowData{width,kept_change(data,off,v)},Unknown{}}}},Trap{}}
+    case _: Trap{}
+
 def hold_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
   match i s state:
+    case Store64{} Push{v,Push{Frame{at},t}} state: kept_store(at,8n,kept_number(v,8n),state,ls,t)
+    case Store32{off} Push{v,Push{Frame{at},t}} state: kept_store(Nat.add(at,off),4n,kept_number(v,4n),state,ls,t)
+    case StoreByte{} Push{v,Push{Frame{at},t}} state: kept_store(at,1n,kept_number(v,1n),state,ls,t)
+    case StoreField{True{},off} Push{v,Push{Frame{at},t}} state: kept_store(Nat.add(at,number(off)),8n,kept_number(v,8n),state,ls,t)
+    case StoreField{False{},off} Push{v,Push{Frame{at},t}} state: kept_store(Nat.add(at,number(off)),4n,kept_number(v,4n),state,ls,t)
     case Copy{} Push{Small{n},Push{Record{ptr,0n,RowData{stride,data}},Push{Frame{at},t}}} Copying{sp,top,Unknown{}}:
       hold_row(at,n,stride,data,ls,t,sp,top)
     case Copy{} Push{Large{n},Push{Record{ptr,0n,RowData{stride,data}},Push{Frame{at},t}}} Copying{sp,top,Unknown{}}:
       hold_row(at,n,stride,data,ls,t,sp,top)
+    # A row that the caller passes by value.
+    case Copy{} Push{Small{n},Push{Record{ptr,0n,ReadOnly{+data}},Push{Frame{at},t}}} Copying{sp,top,Unknown{}}:
+      hold_row(at,n,packed_size(data,0n),data,ls,t,sp,top)
+    case Copy{} Push{Large{n},Push{Record{ptr,0n,ReadOnly{+data}},Push{Frame{at},t}}} Copying{sp,top,Unknown{}}:
+      hold_row(at,n,packed_size(data,0n),data,ls,t,sp,top)
     case CopyEight{} Push{Record{ptr,0n,RowData{stride,data}},Push{Frame{at},t}} Copying{sp,top,Unknown{}}:
       hold_row(at,8n,stride,data,ls,t,sp,top)
     case i s state: advance_step(i,s,ls,state,m,budget)

@@ -66,6 +66,20 @@ def number(op):
     return {"True32": 1, "False32": 0, "Count64": 32}.get(op[0])
 
 
+def displacement(op):
+    """The constant that a load adds to its address, if it is a small one."""
+    at = op[1] if len(op) > 1 else 0
+    return at if isinstance(at, int) else None
+
+
+def stored_place(op, address):
+    """The address that a store writes to."""
+    if not address or address[0] != "record":
+        return address
+    at = op[1] if op[0] == "Store32" else op[2] if op[0] == "StoreField" else 8 if op[0] == "StoreNext64" else 0
+    return ("record", address[1] + (at if isinstance(at, int) else at[1] + (at[2] << 7)))
+
+
 PUSH = {"Small32", "Large32", "Static32", "Variable32", "Literal32", "Negative32", "True32", "False32", "Const64", "Count64",
         "Extended64", "Boundary64", "Power64", "Magnitude64", "MinusOne", "Mask16", "Mask32", "Product64",
         "ReadLimit", "Pages", "ReadAliases", "Ones64"}
@@ -75,6 +89,10 @@ STORE = {"Store32", "Store64", "StoreByte", "StoreHalf", "StorePair", "StoreByte
          "StoreNext64", "StoreField", "StoreF32", "StoreF64"}
 LOAD = {"Load32", "Load64", "Load8", "LoadPair", "LoadBytes32", "LoadBytes64", "LoadU16", "LoadS16", "LoadField"}
 END = {"Br", "Abort", "DeadCall", "Unreachable"}
+
+
+# The bytes of a growing array that a record holds itself.
+HEADER = 24
 
 
 class Trace:
@@ -94,6 +112,8 @@ class Trace:
         self.stored = False
         # The table whose new length a followed node stored, which ends a push.
         self.published = None
+        # Whether the frame holds a copy of a row that later stores can change.
+        self.kept = False
         # Whether a followed node read a table of another record, or a number.
         self.loaded = False
 
@@ -113,13 +133,17 @@ class Trace:
             use(address)
             use(value)
             self.stored |= not address or address[0] != "frame"
-            if address and address[0] == "record" and address[1] in self.inline:
-                writes.append(("Clearing" if value == ("number", 0) else "Growing", address[1]))
-                self.published = address[1]
+            # The header of an array that lies in the record itself.
+            header = next((i for i in self.inline if address and address[0] == "record" and i <= address[1] < i + HEADER), None)
+            if header is not None:
+                writes.append(("Clearing" if value == ("number", 0) else "Growing", header))
+                self.published = header
             elif address and address[0] == "record":
                 writes.append(CELLS if self.rows else SCALARS)
             elif address and address[0] == "frame":
-                writes.append(FRAME)
+                writes.append(HOLDING if self.kept else FRAME)
+                if self.kept:
+                    self.published = HOLDING
             elif address and address[0] == "at" and address[3:] == ("rows",):
                 writes.append(CELLS)
             # The length zero, then a cursor of the arena that does not come from the old one.
@@ -193,21 +217,21 @@ class Trace:
                 # The open buffer has no header that is read as a whole.
                 writes.append(CELLS)
             if address and address[0] == "record" and address[1] in self.inline:
-                part = {0: "rows", 8: "pool"}.get(op[1] if len(op) > 1 else 0)
+                part = {0: "rows", 8: "pool"}.get(displacement(op))
                 self.stack.append(("at", address[1], False, part) if part else NOTHING)
             elif self.rows and address and address[0] == "at":
                 # The header leads to the rows and to the arena. A column is a number.
-                part = {0: "rows", 8: "pool"}.get(op[1] if len(op) > 1 else 0) if len(address) == 3 else None
+                part = {0: "rows", 8: "pool"}.get(displacement(op)) if len(address) == 3 else None
                 self.stack.append((*address[:2], False, part) if part else
                                   (*address[:2], False, "cursor") if address[3:] == ("pool",) else NOTHING)
             elif address and address[0] == "record":
-                field = address[1] + (op[1] if len(op) > 1 and isinstance(op[1], int) else 0)
+                field = address[1] + (displacement(op) or 0)
                 self.stack.append(("at", field, False) if field in self.tables else NOTHING)
             else:
                 self.stack.append(address and address[:2] + (False,) if address and address[0] == "at" else NOTHING)
         elif kind in STORE:
             value = self.pop()
-            store(self.pop(), value)
+            store(stored_place(op, self.pop()), value)
         elif kind == "CopyEight":
             source = self.pop()
             target = self.stack[-1] if self.stack else NOTHING
@@ -225,7 +249,7 @@ class Trace:
             _, source, target = self.pop(), self.pop(), self.pop()
             writes.append(HOLDING)
             use(source)
-            self.published = HOLDING
+            self.kept, self.published = True, HOLDING
         elif kind in ("Copy", "Fill"):
             _, source, target = self.pop(), self.pop(), self.pop()
             store(target, source if kind == "Copy" else NOTHING)
@@ -251,9 +275,9 @@ class Trace:
         return bool(target) and target[0] == "at" and target[3:] == ("rows",)
 
     def copies(self):
-        """Test whether a copy moves a row of a table to the frame."""
+        """Test whether a copy moves a row of a table, or a record passed by value, to the frame."""
         target, source, _ = self.stack[-3:] if len(self.stack) > 2 else (NOTHING,) * 3
-        return bool(source and target) and target[0] == "frame" and source[0] == "at" and source[3:] == ("rows",)
+        return bool(target) and target[0] == "frame" and (not source or source[0] == "at" and source[3:] == ("rows",))
 
     @staticmethod
     def combine(kind, left, right):
@@ -415,6 +439,8 @@ class Planner:
         done = False
         for n in range(k, len(run)):
             item = run[n]
+            # A kept row stays open until its last change.
+            done = done and not (part == HOLDING and next((i["parts"][0] for i in run[n:] if i["parts"]), None) == part)
             if item["parts"] and (item["parts"][0] != part or done):
                 return n, item["parts"][0]
             # The part of a finished push can't read another table.

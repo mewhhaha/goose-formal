@@ -1037,6 +1037,9 @@ def indexed_base(member, nodes, bindings, types, writable=False):
         index = value
     if index["kind"] != 22:
         return None
+    if not indirect and local["flags"] & 1:
+        # A changeable copy is a record of its own, which copied every column.
+        return None
     if (local["flags"] & 1 or local["type_id"] != name["type_id"]
             or local["type_id"] != value["type_id"] or access["type_id"] != index["type_id"]):
         raise ValueError("inconsistent table row binding")

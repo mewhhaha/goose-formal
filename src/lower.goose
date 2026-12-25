@@ -716,7 +716,10 @@ fn record_local(c: Context, arg: Node) -> i64 {
         }
         // The latest version of a changeable local record.
         let local = latest(c.bindings, arg.symbol);
-        if local >= 0 && c.bindings[local].ty == arg.ty && built_record(ir, c.function, arg.ty) { return local; }
+        if local >= 0 && c.bindings[local].ty == arg.ty &&
+           (built_record(ir, c.function, arg.ty) || kept_record(ir, arg.ty) && keeps_record(ir, ir.nodes[ir.symbols[arg.symbol].declaration])) {
+            return local;
+        }
     }
     reject(ir, arg, "expected a direct record reborrow");
     return -1;
@@ -1980,9 +1983,9 @@ recursive fn expr(c: Context, id: i64, work: Work&, out: u8[>..]&, allow_effect:
             out.append(", "); expr(c, item, work, out); out.push(')');
             item = ir.nodes[item].next;
         }
-    } else if n.kind == N_PRODUCT && built_record(ir, c.function, n.ty) {
+    } else if n.kind == N_PRODUCT && (built_record(ir, c.function, n.ty) || kept_record(ir, n.ty)) {
         record_literal(c, n, work, out);
-    } else if (n.kind == N_NAME || n.kind == N_UNARY && n.integer == 23) && built_record(ir, c.function, n.ty) {
+    } else if (n.kind == N_NAME || n.kind == N_UNARY && n.integer == 23) && (built_record(ir, c.function, n.ty) || kept_record(ir, n.ty)) {
         whole_record(c, n, work, out);
     } else if n.kind == N_PRODUCT && cursor_value(ir, n.ty) && n.first >= 0 {
         let data = ir.nodes[n.first];
@@ -3053,8 +3056,11 @@ fn emit_setter(c: Context, id: i64, work: Work&, out: u8[>..]&) {
 
 // The only result is a plain record of numbers and Booleans.
 fn built_record(ir: IR, f: Node, ty: i64) -> bool {
-    if f.left < 0 || ir.nodes[f.left].next >= 0 || ir.nodes[f.left].ty != ty || !value_record(ir, ty) ||
-       cursor_value(ir, ty) { return false; }
+    return f.left >= 0 && ir.nodes[f.left].next < 0 && ir.nodes[f.left].ty == ty && number_record(ir, ty);
+}
+
+fn number_record(ir: IR, ty: i64) -> bool {
+    if !value_record(ir, ty) || cursor_value(ir, ty) { return false; }
     var field = ir.types[ty].first;
     while field >= 0 {
         let kind = ir.nodes[field].ty;
@@ -3062,6 +3068,56 @@ fn built_record(ir: IR, f: Node, ty: i64) -> bool {
         field = ir.nodes[field].next;
     }
     return ir.types[ty].first >= 0;
+}
+
+// A statement procedure can keep such a record in a local.
+fn kept_record(ir: IR, ty: i64) -> bool { return ir.steps && number_record(ir, ty); }
+
+// Whether a local holds a record of its own: a new one or a changeable copy.
+fn keeps_record(ir: IR, n: Node) -> bool {
+    if !ir.steps || n.kind != N_VARIABLE || n.right < 0 || (n.flags & F_MULTI) != 0 || !value_record(ir, n.ty) { return false; }
+    let kind = ir.nodes[n.right].kind;
+    return kind == N_PRODUCT || (n.flags & F_VAR) != 0 && (kind == N_NAME || kind == N_INDEX);
+}
+
+// Bind such a local. The caller closes what is returned.
+fn keep_record(ir: IR, f: Node, bindings: Binding[>..]&, n: Node, work: Work&, out: u8[>..]&) -> i64 {
+    let value = ir.nodes[n.right];
+    if value.ty != n.ty || value.coerced >= 0 || !kept_record(ir, n.ty) { reject(ir, n, "conversion of a local record"); }
+    let c = Context { ir, bindings, f, -1 };
+    var close = 1;
+    out.append("S.chain(");
+    if value.kind == N_INDEX {
+        // The columns of the row become the fields of the record.
+        check_row(ir, value);
+        expr(c, n.right, work, out);
+        let row = bindings.len;
+        out.append(str(", +v", row, " => S.chain("));
+        bindings.push(Binding { -1, -1 });
+        close++;
+        var field = ir.types[n.ty].first;
+        var count = 0;
+        while field >= 0 {
+            out.append(str("S.put(", count, "n, "));
+            if ir.nodes[field].ty == BOOL { out.append(str("S.binary(S.Ne{}, S.Exact{}, S.member(v", row, ", ", count, "n), S.word(0n))")); }
+            else { out.append(str("S.member(v", row, ", ", count, "n)")); }
+            out.append(", ");
+            field = ir.nodes[field].next;
+            count++;
+        }
+        out.append("S.blank()");
+        for i in count { out.push(')'); }
+    } else { expr(c, n.right, work, out); }
+    out.append(str(", +v", bindings.len, " => "));
+    bindings.push(Binding { n.symbol, n.ty });
+    return close;
+}
+
+// Whether an assignment changes a field of such a local.
+fn sets_field(ir: IR, n: Node) -> bool {
+    if !ir.steps || n.kind != N_ASSIGN || n.left < 0 || ir.nodes[n.left].kind != N_MEMBER || ir.nodes[n.left].left < 0 { return false; }
+    let name = ir.nodes[ir.nodes[n.left].left];
+    return name.kind == N_NAME && value_record(ir, name.ty);
 }
 
 // A negated literal in the i32 range keeps its i64 type.
@@ -11855,7 +11911,7 @@ fn changes_local(ir: IR, n: Node) -> bool {
 recursive fn sets_local(ir: IR, arm: i64) -> bool {
     if arm < 0 { return false; }
     let n = ir.nodes[arm];
-    if changes_local(ir, n) { return true; }
+    if changes_local(ir, n) || sets_field(ir, n) { return true; }
     if n.kind == N_IF { return sets_local(ir, n.right) || sets_local(ir, n.third); }
     if n.kind != N_BLOCK { return false; }
     var id = n.first;
@@ -12295,6 +12351,15 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
                     close++;
                 }
             }
+        } else if sets_field(ir, n) {
+            let cell = latest(bindings, ir.nodes[ir.nodes[n.left].left].symbol);
+            if cell < 0 { reject(ir, n, "expected a local record"); }
+            out.append("S.chain(");
+            draft_change(ir, f, cell, bindings, at, work, out);
+            out.append(str(", +v", bindings.len, " => "));
+            let next = bindings[cell];
+            bindings.push(next);
+            close++;
         } else if changes_local(ir, n) {
             if n.right >= 0 && emits_inside(ir, n.right, 32, false) { reject(ir, n, "effect in an assignment to a local"); }
             out.append("S.chain(");
@@ -12374,6 +12439,11 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
             close++;
         } else {
             var call = at;
+            if keeps_record(ir, n) {
+                close += keep_record(ir, f, bindings, n, work, out);
+                id = ir.nodes[id].next;
+                continue;
+            }
             if ir.steps && n.kind == N_VARIABLE && n.right >= 0 && (row_value(ir, ir.nodes[n.right]) >= 0 || copies_row(ir, n)) {
                 if (n.flags & (F_VAR | F_MULTI)) != 0 || n.ty != ir.nodes[n.right].ty { reject(ir, n, "expected a const row borrow"); }
                 out.append("S.chain(");
