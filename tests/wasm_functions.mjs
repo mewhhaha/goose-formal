@@ -356,7 +356,7 @@ function randomInputs(f) {
 /** Lay the inputs out in memory. Every object lies in random bytes of its own. */
 class Layout {
   constructor(f, env) {
-    Object.assign(this, { f, tables: [], records: [], cells: [], loose: [], ends: new Map(), at: start + 64 })
+    Object.assign(this, { f, tables: [], headers: new Map(), records: [], cells: [], loose: [], ends: new Map(), at: start + 64 })
     this.spare = this.promise(f.spare, env)
     this.room = this.promise(f.room, env)
     for (const [name] of f.params) {
@@ -425,6 +425,13 @@ class Layout {
 
   /** Store an array header: data, length, control block and a zero length tag. */
   header(at, slot) {
+    // An argument can name a table of the record too.
+    if (this.headers.has(at)) return this.headers.get(at)
+    const table = this.newHeader(at, slot)
+    this.headers.set(at, table)
+    return table
+  }
+  newHeader(at, slot) {
     const t = this.slice(slot), end = this.ends.get(t.base), free = t.base + t.length * t.stride
     for (const [field, value] of [[0, t.base], [4, t.length], [20, 0]]) put(before, at + field, 4, BigInt(value))
     const push = slot.$ === 'Rows' && pushOf(slot.columns)
@@ -480,6 +487,7 @@ class Layout {
       case 'Flag': return slot.bit ? 1n : 0n
       case 'Signed8': case 'Signed16': return BigInt.asIntN(BITS[slot.$], slot.bits)
       case 'Owned': return this.argument(slot.address)
+      case 'Header': this.header(Number(slot.address), slot.slice); return slot.address
       case 'Record': case 'Mutable': {
         const ordinals = new Map()
         for (let c = slot.initial; c?.value; c = c.rest) ordinals.set(c.ordinal, Number(c.offset))

@@ -404,6 +404,15 @@ def prove(folder, target):
     return subprocess.run(["bend", "Verify.bend", "-o", "Proof.bendtt"], cwd=folder, capture_output=True, text=True)
 
 
+def runtime(folder):
+    """Run the body of one receipt of the compiler plan."""
+    receipt = json.loads((folder / "receipt.json").read_bytes())
+    name, index = receipt["function"], receipt["wasm"]["function_index"]
+    where = {"index": index, "callers": {}} if name == NAME else {"callers": {name: index}}
+    subprocess.run(["node", ROOT / "tests/record_diagnostic.mjs", folder / "Module.wasm"], check=True, timeout=120,
+                   input=json.dumps({**where, "changes": []}).encode())
+
+
 def check(folder):
     raw = (folder / "Module.wasm").read_bytes()
     ir, stats = (json.loads((folder / name).read_bytes()) for name in ("Checked.json", "Stats.json"))

@@ -206,8 +206,14 @@ def samples(capture, requires):
 
 def beside_rows(capture, requires):
     """One row in each table beside each small number, for a condition that wants both."""
-    rows = ["[Nil{}]" if i in capture.tables else {"Bool": "False{}", "Nat": "0n"}.get(capture.param_type(i), "Nil{}")
-            for i in range(len(capture.parameters))]
+    def first(i):
+        ty = capture.param_type(i)
+        if i in capture.tables and ty != "Bool" and ty != "Nat":
+            # A table of plain bytes holds a number at each position.
+            return "[Nil{}]" if ty == "List<&2, List<&2, Nat>>" else "[0n]"
+        return {"Bool": "False{}", "Nat": "0n"}.get(ty, "Nil{}")
+
+    rows = [first(i) for i in range(len(capture.parameters))]
     for i in range(len(rows)):
         if capture.param_type(i) == "Nat":
             for n in (1, 2):

@@ -149,6 +149,16 @@ private checkout of the current commit, then prints a summary with the
 tested tree for the PR. Merge main first, since the result counts only for
 that exact tree on that base. `--quick` stops after the checks without proofs.
 
+The quick gate checks no proofs, so it can't see that a change of the proof
+search breaks an older one. After such a change, or any other that reaches
+the files of a proof, also compare with a commit whose proofs all passed:
+
+    python3 tools/generated_proofs.py --out old.json                             in a checkout of that commit
+    python3 tools/generated_proofs.py --out new.json --base old.json --check     here
+
+The second command proves every function whose files differ and runs its
+engine test.
+
 Other machines can run the same command with `--join`. Each takes the next
 shard that nobody has claimed. The example shards come last, because they
 prove the functions of the compiler shards again with byte-identical inputs
