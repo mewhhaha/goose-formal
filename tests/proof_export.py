@@ -1,5 +1,6 @@
 """Check when a proof search may use the kept terms of an earlier one."""
 
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -19,6 +20,7 @@ class Exports(unittest.TestCase):
         self.folder, self.bend, self.runs = root / "proof", root / "bend", 0
         self.folder.mkdir()
         self.bend.write_text("one version")
+        self.bend.chmod(0o755)
         (self.folder / "Inspect.bend").write_text("import ./Wasm.bend as W\n")
         (self.folder / "Wasm.bend").write_text("first")
         for name, value in (("STORE", root / "exports"), ("KEPT", 20)):
@@ -46,6 +48,12 @@ class Exports(unittest.TestCase):
         self.assertEqual(self.export(), "é 3")
         self.bend.write_text("another version")
         self.assertEqual(self.export(), "é 4")
+
+    def test_bend_can_be_a_command_name(self):
+        self.export()
+        with mock.patch.dict(os.environ, PATH=str(self.bend.parent)):
+            self.bend = "bend"
+            self.assertEqual(self.export(), "é 1")
 
     def test_a_damaged_copy_is_replaced(self):
         self.export()

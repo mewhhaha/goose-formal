@@ -9,6 +9,7 @@ from functools import lru_cache
 import hashlib
 import os
 from pathlib import Path
+import shutil
 import tempfile
 import zlib
 
@@ -23,7 +24,7 @@ def identity(path, size, time):
 
 
 def key(bend, folder):
-    tool = Path(bend).resolve()
+    tool = Path(shutil.which(bend) or bend).resolve()
     stat = tool.stat()
     found = hashlib.sha256(f"{tool}\0{identity(tool, stat.st_size, stat.st_mtime_ns)}\n".encode())
     for path in sorted(folder.glob("*.bend")):
