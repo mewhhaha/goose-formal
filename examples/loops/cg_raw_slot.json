@@ -1,0 +1,18 @@
+[
+  {
+    "function": "cg_raw_slot",
+    "requires": [
+      "&&",
+      ["signed>=", ["len", ["field", "f", "results"]], 0],
+      [
+        "&&",
+        ["signed>=", ["len", ["field", "f", "raw_slots"]], 0],
+        [
+          "||",
+          ["!", ["&&", ["field", "f", "elements"], ["==", ["len", ["field", "f", "results"]], 1]]],
+          ["signed<", 0, ["len", ["field", "f", "results"]]]
+        ]
+      ]
+    ]
+  }
+]

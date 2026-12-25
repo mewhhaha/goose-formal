@@ -125,6 +125,9 @@ class Closed(Search):
             if last.name == "Goose_3a_descend":
                 run = next(t for t in reversed(chain) if t.name == "Goose_3a_execute")
                 return self.cases(left, right, run, "S.Value")
+            if last.name.startswith("$") and self.params.get(last.name[1:]) == "G.Expr":
+                run = next(t for t in reversed(chain) if t.name == "Goose_3a_execute")
+                return self.cases(left, right, run, "S.Value")
             if last.name.startswith("$") and self.params.get(last.name[1:]) in ("S.Value", "S.Atom"):
                 return self.cases(left, right, last, self.params[last.name[1:]])
         return super().step(left, right)
@@ -154,14 +157,14 @@ class Closed(Search):
         return call(name, *values, *(n for n, _ in facts), self.text.show(value))
 
 
-def compare(plan, params, wanted, checked, plain):
+def compare(plan, params, wanted, checked, plain, name="closed"):
     """Prove `decide(present(wanted), checked, plain) == plain`."""
-    search = Closed(plan, params, "closed")
+    search = Closed(plan, params, name)
     present = Term("reached", (wanted,))
     whole = Term(DECIDE, (present, checked, plain))
     left, right = plan.normal(whole), plan.normal(plain)
     proof = search.prove(left, right)
     show = search.text.show
     formal = ", ".join(f"+{p}: {t}" for p, t in params.items())
-    law = f"def closed({formal}) ->\n  {{{show(whole)} == {show(plain)} : S.Value}}:\n  {proof}\n"
+    law = f"def {name}({formal}) ->\n  {{{show(whole)} == {show(plain)} : S.Value}}:\n  {proof}\n"
     return "\n\n".join([*search.text.definitions, *search.helpers, law])

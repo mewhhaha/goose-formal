@@ -1,0 +1,1 @@
+[{"function": "cg_thread_worker_id", "requires": ["signed>=", ["len", ["field", "m", "thread_workers"]], 0]}]

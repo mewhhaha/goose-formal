@@ -152,6 +152,11 @@ const UPDATES = {
     cache.watch_heads[Number(node)] = BigInt(cache.watches.length);
     cache.watches.push({summary, next});
   },
+  cg_abort_helper([m], address, length) {
+    let i = m.abort_helpers.findIndex(x => x.address === address && x.length === length);
+    if (i < 0) i = m.abort_helpers.push({address, length}) - 1;
+    return word64(m.abort_base + BigInt(i));
+  },
   // The functions of examples/step_rows.
   exchange([b, v], i) { b.count = at(b.rows, i).key; b.rows[Number(i)] = {...v}; },
   restart([b], i, key) {

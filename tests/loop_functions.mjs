@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 const BLOCK = 11, NAME = 17, UNARY = 18, MEMBER = 21, INDEX = 22, SLICE = 23, IF = 27, LOOP = 30, MATCH = 31;
 const VOID = 1, I64 = 5, TIMES = 23, TYPE_ARRAY = 5, TYPE_SLICE = 6, REF = 7, STRUCT = 8, ENUM = 9, TUPLE = 13;
-const PAD = 524288, CONTEXT = 34359738368, HIDDEN = 2 ** 55, TYPE_U16 = 7, EXTRA = 2 ** 47, VARIABLE = 2 ** 31;
+const PAD = 524288, CONTEXT = 34359738368, HIDDEN = 2 ** 55, TYPE_U16 = 7, TEXT = 12, SHORT_TEXT = 8001, EXTRA = 2 ** 47, TRUSTED = 2 ** 49, VARIABLE = 2 ** 31;
 
 class Cycle extends Error {}
 
@@ -456,6 +456,37 @@ export const loopFunctions = {
   node_named_results: extraField("named_results"),
   node_coerced_type: extraField("coerced_type"),
   node_expansion_binding: extraField("expansion_binding"),
+  cc_slice_type: {
+    columns: {kind: [TYPE_SLICE, TYPE_SLICE, TYPE_ARRAY], element: [-1, 0, 1, 2, 3, 4, 5, 6]}, total: true,
+    answer: ({types}, element) => types.findIndex(t => t.kind === TYPE_SLICE && t.element === element),
+  },
+  cg_thread_worker_id: {
+    columns: {"thread_workers.value": [0, 1, 2, 3, 4, 5, 6]}, total: true,
+    answer: ({thread_workers}, id) => thread_workers.findIndex(w => w.value === id),
+  },
+  cg_raw_slot: {
+    columns: {"results.value": [0, 1, 2, 3], "raw_slots.value": [0, 1, 2, 3, 4, 5, 6]}, total: true,
+    answer: ({elements, results, raw_slots}, slot) =>
+      +(elements && results.length === 1 && results[0].value === slot || raw_slots.some(x => x.value === slot)),
+  },
+  source_spmd_find_file: {
+    columns: {"path_pool.value": [97, 98], path_start: [0, 1, 2, 3, 4], path_len: [0, 1, 1, 2, 3]},
+    answer({files, path_pool}, wanted) {
+      for (const [i, {path_start: start, path_len: length}] of files.entries()) {
+        if (start + length > path_pool.length) throw new RangeError(`text ${i}`);
+        const path = path_pool.slice(start, start + length);
+        if (length === wanted.length && path.every((x, k) => x.value === wanted[k])) return i;
+      }
+      return -1;
+    },
+  },
+  lin_in_trusted: {
+    columns: {kind: [3, 3, 17], flags: [0, 1, TRUSTED, TRUSTED + 5]},
+    answer(tables, checker) {
+      const id = loopFunctions.lin_real_fn.answer(tables, checker);
+      return +(id >= 0 && Math.floor(at(tables.nodes, id).flags / TRUSTED) % 2 === 1);
+    },
+  },
   cc_has_capture: {
     columns: extraColumns,
     answer(tables, id, symbol) {
@@ -686,14 +717,17 @@ export function loopFunction(name, call, programTables, exports, folder, scratch
       bytes.set(lists[1], 8001);
       packed.push(BigInt(count) << 32n | 7001n, BigInt(size) << 32n | 8001n);
     }
+    const short = Buffer.from(params.includes(TEXT) && !rowed.length ? Array.from({length: below(4)}, () => 97 + below(2)) : []);
+    bytes.set(short, SHORT_TEXT);
     (alone || readOnly)(() => {
       for (let i = 0; i < 6; i++) {
         if (rowed.length) {
           compare(tables, lists, [p, ...packed]);
           continue;
         }
-        const args = params.slice(1).map(type => lent.get(type)?.record ?? (type === 1 ? below(2) : signed ? below(15) - 7 : below(9) - 1));
-        const words = args.map((x, k) => lent.get(params[k + 1])?.at ?? (params[k + 1] === 1 ? x : BigInt(x)));
+        const args = params.slice(1).map(type => lent.get(type)?.record ?? (type === TEXT ? short : type === 1 ? below(2) : signed ? below(15) - 7 : below(9) - 1));
+        const words = args.map((x, k) => lent.get(params[k + 1])?.at ?? (params[k + 1] === 1 ? x
+          : params[k + 1] === TEXT ? BigInt(x.length) << 32n | BigInt(SHORT_TEXT) : BigInt(x)));
         compare(tables, args, [p, ...words]);
       }
     });

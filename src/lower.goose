@@ -10122,10 +10122,29 @@ fn contains_loop(ir: IR, id: i64) -> bool {
     return contains_kind(ir, id, N_WHILE, N_WHILE) || contains_kind(ir, id, N_FOR, N_FOR) || contains_kind(ir, id, N_LOOP, N_LOOP);
 }
 
+// Whether a statement runs a loop, itself or in a function that it calls
+// for its effect.
+recursive fn runs_loop(ir: IR, id: i64) -> bool {
+    let n = ir.nodes[id];
+    if n.kind == N_WHILE || n.kind == N_FOR || n.kind == N_LOOP { return true; }
+    if n.kind == N_CALL && n.ty == 0 {
+        let callee = direct_callee(ir.nodes, ir.symbols, n);
+        if callee >= 0 && ir.nodes[callee].right >= 0 && (ir.nodes[callee].flags & 16) == 0 &&
+           runs_loop(ir, ir.nodes[callee].right) { return true; }
+    }
+    for part in [n.left, n.right, n.third] { if part >= 0 && runs_loop(ir, part) { return true; } }
+    var child = n.first;
+    while child >= 0 {
+        if runs_loop(ir, child) { return true; }
+        child = ir.nodes[child].next;
+    }
+    return false;
+}
+
 fn loops_later(ir: IR, first: i64) -> bool {
     var id = first;
     while id >= 0 {
-        if contains_loop(ir, id) { return true; }
+        if runs_loop(ir, id) { return true; }
         id = ir.nodes[id].next;
     }
     return false;
@@ -10758,7 +10777,7 @@ fn emit_loop_function(ir: IR, f: Node, inputs: const Binding[:], first: i64, sta
     var apart = 0;
     var statement = if work.written >= 0 { first } else { -1 };
     while statement >= 0 {
-        if contains_loop(ir, statement) { apart++; }
+        if runs_loop(ir, statement) { apart++; }
         statement = ir.nodes[statement].next;
     }
     if apart > 1 {
@@ -11160,7 +11179,7 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         return;
     }
     if work.general && general_loop(ir, f) {
-        if f.left < 0 && output_slot >= 0 && output_slot == cell && work.ordinal == 0 && link_mode(ir, f) == 0 { work.written = cell; }
+        if f.left < 0 && output_slot >= 0 && output_slot == cell && link_mode(ir, f) == 0 { work.written = cell; }
         else if cell >= 0 || work.revising || f.left < 0 { reject(ir, f, "expected loops in a read-only function with a result"); }
         emit_loop_function(ir, f, bindings, id, start, work, out);
         return;

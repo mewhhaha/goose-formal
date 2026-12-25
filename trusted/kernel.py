@@ -17,7 +17,7 @@ from .capture import (REPORTERS, SCALAR_CELLS, SCALAR_ROWS, TYPES, by_value, cal
 from .contracts import read_contracts, render, return_value
 from .known import ANSWERS, ANSWERS_FROM
 from .layout import Reader, aggregate_loops, audit_layout, describe, layout, skip_body
-from .loops import own_loops, stores_words, write_limits
+from .loops import loop_writer, stores_words, write_limits
 from .obligations import conditional_run
 
 
@@ -1675,6 +1675,38 @@ def borrowed_number(capture, record):
     return expected
 
 
+def visited_items(field, outer, record, nodes, tokens, views, bindings, changed):
+    """The symbols that name an element in a loop over this table."""
+    # A for-item declaration binds the element itself. Its source is
+    # the loop iterable, so there is no index expression to follow.
+    items = set()
+    for loop in nodes.values():
+        if loop["kind"] != 29 or loop["first"] < 0:
+            continue
+        source = nodes[loop["left"]]
+        if source["kind"] != 21 or source["symbol"] != field:
+            continue
+        item = nodes[loop["first"]]
+        symbol = item["symbol"]
+        number = nodes.get(item["next"])
+        if number is not None:
+            # The visits also take the number of each row. The table can get
+            # new rows elsewhere, but none while it is visited.
+            if ((number["kind"], number["type_id"], number["right"], number["next"]) != (48, 5, -1, -1)
+                    or grows_inside(loop, field, nodes, tokens, views)):
+                raise ValueError("a visited table changes")
+        elif grows_inside(loop, field, nodes, tokens, views):
+            raise ValueError("a visited table changes")
+        elif item["next"] != -1:
+            raise ValueError("unknown number of a visited row")
+        if (changed or source["type_id"] != outer["id"]
+                or item["kind"] != 48 or item["type_id"] != record["id"] or item["flags"] or symbol < 0
+                or symbol in bindings or symbol in items):
+            raise ValueError("invalid table iteration binding")
+        items.add(symbol)
+    return items
+
+
 def table_layout(field, nodes, tokens, types, writable=False, revision=False, record_owner=None, owners=(), rewritten=(),
                  rebuild=None, enlarged=False, views=None, outer=None, keyed=False, extended=False, looped=False, copied=False, queried=None,
                  stepped=False, entries=False):
@@ -1740,6 +1772,10 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             elif index["type_id"] != ty or nodes[index["right"]]["type_id"] not in (4, 5):
                 raise ValueError("inconsistent integer table element")
             columns = [{"ordinal": 0, "offset": 0, "type": ty, "name": "value"}]
+        # So does a loop that visits the elements.
+        bindings = {n["symbol"] for n in nodes.values() if n["kind"] == 10 and n["right"] >= 0}
+        if visited_items(field, outer, record, nodes, tokens, views, bindings, writable or revision):
+            columns = [{"ordinal": 0, "offset": 0, "type": ty, "name": "value"}]
         # Taking the last element reads it, with or without a use.
         if any(True for _ in array_calls("pop", nodes, tokens, field, views)):
             if ty != 5 or mode != "dynamic":
@@ -1786,33 +1822,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
         raise ValueError("invalid row type")
     used = set()
     bindings = {n["symbol"]: n for n in nodes.values() if n["kind"] == 10 and n["right"] >= 0}
-    # A for-item declaration binds the element itself. Its source is
-    # the loop iterable, so there is no index expression to follow.
-    items = set()
-    for loop in nodes.values():
-        if loop["kind"] != 29 or loop["first"] < 0:
-            continue
-        source = nodes[loop["left"]]
-        if source["kind"] != 21 or source["symbol"] != field:
-            continue
-        item = nodes[loop["first"]]
-        symbol = item["symbol"]
-        number = nodes.get(item["next"])
-        if entries and number is not None:
-            # The visits also take the number of each row. The table gets new
-            # rows elsewhere, but none while it is visited.
-            if ((number["kind"], number["type_id"], number["right"], number["next"]) != (48, 5, -1, -1)
-                    or grows_inside(loop, field, nodes, tokens, views)):
-                raise ValueError("a visited table changes")
-        elif grows_inside(loop, field, nodes, tokens, views):
-            raise ValueError("a visited table changes")
-        elif item["next"] != -1:
-            raise ValueError("invalid table iteration binding")
-        if (writable or revision or source["type_id"] != outer["id"]
-                or item["kind"] != 48 or item["type_id"] != record["id"] or item["flags"] or symbol < 0
-                or symbol in bindings or symbol in items):
-            raise ValueError("invalid table iteration binding")
-        items.add(symbol)
+    items = visited_items(field, outer, record, nodes, tokens, views, bindings, writable or revision)
     for node in nodes.values():
         if node["kind"] != 21:
             continue
@@ -2398,7 +2408,7 @@ def projected_fields(capture, record, stored=None):
                                              [record["fields"][k] for k in rewrites],
                                              rebuild and record["fields"][rebuild["count"]],
                                              "resized" in entry, views, keyed=keyed, extended=extended,
-                                             looped="loops" in entry, copied=own_loops(entry), stepped="steps" in (entry.get("emission") or {}),
+                                             looped="loops" in entry, copied=loop_writer(capture["functions"]), stepped="steps" in (entry.get("emission") or {}),
                                              entries="placed" in entry,
                                              queried=capture if entry.get("emission", {}).get("record") is not None else None)
                 # List updates and writers of several records check their own stores and table roles.

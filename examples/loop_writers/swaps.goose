@@ -28,3 +28,12 @@ fn purge(b: Bounds&, x: i64) {
         if b.nums[j] == x { b.nlen--; b.nums[j] = b.nums[b.nlen]; } else { j++; }
     }
 }
+
+// The loop of the called function starts with the record that this loop left.
+fn tidy(b: Bounds&, x: i64) {
+    var i = 0;
+    while i < b.nlen {
+        if b.nums[i] == x { b.nlen--; b.nums[i] = b.nums[b.nlen]; } else { i++; }
+    }
+    kill(b);
+}

@@ -32,6 +32,11 @@ class Unfolding:
             env = env.args[2]
         raise Unsupported("a local without a value")
 
+    def record(self, value, env):
+        """The fields of a changed record, if they are known. A loop behind the change can depend on one of its tables."""
+        known = self.normal(Term("Goose_3a_sizing", (value, env)))
+        return known if known.name == ".Semantics_3a_Good" else None
+
     def lemma(self, tree, env, to):
         """A call of the law that `tree` unfolds to `to` with the locals in `env`."""
         proof = self.step(tree, env, to)
@@ -58,6 +63,8 @@ class Unfolding:
                 return self.law("let_last", (slot, first, rest, env, value, after), "{==}", begun, self.lemma(rest, env, after)())
             if value.name == ".Goose_3a_Name":
                 known = self.looked(env, number(value.args[0]))
+                then = self.lemma(rest, Term(BIND, (slot, known, env)), after)()
+            elif value.name == ".Goose_3a_Update" and (known := self.record(value, env)):
                 then = self.lemma(rest, Term(BIND, (slot, known, env)), after)()
             else:
                 # Only the size of a table or a slice matters, and this local is neither.

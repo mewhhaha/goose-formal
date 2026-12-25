@@ -1,0 +1,34 @@
+[
+  {
+    "function": "opt_kill_ref_indices",
+    "requires": [
+      "&&",
+      ["add-safe", ["field", "bs", "mut_any_gen"], 1],
+      [
+        "&&",
+        ["add-safe", ["field", "bs", "mut_refs_gen"], 1],
+        [
+          "&&",
+          ["signed>=", ["len", ["field", "bs", "guards"]], 0],
+          [
+            "&&",
+            ["signed>=", ["field", "bs", "glen"], 0],
+            ["signed<=", ["field", "bs", "glen"], ["len", ["field", "bs", "guards"]]]
+          ]
+        ]
+      ]
+    ]
+  },
+  {
+    "function": "opt_kill_ref_indices_only",
+    "requires": [
+      "&&",
+      ["signed>=", ["len", ["field", "bs", "guards"]], 0],
+      [
+        "&&",
+        ["signed>=", ["field", "bs", "glen"], 0],
+        ["signed<=", ["field", "bs", "glen"], ["len", ["field", "bs", "guards"]]]
+      ]
+    ]
+  }
+]

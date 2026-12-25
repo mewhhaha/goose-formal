@@ -165,6 +165,11 @@ def own_loops(entry):
     return any("callee" not in item for item in entry.get("loops", ()))
 
 
+def loop_writer(functions):
+    """Test whether a captured function that returns nothing has a loop. Its loop can change the record."""
+    return any(own_loops(fn) and not fn["results"] and fn["reference"] is None for fn in functions)
+
+
 def write_limits(target, limits, callees, *, call, number, plus):
     """Write the last three arguments of W.looped: the width, W.Trips and W.Callees.
 
