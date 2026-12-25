@@ -106,15 +106,18 @@ def execution_probe(folder, case, goal):
                     seen.add(dep)
         return seen
 
+    def executes(name):
+        # Long quotes keep code() fixed and split its body across helpers.
+        return any(dep == code or dep.startswith(code + "__") for dep in reached([name]))
+
     # Bend prints a lemma without its module. Several about this body can share
     # its name, and the first one that fails is reported.
     targets = [goal.replace("_", "__").replace(".", "_3a_")]
     if targets[0] not in proof:
-        targets = [name for name in proof if name.endswith("_3a_" + targets[0]) and code in reached([name])]
+        targets = [name for name in proof if name.endswith("_3a_" + targets[0]) and executes(name)]
         assert targets, f"no lemma {goal} about this body"
     seen = reached([*targets, encoding])
     assert code in seen
-    # Long quotes keep code() fixed and split its body across helpers.
     # Re-encode every piece of the root, retaining the original callees.
     pieces = {code} | {name for name in seen if name.startswith(code + "__")}
     executable = [code]

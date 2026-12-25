@@ -256,6 +256,11 @@ def check(parts):
     folder = Path(tempfile.mkdtemp(prefix="compiler-", dir=BUILD))
     with ci_timing.phase("assemble"):
         extracted = generation(source, requests, tree, folder)
+        # The coverage report reads all declarations of the compiler, proved or
+        # not. That needs only its checked IR, so it overlaps everything else.
+        reader = ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn"))
+        diagnoses = reader.submit(diagnose, folder / "Checked.json", tree)
+        reader.shutdown(wait=False)
         path, index, samples = join(parts, folder, tree, requests, extracted)
         del extracted
     with ci_timing.phase("compiler-self-build-programs"):
@@ -276,11 +281,19 @@ def check(parts):
     finally:
         negatives.kill()
         negatives.wait()
-    summary = manifest.summarize(folder, index, json.loads(snapshots[report])["calls"], "full")
+    checked, found = diagnoses.result()
+    cli.compare(index["ir_sha256"], checked, "diagnosed compiler")
+    summary = manifest.summarize(folder, index, json.loads(snapshots[report])["calls"], "full", found)
     (BUILD / "ci/manifest.json").write_text(json.dumps(summary, indent=2) + "\n")
     subprocess.run(["bash", "tools/ci_serial.sh", "parallel-coverage", report], check=True)
     if any(file.read_bytes() != data for file, data in snapshots.items()):
         raise ValueError("receipt changed during coverage checks")
+
+
+def diagnose(checked, tree):
+    """Read every declaration for the coverage report, in a process of its own."""
+    raw = checked.read_bytes()
+    return digest(raw), manifest.diagnose_all(json.loads(raw), tree)
 
 
 def replay(report, path, index, requests, snapshots, source, folder):
