@@ -1,0 +1,3 @@
+[
+  {"function": "open_row", "requires": ["<", "i", ["len", ["field", "b", "rows"]]]}
+]

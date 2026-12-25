@@ -35,7 +35,8 @@ function put(rows, used, row) {
   else rows.push(row);
 }
 // Declared in selfhost/model.goose.
-const TY_ARRAY = 5n, TY_STRUCT = 8n, TY_ENUM = 9n, TY_TUPLE = 13n;
+const TY_ARRAY = 5n, TY_REF = 7n, TY_STRUCT = 8n, TY_ENUM = 9n, TY_TUPLE = 13n;
+const N_STRUCT = 5n, F_PAD = 1n << 19n, F_VARIABLE_MODE = 1n << 31n, F_ROOT = 1n << 43n;
 const N_BLOCK = 11n, N_IF = 27n, N_RETURN = 33n;
 const A_VAR = 1n, A_LIMITED = 2n, A_GROW = 3n, A_GROWSHRINK = 4n;
 const first = (rows, id) => id >= 0n && id < BigInt(rows.length) ? rows[Number(id)] : 2147483647n;
@@ -149,7 +150,147 @@ function width(p, id, depth = 0) {
   return result;
 }
 
+// The nodes of a list, which are linked by numbers.
+function* linked(p, id) {
+  for (let turns = 0; id >= 0n; id = at(p.nodes, id).next) {
+    if (++turns > 20) throw new Fault(); // It never ends.
+    yield at(p.nodes, id);
+  }
+}
+// The Wasm backend keeps its answers on a type in pairs of bits, below the number of the type.
+function remembered(p, frozen, id, predicate, compute) {
+  const type = at(p.types, id), shift = 2n * predicate, own = type.codegen_memo >> 16n === id + 1n;
+  const bits = own ? type.codegen_memo >> shift & 3n : 0n;
+  if (bits & 1n) return bits === 3n;
+  const answer = compute(type);
+  if (!frozen) {
+    const memo = type.codegen_memo >> 16n === id + 1n ? type.codegen_memo : id + 1n << 16n;
+    type.codegen_memo = memo & ~(3n << shift) | (answer ? 3n : 1n) << shift;
+  }
+  return answer;
+}
+const encoded = (p, id) => id >= 0n && id < BigInt(p.types.length) &&
+  (at(p.types, id).storage === 1n || kind(p, id) === TY_REF && at(p.types, id).length_storage === 0n);
+function byteRecord(p, frozen, id) {
+  if (id < 13n || kind(p, id) !== TY_STRUCT) return false;
+  return remembered(p, frozen, id, 0n, type => {
+    if (type.declaration >= 0n) {
+      const {kind, flags} = at(p.nodes, type.declaration);
+      if (kind === N_STRUCT && flags & F_ROOT) return false;
+    }
+    for (const field of linked(p, type.first)) if (!(field.flags & F_PAD) && encoded(p, field.type_id)) return true;
+    return false;
+  });
+}
+const enumImage = (p, id) => kind(p, id) === TY_ENUM && (at(p.types, id).flags & F_VARIABLE_MODE) !== 0n;
+function recordImage(p, frozen, id, depth = 0) {
+  if (depth > 20) throw new Fault(); // The type contains itself.
+  if (id < 13n || kind(p, id) !== TY_STRUCT || byteRecord(p, frozen, id) || at(p.types, id).tail < 0n) return false;
+  return remembered(p, frozen, id, 2n, type => {
+    const tail = at(p.nodes, type.tail).type_id;
+    if (kind(p, tail) !== TY_ARRAY) return enumImage(p, tail) || recordImage(p, frozen, tail, depth + 1);
+    const {array_kind, count} = at(p.types, tail);
+    return array_kind === A_VAR || array_kind === A_LIMITED && count < 0n;
+  });
+}
+function frameOwner(p, frozen, id) {
+  if (kind(p, id) !== TY_STRUCT) return false;
+  for (let turns = 0; kind(p, id) === TY_STRUCT; id = at(p.nodes, at(p.types, id).tail).type_id) {
+    if (++turns > 20) throw new Fault(); // It never ends.
+    if (byteRecord(p, frozen, id) || at(p.types, id).tail < 0n) return false;
+  }
+  return owner(p, id) && [A_GROW, A_GROWSHRINK].includes(at(p.types, id).array_kind);
+}
+const imageOwner = (p, frozen, id) => byteRecord(p, frozen, id) || recordImage(p, frozen, id);
+
+// The C backend keeps its answers on a type in the same way. What a struct or an enum needs
+// beyond the bits that are already there is left out.
+const own = (p, id) => at(p.types, id).cc_memo_id === id ? at(p.types, id).cc_memo_flags : 0n;
+function mark(p, id, keep, bits) {
+  const flags = own(p, id);
+  Object.assign(at(p.types, id), {cc_memo_id: id, cc_memo_flags: flags & keep | bits});
+}
+function recalled(p, id, shift, compute) {
+  if (id < 0n || id >= BigInt(p.types.length)) return false;
+  const bits = own(p, id) >> shift & 3n;
+  if (bits) return bits === 2n;
+  const answer = compute(at(p.types, id));
+  mark(p, id, ~(3n << shift), (answer ? 2n : 1n) << shift);
+  return answer;
+}
+// Whether the size of a type is known, but not that of its value.
+function oneImage(p, id) {
+  const known = own(p, id) & 3n;
+  if (!known) throw new Fault();
+  return known === 2n;
+}
+const imageType = (p, id) => recalled(p, id, 2n, type => {
+  if (type.kind === TY_ARRAY) return type.array_kind === A_VAR || type.array_kind === A_LIMITED && type.count < 0n;
+  if (type.kind !== TY_STRUCT && type.kind !== TY_ENUM || !oneImage(p, id)) return false;
+  if (type.kind === TY_STRUCT) throw new Fault();
+  return true;
+});
+function selfRun(p, id) {
+  if (id < 0n) return false;
+  const type = at(p.types, id);
+  return type.kind === TY_ARRAY && type.array_kind === A_GROW && recalled(p, type.element, 4n, element => {
+    if (element.kind !== TY_STRUCT || !oneImage(p, type.element)) return false;
+    throw new Fault();
+  });
+}
+const tailStruct = (p, id) => recalled(p, id, 24n, type => {
+  if (type.kind === TY_STRUCT) throw new Fault();
+  return false;
+});
+function frameSize(p, id, depth = 0) {
+  if (depth > 20) throw new Fault(); // The type contains itself.
+  if (id < 0n || id >= BigInt(p.types.length)) return 0n;
+  const type = at(p.types, id), done = 1n << 21n;
+  if (own(p, id) & done) return type.cc_frame_size_cache;
+  let size = 0n;
+  if (imageType(p, id)) size = 24n;
+  else if (selfRun(p, id)) size = 32n;
+  else {
+    if (type.kind === TY_STRUCT || type.kind === TY_ENUM) throw new Fault();
+    if (tailStruct(p, id)) size = word64(8n + frameSize(p, at(p.nodes, type.tail).type_id, depth + 1));
+    else if (type.kind !== TY_TUPLE) size = type.size;
+    else for (const field of linked(p, type.first)) {
+      const part = at(p.types, field.type_id);
+      size = word64(size + (part.kind === TY_REF || part.kind === TY_INT && part.storage !== 0n ? 8n : frameSize(p, field.type_id, depth + 1)));
+    }
+  }
+  type.cc_frame_size_cache = size;
+  mark(p, id, -1n, done);
+  return size;
+}
+// Whether a value holds a reference that is relative to its own place.
+const ownRelative = (p, id, depth = 0) => recalled(p, id, 10n, type => {
+  if (depth > 20) throw new Fault(); // The type contains itself.
+  if (type.kind === TY_REF) return type.length_storage >= 0n && type.pool < 0n;
+  if (type.kind === TY_ARRAY)
+    return (type.array_kind === 0n || type.array_kind === A_LIMITED && type.count >= 0n) && ownRelative(p, type.element, depth + 1);
+  let field = -1n;
+  if ((type.kind === TY_STRUCT || type.kind === TY_ENUM) && type.declaration >= 0n) field = at(p.nodes, type.declaration).first;
+  else if (type.kind === TY_TUPLE) field = type.first;
+  for (const {flags, type_id} of linked(p, field)) {
+    if (flags & F_PAD || type.kind === TY_TUPLE && kind(p, type_id) === TY_REF) continue;
+    if (ownRelative(p, type_id, depth + 1)) return true;
+  }
+  return false;
+});
+const composite = (p, id) => [TY_ARRAY, TY_STRUCT, TY_ENUM, TY_TUPLE].includes(kind(p, id));
+const indirect = (p, id) => composite(p, id) && frameSize(p, id) > 4096n;
+
 const UPDATES = {
+  cg_image_owner([p, {cg_type_memos_frozen: frozen}], id) { return Number(imageOwner(p, frozen, id)); },
+  cg_region_value([p, {cg_type_memos_frozen: frozen}], id) {
+    return Number(owner(p, id) || frameOwner(p, frozen, id) || imageOwner(p, frozen, id) || enumImage(p, id));
+  },
+  cc_indirect([p], id) { return Number(indirect(p, id)); },
+  cc_helper_indirect([p], id) {
+    if (imageType(p, id) || selfRun(p, id) || tailStruct(p, id)) return 0;
+    return Number(indirect(p, id) || composite(p, id) && ownRelative(p, id));
+  },
   operation_return([p], body, value, token) {
     const id = node(p, N_RETURN, word(token));
     append(p, id, value);
@@ -415,8 +556,24 @@ const TYPES = {
   array_kind: [0n, A_VAR, A_LIMITED, A_LIMITED, A_GROW, A_GROWSHRINK],
   count: [-1n, 0n, 255n, 256n, 65535n, 65536n, (1n << 32n) - 1n, 1n << 32n],
 };
+const IMAGES = {
+  rows: 18, arguments: [13n, 14n, 15n, 16n, 17n, 3n], kind: [TY_STRUCT, TY_STRUCT, TY_STRUCT, TY_ARRAY, TY_ENUM, TY_REF, N_STRUCT],
+  array_kind: [0n, A_VAR, A_LIMITED, A_GROW, A_GROWSHRINK], count: [-1n, 4n], declaration: [-1n, 0n, 1n], tail: [-1n, 0n, 1n, 2n, 3n],
+  type_id: [3n, 13n, 14n, 15n, 16n, 17n], next: [-1n, -1n, 4n], storage: [0n, 0n, 0n, 1n], flags: [0n, 0n, F_PAD, F_VARIABLE_MODE, F_ROOT],
+  codegen_memo: [0n, 0n, 14n << 16n, 15n << 16n | 1n, 16n << 16n | 3n, 16n << 16n | 16n, 17n << 16n | 48n, 18n << 16n | 49n],
+};
+const FRAMES = {
+  arguments: [0n, 1n, 2n, 3n], kind: [TY_INT, TY_REF, TY_ARRAY, TY_ARRAY, TY_ARRAY, TY_ARRAY, TY_STRUCT, TY_ENUM, TY_TUPLE, TY_TUPLE, TY_TUPLE],
+  element: [0n, 1n, 2n], type_id: [0n, 1n, 2n], first: [-1n, 0n, 1n], array_kind: [0n, 0n, A_VAR, A_LIMITED, A_GROW, A_GROWSHRINK], count: [-1n, 4n], size: [8n, 4096n, 4097n, 5000n, 9000n],
+  cc_frame_size_cache: [24n, 4096n, 4097n, 70000n], cc_memo_id: [0n, 1n, 2n, 3n], next: [-1n, -1n, 1n, 2n], flags: [0n, 0n, F_PAD],
+  cc_memo_flags: [0n, 4n, 5n, 6n, 1n << 24n | 5n, 1n << 24n | 20n | 1n << 21n, 1n << 24n | 5n | 1n << 21n, 1n << 24n | 21n | 2n << 10n | 1n << 21n],
+};
 // Values that a table field often has, so that many calls get past the tests.
 const COMMON = {
+  cg_image_owner: IMAGES,
+  cg_region_value: IMAGES,
+  cc_indirect: FRAMES,
+  cc_helper_indirect: FRAMES,
   cc_transfer_width: {
     kind: [TY_INT, TY_ARRAY, TY_ARRAY, TY_TUPLE, TY_TUPLE, TY_STRUCT], array_kind: [0n, A_VAR, A_LIMITED, A_GROW, A_GROWSHRINK],
     count: [-1n, 4n], cc_memo_flags: [0n, 4n, 8n, 1n << 20n, 1n << 9n], arguments: [0n, 1n, 2n, 3n],
@@ -442,7 +599,7 @@ const COMMON = {
   },
 };
 // How many of the 20,000 inputs of a partial proof have an answer, if few do.
-const LEAST = {check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000};
+const LEAST = {cg_image_owner: 18000, cg_region_value: 17500, cc_indirect: 17000, cc_helper_indirect: 7000, check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000};
 // Random inputs that seldom agree are made to agree here.
 const ALIKE = {
   wchk_ty_rec_eq([module, a, b], extra, pick) {

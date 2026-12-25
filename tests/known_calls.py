@@ -33,7 +33,7 @@ def prove():
     """Prove the whole example. Return its archive and members."""
     done = command("batch", SOURCE, PLAN, "--wasm", "-O2", "--check-group")
     assert done.returncode == 0, done.stdout + done.stderr
-    assert "3 callers use their callee's own proof instead of its body." in done.stdout, done.stdout
+    assert "4 callers use their callee's own proof instead of its body." in done.stdout, done.stdout
     archive = Path(next(line for line in done.stdout.splitlines() if line.endswith("module.json")))
     members = {}
     for item in json.loads(archive.read_text())["functions"]:
@@ -64,7 +64,7 @@ def pairs(members):
     """Change one of two valid proofs, so that the caller's proof says something else than the callee's."""
     roots = {name: root for name, (_, root) in members.items()}
     proofs = {root: load(folder) for folder, root in members.values()}
-    assert modulecheck.match_known(proofs) == 3
+    assert modulecheck.match_known(proofs) == 4
     caller, callee = roots["mark_both"], roots["mark"]
     called = lambda p: next(f for f in p[caller][1]["functions"] if "known" in f)
     needs = lambda p: next(c for c in p[caller][0]["wasm"]["callees"] if "known" in c)["known"]
@@ -245,7 +245,7 @@ def uncounted(archive):
     shown = io.StringIO()
     with contextlib.redirect_stdout(shown):
         modulecheck.summarize(index)
-    assert "Checked 2/" in shown.getvalue() and "2 more use the answers of a function without" in shown.getvalue(), shown.getvalue()
+    assert "Checked 4/" in shown.getvalue() and "2 more use the answers of a function without" in shown.getvalue(), shown.getvalue()
 
 
 def beside_partial(work):
