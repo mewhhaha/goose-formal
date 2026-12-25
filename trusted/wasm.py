@@ -792,7 +792,9 @@ class Target:
                     if "procedure" in self.metadata and index != capture.written and index not in joined:
                         pass
                     elif "procedure" in self.metadata:
-                        count = dict(self.metadata["procedure"]["rows"]).get(offset, 0)
+                        # The plan lists a module variable by its offset in the source record.
+                        at = field["offset"] + (offset_base(root, index) if index in joined else 0)
+                        count = dict(self.metadata["procedure"]["rows"]).get(at, 0)
                         if count > 1:
                             columns = f"W.Batch{{{count}n, {columns}}}"
                         if count:

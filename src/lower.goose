@@ -11216,6 +11216,12 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         // The checked function itself may write several records.
         work.joined.clear();
         written_slots(ir, f, work.joined);
+        for slot in work.joined {
+            var id = f.first;
+            for _ in slot { id = ir.nodes[id].next; }
+            // A number behind a reference is no record.
+            if work.joined.len > 1 && scalar_output(ir, ir.nodes[id].ty) { reject(ir, f, "expected ordinary records"); }
+        }
     }
     if ir.steps && (work.ordinal == 0 || work.procedure) && (written_slot(ir, f) >= 0 || work.ordinal == 0 && work.joined.len > 1) {
         if !emit_procedure(Context { ir, bindings, f, -1 }, id, work, out) { reject(ir, f, "expected one written record"); }
