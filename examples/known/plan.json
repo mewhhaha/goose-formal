@@ -2,6 +2,8 @@
   {"function": "mark", "contracts": "mark.json", "auto": true},
   {"function": "weight", "auto": true},
   {"function": "mark_both", "contracts": "mark_both.json", "auto": true, "known": ["mark"]},
+  {"function": "open_row", "contracts": "open_row.json", "auto": true},
+  {"function": "open_either", "contracts": "open_either.json", "auto": true, "known": ["open_row"]},
   {"function": "heavier", "auto": true, "known": ["weight"]},
   {"function": "heaviness", "contracts": "heaviness.json", "auto": true, "known": ["weight"]}
 ]

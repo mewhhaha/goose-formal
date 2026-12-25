@@ -29,6 +29,21 @@ fn mark_both(b: Book&, i: i64, first: i64, second: i64) {
     mark(b, i, second);
 }
 
+// Changes the record and gives an answer.
+fn open_row(b: Book&, i: i64, key: i64) -> bool {
+    if key == 5 { b.rows[i].small = 7; b.last = 3; return true; }
+    if key == 6 { b.rows[i].small = 9; b.last = 4; return true; }
+    if b.rows[i].key == key { b.rows[i].small = 11; b.last = 5; return true; }
+    b.count = i;
+    return false;
+}
+
+// The second call runs only if the first one gives false. The compiler
+// makes this a condition with a value, and each arm has a plan of its own.
+fn open_either(b: Book&, i: i64, first: i64, second: i64) -> bool {
+    return open_row(b, i, first) || open_row(b, i, second);
+}
+
 // The answers of a query decide the result.
 fn heavier(b: const Book&, left: i64, right: i64) -> bool {
     return weight(b, left) > weight(b, right);
@@ -44,6 +59,8 @@ fn main() {
     b.rows.push(Row { key: 1, small: 2, on: false });
     b.rows.push(Row { key: 4, small: 2, on: false });
     mark_both(b, 0, 3, 5); mark(b, 1, 4);
+    if open_either(b, 0, 3, 1) { print(3); }
+    if open_either(b, 1, 3, 5) { print(4); }
     if heavier(b, 0, 1) { print(1); }
     if heaviness(b, 0, 1) > 3 { print(2); }
     print(weight(b, 1));

@@ -141,12 +141,16 @@ class Trace:
             for value in args:
                 use(value)
             callee = self.callees[index]
-            self.stored |= callee not in ("resolve", "value")
+            self.stored |= callee not in ("resolve", "value", "query")
             if callee == "resolve":
                 self.stack.append(args[0])
             elif isinstance(callee, dict):
                 self.stack.extend([NOTHING] * callee["results"])
             elif callee == "value":
+                self.stack.append(NOTHING)
+            elif callee == "query":
+                # Its proof takes the whole record, which only this part shows.
+                writes.append(READING)
                 self.stack.append(NOTHING)
             return writes, uses
         if name in ("Block", "Loop", "IfVoid", "IfElse", "If32", "If64"):
@@ -591,7 +595,7 @@ def plan(captured, bodies, located, indices, main, space, frames, moved=None):
         for index, _ in bodies[compiled].calls:
             if index not in callees:
                 name = names[index]
-                callees[index] = "resolve" if name.startswith("$resolve") else inlined(index) or "none"
+                callees[index] = "query" if "known" in located[index][1] else "resolve" if name.startswith("$resolve") else inlined(index) or "none"
         positions = record_positions(fn)
         planner = Planner(tables, callees, positions[record_output(fn)] - hidden, "steps" in emission, (moved or {}).items(),
                           {offsets[f["ordinal"]] for f in captured.written_fields if f.get("table", {}).get("mode") == "inline"},

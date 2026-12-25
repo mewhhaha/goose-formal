@@ -786,3 +786,72 @@ def value_place_refused(b: Bool) -> {fits(pushed_value(given(9n,W.Full32{6n},fla
 
 def value_field_missing() -> {fits(pushed_value(given(8n,W.Full32{6n},W.Unknown{}),13n)) == False{} : Bool}:
   {==}
+
+# Both arms of a condition have a plan of their own. Here only the first
+# arm calls. The test is a parameter, so both answers count.
+def tested(b: Bool, fields: W.Slot) -> W.Locals:
+  W.SetAt{1n,W.Flag{b},receiver(fields)}
+
+def nine_then(rest: List<&2,W.Instr>) -> W.Code:
+  W.Step{W.Get{0n},W.Call{W.Groups{0n,0n},1n,store_nine(),alone(rest)}}
+
+def lend_first(rest: W.Plan) -> W.Plan:
+  W.Keep{1n,W.LendWhole{[0n],[0n],[0n],0n,kept(3n),rest}}
+
+def chosen(b: Bool, first: List<&2,W.Instr>, second: List<&2,W.Instr>, yes: W.Plan, no: W.Plan) -> S.Value:
+  W.run_procedure(1n,W.Step{W.Get{1n},W.If32{nine_then(first),alone(second),W.End{}}},tested(b,number(7n)),0n,
+    W.Switch{W.Scalars{},W.Keep{1n,W.Between{yes,no,W.Arrived{}}}},[0n],1n,0n)
+
+def chosen_honest(b: Bool) ->
+  {chosen(b,[W.Get{1n}],[W.Get{1n}],lend_first(kept(1n)),W.Keep{1n,W.Arrived{}}) ==
+    S.choose(S.bit(b),S.Good{S.Pair{S.Bit{True{}},S.Field{0n,S.Word{9n},S.EmptyRecord{}}}},
+      S.Good{S.Pair{S.Bit{False{}},S.Field{0n,S.Word{7n},S.EmptyRecord{}}}}) : S.Value}:
+  match b:
+    case True{}: {==}
+    case False{}: {==}
+
+# The plan of the other arm doesn't fit.
+def chosen_other_plan() -> {chosen(True{},[W.Get{1n}],[W.Get{1n}],W.Keep{1n,W.Arrived{}},W.Keep{1n,W.Arrived{}}) == S.Fault{} : S.Value}:
+  {==}
+
+# An arm that leaves its value below another one, and one that leaves by a branch.
+def chosen_two_values() -> {chosen(True{},[W.Get{1n},W.Get{1n}],[W.Get{1n}],lend_first(kept(2n)),W.Keep{1n,W.Arrived{}}) == S.Fault{} : S.Value}:
+  {==}
+
+def chosen_branch() -> {chosen(True{},[W.Get{1n},W.Br{0n}],[W.Get{1n}],lend_first(kept(2n)),W.Keep{1n,W.Arrived{}}) == S.Fault{} : S.Value}:
+  {==}
+
+# Without a result the arms end empty. A branch to the end of the arm, or
+# to the end of the block around it, goes on there. The 5 stays below.
+def leaving(b: Bool, depth: Nat) -> S.Value:
+  W.run_procedure(1n,
+    W.Block{W.Step{W.Const64{5n},W.Step{W.Get{1n},W.IfElse{nine_then([W.Br{depth}]),alone([W.Get{0n},W.Const64{8n},W.Store64{}]),
+      alone([W.Set{2n},W.Get{0n},W.Get{2n},W.Store64{}])}}},W.End{}},
+    tested(b,number(7n)),0n,
+    W.Within{W.Switch{W.Scalars{},W.Keep{2n,W.Between{lend_first(kept(1n)),W.Keep{3n,W.Arrived{}},kept(4n)}}},W.Arrived{}},[0n],1n,0n)
+
+def leaving_arm(b: Bool) -> {leaving(b,0n) == S.Good{S.Field{0n,S.Word{5n},S.EmptyRecord{}}} : S.Value}:
+  match b:
+    case True{}: {==}
+    case False{}: {==}
+
+def leaving_block(b: Bool) ->
+  {leaving(b,1n) == S.choose(S.bit(b),S.Good{S.Field{0n,S.Word{9n},S.EmptyRecord{}}},S.Good{S.Field{0n,S.Word{5n},S.EmptyRecord{}}}) : S.Value}:
+  match b:
+    case True{}: {==}
+    case False{}: {==}
+
+# The address of a row that waits below the condition is gone behind it,
+# since an arm can replace the rows.
+def waiting_row(below: List<&2,W.Instr>, kept_first: Nat, behind: List<&2,W.Instr>, last: Nat) -> S.Value:
+  W.run_procedure(1n,steps(below,W.Step{W.Get{1n},W.IfElse{nine_then([]),W.End{},alone(behind)}}),
+    tested(True{},W.Cell{0n,W.Long{7n},W.Cell{8n,numbers(2000n,3000n),W.Unknown{}}}),0n,
+    W.Switch{W.Cells{},W.Keep{kept_first,W.Between{lend_first(W.Arrived{}),W.Arrived{},W.Switch{W.Cells{},W.Keep{last,W.Arrived{}}}}}},[0n,1n],8n,0n)
+
+def waiting_row_refused() -> {waiting_row(row_at(8n,0n),12n,[W.Const64{6n},W.Store64{}],2n) == S.Fault{} : S.Value}:
+  {==}
+
+def waiting_row_honest() ->
+  {waiting_row([],1n,app(row_at(8n,0n),[W.Const64{6n},W.Store64{}]),13n) ==
+    S.Good{S.Field{0n,S.Word{9n},S.Field{1n,S.Table{[[6n]]},S.EmptyRecord{}}}} : S.Value}:
+  {==}
