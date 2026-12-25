@@ -37,7 +37,7 @@ def natural(x):
 
 def stores_words(root):
     """Whether the 32-bit arguments of a writer have to be the words that reach memory."""
-    return root.get("stores") == [0] or "loops" in root and not root["results"]
+    return root.get("stores") == [0] or "loops" in root and (not root["results"] or root.get("receiver") is not None)
 
 
 def loop_limits(functions, observed, lengths, texts=()):

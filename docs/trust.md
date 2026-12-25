@@ -2111,6 +2111,8 @@ within its loop limits. For the listed functions the limits were read by
 hand. Each of their own loops counts through a slice or a table, or goes from one index
 of the table that sets the limit to a next one that only the current index
 decides, so a loop that passes its limit never ends.
+In `life_nearest_recursive_slow` the second loop follows the same chain as the
+first and changes other columns of its rows, so the chain stays the same.
 The functions that write a number into code have a loop too. It shifts a
 64-bit number by seven bits in each round, so its fixed limit of ten rounds
 is always enough.

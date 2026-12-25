@@ -144,7 +144,7 @@ class GeneralLoops:
         require(not entry["reference"], "expected loops in the checked function")
         self.editable.add(slot)
         self.loop_writers.append(fn["id"])
-        place = Place(None, self.start_loops(fn), end=name(slot), written=slot)
+        place = Place(entry["results"], self.start_loops(fn), end=None if entry["results"] else name(slot), written=slot)
         looping = [n for n in statements if self.loop_behind(n)]
         own = all(any(m["kind"] in (28, 29, 30) for m in self.below(n)) for n in looping)
         if own and len(looping) < 2 and not entry["index"]:
@@ -276,6 +276,10 @@ class GeneralLoops:
                 slot = self.bind(fn, n, 10, scope, mutable=mutable)
             else:
                 require(not mutable, "expected an immutable row")
+                if place.written is not None and place.results and self.types[n["type_id"]]["kind"] == 7:
+                    # A borrow shows later changes of its row, and the value that stands for it doesn't.
+                    behind = [m for later in tail for m in self.below(later)]
+                    require(not self.written_parts(behind, place.written)[1], "a row is borrowed from a table that changes")
                 slot, init = self.bind_row(fn, n, scope)
             return f"G.Let{{{slot}n, {init}, {self.loop_statements(fn, tail, scope, place)}}}"
         if self.is_push(n):
@@ -309,6 +313,10 @@ class GeneralLoops:
                         and all(n[k] == -1 for k in ("next", "first", "left", "right", "third", "captures")),
                         "expected a return without a value")
                 answer = "G.Integer{0n}"
+            elif place.results:
+                answer = self.returned(fn, n, place.results, scope)
+                if place.written is not None:
+                    answer = f"G.Pair{{{answer}, {name(place.written)}}}"
             elif place.written is None:
                 answer = self.returned(fn, n, place.results, scope)
             else:

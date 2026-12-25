@@ -146,14 +146,24 @@ function checkGrowing({projected, rebuild, placed}, receiver, view, region, {add
   return [...tables.values()];
 }
 
+// With several records, supply their addresses in order.
 export function checkReceiver({signature, wasm}, memory, receiver, options = {}) {
   const {revision, rewrites, keyed, rebuild, placed, projected} = signature;
   // A keyed receipt lists every array that changes. All are embedded.
   const revised = rebuild ? [rebuild.table] : placed ? placed.arrays : rewrites ?? keyed ?? [revision];
   check(Array.isArray(revised) && revised.length > 0 && revised.every(k => Number.isInteger(k) && k >= 0) &&
-        (keyed === undefined || revision === undefined) && projected && !projected.others &&
+        (keyed === undefined || revision === undefined) && projected && (keyed !== undefined || !projected.others) &&
         (keyed !== undefined || !projected.frame_offsets), "expected a single existing-row receiver");
   const {view, region} = storage(signature, wasm, memory, options);
+  if (projected.others) {
+    const records = [projected, ...projected.others];
+    const written = signature.receiver ?? records.findIndex(r => !r.name.startsWith("const "));
+    check(Array.isArray(receiver) && receiver.length === records.length && written in records,
+          "expected the address of every record");
+    records.forEach((layout, i) => region(`record ${i}`, receiver[i], layout.bytes));
+    return records.flatMap((layout, i) =>
+      checkTables(layout, receiver[i], i === written ? revised : [], view, region, options.addresses?.[i]));
+  }
   region("receiver", receiver, projected.bytes);
   if (rebuild || placed) return checkGrowing(signature, receiver, view, region, options);
   const tables = checkTables(projected, receiver, revised, view, region, options.addresses, wasm.push_arena,

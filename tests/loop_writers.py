@@ -110,6 +110,40 @@ CASES = {
             ("skip a row in the called function", "200242017c21020b0c000b0b0c000b", "200242027c21020b0c000b0b0c000b",
              (GUARDS, ((8,), (8,), (3,)), 4, 1))]),
     ],
+    # rows, ids
+    "number_rows": [
+        ((((3, 7, 0), (4, 8, 1)), ((1,), (0,), (5,))), (((3, 1, 0), (4, 0, 1)),), [
+            ("skip a row", "42017c2102", "42027c2102", (((3, 7, 0), (4, 0, 1)),))]),
+        ((((3, 7, 0), (4, 8, 1)), ((1,), (0,))), (((3, 1, 0), (4, 0, 1)),), [
+            ("test for a missing row", "422088590d00", "422088570d00", (((3, 7, 0), (4, 8, 1)),))]),
+        (((), ((3,),)), ((),), []),
+    ],
+    # ids, base, rows
+    "mark_rows": [
+        ((((4,), (6,), (4,)), 4, ((3, 1, 0), (3, 2, 0))), (((3, 1, 1), (3, 2, 0)),), [
+            ("clear the flag", "41012108", "41002108", (((3, 1, 0), (3, 2, 0)),)),
+            ("test another number", "290300520d00", "290300510d00", (((3, 1, 0), (3, 2, 1)),))]),
+        (((), 4, ROWS), (ROWS,), []),
+    ],
+    # rows; kind. The answer stands before the record.
+    "mark_last": [
+        ((ROWS, 3), (2, (*ROWS[:2], (3, 0, 1), ROWS[3])), [
+            ("clear the flag", "4101210a", "4100210a", (2, ((3, 0, 0), *ROWS[1:]))),
+            ("skip rows", "42017c2104", "42037c2104", (0, ROWS)),
+            ("return the end", "200621030b0b", "200521030b0b", (4, (*ROWS[:2], (3, 0, 1), ROWS[3])))]),
+        ((ROWS, 8), (-1, ROWS), []),
+        (((), 3), (-1, ()), []),
+    ],
+    # rows, last; kind
+    "mark_first": [
+        ((ROWS, 9, 3), (True, ((3, 0, 1), (4, 1, 1), (3, 0, 0), (5, 0, 1)), 2), [
+            ("return another answer", "410121020c04", "410021020c04",
+             (False, ((3, 0, 1), (4, 1, 1), (3, 0, 0), (5, 0, 1)), 2)),
+            ("go on with the loop", "410121020c04", "410121020c00",
+             (False, ((3, 0, 1), (4, 1, 1), (3, 2, 0), (5, 3, 1)), 2))]),
+        ((ROWS, 9, 8), (False, ((3, 0, 1), (4, 1, 1), (3, 2, 0), (5, 3, 1)), 9), []),
+        (((), 9, 3), (False, (), 9), []),
+    ],
 }
 
 
@@ -121,14 +155,22 @@ def show(x):
     return rows(x) if isinstance(x, tuple) else f"{x}{{}}" if isinstance(x, bool) else f"{x}n"
 
 
-def record(values, ordinals):
+def value(x):
+    if x == -1:
+        return "S.boundary(True{}, 0n)"
+    return f"S.{ {tuple: 'table', bool: 'bit', int: 'word'}[type(x)]}({show(x)})"
+
+
+def record(values, ordinals, results):
+    """The written record behind a call, with the answer before it if there is one."""
     if values is None:
         return "S.Fault{}"
-    kinds = {tuple: "table", bool: "bit", int: "word"}
+    fields = values[len(results):]
+    assert len(fields) == len(ordinals)
     out = "S.blank()"
-    for x, k in reversed(list(zip(values, ordinals))):
-        out = f"S.put({k}n, S.{kinds[type(x)]}({show(x)}), {out})"
-    return out
+    for x, k in reversed(list(zip(fields, ordinals))):
+        out = f"S.put({k}n, {value(x)}, {out})"
+    return f"S.apply(~S.pair, {value(values[0])}, {out})" if results else out
 
 
 def run(folder, receipt):
@@ -138,9 +180,11 @@ def run(folder, receipt):
     prefix = text[:text.index("law encoding:")]
     program = lambda raw: quote(raw).split("law encoding:")[0].strip()
     inputs = text[text.index("def inputs("):text.index("law linkage:")]
-    call = re.search(r"\{(W\.looped\(code\(\), .*) == G\.eval", text[text.index("law execution:"):])[1]
+    call = re.search(r"\{(W\.looped(?:_answer)?\(code\(\), .*) == G\.eval", text[text.index("law execution:"):])[1]
     params = re.findall(r"(p\d+):", inputs.splitlines()[0])
-    ordinals = [int(k) for k in re.findall(r"S\.put\((\d+)n", (folder / "Model.bend").read_text().split("def run(")[1])]
+    projected, results = receipt["signature"]["projected"], receipt["signature"]["results"]
+    written, = [r for r in (projected, *projected.get("others", [])) if not capture.read_only(r)]
+    ordinals = [f["ordinal"] for f in written["observed"]]
     body, quote = quoting(folder, receipt, receipt["wasm"])
     assert prefix.count(program(body)) == 1
     laws, changed = [], []
@@ -149,12 +193,13 @@ def run(folder, receipt):
         laws.append(f"law case{len(laws)}: {{{left} == {right} : S.Value}}\ndef case{len(laws)}(): {{==}}\n")
 
     for given, after, changes in CASES[name]:
-        values = dict(zip(params, map(show, given)), record="4096n", data0="8192n", data1="12288n", m="65536n",
+        values = dict(zip(params, map(show, given)), record="4096n", record1="4608n", m="65536n",
+                      data0="8192n", data1="12288n", data2="16384n",
                       header0="5120n", header1="6144n")
-        there = re.sub(r"\b(p\d+|record|data\d|header\d|m)\b", lambda x: values[x[1]], call)
+        there = re.sub(r"\b(p\d+|record1?|data\d|header\d|m)\b", lambda x: values[x[1]], call)
         args = ", ".join(map(show, given))
         for left in (f"M.run({args})", f"G.eval(C.tree(), C.inputs({args}), S.Exact{{}})", there):
-            law(left, record(after, ordinals))
+            law(left, record(after, ordinals, results))
         for label, old, new, wrong in changes:
             # Two dots stand for the number of a called function.
             found, = re.finditer(old, body.hex())
@@ -162,7 +207,7 @@ def run(folder, receipt):
             code = "".join(b if b != "." else a for a, b in zip(found[0], new))
             other = body.hex()[:found.start()] + code + body.hex()[found.end():]
             changed.append(program(bytes.fromhex(other)).replace("def code()", f"def changed{len(changed)}()", 1))
-            law(there.replace("code()", f"changed{len(changed) - 1}()", 1), record(wrong, ordinals))
+            law(there.replace("code()", f"changed{len(changed) - 1}()", 1), record(wrong, ordinals, results))
     with tempfile.TemporaryDirectory() as tmp:
         for path in folder.glob("*.bend"):
             shutil.copy(path, tmp)
@@ -207,7 +252,8 @@ def forged_copies(folder, receipt):
         return json.dumps(rows, **layout[name]) + "\n"
 
     def audit():
-        kernel.audit(folder, receipt["wasm"], receipt["signature"], receipt["function"], receipt.get("contracts"))
+        kernel.audit(folder, receipt["wasm"], receipt["signature"], receipt["function"], receipt.get("contracts"),
+                     partial=receipt.get("partial", False))
 
     def refuse(label, alone, changes, extra=None):
         """Change nodes in the evidence and in the checked rows. `alone` says that the audit needs no second capture."""
@@ -265,12 +311,14 @@ def forged_copies(folder, receipt):
         print(f"{receipt['function']}: refused {count} forged copies of a row")
 
 
-def verify(source="writers", plan="plan", others=("reset",)):
+def verify(source="writers", plan="plan", others=("reset",), partial=False):
+    # The check of calls takes no partial proofs.
+    checks = [] if partial else ["--check-calls"]
     output = subprocess.check_output(
         [ROOT / "gooxedo", "batch", FOLDER / f"{source}.goose", FOLDER / f"{plan}.json", "--wasm", "-O2",
-         "--complete", "--check-calls"], text=True)
+         "--complete", *checks], text=True)
     module = Path(output.splitlines()[-1])
-    subprocess.run([ROOT / "gooxedo", "replay", module, "--require-current", "--check-calls"], check=True)
+    subprocess.run([ROOT / "gooxedo", "replay", module, "--require-current", *checks], check=True)
     found = json.loads(module.read_bytes())["functions"]
     names = []
     for row in found:
@@ -288,6 +336,11 @@ def verify(source="writers", plan="plan", others=("reset",)):
 
 def swaps():
     verify("swaps", "swaps-plan", ())
+
+
+def beside():
+    """Loops that read another record, and loops whose function returns a number too."""
+    verify("beside", "beside-plan", (), partial=True)
 
 
 def refused(work, compiler):
@@ -330,6 +383,24 @@ fn find(p: Pair&, n: i64) -> i64 {
 fn after(p: Pair&, i: i64, j: i64) { if find(p, i) > 0 { p.rows[i] = p.rows[j]; p.used = 1; } }
 fn before(p: Pair&, i: i64, j: i64) { p.rows[i] = p.rows[j]; if find(p, i) > 0 { p.used = 1; } }
 fn number(p: Pair&, i: i64, j: i64) { if find(p, i) > 0 { p.nums[i] = p.nums[j]; p.used = 1; } }
+root struct Names { ids: i64[>..], base: i64 }
+fn both(s: Stack&, m: Names&) {
+    for i in 0..m.ids.len { if i < s.rows.len { s.rows[i].next = m.ids[i]; m.ids[i] = 0; } }
+}
+fn same(s: Stack&, t: const Stack&) {
+    for i in 0..t.rows.len { if i < s.rows.len { s.rows[i].next = t.rows[i].next; } }
+}
+fn longer(s: Stack&, m: Names&) {
+    for i in 0..s.rows.len { m.ids.push(i); s.rows[i].next = i; }
+}
+fn reached(s: Stack&, n: i64) -> i64 {
+    for i in 0..s.rows.len { let row: const Row& = s.rows[i]; s.rows[i].next = n; if row.next == n { return i; } }
+    return -1;
+}
+fn two(s: Stack&, n: i64) -> i64, bool {
+    for i in 0..s.rows.len { if s.rows[i].next == n { s.last = i; return i, true; } }
+    return 0, false;
+}
 fn swaps(p: Pair&) {
     var i = 0;
     while i < p.used {
@@ -344,6 +415,8 @@ fn swaps(p: Pair&) {
                       ("calls", "moves through a table"), ("open", "moves through a table"),
                       ("items", "borrowed"), ("counted", "borrowed"), ("named", "invalid row binding"), ("through", ""),
                       ("swaps", "expected a row of the same exclusive table"),
+                      ("both", "a branch over several records"), ("same", "a unique table"),
+                      ("longer", "several records"), ("reached", "borrowed"), ("two", "several results"),
                       ("after", ""), ("before", ""), ("number", "")):
         try:
             lookup.capture(name, general=True)
@@ -351,10 +424,11 @@ fn swaps(p: Pair&) {
             assert why in str(error), error
         else:
             raise AssertionError(f"accepted {name}")
-    print("Refused four loops without a limit, and four stores to a table whose row has a name, "
-          "a copy from another table, and copies without a loop")
+    print("Refused four loops without a limit, five stores to a table whose row has a name, writes to two records, "
+          "a second record of the same type, two results, a copy from another table, and copies without a loop")
 
 
 if __name__ == "__main__":
     verify()
     swaps()
+    beside()
