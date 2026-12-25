@@ -179,16 +179,17 @@ def execution_probe(folder, case, goal):
             raise AssertionError(f"unexpected {label} verdict: {verdict}")
 
     def check(changes):
-        """Refuse each (source, label), after accepting the original in the same way."""
-        rows = [((case / "Target.bend").read_text(), None), *changes]
+        """Refuse each (source, label), after accepting the original in the same run of Bend."""
+        original = ((case / "Target.bend").read_text(), None)
+        rows = list(changes)
         while rows:
-            size = len(rows[0][0])
+            size = len(original[0]) + len(rows[0][0])
             count = 1
             while count < len(rows) and size + len(rows[count][0]) <= BODIES:
                 size += len(rows[count][0])
                 count += 1
-            batch, rows = rows[:count], rows[count:]
-            for changed, (_, label) in zip(elaborate([source for source, _ in batch]), batch):
+            batch, rows = [original, *rows[:count]], rows[count:]
+            for changed, (_, label) in zip(elaborate([source for source, _ in batch]), batch, strict=True):
                 judge(changed, label)
 
     return check

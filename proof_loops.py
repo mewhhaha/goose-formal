@@ -25,6 +25,7 @@ import proof_calls
 import proof_unfolding
 import proof_guards
 import proof_search
+from proof_export import exported
 from proof_paths import STORES, _reduction_lock, replace, row_edit, terms
 from proof_recursion import ALIASES, IMPORTS, RUN, SHARED, Search, Text, call, substitute, var, variables
 from trusted.capture import query_loops
@@ -2284,8 +2285,7 @@ def inspect(bend, run, source_folder, modules, model, predicate=True):
             "import Base\n" + "".join(f"import ./{module}.bend as {alias}\n" for module, alias in present.items())
             + answers_of(EXTRA, predicate) + proof_guards.DEFINITIONS)
         types = Types({path.stem: path.read_text() for path in folder.glob("*.bend")})
-        run(bend, "Inspect.bend", "-o", "Inspect.bendtt", cwd=folder)
-        return LoopBook((folder / "Inspect.bendtt").read_text()), types
+        return LoopBook(exported(bend, run, folder)), types
 
 
 def eligible(capture):

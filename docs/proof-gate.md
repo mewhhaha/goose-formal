@@ -165,7 +165,8 @@ the files of a proof, also compare with a commit whose proofs all passed:
     python3 tools/generated_proofs.py --out new.json --base old.json --check     here
 
 The second command proves every function whose files differ and runs its
-engine test.
+engine test. What Bend reads for a proof search is kept in `build/exports`,
+so searching again is much faster while `src/` and the function stay the same.
 
 Other machines can run the same command with `--join`. Each takes the next
 shard that nobody has claimed. The example shards come last, because they
