@@ -335,14 +335,16 @@ class Planner:
                 trace.stack = kept
             # The locals that hold the address of a table's header before the node.
             headers = {i: v[1] for i, v in before[0].items() if v and v[0] == "at" and v[2:] == (False,)}
+            # The locals that hold the address of a row, which only the open part knows.
+            rows = {i for i, v in before[0].items() if v and v[0] == "at" and v[3:] == ("rows",)}
             if node[0] == "Step" and node[1][0] in ("Set", "Tee"):
                 self.stored.add(node[1][1])
             found.append({"height": height, "parts": parts, "uses": uses, "inside": inside, "lent": lent,
-                          "headers": headers, "published": published, "loaded": loaded, "stored": set(self.stored), "mentions": list(mentions(node))})
+                          "headers": headers, "rows": rows, "published": published, "loaded": loaded, "stored": set(self.stored), "mentions": list(mentions(node))})
         if code and code[-1][0] in ("Block", "IfVoid") and loops(code[-1]):
             # The copies of a loop end in an empty block, see W.behind.
             found.append({"height": len(self.trace.stack), "parts": [], "uses": set(), "inside": None, "lent": None,
-                          "headers": {}, "published": None, "loaded": False, "mentions": []})
+                          "headers": {}, "rows": set(), "published": None, "loaded": False, "mentions": []})
         return found
 
     def place_frame(self, items, following):
@@ -386,6 +388,14 @@ class Planner:
             if first.get(i) == "Get" and (part in (CELLS, READING) or at == Planner.field(part, code)):
                 return i, at
         return None
+
+    @staticmethod
+    def forgets(items, after):
+        """Whether a switch before these items loses the address of a row that they read."""
+        first = {}
+        for kind, i in [m for item in items for m in item["mentions"]] + after:
+            first.setdefault(i, kind)
+        return any(first.get(i) == "Get" for i in items[0]["rows"])
 
     def wanted(self, run, k, part):
         """The next item that needs another part than the open one, and that part."""
@@ -435,8 +445,12 @@ class Planner:
                     following = None
                     if part is None:
                         following = self.first(items[j:]) if j < len(items) and items[j]["inside"] is not None else None
-                        switch(following or self.quiet, i + k)
                         part = following or self.quiet
+                        held = self.header(items[i + k:], list(after), part, code)
+                        if not following and held and held[1] == code and held[0] in items[i + k]["stored"]:
+                            # Only the buffer's own part keeps a local that the code set to its header.
+                            part = BYTES
+                        switch(part, i + k)
                     elif part == SCALARS and j < len(items) and items[j]["lent"]:
                         # A callee takes the record itself, not the open fields.
                         written = max((n + 1 for n in range(k, len(run)) if run[n]["parts"]), default=k)
@@ -456,6 +470,11 @@ class Planner:
                             cut = n + 1
                     while cut < want and run[cut]["height"]:
                         cut += 1
+                    if self.forgets(items[i + cut:], list(after)):
+                        # Open the part before the address of the row is computed.
+                        start = max((n + 1 for n in range(k, cut) if run[n]["parts"]), default=k)
+                        cut = next((n for n in range(cut - 1, start - 1, -1) if not run[n]["height"]
+                                    and not self.forgets(items[i + n:], list(after))), cut)
                 keep(cut - k)
                 switch(new, i + cut)
                 part = new

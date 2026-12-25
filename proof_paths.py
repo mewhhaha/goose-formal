@@ -19,7 +19,7 @@ from threading import Lock
 import proof_callees
 import proof_search
 from proof_stages import Named, Stages
-from proof_terms import FUNCTION, Book, Neutral, Term, Unsupported, expanded_mask, natural, variables, wrap
+from proof_terms import FUNCTION, Book, Neutral, Outgrown, Term, Unsupported, expanded_mask, natural, variables, wrap
 from trusted.capture import holds_variables, projected_records, spare_room, walk_parameter
 from trusted.contracts import shape_term
 
@@ -190,6 +190,19 @@ class Repeated(Exception):
     """A decision is needed again below the branch that made it."""
 
 
+def differing(*data):
+    """The smallest part that differs, for the message."""
+    if len(data) != 2:
+        return data
+    left, right = data
+    while left.name == right.name != "#" and len(left.args) == len(right.args):
+        parts = [(a, b) for a, b in zip(left.args, right.args) if a != b]
+        if len(parts) != 1 or type(parts[0][0]) is not Term or type(parts[0][1]) is not Term:
+            break
+        (left, right), = parts
+    return left, right
+
+
 class Search:
     def __init__(self, book, params, prefix, predicate=False, remember=False):
         self.path = []
@@ -318,7 +331,7 @@ class Search:
                     "Semantics_3a_product__fits",
                     "Semantics_3a_negative__equal",
                     "Semantics_3a_bound__safe",
-                ) or (t.name.startswith("$") and self.params[t.name[1:]] == "Bool"):
+                ) or (t.name.startswith("$") and self.params.get(t.name[1:]) == "Bool"):
                     return t, "Bool", ["True", "False"]
         # The condition of a recursive callee is one test of a whole walk, and an
         # answer of a callee with its own proof can be true or false.
@@ -327,7 +340,7 @@ class Search:
                 if t.name in ("Semantics_3a_toured", "Semantics_3a_walked", "Semantics_3a_answer__bit"):
                     return t, "Bool", ["True", "False"]
         raise Unsupported(
-            "could not prove the remaining branch " + str([x.pretty()[:225] for x in data])
+            "could not prove the remaining branch " + str([x.pretty()[:225] for x in differing(*data)])
             + "".join(f"\n  after {step}" for step in self.path)
         )
 
@@ -462,6 +475,48 @@ class Search:
             if literal in seen:
                 self.used_guards.add("literal")
                 return literal, t, f"Literal.signed_flip({t.args[0].pretty()})"
+        return None
+
+    def open_test(self, data):
+        """The flag that a choice still waits for."""
+        for t in dict.fromkeys(t for x in data for t in terms(x)):
+            if t.name == proof_callees.CHOOSE and (test := proof_callees.test_of(t)) is not None:
+                while test.name == "Bool.not":
+                    test, = test.args
+                return test if "." in test.name or "_3a_" in test.name else None
+        return None
+
+    def appended_end(self, data):
+        """The cursor behind a byte that was just appended is the end of the bytes."""
+        for t in dict.fromkeys(t for x in data for t in terms(x)):
+            if t.name != "Nat.cmp" or t.args[1].name != "Semantics_3a_count" or t.args[1].args[0].name != proof_callees.APPEND:
+                continue
+            xs, w = t.args[1].args[0].args
+            if t.args[0] == Term("Nat.add", (Term("Semantics_3a_count", (xs,)), Term("#", (1,)))):
+                self.used_guards.add("appended")
+                return t, Term(".EQ"), f"Equal.sym(Cmp, {t.pretty()}, EQ{{}}, Appended.end({xs.pretty()}, {w.pretty()}))"
+        return None
+
+    def joined_bytes(self, data):
+        """Two parts of literal bytes that one side wrote apart."""
+        join = "Semantics_3a_concat"
+        for t in dict.fromkeys(t for x in data for t in terms(x)):
+            if t.name == join and t.args[0].name == join and all(map(proof_callees.literal, (t.args[0].args[1], t.args[1]))):
+                (xs, first), second = t.args[0].args, t.args[1]
+                parts = [*proof_callees.elements(first), *proof_callees.elements(second)]
+                self.used_guards.add("bytes")
+                after = Term(join, (xs, proof_callees.listed(parts)))
+                lemma = f"Parts.assoc({xs.pretty()}, {first.pretty()}, {second.pretty()})"
+                return t, after, f"Equal.sym(List<&2, Nat>, {t.pretty()}, {after.pretty()}, {lemma})"
+        for x in data:
+            # The last byte of a longer part goes into a part of its own first.
+            _, steps = proof_callees.separate(x)
+            if steps:
+                xs, z, zs, w = steps[0][1].args
+                self.used_guards.update(("bytes", "constant"))
+                t = Term(join, (xs, Term(".Con", (z, Term(proof_callees.APPEND, (zs, w))))))
+                after = Term(join, (Term(join, (xs, Term(".Con", (z, zs)))), proof_callees.listed([w])))
+                return t, after, f"Equal.sym(List<&2, Nat>, {t.pretty()}, {after.pretty()}, {steps[0][1].pretty()})"
         return None
 
     def covered(self, data, bindings, args, tests, valid):
@@ -817,13 +872,21 @@ class Search:
             binders += ", "
         coverage = None
         flags = self.compared_flags(data)
-        aligned = self.byte_read(data) or self.row_edit(data) or self.read_back(data) or self.cleared_bits(data) or self.sign_flip(data)
+        aligned = self.byte_read(data) or self.row_edit(data) or self.read_back(data) or self.cleared_bits(data) or self.sign_flip(data) or self.appended_end(data)
         if not flags and not aligned:
             # Finish what the path already settles on either side first, so
             # that later splits don't repeat those steps in every branch.
             pivot = next((t for x in data for t in terms(x) if t in self.decided), None) if self.remember else None
-            pivot, kind, cases = (pivot, None, ()) if pivot else self.pivot(data)
-            aligned = self.decision(pivot)
+            try:
+                pivot, kind, cases = (pivot, None, ()) if pivot else self.pivot(data)
+            except Unsupported:
+                # The sides can differ in how they group bytes, or wait for a test of another form.
+                pivot, aligned = None, self.joined_bytes(data)
+                if not aligned:
+                    pivot, kind, cases = self.open_test(data), "Bool", ["True", "False"]
+                    if pivot is None:
+                        raise
+            aligned = aligned or self.decision(pivot)
             if not aligned:
                 # A stored row is found by the bare comparison, which ranked() settles.
                 coverage = self.bounds(data, pivot) if self.prefix != "part" and not self.remember else None
@@ -986,6 +1049,10 @@ def eligible(capture, contracts):
 
 
 def inspect(bend, run, source, modules, expected):
+    return Book(printed(bend, run, source, modules, expected))
+
+
+def printed(bend, run, source, modules, expected):
     """Ask the ordinary elaborator for the computational terms only."""
     with tempfile.TemporaryDirectory() as temp:
         dest = Path(temp)
@@ -1019,7 +1086,7 @@ def inspect(bend, run, source, modules, expected):
             imports += f"\ndef expected() -> G.Expr:\n  {expected}\n"
         (dest / "Inspect.bend").write_text(imports)
         run(bend, "Inspect.bend", "-o", "Inspect.bendtt", cwd=dest)
-        return Book((dest / "Inspect.bendtt").read_text())
+        return (dest / "Inspect.bendtt").read_text()
 
 
 def named_numbers(script):
@@ -1053,6 +1120,9 @@ def execution(book, capture, wasm, target):
     images = [f"image{i}" for i, _ in enumerate(wasm.get("static_views", []))] if reporter is not None else []
     views = [f"ptr{i}" for i, t in enumerate(capture.parameters) if t == 12] if reporter is not None or stepwise(capture) else []
     vs = [*names, *views, *capture.record_pointers, *capture.table_pointers, *images, *(["dest"] if capture.built else [])]
+    if stated := re.search(r"^def inputs\((.*)\) -> W\.Locals:$", target or "", re.M):
+        # The goal also names the address of every slice, wherever it stands.
+        vs = re.findall(r"(\w+): ", stated[1])
     ps = [*vs, "m"]
     machine = Search(book, {**dict.fromkeys(ps, "Nat"), **params}, "part", capture.predicate, remember=writes_record(capture))
     modulus = abstract("m")
@@ -1102,6 +1172,12 @@ def execution(book, capture, wasm, target):
         start += "import ./KnownNumber.bend as Literal\n"
     if "edit" in machine.used_guards:
         start += "import ./RowEdit.bend as E\n"
+    if "appended" in machine.used_guards:
+        start += "import ./Appended.bend as Appended\n"
+    if "bytes" in machine.used_guards:
+        start += "import ./Parts.bend as Parts\n"
+    if "constant" in machine.used_guards:
+        start += "import ./ConstantCall.bend as Constant\n"
     script = "\n\n".join([start, *machine.definitions, *machine.helpers,
                           f"def Target.execution({', '.join(ps)}):\n{duplicate}  {term}"]) + "\n"
     return named_numbers(script) if stepwise(capture) and clears_many(capture) else script
@@ -1254,6 +1330,12 @@ import ./Assume.bend as U
         script[0] += "import ./QueryByte.bend as Y\n"
     if "edit" in guards:
         script[0] += "import ./RowEdit.bend as E\n"
+    if "bytes" in guards:
+        script[0] += "import ./Parts.bend as Parts\n"
+    if "appended" in guards:
+        script[0] += "import ./Appended.bend as Appended\n"
+    if "constant" in guards:
+        script[0] += "import ./ConstantCall.bend as Constant\n"
     backend = execution(book, capture, wasm, target) if target else None
     # The searches share one file, and more than one of them can need BELOW_ZERO.
     return "\n\n".join(dict.fromkeys(script)) + "\n", backend
@@ -1347,7 +1429,7 @@ def called(book, capture, wasm, target, machine, names, slots):
 
     helpers, term = joined(book, capture, wasm, slots, types, agreed, keys, place, record, fields, parts, stages)
     start = (IMPORTS + "import ./Wasm.bend as W\nimport ./Target.bend as Target\nimport ./ProcedureRun.bend as P\n"
-             + proof_callees.IMPORTS + (proof_callees.MACHINES if callees.recorded else "") + (proof_callees.ALONE if callees.alone else "")
+             + proof_callees.IMPORTS + (proof_callees.MACHINES if callees.recorded or callees.shapes else "") + (proof_callees.SAVING if callees.saving else "") + (proof_callees.POPPED if callees.popped else "") + (proof_callees.ALONE if callees.alone else "")
              + ("import ./RowEdit.bend as E\n" if "edit" in machine.used_guards else ""))
     duplicate = "".join(f"  +{n} = {n}\n" for n in types)
     return "\n\n".join([start, *callees.helpers, *machine.definitions, *machine.helpers, *before, *helpers,
@@ -1601,10 +1683,27 @@ def with_answers(book, capture, sample):
 
 
 def propose(bend, run, source, modules, capture, contracts, expected, supplied_laws=False, wasm=None, partial=False):
-    book = inspect(bend, run, source, modules, expected)
-    if partial:
-        return bounded(lambda: agreement(book, capture, modules.get("Target.bend"), wasm))
-    return bounded(lambda: proof(book, capture, contracts, expected, modules.get("Target.bend"), supplied_laws, wasm))
+    program = printed(bend, run, source, modules, expected)
+
+    def attempt(book):
+        if partial:
+            return bounded(lambda: agreement(book, capture, modules.get("Target.bend"), wasm))
+        return bounded(lambda: proof(book, capture, contracts, expected, modules.get("Target.bend"), supplied_laws, wasm))
+
+    try:
+        return attempt(Book(program))
+    except Unsupported as error:
+        # A proof without conditions can't be split up by hand, so it is worth more time and memory.
+        if not partial or not outgrown(error):
+            raise
+    return attempt(Book(program, budget=30))
+
+
+def outgrown(error):
+    """Whether a search failed because it ran out of steps."""
+    while error is not None and not isinstance(error, Outgrown):
+        error = error.__cause__
+    return error is not None
 
 
 def backend(bend, run, source, modules, capture, wasm):
