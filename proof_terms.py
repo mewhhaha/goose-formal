@@ -484,11 +484,11 @@ class Book:
         # The offset of a word of a fixed layout, such as 3 * 8.
         if fn in ("Semantics_3a_multiply", "Semantics_3a_product__fits"):
             expr = self.wrap_call(fn, args)
-            width, left, right = expr.args[-3:]
+            left, right = expr.args[-2:]
             if left.name == right.name == "#" and left.args[0] * right.args[0] < 256:
                 if fn == "Semantics_3a_product__fits":
                     return wrap("True")
-                if width == Term("#", (64,)):
+                if expr.args[0] == Term("#", (64,)):
                     return natural(left.args[0] * right.args[0])
             return expr
         # Leave bit arithmetic on open operands in its original form.

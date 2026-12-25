@@ -190,8 +190,11 @@ class Repeated(Exception):
     """A decision is needed again below the branch that made it."""
 
 
-def differing(left, right):
+def differing(*data):
     """The smallest part that differs, for the message."""
+    if len(data) != 2:
+        return data
+    left, right = data
     while left.name == right.name != "#" and len(left.args) == len(right.args):
         parts = [(a, b) for a, b in zip(left.args, right.args) if a != b]
         if len(parts) != 1 or type(parts[0][0]) is not Term or type(parts[0][1]) is not Term:
