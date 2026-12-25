@@ -235,6 +235,11 @@ def ranges():
     # New operands must be given a range here before a proof can use them.
     instr = (ROOT / "src/Wasm.bend").read_text().split("\ntype Instr is Data:\n")[1].split("\n\n")[0]
     fields = set(re.findall(r"^  (\w+)\{[^}]", instr, re.M))
+    # The stand-in for a function with its own proof has no bytes, so no code may contain it.
+    known = constructor("Wasm_3a_Known", constructor("Wasm_3a_Complete"), constructor("Spec_3a_Numeral"), nat(0),
+                        constructor("Wasm_3a_Needed", *["()"] * 3, nat(0), nat(0)))
+    reject("unrecognized Wasm code term", kernel.audit_code, define("code", constructor("Wasm_3a_Step", known, END)), "code")
+    fields.remove("Known")
     assert fields == kernel.OPERANDS.keys() - {"Call"} == {tag for tag, *_ in good}
     assert {tag for tag, *_ in ALIASES + OUTSIDE} == fields
 
