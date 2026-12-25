@@ -353,7 +353,7 @@ def forge(work, name, source, attack, answer):
     # Build the receipt as if these audits did not exist. BendTT accepts it.
     checked, full = kernel.audit_code, cli.audit
     kernel.audit_code = lambda *_: None
-    cli.audit = lambda *args, pin: pinned(full(*args), *args)
+    cli.audit = lambda *args, pin, partial=False: pinned(full(*args, partial=partial), *args)
     try:
         folder, _ = cli.verify(model, capture, (quoted, forged), record, None)
     finally:
