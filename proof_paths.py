@@ -1693,9 +1693,9 @@ def propose(bend, run, source, modules, capture, contracts, expected, supplied_l
     try:
         return attempt(Book(program))
     except Unsupported as error:
-        if not outgrown(error):
+        # A proof without conditions can't be split up by hand, so it is worth more time and memory.
+        if not partial or not outgrown(error):
             raise
-    # A long function needs more steps. Most failures show up long before.
     return attempt(Book(program, budget=30))
 
 
