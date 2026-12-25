@@ -2057,7 +2057,8 @@ same call:
 - `match_known` in [modulecheck.py](../trusted/modulecheck.py) refuses a
   missing or partial proof, one with other assumptions, and a cycle.
 - The function's own proof takes its records to be apart. The reader refuses
-  a call where another argument could show the changed record.
+  a call where another argument could show the changed record, such as a
+  record inside it or a view of bytes.
 - No other function in the module may have the same name, because conditions
   name the function whose answer they mean.
 

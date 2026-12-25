@@ -126,6 +126,7 @@ def receipts(members, work):
         "rows": target(lambda n: n.update(rows=[0, 0, 0, 1])),
         "keys": target(lambda n: n.update(keys=[0, 1, 2])),
         "offsets": target(lambda n: n.update(offsets=[0, 8, 16, 24])),
+        "runtime assumption left out": target(lambda n: n.update(channels=True)),
         "nothing needed": target(lambda n: n.clear()),
         "more needed": target(lambda n: n.update(x=1)),
         "form of the answer": stated(lambda k: k.update(shape="S.Part{0n, S.Numeral{}, S.Nothing{}}")),
@@ -186,6 +187,13 @@ fn key(b: const Book&) -> i64 { if b.rows.len == 0 { return 0; } return first(b,
 recursive fn down(b: const Book&, i: i64) -> i64 { if i <= 0 { return b.count; } return down(b, i - 1); }
 recursive fn put(b: Book&, c: const Book&, i: i64) { if i > 0 { b.count = 3; b.other = c.count; } }
 fn both(b: Book&) { put(b, b, 1); }
+enum Shape { Wrap { row: Row }, Nothing }
+struct Part { shape: Shape }
+struct Outer { count: i64, last: i64, parts: Part[>..] }
+recursive fn within(o: Outer&, r: const Row&, i: i64) { if i > 0 { o.count = 7; o.last = r.key; } }
+fn enclosed(o: Outer&, r: const Row&) { within(o, r, 1); }
+recursive fn spelled(b: Book&, text: const u8[:], i: i64) { if i > 0 { b.count = 7; b.other = text.len; } }
+fn viewed(b: Book&, text: const u8[:]) { spelled(b, text, 1); }
 recursive fn pick(b: const Book&, i: i64) -> i64 { return b.places[i]; }
 fn at(b: const Book&, i: i64) -> const Row& { if pick(b, i) == 3 { return b.rows[0]; } return b.rows[i]; }
 fn total(b: const Book&, i: i64) -> i64 { return at(b, i).key; }
@@ -193,6 +201,9 @@ fn main() {
     var b = Book { count: 1, other: 0, rows: [], places: [0] };
     b.rows.push(Row { key: 2 });
     both(b);
+    viewed(b, "text");
+    var o = Outer { count: 0, last: 0, parts: [] };
+    enclosed(o, b.rows[0]);
     print(twice(b.count) + key(b) + down(b, 2) + total(b, 0));
 }
 """
@@ -213,8 +224,9 @@ def refusals(work):
     ir = json.loads(cli.checked_ir(cli.compiler()[0], path, 2)[2])
     roots = {ir["tokens"][n["token"]]["text"]: n["id"] for n in ir["nodes"] if n["kind"] == 3 and n["right"] >= 0}
     # The callee's own proof takes the record that it changes to be apart from its other arguments.
-    refused("a changed record shown twice", "changes a record that another argument can show",
-            lambda: capture_root(ir, roots["both"], known={roots["put"]: False}))
+    for caller, callee in (("both", "put"), ("enclosed", "within"), ("viewed", "spelled")):
+        refused(caller, "changes a record that another argument can show",
+                lambda: capture_root(ir, roots[caller], known={roots[callee]: False}))
     # Only the caller's proof covers a query that returns a row. But a callee there
     # with its own proof is only assumed, so the caller has to prove its condition.
     seen = [behind_rows(capture_root(ir, roots["total"], known=known).evidence) for known in ({}, {roots["pick"]: False})]

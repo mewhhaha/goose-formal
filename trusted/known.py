@@ -36,7 +36,7 @@ BINDINGS = {"body_offset", "callees", "calls", "cursor", "descent", "emission_si
             "entered", "exports", "flags", "frame_limits", "function_index", "helper", "index_encoding", "instruction_offset",
             "layered", "limited", "local_groups", "loops", "memory", "name", "nested", "nested_calls", "optimization",
             "parameters", "procedure", "recursive", "reserved_row_bytes", "reserved_rows", "results", "scan", "scratch_bytes",
-            "spare_bytes", "static_views", "variable_step"}
+            "spare_bytes", "variable_step"}
 
 
 def known_needs(entry, own, target):
@@ -191,8 +191,11 @@ class KnownCalls:
             if i < 0 or i in seen:
                 continue
             seen.add(i)
+            kind = self.types[i]["kind"]
+            if kind not in (*range(1, 9), 10, 13):
+                return True  # An enum's variants can hold anything.
             pending.append(self.types[i]["element"])
-            pending += [n["type_id"] for n in self.links(self.types[i]["first"])] if self.types[i]["kind"] == 8 else []
+            pending += [n["type_id"] for n in self.links(self.types[i]["first"])] if kind in (8, 13) else []
         return False
 
     def known_flags(self, own):
@@ -273,7 +276,7 @@ class KnownCalls:
         output = theirs[written[0]]
         # The function's own proof takes its records to be apart. Its answer is wrong if one is part of the changed one.
         require(all(r is output or not self.inside(r["element"], output["element"]) and not self.inside(output["element"], r["element"])
-                    for r in theirs), "a called function changes a record that another argument can show")
+                    for r in theirs) and 12 not in entry["params"], "a called function changes a record that another argument can show")
         position = entry["params"].index(output["id"])
         fields = {f["ordinal"]: f for f in output["observed"]}
         changed = sorted(self.written_fields(fn, position))

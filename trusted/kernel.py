@@ -786,6 +786,8 @@ def audit_links(kernel, module, target, functions=None, deep=None, limited=(), w
     for i, entry in callees.items():
         if "known" in entry:
             # Its bytes belong to its own proof. No law compares them here.
+            if entry["known"].get("channels") and target.get("empty_channels") is not True:
+                raise ValueError("missing the runtime assumption of a called function's own proof")
             found[str(i)] = audit_known_code(kernel, capture, entry)
             if functions is not None:
                 functions[i] = set(), set()
