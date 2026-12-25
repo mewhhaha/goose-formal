@@ -15,20 +15,24 @@ outputs:
 runs:
   using: composite
   steps:
+    # One download that stalls would hold up the whole run. GIT_HTTP_LOW_SPEED_*
+    # ends it. The checkout action would then fail, because it does not try
+    # again when the files of a sparse checkout are missing.
     - name: Check out the pinned compiler and its Wasm host
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        repository: mewhhaha/goose-to-wasm
-        ref: ${{ env.GOOSE_REVISION }}
-        path: goose-to-wasm
-        persist-credentials: false
-        sparse-checkout: |
-          bootstrap
-          host/web
-          native
-          scripts
-          selfhost
-          stdlib
+      shell: bash
+      run: |
+        set -euo pipefail
+        git init --quiet goose-to-wasm
+        cd goose-to-wasm
+        git remote add origin "$GITHUB_SERVER_URL/mewhhaha/goose-to-wasm"
+        git sparse-checkout set bootstrap host/web native scripts selfhost stdlib
+        for wait in 5 20 60 0; do
+          if git fetch --quiet --no-tags --depth=1 --filter=blob:none origin "$GOOSE_REVISION" &&
+             git checkout --quiet --force --detach "$GOOSE_REVISION"; then break; fi
+          if [[ $wait == 0 ]]; then echo "::error::Could not check out the pinned compiler"; exit 1; fi
+          sleep "$wait"
+        done
+        test "$(git rev-parse HEAD)" = "$GOOSE_REVISION"
 
     - name: Set up Python
       uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0

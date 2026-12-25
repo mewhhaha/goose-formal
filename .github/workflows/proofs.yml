@@ -25,6 +25,9 @@ env:
   SELFHOST: ${{ github.workspace }}/goose-to-wasm/selfhost
   GOOXEDO_JOBS: '4'
   PYTHONUNBUFFERED: '1'
+  # Give up on a stalled download after 30 seconds, so that it is tried again.
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
+  GIT_HTTP_LOW_SPEED_TIME: '30'
   BEND_NO_TELEMETRY: '1'
   # Nightly and manual runs record every verdict afresh and read none.
   CI_MEMO_REUSE: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
