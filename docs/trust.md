@@ -1136,6 +1136,15 @@ address of its rows cannot change while this part is open. The model
 assumes that scalar fields, headers, rows and allocator metadata are
 pairwise disjoint, and the receipt lists this.
 
+A condition whose arms call or change different parts has a plan for each arm.
+The [open part](../examples/known/calls.goose) decides the condition, as in
+`open_row(b, i, first) || open_row(b, i, second)`. Both answers are run. Each
+arm starts with an empty stack and ends with one value if the condition
+gives one, or else with none. What waits below the condition keeps only its
+numbers, so no address in it outlives a change in an arm. A branch may leave an arm
+of a condition without a value, and may leave more blocks from either kind.
+The runner faults on a branch to the end of a condition with a value.
+
 A byte field can get a whole slice at once, as in `p.messages.append(message)`.
 The slice has to be a parameter of the function, or one that a caller hands
 on unchanged. The buffer then needs as many free bytes as the slice is
@@ -2131,7 +2140,7 @@ The functions that write a number into code have a loop too. It shifts a
 is always enough.
 A called function with a proof of its own has the limits of that proof.
 [`examples/agreed.json`](../examples/agreed.json) lists the compiler functions
-that are proved this way. Four of them use the own proof of a function that they
+that are proved this way. Eight of them use the own proof of a function that they
 call. Their test proves these functions again and compares the two. They are not in the compiler plan and not in its
 count. The module check refuses such a proof in a check of calls, and
 counts it apart elsewhere.
