@@ -21,7 +21,7 @@ import proof_search
 from proof_export import exported
 from proof_stages import Named, Stages
 from proof_terms import FUNCTION, Book, Neutral, Outgrown, Term, Unsupported, expanded_mask, natural, variables, wrap
-from trusted.capture import holds_variables, projected_records, spare_room, walk_parameter
+from trusted.capture import holds_variables, joined_sizes, projected_records, spare_room, walk_parameter
 from trusted.contracts import shape_term
 
 
@@ -887,6 +887,11 @@ class Search:
                     pivot, kind, cases = self.open_test(data), "Bool", ["True", "False"]
                     if pivot is None:
                         raise
+            # A test that still holds a choice takes another form once the choice is made.
+            choice = next((t.args[1] for t in terms(pivot) if t.name == "Bool.pick" and self.params.get(t.args[1].name[1:]) == "Bool"),
+                          None) if pivot and self.remember else None
+            if choice and pivot not in self.decided:
+                pivot, kind, cases = choice, "Bool", ["True", "False"]
             aligned = aligned or self.decision(pivot)
             if not aligned:
                 # A stored row is found by the bare comparison, which ranked() settles.
@@ -1341,6 +1346,10 @@ import ./Assume.bend as U
     return "\n\n".join(dict.fromkeys(script)) + "\n", backend
 
 
+def naturals(numbers):
+    return reduce(lambda rest, n: wrap("Con", natural(n), rest), reversed(numbers), wrap("Nil"))
+
+
 def opened(book, capture, names):
     """The written record in front of a procedure's run, and the order of its fields."""
     keys = [f["ordinal"] for f in capture.written_fields]
@@ -1354,7 +1363,7 @@ def opened(book, capture, names):
         raise Unsupported("expected the written record among the parameters")
     record, _, fields = base.args
     program = [book.invoke("Target_3a_" + name, ()) for name in ("code", "plan")]
-    order = reduce(lambda rest, key: wrap("Con", natural(key), rest), reversed(keys), wrap("Nil"))
+    order = naturals(keys)
     return keys, place, record, fields, (program, locals_, order)
 
 
@@ -1376,6 +1385,8 @@ def started(book, capture, wasm, names):
         room, natural(how["stack"]), book.unquote(record), book.unquote(fields)))
     # Many tables that are cleared one by one take too long in one go.
     split = how["depth"] or "steps" not in capture.emission or clears_many(capture)
+    if sizes := joined_sizes(capture.evidence["functions"][0]):
+        begun = book.invoke("Wasm_3a_split__records", (naturals(sizes), begun))
     return begun, (keys, place, record, fields, parts if split else None)
 
 
@@ -1593,6 +1604,9 @@ def joined(book, capture, wasm, names, types, run, keys, place, record, fields, 
     given = (f"{how['depth']}n,Target.code(),{inputs},m,Target.plan(),[{', '.join(f'{k}n' for k in keys)}],"
              f"{spare_room(wasm)},{how['stack']}n,{record.pretty()}")
     lemma = "opened_module(" if place is None else "opened(" if len(capture.records) == 1 else f"opened_beside({place}n,"
+    apart = "{}"
+    if sizes := ",".join(f"{n}n" for n in joined_sizes(capture.evidence["functions"][0])):
+        lemma, apart = f"opened_joined([{sizes}],{place}n,", f"W.split_records([{sizes}],{{}})"
     found = f"W.module_record({inputs})" if place is None else f"W.get({inputs},{place}n)"
     before = []
     if parts:
@@ -1605,14 +1619,16 @@ def joined(book, capture, wasm, names, types, run, keys, place, record, fields, 
             before += lemmas
             result = stages.reached(result)
         run = run(result) if callable(run) else run
-        before.append(f"def agreed({binders}) ->\n  {{{result.pretty()} ==\n    {source} : S.Value}}:\n  {run}")
-        run = (f"Equal.trans(S.Value,P.begun({given},{fields.pretty()}),\n    {result.pretty()},\n    {source},\n"
+        before.append(f"def agreed({binders}) ->\n  {{{apart.format(result.pretty())} ==\n    {source} : S.Value}}:\n  {run}")
+        run = (f"%Equal.sym(S.Value,P.begun({given},{fields.pretty()}),\n    {result.pretty()},{whole}) :\n"
+               f"    {{{apart.format('_')} == {source} : S.Value}}\n  agreed({args})" if sizes else
+               f"Equal.trans(S.Value,P.begun({given},{fields.pretty()}),\n    {result.pretty()},\n    {source},\n"
                f"    {whole},\n    agreed({args}))")
     helpers = [
         *before,
         f"def place({binders}) ->\n  {{{found} == W.Record{{{record.pretty()},0n,{fields.pretty()}}} : W.Slot}}:\n  {{==}}",
         f"def stack() -> {{Nat.is_le(W.stack_need(Target.code()),{how['stack']}n) == True{{}} : Bool}}:\n  {{==}}",
-        f"def ran({binders}) ->\n  {{P.begun({given},{fields.pretty()}) ==\n    {source} : S.Value}}:\n  {run}",
+        f"def ran({binders}) ->\n  {{{apart.format(f'P.begun({given},{fields.pretty()})')} ==\n    {source} : S.Value}}:\n  {run}",
     ]
     return helpers, (f"P.{lemma}{given},{','.join(x.pretty() for x in fields.args)},\n    {source},"
                      f"place({args}),stack(),ran({args}))")

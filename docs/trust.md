@@ -1049,6 +1049,12 @@ one in the place of the record it writes. The model assumes that the
 written record and its tables overlap none of the others. The receipt
 lists this, and the caller has to establish it.
 
+A function that writes several records one statement at a time also rests on
+[reach.py](../trusted/reach.py). The machine lists the fields of these records
+one after the other, so an address that runs over the end of one record
+would show the next one. The Python check refuses code that computes such an
+address. The kernel doesn't see it. [wasm.md](wasm.md#several-written-records) describes it.
+
 The compiled body holds several parts of the record at once: the code
 buffer, a table that grows, one that loses a row, or the scalar fields.
 `run_procedure` in [Wasm.bend](../src/Wasm.bend) opens one of them at a
@@ -2067,6 +2073,13 @@ A single receipt with such a call says so, and claims nothing until
 the two proofs. The summary doesn't count a caller whose function has no
 full proof in the archive.
 
+A [partial proof](#proofs-without-the-total-statement) can use another
+function's full proof too. That proof shows for all inputs that the code
+gives every answer of its source, also where the entry condition fails, so
+the caller has no condition to prove. `--check-known` compares only these
+calls and takes partial callers. It refuses a partial proof of the called
+function.
+
 A condition can use the answers too. `["answer", ["weight", "b", "i"]]` is
 the number that the call returns. `["after", ["mark", "b", "i", "k"], C]`
 states C for the records after the call. A name before C stands for the
@@ -2116,8 +2129,10 @@ first and changes other columns of its rows, so the chain stays the same.
 The functions that write a number into code have a loop too. It shifts a
 64-bit number by seven bits in each round, so its fixed limit of ten rounds
 is always enough.
+A called function with a proof of its own has the limits of that proof.
 [`examples/agreed.json`](../examples/agreed.json) lists the compiler functions
-that are proved this way. They are not in the compiler plan and not in its
+that are proved this way. Four of them use the own proof of a function that they
+call. Their test proves these functions again and compares the two. They are not in the compiler plan and not in its
 count. The module check refuses such a proof in a check of calls, and
 counts it apart elsewhere.
 

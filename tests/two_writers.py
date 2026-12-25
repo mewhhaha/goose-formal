@@ -1,0 +1,180 @@
+"""Prove, run and change functions that write several records."""
+import copy
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from changes import checked_rows, reject_wasm
+from trusted import capture, kernel
+from trusted.layout import audit_layout
+
+FOLDER = ROOT / "examples/two_writers"
+# The place of each written record among the records, then the number of fields before it and where its bytes start.
+JOINED = {"link": [(0, 0, 0), (1, 3, 40)], "enter": [(0, 0, 0), (1, 3, 24)], "trade": [(0, 0, 0), (2, 3, 40), (3, 6, 64)]}
+WASM = {
+    "link": [
+        ("store the first number as the last one", "2009210a2003200a3703000c01", "2009210a2003200a3703080c01"),
+        ("store the last number in the other record", "2001210320032009370308", "2000210320032009370308"),
+        ("link another row", "2009200a42", "200a200a42"),
+        ("copy a part of the row", "4111fc0a0000", "4110fc0a0000")],
+    "enter": [
+        ("clear the flag", "4101210720062007", "4100210720062007"),
+        ("test the last number", "20002903102004", "20002903082004"),
+        ("read the count of the wrong record", "2001290300210520062005", "2000290300210520062005"),
+        ("store the count in the first field", "20062005370310", "20062005370300")],
+    "trade": [
+        ("test the flag of the wrong record", "20012d0008", "20002d0008"),
+        ("take a row of the other array", "200341086a220628021445047e", "2000410c6a220628021445047e"),
+        ("exchange two numbers of the last record", "20052007370310", "20052007370308")],
+}
+# The address of an earlier record and the offset that the machine gives to a field of a later one.
+CROSSED = {
+    "link": ("2001210320032009370308", "2000210320032009370330"),
+    "enter": ("20062005370310", "20012005370330"),
+    "trade": ("20012d0008", "20002d0048"),
+}
+REFUSED = """
+struct Row { next: i64, key: i64, on: bool }
+struct Ends { first: i64, last: i64, count: i64 }
+root struct Book { count: i64, open: bool, rows: Row[>..] }
+root struct Log { last: i64, bytes: u8[>..] }
+fn note(e: Ends&, v: i64) { if v > e.last { e.last = v; } e.count = v; }
+fn fine(b: Book&, e: Ends&, i: i64) { b.rows[i].next = e.last; if b.open { e.last = i; } b.count = i; }
+fn alike(a: Book&, b: Book&, i: i64) { a.rows[i].next = b.count; if b.open { b.count = i; } a.count = i; }
+fn beside(a: Book&, b: const Book&, e: Ends&, i: i64) { a.rows[i].next = b.count; if b.open { e.count = i; } a.count = i; }
+fn called(b: Book&, e: Ends&, i: i64) { b.rows[i].next = e.last; if b.open { note(e, i); } b.count = i; }
+fn bytes(b: Book&, g: Log&, i: i64) { b.rows[i].next = g.last; g.bytes.push(i as! u8); g.bytes.push(7); b.count = i; }
+fn turns(b: Book&, e: Ends&, i: i64) { for k in 0..b.rows.len { if k > i { e.last = k; } b.rows[k].next = i; } }
+fn held(b: Book&, e: Ends&, i: i64) { let r: const Row& = b.rows[i]; b.rows[i].next = e.last; e.last = r.next; b.count = i; }
+"""
+WHY = {"fine": None, "alike": "records of different types", "beside": "records of different types",
+       "called": "a writer called beside several written records", "bytes": "", "turns": "",
+       "held": "borrowed from a table that changes"}
+
+
+def reject(label, action):
+    try:
+        action()
+    except (ValueError, KeyError):
+        return
+    raise AssertionError(f"accepted {label}")
+
+
+def forged(folder, receipt):
+    """The replay check places the fields of every written record itself."""
+    name, records = receipt["function"], [i for i, _, _ in JOINED[receipt["function"]]]
+    archived, signature = json.loads((folder / "capture.json").read_bytes()), receipt["signature"]
+    text = (folder / "Proof.bendtt").read_text()
+    entry = archived["functions"][0]
+    assert capture.joined_records(entry) == records
+    assert [(i, capture.ordinal_shift(entry, i), capture.offset_base(entry, i)) for i in records] == JOINED[name]
+    assert kernel.joined_records(entry) == JOINED[name]
+
+    def audit(change=lambda emission, target: None, text=text):
+        cap, sig, target = (copy.deepcopy(x) for x in (archived, signature, receipt["wasm"]))
+        for source in (cap["functions"][0], sig):
+            change(source["emission"], target)
+        kernel.audit_inputs(text, sig, cap, name, target)
+
+    audit()
+    others = {"a record less": records[:-1], "another order": records[::-1], "a record twice": [*records, records[-1]],
+              "no list": 1, "a missing record": [*records, 9], "one that is only read": sorted({*records, *range(records[-1] + 2)})}
+    for label, listed in others.items():
+        reject(label, lambda: audit(lambda emission, target: emission.update(joined=listed)))
+    reject("no joined records", lambda: audit(lambda emission, target: emission.pop("joined")))
+    reject("a call beside them", lambda: audit(
+        lambda emission, target: emission.update(calls=[{"function": 1, "kind": "whole", "fields": []}])))
+    reject("a changed field of another record", lambda: audit(
+        lambda emission, target: emission.update(stores=[k + 1 for k in emission["stores"]])))
+    if entry["emission"]["rows"]:
+        # The room for a new row belongs to one array of one record.
+        reject("room in another record", lambda: audit(
+            lambda emission, target: target["procedure"].update(rows=[[at + 1, n] for at, n in target["procedure"]["rows"]])))
+    # The terms of the input: where a later record starts, and what its own local holds.
+    later = JOINED[name][-1][2]
+    place = f"(.Wasm_3a_Record, (x{{}}, ({kernel.nat(later, 8191)}, ("
+    starts = [m for i in range(40) for m in re.finditer(re.escape(place.format(i)), text)]
+    assert starts, "the last written record starts behind the others"
+    wrong = kernel.nat(later + 8, 8191)
+    for m in starts:
+        moved = m[0].replace(kernel.nat(later, 8191), wrong)
+        reject("a later record at another place", lambda: audit(text=text[:m.start()] + moved + text[m.end():]))
+    # The statement about the code names how many fields each record has.
+    def sizes(change):
+        listed = [n + change for n in capture.joined_sizes(entry)]
+        return f"run__joined +{kernel.vector(kernel.nat(n, 8191) for n in listed)}"
+    assert sizes(0) in text
+    with tempfile.TemporaryDirectory() as work:
+        case = Path(work) / "proof"
+        shutil.copytree(folder, case)
+        check = lambda: kernel.audit(case, receipt["wasm"], signature, name, receipt.get("contracts"),
+                                     partial=receipt.get("partial", False))
+        check()
+        (case / "Proof.bendtt").write_text(text.replace(sizes(0), sizes(1)))
+        reject("another number of fields", check)
+    print(name, "rejected", len(others) + 4 + len(starts) + bool(entry["emission"]["rows"]), "other places of its written records")
+
+
+def crossed(folder, receipt):
+    """In the machine's list the next record follows. The code must not use that."""
+    data, target = (folder / "Module.wasm").read_bytes(), receipt["wasm"]
+    functions = json.loads((folder / "capture.json").read_bytes())["functions"]
+    start, end = target["instruction_offset"], target["end_offset"]
+    old, new = map(bytes.fromhex, CROSSED[receipt["function"]])
+    assert data[start:end].count(old) == 1
+    audit_layout(data, target, functions)
+    try:
+        audit_layout(data[:start] + data[start:end].replace(old, new) + data[end:], target, functions)
+    except ValueError as error:
+        assert "a load or a store leaves its record" in str(error), error
+    else:
+        raise AssertionError("accepted an address behind the end of a record")
+
+
+def refused(work, compiler):
+    """Both readers refuse what the machine does not run beside several written records."""
+    path = work / "refused.goose"
+    path.write_text(REFUSED)
+    ir = json.loads(subprocess.check_output([compiler, "--library", "--check", "--dump-ir", path]))
+    words = {t["id"]: t["text"] for t in ir["tokens"]}
+    roots = {words[n["token"]]: n["id"] for n in ir["nodes"] if n["kind"] == 3}
+    for name, why in WHY.items():
+        second = subprocess.run([ROOT / "gooxedo", "model", "--library", path, name], capture_output=True)
+        try:
+            capture.capture_root(ir, roots[name])
+            error = None
+        except ValueError as refusal:
+            error = str(refusal)
+        assert (error is None) == (why is None) == (second.returncode == 0), (name, error, second.stderr)
+        assert why is None or why in error, (name, error)
+    print("Refused", len(WHY) - 1, "functions that write several records")
+
+
+def verify():
+    output = subprocess.check_output(
+        [ROOT / "gooxedo", "batch", FOLDER / "pairs.goose", FOLDER / "plan.json", "--wasm", "-O2"], text=True)
+    # The program's main function has no proof, so there is no list of the whole module.
+    receipts = [Path(line) for line in output.splitlines() if line.endswith("receipt.json")]
+    assert len(receipts) == len(WASM)
+    for path in receipts:
+        folder = path.parent
+        subprocess.run([ROOT / "gooxedo", "replay", path, "--require-current"], check=True)
+        receipt = json.loads((folder / "receipt.json").read_bytes())
+        subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
+        checked_rows(folder)
+        forged(folder, receipt)
+        crossed(folder, receipt)
+        reject_wasm(folder, receipt, WASM[receipt["function"]], "ran")
+
+
+if __name__ == "__main__":
+    verify()
+    with tempfile.TemporaryDirectory() as temporary:
+        refused(Path(temporary), os.environ["GOOSEW"])

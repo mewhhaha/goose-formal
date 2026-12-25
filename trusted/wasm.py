@@ -5,13 +5,13 @@ The section boundaries, symbol association, function type and ABI are trusted.
 """
 
 from dataclasses import dataclass
-from itertools import product
+from itertools import accumulate, product
 from pathlib import Path
 import re
 
 from . import procedure
-from .capture import (TEXT_LIMIT, by_value, called_queries, capture_root, chain, holds_variables, leaves, limited_queries, nested_entry, nested_queries,
-                      new_columns, output_bytes, packed_bytes, places, projected_records, read_only, record_positions, row,
+from .capture import (TEXT_LIMIT, by_value, called_queries, capture_root, chain, holds_variables, joined_records, leaves, limited_queries, nested_entry, nested_queries,
+                      new_columns, offset_base, output_bytes, packed_bytes, places, projected_records, read_only, record_positions, row,
                       self_calls, value_positions)
 from .known import ANSWERS, known_needs
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
@@ -766,29 +766,33 @@ class Target:
             a = flag["address"]
             expect(a < 1 << 20, "global address exceeds three signed LEB groups")
             locals_ = f"W.FlagAt{{{a & 127}n, {a >> 7 & 127}n, {a >> 14}n, p{i}, {locals_}}}"
-        first = 0
         slots, shown, twice = {}, {}, set()
         root = capture.evidence["functions"][0]
-        for index, layout in enumerate(capture.records):
+        joined, starts = joined_records(root), [0, *accumulate(len(leaves(layout)) for layout in capture.records)]
+        for index, layout in reversed(list(enumerate(capture.records))) if joined else enumerate(capture.records):
             writable = ((not capture.results or capture.receiver is not None or capture.rebuild or capture.placed) and capture.report is None and not capture.emission and not capture.evidence["functions"][0].get("guarded_push")
                         and not capture.writer and not (capture.link and index == 0) and (capture.revision is None or capture.slice_edit)
                         and capture.receiver in (None, index) and (not capture.stores or index in capture.stores)
                         and not read_only(layout))
             cells = inner = "W.Unknown{}"
+            if index in joined and index != joined[-1]:
+                cells = listed
             stored = None
-            order = list(enumerate(leaves(layout), first))
+            order = list(enumerate(leaves(layout), starts[index]))
             if capture.evidence["functions"][0].get("guarded_push"):
                 # The machine starts from the reserved table of the first cell.
                 order.sort(key=lambda item: not item[1].get("table", {}).get("append"))
             moved = dict(places(layout, self.metadata["variable_step"])) if layout.get("variables") else {}
             for i, field in reversed(order):
                 offset = moved[1024 + field["offset"]] if moved else field["offset"]
+                if index in joined:
+                    offset += offset_base(root, index)
                 if table := field.get("table"):
                     columns = column_slots(table["columns"])
-                    if "procedure" in self.metadata and index != capture.written:
+                    if "procedure" in self.metadata and index != capture.written and index not in joined:
                         pass
                     elif "procedure" in self.metadata:
-                        count = dict(self.metadata["procedure"]["rows"]).get(field["offset"], 0)
+                        count = dict(self.metadata["procedure"]["rows"]).get(offset, 0)
                         if count > 1:
                             columns = f"W.Batch{{{count}n, {columns}}}"
                         if count:
@@ -817,7 +821,7 @@ class Target:
                         params[i] = "+" + params[i]
                         # Only one byte field of a record is open for writing.
                         written = root.get("emission", {})
-                        fixed = "steps" in written and index == capture.written and field["ordinal"] != written.get("code")
+                        fixed = "steps" in written and (index == capture.written or index in joined) and field["ordinal"] != written.get("code")
                         slot = f"W.{'DirectSlice' if fixed else 'Packed'}{{data{i}, S.count(p{i}), p{i}}}"
                     else:
                         slot = f"W.Rows{{data{i}, {table['stride']}n, {columns}, p{i}}}"
@@ -840,11 +844,18 @@ class Target:
             if stored is not None:
                 expect(not writable, "stored reference in a written record")
                 cells = f"W.Cell{{{stored}n, W.Record{{inner{index}, 0n, {inner}}}, {cells}}}"
-            if "procedure" in self.metadata and index != capture.written:
+            at = 0
+            if index in joined:
+                # The first local holds the fields of all written records. The code opens a part before it uses an address.
+                expect(stored is None, "stored reference in a written record")
+                at, listed = offset_base(root, index), cells
+                if index != joined[0]:
+                    cells = "W.Unknown{}"
+            elif "procedure" in self.metadata and index != capture.written:
                 cells = f"W.ReadOnly{{{cells}}}"
             shape = "Mutable" if writable else "Record"
             base = capture.record_pointers[index]
-            address = f"W.{shape}{{{base}, 0n, {cells}}}"
+            address = f"W.{shape}{{{base}, {at}n, {cells}}}"
             if index in capture.stores:
                 address = f"W.Owned{{{capture.stores.index(index)}n, {address}}}"
             slots[capture.record_positions[index]] = address
@@ -854,7 +865,7 @@ class Target:
                 slots[root["same"][0]] = table
                 # Its inputs now occur twice.
                 twice = set(re.findall(r"\w+", table))
-            first += len(leaves(layout))
+        first = starts[-1]
         for i, t in enumerate(parameters[:ordinary]):
             if (capture.reference and i == 1) or i < first or t == ANSWERS:
                 continue

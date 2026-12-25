@@ -1669,6 +1669,40 @@ symbol. The
 and its compiled code with one changed instruction. They also change the
 recorded source of a row copy and check that the replay refuses it.
 
+### Several written records
+
+A function that is read one statement at a time may write several records,
+such as `check_binding_push(c: Checker&, list: CheckList&, value)`, which adds a
+row to one record and stores its place in the other. Each statement
+updates the record that it names, and the model gives all written records, in
+the order of the parameters, after the returned number if there is one.
+
+`run_joined` in [`Wasm.bend`](../src/Wasm.bend) keeps the machine for one record.
+Its list of fields holds the written records one after the other. The fields
+of a later record start behind the last byte of the ones before it, both in
+their offsets and in their numbers, and its local starts at that offset.
+`split_records` takes the result apart again. [kernel.py](../trusted/kernel.py)
+takes each field's offset and the length of each record from the archived
+declarations.
+
+In this list an address that runs over the end of one record reaches the next
+one, which doesn't have to stand there in memory. [reach.py](../trusted/reach.py)
+therefore follows every record address through the compiled code, also into
+the helpers that the machine enters. The address may be moved by a constant,
+loaded from, stored to, compared for equality, copied, and passed on. Every move and
+every access has to stay in the bytes of its record. All other uses are refused.
+The compiler and each replay run this check. [Its test](../tests/reach.py)
+compares it with a separate model on random bodies.
+
+Each record has a type of its own, and the proof assumes that they lie apart in
+memory, with all their arrays. A caller must not pass a row of one written
+record as another record. A call of a writer, a loop, and code appended to a
+buffer are refused beside several written records.
+[Small functions](../examples/two_writers/pairs.goose) let an array of either record
+grow, exchange numbers between two arrays, and return a number. The
+[tests](../tests/two_writers.py) change the compiled code and the places of the
+records.
+
 ## Integer reads
 
 `make words` checks the compiled integer readers against a

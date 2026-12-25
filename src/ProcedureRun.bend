@@ -40,6 +40,19 @@ def opened_beside(+at: Nat, +depth: Nat, +body: W.Code, +ls: W.Locals, +m: Nat, 
   {W.run_beside(at,depth,body,ls,m,plan,keys,room,limit) == to : S.Value}:
   joined(depth,body,ls,W.get(ls,at),m,plan,keys,room,limit,record,offset,value,rest,to,input,fits,run)
 
+# The same for several written records, whose joined result is taken apart.
+def opened_joined(+sizes: List<&2,Nat>, +at: Nat, +depth: Nat, +body: W.Code, +ls: W.Locals, +m: Nat, +plan: W.Plan, +keys: List<&2,Nat>, +room: Nat, +limit: Nat,
+           +record: Nat, +offset: Nat, +value: W.Slot, +rest: W.Slot, +to: S.Value,
+           input: {W.get(ls,at) == W.Record{record,0n,W.Cell{offset,value,rest}} : W.Slot},
+           fits: {Nat.is_le(W.stack_need(body),limit) == True{} : Bool},
+           run: {W.split_records(sizes,begun(depth,body,ls,m,plan,keys,room,limit,record,W.Cell{offset,value,rest})) == to : S.Value}) ->
+  {W.run_joined(sizes,at,depth,body,ls,m,plan,keys,room,limit) == to : S.Value}:
+  +whole : S.Value = begun(depth,body,ls,m,plan,keys,room,limit,record,W.Cell{offset,value,rest})
+  %Equal.sym(S.Value,W.run_beside(at,depth,body,ls,m,plan,keys,room,limit),whole,
+      opened_beside(at,depth,body,ls,m,plan,keys,room,limit,record,offset,value,rest,whole,input,fits,{==})) :
+    {W.split_records(sizes,_) == to : S.Value}
+  run
+
 def opened_module(+depth: Nat, +body: W.Code, +ls: W.Locals, +m: Nat, +plan: W.Plan, +keys: List<&2,Nat>, +room: Nat, +limit: Nat,
            +record: Nat, +offset: Nat, +value: W.Slot, +rest: W.Slot, +to: S.Value,
            input: {W.module_record(ls) == W.Record{record,0n,W.Cell{offset,value,rest}} : W.Slot},

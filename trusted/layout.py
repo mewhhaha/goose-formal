@@ -9,7 +9,9 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 
 from . import binary
-from .capture import TEXT_LIMIT, TYPES, borrows, holds_variables, parameter_name, row
+from .capture import (TEXT_LIMIT, TYPES, borrows, holds_variables, joined_records, parameter_name, projected_records,
+                      record_positions, row)
+from .reach import stays_inside
 
 
 def expect(ok, why):
@@ -550,6 +552,16 @@ def audit_layout(module, target, functions):
                "saved literal differs from the module data section")
     step = parsed.variable_step([target, *target.get("callees", [])]) if holds_variables(functions[0]) else None
     expect(target.get("variable_step") == step, "offsets of the module variables do not fit the code")
+    if joined := joined_records(functions[0]):
+        # The machine lists the fields of these records one after the other.
+        expect(not holds_variables(functions[0]) and "result_abi" not in target,
+               "unsupported code beside several written records")
+        records, positions = projected_records(functions[0]), record_positions(functions[0])
+        entered = {entry["function_index"] for entry in [target, *target.get("callees", [])]}
+        for i in entered:
+            parsed.body(i)
+        stays_inside(parsed.checked, target["function_index"], {positions[i]: records[i]["bytes"] for i in joined}, entered,
+                     target.get("empty_channels") is True)
     pages = False
     for position, entry in enumerate([target, *target.get("callees", [])]):
         reader, actual, fields = parsed.body(entry["function_index"])

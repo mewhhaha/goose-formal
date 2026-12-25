@@ -25,7 +25,7 @@ import proof_search
 import proof_writers
 from tools import ci_timing, extractor, workers
 from trusted import bend as elaborator, byte_machine, modulecheck, syntax
-from trusted.capture import Selector, by_value, capture_root, described, holds_variables, places, query_bound, replay_rows
+from trusted.capture import Selector, by_value, capture_root, described, holds_variables, joined_records, places, query_bound, replay_rows
 from trusted.contracts import describe, read_contracts, render, return_value, unique_keys
 from trusted.kernel import VERDICT, audit, digest, kernel_check, kernel_path
 from trusted.layout import checked_indices, layout
@@ -1027,7 +1027,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         if by_value(layout) and "steps" in (captured.emission or {}):
             receipt["assumptions"].append(
                 f"The {position} {layout['name']} value arrives as the address of a complete, live copy that stays "
-                "constant during the call. It lies apart from the written record, its tables and their free space, and from scratch. "
+                "constant during the call. It lies apart from every written record, its tables and their free space, and from scratch. "
                 f"Its projected inputs in declaration order are {description or 'empty'}.")
             continue
         if by_value(layout):
@@ -1064,9 +1064,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         taken = procedure["pops"] if procedure else []
         cleared = procedure.get("clears", []) if procedure else []
 
-        def changed(i):
-            return any(captured.fields[i] is f for f in captured.written_fields)
-
+        lost = {i for i, f in captured.written_places.items() if f["ordinal"] in {*taken, *cleared}} if procedure else set()
         for i, table in captured.tables.items():
             if table["row"] == 6 and not table.get("revise"):
                 output = captured.emission and captured.fields[i] is captured.code_field
@@ -1075,12 +1073,13 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 receipt["assumptions"].append(f"p{i} is a live byte buffer in element order. {effect}")
                 continue
             columns = ", ".join(f"{c['name']} at ordinal {c['ordinal']}" for c in table["columns"])
-            access = "writable exclusive" if table.get("append") or table.get("revise") or table.get("grow") or captured.link or changed(i) and captured.fields[i]["ordinal"] in {*taken, *cleared} else "read-only"
+            access = "writable exclusive" if table.get("append") or table.get("revise") or table.get("grow") or captured.link or i in lost else "read-only"
             receipt["assumptions"].append(
                 f"p{i} is a live {access} table of rows in declaration order. "
                 f"Each observed scalar has its declared bit width. Missing trailing values denote zero. "
                 f"Observed columns are {columns or 'none'}.")
-        if procedure and len(captured.records) > 1:
+        joined = [f"{declared(captured.record_positions[i])}" for i in joined_records(captured.evidence["functions"][0])]
+        if procedure and len(captured.records) > 1 and not joined:
             if captured.records[captured.written].get("variables"):
                 receipt["assumptions"].append("Only the module variables are written, and no record parameter.")
             else:
@@ -1088,7 +1087,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                     f"Record parameter {declared(captured.record_positions[captured.written])} is exclusive and the only one that "
                     "is written. Its fields, table headers and table contents, with their free space, are disjoint from "
                     "every other record parameter and everything behind it.")
-        if procedure:
+        if procedure and not joined:
             receipt["assumptions"].append(
                 ("The result pairs the returned number with the " if captured.results else "The result is the ")
                 + ("record module" if captured.records[captured.written].get("variables") else "receiver")
@@ -1229,6 +1228,13 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "pairwise disjoint and disjoint from every other input. Table lengths are unchanged. "
                 "The result pairs the final projections of these records in parameter order, "
                 "including records that a path leaves unchanged.")
+        elif joined:
+            receipt["assumptions"].append(
+                f"Record parameters {', '.join(joined[:-1])} and {joined[-1]} are exclusive and the only ones that are written. "
+                "They lie apart from each other, so none is a part of another or of a row of its tables. Their fields, table "
+                "headers and table contents, with their free space, are pairwise disjoint and disjoint from every other record "
+                "parameter and everything behind it. The result holds the final projections of these records in parameter order, "
+                "including one that a path leaves unchanged" + (", behind the returned number." if captured.results else "."))
         elif (not captured.results or captured.receiver is not None) and len(captured.records) > 1:
             if procedure:
                 writable = captured.written
@@ -1309,7 +1315,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                 "disjoint and within fewer than 65536 pages.")
         elif "steps" in (captured.emission or {}) and "code" not in captured.emission:
             receipt["assumptions"].append(
-                "The scalar fields, table headers, rows and allocator metadata of the written record are "
+                "The scalar fields, table headers, rows and allocator metadata of " + ("each" if joined else "the") + " written record are "
                 "pairwise disjoint and disjoint from scratch and every other input.")
         elif captured.writer or captured.emission:
             capacity = str(receipt["wasm"]["spare_bytes"])
@@ -1373,8 +1379,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
         if procedure and target is not None:
             free = dict(receipt["wasm"]["procedure"]["rows"])
             for i, table in captured.tables.items():
-                field = captured.fields[i]
-                if not changed(i):
+                if not (field := captured.written_places.get(i)):
                     continue
                 if count := free.get(field["offset"]):
                     receipt["assumptions"].append(
@@ -1656,7 +1661,7 @@ def rebuild_inventory(path, archive):
 
 
 @ci_timing.phase("replay")
-def replay_module(path, archive, kernel_only, current, check_calls, plan=None, *, check_group=False):
+def replay_module(path, archive, kernel_only, current, check_calls, plan=None, *, check_group=False, check_known=False):
     rebuilt = rebuild_inventory(path, archive)
     paths = [modulecheck.member(path.parent, fn["root"]) for fn in rebuilt["functions"]]
     records = list(independent(lambda item: audit_archive(item, kernel_only, current), paths))
@@ -1675,6 +1680,8 @@ def replay_module(path, archive, kernel_only, current, check_calls, plan=None, *
         extracted = [(*job[:3], fresh) for job, fresh in zip(extracted, replayed, strict=True)]
     if check_calls or check_group:
         print(*modulecheck.call_obligations(path.parent, rebuilt, group=check_group), sep="\n")
+    if check_known:
+        print(*modulecheck.known_obligations(path.parent, rebuilt), sep="\n")
     report_reference(records)
     modulecheck.summarize(archive)
     print("BendTT module replay passed without recompilation." if kernel_only else "Full module replay passed.")
@@ -1770,7 +1777,7 @@ def compare_program(command, path, archive):
             "function_bindings": len(expected)}
 
 
-def verify_batch(requests, extractions, archive, progress, wasm, tree, complete, check_calls, *, check_group=False):
+def verify_batch(requests, extractions, archive, progress, wasm, tree, complete, check_calls, *, check_group=False, check_known=False):
     def verify_one(job):
         request, extraction = job
         return verify(*extraction, request.proofs, request.contracts, archive, progress)
@@ -1781,13 +1788,15 @@ def verify_batch(requests, extractions, archive, progress, wasm, tree, complete,
     for result in workers.settled(outcomes, ValueError):
         report(*result)
     if archive:
-        return index_batch(archive, wasm, tree, complete, check_calls, check_group)
+        return index_batch(archive, wasm, tree, complete, check_calls, check_group, check_known)
 
 
-def index_batch(archive, wasm, tree, complete, check_calls, check_group):
+def index_batch(archive, wasm, tree, complete, check_calls, check_group, check_known=False):
     index = modulecheck.inventory(archive, wasm, tree, complete)
     if check_calls or check_group:
         print(*modulecheck.call_obligations(archive, index, group=check_group), sep="\n")
+    if check_known:
+        print(*modulecheck.known_obligations(archive, index), sep="\n")
     path = archive / "module.json"
     path.write_text(json.dumps(index, indent=2, ensure_ascii=False) + "\n")
     modulecheck.summarize(index)
@@ -2055,10 +2064,10 @@ def replay_projection(path, saved, label, model):
     print(f"Replayed {count} {'proof' if count == 1 else 'proofs'} for {label}.")
 
 
-def replay(path, kernel_only, current, check_calls=False, checkout=None, *, check_group=False):
+def replay(path, kernel_only, current, check_calls=False, checkout=None, *, check_group=False, check_known=False):
     archive = json.loads(path.read_text(), object_pairs_hook=unique_keys)
-    if (check_calls or check_group) and archive["format"] not in (modulecheck.FORMAT, modulecheck.TREE_FORMAT):
-        flag = "--check-group" if check_group else "--check-calls"
+    if (check_calls or check_group or check_known) and archive["format"] not in (modulecheck.FORMAT, modulecheck.TREE_FORMAT):
+        flag = "--check-group" if check_group else "--check-known" if check_known else "--check-calls"
         raise ValueError(f"{flag} requires a module receipt")
     if archive["format"] == modulecheck.COMPILER_REPORT:
         if kernel_only:
@@ -2068,7 +2077,7 @@ def replay(path, kernel_only, current, check_calls=False, checkout=None, *, chec
     if checkout:
         raise ValueError("--checkout applies only to compiler reports")
     if archive["format"] in (modulecheck.FORMAT, modulecheck.TREE_FORMAT):
-        return replay_module(path, archive, kernel_only, current, check_calls, check_group=check_group)
+        return replay_module(path, archive, kernel_only, current, check_calls, check_group=check_group, check_known=check_known)
     for label, model in projection_models().items():
         if label in ("bitwise", "division") and archive["format"] == model.Legacy.FORMAT:
             model = model.Legacy
@@ -2166,6 +2175,8 @@ def call_flags(cmd):
                         help="require complete coverage and match calls across the module")
     checks.add_argument("--check-group", action="store_true",
                         help="require every captured callee in the selected proofs, allowing unrelated gaps")
+    checks.add_argument("--check-known", action="store_true",
+                        help="compare only the calls that use a function's own proof, also for partial proofs")
 
 
 def main():
@@ -2572,7 +2583,7 @@ def main():
         return
     if args.command == "replay":
         replay(args.receipt.resolve(), args.kernel_only, args.require_current, args.check_calls, args.checkout,
-               check_group=args.check_group)
+               check_group=args.check_group, check_known=args.check_known)
         return
     if args.command == "survey":
         survey(args.source.resolve(), args.tree.resolve() if args.tree else None, args.O, args.json, args.library)
@@ -2600,7 +2611,7 @@ def main():
                 progress = checkpoints.Checkpoints(BUILD, args.resume)
             complete = args.complete or args.check_calls
             tree = args.coverage.resolve() if args.coverage else None
-            if args.check_group and tree is None:
+            if (args.check_group or args.check_known) and tree is None:
                 tree = source.parent
             if complete or tree:
                 BUILD.mkdir(exist_ok=True)
@@ -2630,7 +2641,8 @@ def main():
 
         verify_batch(requests, extractions, archive, progress, args.wasm, tree, complete,
                      args.command == "batch" and args.check_calls,
-                     check_group=args.command == "batch" and args.check_group)
+                     check_group=args.command == "batch" and args.check_group,
+                     check_known=args.command == "batch" and args.check_known)
 
 
 if __name__ == "__main__":

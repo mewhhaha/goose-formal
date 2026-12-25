@@ -659,6 +659,15 @@ def variable(ls: Locals, +a: Nat, +b: Nat, +c: Nat) -> Slot:
     case _:
       Unknown{}
 
+# The distance between two module variables is not the one in the list of
+# fields. Only an address at its start may be moved beside them.
+def moved_place(at: Nat, ls: Locals, moved: Flow) -> Flow:
+  match at ls:
+    case 0n _: moved
+    case 1n+n SetAt{i, v, prev}: moved_place(1n+n, prev, moved)
+    case 1n+n BaseLocals{}: moved
+    case _ _: Trap{}
+
 # Match the entire initialized interval. The body supplies the packed
 # address and length. Only the module's active segments supply the bytes.
 def read_view(ls: Locals, +a: Nat, +b: Nat, +c: Nat, +n: Nat) -> Slot:
@@ -3143,14 +3152,14 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       Fork{Nat.is_eq(n,8n), Run{ls, Push{Dest{addr, 8n}, s}, state}, Trap{}}
     case Add32{} Push{Small{n}, Push{Ref{location, ptr, data, pos}, s}}:
       Fork{Nat.is_eq(n,8n), Run{ls, Push{Position{}, s}, state}, Trap{}}
-    case Add32{} Push{Flag{True{}}, Push{Mutable{ptr, 0n, fields}, s}}:
-      Run{ls, Push{Mutable{ptr, 1n, fields}, s}, state}
-    case Add32{} Push{Small{n}, Push{Mutable{ptr, 0n, fields}, s}}:
-      Run{ls, Push{Mutable{ptr, n, fields}, s}, state}
-    case Add32{} Push{Large{n}, Push{Mutable{ptr, 0n, fields}, s}}:
-      Run{ls, Push{Mutable{ptr, n, fields}, s}, state}
-    case Add32{} Push{Mask{}, Push{Mutable{ptr, 0n, fields}, s}}:
-      Run{ls, Push{Mutable{ptr, 255n, fields}, s}, state}
+    case Add32{} Push{Flag{True{}}, Push{Mutable{ptr, +at, fields}, s}}:
+      moved_place(at, ls, Run{ls, Push{Mutable{ptr, Nat.add(at,1n), fields}, s}, state})
+    case Add32{} Push{Small{n}, Push{Mutable{ptr, +at, fields}, s}}:
+      moved_place(at, ls, Run{ls, Push{Mutable{ptr, Nat.add(at,n), fields}, s}, state})
+    case Add32{} Push{Large{n}, Push{Mutable{ptr, +at, fields}, s}}:
+      moved_place(at, ls, Run{ls, Push{Mutable{ptr, Nat.add(at,n), fields}, s}, state})
+    case Add32{} Push{Mask{}, Push{Mutable{ptr, +at, fields}, s}}:
+      moved_place(at, ls, Run{ls, Push{Mutable{ptr, Nat.add(at,255n), fields}, s}, state})
     case LoadField{wide, off} Push{Mutable{ptr, at, initial}, s}:
       read_current(Nat.add(at, number(off)), wide, ls, s, state)
     case LoadField{wide, off} Push{Record{ptr, at, fields}, s}:
@@ -3179,14 +3188,14 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       write_current(at, v, False{}, ls, s, state)
     case Store64{} Push{v, Push{Mutable{ptr, at, initial}, s}}:
       write_current(at, v, True{}, ls, s, state)
-    case Add32{} Push{Flag{True{}}, Push{Record{ptr, 0n, fields}, s}}:
-      Run{ls, Push{Record{ptr, 1n, fields}, s}, state}
-    case Add32{} Push{Small{n}, Push{Record{ptr, 0n, fields}, s}}:
-      Run{ls, Push{Record{ptr, n, fields}, s}, state}
-    case Add32{} Push{Large{n}, Push{Record{ptr, 0n, fields}, s}}:
-      Run{ls, Push{Record{ptr, n, fields}, s}, state}
-    case Add32{} Push{Mask{}, Push{Record{ptr, 0n, fields}, s}}:
-      Run{ls, Push{Record{ptr, 255n, fields}, s}, state}
+    case Add32{} Push{Flag{True{}}, Push{Record{ptr, +at, fields}, s}}:
+      moved_place(at, ls, Run{ls, Push{Record{ptr, Nat.add(at,1n), fields}, s}, state})
+    case Add32{} Push{Small{n}, Push{Record{ptr, +at, fields}, s}}:
+      moved_place(at, ls, Run{ls, Push{Record{ptr, Nat.add(at,n), fields}, s}, state})
+    case Add32{} Push{Large{n}, Push{Record{ptr, +at, fields}, s}}:
+      moved_place(at, ls, Run{ls, Push{Record{ptr, Nat.add(at,n), fields}, s}, state})
+    case Add32{} Push{Mask{}, Push{Record{ptr, +at, fields}, s}}:
+      moved_place(at, ls, Run{ls, Push{Record{ptr, Nat.add(at,255n), fields}, s}, state})
     case Load8{} Push{Frame{at}, s}:
       copied(at, False{}, ls, s, state)
     case Load64{} Push{Frame{at}, s}:
@@ -9959,6 +9968,13 @@ def open_output(part: Section, fields: Slot, room: Nat) -> Slot:
     case Buffer{}: open_buffer(fields,room)
     case _: Unknown{}
 
+# The address of a field, in the view that a part opened.
+def table_place(record: Slot, at: Nat) -> Slot:
+  match record:
+    case Record{r,0n,fields}: Record{r,at,fields}
+    case Mutable{r,0n,fields}: Mutable{r,at,fields}
+    case _: Unknown{}
+
 def opened_slot(v: Slot, +record: Slot, +out: Slot) -> Slot:
   match v:
     case Mutable{r,0n,fields}: record
@@ -9976,6 +9992,11 @@ def opened_slot(v: Slot, +record: Slot, +out: Slot) -> Slot:
     case Header{h,_}: Header{h,Unknown{}}
     # No part writes what is held.
     case Record{p,at,Held{fields}}: Record{p,at,Held{fields}}
+    # An address behind the first field, as that of a second written record.
+    case Record{p,1n+at,RowData{_,_}}: Unknown{}
+    case Record{p,1n+at,ReadOnly{_}}: Unknown{}
+    case Record{p,1n+at,_}: table_place(record,1n+at)
+    case Mutable{p,1n+at,_}: table_place(record,1n+at)
     case other: renewed(other,record,out)
 
 def opened_locals(ls: Locals, +record: Slot, +out: Slot) -> Locals:
@@ -10114,6 +10135,7 @@ def procedure_fields(fields: Slot, keys: List<&2,Nat>) -> S.Value:
     case Cell{off,Header{h,DirectSlice{p,n,xs}},rest} key <> more: S.put(key,S.view(xs),procedure_fields(rest,more))
     case Cell{off,Inline{DirectSlice{p,n,xs}},rest} key <> more: S.put(key,S.view(xs),procedure_fields(rest,more))
     case Cell{off,Header{h,Rows{p,w,layout,xs}},rest} key <> more: S.put(key,S.table(xs),procedure_fields(rest,more))
+    case Cell{off,Inline{Rows{p,w,layout,xs}},rest} key <> more: S.put(key,S.table(xs),procedure_fields(rest,more))
     case Cell{off,value,rest} key <> more: S.put(key,scalar(value),procedure_fields(rest,more))
     case Unknown{} Nil{}: S.blank()
     case _ _: S.Fault{}
@@ -10383,13 +10405,6 @@ def sized(plan: Plan, stack: Stack) -> Plan:
   match plan:
     case LendSlices{slices,call}: with_room(call,slice_lengths(slices,stack))
     case other: other
-
-# The address of a field, in the view that a part opened.
-def table_place(record: Slot, at: Nat) -> Slot:
-  match record:
-    case Record{r,0n,fields}: Record{r,at,fields}
-    case Mutable{r,0n,fields}: Mutable{r,at,fields}
-    case _: Unknown{}
 
 def same_header(v: Slot, field: Slot) -> Bool:
   match v field:
@@ -10662,6 +10677,35 @@ def run_module(+depth: Nat, +code: Code, +ls: Locals, +m: Nat, +plan: Plan, +key
 # The others are marked as read only, and stay as they are.
 def run_beside(+at: Nat, +depth: Nat, +code: Code, +ls: Locals, +m: Nat, +plan: Plan, +keys: List<&2,Nat>, +room: Nat, +limit: Nat) -> S.Value:
   procedure_open(depth,code,ls,get(ls,at),m,plan,keys,room,limit)
+
+# The same for several written records. The list of fields holds them one
+# after the other, each from an offset that no address of an earlier one
+# reaches, and the keys of a later one follow all fields of the ones before
+# it. The result takes them apart again.
+def lower_fields(+n: Nat, a: S.Atom) -> S.Atom:
+  match a:
+    case S.Field{+k,v,+rest}: Bool.pick(S.Atom,Nat.is_lt(k,n),S.Field{k,v,lower_fields(n,rest)},lower_fields(n,rest))
+    case _: S.EmptyRecord{}
+
+def upper_fields(+n: Nat, a: S.Atom) -> S.Atom:
+  match a:
+    case S.Field{+k,v,+rest}: Bool.pick(S.Atom,Nat.is_lt(k,n),upper_fields(n,rest),S.Field{Nat.sub(k,n),v,upper_fields(n,rest)})
+    case _: S.EmptyRecord{}
+
+def split_fields(sizes: List<&2,Nat>, +a: S.Atom) -> S.Atom:
+  match sizes:
+    case Nil{}: a
+    case +n <> rest: S.Pair{lower_fields(n,a),split_fields(rest,upper_fields(n,a))}
+
+def split_records(+sizes: List<&2,Nat>, result: S.Value) -> S.Value:
+  match result:
+    case S.Good{S.Pair{number,record}}: S.Good{S.Pair{number,split_fields(sizes,record)}}
+    case S.Good{record}: S.Good{split_fields(sizes,record)}
+    case S.Fault{}: S.Fault{}
+
+def run_joined(+sizes: List<&2,Nat>, +at: Nat, +depth: Nat, +code: Code, +ls: Locals, +m: Nat, +plan: Plan, +keys: List<&2,Nat>,
+               +room: Nat, +limit: Nat) -> S.Value:
+  split_records(sizes,run_beside(at,depth,code,ls,m,plan,keys,room,limit))
 
 # A function can store a floating-point value in its own stack frame and
 # read the bytes back. The frame starts empty and lies above every record,

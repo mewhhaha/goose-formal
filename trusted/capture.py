@@ -6,6 +6,7 @@ Bend interpreter resolves the symbols and executes the captured operations.
 """
 
 from dataclasses import dataclass
+from itertools import accumulate
 import json
 import re
 
@@ -408,6 +409,29 @@ STEP_EFFECTS = ("pushes", "pops", "stores", "revises", "clears")
 def publishes(function):
     """A function that returns one number or Boolean with one updated scalar record."""
     return "receiver" in function and len(function["results"]) == 1
+
+
+def joined_records(function):
+    """The written records of a procedure that writes several, in parameter order. Else an empty list."""
+    return (function.get("emission") or {}).get("joined", [])
+
+
+def ordinal_shift(function, index):
+    """Effects of a later written record are listed behind the fields of the ones before it."""
+    records = projected_records(function)
+    return sum(len(records[i]["fields"]) for i in joined_records(function) if i < index)
+
+
+def joined_sizes(function):
+    """How many fields each of the joined written records declares, without the last one."""
+    records = projected_records(function)
+    return [len(records[i]["fields"]) for i in joined_records(function)[:-1]]
+
+
+def offset_base(function, index):
+    """Where the fields of a later written record start in the machine's list. No offset of an earlier one reaches it."""
+    records = projected_records(function)
+    return sum(records[i]["bytes"] for i in joined_records(function) if i < index)
 
 
 def walk_parameter(function):
@@ -925,6 +949,10 @@ class Capture:
         place = f"{self.record_positions[self.written] - holds_variables(self.evidence['functions'][0])}n, "
         run = ("run_module(" if variables else f"run_looped({place}" if limits else
                "run_procedure(" if len(self.records) == 1 else f"run_beside({place}")
+        if joined := joined_records(self.evidence["functions"][0]):
+            require(not limits, "loops beside several written records")
+            sizes = ", ".join(f"{n}n" for n in joined_sizes(self.evidence["functions"][0]))
+            run = f"run_joined([{sizes}], {place}"
         return (f"W.{run}{how['depth']}n, {args}, {prefix}plan(), {keys}, "
                 f"{', '.join([spare_room(target), str(how['stack']) + 'n', *limits])})")
 
@@ -1277,8 +1305,21 @@ class Capture:
         return emission.get("written", emission.get("record", 0))
 
     @property
+    def written_places(self):
+        """The fields that the machine's record holds, by their place among all observed fields.
+
+        Those of several written records stand one after the other.
+        """
+        root = self.evidence["functions"][0]
+        starts = [0, *accumulate(len(leaves(r)) for r in self.records)]
+        if not joined_records(root):
+            return dict(enumerate(leaves(self.records[self.written]), starts[self.written]))
+        return {at: {**f, "ordinal": ordinal_shift(root, i) + f["ordinal"], "offset": offset_base(root, i) + f["offset"]}
+                for i in joined_records(root) for at, f in enumerate(leaves(self.records[i]), starts[i])}
+
+    @property
     def written_fields(self):
-        return leaves(self.records[self.written])
+        return list(self.written_places.values())
 
     @property
     def code_field(self):
@@ -3302,8 +3343,8 @@ class Projection(KnownCalls, GeneralLoops):
         if self.steps and (not entry["index"] or self.emitting and self.emitting[-1] == key) and not writer:
             changed = {positions[0] if at in entry.get("same", [])[:1] else at for at in self.written_parameters(fn)}
             require(projected and not (offset_ref or word_cell or cells or product or slice_result is not None)
-                    and len(changed) == 1 and changed <= set(positions), "expected one written record")
-            tree = self.procedure(fn, statements, scope, entry, positions.index(*changed) if len(references) > 1 else None)
+                    and changed and (len(changed) == 1 or not entry["index"]) and changed <= set(positions), "expected one written record")
+            tree = self.procedure(fn, statements, scope, entry, sorted(map(positions.index, changed)) if len(references) > 1 else [])
         elif offset_ref:
             entry["offset_ref"] = offset_ref
             tree = self.slice_groups(fn, statements, params, scope)
@@ -4290,7 +4331,7 @@ class Projection(KnownCalls, GeneralLoops):
             steps.append(f"G.Let{{{slot}n, G.Share{{{number}}}, ")
             self.lifted[n["id"]] = slot
 
-    def procedure(self, fn, statements, scope, entry, written=None):
+    def procedure(self, fn, statements, scope, entry, written=()):
         """Run every statement on the record that the ones before it left.
 
         The buffer is closed after every write, so the next event records
@@ -4302,13 +4343,15 @@ class Projection(KnownCalls, GeneralLoops):
         effect = entry["emission"] = {"allocates": False, "procedure": True, "calls": [], "pushes": [], "pops": [], "stores": []}
         if self.steps:
             effect.update(steps=True, revises=[], held=[], appends=[], clears=[])
-        if written is not None:
+        if written:
             records = projected_records(entry)
             require(len({r["element"] for r in records}) == len(records), "expected records of different types")
-            effect["written"] = written
-            self.read_tables.update(slot for i, slot in enumerate(record_slots(entry)) if i != written)
-        receiver = record_slots(entry)[record_output(entry)]
-        self.editable.add(receiver)
+            effect["written"] = written[0]
+            if len(written) > 1:
+                require(self.steps and not holds_variables(entry), "expected one written record")
+                effect["joined"] = written
+            self.read_tables.update(slot for i, slot in enumerate(record_slots(entry)) if i not in written)
+        self.editable.update(record_slots(entry)[i] for i in written or [record_output(entry)])
         # A callee may be read while its caller evaluates an expression.
         outer, self.lifted, self.spent = (self.lifted, self.spent), {}, set()
         tree, room = self.procedure_body(fn, statements, scope, entry, True)
@@ -4317,7 +4360,8 @@ class Projection(KnownCalls, GeneralLoops):
             if key in effect:
                 effect[key] = sorted(set(effect[key]))
         effect["rows"] = sorted([k, v] for k, v in room.items())
-        tables = {f["ordinal"]: f["table"] for f in projected_records(entry)[record_output(entry)]["observed"] if f.get("table")}
+        tables = {ordinal_shift(entry, i) + f["ordinal"]: f["table"] for i in written or [record_output(entry)]
+                  for f in projected_records(entry)[i]["observed"] if f.get("table")}
         if self.steps:
             changed = {*effect["pushes"], *effect["pops"], *effect["revises"], *effect["clears"]}
             for k in effect["revises"]:
@@ -4346,12 +4390,28 @@ class Projection(KnownCalls, GeneralLoops):
                 "unrelated emission table")
         return tree
 
+    def written_place(self, entry, n):
+        """The written record that a statement changes: its layout, its slot and the shift of its effects."""
+        written = joined_records(entry)
+        at = record_output(entry)
+        if written:
+            passed = set()
+            while n["kind"] in (18, 21, 22, 23) and n["left"] >= 0:
+                require(n["id"] not in passed, "cyclic place")
+                passed.add(n["id"])
+                n = row(self.nodes, n["left"])
+            require(n["kind"] == 17 and n["symbol"] in self.bindings, "expected a written record")
+            slot = self.bindings[n["symbol"]]["slot"]
+            require(slot in [record_slots(entry)[i] for i in written], "expected a written record")
+            at = record_slots(entry).index(slot)
+        return projected_records(entry)[at], record_slots(entry)[at], ordinal_shift(entry, at)
+
     def procedure_body(self, fn, statements, scope, entry, final):
         """The value left by a statement list and the rows that it can add.
 
         A final list ends the function. Any other list leaves the record.
         """
-        receiver = record_slots(entry)[record_output(entry)]
+        receivers = [record_slots(entry)[i] for i in joined_records(entry) or [record_output(entry)]]
         scope = dict(scope) if isinstance(scope, dict) else set(scope) if isinstance(scope, set) else list(scope)
         steps, room = [], {}
 
@@ -4365,7 +4425,7 @@ class Projection(KnownCalls, GeneralLoops):
             return tree, room
 
         def answer(value=None):
-            result = f"G.Name{{{receiver}n}}"
+            result = general_loops.state(receivers)
             return result if value is None else f"G.Pair{{{value}, {result}}}"
 
         for at, n in enumerate(statements):
@@ -4432,16 +4492,21 @@ class Projection(KnownCalls, GeneralLoops):
                 trees = [self.procedure_body(fn, arm, scope, entry, False) for arm in arms]
                 for k in {*trees[0][1], *trees[1][1]}:
                     spend({k: max(t[1].get(k, 0) for t in trees)})
-                steps.append(f"G.Let{{{receiver}n, G.Share{{G.If{{{guard}, G.Block{{{trees[0][0]}}}, G.Block{{{trees[1][0]}}}}}}}, ")
+                both = f"G.Share{{G.If{{{guard}, G.Block{{{trees[0][0]}}}, G.Block{{{trees[1][0]}}}}}}}"
+                slot = receivers[0] if len(receivers) == 1 else self.hidden_slot(fn, -1 - n["left"], n)
+                steps.append(f"G.Let{{{slot}n, {both}, ")
+                if len(receivers) > 1:
+                    steps.extend(f"G.Let{{{k}n, {part}, " for k, part in general_loops.parts(receivers, f"G.Name{{{slot}n}}"))
                 continue
             if n["kind"] == 36 and self.steps and row(self.nodes, n["left"])["kind"] in (21, 22) \
                     and 22 in (row(self.nodes, n["left"])["kind"], row(self.nodes, row(self.nodes, n["left"])["left"])["kind"]):
                 # The address of the row is taken before the right side runs.
                 require(n["right"] < 0 or not self.emits(row(self.nodes, n["right"])), "effect in an assignment to a row")
+                _, receiver, shift = self.written_place(entry, row(self.nodes, n["left"]))
                 action = self.edit_action(n, scope, receiver)
                 key = re.match(rf"G\.Update\{{{receiver}n, (\d+)n, G\.Revise\{{", action)
                 require(key, "expected an assignment to a row of the record")
-                entry["emission"]["revises"].append(int(key[1]))
+                entry["emission"]["revises"].append(shift + int(key[1]))
                 steps.append(f"G.Let{{{receiver}n, G.Share{{{action}}}, ")
                 continue
             if n["kind"] == 36 and self.steps and self.changes_local(n):
@@ -4454,14 +4519,15 @@ class Projection(KnownCalls, GeneralLoops):
                     # Goose loads the old value of `+=` before the right side runs.
                     require(token["text"] == "=" or not self.emits(row(self.nodes, n["right"])), "effect in a compound assignment")
                     self.lift(fn, row(self.nodes, n["right"]), scope, entry, steps, spend, whole=True)
-                action = self.edit_action(n, scope, receiver)
-                target, fields = row(self.nodes, n["left"]), projected_records(entry)[record_output(entry)]["fields"]
+                target = row(self.nodes, n["left"])
+                record, receiver, shift = self.written_place(entry, target)
+                action, fields = self.edit_action(n, scope, receiver), record["fields"]
                 key = target["symbol"] if target["kind"] == 21 else row(self.types, target["type_id"])["element"]
                 require(key in fields, "expected a scalar field update")
                 ordinal = fields.index(key)
-                require("table" not in next(f for f in projected_records(entry)[record_output(entry)]["observed"] if f["ordinal"] == ordinal),
+                require("table" not in next(f for f in record["observed"] if f["ordinal"] == ordinal),
                         "expected a scalar field update")
-                entry["emission"]["stores"].append(ordinal)
+                entry["emission"]["stores"].append(shift + ordinal)
                 steps.append(f"G.Let{{{receiver}n, G.Share{{{action}}}, ")
                 continue
             if n["kind"] == 20 and self.builtin(n, "push"):
@@ -4471,7 +4537,8 @@ class Projection(KnownCalls, GeneralLoops):
                         "expected a push of an i64 number")
                 self.lift(fn, item, scope, entry, steps, spend, whole=True)
                 payload = self.push_item(item, table, scope, entry)
-                ordinal = projected_records(entry)[record_output(entry)]["fields"].index(self.field_node(ref))
+                record, receiver, shift = self.written_place(entry, ref)
+                ordinal = record["fields"].index(self.field_node(ref))
                 table["append"] = True
                 if table["fields"] and item["kind"] == 26:
                     for part in chain(self.nodes, item["first"]):
@@ -4482,8 +4549,8 @@ class Projection(KnownCalls, GeneralLoops):
                         entry["packed_constructors"].append(constructor)
                 elif not table["fields"]:
                     table["columns"] = [{"name": "value", "type": table["row"], "offset": 0, "ordinal": 0}]
-                entry["emission"]["pushes"].append(ordinal)
-                spend({ordinal: 1})
+                entry["emission"]["pushes"].append(shift + ordinal)
+                spend({shift + ordinal: 1})
                 steps.append(f"G.Let{{{receiver}n, G.Share{{G.Update{{{receiver}n, {ordinal}n, G.PushRow{{{tab}, {payload}}}}}}}, ")
                 continue
             if n["kind"] == 20 and self.steps and self.builtin(n, "append"):
@@ -4497,9 +4564,10 @@ class Projection(KnownCalls, GeneralLoops):
                 tab, table = self.member(args[0], scope, indexed=True)
                 require(table["row"] == 5 and table["mode"] == "dynamic"
                         and row(self.types, args[0]["type_id"])["flags"] == 0, "expected an exclusive growing array")
-                ordinal = projected_records(entry)[record_output(entry)]["fields"].index(args[0]["symbol"])
+                record, receiver, shift = self.written_place(entry, args[0])
+                ordinal = record["fields"].index(args[0]["symbol"])
                 table["columns"] = [{"name": "value", "type": 5, "offset": 0, "ordinal": 0}]
-                entry["emission"]["pops"].append(ordinal)
+                entry["emission"]["pops"].append(shift + ordinal)
                 steps.append(f"G.Let{{{receiver}n, G.Update{{{receiver}n, {ordinal}n, G.DropRow{{{tab}}}}}, ")
                 continue
             if n["kind"] == 20 and self.steps and self.builtin(n, "clear"):
@@ -4508,12 +4576,13 @@ class Projection(KnownCalls, GeneralLoops):
                 require(len(args) == 1 and n["type_id"] == 0 and n["third"] == n["right"] == n["coerced_type"] == n["captures"] == -1,
                         "expected an array update")
                 tab, table = self.member(args[0], scope, indexed=True)
-                fields = projected_records(entry)[record_output(entry)]["fields"]
+                record, receiver, shift = self.written_place(entry, args[0])
+                fields = record["fields"]
                 require(args[0]["symbol"] in fields and row(self.types, args[0]["type_id"])["flags"] == 0,
                         "expected an exclusive growing array")
                 ordinal = fields.index(args[0]["symbol"])
                 require(tab == f"G.Member{{{receiver}n, {ordinal}n}}", "expected a table of the written record")
-                entry["emission"]["clears"].append(ordinal)
+                entry["emission"]["clears"].append(shift + ordinal)
                 if table["row"] == 6:
                     # Its rows take the place of the view of its bytes.
                     table["clear"] = True
@@ -4529,8 +4598,9 @@ class Projection(KnownCalls, GeneralLoops):
             if n["kind"] == 10 and self.steps and row(self.types, n["type_id"])["kind"] == 7:
                 slot, line = self.bind_row(fn, n, scope)
                 table = self.local_rows[n["symbol"]][0]
-                entry["emission"]["held"] += [f["ordinal"] for f in projected_records(entry)[record_output(entry)]["observed"]
-                                              if f.get("table") is table]
+                entry["emission"]["held"] += [
+                    ordinal_shift(entry, i) + f["ordinal"] for i in joined_records(entry) or [record_output(entry)]
+                    for f in projected_records(entry)[i]["observed"] if f.get("table") is table]
                 steps.append(f"G.Let{{{slot}n, G.Share{{{line}}}, ")
                 continue
             if n["kind"] == 10:
@@ -4604,6 +4674,7 @@ class Projection(KnownCalls, GeneralLoops):
 
     def append_slice(self, call, scope, entry):
         """Append a whole byte slice parameter to a byte field of the record."""
+        require(not joined_records(entry), "an append beside several written records")
         receiver, effect = record_slots(entry)[record_output(entry)], entry["emission"]
         args = list(chain(self.nodes, call["first"]))
         self.record(row(self.nodes, call["left"]))
@@ -4655,6 +4726,7 @@ class Projection(KnownCalls, GeneralLoops):
 
     def instruct(self, fn, node, role, scope, entry, steps, spend, used):
         """Append one call's effect on the receiver. Return the term of its number."""
+        require(not joined_records(entry), "a writer called beside several written records")
         effect, receiver = entry["emission"], record_slots(entry)[record_output(entry)]
         if role != "code":
             self.record(node)

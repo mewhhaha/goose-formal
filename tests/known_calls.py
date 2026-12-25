@@ -95,6 +95,8 @@ def pairs(members):
         "another type of field": (differs, lambda p: record(p)[0].update(type=6)),
         "constant data": ("assumes more than a call can state", put(code, "static_data", {})),
         "another assumption": ("assumes more than a call can state", put(code, "frame_limit", 3)),
+        "a conditional statement": ("for all inputs", lambda p: (p[caller][0].update(partial=True),
+                                                                 p[callee][0]["checks"].update(execution="Requires_3a_entry"))),
         "a cycle": ("rests on itself", lambda p: p[callee][1]["functions"].append({"root": caller, "function": "mark_both"})),
     }
     for name, (message, change) in changes.items():
@@ -138,7 +140,7 @@ def receipts(members, work):
         "other answers": dict(capture=lambda c: c["known"][0].__setitem__(2, 8001)),
         "unlisted answers": dict(capture=lambda c: c.pop("known")),
         "an unknown rule": dict(capture=lambda c: c["known"][0].__setitem__(1, 1)),
-        "a change left out": dict(source=("G.Let{4n, G.Update{4n, 1n, G.Member{8n, 1n}}, ", "", "}}}}}}\n\ndef tree", "}}}}}\n\ndef tree")),
+        "a change left out": dict(source=("G.Let{4n, G.Share{G.Update{4n, 1n, G.Member{8n, 1n}}}, ", "", "}}}}}}\n\ndef tree", "}}}}}\n\ndef tree")),
         "a change of another field": dict(source=("G.Update{4n, 1n, G.Member{8n, 1n}}", "G.Update{4n, 1n, G.Member{8n, 0n}}")),
         "an old field": dict(source=("G.Update{4n, 1n, G.Member{8n, 1n}}", "G.Update{4n, 1n, G.Member{4n, 1n}}")),
         "answers of another function": dict(source=("8000n}", "8001n}")),
@@ -246,10 +248,41 @@ def uncounted(archive):
     assert "Checked 2/" in shown.getvalue() and "2 more use the answers of a function without" in shown.getvalue(), shown.getvalue()
 
 
+def beside_partial(work):
+    """A partial proof can use a function's full proof too, but not the other way round."""
+    caller = {"function": "heaviness", "auto": True, "known": ["weight"]}
+    callee = {"function": "weight", "auto": True}
+    partial = {"partial": True}
+    plan = Path(work) / "partial.json"
+
+    def batch(requests, option):
+        plan.write_text(json.dumps(requests))
+        return command("batch", SOURCE, plan, "--wasm", "-O2", option)
+
+    for requests, option, message in (([caller | partial, callee], "--check-group", "has no statement of when there is an answer"),
+                                      ([caller | partial, callee | partial], "--check-known", "uses an incomplete proof"),
+                                      ([caller | partial], "--check-known", "has no member proof")):
+        done = batch(requests, option)
+        assert done.returncode and message in done.stderr, f"{message}: {done.stdout}{done.stderr}"
+    done = batch([caller | partial, callee], "--check-known")
+    assert done.returncode == 0 and "Compared 1 calls with the called function's own proof." in done.stdout, done.stdout + done.stderr
+    archive = Path(next(line for line in done.stdout.splitlines() if line.endswith("module.json")))
+    done = command("replay", archive, "--check-known")
+    assert done.returncode == 0 and "Compared 1 calls" in done.stdout, done.stdout + done.stderr
+    index = json.loads(archive.read_text())
+    for kept, message in ((2, "1 more without a statement of when"), (1, "1 more use the answers of a function without")):
+        index["functions"] = sorted(index["functions"], key=lambda f: "partial" not in f)[:kept]
+        shown = io.StringIO()
+        with contextlib.redirect_stdout(shown):
+            modulecheck.summarize(index)
+        assert message in shown.getvalue(), shown.getvalue()
+
+
 def check(work):
     planned = json.loads((ROOT / "examples/compiler.json").read_text())
     assert COMPILER == {r["function"] for r in planned if "known" in r}, "list each such function here"
     refusals(work)
+    beside_partial(work)
     archive, members = prove()
     with ThreadPoolExecutor(1) as pool:
         replayed = pool.submit(replay, archive)

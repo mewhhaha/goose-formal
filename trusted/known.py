@@ -307,7 +307,7 @@ class KnownCalls:
             parts = self.known_slot(fn["left"], fn)
             tree = f"G.Pair{{G.First{{G.Name{{{answer}n}}}}, {tree}}}"
         for k in reversed(changed):
-            tree = f"G.Let{{{receiver}n, G.Update{{{receiver}n, {k}n, G.Member{{{parts}n, {k}n}}}}, {tree}}}"
+            tree = f"G.Let{{{receiver}n, G.Share{{G.Update{{{receiver}n, {k}n, G.Member{{{parts}n, {k}n}}}}}}, {tree}}}"
         if number:
             tree = f"G.Let{{{parts}n, G.Share{{G.Second{{G.Name{{{answer}n}}}}}}, {tree}}}"
         return f"G.Block{{G.Let{{{answer}n, {call}, {tree}}}}}"

@@ -73,8 +73,8 @@ def checked_folder(receipt, source, name):
     return receipt.parent
 
 
-def batch(source, plan, only=None):
-    cmd = [CLI, "batch", source, plan, "--wasm", "-O2"]
+def batch(source, plan, only=None, options=()):
+    cmd = [CLI, "batch", source, plan, "--wasm", "-O2", *options]
     requests = json.loads(plan.read_text())
     if only is not None:
         # Keep paths relative to the original plan. Select each root in plan order.
@@ -4265,6 +4265,8 @@ def core_checks(work):
     import record_positions
     import record_values
     import step_rows
+    import two_writers
+    import reach
     import built_records
     import packed_words
     import record_transfer
@@ -4328,6 +4330,9 @@ def core_checks(work):
         (record_positions.positions, work, GOOSEW),
         (record_values.verify,),
         (step_rows.verify,),
+        (reach.check,),
+        (two_writers.verify,),
+        (two_writers.refused, work, GOOSEW),
         (record_values.unsupported, work, GOOSEW),
         (record_values.conditions, work),
         (built_records.copies,),
@@ -4497,16 +4502,23 @@ def row_push(work):
 def agreed(work):
     """Prove the compiler functions of examples/agreed.json, whose code gives every answer
     that the source reaches within its loop limits. Nothing says when there is one."""
-    plan = ROOT / "examples/agreed.json"
-    names = [request["function"] for request in json.loads(plan.read_text())]
-    planned = {request["function"] for request in json.loads(COMPILER_PLAN.read_text())}
-    if repeated := planned & set(names):
+    requests = json.loads((ROOT / "examples/agreed.json").read_text())
+    names = [request["function"] for request in requests]
+    compiler = {request["function"]: request for request in json.loads(COMPILER_PLAN.read_text())}
+    if repeated := compiler.keys() & set(names):
         raise AssertionError(f"proved in full too: {sorted(repeated)}")
-    folders = batch(SELFHOST / "main.goose", plan)
+    # Some of them use the own proof of a function that they call. Prove those again beside
+    # them, so that the two can be compared.
+    called = sorted({name.lstrip("+") for request in requests for name in request.get("known", ())})
+    plan = work / "agreed.json"
+    plan.write_text(json.dumps(requests + [
+        {k: str(ROOT / "examples" / v) if k in ("proofs", "contracts") else v for k, v in compiler[name].items()} for name in called]))
+    folders = batch(SELFHOST / "main.goose", plan, options=["--check-known"])
     for name, folder in folders.items():
-        if json.loads((folder / "receipt.json").read_text()).get("partial") is not True:
-            raise AssertionError(f"{name}: not marked as a partial proof")
-        run("node", ROOT / "tests/wasm.mjs", folder)
+        if json.loads((folder / "receipt.json").read_text()).get("partial") is not (None if name in called else True):
+            raise AssertionError(f"{name}: a full and a partial proof took each other's place")
+        if name in names:
+            run("node", ROOT / "tests/wasm.mjs", folder)
     print(len(names), "more compiler functions give every answer that their source reaches within its loop limits")
 
 
