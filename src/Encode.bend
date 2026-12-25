@@ -169,6 +169,9 @@ def instr(i: W.Instr, +tail: List<&2, Nat>) -> List<&2, Nat>:
       35n <> 0n <> tail
     case W.WriteFrame{}:
       36n <> 0n <> tail
+    # Not a byte, so no compiled code can be the same as this instruction.
+    case W.Known{places,shape,slot,stack}:
+      256n <> tail
     case W.ReadLimit{}:
       35n <> 10n <> tail
     case W.ReadBuckets{}:
@@ -555,6 +558,10 @@ def uses(code: W.Code, +kind: Access) -> Bool:
     case W.Step{W.WriteFrame{},tail}:
       match kind:
         case FramePointer{}: True{}
+        case other: uses(tail,other)
+    case W.Step{W.Known{places,shape,slot,W.Needed{at,keys,rows,k,n}},tail}:
+      match kind:
+        case FramePointer{}: Bool.or(Nat.is_gt(n,0n),uses(tail,FramePointer{}))
         case other: uses(tail,other)
     case W.Step{W.ReadLimit{},tail}:
       match kind:

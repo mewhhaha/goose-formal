@@ -285,6 +285,7 @@ def same(+e: G.Expr,+m: R.Moves,+new: G.Env,+old: G.Env,+p: S.Policy,+ok: {R.goo
     case G.ValidRuns{+a,+b,+c,+d,+e}: refuse(G.ValidRuns{a,b,c,d,e},m,new,old,p,ok)
     case G.RankedPrefix{+a,+b,+c,+d,+e,+f}: refuse(G.RankedPrefix{a,b,c,d,e,f},m,new,old,p,ok)
     case G.Trail{+a,+b,+c,+d,+e,+f,+g}: refuse(G.Trail{a,b,c,d,e,f,g},m,new,old,p,ok)
+    case G.Known{+a,+b,+c}: refuse(G.Known{a,b,c},m,new,old,p,ok)
     case G.Passes{+a,+b,+c,+d,+e,+f,+g}: refuse(G.Passes{a,b,c,d,e,f,g},m,new,old,p,ok)
     case G.Across{+a,+b}: refuse(G.Across{a,b},m,new,old,p,ok)
     case G.Resize{+a,+b}: refuse(G.Resize{a,b},m,new,old,p,ok)

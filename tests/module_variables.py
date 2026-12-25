@@ -124,7 +124,7 @@ def check(goosew):
         path = folder / "variables.goose"
         path.write_text(SOURCE)
         lookup = Selector(json.loads(cli.checked_ir(goosew, path, 2)[2]))
-        requests = [SimpleNamespace(function=name, params=None, returns=None, assumes=None, general=False, partial=False, module=None)
+        requests = [SimpleNamespace(function=name, params=None, returns=None, assumes=None, general=False, partial=False, known=(), module=None)
                     for name in READ]
         # Both source readers and the reader of the compiled code.
         for request, (_, captured, _, _) in zip(requests, cli.extract_many(path, requests, 2), strict=True):

@@ -205,6 +205,7 @@ def clean(ls: W.Locals) -> {W.shared(based(ls)) == W.EmptyPages{} : W.Locals}:
     case W.ImageAt{_,_,_,_,_,_}: {==}
     case W.FlagAt{_,_,_,_,_}: {==}
     case W.VariablesAt{_,_,_}: {==}
+    case W.AnswersAt{_,_,_}: {==}
 
 def vacant(+ls: W.Locals) -> {empty(based(ls)) == True{} : Bool}:
   %Equal.sym(W.Locals,W.shared(based(ls)),W.EmptyPages{},clean(ls)) : {W.pages(W.shared(_)) == True{} : Bool}

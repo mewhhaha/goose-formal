@@ -84,8 +84,9 @@ fn flag_args(shared: const i64[:], has_args: bool, signature: bool, out: u8[>..]
     for sym, i in shared {
         if i > 0 || has_args { out.append(", "); }
         if signature { out.push('+'); }
-        out.append(str("g", sym));
-        if signature { out.append(": Bool"); }
+        // A negative entry stands for the answers of a function with its own proof.
+        out.append(if sym < 0 { str("a", -1 - sym) } else { str("g", sym) });
+        if signature { out.append(if sym < 0 { ": S.Atom" } else { ": Bool" }); }
     }
 }
 
@@ -354,6 +355,7 @@ fn find_same(ir: IR, out: Same[>..]&) {
 
 // The position of such a parameter of f, or -1.
 fn same_position(ir: IR, f: Node) -> i64 {
+    if !ir.steps { return -1; }
     for s in ir.same { if ir.nodes[s.function].symbol == f.symbol { return s.position; } }
     return -1;
 }
@@ -13986,12 +13988,32 @@ fn lower(ir: IR, target: i64, selected: const u8[:], general: bool, out: u8[>..]
     let root = find_function(ir, target, selected);
     // Most graphs read no flags. Re-emit only when the discovery pass
     // found implicit arguments in this definition or a transitive callee.
-    var flags: i64[>..] = [];
+    var facts = Facts { flags: [], fields: [], cleared_bytes: [], known: [], .. };
     var draft: u8[>..] = [];
-    emit_graph(ir, root, [], flags, general, draft);
-    if flags.len == 0 { out.append(draft); return; }
-    var observed: i64[>..] = [];
-    emit_graph(ir, root, flags, observed, general, out);
+    var uses: Detail[>..] = [];
+    for callee in ir.known {
+        // The callee's own model says which fields and flags it uses.
+        var own = Facts { flags: [], fields: [], cleared_bytes: [], known: [], .. };
+        var model: u8[>..] = [];
+        let view = IR { nodes: ir.nodes, tokens: ir.tokens, symbols: ir.symbols, types: ir.types, literals: ir.literals, reports: ir.reports,
+                        steps: callee.steps, known: ir.known[..0], same: ir.same };
+        if same_position(view, ir.nodes[callee.function]) >= 0 {
+            reject(ir, ir.nodes[callee.function], "a called function has a form without an answer");
+        }
+        emit_graph(view, callee.function, [], callee.general, [], own, model);
+        for value in own.flags { uses.push(Detail { callee.function, READS_FLAG, value }); }
+        for value in own.fields { uses.push(Detail { callee.function, USES_FIELD, value }); }
+        for value in own.cleared_bytes { uses.push(Detail { callee.function, CLEARS_BYTES, value }); }
+        if own.byte_field >= 0 { uses.push(Detail { callee.function, WRITES_BYTES, own.byte_field }); }
+        if own.stored_bytes >= 0 { uses.push(Detail { callee.function, STORES_BYTES, own.stored_bytes }); }
+    }
+    emit_graph(ir, root, [], general, uses, facts, draft);
+    if facts.flags.len == 0 && facts.known.len == 0 { out.append(draft); return; }
+    var shared: i64[>..] = [];
+    for callee in facts.known { shared.push(-1 - callee); }
+    shared.append(facts.flags);
+    var observed = Facts { flags: [], fields: [], cleared_bytes: [], known: [], .. };
+    emit_graph(ir, root, shared, general, uses, observed, out);
 }
 
 // Parameter order follows the declaration, including when different
@@ -14114,7 +14136,21 @@ fn emit_helper(ir: IR, index: i64, start: i64, work: Work&, out: u8[>..]&) {
     }
 }
 
-fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, general: bool, out: u8[>..]&) {
+// What a call graph reads and writes: module flags, fields of its records,
+// how it uses their bytes, and the callees with their own proof.
+// One fact about a callee with its own proof.
+struct Detail { owner: i64, kind: i64, value: i64 }
+let READS_FLAG = 0;
+let USES_FIELD = 1;
+let WRITES_BYTES = 2;
+let STORES_BYTES = 3;
+let CLEARS_BYTES = 4;
+
+root struct Facts {
+    flags: i64[>..], fields: i64[>..], byte_field: i64 = -1, stored_bytes: i64 = -1, cleared_bytes: i64[>..], known: i64[>..]
+}
+
+fn emit_graph(ir: IR, root: i64, shared: const i64[:], general: bool, uses: const Detail[:], facts: Facts&, out: u8[>..]&) {
     let f = ir.nodes[root];
     var defs: Definition[>..] = [];
     for i in ir.nodes.len { defs.push(Definition { .. }); }
@@ -14149,11 +14185,34 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, general
         }
         if defs[index].emitted { continue; }
         if defs[index].start >= 0 { reject(ir, ir.nodes[index], "recursive call graph"); }
+        let own = if index == root { -1 } else { known_reading(ir, index) };
+        if own >= 0 {
+            defs[index].start = bodies.len;
+            emit_known(ir, ir.known[own], uses, shared, bodies);
+            defs[index].end = bodies.len;
+            for u in uses {
+                if u.owner != index { continue; }
+                if u.kind == READS_FLAG { collect_flag(facts.flags, u.value); }
+                else if u.kind == USES_FIELD { fields.push(u.value); }
+                else if u.kind == CLEARS_BYTES { cleared_bytes.push(u.value); }
+                else if u.kind == WRITES_BYTES {
+                    if byte_field >= 0 && byte_field != u.value { reject(ir, ir.nodes[index], "different output field"); }
+                    byte_field = u.value;
+                } else {
+                    if stored_bytes >= 0 && stored_bytes != u.value { reject(ir, ir.nodes[index], "stores to different byte tables"); }
+                    stored_bytes = u.value;
+                }
+            }
+            if takes_bytes(ir, ir.nodes[index]) { memory = true; }
+            collect_flag(facts.known, index);
+            stack.push(-1 - index);
+            continue;
+        }
         // A record procedure reads the loops of its queries like any general loop.
         let queried = ir.steps && index != root && ir.nodes[index].left >= 0 && general_loop(ir, ir.nodes[index]) && written_slot(ir, ir.nodes[index]) < 0;
         var work = Work { constants: [], scans: [], ordinal: ordinal, stages: stages, indexed: [], inner: [], frames: [], general: general || queried, text: [], pending: [], fields: [], cleared_bytes: [], flags: [], shared: [], byte_reads: [], passes: [], resumes: [], lifted: [], given: [], .. };
         for callee in passes { if callee == index { work.passed = true; } }
-        for s in ir.same { if s.function == index { work.same_field = if index == root { s.field } else { -1 }; } }
+        if ir.steps { for s in ir.same { if s.function == index { work.same_field = if index == root { s.field } else { -1 }; } } }
         for s in given { if s.function == index { work.same_field = s.field; } }
         if work.general && index != root {
             let call = call_of(ir, f.right, ir.nodes[index].symbol);
@@ -14186,7 +14245,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, general
         if work.memory { memory = true; }
         if work.arithmetic { arithmetic = true; }
         fields.append(work.fields);
-        for sym in work.flags { collect_flag(flags, sym); }
+        for sym in work.flags { collect_flag(facts.flags, sym); }
         stack.push(-1 - index);
         for s in work.given {
             for old in given {
@@ -14204,6 +14263,10 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, general
         if field == stored_bytes && field >= 0 { reject(ir, ir.nodes[root], "expected a byte table that is only stored"); }
         for cleared in cleared_bytes { if field == cleared { reject(ir, ir.nodes[root], "expected a byte table that is only cleared"); } }
     }
+    facts.fields.append(fields);
+    facts.byte_field = byte_field;
+    facts.stored_bytes = stored_bytes;
+    facts.cleared_bytes.append(cleared_bytes);
     if imports_rows { out.append("import ./RowPush.bend as R\n\n"); }
     for index in order {
         let item = defs[index];
@@ -14319,7 +14382,7 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, general
     for sym, j in shared {
         if i > 0 { out.append(", "); }
         if f.first >= 0 || j > 0 { args.append(", "); }
-        out.append(str("+p", i, ": Bool"));
+        out.append(str("+p", i, if sym < 0 { ": S.Atom" } else { ": Bool" }));
         args.append(str("p", i));
         i += 1;
     }
@@ -14329,4 +14392,260 @@ fn emit_graph(ir: IR, root: i64, shared: const i64[:], flags: i64[>..]&, general
     out.append(str("fn", root, "(")); out.append(args); out.push(')');
     if predicate { out.push(')'); }
     out.push(10);
+}
+
+fn known_reading(ir: IR, function: i64) -> i64 {
+    for k, i in ir.known { if k.function == function { return i; } }
+    return -1;
+}
+
+fn has_use(uses: const Detail[:], owner: i64, kind: i64, value: i64) -> bool {
+    for u in uses { if u.owner == owner && u.kind == kind && u.value == value { return true; } }
+    return false;
+}
+
+fn takes_bytes(ir: IR, f: Node) -> bool {
+    var id = f.first;
+    while id >= 0 {
+        if ir.nodes[id].ty == BYTES { return true; }
+        id = ir.nodes[id].next;
+    }
+    return false;
+}
+
+// Read `12:+34:=56`: the selected function, then each callee with its own proof.
+fn read_known(names: const u8[:], known: Known[>..]&) -> const u8[:] {
+    var first = names.len;
+    var start = 0;
+    for i in names.len + 1 {
+        if i < names.len && names[i] != ':' { continue; }
+        if first == names.len && start == 0 {
+            first = i;
+        } else {
+            var at = start;
+            let general = at < i && names[at] == '+';
+            let steps = at < i && names[at] == '=';
+            if general || steps { at += 1; }
+            var id = 0;
+            if at == i || i - at > 12 { fail("invalid callee"); }
+            while at < i {
+                if names[at] < '0' || names[at] > '9' { fail("invalid callee"); }
+                id = id * 10 + (names[at] - '0') as i64;
+                at += 1;
+            }
+            known.push(Known { id, general, steps });
+        }
+        start = i + 1;
+    }
+    return names[..first];
+}
+
+fn exclusive_reference(ir: IR, ty: i64) -> bool {
+    return ty >= 0 && ir.types[ty].kind == 7 && (ir.types[ty].flags & 4) == 0;
+}
+
+// A parameter whose changes are collected, and the field of the first
+// function's record that it borrows. It is -1 for the record itself.
+struct Lent { body: i64, param: i64, field: i64 }
+
+// The field behind a place inside a parameter, or -2 for another place.
+// It is -1 for the whole parameter.
+fn changed_field(ir: IR, place: i64, lent: Lent) -> i64 {
+    let param = ir.nodes[lent.param];
+    var id = place;
+    var held = -1;
+    while id >= 0 && (ir.nodes[id].kind == N_UNARY || ir.nodes[id].kind == N_MEMBER || ir.nodes[id].kind == N_INDEX ||
+                      ir.nodes[id].kind == N_SLICE) && ir.nodes[id].left >= 0 {
+        if ir.nodes[id].kind == N_MEMBER { held = ir.nodes[id].symbol; }
+        id = ir.nodes[id].left;
+    }
+    if id < 0 || ir.nodes[id].kind != N_NAME || ir.nodes[id].symbol != param.symbol { return -2; }
+    if lent.field >= 0 { return lent.field; }
+    let item = ir.types[ir.types[param.ty].element];
+    // A borrowed array or number is a record with one field.
+    if item.kind != 8 { return 0; }
+    if held < 0 { return -1; }
+    var field = item.first;
+    var ordinal = 0;
+    while field >= 0 && field != held { field = ir.nodes[field].next; ordinal++; }
+    if field < 0 { reject(ir, ir.nodes[place], "a called function changes an unknown field"); }
+    return ordinal;
+}
+
+// The fields of one parameter that a function may change, by its syntax:
+// those with a place inside that is assigned, or passed to a function that
+// may write it, also through further calls.
+fn written_fields(ir: IR, f: Node, param: i64, found: i64[>..]&) {
+    var paths: Lent[>..] = [];
+    paths.push(Lent { f.right, param, -1 });
+    var next = 0;
+    while next < paths.len {
+        let lent = paths[next];
+        next++;
+        var todo: i64[>..] = [lent.body];
+        while todo.len > 0 {
+            let id = todo.pop();
+            if id < 0 { continue; }
+            let n = ir.nodes[id];
+            for part in [n.next, n.left, n.right, n.third, n.first] { todo.push(part); }
+            var place = -1;
+            if n.kind == N_ASSIGN { place = n.left; }
+            // A name for a place that can be written later.
+            if n.kind == N_VARIABLE && exclusive_reference(ir, n.ty) { place = n.right; }
+            if n.kind == N_FOR {
+                var name = n.first;
+                while name >= 0 {
+                    if exclusive_reference(ir, ir.nodes[name].ty) { place = n.left; }
+                    name = ir.nodes[name].next;
+                }
+            }
+            let target = if n.kind == N_CALL && n.symbol >= 0 { ir.symbols[n.symbol].declaration } else { -1 };
+            if n.kind == N_CALL && target < 0 && !length_builtin(ir, n) { place = n.first; }
+            if place >= 0 {
+                let field = changed_field(ir, place, lent);
+                if field == -1 { reject(ir, n, "a called function replaces a whole record"); }
+                if field >= 0 { collect_flag(found, field); }
+            }
+            if target < 0 { continue; }
+            var arg = n.first;
+            var formal = if ir.nodes[target].kind == N_FUNCTION { ir.nodes[target].first } else { -1 };
+            while arg >= 0 {
+                if exclusive_reference(ir, if formal >= 0 { ir.nodes[formal].ty } else { ir.nodes[arg].ty }) {
+                    let field = changed_field(ir, arg, lent);
+                    if field != -2 {
+                        if formal < 0 || ir.nodes[target].right < 0 { reject(ir, n, "a called function has a form without an answer"); }
+                        let path = Lent { ir.nodes[target].right, formal, field };
+                        var seen = false;
+                        for old in paths { if old.body == path.body && old.param == path.param && old.field == path.field { seen = true; } }
+                        if !seen { paths.push(path); }
+                    }
+                }
+                arg = ir.nodes[arg].next;
+                if formal >= 0 { formal = ir.nodes[formal].next; }
+            }
+        }
+    }
+}
+
+// A call of a function with its own proof. The caller's model looks the
+// answer up in a list that is an input of the whole program, and puts the
+// changed fields into the record that it lent.
+fn emit_known(ir: IR, callee: Known, uses: const Detail[:], shared: const i64[:], out: u8[>..]&) {
+    let f = ir.nodes[callee.function];
+    if f.left >= 0 && (ir.nodes[f.left].next >= 0 || !answer_number(ir.nodes[f.left].ty)) {
+        reject(ir, f, "a called function has a form without an answer");
+    }
+    out.append(str("def fn", callee.function, "("));
+    var given: u8[>..] = [];
+    var changed: i64[>..] = [];
+    var written = -1;
+    var count = 0;
+    var id = f.first;
+    while id >= 0 {
+        let p = ir.nodes[id];
+        if count > 0 { out.append(", "); }
+        out.append(str("+v", count, ": S.Value"));
+        given.append("S.apply(~S.pair, ");
+        if projected(ir, p.ty) {
+            var used: i64[>..] = [];
+            let item = ir.types[ir.types[p.ty].element];
+            if item.kind == 8 {
+                var field = item.first;
+                var ordinal = 0;
+                while field >= 0 {
+                    if has_use(uses, callee.function, USES_FIELD, field) { collect_flag(used, ordinal); }
+                    field = ir.nodes[field].next;
+                    ordinal++;
+                }
+            } else { used.push(0); }
+            for k in used { given.append(str("S.put(", k, "n, S.argument(S.member(v", count, ", ", k, "n)), ")); }
+            given.append("S.blank()");
+            for k in used.len { given.push(')'); }
+            if ir.types[p.ty].flags == 0 {
+                var found: i64[>..] = [];
+                written_fields(ir, f, id, found);
+                if found.len > 0 {
+                    if written >= 0 { reject(ir, f, "a called function changes no single record"); }
+                    written = count;
+                    changed.append(found);
+                }
+            }
+        } else {
+            if !answer_number(p.ty) && p.ty != BYTES { reject(ir, p, "a called function has a form without an answer"); }
+            given.append(str("S.argument(v", count, ")"));
+        }
+        given.append(", ");
+        id = p.next;
+        count++;
+    }
+    for u in uses {
+        if u.owner == callee.function && u.kind == USES_FIELD && u.value < 0 {
+            reject(ir, f, "a called function uses a part that an answer has no form for");
+        }
+    }
+    flag_args(shared, count > 0, true, out);
+    var pairs = count;
+    for u in uses {
+        if u.owner == callee.function && u.kind == READS_FLAG {
+            given.append(str("S.apply(~S.pair, S.argument(S.bit(g", u.value, ")), "));
+            pairs++;
+        }
+    }
+    given.append("S.blank()");
+    for i in pairs { given.push(')'); }
+    let number = if f.left < 0 { "" } else if ir.nodes[f.left].ty == BOOL { "S.Truth{}" } else { "S.Numeral{}" };
+    if written < 0 {
+        if f.left < 0 { reject(ir, f, "a called function changes no single record"); }
+        out.append(") -> S.Value:\n  ");
+        for i in count { out.append(str("S.seq(v", i, ", ")); }
+        out.append(str("S.answered(", number, ", S.Good{a", callee.function, "}, "));
+        out.append(given);
+        out.push(')');
+        for i in count { out.push(')'); }
+        out.append("\n\n");
+        return;
+    }
+    out.append(") -> S.Value:\n  ");
+    // Every argument is computed before the call, also one that nothing reads.
+    for i in count { out.append(str("S.seq(v", i, ", ")); }
+    out.append("S.chain(S.answered(");
+    if f.left >= 0 { out.append(str("S.Joint{", number, ", ")); }
+    let record = ir.types[parameter(ir, f, written).ty].element;
+    for k in changed { out.append(str("S.Part{", k, "n, ", answer_shape(ir, f, record, k, uses), ", ")); }
+    out.append("S.Nothing{}");
+    for k in changed.len { out.push('}'); }
+    if f.left >= 0 { out.push('}'); }
+    out.append(str(", S.Good{a", callee.function, "}, "));
+    out.append(given);
+    let whole = count;
+    out.append(str("), +v", whole, " => "));
+    var close = 1;
+    if f.left >= 0 {
+        out.append(str("S.chain(S.second(v", whole, "), +v", whole + 1, " => "));
+        close++;
+    }
+    for k in changed {
+        out.append(str("S.chain(S.update(S.member(v", if f.left >= 0 { whole + 1 } else { whole }, ", ", k, "n), v", written, ", ", k, "n), +v",
+                       written, " => "));
+        close++;
+    }
+    out.append(if f.left >= 0 { str("S.apply(~S.pair, S.first(v", whole, "), v", written, ")") } else { str("v", written) });
+    for i in close + count { out.push(')'); }
+    out.append("\n\n");
+}
+
+// The numbers that such a function may take and return.
+fn answer_number(ty: i64) -> bool { return ty == BOOL || (ty >= I32 && ty <= U64); }
+
+// The form of one changed field in an answer.
+fn answer_shape(ir: IR, f: Node, record: i64, wanted: i64, uses: const Detail[:]) -> const u8[:] {
+    let item = ir.types[record];
+    if item.kind != 8 { return if item.kind == 5 { "S.Listing{}" } else if record == BOOL { "S.Truth{}" } else { "S.Numeral{}" }; }
+    var field = item.first;
+    for k in wanted { field = ir.nodes[field].next; }
+    let root = ir.symbols[f.symbol].declaration;
+    if !has_use(uses, root, USES_FIELD, field) { reject(ir, f, "a called function changes an unknown field"); }
+    if has_use(uses, root, WRITES_BYTES, field) { return "S.Octets{}"; }
+    if row_type(ir, ir.nodes[field].ty) >= 0 { return "S.Listing{}"; }
+    return if ir.nodes[field].ty == BOOL { "S.Truth{}" } else { "S.Numeral{}" };
 }

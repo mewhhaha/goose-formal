@@ -203,6 +203,7 @@ def plugged(+e: G.Expr,+m: R.Moves,+links: Nat,+child: G.Expr) ->
     case G.ValidRuns{+a,+b,+c,+d,+e}: {==}
     case G.RankedPrefix{+a,+b,+c,+d,+e,+f}: {==}
     case G.Trail{+a,+b,+c,+d,+e,+f,+g}: {==}
+    case G.Known{+a,+b,+c}: {==}
     case G.Passes{+a,+b,+c,+d,+e,+f,+g}: {==}
     case G.Across{+a,+b}: {==}
     case G.Resize{+a,+b}: {==}
@@ -414,6 +415,7 @@ def kept(+e: G.Expr,+m: R.Names,+links: Nat,+child: G.Expr,+ok: Holds(R.good(e,m
     case G.ValidRuns{+a,+b,+c,+d,+e}: U.impossible(Holds(R.good(G.plug(G.ValidRuns{a,b,c,d,e},links,child),m)),ok)
     case G.RankedPrefix{+a,+b,+c,+d,+e,+f}: U.impossible(Holds(R.good(G.plug(G.RankedPrefix{a,b,c,d,e,f},links,child),m)),ok)
     case G.Trail{+a,+b,+c,+d,+e,+f,+g}: U.impossible(Holds(R.good(G.plug(G.Trail{a,b,c,d,e,f,g},links,child),m)),ok)
+    case G.Known{+a,+b,+c}: U.impossible(Holds(R.good(G.plug(G.Known{a,b,c},links,child),m)),ok)
     case G.Passes{+a,+b,+c,+d,+e,+f,+g}: U.impossible(Holds(R.good(G.plug(G.Passes{a,b,c,d,e,f,g},links,child),m)),ok)
     case G.Across{+a,+b}: U.impossible(Holds(R.good(G.plug(G.Across{a,b},links,child),m)),ok)
     case G.Resize{+a,+b}: U.impossible(Holds(R.good(G.plug(G.Resize{a,b},links,child),m)),ok)

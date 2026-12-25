@@ -129,7 +129,8 @@ export class Changes {
 
   change(f, { code, what }) {
     const { below, pick } = this
-    const chosen = below(6) ? f.main : Number(pick(Object.keys(code))), body = copy(code[chosen])
+    // A callee with its own proof has no code here, and what its call states must stay as it is.
+    const chosen = below(6) ? f.main : Number(pick(Object.keys(code).filter(i => !(i in f.own)))), body = copy(code[chosen])
     let done = ''
     for (let n = below(3) ? 1 : 2; n--;) done += below(5) ? this.whole(f, chosen, body) : this.single(f, body)
     if (!done || !encodable(body)) return

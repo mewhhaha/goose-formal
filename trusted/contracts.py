@@ -6,6 +6,7 @@ The kernel audit checks the exact definitions against these terms.
 
 from dataclasses import dataclass
 import json
+import re
 
 from .capture import packed_bytes, projected_records, record_positions, slice_tables
 
@@ -362,6 +363,101 @@ def probe(expr, args):
     return "bit", ("G.Let", at, start, ("G.Walk", *slots[1:], at, test, entry(match), entry(found), step, free))
 
 
+def known_call(expr, args):
+    """A call of a function with its own proof, as it stands in the body.
+
+    The term reads the same list of answers. Also return the bindings of
+    its arguments, the function and the first free slot.
+    """
+    require(isinstance(expr, list) and expr and type(expr[0]) is str and ("", "answers", expr[0]) in args,
+            "expected a called function with its own proof")
+    name, *given = expr
+    fn, flags = args["", "answers", name]
+    known = fn["known"]
+    require(len(given) == len(fn["params"]), f"{name} expects {len(fn['params'])} arguments")
+    fresh = 1 + max(args[key][1] for key in args if isinstance(key, str))
+    values, places, keys, receiver = [], [], dict(known["keys"]), None
+    for value, ty in zip(given, fn["params"], strict=True):
+        if ty in keys:
+            # The name of a borrowed record stands for its slot.
+            require(type(value) is str and args.get(("", "record", value)) == ty, f"{name} expects the name of a record")
+            places.append(("G.Borrowed", args[value][1], listing(keys[ty])))
+            if ty == known.get("written"):
+                receiver = args[value][1]
+            continue
+        kind, term = condition(value, args)
+        wanted = {1: "bit", 4: "i32", 5: "i64", 12: "bytes"}.get(ty, "word")
+        require(kind == wanted or wanted == "i64" and type(value) is int and 0 <= value < 1 << 63,
+                f"{name} expects an argument of kind {wanted}")
+        values.append((fresh, term))
+        places.append(("G.Whole", fresh))
+        fresh += 1
+    frame = ("G.Complete",)
+    for place in reversed([*places, *(("G.Whole", flags[symbol]) for symbol in known["flags"])]):
+        frame = (*place, frame)
+    return values, ("G.Known", frame, shape_term(known["shape"]), known["answers"]), fn, receiver, fresh
+
+
+def bound(values, term):
+    for slot, value in reversed(values):
+        term = ("G.Let", slot, value, term)
+    return term
+
+
+def known_answer(expr, args):
+    """The number that a called function with its own proof returns."""
+    require(len(expr) == 2, "answer expects one call")
+    values, call, fn, _, fresh = known_call(expr[1], args)
+    require(fn["results"], "answer expects a function with a result")
+    if "written" in fn["known"]:
+        call = ("G.Let", fresh, ("G.Share", call), ("G.First", ("G.Name", fresh)))
+    return SCALAR_DOMAINS[fn["results"][0]], bound(values, call)
+
+
+def after_call(expr, args):
+    """A condition on the state after a call. The record then has the changed fields, and a name can stand for the result."""
+    require(len(expr) in (3, 4), "after expects a call, a name for its result and a condition")
+    _, call, *name, test = expr
+    values, call, fn, receiver, fresh = known_call(call, args)
+    require(receiver is not None, "after expects a function that changes a record")
+    known, inner, parts, steps = fn["known"], dict(args), fresh, [(fresh, ("G.Share", call))]
+    if fn["results"]:
+        parts = fresh + 1
+        steps.append((parts, ("G.Share", ("G.Second", ("G.Name", fresh)))))
+    steps += [(receiver, ("G.Update", receiver, k, ("G.Member", parts, k))) for k in known["changes"]]
+    if name:
+        require(fn["results"] and type(name[0]) is str and name[0].isidentifier() and name[0] not in ("true", "false")
+                and name[0] not in args, "after expects a new name for a result")
+        steps.append((parts + 1, ("G.First", ("G.Name", fresh))))
+        inner[name[0]] = SCALAR_DOMAINS[fn["results"][0]], parts + 1
+    kind, term = condition(test, inner)
+    require(kind == "bit", "after expects a Boolean condition")
+    return "bit", bound([*values, *steps], term)
+
+
+def listing(numbers):
+    found = ("Nil",)
+    for n in reversed(numbers):
+        found = ("Con", n, found)
+    return found
+
+
+def shape_term(text):
+    """The captured form of an answer as a term."""
+    tokens = iter(re.findall(r"S\.[A-Za-z]+|\d+n|[{}]", text))
+
+    def value(token):
+        if token.endswith("n") and token[:-1].isdigit():
+            return int(token[:-1])
+        items = [token]
+        require(next(tokens) == "{", "invalid form of an answer")
+        while (following := next(tokens)) != "}":
+            items.append(value(following))
+        return tuple(items)
+
+    return value(next(tokens))
+
+
 def condition(expr, args):
     if type(expr) is bool:
         return "bit", ("G.Boolean", ("True" if expr else "False",))
@@ -392,6 +488,10 @@ def condition(expr, args):
                 and (not isinstance(expr[1], list) or expr[1][:1] != literal)
                 and condition(expr[1], args)[0] == "i32",
                 "an i32 literal must be the right operand of a comparison with an i32")
+    if op == "answer":
+        return known_answer(expr, args)
+    if op == "after":
+        return after_call(expr, args)
     if op == "counted-prefix":
         return counted_prefix(expr, args)
     if op == "probe":
@@ -507,6 +607,8 @@ def condition(expr, args):
                 and all(type(x) is str and x.isidentifier() and x not in ("true", "false") and x not in args for x in names),
                 "while expects new names for its values")
         live = sorted({args[key][1] for key in args if isinstance(key, str)})
+        # The answers of called functions stay readable in every round.
+        kept = sorted(args[key][0]["known"]["answers"] for key in args if key[:2] == ("", "answers"))
         slots = [1 + live[-1] + i for i in range(len(names))]
         inner = {**args, **{x: ("i64", slot) for x, slot in zip(names, slots)}}
         firsts, following = [condition(e, args) for e in starts], [condition(e, inner) for e in steps]
@@ -518,7 +620,7 @@ def condition(expr, args):
         def rebind(values, tree):
             for slot, (_, value) in reversed(list(zip(slots, values))):
                 tree = ("G.Let", slot, value, tree)
-            for old in reversed(live):
+            for old in reversed([*live, *kept]):
                 tree = ("G.Let", old, ("G.Name", old), tree)
             return tree
 
@@ -865,6 +967,11 @@ def describe(expr):
         table, start, *limit, routes = expr[1:]
         bound = f", {limit[0]} <= {limit[1]}" if limit else ""
         return f"{op}({describe(table)}[{start}]{bound}, {paths(routes)})"
+    if op in ("answer", "after"):
+        name, *given = expr[1]
+        call = f"{name}({', '.join(describe(e) for e in given)})"
+        first = f"{expr[2]} = " if len(expr) == 4 else ""
+        return call if op == "answer" else f"(after {first}{call}: {describe(expr[-1])})"
     if op == "while":
         _, names, _, starts, _, steps, _, *last = expr
         if type(names) is str:
@@ -1029,6 +1136,16 @@ def argument_types(fn, params, capture):
     for flag in capture.get("globals", []):
         # A parameter in this declaration can shadow a module name.
         args.setdefault(flag["name"], ("bit", flag["slot"]))
+    # What `answer` and `after` need. No parameter has an empty name.
+    flags = {flag["symbol"]: flag["slot"] for flag in capture.get("globals", [])}
+    for called in capture["functions"]:
+        if "known" in called:
+            args["", "answers", called["function"]] = called, flags
+            # Such a flag counts as a name even if a parameter hides it, so no new name takes its slot.
+            args.update({f"module flag {symbol}": ("bit", flags[symbol]) for symbol in called["known"]["flags"]})
+    if capture.get("known"):
+        for position, record in records.items():
+            args["", "record", params[position]["name"]] = record["id"]
     return args
 
 

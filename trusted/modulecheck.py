@@ -12,6 +12,7 @@ from pathlib import Path
 from .capture import Selector, behind_rows, called_functions, chain, row
 from .contracts import parse_contracts
 from .kernel import digest
+from .known import compare_known
 from .layout import checked_indices, layout
 from .linkage import check as check_calls
 from .wasm import decode
@@ -156,7 +157,12 @@ def inventory(folder, wasm, tree=None, complete=True):
         for filename, sha in receipt["artifacts_sha256"].items():
             if filename.endswith(".bend") and filename not in local:
                 same(sha, shared.setdefault(filename, sha), "shared proof library " + filename)
-        projected = lookup.read(name, receipt.get("params"), index, "general" in receipt)
+        called = known_calls(json.loads((path.parent / "capture.json").read_bytes()))
+        names = sorted(("+" if general else "") + text for text, general in called.values())
+        same(receipt.get("known", []), names, "list of called functions")
+        unique_names(ir, {text for text, _ in called.values()})
+        projected = lookup.read(name, receipt.get("params"), index, "general" in receipt,
+                                {key: general for key, (_, general) in called.items()})
         same(projected.evidence["root"], root, "overload")
         if receipt["format"] >= 7:
             same(list(receipt["sources_sha256"]), ir["sources"], "source file order")
@@ -174,6 +180,8 @@ def inventory(folder, wasm, tree=None, complete=True):
             entry["returns"] = receipt["returns"]
         if "partial" in receipt:
             entry["partial"] = True
+        if called:
+            entry["known"] = sorted(called)
         reporter = projected.reporter if projected.report is not None else None
         same(receipt.get("assumes"), [reporter] if reporter else None, "unproved call")
         if reporter:
@@ -208,6 +216,60 @@ def inventory(folder, wasm, tree=None, complete=True):
     return result
 
 
+def known_calls(capture):
+    """The callees of a captured function with their own proof: their names, and whether it uses the general rule."""
+    names = {f["root"]: f["function"] for f in capture["functions"] if "known" in f}
+    return {root: (names[root], general) for root, general, _ in capture.get("known", [])}
+
+
+def unique_names(ir, names):
+    """A condition names the function whose answer it means, and says nothing about its module or types."""
+    for name in names:
+        same(sum(n["kind"] == 3 and n["right"] >= 0 and ir["tokens"][n["token"]]["text"] == name for n in ir["nodes"]), 1,
+             f"number of functions named {name}")
+
+
+def match_known(proofs):
+    """Compare every callee whose own proof a caller uses with exactly that proof.
+
+    The caller's theorem holds for every list of answers. Only with this
+    comparison can the answers of the callee's own theorem take their place.
+    """
+    edges, checked = {}, 0
+    for root, (receipt, capture) in proofs.items():
+        edges[root] = {f["root"] for f in capture["functions"][1:]}
+        called = known_calls(capture)
+        for key, (name, general) in called.items():
+            label = f"{receipt['function']} (root {root}) -> {name} (root {key})"
+            if key not in proofs:
+                raise ValueError(f"{label} has no member proof")
+            theirs, own = proofs[key]
+            if theirs.keys() & {"partial", "assumes"}:
+                raise ValueError(f"{label} uses an incomplete proof")
+            same("general" in theirs, general, f"the reading of {label}")
+            same("wasm" in theirs, "wasm" in receipt, f"the proof mode of {label}")
+            entry = next(f for f in capture["functions"] if f["root"] == key)
+            if "wasm" in receipt:
+                index = theirs["wasm"]["function_index"]
+                bound = [c for c in receipt["wasm"]["callees"] if c["function_index"] == index]
+                same(len(bound), 1, f"the compiled call of {label}")
+                same("known" in bound[0], True, f"the compiled call of {label}")
+                compare_known(capture, entry, own, theirs["wasm"], bound[0]["known"])
+            checked += 1
+    # No proof may rest on itself.
+    for root, (_, capture) in proofs.items():
+        for key in known_calls(capture):
+            seen, pending = set(), [key]
+            while pending:
+                at = pending.pop()
+                if at == root:
+                    raise ValueError(f"the proof of root {root} rests on itself")
+                if at not in seen:
+                    seen.add(at)
+                    pending += edges.get(at, ())
+    return checked
+
+
 def unproved_calls(capture):
     """The function at whose call a proof of this captured source ends."""
     if "report" not in capture["functions"][0]:
@@ -222,15 +284,25 @@ def summarize(archive):
     agreed = sum("partial" in entry for entry in archive["functions"])
     functions = [entry for entry in archive["functions"] if "assumes" not in entry and "partial" not in entry]
     partial = len(archive["functions"]) - len(functions)
+    # Nor does a proof that uses the answers of a function without a full proof here.
+    full, loose = {entry["root"] for entry in functions}, 0
+    while missing := [entry for entry in functions if not full.issuperset(entry.get("known", ()))]:
+        loose += len(missing)
+        functions = [entry for entry in functions if entry not in missing]
+        full = {entry["root"] for entry in functions}
     count = len(functions)
     conditional = sum(entry["requires"] is not None for entry in functions)
     target = f" and Wasm32 -O{archive['optimization']}" if archive["wasm"] else ""
     scope = archive.get("tree", Path(archive["source"]).name)
-    total = count + partial + len(archive.get("unproved", []))
+    total = count + partial + loose + len(archive.get("unproved", []))
     print(f"Checked {count}/{total} implemented top-level functions in {scope}{target}")
     print(f"{count - conditional} without and {conditional} with entry preconditions")
     if partial > agreed:
         print(f"{partial - agreed} more only up to an unproved call, not counted")
+    if loose:
+        print(f"{loose} more use the answers of a function without a full proof here, not counted")
+    if any("known" in entry for entry in functions):
+        print("Some use a called function's own proof. Only --check-calls or --check-group compares the two.")
     if agreed:
         print(f"{agreed} more without a statement of when there is an answer, not counted")
 
@@ -268,6 +340,7 @@ def group_obligations(folder, functions, *, transfer=None):
                "Only the proofs of the callers cover them."] if summary["other_table"] else []),
             *([f"{summary['row_query']} calls are of queries that return a row, or inside them. "
                "Only the proofs of the callers cover them."] if summary["row_query"] else []),
+            *([f"{summary['own_proof']} callers use their callee's own proof instead of its body."] if summary["own_proof"] else []),
             f"Matched {summary['returns']} scalar return summaries against independent member proofs.",
             f"Matched {summary['effects']} cursor effect summaries against independent member proofs.",
             "Entry requirements for calls from outside the checked trees", *(remaining or ["None"])]
@@ -328,6 +401,7 @@ def _match_calls(folder, functions, compiler=None, *, build=False, transfer_only
     declared = {}
     exported = set()
     errors = []
+    proofs = {}
     for item in functions:
         root = item["root"]
         path = member(folder, root)
@@ -342,6 +416,7 @@ def _match_calls(folder, functions, compiler=None, *, build=False, transfer_only
         if next(n for n in capture["nodes"] if n["id"] == root)["flags"] & 4:
             exported.add(root)
         declared[root] = capture["functions"][0]
+        proofs[root] = receipt, capture
         rules = {}
         summaries = {}
         entries[root] = None
@@ -378,6 +453,7 @@ def _match_calls(folder, functions, compiler=None, *, build=False, transfer_only
             errors.append(f"{item['function']} (root {root}) has no statement of when there is an answer")
     if errors:
         raise ValueError("unresolved call obligations\n" + "\n".join(errors))
+    known = match_known(proofs)
 
     variants = {}
     if compiler is not None:
@@ -438,7 +514,7 @@ def _match_calls(folder, functions, compiler=None, *, build=False, transfer_only
                         reused += 1
     if errors:
         raise ValueError("unresolved call obligations\n" + "\n".join(errors))
-    return {"pairs": checked + unconditional + apart + inside, "other_table": apart, "row_query": inside,
+    return {"pairs": checked + unconditional + apart + inside, "other_table": apart, "row_query": inside, "own_proof": known,
             "conditional": checked, "unconditional": unconditional,
             "returns": reused, "effects": effects, "specialized_pairs": specialized,
             "specializations": list(variants.values())}, remaining

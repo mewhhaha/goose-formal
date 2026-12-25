@@ -10,9 +10,10 @@ from pathlib import Path
 import re
 
 from . import procedure
-from .capture import (TEXT_LIMIT, by_value, called_queries, chain, holds_variables, leaves, limited_queries, nested_entry, nested_queries,
+from .capture import (TEXT_LIMIT, by_value, called_queries, capture_root, chain, holds_variables, leaves, limited_queries, nested_entry, nested_queries,
                       new_columns, output_bytes, packed_bytes, places, projected_records, read_only, record_positions, row,
                       self_calls, value_positions)
+from .known import ANSWERS, known_needs
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
                      initialized_output, output_imports, saves_page_mark, scan_binding, skip_body)
 from .loops import compiled_shape, local_width, source_shape, stores_words
@@ -676,6 +677,8 @@ class Body:
     code: str
     calls: list
     split: EncodingSplit | EncodingChain | None = None
+    # The stack that a function with its own proof needs. Its code is not in this proof.
+    stack: int | None = None
 
     @classmethod
     def read(cls, reader, call, calls, images=None, byte_result=False, loops=0, pushes=False,
@@ -711,6 +714,8 @@ class Body:
     def declaration(self, index):
         suffix = str(index) if index is not None else ""
         label = "callee" + suffix if suffix else "code"
+        if self.stack is not None:
+            return f"def {label}() -> W.Code:\n  {self.code}"
         helpers, tree, proof = "", self.code, "{==}"
         if self.split:
             helpers, tree, proof = self.split.proof(self.code, self.instructions, label)
@@ -755,6 +760,8 @@ class Target:
             data = byte_list(entry["bytes"])
             locals_ = f"W.ImageAt{{{a & 127}n, {a >> 7 & 127}n, {a >> 14}n, image{i}, {data}, {locals_}}}"
         ordinary = len(parameters) - len(capture.globals)
+        for i, (_, _, slot) in enumerate(capture.known, ordinary - len(capture.known)):
+            locals_ = f"W.AnswersAt{{{slot}n, p{i}, {locals_}}}"
         for i, flag in enumerate(capture.globals, ordinary):
             a = flag["address"]
             expect(a < 1 << 20, "global address exceeds three signed LEB groups")
@@ -849,7 +856,7 @@ class Target:
                 twice = set(re.findall(r"\w+", table))
             first += len(leaves(layout))
         for i, t in enumerate(parameters[:ordinary]):
-            if (capture.reference and i == 1) or i < first:
+            if (capture.reference and i == 1) or i < first or t == ANSWERS:
                 continue
             if capture.row_argument and t == capture.row_argument["id"]:
                 slot = f"W.RowArgument{{{capture.tables[0]['stride']}n, p{i}}}"
@@ -1540,6 +1547,9 @@ def frame_peaks(bodies, main, least=0, recursive=None):
         if index in active and index == recursive:
             return 0
         expect(index not in active, "recursive scratch reservation")
+        if bodies[index].stack is not None:
+            own[index] = sizes[index] = bodies[index].stack
+            return sizes[index]
         active.add(index)
         code = "".join(bodies[index].code.split())
         framed = least if re.search(r"W\.(?:Read|Write)Frame\{\}", code) else 0
@@ -1552,6 +1562,31 @@ def frame_peaks(bodies, main, least=0, recursive=None):
 
     peak(main)
     return own, sizes
+
+
+def known_body(entry, own, target, globals_):
+    """The compiled side of a call whose function has its own proof, and what that proof assumes."""
+    places, needs = "W.Complete{}", known_needs(entry, own.evidence, target.metadata)
+    for flag in reversed(entry["known"]["flags"]):
+        a = next(g["address"] for g in globals_ if g["symbol"] == flag)
+        expect(a < 1 << 20, "global address exceeds three signed LEB groups")
+        places = f"W.Flagged{{{a & 127}n, {a >> 7 & 127}n, {a >> 14}n, {places}}}"
+    records = {r["id"]: r for r in own.records}
+    for i, ty in reversed(list(enumerate(entry["params"]))):
+        if ty in records:
+            fields = records[ty]["observed"]
+            offsets, keys = (", ".join(f"{f[k]}n" for f in fields) for k in ("offset", "ordinal"))
+            places = f"W.Drawn{{{i}n, [{offsets}], [{keys}], {places}}}"
+        else:
+            places = f"W.Given{{{i}n, {places}}}"
+    code = (f"W.Step{{W.Known{{{places}, {entry['known']['shape']}, {entry['known']['answers']}n,\n"
+            f"    W.Needed{{{', '.join(number_list(needs[k]) for k in ('offsets', 'keys', 'rows'))}, {needs['room']}n, "
+            f"{scratch_literal(needs['stack'])}}}}}, W.End{{}}}}")
+    return Body(b"", code, [], stack=needs["stack"]), needs
+
+
+def number_list(values):
+    return "[" + ", ".join(f"{n}n" for n in values) + "]"
 
 
 def frame_reservation(bodies, main, recursive=None):
@@ -1742,10 +1777,16 @@ def decode(ir, captured, source, indices, module):
         images.longest = longest_text(captured.evidence, "streams" in meta or reporter is not None)
 
     marks = set()
+    # The bodies of the functions with their own proof, and the bytes that each can append.
+    known = {}
 
     def visit(i):
         expect(i in located and i not in active, f"unresolved or recursive call to function {i}")
         if i not in bodies:
+            if i in known:
+                bodies[i] = known[i][0]
+                located[i][1]["known"] = known[i][1]
+                return len(located[i][1]["parameters"])
             active.add(i)
             reader, entry = located[i]
             if not entry.get("runtime") and saves_page_mark(reader):
@@ -1764,6 +1805,11 @@ def decode(ir, captured, source, indices, module):
                 if j not in located and j in candidates:
                     fn = candidates[j]
                     located[j] = locate(ir, fn, Path(ir["sources"][fn["source"]]), indices, module)
+                    if "known" in fn:
+                        # Its own proof fixes what the call needs.
+                        own = capture_root(ir, fn["root"], general=dict((r, g) for r, g, _ in captured.known)[fn["root"]])
+                        target = decode(ir, own, Path(ir["sources"][fn["source"]]), indices, module)
+                        known[j] = known_body(fn, own, target, captured.globals)
                 if (captured.memory or captured.globals) and j not in located:
                     # The runtime can forward a store or resolve a
                     # pointer before a load. Bind the actual code and
@@ -1914,7 +1960,8 @@ def decode(ir, captured, source, indices, module):
             expect(located[i][1].get("runtime")
                    or ((captured.tables or captured.receiver is not None) and resolver),
                    "forwarding list read outside resolver profile")
-    if resolver and not captured.writer:
+    # A called function's own proof can need the same.
+    if resolver and not captured.writer or any(needs["channels"] for _, needs in known.values()):
         meta["empty_channels"] = True
     if any("W.ReadFrame{}" in b.code or "W.WriteFrame{}" in b.code for b in bodies.values()):
         meta["scratch_bytes"] = frame_reservation(bodies, main, main if deep and not limited else None)
@@ -1924,6 +1971,7 @@ def decode(ir, captured, source, indices, module):
     if captured.reference:
         meta["record"] = {"bytes": 16, "slice_offset": 0, "position_offset": 8}
     meta["callees"] = [located[i][1] for i in bodies if i != main]
+    expect(len(known) == len(captured.known), "a function with its own proof has no compiled call")
     if variables:
         meta["variable_step"] = module.variable_step([meta, *meta["callees"]])
     meta["calls"] = bodies[main].calls

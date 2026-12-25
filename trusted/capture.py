@@ -12,6 +12,7 @@ import re
 from . import slots
 from . import general_loops
 from .general_loops import GeneralLoops
+from .known import ANSWERS, KnownCalls
 from .loops import loop_limits, stores_words, write_limits
 from .numeral import integer
 from .variables import with_record
@@ -177,31 +178,31 @@ class Selector:
         require(len(roots) == 1, "expected exactly one matching module")
         return _declaration(self._ir, roots[0], name, params, module)
 
-    def capture(self, name, params=None, module=0, general=False):
-        return capture_root(self._ir, self.select(name, params, module)["id"], general=general)
+    def capture(self, name, params=None, module=0, general=False, known=()):
+        return capture_root(self._ir, self.select(name, params, module)["id"], general=general, known=known)
 
-    def read(self, name, params=None, module=0, general=False):
+    def read(self, name, params=None, module=0, general=False, known=()):
         """Capture a function by the first rule that reads it, or only with the general rule for loops."""
         if general:
-            return self.capture(name, params, module, general=True)
-        return read_root(self._ir, self.select(name, params, module)["id"])
+            return self.capture(name, params, module, general=True, known=known)
+        return read_root(self._ir, self.select(name, params, module)["id"], known)
 
 
-def read_root(ir, root):
+def read_root(ir, root, known=()):
     """Capture a function by its shape, or else with the general rule for loops.
 
     Only a function that both refuse is read with module variables as
     the fields of a record.
     """
     try:
-        return capture_root(ir, root)
+        return capture_root(ir, root, known=known)
     except ValueError as error:
         for tables, loops in ((ir, True), (None, False), (None, True)):
             tables = tables or with_record(ir, root)
             if tables is None:
                 break
             try:
-                return capture_root(tables, root, general=loops)
+                return capture_root(tables, root, general=loops, known=known)
             except ValueError:
                 pass
         raise error from None
@@ -618,9 +619,11 @@ def behind_rows(capture):
 
     A query that returns a row has no proof of its own, because its result has
     no form in the Wasm model. The proof of its caller runs its body and all
-    that it calls.
+    that it calls. A function whose own proof the caller uses is no such
+    function: the caller's proof doesn't run its body, only assumes its answers.
     """
     nodes = {n["id"]: n for n in capture["nodes"]}
+    known = {f["root"] for f in capture["functions"] if "known" in f}
     rows = {f["root"] for f in capture["functions"][1:] if "row_result" in f}
     if not rows:
         return rows
@@ -640,7 +643,7 @@ def behind_rows(capture):
                 pending.append(nodes[called]["right"])
         return found
 
-    return reached(rows, set()) - reached([capture["functions"][0]["root"]], rows)
+    return reached(rows, set()) - reached([capture["functions"][0]["root"]], rows) - known
 
 
 def nested_queries(functions):
@@ -1178,6 +1181,11 @@ class Capture:
         return self.evidence.get("globals", [])
 
     @property
+    def known(self):
+        """The callees with their own proof: root, reading and the slot of their answers."""
+        return self.evidence.get("known", [])
+
+    @property
     def arithmetic(self):
         return self.evidence.get("signed_arithmetic", False)
 
@@ -1427,6 +1435,8 @@ class Capture:
 
     def param_type(self, index):
         ty = self.parameters[index]
+        if ty == ANSWERS:
+            return "S.Atom"
         if self.row_argument and ty == self.row_argument["id"]:
             return "List<&2, Nat>"
         if ty in self.slice_tables or ty == 12 and self.writer and self.writer.get("record"):
@@ -1449,7 +1459,11 @@ class Capture:
             env = f"G.Bind{{{self.record_positions[index]}n, {record}, {env}}}"
             first += len(leaves(layout))
         ordinary = len(self.parameters) - len(self.globals)
+        answers = ordinary - len(self.known)
         for i, ty in enumerate(self.parameters):
+            if ty == ANSWERS:
+                env = f"G.Bind{{{self.known[i - answers][2]}n, S.Good{{p{i}}}, {env}}}"
+                continue
             if i >= ordinary:
                 slot = self.globals[i - ordinary]["slot"]
                 env = f"G.Bind{{{slot}n, S.bit(p{i}), {env}}}"
@@ -1541,11 +1555,14 @@ def payloads(n):
     return groups
 
 
-class Projection(GeneralLoops):
+class Projection(KnownCalls, GeneralLoops):
     """Capture each reachable function once. Slots are unique across frames."""
 
-    def __init__(self, ir, *, specialization=False, separate_masks=False, general=False, steps=False):
+    def __init__(self, ir, *, specialization=False, separate_masks=False, general=False, steps=False, known=()):
         self.general = general
+        # The callees that have their own proof, and whether the general rule for loops reads them.
+        self.known = dict(known)
+        self.own_readings = {}
         # Read the root and the callees that write its record one statement at a time.
         self.steps = steps
         # Parameters that stand for a field of the record beside them.
@@ -1630,6 +1647,11 @@ class Projection(GeneralLoops):
         # are joined by separate shifts and ORs.
         self.separate = False
         self.arithmetic = False
+
+    def own_reading(self, root, general):
+        """Read a callee as the checked function of its own proof."""
+        tables = {name: getattr(self, name) for name in TABLES}
+        return capture_root(dict(tables, pointer_bytes=self.pointer_bytes), root, general=general)
 
     def record(self, n):
         token = row(self.tokens, n["token"])
@@ -3000,6 +3022,8 @@ class Projection(GeneralLoops):
 
     def function(self, fn, *, stream=False, group_writer=False, framed=False):
         key = fn["id"]
+        if self.is_known(fn) and key not in self.functions:
+            return self.known_function(fn, self.own_reading)
         if self.functions and key not in self.functions and not framed and self.rebuilds(fn):
             return self.own_frame(fn, stream)
         require(key not in self.active, "recursive call graph")
@@ -12923,13 +12947,13 @@ def capture(ir, name, params=None, module=0, general=False):
     return Selector(ir).capture(name, params, module, general)
 
 
-def capture_root(ir, root, *, specialization=False, separate_masks=False, general=False):
+def capture_root(ir, root, *, specialization=False, separate_masks=False, general=False, known=()):
     """Read a function by the rules for known shapes, or else one statement at a time.
 
     Both readings follow the same IR, so it does not matter for the proof
     which one is used. The evidence says when it is the second.
     """
-    options = {"specialization": specialization, "separate_masks": separate_masks}
+    options = {"specialization": specialization, "separate_masks": separate_masks, "known": known}
     if general:
         return project_root(ir, root, general=True, **options)
     try:
@@ -12943,10 +12967,10 @@ def capture_root(ir, root, *, specialization=False, separate_masks=False, genera
             raise ValueError(f"{first} (one statement at a time: {str(second).removeprefix('IR capture: ')})") from first
 
 
-def project_root(ir, root, *, specialization=False, separate_masks=False, general=False, steps=False):
+def project_root(ir, root, *, specialization=False, separate_masks=False, general=False, steps=False, known=()):
     tables = {name: ReadTable(ir[name]) for name in TABLES}
     project = Projection(dict(tables, pointer_bytes=ir.get("pointer_bytes"), module_record=ir.get("module_record")), specialization=specialization,
-                         separate_masks=separate_masks, general=general, steps=steps)
+                         separate_masks=separate_masks, general=general, steps=steps, known=known)
     fn = project.function(row(project.nodes, root))
     name = fn["function"]
     if any("frame" in f for f in project.functions.values()):
@@ -13006,6 +13030,9 @@ def project_root(ir, root, *, specialization=False, separate_masks=False, genera
         parameters = [5 if i == fn["word_cell"][0] else t for i, t in enumerate(parameters)]
     if "offset_ref" in fn:
         parameters = [12, 5, 5]
+    if called := sorted((f for f in project.functions.values() if "known" in f), key=lambda f: f["root"]):
+        evidence["known"] = [[f["root"], project.known[f["root"]], f["known"]["answers"]] for f in called]
+        parameters = [*parameters, *([ANSWERS] * len(called))]
     if flags:
         evidence["globals"] = flags
         parameters = [*parameters, *([1] * len(flags))]
@@ -13039,8 +13066,9 @@ def replay_rows(folder):
     # Older proofs quote x & ~y with two operations. Reproduce the
     # complete old projection, including the complement and its token.
     separate_masks = "S.AndNot64{}" not in (folder / "Capture.bend").read_text()
-    general = json.loads((folder / "capture.json").read_text()).get("general", False)
-    captured = capture_root(ir, checked["root"], separate_masks=separate_masks, general=general)
+    evidence = json.loads((folder / "capture.json").read_text())
+    known = [(root, general) for root, general, _ in evidence.get("known", [])]
+    captured = capture_root(ir, checked["root"], separate_masks=separate_masks, general=evidence.get("general", False), known=known)
     require(captured.rows_json() == raw, "checked row inventory differs")
     regenerated = captured.modules()
     for name in ("Capture.bend", "capture.json"):

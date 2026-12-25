@@ -184,6 +184,8 @@ def samples(capture, requires):
             choices.append(["False{}", "True{}"])
         elif ty == "Nat":
             choices.append([f"{n}n" for n in sorted(values)])
+        elif ty == "S.Atom":
+            choices.append(["S.EmptyRecord{}"])  # No answers.
         else:
             # A byte-array field is stored in a table slot too, but its
             # witness has a word at each position.
@@ -211,7 +213,7 @@ def beside_rows(capture, requires):
         if i in capture.tables and ty != "Bool" and ty != "Nat":
             # A table of plain bytes holds a number at each position.
             return "[Nil{}]" if ty == "List<&2, List<&2, Nat>>" else "[0n]"
-        return {"Bool": "False{}", "Nat": "0n"}.get(ty, "Nil{}")
+        return {"Bool": "False{}", "Nat": "0n", "S.Atom": "S.EmptyRecord{}"}.get(ty, "Nil{}")
 
     rows = [first(i) for i in range(len(capture.parameters))]
     for i in range(len(rows)):
@@ -220,7 +222,7 @@ def beside_rows(capture, requires):
                 yield tuple(rows[:i] + [f"{n}n"] + rows[i+1:])
 
 
-def witness(capture, names, requires):
+def witness(capture, names, requires, fill=None):
     """Let Bend evaluate the original precondition on closed inputs."""
     choices = []
     for sample in samples(capture, requires):
@@ -232,6 +234,9 @@ def witness(capture, names, requires):
     for sample in beside_rows(capture, requires):
         if sample not in choices:
             choices.append(sample)
+    if fill:
+        fitting = next(filter(None, map(fill, choices)), None)
+        choices += [fitting] if fitting else []
 
     fields = [f"{n}: {capture.param_type(i)}" for i, n in enumerate(names)]
     args = ", ".join(names)

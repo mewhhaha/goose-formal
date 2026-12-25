@@ -2395,5 +2395,9 @@
   {"function": "node_captures", "module": "model.goose", "auto": true, "contracts": "loops/node_captures.json"},
   {"function": "node_named_results", "module": "model.goose", "auto": true, "contracts": "loops/node_named_results.json"},
   {"function": "node_coerced_type", "module": "model.goose", "auto": true, "contracts": "loops/node_coerced_type.json"},
-  {"function": "node_expansion_binding", "module": "model.goose", "auto": true, "contracts": "loops/node_expansion_binding.json"}
+  {"function": "node_expansion_binding", "module": "model.goose", "auto": true, "contracts": "loops/node_expansion_binding.json"},
+  {"function": "cg_fill_each", "module": "codegen.goose", "auto": true, "known": ["cg_field_defaults"], "contracts": "known/cg_fill_each.json"},
+  {"function": "type_linear_tracked", "module": "model.goose", "auto": true, "known": ["root_struct_type", "type_holds_linear"], "contracts": "known/type_linear_tracked.json"},
+  {"function": "type_linear_emptyable", "module": "model.goose", "auto": true, "known": ["root_struct_type", "type_holds_linear"], "contracts": "known/type_linear_emptyable.json"},
+  {"function": "type_linear_pointee", "module": "model.goose", "auto": true, "known": ["root_struct_type", "type_holds_linear"], "contracts": "known/type_linear_pointee.json"}
 ]

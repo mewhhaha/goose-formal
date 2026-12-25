@@ -14,7 +14,8 @@ from forged_operands import code
 
 REPEATED = {"Get", "Set", "Count64", "Const64", "Shr64", "Add64", "GeS64", "Ge64", "Wrap64", "Add32", "Load8",
             "False32", "Eq32", "Br", "BrIf"}
-SAMPLES = {"Nat": "0n", "Bool": "True{}", "Immediate": "W.Groups{0n, 0n}", "List<&2,Nat>": "Nil{}"}
+SAMPLES = {"Nat": "0n", "Bool": "True{}", "Immediate": "W.Groups{0n, 0n}", "List<&2,Nat>": "Nil{}",
+           "Passed": "W.Given{0n, W.Complete{}}", "S.Shape": "S.Numeral{}", "Needs": "W.Needed{Nil{}, Nil{}, Nil{}, 0n, 0n}"}
 CELLS = "W.Column{0n, 0n, W.Dword{}, W.Unknown{}}"
 STATEFUL = ("W.Long{0n}", "W.Frame{0n}", "W.Saved{}", "W.Record{0n, 0n, W.Unknown{}}",
             "W.Mutable{0n, 0n, W.Unknown{}}", f"W.RowBase{{0n, 4n, {CELLS}, Nil{{}}}}",

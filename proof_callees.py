@@ -301,7 +301,7 @@ def applies(capture, wasm):
     words = {t["id"]: t["text"] for t in evidence["tokens"]}
     nodes = {n["id"]: n for n in evidence["nodes"]}
     # The runs of other callees need no lemma of their own.
-    return any(words[nodes[f["root"]]["token"]] in {*EVENTS, "wa_const"} for f in evidence["functions"])
+    return any(words[nodes[f["root"]]["token"]] in {*EVENTS, "wa_const"} for f in evidence["functions"] if "known" not in f)
 
 
 class Callees:
@@ -313,14 +313,16 @@ class Callees:
         evidence = capture.evidence
         words = {t["id"]: t["text"] for t in evidence["tokens"]}
         nodes = {n["id"]: n for n in evidence["nodes"]}
-        self.functions = {f["index"]: (words[nodes[f["root"]]["token"]], len(f["params"])) for f in evidence["functions"]}
+        # A function with its own proof has no code here, only its answers. No rule for its name applies.
+        self.functions = {f["index"]: ("its own proof" if "known" in f else words[nodes[f["root"]]["token"]], len(f["params"]))
+                          for f in evidence["functions"]}
         # A callee that lends the record on is no unit. Both runs go through it.
         self.whole = set()
         self.search(book.quote(book.invoke("Capture_3a_tree", ())))
-        self.names = {c["function_index"]: c["name"] for c in wasm["callees"]}
+        self.names = {c["function_index"]: "its own proof" if "known" in c else c["name"] for c in wasm["callees"]}
         # The caller's code keeps the names of its callees, apart from the runtime's.
         self.codes = {i: book.quote(book.invoke(f"Target_3a_callee{i}", ())) for i, n in self.names.items()}
-        self.spelled = {self.codes[i]: Term(f"Target.callee{i}") for i, n in self.names.items() if not n.startswith("$") and n not in self.whole}
+        self.spelled = {self.codes[i]: Term(f"Target.callee{i}") for i, n in self.names.items() if not n.startswith("$") and n not in {*self.whole, "its own proof"}}
         self.indices = {name: i for i in self.names if (name := self.spelled.get(self.codes[i]))}
         book.opaque.update(name.name for name in self.indices)
         self.helpers, self.count, self.shapes = [], 0, {}
@@ -680,7 +682,7 @@ class Lending(Stages):
         return f"{proof.split('(')[0]}({', '.join(given.values())})", result
 
     def proceed(self, fuel, walk, frame):
-        if walk.args[0].name == STARTING:
+        if walk.args[0].name == STARTING and walk.args[0].args[0].args[4].name != ".Wasm_3a_Arrived":
             return self.nested(fuel, walk, frame)
         lent = self.result(walk, frame)
         if lent is None:

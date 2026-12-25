@@ -3,6 +3,13 @@ import ./Semantics.bend as S
 
 # The pre-optimization, symbol-resolved fragment of the Goose AST.
 # Symbol numbers are unique across the captured call graph.
+# The parameters of a function with its own proof. Of a record it gets only
+# the fields that it uses.
+type Frame is Data:
+  Whole{slot: Nat, rest: Frame}
+  Borrowed{slot: Nat, keys: List<&2,Nat>, rest: Frame}
+  Complete{}
+
 type Expr is Data:
   # Explicit failure of a checked sum or a caller obligation.
   Abort{}
@@ -147,6 +154,9 @@ type Expr is Data:
   CheckedSigned{positive_bits: Nat, operand: Expr}
   Reinterpret{width: Nat, operand: Expr}
   Call{function: Nat, frame: Expr}
+  # The body of a function with its own proof. Its answers are an input of
+  # the whole program, bound to a slot. See S.answered.
+  Known{frame: Frame, shape: S.Shape, slot: Nat}
   CastU64{operand: Expr}
   WrapU64{operand: Expr}
   Not{operand: Expr}
@@ -169,6 +179,21 @@ def lookup(env: Env, +symbol: Nat) -> S.Value:
       S.Fault{}
     case Bind{id, v, prev}:
       S.choose(S.bit(Nat.is_eq(id, symbol)), v, lookup(prev, symbol))
+
+# The arguments of a function with its own proof, in the order of its
+# parameters. A record is cut down to the fields that the function uses.
+def given_fields(record: S.Value, keys: List<&2,Nat>) -> S.Value:
+  match keys:
+    case Nil{}: S.blank()
+    case +key <> rest:
+      +record = record
+      S.put(key,S.argument(S.member(record,key)),given_fields(record,rest))
+
+def given(frame: Frame, +env: Env) -> S.Value:
+  match frame:
+    case Whole{slot,rest}: S.apply(~S.pair,S.argument(lookup(env,slot)),given(rest,env))
+    case Borrowed{slot,keys,rest}: S.apply(~S.pair,given_fields(lookup(env,slot),keys),given(rest,env))
+    case Complete{}: S.blank()
 
 # A query without a depth of its own enters its callee at depth zero.
 def level(env: Env, depth: Maybe<&2,Nat>) -> S.Value:
@@ -451,6 +476,8 @@ def execute(e: Expr, +env: Env, +policy: S.Policy) -> S.Value:
       S.Fault{}
     case Name{sym}:
       lookup(env, sym)
+    case Known{frame, shape, slot}:
+      S.answered(shape, lookup(env, slot), given(frame, env))
     case Update{sym, ordinal, x}:
       S.update(execute(x, env, policy), lookup(env, sym), ordinal)
     case Member{sym, ordinal}:

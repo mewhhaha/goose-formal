@@ -40,7 +40,7 @@ READS = set("""
     CursorPrefix ZeroBytes Part CursorSuffix SignedText Each Step Pair First Second From32 Ctz64 From64 To32 To64
     Demote Promote Ordered WrapI8 WrapI16 Widen16 Cast32 Widen32 CheckedSigned Reinterpret Call CastU64
     WrapU64 Not Compute32 Compute Binary If Let Return Block Share
-    Below ShortCells Trail Widen8 CastInt FloatBytes NoRows EmptyFields Fields SingleCells Negatives
+    Below ShortCells Trail Widen8 CastInt FloatBytes NoRows EmptyFields Fields SingleCells Negatives Known
 """.split())
 
 

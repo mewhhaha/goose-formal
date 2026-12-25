@@ -71,12 +71,14 @@ def main(args):
         module = paths.index((request.module or source).resolve())
         root = str(lookup.select(request.function, request.params, module)["id"])
         try:
-            captured = lookup.read(request.function, request.params, module, request.general)
+            captured = lookup.read(request.function, request.params, module, request.general,
+                                   cli.known_roots(tables, request.known))
         except ValueError:
             captured = None  # tools/check_calls.py reports it.
         # As in gooxedo, a mark selects one of the two general readings.
         mark = "" if captured is None else captured.reading
-        functions.append((request.function, mark + root))
+        called = [] if captured is None else cli.known_parts(tables, captured)
+        functions.append((request.function, mark + root + "".join(called)))
 
     def read(group):
         result = subprocess.run([*command, *(word for pair in group for word in pair)], input=ir, capture_output=True)

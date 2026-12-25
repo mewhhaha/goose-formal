@@ -28,6 +28,7 @@ def shared(+ls: W.Locals, +a: Nat, +b: Nat, +c: Nat, +n: Nat) ->
     case W.ImageAt{u,v,w,p,xs,prev}: {==}
     case W.FlagAt{u,v,w,bit,prev}: {==}
     case W.VariablesAt{places,record,prev}: {==}
+    case W.AnswersAt{slot,answers,prev}: {==}
 
 def known(+z: Address, +ls: W.Locals) ->
   {read(z,ls) == read(z,W.shared(ls)) : W.Slot}:

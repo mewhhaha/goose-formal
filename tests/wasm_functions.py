@@ -13,7 +13,6 @@ import argparse
 import json
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -93,6 +92,11 @@ def compile_model(source, folder, root, shortcuts, fast=False):
     program = "".join(divide(select(part) if fast else part) for part in parts)
     names = re.findall(r"^function \$([A-Za-z]\w*)\(", program, re.M)
     text = wasm_rules.unbounded(text[:start] + program + "export default 0;\n", shortcuts)
+    if root == "Wasm":
+        # A list of answers can also be a function that computes each one.
+        text, found = re.subn(r"(function \$Semantics_recall\((\w+)[^,]*, (\w+)[^)]*\) \{\n)",
+                              r"\1  if (\2.ask) return \2.ask(\3);\n", text)
+        assert found == 1, "no rule that finds an answer"
     exports = ", ".join(f"{name}: (...a) => run_loop(${name}(...a))" for name in names if "__" not in name)
     (folder / f"{'Fast' if fast else ''}{root}.mjs").write_text(text.replace("export default 0;\n", f"export default {{{exports}}};\n"))
 
@@ -132,34 +136,41 @@ def decoded_functions(cli, source, requests, folder, partial=False):
     module = cli.layout((folder / "module.wasm").read_bytes())
     bindings = cli.checked_indices(tables, module, json.loads((folder / "stats.json").read_text()))
     lookup, paths = cli.Selector(tables), [Path(p).resolve() for p in tables["sources"]]
-    out = []
-    for request in requests:
-        index = paths.index((source.parent / request["module"]).resolve() if "module" in request else source)
-        try:
-            capture = lookup.read(request["function"], request.get("params"), index, request.get("general", False))
-            target = cli.decode(tables, capture, paths[index], bindings, module)
-        except ValueError:
-            if not partial:
-                raise
-            continue
+
+    def program(capture):
+        """The parts of a proof's target. A callee with its own proof adds its own parts."""
+        entry = capture.evidence["functions"][0]
+        target = cli.decode(tables, capture, paths[entry["source"]], bindings, module)
         # The machine for index arrays needs the entry condition as a premise.
         text = "\n".join(target.modules(capture, *[bool(capture.placed)] * 2))
         found = {name: (params, body.strip()) for name, params, body in
                  re.findall(r"^def (\w+)\((.*)\) -> .*:\n((?: .*\n)*)", text, re.M)}
-        records, first = [], 0
+        records = []
         for pointer, record in zip(capture.record_pointers, capture.records):
             fields = [dict(ordinal=f["ordinal"], offset=f["offset"]) for f in leaves(record)]
             if record.get("variables"):
                 moved = {f["offset"]: at for f, (_, at) in zip(record["observed"], places(record, target.metadata["variable_step"]))}
                 fields = [dict(ordinal=f["ordinal"], offset=moved[f["offset"]]) for f in leaves(record)]
             records.append(dict(pointer=pointer, fields=fields))
-            first += len(fields)
-        out.append(dict(name=request["function"], run=re.search(r"law execution:.*?\{([WS]\..*?) == G\.eval", text, re.S)[1],
-                        params=found["inputs"][0], inputs=found["inputs"][1], records=records,
-                        main=target.metadata["function_index"],
-                        bodies={i: " ".join(body.code.split()) for i, body in target.bodies.items()},
-                        constants={name: body for name, (params, body) in found.items()
-                                   if not params and name not in ("code", "inputs") and not name.startswith("callee")}))
+        answers = re.findall(r"(\w+): S\.Atom", found["inputs"][0])
+        return dict(name=entry["function"], run=re.search(r"law execution:.*?\{([WS]\..*?) == G\.eval", text, re.S)[1],
+                    params=found["inputs"][0], inputs=found["inputs"][1], records=records,
+                    main=target.metadata["function_index"],
+                    bodies={i: " ".join(body.code.split()) for i, body in target.bodies.items()},
+                    constants={name: body for name, (params, body) in found.items()
+                               if not params and name not in ("code", "inputs") and not name.startswith("callee")},
+                    known={name: program(cli.capture_root(tables, root, general=general))
+                           for name, (root, general, _) in zip(answers, capture.known, strict=True)})
+
+    out = []
+    for request in requests:
+        index = paths.index((source.parent / request["module"]).resolve() if "module" in request else source)
+        try:
+            out.append(program(lookup.read(request["function"], request.get("params"), index, request.get("general", False),
+                                           cli.known_roots(tables, request.get("known", ())))))
+        except ValueError:
+            if not partial:
+                raise
     return out
 
 
@@ -249,7 +260,11 @@ def prepare(selfhost, folder, source=ROOT / "src"):
     for i, program in enumerate([budgets, *sorted((ROOT / "examples").rglob("*.goose"))]):
         work = group(f"{program.stem}-{i}")
         names = dict.fromkeys(re.findall(r"(?m)^(?:\w+ )*fn (\w+)\(", program.read_text()))
-        functions = decoded_functions(cli, program, [{"function": name} for name in names], work, partial=True)
+        requests = {name: {"function": name} for name in names}
+        if (planned := program.with_name("plan.json")).exists():
+            # Read a call with the callee's own proof as the example's proof does.
+            requests |= {r["function"]: r for r in json.loads(planned.read_text()) if "known" in r and r["function"] in names}
+        functions = decoded_functions(cli, program, list(requests.values()), work, partial=True)
         if functions:
             write(work, functions)
             small.append(work)

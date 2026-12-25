@@ -1,0 +1,3 @@
+[
+  {"function": "heaviness", "requires": ["add-safe", ["answer", ["weight", "b", "left"]], ["answer", ["weight", "b", "right"]]]}
+]
