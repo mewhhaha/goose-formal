@@ -164,6 +164,14 @@ the files of a proof, also compare with a commit whose proofs all passed:
     python3 tools/generated_proofs.py --out old.json                             in a checkout of that commit
     python3 tools/generated_proofs.py --out new.json --base old.json --check     here
 
+A change that should only add functions can be compared in half a minute first:
+
+    python3 tools/compare_targets.py ../main
+
+This lists the planned functions whose decoded code, plan or inputs differ from
+those in the other checkout. It proves nothing, and it doesn't see changes
+of the machine or of the proof search.
+
 The second command proves every function whose files differ and runs its
 engine test. What Bend reads for a proof search is kept in `build/exports`,
 so searching again is much faster while `src/` and the function stay the same.

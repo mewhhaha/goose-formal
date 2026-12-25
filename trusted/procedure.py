@@ -9,7 +9,7 @@ that does not fit the code.
 """
 import re
 
-from .capture import record_output, record_positions
+from .capture import joined_records, offset_base, record_output, record_positions
 
 TOKEN = re.compile(r"\s*(?:([A-Za-z_][\w.]*)|(\d+)n?|(.))")
 ROOM = {"choice": 11}
@@ -580,6 +580,8 @@ def plan(captured, bodies, located, indices, main, space, frames, moved=None):
                           bool(functions[0].get("loops")))
         if "same" in fn:
             planner.trace.locals[fn["same"][0]] = ("at", offsets[fn["same"][1]], False)
+        for i in joined_records(fn):
+            planner.trace.locals[positions[i]] = ("record", offset_base(fn, i))
         items = planner.items(nodes(parse(bodies[compiled].code)))
         planner.place_frame(items, None)
         steps, _ = planner.steps(items, None, code)

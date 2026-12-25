@@ -71,7 +71,7 @@ root struct Work {
     resumes: Resume[>..],
     // The slot of the record that a procedure writes, and the parts of
     // its expressions that already have a slot of their own.
-    edited: i64 = 0, lifted: Lifted[>..],
+    edited: i64 = 0, joined: i64[>..], lifted: Lifted[>..],
     // The field behind a table parameter, and those that this function
     // passes to its callees.
     same_field: i64 = -1, given: Same[>..],
@@ -365,19 +365,23 @@ fn same_position(ir: IR, f: Node) -> i64 {
 // The position of the one record that a procedure writes, or -1. Other
 // exclusive records may stand beside it if the body only reads them.
 fn written_slot(ir: IR, f: Node) -> i64 {
-    var found = -1;
+    var slots: i64[>..] = [];
+    written_slots(ir, f, slots);
+    return if slots.len == 1 { slots[0] } else { -1 };
+}
+
+// The positions of all records that a function writes.
+fn written_slots(ir: IR, f: Node, out: i64[>..]&) {
     var id = f.first;
     var slot = 0;
     while id >= 0 {
         let p = ir.nodes[id];
         if projected(ir, p.ty) && ir.types[p.ty].flags == 0 && slot != same_position(ir, f) && writes_parameter(ir, f, p.symbol) {
-            if found >= 0 { return -1; }
-            found = slot;
+            out.push(slot);
         }
         id = p.next;
         slot++;
     }
-    return found;
 }
 
 // No single slot holds the output of a procedure that writes several
@@ -11208,7 +11212,18 @@ fn emit_function(ir: IR, index: i64, work: Work&, out: u8[>..]&) {
         out.append("\n\n");
         return;
     }
-    if ir.steps && (work.ordinal == 0 || work.procedure) && written_slot(ir, f) >= 0 {
+    if ir.steps && work.ordinal == 0 && written_slot(ir, f) < 0 {
+        // The checked function itself may write several records.
+        work.joined.clear();
+        written_slots(ir, f, work.joined);
+        for slot in work.joined {
+            var id = f.first;
+            for _ in slot { id = ir.nodes[id].next; }
+            // A number behind a reference is no record.
+            if work.joined.len > 1 && scalar_output(ir, ir.nodes[id].ty) { reject(ir, f, "expected ordinary records"); }
+        }
+    }
+    if ir.steps && (work.ordinal == 0 || work.procedure) && (written_slot(ir, f) >= 0 || work.ordinal == 0 && work.joined.len > 1) {
         if !emit_procedure(Context { ir, bindings, f, -1 }, id, work, out) { reject(ir, f, "expected one written record"); }
         // The loops of the body come first.
         let entry = save_text(start, work, out);
@@ -12065,7 +12080,7 @@ fn emit_procedure(c: Context, start: i64, work: Work&, out: u8[>..]&) -> bool {
     let ir = c.ir;
     if start < 0 || c.function.first < 0 || (c.function.flags & 16) != 0 ||
        (!ir.steps && !projected(ir, ir.nodes[c.function.first].ty)) { return false; }
-    let slot = written_slot(ir, c.function);
+    let slot = if work.joined.len > 1 && work.ordinal == 0 { work.joined[0] } else { written_slot(ir, c.function) };
     if slot < 0 || (!ir.steps && !emits(ir, start, 32, work.ordinal == 0)) { return false; }
     var param = c.function.first;
     while param >= 0 {
@@ -12152,14 +12167,35 @@ fn compute_locals(ir: IR, f: Node, bindings: Binding[>..]&, id: i64, final: bool
     var close = 1;
     if returns {
         out.append(str("S.choose(S.first(v", count, "), "));
-        if f.left >= 0 { out.append(str("S.apply(~S.pair, S.second(v", count, "), v", work.edited, ")")); }
-        else { out.append(str("v", work.edited)); }
+        if f.left >= 0 { out.append(str("S.apply(~S.pair, S.second(v", count, "), ")); }
+        written_records(work, out);
+        if f.left >= 0 { out.push(')'); }
         out.append(", ");
         close += 1;
     }
     close += bind_state(changed, count, returns, out);
     bindings.push(Binding { -1, -1 });
     return close;
+}
+
+// The record that a procedure leaves, or a pair of all that it writes.
+fn written_records(work: const Work&, out: u8[>..]&) {
+    if work.joined.len < 2 { out.append(str("v", work.edited)); return; }
+    for slot, i in work.joined {
+        if i + 1 < work.joined.len { out.append("S.apply(~S.pair, "); }
+        out.append(str("v", slot));
+        if i + 1 < work.joined.len { out.append(", "); }
+    }
+    for i in work.joined.len - 1 { out.push(')'); }
+}
+
+// With several written records, each statement names the one that it changes.
+fn choose_record(ir: IR, bindings: const Binding[:], id: i64, work: Work&) {
+    if work.joined.len < 2 { return; }
+    let base = stored_base(ir, id);
+    let slot = if base >= 0 && ir.nodes[base].kind == N_NAME { latest(bindings, ir.nodes[base].symbol) } else { -1 };
+    for known in work.joined { if known == slot { work.edited = slot; return; } }
+    reject(ir, ir.nodes[id], "expected a written record");
 }
 
 // Emit the statements from start, then the list named by rest and those
@@ -12241,7 +12277,24 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
                 reject(ir, n, "too many paths behind a branch");
             }
             if leaves { ended = true; break; }
-            out.append(str(", +v", work.edited, " => "));
+            if work.joined.len < 2 { out.append(str(", +v", work.edited, " => ")); }
+            else {
+                // Both arms leave all records, so take them apart again.
+                let whole = bindings.len;
+                out.append(str(", +v", whole, " => "));
+                bindings.push(Binding { -1, -1 });
+                for slot, i in work.joined {
+                    let last = i + 1 == work.joined.len;
+                    out.append("S.bind(");
+                    if !last { out.append("S.first("); }
+                    for j in i { out.append("S.second("); }
+                    out.append(str("v", whole));
+                    for j in i { out.push(')'); }
+                    if !last { out.push(')'); }
+                    out.append(str(", +v", slot, " => "));
+                    close++;
+                }
+            }
         } else if changes_local(ir, n) {
             if n.right >= 0 && emits_inside(ir, n.right, 32, false) { reject(ir, n, "effect in an assignment to a local"); }
             out.append("S.chain(");
@@ -12252,6 +12305,7 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
             if ir.steps && (column_assignment(ir, n) || row_store(ir, n)) {
                 // The address of the row is taken before the right side runs.
                 if n.right >= 0 && emits_inside(ir, n.right, 32, false) { reject(ir, n, "effect in an assignment to a row"); }
+                choose_record(ir, bindings, n.left, work);
                 out.append("S.chain(");
                 if embedded_element(ir, n) { edit_cell(ctx, n, work, out, work.edited); }
                 else if row_store(ir, n) { edit_row(ctx, n, work, out, work.edited); }
@@ -12262,6 +12316,7 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
                 continue;
             }
             if embedded_element(ir, n) || column_assignment(ir, n) { reject(ir, n, "expected a scalar field update"); }
+            choose_record(ir, bindings, n.left, work);
             out.append("S.chain(");
             edit_action(Context { ir, bindings, f, work.edited }, at, work, out);
             out.append(str(", +v", work.edited, " => "));
@@ -12270,6 +12325,7 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
             let first = ir.nodes[n.first];
             if n.ty != 0 || n.coerced >= 0 || first.kind != N_MEMBER || !buffer_type(ir, first.ty) || first.next < 0 ||
                ir.nodes[first.next].next >= 0 { reject(ir, n, "expected an append to a byte field"); }
+            if work.joined.len > 1 { reject(ir, n, "an append beside several written records"); }
             let slot, key = member(ctx, first, work, true);
             if slot != work.edited { reject(ir, n, "append outside the written record"); }
             let text = ir.nodes[first.next];
@@ -12287,6 +12343,7 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
             if n.ty != 0 || n.coerced >= 0 || array.kind != N_MEMBER || array.next >= 0 || ir.types[array.ty].flags != 0 {
                 reject(ir, n, "expected an exclusive growing array");
             }
+            choose_record(ir, bindings, n.first, work);
             let slot, key = member(ctx, array, work, true);
             if slot != work.edited { reject(ir, n, "expected a table of the record"); }
             if row_type(ir, array.ty) == U8 { work.cleared_bytes.push(array.symbol); }
@@ -12299,6 +12356,7 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
                (row_type(ir, ir.nodes[n.first].ty) != I64 && !(pushes && ir.steps)) {
                 reject(ir, n, "expected a growing list of numbers");
             }
+            choose_record(ir, bindings, n.first, work);
             let slot, key = member(ctx, ir.nodes[n.first], work, true);
             if slot != work.edited { reject(ir, n, "expected a list of the record"); }
             out.append(if pushes { "S.chain(S.update(S.apply(~S.push_row, " } else { "S.chain(S.update(S.drop_row(" });
@@ -12350,11 +12408,14 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
                     out.append(if widened { "S.apply(~S.pair, S.widen32(" } else { "S.apply(~S.pair, " });
                     expr(ctx, at, work, out);
                     if widened { out.push(')'); }
-                    out.append(str(", v", work.edited, ")"));
+                    out.append(", ");
+                    written_records(work, out);
+                    out.push(')');
                     ended = true;
                     break;
                 }
             } else {
+                if work.joined.len > 1 { reject(ir, n, "a writer called beside several written records"); }
                 let whole = bindings.len;
                 close += emit_step(ctx, call, kind, number, work, out);
                 if number {
@@ -12379,7 +12440,7 @@ recursive fn emit_steps(ir: IR, f: Node, bindings: Binding[>..]&, start: i64, re
     }
     if !ended {
         if final && f.left >= 0 { reject(ir, f, "missing final return"); }
-        out.append(str("v", work.edited));
+        written_records(work, out);
     }
     for i in close { out.push(')'); }
     bindings.resize(saved, Binding { -1, -1 });

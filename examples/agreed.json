@@ -22,5 +22,11 @@
   {"function": "check_mark_literal_binding", "module": "checker.goose", "auto": true, "partial": true},
   {"function": "life_nearest_recursive_slow", "module": "checker_lifetimes.goose", "auto": true, "partial": true},
   {"function": "ws_restore_pre_cg_flags", "module": "watch_session.goose", "auto": true, "partial": true},
-  {"function": "ws_apply_post_cg_flags", "module": "watch_session.goose", "auto": true, "partial": true}
+  {"function": "ws_apply_post_cg_flags", "module": "watch_session.goose", "auto": true, "partial": true},
+  {"function": "check_binding_push", "module": "checker.goose", "auto": true, "partial": true},
+  {"function": "check_interval_push", "module": "checker.goose", "auto": true, "partial": true},
+  {"function": "operation_return", "module": "checker_operations.goose", "auto": true, "partial": true, "known": ["append_child"]},
+  {"function": "operation_reject_if", "module": "checker_operations.goose", "auto": true, "partial": true, "known": ["append_child"]},
+  {"function": "cc_transfer_width", "module": "codegen_c_threads.goose", "auto": true, "partial": true, "known": ["cc_region_width"]},
+  {"function": "opt_kill_mutable_arrays", "module": "optimizer.goose", "auto": true, "partial": true, "known": ["+opt_kill_mutable_arrays_only"]}
 ]

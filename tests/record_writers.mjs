@@ -110,6 +110,10 @@ const UPDATES = {
     remove(bs, "mins", "mlen", m => !m.arr_imm_slice);
     UPDATES.opt_kill_eq_mutable_only(bs);
   },
+  opt_kill_mutable_arrays(bs) {
+    for (const name of ["mut_any_gen", "mut_arrays_gen", "mut_refs_gen", "mut_grow_gen"]) bs[name] = BigInt.asIntN(64, bs[name] + 1n);
+    UPDATES.opt_kill_mutable_arrays_only(bs);
+  },
   check_mark_literal_binding(c, list, parameter, typed) {
     let at_ = 0n;
     for (let item = list.first; item >= 0n; item = at(c.binding_work, item).next, at_++) {
@@ -303,7 +307,8 @@ export function recordWriter(name, call, instance, signature, wasm) {
   const memory = Buffer.from(instance.exports.memory.buffer);
   // A record stands for its observed fields in the list of parameters. One of them is written.
   const layouts = [signature.projected, ...signature.projected.others ?? []];
-  const params = signature.parameters.slice(layouts.reduce((n, l) => n + l.observed.length, 0));
+  // An input of type -1 stands for the answers of a function with its own proof. The code calls that function.
+  const params = signature.parameters.slice(layouts.reduce((n, l) => n + l.observed.length, 0)).filter(type => type !== -1);
   const pick = random(0x5eedn);
   // Mostly numbers that can also be indices of the few rows.
   const small = [-2n, -1n, -1n, 0n, 0n, 0n, 1n, 1n, 2n, 3n, 4n, 5n, 7n];

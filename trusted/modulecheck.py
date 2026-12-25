@@ -229,6 +229,30 @@ def unique_names(ir, names):
              f"number of functions named {name}")
 
 
+def member_proof(folder, item):
+    """Read the receipt and the captured source of one member, as the inventory pins them."""
+    path = member(folder, item["root"])
+    raw = path.read_bytes()
+    same(digest(raw), item["receipt_sha256"], "call receipt")
+    receipt = json.loads(raw)
+    if receipt["format"] != 8:
+        raise ValueError("call checks require format 8 members")
+    raw = (path.parent / "capture.json").read_bytes()
+    same(digest(raw), receipt["artifacts_sha256"]["capture.json"], "call tree")
+    return path, receipt, json.loads(raw)
+
+
+def known_obligations(folder, archive):
+    """Compare only the calls that use a function's own proof, also those of partial proofs.
+
+    A full proof shows for all inputs that the code gives every answer of its
+    source. A partial proof of a caller needs no more than that, so nothing
+    is said here about entry conditions.
+    """
+    proofs = {item["root"]: member_proof(folder, item)[1:] for item in archive["functions"]}
+    return [f"Compared {match_known(proofs)} calls with the called function's own proof. Entry conditions of calls were not checked."]
+
+
 def match_known(proofs):
     """Compare every callee whose own proof a caller uses with exactly that proof.
 
@@ -249,6 +273,9 @@ def match_known(proofs):
             same("general" in theirs, general, f"the reading of {label}")
             same("wasm" in theirs, "wasm" in receipt, f"the proof mode of {label}")
             entry = next(f for f in capture["functions"] if f["root"] == key)
+            if "partial" in receipt and "Requires_" in theirs["checks"].get("execution", ""):
+                # Such a caller doesn't prove the entry condition of the call.
+                raise ValueError(f"{label} needs a statement about the code for all inputs")
             if "wasm" in receipt:
                 index = theirs["wasm"]["function_index"]
                 bound = [c for c in receipt["wasm"]["callees"] if c["function_index"] == index]
@@ -290,6 +317,9 @@ def summarize(archive):
         loose += len(missing)
         functions = [entry for entry in functions if entry not in missing]
         full = {entry["root"] for entry in functions}
+    # The same holds for a proof that leaves open when there is an answer.
+    waiting = sum("partial" in entry and "assumes" not in entry and not full.issuperset(entry.get("known", ()))
+                  for entry in archive["functions"])
     count = len(functions)
     conditional = sum(entry["requires"] is not None for entry in functions)
     target = f" and Wasm32 -O{archive['optimization']}" if archive["wasm"] else ""
@@ -299,12 +329,12 @@ def summarize(archive):
     print(f"{count - conditional} without and {conditional} with entry preconditions")
     if partial > agreed:
         print(f"{partial - agreed} more only up to an unproved call, not counted")
-    if loose:
-        print(f"{loose} more use the answers of a function without a full proof here, not counted")
-    if any("known" in entry for entry in functions):
-        print("Some use a called function's own proof. Only --check-calls or --check-group compares the two.")
-    if agreed:
-        print(f"{agreed} more without a statement of when there is an answer, not counted")
+    if loose + waiting:
+        print(f"{loose + waiting} more use the answers of a function without a full proof here, not counted")
+    if any("known" in entry for entry in archive["functions"]):
+        print("Some use a called function's own proof. Only --check-calls, --check-group or --check-known compares the two.")
+    if agreed - waiting:
+        print(f"{agreed - waiting} more without a statement of when there is an answer, not counted")
 
 
 def call_obligations(folder, archive, *, group=False):
@@ -404,15 +434,7 @@ def _match_calls(folder, functions, compiler=None, *, build=False, transfer_only
     proofs = {}
     for item in functions:
         root = item["root"]
-        path = member(folder, root)
-        raw = path.read_bytes()
-        same(digest(raw), item["receipt_sha256"], "call receipt")
-        receipt = json.loads(raw)
-        if receipt["format"] != 8:
-            raise ValueError("call checks require format 8 members")
-        raw = (path.parent / "capture.json").read_bytes()
-        same(digest(raw), receipt["artifacts_sha256"]["capture.json"], "call tree")
-        capture = json.loads(raw)
+        path, receipt, capture = member_proof(folder, item)
         if next(n for n in capture["nodes"] if n["id"] == root)["flags"] & 4:
             exported.add(root)
         declared[root] = capture["functions"][0]

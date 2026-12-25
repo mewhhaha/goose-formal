@@ -977,6 +977,8 @@ def component_alignment(t, nodes):
 
 
 ROWS = "(List -.Q2 -(List -.Q2 -Nat))"
+# Stands for the fields of the next joined record until they are known. No term contains it.
+FOLLOWING = "<following>"
 
 
 def returned_index(call, nodes, types, seen=()):
@@ -1008,7 +1010,10 @@ def returned_index(call, nodes, types, seen=()):
 
 
 def indexed_base(member, nodes, bindings, types, writable=False):
-    """Trace a field read to its checked index, including local rows."""
+    """Trace a field read to its checked index, including local rows.
+
+    With None for writable, the local reference to a row can be of either kind.
+    """
     access = nodes[member["left"]]
     if access["kind"] == 22:
         return access
@@ -1025,7 +1030,8 @@ def indexed_base(member, nodes, bindings, types, writable=False):
             return None
         index = nodes[value["left"]]
         ref = types[value["type_id"]]
-        if (ref["kind"], ref["flags"], ref["size"], ref["element"]) != (7, 0 if writable else 4, 4, index["type_id"]):
+        if (ref["kind"], ref["flags"], ref["size"], ref["element"]) != (7, ref["flags"] & 4 if writable is None else 0 if writable else 4,
+                                                                             4, index["type_id"]):
             raise ValueError("invalid row reference" if writable else "invalid const row reference")
     else:
         index = value
@@ -1180,7 +1186,28 @@ def row_of_field(index, field, outer, record, nodes, owner, owners):
             and receiver_member(header, nodes, owner, owners))
 
 
-def placed_rows(field, outer, record, nodes, tokens, owner, owners, copies=False):
+def known_statements(capture, nodes):
+    """List the nodes of the called functions that have their own proof.
+
+    That proof checks what these statements do, and those of the functions
+    that only they call. Here they only tell which columns are read and which
+    tables change.
+    """
+    found = set()
+    own = {fn["root"] for fn in capture["functions"] if "known" not in fn}
+    bodies = {n["symbol"]: n["right"] for n in nodes.values() if n["kind"] == 3 and n["id"] not in own}
+    work = [nodes[fn["root"]]["right"] for fn in capture["functions"] if "known" in fn]
+    while work:
+        n = nodes.get(work.pop())
+        if n is not None and n["id"] not in found:
+            found.add(n["id"])
+            work += [n[k] for k in ("left", "right", "third", "first", "next")]
+            if n["kind"] == 20:
+                work.append(bodies.get(n["symbol"], -1))
+    return found
+
+
+def placed_rows(field, outer, record, nodes, tokens, owner, owners, copies=False, known=()):
     """List the assignments that replace a whole row of one exclusive table.
 
     The new row is a constructed one or a record parameter that is passed by
@@ -1197,6 +1224,9 @@ def placed_rows(field, outer, record, nodes, tokens, owner, owners, copies=False
         ref, item = nodes[index["left"]], nodes[action["right"]]
         header = nodes[ref["left"]] if ref["kind"] == 18 else ref
         if header["kind"] != 21 or header["symbol"] != field:
+            continue
+        if action["id"] in known:
+            found.append(action["id"])
             continue
         if (action["symbol"] != -1 or (action["integer"], tokens[action["token"]]) != (36, "=") or index["third"] != -1
                 or header["type_id"] != outer["id"] or not receiver_member(header, nodes, owner, owners)
@@ -1216,9 +1246,9 @@ def stepped_revisions(capture, record):
     emission = root.get("emission") or {}
     if "revises" not in emission:
         return []
-    projected = root["projected"]
-    written = [projected, *projected.get("others", [])][emission.get("written", 0)]
-    return emission["revises"] if written["id"] == record["id"] else []
+    records = projected_records(root)
+    return [k - shift for i, shift, _ in joined_records(root) if records[i]["id"] == record["id"]
+            for k in emission["revises"] if 0 <= k - shift < len(record["fields"])]
 
 
 def record_owners(capture, record, nodes, beside=False):
@@ -1325,7 +1355,8 @@ def pushed_tables(capture, record, nodes):
     tokens = {t["id"]: t["text"] for t in capture["tokens"]}
     types = {t["id"]: t for t in capture["components"]}
     owners = record_owners(capture, record, nodes)
-    idle = set() if any("loops" in fn for fn in capture["functions"]) else idle_growth(nodes, tokens)
+    # The loops of a called function with its own proof can do anything that this proof shows.
+    idle = set() if any("loops" in fn or "known" in fn for fn in capture["functions"]) else idle_growth(nodes, tokens)
     found = []
     for i, push in nodes.items():
         if push["kind"] != 20 or tokens[push["token"]] != "push" or i in idle:
@@ -1711,7 +1742,7 @@ def visited_items(field, outer, record, nodes, tokens, views, bindings, changed)
 
 def table_layout(field, nodes, tokens, types, writable=False, revision=False, record_owner=None, owners=(), rewritten=(),
                  rebuild=None, enlarged=False, views=None, outer=None, keyed=False, extended=False, looped=False, copied=False, queried=None,
-                 stepped=False, entries=False):
+                 stepped=False, entries=False, known=()):
     """Derive stride, offsets and column ordinals from archived declarations."""
     views = views or {}
     outer = outer or types[nodes[field]["type_id"]]
@@ -1732,7 +1763,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
     else:
         raise ValueError("invalid table reference")
     # A function with modelled loops has no loop that only grows an array.
-    idle = idle_growth(nodes, tokens) if keyed and not looped else ()
+    idle = idle_growth(nodes, tokens) if keyed and not looped and not known else ()
     # The helper of a slot write appends through its own parameter.
     append = extended or any(call["id"] not in idle for call in array_calls("push", nodes, tokens, field, views))
     record = types[array["element"]]
@@ -1834,7 +1865,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
                 raise ValueError("inconsistent table iteration item")
             used.add(node["symbol"])
             continue
-        index = indexed_base(node, nodes, bindings, types, writable)
+        index = indexed_base(node, nodes, bindings, types, None if node["id"] in known else writable)
         if index is None:
             continue
         ref = nodes[index["left"]]
@@ -1845,7 +1876,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             used.add(node["symbol"])
     placed = []
     if revision and (stepped or keyed and copied):
-        placed = placed_rows(field, outer, record, nodes, tokens, record_owner, owners, copies=not stepped)
+        placed = placed_rows(field, outer, record, nodes, tokens, record_owner, owners, copies=not stepped, known=known)
     offset, fields, columns = row_columns(record, used, append or bool(placed), nodes, tokens, types)
     layout = {"mode": mode, "row": record["id"], "stride": offset, "fields": fields, "columns": columns}
     if append and enlarged:
@@ -1879,6 +1910,9 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
             stores = [n for n in stores if n["id"] not in beside]
         changed = bool(placed)
         for action in stores:
+            if action["id"] in known:
+                changed = True
+                continue
             member = nodes[action["left"]]
             index = nodes[member["left"]]
             if rebuild and member["symbol"] == rebuild:
@@ -2399,9 +2433,8 @@ def projected_fields(capture, record, stored=None):
                 owners = {nodes[nodes[fn["root"]]["first"]]["symbol"] for fn in capture["functions"]
                           if rebuild and fn.get("projected", {}).get("id") == record["id"]}
                 if stepped:
-                    # The stores of a function with its own proof belong to that proof.
+                    # A function that is called can store through its parameter too.
                     owners |= {n["symbol"] for fn in capture["functions"]
-                               if fn is entry or fn.get("known", {}).get("written") == record["id"]
                                for n in siblings(nodes[fn["root"]]["first"], nodes)
                                if n["kind"] == 4 and n["type_id"] == record["id"]}
                 elif keyed or revision and components[ty]["kind"] == 6:
@@ -2425,7 +2458,7 @@ def projected_fields(capture, record, stored=None):
                                              rebuild and record["fields"][rebuild["count"]],
                                              "resized" in entry, views, keyed=keyed, extended=extended,
                                              looped="loops" in entry, copied=loop_writer(capture["functions"]), stepped="steps" in (entry.get("emission") or {}),
-                                             entries="placed" in entry,
+                                             entries="placed" in entry, known=known_statements(capture, nodes),
                                              queried=capture if entry.get("emission", {}).get("record") is not None else None)
                 # List updates and writers of several records check their own stores and table roles.
                 if (not entry.get("link") and "stores" not in entry
@@ -2801,29 +2834,37 @@ def audit_procedure(capture, root, emission, groups, target):
     fns = capture["functions"]
     records = projected_records(root)
     written = written_record(root)
+    joined = emission.get("joined", [written])
+    if "joined" in emission and (
+            not isinstance(joined, list) or len(joined) < 2 or any(type(i) is not int for i in joined)
+            or joined != sorted(set(joined)) or joined[0] != written or not set(joined) <= set(range(len(records)))
+            or any(read_only(records[i]) for i in joined) or "steps" not in emission or emission["calls"] or "code" in emission
+            or any("same" in fn for fn in fns)):
+        raise ValueError("invalid joined records of a procedure")
     if (type(written) is not int or not 0 <= written < len(groups) or read_only(records[written])
             or any(len({r[key] for r in records}) != len(records) for key in ("id", "element"))
-            or any(f.get("table", {}).get(k) for i, (_, group) in enumerate(groups) if i != written
+            or any(f.get("table", {}).get(k) for i, (_, group) in enumerate(groups) if i not in joined
                    for f in group for k in ("append", "revise", "grow", "push"))):
         raise ValueError("invalid written record of an emission procedure")
-    observed = {f["ordinal"]: f for f in groups[written][1]}
+    observed = {f["ordinal"]: f for f in joined_fields(root)}
     tables = {k: f["table"] for k, f in observed.items() if "table" in f}
     code, events, calls = emission.get("code"), emission.get("events"), emission["calls"]
     grown = [k for k, n in emission["rows"]]
     # The reported assumptions name the tables that lose a row.
     nodes = {n["id"]: n for n in capture["nodes"]}
     tokens = {t["id"]: t["text"] for t in capture["tokens"]}
-    members = records[written]["fields"]
+    members = [n for i in joined for n in records[i]["fields"]]
     taken = [k for k in tables if any(array_calls("pop", nodes, tokens, members[k]))]
     if any(array_calls("pop", nodes, tokens, records[i]["fields"][f["ordinal"]])
-           for i, (_, group) in enumerate(groups) if i != written for f in group if "table" in f):
+           for i, (_, group) in enumerate(groups) if i not in joined for f in group if "table" in f):
         raise ValueError("invalid written record of an emission procedure")
     if "steps" in emission:
         # Any record. Only the tables that change need a header with an arena.
         changed = {*emission["pushes"], *emission["pops"], *emission.get("revises", ())}
         cleared = [k for k in tables if any(array_calls("clear", nodes, tokens, members[k]))]
         if (set(emission) != {"allocates", "procedure", "steps", "calls", "pushes", "pops", "stores", "revises", "rows"}
-                | ({"written"} if len(groups) > 1 else set()) | {k for k in ("code", "appends", "clears") if k in emission}
+                | ({"written"} if len(groups) > 1 else set())
+                | {k for k in ("code", "appends", "clears", "joined") if k in emission}
                 or emission["allocates"] is not False or emission["procedure"] is not True or emission["steps"] is not True
                 or root["results"] not in ([], [1], [4], [5])
                 or not changed <= set(tables) or code in changed
@@ -2934,6 +2975,25 @@ def written_record(function):
     return emission.get("written", emission.get("record", 0))
 
 
+def joined_records(function):
+    """The written records of a procedure, each with the place of its first field in the joined list, by ordinal and by offset."""
+    records, places, shift, base = projected_records(function), [], 0, 0
+    joined = (function.get("emission") or {}).get("joined", [written_record(function)])
+    if not isinstance(joined, list) or any(type(i) is not int or not 0 <= i < len(records) for i in joined):
+        raise ValueError("invalid joined records of a procedure")
+    for i in joined:
+        places.append((i, shift, base))
+        shift, base = shift + len(records[i]["fields"]), base + records[i]["bytes"]
+    return places
+
+
+def joined_fields(function):
+    """The observed fields of the written records, numbered as the machine's list holds them."""
+    records = projected_records(function)
+    return [{**f, "ordinal": shift + f["ordinal"], "offset": base + f["offset"]}
+            for i, shift, base in joined_records(function) for f in records[i]["observed"]]
+
+
 def spare_slices(function):
     """The inputs of the byte slices that a procedure appends. All record fields come first."""
     fields = sum(len(r["observed"]) for r in projected_records(function))
@@ -2954,7 +3014,7 @@ def procedure_call(slots, m, signature, wasm, limits=None):
     """The execution of a procedure along the plan in its target, with the limits of its loops if it has any."""
     records = projected_records(signature)
     written = written_record(signature)
-    keys = vector(nat(f["ordinal"], 8191) for f in records[written]["observed"])
+    keys = vector(nat(f["ordinal"], 8191) for f in joined_fields(signature))
     run = "run__procedure"
     if limits is not None:
         if records[written].get("variables"):
@@ -2965,6 +3025,11 @@ def procedure_call(slots, m, signature, wasm, limits=None):
     elif len(records) > 1:
         # The record of module variables is no parameter of the code.
         run = f"run__beside +{nat(signature['written'] - holds_variables(signature))}"
+    if "joined" in signature["emission"]:
+        if not run.startswith("run__beside"):
+            raise ValueError("unsupported runner for joined records")
+        sizes = vector(nat(len(records[i]["fields"]), 8191) for i in signature["emission"]["joined"][:-1])
+        run = run.replace("run__beside", f"run__joined +{sizes}")
     return (f"(Wasm_3a_{run} +{nat(wasm['procedure']['depth'])} +Target_3a_code +{slots} +x{m} "
             f"+Target_3a_plan +{keys} +{free_bytes(wasm)} +{nat(wasm['procedure']['stack'], 8191)}"
             f"{''.join(' +' + term for term in limits or ())})")
@@ -3816,9 +3881,10 @@ def audit_inputs(kernel, signature, capture, function, target):
         raise ValueError("unsupported data beside module variables")
     moved = {f["offset"]: at for f, (_, at) in zip(records[0]["observed"], places(records[0], target["variable_step"]))} if target is not None and holds_variables(root) else {}
     procedure = emission if emission and emission.get("procedure") else None
+    joined = {i: base for i, _, base in joined_records(root)} if procedure else {}
     for position, (first, observed) in enumerate(groups):
         written = emission and position == written_record(root)
-        beside = procedure and position != written_record(root)
+        beside = procedure and position not in joined
         mutable = ((not root["results"] or receiver is not None or rebuild or placed is not None) and report is None and not root.get("guarded_push") and not emission
                    and not writer and not (link and position == 0) and (revision is None or slice_edit)
                    and receiver in (None, position) and (not stores or position in stores)
@@ -3827,9 +3893,11 @@ def audit_inputs(kernel, signature, capture, function, target):
         if trace is not None:
             value = f"(Semantics_3a_put {nat(trace, 8191)} (Semantics_3a_bit (.True, ())) {value})"
         cells = inner = constructor("Wasm_3a_Unknown")
+        if position in joined and position != max(joined):
+            cells = FOLLOWING
         reserved = None
         for i, field in reversed(list(enumerate(observed, first))):
-            offset = nat(moved[field["offset"]] if moved and position == 0 else field["offset"], 8191)
+            offset = nat(moved[field["offset"]] if moved and position == 0 else joined.get(position, 0) + field["offset"], 8191)
             table = field.get("table")
             tag = ("buffer" if written and emission.get("code") == field["ordinal"] else
                    "view" if table and packed_bytes(table) else
@@ -3851,7 +3919,7 @@ def audit_inputs(kernel, signature, capture, function, target):
                 if beside:
                     pass
                 elif procedure:
-                    count = dict(target["procedure"]["rows"]).get(field["offset"], 0)
+                    count = dict(target["procedure"]["rows"]).get(joined[position] + field["offset"], 0)
                     if count > 1:
                         columns = constructor("Wasm_3a_Batch", nat(count), columns)
                     if count:
@@ -3927,8 +3995,13 @@ def audit_inputs(kernel, signature, capture, function, target):
         env = constructor("Goose_3a_Bind", nat(positions[position]), value, env)
         if beside:
             cells = constructor("Wasm_3a_ReadOnly", cells)
+        if joined.get(position):
+            # The first written record's local holds the fields of all of them.
+            start = positions[min(joined)]
+            bound[start] = bound[start].replace(FOLLOWING, cells)
+            cells = constructor("Wasm_3a_Unknown")
         shape = "Mutable" if mutable else "Record"
-        address = constructor("Wasm_3a_" + shape, f"x{record + position}", nat(0), cells)
+        address = constructor("Wasm_3a_" + shape, f"x{record + position}", nat(joined.get(position, 0), 8191), cells)
         if stores and mutable:
             address = constructor("Wasm_3a_Owned", nat(stores.index(position)), address)
         bound[positions[position]] = address

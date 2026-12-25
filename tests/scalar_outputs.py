@@ -37,7 +37,7 @@ CHANGES = {
 # Why the capture refuses each of these. The generated reader has to refuse them too.
 REFUSED = {
     "both": "expected ordinary record",
-    "beside": "expected ordinary record",
+    "beside": "expected ordinary records",
     "apart": "expected ordinary record",
     "converts": "expected a store of a number with the same type",
     "adds": "expected a store of a number with the same type",

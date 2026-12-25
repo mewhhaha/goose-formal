@@ -35,7 +35,8 @@ function put(rows, used, row) {
   else rows.push(row);
 }
 // Declared in selfhost/model.goose.
-const TY_ARRAY = 5n, TY_STRUCT = 8n, TY_ENUM = 9n;
+const TY_ARRAY = 5n, TY_STRUCT = 8n, TY_ENUM = 9n, TY_TUPLE = 13n;
+const N_BLOCK = 11n, N_IF = 27n, N_RETURN = 33n;
 const A_VAR = 1n, A_LIMITED = 2n, A_GROW = 3n, A_GROWSHRINK = 4n;
 const first = (rows, id) => id >= 0n && id < BigInt(rows.length) ? rows[Number(id)] : 2147483647n;
 const WCHK_TY_TUPLE = 6n, WCHK_TY_NOMINAL = 8n;
@@ -91,7 +92,80 @@ function prefix(p, id) {
   if (array_kind !== A_LIMITED || owner(p, id)) return 0;
   return count < 256n ? 1 : count < 65536n ? 2 : count < 1n << 32n ? 4 : 8;
 }
+// Append a row to a list that is linked by numbers. Its two ends stand in another record.
+function link(rows, list, value) {
+  const id = BigInt(rows.length);
+  rows.push({...value, next: -1n});
+  if (list.last < 0n) list.first = id; else at(rows, list.last).next = id;
+  Object.assign(list, {last: id, count: next(list.count)});
+}
+
+// Add a row to the syntax tree and give its number.
+function node(p, kind, token) {
+  const columns = {integer: 0n, flags: 0n, kind, token, first: -1n, last: -1n, next: -1n, left: -1n, right: -1n, third: -1n,
+    type_id: -1n, symbol: -1n, scope: -1n, aux: -1n};
+  p.nodes.push(columns);
+  return BigInt(p.nodes.length) - 1n;
+}
+// Put a node and those linked behind it at the end of a list.
+function append(p, parent, child) {
+  if (child < 0n) return;
+  const owner = at(p.nodes, parent);
+  if (owner.last < 0n) owner.first = word(child); else at(p.nodes, owner.last).next = word(child);
+  let last = child;
+  for (let turns = 0; at(p.nodes, last).next >= 0n; last = at(p.nodes, last).next) if (++turns > 20) throw new Fault(); // It never ends.
+  owner.last = word(last);
+}
+// The width of a region. A struct or an enum needs the layout of all its fields and is left out.
+function width(p, id, depth = 0) {
+  if (depth > 20) throw new Fault(); // The type contains itself.
+  if (id < 0n || id >= BigInt(p.types.length)) return 0n;
+  const type = p.types[Number(id)], done = 1n << 20n;
+  if (type.cc_memo_id === id && type.cc_memo_flags & done) return type.cc_region_width_cache;
+  if (type.kind === TY_STRUCT || type.kind === TY_ENUM) throw new Fault();
+  // Whether the type is an image is kept in two bits.
+  const memo = (keep, bits) => {
+    if (type.cc_memo_id !== id) Object.assign(type, {cc_memo_id: id, cc_memo_flags: 0n});
+    type.cc_memo_flags = type.cc_memo_flags & keep | bits;
+  };
+  let image = type.cc_memo_id === id ? type.cc_memo_flags >> 2n & 3n : 0n;
+  if (!image) {
+    image = type.kind === TY_ARRAY && (type.array_kind === A_VAR || type.array_kind === A_LIMITED && type.count < 0n) ? 2n : 1n;
+    memo(~12n, image << 2n);
+  }
+  let result = 0n;
+  if (image === 2n) result = 1n;
+  else if (type.kind === TY_ARRAY) result = ![0n, A_VAR, A_LIMITED].includes(type.array_kind) ? 1n : 0n;
+  else if (type.kind === TY_TUPLE) {
+    let turns = 0;
+    for (let field = type.first; field >= 0n; field = at(p.nodes, field).next) {
+      if (++turns > 20) throw new Fault(); // It never ends.
+      result += width(p, at(p.nodes, field).type_id, depth + 1);
+    }
+  }
+  memo(-1n, 0n);
+  type.cc_region_width_cache = word(result);
+  type.cc_memo_flags |= done;
+  return result;
+}
+
 const UPDATES = {
+  operation_return([p], body, value, token) {
+    const id = node(p, N_RETURN, word(token));
+    append(p, id, value);
+    append(p, body, id);
+  },
+  operation_reject_if([p], body, condition, token) {
+    const branch = node(p, N_IF, word(token));
+    at(p.nodes, branch).left = word(condition);
+    const rejected = node(p, N_BLOCK, word(token));
+    at(p.nodes, branch).right = word(rejected);
+    UPDATES.operation_return([p], rejected, node(p, N_BOOL, word(token)), token);
+    append(p, body, branch);
+  },
+  cc_transfer_width([p], id) { return width(p, id) + 1n; },
+  check_binding_push([c, list, value]) { link(c.binding_work, list, value); },
+  check_interval_push([c, list, value]) { link(c.interval_work, list, value); },
   cg_length_store([p, f, {cg_wide: wide}], id) {
     const bytes = prefix(p, id);
     if (wide) { access(f, {1: 0x3cn, 2: 0x3dn, 4: 0x3en}[bytes] ?? 0x37n, 0n); return; }
@@ -158,6 +232,28 @@ const UPDATES = {
     return word64(m.abort_base + BigInt(i));
   },
   // The functions of examples/step_rows.
+  // The functions of examples/two_writers.
+  link([b, e, v]) {
+    const id = BigInt(b.rows.length);
+    b.rows.push({...v, next: -1n});
+    if (e.last < 0n) e.first = id; else at(b.rows, e.last).next = id;
+    e.last = id;
+  },
+  enter([e, b, v]) {
+    const id = BigInt(b.rows.length);
+    b.rows.push({...v});
+    if (e.count === id) b.open = 1n; else e.last = b.count;
+    e.count = id;
+    return id;
+  },
+  trade([b, m, e, g], i) {
+    const row = at(b.rows, i), mark = at(g.marks, i), old = row.next;
+    row.next = mark.next;
+    mark.next = old;
+    if (m.on) { at(b.rows, e.first).next = b.count; g.last = m.base; }
+    e.count = e.last;
+    e.last = i;
+  },
   exchange([b, v], i) { b.count = at(b.rows, i).key; b.rows[Number(i)] = {...v}; },
   restart([b], i, key) {
     if (at(b.flags, i)) return;
@@ -321,6 +417,10 @@ const TYPES = {
 };
 // Values that a table field often has, so that many calls get past the tests.
 const COMMON = {
+  cc_transfer_width: {
+    kind: [TY_INT, TY_ARRAY, TY_ARRAY, TY_TUPLE, TY_TUPLE, TY_STRUCT], array_kind: [0n, A_VAR, A_LIMITED, A_GROW, A_GROWSHRINK],
+    count: [-1n, 4n], cc_memo_flags: [0n, 4n, 8n, 1n << 20n, 1n << 9n], arguments: [0n, 1n, 2n, 3n],
+  },
   cg_length_store: TYPES,
   cg_length_load: TYPES,
   cg_value_array_adaptation: {
@@ -342,7 +442,7 @@ const COMMON = {
   },
 };
 // How many of the 20,000 inputs of a partial proof have an answer, if few do.
-const LEAST = {opt_watch_dependency: 3000};
+const LEAST = {check_binding_push: 13000, check_interval_push: 13000, link: 13000, trade: 2300, cc_transfer_width: 16500, operation_return: 3000, operation_reject_if: 11000, opt_watch_dependency: 3000};
 // Random inputs that seldom agree are made to agree here.
 const ALIKE = {
   wchk_ty_rec_eq([module, a, b], extra, pick) {
@@ -369,6 +469,7 @@ function store(bytes, type, pos, value) {
   if (type === 1 || type === 6) bytes.writeUInt8(Number(value), pos);
   else if (type === 7) bytes.writeUInt16LE(Number(value), pos);
   else if (type === 4) bytes.writeInt32LE(Number(value), pos);
+  else if (type === 8) bytes.writeUInt32LE(Number(value), pos);
   else bytes.writeBigInt64LE(value, pos);
 }
 
@@ -378,13 +479,19 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
   const records = [signature.projected, ...signature.projected.others ?? []];
   // The switches of the compiler that the function reads stand behind its arguments.
   const switches = signature.globals ?? [], buffer = signature.emission?.code;
-  const params = signature.parameters.slice(records.reduce((n, r) => n + r.observed.length, 0), signature.parameters.length - switches.length);
+  // Several written records stand one after the other in the list of free rows.
+  const shifts = new Map(), joined = signature.emission?.joined ?? [];
+  joined.reduce((sum, i) => { shifts.set(i, sum); return sum + records[i].bytes; }, 0);
+  const params = signature.parameters.slice(records.reduce((n, r) => n + r.observed.length, 0), signature.parameters.length - switches.length)
+    // Stands for the answers of a function with its own proof, which the code calls.
+    .filter(type => type !== -1);
   const common = COMMON[name] ?? {}, integers = signature.integer_slices?.[0]?.[0];
   const value = (type, field) => {
     if (field in common && pick(8)) return common[field][pick(common[field].length)];
     if (type === 1) return BigInt(pick(2));
     if (type === 6) return BigInt(pick(256));
     if (type === 7) return BigInt(pick(4) ? pick(4) : pick(65536));
+    if (type === 8) return BigInt.asUintN(32, BigInt(pick(65536)) << BigInt(pick(17)));
     if (pick(40)) return [-2n, -1n, -1n, 0n, 0n, 1n, 2n, 3n, 3n, 3n, 1n << 28n][pick(11)];
     const limit = 2n ** (type === 4 ? 31n : 63n);
     return [-limit, 1n - limit, limit - 2n, limit - 1n][pick(4)];
@@ -415,7 +522,7 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
         const {mode, stride, columns, fields, row: element} = field.table;
         const length = common.rows && fields.length ? common.rows : pick(5);
         // Reserve exactly what the receipt asks for.
-        const spare = field.ordinal === buffer ? room : stride * (free.get(field.offset) ?? 0);
+        const spare = field.ordinal === buffer ? room : stride * (free.get((shifts.get(i) ?? 0) + field.offset) ?? 0);
         assert(["dynamic", "inline"].includes(mode));
         const header = mode === "inline" ? pos : take(24), data = take(length * stride + spare + 16), pool = data + length * stride + spare;
         if (mode === "dynamic") memory.writeUInt32LE(header, pos);
