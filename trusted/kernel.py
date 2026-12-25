@@ -1210,14 +1210,28 @@ def known_statements(capture, nodes):
     return found
 
 
+def kept_record(n, nodes):
+    """Whether a local holds a record of its own: a new one or a changeable copy."""
+    if n["kind"] != 10 or n["right"] < 0 or n["flags"] & (1 << 23) or nodes[n["right"]]["type_id"] != n["type_id"]:
+        return False
+    return nodes[n["right"]]["kind"] == 26 or bool(n["flags"] & 1) and nodes[n["right"]]["kind"] in (17, 22)
+
+
+def copied_index(n, nodes):
+    """The row that such a local copies as a whole."""
+    value = nodes[n["right"]] if n["kind"] == 10 and n["flags"] & 1 and kept_record(n, nodes) else None
+    return value if value is not None and value["kind"] == 22 else None
+
+
 def placed_rows(field, outer, record, nodes, tokens, owner, owners, copies=False, known=()):
     """List the assignments that replace a whole row of one exclusive table.
 
-    The new row is a constructed one or a record parameter that is passed by
-    value. In a function with loops it is another row of the same table.
+    The new row is a constructed one, a record parameter that is passed by
+    value, or a local that holds a record. In a function with loops it is another row of the same table.
     """
     found = []
-    values = {n["symbol"] for n in nodes.values() if n["kind"] == 4 and n["type_id"] == record["id"]}
+    values = {n["symbol"] for n in nodes.values()
+              if (n["kind"] == 4 or kept_record(n, nodes)) and n["type_id"] == record["id"]}
     for action in nodes.values():
         if action["kind"] != 36:
             continue
@@ -1860,6 +1874,10 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
     bindings = {n["symbol"]: n for n in nodes.values() if n["kind"] == 10 and n["right"] >= 0}
     items = visited_items(field, outer, record, nodes, tokens, views, bindings, writable or revision)
     for node in nodes.values():
+        if (copied := copied_index(node, nodes)) and copied["type_id"] == record["id"]:
+            ref = nodes[copied["left"]]
+            if field_access(nodes[ref["left"]] if ref["kind"] == 18 else ref, field, views):
+                used.update(n["id"] for n in siblings(record["first"], nodes))
         if node["kind"] != 21:
             continue
         name = nodes[node["left"]]

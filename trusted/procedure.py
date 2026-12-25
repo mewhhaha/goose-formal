@@ -9,7 +9,7 @@ that does not fit the code.
 """
 import re
 
-from .capture import joined_records, offset_base, record_output, record_positions
+from .capture import by_value, joined_records, offset_base, projected_records, record_output, record_positions
 
 TOKEN = re.compile(r"\s*(?:([A-Za-z_][\w.]*)|(\d+)n?|(.))")
 ROOM = {"choice": 11}
@@ -291,7 +291,8 @@ class Trace:
     def copies(self):
         """Test whether a copy moves a row of a table, or a record passed by value, to the frame."""
         target, source, _ = self.stack[-3:] if len(self.stack) > 2 else (NOTHING,) * 3
-        return bool(target) and target[0] == "frame" and (not source or source[0] == "at" and source[3:] == ("rows",))
+        return bool(target) and target[0] == "frame" and bool(source) and (
+            source[0] == "given" or source[0] == "at" and source[3:] == ("rows",))
 
     @staticmethod
     def combine(kind, left, right):
@@ -355,6 +356,7 @@ class Planner:
             height = len(self.trace.stack)
             trace = self.trace
             before = dict(trace.locals), list(trace.stack)
+            row = trace.fresh, trace.kept
             trace.stored, trace.published, trace.loaded = False, None, False
             writes, uses = trace.follow(node)
             parts = list(dict.fromkeys(writes))
@@ -365,10 +367,14 @@ class Planner:
             lent = self.lent(node)
             if loops(node) and not trace.stored:
                 parts = [READING]
+                # What such a loop copies to the frame is gone behind it.
+                trace.fresh, trace.kept = row
             elif lent is None and (len(parts) > 1 or self.calls(node)):
                 if node[0] not in ("Block", "IfVoid", "IfElse", "If32"):
                     raise Unplanned(f"a {node[0]} writes several parts")
+                # The body is followed again, from the state before the node.
                 trace.locals, trace.stack = before
+                trace.fresh, trace.kept = row
                 body = nodes(node[1])
                 if node[0] == "IfVoid":
                     body = [["Step", ["Eqz32"]], ["Step", ["BrIf", 0]]] + body
@@ -461,7 +467,9 @@ class Planner:
                 return n, item["parts"][0]
             # The part of a finished push can't read another table.
             if done and (part == HOLDING or item["loaded"] or item["uses"] - {part[1]}):
-                return n, CELLS
+                # The part that replaces a row has to see the header of its table.
+                following = next((i["parts"][0] for i in run[n:] if i["parts"]), CELLS)
+                return n, following if following[0] == "Placing" else CELLS
             done |= self.trace.rows and part is not None and (
                 part[0] in ("Growing", "Placing") and item["published"] == part[1] or part == HOLDING == item["published"])
         return None, None
@@ -559,6 +567,12 @@ class Planner:
         return steps, part
 
 
+def positions_of_values(fn):
+    """The parameters that hold a record passed by value."""
+    positions = record_positions(fn)
+    return [(i, positions[i]) for i, record in enumerate(projected_records(fn)) if by_value(record)]
+
+
 def natural(n):
     return f"{n}n"
 
@@ -647,6 +661,8 @@ def plan(captured, bodies, located, indices, main, space, frames, moved=None):
                 planner.trace.locals[fn["same"][0]] = ("at", offsets[fn["same"][1]], False)
             for i in joined_records(fn):
                 planner.trace.locals[positions[i]] = ("record", offset_base(fn, i))
+            for i, position in positions_of_values(fn):
+                planner.trace.locals[position] = ("given",)
             planner.trace.kept = keep
             items = planner.items(nodes(parse(bodies[compiled].code)))
             if not planner.trace.reused:
