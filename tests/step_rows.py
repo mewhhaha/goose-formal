@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 
@@ -34,7 +35,8 @@ COPIES = {
     "let old = b.rows[i]; swap(b, old); b.count = old.key;": "expected",
     "let old = b.rows[i]; old.key = 3; b.count = old.key;": "expected",
     "let old = b.rows[i]; let r: Row& = old; r.key = 3; b.count = old.key;": "expected",
-    "var old = b.rows[i]; b.rows[i].key = 0; b.count = old.key;": "expected",
+    "var old = b.rows[i]; let r: Row& = old; r.key = 3; b.count = old.key;": "expected",
+    "var old = b.rows[i]; swap(b, old); b.count = old.key;": "expected",
     "let old: const Row& = b.rows[i]; b.rows[i].key = 0; b.count = old.key;": "borrowed from a table that changes",
 }
 HELPERS = """
@@ -43,8 +45,17 @@ fn swap(b: Book&, r: Row&) { r.key = b.count; b.count = 3; }
 """
 
 
+# A `var` holds a copy too, so it keeps the key that the row had before.
+KEPT = "var old = b.rows[i]; b.rows[i].key = 0; b.count = old.key;"
+KEPT_KEY = """
+def kept_key() -> {run(1n, [[5n, 7n, 1n], [6n, 8n, 0n]], 1n)
+    == S.Good{S.Field{0n, S.Word{6n}, S.Field{2n, S.Table{[[5n, 7n, 1n], [0n, 8n, 0n]]}, S.EmptyRecord{}}}} : S.Value}:
+  {==}
+"""
+
+
 def copies(source):
-    """Both readers refuse a copy that can change."""
+    """Both readers refuse a copy that can change behind the reader's back."""
     text = (source / "rows.goose").read_text()
     head, body = text.split("fn hand_over(b: Book&, i: i64) {")
     with tempfile.TemporaryDirectory() as work:
@@ -62,7 +73,14 @@ def copies(source):
                 error = str(refusal)
             assert (error is None) == (why is None) == (second.returncode == 0), (change, error, second.stderr)
             assert why is None or why in error, (change, error)
-    print("Refused", len(COPIES) - 1, "copies of a row that can change")
+        path.write_text(f"{head}fn hand_over(b: Book&, i: i64) {{ {KEPT} }}\n")
+        model = subprocess.check_output([ROOT / "gooxedo", "model", "--library", path, "hand_over"], text=True)
+        for file in (ROOT / "src").glob("*.bend"):
+            shutil.copyfile(file, Path(work) / file.name)
+        (Path(work) / "Kept.bend").write_text(model + KEPT_KEY)
+        result = subprocess.run(["bend", "Kept.bend"], cwd=work, capture_output=True, text=True)
+        assert "ALL PROOFS CHECK" in result.stdout, result.stdout + result.stderr
+    print("Refused", len(COPIES) - 1, "copies of a row that can change, and a kept copy has the key from before")
 
 
 def verify():
