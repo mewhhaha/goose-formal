@@ -107,7 +107,7 @@ def check(folder):
     ]
     # Every case starts its own elaboration and kernel run.
     with ThreadPoolExecutor(2) as pool_of_two:
-        list(pool_of_two.map(lambda part: reject_wasm(folder, record, part, "machine", isolated=True),
+        list(pool_of_two.map(lambda part: reject_wasm(folder, record, part, "machine"),
                              (cases[::2], cases[1::2])))
 
 

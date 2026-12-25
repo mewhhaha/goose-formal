@@ -117,7 +117,7 @@ def check(folder):
     goals = dict.fromkeys(change[0] for change in CHANGES)
     with ThreadPoolExecutor(int(os.environ.get("GOOXEDO_JOBS", "1"))) as pool:
         list(pool.map(lambda goal: reject_wasm(folder, record, [change[1:] for change in CHANGES if change[0] == goal],
-                                               goal=goal, isolated=True), goals))
+                                               goal=goal), goals))
 
 
 if __name__ == "__main__":

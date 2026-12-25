@@ -222,7 +222,7 @@ def check(folder):
         ("symbol cursor", "2008200a36020005200520066bad42047e210f", "2008200936020005200520066bad42047e210f"),
         ("node slot", "200ea72001a7410274", "200ea72001a7410374"),
         ("symbol table", "bc016a411810fd17411810fd172103200e", "a4016a411810fd17411810fd172103200e"),
-    ], isolated=True)
+    ])
 
 
 if __name__ == "__main__":

@@ -152,7 +152,7 @@ def check(folder):
     audited(folder, receipt)
     subprocess.run(["node", Path(__file__).with_name("emission_calls.mjs"), folder], check=True)
     for goal, cases in CASES[receipt["function"]].items():
-        reject_wasm(folder, receipt, cases, goal, isolated=True)
+        reject_wasm(folder, receipt, cases, goal)
 
 
 if __name__ == "__main__":

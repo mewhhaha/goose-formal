@@ -199,11 +199,11 @@ def check(folder, compiler):
     source_changes(folder)
     changed_receipts(folder, receipt)
     models(folder)
-    reject_wasm(folder, receipt, [("limit of 33", "4220590d00", "4221590d00")], "SlotMachine.open", isolated=True)
+    reject_wasm(folder, receipt, [("limit of 33", "4220590d00", "4221590d00")], "SlotMachine.open")
     reject_wasm(folder, receipt, [
         ("return after a miss", "450d010b0c010b", "450d000b0c010b"),
         ("count twice", "42017c2108", "42027c2108"),
         ("store the old value", "2009370300", "200a370300"),
         ("lose the append", "20022004360204", "20022002360204"),
-    ], "SlotMachine.missed", isolated=True)
+    ], "SlotMachine.missed")
     unsupported(compiler)

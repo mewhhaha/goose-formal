@@ -136,7 +136,7 @@ def compiled(folder, name):
     subprocess.run(["node", ROOT / "tests/wasm.mjs", folder], check=True)
     # The generated proof of a longer function follows the run in a lemma of its own.
     goal = "Target.execution" if name == "cg_close_constructor" else "ran"
-    reject_wasm(folder, json.loads((folder / "receipt.json").read_bytes()), CHANGES[name], goal, isolated=True)
+    reject_wasm(folder, json.loads((folder / "receipt.json").read_bytes()), CHANGES[name], goal)
 
 
 def check():

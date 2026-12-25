@@ -205,7 +205,7 @@ def mutations(folder, receipt, message):
         ("wrong ending", line + err, view(b"\n", shift=1) + err),
         # The byte 196 is `bad`. The byte before it is another option.
         ("wrong flag", "41c4016a", "41c3016a"), ("lost rejection", "410121032002", "410021032002"),
-    ], goal="checked", isolated=True)
+    ], goal="checked")
 
 
 def check(folder):

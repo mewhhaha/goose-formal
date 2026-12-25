@@ -2544,7 +2544,7 @@ def local_updates(work):
         ("subtract", "20 05 7c", "20 05 7d"),
         ("wrong operand", "20 05 7c", "20 04 7c"),
         ("stale result", "20 04 21 03", "20 00 21 03"),
-    ], isolated=True)
+    ])
     for name in ("advance", "rewind", "optional_advance"):
         result = subprocess.run([CLI, "verify", source, name, "--auto"], text=True, capture_output=True)
         if not result.returncode or "Safety.total: could not prove" not in result.stdout + result.stderr:
@@ -2580,7 +2580,7 @@ def bitmap_scans(work):
         ("mask inversion", "22 05 42 7f 85", "22 05 42 00 85"),
         ("empty mask", "42 00 51", "42 00 52"),
         ("ctz argument", "20 03 7a", "20 01 7a"),
-    ], isolated=True)
+    ])
     for count in ("cell", "(cell & 127)"):
         bad = work / "shift.goose"
         bad.write_text(f"export fn shift(x: u64, cell: i64) -> u64 {{ return x << {count}; }}\n")

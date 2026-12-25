@@ -148,7 +148,7 @@ def check(folder, everything=False):
     # Each change takes the kernel a minute, so a check only tries two.
     # `python3 tests/scalar_outputs.py --all FOLDER` tries them all.
     changes = CHANGES[record["function"]]
-    reject_wasm(folder, record, changes if everything else changes[-2:], goal="BACKEND.ran", isolated=True)
+    reject_wasm(folder, record, changes if everything else changes[-2:], goal="BACKEND.ran")
 
 
 if __name__ == "__main__":

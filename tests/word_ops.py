@@ -343,4 +343,4 @@ def check(folder):
         goal = "body" if name in ("cg_memo_write", "cg_memo_set", "wchk_op_bucket_key") else "Target.execution"
         # Elaborating the changed memo predicate overflows Bend's stack.
         # Check the original body theorem and all seven edits directly in BendTT.
-        reject_wasm(folder, record, CASES[name], goal, isolated=name == "cg_memo_write")
+        reject_wasm(folder, record, CASES[name], goal)

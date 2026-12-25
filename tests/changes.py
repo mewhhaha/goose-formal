@@ -93,17 +93,26 @@ def execution_probe(folder, case, goal):
     ask the same kernel that checked the receipt for the failing goal.
     """
     proof = reference.declarations((folder / "Proof.bendtt").read_text())
-    module, _, name = goal.rpartition(".")
-    target = (module or "BACKEND") + "_3a_" + name.replace("_", "__")
     encoding = "Target_3a_encoding"
     code = "Target_3a_code"
-    pending = [target, encoding]
-    seen = set(pending)
-    for name in pending:
-        for dep in reference.TOKEN.findall(proof[name]):
-            if dep in proof and dep not in seen:
-                pending.append(dep)
-                seen.add(dep)
+
+    def reached(names):
+        seen = set(names)
+        pending = list(names)
+        for name in pending:
+            for dep in reference.TOKEN.findall(proof[name]):
+                if dep in proof and dep not in seen:
+                    pending.append(dep)
+                    seen.add(dep)
+        return seen
+
+    # Bend prints a lemma without its module. Several about this body can share
+    # its name, and the first one that fails is reported.
+    targets = [goal.replace("_", "__").replace(".", "_3a_")]
+    if targets[0] not in proof:
+        targets = [name for name in proof if name.endswith("_3a_" + targets[0]) and code in reached([name])]
+        assert targets, f"no lemma {goal} about this body"
+    seen = reached([*targets, encoding])
     assert code in seen
     # Long quotes keep code() fixed and split its body across helpers.
     # Re-encode every piece of the root, retaining the original callees.
@@ -162,7 +171,7 @@ def execution_probe(folder, case, goal):
         if label is None:
             assert verdict.returncode == 0 and verdict.stdout.strip() == "ALL PROOFS CHECK", verdict
         elif (verdict.returncode != 1
-              or not verdict.stdout.startswith(f"SOME PROOFS FAIL\nIn {target}:\nexpected: ")
+              or not verdict.stdout.startswith(tuple(f"SOME PROOFS FAIL\nIn {target}:\nexpected: " for target in targets))
               or "\nobserved: " not in verdict.stdout):
             raise AssertionError(f"unexpected {label} verdict: {verdict}")
 
@@ -217,7 +226,7 @@ def quoting(folder, record, target, callee=None):
     return body, quote
 
 
-def reject_wasm(folder, record, cases, goal="Target.execution", callee=None, *, isolated=False):
+def reject_wasm(folder, record, cases, goal="Target.execution", callee=None):
     target = record["wasm"]
     data = (folder / "Module.wasm").read_bytes()
     selected = target if callee is None else next(c for c in target["callees"] if c["name"] == callee)
@@ -229,8 +238,9 @@ def reject_wasm(folder, record, cases, goal="Target.execution", callee=None, *, 
         shutil.copytree(folder, case)
         path = case / "Target.bend"
         source = path.read_text()
-        assert not isolated or callee is None
-        probe = execution_probe(folder, case, goal) if isolated else None
+        # The probe requotes only the body itself, so a changed callee needs
+        # a whole run of Bend.
+        probe = execution_probe(folder, case, goal) if callee is None else None
         original = quote(body)
         assert source.count(original) == 1
         changed = []

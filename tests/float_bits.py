@@ -174,7 +174,7 @@ def writer(folder, record):
         ("keep the frame", "200224000b", "200324000b"),
         ("copy the length of the output", "2007200aa72004fc0a0000", "2007200aa72005fc0a0000"),
         ("store behind the array", "200541006a2106", "200541016a2106"),
-    ], goal="machine" if single else "Target.execution", isolated=True)
+    ], goal="machine" if single else "Target.execution")
 
 
 def check(folder):
@@ -204,4 +204,4 @@ def check(folder):
         changes.append(("store the first word of the frame", "1720023703000b", "1742003703000b"))
     else:
         changes.append(("add the address twice", "2002a72006a76a", "2002a72002a76a"))
-    reject_wasm(folder, record, changes, goal="machine", isolated=True)
+    reject_wasm(folder, record, changes, goal="machine")

@@ -199,7 +199,7 @@ def check(folder):
     bodies(folder, receipt)
     subprocess.run(["node", TESTS / "type_index.mjs", folder], check=True)
     with ThreadPoolExecutor(3) as pool:
-        for run in [pool.submit(reject_wasm, folder, receipt, cases, f"BACKEND.{goal}", isolated=True)
+        for run in [pool.submit(reject_wasm, folder, receipt, cases, f"BACKEND.{goal}")
                     for goal, cases in CHANGES.items()]:
             run.result()
 

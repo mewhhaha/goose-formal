@@ -275,7 +275,7 @@ def execution(folder, record):
     element = [("count instead of element", "41086a410810fd17", "41106a410810fd17")]
     for goal, variants in (("StageChoice.machine", branches), ("StageMachine.reread", element),
                            ("StageCode.linked", edits("10ed15420052", "42022102", "0c000b20020b"))):
-        reject_wasm(folder, record, variants, goal=goal, isolated=True)
+        reject_wasm(folder, record, variants, goal=goal)
 
 
 def check_member(folder):

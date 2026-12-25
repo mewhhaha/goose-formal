@@ -50,21 +50,21 @@ def check(folder):
             ("digit value", "41306b", "41316b"),
             ("overflow guard", "570d00", "530d00"),
             ("empty text", "2003520d", "2004520d"),
-        ], "DecimalMachine.stop", isolated=True)
+        ], "DecimalMachine.stop")
         reject_wasm(folder, receipt, [
             ("multiplier", "420a7e", "420b7e"),
             ("cursor increment", "42017c2106", "42027c2106"),
             ("lost cursor update", "20063703", "20043703"),
-        ], "DecimalMachine.step", isolated=True)
+        ], "DecimalMachine.step")
     else:
         reject_wasm(folder, receipt, [
             ("end comparison", "88510541", "88520541"),
             ("failed reader", "0541000b", "0541010b"),
             ("leaked frame", "20042400", "20032400"),
-        ], "NumberMachine.stop", isolated=True)
+        ], "NumberMachine.stop")
         reject_wasm(folder, receipt, [
             ("starting position", "420021022006", "420121022006"),
-        ], isolated=True)
+        ])
 
 
 def check_size(folder, receipt):
@@ -87,21 +87,21 @@ def check_size(folder, receipt):
     reject_wasm(folder, receipt, [
         ("ignored letter", "41c200460d00", "41c300460d00"),
         ("empty text", "2003420057", "2003420157"),
-    ], "SuffixMachine.begun", isolated=True)
+    ], "SuffixMachine.begun")
     reject_wasm(folder, receipt, [
         ("kilo letter", "41eb00470d01", "41ec00470d01"),
         ("mega shift", "42142104", "42152104"),
         ("tera letter", "41d400460d00", "41d500460d00"),
-    ], "SuffixMachine.split", isolated=True)
+    ], "SuffixMachine.split")
     reject_wasm(folder, receipt, [
         ("digit limit", "4212570d01", "4213570d01"),
         ("slice bound", "200542208856", "200542218856"),
-    ], "SuffixMachine.entered", isolated=True)
+    ], "SuffixMachine.entered")
     reject_wasm(folder, receipt, [
         ("range check", "200487570d01", "200487530d01"),
         ("final shift", "200220048621", "200220048721"),
         ("success flag", "210141012107", "210141002107"),
-    ], "SuffixMachine.stop", isolated=True)
+    ], "SuffixMachine.stop")
 
 
 def check_lending():

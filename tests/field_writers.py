@@ -139,7 +139,7 @@ def check(folder):
     audited(folder, record)
     outputs(name, folder, record["wasm"])
     with ThreadPoolExecutor(int(os.environ.get("GOOXEDO_JOBS", "1"))) as pool:
-        list(pool.map(lambda item: reject_wasm(folder, record, item[1], goal=item[0], isolated=True),
+        list(pool.map(lambda item: reject_wasm(folder, record, item[1], goal=item[0]),
                       CHANGES[name].items()))
 
 

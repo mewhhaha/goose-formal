@@ -49,7 +49,7 @@ def check(folder):
             ("cursor increment", "42047c2106", "42037c2106"),
             ("second byte offset", "42017c2207", "42027c2207"),
             ("byte order", "4208a774", "4210a774"),
-        ], isolated=True)
+        ])
 
 
 def match(folder):
@@ -75,7 +75,7 @@ def match(folder):
         ("window start", "2007a72008a76aad", "2007a72009a76aad"),
         ("dropped slice check", "56720440", "56710440"),
         ("length test", "510d0041002104", "520d0041002104"),
-    ], goal="entry", isolated=True)
+    ], goal="entry")
     # The exits run the rest of the function, so one trip covers them too.
     reject_wasm(folder, receipt, [
         ("byte equality", "460d0041002104", "470d0041002104"),
@@ -84,7 +84,7 @@ def match(folder):
         ("cursor moved back", "20024220887c2107", "20024220887d2107"),
         ("reported mismatch", "20040d0041002103", "20040d0041012103"),
         ("lost result", "410121030c000b20030b", "410021030c000b20030b"),
-    ], goal="step", isolated=True)
+    ], goal="step")
 
 
 PROGRAMS = """fn small(pos: i64&, x: i16) -> i16 { pos = 1; return x; }
