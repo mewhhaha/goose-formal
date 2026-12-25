@@ -125,8 +125,8 @@ class Gen:
         r, out = self.rng, []
         s = {k: list(v) for k, v in s.items()}
         for _ in range(r.randrange(1, 5)):
-            kind = r.choices(["store", "let", "if", "early", "loop"], [6, 3, 3 if depth else 0, 1.5 if back is not None else 0, 1])[0]
-            if kind == "store" and r.random() < 0.3:
+            kind = r.choices(["store", "let", "if", "early", "loop"], [6, 4, 3 if depth else 0, 1.5 if back is not None else 0, 1])[0]
+            if kind == "store" and r.random() < 0.2:
                 # A local that a branch may change and that is read after it.
                 if not s["var"] or r.random() < 0.3:
                     n = self.name()
