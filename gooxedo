@@ -1125,7 +1125,7 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             receipt["assumptions"].append(
                 separation + output + length + "Earlier stores are visible to later loads.")
         elif captured.keyed is not None:
-            names = " and ".join(f["name"] for f in captured.fields if f["ordinal"] in captured.keyed)
+            names = " and ".join(f["name"] for f in captured.fields if f.get("table", {}).get("revise"))
             pushed = " and ".join(f["name"] for f in captured.fields if f.get("table", {}).get("push"))
             growth = "Table lengths are unchanged. "
             if pushed and receipt["wasm"].get("push_arena"):
@@ -1139,11 +1139,20 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
                           "writable, within linear memory and disjoint from everything above and from the free row of "
                           "any other array. A call can append one element there. "
                           "No table moves and all other lengths are unchanged. ")
+            receiver, beside = "The exclusive receiver", ""
+            if len(captured.records) > 1:
+                i, = [k for k, r in enumerate(captured.records)
+                      if (not r["name"].startswith("const ") if captured.receiver is None else k == captured.receiver)]
+                receiver += (", which is the record module" if captured.records[i].get("variables") else
+                             f", which is record parameter {declared(captured.record_positions[i])}")
+                beside = "the records that are only read, "
+            written = (f"The writable tables are {names}. Every other observed table is preserved. " if names else
+                       "No table is written. ")
             receipt["assumptions"].append(
-                "The exclusive receiver, dynamic headers, live table payloads and scratch are pairwise disjoint. "
-                f"The writable tables are {names}. Every other observed table is preserved. {growth}"
-                "The result is the complete projected receiver. "
-                "Earlier stores are visible to later loads.")
+                f"{receiver}, {beside}dynamic headers, live table payloads and scratch are pairwise disjoint. "
+                f"{written}{growth}"
+                + ("The result pairs the returned number with the" if captured.results else "The result is the")
+                + " complete projected receiver. Earlier stores are visible to later loads.")
         elif captured.resized:
             receipt["assumptions"].append(
                 "The exclusive receiver embeds each enlarged array header. The receiver, payloads and pools are "
@@ -1232,12 +1241,12 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             receipt["assumptions"].append(
                 f"{writable} is writable and disjoint from every other input, "
                 "including the headers and contents of any observed tables. "
-                + ("The result pairs the Boolean answer with the final projection of that record."
+                + ("The result pairs the answer with the final projection of that record."
                    if captured.results else "The result is the final projection of that record."))
         elif captured.receiver is not None:
             receipt["assumptions"].append(
                 "The referenced record is exclusive and disjoint from all other inputs. "
-                "The result pairs the Boolean answer with the final projection of that record.")
+                "The result pairs the answer with the final projection of that record.")
         elif captured.evidence["functions"][0].get("guarded_push"):
             receipt["assumptions"].append(
                 "The exclusive record stores disjoint array references. Only its append destination "

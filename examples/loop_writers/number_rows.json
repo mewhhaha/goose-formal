@@ -1,0 +1,1 @@
+[{"function": "number_rows", "requires": ["&&", ["signed>=", ["len", ["field", "g", "rows"]], 0], ["signed>=", ["len", ["field", "m", "ids"]], 0]]}]

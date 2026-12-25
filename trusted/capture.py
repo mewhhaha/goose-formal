@@ -983,6 +983,9 @@ class Capture:
             if self.emission:
                 return self.procedure_run(target, prefix, args, limits)
             runner = "listing" if any("work_list" in f for f in self.evidence["functions"]) else "looped"
+            if self.results and self.receiver is not None:
+                require(runner == "looped", "a local array beside a written record and a result")
+                runner = "looped_answer"
             return f"W.{runner}({args}, {', '.join(limits)})"
         if (budgets := loop_budgets(self.evidence["functions"])) is not None:
             budgets = ", ".join(b if type(b) is str else f"1n+S.rows(p{b[0]})" for b in budgets)
@@ -3308,7 +3311,7 @@ class Projection(KnownCalls, GeneralLoops):
             entry["output"] = True
             self.memory |= bool(statements or 12 in entry["params"])
             tree = self.output_trace(statements, scope)
-        elif results and self.has_general_loop(fn):
+        elif results and self.has_general_loop(fn) and not (projected and not entry["index"] and self.written_parameters(fn)):
             tree = self.loop_function(fn, statements, results, scope)
         elif (not entry["index"] and not params and results == [5]
               and [n["kind"] for n in statements] == [20, 33] and statements[0]["type_id"] == 0):
@@ -3386,12 +3389,13 @@ class Projection(KnownCalls, GeneralLoops):
             entry["stores"] = stores
             tree = self.store_body(fn, statements, scope, entry, references)
             require(not self.guard_reads, "table read by a guard outside a slot write")
-        elif projected and not results:
+        elif projected and (not results or self.has_general_loop(fn)):
             require(statements, "empty record body")
             writable = [i for i, r in enumerate(references) if row(self.types, r["id"])["flags"] == 0]
             require(writable, "expected one writable record")
-            if len(writable) > 1:
-                entry["receiver"] = self.edit_owner(fn, statements, writable, record_slots(entry))
+            require(len(results) <= 1, "several results beside a written record")
+            if len(writable) > 1 or results:
+                entry["receiver"] = self.edit_owner(fn, statements, writable, record_slots(entry)) if len(writable) > 1 else writable[0]
             output = record_slots(entry)[record_output(entry)]
             if references[record_output(entry)]["declaration"] == -1:
                 require(not entry["index"] and len({r["id"] for r in references}) == len(references),
@@ -3476,7 +3480,7 @@ class Projection(KnownCalls, GeneralLoops):
                             and all(f["table"]["mode"] == "dynamic" for f in tables if f["ordinal"] in keys),
                             "expected updates to separate dynamic tables only")
                     entry["rewrites"] = sorted(keys)
-                elif (output not in self.pushes and None not in edited and len(keys) > 1
+                elif ("loops" not in entry and output not in self.pushes and None not in edited and len(keys) > 1
                       and all(f["table"]["mode"] == "dynamic" for f in tables)):
                     # Rows of several fixed-length lists change in turn. Each
                     # field keeps its own rows, so no write can reach another.
@@ -3493,7 +3497,7 @@ class Projection(KnownCalls, GeneralLoops):
                                 "expected a push to a separate table in the entry")
                         entry["edit_append"] = self.pushes[output]
                         tables = [f for f in tables if f["ordinal"] != self.pushes[output]]
-                    require(len(references) == 1 and (keys or None in edited),
+                    require((len(references) == 1 or "loops" in entry) and (keys or None in edited),
                             "expected one exclusive fixed-length table")
                     require("walk" not in entry, "expected a list search beside updates to two tables")
                     inline = all(f["table"]["mode"] == "inline" for f in tables if "through" not in f)
@@ -6506,7 +6510,7 @@ class Projection(KnownCalls, GeneralLoops):
             seen.add(n["id"])
             if n["kind"] in (11, 33):
                 todo.extend(chain(self.nodes, n["first"]))
-            elif n["kind"] in (27, 28):
+            elif n["kind"] in (27, 28, 29, 30):
                 todo.extend(row(self.nodes, n[k]) for k in ("right", "third") if n[k] >= 0)
                 if n["kind"] == 27 and self.updating_guard(fn, n):
                     owners.add(self.bindings[row(self.nodes, fn["first"])["symbol"]]["slot"])

@@ -2647,7 +2647,7 @@ import ./LAWS.bend as L
     if capture.emission:
         machine = procedure(capture, target, started, limits)
     else:
-        machine = Term("Wasm_3a_looped" + ("__calling" if callee else ""), (
+        machine = Term("Wasm_3a_looped" + ("__calling" if callee else "__answer" if capture.results and capture.receiver is not None else ""), (
             Term("Target_3a_code"), started, var("m"), *limits, *(callee.budgets() if callee else ())))
     modulo = source(Term(".Semantics_3a_Modulo", (var("m"),)))
     plan.local = "User." if callee else ""

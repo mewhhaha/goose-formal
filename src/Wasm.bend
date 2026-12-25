@@ -5246,6 +5246,21 @@ def looped(code: Code, ls: Locals, m: Nat, width: Nat, trips: Trips, callees: Ca
   start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
   observe(looped_within(with_trips(code,width,trips,callees),start,m,allowance(code)))
 
+# The number that a function returns, beside the record at the same exit.
+# The original global must have been restored, as in observe.
+def record_and_number(f: Flow) -> S.Value:
+  match f:
+    case Run{ls,stack,Editing{Saved{},fields}}: S.apply(~S.pair,result(stack),snapshot(fields))
+    case Fork{b,yes,no}: S.choose(S.bit(b),record_and_number(yes),record_and_number(no))
+    case _: S.Fault{}
+
+# The same for a function that returns a number and writes a record.
+def looped_answer(code: Code, ls: Locals, m: Nat, width: Nat, trips: Trips, callees: Callees) -> S.Value:
+  +code = code
+  +ls = ls
+  start : Flow = Run{ls,EmptyStack{},prepare(ls,initial(get(ls,0n)))}
+  record_and_number(looped_within(with_trips(code,width,trips,callees),start,m,allowance(code)))
+
 # The same for a caller of queries that call themselves. Each entry of such a
 # query has the given number of calls, and every call at most `visits` rounds
 # in its own loop.

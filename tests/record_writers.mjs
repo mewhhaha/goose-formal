@@ -40,6 +40,15 @@ function remove(o, table, used, test) {
   }
 }
 
+// Give each listed symbol and node of the program its saved flags.
+function marks(p, ws, when) {
+  for (const [rows, kind] of [[p.symbols, "sym"], [p.nodes, "node"]]) {
+    ws[`cg_${kind}_ids`].forEach(({value}, i) => {
+      if (value < BigInt(rows.length)) at(rows, value).flags = at(ws[`cg_${kind}_${when}`], BigInt(i)).value;
+    });
+  }
+}
+
 const UPDATES = {
   life_pop_holds(l, target) {
     while (l.hold_count > target) {
@@ -101,6 +110,31 @@ const UPDATES = {
     remove(bs, "mins", "mlen", m => !m.arr_imm_slice);
     UPDATES.opt_kill_eq_mutable_only(bs);
   },
+  check_mark_literal_binding(c, list, parameter, typed) {
+    let at_ = 0n;
+    for (let item = list.first; item >= 0n; item = at(c.binding_work, item).next, at_++) {
+      if (at_ > 9n) throw new Outside(); // The chain never ends.
+      const row = at(c.binding_work, item);
+      if (row.parameter !== parameter) continue;
+      if (at_ >= typed) row.literal = 1n;
+      return;
+    }
+  },
+  life_nearest_recursive_slow(l, frame) {
+    const chain = [];
+    let answer = 0n, end = frame;
+    for (; end > 0n; end = at(l.frames, end).parent) {
+      if (chain.length > 9) throw new Outside(); // The chain never ends.
+      const f = at(l.frames, end);
+      if (f.recursive_call) { answer = end; break; }
+      if (f.chain_epoch === l.recursion_epoch) { answer = f.chain_recursive; break; }
+      chain.push(f);
+    }
+    for (const f of chain) Object.assign(f, {chain_epoch: l.recursion_epoch, chain_recursive: answer});
+    return answer;
+  },
+  ws_restore_pre_cg_flags(p, ws) { marks(p, ws, "pre"); },
+  ws_apply_post_cg_flags(p, ws) { marks(p, ws, "post"); },
   // The functions of examples/loop_writers.
   drop(b, x) {
     remove(b, "nums", "nlen", n => n.value === x);
@@ -155,6 +189,23 @@ const UPDATES = {
     const i = g.rows.findIndex(row => row.kind === kind);
     if (i >= 0) g.rows[i].mark = 1n;
     g.last = BigInt(i);
+  },
+  number_rows(g, m) {
+    m.ids.forEach(({value: id}, i) => { if (id >= 0n && id < BigInt(g.rows.length)) at(g.rows, id).next = BigInt(i); });
+  },
+  mark_rows(m, g) {
+    m.ids.forEach(({value: id}, i) => { if (id === m.base && i < g.rows.length) g.rows[i].mark = 1n; });
+  },
+  mark_last(g, kind) {
+    let found = -1n;
+    g.rows.forEach((row, i) => { if (row.kind === kind) { row.mark = 1n; found = BigInt(i); } });
+    return found;
+  },
+  mark_first(g, kind) {
+    const i = g.rows.findIndex(row => row.kind === kind && !row.mark);
+    g.rows.slice(0, i < 0 ? undefined : i).forEach((row, k) => { row.next = BigInt(k); });
+    if (i >= 0) g.last = BigInt(i);
+    return Number(i >= 0);
   },
   cover(g, i) {
     g.rows.forEach((row, k) => { if (row.mark) at(g.bits, i).value = BigInt.asIntN(64, at(g.bits, i).value | 1n << BigInt(k)); });
@@ -233,8 +284,12 @@ function store(bytes, type, pos, value) {
 // field rows of its own, so the layout check has to refuse such a record.
 function refuseShared(receipt, memory, record) {
   const view = new DataView(memory.buffer);
-  const headers = receipt.signature.projected.observed.filter(f => f.table).map(({offset, table}) =>
-    table.mode === "dynamic" ? view.getUint32(record + offset, true) : record + offset);
+  const {projected} = receipt.signature;
+  const headers = [projected, ...projected.others ?? []].flatMap(({observed}, i) =>
+    observed.filter(f => f.table).map(({offset, table}) => {
+      const pos = (Array.isArray(record) ? record[i] : record) + offset;
+      return table.mode === "dynamic" ? view.getUint32(pos, true) : pos;
+    }));
   const [first, second] = headers.filter(h => view.getUint32(h + 4, true) > 0);
   if (second === undefined) return 0;
   const own = view.getUint32(second, true);
@@ -246,9 +301,9 @@ function refuseShared(receipt, memory, record) {
 
 export function recordWriter(name, call, instance, signature, wasm) {
   const memory = Buffer.from(instance.exports.memory.buffer);
-  const {observed, bytes: size} = signature.projected;
-  // The record stands for its observed fields in the list of parameters.
-  const params = signature.parameters.slice(observed.length);
+  // A record stands for its observed fields in the list of parameters. One of them is written.
+  const layouts = [signature.projected, ...signature.projected.others ?? []];
+  const params = signature.parameters.slice(layouts.reduce((n, l) => n + l.observed.length, 0));
   const pick = random(0x5eedn);
   // Mostly numbers that can also be indices of the few rows.
   const small = [-2n, -1n, -1n, 0n, 0n, 0n, 1n, 1n, 2n, 3n, 4n, 5n, 7n];
@@ -259,16 +314,22 @@ export function recordWriter(name, call, instance, signature, wasm) {
     const limit = 2n ** (BITS[type] - 1n);
     return [-limit, 1n - limit, limit - 2n, limit - 1n][pick(4)];
   };
-  const record = 8203, tables = record + size + 61;
+  const records = [];
+  let tables = 8203;
+  for (const {bytes} of layouts) {
+    records.push(tables);
+    tables += bytes + 61;
+  }
+  const checked = records.length > 1 ? records : records[0];
   const counts = {returns: 0, faults: 0, outside: 0};
   const changed = new Set();
   let shared = 0;
   for (let run = 0; run < 20000; run++) {
     // Neighbours of the record and of every row hold a pattern.
     let next = tables;
-    memory.fill(0xa7, record - 64, tables + 9000);
-    const model = {}, places = [];
-    for (const field of observed) {
+    memory.fill(0xa7, records[0] - 64, tables + 9000);
+    const models = layouts.map(() => ({})), places = [];
+    for (const [model, record, field] of layouts.flatMap(({observed}, i) => observed.map(f => [models[i], records[i], f]))) {
       const pos = record + field.offset;
       if (!field.table) {
         model[field.name] = value(field.type);
@@ -300,20 +361,20 @@ export function recordWriter(name, call, instance, signature, wasm) {
     assert(next < tables + 9000 && next < memory.length);
     for (const [type, pos, read] of places) store(memory, type, pos, read());
     if (signature.keyed?.length) {
-      checkReceiver({signature, wasm}, instance.exports.memory, record);
-      shared += refuseShared({signature, wasm}, instance.exports.memory, record);
+      checkReceiver({signature, wasm}, instance.exports.memory, checked);
+      shared += refuseShared({signature, wasm}, instance.exports.memory, checked);
     }
     const before = Buffer.from(memory), old = places.map(([, , read]) => read());
     const args = params.map(value);
     let answer, fault = false;
     try {
-      answer = UPDATES[name](model, ...args);
+      answer = UPDATES[name](...models, ...args);
     } catch (error) {
       if (error instanceof Outside) { counts.outside++; continue; }
       if (!(error instanceof Fault)) throw error;
       fault = true;
     }
-    const invoke = () => call(record, ...args.map((v, i) => params[i] === 5 ? v : Number(v)));
+    const invoke = () => call(...records, ...args.map((v, i) => params[i] === 5 ? v : Number(v)));
     if (fault) {
       assert.throws(invoke, /unreachable|unexpected import call/);
       counts.faults++;
@@ -327,7 +388,7 @@ export function recordWriter(name, call, instance, signature, wasm) {
     assert.equal(Buffer.compare(memory, before), 0, `${name}(${args}) left other memory`);
     counts.returns++;
   }
-  if (signature.keyed?.length && observed.filter(f => f.table).length > 1) assert(shared > 0, "no shared array was tried");
+  if (signature.keyed?.length && layouts.flatMap(l => l.observed).filter(f => f.table).length > 1) assert(shared > 0, "no shared array was tried");
   assert(counts.returns >= 500, `${name} returned only ${counts.returns} times`);
   console.log(name, "matched", counts, "and changed", [...changed].sort().join(", "));
 }

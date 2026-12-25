@@ -1,0 +1,6 @@
+[
+  {"function": "number_rows", "contracts": "number_rows.json", "auto": true, "general": true},
+  {"function": "mark_rows", "auto": true, "general": true, "partial": true},
+  {"function": "mark_last", "auto": true, "general": true, "partial": true},
+  {"function": "mark_first", "auto": true, "general": true, "partial": true}
+]

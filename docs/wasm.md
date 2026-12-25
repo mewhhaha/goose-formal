@@ -1607,8 +1607,21 @@ number of rows stays the same, because later bounds checks depend on it.
 [`RowEdit.bend`](../src/RowEdit.bend) proves this for each store.
 The 32-bit arguments of such a function are words of 32 bits, as in other
 functions that [store rows](trust.md#updates-of-one-record-in-any-order).
-A loop that never uses its counter as the index of a table, a push in a
-loop, and a returned value are not supported.
+A loop that never uses its counter as the index of a table and a push in a
+loop are not supported.
+
+Such a function may read other records beside the one that it writes, in any
+order of the parameters. Each record has a type of its own, and the proof
+assumes that they lie apart in memory. So a caller must not pass a row of the
+written table as a `const Row&`. The function may also return one
+number or Boolean. The model then gives a pair of that answer and the record,
+and `looped_answer` in [`Wasm.bend`](../src/Wasm.bend) reads both from the
+last state: the number from the stack and the fields from the memory that the
+code left. A name for a row, as in `let row: const Row& = g.rows[i]`, is
+refused if a statement behind it in the same block changes the written record,
+because the model reads the row only once. This also refuses some programs
+that change another field or table.
+`life_nearest_recursive_slow` marks the rows of a chain and returns its end.
 
 A loop may remove a row by lowering the used length and copying the last
 used row over the removed one, as in `n--; xs[i] = xs[n]`. For a table of
