@@ -93,6 +93,11 @@ CASES = [
     ("moved in a loop", GET + A + SET + P + LOOP + GET + P + at(8) + ADD + SET + P + TEST + b"\x0d\x00" + END, MOVED),
     ("exchanged in a loop", GET + A + SET + P + GET + B + SET + Q + LOOP + GET + Q + load(24) + GET + A + SET + Q
      + TEST + b"\x0d\x00" + END, LEAVES),
+    ("behind a loop", LOOP + END + GET + A + load(40), LEAVES),
+    ("behind a loop with a way back", LOOP + TEST + b"\x0d\x00" + END + GET + A + load(40), LEAVES),
+    ("behind a loop that never ends", LOOP + b"\x0c\x00" + END + GET + A + load(40), None),
+    ("changed in a loop", GET + B + SET + P + LOOP + GET + A + SET + P + END + GET + P + load(32), None),
+    ("as the result of a loop", b"\x03\x7f" + GET + A + END + load(40), LEAVES),
     ("saved in a global", GET + A + b"\x24\x00", NUMBER),
 ]
 FIELD = GET + A + LOAD + b"\x20" + DROP + END
@@ -103,6 +108,8 @@ HELPERS = [
     ("a helper that the machine never runs", GET + B + CALL, FIELD, b"", {"entered": (0,)}, None),
     ("a returned address", GET + A + CALL + load(40), GET + A + END, bytes([I32]), {}, LEAVES),
     ("an address returned early", GET + A + CALL + load(40), GET + A + b"\x0f" + END, bytes([I32]), {}, LEAVES),
+    ("an address returned behind a loop", GET + A + CALL + load(40), LOOP + END + GET + A + END, bytes([I32]), {}, LEAVES),
+    ("a helper with a loop", GET + B + CALL, LOOP + END + FIELD, b"", {}, LEAVES),
     ("two calls", GET + A + CALL + load(32) + GET + B + CALL + load(16), GET + A + END, bytes([I32]), {}, None),
     # The search through the forwarded arrays starts at global 11.
     ("no forwarded array", GET + A + CALL, b"\x23\x0b" + IF + GET + A + at(9) + b"\x49" + DROP + END + END, b"", {}, NUMBER),
@@ -114,7 +121,7 @@ HELPERS = [
 
 
 def program(choose, depth=0):
-    """Random moves of addresses between the locals. Every run ends."""
+    """Random moves of addresses between the locals."""
     code = b""
     for _ in range(choose.randrange(1, 5)):
         kind = choose.randrange(4 if depth < 3 else 3)
@@ -128,7 +135,9 @@ def program(choose, depth=0):
         else:
             inside, other = (program(choose, depth + 1) for _ in range(2))
             leave = TEST + b"\x0d\x00"
-            code += choose.choice((TEST + IF + inside + END, TEST + IF + inside + ELSE + other + END, BLOCK + inside + leave + other + END))
+            code += choose.choice((TEST + IF + inside + END, TEST + IF + inside + ELSE + other + END,
+                                   BLOCK + inside + leave + other + END, LOOP + inside + leave + END,
+                                   LOOP + inside + leave + other + END))
     return code
 
 
@@ -136,28 +145,39 @@ def runs(code):
     """All ways through a program, as an independent model. True if each address stays in its record."""
     places = [(0, 0), (1, 0), None, (0, 0), (1, 0)]
 
+    def distinct(states):
+        return [list(s) for s in {tuple(s) for s in states}]
+
     def run(i, states):
-        """The states behind the instructions from i to the end of their block, and those of branches to that end."""
+        """The states behind the instructions from i to the end of their block, and those of the branches out of it."""
         states, left = [list(s) for s in states], []
         while True:
             op = code[i:i + 1]
             if op in (END, ELSE):
-                return i, states + left
+                return i, states, left
             if code[i:].startswith(TEST):
                 i += len(TEST)
                 if code[i:i + 2] == b"\x0d\x00":
                     left += [list(s) for s in states]
                     i += 2
                     continue
-                j, yes = run(i + 2, states)
+                j, *yes = run(i + 2, states)
                 if code[j:j + 1] == ELSE:
-                    j, no = run(j + 1, states)
+                    j, *no = run(j + 1, states)
                 else:
-                    no = states
-                i, states = j + 1, yes + no
+                    no = [states]
+                i, states = j + 1, sum(yes + no, [])
             elif code[i:i + 2] == BLOCK:
-                j, states = run(i + 2, states)
-                i = j + 1
+                j, states, out = run(i + 2, states)
+                i, states = j + 1, states + out
+            elif code[i:i + 2] == LOOP:
+                # Go round until no new state comes back.
+                while True:
+                    j, behind, back = run(i + 2, states)
+                    if len(distinct(states + back)) == len(distinct(states)):
+                        break
+                    states = distinct(states + back)
+                i, states = j + 1, behind
             else:
                 source, moved, i = code[i + 1], 0, i + 2
                 if code[i:i + 1] == b"\x41":
@@ -172,7 +192,7 @@ def runs(code):
                     i += 2
                 else:
                     i += 4
-            states = [list(s) for s in {tuple(s) for s in states}]
+            states = distinct(states)
 
     try:
         run(0, [places])

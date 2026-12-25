@@ -3410,7 +3410,7 @@ class Projection(KnownCalls, GeneralLoops):
                      or len(references) > 1 and len(changed := self.written_parameters(fn)) == 1
                      and changed <= set(positions))
                 and not self.is_record_writer(statements) and self.is_procedure(fn, statements)):
-            tree = self.procedure(fn, statements, scope, entry, positions.index(*changed) if len(references) > 1 else None)
+            tree = self.procedure(fn, statements, scope, entry, [positions.index(*changed)] if len(references) > 1 else [])
         elif projected and not entry["index"] and self.is_record_writer(statements):
             require(len(references) == 1 and row(self.types, projected["id"])["flags"] == 0,
                     "expected an exclusive leading record")

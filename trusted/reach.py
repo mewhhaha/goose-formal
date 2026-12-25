@@ -132,7 +132,11 @@ class Walk:
             self.numbers(len(block.params))
             self.push(len(block.params))
             self.note(block.key, self.locals)
-            return
+        else:
+            self.finish(block)
+
+    def finish(self, block):
+        """Go on behind the block."""
         values = [self.pop() for _ in block.results][::-1]
         self.stack.extend(values)
         block.end = joined(block.end, behind(self.locals, values))
@@ -180,7 +184,8 @@ class Walk:
         self.push(len(params))
 
     def close(self, op):
-        self.branch(self.blocks[-1])
+        # Only a branch goes back to the start of a loop. Its end leaves it.
+        self.finish(self.blocks[-1])
         block = self.blocks.pop()
         del self.stack[block.height:]
         if op == 0x05:
