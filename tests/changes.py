@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -9,6 +10,9 @@ import tempfile
 from tools import extractor
 from trusted import bend as elaborator, capture, kernel, reference, wasm
 from trusted.layout import Reader
+
+# The characters of changed bodies that Bend elaborates in one run.
+BODIES = 2_000_000
 
 
 def shaped_model(ir, name, root):
@@ -89,19 +93,31 @@ def execution_probe(folder, case, goal):
     ask the same kernel that checked the receipt for the failing goal.
     """
     proof = reference.declarations((folder / "Proof.bendtt").read_text())
-    module, _, name = goal.rpartition(".")
-    target = (module or "BACKEND") + "_3a_" + name.replace("_", "__")
     encoding = "Target_3a_encoding"
     code = "Target_3a_code"
-    pending = [target, encoding]
-    seen = set(pending)
-    for name in pending:
-        for dep in reference.TOKEN.findall(proof[name]):
-            if dep in proof and dep not in seen:
-                pending.append(dep)
-                seen.add(dep)
+
+    def reached(names):
+        seen = set(names)
+        pending = list(names)
+        for name in pending:
+            for dep in reference.TOKEN.findall(proof[name]):
+                if dep in proof and dep not in seen:
+                    pending.append(dep)
+                    seen.add(dep)
+        return seen
+
+    def executes(name):
+        # Long quotes keep code() fixed and split its body across helpers.
+        return any(dep == code or dep.startswith(code + "__") for dep in reached([name]))
+
+    # Bend prints a lemma without its module. Several about this body can share
+    # its name, and the first one that fails is reported.
+    targets = [goal.replace("_", "__").replace(".", "_3a_")]
+    if targets[0] not in proof:
+        targets = [name for name in proof if name.endswith("_3a_" + targets[0]) and executes(name)]
+        assert targets, f"no lemma {goal} about this body"
+    seen = reached([*targets, encoding])
     assert code in seen
-    # Long quotes keep code() fixed and split its body across helpers.
     # Re-encode every piece of the root, retaining the original callees.
     pieces = {code} | {name for name in seen if name.startswith(code + "__")}
     executable = [code]
@@ -110,22 +126,41 @@ def execution_probe(folder, case, goal):
             if dep in pieces and dep not in executable:
                 executable.append(dep)
     terms = {name: text for name, text in proof.items() if name in seen}
-    (case / "Check.bend").write_text(
-        "import Base\nimport ./Target.bend as T\nimport ./Wasm.bend as W\n\n"
-        "def check() -> W.Code:\n  T.code()\n")
     env = os.environ.copy()
     command = elaborator.command("bend", case, env)
     checker = kernel.kernel_path()
 
-    def check(source, label=None):
-        # The program and encoding precede linkage. All callee bodies,
-        # inputs and interpreter definitions stay fixed in the proof.
-        prefix, sep, _ = source.partition("law linkage:")
-        assert sep
-        (case / "Target.bend").write_text(prefix)
+    def elaborate(sources):
+        """Elaborate changed bodies in one run, since loading the machine takes most of it."""
+        modules = [f"Changed{i}" for i in range(len(sources))]
+        for module, source in zip(modules, sources):
+            # The program and encoding precede linkage. All callee bodies,
+            # inputs and interpreter definitions stay fixed in the proof.
+            prefix, sep, _ = source.partition("law linkage:")
+            assert sep
+            (case / f"{module}.bend").write_text(prefix)
+        (case / "Check.bend").write_text(
+            "import Base\n" + "".join(f"import ./{module}.bend as {module}\n" for module in modules)
+            + "import ./Wasm.bend as W\n"
+            + "".join(f"\ndef check{i}() -> W.Code:\n  {module}.code()\n" for i, module in enumerate(modules)))
         subprocess.run([*command, "Check.bend", "-o", "Body.bendtt"], cwd=case, env=env,
                        check=True, stdout=subprocess.DEVNULL)
-        changed = reference.declarations((case / "Body.bendtt").read_text())
+        book = reference.declarations((case / "Body.bendtt").read_text())
+        found = [{} for _ in modules]
+        for name, text in book.items():
+            module, sep, rest = name.partition("_3a_")
+            if sep and module in modules:
+                original = re.sub(rf"(?<!\w){module}_3a_", "Target_3a_", text)
+                assert not re.search(r"(?<!\w)Changed\d+_3a_", original), name
+                found[modules.index(module)]["Target_3a_" + rest] = original
+        # A definition from outside must be the one in the saved proof.
+        for changed in found:
+            for name in pieces | {encoding}:
+                for dep in reference.TOKEN.findall(changed[name]):
+                    assert dep not in book or book[dep] == proof[dep], dep
+        return found
+
+    def judge(changed, label):
         if label is not None:
             assert changed[encoding] != proof[encoding], label
             assert any(changed[name] != proof[name] for name in executable), label
@@ -139,11 +174,23 @@ def execution_probe(folder, case, goal):
         if label is None:
             assert verdict.returncode == 0 and verdict.stdout.strip() == "ALL PROOFS CHECK", verdict
         elif (verdict.returncode != 1
-              or not verdict.stdout.startswith(f"SOME PROOFS FAIL\nIn {target}:\nexpected: ")
+              or not verdict.stdout.startswith(tuple(f"SOME PROOFS FAIL\nIn {target}:\nexpected: " for target in targets))
               or "\nobserved: " not in verdict.stdout):
             raise AssertionError(f"unexpected {label} verdict: {verdict}")
 
-    check((case / "Target.bend").read_text())
+    def check(changes):
+        """Refuse each (source, label), after accepting the original in the same way."""
+        rows = [((case / "Target.bend").read_text(), None), *changes]
+        while rows:
+            size = len(rows[0][0])
+            count = 1
+            while count < len(rows) and size + len(rows[count][0]) <= BODIES:
+                size += len(rows[count][0])
+                count += 1
+            batch, rows = rows[:count], rows[count:]
+            for changed, (_, label) in zip(elaborate([source for source, _ in batch]), batch):
+                judge(changed, label)
+
     return check
 
 
@@ -182,7 +229,7 @@ def quoting(folder, record, target, callee=None):
     return body, quote
 
 
-def reject_wasm(folder, record, cases, goal="Target.execution", callee=None, *, isolated=False):
+def reject_wasm(folder, record, cases, goal="Target.execution", callee=None):
     target = record["wasm"]
     data = (folder / "Module.wasm").read_bytes()
     selected = target if callee is None else next(c for c in target["callees"] if c["name"] == callee)
@@ -194,10 +241,12 @@ def reject_wasm(folder, record, cases, goal="Target.execution", callee=None, *, 
         shutil.copytree(folder, case)
         path = case / "Target.bend"
         source = path.read_text()
-        assert not isolated or callee is None
-        probe = execution_probe(folder, case, goal) if isolated else None
+        # The probe requotes only the body itself, so a changed callee needs
+        # a whole run of Bend.
+        probe = execution_probe(folder, case, goal) if callee is None else None
         original = quote(body)
         assert source.count(original) == 1
+        changed = []
         for label, old, new in cases:
             before, after = bytes.fromhex(old), bytes.fromhex(new)
             assert len(before) == len(after) and body.count(before) == 1, label
@@ -206,11 +255,13 @@ def reject_wasm(folder, record, cases, goal="Target.execution", callee=None, *, 
                            input=data[:start] + altered + data[end:], check=True)
             modified = source.replace(original, quote(altered))
             if probe is not None:
-                probe(modified, label)
+                changed.append((modified, label))
                 continue
             path.write_text(modified)
             run = subprocess.run(["bend", "Verify.bend", "--verdict"], capture_output=True, cwd=case, text=True)
             diagnostic = run.stdout + run.stderr
             if run.returncode == 0 or f"Location: {goal}\n" not in diagnostic:
                 raise AssertionError(f"unexpected {label} verdict: {diagnostic[-470:]}")
+        if probe is not None:
+            probe(changed)
     print(record["function"], "rejected", len(cases), "type-correct changes during Bend execution")

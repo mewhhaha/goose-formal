@@ -130,7 +130,7 @@ def check(folder):
     subprocess.run(["node", Path(__file__).with_name("wasm.mjs"), folder], check=True)
     symbols = receipt["function"] == "cg_scan_symbol_flag"
     reject_wasm(folder, receipt, COMMON + CASES[receipt["function"]],
-                "branches" if symbols else "words", isolated=True)
+                "branches" if symbols else "words")
 
 
 def proven(folder):
@@ -207,7 +207,7 @@ def region(folder):
         ("shift by five", "42048642", "42058642"), ("add another tag", "4208", "4209"),
         ("lose the increment", "42017c21072005", "42007c21072005"), ("store the index", "20043a0000", "20053a0000"),
         ("read another table", "2000419d06", "2001419d06"),
-    ], "run", isolated=True)
+    ], "run")
 
 
 def examples():

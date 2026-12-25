@@ -293,7 +293,7 @@ def check(report, module):
     binary = module.parent / "Module.wasm"
     compiler = execute(binary, bindings, ir["types"], ir["nodes"])
     types, nodes, known, shared = examples()
-    witness = execute(binary, bindings, types, nodes, isolated=True)
+    witness = execute(binary, bindings, types, nodes)
     for i, answer in known.items():
         a = witness[i].answer
         assert (a.size_class, a.frame) == answer, i

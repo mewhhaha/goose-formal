@@ -72,7 +72,7 @@ def check(folder):
     reject_wasm(folder, receipt, [
         ("different grow mode", "290300420352", "290300420252"),
         ("count instead of element", "41b40110fd1741086a410810fd17", "41b40110fd1741106a410810fd17"),
-    ], goal="RunMachineCode.execute", isolated=True)
+    ], goal="RunMachineCode.execute")
 
 
 if __name__ == "__main__":

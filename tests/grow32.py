@@ -10,6 +10,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from changes import execution_probe
 from trusted import capture, wasm
 from trusted.layout import Reader
 from trusted.modulecheck import member
@@ -170,23 +171,19 @@ def check(folder):
         if not verdict.returncode or reason not in verdict.stderr:
             raise AssertionError(verdict.stderr[-500:])
 
-        program = case / "Target.bend"
-        source = program.read_text()
+        source = (case / "Target.bend").read_text()
         original = quote(body)
         assert source.count(original) == 1
         cases = list(record_mutations(width, body) if record else mutations(width))
+        changes = []
         for before, after in cases:
             old, new = bytes.fromhex(before), bytes.fromhex(after)
             assert len(old) == len(new) and body.count(old) == 1
             changed = body.replace(old, new)
             subprocess.run(["node", "-e", "new WebAssembly.Module(require('fs').readFileSync(0))"],
                            input=module[:start] + changed + module[end:], check=True)
-            program.write_text(source.replace(original, quote(changed)))
-            result = subprocess.run(["bend", "Verify.bend", "--verdict"], cwd=case,
-                                    capture_output=True, text=True)
-            diagnostics = result.stdout + result.stderr
-            if not result.returncode or "Location: one\n" not in diagnostics:
-                raise AssertionError(f"unexpected {name} verdict for {after}: {diagnostics[-500:]}")
+            changes.append((source.replace(original, quote(changed)), after))
+        execution_probe(folder, case, "one")(changes)
         print(f"{name} rejected a changed reservation and {len(cases)} changed loop bodies.")
 
 

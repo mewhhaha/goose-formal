@@ -22,10 +22,10 @@ def check_member(folder, name):
     reject_wasm(folder, record, [
         ("cell instead of first word", address(6, 4), address(6, 3)),
         ("word instead of first group", address(6, 7), address(6, 4)),
-    ], goal="BitmapPrefix.enter", isolated=True)
+    ], goal="BitmapPrefix.enter")
     reject_wasm(folder, record, [
         ("group instead of found word", address(6, 5), address(6, 3)),
-    ], goal="BitmapWasm.picked", isolated=True)
+    ], goal="BitmapWasm.picked")
     reject_wasm(folder, record, [
         ("old summary bits instead of next group", address(5, 3), address(5, 4)),
-    ], goal="BitmapWasm.later", isolated=True)
+    ], goal="BitmapWasm.later")

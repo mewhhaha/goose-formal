@@ -79,8 +79,7 @@ def mutations(folder, record):
         "known": [("lose the answer of the enum", "10a913047f41010520", "10a913047f41000520")],
     }
     with ThreadPoolExecutor(3) as pool:
-        for trial in [pool.submit(reject_wasm, folder, record, [case], goal)
-                      for goal, cases in groups.items() for case in cases]:
+        for trial in [pool.submit(reject_wasm, folder, record, cases, goal) for goal, cases in groups.items()]:
             trial.result()
 
 

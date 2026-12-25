@@ -54,7 +54,7 @@ def check(folder):
             ("rounding numerator", "7c42017d", "7c42027d"),
             ("final scale", "037f20017e", "037f20007e"),
         ])
-    reject_wasm(folder, record, cases, isolated=True)
+    reject_wasm(folder, record, cases)
     reject_handler(folder)
 
 
@@ -87,7 +87,7 @@ def modulo(folder):
             ("wrong correction", f"42{d}7c", "420b7c"),
             ("wrong select", "4200591b", "4200531b"),
         ]
-    reject_wasm(folder, record, cases, isolated=True)
+    reject_wasm(folder, record, cases)
 
 
 def unsigned(folder):
@@ -124,7 +124,7 @@ def unsigned(folder):
         for n in operations:
             opcode = "80" if n["integer"] == 24 else "82"
             cases.append(("divisor", f"420a{opcode}", f"420b{opcode}"))
-    reject_wasm(folder, record, cases, isolated=True)
+    reject_wasm(folder, record, cases)
 
 
 def digit(folder):
@@ -146,7 +146,7 @@ def digit(folder):
     if name != "digit_sum":
         cases += [("ASCII offset", "42302003", "42312003"),
                   ("fallback byte", "41002101", "41012101")]
-    reject_wasm(folder, record, cases, isolated=True)
+    reject_wasm(folder, record, cases)
 
 
 def product_guard(folder):
@@ -205,4 +205,4 @@ def product_guard(folder):
         ("negative divisor", minimum + "20002104", minimum + "20012104"),
         ("negative limit", minimum + "20012104", maximum + "20012104"),
         ("two negative factors", "7f5921020c00", "7f5521020c00"),
-    ], isolated=True)
+    ])

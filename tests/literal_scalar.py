@@ -47,4 +47,4 @@ def check(folder):
         "second_tree": [("deeper numbers", "4200" + floats, "4201" + floats)],
         "last_no": [("no number", floats + "0541000b", floats + "0541010b")],
     }.items():
-        reject_wasm(folder, record, cases, goal=goal, isolated=True)
+        reject_wasm(folder, record, cases, goal=goal)

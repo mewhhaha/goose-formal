@@ -103,4 +103,4 @@ def check(folder):
         ("invert the type test", "420a520d00", "420a510d00"),
         ("drop both casts", "2002b6bb2103", "200221032002"),
         ("lose the original value", "200221030c00", "200321030c00"),
-    ], goal="enter", isolated=True)
+    ], goal="enter")

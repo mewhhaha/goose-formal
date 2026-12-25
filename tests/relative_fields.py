@@ -338,7 +338,7 @@ def execution(folder, record):
         ("RelativeFields.evaluate", ("structs use the enum tag", "tuples use another tag")),
         ("RelativeArray.ask", ("element asks the other question",)),
     ):
-        reject_wasm(folder, record, pick(*labels), goal=goal, isolated=True)
+        reject_wasm(folder, record, pick(*labels), goal=goal)
 
 
 def check(path):

@@ -31,7 +31,7 @@ def check(folder):
     reject_ir(ir, root, [(code, "symbol", fields[emission["events"]]), (code, "left", code["id"]),
                          (nodes[read["first"]], "symbol", code["symbol"]), (flag, "next", flag["id"])])
     subprocess.run(["node", Path(__file__).with_name("emission_calls.mjs"), folder], check=True)
-    reject_wasm(folder, receipt, CHANGES, "same", isolated=True)
+    reject_wasm(folder, receipt, CHANGES, "same")
 
 
 if __name__ == "__main__":

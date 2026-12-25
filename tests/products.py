@@ -49,7 +49,7 @@ def check(folder):
                 ("epoch offset", "4190086a", "4191086a"),
                 ("activation instead of epoch", "7e20097c51", "7e20087c51"),
             ])
-        return reject_wasm(folder, record, cases, isolated=True)
+        return reject_wasm(folder, record, cases)
     if record["function"] == "cg_vector_offset":
         local = nodes[nodes[root]["right"]]["first"]
         product = nodes[nodes[local]["right"]]
@@ -63,7 +63,7 @@ def check(folder):
             ("window end", "200342107c", "2003420f7c"),
             ("short final window", "2001570d", "2001550d"),
             ("subtraction", "200142107d", "200142107c"),
-        ], isolated=True)
+        ])
     if record["function"] == "life_assume_hash":
         return reject_wasm(folder, record, [
             ("flag", "420121060b", "420021060b"),
@@ -71,7 +71,7 @@ def check(folder):
             ("first multiplier", "4295f8a9fa", "4294f8a9fa"),
             ("xor shift", "421d8885", "421c8885"),
             ("result sign", "4201882105", "4201872105"),
-        ], isolated=True)
+        ])
     product = nodes[nodes[nodes[nodes[root]["right"]]["first"]]["first"]]
     words = nodes[product["left"]]
     call = nodes[product["right"]]

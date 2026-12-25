@@ -4,6 +4,9 @@ inputs:
   job:
     description: Name of the matrix entry or job, for its own verdict records
     required: true
+  verdicts:
+    description: Artifact with the verdicts of an earlier job in this run
+    default: ''
 outputs:
   context:
     description: SHA-256 of the checked revisions, trees and run identity
@@ -12,20 +15,24 @@ outputs:
 runs:
   using: composite
   steps:
+    # One download that stalls would hold up the whole run. GIT_HTTP_LOW_SPEED_*
+    # ends it. The checkout action would then fail, because it does not try
+    # again when the files of a sparse checkout are missing.
     - name: Check out the pinned compiler and its Wasm host
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        repository: mewhhaha/goose-to-wasm
-        ref: ${{ env.GOOSE_REVISION }}
-        path: goose-to-wasm
-        persist-credentials: false
-        sparse-checkout: |
-          bootstrap
-          host/web
-          native
-          scripts
-          selfhost
-          stdlib
+      shell: bash
+      run: |
+        set -euo pipefail
+        git init --quiet goose-to-wasm
+        cd goose-to-wasm
+        git remote add origin "$GITHUB_SERVER_URL/mewhhaha/goose-to-wasm"
+        git sparse-checkout set bootstrap host/web native scripts selfhost stdlib
+        for wait in 5 20 60 0; do
+          if git fetch --quiet --no-tags --depth=1 --filter=blob:none origin "$GOOSE_REVISION" &&
+             git checkout --quiet --force --detach "$GOOSE_REVISION"; then break; fi
+          if [[ $wait == 0 ]]; then echo "::error::Could not check out the pinned compiler"; exit 1; fi
+          sleep "$wait"
+        done
+        test "$(git rev-parse HEAD)" = "$GOOSE_REVISION"
 
     - name: Set up Python
       uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -103,6 +110,16 @@ runs:
         key: memo-pr-${{ hashFiles('goose-formal/tools/ci_memo.py', 'goose-formal/.github/workflows/proofs.yml', 'goose-formal/.github/actions/proof-setup/action.yml', 'goose-formal/trusted/record.py', 'goose-formal/trusted/record_later.py') }}-${{ inputs.job }}--${{ github.run_id }}-${{ github.run_attempt }}
         restore-keys: memo-pr-${{ hashFiles('goose-formal/tools/ci_memo.py', 'goose-formal/.github/workflows/proofs.yml', 'goose-formal/.github/actions/proof-setup/action.yml', 'goose-formal/trusted/record.py', 'goose-formal/trusted/record_later.py') }}-${{ inputs.job }}--
 
+    # A pattern, unlike a name, may match nothing when that job failed.
+    - name: Download the verdicts of the proofs in this run
+      if: env.CI_TOOLS_SHA256 != '' && env.CI_MEMO_REUSE == 'true' && inputs.verdicts != ''
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: ${{ inputs.verdicts }}
+        path: ${{ runner.temp }}/memo/proofs
+        merge-multiple: true
+        digest-mismatch: error
+
     - name: Record verdicts and reuse the ones with identical inputs
       if: env.CI_TOOLS_SHA256 != ''
       shell: bash
@@ -110,7 +127,7 @@ runs:
       run: |
         set -euo pipefail
         memo="$RUNNER_TEMP/memo"
-        mkdir -p "$memo/new" "$memo/store" "$memo/delta"
-        python3 tools/ci_memo.py merge "$memo/store" "$memo/delta" | tee -a "$GITHUB_STEP_SUMMARY"
+        mkdir -p "$memo/new" "$memo/store" "$memo/delta" "$memo/proofs"
+        python3 tools/ci_memo.py merge "$memo/store" "$memo/delta" "$memo/proofs" | tee -a "$GITHUB_STEP_SUMMARY"
         python3 tools/ci_memo.py install "$RUNNER_TEMP"
         printf 'CI_MEMO_NEW=%s\nCI_MEMO_STORE=%s\nCI_MEMO_LOG=%s\n' "$memo/new" "$memo/store" "$memo/log" >> "$GITHUB_ENV"

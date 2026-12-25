@@ -48,7 +48,7 @@ def check(folder):
         ("slot width", "200ea72001a74102746a", "200ea72001a74103746a"),
         ("destination slot", "200ea72001a74102746a", "200ea7200ea74102746a"),
         ("stored value", "2002a72104", "2001a72104"),
-    ], isolated=True)
+    ])
 
 
 if __name__ == "__main__":

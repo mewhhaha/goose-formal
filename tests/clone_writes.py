@@ -32,7 +32,7 @@ def check(path):
         ("cache a non-root image result",
          "20 02 42 00 52 0d 00 20 00 21 04",
          "20 02 42 00 51 0d 00 20 00 21 04"),
-    ], goal="ClonePublish.guarded", isolated=True)
+    ], goal="ClonePublish.guarded")
 
 
 if __name__ == "__main__":

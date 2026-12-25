@@ -237,7 +237,7 @@ def beside(folder):
     audited(folder, receipt)
     subprocess.run(["node", Path(__file__).with_name("publications.mjs"), folder], check=True)
     for goal, cases in CHANGES[receipt["function"]].items():
-        reject_wasm(folder, receipt, cases, goal, isolated=True)
+        reject_wasm(folder, receipt, cases, goal)
 
 
 def check(folder):
@@ -255,7 +255,7 @@ def check(folder):
     audited(folder, receipt)
     subprocess.run(["node", Path(__file__).with_suffix(".mjs"), folder], check=True)
     for goal, cases in CHANGES[receipt["function"]].items():
-        reject_wasm(folder, receipt, cases, goal, isolated=True)
+        reject_wasm(folder, receipt, cases, goal)
 
 
 if __name__ == "__main__":

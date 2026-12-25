@@ -39,7 +39,7 @@ def check(folder):
     subprocess.run(["node", HERE / "region_call.mjs", str(index), str(start), json.dumps(changes)], input=data, check=True)
     jobs = int(os.environ.get("GOOXEDO_JOBS", "1"))
     with ThreadPoolExecutor(jobs) as pool:
-        list(pool.map(lambda i: reject_wasm(folder, record, CHANGES[i::jobs], isolated=True), range(jobs)))
+        list(pool.map(lambda i: reject_wasm(folder, record, CHANGES[i::jobs]), range(jobs)))
 
 
 if __name__ == "__main__":

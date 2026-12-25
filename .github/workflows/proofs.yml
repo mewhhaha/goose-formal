@@ -25,6 +25,9 @@ env:
   SELFHOST: ${{ github.workspace }}/goose-to-wasm/selfhost
   GOOXEDO_JOBS: '4'
   PYTHONUNBUFFERED: '1'
+  # Give up on a stalled download after 30 seconds, so that it is tried again.
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
+  GIT_HTTP_LOW_SPEED_TIME: '30'
   BEND_NO_TELEMETRY: '1'
   # Nightly and manual runs record every verdict afresh and read none.
   CI_MEMO_REUSE: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
@@ -93,6 +96,7 @@ jobs:
       tools: ${{ steps.bundle.outputs.digest }}
       compiler: ${{ steps.plan.outputs.compiler }}
       regression: ${{ steps.plan.outputs.regression }}
+      examples: ${{ steps.plan.outputs.examples }}
       tree: ${{ steps.tree.outputs.tree }}
     steps:
       - &checkout
@@ -159,12 +163,6 @@ jobs:
           python3 tools/ci_timing.py extractor make build/extract-wtime
           python3 tools/ci_timing.py readers python3 tools/check_readers.py
           python3 tools/ci_timing.py smoke make wasm
-      - name: Check the memory model's laws and compare it with an engine
-        run: python3 tools/ci_timing.py flat-memory python3 tests/flat_memory.py
-      - name: Compare the rule for bounds checks with labelled accesses
-        run: python3 tools/ci_timing.py bounds python3 tests/bounds.py
-      - name: Compare the byte machine with an engine and prove receipts on bytes
-        run: python3 tools/ci_timing.py byte-machine python3 tests/byte_machine.py
       - name: Record the tested tree
         id: tree
         run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
@@ -183,7 +181,8 @@ jobs:
         working-directory: .
         run: df -h .
 
-  # The two independent matrices use at most 20 standard runners together.
+  # The proofs and the other regression parts use at most 20 standard runners
+  # together. The runtime checks of the same functions follow the proofs.
   # GitHub combines unique job output keys independently of completion order.
   compiler_parts:
     name: ${{ matrix.shard }}
@@ -193,7 +192,7 @@ jobs:
     timeout-minutes: 360
     strategy:
       fail-fast: false
-      max-parallel: 9
+      max-parallel: 12
       matrix:
         shard: ${{ fromJSON(needs.readiness.outputs.compiler) }}
     env: &consumer
@@ -209,6 +208,9 @@ jobs:
       compiler_7: ${{ steps.shard.outputs.compiler_7 }}
       compiler_8: ${{ steps.shard.outputs.compiler_8 }}
       compiler_9: ${{ steps.shard.outputs.compiler_9 }}
+      compiler_10: ${{ steps.shard.outputs.compiler_10 }}
+      compiler_11: ${{ steps.shard.outputs.compiler_11 }}
+      compiler_12: ${{ steps.shard.outputs.compiler_12 }}
     steps:
       - *checkout
       - *setup
@@ -295,7 +297,7 @@ jobs:
     timeout-minutes: 360
     strategy:
       fail-fast: false
-      max-parallel: 11
+      max-parallel: 8
       matrix:
         shard: ${{ fromJSON(needs.readiness.outputs.regression) }}
     env: *consumer
@@ -306,17 +308,8 @@ jobs:
       regression_frontend: ${{ steps.shard.outputs.regression_frontend }}
       regression_rows: ${{ steps.shard.outputs.regression_rows }}
       regression_agreed: ${{ steps.shard.outputs.regression_agreed }}
-      regression_examples_1: ${{ steps.shard.outputs.regression_examples_1 }}
-      regression_examples_2: ${{ steps.shard.outputs.regression_examples_2 }}
-      regression_examples_3: ${{ steps.shard.outputs.regression_examples_3 }}
-      regression_examples_4: ${{ steps.shard.outputs.regression_examples_4 }}
-      regression_examples_5: ${{ steps.shard.outputs.regression_examples_5 }}
-      regression_examples_6: ${{ steps.shard.outputs.regression_examples_6 }}
-      regression_examples_7: ${{ steps.shard.outputs.regression_examples_7 }}
-      regression_examples_8: ${{ steps.shard.outputs.regression_examples_8 }}
-      regression_examples_9: ${{ steps.shard.outputs.regression_examples_9 }}
-      regression_examples_10: ${{ steps.shard.outputs.regression_examples_10 }}
       regression_interfaces: ${{ steps.shard.outputs.regression_interfaces }}
+      regression_machine: ${{ steps.shard.outputs.regression_machine }}
     steps:
       - *checkout
       - *setup
@@ -333,9 +326,61 @@ jobs:
       - *transfer
       - *space
 
+  # Every planned function runs against its oracles, and its changed bodies
+  # must fail. Each shard has the functions of one compiler shard and looks up
+  # that job's verdicts, so no function is proved twice in a PR's run. A
+  # missing verdict is only proved again, and nightly runs read none.
+  example_parts:
+    name: ${{ matrix.shard }}
+    needs: [readiness, compiler_parts]
+    if: ${{ !cancelled() && needs.readiness.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        shard: ${{ fromJSON(needs.readiness.outputs.examples) }}
+    env: *consumer
+    outputs:
+      regression_examples_1: ${{ steps.shard.outputs.regression_examples_1 }}
+      regression_examples_2: ${{ steps.shard.outputs.regression_examples_2 }}
+      regression_examples_3: ${{ steps.shard.outputs.regression_examples_3 }}
+      regression_examples_4: ${{ steps.shard.outputs.regression_examples_4 }}
+      regression_examples_5: ${{ steps.shard.outputs.regression_examples_5 }}
+      regression_examples_6: ${{ steps.shard.outputs.regression_examples_6 }}
+      regression_examples_7: ${{ steps.shard.outputs.regression_examples_7 }}
+      regression_examples_8: ${{ steps.shard.outputs.regression_examples_8 }}
+      regression_examples_9: ${{ steps.shard.outputs.regression_examples_9 }}
+      regression_examples_10: ${{ steps.shard.outputs.regression_examples_10 }}
+      regression_examples_11: ${{ steps.shard.outputs.regression_examples_11 }}
+      regression_examples_12: ${{ steps.shard.outputs.regression_examples_12 }}
+    steps:
+      - *checkout
+      - name: Name the compiler shard with the same functions
+        id: proofs
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: echo "verdicts=memo-compiler-${SHARD##*-}" >> "$GITHUB_OUTPUT"
+      - id: setup
+        uses: ./goose-formal/.github/actions/proof-setup
+        with:
+          job: ${{ matrix.shard }}
+          verdicts: ${{ steps.proofs.outputs.verdicts }}
+      - name: Check the assigned functions against their oracles
+        id: shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: python3 tools/ci_timing.py "$SHARD" python3 tools/ci_gate.py run regression "$SHARD"
+      - *verdicts
+      - *keep_verdicts
+      - *offer_verdicts
+      - *transfer
+      - *space
+
   regression:
     name: Regression
-    needs: [proven, readiness, regression_parts]
+    needs: [proven, readiness, regression_parts, example_parts]
     if: *require_proofs
     runs-on: ubuntu-24.04
     timeout-minutes: 360
@@ -346,9 +391,11 @@ jobs:
         env:
           READY: ${{ needs.readiness.result }}
           PARTS: ${{ needs.regression_parts.result }}
+          EXAMPLES: ${{ needs.example_parts.result }}
         run: |
           test "$READY" = success
           test "$PARTS" = success
+          test "$EXAMPLES" = success
       - *checkout
       - *setup
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -359,6 +406,7 @@ jobs:
       - name: Verify the full regression suite, default Wasm profile and negative cases
         env:
           CI_SHARD_OUTPUTS: ${{ toJSON(needs.regression_parts.outputs) }}
+          CI_EXAMPLE_OUTPUTS: ${{ toJSON(needs.example_parts.outputs) }}
         run: python3 tools/ci_timing.py regression-gate python3 tools/ci_gate.py check regression
       - *verdicts
       - *keep_verdicts
@@ -490,7 +538,7 @@ jobs:
   policy:
     name: PR verification policy
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-    needs: [feedback, readiness, compiler_parts, regression_parts, compiler, regression]
+    needs: [feedback, readiness, compiler_parts, regression_parts, example_parts, compiler, regression]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -503,6 +551,7 @@ jobs:
           READY: ${{ needs.readiness.result }}
           COMPILER_PARTS: ${{ needs.compiler_parts.result }}
           REGRESSION_PARTS: ${{ needs.regression_parts.result }}
+          EXAMPLE_PARTS: ${{ needs.example_parts.result }}
           COMPILER: ${{ needs.compiler.result }}
           REGRESSION: ${{ needs.regression.result }}
         run: |
@@ -514,7 +563,7 @@ jobs:
             exit 1
           fi
           test "$FEEDBACK" = skipped
-          for result in "$READY" "$COMPILER_PARTS" "$REGRESSION_PARTS" "$COMPILER" "$REGRESSION"; do
+          for result in "$READY" "$COMPILER_PARTS" "$REGRESSION_PARTS" "$EXAMPLE_PARTS" "$COMPILER" "$REGRESSION"; do
             test "$result" = success
           done
       - name: Name the tested tree

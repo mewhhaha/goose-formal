@@ -236,7 +236,7 @@ def check(folder):
     reject_wasm(folder, record, [
         ("root column", "41046a410410fd17410410fd17280200ac2105", "41086a410410fd17410410fd17280200ac2105"),
         ("shared tail", "20032004510d01", "20032004520d01"),
-    ], "parts", isolated=True)
+    ], "parts")
 
 
 if __name__ == "__main__":

@@ -70,7 +70,7 @@ def check(folder):
         ("before", "wrong marker", "80fa00852115", "80f900852115"),
         ("reloaded", "read the first table twice", "4194016a", "418c016a"),
     ]:
-        reject_wasm(folder, receipt, [(label, before, after)], goal, isolated=True)
+        reject_wasm(folder, receipt, [(label, before, after)], goal)
 
 
 def embedded():

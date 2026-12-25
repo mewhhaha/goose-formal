@@ -387,7 +387,7 @@ def mutations(folder, receipt):
         ("node zero left out", "200142005904", "200142005504"),
         ("wrong column", "41146a4104", "41186a4104"),
         ("another reporter", "20021086010b", "20021088010b"),
-    ], isolated=True)
+    ])
 
 
 def check(main):

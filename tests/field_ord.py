@@ -28,7 +28,7 @@ def check(folder):
         ("FieldReads.called", [
             ("negative length", "200520047d4220", "200420057d4220")]),
     ]:
-        reject_wasm(folder, receipt, cases, goal, isolated=True)
+        reject_wasm(folder, receipt, cases, goal)
 
 
 def source(folder):

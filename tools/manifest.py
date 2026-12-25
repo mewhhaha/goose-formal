@@ -162,19 +162,26 @@ def report(path, replay, checkout=None):
     return summarize(*load_archive(path, replay, checkout), replay)
 
 
-def summarize(folder, archive, calls, replay):
+def diagnose_all(ir, tree):
+    """Why each declaration can't be read, or None. This depends on the checked IR alone."""
+    sources = {i: Path(name).read_bytes() for i, name in enumerate(ir["sources"])}
+    declared = list(modulecheck.declarations(ir, tree))
+    # Reading every function is most of the work. The processes share the IR.
+    found = workers.ordered(lambda root: diagnose(ir, root, sources), declared, min(os.cpu_count(), 4))
+    return dict(zip(declared, found, strict=True))
+
+
+def summarize(folder, archive, calls, replay, diagnoses=None):
     origins = {s["root"]: s["origin"] for s in calls["specializations"]} if calls else {}
     raw = (folder / "Checked.json").read_bytes()
     if digest(raw) != archive["ir_sha256"]:
         raise ValueError("checked IR digest mismatch")
     ir = json.loads(raw)
     del raw
-    sources = {}
-    for i, name in enumerate(ir["sources"]):
+    for name in ir["sources"]:
         data = Path(name).read_bytes()
         if digest(data) != archive["sources_sha256"][name]:
             raise ValueError("source changed: " + name)
-        sources[i] = data
     tree = archive.get("tree")
     declared = modulecheck.declarations(ir, tree)
     members = {item["root"]: item for item in archive["functions"]}
@@ -190,9 +197,12 @@ def summarize(folder, archive, calls, replay):
     modules, families, blockers = defaultdict(list), defaultdict(list), defaultdict(list)
     first = Counter()
     rows = []
-    # Reading every function is most of the work. The processes share the IR.
-    diagnoses = workers.ordered(lambda root: diagnose(ir, root, sources), declared, min(os.cpu_count(), 4))
-    for (root, (name, line, index)), (failure, blocker) in zip(declared.items(), diagnoses, strict=True):
+    if diagnoses is None:
+        diagnoses = diagnose_all(ir, tree)
+    if diagnoses.keys() != declared.keys():
+        raise ValueError("diagnoses of other declarations")
+    for root, (name, line, index) in declared.items():
+        failure, blocker = diagnoses[root]
         module = ir["sources"][index]
         if failure is not None:
             first[re.sub(r"\b[0-9]+\b", "*", failure)] += 1

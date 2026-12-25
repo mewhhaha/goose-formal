@@ -75,4 +75,4 @@ def check_bytes(folder, receipt):
         ("tail shift", "200342087c2103", "200342107c2103"),
         ("state writeback", "20042102", "20052102"),
     ]:
-        reject_wasm(folder, receipt, [(label, before, after)], "shell", isolated=True)
+        reject_wasm(folder, receipt, [(label, before, after)], "shell")

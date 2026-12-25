@@ -184,16 +184,16 @@ def check(folder):
         ("first row test", "2104024020044200590d", "21040240200442005a0d"),
         ("last row test", "024020042001590d", "0240200420015a0d"),
         ("no previous row", "0b427f2104200041f6", "0b42002104200041f6"),
-    ], isolated=True)
+    ])
     reject_wasm(folder, receipt, [
         ("sign of the cursor", "20054200530d01", "20054200570d01"),
         ("order of the cursor", "20052001590d01", "20052001550d01"),
         ("table of the loop", "21042000" "41f60210fd1741c8006a", "21042000" "41f60210fd1741c4006a"),
-    ], "loop", isolated=True)
+    ], "loop")
     reject_wasm(folder, receipt, [
         ("row behind the gap", "2002410810fd17200537030002", "2002410810fd17200437030002"),
         ("previous row", "2003a72004a74104746a411010fd17", "2003a72001a74104746a411010fd17"),
-    ], "left", isolated=True)
+    ], "left")
 
 
 if __name__ == "__main__":

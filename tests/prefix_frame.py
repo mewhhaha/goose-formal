@@ -277,7 +277,7 @@ WASM = {
 
 def wasm(folder, record):
     def run(item):
-        reject_wasm(folder, record, item[1], goal=item[0], isolated=True)
+        reject_wasm(folder, record, item[1], goal=item[0])
 
     with ThreadPoolExecutor(2) as pool:
         list(pool.map(run, WASM.items()))

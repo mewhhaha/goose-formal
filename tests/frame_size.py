@@ -331,7 +331,7 @@ def runtime(folder, record, book):
                    text=True, timeout=120, check=True)
     for goal, variants in lemmas.items():
         if goal is not None:
-            reject_wasm(folder, record, variants, goal=goal, isolated=True)
+            reject_wasm(folder, record, variants, goal=goal)
 
 
 def member(path, name):

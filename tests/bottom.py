@@ -77,4 +77,4 @@ def check(folder):
         "operands": [("open branch", "10ac040541000b21020c010b", "10ac040541010b21020c010b")],
         "calls": [("symbol table", "41306a", "41106a"), ("builtin flag", "42c00083", "42c10083"), ("second builtin", "4205510b", "4206510b")],
     }.items():
-        reject_wasm(folder, record, cases, goal=goal, isolated=True)
+        reject_wasm(folder, record, cases, goal=goal)

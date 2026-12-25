@@ -160,7 +160,7 @@ def mutations(folder, receipt, capture):
             ("wrong stride", "42042108", "42082108"),
             ("count two rows", "41016a2104", "41026a2104"),
         ]
-    reject_wasm(folder, receipt, cases, isolated=True)
+    reject_wasm(folder, receipt, cases)
 
 
 def check(folder):

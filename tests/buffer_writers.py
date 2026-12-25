@@ -112,7 +112,7 @@ def check(folder):
                    input=data, check=True)
     jobs = int(os.environ.get("GOOXEDO_JOBS", "1"))
     with ThreadPoolExecutor(jobs) as pool:
-        list(pool.map(lambda i: reject_wasm(folder, record, CHANGES[name][i::jobs], goal="BACKEND.ran", isolated=True),
+        list(pool.map(lambda i: reject_wasm(folder, record, CHANGES[name][i::jobs], goal="BACKEND.ran"),
                       range(min(jobs, len(changes)))))
 
 

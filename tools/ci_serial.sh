@@ -36,15 +36,13 @@ check_coverage() {
     if [[ ${2-} == parallel ]]; then
         # Each check reads the completed report and uses private fixtures.
         # Collect all statuses even if an earlier process has already failed.
-        local queue negatives variants status=0
+        # The caller runs the negative checks beside the replay.
+        local queue variants status=0
         time_stage coverage-queue python3 tools/coverage_queue.py build/ci/manifest.json "$module" > build/ci/queue.csv &
         queue=$!
-        time_stage compiler-negatives python3 tests/compiler.py "$report" &
-        negatives=$!
         time_stage specializations python3 tests/specializations.py build/ci/manifest.json "$module" &
         variants=$!
         wait "$queue" || status=$?
-        wait "$negatives" || status=$?
         wait "$variants" || status=$?
         return "$status"
     fi
