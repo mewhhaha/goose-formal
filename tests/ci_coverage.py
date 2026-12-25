@@ -12,7 +12,7 @@ MODES = ("coverage", "parallel-coverage")
 BASE = "a" * 40
 
 # Capture each argv unambiguously, including report paths containing spaces.
-# The three parallel checks have to start before any of them can finish.
+# The parallel checks have to start before any of them can finish.
 STUB = r"""#!/usr/bin/env bash
 set -euo pipefail
 if [[ ${0##*/} == git ]]; then
@@ -23,9 +23,9 @@ fi
 printf '%s\0' "${0##*/}" "$@" > "$stage.argv"
 echo "$stage" >> order
 case "$stage" in
-    coverage-queue|compiler-negatives|specializations)
+    coverage-queue|specializations)
         if [[ $MODE == parallel-coverage ]]; then
-            until [[ -s coverage-queue.argv && -s compiler-negatives.argv && -s specializations.argv ]]; do
+            until [[ -s coverage-queue.argv && -s specializations.argv ]]; do
                 if (( SECONDS >= 4 )); then exit 99; fi
                 sleep 0.01
             done
@@ -67,7 +67,8 @@ class Coverage(unittest.TestCase):
         result = subprocess.run(["bash", SCRIPT, mode, self.report], env=env, cwd=work,
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 17 if fail else 0, result.stderr)
-        expected = list(self.commands)
+        # The final job runs the negative checks itself, beside its replay.
+        expected = [name for name in self.commands if mode == "coverage" or name != "compiler-negatives"]
         if fail and (mode == "coverage" or fail in expected[:3]):
             expected = expected[:expected.index(fail) + 1]
         for name in ("order", "finished"):
@@ -94,6 +95,8 @@ class Coverage(unittest.TestCase):
     def test_each_failure(self):
         for mode in MODES:
             for stage in self.commands:
+                if mode != "coverage" and stage == "compiler-negatives":
+                    continue
                 with self.subTest(mode=mode, fail=stage):
                     self.check_mode(mode, stage)
 

@@ -60,16 +60,16 @@ def check(folder):
     models(folder)
     reject_wasm(folder, receipt, [("start at row 1", "42002113", "42012113"),
                                   ("compare an array with a field", "20012004520d01", "20012005520d01")],
-                "LengthRowMachine.open", isolated=True)
+                "LengthRowMachine.open")
     reject_wasm(folder, receipt, [
         ("compare the wrong flag", "200d470d00", "200e470d00"),
         ("turn an ordered relation", "200d0d01", "200e0d01"),
         ("skip a row", "42017c21130c00", "42027c21130c00"),
         ("go on without the next row", "200f240b0c01", "200f240b0c02"),
-    ], "LengthRowSearch.advance", isolated=True)
+    ], "LengthRowSearch.advance")
     reject_wasm(folder, receipt, [
         ("limit of 9", "4208530d000c01", "4209530d000c01"),
         ("swap two cells", "20042113200b41", "20052113200b41"),
         ("copy to another row", "2013a72014a7", "2013a72013a7"),
         ("lose the append", "200b200c360204", "200b200b360204"),
-    ], "LengthRowMachine.missed", isolated=True)
+    ], "LengthRowMachine.missed")

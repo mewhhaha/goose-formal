@@ -6,6 +6,7 @@ a second time, and both must agree.
 """
 
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 from . import binary
 from .capture import TEXT_LIMIT, TYPES, borrows, holds_variables, parameter_name, row
@@ -90,6 +91,26 @@ def skip_body(r, other=False):
     return r.data[first:r.i]
 
 
+@lru_cache(maxsize=4)
+def active_segments(data):
+    """The address and contents of each segment that initializes memory, in order."""
+    segments = []
+    r = Reader(data)
+    for _ in range(r.u32()):
+        mode = r.u32()
+        if mode == 1:  # Passive contents do not initialize memory.
+            r.vector()
+            continue
+        expect(mode == 0 or mode == 2 and r.u32() == 0, "expected active data in memory zero")
+        expect(r.byte() == 0x41, "expected constant data offset")
+        base = r.u32()
+        expect(not r.data[r.i - 1] & 64 and base < 1 << 31 and r.byte() == 11,
+               "unsupported data offset")
+        segments.append((base, r.vector()))
+    r.done()
+    return tuple(segments)
+
+
 @dataclass
 class Layout:
     imported: int
@@ -138,19 +159,7 @@ class Layout:
                 expect(zero, f"{kind} global {i} must start at zero")
 
     def active_segments(self):
-        r = Reader(self.data)
-        for _ in range(r.u32()):
-            mode = r.u32()
-            if mode == 1:  # Passive contents do not initialize memory.
-                r.vector()
-                continue
-            expect(mode == 0 or mode == 2 and r.u32() == 0, "expected active data in memory zero")
-            expect(r.byte() == 0x41, "expected constant data offset")
-            base = r.u32()
-            expect(not r.data[r.i - 1] & 64 and base < 1 << 31 and r.byte() == 11,
-                   "unsupported data offset")
-            yield base, r.vector()
-        r.done()
+        return active_segments(self.data)
 
     def image(self, address, width):
         """Read an initialized range after all active segments, in order."""

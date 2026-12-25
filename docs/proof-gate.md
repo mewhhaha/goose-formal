@@ -33,7 +33,7 @@ fails on drafts. A successful feedback job cannot authorize a merge.
    the checked tree with the reviewed tree. Review changes to the workflow
    itself independently. The policy sees an event snapshot, not live state.
 3. Check the latest attempt of that run. Require actual success for
-   Readiness, all nine compiler and eleven regression shards, Compiler,
+   Readiness, all compiler, regression and example shards, Compiler,
    Regression and PR verification policy. Only draft feedback should be
    skipped, along with the main-only **Already proven**. Missing, skipped, cancelled or failed proof jobs cannot count.
    Never combine jobs or shard results across runs or attempts. Recorded
@@ -41,22 +41,28 @@ fails on drafts. A successful feedback job cannot authorize a merge.
 4. Immediately before merging, recheck the live PR state, latest event,
    revisions and results. If anything changed, stop and require fresh
    evidence. After merging, check the push. **Already proven** either names
-   the PR run that tested this exact tree on this base, or all 23 proof jobs
+   the PR run that tested this exact tree on this base, or all proof jobs
    must succeed on the push. Both PR-only jobs are excluded on main.
 
 ## Work and evidence
 
-The standard Ubuntu 24.04 jobs use four local proof workers each. At most
-nine compiler and eleven regression jobs run concurrently. The final jobs can
-start independently as soon as their own inputs are complete. The compiler
-partition uses the elapsed time from the proof-directory log to the
-receipt log in [the serial run](https://github.com/mewhhaha/goose-formal/actions/runs/50703114353)
-and [the first sharded run](https://github.com/mewhhaha/goose-formal/actions/runs/50714029300).
-An interval of at least 40 and 80 seconds respectively gets weight six,
-or at least 20 and 40 seconds gets weight three. All other entries,
-including new ones, get weight one. Logging waits for earlier receipts,
-so these are approximate scheduling hints. The scheduler assigns larger
-weights first to the lightest group, then restores declaration request order.
+The standard Ubuntu 24.04 jobs use four local proof workers each. A run has
+three waves, since at most 20 jobs run at once:
+
+1. Readiness checks the plan and publishes the tools. It takes no proof
+   work, because every other job waits for it.
+2. Twelve compiler shards prove the planned functions. Beside them run the
+   regression shards that need none of those proofs.
+3. The final Compiler job, and twelve example shards with the runtime checks
+   of the planned functions. Each example shard has the functions of one
+   compiler shard and downloads its verdicts, so a PR's run proves each
+   function once. If they are missing, it proves its functions again.
+
+One partition in [ci_compiler.py](../tools/ci_compiler.py) serves both waves.
+It balances two rough costs, of the proofs and of the runtime checks, and
+assigns the most expensive functions first. A new function gets the lowest
+cost. The costs are only scheduling hints. After it adds many functions, a PR
+should read the times in the job logs (`case-ns`) and correct them.
 Both final jobs derive their expected assignments from the checked plan.
 
 * Readiness builds the pinned Goosew and BendTT releases concurrently.
@@ -92,8 +98,9 @@ Both final jobs derive their expected assignments from the checked plan.
   snapshot, saved-inventory verification overlaps fresh replay extraction.
   Both checks must finish successfully before replay can execute. Only then
   does the job generate the manifest and run the coverage and milestones.
-  The queue, specialization and negative tests read those completed files
-  concurrently. Every process must succeed and the receipts must stay fixed.
+  The queue and specialization tests read those completed files concurrently.
+  The negative tests need only the report and overlap the replay. Every
+  process must succeed and the receipts must stay fixed.
 * After every proof job succeeds on a ready PR, the policy job publishes
   an artifact named for the tested base and tree. On a push to main,
   [ci_proven.py](../tools/ci_proven.py) looks for that name. It accepts only
@@ -131,7 +138,8 @@ failed job keeps only its successful verdicts. Each record is sealed with
 its own key and exit code.
 
 Records from main are readable by all branches. A PR's own records are
-visible only to that PR until it merges. Then main adds the records that
+visible only to that PR until it merges. The example shards also read the
+records that the compiler shards of the same run just made. Then main adds the records that
 the PR run which proved its tree made or used. Some may come from an earlier
 push to the same PR with the same workflow and launcher. The nightly records
 replace the store.

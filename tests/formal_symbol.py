@@ -204,11 +204,12 @@ def linkage():
             reject("Wasm instructions differ from the BendTT encoding theorem",
                    kernel.audit_encoding, book, module_bytes, entry)
             altered = wasm.Body.read(Reader(changed), dict(calls).get, [])
-            if goal not in probes:
-                case = Path(work) / goal
-                shutil.copytree(folder, case)
-                probes[goal] = execution_probe(folder, case, goal)
-            probes[goal](target.replace(body.declaration(None), altered.declaration(None)), str(offset))
+            probes.setdefault(goal, []).append(
+                (target.replace(body.declaration(None), altered.declaration(None)), str(offset)))
+        for goal, changes in probes.items():
+            case = Path(work) / goal
+            shutil.copytree(folder, case)
+            execution_probe(folder, case, goal)(changes)
     print("life_watch_decode_lsym checked,", len(cases), "changed encodings and two link errors rejected")
     subprocess.run(["node", ROOT / "tests/formal_symbol.mjs", path, "1558"], check=True)
 

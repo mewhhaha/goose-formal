@@ -15,14 +15,20 @@ from trusted.contracts import unique_keys
 from trusted.kernel import digest
 
 INTERFACES = "regression-interfaces"
-WRITERS = ["interfaces-O0-O2", "fixed-source", "fixed-replay", "fixed-negatives", "extractor-control"]
+MACHINE = "regression-machine"
+EXAMPLES = "regression-examples-"
+# Shards of whole commands, with the names of what they check.
+COMMANDS = {
+    INTERFACES: ["interfaces-O0-O2", "fixed-source", "fixed-replay", "fixed-negatives", "extractor-control"],
+    MACHINE: ["flat-memory", "bounds", "byte-machine"],
+}
 
 
 def assignments(lane):
     if lane == "compiler":
         return ci_compiler.plan()
     if lane == "regression":
-        return {**ci_regression.plan(), INTERFACES: WRITERS}
+        return {**ci_regression.plan(), **COMMANDS}
     raise ValueError("unknown proof lane")
 
 
@@ -53,7 +59,13 @@ def run(lane, shard, folder):
         subprocess.run(["bash", "tools/ci_serial.sh", "writers"], check=True)
         # Build the independent Clang control here and compare every planned model.
         subprocess.run(["python3", "tools/ci_timing.py", "extractors", "make", "compare-extractors"], check=True)
-        result = WRITERS
+        result = COMMANDS[shard]
+    elif shard == MACHINE:
+        # The memory model against an engine, the rule for bounds checks against
+        # labelled accesses, and receipts proved on memory bytes.
+        for name in COMMANDS[shard]:
+            subprocess.run(["python3", "tools/ci_timing.py", name, "python3", f"tests/{name.replace('-', '_')}.py"], check=True)
+        result = COMMANDS[shard]
     else:
         result = ci_regression.run(shard)
     if binding(lane, shard) != original:
@@ -88,8 +100,9 @@ def collect(lane, directory, pins):
 
 
 def regression(parts):
-    if parts.pop(INTERFACES)[0] != WRITERS:
-        raise ValueError("missing interface or fixed writer checks")
+    for shard, names in COMMANDS.items():
+        if parts.pop(shard)[0] != names:
+            raise ValueError(f"missing checks of {shard}")
     common = ci_regression.validate([value for value, _ in parts.values()])
     # Rebuild this profile separately. The hosted compiler uses a different
     # maximum memory and region profile and cannot supply these receipts.
@@ -112,8 +125,11 @@ def main(args):
     if not __debug__:
         raise RuntimeError("Python assertions are disabled")
     if args == ["plan"]:
-        for lane in ("compiler", "regression"):
-            output(lane, json.dumps(list(assignments(lane))))
+        output("compiler", json.dumps(list(assignments("compiler"))))
+        # The runtime checks of the compiler's functions wait for the proofs.
+        names = list(assignments("regression"))
+        output("regression", json.dumps([name for name in names if not name.startswith(EXAMPLES)]))
+        output("examples", json.dumps([name for name in names if name.startswith(EXAMPLES)]))
         return
     op, lane, *names = args
     if op == "run":
@@ -121,6 +137,10 @@ def main(args):
         run(lane, name, Path(os.environ["RUNNER_TEMP"]) / "outgoing")
     elif op == "check" and not names:
         pins = json.loads(os.environ["CI_SHARD_OUTPUTS"], object_pairs_hook=unique_keys)
+        examples = json.loads(os.environ.get("CI_EXAMPLE_OUTPUTS", "{}"), object_pairs_hook=unique_keys)
+        if pins.keys() & examples.keys():
+            raise ValueError("duplicate shard outputs")
+        pins.update(examples)
         parts = collect(lane, Path(os.environ["RUNNER_TEMP"]) / "incoming", pins)
         {"regression": regression, "compiler": ci_compiler.check}[lane](parts)
     else:

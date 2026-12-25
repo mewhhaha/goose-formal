@@ -225,6 +225,6 @@ def check(folder, compiler=None):
     source_changes(folder)
     changed_rows(folder)
     changed_receipts(folder, receipt)
-    reject_wasm(folder, receipt, BODIES[receipt["function"]], isolated=True)
+    reject_wasm(folder, receipt, BODIES[receipt["function"]])
     if compiler is not None:
         shapes(compiler)

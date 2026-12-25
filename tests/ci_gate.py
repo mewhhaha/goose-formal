@@ -147,14 +147,14 @@ class Collection(unittest.TestCase):
         shard = ci_gate.INTERFACES
         file = self.directory / ("17-2-" + shard) / "result.json"
         record = json.loads(file.read_bytes())
-        record["result"] = ci_gate.WRITERS[:-1]
+        record["result"] = ci_gate.COMMANDS[shard][:-1]
         file.write_text(json.dumps(record))
         with self.assertRaisesRegex(ValueError, "digest"):
             ci_gate.collect("regression", self.directory, pins)
         key = shard.replace("-", "_")
         pins[key] = sha256(file.read_bytes()).hexdigest()
         parts = ci_gate.collect("regression", self.directory, pins)
-        with self.assertRaisesRegex(ValueError, "fixed writer"):
+        with self.assertRaisesRegex(ValueError, "missing checks of regression-interfaces"):
             ci_gate.regression(parts)
         record["binding"]["assignment"] = record["result"]
         file.write_text(json.dumps(record))
@@ -167,7 +167,8 @@ class Scheduling(unittest.TestCase):
     def test_weighted_plan(self):
         names = ["new0", "heavy", "new1", "new2", "medium1", "new3", "new4", "new5", "medium2"]
         requests = [SimpleNamespace(function=name) for name in names]
-        with (patch.multiple(ci_compiler, SHARDS=3, SLOW={"heavy"}, MEDIUM={"medium1", "medium2"}),
+        with (patch.multiple(ci_compiler, SHARDS=3, SLOW={"heavy"}, MEDIUM={"medium1", "medium2"},
+                             RUNTIME_SECONDS={"heavy": 12, "medium1": 6, "medium2": 6}),
               patch.object(ci_compiler.cli, "read_plan", return_value=requests)):
             self.assertEqual(ci_compiler.cost("new0"), 1)
             jobs = ci_compiler.plan()
@@ -177,6 +178,11 @@ class Scheduling(unittest.TestCase):
             for group in jobs.values():
                 self.assertEqual(group, sorted(group, key=names.index))
                 self.assertEqual(sum(map(ci_compiler.cost, group)), 6)
+
+    def test_examples_follow_their_proofs(self):
+        proofs, examples = ci_compiler.plan(), ci_gate.ci_regression.plan()
+        for i in range(1, ci_compiler.SHARDS + 1):
+            self.assertEqual(proofs[f"compiler-{i}"], examples[f"regression-examples-{i}"]["roots"])
 
     def simulate(self, parallel, *, failure=None, self_compile=True):
         run = ci_compiler.cli.run_compiler

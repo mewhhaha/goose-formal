@@ -287,21 +287,21 @@ def programs(folder, receipt):
         ("a mask one too small", "42017d2109", "42027d2109"),
         ("hash with another shift", "420b8785", "420a8785"),
         ("hash with or", "420b8785", "420b8784"),
-    ], "FactRowMachine.open", isolated=True)
+    ], "FactRowMachine.open")
     reject_wasm(folder, receipt, [
         ("take entry 0 for a free slot", "4100480d01", "4101480d01"),
         ("stop at another symbol", "2001520d00", "2001510d00"),
         ("exclusive or for an entry", "2002722107", "2002732107"),
         ("add the calls to the flags of an entry", "410c6a410410fd172205", "41086a410410fd172205"),
         ("skip a slot", "42017c200983210a", "42027c200983210a"),
-    ], "FactRowVisit.advance", isolated=True)
+    ], "FactRowVisit.advance")
     reject_wasm(folder, receipt, [
         ("insert into full entries", "422088520d00200041e50010fd1741e400", "422088510d00200041e50010fd1741e400"),
         ("clear the overflow mark", "410121062005", "410021062005"),
         ("swap flags and calls", "200221082007", "200321082007"),
         ("count twice", "42017c2109", "42027c2109"),
         ("copy only a part of the row", "4110fc0a0000", "410cfc0a0000"),
-    ], "FactRowRun.stop", isolated=True)
+    ], "FactRowRun.stop")
 
 
 def check(folder, compiler):

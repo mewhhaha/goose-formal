@@ -18,11 +18,11 @@ def reject_writes(folder, record):
     # writes an i32 to the right field but takes its value from local 1.
     reject_wasm(folder, record, [
         ("cache the type ID instead of the width", "21 07 20 03 a7 21 08", "21 07 20 01 a7 21 08"),
-    ], goal="RegionPublish.width_at", isolated=True)
+    ], goal="RegionPublish.width_at")
     # i64.const 1<<20, i32.wrap_i64, i32.or. Keep the immediate length.
     reject_wasm(folder, record, [
         ("publish bit 21 instead of bit 20", "42 80 80 c0 00 a7 72", "42 80 80 80 01 a7 72"),
-    ], goal="RegionPublish.flagged", isolated=True)
+    ], goal="RegionPublish.flagged")
 
 
 def check(path):

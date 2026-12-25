@@ -1708,7 +1708,7 @@ COMPILER_CASES = (
 )
 
 
-def compiler_examples(work, only=None):
+def compiler_examples(work, only=None, cost=lambda name: 0):
     # Only CI selects a subset. Keep make test serial even when the proof
     # batch itself uses multiple workers.
     jobs = int(os.environ.get("GOOXEDO_JOBS", "1")) if only is not None else 1
@@ -1733,11 +1733,14 @@ def compiler_examples(work, only=None):
     if jobs > 1:
         # Each oracle has a distinct verified folder and uses private copies
         # for mutations. Most of it is Python, so threads would use one core.
-        # Consume in plan order and join all workers before the shared cases.
-        outcomes = workers.ordered(guarded, folders.items(), min(jobs, 4))
+        # Start the longest first, so that no core waits for one at the end.
+        # Join all workers before the shared cases.
+        items = sorted(folders.items(), key=lambda item: cost(item[0]), reverse=True)
+        outcomes = workers.ordered(guarded, items, min(jobs, 4))
     else:
         outcomes = map(guarded, folders.items())
-    done = list(workers.settled(outcomes, AssertionError))
+    finished = set(workers.settled(outcomes, AssertionError))
+    done = [case for name in folders if (case := f"compiler_runtime:{name}") in finished]
     for name, check, *args in COMPILER_CASES:
         if only is None or name in only:
             case = f"{check.__name__}:{name}"
@@ -2544,7 +2547,7 @@ def local_updates(work):
         ("subtract", "20 05 7c", "20 05 7d"),
         ("wrong operand", "20 05 7c", "20 04 7c"),
         ("stale result", "20 04 21 03", "20 00 21 03"),
-    ], isolated=True)
+    ])
     for name in ("advance", "rewind", "optional_advance"):
         result = subprocess.run([CLI, "verify", source, name, "--auto"], text=True, capture_output=True)
         if not result.returncode or "Safety.total: could not prove" not in result.stdout + result.stderr:
@@ -2580,7 +2583,7 @@ def bitmap_scans(work):
         ("mask inversion", "22 05 42 7f 85", "22 05 42 00 85"),
         ("empty mask", "42 00 51", "42 00 52"),
         ("ctz argument", "20 03 7a", "20 01 7a"),
-    ], isolated=True)
+    ])
     for count in ("cell", "(cell & 127)"):
         bad = work / "shift.goose"
         bad.write_text(f"export fn shift(x: u64, cell: i64) -> u64 {{ return x << {count}; }}\n")

@@ -78,7 +78,7 @@ def check(folder):
         written(evidence, receipt["wasm"])
     reject_ir(ir, root, changes)
     subprocess.run(["node", Path(__file__).with_name("emission_calls.mjs"), folder], check=True)
-    reject_wasm(folder, receipt, CASES[receipt["function"]], "same", isolated=True)
+    reject_wasm(folder, receipt, CASES[receipt["function"]], "same")
 
 
 if __name__ == "__main__":

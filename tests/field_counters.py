@@ -267,7 +267,7 @@ def check(folder):
     alter(folder)
     signature(folder, record)
     with ThreadPoolExecutor(int(os.environ.get("GOOXEDO_JOBS", "1"))) as pool:
-        list(pool.map(lambda case: reject_wasm(folder, record, [case[:3]], goal=case[3], isolated=True), cases))
+        list(pool.map(lambda case: reject_wasm(folder, record, [case[:3]], goal=case[3]), cases))
 
 
 if __name__ == "__main__":

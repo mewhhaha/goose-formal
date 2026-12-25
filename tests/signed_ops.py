@@ -110,7 +110,7 @@ def constant(folder, record, ir, root):
         ("lower branch", "4240530d00", "4240570d00"),
         ("long opcode", "41c200200110", "41c100200110"),
     ]
-    reject_wasm(folder, record, cases, goal="matched", isolated=True)
+    reject_wasm(folder, record, cases, goal="matched")
 
 
 def address(folder, record):
@@ -128,7 +128,7 @@ def address(folder, record):
             ("subtract instead of add", "42ea0010eb0e", "42eb0010eb0e"),
             ("drop both operands and return", "42ea0010eb0e", "42ea001a1a0f"),
         ]
-    reject_wasm(folder, record, cases, goal="matched", isolated=True)
+    reject_wasm(folder, record, cases, goal="matched")
 
 
 def field_constant(folder, record, ir, root, cap):
@@ -151,7 +151,7 @@ def field_constant(folder, record, ir, root, cap):
         ("narrow destination", "0c010b200041e90210fd1741056a", "0c010b200041e90210fd1741046a"),
         ("wrong wide value", "21062002210e230b", "21062001210e230b"),
         ("wrong narrow value", "21042002210e230b", "21042001210e230b"),
-    ], goal="matched", isolated=True)
+    ], goal="matched")
 
 
 def scale_index(folder, record, ir, root, cap):
@@ -175,7 +175,7 @@ def scale_index(folder, record, ir, root, cap):
         ("shift above 256", "2001428002520d00", "2001428102520d00"),
         ("different second field", "420810ea0e200041e90210fd1741056a", "420810ea0e200041e90210fd1741096a"),
         ("add instead of multiply", "42ec0010eb0e", "42ea0010eb0e"),
-    ], goal="matched", isolated=True)
+    ], goal="matched")
 
 
 def check(folder):
@@ -220,4 +220,4 @@ def check(folder):
         ("continuation bit", "201042ff008342800184", "201042ff008342810184"),
         ("last cursor increment", "42017c210f", "42027c210f"),
         ("copied length", "200fa72004fc0a", "200fa72005fc0a"),
-    ], goal="matched", isolated=True)
+    ], goal="matched")

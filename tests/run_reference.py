@@ -90,7 +90,7 @@ def execution(folder, record):
                 if site == "caller" and name != "child_active_partial"]
     variants.append(("count instead of element", "41b40110fd1741086a410810fd17",
                      "41b40110fd1741106a410810fd17"))
-    reject_wasm(folder, record, variants, goal="execute", isolated=True)
+    reject_wasm(folder, record, variants, goal="execute")
 
 
 def runtime(module, digest, caller, scan):

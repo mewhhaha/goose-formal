@@ -266,6 +266,7 @@ class Gate:
                        env=dict(self.env, GITHUB_OUTPUT=str(output)))
         self.lanes = {lane: json.loads(shards) for lane, _, shards in
                       (line.partition("=") for line in output.read_text().splitlines())}
+        self.lanes["regression"] += self.lanes.pop("examples")
 
     def finished(self, shard):
         return next(find(self.results, f"{shard}."), None)
@@ -425,10 +426,7 @@ def execute(args, gate):
         return all([gate.finished(shard) is not None or gate.shard(shard) for shard in args.shards]), ", ".join(args.shards)
     if args.join:
         return gate.share_work(), "shards"
-    passed = (gate.quick() and gate.run("smoke", ["make", "wasm"])
-              and gate.run("flat_memory", ["python3", "tests/flat_memory.py"])
-              and gate.run("bounds", ["python3", "tests/bounds.py"])
-              and gate.run("byte_machine", ["python3", "tests/byte_machine.py"]))
+    passed = gate.quick() and gate.run("smoke", ["make", "wasm"])
     if not passed and args.stop:
         return False, None
     if not gate.share_work():

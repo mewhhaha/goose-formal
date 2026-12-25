@@ -302,7 +302,7 @@ def check(folder):
     check_bodies(folder, record, BODIES[name])
     check_examples(folder, [(arguments(*args), allowed, result(rows) or "S.Fault{}") for args, allowed, rows in EXAMPLES[name]])
     goal, *change = CHANGES[name]
-    reject_wasm(folder, record, [change], goal, isolated=True)
+    reject_wasm(folder, record, [change], goal)
     subprocess.run(["node", Path(__file__).with_suffix(".mjs"), folder / "Module.wasm",
                     str(record["wasm"]["function_index"]), name], check=True)
 

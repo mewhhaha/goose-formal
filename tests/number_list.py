@@ -207,8 +207,8 @@ def check(folder):
     ])
     reject_wasm(folder, record, [
         ("element column", "41306a410410fd17410410fd17280200ac2104", "41206a410410fd17410410fd17280200ac2104"),
-    ], "taken", isolated=True)
-    reject_wasm(folder, record, [("void kind", "20034201520d00", "20034202520d00")], "compiled", isolated=True)
+    ], "taken")
+    reject_wasm(folder, record, [("void kind", "20034201520d00", "20034202520d00")], "compiled")
 
 
 if __name__ == "__main__":

@@ -67,4 +67,4 @@ def check(folder):
         "lefts": [("last integer type", "4209570541000b2106", "4208570541000b2106")],
         "rights": [("last integer type", "4209570541000b2107", "4208570541000b2107")],
     }.items():
-        reject_wasm(folder, record, cases, goal=f"FloatLiteralCall.{goal}", isolated=True)
+        reject_wasm(folder, record, cases, goal=f"FloatLiteralCall.{goal}")

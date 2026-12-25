@@ -230,16 +230,16 @@ def check(folder, compiler):
     models(folder)
     reject_wasm(folder, receipt, [("limit of 33", "4220530d010b0c01", "4221530d010b0c01"),
                                   ("marker of -3", "427e520d01", "427d520d01"),
-                                  ("start at row 1", "4200210f", "4201210f")], "GuardRowMachine.open", isolated=True)
+                                  ("start at row 1", "4200210f", "4201210f")], "GuardRowMachine.open")
     reject_wasm(folder, receipt, [
         ("compare another column", "41196a410810fd17410810fd17290300", "41116a410810fd17410810fd17290300"),
         ("skip a row", "42017c210f0c00", "42027c210f0c00"),
         ("return after a miss", "0c040b0b200f42017c", "0c030b0b200f42017c"),
-    ], "GuardRowSearch.advance", isolated=True)
+    ], "GuardRowSearch.advance")
     reject_wasm(folder, receipt, [
         ("swap two cells", "2004210f200941", "2005210f200941"),
         ("store a set mark", "4100210a", "4101210a"),
         ("copy to another row", "200fa72010a7", "200fa7200fa7"),
         ("lose the append", "2009200a360204", "20092009360204"),
-    ], "GuardRowMachine.missed", isolated=True)
+    ], "GuardRowMachine.missed")
     unsupported(compiler)

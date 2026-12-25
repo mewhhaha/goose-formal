@@ -318,7 +318,7 @@ def check(folder):
     shapes()
     bodies(folder, receipt)
     subprocess.run(["node", TESTS / "type_index.mjs", folder], check=True)
-    reject_wasm(folder, receipt, CHANGES, "BACKEND.same_code", isolated=True)
+    reject_wasm(folder, receipt, CHANGES, "BACKEND.same_code")
 
 
 if __name__ == "__main__":

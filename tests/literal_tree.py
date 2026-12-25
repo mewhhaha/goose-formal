@@ -89,4 +89,4 @@ def check(folder):
                         ("declaration without type", "0541000b450d00", "0541010b450d00"),
                         ("deeper value", call + "21030c020b", "200242007c10b20421030c020b")],
     }.items():
-        reject_wasm(folder, record, cases, goal=f"LiteralCall.{goal}", isolated=True)
+        reject_wasm(folder, record, cases, goal=f"LiteralCall.{goal}")

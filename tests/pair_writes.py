@@ -331,7 +331,7 @@ def check_inner(folder, receipt):
             raise AssertionError("accepted a store through the borrowed table")
     finally:
         path.write_bytes(original)
-    reject_wasm(folder, receipt, CHANGES["hold"], "Target.execution", isolated=True)
+    reject_wasm(folder, receipt, CHANGES["hold"], "Target.execution")
 
 
 def check_push(folder, receipt):
@@ -417,7 +417,7 @@ def check_push(folder, receipt):
                 raise AssertionError("accepted another storage for the pushed array")
     finally:
         book.write_text(original)
-    reject_wasm(folder, receipt, CHANGES[name], "Target.execution", isolated=True)
+    reject_wasm(folder, receipt, CHANGES[name], "Target.execution")
 
 
 def check_live(folder):
@@ -617,8 +617,8 @@ def check(folder):
         quotes(folder)
         # The proof holds for every literal in the second guard, so a wrong
         # one fails where it is compared with the source's 64.
-        reject_wasm(folder, receipt, CHANGES[name], "any", isolated=True)
-        reject_wasm(folder, receipt, [("count 65 words in a group", "42c000", "42c100")], "linked", isolated=True)
+        reject_wasm(folder, receipt, CHANGES[name], "any")
+        reject_wasm(folder, receipt, [("count 65 words in a group", "42c000", "42c100")], "linked")
         return
     # The front end can spend minutes printing a wrong pair of masks.
-    reject_wasm(folder, receipt, CHANGES[name], "Target.execution", isolated=name == "set_cell")
+    reject_wasm(folder, receipt, CHANGES[name], "Target.execution")

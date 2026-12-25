@@ -58,4 +58,4 @@ def check(folder):
         "both_operands": [("failed operand", "0541000b21030c010b", "0541010b21030c010b")],
         "binary_step": [("other nodes", "410021030c000b", "410121030c000b")],
     }.items():
-        reject_wasm(folder, record, cases, goal=f"FloatTreeCall.{goal}", isolated=True)
+        reject_wasm(folder, record, cases, goal=f"FloatTreeCall.{goal}")

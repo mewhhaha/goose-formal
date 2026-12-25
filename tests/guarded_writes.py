@@ -19,7 +19,7 @@ def scan(folder, record):
     reject_wasm(folder, record, [
         ("changed skip", "42808020", "42808010"),
         ("return instead of break", "410041ff017121072008240b0c04", "2008240b41001a410041ff01710f"),
-    ], goal="GuardPath.actual", isolated=True)
+    ], goal="GuardPath.actual")
 
 
 def mutations(folder, record, *, fast=False):
@@ -28,18 +28,18 @@ def mutations(folder, record, *, fast=False):
     reject_wasm(folder, record, [
         ("wrong pair written", "414f71412072", "417371410872"),
         ("lost false update", "414f71411072", "417f71417f71"),
-    ], goal="GuardStore.execute", isolated=True)
+    ], goal="GuardStore.execute")
     if fast:
         return
     scan(folder, record)
     # Load the neighboring image-type pair instead of the self-image pair.
     reject_wasm(folder, record, [
         ("wrong pair read", "410476410371", "410276410371"),
-    ], goal="GuardProbe.execute", isolated=True)
+    ], goal="GuardProbe.execute")
     # Select the setter using the last ok flag instead of the conjunction.
     reject_wasm(folder, record, [
         ("stale setter flag", "2003450d00", "2007450d00"),
-    ], goal="GuardCommit.simulate", isolated=True)
+    ], goal="GuardCommit.simulate")
 
 
 def check(path, *, fast=False):
