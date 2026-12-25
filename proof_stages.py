@@ -125,7 +125,7 @@ class Stages:
             if value.args[1] != Term("$fuel") or value.args[2].name == "Bool.pick":
                 raise Unsupported("the run waits for a test: " + value.pretty()[:300])
             return [value]
-        if value.name == "Semantics_3a_choose" and any(RUN == x.name for x in value.args[1:]):
+        if value.name == "Semantics_3a_choose":
             return [run for x in value.args[1:] for run in self.ahead(x)]
         return []
 

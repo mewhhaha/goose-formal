@@ -114,6 +114,10 @@ def moved(+fn: W.Code, +own: W.Code, same: {fn == own : W.Code}, +ls: W.Locals, 
   %Equal.sym(W.Code,fn,own,same) : {W.run(_,ls,m) == to : S.Value}
   run
 
+def called_in(+base: W.Locals, +fn: W.Code, same: {fn == code() : W.Code}, +xs: List<&2,Nat>, +x: Nat, +ptr: Nat, +m: Nat) ->
+  {W.run(fn,H.arguments_in(base,ptr,xs,B.low(64n,x)),m) == S.Good{S.Buffer{xs,D.encode(10n,B.low(64n,x))}} : S.Value}:
+  moved(fn,code(),same,H.arguments_in(base,ptr,xs,B.low(64n,x)),m,S.Good{S.Buffer{xs,D.encode(10n,B.low(64n,x))}},ran(base,xs,x,ptr,m))
+
 def called(+fn: W.Code, same: {fn == code() : W.Code}, +xs: List<&2,Nat>, +x: Nat, +ptr: Nat, +m: Nat) ->
   {W.run(fn,H.arguments_in(W.BaseLocals{},ptr,xs,B.low(64n,x)),m) == S.Good{S.Buffer{xs,D.encode(10n,B.low(64n,x))}} : S.Value}:
   moved(fn,code(),same,H.arguments_in(W.BaseLocals{},ptr,xs,B.low(64n,x)),m,S.Good{S.Buffer{xs,D.encode(10n,B.low(64n,x))}},ran(W.BaseLocals{},xs,x,ptr,m))

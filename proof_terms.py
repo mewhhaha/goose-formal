@@ -13,6 +13,10 @@ class Unsupported(ValueError):
     pass
 
 
+class Outgrown(Unsupported):
+    """The search used up its steps. More of them may be enough."""
+
+
 # Only the data and function fragment emitted for a closed interpreter.
 # Quantities and type annotations are irrelevant to finding a candidate.
 TOKEN = re.compile(r"λ|=>|->|\(,\)|\(\)|[\w.]+|\S", re.ASCII)
@@ -274,7 +278,7 @@ def substitute(term, before, after):
 
 
 class Book:
-    def __init__(self, text):
+    def __init__(self, text, budget=1):
         self.raw = dict(re.findall(r"^(\S+) : [^\n]* =\n  ([^\n]+)$", text, re.MULTILINE))
         # The name of the runner for calls with stack frames, once it is known.
         self.framed = None
@@ -290,8 +294,8 @@ class Book:
         self.opaque = set()
         self.depth = 0
         self.sequential = False
-        self.fuel = 120_000
-        self.nodes = 700_000
+        self.fuel = budget * 120_000
+        self.nodes = budget * 700_000
         for fn, body in self.raw.items():
             if fn.startswith("Semantics_3a_apply.qv"):
                 op = re.search(r"\(Semantics_3a_(\w+) ", body)
@@ -316,14 +320,14 @@ class Book:
         """Reify a (possibly suspended) result as first-order syntax."""
         self.nodes -= 1
         if self.nodes < 0:
-            raise Unsupported("term limit reached")
+            raise Outgrown("term limit reached")
         value = self.force(value)
         if type(value) is Term:
             return value
         if type(value) is Closure:
             return self.function(value)
         if type(value) is not Pair:
-            raise Unsupported("expected a data constructor")
+            raise Unsupported(f"expected a data constructor, not {str(value)[:80]}")
         if value.quoted is None:
             value.quoted = self.constructor(value)
         return value.quoted
@@ -409,7 +413,7 @@ class Book:
     def invoke(self, fn, args):
         self.fuel -= 1
         if self.fuel < 0:
-            raise Unsupported("reduction limit")
+            raise Outgrown("reduction limit")
         if fn in self.opaque:
             return self.wrap_call(fn, args)
         if fn not in self.raw:
@@ -477,6 +481,16 @@ class Book:
                 if fn == "Semantics_3a_sum" and width == Term("#", (64,)):
                     return natural(left.args[0] + right.args[0])
             return expr
+        # The offset of a word of a fixed layout, such as 3 * 8.
+        if fn in ("Semantics_3a_multiply", "Semantics_3a_product__fits"):
+            expr = self.wrap_call(fn, args)
+            left, right = expr.args[-2:]
+            if left.name == right.name == "#" and left.args[0] * right.args[0] < 256:
+                if fn == "Semantics_3a_product__fits":
+                    return wrap("True")
+                if expr.args[0] == Term("#", (64,)):
+                    return natural(left.args[0] * right.args[0])
+            return expr
         # Leave bit arithmetic on open operands in its original form.
         if fn in (
             "Semantics_3a_trailing",
@@ -517,6 +531,10 @@ class Book:
         if fn.startswith(("Bits_3a_", "Signed_3a_")):
             return self.wrap_call(fn, args)
         if fn not in self.functions:
+            if fn == "List":
+                # A type that a generic function takes. Nothing looks into it.
+                kind = str(self.force(args[0])).removeprefix(".Q")
+                return Term(f"$List<&{kind},{self.quote(args[1]).pretty()}>")
             try:
                 self.functions[fn] = Reader(self.raw[fn]).expression()
             except (Unsupported, IndexError) as exc:
@@ -568,7 +586,7 @@ class Book:
             elif op == "pair_match":
                 pair = self.data(stack.pop())
                 if type(pair) is not Pair:
-                    raise Unsupported("expected pair")
+                    raise Unsupported(f"expected pair: {str(pair)[:600]}")
                 stack.extend((pair.rest, pair.first))
                 expr = expr[1]
             elif op == "test":

@@ -179,7 +179,7 @@ function lebVectors(signed) {
 }
 
 const dir = process.argv[2];
-const { wasm, signature, function: name } = JSON.parse(readFileSync(join(dir, "receipt.json")));
+const { wasm, signature, partial, function: name } = JSON.parse(readFileSync(join(dir, "receipt.json")));
 const original = readFileSync(join(dir, "Module.wasm"));
 const exported = wasm.exports.includes(name);
 const body = exported ? original : expose(original, wasm.function_index);
@@ -1674,7 +1674,7 @@ if (["check_const_what", "check_const_kind_name", "cg_host_name", "life_failure_
 } else if (recordWriters.includes(name)) {
   recordWriter(name, call, instance, signature, wasm);
 } else if (stepWriters.includes(name)) {
-  stepWriter(name, call, instance, {signature, wasm});
+  stepWriter(name, call, instance, {signature, wasm, partial});
 } else if (name === "cg_value_array_receiver") {
   const {name: flag, address} = signature.globals[0];
   assert.equal(flag, "cg_dynamic_heap");
