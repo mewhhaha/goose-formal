@@ -135,7 +135,8 @@ def run(shard):
                 fn(work)
                 result["work"].append(fn.__name__)
         else:
-            folders, done = check.compiler_examples(work, expected["roots"])
+            folders, done = check.compiler_examples(work, expected["roots"],
+                                                  lambda name: ci_compiler.RUNTIME_SECONDS.get(name, 0))
             result.update(work=done, roots=list(folders), identity=identity(folders))
     if original != check.COMPILER_PLAN.read_bytes() or any(result[key] != expected[key] for key in expected):
         raise ValueError("regression work did not match the original plan")
