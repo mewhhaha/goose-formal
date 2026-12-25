@@ -2111,6 +2111,9 @@ within its loop limits. For the listed functions the limits were read by
 hand. Each loop counts through a slice or a table, or goes from one index
 of the table that sets the limit to a next one that only the current index
 decides, so a loop that passes its limit never ends.
+The functions that write a number into code have a loop too. It shifts a
+64-bit number by seven bits in each round, so its fixed limit of ten rounds
+is always enough.
 [`examples/agreed.json`](../examples/agreed.json) lists the compiler functions
 that are proved this way. They are not in the compiler plan and not in its
 count. The module check refuses such a proof in a check of calls, and

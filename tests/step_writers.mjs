@@ -336,6 +336,8 @@ const COMMON = {
       (0x7ff0n << 48n) - 1n, (0x7ff0n << 48n) + 1n, -(0x10n << 48n), -(0x10n << 48n) - 1n, (1n << 63n) - 1n],
   },
 };
+// How many of the 20,000 inputs of a partial proof have an answer, if few do.
+const LEAST = {opt_watch_dependency: 3000};
 // Random inputs that seldom agree are made to agree here.
 const ALIKE = {
   wchk_ty_rec_eq([module, a, b], extra, pick) {
@@ -488,6 +490,8 @@ export function stepWriter(name, call, instance, {signature, wasm, partial}) {
     if (stack) assert.equal(instance.exports.s.value, frame);
     counts.returns++;
   }
-  assert(counts.returns >= 500 && answers.size > (signature.results.length ? 1 : 0), `${name} returned only ${counts.returns} times`);
+  // Nothing else shows that the model of a partial proof stops too often.
+  const least = partial ? LEAST[name] ?? 19000 : 500;
+  assert(counts.returns >= least && answers.size > (signature.results.length ? 1 : 0), `${name} returned only ${counts.returns} times`);
   console.log(name, "matched", counts);
 }
