@@ -8,7 +8,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from changes import checked_rows, reject_ir, reject_wasm
+from changes import checked_rows, reject_wasm, tell_apart
 from trusted import capture, kernel, slots
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -100,7 +100,7 @@ def source_changes(folder):
     count, table = m["count"], m["table"]
     at = nodes[m["place"]["right"]]
     first = nodes[m["literal"]["first"]]
-    reject_ir(ir, root, [
+    tell_apart(ir, root, body, [
         (count, "symbol", table["symbol"]), (at, "symbol", table["symbol"]), (table, "symbol", count["symbol"]),
         (item, "symbol", owner), (stored, "symbol", owner), (item, "type_id", 5), (stored, "coerced_type", 5),
         (m["test"], "integer", 39 if equal else 37), (m["test"], "integer", 40), (m["test"], "right", m["test"]["left"]),
