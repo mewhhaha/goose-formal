@@ -1,11 +1,14 @@
-"""Compare the compiled side of all planned functions with another checkout.
+"""Compare the compiled side of all planned functions, and the tables that the replay check derives, with another checkout.
 
     python3 tools/compare_targets.py ../main [function ...]
 
 GOOSEW and SELFHOST name the compiler and its sources, as for the tests. For
 each function in examples/compiler.json this decodes the Wasm code, the plan of
 a procedure, the inputs and the call of the interpreter in both checkouts. It
-proves nothing and takes half a minute. A change that should only add functions
+also runs the part of the replay check that derives the used fields, columns
+and changes of each record from the captured source, which can refuse a proof
+that was fine before. It proves nothing and takes about a minute. A
+change that should only add functions
 leaves all of these as they are. A difference tells which older proofs to run
 before a push. Changes of the machine itself or of the proof search don't show.
 """
@@ -24,10 +27,25 @@ from pathlib import Path
 root, names = Path(sys.argv[1]), sys.argv[3:]
 sys.path[:0] = [str(root / "tests"), str(root)]
 import wasm_functions
+from trusted import kernel
 plan = [r for r in json.loads((root / "examples/compiler.json").read_text()) if not names or r["function"] in names]
+source, gooxedo = Path(os.environ["SELFHOST"]).resolve() / "main.goose", wasm_functions.load_gooxedo()
 with tempfile.TemporaryDirectory() as work:
-    found = wasm_functions.decoded_functions(
-        wasm_functions.load_gooxedo(), Path(os.environ["SELFHOST"]) / "main.goose", plan, Path(work))
+    found = wasm_functions.decoded_functions(gooxedo, source, plan, Path(work))
+
+def audited(capture, record):
+    try:
+        return kernel.projected_fields(capture, record)
+    except ValueError as error:
+        return str(error)
+
+requests = [r for r in gooxedo.read_plan(root / "examples/compiler.json", source) if not names or r.function in names]
+records = {}
+for request, (_, captured, _, _) in zip(requests, gooxedo.extract_many(source, requests, 2), strict=True):
+    capture = json.loads(json.dumps(captured.evidence))
+    records[request.function] = [audited(capture, record) for record in kernel.projected_records(capture["functions"][0])]
+for f in found:
+    f["records in the replay check"] = records[f["name"]]
 Path(sys.argv[2]).write_text(json.dumps({f["name"]: f for f in found}, sort_keys=True))
 """
 
