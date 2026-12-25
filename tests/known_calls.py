@@ -33,7 +33,7 @@ def prove():
     """Prove the whole example. Return its archive and members."""
     done = command("batch", SOURCE, PLAN, "--wasm", "-O2", "--check-group")
     assert done.returncode == 0, done.stdout + done.stderr
-    assert "3 callers use their callee's own proof instead of its body." in done.stdout, done.stdout
+    assert "4 callers use their callee's own proof instead of its body." in done.stdout, done.stdout
     archive = Path(next(line for line in done.stdout.splitlines() if line.endswith("module.json")))
     members = {}
     for item in json.loads(archive.read_text())["functions"]:

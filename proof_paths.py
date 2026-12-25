@@ -322,6 +322,8 @@ class Search:
         for arg in data:
             for t in terms(arg):
                 if t.name in ("Nat.cmp", "Signed_3a_compare", "Signed_3a_compare32"):
+                    if answer := self.earlier_answer(data, t):
+                        return answer, "Bool", ["True", "False"]
                     return t, "Cmp", ["LT", "EQ", "GT"]
                 if t.name in (
                     "Bits_3a_test",
@@ -344,6 +346,20 @@ class Search:
             "could not prove the remaining branch " + str([x.pretty()[:225] for x in differing(*data)])
             + "".join(f"\n  after {step}" for step in self.path)
         )
+
+    @staticmethod
+    def earlier_answer(data, test):
+        """The first open answer of a called function whose changed record the test reads.
+
+        The path often ends with that answer, so the test belongs behind it.
+        """
+        records = {t.args[0] for t in terms(test) if t.name == "Semantics_3a_right__part"}
+        if not records:
+            return None
+        answers = {t.args[0].args[0]: t for x in data for t in terms(x)
+                   if t.name == "Semantics_3a_answer__bit" and t.args[0].name == "Semantics_3a_left__part" and t.args[0].args[0] in records}
+        # The call that no other one of them comes before.
+        return next((t for call, t in answers.items() if not any(other != call and other in terms(call) for other in answers)), None)
 
     def compared_flags(self, data):
         if self.prefix != "post":

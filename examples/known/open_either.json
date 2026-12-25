@@ -1,0 +1,4 @@
+[
+  {"function": "open_either", "requires": ["&&", ["<", "i", ["len", ["field", "b", "rows"]]], ["after", ["open_row", "b", "i", "first"], ["<", "i", ["len", ["field", "b", "rows"]]]]]},
+  {"function": "open_row", "requires": ["<", "i", ["len", ["field", "b", "rows"]]]}
+]
