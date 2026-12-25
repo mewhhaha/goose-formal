@@ -148,7 +148,7 @@ def fixture(goosew):
 
 def evidence():
     """Accept only limits that depend on the inputs of the query."""
-    record = {"id": 40}
+    record = {"id": 40, "element": 30}
     root = {"root": 1, "slots": [0, 1], "projected": record, "loops": [
         {"limit": ["rows", 0, 2], "loops": [{"limit": ["sum", ["length", 1], ["literal", 65]], "loops": []}]}]}
     callee = {"root": 2, "slots": [3], "projected": record, "loops": [{"limit": ["rows", 3, 2], "loops": []}]}
@@ -156,6 +156,8 @@ def evidence():
     check = lambda *functions: loops.loop_limits(functions, observed, lengths)
     limits = [(("rows", 1), [(("sum", ("bytes", 4), ("literal", 65)), [])])]
     assert check(root, callee) == (limits, {2: [(("rows", 1), [])]})
+    # The callee can borrow the same record read-only.
+    assert check(root, {**callee, "projected": {**record, "id": 41}}) == check(root, callee)
     assert check({k: v for k, v in root.items() if k != "loops"}) is None
     assert loops.source_shape(root["loops"], {}) == [[[]]]
 
@@ -216,7 +218,7 @@ def evidence():
     refuse(lambda f: f.update(emission={"steps": False}))
     refuse(lambda f: f["loops"].append({"callee": 4}))
     refuse(lambda f: f.update(loops={}))
-    refuse(lambda f: f.update(projected={"id": 41}), where=1)
+    refuse(lambda f: f.update(projected={"id": 41, "element": 31}), where=1)
     for key in ("rounds", "fold", "writer"):
         refuse(lambda f: f.update({key: {"id": 1}}))
         refuse(lambda f: f.update({key: {"id": 1}}), where=1)
