@@ -545,6 +545,10 @@ def plan(captured, bodies, located, indices, main, space, frames, moved=None):
         for item in compiled_calls(emission, dict(bodies[compiled].calls)):
             callee = functions[item["function"]]
             index = indices[callee["root"]]
+            if "known" in callee:
+                callees[index], used = borrow(item, callee, index)
+                stack = max(stack, used)
+                continue
             callees[index], below, used = lend(item, callee, index)
             depth, stack = max(depth, below), max(stack, used)
         for index, _ in bodies[compiled].calls:
@@ -580,7 +584,9 @@ def plan(captured, bodies, located, indices, main, space, frames, moved=None):
         total = 0
         for item in emission["calls"]:
             callee = functions[item["function"]]
-            if item["kind"] == "whole":
+            if "known" in callee:
+                total += located[indices[callee["root"]]][1]["known"]["room"]
+            elif item["kind"] == "whole":
                 total += reserved(callee["emission"])
             elif item["kind"] != "local":
                 total += capacity(item, callee)
@@ -595,6 +601,16 @@ def plan(captured, bodies, located, indices, main, space, frames, moved=None):
         if lengths:
             raise Unplanned("a call appends a slice of unknown length")
         return spare
+
+    def borrow(item, callee, index):
+        """A call of a function with its own proof, which needs the free bytes and rows that its proof assumes."""
+        known = located[index][1]["known"]
+        if item["kind"] != "whole":
+            raise Unplanned("a called function with its own proof changes only one kind of field")
+        if item["fields"] != known["keys"]:
+            raise Unplanned("a call lends other fields than the called function uses")
+        operands = [*map(vector, (known["offsets"], known["keys"], known["rows"])), natural(known["room"]), "W.Arrived{}"]
+        return {"name": "LendWhole", "operands": operands, "rows": {at: n for at, n in zip(known["offsets"], known["rows"]) if n}, "results": len(callee["results"])}, known["stack"]
 
     def lend(item, callee, index):
         kind, results = item["kind"], len(callee["results"])

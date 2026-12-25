@@ -2313,6 +2313,7 @@ def witness(plan, capture, condition):
     for i in range(len(capture.parameters)):
         kind = capture.param_type(i).replace(" ", "")
         choices.append([Term(".False"), Term(".True")] if kind == "Bool" else numbers if kind == "Nat" else
+                       [Term(".Semantics_3a_EmptyRecord")] if kind == "S.Atom" else
                        rows if kind == "List<&2,List<&2,Nat>>" else [nil, pack([zero])])
     first = [c[0] for c in choices]
     # A row of ones, for a condition that divides, comes last.

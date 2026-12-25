@@ -1212,6 +1212,7 @@ def compiler_runtime(name, folder):
     import grow32
     import integer_slices
     import keywords
+    import known_calls
     import list_links
     import lookahead
     import branch_walks
@@ -1594,6 +1595,9 @@ def compiler_runtime(name, folder):
         linear_lookup.check(folder)
     elif name in ("life_paged_get", "life_par_sr_get", "life_par_ss_get"):
         paged.check(folder)
+    elif name in known_calls.COMPILER:
+        # tests/wasm_functions.py compares these with the engine, with the callees' real code.
+        pass
     elif name in word_ops.CASES:
         word_ops.check(folder)
     elif name in events.CASES:
@@ -4457,6 +4461,8 @@ def writer_checks(work):
     partial_proofs.check(work)
     import loop_limits
     loop_limits.fixture(GOOSEW)
+    import known_calls
+    known_calls.check(work)
     import loop_attacks
     loop_attacks.verify()
     import loop_calls

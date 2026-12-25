@@ -14,6 +14,20 @@ def number(i: Immediate) -> Nat:
       Nat.add(low, Nat.mul(high, 128n))
 
 # A small, structured fragment of the direct Wasm32 backend.
+# Where a function with its own proof finds its arguments: a local, or some
+# fields of the record behind one. A field has an offset and a key. A module
+# flag that the function reads is an argument too.
+type Passed is Data:
+  Given{index: Nat, rest: Passed}
+  Drawn{index: Nat, offsets: List<&2,Nat>, keys: List<&2,Nat>, rest: Passed}
+  Flagged{low: Nat, mid: Nat, high: Nat, rest: Passed}
+  Complete{}
+
+# What the proof of such a function assumes: some fields of the record that
+# it writes, with free rows in each, free bytes behind the code and stack.
+type Needs is Data:
+  Needed{offsets: List<&2,Nat>, keys: List<&2,Nat>, rows: List<&2,Nat>, room: Nat, stack: Nat}
+
 type Instr is Data:
   Get{index: Nat}
   Set{index: Nat}
@@ -73,6 +87,8 @@ type Instr is Data:
   Product64{}
   Double64{}
   StoreNext64{}
+  # The whole body of a function with its own proof. It stands for no bytes.
+  Known{places: Passed, shape: S.Shape, slot: Nat, needs: Needs}
   Mul32{}
   LoadField{wide: Bool, offset: Immediate}
   StoreField{wide: Bool, offset: Immediate}
@@ -456,6 +472,9 @@ type Locals is Data:
   ImageAt{low: Nat, mid: Nat, high: Nat, ptr: Nat, bytes: List<&2,Nat>, prev: Locals}
   FlagAt{low: Nat, mid: Nat, high: Nat, bit: Bool, prev: Locals}
   VariablesAt{places: Places, record: Slot, prev: Locals}
+  # The answers of a function with its own proof. No instruction of the
+  # compiled code can read them.
+  AnswersAt{slot: Nat, answers: S.Atom, prev: Locals}
   SetAt{index: Nat, value: Slot, prev: Locals}
 
 type Stack is Data:
@@ -586,6 +605,8 @@ def get(locals: Locals, +index: Nat) -> Slot:
       Unknown{}
     case VariablesAt{places, record, prev}:
       Unknown{}
+    case AnswersAt{slot, answers, prev}:
+      Unknown{}
     case SetAt{i, v, prev}:
       Bool.pick(Slot, Nat.is_eq(index, i), v, get(prev, index))
 
@@ -612,6 +633,8 @@ def read_flag(ls: Locals, +a: Nat, +b: Nat, +c: Nat) -> Slot:
       same = Bool.and(Nat.is_eq(a,x), Bool.and(Nat.is_eq(b,y), Nat.is_eq(c,z)))
       Bool.pick(Slot, same, Flag{bit}, read_flag(prev, a, b, c))
     case VariablesAt{places, record, prev}:
+      read_flag(prev, a, b, c)
+    case AnswersAt{slot, answers, prev}:
       read_flag(prev, a, b, c)
 
 # The address of a module variable. Any other address has no value here, so
@@ -645,6 +668,8 @@ def read_view(ls: Locals, +a: Nat, +b: Nat, +c: Nat, +n: Nat) -> Slot:
     case FlagAt{x, y, z, bit, prev}:
       read_view(prev,a,b,c,n)
     case VariablesAt{places, record, prev}:
+      read_view(prev,a,b,c,n)
+    case AnswersAt{slot, answers, prev}:
       read_view(prev,a,b,c,n)
     case GlobalView{x, y, z, xs, prev}:
       read_view(prev,a,b,c,n)
@@ -1972,6 +1997,8 @@ def peak(frames: Frames) -> Nat:
 def stack_frames(code: Code) -> Frames:
   match code:
     case End{}: Depth{0n,0n}
+    case Step{Known{places,shape,slot,Needed{at,keys,rows,k,n}},tail}:
+      join_frames(Depth{n,0n},stack_frames(tail))
     case Step{ReadFrame{},Step{Tee{i},Step{FrameAdd{size},tail}}}:
       join_frames(Depth{frame_amount(size),0n},stack_frames(tail))
     case Step{ReadFrame{},Step{Tee{i},Step{Small32{n},Step{Add32{},tail}}}}:
@@ -1996,6 +2023,8 @@ def pages(ls: Locals) -> Bool:
     case FlagAt{a,b,c,x,prev}:
       pages(prev)
     case VariablesAt{places,record,prev}:
+      pages(prev)
+    case AnswersAt{slot,answers,prev}:
       pages(prev)
     case _:
       False{}
@@ -3386,8 +3415,65 @@ def link_advance(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: N
     case Linking{st,fields,rows,edit}: link_step(i,s,ls,st,fields,rows,edit,m,budget)
     case _: Trap{}
 
+# The arguments of a function with its own proof, as its caller passes them.
+def given_slot(v: Slot) -> S.Value:
+  match v:
+    case Packed{ptr,n,data}: S.Good{S.View{0n,n,data}}
+    case Header{h,Packed{p,n,xs}}: S.Good{S.View{0n,n,xs}}
+    case Header{h,DirectSlice{p,n,xs}}: S.Good{S.View{0n,n,xs}}
+    case Inline{DirectSlice{p,n,xs}}: S.Good{S.View{0n,n,xs}}
+    case other: S.argument(scalar(other))
+
+def given_cells(+fields: Slot, offsets: List<&2,Nat>, keys: List<&2,Nat>) -> S.Value:
+  match offsets keys:
+    case Nil{} Nil{}: S.blank()
+    case +at <> more key <> rest: S.put(key,given_slot(field(fields,at)),given_cells(fields,more,rest))
+    case _ _: S.Fault{}
+
+def given_record(v: Slot, offsets: List<&2,Nat>, keys: List<&2,Nat>) -> S.Value:
+  match v:
+    case Record{r,0n,RowData{w,data}}: S.Fault{}
+    case Record{r,0n,Held{data}}: S.Fault{}
+    case Record{r,0n,ReadOnly{fields}}: given_cells(fields,offsets,keys)
+    case Record{r,0n,fields}: given_cells(fields,offsets,keys)
+    case _: S.Fault{}
+
+def given_places(places: Passed, +ls: Locals) -> S.Value:
+  match places:
+    case Given{i,rest}: S.apply(~S.pair,given_slot(get(ls,i)),given_places(rest,ls))
+    case Drawn{i,offsets,keys,rest}: S.apply(~S.pair,given_record(get(ls,i),offsets,keys),given_places(rest,ls))
+    case Flagged{a,b,c,rest}: S.apply(~S.pair,scalar(read_flag(ls,a,b,c)),given_places(rest,ls))
+    case Complete{}: S.blank()
+
+def known_answers(ls: Locals, +slot: Nat) -> S.Value:
+  match ls:
+    case SetAt{i,v,prev}: known_answers(prev,slot)
+    case GlobalView{x,y,z,xs,prev}: known_answers(prev,slot)
+    case ImageAt{x,y,z,ptr,xs,prev}: known_answers(prev,slot)
+    case FlagAt{x,y,z,bit,prev}: known_answers(prev,slot)
+    case VariablesAt{places,record,prev}: known_answers(prev,slot)
+    case AnswersAt{i,answers,prev}: Bool.pick(S.Value,Nat.is_eq(i,slot),S.Good{answers},known_answers(prev,slot))
+    case _: S.Fault{}
+
+def known_result(places: Passed, shape: S.Shape, slot: Nat, +ls: Locals) -> S.Value:
+  S.answered(shape,known_answers(ls,slot),given_places(places,ls))
+
+# Such a call only answers here. It has to find every write settled, so the
+# state holds nothing but the frame.
+def known_answer(result: S.Value, ls: Locals, s: Stack, st: State) -> Flow:
+  match result st:
+    case S.Good{S.Word{x}} Plain{sp}: Run{ls,Push{Long{x},s},Plain{sp}}
+    case S.Good{S.Bit{b}} Plain{sp}: Run{ls,Push{Flag{b},s},Plain{sp}}
+    case S.Good{S.Word{x}} Copying{sp,top,data}: Run{ls,Push{Long{x},s},Copying{sp,top,data}}
+    case S.Good{S.Bit{b}} Copying{sp,top,data}: Run{ls,Push{Flag{b},s},Copying{sp,top,data}}
+    case _ _: Trap{}
+
 def advance_step(i: Instr, s: Stack, ls: Locals, state: State, m: Nat, budget: Nat) -> Flow:
-  step_with(i,s,ls,state,m,budget)
+  match i:
+    case Known{places,shape,slot,needs}:
+      +ls = ls
+      known_answer(known_result(places,shape,slot,ls),ls,s,state)
+    case other: step_with(other,s,ls,state,m,budget)
 
 def step(i: Instr, stack: Stack, ls: Locals, state: State, m: Nat) -> Flow:
   step_with(i,stack,ls,state,m,scratch())
@@ -10097,6 +10183,36 @@ def land_whole(result: S.Value, fields: Slot, want: List<&2,Nat>, free: List<&2,
     case S.Good{out}: Landed{absorbed(fields,want,free,out),stack}
     case S.Fault{}: NoLanding{}
 
+# The same for a function with its own proof. Its answer has only the fields
+# that it can change.
+def taken_part(+value: Slot, n: Nat, part: S.Atom) -> Slot:
+  match part:
+    case S.EmptyRecord{}: value
+    case other: taken(value,n,other)
+
+# The plan only guides the machine, so it has to lend all that the proof of
+# the function assumes. Rows that are missing show in the arguments.
+def lends(needs: Needs, want: List<&2,Nat>, keys: List<&2,Nat>, free: List<&2,Nat>, k: Nat) -> Bool:
+  match needs:
+    case Needed{at,named,rows,room,stack}:
+      Bool.and(Bool.and(S.same_numbers(at,want),S.same_numbers(named,keys)),Bool.and(S.same_numbers(rows,free),Nat.is_le(room,k)))
+
+def recorded(fields: Slot, want: List<&2,Nat>, keys: List<&2,Nat>, free: List<&2,Nat>, +result: S.Atom) -> Slot:
+  match fields want keys free:
+    case Cell{+off,+value,+rest} +at <> +more +key <> +others +n <> +frees:
+      Bool.pick(Slot,Nat.is_eq(off,at),Cell{off,taken_part(value,n,S.part_at(result,key)),recorded(rest,more,others,frees,result)},
+        Cell{off,value,recorded(rest,at <> more,key <> others,n <> frees,result)})
+    case rest Nil{} Nil{} Nil{}: rest
+    case _ _ _ _: Unknown{}
+
+def land_known(result: S.Value, fields: Slot, want: List<&2,Nat>, keys: List<&2,Nat>, free: List<&2,Nat>, stack: Stack) -> Landing:
+  match result:
+    case S.Good{S.Pair{S.Word{i},out}}: Landed{recorded(fields,want,keys,free,out),Push{Long{i},stack}}
+    case S.Good{S.Pair{S.Bit{b},out}}: Landed{recorded(fields,want,keys,free,out),Push{Flag{b},stack}}
+    case S.Good{S.Pair{_,_}}: NoLanding{}
+    case S.Good{out}: Landed{recorded(fields,want,keys,free,out),stack}
+    case S.Fault{}: NoLanding{}
+
 # Only the code buffer of the record is passed on, as in the callee's own proof.
 def buffer_only(r: Nat, fields: Slot) -> Slot:
   match fields:
@@ -10263,6 +10379,7 @@ def stack_use(code: Code) -> Frames:
       join_frames(Depth{larger(scratch(),frame_amount(size)),0n},stack_use(tail))
     case Step{ReadFrame{},Step{Tee{i},Step{Small32{n},Step{Add32{},tail}}}}:
       join_frames(Depth{larger(scratch(),n),0n},stack_use(tail))
+    case Step{Known{places,shape,slot,Needed{at,keys,rows,k,use}},tail}: join_frames(Depth{use,0n},stack_use(tail))
     case Step{ReadFrame{},tail}: join_frames(Depth{scratch(),0n},stack_use(tail))
     case Step{WriteFrame{},tail}: join_frames(Depth{scratch(),0n},stack_use(tail))
     case Step{inst,tail}: stack_use(tail)
@@ -10385,6 +10502,9 @@ def procedure_run(depth: Nat, fuel: Nat, walk: Walk, +r: Nat, +fields: Slot, +ke
       procedure_run(depth,n,resting_step(plan,code,rest,s,ls,top,room,r,fields,m,limit),r,fields,keys,m,limit)
     case depth 1n+n Walk{Back{Landed{new,s},ls,top,room},code,plan,rest}:
       procedure_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,new,keys,m,limit)
+    case depth 1n+n Walk{Starting{LendWhole{+want,+inner,+free,+k,Arrived{},_},Step{Known{places,shape,slot,needs},End{}},input,s,ls,top,room},code,after,rest}:
+      result = S.within(lends(needs,want,inner,free,k),known_result(places,shape,slot,input))
+      procedure_run(depth,n,Walk{Back{land_known(result,fields,want,inner,free,s),ls,top,room},code,after,rest},r,fields,keys,m,limit)
     case 1n++depth 1n+n Walk{Starting{LendWhole{+want,inner,+free,k,+plan,_},+fn,input,s,ls,+top,room},code,after,rest}:
       result = procedure_run(depth,Nat.add(code_size(fn),plan_size(plan)),
         Walk{Resting{EmptyStack{},input,0n,k},fn,plan,Nil{}},r,borrowed_fields(fields,want,free),inner,m,Nat.sub(limit,top))
@@ -10422,6 +10542,9 @@ def looped_run(depth: Nat, fuel: Nat, walk: Walk, +r: Nat, +fields: Slot, +keys:
       looped_run(depth,n,resting_step(plan,code,rest,s,ls,top,room,r,fields,m,limit),r,fields,keys,m,limit)
     case depth 1n+n Walk{Back{Landed{new,s},ls,top,room},code,plan,rest}:
       looped_run(depth,n,Walk{Resting{s,ls,top,room},code,plan,rest},r,new,keys,m,limit)
+    case depth 1n+n Walk{Starting{LendWhole{+want,+inner,+free,+k,Arrived{},_},Step{Known{places,shape,slot,needs},End{}},input,s,ls,top,room},code,after,rest}:
+      result = S.within(lends(needs,want,inner,free,k),known_result(places,shape,slot,input))
+      looped_run(depth,n,Walk{Back{land_known(result,fields,want,inner,free,s),ls,top,room},code,after,rest},r,fields,keys,m,limit)
     case 1n++depth 1n+n Walk{Starting{LendWhole{+want,inner,+free,k,+plan,_},+fn,input,s,ls,+top,room},code,after,rest}:
       result = looped_run(depth,plan_turns(plan),
         Walk{Resting{EmptyStack{},input,0n,k},fn,plan,Nil{}},r,borrowed_fields(fields,want,free),inner,m,Nat.sub(limit,top))

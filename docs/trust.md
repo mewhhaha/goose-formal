@@ -2028,6 +2028,56 @@ code. The module check counts these calls as `row_query` and asks for no
 member and no call condition there, unless the caller also reaches the
 function without the query.
 
+### Calls that use the called function's own proof
+
+A caller's proof normally runs the body of every function that it calls. A
+plan entry with `"known": ["cg_field_defaults"]`, or the option `--known`,
+leaves such a body out. The function needs a full proof of its own in the
+same archive. A name with a leading `+` says that this proof reads loops
+with the general rule.
+
+The caller's theorem then has one more input for each such function, a list
+of answers. In the source, `G.Known` looks up the answer for the arguments
+of the call, which are the fields that the function uses, its numbers and
+the module flags that it reads. In the code, `W.Known` stands in the place
+of the function's body and looks up the same answer. The theorem holds for
+every list, so it also holds for the list of the answers that the
+function's own theorem gives. That last step isn't checked by the kernel.
+It is an argument about two theorems, and it needs both to talk about the
+same call:
+
+- [known.py](../trusted/known.py) reads the function as its own proof does,
+  and compares its declaration, records, fields, columns and flags with
+  what the caller assumes.
+- The machine only lends the record if it has the free rows, the room and
+  the stack that the function's own proof asks for. The receipt lists these
+  needs, and `compare_known` derives them again from the other receipt.
+- The caller proves the function's entry condition at every call, also
+  behind a query that returns a row.
+- `match_known` in [modulecheck.py](../trusted/modulecheck.py) refuses a
+  missing or partial proof, one with other assumptions, and a cycle.
+- The function's own proof takes its records to be apart. The reader refuses
+  a call where another argument could show the changed record.
+- No other function in the module may have the same name, because conditions
+  name the function whose answer they mean.
+
+A single receipt with such a call says so, and claims nothing until
+`--check-calls`, `--check-group` or the compiler's module check has compared
+the two proofs. The summary doesn't count a caller whose function has no
+full proof in the archive.
+
+A condition can use the answers too. `["answer", ["weight", "b", "i"]]` is
+the number that the call returns. `["after", ["mark", "b", "i", "k"], C]`
+states C for the records after the call. A name before C stands for the
+number that the call returned.
+
+Records by value, module variables read as a record, work lists, intrinsics
+and functions with several results have no such form yet. The function must
+also keep a compiled call: one that the compiler copied into its caller is
+refused. [known_calls.py](../tests/known_calls.py) proves small examples and
+tries forged receipts, and [wasm_functions.py](../tests/wasm_functions.py)
+runs callers in an engine together with the real code of these functions.
+
 ### Loops over a table that a row or record refers to
 
 `for t, id in p.types` also works when `types` is a reference to an array.

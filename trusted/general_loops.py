@@ -380,7 +380,8 @@ class GeneralLoops:
         limit, wrapper = self.loop_limit(entry, table)
         found = {"limit": limit, "loops": held}
         place.loops.append(found)
-        live = sorted({*(self.bindings[s]["slot"] for s in scope if s not in self.same), *place.hidden})
+        live = sorted({*(self.bindings[s]["slot"] for s in scope if s not in self.same), *place.hidden,
+                       *self.constant_slots(self.own_reading)})
         same = [(s, name(s)) for s in live]
         hidden = (*place.hidden, *own)
         again = rebind([*same, *steps], "G.Recur{}")

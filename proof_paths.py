@@ -21,6 +21,7 @@ import proof_search
 from proof_stages import Named, Stages
 from proof_terms import FUNCTION, Book, Neutral, Term, Unsupported, expanded_mask, natural, variables, wrap
 from trusted.capture import holds_variables, projected_records, spare_room, walk_parameter
+from trusted.contracts import shape_term
 
 
 _reduction_lock = Lock()
@@ -318,6 +319,12 @@ class Search:
                     "Semantics_3a_negative__equal",
                     "Semantics_3a_bound__safe",
                 ) or (t.name.startswith("$") and self.params[t.name[1:]] == "Bool"):
+                    return t, "Bool", ["True", "False"]
+        # The condition of a recursive callee is one test of a whole walk, and an
+        # answer of a callee with its own proof can be true or false.
+        for arg in data:
+            for t in terms(arg):
+                if t.name in ("Semantics_3a_toured", "Semantics_3a_walked", "Semantics_3a_answer__bit"):
                     return t, "Bool", ["True", "False"]
         raise Unsupported(
             "could not prove the remaining branch " + str([x.pretty()[:225] for x in data])
@@ -659,10 +666,8 @@ class Search:
 
     def decision(self, pivot):
         """The recorded outcome of a test that the path has already made."""
-        if not self.remember:
-            return None
         if pivot not in self.decided:
-            return self.ranked(pivot) or self.literal(pivot)
+            return self.ranked(pivot) or self.literal(pivot) if self.remember else None
         self.keep(pivot)
         name, ctor, _ = self.facts[pivot]
         return pivot, Term("." + ctor), name
@@ -1197,7 +1202,7 @@ import ./Assume.bend as U
     if clears_many(capture):
         script += translated(book, params, book.quote(actual))
     if entry:
-        script.append(proof_search.witness(capture, names, contracts.scope["entry"]["requires"]))
+        script.append(proof_search.witness(capture, names, contracts.scope["entry"]["requires"], fitting(book, capture)))
     guards = set(total.used_guards)
     if contracts and contracts.calls:
         # Compare the instrumented tree to the original under exactly
@@ -1302,7 +1307,7 @@ def writer(book, capture, contracts, target, params, supplied_laws, wasm):
     repeat = "".join(f"  +{n} = {n}\n" for n in [*names, "allowed"])
     script = [IMPORTS + "import ./Safety.bend as Safety\nimport ./LAWS.bend as L\n" + proof_callees.IMPORTS + proof_callees.TOTAL,
               *helpers, proof_search.totality(binders, f"{repeat}  {witness}", supplied_laws),
-              proof_search.witness(capture, names, contracts.scope["entry"]["requires"])]
+              proof_search.witness(capture, names, contracts.scope["entry"]["requires"], fitting(book, capture))]
     if calls:
         script.append(f"def Safety.calls({binders}):\n{repeat}  {calls}")
     return "\n\n".join(script) + "\n", execution(book, capture, wasm, target)
@@ -1529,6 +1534,70 @@ def joined(book, capture, wasm, names, types, run, keys, place, record, fields, 
     ]
     return helpers, (f"P.{lemma}{given},{','.join(x.pretty() for x in fields.args)},\n    {source},"
                      f"place({args}),stack(),ran({args}))")
+
+
+def closed(text):
+    """Read one of the sample values below as a term."""
+    if text.startswith("["):
+        items = text[1:-1].split(", ")
+        return reduce(lambda rest, x: Term(".Con", (closed(x), rest)), reversed(items), Term(".Nil"))
+    if text[:1].isdigit():
+        return Term("#", (int(text[:-1]),))
+    return Term("." + text[:-2].replace("S.", "Semantics_3a_"))
+
+
+def example_answer(shape):
+    """One row, one byte or the number one for each part of an answer."""
+    kind, *parts = shape
+    name = lambda ctor, *args: Term(".Semantics_3a_" + ctor, args)
+    nil, one = Term(".Nil"), Term("#", (1,))
+    if kind == "S.Joint":
+        return name("Pair", *map(example_answer, parts))
+    if kind == "S.Part":
+        return name("Field", Term("#", (parts[0],)), example_answer(parts[1]), example_answer(parts[2]))
+    return {"S.Numeral": name("Word", one), "S.Truth": name("Bit", Term(".True")),
+            "S.Listing": name("Table", Term(".Con", (nil, nil))),
+            "S.Octets": name("Buffer", Term(".Con", (Term("#", (0,)), nil)), nil), "S.Nothing": name("EmptyRecord")}[kind]
+
+
+def fitting(book, capture):
+    return (lambda sample: with_answers(book, capture, sample)) if capture.known else None
+
+
+def with_answers(book, capture, sample):
+    """The same inputs with an answer to each call that the entry condition asks for."""
+    start = len(capture.parameters) - len(capture.globals) - len(capture.known)
+    shapes = {f["root"]: shape_term(f["known"]["shape"]) for f in capture.evidence["functions"] if "known" in f}
+    lists = {f"answers{i}": example_answer(shapes[root]) for i, (root, _, _) in enumerate(capture.known, start)}
+    inputs, found = [closed(x) for x in sample], {name: [] for name in lists}
+
+    def answers(name, end):
+        return reduce(lambda rest, pair: Term(".Semantics_3a_Pair", (pair, rest)), reversed(found[name]), end)
+
+    budget = book.fuel, book.nodes
+    try:
+        for _ in range(8):
+            book.fuel, book.nodes = 120_000, 700_000
+            for i, name in enumerate(lists, start):
+                inputs[i] = answers(name, abstract(name))
+            env = Term("Capture_3a_inputs", tuple(inputs))
+            value = book.quote(book.unquote(Term("Goose_3a_eval", (Term("Requires_3a_entry"), env, Term(".Semantics_3a_Exact")))))
+            asked = next((t for t in terms(value) if t.name == "Semantics_3a_recall" and not variables(t.args[1])), None)
+            if asked is None:
+                break
+            name = asked.args[0].name[1:]
+            found[name].append(Term(".Semantics_3a_Pair", (asked.args[1], lists[name])))
+        if value != Term(".Semantics_3a_Good", (Term(".Semantics_3a_Bit", (Term(".True"),)),)):
+            return None
+    except (Unsupported, Neutral):
+        # This sample is only a suggestion. Another one can fit.
+        return None
+    finally:
+        book.fuel, book.nodes = budget
+    if not any(found.values()):
+        return None
+    texts = [answers(name, Term(".Semantics_3a_EmptyRecord")).pretty() for name in lists]
+    return (*sample[:start], *texts, *sample[start + len(texts):])
 
 
 def propose(bend, run, source, modules, capture, contracts, expected, supplied_laws=False, wasm=None, partial=False):

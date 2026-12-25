@@ -34,17 +34,22 @@ fn main() {
         let mode = if shared { id[1..] } else { id };
         let general = mode.len > 0 && mode[0] == '+';
         let steps = mode.len > 0 && mode[0] == '=';
-        let selected = if general || steps { mode[1..] } else { mode };
+        // A colon comes before each callee that has its own proof, with the marks of that proof.
+        let names = if general || steps { mode[1..] } else { mode };
+        var known: Known[>..] = [];
+        let selected = read_known(names, known);
         let before = TableSizes { nodes: nodes.len, symbols: symbols.len, types: types.len };
         var edits: NodeEdit[>..] = [];
         if shared {
-            let root = find_function(IR { nodes, tokens, symbols, types, literals, reports, steps }, target_index(requests, requests[i]), selected);
+            let root = find_function(IR { nodes, tokens, symbols, types, literals, reports, steps, known }, target_index(requests, requests[i]), selected);
             if !add_variables(nodes, tokens, symbols, types, root, edits) { fail("expected a use of a module variable"); }
             while reports.len < nodes.len { reports.push(false); }
         }
         var same: Same[>..] = [];
-        if steps { find_same(IR { nodes, tokens, symbols, types, literals, reports, steps }, same); }
-        let ir = IR { nodes, tokens, symbols, types, literals, reports, steps, same };
+        var stepped = steps;
+        for k in known { if k.steps { stepped = true; } }
+        if stepped { find_same(IR { nodes, tokens, symbols, types, literals, reports, steps, known }, same); }
+        let ir = IR { nodes, tokens, symbols, types, literals, reports, steps, known, same };
         lower(ir, target_index(requests, requests[i]), selected, general, out);
         if shared { remove_variables(nodes, symbols, types, before, edits); reports.resize(nodes.len); }
         i += 2;

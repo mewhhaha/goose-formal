@@ -410,6 +410,31 @@ class Request:
     general: bool = False
     # Whether to compare the code with the source without stating when the source has an answer.
     partial: bool = False
+    # The callees that have their own proof, with a plus sign if that proof reads loops with the general rule.
+    known: tuple = ()
+
+
+def is_names(value):
+    """A list of names of called functions, in order and without repeats."""
+    return (isinstance(value, list) and bool(value) and all(isinstance(n, str) and re.fullmatch(r"\+?\w+", n) for n in value)
+            and value == sorted(set(value), key=lambda n: n.lstrip("+")) and len({n.lstrip("+") for n in value}) == len(value))
+
+
+def known_roots(tables, names):
+    """The declarations of the named functions, and whether the general rule reads the loops of each."""
+    found = {}
+    for name in names:
+        roots = [n["id"] for n in tables["nodes"] if n["kind"] == 3 and n["right"] >= 0
+                 and tables["tokens"][n["token"]]["text"] == name.lstrip("+")]
+        if len(roots) != 1:
+            raise ValueError(f"expected exactly one function {name.lstrip('+')}")
+        found[roots[0]] = name.startswith("+")
+    return found
+
+
+def known_parts(tables, captured):
+    """The part of the extractor's selector that names the callees with their own proof."""
+    return [f":{capture_root(tables, root, general=general).reading}{root}" for root, general, _ in captured.known]
 
 
 def read_plan(plan, source):
@@ -424,16 +449,17 @@ def read_plan(plan, source):
                 or any(k in item and item[k] is not True for k in ("general", "partial"))
                 or "partial" in item and ("auto" not in item or item.keys() & {"contracts", "returns"})
                 or ("returns" in item and item["returns"] is None)
-                or item.keys() - {"function", "proofs", "auto", "module", "params", "contracts", "returns", "assumes", "general", "partial"}
+                or item.keys() - {"function", "proofs", "auto", "module", "params", "contracts", "returns", "assumes", "general", "partial", "known"}
+                or not is_names(item.get("known", ["x"]))
                 or any(not isinstance(v, str) or (k != "params" and not v.strip())
-                       for k, v in item.items() if k not in ("auto", "returns", "general", "partial"))):
+                       for k, v in item.items() if k not in ("auto", "returns", "general", "partial", "known"))):
             raise ValueError(f"invalid proof request at index {i}")
         module = source.parent / item["module"] if "module" in item else None
         contracts = plan.parent / item["contracts"] if "contracts" in item else None
         proofs = plan.parent / item["proofs"] if "proofs" in item else None
         post = proof_search.expand_result(item.get("returns"))
         requests.append(Request(item["function"], item.get("params"), module, proofs, contracts, post, item.get("assumes"),
-                                "general" in item, "partial" in item))
+                                "general" in item, "partial" in item, tuple(item.get("known", ()))))
     return keep_apart(requests)
 
 
@@ -444,9 +470,9 @@ def keep_apart(requests):
 
 
 def extract(source, function, optimization=None, params=None, module=None, returns=None, library=False, hosted_pages=None,
-            assumes=None, general=False, partial=False):
+            assumes=None, general=False, partial=False, known=()):
     request = Request(function, params, Path(module) if module else None, returns=returns, assumes=assumes, general=general,
-                      partial=partial)
+                      partial=partial, known=tuple(known))
     return extract_many(source, [request], optimization, library=library, hosted_pages=hosted_pages)[0]
 
 
@@ -525,14 +551,15 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
         indices.append(index)
         node = lookup.select(request.function, request.params, index)
         try:
-            checked.append(lookup.read(request.function, request.params, index, request.general))
+            checked.append(lookup.read(request.function, request.params, index, request.general, known_roots(tables, request.known)))
         except ValueError:
             checked.append(None)  # The extractor explains it with a position.
         # How capture.py read the function decides how the extractor reads it.
         mark = "" if checked[-1] is None else checked[-1].reading
-        selectors.extend([request.function, mark + str(node["id"])])
+        called = [] if checked[-1] is None else known_parts(tables, checked[-1])
+        selectors.extend([request.function, mark + str(node["id"]) + "".join(called)])
     if archive:
-        modulecheck.require_selection(tables, [int(i.lstrip("$+=")) for i in selectors[1::2]], tree, complete)
+        modulecheck.require_selection(tables, [int(i.lstrip("$+=").split(":")[0]) for i in selectors[1::2]], tree, complete)
         (archive / "Checked.json").write_bytes(ir)
     extractor_sha = digest(command[0].read_bytes())
     try:
@@ -540,7 +567,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
     except ValueError as error:
         if len(requests) != 1:
             raise
-        root = tables["nodes"][int(selectors[1].lstrip("$+="))]
+        root = tables["nodes"][int(selectors[1].lstrip("$+=").split(":")[0])]
         token = tables["tokens"][root["token"]]
         where = f"{targets[0]}:{token['line']}:{token['column']}"
         raise ValueError(f"{where}: {requests[0].function}: {error}") from error
@@ -553,13 +580,15 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
     if paths[0] != source.resolve() or any(by_path.get(p) != value for p, value in initial.items()):
         raise ValueError("input changed during extraction")
     inputs = {name: by_path[p] for name, p in zip(tables["sources"], paths)}
-    checked = [captured or lookup.read(r.function, r.params, index, r.general)
+    checked = [captured or lookup.read(r.function, r.params, index, r.general, known_roots(tables, r.known))
                for captured, r, index in zip(checked, requests, indices)]
     for request, captured in zip(requests, checked):
         reporter = captured.reporter if captured.report is not None else None
         if request.assumes != reporter:
             raise ValueError(f"{request.function} is proved only up to its call of {reporter}, so its plan entry has to say so"
                              if reporter else f"{request.function} does not call {request.assumes}")
+        if len(captured.known) != len(request.known):
+            raise ValueError(f"{request.function} does not call every function that its plan entry calls known")
     if options:
         with tempfile.TemporaryDirectory(dir=BUILD) as directory:
             summary = Path(directory) / "stats.json"
@@ -592,6 +621,7 @@ def extract_many(source, requests, optimization, archive=None, tree=None, comple
             **({"returns": request.returns} if request.returns is not None else {}),
             **({"general": True} if request.general else {}),
             **({"partial": True} if request.partial else {}),
+            **({"known": list(request.known)} if request.known else {}),
             **({"module": tables["sources"][index]} if index else {}),
             "signature": {"parameters": captured.parameters, "results": captured.results,
                           "memory": captured.memory, "reference": captured.reference,
@@ -947,6 +977,12 @@ def check(folder, model, captured, target, receipt, proofs, conditions=None, ver
             receipt["assumptions"].append(f"The source intrinsic {link['text']} preserves all payload bits.")
     if contracts and contracts.entry:
         receipt["assumptions"].append("Callers must establish the entry precondition in contracts.json.")
+    for key, _, _ in captured.known:
+        name = next(fn["function"] for fn in captured.evidence["functions"] if fn["root"] == key)
+        receipt["assumptions"].append(
+            f"The theorem holds for every list of answers of {name}. Its body is no part of this proof. Only the check of the "
+            f"whole module compares this call with the own proof of {name}, and so puts the real answers there. The memory "
+            "that the called function needs is free as that proof states it, with its stack at or below global 10.")
     if "partial" in receipt:
         receipt["assumptions"].append(
             "The theorem does not say for which inputs the source has an answer. "
@@ -1530,6 +1566,8 @@ def audit_archive(path, kernel_only, current):
         raise ValueError("invalid automatic postcondition")
     if "partial" in receipt and (receipt["partial"] is not True or receipt.keys() & {"contracts", "returns"}):
         raise ValueError("invalid mark of a partial proof")
+    if not is_names(receipt.get("known", ["x"])):
+        raise ValueError("invalid list of called functions")
     compare(VERDICT, receipt["verdict"], "verdict")
     wasm = receipt.get("wasm")
     compare(receipt["artifacts_sha256"], hashes(folder, wasm, version, "contracts" in receipt), "artifact")
@@ -1575,7 +1613,7 @@ def original_request(receipt):
         compare(sha, digest(Path(filename).read_bytes()), filename)
     module = Path(receipt["module"]) if "module" in receipt else None
     return Request(receipt["function"], receipt.get("params"), module, proofs, conditions, receipt.get("returns"),
-                   *receipt.get("assumes", [None]), "general" in receipt, "partial" in receipt)
+                   *receipt.get("assumes", [None]), "general" in receipt, "partial" in receipt, tuple(receipt.get("known", ())))
 
 
 def reproduce(receipt, request, extraction):
@@ -2048,7 +2086,7 @@ def replay(path, kernel_only, current, check_calls=False, checkout=None, *, chec
     request = original_request(receipt)
     extraction = extract(Path(receipt["source"]).resolve(), request.function,
                          receipt.get("wasm", {}).get("optimization"), request.params, request.module, request.returns,
-                         general=request.general, partial=request.partial, library="--library" in receipt["flags"],
+                         general=request.general, partial=request.partial, known=request.known, library="--library" in receipt["flags"],
                          hosted_pages=modulecheck.hosted_pages(receipt["flags"]), assumes=request.assumes)
     reproduce(receipt, request, extraction)
     report_reference([receipt])
@@ -2153,6 +2191,9 @@ def main():
                              help="end an incomplete proof at the call of this unproved function")
             cmd.add_argument("--general", action="store_true",
                              help="capture every loop with the general rule, even if its shape is known")
+            cmd.add_argument("--known", metavar="NAME", action="append", default=[],
+                             help="use the proof of this called function instead of its body. A plus sign before the name "
+                                  "says that its proof reads loops with the general rule")
         if name == "verify":
             cmd.add_argument("--partial", action="store_true",
                              help="prove only that the code gives each answer that the source reaches within its loop limits, not when there is one")
@@ -2570,7 +2611,8 @@ def main():
             if getattr(args, "partial", False) and (not args.auto or args.contracts or post is not None):
                 parser.error("--partial takes --auto without --contracts or --returns")
             requests = [Request(args.function, args.params, args.module, args.proofs, args.contracts, post, args.assumes,
-                                args.general, getattr(args, "partial", False))]
+                                args.general, getattr(args, "partial", False),
+                                tuple(sorted(args.known, key=lambda n: n.lstrip("+"))))]
         extractions = extract_many(source, requests, level, archive, tree, complete, args.library)
 
         if args.command == "goals":

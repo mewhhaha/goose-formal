@@ -594,7 +594,8 @@ class Checked:
             params = tuple((v[0], w) for v, w in zip(params, words))
             results = outputs
         self.bindings = {self.at(v)[1]: v["symbol"] for v in self.children(decl["first"])}
-        body = self.shape(decl["right"])
+        # The proof of such a callee checks its body. The module check compares both proofs.
+        body = parsed[3] if "known" in f else self.shape(decl["right"])
         if "unreachable_return" in f:
             # A terminal word scan has only returns and a backedge. The
             # compiler also retains the detached return in its parse rows.

@@ -186,6 +186,8 @@ def enforce(e: G.Expr, +rules: Rules) -> G.Expr:
       G.Member{i, ordinal}
     case G.Name{i}:
       G.Name{i}
+    case G.Known{frame,shape,slot}:
+      G.Known{frame,shape,slot}
     case G.Boolean{b}:
       G.Boolean{b}
     case G.Boundary{sign, bits}:

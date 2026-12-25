@@ -268,9 +268,9 @@ function assemble(f, code) {
   for (const i of Object.keys(code)) {
     env[Number(i) === f.main ? 'code' : `callee${i}`] = callee(Number(i))
     encoder.reset(1e7)
-    bytes[i] = f.bytes && code[i] === f.code[i] ? f.bytes[i] : items(encoder.default.bytes(terms[i])).map(Number)
+    bytes[i] = i in f.own ? f.own[i] : f.bytes && code[i] === f.code[i] ? f.bytes[i] : items(encoder.default.bytes(terms[i])).map(Number)
   }
-  return { env, bytes }
+  return { env, bytes: { ...f.own, ...bytes } }
 }
 export const encode = op => { encoder.reset(1e5); return Number(encoder.default.instr(op, { $: 'Nil' }).head) }
 
@@ -341,7 +341,8 @@ function randomInputs(f) {
   }
   for (const [name, type] of f.params) {
     const role = f.roles[name]
-    if (type === 'Bool') env[name] = below(few ? 4 : 2) === 1
+    if (type === 'S.Atom') env[name] = f.known[name]
+    else if (type === 'Bool') env[name] = below(few ? 4 : 2) === 1
     else if (role?.rows) env[name] = many(Math.max(0, size + below(3) - 1), () => row(role.rows))
     else if (role?.row) env[name] = row(f.rowColumns)
     else if (role?.bytes) env[name] = many(below(3) ? below(6) : below(40), () => role.bytes > 8 ? integer(role.bytes, f, size) : below(3) ? pick(TEXT) : BigInt(below(256)))
@@ -383,7 +384,8 @@ class Layout {
       else if ($ === 'GlobalView') {
         // Startup has stored a slice in this global variable.
         put(before, at, 8, this.view({ $: 'Packed', address: this.take(items(locals.bytes).length), data: locals.bytes }))
-      } else if ($ === 'VariablesAt') this.records.push(this.variables(locals))
+      } else if ($ === 'AnswersAt') continue
+      else if ($ === 'VariablesAt') this.records.push(this.variables(locals))
       else assert.deepEqual([...slice(before, at, items(locals.bytes).length)], items(locals.bytes).map(Number), 'constant data')
     }
   }
@@ -690,6 +692,7 @@ function compare(f, env, main, what, original) {
     if (original) { model.reset(steps); if (evaluate(f.run, { ...inputs, ...original }).$ === 'Fault') return false }
     model.reset(steps); value = evaluate(f.run, inputs)
   } catch (error) {
+    if (error instanceof Unanswered) { counts.refused++; return false }
     if (!/too many steps|call stack size/.test(error.message)) throw error
     counts.long++
     return false
@@ -761,7 +764,37 @@ function adopt(f) {
   f.locals = Object.fromEntries(Object.entries(f.bodies).map(([i, code]) => [i, changes.infer(params, codeOf(parse(code)))]))
 }
 
+/** The values in a tuple of arguments, in the order of the callee's own inputs. */
+function flat(given) {
+  if (given.$ === 'Pair') return [...flat(given.first), ...flat(given.second)]
+  if (given.$ === 'Field') return [...flat(given.value), ...flat(given.rest)]
+  if (given.$ === 'EmptyRecord') return []
+  if (given.$ === 'Table') return [given.rows]
+  if (given.$ === 'View') return [given.buffer]
+  return [given.$ === 'Bit' ? given.value : bitsOf(given)]
+}
+
+class Unanswered extends Error {}
+
+/** The answers of a callee with its own proof, computed by its own interpreted code.
+ * The engine runs the callee's real code, so this compares the two together. */
+function answersOf(callee) {
+  return { $: 'EmptyRecord', ask(given) {
+    const env = { ...callee.env, m: 1n << 64n }, values = flat(given)
+    // The code gets the address of a record, but its answer doesn't depend on that.
+    for (const [name, type] of callee.params) env[name] = type === 'S.Atom' ? callee.known[name] : /^p\d+$/.test(name) ? values.shift() : 65536n
+    assert.equal(values.length, 0, `arguments of ${callee.name}`)
+    env.inputs = evaluate(callee.inputs, env)
+    const answer = evaluate(callee.run, env)
+    if (answer.$ === 'Fault') throw new Unanswered(callee.name)
+    return answer.value
+  } }
+}
+
 function prepare(f) {
+  const callees = Object.values(f.known ?? {}).map(prepare)
+  f.known = Object.fromEntries(Object.keys(f.known ?? {}).map((name, i) => [name, answersOf(callees[i])]))
+  f.own = Object.assign({}, ...callees.map(callee => callee.bytes))
   if (f.main === null) adopt(f)
   f.call = f.run
   f.run = parse(f.run)

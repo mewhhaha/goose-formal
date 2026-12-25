@@ -1,0 +1,5 @@
+[
+  {"function": "type_linear_tracked", "requires": ["||", ["negative", "ty"], ["||", ["signed>=", "ty", ["len", ["field", "p", "types"]]], ["&&", ["||", ["negative", "ty"], ["&&", ["<", "ty", ["len", ["field", "p", "types"]]], ["||", ["!", ["&&", ["==", ["cell", ["field", "p", "types"], "ty", "kind"], 8], ["signed>=", ["cell", ["field", "p", "types"], "ty", "declaration"], 0]]], ["<", ["cell", ["field", "p", "types"], "ty", "declaration"], ["len", ["field", "p", "nodes"]]]]]], ["ends", ["field", "p", "types"], "ty", [[["==", "kind", 5], ["element", ["field", "p", "types"]]]]]]]]},
+  {"function": "root_struct_type", "requires": ["||", ["negative", "ty"], ["&&", ["<", "ty", ["len", ["field", "p", "types"]]], ["||", ["!", ["&&", ["==", ["cell", ["field", "p", "types"], "ty", "kind"], 8], ["signed>=", ["cell", ["field", "p", "types"], "ty", "declaration"], 0]]], ["<", ["cell", ["field", "p", "types"], "ty", "declaration"], ["len", ["field", "p", "nodes"]]]]]]},
+  {"function": "type_holds_linear", "requires": ["ends", ["field", "p", "types"], "ty", [[["==", "kind", 5], ["element", ["field", "p", "types"]]]]]}
+]

@@ -842,6 +842,8 @@ def execute_simulation(e, env, m):
       refl(S.member(G.lookup(env, sym), ordinal))
     case G.Name{sym}:
       refl(G.lookup(env, sym))
+    case G.Known{frame, shape, slot}:
+      refl(S.answered(shape, G.lookup(env, slot), G.given(frame, env)))
     case G.Boolean{b}:
       {==}
     case G.Literal32{groups}:

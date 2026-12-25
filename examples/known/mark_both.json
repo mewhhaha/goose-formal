@@ -1,0 +1,4 @@
+[
+  {"function": "mark_both", "requires": ["&&", ["<", "i", ["len", ["field", "b", "rows"]]], ["after", ["mark", "b", "i", "first"], ["<", "i", ["len", ["field", "b", "rows"]]]]]},
+  {"function": "mark", "requires": ["<", "i", ["len", ["field", "b", "rows"]]]}
+]

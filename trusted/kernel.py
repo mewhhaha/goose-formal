@@ -15,6 +15,7 @@ from .capture import (REPORTERS, SCALAR_CELLS, SCALAR_ROWS, TYPES, by_value, cal
                       read_only, record_positions, search_parameter, self_calls, slice_tables, slices_unchanged,
                       stored_references, text_turns, value_positions, walk_parameter, walk_parameters)
 from .contracts import read_contracts, render, return_value
+from .known import ANSWERS, ANSWERS_FROM
 from .layout import Reader, aggregate_loops, audit_layout, describe, layout, skip_body
 from .loops import stores_words, write_limits
 from .obligations import conditional_run
@@ -194,6 +195,113 @@ def numeral(match):
     if len(match[2]) < depth * len(SUCC_END):
         raise ValueError("unrecognized Wasm operand in BendTT")
     return f"#{depth}" + match[2][depth * len(SUCC_END):]
+
+
+def audit_known(capture):
+    """The callees with their own proof, in the order of the inputs that hold their answers."""
+    functions, listed = capture["functions"], capture.get("known", [])
+    called = [fn for fn in functions if "known" in fn]
+    if "known" in functions[0] or listed != sorted(listed) or bool(listed) != ("known" in capture):
+        raise ValueError("invalid list of called functions")
+    if [[root, slot] for root, _, slot in listed] != sorted([fn["root"], fn["known"].get("answers")] for fn in called):
+        raise ValueError("called functions differ from their list")
+    flags = {flag["symbol"] for flag in capture.get("globals", [])}
+    for k, fn in enumerate(called):
+        known, records = fn["known"], projected_records(fn)
+        slot = capture["symbols"].get(str(-1 - fn["root"]))
+        observed = {r["id"]: [f["ordinal"] for f in r["observed"]] for r in records}
+        if (known["answers"] != ANSWERS_FROM + k
+                or slot != {"slot": known["answers"], "type": "answers", "owner": fn["root"], "name": None, "node": fn["root"]}
+                or [r for r, _ in known["keys"]] != [r["id"] for r in records]
+                or any(keys != sorted(set(keys)) or not set(keys) <= set(observed[r]) for r, keys in known["keys"])
+                or not set(known["flags"]) <= flags or known["flags"] != sorted(set(known["flags"]))
+                or ("written" in known) != ("changes" in known) or known.get("changes") == []
+                or "written" in known and (known["written"] not in observed or known["changes"] != sorted(set(known["changes"]))
+                                           or not set(known["changes"]) <= set(dict(known["keys"])[known["written"]]))
+                or known["shape"] != answer_shape(fn, capture)):
+            raise ValueError("invalid call of a function with its own proof")
+    if any(type(general) is not bool for _, general, _ in listed):
+        raise ValueError("invalid reading of a called function")
+    return listed
+
+
+def answer_shape(fn, capture):
+    """The form of an answer: the result, then each field that may change."""
+    known, results = fn["known"], fn["results"]
+    if len(results) > 1 or any(t not in (1, 4, 5, 6, 7, 8, 9) for t in results):
+        raise ValueError("a called function returns no single number")
+    number = {0: "", 1: "S.Truth{}"}.get(results[0], "S.Numeral{}") if results else ""
+    if "written" not in known:
+        return number
+    record, = (r for r in projected_records(fn) if r["id"] == known["written"])
+    fields, shape = {f["ordinal"]: f for f in record["observed"]}, "S.Nothing{}"
+    code = fn["emission"].get("code")
+    for k in reversed(known["changes"]):
+        kind = ("S.Octets{}" if k == code else "S.Listing{}") if "table" in fields[k] else (
+            "S.Truth{}" if fields[k]["type"] == 1 else "S.Numeral{}")
+        shape = f"S.Part{{{k}n, {kind}, {shape}}}"
+    return f"S.Joint{{{number}, {shape}}}" if number else shape
+
+
+def audit_known_source(capture, source):
+    """Compare the captured calls of such functions with what the evidence says about them."""
+    slots = {flag["symbol"]: flag["slot"] for flag in capture.get("globals", [])}
+    called = [fn for fn in capture["functions"] if "known" in fn]
+    if source.count("G.Known{") != len(called):
+        raise ValueError("unexpected call of a function with its own proof")
+    for fn in called:
+        known, keys, places = fn["known"], dict(fn["known"]["keys"]), "G.Complete{}"
+        for flag in reversed(known["flags"]):
+            places = f"G.Whole{{{slots[flag]}n, {places}}}"
+        for slot, ty in reversed(list(zip(fn["slots"], fn["params"], strict=True))):
+            listed = ", ".join(f"{k}n" for k in keys.get(ty, ()))
+            places = f"G.Borrowed{{{slot}n, [{listed}], {places}}}" if ty in keys else f"G.Whole{{{slot}n, {places}}}"
+        body = re.search(rf"^def body{fn['index']}\(\) -> G\.Expr:\n  (.+)$", source, re.M)
+        updates = re.findall(r"G\.Update\{(\d+)n, (\d+)n, G\.Member\{\d+n, (\d+)n\}\}", body[1]) if body else []
+        record = fn["slots"][fn["params"].index(known["written"])] if "written" in known else None
+        if (not body or f"G.Known{{{places}, {known['shape']}, {known['answers']}n}}" not in body[1]
+                or body[1].count("G.Update{") != len(updates) or any(int(s) != record or k != n for s, k, n in updates)
+                or [int(k) for _, k, _ in updates] != known.get("changes", [])):
+            raise ValueError("a call of a function with its own proof differs from the captured declaration")
+
+
+def audit_known_code(kernel, capture, entry):
+    """Rebuild the term that stands for the body of such a function in the compiled code."""
+    matches = [fn for fn in capture["functions"][1:] if describe(fn) == {k: entry[k] for k in ("name", "parameters", "results")}]
+    needs = entry["known"]
+    if (len(matches) != 1 or "known" not in matches[0] or set(needs) != {"offsets", "keys", "rows", "room", "stack", "channels"}
+            or not len(needs["offsets"]) == len(needs["keys"]) == len(needs["rows"])):
+        raise ValueError("invalid binding of a function with its own proof")
+    fn, = matches
+    known, keys = fn["known"], dict(fn["known"]["keys"])
+    offsets = {r["id"]: {f["ordinal"]: f["offset"] for f in r["observed"]} for r in projected_records(fn)}
+    written = known.get("written")
+    if (needs["keys"] != keys.get(written, []) or needs["offsets"] != [offsets[written][k] for k in needs["keys"]]
+            or needs["rows"] != [dict(fn.get("emission", {}).get("rows", [])).get(k, 0) for k in needs["keys"]]
+            or written is None and needs["room"]):
+        raise ValueError("a called function lends other fields than its proof uses")
+
+    def listed(values):
+        return vector(contract_nat(v) for v in values)
+
+    addresses = {flag["symbol"]: flag["address"] for flag in capture.get("globals", [])}
+    places = constructor("Wasm_3a_Complete")
+    for flag in reversed(known["flags"]):
+        a = addresses[flag]
+        places = constructor("Wasm_3a_Flagged", nat(a & 127), nat(a >> 7 & 127), nat(a >> 14), places)
+    for i, ty in reversed(list(enumerate(fn["params"]))):
+        places = (constructor("Wasm_3a_Drawn", nat(i), listed(offsets[ty][k] for k in keys[ty]), listed(keys[ty]), places)
+                  if ty in keys else constructor("Wasm_3a_Given", nat(i), places))
+    size = needs["stack"]
+    stack = nat(size) if size < 256 else f"(Wasm_3a_number {constructor('Wasm_3a_Groups', nat(size % 128), nat(size // 128))})"
+    shape = capture_term(known["shape"], 1 << 16)
+    needed = constructor("Wasm_3a_Needed", *(listed(needs[k]) for k in ("offsets", "keys", "rows")), contract_nat(needs["room"]), stack)
+    step = constructor("Wasm_3a_Step", constructor("Wasm_3a_Known", places, shape, contract_nat(known["answers"]), needed),
+                       constructor("Wasm_3a_End"))
+    line = f"\nTarget_3a_callee{entry['function_index']} : Wasm_3a_Code =\n  {step}\n"
+    if kernel.count(line) != 1:
+        raise ValueError("the stand-in for a function with its own proof differs from the captured declaration")
+    return digest(step.encode())
 
 
 def audit_code(kernel, label):
@@ -565,7 +673,7 @@ def recursive_edge(code, index, arity, marks=False):
     return f"(Encode_3a_{'depth' if arity == 3 else 'direct'}__child {code} +{index})"
 
 
-def audit_links(kernel, module, target, functions=None, deep=None, limited=(), writer=False):
+def audit_links(kernel, module, target, functions=None, deep=None, limited=(), writer=False, capture=None):
     callees = {}
     for entry in target["callees"]:
         i = entry["function_index"]
@@ -674,7 +782,16 @@ def audit_links(kernel, module, target, functions=None, deep=None, limited=(), w
             + vector(links) + " : (List -.Q2 -Encode_3a_Binding)} =")
     if any(remaining.values()) or used != set(callees) or line not in kernel.splitlines():
         raise ValueError("Wasm call graph differs from the BendTT linkage theorem")
-    return {str(i): audit_encoding(kernel, module, entry, i, functions) for i, entry in callees.items()}
+    found = {}
+    for i, entry in callees.items():
+        if "known" in entry:
+            # Its bytes belong to its own proof. No law compares them here.
+            found[str(i)] = audit_known_code(kernel, capture, entry)
+            if functions is not None:
+                functions[i] = set(), set()
+        else:
+            found[str(i)] = audit_encoding(kernel, module, entry, i, functions)
+    return found
 
 
 def audit_scratch(kernel, size):
@@ -743,6 +860,15 @@ def capture_term(source, limit, required=None):
             if head != "Nil{" or any(next(tokens, "") != "}" for _ in range(len(items) + 2)):
                 raise ValueError("invalid captured byte list")
             return constructor("Goose_3a_Literal", vector(items))
+        if token == "[":
+            items, follow = [], next(tokens, "")
+            while follow != "]":
+                items.append(value(follow))
+                if (follow := next(tokens, "")) == ",":
+                    follow = next(tokens, "")
+                elif follow != "]":
+                    raise ValueError("invalid captured list")
+            return vector(items)
         if token.startswith("body") and token.endswith("()"):
             return "Capture_3a_" + token[:-2]
         if len(token) < 2 or not token.endswith("{"):
@@ -2229,7 +2355,10 @@ def projected_fields(capture, record, stored=None):
                 owners = {nodes[nodes[fn["root"]]["first"]]["symbol"] for fn in capture["functions"]
                           if rebuild and fn.get("projected", {}).get("id") == record["id"]}
                 if stepped:
-                    owners |= {n["symbol"] for n in siblings(nodes[entry["root"]]["first"], nodes)
+                    # The stores of a function with its own proof belong to that proof.
+                    owners |= {n["symbol"] for fn in capture["functions"]
+                               if fn is entry or fn.get("known", {}).get("written") == record["id"]
+                               for n in siblings(nodes[fn["root"]]["first"], nodes)
                                if n["kind"] == 4 and n["type_id"] == record["id"]}
                 elif keyed or revision and components[ty]["kind"] == 6:
                     for fn in capture["functions"]:
@@ -3442,6 +3571,9 @@ def audit_inputs(kernel, signature, capture, function, target):
     for fn in capture["functions"]:
         for kind, element in fn.get("integer_slices", []):
             check_integer_slice(capture, kind, element)
+    known = audit_known(capture)
+    answers = len(params)
+    params = params + [ANSWERS] * len(known)
     ordinary = len(params)
     flags = capture.get("globals", [])
     params = params + [1] * len(flags)
@@ -3472,6 +3604,9 @@ def audit_inputs(kernel, signature, capture, function, target):
         raise ValueError("captured declaration differs from proof signature")
     env = constructor("Goose_3a_EmptyEnv")
     frame = constructor("Wasm_3a_EmptyPages" if target and target.get("empty_pages") else "Wasm_3a_BaseLocals")
+    if target is not None:
+        for i, (_, _, slot) in enumerate(known, answers):
+            frame = constructor("Wasm_3a_AnswersAt", contract_nat(slot), f"x{i}", frame)
     previous = -1
     for i, flag in enumerate(flags, ordinary):
         address = flag["address"]
@@ -3753,6 +3888,8 @@ def audit_inputs(kernel, signature, capture, function, target):
             ty = "(List -.Q2 -Nat)"
         elif t in slices or i == 0 and writer and writer.get("record"):
             ty = ROWS
+        elif t == ANSWERS:
+            ty = "Semantics_3a_Atom"
         elif t in TYPES:
             ty = "(List -.Q2 -Nat)" if memory and t == 12 else TYPES[t][1]
         else:
@@ -3764,6 +3901,9 @@ def audit_inputs(kernel, signature, capture, function, target):
         if i >= ordinary:
             index = nat(flags[i - ordinary]["slot"])
             env = constructor("Goose_3a_Bind", index, f"(Semantics_3a_bit {name})", env)
+            continue
+        if t == ANSWERS:
+            env = constructor("Goose_3a_Bind", contract_nat(known[i - answers][2]), constructor("Semantics_3a_Good", name), env)
             continue
         if (ref and i == 1) or i < len(fields):
             continue
@@ -3955,7 +4095,7 @@ def exact_checks(kernel, signature, wasm, contracts, post, walk=None, search=Non
                "(List -.Q2 -Nat)" if i in tables and packed_bytes(tables[i]) else
                ROWS if i in tables or t in slices or i == 0 and signature.get("writer", {}).get("record")
                else "Bool" if t == 1
-               else "(List -.Q2 -Nat)" if memory and t == 12 else "Nat"
+               else "(List -.Q2 -Nat)" if memory and t == 12 else "Semantics_3a_Atom" if t == ANSWERS else "Nat"
                for i, t in enumerate(params)]
     count = len(params)
 
@@ -4414,6 +4554,7 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False, p
         audit_inputs(kernel, signature, capture, function, target)
         source = (folder / "Capture.bend").read_text()
         audit_tree(kernel, source, capture["functions"])
+        audit_known_source(capture, source)
         if not slices_unchanged(capture["functions"][0], source):
             raise ValueError("unsupported slice or stored reference beside a write")
         if scope is not None:
@@ -4523,7 +4664,7 @@ def audit(folder, target, signature, function, scope, post=None, *, pin=False, p
             checks["encoded_callees_sha256"] = audit_links(
                 kernel, module, target, functions, capture.get("functions", [{}])[0].get("deep"),
                 limited_queries(capture["functions"]) if capture.get("functions") else (),
-                "record" in capture.get("functions", [{}])[0].get("emission", {}))
+                "record" in capture.get("functions", [{}])[0].get("emission", {}), capture)
         if pin:
             audit_profile(module, target, functions, signature)
         if "\nEncode_3a_scratch :" in kernel:

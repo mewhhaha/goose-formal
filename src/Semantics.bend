@@ -3245,3 +3245,118 @@ def ranked_frame(shape: Layout,arrays: Arrays,tuple: Nat,first: Nat,fixed: Nat,m
     case Good{Table{xs}} Good{Table{ys}}:
       bit(frame_allowed(shape,arrays,tuple,first,fixed,memo,tails,frames,xs,ys,start))
     case _ _: Fault{}
+
+# A call of a function that has its own proof. Nothing here says what the
+# function does. Its answers are an arbitrary list of pairs, one for each
+# tuple of arguments, and the theorem holds for every list. The check of the
+# whole module puts the answers of the called function there.
+def same_numbers(xs: List<&2,Nat>, ys: List<&2,Nat>) -> Bool:
+  match xs ys:
+    case Nil{} Nil{}: True{}
+    case x <> more y <> rest: Bool.and(Nat.is_eq(x,y),same_numbers(more,rest))
+    case _ _: False{}
+
+def same_rows(xs: List<&2,List<&2,Nat>>, ys: List<&2,List<&2,Nat>>) -> Bool:
+  match xs ys:
+    case Nil{} Nil{}: True{}
+    case x <> more y <> rest: Bool.and(same_numbers(x,y),same_rows(more,rest))
+    case _ _: False{}
+
+def same_bit(a: Bool, b: Bool) -> Bool:
+  match a b:
+    case True{} True{}: True{}
+    case False{} False{}: True{}
+    case _ _: False{}
+
+# Only the atoms that `argument` lets through can be the same.
+def same_atom(a: Atom, b: Atom) -> Bool:
+  match a b:
+    case Word{x} Word{y}: Nat.is_eq(x,y)
+    case Bit{x} Bit{y}: same_bit(x,y)
+    case Limit{s,x} Limit{t,y}: Bool.and(same_bit(s,t),Nat.is_eq(x,y))
+    case Table{x} Table{y}: same_rows(x,y)
+    case View{i,m,x} View{j,n,y}: Bool.and(Nat.is_eq(i,j),Bool.and(Nat.is_eq(m,n),same_numbers(x,y)))
+    case EmptyRecord{} EmptyRecord{}: True{}
+    case Pair{x,u} Pair{y,v}: Bool.and(same_atom(x,y),same_atom(u,v))
+    case Field{i,x,u} Field{j,y,v}: Bool.and(Nat.is_eq(i,j),Bool.and(same_atom(x,y),same_atom(u,v)))
+    case _ _: False{}
+
+def recall(answers: Atom, +given: Atom) -> Atom:
+  match answers:
+    case Pair{Pair{key,result},rest}: Bool.pick(Atom,same_atom(key,given),result,recall(rest,given))
+    case _: EmptyRecord{}
+
+# One argument or field. A buffer counts as its bytes, wherever its last
+# part came from.
+def argument(v: Value) -> Value:
+  match v:
+    case Good{Word{x}}: Good{Word{x}}
+    case Good{Bit{b}}: Good{Bit{b}}
+    case Good{Limit{s,x}}: Good{Limit{s,x}}
+    case Good{Table{rows}}: Good{Table{rows}}
+    case Good{Buffer{xs,ys}}: view(joined(xs,ys))
+    case Good{View{i,n,xs}}: Good{View{i,n,xs}}
+    case _: Fault{}
+
+# The type of an answer. It has only those fields of a record that the
+# function can change. The caller keeps the others.
+type Shape is Data:
+  Numeral{}
+  Truth{}
+  Listing{}
+  Octets{}
+  Nothing{}
+  Joint{first: Shape, second: Shape}
+  Part{key: Nat, value: Shape, rest: Shape}
+
+def answer_number(a: Atom) -> Nat:
+  match a:
+    case Word{x}: x
+    case _: 0n
+
+def answer_bit(a: Atom) -> Bool:
+  match a:
+    case Bit{b}: b
+    case _: False{}
+
+def answer_rows(a: Atom) -> List<&2,List<&2,Nat>>:
+  match a:
+    case Table{rows}: rows
+    case _: Nil{}
+
+def answer_bytes(a: Atom) -> List<&2,Nat>:
+  match a:
+    case Buffer{xs,ys}: joined(xs,ys)
+    case _: Nil{}
+
+def left_part(a: Atom) -> Atom:
+  match a:
+    case Pair{x,y}: x
+    case _: EmptyRecord{}
+
+def right_part(a: Atom) -> Atom:
+  match a:
+    case Pair{x,y}: y
+    case _: EmptyRecord{}
+
+def part_at(record: Atom, +key: Nat) -> Atom:
+  match record:
+    case Field{k,value,rest}: Bool.pick(Atom,Nat.is_eq(k,key),value,part_at(rest,key))
+    case _: EmptyRecord{}
+
+# Each part of an answer is read with a default. So the answer has a known
+# form while its parts stay unknown.
+def shaped(shape: Shape, +a: Atom) -> Atom:
+  match shape:
+    case Numeral{}: Word{answer_number(a)}
+    case Truth{}: Bit{answer_bit(a)}
+    case Listing{}: Table{answer_rows(a)}
+    case Octets{}: Buffer{answer_bytes(a),Nil{}}
+    case Nothing{}: EmptyRecord{}
+    case Joint{x,y}: Pair{shaped(x,left_part(a)),shaped(y,right_part(a))}
+    case Part{+key,value,rest}: Field{key,shaped(value,part_at(a,key)),shaped(rest,a)}
+
+def answered(+shape: Shape, answers: Value, given: Value) -> Value:
+  match answers given:
+    case Good{+known} Good{+a}: Good{shaped(shape,recall(known,a))}
+    case _ _: Fault{}
