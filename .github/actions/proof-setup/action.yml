@@ -4,6 +4,9 @@ inputs:
   job:
     description: Name of the matrix entry or job, for its own verdict records
     required: true
+  verdicts:
+    description: Artifact with the verdicts of an earlier job in this run
+    default: ''
 outputs:
   context:
     description: SHA-256 of the checked revisions, trees and run identity
@@ -103,6 +106,16 @@ runs:
         key: memo-pr-${{ hashFiles('goose-formal/tools/ci_memo.py', 'goose-formal/.github/workflows/proofs.yml', 'goose-formal/.github/actions/proof-setup/action.yml', 'goose-formal/trusted/record.py', 'goose-formal/trusted/record_later.py') }}-${{ inputs.job }}--${{ github.run_id }}-${{ github.run_attempt }}
         restore-keys: memo-pr-${{ hashFiles('goose-formal/tools/ci_memo.py', 'goose-formal/.github/workflows/proofs.yml', 'goose-formal/.github/actions/proof-setup/action.yml', 'goose-formal/trusted/record.py', 'goose-formal/trusted/record_later.py') }}-${{ inputs.job }}--
 
+    # A pattern, unlike a name, may match nothing when that job failed.
+    - name: Download the verdicts of the proofs in this run
+      if: env.CI_TOOLS_SHA256 != '' && env.CI_MEMO_REUSE == 'true' && inputs.verdicts != ''
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: ${{ inputs.verdicts }}
+        path: ${{ runner.temp }}/memo/proofs
+        merge-multiple: true
+        digest-mismatch: error
+
     - name: Record verdicts and reuse the ones with identical inputs
       if: env.CI_TOOLS_SHA256 != ''
       shell: bash
@@ -110,7 +123,7 @@ runs:
       run: |
         set -euo pipefail
         memo="$RUNNER_TEMP/memo"
-        mkdir -p "$memo/new" "$memo/store" "$memo/delta"
-        python3 tools/ci_memo.py merge "$memo/store" "$memo/delta" | tee -a "$GITHUB_STEP_SUMMARY"
+        mkdir -p "$memo/new" "$memo/store" "$memo/delta" "$memo/proofs"
+        python3 tools/ci_memo.py merge "$memo/store" "$memo/delta" "$memo/proofs" | tee -a "$GITHUB_STEP_SUMMARY"
         python3 tools/ci_memo.py install "$RUNNER_TEMP"
         printf 'CI_MEMO_NEW=%s\nCI_MEMO_STORE=%s\nCI_MEMO_LOG=%s\n' "$memo/new" "$memo/store" "$memo/log" >> "$GITHUB_ENV"

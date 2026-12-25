@@ -9,6 +9,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from tools import workers
 from trusted import modulecheck
 from trusted.kernel import digest
 
@@ -152,6 +153,10 @@ def bitmap_encoding(folder):
     print("Bend checked nine i64.ctz sites in three compiler bodies and rejected a different instruction")
 
 
+def initial_memory(report, module):
+    subprocess.run(["node", ROOT / "tests/entry.mjs", report["entry"], module.parent / "Module.wasm"], check=True)
+
+
 def check(path):
     report = json.loads(path.read_bytes())
     module = Path(report["compiler"])
@@ -162,22 +167,21 @@ def check(path):
     assert report["wasm_sha256"] == entry["wasm_sha256"]
     assert archive["ir_sha256"] == entry["ir_sha256"]
     assert sum(report["runtime_cases"].values()) == 264
-    check_group(report, module, archive)
-    bitmap_encoding(module.parent)
+    source = checkout / "selfhost/main.goose"
+    # Every check only reads the finished report and works in a folder of its own.
+    checks = [(check_group, report, module, archive), (bitmap_encoding, module.parent)]
     if report["optimization"] == 2:
         import bitmap_runtime
-        bitmap_runtime.check(module)
         import diagnostic_call
-        diagnostic_call.check(module.parent)
         import line_count
-        line_count.check(module.parent)
-        import record_diagnostic
-        record_diagnostic.check(module.parent)
         import open_calls
-        open_calls.check(checkout / "selfhost/main.goose")
+        import record_diagnostic
         import table_parameters
-        table_parameters.check(checkout / "selfhost/main.goose")
-    altered_reports(report, checkout)
+        # The longest come first.
+        checks = [(open_calls.check, source), (diagnostic_call.check, module.parent),
+                  (record_diagnostic.check, module.parent), (table_parameters.check, source), *checks,
+                  (bitmap_runtime.check, module), (line_count.check, module.parent)]
+    checks.append((altered_reports, report, checkout))
     assert entry["max_pages"] == modulecheck.SELFHOST_PAGES
     if report["self_compile"] is not None:
         # Compare actual WebAssembly memory and globals with the initializer
@@ -188,9 +192,16 @@ def check(path):
             "regions_sha256": digest(modulecheck.REGIONS.read_bytes()),
             "function_bindings": len(stats["function_names"]),
         }
-        subprocess.run(["node", ROOT / "tests/entry.mjs", report["entry"], module.parent / "Module.wasm"],
-                       check=True)
-    wrong_opcodes(checkout, report)
+        checks.append((initial_memory, report, module))
+    checks.append((wrong_opcodes, checkout, report))
+
+    def run(job):
+        fn, *args = job
+        fn(*args)
+
+    # Two at once leave room for the replay that CI runs beside them.
+    for _ in workers.settled(workers.ordered(workers.attempt(run, AssertionError), checks, 2), AssertionError):
+        pass
     print("Rejected a missing nested writer and a compiler emitting local.set for local.get.")
 
 

@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 GOOSE = ROOT.parent / "goose-to-wasm"
 BUILD = ROOT / "build"
 cli = SimpleNamespace(**runpy.run_path(str(ROOT / "gooxedo")))
-SHARDS = 9
+SHARDS = 12
 
 # Coarse scheduling hints, never proof inputs. Both hosted runs saw these
 # long dispatch-to-receipt intervals. Logging happens in request order, so
@@ -42,19 +42,77 @@ MEDIUM = {
 }
 IDENTITY = ("format", "tree", "complete", "source", "sources_sha256", "ir_sha256", "flags", "optimization",
             "wasm", "wasm_sha256", "goosew", "extractor_sha256", "bend", "bendtt")
+# Seconds of a runtime check whose changed bodies need new verdicts.
+RUNTIME_SECONDS = {
+    "cg_record_image": 480, "check_float_literal_tree": 470, "cg_byte_record": 420,
+    "check_float_constant_tree": 380, "cc_number": 260, "wa_const": 260, "check_root_index": 250,
+    "cache_sp_bytes": 240, "type_link": 240, "cc_memo_set2": 230, "wb_i32": 220, "check_bottom": 200,
+    "cc_array_value_ref": 200, "cc_relative_fields": 190, "check_literal_scalar": 190, "opt_add_guard_raw": 190,
+    "cc_emit_local_field_store": 180, "check_literal_tree": 180, "driver_size": 180, "expansion_query": 180,
+    "cc_fixed_storage": 170, "check_resolve_component": 170, "cc_needs_clone": 160, "cc_region_width": 160,
+    "cc_variable_prefix_frame": 160, "driver_set_target": 160, "cg_wire_advance": 150, "cc_u64": 140,
+    "cg_const_integer": 140, "cg_frame_owner": 140, "cg_scan_node_flag": 140, "cc_relative_tail_struct": 180, "cc_frame_size": 420, "cc_root_component_size": 420, "driver_set_color": 140,
+    "driver_set_error_format": 140, "cg_scan_capture_edge": 120, "check_align": 120, "check_root_head": 120,
+    "life_leaf_offered": 120, "life_par_set_wl_r2s": 120, "life_par_ss_set": 120, "opt_add_nonneg": 120,
+    "opt_mul_safe": 120, "validation_fresh_local": 120, "cc_region_call": 110, "cc_self_relative_image": 110,
+    "cg_heap_expr_mentions_sym": 110, "cg_memo_write": 110, "cg_scan_region": 110, "check_copy_roots": 110,
+    "opt_index_key_into": 110, "wb_i64": 110, "cc_region_argument": 100, "cc_temporary_ref": 100,
+    "cg_scale_index": 100, "cg_scan_edge": 100, "check_in_defer_body": 100, "operation_array_operand": 100,
+    "set_node_float": 100, "validation_contains_binding": 100, "wb_signed_op": 100, "cc_stage_kind": 90,
+    "cc_undef": 90, "check_add_root": 90, "life_next_live": 90, "life_push_future": 90,
+    "push_instantiation": 90, "wa_add": 90, "cc_self_run": 80, "cg_result_types": 80,
+    "life_effect_recursive": 80, "life_next_holder": 80, "life_next_local_holder": 80, "parse_trusted": 80,
+    "token_ident_key": 80, "cg_vector_offset": 70, "driver_number": 70, "life_isl_enc_cls_ord": 70,
+    "opt_sym_const_ub": 70, "set_token_float": 70, "wc_store": 70, "cache_get_u32": 60, "cc_restore": 60,
+    "cc_type": 60, "cg_replayable": 60, "gp_grow_nodes": 60, "life_paged_get": 60, "life_watch_decode_lsym": 60,
+    "lin_is_storage_place": 60, "opt_array_path_into": 60, "wc_load": 60, "cc_cursor_symbol": 50,
+    "gp_grow_cc_results": 50, "gp_grow_cg_body_results": 50, "gp_grow_cg_scan_results": 50,
+    "gp_grow_cg_symbol_ids": 50, "gp_grow_check_scope_column": 50, "gp_grow_opt_body_results": 50,
+    "gp_grow_opt_fact_deltas": 50, "gp_grow_opt_i32": 50, "gp_grow_parse_imports": 50, "gp_grow_u8": 50,
+    "life_leaf_offered_in": 50, "opt_len_target_into": 50, "wchk_op_bucket_key": 50, "cache_get_u8": 40,
+    "cc_memo_prepare": 40, "cc_ref_start": 40, "cc_ref_temp": 40, "cc_set": 60, "cc_run_reference": 40, "cc_split_match": 40,
+    "cc_zero_initializer": 40, "cg_allocator_body": 40, "cg_decl_diverges": 40, "cg_float_wrap_body": 40,
+    "cg_header_publish_body": 40, "cg_prefix_mapping_body": 40, "cg_scan_patch": 40, "cg_tee": 40,
+    "check_numeric_value_type": 40, "gp_grow_cg_fixups": 40, "gp_grow_opt_proofs": 40,
+    "life_kill_matches_root": 40, "parse_at_const_assert": 40, "parse_find_ns_alias": 40, "wb_slice_s": 40,
+    "append_child": 30, "cc_match_bytes": 30, "cg_hoist_array_types_disjoint": 30, "cg_record": 30,
+    "cg_resolver_body": 30, "cg_save": 30, "cg_set": 30, "check_constant_wrap": 30, "check_list_push": 30,
+    "gp_grow_cc_edges": 30, "gp_grow_cg_calls": 30, "gp_grow_cg_reqs": 30, "gp_grow_parse_idents": 30,
+    "life_assume_meta": 30, "life_field_killed": 30, "life_has_class_root": 30, "life_isl_can_decode_root": 30,
+    "life_root_class": 30, "operation_field_operand": 30, "opt_bound_proven": 30, "opt_has_nonneg": 30,
+    "opt_pool_path": 30, "opt_unwrap_wide_cast": 30, "validation_array_type": 30, "validation_zero_layout": 30,
+    "wchk_type_is_unlaid": 30, "cache_sip_round": 20, "cache_sp_i64": 20, "cc_memo_set_bool": 20,
+    "cc_parallel_range_name": 20, "cg_call_sroa_return": 20, "cg_control": 20, "cg_fresh_aggregate_expr": 20,
+    "cg_get": 20, "cg_named_prefix": 20, "cg_record_initializer": 20, "cg_scalar_only_import": 20,
+    "cg_temp_node_pins": 20, "check_init_binding": 20, "check_need_active": 20, "check_reference_kind": 20,
+    "driver_help": 20, "gp_grow_cc_names": 20, "gp_grow_cg_scan_patches": 20, "gp_grow_opt_u8": 20,
+    "gp_grow_tokens": 20, "life_assume_hash": 20, "life_frame_for": 20, "life_has_bytes": 20,
+    "life_par_sr_get": 20, "life_par_ss_get": 20, "life_reached": 20, "life_set_has_nonstatic": 20,
+    "life_set_kept": 20, "life_slice_slot_params": 20, "life_storage_path": 20, "lin_var_named": 20,
+    "opt_array_element": 20, "opt_key_unsigned_raw": 20, "opt_mapped_symbol": 20, "parse_link": 20,
+    "source_blessed": 20, "source_shader_stage": 20, "wb_slice_u": 20,
+    "cg_ws_push_unique_res": 30, "ws_push_unique_i32": 30, "ws_specs_same_order": 20, "ww": 20,
+}
 
 
 def cost(name):
     return 6 if name in SLOW else 3 if name in MEDIUM else 1
 
 
-def balance(names, shards, cost):
-    """Assign the most expensive names first, each to the lightest group."""
-    loads = [0] * shards
+def partition(names):
+    """Give each function one shard. CI uses the same shards for the runtime checks.
+
+    They follow the proofs and look up their verdicts, so balance both costs.
+    """
+    costs = {name: (cost(name), RUNTIME_SECONDS.get(name, 2)) for name in names}
+    whole = [sum(column) for column in zip(*costs.values())]
+    share = {name: [part / total for part, total in zip(costs[name], whole)] for name in names}
+    loads = [[0, 0] for _ in range(SHARDS)]
     owner = {}
-    for name in sorted(names, key=cost, reverse=True):
-        i = min(range(shards), key=loads.__getitem__)
-        loads[i] += cost(name)
+    for name in sorted(names, key=lambda name: max(share[name]), reverse=True):
+        after = [[load + part for load, part in zip(row, share[name])] for row in loads]
+        i = min(range(SHARDS), key=lambda i: (max(after[i]), sum(after[i])))
+        loads[i] = after[i]
         owner[name] = i
     return owner
 
@@ -65,7 +123,7 @@ def plan():
     if len(set(names)) != len(names) or len(names) < SHARDS:
         raise ValueError("expected a nonempty partition of unique compiler names")
     # Materialize in original proof-plan order.
-    owner = balance(names, SHARDS, cost)
+    owner = partition(names)
     return {f"compiler-{i + 1}": [n for n in names if owner[n] == i] for i in range(SHARDS)}
 
 
@@ -206,8 +264,27 @@ def check(parts):
 
     # Snapshot the outer report and linked module just as manifest.load_archive does.
     # All local CLI invocations still perform the entire replay on one machine.
+    snapshots = {file: file.read_bytes() for file in (report, path)}
+    # The checks with changed reports and compilers only read the finished
+    # report. They overlap the replay, and both must succeed.
+    negatives = subprocess.Popen(["python3", "tools/ci_timing.py", "compiler-negatives",
+                                  "python3", "tests/compiler.py", report])
+    try:
+        replay(report, path, index, requests, snapshots, source, folder)
+        if negatives.wait():
+            raise ValueError("the checks with changed reports failed")
+    finally:
+        negatives.kill()
+        negatives.wait()
+    summary = manifest.summarize(folder, index, json.loads(snapshots[report])["calls"], "full")
+    (BUILD / "ci/manifest.json").write_text(json.dumps(summary, indent=2) + "\n")
+    subprocess.run(["bash", "tools/ci_serial.sh", "parallel-coverage", report], check=True)
+    if any(file.read_bytes() != data for file, data in snapshots.items()):
+        raise ValueError("receipt changed during coverage checks")
+
+
+def replay(report, path, index, requests, snapshots, source, folder):
     with ci_timing.phase("compiler-report-replay"):
-        snapshots = {file: file.read_bytes() for file in (report, path)}
         saved = json.loads(snapshots[report], object_pairs_hook=unique_keys)
         cli.compare(modulecheck.COMPILER_REPORT, saved["format"], "compiler report format")
         inputs = cli.compiler_report_inputs(saved, GOOSE)
@@ -223,8 +300,3 @@ def check(parts):
         del fresh
         if any(file.read_bytes() != data for file, data in snapshots.items()):
             raise ValueError("receipt changed during replay")
-    summary = manifest.summarize(folder, index, saved["calls"], "full")
-    (BUILD / "ci/manifest.json").write_text(json.dumps(summary, indent=2) + "\n")
-    subprocess.run(["bash", "tools/ci_serial.sh", "parallel-coverage", report], check=True)
-    if any(file.read_bytes() != data for file, data in snapshots.items()):
-        raise ValueError("receipt changed during coverage checks")
