@@ -9473,6 +9473,8 @@ type Plan is Data:
   # parameter then sees the header as the new part shows it.
   Rebind{part: Section, param: Nat, at: Nat, rest: Plan}
   Within{inside: Plan, rest: Plan}
+  # Both arms of a condition, each with a plan of its own.
+  Between{yes: Plan, no: Plan, rest: Plan}
   # Run a callee alone, on the fields that it borrows. The room is the
   # number of bytes that it may append.
   LendEvents{want: List<&2,Nat>, room: Nat, rest: Plan}
@@ -10164,6 +10166,8 @@ type Landing is Data:
 
 type Phase is Data:
   Active{flow: Flow, part: Section, top: Nat, room: Nat}
+  # The code and the plan of the walk are those of the first arm.
+  Deciding{test: Bool, no: Code, other: Plan, locals: Locals, state: State, part: Section, top: Nat, room: Nat}
   Settling{result: Settled, part: Section, stack: Stack, locals: Locals}
   # No part is open.
   Resting{stack: Stack, locals: Locals, top: Nat, room: Nat}
@@ -10174,6 +10178,8 @@ type Phase is Data:
 type Route is Data:
   # The operands below a block come back when it is left.
   Route{code: Code, plan: Plan, below: Stack}
+  # The same behind arms that leave one value. No branch leads there.
+  Answer{code: Code, plan: Plan, below: Stack}
 
 type Walk is Data:
   Walk{phase: Phase, code: Code, plan: Plan, rest: List<&2,Route>}
@@ -10182,11 +10188,13 @@ def frameless_routes(rest: List<&2,Route>) -> List<&2,Route>:
   match rest:
     case Nil{}: Nil{}
     case Route{code,plan,under} <> more: Route{code,plan,frameless_stack(under)} <> frameless_routes(more)
+    case Answer{code,plan,under} <> more: Answer{code,plan,frameless_stack(under)} <> frameless_routes(more)
 
 def routes_frameless(rest: List<&2,Route>) -> Bool:
   match rest:
     case Nil{}: True{}
     case Route{code,plan,under} <> more: Bool.and(frameless(code),routes_frameless(more))
+    case Answer{code,plan,under} <> more: Bool.and(frameless(code),routes_frameless(more))
 
 def broken() -> Walk:
   Walk{Broken{},End{},Arrived{},Nil{}}
@@ -10221,6 +10229,12 @@ def spares(plan: Plan, +code: Code, +calm: Bool) -> Bool:
       Bool.and(spares(inside,body,Bool.and(calm,frameless(tail))),spares(rest,tail,calm))
     case Within{inside,rest} IfVoid{+yes,+tail}:
       Bool.and(spares(inside,yes,Bool.and(calm,frameless(tail))),spares(rest,tail,calm))
+    case Between{yes,no,rest} IfElse{+a,+b,+tail}:
+      +still = Bool.and(calm,frameless(tail))
+      Bool.and(Bool.and(spares(yes,a,still),spares(no,b,still)),spares(rest,tail,calm))
+    case Between{yes,no,rest} If32{+a,+b,+tail}:
+      +still = Bool.and(calm,frameless(tail))
+      Bool.and(Bool.and(spares(yes,a,still),spares(no,b,still)),spares(rest,tail,calm))
     case LendWhole{want,keys,free,k,own,rest} Call{i,n,fn,+tail}: spares(rest,tail,calm)
     case LendSlices{slices,LendWhole{want,keys,free,k,own,rest}} Call{i,n,fn,+tail}: spares(rest,tail,calm)
     case _ code: Bool.and(frameless(code),Bool.or(calm,Bool.not(pops(code))))
@@ -10229,6 +10243,7 @@ def routes_spare(rest: List<&2,Route>) -> Bool:
   match rest:
     case Nil{}: True{}
     case Route{+code,plan,under} <> +more: Bool.and(spares(plan,code,routes_frameless(more)),routes_spare(more))
+    case Answer{+code,plan,under} <> +more: Bool.and(spares(plan,code,routes_frameless(more)),routes_spare(more))
 
 # From here on no frame address is left that a store accepts, and none can
 # be made, because nothing that follows asks for the stack pointer, except
@@ -10490,11 +10505,30 @@ def lend_fits(plan: Plan, code: Code, top: Nat, room: Nat, limit: Nat) -> Bool:
     case Call{i,n,fn,tail}: Bool.and(Nat.is_le(lent_room(plan),room),Nat.is_le(Nat.add(top,stack_need(fn)),limit))
     case _: False{}
 
+# An arm of a condition with a result leaves one value.
+def left_resting(s: Stack, under: Stack, ls: Locals, top: Nat, room: Nat, code: Code, plan: Plan, rest: List<&2,Route>) -> Walk:
+  match s:
+    case Push{v,EmptyStack{}}: Walk{Resting{Push{v,under},ls,top,room},code,plan,rest}
+    case _: broken()
+
+def left_active(s: Stack, under: Stack, ls: Locals, st: State, part: Section, top: Nat, room: Nat,
+                code: Code, plan: Plan, rest: List<&2,Route>) -> Walk:
+  match s:
+    case Push{v,EmptyStack{}}: Walk{Active{Run{ls,Push{v,under},st},part,top,room},code,plan,rest}
+    case _: broken()
+
+def decide(s: Stack, no: Code, other: Plan, ls: Locals, st: State, part: Section, top: Nat, room: Nat,
+           yes: Code, plan: Plan, rest: List<&2,Route>) -> Walk:
+  match s:
+    case Push{Flag{b},under}: Walk{Deciding{b,no,other,ls,st,part,top,room},yes,plan,rest}
+    case _: broken()
+
 # Nothing is open, and every write so far is part of the fields.
 def resting_step(+plan: Plan, +code: Code, +more: List<&2,Route>, +s: Stack, +ls: Locals, +top: Nat, +room: Nat,
                  +r: Nat, +fields: Slot, +m: Nat, limit: Nat) -> Walk:
   match plan code more:
     case Arrived{} End{} Route{next,then,under} <> others: left_empty(s,Walk{Resting{under,ls,top,room},next,then,others})
+    case Arrived{} End{} Answer{next,then,under} <> others: left_resting(s,under,ls,top,room,next,then,others)
     case Switch{+part,rest} code more:
       record = open_record(part,r,fields,room)
       f : Flow = Run{opened_locals(ls,record,open_output(part,fields,room)),opened_stack(s),open_state(part,fields,top,room)}
@@ -10518,6 +10552,11 @@ def active_step(plan: Plan, +code: Code, more: List<&2,Route>, +part: Section, +
       Walk{Active{part_exec(part,first_nodes(n,code),Run{ls,s,st},m,live_top(st)),part,top,room},next_nodes(n,code),rest,more}
     case Arrived{} End{} Route{next,then,under} <> others:
       left_empty(s,Walk{Active{Run{ls,under,st},part,top,room},next,then,others})
+    case Arrived{} End{} Answer{next,then,under} <> others: left_active(s,under,ls,st,part,top,room,next,then,others)
+    case Between{a,b,rest} IfElse{yes,no,tail} more:
+      decide(s,no,b,ls,st,part,top,room,yes,a,Route{tail,rest,numbers(below(1n,s))} <> more)
+    case Between{a,b,rest} If32{yes,no,tail} more:
+      decide(s,no,b,ls,st,part,top,room,yes,a,Answer{tail,rest,numbers(below(1n,s))} <> more)
     case Within{inside,rest} Block{body,tail} more:
       Walk{Active{Run{ls,EmptyStack{},st},part,top,room},body,inside,Route{tail,rest,numbers(s)} <> more}
     case Within{inside,rest} IfVoid{yes,tail} more:
@@ -10529,6 +10568,8 @@ def active_jump(depth: Nat, more: List<&2,Route>, part: Section, ls: Locals, st:
   match depth more:
     case 0n Route{next,then,under} <> others: Walk{Active{Run{ls,under,st},part,top,room},next,then,others}
     case 1n+d Route{next,then,under} <> others: Walk{Active{Jump{d,ls,st},part,top,room},End{},Arrived{},others}
+    case 0n Answer{next,then,under} <> others: broken()
+    case 1n+d Answer{next,then,under} <> others: Walk{Active{Jump{d,ls,st},part,top,room},End{},Arrived{},others}
     case _ Nil{}: broken()
 
 # An upper bound of the visits. Every instruction can fork at most once.
@@ -10552,6 +10593,7 @@ def plan_size(plan: Plan) -> Nat:
     case Rebind{part,i,at,rest}: 4n+plan_size(rest)
     case LendSlices{slices,call}: plan_size(call)
     case Within{inside,rest}: 1n+Nat.add(plan_size(inside),plan_size(rest))
+    case Between{yes,no,rest}: 4n+Nat.add(plan_size(yes),Nat.add(plan_size(no),plan_size(rest)))
     case LendEvents{want,k,rest}: 4n+plan_size(rest)
     case LendSaved{want,k,rest}: 4n+plan_size(rest)
     case LendLocal{locals,rest}: 4n+plan_size(rest)
@@ -10566,6 +10608,9 @@ def procedure_run(depth: Nat, fuel: Nat, walk: Walk, +r: Nat, +fields: Slot, +ke
     case +depth 1n++n Walk{Active{Fork{b,yes,no},+part,+top,+room},+code,+plan,+rest}:
       S.choose(S.bit(b),procedure_run(depth,n,Walk{Active{yes,part,top,room},code,plan,rest},r,fields,keys,m,limit),
         procedure_run(depth,n,Walk{Active{no,part,top,room},code,plan,rest},r,fields,keys,m,limit))
+    case +depth 1n++n Walk{Deciding{b,no,other,+ls,+st,+part,+top,+room},yes,plan,+rest}:
+      S.choose(S.bit(b),procedure_run(depth,n,Walk{Active{Run{ls,EmptyStack{},st},part,top,room},yes,plan,rest},r,fields,keys,m,limit),
+        procedure_run(depth,n,Walk{Active{Run{ls,EmptyStack{},st},part,top,room},no,other,rest},r,fields,keys,m,limit))
     case depth 1n+n Walk{Active{Run{ls,s,st},part,top,room},code,plan,rest}:
       procedure_run(depth,n,active_step(plan,code,rest,part,ls,s,st,top,room,m),r,fields,keys,m,limit)
     case depth 1n+n Walk{Active{Jump{d,ls,st},part,top,room},code,plan,rest}:
@@ -10606,6 +10651,9 @@ def looped_run(depth: Nat, fuel: Nat, walk: Walk, +r: Nat, +fields: Slot, +keys:
     case +depth +n Walk{Active{Fork{b,yes,no},+part,+top,+room},+code,+plan,+rest}:
       S.choose(S.bit(b),looped_run(depth,n,Walk{Active{yes,part,top,room},code,plan,rest},r,fields,keys,m,limit),
         looped_run(depth,n,Walk{Active{no,part,top,room},code,plan,rest},r,fields,keys,m,limit))
+    case +depth 1n++n Walk{Deciding{b,no,other,+ls,+st,+part,+top,+room},yes,plan,+rest}:
+      S.choose(S.bit(b),looped_run(depth,n,Walk{Active{Run{ls,EmptyStack{},st},part,top,room},yes,plan,rest},r,fields,keys,m,limit),
+        looped_run(depth,n,Walk{Active{Run{ls,EmptyStack{},st},part,top,room},no,other,rest},r,fields,keys,m,limit))
     case depth 1n+n Walk{Active{Run{ls,s,st},part,top,room},code,plan,rest}:
       looped_run(depth,n,active_step(plan,code,rest,part,ls,s,st,top,room,m),r,fields,keys,m,limit)
     case depth 1n+n Walk{Active{Jump{d,ls,st},part,top,room},code,plan,rest}:

@@ -319,27 +319,36 @@ class Planner:
             if HOLDING in parts:
                 # The frame is closed in a part of its own.
                 self.idle = READING
-            published, loaded, inside = trace.published, trace.loaded, None
+            published, loaded, inside, arms = trace.published, trace.loaded, None, None
             lent = self.lent(node)
             if loops(node) and not trace.stored:
                 parts = [READING]
             elif lent is None and (len(parts) > 1 or self.calls(node)):
-                if node[0] not in ("Block", "IfVoid"):
+                if node[0] not in ("Block", "IfVoid", "IfElse", "If32"):
                     raise Unplanned(f"a {node[0]} writes several parts")
                 trace.locals, trace.stack = before
                 body = nodes(node[1])
                 if node[0] == "IfVoid":
                     body = [["Step", ["Eqz32"]], ["Step", ["BrIf", 0]]] + body
-                kept = trace.stack[:-1] if node[0] == "IfVoid" else list(trace.stack)
-                inside = self.items(body)
-                trace.stack = kept
+                kept = list(trace.stack) if node[0] == "Block" else trace.stack[:-1]
+                if node[0] in ("IfElse", "If32"):
+                    arms, result = [], NOTHING
+                    for arm in node[1:]:
+                        trace.stack = []
+                        arms.append(self.items(nodes(arm)))
+                        result = result or trace.pop()
+                    inside = arms[0] + arms[1]
+                    trace.stack = kept + [result] * (node[0] == "If32")
+                else:
+                    inside = self.items(body)
+                    trace.stack = kept
             # The locals that hold the address of a table's header before the node.
             headers = {i: v[1] for i, v in before[0].items() if v and v[0] == "at" and v[2:] == (False,)}
             # The locals that hold the address of a row, which only the open part knows.
             rows = {i for i, v in before[0].items() if v and v[0] == "at" and v[3:] == ("rows",)}
             if node[0] == "Step" and node[1][0] in ("Set", "Tee"):
                 self.stored.add(node[1][1])
-            found.append({"height": height, "parts": parts, "uses": uses, "inside": inside, "lent": lent,
+            found.append({"height": height, "parts": parts, "uses": uses, "inside": inside, "arms": arms, "lent": lent,
                           "headers": headers, "rows": rows, "published": published, "loaded": loaded, "stored": set(self.stored), "mentions": list(mentions(node))})
         if code and code[-1][0] in ("Block", "IfVoid") and loops(code[-1]):
             # The copies of a loop end in an empty block, see W.behind.
@@ -488,6 +497,13 @@ class Planner:
                     steps.append(["Lend", item["lent"]])
                     for field, n in item["lent"]["rows"].items():
                         self.opened[field] = self.opened.get(field, 0) + n
+                elif item["arms"]:
+                    # Only an open part decides. Both arms start with it.
+                    if part is None:
+                        part = self.first(item["inside"]) or self.quiet
+                        switch(part, i)
+                    later = [m for x in items[i + 1:] for m in x["mentions"]] + list(after)
+                    steps.append(["Between", [self.steps(arm, part, code, later)[0] for arm in item["arms"]]])
                 else:
                     later = [m for x in items[i + 1:] for m in x["mentions"]] + list(after)
                     inner, _ = self.steps(item["inside"], part, code, later)
@@ -523,6 +539,8 @@ def term(steps):
             out = f"W.Rebind{{{opening(part)}, {natural(i)}, {natural(at)}, {out}}}"
         elif kind == "Within":
             out = f"W.Within{{{term(value)}, {out}}}"
+        elif kind == "Between":
+            out = f"W.Between{{{term(value[0])}, {term(value[1])}, {out}}}"
         else:
             out = f"W.{value['name']}{{{', '.join([*value['operands'], out])}}}"
             if value.get("slices"):
