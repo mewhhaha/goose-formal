@@ -114,6 +114,9 @@ class Trace:
         self.published = None
         # Whether the frame holds a copy of a row that later stores can change.
         self.kept = False
+        # Whether a row was stored to the frame and not copied yet, and whether
+        # the same row was copied from there more than once.
+        self.fresh, self.reused = False, False
         # Whether a followed node read a table of another record, or a number.
         self.loaded = False
 
@@ -141,6 +144,7 @@ class Trace:
             elif address and address[0] == "record":
                 writes.append(CELLS if self.rows else SCALARS)
             elif address and address[0] == "frame":
+                self.fresh = True
                 writes.append(HOLDING if self.kept else FRAME)
                 if self.kept:
                     self.published = HOLDING
@@ -158,6 +162,11 @@ class Trace:
                     writes.append(BYTES)
                 else:
                     writes.append(("Dropping" if value and value[0] == "at" and value[2] else "Growing", field))
+
+        def taken(source):
+            if self.rows and source and source[0] == "frame":
+                self.reused |= not self.fresh
+                self.fresh = False
 
         if name == "Call":
             index, arity = node[1][1] + (node[1][2] << 7), node[2]
@@ -239,9 +248,11 @@ class Trace:
                 self.stack += [source, NOTHING]
                 return self.follow(["Step", ["Copy"]])
             store(self.pop(), source)
+            taken(source)
         elif kind == "Copy" and self.rows and self.replaces():
             _, source, target = self.pop(), self.pop(), self.pop()
             writes.append(("Placing", target[1]))
+            taken(source)
             use(target)
             use(source)
             self.stored, self.published = True, target[1]
@@ -249,10 +260,13 @@ class Trace:
             _, source, target = self.pop(), self.pop(), self.pop()
             writes.append(HOLDING)
             use(source)
+            self.fresh = True
             self.kept, self.published = True, HOLDING
         elif kind in ("Copy", "Fill"):
             _, source, target = self.pop(), self.pop(), self.pop()
             store(target, source if kind == "Copy" else NOTHING)
+            if kind == "Copy" and not (target and target[0] == "frame"):
+                taken(source)
         elif kind in POP:
             use(self.pop())
             if kind == "WriteFrame":
@@ -436,7 +450,9 @@ class Planner:
 
     def wanted(self, run, k, part):
         """The next item that needs another part than the open one, and that part."""
-        done = False
+        # A part replaces one row. The next one needs a part of its own.
+        done = (k > 0 and part is not None and part[0] == "Placing" and run[k - 1]["published"] == part[1]
+                and next((i["parts"][0] for i in run[k:] if i["parts"]), None) == part)
         for n in range(k, len(run)):
             item = run[n]
             # A kept row stays open until its last change.
@@ -623,14 +639,19 @@ def plan(captured, bodies, located, indices, main, space, frames, moved=None):
                 name = names[index]
                 callees[index] = "query" if "known" in located[index][1] else "resolve" if name.startswith("$resolve") else inlined(index) or "none"
         positions = record_positions(fn)
-        planner = Planner(tables, callees, positions[record_output(fn)] - hidden, "steps" in emission, (moved or {}).items(),
-                          {offsets[f["ordinal"]] for f in captured.written_fields if f.get("table", {}).get("mode") == "inline"},
-                          bool(functions[0].get("loops")))
-        if "same" in fn:
-            planner.trace.locals[fn["same"][0]] = ("at", offsets[fn["same"][1]], False)
-        for i in joined_records(fn):
-            planner.trace.locals[positions[i]] = ("record", offset_base(fn, i))
-        items = planner.items(nodes(parse(bodies[compiled].code)))
+        for keep in (False, True):
+            planner = Planner(tables, callees, positions[record_output(fn)] - hidden, "steps" in emission, (moved or {}).items(),
+                              {offsets[f["ordinal"]] for f in captured.written_fields if f.get("table", {}).get("mode") == "inline"},
+                              bool(functions[0].get("loops")))
+            if "same" in fn:
+                planner.trace.locals[fn["same"][0]] = ("at", offsets[fn["same"][1]], False)
+            for i in joined_records(fn):
+                planner.trace.locals[positions[i]] = ("record", offset_base(fn, i))
+            planner.trace.kept = keep
+            items = planner.items(nodes(parse(bodies[compiled].code)))
+            if not planner.trace.reused:
+                break
+            # A row that the function builds once and copies twice has a part of its own.
         planner.place_frame(items, None)
         steps, _ = planner.steps(items, None, code)
         steps = term(steps)
