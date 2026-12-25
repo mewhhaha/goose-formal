@@ -113,6 +113,10 @@ const UPDATES = {
     remove(b, "guards", "glen", g => g.sym === x);
     remove(b, "nums", "nlen", n => n.value === x);
   },
+  tidy(b, x) {
+    remove(b, "nums", "nlen", n => n.value === x);
+    UPDATES.kill(b);
+  },
   drain(s, end) {
     while (s.used > end) {
       less(s, "used");
