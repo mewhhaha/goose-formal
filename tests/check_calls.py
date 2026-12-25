@@ -10,6 +10,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools.check_calls import canonical, problems
+from tools.specializations import inspect_calls
 from trusted import modulecheck
 from trusted.capture import behind_rows
 
@@ -126,6 +127,16 @@ class CallConditions(unittest.TestCase):
 
             found = summary()
             self.assertEqual((found["pairs"], found["row_query"]), (2, 2))
+            # The list of generated functions leaves such queries out, as the report does.
+            report, archive = Path(folder) / "manifest.json", dict(functions=[dict(
+                root=10, function="f1", receipt_sha256=hashlib.sha256(path.read_bytes()).hexdigest())])
+            calls = [dict(root=root, function=f"f{root // 10}", status="row query") for root in (20, 30)]
+            report.write_text(json.dumps(dict(functions=[dict(root=10, captured_calls=calls)])))
+            self.assertEqual(inspect_calls(report, Path(folder) / "module.json", archive, None, None, {}), [])
+            calls[1]["status"] = "outside plan"
+            report.write_text(json.dumps(dict(functions=[dict(root=10, captured_calls=calls)])))
+            with self.assertRaisesRegex(ValueError, "outside-plan calls"):
+                inspect_calls(report, Path(folder) / "module.json", archive, None, None, {})
             with self.assertRaisesRegex(ValueError, "no statement of when there is an answer"):
                 summary(partial=True)
 
