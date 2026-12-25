@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 const BLOCK = 11, NAME = 17, UNARY = 18, MEMBER = 21, INDEX = 22, SLICE = 23, IF = 27, LOOP = 30, MATCH = 31;
 const VOID = 1, I64 = 5, TIMES = 23, TYPE_ARRAY = 5, TYPE_SLICE = 6, REF = 7, STRUCT = 8, ENUM = 9, TUPLE = 13;
-const PAD = 524288, CONTEXT = 34359738368, HIDDEN = 2 ** 55, TYPE_U16 = 7, EXTRA = 2 ** 47;
+const PAD = 524288, CONTEXT = 34359738368, HIDDEN = 2 ** 55, TYPE_U16 = 7, EXTRA = 2 ** 47, VARIABLE = 2 ** 31;
 
 class Cycle extends Error {}
 
@@ -513,6 +513,17 @@ export const loopFunctions = {
     answer(_, text) {
       const hex = /^0[xX]/.test(text), digits = /^[0-9a-f_]*/i.exec(String(text).slice(hex ? 2 : 0))[0].replaceAll("_", "");
       return word(BigInt(hex ? `0x${digits || 0}` : /^[0-9]*/.exec(digits)[0] || 0));
+    },
+  },
+  cg_variant_result: {
+    columns: {kind: [REF, REF, STRUCT, STRUCT, ENUM], element: [0, 1, 2, 3, 4], flags: [0, VARIABLE, VARIABLE], pool: [-1, 0, 1, 2, 3, 7],
+              declaration: [0, 1]},
+    answer({types}, natural, target) {
+      const step = limited(), kind = id => id < 0 || id >= types.length ? 0 : types[id].kind;
+      let from = natural;
+      while (kind(from) === REF) { step(); from = types[from].element; }
+      if (kind(target) !== ENUM || !(types[target].flags & VARIABLE) || kind(from) !== STRUCT || types[from].pool < 0) return -1;
+      return at(types, types[from].pool).declaration === types[target].declaration ? types[from].declaration : -1;
     },
   },
   cg_slot_at: {

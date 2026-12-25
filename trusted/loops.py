@@ -160,6 +160,11 @@ def local_width(code):
     return max((int(i) + 1 for i in re.findall(r"W\.(?:Get|Set|Tee|Ones64)\{([0-9]+)n\}", code)), default=0)
 
 
+def own_loops(entry):
+    """Test whether a captured function has a loop of its own, not only calls of functions with loops."""
+    return any("callee" not in item for item in entry.get("loops", ()))
+
+
 def write_limits(target, limits, callees, *, call, number, plus):
     """Write the last three arguments of W.looped: the width, W.Trips and W.Callees.
 

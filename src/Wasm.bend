@@ -2176,6 +2176,52 @@ def changed_slice(+changed: Slot, fields: Slot, +key: Nat) -> Slot:
         keep_field(offset,ordinal,value,changed_slice(changed,rest,key)))
     case _: Unknown{}
 
+# A layout names every byte of a packed row when each column starts where
+# the last one ends and the end is the stride. Then no field can be missing.
+def names_every_byte(columns: Slot, +at: Nat, +stride: Nat) -> Bool:
+  match columns:
+    case Column{off,key,kind,more}:
+      Bool.and(Nat.is_eq(off,at),names_every_byte(more,Nat.add(at,column_size(kind)),stride))
+    case _: Nat.is_eq(at,stride)
+
+# Row i takes every column of a row that was read before the first change.
+def moved_row(columns: Slot, +i: Nat, +row: List<&2,Nat>, xs: List<&2,List<&2,Nat>>) -> List<&2,List<&2,Nat>>:
+  match columns:
+    case Column{off,+key,kind,more}: moved_row(more,i,row,S.replaced(xs,i,key,S.cell(row,key)))
+    case _: xs
+
+def copied_rows(columns: Slot, +i: Nat, +j: Nat, +xs: List<&2,List<&2,Nat>>) -> List<&2,List<&2,Nat>>:
+  moved_row(columns,i,S.row_at(xs,j),xs)
+
+def copy_rows(+i: Nat, +j: Nat, offset: Nat, ordinal: Nat, value: Slot, rest: Slot) -> Slot:
+  match value:
+    case Rows{ptr,stride,SliceAt{pos,+columns},xs}:
+      Entry{offset,ordinal,Rows{ptr,stride,SliceAt{pos,columns},copied_rows(columns,i,j,xs)},rest}
+    case Inline{Rows{ptr,stride,SliceAt{pos,+columns},xs}}:
+      Entry{offset,ordinal,Inline{Rows{ptr,stride,SliceAt{pos,columns},copied_rows(columns,i,j,xs)}},rest}
+    case Header{h,Rows{ptr,stride,SliceAt{pos,+columns},xs}}:
+      Entry{offset,ordinal,Header{h,Rows{ptr,stride,SliceAt{pos,columns},copied_rows(columns,i,j,xs)}},rest}
+    case _: Unknown{}
+
+def copy_in_table(+i: Nat, +j: Nat, fields: Slot, +key: Nat) -> Slot:
+  match fields:
+    case Entry{+offset,+ordinal,+value,+rest}:
+      Bool.pick(Slot,Nat.is_eq(key,offset),
+        copy_rows(i,j,offset,ordinal,value,rest),
+        keep_field(offset,ordinal,value,copy_in_table(i,j,rest,key)))
+    case _: Unknown{}
+
+# memory.copy between two rows of one table. Both addresses had their
+# bounds checked when they were made. The rows may be the same one.
+def copy_existing(from: Slot, to: Slot, +j: Nat, +i: Nat, +size: Nat, +stride: Nat, width: Nat,
+                  sp: Slot, fields: Slot, ls: Locals, s: Stack) -> Flow:
+  match from to:
+    case SliceAt{+key,+columns} SliceAt{other,_}:
+      ok = Bool.and(Nat.is_eq(size,stride),Bool.and(Nat.is_eq(width,stride),
+        Bool.and(Nat.is_eq(key,other),names_every_byte(columns,0n,stride))))
+      Fork{ok,stored(copy_in_table(i,j,fields,key),sp,ls,s),Trap{}}
+    case _ _: Trap{}
+
 # An i64.const -1 stays in its compact form up to this store.
 def slice_word(v: Slot, descriptor: Slot) -> Slot:
   match v descriptor:
@@ -2492,6 +2538,10 @@ def step_with(i: Instr, stack: Stack, +ls: Locals, +state: State, m: Nat, budget
       write_bytes(Parcel{[Bool.pick(Nat,b,1n,0n)]}, Frame{at}, ls, s, state)
     case Fill{} Push{Small{n}, Push{Flag{False{}}, Push{Frame{at}, s}}}:
       write_bytes(Parcel{zeros(n)}, Frame{at}, ls, s, state)
+    case Copy{} Push{Small{size}, Push{Existing{j,RowData{stride,from},0n}, Push{Existing{i,RowData{width,to},0n}, s}}}:
+      match state:
+        case Editing{sp,fields}: copy_existing(from,to,j,i,size,stride,width,sp,fields,ls,s)
+        case _: Trap{}
     case Copy{} Push{Small{n}, Push{src, Push{dst, s}}}:
       transfer(src, state, n, dst, ls, s)
     # The row that is built in the frame moves to its place at once.

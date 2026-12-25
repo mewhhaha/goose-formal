@@ -29,6 +29,15 @@ function counted(l, root) {
 
 const less = (o, key) => { o[key] = add(o[key], -1n); };
 
+// Remove every used row that passes a test by copying the last used row over it.
+function remove(o, table, used, test) {
+  for (let i = 0n; i < o[used];) {
+    if (!test(at(o[table], i))) { i++; continue; }
+    less(o, used);
+    Object.assign(at(o[table], i), at(o[table], o[used]));
+  }
+}
+
 const UPDATES = {
   life_pop_holds(l, target) {
     while (l.hold_count > target) {
@@ -59,7 +68,39 @@ const UPDATES = {
       if (guard.index_sym === sym && guard.index_field < 0n) guard.pos = 1n;
     }
   },
+  opt_kill_ref_indices_only(bs) {
+    remove(bs, "guards", "glen", g => g.index_is_ref);
+  },
+  opt_kill_eq_mutable_only(bs) {
+    remove(bs, "eqs", "elen", e => !e.stable && (!e.a_imm || !e.b_imm));
+  },
+  opt_kill_field_only(bs, field) {
+    if (field < 0n) return;
+    remove(bs, "guards", "glen", g => g.index_field === field || !g.arr_imm_slice && g.arr_field === field);
+    remove(bs, "aliases", "alen", a => !a.arr_imm_slice && a.arr_field === field);
+    remove(bs, "mins", "mlen", m => !m.arr_imm_slice && m.arr_field === field);
+    remove(bs, "eqs", "elen", e => !e.a_imm && e.a_field === field || !e.b_imm && e.b_field === field);
+  },
+  opt_kill_sym_only(bs, sym) {
+    if (sym < 0n) return;
+    remove(bs, "guards", "glen", g => g.index_sym === sym || g.arr_sym === sym);
+    remove(bs, "nonneg", "nlen", n => n.value === sym);
+    remove(bs, "aliases", "alen", a => a.sym === sym || a.arr_sym === sym);
+    remove(bs, "mins", "mlen", m => m.arr_sym === sym);
+    remove(bs, "eqs", "elen", e => e.a_sym === sym || e.b_sym === sym);
+  },
   // The functions of examples/loop_writers.
+  drop(b, x) {
+    remove(b, "nums", "nlen", n => n.value === x);
+  },
+  kill(b) {
+    remove(b, "guards", "glen", g => g.flag);
+  },
+  purge(b, x) {
+    if (x < 0n) return;
+    remove(b, "guards", "glen", g => g.sym === x);
+    remove(b, "nums", "nlen", n => n.value === x);
+  },
   drain(s, end) {
     while (s.used > end) {
       less(s, "used");

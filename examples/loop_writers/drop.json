@@ -1,0 +1,3 @@
+[
+  {"function": "drop", "requires": ["&&", ["signed>=", ["len", ["field", "b", "nums"]], 0], ["&&", ["signed>=", ["field", "b", "nlen"], 0], ["signed<=", ["field", "b", "nlen"], ["len", ["field", "b", "nums"]]]]]}
+]

@@ -4318,6 +4318,7 @@ def core_checks(work):
         (fall_through.verify,),
         (fall_through.refused, work, GOOSEW),
         (loop_writers.verify,),
+        (loop_writers.swaps,),
         (loop_writers.refused, work, GOOSEW),
         (record_positions.verify,),
         (record_positions.positions, work, GOOSEW),

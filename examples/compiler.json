@@ -2399,5 +2399,10 @@
   {"function": "cg_fill_each", "module": "codegen.goose", "auto": true, "known": ["cg_field_defaults"], "contracts": "known/cg_fill_each.json"},
   {"function": "type_linear_tracked", "module": "model.goose", "auto": true, "known": ["root_struct_type", "type_holds_linear"], "contracts": "known/type_linear_tracked.json"},
   {"function": "type_linear_emptyable", "module": "model.goose", "auto": true, "known": ["root_struct_type", "type_holds_linear"], "contracts": "known/type_linear_emptyable.json"},
-  {"function": "type_linear_pointee", "module": "model.goose", "auto": true, "known": ["root_struct_type", "type_holds_linear"], "contracts": "known/type_linear_pointee.json"}
+  {"function": "type_linear_pointee", "module": "model.goose", "auto": true, "known": ["root_struct_type", "type_holds_linear"], "contracts": "known/type_linear_pointee.json"},
+  {"function": "cg_variant_result", "module": "codegen.goose", "auto": true, "general": true, "contracts": "loops/cg_variant_result.json"},
+  {"function": "opt_kill_ref_indices_only", "module": "optimizer.goose", "auto": true, "general": true, "contracts": "loops/opt_kill_ref_indices_only.json"},
+  {"function": "opt_kill_eq_mutable_only", "module": "optimizer.goose", "auto": true, "general": true, "contracts": "loops/opt_kill_eq_mutable_only.json"},
+  {"function": "opt_kill_field_only", "module": "optimizer.goose", "auto": true, "general": true, "contracts": "loops/opt_kill_field_only.json"},
+  {"function": "opt_kill_sym_only", "module": "optimizer.goose", "auto": true, "general": true, "contracts": "loops/opt_kill_sym_only.json"}
 ]

@@ -87,6 +87,28 @@ def inputs({params}, {", ".join(p + ": Nat" for p in pointers)}) -> W.Locals:
         return found
 
 
+def granted(entry, types):
+    """The parts of an entry condition, and how the condition `ok` shows them."""
+    show = Text({}, "", types=types).show
+    parts = proof_recursion.conjuncts(entry) if entry else []
+    if not parts:
+        return {}, []
+    after = [f"S.bit({show(parts[-1])})"]
+    for part in reversed(parts[:-1]):
+        after.insert(0, f"S.choose(S.bit({show(part)}),{after[0]},S.bit(False{{}}))")
+    given, held, whole = {}, [], "ok"
+    for i, part in enumerate(parts):
+        text = show(part)
+        if i < len(parts) - 1:
+            fact = f"Rec.first_part({text},{after[i + 1]},{whole})"
+            whole = f"Rec.last_part({text},{after[i + 1]},{whole})"
+        else:
+            fact = f"Rec.holds({text},{whole})"
+        given[part] = f"given{i}"
+        held.append(f"Equal.sym(Bool,{text},True{{}},{fact})")
+    return given, held
+
+
 class Callee:
     """The proofs about one recursive query, and how they name its reply."""
 
@@ -229,23 +251,9 @@ def ran_{HERE}({formal}, +m: Nat) ->
 
     def granted(self, entry):
         """The parts of the caller's condition, and how the entry shows them."""
-        show = Text({}, "", types=self.book.types).show
-        parts = proof_recursion.conjuncts(entry) if entry else []
-        if not parts:
+        given, held = granted(entry, self.book.types)
+        if not given:
             raise Unsupported("the condition must include the one of the recursive query it calls")
-        after = [f"S.bit({show(parts[-1])})"]
-        for part in reversed(parts[:-1]):
-            after.insert(0, f"S.choose(S.bit({show(part)}),{after[0]},S.bit(False{{}}))")
-        given, held, whole = {}, [], "ok"
-        for i, part in enumerate(parts):
-            text = show(part)
-            if i < len(parts) - 1:
-                fact = f"Rec.first_part({text},{after[i + 1]},{whole})"
-                whole = f"Rec.last_part({text},{after[i + 1]},{whole})"
-            else:
-                fact = f"Rec.holds({text},{whole})"
-            given[part] = f"given{i}"
-            held.append(f"Equal.sym(Bool,{text},True{{}},{fact})")
         return given, held
 
     def step(self, search, left, right):
