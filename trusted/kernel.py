@@ -1009,7 +1009,7 @@ def returned_index(call, nodes, types, seen=()):
     return found[0]
 
 
-def indexed_base(member, nodes, bindings, types, writable=False):
+def indexed_base(member, nodes, bindings, types, writable=False, copied=False):
     """Trace a field read to its checked index, including local rows.
 
     With None for writable, the local reference to a row can be of either kind.
@@ -1037,8 +1037,8 @@ def indexed_base(member, nodes, bindings, types, writable=False):
         index = value
     if index["kind"] != 22:
         return None
-    if not indirect and local["flags"] & 1:
-        # A changeable copy is a record of its own, which copied every column.
+    if copied and not indirect and local["flags"] & 1:
+        # A changeable copy is a record of its own. The caller counts the columns that it copied.
         return None
     if (local["flags"] & 1 or local["type_id"] != name["type_id"]
             or local["type_id"] != value["type_id"] or access["type_id"] != index["type_id"]):
@@ -1874,8 +1874,8 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
     bindings = {n["symbol"]: n for n in nodes.values() if n["kind"] == 10 and n["right"] >= 0}
     items = visited_items(field, outer, record, nodes, tokens, views, bindings, writable or revision)
     for node in nodes.values():
-        if (copied := copied_index(node, nodes)) and copied["type_id"] == record["id"]:
-            ref = nodes[copied["left"]]
+        if (whole := copied_index(node, nodes)) and whole["type_id"] == record["id"]:
+            ref = nodes[whole["left"]]
             if field_access(nodes[ref["left"]] if ref["kind"] == 18 else ref, field, views):
                 used.update(n["id"] for n in siblings(record["first"], nodes))
         if node["kind"] != 21:
@@ -1886,7 +1886,7 @@ def table_layout(field, nodes, tokens, types, writable=False, revision=False, re
                 raise ValueError("inconsistent table iteration item")
             used.add(node["symbol"])
             continue
-        index = indexed_base(node, nodes, bindings, types, None if node["id"] in known else writable)
+        index = indexed_base(node, nodes, bindings, types, None if node["id"] in known else writable, stepped)
         if index is None:
             continue
         ref = nodes[index["left"]]

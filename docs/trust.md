@@ -1136,7 +1136,7 @@ A local variable can hold a new row too, as in
 be numbers. Goose packs the fields of a row, and the readers refuse one with a
 gap. A branch that sets a field takes the rest of the function with it, so
 each path has its own values. Both readers refuse a second assignment to the
-whole variable, a change of a field with a bit operator such as `&=`, a change
+whole variable, a change of a field with `&=` or `^=`, a change
 inside a loop, a reference to the variable and a call that takes it.
 
 The compiled code builds such a row in its stack frame, or changes the copy
@@ -1145,7 +1145,8 @@ column of the kept row, with the width of that column, and gives a new list
 of values. When the row is copied to a table, the runner reads the values
 from this list, only if the copy starts at the first byte of the kept row,
 has its full size, and every column has been stored before. The replay check
-finds the kept row for each such copy again from the captured statements.
+derives again that each such copy names a local with a row of that type. Which
+one it is follows from the source model, which both readers have to agree on.
 
 The compiled run may hold the scalar fields and the existing rows of all
 tables at once, as the part `Cells`. A store has to hit one column of one
