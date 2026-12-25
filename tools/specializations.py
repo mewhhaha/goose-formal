@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools.coverage_queue import load_build
 from trusted import modulecheck
+from trusted.capture import behind_rows
 from trusted.specializations import checked_json, check_variant
 
 
@@ -20,8 +21,9 @@ def inspect_calls(report, module, archive, ir, binary, indices):
         path = modulecheck.member(module.parent, root)
         receipt = checked_json(path, item["receipt_sha256"])
         captured = checked_json(path.parent / "capture.json", receipt["artifacts_sha256"]["capture.json"])
+        covered = behind_rows(captured)  # Only the caller's proof covers these queries.
         for fn in captured["functions"][1:]:
-            if fn["root"] not in members:
+            if fn["root"] not in members and fn["root"] not in covered:
                 callers[fn["root"]].add(root)
     reported = {(r["root"], call["root"]): call for r in json.loads(report.read_bytes())["functions"]
                 for call in r.get("captured_calls", []) if call["status"] in ("outside plan", "specialization")}
