@@ -15,6 +15,7 @@ import tempfile
 from pathlib import Path
 
 import proof_search
+from proof_export import exported
 from proof_paths import _reduction_lock, replace, terms
 from proof_terms import FUNCTION, Book, Neutral, Term, Unsupported
 from proof_terms import variables as all_variables
@@ -2705,8 +2706,7 @@ def inspect(bend, run, source_folder, modules, model, marks):
         aliases = {a: b for a, b in ALIASES.items() if (folder / f"{a}.bend").exists()}
         (folder / "Inspect.bend").write_text(
             "import Base\n" + "".join(f"import ./{module}.bend as {alias}\n" for module, alias in aliases.items()))
-        run(bend, "Inspect.bend", "-o", "Inspect.bendtt", cwd=folder)
-        return Book((folder / "Inspect.bendtt").read_text())
+        return Book(exported(bend, run, folder))
 
 
 def marks_rows(capture):

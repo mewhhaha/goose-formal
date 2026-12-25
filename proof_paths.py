@@ -18,6 +18,7 @@ from threading import Lock
 
 import proof_callees
 import proof_search
+from proof_export import exported
 from proof_stages import Named, Stages
 from proof_terms import FUNCTION, Book, Neutral, Outgrown, Term, Unsupported, expanded_mask, natural, variables, wrap
 from trusted.capture import holds_variables, projected_records, spare_room, walk_parameter
@@ -1085,8 +1086,7 @@ def printed(bend, run, source, modules, expected):
         if expected is not None:
             imports += f"\ndef expected() -> G.Expr:\n  {expected}\n"
         (dest / "Inspect.bend").write_text(imports)
-        run(bend, "Inspect.bend", "-o", "Inspect.bendtt", cwd=dest)
-        return (dest / "Inspect.bendtt").read_text()
+        return exported(bend, run, dest)
 
 
 def named_numbers(script):
