@@ -73,7 +73,7 @@ def checked_folder(receipt, source, name):
     return receipt.parent
 
 
-def batch(source, plan, only=None, options=()):
+def batch(source, plan, only=None, options=(), jobs=None):
     cmd = [CLI, "batch", source, plan, "--wasm", "-O2", *options]
     requests = json.loads(plan.read_text())
     if only is not None:
@@ -83,7 +83,8 @@ def batch(source, plan, only=None, options=()):
             raise ValueError("expected a nonempty ordered subset of the batch")
         for name in only:
             cmd.extend(["--only", name])
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    env = None if jobs is None else dict(os.environ, GOOXEDO_JOBS=str(jobs))
+    result = subprocess.run(cmd, capture_output=True, text=True, env=env)
     if result.returncode:
         raise AssertionError(result.stdout + result.stderr)
     output = result.stdout
@@ -4508,12 +4509,16 @@ def agreed(work):
     if repeated := compiler.keys() & set(names):
         raise AssertionError(f"proved in full too: {sorted(repeated)}")
     # Some of them use the own proof of a function that they call. Prove those again beside
-    # them, so that the two can be compared.
+    # them, so that the two can be compared. Four such proofs at once need more than the
+    # 16 GB of a hosted runner, and then the machine only swaps.
     called = sorted({name.lstrip("+") for request in requests for name in request.get("known", ())})
-    plan = work / "agreed.json"
-    plan.write_text(json.dumps(requests + [
-        {k: str(ROOT / "examples" / v) if k in ("proofs", "contracts") else v for k, v in compiler[name].items()} for name in called]))
-    folders = batch(SELFHOST / "main.goose", plan, options=["--check-known"])
+    linked = [request for request in requests if "known" in request] + [
+        {k: str(ROOT / "examples" / v) if k in ("proofs", "contracts") else v for k, v in compiler[name].items()} for name in called]
+    folders = {}
+    for part, jobs in (([request for request in requests if "known" not in request], None), (linked, 2)):
+        plan = work / "agreed.json"
+        plan.write_text(json.dumps(part))
+        folders |= batch(SELFHOST / "main.goose", plan, options=["--check-known"], jobs=jobs)
     for name, folder in folders.items():
         if json.loads((folder / "receipt.json").read_text()).get("partial") is not (None if name in called else True):
             raise AssertionError(f"{name}: a full and a partial proof took each other's place")
