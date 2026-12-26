@@ -15,7 +15,7 @@ from .capture import (TEXT_LIMIT, by_value, called_queries, capture_root, chain,
                       self_calls, value_positions)
 from .known import ANSWERS, known_needs
 from .layout import (APPEND_SIGNATURE, PAGE_PREFIX, aggregate_loops, checked_signature, expect, helper_signature,
-                     initialized_output, output_imports, saves_page_mark, scan_binding, skip_body)
+                     initialized_output, output_imports, saves_page_mark, scan_bindings, skip_body)
 from .loops import compiled_shape, local_width, source_shape, stores_words
 from .obligations import offset_cases
 
@@ -1077,13 +1077,15 @@ def direct():
                                        ("E.direct_child(code(),recursion())", "True", "False")):
                 recursion = recursion.replace(
                     law, f"E.site_as(code(),recursion(),{count}n,{inside}{{}},{loops}{{}})")
-        if "scan" in self.metadata:
-            index = self.metadata["scan"]
+        for key in ("entry_scan", "scan"):
+            if key not in self.metadata:
+                continue
+            index = self.metadata[key]
             label = "code" if index == main else f"callee{index}"
-            recursion += f"""law scan_loop:
+            recursion += f"""law {key}_loop:
   {{W.looping({label}()) == True{{}} : Bool}}
 
-def scan_loop():
+def {key}_loop():
   {{==}}
 
 """
@@ -1699,7 +1701,8 @@ def decode(ir, captured, source, indices, module):
                and "result_abi" not in meta, "invalid cached search ABI")
     elif pair:
         fn, plan = functions[0], pair["frame"]
-        expect(fn["params"] == [fn["projected"]["id"], 5] and fn["results"] == [5]
+        updating = fn.get("guarded_scan", {}).get("updating") is True
+        expect(fn["params"] == [fn["projected"]["id"], 5] and fn["results"] == ([1] if updating else [5])
                and fn["slots"] == [0, 1] and fn.get("walk") == [0, plan["links"]]
                and fn.get("revision") == plan["keys"] != plan["links"]
                and pair["root"] in indices and "result_abi" not in meta, "invalid ABI of a frame query's caller")
@@ -2092,14 +2095,14 @@ def decode(ir, captured, source, indices, module):
             # Every query has a field loop. All count the same link table.
             expect(all(bodies[i].code.count("W.Loop{") == (3 if count == 3 else 1)
                        for i, count in nested.items()), "expected the field loops of each nested query")
-        if scan := scan_binding(functions):
+        for key, scan in scan_bindings(functions).items():
             # Require an actual scan body, with its own loop and the
             # recursive fold call. The resolver's loops are not its own.
             index = indices.get(scan["root"])
             expect(index in bodies and index not in nested and bodies[index].code.count("W.Loop{") == 1
                    and any(count == 1 and bodies[index].code.count(f"callee{i}()") == 1
                            for i, count in nested.items()), "unbound guarded scan or recursive fold")
-            meta["scan"] = index
+            meta[key] = index
     rounds = [indices[f["root"]] for f in functions[1:]
               if "rounds" in f and indices.get(f["root"]) in bodies]
     if rounds:

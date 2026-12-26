@@ -8255,28 +8255,30 @@ fn emit_tail(ir: IR, index: i64, start: i64, body_start: i64, work: Work&, out: 
 // The first local is the signed cursor. Each remaining loop-carried
 // local is a Boolean. A break clears the resume bit, preserving every
 // assignment before it. Continue and fallthrough retain a live cursor.
-fn field_state(bs: const Binding[:], size: i64, again: bool, out: u8[>..]&) {
+fn field_state(bs: const Binding[:], size: i64, again: bool, carry: bool, out: u8[>..]&) {
     out.append(if again { "S.apply(~S.pair, S.bit(True{}), " } else { "S.apply(~S.pair, S.bit(False{}), " });
+    if carry { out.append(str("S.apply(~S.pair, v", latest(bs, bs[0].symbol), ", ")); }
     for i in 2..size {
         if i+1 < size { out.append("S.apply(~S.pair, "); }
         out.append(str("v", latest(bs, bs[i].symbol)));
         if i+1 < size { out.append(", "); }
     }
     for i in 2..size { out.push(')'); }
+    if carry { out.push(')'); }
 }
 
 // Compile a path using SSA versions of the scan locals. A branch with a
 // following statement may exit only through an explicit control transfer.
 // Read-only row borrows stay scoped to their branch, after any skip test.
 recursive fn field_path(ir: IR, f: Node, bs: Binding[>..]&, size: i64, scan: i64, id: i64,
-                        work: Work&, out: u8[>..]&) {
-    if id < 0 { field_state(bs, size, true, out); return; }
+                        carry: bool, work: Work&, out: u8[>..]&) {
+    if id < 0 { field_state(bs, size, true, carry, out); return; }
     let n = ir.nodes[id];
     if n.coerced >= 0 { reject(ir, n, "unexpected scan conversion"); }
     if n.kind == N_BREAK || n.kind == N_CONTINUE {
         if n.symbol != scan || n.ty != 0 || n.next >= 0 || n.left >= 0 || n.right >= 0 ||
            n.first >= 0 || n.third >= 0 { reject(ir, n, "expected a transfer to the current scan"); }
-        field_state(bs, size, n.kind == N_CONTINUE, out);
+        field_state(bs, size, n.kind == N_CONTINUE, carry, out);
         return;
     }
     if n.kind == N_IF {
@@ -8286,16 +8288,27 @@ recursive fn field_path(ir: IR, f: Node, bs: Binding[>..]&, size: i64, scan: i64
             reject(ir, n, "expected a terminal scan branch");
         }
         if n.next >= 0 {
-            let exit = ir.nodes[yes.first];
+            var exit = ir.nodes[yes.first];
+            if carry && exit.kind == N_ASSIGN && exit.next >= 0 { exit = ir.nodes[exit.next]; }
             if exit.kind != N_CONTINUE && exit.kind != N_BREAK { reject(ir, n, "expected a scan exit"); }
         }
-        out.append("S.choose(");
-        expr(Context { ir, bs, f, -1 }, n.left, work, out);
+        let saved = bs.len;
+        if carry && updating_query(ir, f, n.left) {
+            // Both the exiting and continuing paths see this answer's receiver.
+            out.append("S.chain(");
+            emit_query(Context { ir, bs, f, -1 }, n.left, work, out);
+            let answer = open_answer(bs, ir.nodes[f.first], out);
+            out.append(str("S.choose(S.first(v", answer, ")"));
+        } else {
+            out.append("S.choose(");
+            expr(Context { ir, bs, f, -1 }, n.left, work, out);
+        }
         out.append(", ");
-        field_path(ir, f, bs, size, scan, yes.first, work, out);
+        field_path(ir, f, bs, size, scan, yes.first, carry, work, out);
         out.append(", ");
-        field_path(ir, f, bs, size, scan, if n.third >= 0 { n.third } else { n.next }, work, out);
+        field_path(ir, f, bs, size, scan, if n.third >= 0 { n.third } else { n.next }, carry, work, out);
         out.push(')');
+        while bs.len > saved { bs.pop(); out.push(')'); }
         return;
     }
     var local = Binding { -1, -1 };
@@ -8311,18 +8324,18 @@ recursive fn field_path(ir: IR, f: Node, bs: Binding[>..]&, size: i64, scan: i64
     } else { reject(ir, n, "expected a read-only field scan"); }
     out.append(str(", +v", bs.len, " => "));
     bs.push(local);
-    field_path(ir, f, bs, size, scan, n.next, work, out);
+    field_path(ir, f, bs, size, scan, n.next, carry, work, out);
     bs.pop();
     out.push(')');
 }
 
-fn field_scan(c: Context, branch: Node, test: i64, start: i64, work: Work&, out: u8[>..]&) -> Binding {
+fn field_scan(c: Context, branch: Node, test: i64, start: i64, carry: bool, work: Work&, out: u8[>..]&) -> Binding {
     let ir = c.ir;
     let f = c.function;
     let owner = ir.nodes[f.first];
     if owner.next < 0 || ir.nodes[owner.next].ty != I64 || ir.nodes[owner.next].next >= 0 ||
        branch.ty != 0 || branch.coerced >= 0 || work.shared.len != 0 || work.guarded_scan ||
-       work.fold >= 0 || c.cell >= 0 || latest(c.bindings, ir.nodes[owner.next].symbol) != 1 {
+       work.fold >= 0 || (carry && work.ordinal != 0) || c.cell >= 0 || latest(c.bindings, ir.nodes[owner.next].symbol) != 1 {
         reject(ir, branch, "expected one guarded scan in a receiver query");
     }
     work.guarded_scan = true;
@@ -8373,7 +8386,7 @@ fn field_scan(c: Context, branch: Node, test: i64, start: i64, work: Work&, out:
         out.append(str("+v", i, ": S.Value"));
     }
     out.append(") -> S.Value:\n  ");
-    field_path(ir, f, bs, size, item, body.first, work, out);
+    field_path(ir, f, bs, size, item, body.first, carry, work, out);
     let local = Context { ir, bs, f, -1 };
     for part in 2 {
         if part == 0 {
@@ -8392,20 +8405,25 @@ fn field_scan(c: Context, branch: Node, test: i64, start: i64, work: Work&, out:
             out.append(if part == 0 { "\n  " } else { "\n      " });
         }
         if part == 0 {
+            if carry { out.append("S.apply(~S.pair, "); }
             expr(local, finish.right, work, out);
+            if carry { out.append(", v0)"); }
         } else {
             out.append("S.choose(");
             expr(local, scan.left, work, out);
-            out.append(str(",\n        S.bind(move", k, "(v0, v1"));
+            out.append(str(",\n        ", if carry { "S.chain(" } else { "S.bind(" }, "move", k, "(v0, v1"));
             for i in 2..size { out.append(str(", v", i)); }
+            let updated = if carry { "S.first(S.second(next)), v1, S.second(S.second(next))" }
+                          else { "v0, v1, S.second(next)" };
             out.append(str("), +next => S.choose(S.first(next),\n",
-                "          walk", k, "(fuel, v0, v1, S.second(next)), done", k, "(v0, v1, S.second(next)))),\n",
+                "          walk", k, "(fuel, ", updated, "), done", k, "(", updated, "))),\n",
                 "        done", k, "(v0, v1, state))"));
         }
     }
     out.append("\n\n");
     out.append(prefix);
-    out.append(str("S.bind(S.choose(S.first(v", test, "), "));
+    out.append(if carry { "S.chain(" } else { "S.bind(" });
+    out.append(str("S.choose(S.first(v", test, "), "));
     var setup: Binding[>..] = [];
     setup.append(c.bindings);
     var init = branch.first;
@@ -8425,7 +8443,8 @@ fn field_scan(c: Context, branch: Node, test: i64, start: i64, work: Work&, out:
     for i in 3..size { out.push(')'); }
     out.append(")");
     for i in 2..size { out.push(')'); }
-    out.append(str(", v", result, "), +v", c.bindings.len, " => "));
+    if carry { out.append(str(", S.apply(~S.pair, v", result, ", v", slot, "))")); }
+    else { out.append(str(", v", result, "), +v", c.bindings.len, " => ")); }
     return c.bindings[result];
 }
 
@@ -14204,7 +14223,9 @@ recursive fn emit_statements(ir: IR, index: i64, first: i64, bindings: Binding[>
                 ir.nodes[n.right].kind != N_BLOCK { reject(ir, n, "expected a returning guard"); }
             let action = ir.nodes[n.right].first;
             if test >= 0 && !nested && field < 0 && choice_loop(ir, n.right) {
-                let changed = field_scan(c, ir.nodes[n.right], test, start, work, out);
+                let carry = updating_query(ir, f, n.right);
+                let changed = field_scan(c, ir.nodes[n.right], test, start, carry, work, out);
+                if carry { save_query(bindings, ir.nodes[f.first], out); close += 2; }
                 bindings.push(changed);
             } else if action >= 0 && ir.nodes[action].kind == N_ASSIGN && ir.nodes[action].next < 0 {
                 if field >= 0 && ir.nodes[action].left >= 0 && ir.nodes[ir.nodes[action].left].kind == N_MEMBER {

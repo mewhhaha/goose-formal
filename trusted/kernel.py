@@ -489,10 +489,20 @@ def audit_queries(kernel, target, callees, writer=False):
     if caller != ("cursors" in target) or caller != ("wrappers" in target) or caller and not nested:
         raise ValueError("invalid called query binding")
     layered = target.get("layered")
+    updating = "entry_scan" in target
+    if updating:
+        # The second scan belongs to an ordinary Boolean callee. It
+        # cannot double as the caller or either half of the frame pair.
+        inner = callees.get(target.get("scan")) if type(target.get("scan")) is int else None
+        if (not {"helper", "entered", "layered"} <= target.keys()
+                or target["entry_scan"] != target["function_index"] or target["entry_scan"] == target["helper"]
+                or not inner or inner.get("runtime") or inner.get("result_abi")
+                or inner["results"] != ["bool"] or inner["parameters"] != target["parameters"]):
+            raise ValueError("invalid updating scan binding")
     if layered is not None and (type(layered) is not list or not nested or len(layered) != len(nested)
                                 or any(type(n) is not int or not 1 <= n <= 3 for n in layered)
                                 or (target.get("recursive") is True) == ("entered" in target)
-                                or target["results"] != (["i64"] if "helper" in target else ["bool"])
+                                or target["results"] != (["i64"] if "helper" in target and not updating else ["bool"])
                                 or len(target["parameters"]) != 2 or target.keys() & {"descent", "cursor"}):
         raise ValueError("invalid tail query binding")
     if "helper" in target:
@@ -503,7 +513,7 @@ def audit_queries(kernel, target, callees, writer=False):
         if "entered" in target and helper == target["function_index"]:
             entry = target
         if (layered is None or not entry or not 0 <= helper < 16384 or helper in nested or entry.get("runtime")
-                or entry.get("result_abi") or any(entry[k] != target[k] for k in ("parameters", "results"))
+                or entry.get("result_abi") or entry["parameters"] != target["parameters"] or entry["results"] != ["i64"]
                 or target["calls"].count([helper, 2]) != 1):
             raise ValueError("invalid helper of a pair query")
         index = constructor("Wasm_3a_Groups", nat(helper & 127), nat(helper >> 7))
@@ -696,12 +706,15 @@ def audit_links(kernel, module, target, functions=None, deep=None, limited=(), w
     if "scan" in target and "recursive" in target and "layered" not in target:
         raise ValueError("recursive caller of a guarded scan")
     nested = audit_queries(kernel, target, callees, writer) | audit_limited(kernel, target, callees, limited, deep)
-    if "scan" in target:
-        scan = target["scan"]
+    for key in ("entry_scan", "scan"):
+        if key not in target:
+            continue
+        scan = target[key]
         label = "code" if scan == main else f"callee{scan}"
         # looping ignores callee bodies. A resolver loop alone cannot
         # justify using the link table as the caller's traversal bound.
-        theorem = f"Target_3a_scan__loop : {{(Wasm_3a_looping Target_3a_{label}) == (.True, ()) : Bool}} ="
+        law = key.replace("_", "__")
+        theorem = f"Target_3a_{law}__loop : {{(Wasm_3a_looping Target_3a_{label}) == (.True, ()) : Bool}} ="
         if (type(scan) is not int or scan in nested or (scan != main and scan not in callees)
                 or 1 not in nested.values() or theorem not in kernel.splitlines()):
             raise ValueError("missing guarded scan loop or nested fold binding")
@@ -3348,6 +3361,7 @@ def audit_inputs(kernel, signature, capture, function, target):
             plan, entries = pair["frame"], {item["function_index"]: item for item in (target, *target["callees"])}
             helper = capture["functions"][plan["helper"]]
             own = helper["root"] == root["root"]
+            updating = root.get("guarded_scan", {}).get("updating") is True
             query = entries.get(target["entered"]["index"])
             entry = entries.get(target["helper"])
             if (target["layered"] != [self_calls(fn) for fn in queries]
@@ -3357,7 +3371,8 @@ def audit_inputs(kernel, signature, capture, function, target):
                     or any(len(set(plan[k])) != len(plan[k]) or any(type(i) is not int for i in plan[k])
                            for k in ("targets", "loops"))
                     or pair["params"] != [projected["id"], 5] or root["params"] != pair["params"]
-                    or root["slots"] != [0, 1] or root["results"] != [5] or pair["results"] != [5]
+                    or updating != ("entry_scan" in target) or own == updating
+                    or root["slots"] != [0, 1] or root["results"] != ([1] if updating else [5]) or pair["results"] != [5]
                     or helper in queries or pair in queries or helper["params"] != pair["params"] or helper["results"] != [5]
                     or helper.get("revision") != revision or query is None or entry is None
                     or own != (target["helper"] == target["function_index"])

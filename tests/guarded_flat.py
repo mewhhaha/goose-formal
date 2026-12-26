@@ -61,17 +61,19 @@ def unchanged() -> C.Code:
                     .replace("compare(j,b,zs,k,w)", "compare(j,b,d,k,w)"))
 
 
-def probe(work, proof, label, edits, goal):
-    # Reuse the elaborated theorem unchanged. Include exactly its dependencies
-    # and both target laws, so a failed import or encoding cannot pass the test.
+def probe(work, proof, label, edits, goal, *, check_encoding=True):
+    # Reuse the elaborated theorem unchanged. Include its dependencies
+    # and, for Wasm, both target laws so an encoding failure cannot pass.
     definitions = proof.copy()
     edits_back = {alt: name for name, alt in edits.items()}
     for name, alt in edits.items():
         changed = reference.TOKEN.sub(lambda m: edits_back.get(m[0], m[0]), proof[alt])
-        if proof[name] == changed and name.endswith(("ops", "encoding", "decide", "short")):
+        if proof[name] == changed and (not check_encoding or name.endswith(("ops", "encoding", "decide", "short"))):
             raise AssertionError(f"unchanged {label} {name}")
         definitions[name] = changed
-    pending = [goal, "FlatScanTarget_3a_encoding", "FlatScanTarget_3a_linkage"]
+    pending = [goal]
+    if check_encoding:
+        pending.extend(("FlatScanTarget_3a_encoding", "FlatScanTarget_3a_linkage"))
     seen = set(pending)
     for name in pending:
         for dep in reference.TOKEN.findall(definitions[name]):
@@ -84,7 +86,7 @@ def probe(work, proof, label, edits, goal):
     file.write_text("\n\n".join(text for name, text in definitions.items() if name in seen) + "\n")
     verdict = subprocess.run([kernel.kernel_path(), file], capture_output=True, text=True)
     if not edits:
-        same((verdict.returncode, verdict.stdout.strip()), (0, "ALL PROOFS CHECK"), "original loop")
+        same((verdict.returncode, verdict.stdout.strip()), (0, "ALL PROOFS CHECK"), "original proof")
     elif (verdict.returncode != 1
           or not verdict.stdout.startswith(f"SOME PROOFS FAIL\nIn {goal}:\nexpected: ")
           or "\nobserved: " not in verdict.stdout):
